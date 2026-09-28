@@ -467,6 +467,190 @@ fn a_branch_whose_equation_stayed_open_with_the_eq_of_its_constructor_is_refused
     open_equation(Open::CtorEq).refused(Why::Mismatch);
 }
 
+// ---- an equation of two types is no hypothesis ------------------------------
+
+/// What the branch of [`two_types`] has as hypotheses.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stopped {
+    /// The open equation alone.
+    Short,
+    /// The open equation, the one whose sides have two types, and the one
+    /// after it.
+    Long,
+    /// The open equation and the one after the equation of two types,
+    /// skipping that one alone.
+    Skipping,
+}
+
+/// `plus: function (a: Nat, b: Nat) -> Nat` with no body, `Tag = type Tag(n:
+/// Nat) { tag(k: Nat): Tag(succ(k)); }`, `Pair = type Pair(n: Nat, t:
+/// Tag(n), j: Nat) { mk(m: Nat): Pair(succ(m), tag(m), 1); }`, and
+/// `function (a: Nat, b: Nat, t: Tag(plus(a, b)), * x: Pair(plus(a, b), t,
+/// zero)) -> Nat { match x { mk(m) => zero } }`. `plus(a, b) = succ(m)` is
+/// open; `t = tag(m)` after it has `Tag(plus(a, b))` on one side and
+/// `Tag(succ(m))` on the other, so it is dropped, and `zero = 1` after it
+/// with it (`lang.md` 2.6). The `match` is at `HERE`.
+fn two_types(given: Stopped) -> Case {
+    let mut fx = Fx::new();
+    let nat = fx.nat_ty();
+    let a = fx.erased("a", nat);
+    let b = fx.erased("b", nat);
+    let plus_ty = fx.b.pi(&[a, b], nat);
+    let plus = fx.declare("plus", plus_ty, None, GlobalKind::Extern, true);
+    let n = fx.erased("n", nat);
+    let tag = fx.b.declare_type("Tag", &[], &[n]);
+    let k = fx.erased("k", nat);
+    let k_var = fx.var(0);
+    let succ_k = fx.succ_of(k_var);
+    let tag_ctor = fx.b.declare_ctor(tag, "tag", &[k], &[succ_k]);
+    // The indices of `Pair`: `n`, then `t: Tag(n)` under [n], then `j`.
+    let n = fx.erased("n", nat);
+    let n_in_t = fx.var(0);
+    let tag_n = fx.type_app(tag, &[n_in_t]);
+    let t_index = fx.erased("t", tag_n);
+    let j = fx.erased("j", nat);
+    let pair = fx.b.declare_type("Pair", &[], &[n, t_index, j]);
+    let m = fx.erased("m", nat);
+    let m_var = fx.var(0);
+    let succ_m = fx.succ_of(m_var);
+    let tag_m = fx.ctor_app(tag_ctor, &[m_var]);
+    let one = fx.lit(1);
+    let mk = fx.b.declare_ctor(pair, "mk", &[m], &[succ_m, tag_m, one]);
+
+    // The parameters: [a, b, t, x], each under the ones before it.
+    let a = fx.erased("a", nat);
+    let b = fx.erased("b", nat);
+    let a_in_t = fx.var(1);
+    let b_in_t = fx.var(0);
+    let sum_in_t = fx.call(plus, &[a_in_t, b_in_t]);
+    let t_ty = fx.type_app(tag, &[sum_in_t]);
+    let t = fx.erased("t", t_ty);
+    let a_in_x = fx.var(2);
+    let b_in_x = fx.var(1);
+    let sum_in_x = fx.call(plus, &[a_in_x, b_in_x]);
+    let t_in_x = fx.var(0);
+    let zero = fx.ctor(fx.zero);
+    let x_ty = fx.type_app(pair, &[sum_in_x, t_in_x, zero]);
+    let x = fx.many("x", x_ty);
+    let ty = fx.b.pi(&[a, b, t, x], nat);
+    let scrutinee = fx.var(0);
+    let body = fx.b.match_on(scrutinee, pair, nat, &[(mk, zero)]);
+    // The first hypothesis stands under [a, b, t, x, m].
+    let a_in_h = fx.var(4);
+    let b_in_h = fx.var(3);
+    let m_in_h = fx.var(0);
+    let sum_in_h = fx.call(plus, &[a_in_h, b_in_h]);
+    let succ_m_h = fx.succ_of(m_in_h);
+    let open = fx.eq_of(nat, sum_in_h, succ_m_h);
+    let open = fx.erased("h", open);
+    // The equation of two types, under [a, b, t, x, m, h].
+    let a_later = fx.var(5);
+    let b_later = fx.var(4);
+    let sum_later = fx.call(plus, &[a_later, b_later]);
+    let tag_sum = fx.type_app(tag, &[sum_later]);
+    let t_later = fx.var(3);
+    let m_later = fx.var(1);
+    let tag_m_later = fx.ctor_app(tag_ctor, &[m_later]);
+    let two = fx.eq_of(tag_sum, t_later, tag_m_later);
+    let two = fx.erased("two", two);
+    // `zero = 1` holds no variable, so it reads the same at any depth.
+    let last = fx.eq_of(nat, zero, one);
+    let last = fx.erased("last", last);
+    let list = match given {
+        Stopped::Short => vec![open],
+        Stopped::Long => vec![open, two, last],
+        Stopped::Skipping => vec![open, last],
+    };
+    let body = fx.b.with_hypotheses(body, 0, &list);
+    let body = fx.here(body);
+    let value = fx.b.lam(&[a, b, t, x], body);
+    let f = fx.define("f", ty, value, false);
+    let info = fx.info();
+    fx.case(info, f)
+}
+
+#[test]
+fn a_branch_whose_equations_stop_before_one_of_two_types_passes() {
+    two_types(Stopped::Short).accepted();
+}
+
+#[test]
+fn a_branch_that_keeps_an_equation_of_two_types_is_refused() {
+    two_types(Stopped::Long).refused(Why::Malformed);
+}
+
+#[test]
+fn a_branch_that_keeps_an_equation_after_one_of_two_types_is_refused() {
+    two_types(Stopped::Skipping).refused(Why::Malformed);
+}
+
+// ---- a hypothesis is erased ---------------------------------------------------
+
+/// `keep: function (a: 0 Bool, b: 0 Bool, 1 p: Eq(Bool, a, b)) -> u64 { 0
+/// }`, and `function (* c: Bool) -> u64 { match c { yes => keep(c, yes,
+/// same), no => 0 } }`, `same` the hypothesis of the branch, against `0 p`.
+/// A hypothesis is an erased binder, counted at `0` (`lang.md` 2.6), so it
+/// may be passed at a `0` parameter and not at a `1` one, which uses its
+/// argument once at runtime. The use is at `HERE`.
+fn hypothesis_at_runtime(runtime: bool) -> Case {
+    let mut fx = Fx::new();
+    let boolean = fx.b.type_con(fx.boolean);
+    let u64 = fx.u64_ty();
+    let a = fx.erased("a", boolean);
+    let b = fx.erased("b", boolean);
+    let a_in_p = fx.var(1);
+    let b_in_p = fx.var(0);
+    let same_ty = fx.eq_of(boolean, a_in_p, b_in_p);
+    let p = if runtime {
+        fx.one("p", same_ty)
+    } else {
+        fx.erased("p", same_ty)
+    };
+    let keep_ty = fx.b.pi(&[a, b, p], u64);
+    let nothing = fx.u64_lit(0);
+    let keep_value = fx.b.lam(&[a, b, p], nothing);
+    let keep = fx.define("keep", keep_ty, keep_value, false);
+
+    let c = fx.many("c", boolean);
+    let ty = fx.b.pi(&[c], u64);
+    // Each body stands under [c, same].
+    let c_in_yes = fx.var(1);
+    let yes = fx.ctor(fx.yes);
+    let same = fx.var(0);
+    let same = fx.here(same);
+    let yes_body = fx.call(keep, &[c_in_yes, yes, same]);
+    let no_body = fx.u64_lit(0);
+    let scrutinee = fx.var(0);
+    let mut body = fx.b.match_on(
+        scrutinee,
+        fx.boolean,
+        u64,
+        &[(fx.yes, yes_body), (fx.no, no_body)],
+    );
+    // Each hypothesis stands under [c].
+    for (at, ctor) in [(0, fx.yes), (1, fx.no)] {
+        let c_in_h = fx.var(0);
+        let taken = fx.ctor(ctor);
+        let own = fx.eq_of(boolean, c_in_h, taken);
+        let own = fx.erased("same", own);
+        body = fx.b.with_hypotheses(body, at, &[own]);
+    }
+    let value = fx.b.lam(&[c], body);
+    let f = fx.define("f", ty, value, false);
+    let info = fx.info();
+    fx.case(info, f)
+}
+
+#[test]
+fn a_hypothesis_of_a_branch_passed_at_runtime_is_refused() {
+    hypothesis_at_runtime(true).refused(Why::Marks);
+}
+
+#[test]
+fn a_hypothesis_of_a_branch_passed_where_it_is_erased_passes() {
+    hypothesis_at_runtime(false).accepted();
+}
+
 // ---- a decided hole carries evidence ----------------------------------------
 
 /// `lt_two_three: Lt(2, 3) = _;` with no certificate, against the one that

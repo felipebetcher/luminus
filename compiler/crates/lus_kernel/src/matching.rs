@@ -10,7 +10,8 @@
 //! Every branch stands under its hypotheses, erased binders after its fields
 //! (`lang.md` 2.6): the `Eq` between the scrutinee and the constructor it
 //! took, or, where the unification stopped, the equation that stopped it and
-//! every one after it. The kernel checks that they are exactly those.
+//! every one after it, up to the first whose two sides have types that do
+//! not convert. The kernel checks that they are exactly those.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -55,7 +56,19 @@ pub(crate) struct Solution {
     /// The first equation no rule decided and every equation after it, in
     /// order, each as the scrutinee's side and then the constructor's, with
     /// the bindings applied. Empty when every equation was decided.
-    pub(crate) open: Vec<(Value, Value)>,
+    pub(crate) open: Vec<Equation>,
+}
+
+/// One equation of the unification: the scrutinee's side, the constructor's
+/// side, and the type of each side when the caller knows them.
+#[derive(Clone, Debug)]
+pub(crate) struct Equation {
+    pub(crate) left: Value,
+    pub(crate) right: Value,
+    /// The type of `left` and the type of `right`. An index read after an
+    /// index still open may have a type on each side that mentions a
+    /// different value of that index (`lang.md` 2.6).
+    pub(crate) types: Option<(Value, Value)>,
 }
 
 /// The unification of `ctor` against a scrutinee of type `ty`, as [`fits`]
@@ -73,13 +86,88 @@ fn unify_ctor(
     let depth = cx.depth();
     let fields = fresh(depth, shape.fields);
     let results = result_indices(kernel, ctor, &shape.params, &fields)?;
-    let equations: Vec<(Value, Value)> = shape.indices.iter().cloned().zip(results).collect();
+    // Each index is typed on its own side: the scrutinee's at the indices of
+    // its type, the constructor's at its result indices.
+    let left_types = index_types(kernel, *type_con, &shape.params, &shape.indices)?;
+    let right_types = index_types(kernel, *type_con, &shape.params, &results)?;
+    if left_types.len() != shape.indices.len() || right_types.len() != results.len() {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    }
+    let equations: Vec<Equation> = shape
+        .indices
+        .iter()
+        .cloned()
+        .zip(results)
+        .zip(left_types.into_iter().zip(right_types))
+        .map(|((left, right), types)| Equation {
+            left,
+            right,
+            types: Some(types),
+        })
+        .collect();
     let limit = depth.0.saturating_add(count(shape.fields));
     let solvable = |lvl: Lvl| lvl.0 < limit;
-    match unify(kernel, Lvl(limit), equations, &solvable)? {
+    match unify_typed(kernel, Lvl(limit), equations, &solvable)? {
         Unified::Solved(solution) => Ok(Some(solution)),
         Unified::Clash => Ok(None),
     }
+}
+
+/// The type of each index of `type_con` at these parameters and indices,
+/// each read at the indices before it.
+fn index_types(
+    kernel: &mut Kernel,
+    type_con: TypeConId,
+    params: &[Value],
+    indices: &[Value],
+) -> Result<Vec<Value>, Refusal> {
+    let store = kernel.store;
+    let Some(list) = kernel
+        .signature
+        .type_con(type_con)
+        .and_then(|decl| store.telescope(decl.indices))
+    else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let mut env = Env::new().extend(params);
+    let mut types = Vec::with_capacity(list.len());
+    for (binder, index) in list.iter().zip(indices) {
+        types.push(eval(kernel, &env, binder.ty)?);
+        env = env.push(index.clone());
+    }
+    Ok(types)
+}
+
+/// The type of each field of a constructor applied to the parameters of its
+/// type and all its fields, each read at the fields before it; `None` when
+/// it is not applied to all of them.
+fn field_types(
+    kernel: &mut Kernel,
+    ctor: CtorId,
+    args: &[Value],
+) -> Result<Option<Vec<Value>>, Refusal> {
+    let store = kernel.store;
+    let Some((params, fields)) = ctor_shape(kernel, ctor) else {
+        return Ok(None);
+    };
+    let list = kernel
+        .signature
+        .ctor(ctor)
+        .and_then(|decl| store.telescope(decl.fields));
+    let (Some(list), Some(before), Some(after)) = (list, args.get(..params), args.get(params..))
+    else {
+        return Ok(None);
+    };
+    if after.len() != fields || list.len() != fields {
+        return Ok(None);
+    }
+    let mut env = Env::new().extend(before);
+    let mut types = Vec::with_capacity(fields);
+    for (binder, field) in list.iter().zip(after) {
+        types.push(eval(kernel, &env, binder.ty)?);
+        env = env.push(field.clone());
+    }
+    Ok(Some(types))
 }
 
 /// The type of the `match` `id` in `cx`, whose scrutinee has the type
@@ -312,15 +400,24 @@ fn ctor_branch(
         inner = inner.push_as(local, Closedness::As(data.scrutinee, depth));
     }
     let owed: Vec<Owed> = if stuck {
-        solution
-            .open
-            .into_iter()
-            .map(|(left, right)| Owed {
+        // A hypothesis equates two values of one type, so the list stops
+        // before the first equation whose two sides have types that do not
+        // convert, and drops every one after it (`lang.md` 2.6).
+        let top = Lvl(depth.0.saturating_add(count(field_binders.len())));
+        let mut owed = Vec::with_capacity(solution.open.len());
+        for equation in solution.open {
+            if let Some((left_ty, right_ty)) = &equation.types
+                && !crate::conv::conv(kernel, top, left_ty, right_ty)?
+            {
+                break;
+            }
+            owed.push(Owed {
                 ty: None,
-                left: vec![left],
-                right,
-            })
-            .collect()
+                left: vec![equation.left],
+                right: equation.right,
+            });
+        }
+        owed
     } else {
         vec![Owed {
             ty: Some(eval::substitute(kernel, ty, &map)?),
@@ -611,14 +708,35 @@ pub(crate) fn unify(
     equations: Vec<(Value, Value)>,
     solvable: &dyn Fn(Lvl) -> bool,
 ) -> Result<Unified, Refusal> {
+    let equations = equations
+        .into_iter()
+        .map(|(left, right)| Equation {
+            left,
+            right,
+            types: None,
+        })
+        .collect();
+    unify_typed(kernel, depth, equations, solvable)
+}
+
+/// [`unify`] of equations that may carry the type of each side. The
+/// equations that two constructors or two tuples give carry the types of
+/// their fields when their own carried types, so that every equation left
+/// open says what its two sides are.
+fn unify_typed(
+    kernel: &mut Kernel,
+    depth: Lvl,
+    equations: Vec<Equation>,
+    solvable: &dyn Fn(Lvl) -> bool,
+) -> Result<Unified, Refusal> {
     let mut map: BTreeMap<Lvl, Value> = BTreeMap::new();
     let mut order: Vec<Lvl> = Vec::new();
     // A stack whose top is the next equation, so the equations that two
     // constructors give are taken before the ones after them.
-    let mut work: Vec<(Value, Value)> = equations.into_iter().rev().collect();
+    let mut work: Vec<Equation> = equations.into_iter().rev().collect();
     let mut steps: u64 = 0;
-    let mut open: Vec<(Value, Value)> = Vec::new();
-    while let Some((left, right)) = work.pop() {
+    let mut open: Vec<Equation> = Vec::new();
+    while let Some(Equation { left, right, types }) = work.pop() {
         steps += 1;
         if steps > eval::MAX_STEPS {
             return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
@@ -648,21 +766,30 @@ pub(crate) fn unify(
         if decided {
             continue;
         }
-        match split(kernel, &left, &right)? {
+        match split(kernel, &left, &right, types.as_ref())? {
             Split::Clash => return Ok(Unified::Clash),
             Split::Open => {
-                open.push((left, right));
+                open.push(Equation { left, right, types });
                 break;
             }
             Split::Pairs(pairs) => work.extend(pairs.into_iter().rev()),
         }
     }
     // The equations after the open one were never read: the bindings are
-    // applied to them as they were to the ones before.
-    while let Some((left, right)) = work.pop() {
+    // applied to them as they were to the ones before, and to every type.
+    let mut rest = std::mem::take(&mut open);
+    rest.extend(work.into_iter().rev());
+    for Equation { left, right, types } in rest {
         let left = eval::substitute(kernel, &left, &map)?;
         let right = eval::substitute(kernel, &right, &map)?;
-        open.push((left, right));
+        let types = match types {
+            Some((left_ty, right_ty)) => Some((
+                eval::substitute(kernel, &left_ty, &map)?,
+                eval::substitute(kernel, &right_ty, &map)?,
+            )),
+            None => None,
+        };
+        open.push(Equation { left, right, types });
     }
     let bindings = order
         .into_iter()
@@ -704,10 +831,36 @@ fn bind(
 enum Split {
     Clash,
     Open,
-    Pairs(Vec<(Value, Value)>),
+    Pairs(Vec<Equation>),
 }
 
-fn split(kernel: &mut Kernel, left: &Value, right: &Value) -> Result<Split, Refusal> {
+/// The equations of the pieces of two sides: `lefts` against `rights`, each
+/// pair with its types when both lists of types are known.
+fn pairs(
+    lefts: &[Value],
+    rights: &[Value],
+    types: Option<(Vec<Value>, Vec<Value>)>,
+) -> Vec<Equation> {
+    let mut types = types.map(|(of_left, of_right)| of_left.into_iter().zip(of_right));
+    lefts
+        .iter()
+        .zip(rights)
+        .map(|(left, right)| Equation {
+            left: left.clone(),
+            right: right.clone(),
+            types: types.as_mut().and_then(Iterator::next),
+        })
+        .collect()
+}
+
+/// `types` is the type of each side, when known; the pieces are then typed
+/// too.
+fn split(
+    kernel: &mut Kernel,
+    left: &Value,
+    right: &Value,
+    types: Option<&(Value, Value)>,
+) -> Result<Split, Refusal> {
     use ValueKind as V;
     let succ = kernel.signature.builtins().succ;
     let found = match (left.kind(), right.kind()) {
@@ -716,8 +869,18 @@ fn split(kernel: &mut Kernel, left: &Value, right: &Value) -> Result<Split, Refu
                 return Ok(Split::Clash);
             }
             match (fields_of(kernel, *one, a), fields_of(kernel, *other, b)) {
-                (Some(a), Some(b)) if a.len() == b.len() => {
-                    Split::Pairs(a.iter().cloned().zip(b.iter().cloned()).collect())
+                (Some(fa), Some(fb)) if fa.len() == fb.len() => {
+                    let typed = match types {
+                        Some(_) => match (
+                            field_types(kernel, *one, a)?,
+                            field_types(kernel, *other, b)?,
+                        ) {
+                            (Some(ta), Some(tb)) => Some((ta, tb)),
+                            _ => None,
+                        },
+                        None => None,
+                    };
+                    Split::Pairs(pairs(fa, fb, typed))
                 }
                 _ => Split::Open,
             }
@@ -741,18 +904,61 @@ fn split(kernel: &mut Kernel, left: &Value, right: &Value) -> Result<Split, Refu
                 return Ok(Split::Clash);
             }
             let less = Value::new(V::Nat(number - 1u32));
+            // Both predecessors are of the type of the field of `succ`.
+            let typed = match types {
+                Some(_) => field_types(kernel, *id, args)?
+                    .and_then(|list| list.into_iter().next())
+                    .map(|ty| (vec![ty.clone()], vec![ty])),
+                None => None,
+            };
             if matches!(left.kind(), V::Nat(_)) {
-                Split::Pairs(vec![(less, pred.clone())])
+                Split::Pairs(pairs(&[less], std::slice::from_ref(pred), typed))
             } else {
-                Split::Pairs(vec![(pred.clone(), less)])
+                Split::Pairs(pairs(std::slice::from_ref(pred), &[less], typed))
             }
         }
         (V::Tuple(a), V::Tuple(b)) if a.len() == b.len() => {
-            Split::Pairs(a.iter().cloned().zip(b.iter().cloned()).collect())
+            let typed = match types {
+                Some((left_ty, right_ty)) => {
+                    match (
+                        tuple_types(kernel, left_ty, a)?,
+                        tuple_types(kernel, right_ty, b)?,
+                    ) {
+                        (Some(ta), Some(tb)) => Some((ta, tb)),
+                        _ => None,
+                    }
+                }
+                None => None,
+            };
+            Split::Pairs(pairs(a, b, typed))
         }
         _ => Split::Open,
     };
     Ok(found)
+}
+
+/// The type of each field of the tuple `fields` of type `ty`, each read at
+/// the fields before it; `None` when `ty` is not a tuple type of that many
+/// fields.
+fn tuple_types(
+    kernel: &mut Kernel,
+    ty: &Value,
+    fields: &[Value],
+) -> Result<Option<Vec<Value>>, Refusal> {
+    let ty = whnf(kernel, ty)?;
+    let ValueKind::TupleTy(telescope, _) = ty.kind() else {
+        return Ok(None);
+    };
+    let list = binders(kernel, telescope, Origin::CHECKER)?;
+    if list.len() != fields.len() {
+        return Ok(None);
+    }
+    let mut types = Vec::with_capacity(list.len());
+    for (at, binder) in list.iter().enumerate() {
+        let before = fields.get(..at).unwrap_or(&[]);
+        types.push(eval::binder_type(kernel, telescope, binder, before)?);
+    }
+    Ok(Some(types))
 }
 
 /// The fields of a constructor applied to the parameters of its type and all

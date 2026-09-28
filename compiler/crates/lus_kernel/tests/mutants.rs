@@ -53,6 +53,10 @@ enum Mutation {
     DropPositive,
     MayNotEndFalse,
     DropHypothesisOfBranch,
+    /// A branch whose unification solved every equation given the `Eq` of
+    /// each index in place of the `Eq` of the scrutinee and its
+    /// constructor (`lang.md` 2.6).
+    IndexEquationsForSolved,
     SwapArgs,
     OtherBranchBody,
     OtherCertificate,
@@ -61,10 +65,13 @@ enum Mutation {
     OtherVar,
     MarkUp,
     TransparentToOpaque,
-    OpenEquationKept,
+    /// The two sides of a hypothesis of a branch swapped. A branch refines a
+    /// scrutinee that is a name to its constructor, and there the two sides
+    /// are one value, so it is the same equation.
+    EquationReversed,
 }
 
-const ALL: [Mutation; 18] = [
+const ALL: [Mutation; 19] = [
     Mutation::DropBranch,
     Mutation::DropCell,
     Mutation::OneToZero,
@@ -74,6 +81,7 @@ const ALL: [Mutation; 18] = [
     Mutation::DropPositive,
     Mutation::MayNotEndFalse,
     Mutation::DropHypothesisOfBranch,
+    Mutation::IndexEquationsForSolved,
     Mutation::SwapArgs,
     Mutation::OtherBranchBody,
     Mutation::OtherCertificate,
@@ -82,7 +90,7 @@ const ALL: [Mutation; 18] = [
     Mutation::OtherVar,
     Mutation::MarkUp,
     Mutation::TransparentToOpaque,
-    Mutation::OpenEquationKept,
+    Mutation::EquationReversed,
 ];
 
 impl Mutation {
@@ -96,7 +104,8 @@ impl Mutation {
             | Mutation::OpaqueToTransparent
             | Mutation::DropPositive
             | Mutation::MayNotEndFalse
-            | Mutation::DropHypothesisOfBranch => Class::MustRefuse,
+            | Mutation::DropHypothesisOfBranch
+            | Mutation::IndexEquationsForSolved => Class::MustRefuse,
             Mutation::SwapArgs
             | Mutation::OtherBranchBody
             | Mutation::OtherCertificate
@@ -105,7 +114,7 @@ impl Mutation {
             | Mutation::OtherVar
             | Mutation::MarkUp
             | Mutation::TransparentToOpaque
-            | Mutation::OpenEquationKept => Class::MayAccept,
+            | Mutation::EquationReversed => Class::MayAccept,
         }
     }
 
@@ -120,6 +129,7 @@ impl Mutation {
             Mutation::DropPositive => "drop a positive parameter",
             Mutation::MayNotEndFalse => "an unbounded loop said to end",
             Mutation::DropHypothesisOfBranch => "drop a hypothesis of a branch",
+            Mutation::IndexEquationsForSolved => "a solved branch given its index equations",
             Mutation::SwapArgs => "swap two arguments",
             Mutation::OtherBranchBody => "another branch's body",
             Mutation::OtherCertificate => "another hole's certificate",
@@ -128,7 +138,7 @@ impl Mutation {
             Mutation::OtherVar => "another variable of the type",
             Mutation::MarkUp => "a mark upward",
             Mutation::TransparentToOpaque => "a transparent loop opaque",
-            Mutation::OpenEquationKept => "a branch's equation reversed",
+            Mutation::EquationReversed => "a branch's equation reversed",
         }
     }
 }
@@ -193,6 +203,7 @@ enum Make {
     DropHypothesis(usize),
     DropBranchHypothesis(usize, usize),
     SwapEquation(usize, usize),
+    IndexEquations(usize),
     NatSucc,
     Var(Ix),
 }
@@ -611,13 +622,17 @@ impl Finder<'_> {
                     }
                 }
                 for (at, branch) in store.branches(data.branches).iter().enumerate() {
+                    if index_parts(store, branch).is_some() {
+                        let make = Make::IndexEquations(at);
+                        self.node(Mutation::IndexEquationsForSolved, path, term, make);
+                    }
                     let hypotheses = store.telescope(branch.hypotheses).unwrap_or(&[]);
                     for (number, hypothesis) in hypotheses.iter().enumerate() {
                         let make = Make::DropBranchHypothesis(at, number);
                         self.node(Mutation::DropHypothesisOfBranch, path, term, make);
                         if equation(store, hypothesis.ty).is_some() {
                             let make = Make::SwapEquation(at, number);
-                            self.node(Mutation::OpenEquationKept, path, term, make);
+                            self.node(Mutation::EquationReversed, path, term, make);
                         }
                     }
                 }
@@ -877,6 +892,194 @@ fn equation(store: &TermStore, ty: TermId) -> Option<(TermId, [TermId; 3])> {
     }
 }
 
+/// What the index equations of a branch are made of: a constructor branch
+/// whose one hypothesis is `Eq(T(params, indices), e, .C(fields))`, as a
+/// branch whose unification solved every equation has it, on a type with at
+/// least one index. Every term is one the walk below can move, with no
+/// binder in it.
+struct IndexParts {
+    /// The one hypothesis.
+    binder: Binder,
+    /// The head of its `Eq`.
+    head: TermId,
+    /// The parameters of `T`, in the scope of the hypothesis.
+    params: Vec<TermId>,
+    /// The indices of `T`, in the scope of the hypothesis.
+    indices: Vec<TermId>,
+    /// The type of each index, under the parameters and the indices before
+    /// it.
+    types: Vec<TermId>,
+    /// The result indices of the constructor, under the parameters and its
+    /// fields.
+    results: Vec<TermId>,
+    /// How many fields the constructor has.
+    fields: u32,
+}
+
+fn index_parts(store: &TermStore, branch: &lus_core::term::BranchData) -> Option<IndexParts> {
+    let ctor = branch.ctor?;
+    let [binder] = store.telescope(branch.hypotheses)? else {
+        return None;
+    };
+    let (head, [ty, _, _]) = equation(store, binder.ty)?;
+    let Term::App(former, args) = store.term(ty)? else {
+        return None;
+    };
+    let Term::TypeCon(type_con) = store.term(former)? else {
+        return None;
+    };
+    let args = store.terms(args).to_vec();
+    let parts = SIGNATURE.with(|signature| {
+        let signature = signature.borrow();
+        let signature = signature.as_ref()?;
+        let decl = signature.type_con(type_con)?;
+        let params = store.telescope_len(decl.params) as usize;
+        let index_binders = store.telescope(decl.indices)?;
+        let ctor_decl = signature.ctor(ctor)?;
+        let results = store.terms(ctor_decl.result_indices).to_vec();
+        let fits = !index_binders.is_empty()
+            && args.len() == params + index_binders.len()
+            && ctor_decl.type_con == type_con
+            && results.len() == index_binders.len();
+        fits.then(|| IndexParts {
+            binder: *binder,
+            head,
+            params: args[..params].to_vec(),
+            indices: args[params..].to_vec(),
+            types: index_binders.iter().map(|binder| binder.ty).collect(),
+            results,
+            fields: store.telescope_len(ctor_decl.fields),
+        })
+    })?;
+    let every = [&parts.params, &parts.indices, &parts.types, &parts.results];
+    every
+        .iter()
+        .all(|list| list.iter().all(|term| movable(store, *term)))
+        .then_some(parts)
+}
+
+/// True when `term` is made of variables, applications, tuples and parts
+/// with no variable, so that [`moved`] can read it in another scope.
+fn movable(store: &TermStore, term: TermId) -> bool {
+    match store.term(term) {
+        Some(Term::Var(_) | Term::Global(_) | Term::TypeCon(_) | Term::Ctor(_))
+        | Some(Term::Nat(_) | Term::U64(_) | Term::Str(_) | Term::Sort(..)) => true,
+        Some(Term::App(head, args)) => {
+            movable(store, head) && store.terms(args).iter().all(|arg| movable(store, *arg))
+        }
+        Some(Term::Tuple(ty, fields)) => {
+            movable(store, ty)
+                && store
+                    .terms(fields)
+                    .iter()
+                    .all(|field| movable(store, *field))
+        }
+        _ => false,
+    }
+}
+
+/// `term`, a [`movable`] term under exactly `env.len()` binders, with the
+/// variable of each binder replaced by the term `env` gives it, the last one
+/// for the innermost.
+fn moved(store: &mut TermStore, term: TermId, env: &[TermId]) -> Option<TermId> {
+    let origin = store.origin(term)?;
+    let node = store.term(term)?;
+    let made = match node {
+        Term::Var(ix) => return env.len().checked_sub(ix.0 as usize + 1).map(|at| env[at]),
+        Term::App(head, args) => {
+            let head = moved(store, head, env)?;
+            let list = store.terms(args).to_vec();
+            let list: Vec<TermId> = list
+                .into_iter()
+                .map(|arg| moved(store, arg, env))
+                .collect::<Option<_>>()?;
+            Term::App(head, store.add_terms(&list))
+        }
+        Term::Tuple(ty, fields) => {
+            let ty = moved(store, ty, env)?;
+            let list = store.terms(fields).to_vec();
+            let list: Vec<TermId> = list
+                .into_iter()
+                .map(|field| moved(store, field, env))
+                .collect::<Option<_>>()?;
+            Term::Tuple(ty, store.add_terms(&list))
+        }
+        _ => return movable(store, term).then_some(term),
+    };
+    Some(store.add(made, origin))
+}
+
+/// `term`, a [`movable`] term of the scope of the hypothesis, read under
+/// `by` more binders.
+fn shifted(store: &mut TermStore, term: TermId, by: u32, depth: u32) -> Option<TermId> {
+    let env: Vec<TermId> = (0..depth)
+        .rev()
+        .map(|ix| store.add(Term::Var(Ix(ix + by)), lus_core::ids::Origin::CHECKER))
+        .collect();
+    moved(store, term, &env)
+}
+
+/// The `Eq` of each index of the branch of `parts`, read under `by` more
+/// binders than its hypothesis: `Eq(I, index, result)`, with `I` the type
+/// of the index at the indices of `T` before it.
+fn index_equations(
+    store: &mut TermStore,
+    parts: &IndexParts,
+    by: u32,
+    origin: lus_core::ids::Origin,
+) -> Option<Vec<TermId>> {
+    let depth = parts
+        .params
+        .iter()
+        .chain(&parts.indices)
+        .map(|term| free_depth(store, *term))
+        .max()
+        .unwrap_or(0);
+    let mut params = Vec::with_capacity(parts.params.len());
+    for &param in &parts.params {
+        params.push(shifted(store, param, by, depth)?);
+    }
+    let mut indices = Vec::with_capacity(parts.indices.len());
+    for &index in &parts.indices {
+        indices.push(shifted(store, index, by, depth)?);
+    }
+    let fields: Vec<TermId> = (0..parts.fields)
+        .rev()
+        .map(|ix| store.add(Term::Var(Ix(ix + by)), origin))
+        .collect();
+    let mut out = Vec::with_capacity(parts.results.len());
+    for (number, (&ty, &result)) in parts.types.iter().zip(&parts.results).enumerate() {
+        let mut env = params.clone();
+        env.extend_from_slice(&indices[..number]);
+        let ty = moved(store, ty, &env)?;
+        let mut env = params.clone();
+        env.extend_from_slice(&fields);
+        let result = moved(store, result, &env)?;
+        let args = store.add_terms(&[ty, indices[number], result]);
+        out.push(store.add(Term::App(parts.head, args), origin));
+    }
+    Some(out)
+}
+
+/// One more than the largest variable free in a [`movable`] term, so that a
+/// walk that replaces every variable below it misses none.
+fn free_depth(store: &TermStore, term: TermId) -> u32 {
+    match store.term(term) {
+        Some(Term::Var(ix)) => ix.0 + 1,
+        Some(Term::App(head, args)) => store
+            .terms(args)
+            .iter()
+            .map(|arg| free_depth(store, *arg))
+            .fold(free_depth(store, head), u32::max),
+        Some(Term::Tuple(ty, fields)) => store
+            .terms(fields)
+            .iter()
+            .map(|field| free_depth(store, *field))
+            .fold(free_depth(store, ty), u32::max),
+        _ => 0,
+    }
+}
+
 // ---- making a mutant ------------------------------------------------------------
 
 /// A copy of a node with one part replaced, added to the store. A new `let`
@@ -1048,6 +1251,27 @@ fn made(store: &mut TermStore, info: &mut CheckInfo, at: TermId, make: Make) -> 
             };
             let swapped = store.add_terms(&[ty, right, left]);
             binders[number].ty = store.add(Term::App(head, swapped), origin);
+            branches[at].hypotheses = store.add_telescope(&binders);
+            data.branches = store.add_branches(&branches);
+            Term::Match(store.add_match(data))
+        }
+        (Term::Match(id), Make::IndexEquations(at)) => {
+            let mut data = store.match_data(id).unwrap_or_else(|| panic!("no match"));
+            let mut branches = store.branches(data.branches).to_vec();
+            let Some(parts) = index_parts(store, &branches[at]) else {
+                panic!("the branch has no index equations");
+            };
+            // Each equation stands under the ones before it.
+            let mut binders = Vec::with_capacity(parts.results.len());
+            for number in 0..parts.results.len() {
+                let Some(list) = index_equations(store, &parts, number as u32, origin) else {
+                    panic!("the index equations cannot be made");
+                };
+                binders.push(Binder {
+                    ty: list[number],
+                    ..parts.binder
+                });
+            }
             branches[at].hypotheses = store.add_telescope(&binders);
             data.branches = store.add_branches(&branches);
             Term::Match(store.add_match(data))
@@ -1260,10 +1484,44 @@ fn every_mutant_that_breaks_a_rule_is_refused() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The mutants of the hypotheses of the branches of `global`, the one
+/// global of the fixture's program, each with the verdict of the kernel.
+fn hypothesis_mutants(fx: &fixture::Fx, global: GlobalId) -> Vec<(Mutation, Verdict)> {
+    let info = fx.info();
+    assert_eq!(fx.run(&info), Ok(()));
+    let globals: Vec<GlobalId> = (0..fx.b.signature.global_count())
+        .map(GlobalId::new)
+        .collect();
+    let program = Program {
+        store: fx.b.store.clone(),
+        signature: fx.b.signature.clone(),
+        info,
+        globals,
+        targets: vec![global],
+        formers: Vec::new(),
+    };
+    SIGNATURE.with(|slot| *slot.borrow_mut() = Some(program.signature.clone()));
+    let mut store = program.store.clone();
+    let mut out = Vec::new();
+    for mutant in mutants(&program) {
+        if matches!(
+            mutant.mutation,
+            Mutation::DropHypothesisOfBranch
+                | Mutation::EquationReversed
+                | Mutation::IndexEquationsForSolved
+        ) {
+            out.push((mutant.mutation, judge(&program, &mut store, &mutant)));
+        }
+    }
+    out
+}
+
 /// `function (n: Nat, k: Nat) -> Nat { match n { zero => k, succ(p) => p }
 /// }`, each branch with its hypothesis, as a program of its own: every
-/// hypothesis dropped is refused, and every equation read the other way is
-/// judged.
+/// hypothesis dropped is refused. An equation read the other way is
+/// accepted as the same program: the branch refines `n` to its constructor,
+/// so both sides are one value there. `Nat` has no index, so no branch has
+/// index equations.
 #[test]
 fn the_hypotheses_of_a_branch_are_mutated() {
     let mut fx = fixture::Fx::new();
@@ -1284,35 +1542,76 @@ fn the_hypotheses_of_a_branch_are_mutated() {
     let matched = fx.with_eq(matched, nat);
     let value = fx.b.lam(&[n, k], matched);
     let global = fx.define("f", ty, value, true);
-    let info = fx.info();
-    assert_eq!(fx.run(&info), Ok(()));
-    let globals: Vec<GlobalId> = (0..fx.b.signature.global_count())
-        .map(GlobalId::new)
-        .collect();
-    let program = Program {
-        store: fx.b.store.clone(),
-        signature: fx.b.signature.clone(),
-        info,
-        globals,
-        targets: vec![global],
-        formers: Vec::new(),
-    };
-    SIGNATURE.with(|slot| *slot.borrow_mut() = Some(program.signature.clone()));
-    let mut store = program.store.clone();
-    let mut dropped = 0;
-    let mut swapped = 0;
-    for mutant in mutants(&program) {
-        match mutant.mutation {
-            Mutation::DropHypothesisOfBranch => {
-                dropped += 1;
-                assert_eq!(judge(&program, &mut store, &mutant), Verdict::Refused);
-            }
-            Mutation::OpenEquationKept => {
-                swapped += 1;
-                let _ = judge(&program, &mut store, &mutant);
-            }
-            _ => {}
-        }
-    }
-    assert_eq!((dropped, swapped), (2, 2));
+    let found = hypothesis_mutants(&fx, global);
+    let expected = vec![
+        (Mutation::DropHypothesisOfBranch, Verdict::Refused),
+        (Mutation::EquationReversed, Verdict::Convertible),
+        (Mutation::DropHypothesisOfBranch, Verdict::Refused),
+        (Mutation::EquationReversed, Verdict::Convertible),
+    ];
+    assert_eq!(found, expected);
+}
+
+/// `Count = type Count(n: Nat) { at_zero: Count(zero); at_succ(k: Nat):
+/// Count(succ(k)); }` and `function (n: Nat, c: Count(n)) -> Nat { match c
+/// { at_zero => zero, at_succ(k) => k } }`. Each branch solves `n`, so its
+/// hypothesis is `Eq(Count(zero), c, at_zero)` or `Eq(Count(succ(k)), c,
+/// at_succ(k))`, the type read under what it solved. Given the `Eq` of its
+/// index in place of that one, it is refused (`lang.md` 2.6).
+#[test]
+fn a_solved_branch_given_its_index_equations_is_refused() {
+    let mut fx = fixture::Fx::new();
+    let nat = fx.nat_ty();
+    let n = fx.erased("n", nat);
+    let count = fx.b.declare_type("Count", &[], &[n]);
+    let zero = fx.ctor(fx.zero);
+    let at_zero = fx.b.declare_ctor(count, "at_zero", &[], &[zero]);
+    let k = fx.erased("k", nat);
+    let k_var = fx.var(0);
+    let succ_k = fx.succ_of(k_var);
+    let at_succ = fx.b.declare_ctor(count, "at_succ", &[k], &[succ_k]);
+    let n_in_c = fx.var(0);
+    let c_ty = fx.type_app(count, &[n_in_c]);
+    let c = fx.erased("c", c_ty);
+    let ty = fx.b.pi(&[n, c], nat);
+    // `at_zero` under [n, c, same], `at_succ` under [n, c, k, same].
+    let zero_body = fx.ctor(fx.zero);
+    let k_body = fx.var(1);
+    let scrutinee = fx.var(0);
+    let matched = fx.b.match_on(
+        scrutinee,
+        count,
+        nat,
+        &[(at_zero, zero_body), (at_succ, k_body)],
+    );
+    // The type of the scrutinee in each branch is read under what the
+    // branch solved: `Count(zero)`, `Count(succ(k))`.
+    let zero = fx.ctor(fx.zero);
+    let count_zero = fx.type_app(count, &[zero]);
+    let c_in_zero = fx.var(0);
+    let taken = fx.ctor(at_zero);
+    let own = fx.eq_of(count_zero, c_in_zero, taken);
+    let own = fx.erased("same", own);
+    let matched = fx.b.with_hypotheses(matched, 0, &[own]);
+    let k_in_succ = fx.var(0);
+    let succ_k = fx.succ_of(k_in_succ);
+    let count_succ = fx.type_app(count, &[succ_k]);
+    let c_in_succ = fx.var(1);
+    let k_in_succ = fx.var(0);
+    let taken = fx.ctor_app(at_succ, &[k_in_succ]);
+    let own = fx.eq_of(count_succ, c_in_succ, taken);
+    let own = fx.erased("same", own);
+    let matched = fx.b.with_hypotheses(matched, 1, &[own]);
+    let value = fx.b.lam(&[n, c], matched);
+    let global = fx.define("f", ty, value, true);
+    let found = hypothesis_mutants(&fx, global);
+    let expected = vec![
+        (Mutation::IndexEquationsForSolved, Verdict::Refused),
+        (Mutation::DropHypothesisOfBranch, Verdict::Refused),
+        (Mutation::EquationReversed, Verdict::Convertible),
+        (Mutation::IndexEquationsForSolved, Verdict::Refused),
+        (Mutation::DropHypothesisOfBranch, Verdict::Refused),
+        (Mutation::EquationReversed, Verdict::Convertible),
+    ];
+    assert_eq!(found, expected);
 }

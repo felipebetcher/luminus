@@ -843,6 +843,13 @@ impl Rules<'_> {
             }
             // A loop with no state runs where it is written, bare.
             Term::Fix(id) => self.walk_fix(term, id, tail, 0),
+            // A decided hole is erased and runs nothing (`lang.md` 3.1): its
+            // goal restates the types of the locals it stood under, a
+            // hypothesis of a branch among them, and each of those is walked
+            // where it is bound. A call there, `self(k)` read out of the
+            // hypothesis of a `match` on `self(k)`, is no call of the
+            // recursion (2.8).
+            Term::Decided(_) => Ok(()),
             _ => {
                 let parts = parts(self.store, self.signature, node).ok_or(malformed)?;
                 self.walk_parts(&parts, tail)
@@ -1267,6 +1274,9 @@ impl<'w> Pieces<'w> {
                 }
                 Ok(())
             }
+            // The goal of a decided hole holds no call of the recursion, as
+            // `Rules` reads it.
+            Term::Decided(_) => Ok(()),
             _ => {
                 let parts = parts(self.store, self.signature, node).ok_or(malformed)?;
                 let base = self.kinds.len();

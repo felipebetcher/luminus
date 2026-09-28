@@ -787,8 +787,19 @@ fn a_hole_applied_in_a_branch_is_checked_with_the_refinements_of_the_branch() {
 /// `h` alone, which a model satisfies, and the certificate ends at fact 0,
 /// which is no negative constant.
 fn refuted_branch(both: bool) -> (Arith, GlobalId) {
+    refuted_branch_of(both, false)
+}
+
+/// [`refuted_branch`], the hole of `Void = type Void { }` in the place of
+/// `Empty` when `void` is true.
+fn refuted_branch_of(both: bool, void: bool) -> (Arith, GlobalId) {
     let mut ar = arith();
     let fx = &mut ar.fx;
+    let empty = if void {
+        fx.b.declare_type("Void", &[], &[])
+    } else {
+        fx.empty
+    };
     let nat = fx.nat_ty();
     let x = fx.many("x", nat);
     let f_ty = fx.b.pi(&[x], nat);
@@ -818,8 +829,8 @@ fn refuted_branch(both: bool) -> (Arith, GlobalId) {
     let h = fx.erased("h", open);
     let after = fx.eq_of(nat, zero, one);
     let same = fx.erased("same", after);
-    let empty = fx.b.type_con(fx.empty);
-    let goal = fx.b.pi(&[k, t, c, h, same], empty);
+    let empty_ty = fx.b.type_con(empty);
+    let goal = fx.b.pi(&[k, t, c, h, same], empty_ty);
     let (hypotheses, end) = if both {
         (vec![fx.var(1), fx.var(0)], 2)
     } else {
@@ -831,7 +842,7 @@ fn refuted_branch(both: bool) -> (Arith, GlobalId) {
     let args: Vec<TermId> = (0..5u32).rev().map(|ix| fx.var(ix)).collect();
     let absurd = fx.b.app(hole, &args);
     let branch =
-        fx.b.match_full(absurd, Some(fx.empty), "absurd", nat, &[], None);
+        fx.b.match_full(absurd, Some(empty), "absurd", nat, &[], None);
     let scrutinee = fx.var(0);
     let body = fx.b.match_on(scrutinee, two, nat, &[(mk, branch)]);
     let body = fx.b.with_hypotheses(body, 0, &[h, same]);
@@ -850,6 +861,14 @@ fn a_hole_of_empty_is_decided_from_the_hypotheses_alone() {
 #[test]
 fn a_certificate_of_empty_that_does_not_refute_the_hypotheses_is_refused() {
     let (ar, global) = refuted_branch(false);
+    ar.refused(global, Why::Evidence);
+}
+
+#[test]
+fn another_type_with_no_constructor_is_not_the_goal_empty() {
+    // `Empty` of the prelude alone is decided from the hypotheses (`lang.md`
+    // 3.1): the same certificate on a hole of `Void` proves nothing.
+    let (ar, global) = refuted_branch_of(true, true);
     ar.refused(global, Why::Evidence);
 }
 
@@ -1075,4 +1094,25 @@ pub subs = function (a: Nat, b: Nat, c: Nat, e: Nat, x: u64) -> u64 {
 };
 ";
     assert_eq!(through_the_checker("reuse", text), Ok(()));
+}
+
+#[test]
+fn a_hole_under_a_match_on_a_recursive_call_is_checked() {
+    // The hole reads the hypothesis `Eq(Nat, self(k), .Succ(j))` of its
+    // branch; the call there is no call of the recursion (`lang.md` 2.6,
+    // 2.8).
+    let text = "\
+g = function (n: Nat) -> Nat {
+    match n {
+        .Zero { 0 }
+        .Succ(k) {
+            match self(k) {
+                .Zero { 1 }
+                .Succ(j) { fact: Lt(j, add(j, 1)) = _; j }
+            }
+        }
+    }
+};
+";
+    assert_eq!(through_the_checker("hole-under-self", text), Ok(()));
 }

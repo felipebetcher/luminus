@@ -47,11 +47,6 @@ const WAITS: &[(&str, &str)] = &[];
 /// The cases of `ok/` and of `fail/` skipped until the compiler builds what
 /// they need, by the name of their folder, under what they wait for.
 const LATER: &[&str] = &[
-    // waits for the kernel to drop a later index equation of two types (lang.md 2.6)
-    "a_later_index_whose_type_names_a_stuck_one",
-    // waits for the ending check to read the hypotheses of a branch under a match on a
-    // recursive call
-    "a_hole_under_a_match_on_a_recursive_call",
     // waits for places, literals and allocation, and for lends (lang.md 2.10):
     // `std.memory` is refused
     "no_size_of_an_axiom_type",

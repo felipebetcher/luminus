@@ -89,6 +89,90 @@ fn double(p: &mut Prelude, arg: u32, at: Origin) -> GlobalId {
     id
 }
 
+// ---- hypotheses of a branch and decided holes -------------------------------------
+
+/// `Same = type Same(a: Nat, b: Nat) { }`, a type a hypothesis can be of: the
+/// rules of recursion read no type.
+fn same_type(p: &mut Prelude) -> TypeConId {
+    let a = p.b.erased("a", p.nat_ty);
+    let b = p.b.erased("b", p.nat_ty);
+    p.b.declare_type("Same", &[], &[a, b])
+}
+
+/// `hidden = function (n: Nat) -> Nat { match n { zero => zero, succ(m) =>
+/// m } }`, where the `succ` branch has the hypothesis `Same(hidden(arg),
+/// succ(m))`, the call made under `[n, m]` at `at`. The body calls nothing.
+fn hidden(p: &mut Prelude, arg: u32, at: Origin) -> GlobalId {
+    let same = same_type(p);
+    let id = declare(p, "hidden");
+    let body = by_cases(p, |p| p.b.var(1));
+    let head = p.b.global(id);
+    let arg = p.b.var(arg);
+    let range = p.b.store.add_terms(&[arg]);
+    let call = p.b.add_at(Term::App(head, range), at);
+    let m = p.b.var(0);
+    let succ_m = p.successor(m);
+    let former = p.b.type_con(same);
+    let ty = p.b.app(former, &[call, succ_m]);
+    let hypothesis = p.b.erased("h", ty);
+    let body = match p.b.store.term(body) {
+        Some(Term::Lam(binders, inner)) => {
+            let inner = p.b.with_hypotheses(inner, 1, &[hypothesis]);
+            p.b.add(Term::Lam(binders, inner))
+        }
+        _ => panic!("by_cases makes a function"),
+    };
+    let _ = p.b.signature.set_global_body(id, body);
+    id
+}
+
+#[test]
+fn a_call_on_the_parameter_in_a_hypothesis_of_a_branch_is_refused() {
+    // A hypothesis of a branch is walked like any type (`lang.md` 2.6, 2.8).
+    let mut p = Prelude::new(false);
+    let id = hidden(&mut p, 1, Origin(4));
+    let refused = check(&p, &Table::default(), &[id], id);
+    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(origin(refused), Some(Origin(4)));
+}
+
+#[test]
+fn a_call_on_a_piece_in_a_hypothesis_of_a_branch_passes() {
+    let mut p = Prelude::new(false);
+    let id = hidden(&mut p, 0, Origin(4));
+    assert_eq!(check(&p, &Table::default(), &[id], id), Ok(()));
+}
+
+/// `seen = function (n: Nat) -> Nat { match n { zero => zero, succ(m) =>
+/// hole(n, m) } }`, where the goal of the hole is `function (n: Nat, k: Nat)
+/// -> Same(seen(k), zero)`: the shape of a hole under a `match` on
+/// `self(k)`, whose goal restates the hypothesis of the branch. The hole is
+/// erased, so the call in its goal is no call of the recursion, whatever it
+/// passes (`lang.md` 2.8, 3.1).
+#[test]
+fn a_call_in_the_goal_of_a_decided_hole_is_no_recursive_call() {
+    let mut p = Prelude::new(false);
+    let same = same_type(&mut p);
+    let id = declare(&mut p, "seen");
+    let body = by_cases(&mut p, |p| {
+        // The goal stands under [n, k].
+        let k = p.b.var(0);
+        let call = p.call(id, &[k]);
+        let zero = p.b.ctor(p.zero);
+        let former = p.b.type_con(same);
+        let fact = p.b.app(former, &[call, zero]);
+        let n = p.b.binder(Mark::Many, "n", p.nat_ty);
+        let k = p.b.binder(Mark::Many, "k", p.nat_ty);
+        let goal = p.b.pi(&[n, k], fact);
+        let hole = p.b.decided(goal);
+        let n = p.b.var(1);
+        let m = p.b.var(0);
+        p.b.app(hole, &[n, m])
+    });
+    let _ = p.b.signature.set_global_body(id, body);
+    assert_eq!(check(&p, &Table::default(), &[id], id), Ok(()));
+}
+
 // ---- recursion of globals ------------------------------------------------------
 
 #[test]
