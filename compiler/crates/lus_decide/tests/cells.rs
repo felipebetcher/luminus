@@ -1,0 +1,1788 @@
+//! The steps of the contents (`lang.md` 3.1, "Contents").
+//!
+//! Every test is written against a small signature that declares what the
+//! steps read: `Nat`, `Le`, `Lt`, `Not`, `Eq` with `sym`, `trans` and `cong`,
+//! `List` and `Cell`, the functions of the prelude over them, and the sixteen
+//! lemmas. The functions and the lemmas are declared and not defined, as the
+//! steps only ever read their calls and apply the lemmas. Each proof term a
+//! step builds is typed by the core and compared with the equation it has to
+//! prove.
+
+use lus_core::check::typing::{Locals, type_of};
+use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
+use lus_core::error::CoreError;
+use lus_core::eval::{Cx, eval};
+use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_core::level::LevelGraph;
+use lus_core::quote::{QuoteMode, quote};
+use lus_core::testing::Builder;
+use lus_core::value::Value;
+use lus_decide::cells::{
+    CellNames, Lemma, MAX_SPLITS, Normal, Reach, Rule, Scope, Tree, full, full_cell, normalize,
+    proof_of, reach,
+};
+
+// ---- a small language of terms with names ----------------------------------------
+
+/// A term written with names, turned into de Bruijn indices by [`Sig::term`].
+#[derive(Clone)]
+enum E {
+    V(&'static str),
+    G(GlobalId, Vec<E>),
+    C(CtorId, Vec<E>),
+    T(TypeConId, Vec<E>),
+    Sort,
+    Pi(Vec<(&'static str, E)>, Box<E>),
+    Lam(Vec<(&'static str, E)>, Box<E>),
+}
+
+use E::{C, G, Sort, T, V};
+
+fn pi(binders: &[(&'static str, E)], result: E) -> E {
+    E::Pi(binders.to_vec(), Box::new(result))
+}
+
+fn lam(binders: &[(&'static str, E)], body: E) -> E {
+    E::Lam(binders.to_vec(), Box::new(body))
+}
+
+/// Binders written with names.
+type Telescope = Vec<(&'static str, E)>;
+
+/// The value, or a test that fails saying what the core said.
+fn ok<X>(result: Result<X, CoreError>) -> X {
+    match result {
+        Ok(value) => value,
+        Err(error) => panic!("the core said: {error}"),
+    }
+}
+
+/// The signature every test reads, with the ids of what it declares.
+struct Sig {
+    b: Builder,
+    nat: TypeConId,
+    le: TypeConId,
+    add: GlobalId,
+    sub: GlobalId,
+    lt: GlobalId,
+    not: GlobalId,
+    eq: TypeConId,
+    list: TypeConId,
+    cell: TypeConId,
+    uninit: CtorId,
+    init: CtorId,
+    length: GlobalId,
+    append: GlobalId,
+    replicate: GlobalId,
+    take: GlobalId,
+    drop: GlobalId,
+    set_nth: GlobalId,
+    nth: GlobalId,
+    cells: GlobalId,
+    cell_at: GlobalId,
+    update: GlobalId,
+}
+
+impl Sig {
+    fn term(&mut self, names: &mut Vec<&'static str>, e: &E) -> TermId {
+        match e {
+            V(name) => {
+                let at = names
+                    .iter()
+                    .rposition(|n| n == name)
+                    .unwrap_or_else(|| panic!("no binder {name}"));
+                let ix = names.len() - 1 - at;
+                self.b.var(u32::try_from(ix).unwrap_or(0))
+            }
+            G(id, args) => {
+                let head = self.b.global(*id);
+                self.applied(names, head, args)
+            }
+            C(id, args) => {
+                let head = self.b.ctor(*id);
+                self.applied(names, head, args)
+            }
+            T(id, args) => {
+                let head = self.b.type_con(*id);
+                self.applied(names, head, args)
+            }
+            Sort => self.b.sort(),
+            E::Pi(binders, result) | E::Lam(binders, result) => {
+                let depth = names.len();
+                let mut made = Vec::new();
+                for (name, ty) in binders {
+                    let ty = self.term(names, ty);
+                    made.push(self.b.binder(Mark::Many, name, ty));
+                    names.push(name);
+                }
+                let body = self.term(names, result);
+                names.truncate(depth);
+                if matches!(e, E::Pi(..)) {
+                    self.b.pi(&made, body)
+                } else {
+                    self.b.lam(&made, body)
+                }
+            }
+        }
+    }
+
+    fn applied(&mut self, names: &mut Vec<&'static str>, head: TermId, args: &[E]) -> TermId {
+        if args.is_empty() {
+            return head;
+        }
+        let args: Vec<TermId> = args.iter().map(|arg| self.term(names, arg)).collect();
+        self.b.app(head, &args)
+    }
+
+    fn closed(&mut self, e: &E) -> TermId {
+        self.term(&mut Vec::new(), e)
+    }
+
+    fn declare(&mut self, name: &str, ty: E) -> GlobalId {
+        let ty = self.closed(&ty);
+        self.b.declare(name, ty)
+    }
+
+    fn new() -> Sig {
+        let mut b = Builder::new();
+        let nat = b.declare_type("Nat", &[], &[]);
+        let nat_ty = b.type_con(nat);
+        let zero = b.declare_ctor(nat, "Zero", &[], &[]);
+        let pred = b.binder(Mark::Many, "pred", nat_ty);
+        let succ = b.declare_ctor(nat, "Succ", &[pred], &[]);
+        let empty = b.declare_type("Empty", &[], &[]);
+        let m = b.binder(Mark::Many, "m", nat_ty);
+        let n = b.binder(Mark::Many, "n", nat_ty);
+        let le = b.declare_type("Le", &[m, n], &[]);
+        let sort = b.sort();
+        let t_param = b.erased("T", sort);
+        let t_var = b.var(0);
+        let left = b.binder(Mark::Many, "left", t_var);
+        let t_var = b.var(1);
+        let right = b.binder(Mark::Many, "right", t_var);
+        let eq = b.declare_type("Eq", &[t_param, left], &[right]);
+        let left_var = b.var(0);
+        b.declare_ctor(eq, "Refl", &[], &[left_var]);
+        let sort = b.sort();
+        let t_param = b.erased("T", sort);
+        let list = b.declare_type("List", &[t_param], &[]);
+        b.declare_ctor(list, "Nil", &[], &[]);
+        let t_var = b.var(0);
+        let head = b.binder(Mark::Many, "head", t_var);
+        let list_head = b.type_con(list);
+        let t_var = b.var(1);
+        let list_t = b.app(list_head, &[t_var]);
+        let tail = b.binder(Mark::Many, "tail", list_t);
+        b.declare_ctor(list, "Cons", &[head, tail], &[]);
+        let sort = b.sort();
+        let t_param = b.erased("T", sort);
+        let cell = b.declare_type("Cell", &[t_param], &[]);
+        let uninit = b.declare_ctor(cell, "Uninit", &[], &[]);
+        let t_var = b.var(0);
+        let value = b.binder(Mark::Many, "value", t_var);
+        let init = b.declare_ctor(cell, "Init", &[value], &[]);
+
+        let mut s = Sig {
+            b,
+            nat,
+            le,
+            add: GlobalId::new(0),
+            sub: GlobalId::new(0),
+            lt: GlobalId::new(0),
+            not: GlobalId::new(0),
+            eq,
+            list,
+            cell,
+            uninit,
+            init,
+            length: GlobalId::new(0),
+            append: GlobalId::new(0),
+            replicate: GlobalId::new(0),
+            take: GlobalId::new(0),
+            drop: GlobalId::new(0),
+            set_nth: GlobalId::new(0),
+            nth: GlobalId::new(0),
+            cells: GlobalId::new(0),
+            cell_at: GlobalId::new(0),
+            update: GlobalId::new(0),
+        };
+        let natt = || T(nat, vec![]);
+        s.add = s.declare("add", pi(&[("a", natt()), ("b", natt())], natt()));
+        s.sub = s.declare("sub", pi(&[("a", natt()), ("b", natt())], natt()));
+        let lt_ty = s.closed(&pi(&[("m", natt()), ("n", natt())], Sort));
+        let lt_body = s.closed(&lam(
+            &[("m", natt()), ("n", natt())],
+            T(le, vec![C(succ, vec![V("m")]), V("n")]),
+        ));
+        s.lt = s.b.define("Lt", lt_ty, lt_body);
+        let not_ty = s.closed(&pi(&[("P", Sort)], Sort));
+        let not_body = s.closed(&lam(
+            &[("P", Sort)],
+            pi(&[("proof", V("P"))], T(empty, vec![])),
+        ));
+        s.not = s.b.define("Not", not_ty, not_body);
+        let eqt = |t: E, a: E, b: E| T(eq, vec![t, a, b]);
+        let sym = s.declare(
+            "sym",
+            pi(
+                &[
+                    ("T", Sort),
+                    ("a", V("T")),
+                    ("b", V("T")),
+                    ("e", eqt(V("T"), V("a"), V("b"))),
+                ],
+                eqt(V("T"), V("b"), V("a")),
+            ),
+        );
+        let trans = s.declare(
+            "trans",
+            pi(
+                &[
+                    ("T", Sort),
+                    ("a", V("T")),
+                    ("b", V("T")),
+                    ("c", V("T")),
+                    ("ab", eqt(V("T"), V("a"), V("b"))),
+                    ("bc", eqt(V("T"), V("b"), V("c"))),
+                ],
+                eqt(V("T"), V("a"), V("c")),
+            ),
+        );
+        let cong_ty = {
+            // cong(A, B, f: function (x: A) -> B, a, b, eq: Eq(A, a, b)) -> Eq(B, f(a), f(b))
+            let mut names: Vec<&'static str> = Vec::new();
+            let mut made = Vec::new();
+            for (name, ty) in [
+                ("A", Sort),
+                ("B", Sort),
+                ("f", pi(&[("x", V("A"))], V("B"))),
+                ("a", V("A")),
+                ("b", V("A")),
+                ("eq", eqt(V("A"), V("a"), V("b"))),
+            ] {
+                let ty = s.term(&mut names, &ty);
+                made.push(s.b.binder(Mark::Many, name, ty));
+                names.push(name);
+            }
+            let b_ty = s.term(&mut names, &V("B"));
+            let f = s.term(&mut names, &V("f"));
+            let a = s.term(&mut names, &V("a"));
+            let fa = s.b.app(f, &[a]);
+            let f = s.term(&mut names, &V("f"));
+            let bb = s.term(&mut names, &V("b"));
+            let fb = s.b.app(f, &[bb]);
+            let eq_head = s.b.type_con(eq);
+            let result = s.b.app(eq_head, &[b_ty, fa, fb]);
+            s.b.pi(&made, result)
+        };
+        let cong = s.b.declare("cong", cong_ty);
+
+        let listt = |t: E| T(list, vec![t]);
+        let cellt = |t: E| T(cell, vec![t]);
+        let cellst = |t: E| listt(cellt(t));
+        s.length = s.declare(
+            "length",
+            pi(&[("T", Sort), ("items", listt(V("T")))], natt()),
+        );
+        s.append = s.declare(
+            "append",
+            pi(
+                &[
+                    ("T", Sort),
+                    ("left", listt(V("T"))),
+                    ("right", listt(V("T"))),
+                ],
+                listt(V("T")),
+            ),
+        );
+        s.replicate = s.declare(
+            "replicate",
+            pi(
+                &[("T", Sort), ("count", natt()), ("item", V("T"))],
+                listt(V("T")),
+            ),
+        );
+        s.take = s.declare(
+            "take",
+            pi(
+                &[("T", Sort), ("count", natt()), ("items", listt(V("T")))],
+                listt(V("T")),
+            ),
+        );
+        s.drop = s.declare(
+            "drop",
+            pi(
+                &[("T", Sort), ("count", natt()), ("items", listt(V("T")))],
+                listt(V("T")),
+            ),
+        );
+        s.set_nth = s.declare(
+            "set_nth",
+            pi(
+                &[
+                    ("T", Sort),
+                    ("items", listt(V("T"))),
+                    ("i", natt()),
+                    ("value", V("T")),
+                ],
+                listt(V("T")),
+            ),
+        );
+        let (lt, length) = (s.lt, s.length);
+        let ltv = |a: E, b: E| G(lt, vec![a, b]);
+        let len = |t: E, x: E| G(length, vec![t, x]);
+        s.nth = s.declare(
+            "nth",
+            pi(
+                &[
+                    ("T", Sort),
+                    ("items", listt(V("T"))),
+                    ("index", natt()),
+                    ("in_bounds", ltv(V("index"), len(V("T"), V("items")))),
+                ],
+                V("T"),
+            ),
+        );
+        s.cells = s.declare(
+            "cells",
+            pi(&[("T", Sort), ("items", listt(V("T")))], cellst(V("T"))),
+        );
+        s.cell_at = s.declare(
+            "cell_at",
+            pi(
+                &[("T", Sort), ("cells", cellst(V("T"))), ("i", natt())],
+                cellt(V("T")),
+            ),
+        );
+        s.update = s.declare(
+            "update",
+            pi(
+                &[
+                    ("T", Sort),
+                    ("cells", cellst(V("T"))),
+                    ("i", natt()),
+                    ("value", cellt(V("T"))),
+                ],
+                cellst(V("T")),
+            ),
+        );
+        s.lemmas();
+
+        let builtins = s.b.signature.builtins_mut();
+        builtins.nat = Some(nat);
+        builtins.zero = Some(zero);
+        builtins.succ = Some(succ);
+        builtins.add = Some(s.add);
+        builtins.sub = Some(s.sub);
+        builtins.le = Some(le);
+        builtins.lt = Some(s.lt);
+        builtins.eq = Some(eq);
+        builtins.not = Some(s.not);
+        builtins.sym = Some(sym);
+        builtins.trans = Some(trans);
+        builtins.cong = Some(cong);
+        builtins.cell = Some(cell);
+        builtins.cells = Some(s.cells);
+        s
+    }
+
+    /// The sixteen lemmas, with the types the prelude gives them.
+    fn lemmas(&mut self) {
+        let (nat, le, eq, list, cell) = (self.nat, self.le, self.eq, self.list, self.cell);
+        let (lt, not, length, add, sub) = (self.lt, self.not, self.length, self.add, self.sub);
+        let (append, replicate, take, drop, set_nth, nth, cells, cell_at, update) = (
+            self.append,
+            self.replicate,
+            self.take,
+            self.drop,
+            self.set_nth,
+            self.nth,
+            self.cells,
+            self.cell_at,
+            self.update,
+        );
+        let init = self.init;
+        let natt = || T(nat, vec![]);
+        let listt = |t: E| T(list, vec![t]);
+        let cellt = |t: E| T(cell, vec![t]);
+        let cellst = || listt(cellt(V("T")));
+        let eqt = |t: E, a: E, b: E| T(eq, vec![t, a, b]);
+        let eqc = |a: E, b: E| eqt(cellt(V("T")), a, b);
+        let eqn = |a: E, b: E| eqt(natt(), a, b);
+        let ltv = |a: E, b: E| G(lt, vec![a, b]);
+        let lev = |a: E, b: E| T(le, vec![a, b]);
+        let len = |t: E, x: E| G(length, vec![t, x]);
+        let lenc = |x: E| len(cellt(V("T")), x);
+        let at = |c: E, i: E| G(cell_at, vec![V("T"), c, i]);
+        let upd = |c: E, i: E, v: E| G(update, vec![V("T"), c, i, v]);
+        let app_ = |l: E, r: E| G(append, vec![cellt(V("T")), l, r]);
+        let t = ("T", Sort);
+        let lemmas: Vec<(&str, Telescope, E)> = vec![
+            (
+                "cell_at_update_same",
+                vec![
+                    t.clone(),
+                    ("cells", cellst()),
+                    ("i", natt()),
+                    ("value", cellt(V("T"))),
+                    ("in_range", ltv(V("i"), lenc(V("cells")))),
+                ],
+                eqc(at(upd(V("cells"), V("i"), V("value")), V("i")), V("value")),
+            ),
+            (
+                "cell_at_update_other",
+                vec![
+                    t.clone(),
+                    ("cells", cellst()),
+                    ("i", natt()),
+                    ("j", natt()),
+                    ("value", cellt(V("T"))),
+                    ("other", G(not, vec![eqn(V("i"), V("j"))])),
+                ],
+                eqc(
+                    at(upd(V("cells"), V("i"), V("value")), V("j")),
+                    at(V("cells"), V("j")),
+                ),
+            ),
+            (
+                "cell_at_append_left",
+                vec![
+                    t.clone(),
+                    ("left", cellst()),
+                    ("right", cellst()),
+                    ("i", natt()),
+                    ("in_left", ltv(V("i"), lenc(V("left")))),
+                ],
+                eqc(
+                    at(app_(V("left"), V("right")), V("i")),
+                    at(V("left"), V("i")),
+                ),
+            ),
+            (
+                "cell_at_append_right",
+                vec![
+                    t.clone(),
+                    ("left", cellst()),
+                    ("right", cellst()),
+                    ("i", natt()),
+                    ("past", lev(lenc(V("left")), V("i"))),
+                ],
+                eqc(
+                    at(app_(V("left"), V("right")), V("i")),
+                    at(V("right"), G(sub, vec![V("i"), lenc(V("left"))])),
+                ),
+            ),
+            (
+                "cell_at_replicate",
+                vec![
+                    t.clone(),
+                    ("n", natt()),
+                    ("value", cellt(V("T"))),
+                    ("i", natt()),
+                    ("in_range", ltv(V("i"), V("n"))),
+                ],
+                eqc(
+                    at(
+                        G(replicate, vec![cellt(V("T")), V("n"), V("value")]),
+                        V("i"),
+                    ),
+                    V("value"),
+                ),
+            ),
+            (
+                "cell_at_cells",
+                vec![
+                    t.clone(),
+                    ("items", listt(V("T"))),
+                    ("i", natt()),
+                    ("in_bounds", ltv(V("i"), len(V("T"), V("items")))),
+                ],
+                eqc(
+                    at(G(cells, vec![V("T"), V("items")]), V("i")),
+                    C(
+                        init,
+                        vec![
+                            V("T"),
+                            G(nth, vec![V("T"), V("items"), V("i"), V("in_bounds")]),
+                        ],
+                    ),
+                ),
+            ),
+            (
+                "cell_at_take",
+                vec![
+                    t.clone(),
+                    ("cells", cellst()),
+                    ("n", natt()),
+                    ("i", natt()),
+                    ("in_range", ltv(V("i"), V("n"))),
+                ],
+                eqc(
+                    at(G(take, vec![cellt(V("T")), V("n"), V("cells")]), V("i")),
+                    at(V("cells"), V("i")),
+                ),
+            ),
+            (
+                "cell_at_drop",
+                vec![t.clone(), ("cells", cellst()), ("n", natt()), ("i", natt())],
+                eqc(
+                    at(G(drop, vec![cellt(V("T")), V("n"), V("cells")]), V("i")),
+                    at(V("cells"), G(add, vec![V("n"), V("i")])),
+                ),
+            ),
+            (
+                "length_update",
+                vec![
+                    t.clone(),
+                    ("cells", cellst()),
+                    ("i", natt()),
+                    ("value", cellt(V("T"))),
+                ],
+                eqn(lenc(upd(V("cells"), V("i"), V("value"))), lenc(V("cells"))),
+            ),
+            (
+                "length_append",
+                vec![t.clone(), ("left", listt(V("T"))), ("right", listt(V("T")))],
+                eqn(
+                    len(V("T"), G(append, vec![V("T"), V("left"), V("right")])),
+                    G(add, vec![len(V("T"), V("left")), len(V("T"), V("right"))]),
+                ),
+            ),
+            (
+                "length_take",
+                vec![
+                    t.clone(),
+                    ("items", listt(V("T"))),
+                    ("count", natt()),
+                    ("fits", lev(V("count"), len(V("T"), V("items")))),
+                ],
+                eqn(
+                    len(V("T"), G(take, vec![V("T"), V("count"), V("items")])),
+                    V("count"),
+                ),
+            ),
+            (
+                "length_drop",
+                vec![t.clone(), ("items", listt(V("T"))), ("count", natt())],
+                eqn(
+                    len(V("T"), G(drop, vec![V("T"), V("count"), V("items")])),
+                    G(sub, vec![len(V("T"), V("items")), V("count")]),
+                ),
+            ),
+            (
+                "length_cells",
+                vec![t.clone(), ("items", listt(V("T")))],
+                eqn(
+                    lenc(G(cells, vec![V("T"), V("items")])),
+                    len(V("T"), V("items")),
+                ),
+            ),
+            (
+                "length_replicate",
+                vec![t.clone(), ("count", natt()), ("item", V("T"))],
+                eqn(
+                    len(V("T"), G(replicate, vec![V("T"), V("count"), V("item")])),
+                    V("count"),
+                ),
+            ),
+            (
+                "length_set_nth",
+                vec![
+                    t.clone(),
+                    ("items", listt(V("T"))),
+                    ("i", natt()),
+                    ("value", V("T")),
+                ],
+                eqn(
+                    len(
+                        V("T"),
+                        G(set_nth, vec![V("T"), V("items"), V("i"), V("value")]),
+                    ),
+                    len(V("T"), V("items")),
+                ),
+            ),
+            (
+                "set_nth_append",
+                vec![
+                    t,
+                    ("items", listt(V("T"))),
+                    ("spare", cellst()),
+                    ("i", natt()),
+                    ("value", V("T")),
+                    ("in_range", ltv(V("i"), len(V("T"), V("items")))),
+                ],
+                eqt(
+                    cellst(),
+                    upd(
+                        app_(G(cells, vec![V("T"), V("items")]), V("spare")),
+                        V("i"),
+                        C(init, vec![V("T"), V("value")]),
+                    ),
+                    app_(
+                        G(
+                            cells,
+                            vec![
+                                V("T"),
+                                G(set_nth, vec![V("T"), V("items"), V("i"), V("value")]),
+                            ],
+                        ),
+                        V("spare"),
+                    ),
+                ),
+            ),
+        ];
+        for (name, binders, result) in lemmas {
+            self.declare(name, pi(&binders, result));
+        }
+    }
+}
+
+// ---- a scope --------------------------------------------------------------------
+
+/// The signature moved into a context, the ids of the steps, and the binders
+/// of one test.
+struct Fx {
+    s: Sig,
+    cx: Cx,
+    levels: LevelGraph,
+    names: CellNames,
+    locals: Locals,
+    bound: Vec<&'static str>,
+    hypotheses: Vec<(TermId, Value)>,
+}
+
+impl Fx {
+    /// A context under `binders`; the ones marked `true` are hypotheses.
+    fn with(mut s: Sig, binders: &[(&'static str, E, bool)]) -> Fx {
+        let mut bound: Vec<&'static str> = Vec::new();
+        let mut types = Vec::new();
+        for (name, ty, _) in binders {
+            types.push(s.term(&mut bound, ty));
+            bound.push(name);
+        }
+        let levels = s.b.level_graph();
+        let cx = s.b.take_cx();
+        let names = CellNames::from_signature(cx.signature(), &|name| s.b.text(name))
+            .unwrap_or_else(|| panic!("the names of the steps are not all declared"));
+        let mut locals = Locals::new();
+        for ty in &types {
+            let value = ok(eval(&cx, locals.env(), *ty));
+            locals.push_bound(value);
+        }
+        let mut fx = Fx {
+            s,
+            cx,
+            levels,
+            names,
+            locals,
+            bound,
+            hypotheses: Vec::new(),
+        };
+        for (at, (name, _, hypothesis)) in binders.iter().enumerate() {
+            if *hypothesis {
+                let proof = fx.term(&V(name));
+                let ty = fx.locals.ty(Lvl(u32::try_from(at).unwrap_or(0))).cloned();
+                fx.hypotheses
+                    .push((proof, ty.unwrap_or_else(|| panic!("no type"))));
+            }
+        }
+        fx
+    }
+
+    /// A term under the binders of the test, added to the context's store.
+    fn term(&mut self, e: &E) -> TermId {
+        let mut names = self.bound.clone();
+        term_in(&mut self.cx, &mut names, e)
+    }
+
+    fn value(&mut self, e: &E) -> Value {
+        let term = self.term(e);
+        ok(eval(&self.cx, self.locals.env(), term))
+    }
+
+    fn show(&mut self, value: &Value) -> String {
+        let term = ok(quote(
+            &mut self.cx,
+            self.locals.depth(),
+            value,
+            QuoteMode::Folded,
+        ));
+        self.s.b.print_in(&self.cx, term)
+    }
+
+    fn same(&mut self, a: &Value, b: &Value) -> bool {
+        let at = ConvAt {
+            depth: self.locals.depth(),
+            mode: ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        ok(convert(
+            &mut self.cx,
+            &mut self.levels,
+            at,
+            a,
+            b,
+            &mut NoSolving,
+        ))
+        .is_equal()
+    }
+
+    /// Runs `inside` with the scope of the test.
+    fn scoped<X>(
+        &mut self,
+        inside: impl FnOnce(&mut Cx, &mut Scope<'_>) -> Result<X, CoreError>,
+    ) -> X {
+        let mut scope = ok(Scope::new(
+            &self.cx,
+            &self.names,
+            &mut self.levels,
+            &mut self.locals,
+            &self.hypotheses,
+        ));
+        ok(inside(&mut self.cx, &mut scope))
+    }
+
+    fn normalize(&mut self, e: &E) -> Normal {
+        let value = self.value(e);
+        self.scoped(|cx, scope| normalize(cx, scope, &value))
+    }
+
+    /// The proof of a normal form, typed and compared with the equation it
+    /// proves.
+    fn proved(&mut self, normal: &Normal) {
+        let proof = self.scoped(|cx, scope| proof_of(cx, scope, normal));
+        let Some(proof) = proof else {
+            panic!("no proof term");
+        };
+        let from = normal.from.clone();
+        let to = normal.term.clone();
+        self.typed(proof, &from, &to);
+    }
+
+    /// Checks that `proof` has the type `Eq(A, from, to)` for the `A` of
+    /// `from`.
+    fn typed(&mut self, proof: TermId, from: &Value, to: &Value) {
+        let proved = ok(type_of(
+            &mut self.cx,
+            &mut self.levels,
+            &mut self.locals,
+            proof,
+        ));
+        let from_term = ok(quote(
+            &mut self.cx,
+            self.locals.depth(),
+            from,
+            QuoteMode::Folded,
+        ));
+        let ty = ok(type_of(
+            &mut self.cx,
+            &mut self.levels,
+            &mut self.locals,
+            from_term,
+        ));
+        let head = self
+            .cx
+            .store_mut()
+            .add(lus_core::term::Term::TypeCon(self.s.eq), Origin::CHECKER);
+        let args = [
+            ok(quote(
+                &mut self.cx,
+                self.locals.depth(),
+                &ty,
+                QuoteMode::Folded,
+            )),
+            from_term,
+            ok(quote(
+                &mut self.cx,
+                self.locals.depth(),
+                to,
+                QuoteMode::Folded,
+            )),
+        ];
+        let range = self.cx.store_mut().add_terms(&args);
+        let wanted = self
+            .cx
+            .store_mut()
+            .add(lus_core::term::Term::App(head, range), Origin::CHECKER);
+        let wanted = ok(eval(&self.cx, self.locals.env(), wanted));
+        if !self.same(&proved, &wanted) {
+            let (a, b) = (self.show(&proved), self.show(&wanted));
+            panic!("the proof proves {a}, not {b}");
+        }
+    }
+
+    /// Every step's own proof, typed against its redex and its contractum.
+    fn steps_typed(&mut self, normal: &Normal) {
+        for step in &normal.steps {
+            self.typed(step.proof, &step.redex, &step.contractum);
+        }
+    }
+
+    fn rules(normal: &Normal) -> Vec<Rule> {
+        normal.steps.iter().map(|step| step.rule).collect()
+    }
+}
+
+fn term_in(cx: &mut Cx, names: &mut Vec<&'static str>, e: &E) -> TermId {
+    let add = |cx: &mut Cx, term: lus_core::term::Term| cx.store_mut().add(term, Origin::CHECKER);
+    let applied = |cx: &mut Cx, names: &mut Vec<&'static str>, head: TermId, args: &[E]| {
+        if args.is_empty() {
+            return head;
+        }
+        let args: Vec<TermId> = args.iter().map(|arg| term_in(cx, names, arg)).collect();
+        let range = cx.store_mut().add_terms(&args);
+        cx.store_mut()
+            .add(lus_core::term::Term::App(head, range), Origin::CHECKER)
+    };
+    use lus_core::term::Term;
+    match e {
+        V(name) => {
+            let at = names
+                .iter()
+                .rposition(|n| n == name)
+                .unwrap_or_else(|| panic!("no binder {name}"));
+            let ix = u32::try_from(names.len() - 1 - at).unwrap_or(0);
+            add(cx, Term::Var(lus_core::ids::Ix(ix)))
+        }
+        G(id, args) => {
+            let head = add(cx, Term::Global(*id));
+            applied(cx, names, head, args)
+        }
+        C(id, args) => {
+            let head = add(cx, Term::Ctor(*id));
+            applied(cx, names, head, args)
+        }
+        T(id, args) => {
+            let head = add(cx, Term::TypeCon(*id));
+            applied(cx, names, head, args)
+        }
+        Sort | E::Pi(..) | E::Lam(..) => panic!("a test writes no type or literal in a content"),
+    }
+}
+
+// ---- shorthands over one signature -------------------------------------------------
+
+/// The shorthands a test writes its terms with.
+struct W {
+    nat: TypeConId,
+    le: TypeConId,
+    lt: GlobalId,
+    not: GlobalId,
+    eq: TypeConId,
+    list: TypeConId,
+    cell: TypeConId,
+    uninit: CtorId,
+    init: CtorId,
+    length: GlobalId,
+    append: GlobalId,
+    replicate: GlobalId,
+    take: GlobalId,
+    drop: GlobalId,
+    set_nth: GlobalId,
+    cells: GlobalId,
+    cell_at: GlobalId,
+    update: GlobalId,
+    add: GlobalId,
+    sub: GlobalId,
+}
+
+impl W {
+    fn of(s: &Sig) -> W {
+        W {
+            nat: s.nat,
+            le: s.le,
+            lt: s.lt,
+            not: s.not,
+            eq: s.eq,
+            list: s.list,
+            cell: s.cell,
+            uninit: s.uninit,
+            init: s.init,
+            length: s.length,
+            append: s.append,
+            replicate: s.replicate,
+            take: s.take,
+            drop: s.drop,
+            set_nth: s.set_nth,
+            cells: s.cells,
+            cell_at: s.cell_at,
+            update: s.update,
+            add: s.add,
+            sub: s.sub,
+        }
+    }
+    fn nat(&self) -> E {
+        T(self.nat, vec![])
+    }
+    fn list(&self, t: E) -> E {
+        T(self.list, vec![t])
+    }
+    fn cell(&self, t: E) -> E {
+        T(self.cell, vec![t])
+    }
+    fn cells_ty(&self) -> E {
+        self.list(self.cell(V("T")))
+    }
+    fn lt(&self, a: E, b: E) -> E {
+        G(self.lt, vec![a, b])
+    }
+    fn eqn(&self, a: E, b: E) -> E {
+        T(self.eq, vec![self.nat(), a, b])
+    }
+    fn eq(&self, t: E, a: E, b: E) -> E {
+        T(self.eq, vec![t, a, b])
+    }
+    fn ne(&self, a: E, b: E) -> E {
+        G(self.not, vec![self.eqn(a, b)])
+    }
+    fn le(&self, a: E, b: E) -> E {
+        T(self.le, vec![a, b])
+    }
+    fn length(&self, t: E, x: E) -> E {
+        G(self.length, vec![t, x])
+    }
+    fn at(&self, c: E, i: E) -> E {
+        G(self.cell_at, vec![V("T"), c, i])
+    }
+    fn update(&self, c: E, i: E, v: E) -> E {
+        G(self.update, vec![V("T"), c, i, v])
+    }
+    fn init(&self, v: E) -> E {
+        C(self.init, vec![V("T"), v])
+    }
+    fn uninit(&self) -> E {
+        C(self.uninit, vec![V("T")])
+    }
+    fn cells(&self, items: E) -> E {
+        G(self.cells, vec![V("T"), items])
+    }
+    fn append(&self, l: E, r: E) -> E {
+        G(self.append, vec![self.cell(V("T")), l, r])
+    }
+    fn replicate(&self, n: E, x: E) -> E {
+        G(self.replicate, vec![self.cell(V("T")), n, x])
+    }
+    fn take(&self, n: E, c: E) -> E {
+        G(self.take, vec![self.cell(V("T")), n, c])
+    }
+    fn drop(&self, n: E, c: E) -> E {
+        G(self.drop, vec![self.cell(V("T")), n, c])
+    }
+    fn set_nth(&self, items: E, i: E, v: E) -> E {
+        G(self.set_nth, vec![V("T"), items, i, v])
+    }
+    fn add(&self, a: E, b: E) -> E {
+        G(self.add, vec![a, b])
+    }
+    fn sub(&self, a: E, b: E) -> E {
+        G(self.sub, vec![a, b])
+    }
+}
+
+/// The signature and its shorthands, before the binders of a test.
+fn start() -> (Sig, W) {
+    let s = Sig::new();
+    let w = W::of(&s);
+    (s, w)
+}
+
+/// True when the value is a call of `nth`.
+fn is_nth(fx: &mut Fx, value: &Value) -> bool {
+    fx.show(value).starts_with("nth(")
+}
+
+// ---- the names ------------------------------------------------------------------
+
+#[test]
+fn every_name_of_the_steps_is_read_from_the_signature() {
+    let (s, w) = start();
+    let fx = Fx::with(s, &[]);
+    assert_eq!(fx.names.cell_at, w.cell_at);
+    assert_eq!(fx.names.update, w.update);
+    assert_eq!(fx.names.length, w.length);
+    assert_eq!(fx.names.init, w.init);
+    assert_eq!(fx.names.uninit, w.uninit);
+    assert_eq!(fx.names.list, w.list);
+    for lemma in Lemma::ALL {
+        let id = fx.names.lemma(lemma);
+        let decl = fx.cx.signature().global(id).map(|decl| decl.name);
+        let name = decl.map(|name| fx.s.b.text(name));
+        assert_eq!(name.as_deref(), Some(lemma.name()));
+    }
+}
+
+#[test]
+fn a_signature_without_the_lemmas_gives_no_names() {
+    let b = Builder::new();
+    assert!(CellNames::from_signature(&b.signature, &|name| b.text(name)).is_none());
+}
+
+// ---- a read over a write ------------------------------------------------------------
+
+#[test]
+fn a_read_over_a_write_at_the_same_index_is_the_value_written() {
+    let (s, w) = start();
+    let mut fx = Fx::with(
+        s,
+        &[
+            ("T", Sort, false),
+            ("c", w.cells_ty(), false),
+            ("i", w.nat(), false),
+            ("v", w.cell(V("T")), false),
+            ("h", w.lt(V("i"), w.length(w.cell(V("T")), V("c"))), true),
+        ],
+    );
+    let normal = fx.normalize(&w.at(w.update(V("c"), V("i"), V("v")), V("i")));
+    let v = fx.value(&V("v"));
+    assert!(fx.same(&normal.term, &v), "{}", fx.show(&normal.term));
+    assert_eq!(
+        Fx::rules(&normal),
+        vec![Rule::Lemma(Lemma::CellAtUpdateSame)]
+    );
+    assert_eq!(normal.steps.first().map(|step| step.sides.len()), Some(1));
+    fx.steps_typed(&normal);
+    fx.proved(&normal);
+}
+
+#[test]
+fn a_read_over_a_write_at_an_index_decided_equal_goes_through_cong() {
+    let (s, w) = start();
+    let mut fx = Fx::with(
+        s,
+        &[
+            ("T", Sort, false),
+            ("c", w.cells_ty(), false),
+            ("i", w.nat(), false),
+            ("j", w.nat(), false),
+            ("v", w.cell(V("T")), false),
+            ("e", w.eqn(V("i"), V("j")), true),
+            ("h", w.lt(V("i"), w.length(w.cell(V("T")), V("c"))), true),
+        ],
+    );
+    let normal = fx.normalize(&w.at(w.update(V("c"), V("i"), V("v")), V("j")));
+    let v = fx.value(&V("v"));
+    assert!(fx.same(&normal.term, &v), "{}", fx.show(&normal.term));
+    assert_eq!(normal.steps.first().map(|step| step.sides.len()), Some(2));
+    fx.steps_typed(&normal);
+    fx.proved(&normal);
+}
+
+#[test]
+fn a_read_over_a_write_at_another_index_is_the_cell_before() {
+    let (s, w) = start();
+    let mut fx = Fx::with(
+        s,
+        &[
+            ("T", Sort, false),
+            ("c", w.cells_ty(), false),
+            ("i", w.nat(), false),
+            ("j", w.nat(), false),
+            ("v", w.cell(V("T")), false),
+            ("h", w.ne(V("i"), V("j")), true),
+        ],
+    );
+    let normal = fx.normalize(&w.at(w.update(V("c"), V("i"), V("v")), V("j")));
+    let before = fx.value(&w.at(V("c"), V("j")));
+    assert!(fx.same(&normal.term, &before), "{}", fx.show(&normal.term));
+    assert_eq!(
+        Fx::rules(&normal),
+        vec![Rule::Lemma(Lemma::CellAtUpdateOther)]
+    );
+    assert!(normal.undecided.is_none());
+    fx.steps_typed(&normal);
+    fx.proved(&normal);
+}
+
+#[test]
+fn a_read_whose_index_is_decided_neither_way_takes_no_step_and_says_so() {
+    let (s, w) = start();
+    let mut fx = Fx::with(
+        s,
+        &[
+            ("T", Sort, false),
+            ("c", w.cells_ty(), false),
+            ("i", w.nat(), false),
+            ("j", w.nat(), false),
+            ("v", w.cell(V("T")), false),
+        ],
+    );
+    let normal = fx.normalize(&w.at(w.update(V("c"), V("i"), V("v")), V("j")));
+    assert!(normal.steps.is_empty());
+    let Some((written, read)) = normal.undecided.clone() else {
+        panic!("the undecided pair is not reported");
+    };
+    let (i, j) = (fx.value(&V("i")), fx.value(&V("j")));
+    assert!(fx.same(&written, &i) && fx.same(&read, &j));
+    fx.proved(&normal);
+}
+
+// ---- a swap -----------------------------------------------------------------------
+
+/// Checks the proof of every leaf of a tree under the hypotheses of the
+/// splits above it.
+fn leaves_typed(fx: &mut Fx, w: &W, tree: &Tree) -> usize {
+    match tree {
+        Tree::Leaf { normal, proof } => {
+            fx.typed(*proof, &normal.from, &normal.term);
+            1
+        }
+        Tree::Split {
+            left,
+            right,
+            same,
+            other,
+        } => {
+            let mut count = 0;
+            for (holds, side) in [(true, same), (false, other)] {
+                let (a, b) = (left.clone(), right.clone());
+                let ty = {
+                    let nat = fx.value(&w.nat());
+                    let eq_head = lus_core::term::Term::TypeCon(w.eq);
+                    let head = fx.cx.store_mut().add(eq_head, Origin::CHECKER);
+                    let d = fx.locals.depth();
+                    let args = [
+                        ok(quote(&mut fx.cx, d, &nat, QuoteMode::Folded)),
+                        ok(quote(&mut fx.cx, d, &a, QuoteMode::Folded)),
+                        ok(quote(&mut fx.cx, d, &b, QuoteMode::Folded)),
+                    ];
+                    let range = fx.cx.store_mut().add_terms(&args);
+                    let mut term = fx
+                        .cx
+                        .store_mut()
+                        .add(lus_core::term::Term::App(head, range), Origin::CHECKER);
+                    if !holds {
+                        let not = fx
+                            .cx
+                            .store_mut()
+                            .add(lus_core::term::Term::Global(w.not), Origin::CHECKER);
+                        let range = fx.cx.store_mut().add_terms(&[term]);
+                        term = fx
+                            .cx
+                            .store_mut()
+                            .add(lus_core::term::Term::App(not, range), Origin::CHECKER);
+                    }
+                    ok(eval(&fx.cx, fx.locals.env(), term))
+                };
+                let before = fx.locals.len();
+                fx.locals.push_bound(ty);
+                count += leaves_typed(fx, w, side);
+                fx.locals.truncate(before);
+            }
+            count
+        }
+    }
+}
+
+#[test]
+fn a_swap_of_two_cells_is_full_at_both_by_a_split() {
+    let (s, w) = start();
+    let mut fx = Fx::with(
+        s,
+        &[
+            ("T", Sort, false),
+            ("c", w.cells_ty(), false),
+            ("i", w.nat(), false),
+            ("j", w.nat(), false),
+            ("a", V("T"), false),
+            ("b", V("T"), false),
+            ("hi", w.lt(V("i"), w.length(w.cell(V("T")), V("c"))), true),
+            ("hj", w.lt(V("j"), w.length(w.cell(V("T")), V("c"))), true),
+        ],
+    );
+    // tmp = a[i]; a[i] = a[j]; a[j] = tmp, with a[i] holding `a` and a[j]
+    // holding `b` before.
+    let swapped = w.update(
+        w.update(V("c"), V("i"), w.init(V("b"))),
+        V("j"),
+        w.init(V("a")),
+    );
+    let read_i = fx.value(&w.at(swapped.clone(), V("i")));
+    let init = w.init;
+    let answer = fx.scoped(|cx, scope| reach(cx, scope, &read_i, init));
+    let Reach::Holds(tree) = answer else {
+        panic!("the swap is not full at i: {answer:?}");
+    };
+    let Tree::Split { same, other, .. } = &tree else {
+        panic!("no split");
+    };
+    let (Tree::Leaf { normal: same, .. }, Tree::Leaf { normal: other, .. }) = (&**same, &**other)
+    else {
+        panic!("a side split again");
+    };
+    let (a, b) = (fx.value(&w.init(V("a"))), fx.value(&w.init(V("b"))));
+    assert!(fx.same(&same.term, &a), "{}", fx.show(&same.term));
+    assert!(fx.same(&other.term, &b), "{}", fx.show(&other.term));
+    assert_eq!(leaves_typed(&mut fx, &w, &tree), 2);
+
+    let read_j = fx.value(&w.at(swapped, V("j")));
+    let answer = fx.scoped(|cx, scope| reach(cx, scope, &read_j, init));
+    let Reach::Holds(Tree::Leaf { normal, .. }) = answer else {
+        panic!("a[j] is read without a split: {answer:?}");
+    };
+    assert!(fx.same(&normal.term, &a));
+}
+
+#[test]
+fn a_swap_leaves_a_third_cell_as_it_was() {
+    let (s, w) = start();
+    let mut fx = Fx::with(
+        s,
+        &[
+            ("T", Sort, false),
+            ("c", w.cells_ty(), false),
+            ("i", w.nat(), false),
+            ("j", w.nat(), false),
+            ("k", w.nat(), false),
+            ("a", V("T"), false),
+            ("b", V("T"), false),
+            ("hi", w.ne(V("i"), V("k")), true),
+            ("hj", w.ne(V("j"), V("k")), true),
+        ],
+    );
+    let swapped = w.update(
+        w.update(V("c"), V("i"), w.init(V("b"))),
+        V("j"),
+        w.init(V("a")),
+    );
+    let normal = fx.normalize(&w.at(swapped, V("k")));
+    let before = fx.value(&w.at(V("c"), V("k")));
+    assert!(fx.same(&normal.term, &before), "{}", fx.show(&normal.term));
+    assert_eq!(normal.steps.len(), 2);
+    fx.steps_typed(&normal);
+    fx.proved(&normal);
+}
+
+// ---- parent[x] = parent[parent[x]] ---------------------------------------------------
+
+#[test]
+fn a_write_of_a_cell_read_through_another_is_read_back() {
+    let (s, w) = start();
+    let len = |w: &W| w.length(V("T"), V("items"));
+    let mut fx = Fx::with(
+        s,
+        &[
+            ("T", Sort, false),
+            ("items", w.list(V("T")), false),
+            ("x", w.nat(), false),
+            ("hx", w.lt(V("x"), len(&w)), true),
+            ("y", w.nat(), false),
+            ("hy", w.lt(V("y"), len(&w)), true),
+            ("u", w.nat(), false),
+            ("hu", w.ne(V("x"), V("u")), true),
+            ("hub", w.lt(V("u"), len(&w)), true),
+        ],
+    );
+    // parent[x], then parent[parent[x]], which is at `y`.
+    let parent = fx.value(&w.cells(V("items")));
+    let (x, y, u) = (fx.value(&V("x")), fx.value(&V("y")), fx.value(&V("u")));
+    let first = fx.scoped(|cx, scope| full(cx, scope, &parent, &x));
+    let Some((px, proof)) = first else {
+        panic!("parent[x] is not full");
+    };
+    assert!(is_nth(&mut fx, &px));
+    let read_x = fx.value(&w.at(w.cells(V("items")), V("x")));
+    let init_px = {
+        let t = fx.value(&V("T"));
+        let head = fx
+            .cx
+            .store_mut()
+            .add(lus_core::term::Term::Ctor(w.init), Origin::CHECKER);
+        let d = fx.locals.depth();
+        let args = [
+            ok(quote(&mut fx.cx, d, &t, QuoteMode::Folded)),
+            ok(quote(&mut fx.cx, d, &px, QuoteMode::Folded)),
+        ];
+        let range = fx.cx.store_mut().add_terms(&args);
+        let term = fx
+            .cx
+            .store_mut()
+            .add(lus_core::term::Term::App(head, range), Origin::CHECKER);
+        ok(eval(&fx.cx, fx.locals.env(), term))
+    };
+    fx.typed(proof, &read_x, &init_px);
+    let second = fx.scoped(|cx, scope| full(cx, scope, &parent, &y));
+    let Some((ppx, _)) = second else {
+        panic!("parent[parent[x]] is not full");
+    };
+    // parent[x] = parent[parent[x]]
+    let written = {
+        let d = fx.locals.depth();
+        let ppx_term = ok(quote(&mut fx.cx, d, &ppx, QuoteMode::Folded));
+        let t = fx.term(&V("T"));
+        let init_head = fx
+            .cx
+            .store_mut()
+            .add(lus_core::term::Term::Ctor(w.init), Origin::CHECKER);
+        let range = fx.cx.store_mut().add_terms(&[t, ppx_term]);
+        let cell = fx
+            .cx
+            .store_mut()
+            .add(lus_core::term::Term::App(init_head, range), Origin::CHECKER);
+        let (t, c, i) = (
+            fx.term(&V("T")),
+            fx.term(&w.cells(V("items"))),
+            fx.term(&V("x")),
+        );
+        let head = fx
+            .cx
+            .store_mut()
+            .add(lus_core::term::Term::Global(w.update), Origin::CHECKER);
+        let range = fx.cx.store_mut().add_terms(&[t, c, i, cell]);
+        let term = fx
+            .cx
+            .store_mut()
+            .add(lus_core::term::Term::App(head, range), Origin::CHECKER);
+        ok(eval(&fx.cx, fx.locals.env(), term))
+    };
+    let again = fx.scoped(|cx, scope| full(cx, scope, &written, &x));
+    let Some((back, _)) = again else {
+        panic!("parent[x] is not full after the write");
+    };
+    assert!(fx.same(&back, &ppx), "{}", fx.show(&back));
+    let untouched = fx.scoped(|cx, scope| full(cx, scope, &written, &u));
+    let Some((other, _)) = untouched else {
+        panic!("parent[u] is not full after the write");
+    };
+    assert!(is_nth(&mut fx, &other));
+}
+
+// ---- get after set on a Vec's content ---------------------------------------------------
+
+/// The content of a `Vec` after `set(index, x)`:
+/// `update(append(cells(items), [.Uninit; spare]), index, .Init(x))`.
+fn vec_after_set(w: &W) -> E {
+    w.update(
+        w.append(w.cells(V("items")), w.replicate(V("spare"), w.uninit())),
+        V("index"),
+        w.init(V("x")),
+    )
+}
+
+fn vec_scope(s: Sig, w: &W, more: &[(&'static str, E, bool)]) -> Fx {
+    let mut binders = vec![
+        ("T", Sort, false),
+        ("items", w.list(V("T")), false),
+        ("spare", w.nat(), false),
+        ("index", w.nat(), false),
+        ("x", V("T"), false),
+        (
+            "in_bounds",
+            w.lt(V("index"), w.length(V("T"), V("items"))),
+            true,
+        ),
+    ];
+    binders.extend_from_slice(more);
+    Fx::with(s, &binders)
+}
+
+#[test]
+fn get_after_set_on_a_vec_reads_what_was_set() {
+    let (s, w) = start();
+    let mut fx = vec_scope(s, &w, &[]);
+    let content = fx.value(&vec_after_set(&w));
+    let index = fx.value(&V("index"));
+    let got = fx.scoped(|cx, scope| full(cx, scope, &content, &index));
+    let Some((value, proof)) = got else {
+        panic!("the cell set is not full");
+    };
+    let x = fx.value(&V("x"));
+    assert!(fx.same(&value, &x), "{}", fx.show(&value));
+    let read = fx.value(&w.at(vec_after_set(&w), V("index")));
+    let init_x = fx.value(&w.init(V("x")));
+    fx.typed(proof, &read, &init_x);
+}
+
+#[test]
+fn get_after_set_at_another_index_reads_the_item() {
+    let (s, w) = start();
+    let mut fx = vec_scope(
+        s,
+        &w,
+        &[
+            ("j", w.nat(), false),
+            ("apart", w.ne(V("index"), V("j")), true),
+            ("j_in", w.lt(V("j"), w.length(V("T"), V("items"))), true),
+        ],
+    );
+    let normal = fx.normalize(&w.at(vec_after_set(&w), V("j")));
+    assert_eq!(
+        Fx::rules(&normal),
+        vec![
+            Rule::Lemma(Lemma::CellAtUpdateOther),
+            Rule::Lemma(Lemma::CellAtAppendLeft),
+            Rule::Lemma(Lemma::CellAtCells),
+        ]
+    );
+    let shown = fx.show(&normal.term);
+    assert!(
+        shown.starts_with("Init(") && shown.contains("nth("),
+        "{shown}"
+    );
+    fx.steps_typed(&normal);
+    fx.proved(&normal);
+}
+
+#[test]
+fn a_read_past_the_items_of_a_vec_is_uninit() {
+    let (s, w) = start();
+    let len = w.length(V("T"), V("items"));
+    let mut fx = vec_scope(
+        s,
+        &w,
+        &[
+            ("m", w.nat(), false),
+            ("past", w.le(len.clone(), V("m")), true),
+            ("room", w.lt(V("m"), w.add(len, V("spare"))), true),
+        ],
+    );
+    let normal = fx.normalize(&w.at(
+        w.append(w.cells(V("items")), w.replicate(V("spare"), w.uninit())),
+        V("m"),
+    ));
+    let uninit = fx.value(&w.uninit());
+    assert!(fx.same(&normal.term, &uninit), "{}", fx.show(&normal.term));
+    assert_eq!(
+        Fx::rules(&normal),
+        vec![
+            Rule::Lemma(Lemma::CellAtAppendRight),
+            Rule::Lemma(Lemma::LengthCells),
+            Rule::Lemma(Lemma::CellAtReplicate),
+        ]
+    );
+    fx.steps_typed(&normal);
+    fx.proved(&normal);
+}
+
+#[test]
+fn a_store_in_the_items_of_a_vec_is_a_set_nth() {
+    let (s, w) = start();
+    let mut fx = vec_scope(s, &w, &[]);
+    let normal = fx.normalize(&vec_after_set(&w));
+    assert_eq!(Fx::rules(&normal), vec![Rule::Lemma(Lemma::SetNthAppend)]);
+    let wanted = fx.value(&w.append(
+        w.cells(w.set_nth(V("items"), V("index"), V("x"))),
+        w.replicate(V("spare"), w.uninit()),
+    ));
+    assert!(fx.same(&normal.term, &wanted), "{}", fx.show(&normal.term));
+    fx.proved(&normal);
+}
+
+#[test]
+fn the_length_of_a_vec_after_set_is_its_items_and_its_spare() {
+    let (s, w) = start();
+    let mut fx = vec_scope(s, &w, &[]);
+    let normal = fx.normalize(&w.length(w.cell(V("T")), vec_after_set(&w)));
+    let wanted = fx.value(&w.add(w.length(V("T"), V("items")), V("spare")));
+    assert!(fx.same(&normal.term, &wanted), "{}", fx.show(&normal.term));
+    assert_eq!(
+        Fx::rules(&normal),
+        vec![
+            Rule::Lemma(Lemma::LengthUpdate),
+            Rule::Lemma(Lemma::LengthAppend),
+            Rule::Lemma(Lemma::LengthCells),
+            Rule::Lemma(Lemma::LengthReplicate),
+        ]
+    );
+    fx.steps_typed(&normal);
+    fx.proved(&normal);
+}
+
+#[test]
+fn the_length_of_a_set_nth_is_the_length_of_the_items() {
+    let (s, w) = start();
+    let mut fx = vec_scope(s, &w, &[]);
+    let normal = fx.normalize(&w.length(V("T"), w.set_nth(V("items"), V("index"), V("x"))));
+    let wanted = fx.value(&w.length(V("T"), V("items")));
+    assert!(fx.same(&normal.term, &wanted));
+    assert_eq!(Fx::rules(&normal), vec![Rule::Lemma(Lemma::LengthSetNth)]);
+    fx.proved(&normal);
+}
+
+// ---- the pieces of a split ----------------------------------------------------------------
+
+fn pieces_scope(s: Sig, w: &W, more: &[(&'static str, E, bool)]) -> Fx {
+    let mut binders = vec![
+        ("T", Sort, false),
+        ("items", w.list(V("T")), false),
+        ("cut", w.nat(), false),
+        ("fits", w.le(V("cut"), w.length(V("T"), V("items"))), true),
+        ("i", w.nat(), false),
+    ];
+    binders.extend_from_slice(more);
+    Fx::with(s, &binders)
+}
+
+#[test]
+fn a_read_of_the_right_piece_of_a_split_reads_past_the_cut() {
+    let (s, w) = start();
+    let rest = w.sub(w.length(V("T"), V("items")), V("cut"));
+    let mut fx = pieces_scope(s, &w, &[("in_right", w.lt(V("i"), rest), true)]);
+    let right = fx.value(&w.drop(V("cut"), w.cells(V("items"))));
+    let i = fx.value(&V("i"));
+    let got = fx.scoped(|cx, scope| full(cx, scope, &right, &i));
+    let Some((value, proof)) = got else {
+        panic!("the right piece is not full");
+    };
+    let shown = fx.show(&value);
+    assert!(
+        shown.starts_with("nth(") && shown.contains("add("),
+        "{shown}"
+    );
+    let read = fx.value(&w.at(w.drop(V("cut"), w.cells(V("items"))), V("i")));
+    let init = {
+        let t = fx.value(&V("T"));
+        let d = fx.locals.depth();
+        let head = fx
+            .cx
+            .store_mut()
+            .add(lus_core::term::Term::Ctor(w.init), Origin::CHECKER);
+        let args = [
+            ok(quote(&mut fx.cx, d, &t, QuoteMode::Folded)),
+            ok(quote(&mut fx.cx, d, &value, QuoteMode::Folded)),
+        ];
+        let range = fx.cx.store_mut().add_terms(&args);
+        let term = fx
+            .cx
+            .store_mut()
+            .add(lus_core::term::Term::App(head, range), Origin::CHECKER);
+        ok(eval(&fx.cx, fx.locals.env(), term))
+    };
+    fx.typed(proof, &read, &init);
+}
+
+#[test]
+fn a_read_of_the_left_piece_of_a_split_reads_the_same_cell() {
+    let (s, w) = start();
+    let mut fx = pieces_scope(s, &w, &[("in_left", w.lt(V("i"), V("cut")), true)]);
+    let normal = fx.normalize(&w.at(w.take(V("cut"), w.cells(V("items"))), V("i")));
+    assert_eq!(
+        Fx::rules(&normal),
+        vec![
+            Rule::Lemma(Lemma::CellAtTake),
+            Rule::Lemma(Lemma::CellAtCells)
+        ]
+    );
+    fx.steps_typed(&normal);
+    fx.proved(&normal);
+}
+
+#[test]
+fn the_lengths_of_the_pieces_are_the_cut_and_the_rest() {
+    let (s, w) = start();
+    let mut fx = pieces_scope(s, &w, &[]);
+    let left = fx.normalize(&w.length(w.cell(V("T")), w.take(V("cut"), w.cells(V("items")))));
+    let cut = fx.value(&V("cut"));
+    assert!(fx.same(&left.term, &cut), "{}", fx.show(&left.term));
+    assert_eq!(
+        left.steps.first().map(|step| step.rule),
+        Some(Rule::Lemma(Lemma::LengthTake))
+    );
+    fx.proved(&left);
+    let right = fx.normalize(&w.length(w.cell(V("T")), w.drop(V("cut"), w.cells(V("items")))));
+    let rest = fx.value(&w.sub(w.length(V("T"), V("items")), V("cut")));
+    assert!(fx.same(&right.term, &rest), "{}", fx.show(&right.term));
+    fx.proved(&right);
+}
+
+// ---- hypotheses and the closure --------------------------------------------------------
+
+#[test]
+fn a_content_stated_by_a_hypothesis_is_read_through_it() {
+    let (s, w) = start();
+    let mut fx = Fx::with(
+        s,
+        &[
+            ("T", Sort, false),
+            ("items", w.list(V("T")), false),
+            ("c", w.cells_ty(), false),
+            (
+                "full",
+                w.eq(w.cells_ty(), V("c"), w.cells(V("items"))),
+                true,
+            ),
+            ("i", w.nat(), false),
+            ("hi", w.lt(V("i"), w.length(V("T"), V("items"))), true),
+        ],
+    );
+    let normal = fx.normalize(&w.at(V("c"), V("i")));
+    assert_eq!(
+        Fx::rules(&normal),
+        vec![Rule::Hypothesis(0), Rule::Lemma(Lemma::CellAtCells)]
+    );
+    fx.steps_typed(&normal);
+    fx.proved(&normal);
+}
+
+#[test]
+fn a_pointee_full_on_entry_is_read_by_the_closure() {
+    let (s, w) = start();
+    let mut fx = Fx::with(
+        s,
+        &[
+            ("T", Sort, false),
+            ("p_in", w.cell(V("T")), false),
+            ("p_val", V("T"), false),
+            (
+                "entry",
+                w.eq(w.cell(V("T")), V("p_in"), w.init(V("p_val"))),
+                true,
+            ),
+        ],
+    );
+    let content = fx.value(&V("p_in"));
+    let got = fx.scoped(|cx, scope| full_cell(cx, scope, &content));
+    let Some((value, proof)) = got else {
+        panic!("the pointee is not full");
+    };
+    let p_val = fx.value(&V("p_val"));
+    assert!(fx.same(&value, &p_val));
+    let init = fx.value(&w.init(V("p_val")));
+    fx.typed(proof, &content, &init);
+}
+
+#[test]
+fn an_uninit_cell_is_not_full() {
+    let (s, w) = start();
+    let mut fx = Fx::with(
+        s,
+        &[
+            ("T", Sort, false),
+            ("n", w.nat(), false),
+            ("i", w.nat(), false),
+            ("hi", w.lt(V("i"), V("n")), true),
+        ],
+    );
+    let content = fx.value(&w.replicate(V("n"), w.uninit()));
+    let i = fx.value(&V("i"));
+    let got = fx.scoped(|cx, scope| full(cx, scope, &content, &i));
+    assert!(got.is_none());
+}
+
+// ---- the limit of splits -----------------------------------------------------------------
+
+/// Writes of `a` at `count` indices that nothing decides, over a full array,
+/// read at `j`.
+fn many_writes(count: usize) -> (Fx, Value, CtorId) {
+    const INDICES: [&str; 10] = ["i0", "i1", "i2", "i3", "i4", "i5", "i6", "i7", "i8", "i9"];
+    let (s, w) = start();
+    let mut binders = vec![
+        ("T", Sort, false),
+        ("items", w.list(V("T")), false),
+        ("a", V("T"), false),
+        ("j", w.nat(), false),
+        ("hj", w.lt(V("j"), w.length(V("T"), V("items"))), true),
+    ];
+    let mut content = w.cells(V("items"));
+    for name in INDICES.iter().take(count) {
+        binders.push((name, w.nat(), false));
+        content = w.update(content, V(name), w.init(V("a")));
+    }
+    let init = w.init;
+    let mut fx = Fx::with(s, &binders);
+    let read = fx.value(&w.at(content, V("j")));
+    (fx, read, init)
+}
+
+fn splits_of(tree: &Tree) -> u32 {
+    match tree {
+        Tree::Leaf { .. } => 0,
+        Tree::Split { same, other, .. } => 1 + splits_of(same) + splits_of(other),
+    }
+}
+
+#[test]
+fn eight_splits_are_allowed() {
+    let (mut fx, read, init) = many_writes(MAX_SPLITS as usize);
+    let answer = fx.scoped(|cx, scope| reach(cx, scope, &read, init));
+    let Reach::Holds(tree) = answer else {
+        panic!("eight splits are refused: {answer:?}");
+    };
+    assert_eq!(splits_of(&tree), MAX_SPLITS);
+}
+
+#[test]
+fn a_ninth_split_is_the_limit() {
+    let (mut fx, read, init) = many_writes(MAX_SPLITS as usize + 1);
+    let answer = fx.scoped(|cx, scope| reach(cx, scope, &read, init));
+    let Reach::Limit { pairs } = answer else {
+        panic!("a ninth split is taken: {answer:?}");
+    };
+    assert_eq!(pairs.len(), MAX_SPLITS as usize + 1);
+}
+
+#[test]
+fn a_side_that_does_not_give_the_constructor_fails_with_its_cases() {
+    let (s, w) = start();
+    let mut fx = Fx::with(
+        s,
+        &[
+            ("T", Sort, false),
+            ("c", w.cells_ty(), false),
+            ("i", w.nat(), false),
+            ("j", w.nat(), false),
+            ("a", V("T"), false),
+            ("hi", w.lt(V("i"), w.length(w.cell(V("T")), V("c"))), true),
+        ],
+    );
+    // Under `i != j` the cell is `c`'s, which nothing says is full.
+    let read = fx.value(&w.at(w.update(V("c"), V("i"), w.init(V("a"))), V("j")));
+    let init = w.init;
+    let answer = fx.scoped(|cx, scope| reach(cx, scope, &read, init));
+    let Reach::Fails { cases, .. } = answer else {
+        panic!("the side under i != j holds: {answer:?}");
+    };
+    assert_eq!(cases.len(), 1);
+    assert_eq!(cases.first().map(|case| case.2), Some(false));
+}
+
+#[test]
+fn two_stores_then_a_read_of_the_first_reads_what_it_stored() {
+    // The inner store is read over, not turned into a `set_nth`, which would
+    // leave `nth(set_nth(items, index, x), index, _)` where `x` is known.
+    let (s, w) = start();
+    let mut fx = vec_scope(
+        s,
+        &w,
+        &[
+            ("j", w.nat(), false),
+            ("y", V("T"), false),
+            ("apart", w.ne(V("j"), V("index")), true),
+        ],
+    );
+    let twice = w.update(vec_after_set(&w), V("j"), w.init(V("y")));
+    let normal = fx.normalize(&w.at(twice, V("index")));
+    let init_x = fx.value(&w.init(V("x")));
+    assert!(fx.same(&normal.term, &init_x), "{}", fx.show(&normal.term));
+    assert_eq!(
+        Fx::rules(&normal),
+        vec![
+            Rule::Lemma(Lemma::CellAtUpdateOther),
+            Rule::Lemma(Lemma::CellAtUpdateSame),
+        ]
+    );
+    fx.steps_typed(&normal);
+    fx.proved(&normal);
+}
+
+#[test]
+#[should_panic(expected = "the proof proves")]
+fn a_proof_is_not_taken_for_another_equation() {
+    let (s, w) = start();
+    let mut fx = Fx::with(
+        s,
+        &[
+            ("T", Sort, false),
+            ("c", w.cells_ty(), false),
+            ("i", w.nat(), false),
+            ("j", w.nat(), false),
+            ("v", w.cell(V("T")), false),
+            ("h", w.ne(V("i"), V("j")), true),
+        ],
+    );
+    let normal = fx.normalize(&w.at(w.update(V("c"), V("i"), V("v")), V("j")));
+    let proof = fx.scoped(|cx, scope| proof_of(cx, scope, &normal));
+    let v = fx.value(&V("v"));
+    if let Some(proof) = proof {
+        fx.typed(proof, &normal.from, &v);
+    }
+}

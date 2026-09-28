@@ -9,6 +9,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod cells;
 pub mod closure;
 pub mod model;
 pub mod omega;
