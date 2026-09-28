@@ -13,7 +13,7 @@ pub scan = function (rows: u64, cols: u64) -> u64 {
     loop (
         row: u64 = 0,
         col: u64 = 0,
-        fuel = wf_lex(wf_nat, wf_nat, pair = (sub(nat(rows), nat(row)), sub(nat(cols), nat(col)))),
+        fuel = wf_lex(wf_nat, wf_nat, pair = (first = sub(nat(rows), nat(row)), second = sub(nat(cols), nat(col)))),
     ) {
         .Yes(proof = more_rows) = row < rows else {
             .No { row }

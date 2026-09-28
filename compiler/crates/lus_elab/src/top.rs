@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 use lus_core::check::CheckInfo;
 use lus_core::check::closed::Table;
+use lus_core::check::recursion::{self, Unproved};
 use lus_core::class::{Class4, Locals, class_of, fits};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
@@ -21,7 +22,7 @@ use lus_diag::diagnostic::{Data, Diagnostic, sort};
 use lus_diag::span::Loc;
 use lus_syntax::ast::{Expr, ExprId, Mark, Stmt, StmtId};
 
-use crate::ctx::{Ctx, Definition, Position};
+use crate::ctx::{Ctx, Definition, Position, SourceExpr};
 use crate::error::{Elab, ElabError, NotCheckedBecause};
 use crate::expr::{check, infer};
 use crate::function::{self, SelfAs};
@@ -238,10 +239,19 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
     });
     let first_new_type = run.ctx.cx().signature().type_con_count();
     let outcome = match made {
-        Made::Declared(ty, kind) => declare(&mut run.ctx, item, text, ty, kind),
-        Made::Defined(ty, value) => define(&mut run.ctx, &mut run.closed, item, text, ty, value),
-    }
-    .and_then(|()| zonk_new_types(&mut run.ctx, first_new_type));
+        Made::Declared(ty, kind) => declare(&mut run.ctx, item, text, ty, kind)
+            .and_then(|()| zonk_new_types(&mut run.ctx, first_new_type)),
+        Made::Defined(ty, value) => {
+            let attempt = Attempt {
+                item,
+                name: text,
+                declared: ty,
+                value,
+                first_new_type,
+            };
+            define_until_it_ends(run, &attempt)
+        }
+    };
     if let Err(error) = outcome {
         failed(run, item, &error, loc);
     }
@@ -260,6 +270,122 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
         });
     }
     run.ctx.end_definition();
+}
+
+/// What one definition is elaborated from, as many times as its recursions
+/// ask (`lang.md` 2.14).
+struct Attempt {
+    item: ItemRef,
+    name: Name,
+    declared: Option<ExprId>,
+    value: ExprId,
+    first_new_type: u32,
+}
+
+/// `name [: T] = value;`, elaborated until every recursion in it is known to
+/// end (`lang.md` 2.14, "How it ends").
+///
+/// The definition is elaborated with no fuel first, and the structural check
+/// runs on what that made. Each `loop` that is not `unbounded`, and each
+/// `function` calling itself by `self` or its label, that the check refuses
+/// is then given a fuel the checker makes: the context goes back to where the
+/// definition started and the definition is elaborated again, until the check
+/// refuses nothing new. A recursion that no measure proves is LUS5005, and
+/// the definition keeps the body it had with no fuel, so that what mentions
+/// it is still checked against it.
+fn define_until_it_ends(run: &mut Elaboration, attempt: &Attempt) -> Elab<()> {
+    let mut fuelled: Vec<SourceExpr> = Vec::new();
+    // Nothing of the definition is made yet, so going back here leaves no
+    // trace of an attempt.
+    let mut start = run.ctx.checkpoint();
+    loop {
+        run.ctx.set_fuelled(&fuelled);
+        let outcome = define_once(run, attempt);
+        let wanted = match &outcome {
+            Ok(()) => unproved(&mut run.ctx, attempt, &fuelled),
+            Err(ElabError::Plain(diagnostic))
+                if !fuelled.is_empty() && diagnostic.code == codes::CANNOT_PROVE_THAT_IT_ENDS =>
+            {
+                let error = ElabError::Plain(diagnostic.clone());
+                run.ctx.rewind(start);
+                run.closed.clear();
+                run.ctx.set_fuelled(&[]);
+                // The elaboration with no fuel passed before, so it passes
+                // again; the error is the one the fuel gave.
+                define_once(run, attempt)?;
+                return Err(error);
+            }
+            Err(_) => Vec::new(),
+        };
+        if wanted.is_empty() {
+            run.ctx.set_fuelled(&[]);
+            return outcome;
+        }
+        run.ctx.rewind(start);
+        // What never reduces was asked of bodies that are gone.
+        run.closed.clear();
+        start = run.ctx.checkpoint();
+        fuelled.extend(wanted);
+    }
+}
+
+/// One elaboration of a definition, with the fuels the context holds.
+fn define_once(run: &mut Elaboration, attempt: &Attempt) -> Elab<()> {
+    define(
+        &mut run.ctx,
+        &mut run.closed,
+        attempt.item,
+        attempt.name,
+        attempt.declared,
+        attempt.value,
+    )
+    .and_then(|()| zonk_new_types(&mut run.ctx, attempt.first_new_type))
+}
+
+/// The recursions of a definition the structural check refuses and that have
+/// no fuel yet, by the expression that writes each (`lang.md` 2.8 and 2.14).
+/// A fault of the check is left to the passes over the core, which report it.
+fn unproved(ctx: &mut Ctx, attempt: &Attempt, fuelled: &[SourceExpr]) -> Vec<SourceExpr> {
+    // A fuel is built from `Nat`, `Lt`, `Acc` and `wf_nat` of the prelude
+    // (`lang.md` 2.8). A run whose prelude has not got them makes none, and
+    // the structural check reports what it refused.
+    let builtins = ctx.cx().signature().builtins();
+    let can_fuel = builtins.nat.is_some()
+        && builtins.lt.is_some()
+        && builtins.acc_type.is_some()
+        && builtins.acc.is_some()
+        && builtins.wf_nat.is_some();
+    if !can_fuel {
+        return Vec::new();
+    }
+    let Some(global) = ctx.global_of_item(attempt.item) else {
+        return Vec::new();
+    };
+    let found = {
+        let (cx, levels) = ctx.core_mut();
+        recursion::unproved(cx, levels, &[global])
+    };
+    let Ok(found) = found else {
+        return Vec::new();
+    };
+    let mut wanted = Vec::new();
+    for one in found {
+        let site = match one {
+            Unproved::Global(_) => Some(ctx.written(attempt.value)),
+            Unproved::Fix(term) => ctx
+                .cx()
+                .store()
+                .origin(term)
+                .and_then(|origin| ctx.written_at(origin)),
+        };
+        if let Some(site) = site
+            && !fuelled.contains(&site)
+            && !wanted.contains(&site)
+        {
+            wanted.push(site);
+        }
+    }
+    wanted
 }
 
 /// LUS2017: a declaration writes bare `Type` where its class goes, as the
@@ -719,7 +845,8 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.prelude", "Not", Builtin::Global(id)) => builtins.not = Some(id),
         ("std.prelude", "Lex", Builtin::Type(id)) => builtins.lex = Some(id),
         ("std.prelude", "NoSize", Builtin::Global(id)) => builtins.no_size = Some(id),
-        // What a `decreases` clause is sugar for (`lang.md` 2.8).
+        // What the fuel the checker makes is built from (`lang.md` 2.8 and
+        // 2.14).
         ("std.prelude", "Acc", Builtin::Type(id)) => builtins.acc_type = Some(id),
         ("std.prelude", "wf_nat", Builtin::Global(id)) => builtins.wf_nat = Some(id),
         ("std.prelude", "wf_lex", Builtin::Global(id)) => builtins.wf_lex = Some(id),

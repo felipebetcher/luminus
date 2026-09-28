@@ -5,7 +5,7 @@
 
 Heap = std.memory.Heap;
 
-bad = function (heap: Heap, d: Dec(Eq(.Zero, .Zero)), n: u64) -> u64 {
+bad = function (heap: Heap, d: Dec(Eq(Nat.Zero, Nat.Zero)), n: u64) -> u64 {
     loop (heap, n) unbounded {
         match d {
             .Yes { n }   //~ ERROR LUS4001

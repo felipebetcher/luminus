@@ -1,14 +1,16 @@
-// The third entry of the list of lang.md 2.8 is `x` for a `Nat` state.
-// There is no test and no `u64` state here, so the first two entries give
-// nothing and the state `n` is the measure.
-// The one hole: the call owes `Lt(k, n)` in the branch where `n` is
-// `.Succ(k)`, which the refinement of the `match` alone decides.
+// The third entry of the list of lang.md 2.14 is `x` for a `Nat` state.
+// The call passes `half(n)`, which is no piece of `n`, so the loop is not
+// structural and the checker looks for a measure (lang.md 2.14). There is no
+// test and no `u64` state here, so the first two entries give nothing and the
+// state `n` is the measure.
+// The one hole: the call owes `Lt(half(n), n)` in the branch where `n` is
+// `.Succ(k)`, which the refinement of the `match` and 3.1 decide.
 
 pub count_down = function (start: Nat) -> Nat {
-    loop (n: Nat = start, seen: Nat = 0) {
+    loop (n: Nat = start, seen: Nat = .Zero) {
         match n {
             .Zero { seen }
-            .Succ(k) { self(k, .Succ(seen)) }
+            .Succ(k) { self(n = half(n), seen = .Succ(seen)) }
         }
     }
 };

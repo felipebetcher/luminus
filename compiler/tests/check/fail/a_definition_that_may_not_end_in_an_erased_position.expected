@@ -1,6 +1,6 @@
 error[LUS5003]: something that may not end is in an erased position
-  --> compiler/tests/check/fail/a_definition_that_may_not_end_in_an_erased_position/main.lus:18:12
+  --> compiler/tests/check/fail/a_definition_that_may_not_end_in_an_erased_position/main.lus:18:19
    |
-18 |     ignore(forever(x), x);   //~ ERROR LUS5003
-   |            ^^^^^^^
+18 |     ignore(x, n = forever(x))   //~ ERROR LUS5003
+   |                   ^^^^^^^
 1 error

@@ -1,6 +1,6 @@
 error[LUS5003]: something that may not end is in an erased position
-  --> compiler/tests/check/fail/an_unbounded_loop_in_a_type/main.lus:16:5
+  --> compiler/tests/check/fail/an_unbounded_loop_in_a_type/main.lus:13:5
    |
-16 |     held: Wrap(loop spin() unbounded { spin(); }) = wrap;   //~ ERROR LUS5003
-   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+13 |     held: Wrap(loop () unbounded { self() }) = .Wrap;   //~ ERROR LUS5003
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 1 error

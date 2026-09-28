@@ -1,10 +1,12 @@
-error[LUS5002]: the loop name is not in tail position
-  --> compiler/tests/check/fail/a_loop_call_in_a_lambda/main.lus:12:32
+error[LUS5002]: a call to a loop is not in tail position
+  --> compiler/tests/check/fail/a_loop_call_in_a_lambda/main.lus:12:36
    |
-12 |         applied(function (y) { spin(y); }, n);   //~ ERROR LUS5002
-   |                                ^^^^^^^
-   = call: spin(y)
-   = name: spin
+12 |         applied(f = function (y) { self(n = y) }, x = n)   //~ ERROR LUS5002
+   |                                    ^^^^^^^^^^^
+   = call: _(x)
+   = name: _
 note: what runs after it
-  --> compiler/tests/check/fail/a_loop_call_in_a_lambda/main.lus:12:17
+  --> compiler/tests/check/fail/a_loop_call_in_a_lambda/main.lus:12:21
+note: inside a lambda `self` is the loop, and a lambda body is never a tail position: put a label on the enclosing `function` and call it by that name
+  --> compiler/tests/check/fail/a_loop_call_in_a_lambda/main.lus:12:36
 1 error

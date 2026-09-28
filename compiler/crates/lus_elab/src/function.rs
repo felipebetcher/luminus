@@ -169,6 +169,12 @@ pub fn infer_function_of_class(
     // A function that calls itself, by `self` or by its label, has a self
     // name; one that is not the definition being elaborated makes a `Fix`.
     let recursive = calls_itself(ctx, &data, body);
+    // One that the structural check refused takes a fuel the checker makes
+    // (`lang.md` 2.14).
+    if recursive && ctx.is_fuelled(expr) {
+        let local = self_as == SelfAs::Local;
+        return crate::loops::function_with_fuel(ctx, expr, id, local, written);
+    }
     if recursive && self_as == SelfAs::Local {
         return fix::infer_fix(ctx, expr, id);
     }

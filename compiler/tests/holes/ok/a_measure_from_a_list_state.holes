@@ -1,3 +1,4 @@
-hole compiler/tests/holes/ok/a_measure_from_a_list_state/main.lus:14:33
-  goal Lt(length(tail), length(cons(head, tail)))
+hole compiler/tests/holes/ok/a_measure_from_a_list_state/main.lus:22:33
+  goal Lt(length(rest_of(Cons(head, tail))), length(Cons(head, tail)))
+  hypothesis the hypothesis of the branch `.Cons(head, tail)` at line 22: Eq(Cons(head, tail), Cons(head, tail))
   decided

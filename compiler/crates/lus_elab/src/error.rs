@@ -7,7 +7,7 @@
 use lus_core::conv::Step;
 use lus_core::error::CoreError;
 use lus_core::eval::{Unfolding, close_body, force_at_with};
-use lus_core::ids::{Lvl, MetaId, Name, TermId};
+use lus_core::ids::{Lvl, MetaId, Name, Origin, TermId};
 use lus_core::print::print_open_term_hooked;
 use lus_core::print::{Hooks, InferredMarks, PrintOptions, print_open_pair};
 use lus_core::quote::{QuoteMode, quote};
@@ -524,14 +524,16 @@ fn scope_of(names: &[Name], under: &[Name]) -> Vec<Name> {
     scope
 }
 
-/// One candidate measure of `decreases _` and the hole that ruled it out
-/// (`lang.md` 2.14): what LUS3004 lists for it.
+/// One candidate measure of `lang.md` 2.14 and the hole that ruled it out:
+/// what LUS5005 lists for it.
 #[derive(Clone, Debug)]
 pub struct RuledOut {
-    /// The candidate, as a reader would write it after `decreases`.
+    /// The candidate, as a reader would write it in `wf_nat(n = ...)`.
     pub measure: String,
     /// The call whose decrease did not hold.
     pub at: Loc,
+    /// The same call, as an origin of the run.
+    pub origin: Origin,
     /// The decrease that call owes with this candidate.
     pub goal: String,
     /// What LUS3001 shows for that hole: the counterexample, or the one line
@@ -541,11 +543,17 @@ pub struct RuledOut {
     pub reason: String,
 }
 
-/// LUS3004: no candidate of the list of `lang.md` 2.14 goes down at every call
-/// of the loop. `tried` lists each candidate with the counterexample that
-/// ruled it out, in the order they were tried; the list may be empty, and
-/// then a note says so.
-pub fn cannot_infer_measure(loc: Loc, tried: &[RuledOut]) -> ElabError {
+/// LUS5005: no parameter goes down structurally and no candidate of the list
+/// of `lang.md` 2.14 goes down at every self call. `params` are the state or
+/// the parameters the structural check tried; `tried` lists each candidate
+/// with the counterexample that ruled it out, in the order they were tried.
+/// The list may be empty, and then a note says so.
+pub fn cannot_prove_that_it_ends(
+    loc: Loc,
+    is_loop: bool,
+    params: &[String],
+    tried: &[RuledOut],
+) -> ElabError {
     let mut list = Vec::with_capacity(tried.len());
     for one in tried {
         let mut entry = vec![
@@ -558,25 +566,27 @@ pub fn cannot_infer_measure(loc: Loc, tried: &[RuledOut]) -> ElabError {
         }
         list.push(Data::Map(entry));
     }
-    let message = match tried.len() {
-        0 => "this `decreases` asks the checker for the measure, and the loop gives \
-              it no candidate"
-            .to_string(),
-        1 => "this `decreases` asks the checker for the measure, and its one candidate \
-              does not go down at every call"
-            .to_string(),
-        count => format!(
-            "this `decreases` asks the checker for the measure, and none of its {count} \
-             candidates goes down at every call"
-        ),
+    let what = match is_loop {
+        true => "state of this loop",
+        false => "parameter of this function",
     };
-    let mut made =
-        Diagnostic::new(codes::Code(3004), loc, message).with_data("tried", Data::List(list));
+    let measures = match tried.len() {
+        0 => "the list of measures gives no candidate".to_string(),
+        1 => "the one candidate measure does not go down at every call".to_string(),
+        count => format!("none of the {count} candidate measures goes down at every call"),
+    };
+    let message = format!("no {what} goes down structurally, and {measures}");
+    let mut made = Diagnostic::new(codes::CANNOT_PROVE_THAT_IT_ENDS, loc, message)
+        .with_data(
+            "structural",
+            Data::List(params.iter().map(|name| Data::str(name.clone())).collect()),
+        )
+        .with_data("tried", Data::List(list));
     if tried.is_empty() {
         made = made.with_note(
             loc,
             "the list is empty: the body has no test `a < b` with a side that leaves, \
-             and the loop has no state of type `u64`, `Nat` or `List`",
+             and there is no state or parameter of type `u64`, `Nat` or `List`",
         );
     }
     for one in tried {
@@ -592,10 +602,7 @@ pub fn cannot_infer_measure(loc: Loc, tried: &[RuledOut]) -> ElabError {
             ),
         );
     }
-    made = made.with_note(
-        loc,
-        "write the measure after `decreases`, or say `unbounded`",
-    );
+    made = made.with_note(loc, "write a `fuel`, or `unbounded` on a loop");
     ElabError::of(made)
 }
 

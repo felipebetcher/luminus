@@ -1,12 +1,17 @@
-//! `loop` and `decreases` (`lang.md` 2.14 and 2.8).
+//! `loop`, and the fuel the checker makes for a recursion (`lang.md` 2.14
+//! and 2.8).
 //!
 //! A `loop` is a function with a self name, called where it is written, so it
-//! elaborates to `App(Fix, firsts)`. A `decreases` gives that function one
-//! more binder, the fuel, whose type is an `Acc` of the measure; the body is
-//! opened with `acc(below) = fuel;`, which is a `Match` on the fuel, and every
-//! call of the name passes `below(y, p)`. That is the whole translation at the
-//! end of `lang.md` 2.14, and a `function` with a `decreases` is the same one
-//! (2.8) with the declared function as a `Lam` around the call of its `Fix`.
+//! elaborates to `App(Fix, firsts)`. When the structural check refuses a
+//! `loop` that is not `unbounded`, or a `function` that calls itself, the
+//! definition is elaborated again and the checker makes the fuel: that
+//! function gets one more binder, whose type is an `Acc` of a measure the
+//! search of `measure_search.rs` finds; the body is opened with
+//! `Acc(below) = fuel;`, which is a `Match` on the fuel, and every call of the
+//! name passes `below(y, p)`. That is the whole translation at the end of
+//! `lang.md` 2.14, and a `function` is the same one with the declared
+//! function around the call of an inner `Fix` that takes the fuel, so that a
+//! caller sees the declared parameters only.
 //!
 //! **What stands where.** The binder types, the result and the measure are
 //! elaborated in the scope the source wrote them in, and the `Fix` may stand
@@ -22,10 +27,8 @@ use lus_core::term::{
     Written,
 };
 use lus_core::value::{Env, Value};
-use lus_diag::codes;
-use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
-use lus_syntax::ast::{Arg, Expr, ExprId, FunctionId, Ident};
+use lus_syntax::ast::{Arg, Expr, ExprId, FunctionId};
 use lus_syntax::ast::{LoopData, LoopId, LoopState, Range};
 use lus_syntax::intern::Symbol;
 
@@ -42,8 +45,8 @@ use lus_core::class::Class4;
 use lus_core::term::Role;
 use lus_syntax::ast::Mark as AstMark;
 
-/// One binder of the function a `loop` or a `decreases` stands for: how it is
-/// written, and its type under the binders before it.
+/// One binder of the function a `loop` or a fuelled `function` stands for:
+/// how it is written, and its type under the binders before it.
 struct Declared {
     /// Its name as the source wrote it, for a name in the body to find.
     sym: Option<Symbol>,
@@ -53,8 +56,8 @@ struct Declared {
     binder: Binder,
 }
 
-/// Everything the `Fix` of a `loop` or of a `decreases` is built from, as the
-/// scope that wrote it left it.
+/// Everything the `Fix` of a `loop` or of a fuelled `function` is built from,
+/// as the scope that wrote it left it.
 struct Plan {
     /// Where the whole form is written.
     origin: Origin,
@@ -70,10 +73,14 @@ struct Plan {
     declared: Vec<Declared>,
     /// The result type, under those binders.
     result: TermId,
-    /// What the measure asks for, or `None` for an `unbounded` loop.
+    /// What the measure asks for, or `None` when the recursion owes no fuel:
+    /// an `unbounded` loop, or one the structural check accepts.
     fuel: Option<Built>,
-    /// The search for the measure when the source wrote `decreases _`.
+    /// The search for the measure of the fuel.
     search: Option<u32>,
+    /// Whether the loop says `unbounded`, which the core takes on trust and
+    /// never unfolds (`lang.md` 2.14).
+    unbounded: bool,
     /// The body.
     body: ExprId,
 }
@@ -164,14 +171,20 @@ fn loop_term(
                 (ty, first, mark, class, at_firsts)
             }
             None => {
-                // With no type, the type is the type of the first value as it
-                // stands, under the start values before it.
+                // With no type, the type is the type of the first value under
+                // the states before it as variables, so that a start value
+                // that mentions one gives a type that follows it from turn to
+                // turn (`lang.md` 2.14): `fuel = wf_nat(n = m)` with `i` in
+                // `m`.
                 push_starts(ctx, &starts);
                 let (first, found) = first_value_of(ctx, state, None)?;
                 let class = crate::roles::class_here(ctx, &found)?;
                 ctx.truncate_locals(outer);
                 open_binders(ctx, &base, &declared)?;
-                let ty = ctx.quote(&found)?;
+                let ty = match type_under_states(ctx, first) {
+                    Some(ty) => ty,
+                    None => ctx.quote(&found)?,
+                };
                 ctx.truncate_locals(outer);
                 push_starts(ctx, &starts);
                 (ty, first, Written::None, class, found)
@@ -222,17 +235,26 @@ fn loop_term(
         }
     };
 
-    // 3. How it ends. A loop that is not `unbounded` ends by a measure the
-    // checker finds, which it does not do yet.
-    if !data.unbounded {
-        ctx.truncate_locals(outer);
-        return Err(ElabError::not_implemented(
-            loc,
-            "a loop whose measure the checker finds",
-        ));
-    }
-    let (fuel, search) = (None, None);
+    // 3. How it ends. A loop that the structural check accepts owes nothing,
+    // and neither does an `unbounded` one. One that the check refused is
+    // elaborated again with a fuel whose measure the checker finds, from
+    // the head of the loop (`lang.md` 2.14).
     ctx.truncate_locals(outer);
+    let (fuel, search) = match !data.unbounded && ctx.is_fuelled(expr) {
+        true => {
+            open_binders(ctx, &base, &declared)?;
+            let head = Head {
+                self_name: data.label.map(|label| label.sym),
+                states: declared.iter().filter_map(|one| one.sym).collect(),
+                body: data.body,
+            };
+            let made = measure_search::begin(ctx, expr, &head, origin);
+            ctx.truncate_locals(outer);
+            let (built, search) = made?;
+            (Some(built), Some(search))
+        }
+        false => (None, None),
+    };
 
     let plan = Plan {
         origin,
@@ -247,6 +269,7 @@ fn loop_term(
         result,
         fuel,
         search,
+        unbounded: data.unbounded,
         body: data.body,
     };
     // The `Fix` stands under the variables the start values make, and is
@@ -275,6 +298,23 @@ fn loop_term(
         term = ctx.add(Term::Let(id), origin);
     }
     Ok((term, ty))
+}
+
+/// The type of a start value with the states before it as variables and not
+/// as the values they start at, written where the caller stands. The start
+/// value was elaborated under the variables the start values make, which
+/// stand at the same levels as those states. Nothing when the core cannot
+/// type the term yet, as when an unknown in it is not solved; the type as it
+/// stands at the start values is then the one the state takes.
+fn type_under_states(ctx: &mut Ctx, first: TermId) -> Option<TermId> {
+    let depth = ctx.depth();
+    let term = lus_core::zonk::zonk(ctx.cx_mut(), depth, first).ok()?;
+    let mut locals = ctx.scope_locals();
+    let ty = {
+        let (cx, levels) = ctx.core_mut();
+        lus_core::check::typing::type_of(cx, levels, &mut locals, term).ok()?
+    };
+    ctx.quote(&ty).ok()
 }
 
 /// The variable one start value makes: the states after it see it in their
@@ -308,29 +348,34 @@ fn push_starts(ctx: &mut Ctx, starts: &[Start]) -> Vec<Lvl> {
         .collect()
 }
 
-/// A `function` with a measure `decreases` (`lang.md` 2.8): the declared
-/// function over an inner `Fix` that takes one more binder, the fuel.
-pub fn function_with_decreases(
+/// A `function` that calls itself and that the structural check refused,
+/// with the fuel the checker makes (`lang.md` 2.14): the declared function,
+/// with its own binders, around the call of an inner `Fix` that takes one
+/// more binder, the fuel, entered with `wf_nat()`. A caller sees the declared
+/// parameters only. A local function keeps its own `Fix`, which the call of
+/// the inner one is the whole body of; the function a definition is keeps
+/// its `Lam`, whose self name the inner `Fix` stands for.
+pub fn function_with_fuel(
     ctx: &mut Ctx,
     expr: ExprId,
     id: FunctionId,
-    decreases: ExprId,
+    local: bool,
+    class: PiClass,
 ) -> Elab<(TermId, Value)> {
     let Some(data) = ctx.function(id) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
     let origin = ctx.origin_of_expr(expr);
     let loc = ctx.expr_loc(expr);
-    let signature = function::signature(ctx, expr, id)?;
+    let signature = function::signature_of_class(ctx, expr, id, class)?;
     let outer = signature.outer;
     // The function type stands outside the binders, so they go away while it
     // is read.
     ctx.truncate_locals(outer);
     let pi = ctx.eval(signature.pi)?;
     let Some(body) = data.body else {
-        // A `function` with no body is a function type, and a measure says
-        // nothing about a type (`lang.md` 2.5).
-        return Ok((signature.pi, Value::Sort(signature.level, SortClass::Any)));
+        // `function.rs` asks for a fuel only for a function with a body.
+        return Err(ElabError::Core(CoreError::BadId));
     };
     let base = ctx.env().clone();
     let written = ctx
@@ -355,46 +400,65 @@ pub fn function_with_decreases(
         states: declared.iter().filter_map(|one| one.sym).collect(),
         body,
     };
-    let measure = a_measure(ctx, decreases, &head, origin);
+    let measure = measure_search::begin(ctx, expr, &head, origin);
     ctx.truncate_locals(outer);
-    let measure = measure?;
+    let (built, search) = measure?;
+    let name = match data.label {
+        Some(name) => ctx.name(name.sym),
+        None => ctx.no_name(),
+    };
     let plan = Plan {
         origin,
         loc,
-        name: match data.label {
-            Some(name) => ctx.name(name.sym),
-            None => ctx.no_name(),
-        },
+        name,
         sym: data.label.map(|name| name.sym),
         kind: FixKind::Function,
         declared,
         result: signature.result,
-        fuel: Some(measure.0),
-        search: measure.1,
+        fuel: Some(built),
+        search: Some(search),
+        unbounded: false,
         body,
     };
 
     // The declared function takes the declared binders and hands them to the
-    // `Fix` with the first fuel (`lang.md` 2.8).
+    // `Fix` with the first fuel (`lang.md` 2.14).
     let made: Elab<TermId> = (|ctx: &mut Ctx| {
         let (_, values) = open_binders(ctx, &base, &plan.declared)?;
+        // A local function stays a `Fix` of its own, whose body stands under
+        // its binders and then its name. The name is never called: every call
+        // of the body goes to the inner `Fix`.
+        if local {
+            ctx.push_bound(None, name, pi.clone(), None);
+        }
         let mut firsts = Vec::with_capacity(values.len());
         for value in &values {
             firsts.push(ctx.quote(value)?);
         }
-        // The `Fix` stands under the binders of the declared function.
+        // The inner `Fix` stands under the binders of the declared function.
         let at_fix = ctx.env().clone();
         let made = assemble(ctx, &plan, &base)?;
         let (call, _) = applied_fix(ctx, &plan, &base, &at_fix, &made, &firsts, &values)?;
-        Ok(ctx.add(Term::Lam(signature.telescope, call), origin))
+        if !local {
+            return Ok(ctx.add(Term::Lam(signature.telescope, call), origin));
+        }
+        let fix = ctx.cx_mut().store_mut().add_fix(FixData {
+            name,
+            kind: FixKind::Function,
+            telescope: signature.telescope,
+            result: signature.result,
+            body: call,
+            unfold: Unfold::Transparent,
+        });
+        Ok(ctx.add(Term::Fix(fix), origin))
     })(ctx);
     ctx.truncate_locals(outer);
     Ok((made?, pi))
 }
 
-/// A call whose callee is the name of the enclosing `loop`, or the self name
-/// of a function with `decreases`: the state positionally, and `decreases: p`
-/// as the one argument by name it knows (`lang.md` 2.8).
+/// A call whose callee is the name of an enclosing `loop`, or the self name of
+/// a function whose fuel the checker makes: the state, and the fuel of the
+/// next turn, which the checker owes (`lang.md` 2.14).
 pub fn call_of_self(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -428,9 +492,7 @@ pub fn call_of_self(
         .ok_or(CoreError::BadId)?
         .to_vec();
 
-    // `decreases` is the one name a call of a loop knows on top of the
-    // binders of the state (`lang.md` 2.14).
-    let (written, decrease) = arguments_of(ctx, args, &state, loop_data.below.is_some())?;
+    let written = ctx.args(args);
     let matched = state_arguments(ctx, &closure.env, &state, &written, loop_data.kind, origin)?;
     let mut terms = matched.terms;
     let mut values = matched.values;
@@ -439,9 +501,9 @@ pub fn call_of_self(
     // binder at the new arguments says what `y` is.
     if let (Some(below), Some(fuel)) = (loop_data.below, loop_data.fuel) {
         let before = ctx.hole_sites().len();
-        let term = next_fuel(ctx, below, fuel, &closure.env, &values, decrease, origin)?;
-        // The decrease this call owes is what the search for a measure of
-        // `decreases _` judges each candidate by (`lang.md` 2.14).
+        let term = next_fuel(ctx, below, fuel, &closure.env, &values, origin)?;
+        // The decrease this call owes is what the search for the measure
+        // judges each candidate by (`lang.md` 2.14).
         if let Some(search) = loop_data.search {
             let owed: Vec<usize> = (before..ctx.hole_sites().len())
                 .filter(|at| {
@@ -471,41 +533,6 @@ pub fn call_of_self(
         None => term,
     };
     Ok((term, result))
-}
-
-/// The arguments of a call of the name, split as `call.rs` splits them: the
-/// state by position and by name, and `decreases: p` apart. Any other name
-/// has to be an implicit binder of the state, as for any call
-/// (`lang.md` 2.3 and 2.14).
-fn arguments_of(
-    ctx: &mut Ctx,
-    args: Range<Arg>,
-    state: &[Binder],
-    has_fuel: bool,
-) -> Elab<(Vec<Arg>, Option<ExprId>)> {
-    let mut written = Vec::new();
-    let mut decrease: Option<ExprId> = None;
-    for arg in ctx.args(args) {
-        let Some(name) = arg.name else {
-            written.push(arg);
-            continue;
-        };
-        if ctx.text(name.sym) != "decreases" {
-            written.push(arg);
-            continue;
-        }
-        if !has_fuel {
-            // An `unbounded` loop owes nothing, so it takes no proof
-            // (`lang.md` 2.14).
-            return Err(no_decrease_to_give(ctx, name));
-        }
-        if decrease.is_some() {
-            let loc = ctx.loc_of_span(name.span);
-            return Err(call::given_twice(ctx, loc, "decreases", state));
-        }
-        decrease = Some(arg.value);
-    }
-    Ok((written, decrease))
 }
 
 /// The state of the next turn: the arguments matched to the state binders.
@@ -656,9 +683,9 @@ fn fix_term(ctx: &mut Ctx, plan: &Plan, base: &Env, at_fix: &Env) -> Elab<Made> 
         body,
         // An `unbounded` loop is the one recursion the core takes on trust,
         // so its body is never unfolded (`lang.md` 2.14).
-        unfold: match plan.fuel {
-            Some(_) => Unfold::Transparent,
-            None => Unfold::Opaque,
+        unfold: match plan.unbounded {
+            true => Unfold::Opaque,
+            false => Unfold::Transparent,
         },
     });
     Ok(Made {
@@ -774,10 +801,10 @@ fn applied_fix(
     let mut args = firsts.to_vec();
     if let (Some(built), Some(fuel)) = (&plan.fuel, made.fuel) {
         // The first fuel is the measure at the first values, made accessible:
-        // `wf_nat(m)`, or the `wf_lex` of a pair.
+        // `wf_nat(m)`.
         let at_firsts = ctx.eval_in(&under_firsts, built.value)?;
         let at_firsts = ctx.quote(&at_firsts)?;
-        let (term, found) = measure::first_fuel(ctx, built, at_firsts, plan.loc, plan.origin)?;
+        let (term, found) = measure::first_fuel(ctx, at_firsts, plan.loc, plan.origin)?;
         // What the `Fix` asks for at the first values is what the first fuel
         // has to prove, so a fuel that does not fit is an error here and no
         // ill-typed term downstream.
@@ -811,26 +838,6 @@ fn a_type(ctx: &mut Ctx, written: ExprId, whole: LevelId, origin: Origin) -> Ela
     let made = made?;
     ctx.level_le(here, whole, origin)?;
     Ok(made)
-}
-
-/// The measure of a `decreases`, which is erased (`lang.md` 2.14). A `_`
-/// asks the checker for it: the measure is an unknown until the search picks
-/// a candidate, and the number is that search.
-fn a_measure(
-    ctx: &mut Ctx,
-    written: ExprId,
-    head: &Head,
-    origin: Origin,
-) -> Elab<(Built, Option<u32>)> {
-    if let Expr::Hole = ctx.expr(written) {
-        let (built, search) = measure_search::begin(ctx, written, head, origin)?;
-        return Ok((built, Some(search)));
-    }
-    let shape = measure::shape_of(ctx, written)?;
-    let was = ctx.set_position(Position::Erased);
-    let made = measure::elaborate(ctx, &shape, origin);
-    ctx.set_position(was);
-    Ok((made?, None))
 }
 
 /// The mark at the head of a state's type, and the type under it. `*` there
@@ -910,7 +917,6 @@ fn next_fuel(
     fuel: TermId,
     base: &Env,
     values: &[Value],
-    decrease: Option<ExprId>,
     origin: Origin,
 ) -> Elab<TermId> {
     // `below` is the field of the `acc` the body took apart, which is the
@@ -954,13 +960,10 @@ fn next_fuel(
         // turn and of the one of this turn.
         let env = closure.env.extend([y_value.clone()]);
         let goal = ctx.eval_in(&env, proof_ty.ty)?;
-        let proof = match decrease {
-            Some(written) => check(ctx, written, &goal)?,
-            // With no proof by name the checker owes it, and a hole is what
-            // it owes (`lang.md` 2.14 and section 3). The measure asked for
-            // it, which is what its error says when it fails.
-            None => ctx.hole_asked_by(&goal, origin, Some(AskedBy::Measure))?.0,
-        };
+        // The checker owes the proof, and a hole is what it owes
+        // (`lang.md` 2.14 and section 3). The measure asked for it, which is
+        // what its error says when it fails.
+        let proof = ctx.hole_asked_by(&goal, origin, Some(AskedBy::Measure))?.0;
         // What `below` gives is the fuel of the next turn, and the `Fix`
         // asks for its binder at the new arguments: a fuel that does not fit
         // is an error here and no ill-typed term downstream.
@@ -977,20 +980,4 @@ fn next_fuel(
     let head = ctx.add(Term::Var(ix), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&[y, proof]);
     Ok(ctx.add(Term::App(head, range), origin))
-}
-
-// ---- the errors -------------------------------------------------------------
-
-/// LUS2009: `decreases` on a loop that owes no decrease (`lang.md` 2.14).
-fn no_decrease_to_give(ctx: &Ctx, name: Ident) -> ElabError {
-    let text = ctx.text(name.sym);
-    ElabError::of(
-        Diagnostic::new(
-            codes::NO_IMPLICIT_PARAMETER,
-            ctx.loc_of_span(name.span),
-            format!("`{text}` is no implicit parameter of a call of an `unbounded` loop"),
-        )
-        .with_data("name", Data::str(text))
-        .with_data("implicit", Data::List(Vec::new())),
-    )
 }

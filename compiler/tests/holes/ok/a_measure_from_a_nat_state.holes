@@ -1,3 +1,4 @@
-hole compiler/tests/holes/ok/a_measure_from_a_nat_state/main.lus:11:24
-  goal Lt(k, succ(k))
+hole compiler/tests/holes/ok/a_measure_from_a_nat_state/main.lus:13:24
+  goal Lt(half(Succ(k)), Succ(k))
+  hypothesis the hypothesis of the branch `.Succ(k)` at line 13: Eq(Succ(k), Succ(k))
   decided

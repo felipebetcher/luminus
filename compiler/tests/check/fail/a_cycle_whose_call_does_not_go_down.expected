@@ -1,11 +1,11 @@
 error[LUS5001]: recursion is not structural
   --> compiler/tests/check/fail/a_cycle_whose_call_does_not_go_down/main.lus:12:21
    |
-12 |         succ(n1) => odd(n),   //~ ERROR LUS5001
+12 |         .Succ(n1) { odd(n) }   //~ ERROR LUS5001
    |                     ^^^^^^
    = call: odd(n)
    = name: odd
    = argument: n
-note: add `decreases` to the function, or write a `loop`
+note: write a `fuel` or a `loop`
   --> compiler/tests/check/fail/a_cycle_whose_call_does_not_go_down/main.lus:12:21
 1 error

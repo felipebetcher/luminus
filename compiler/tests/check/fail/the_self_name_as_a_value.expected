@@ -1,8 +1,8 @@
 error[LUS5001]: recursion is not structural
   --> compiler/tests/check/fail/the_self_name_as_a_value/main.lus:14:27
    |
-14 |         succ(n1) => apply(bad, n1),   //~ ERROR LUS5001
-   |                           ^^^
+14 |         .Succ(n1) { apply(self, n1) }   //~ ERROR LUS5001
+   |                           ^^^^
    = occurrence: bad
    = name: bad
 note: the name of a function is not a value inside it

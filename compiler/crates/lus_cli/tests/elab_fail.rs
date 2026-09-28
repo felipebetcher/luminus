@@ -40,9 +40,6 @@ const WAITS_FOR_A_FORM: &[(&str, &str)] = &[];
 /// The cases skipped until the checker builds the rules they need, by the
 /// name of their folder.
 const LATER: &[&str] = &[
-    // waits for the ending check
-    "a_definition_that_loops_when_it_is_forced",
-    "a_loop_whose_type_nothing_says",
     // waits for lends (lang.md 2.10)
     "a_field_of_a_cell_that_no_longer_fits",
     "a_whole_record_after_a_rebind_that_others_depend_on",

@@ -1,5 +1,6 @@
 hole compiler/tests/holes/ok/a_measure_from_a_u64_state/main.lus:13:9
   goal Lt(nat(h), nat(n))
-  hypothesis differ: Not(Eq(u64, n, 0))
-  hypothesis eq: Eq(Nat, nat(h), half(nat(n)))
+  hypothesis differ: Not(Eq(n, 0))
+  hypothesis the hypothesis of the branch `.No(refutation = differ)` at line 10: Eq(eq_u64(a = n, b = 0), No)
+  hypothesis the `eq` of `n / 2` at line 13: Eq(nat(h), half(nat(n)))
   decided

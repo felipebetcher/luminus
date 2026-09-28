@@ -491,7 +491,18 @@ impl Walk<'_> {
                 self.push_defined(ty, value, !value_info.closed() && class != Class::Zero);
                 let body_info = self.visit(data.body, next);
                 self.truncate(len);
-                let body_info = body_info?.leave(depth);
+                let body_info = body_info?;
+                // A body that reads a runtime binding depends on what the
+                // value of the binding depends on, which leaving the binding
+                // must not forget.
+                let reads_binding = body_info.free.is_some_and(|level| level >= depth);
+                let mut body_info = body_info.leave(depth);
+                if reads_binding {
+                    body_info.free = match (body_info.free, value_info.free) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (a, b) => a.or(b),
+                    };
+                }
                 let mut parts = Vec::new();
                 if class != Class::Zero {
                     parts.push((data.value, value_info));
@@ -691,7 +702,17 @@ impl Walk<'_> {
             self.locals.truncate(len);
             self.runtime.truncate(len);
             self.ghost.truncate(len);
-            let info = info?.leave(depth);
+            let info = info?;
+            // A body that reads a runtime field depends on what the
+            // scrutinee depends on, which leaving the fields must not forget.
+            let reads_field = bound_runtime && info.free.is_some_and(|level| level >= depth);
+            let mut info = info.leave(depth);
+            if reads_field {
+                info.free = match (info.free, scrutinee.free) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+            }
             let found = self.finish(branch.body, info.clone())?;
             parts.push((branch.body, Info { found, ..info }));
         }

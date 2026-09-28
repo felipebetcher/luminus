@@ -1,6 +1,11 @@
 //! Recursion (`lang.md` 2.8): a recursive call passes a piece of a
 //! parameter, a self name is never a value, and the name of a `loop` is
-//! called in tail position only.
+//! called in tail position only. A `loop` in tail position of another loop's
+//! body has its own tail positions counted as tail positions of that body, so
+//! a call of the outer loop from there is a jump (`lang.md` 2.14).
+//!
+//! [`unproved`] gives what the elaborator gives a fuel it makes: each
+//! recursion that is not structural and not `unbounded` (`lang.md` 2.14).
 //!
 //! [`check_globals`] takes one cycle of forward declarations and
 //! [`check_term`] a term that no global holds. Every `Fix` inside is a pass of
@@ -42,11 +47,53 @@ pub fn check_globals(
     levels: &mut LevelGraph,
     cycle: &[GlobalId],
 ) -> Result<Vec<CheckError>, CoreError> {
+    let mut found = Found::default();
+    run_globals(cx, levels, cycle, &mut found)?;
+    Ok(found.errors)
+}
+
+/// What the structural check of a cycle could not prove, with nothing
+/// reported: each definition of the cycle and each `Fix` in their bodies
+/// whose calls pass no piece of one parameter (`lang.md` 2.8). An
+/// `unbounded` loop owes nothing and is never listed. The elaborator reads
+/// this to give each of them a fuel it makes (`lang.md` 2.14).
+pub fn unproved(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    cycle: &[GlobalId],
+) -> Result<Vec<Unproved>, CoreError> {
+    let mut found = Found::default();
+    run_globals(cx, levels, cycle, &mut found)?;
+    Ok(found.unproved)
+}
+
+/// One recursion the structural check could not prove.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Unproved {
+    /// A definition of the cycle, which calls itself by its name.
+    Global(GlobalId),
+    /// A local function or a `loop`, by the term that holds its `Fix`.
+    Fix(TermId),
+}
+
+/// What one run of the pass found: the errors it reports, and the
+/// recursions it could not prove.
+#[derive(Default)]
+struct Found {
+    errors: Vec<CheckError>,
+    unproved: Vec<Unproved>,
+}
+
+/// The pass over one cycle, and over every `Fix` in the bodies.
+fn run_globals(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    cycle: &[GlobalId],
+    found: &mut Found,
+) -> Result<(), CoreError> {
     let group = globals_group(cx, cycle)?;
-    let mut errors = Vec::new();
-    let fixes = check_group(cx, levels, &group, true, &mut errors)?;
-    check_fixes(cx, levels, fixes, &mut errors)?;
-    Ok(errors)
+    let fixes = check_group(cx, levels, &group, true, found)?;
+    check_fixes(cx, levels, fixes, found)
 }
 
 /// Checks a term that no global holds: every `Fix` in it is a pass of its own.
@@ -58,6 +105,7 @@ pub fn check_term(
 ) -> Result<Vec<CheckError>, CoreError> {
     let group = Group {
         globals: Vec::new(),
+        term: None,
         kind: FixKind::Function,
         opaque: false,
         members: vec![Member {
@@ -71,10 +119,10 @@ pub fn check_term(
             params: Vec::new(),
         }],
     };
-    let mut errors = Vec::new();
-    let fixes = check_group(cx, levels, &group, true, &mut errors)?;
-    check_fixes(cx, levels, fixes, &mut errors)?;
-    Ok(errors)
+    let mut found = Found::default();
+    let fixes = check_group(cx, levels, &group, true, &mut found)?;
+    check_fixes(cx, levels, fixes, &mut found)?;
+    Ok(found.errors)
 }
 
 // ---- the group being checked ------------------------------------------------
@@ -105,6 +153,8 @@ struct Member {
 struct Group {
     /// The globals of the cycle, in the order of `members`. Empty for a `Fix`.
     globals: Vec<GlobalId>,
+    /// The term that holds the `Fix`, for a group of one `Fix`.
+    term: Option<TermId>,
     /// Which statement made the `Fix`. A cycle of globals counts as a
     /// `Function`: its errors are LUS5001 (`lang.md` 2.8).
     kind: FixKind,
@@ -142,6 +192,7 @@ fn globals_group(cx: &Cx, cycle: &[GlobalId]) -> Result<Group, CoreError> {
     }
     Ok(Group {
         globals,
+        term: None,
         kind: FixKind::Function,
         opaque: false,
         members,
@@ -231,6 +282,7 @@ fn fix_group(cx: &mut Cx, levels: &mut LevelGraph, inner: &Inner) -> Result<Grou
     };
     Ok(Group {
         globals: Vec::new(),
+        term: Some(inner.term),
         kind: data.kind,
         opaque: data.unfold == Unfold::Opaque,
         members: vec![member],
@@ -272,10 +324,10 @@ fn check_fix(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     inner: Inner,
-    errors: &mut Vec<CheckError>,
+    found: &mut Found,
 ) -> Result<(), CoreError> {
     let group = fix_group(cx, levels, &inner)?;
-    let _ = check_group(cx, levels, &group, false, errors)?;
+    let _ = check_group(cx, levels, &group, false, found)?;
     Ok(())
 }
 
@@ -286,14 +338,14 @@ fn check_fixes(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     fixes: Vec<Inner>,
-    errors: &mut Vec<CheckError>,
+    found: &mut Found,
 ) -> Result<(), CoreError> {
     for mut fix in fixes {
         let saved = std::mem::take(&mut fix.defs);
         let outside = cx.swap_defs(saved);
-        let found = check_fix(cx, levels, fix, errors);
+        let checked = check_fix(cx, levels, fix, found);
         cx.swap_defs(outside);
-        found?;
+        checked?;
     }
     Ok(())
 }
@@ -306,15 +358,15 @@ fn check_group(
     levels: &mut LevelGraph,
     group: &Group,
     gather: bool,
-    errors: &mut Vec<CheckError>,
+    found: &mut Found,
 ) -> Result<Vec<Inner>, CoreError> {
     let mut fixes = Vec::new();
     let mut calls = Vec::new();
     for at in 0..group.members.len() {
         let mut walk = Walk::new(cx, levels, group, at, true, gather, None)?;
         walk.run()?;
-        let (found, inner, made) = walk.take();
-        errors.extend(found);
+        let (errors, inner, made) = walk.take();
+        found.errors.extend(errors);
         fixes.extend(inner);
         calls.push(made);
     }
@@ -323,7 +375,13 @@ fn check_group(
     if !group.opaque
         && let Some(error) = structural(cx, levels, group, &calls)?
     {
-        errors.push(error);
+        found.errors.push(error);
+        match group.term {
+            Some(term) => found.unproved.push(Unproved::Fix(term)),
+            None => found
+                .unproved
+                .extend(group.globals.iter().map(|id| Unproved::Global(*id))),
+        }
     }
     Ok(fixes)
 }
@@ -458,7 +516,7 @@ fn first_failure(group: &Group, tables: &[Vec<Vec<Call>>], choice: &[usize]) -> 
             if let Some(&(argument, _)) = call.args.get(position) {
                 error = error.with("argument", Datum::Term(argument));
             }
-            return Some(error.note("add `decreases` to the function, or write a `loop`"));
+            return Some(error.note("write a `fuel` or a `loop`"));
         }
     }
     None
@@ -524,6 +582,10 @@ struct Walk<'a> {
     parameter: Option<Lvl>,
     /// The rank of every variable in scope, the outermost first.
     ranks: Vec<Rank>,
+    /// How many lambdas the walk stands inside. A lambda body is never a tail
+    /// position, and inside one `self` still names the loop around it
+    /// (`lang.md` 2.5 and 2.14).
+    lambdas: u32,
     /// What the walk found, in the order it found it.
     errors: Vec<CheckError>,
     calls: Vec<Call>,
@@ -555,6 +617,7 @@ impl<'a> Walk<'a> {
             gather,
             parameter,
             ranks: Vec::new(),
+            lambdas: 0,
             errors: Vec::new(),
             calls: Vec::new(),
             fixes: Vec::new(),
@@ -822,6 +885,12 @@ impl<'a> Walk<'a> {
         if let Some(name) = self.name_of(member) {
             error = error.with("name", Datum::Name(name));
         }
+        if self.lambdas > 0 {
+            error = error.note(
+                "inside a lambda `self` is the loop, and a lambda body is never a tail \
+                 position: put a label on the enclosing `function` and call it by that name",
+            );
+        }
         self.errors.push(error.at(after, "what runs after it"));
     }
 
@@ -878,7 +947,10 @@ impl<'a> Walk<'a> {
                 let mark = self.ranks.len();
                 self.telescope(telescope, next)?;
                 // The body of a lambda is never in tail position.
-                self.term(body, after, next)?;
+                self.lambdas = self.lambdas.saturating_add(1);
+                let walked = self.term(body, after, next);
+                self.lambdas = self.lambdas.saturating_sub(1);
+                walked?;
                 self.truncate(mark);
             }
             Term::Pi(telescope, result, _) => {
@@ -910,8 +982,16 @@ impl<'a> Walk<'a> {
                 self.term(data.result, after, next)?;
                 // The body stands under the binders and then the function.
                 self.push_value(Rank::Plain, name_type);
-                // The body of an inner function is never in tail position.
-                self.term(data.body, after, next)?;
+                // The body of an inner function is never in tail position. A
+                // `loop` in tail position is the one exception: its body's
+                // tail positions are tail positions of the body around it, so
+                // a call there of an outer loop's label is a jump
+                // (`lang.md` 2.14).
+                let body_tail = match (data.kind, tail) {
+                    (FixKind::Loop, Tail::Yes) => Tail::Yes,
+                    _ => after,
+                };
+                self.term(data.body, body_tail, next)?;
                 self.truncate(mark);
             }
             Term::Tuple(ty, fields) => {
@@ -1000,7 +1080,24 @@ impl<'a> Walk<'a> {
                     self.full_call(id, origin, member, tail, recorded);
                 }
             }
-            None => self.term(fun, Tail::No(origin), depth)?,
+            // A `loop` is its `Fix` applied to the start values where it is
+            // written, so when the call is in tail position the loop is too
+            // (`lang.md` 2.14).
+            None => {
+                let head = match (self.cx.store().term(fun), tail) {
+                    (Some(Term::Fix(fix)), Tail::Yes)
+                        if self
+                            .cx
+                            .store()
+                            .fix_data(fix)
+                            .is_some_and(|data| data.kind == FixKind::Loop) =>
+                    {
+                        Tail::Yes
+                    }
+                    _ => Tail::No(origin),
+                };
+                self.term(fun, head, depth)?;
+            }
         }
         // An argument is never in tail position, and a self name in one is an
         // occurrence that is no call.

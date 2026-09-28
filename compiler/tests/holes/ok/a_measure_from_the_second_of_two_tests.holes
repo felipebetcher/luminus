@@ -1,11 +1,15 @@
-hole compiler/tests/holes/ok/a_measure_from_the_second_of_two_tests/main.lus:17:14
+hole compiler/tests/holes/ok/a_measure_from_the_second_of_two_tests/main.lus:17:22
   goal Lt(add(nat(index), 1), pow2_64)
   hypothesis some: Lt(0, nat(upper))
+  hypothesis the hypothesis of the branch `.Yes(proof = some)` at line 11: Eq(lt_u64(a = 0, b = upper), Yes)
   hypothesis more: Lt(nat(index), nat(upper))
+  hypothesis the hypothesis of the branch `.Yes(proof = more)` at line 14: Eq(lt_u64(a = index, b = upper), Yes)
   decided
 hole compiler/tests/holes/ok/a_measure_from_the_second_of_two_tests/main.lus:17:9
   goal Lt(sub(nat(upper), nat(sum)), sub(nat(upper), nat(index)))
   hypothesis some: Lt(0, nat(upper))
+  hypothesis the hypothesis of the branch `.Yes(proof = some)` at line 11: Eq(lt_u64(a = 0, b = upper), Yes)
   hypothesis more: Lt(nat(index), nat(upper))
-  hypothesis eq: Eq(Nat, nat(sum), add(nat(index), 1))
+  hypothesis the hypothesis of the branch `.Yes(proof = more)` at line 14: Eq(lt_u64(a = index, b = upper), Yes)
+  hypothesis the `eq` of `index + 1` at line 17: Eq(nat(sum), add(nat(index), 1))
   decided

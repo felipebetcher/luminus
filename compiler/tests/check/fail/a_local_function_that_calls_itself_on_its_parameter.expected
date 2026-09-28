@@ -1,11 +1,12 @@
-error[LUS5001]: recursion is not structural
+error[LUS5005]: cannot prove that it ends: no parameter of this function goes down structurally, and the one candidate measure does not go down at every call
   --> compiler/tests/check/fail/a_local_function_that_calls_itself_on_its_parameter/main.lus:11:25
    |
-11 |             succ(m1) => go(m),   //~ ERROR LUS5001
-   |                         ^^^^^
-   = call: go(m)
-   = name: go
-   = argument: m
-note: add `decreases` to the function, or write a `loop`
+11 |             .Succ(m1) { self(m) }   //~ ERROR LUS5005
+   |                         ^^^^^^^
+   = structural: m
+   = tried: measure = m, goal = Lt(Succ(m1), Succ(m1)), counterexample = m1 = 0
+note: with `m` this call owes `Lt(Succ(m1), Succ(m1))`: m1 = 0 breaks it
+  --> compiler/tests/check/fail/a_local_function_that_calls_itself_on_its_parameter/main.lus:11:25
+note: write a `fuel`, or `unbounded` on a loop
   --> compiler/tests/check/fail/a_local_function_that_calls_itself_on_its_parameter/main.lus:11:25
 1 error

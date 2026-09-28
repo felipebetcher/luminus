@@ -91,10 +91,10 @@ fn a_field_that_names_an_earlier_field_is_elaborated() {
 }
 
 #[test]
-fn a_loop_that_is_not_unbounded_waits_for_its_measure() {
+fn a_loop_that_is_not_unbounded_is_elaborated() {
     assert_eq!(
         owed("pub f = function (n: Nat) -> Nat { loop (i: Nat = n) { i } };\n"),
-        one("LUS9001", "a loop whose measure the checker finds")
+        Vec::new()
     );
 }
 

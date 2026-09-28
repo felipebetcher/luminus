@@ -92,8 +92,8 @@ impl GoalKind {
 /// (`lang.md` section 8).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum AskedBy {
-    /// A `loop` or a `decreases` owes the decrease of its measure
-    /// (`lang.md` 2.14).
+    /// A recursion whose fuel the checker made owes the decrease of its
+    /// measure at each self call (`lang.md` 2.14).
     Measure,
     /// A value whose type differs from the expected one at one argument owes
     /// that the two arguments are equal (`lang.md` 3.4). The number is the
@@ -275,8 +275,8 @@ impl HoleSolver for Decide<'_> {
             .or_else(|| cx.metas().origin(meta))
             .unwrap_or(Origin::CHECKER);
         // A hole the program did not write says who asked for it
-        // (`lang.md` section 8): the measure of a `decreases` owes its
-        // decrease, and "the measure does not go down" is what a reader of
+        // (`lang.md` section 8): the measure the checker found owes
+        // its decrease, and "the measure does not go down" is what a reader of
         // that error needs first.
         hole.asked_by = site.and_then(|site| site.asked_by);
         if let Some(asked) = hole.asked_by
@@ -299,8 +299,8 @@ impl Decide<'_> {
     ///
     /// It is a trial and leaves nothing behind: every solution it gave is
     /// taken back and every hole it looked at is taken off `found`, whether
-    /// the holes held or not. It is what the search for the measure of
-    /// `decreases _` runs once for each candidate (`lang.md` 2.14); the holes
+    /// the holes held or not. It is what the search for the measure of a
+    /// recursion runs once for each candidate (`lang.md` 2.14); the holes
     /// of the candidate that is kept are decided again with all the others,
     /// in the order of the definition, and give the same answer there, since
     /// their goals and the facts in scope are the same.

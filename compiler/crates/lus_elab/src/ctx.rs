@@ -58,7 +58,7 @@ pub enum Position {
     /// The value is there when the program runs.
     Runtime,
     /// Inside a type, inside the argument of an erased binder, or inside the
-    /// measure of a `decreases`.
+    /// measure of a fuel.
     Erased,
 }
 
@@ -117,16 +117,16 @@ pub enum FromModule {
 /// gets its fuel.
 #[derive(Clone, Debug)]
 pub struct SelfLoopData {
-    /// Whether a `loop` or a `function` with a `decreases` made it. The marks
-    /// of loop state are placeholders, so an argument of such a call stands
+    /// Whether a `loop` made it, or a `function` with the fuel the checker
+    /// makes. The marks of loop state are placeholders, so an argument of such a call stands
     /// where the program runs (`lang.md` 1.2).
     pub kind: FixKind,
     /// The state binders, which a call gives new values for.
     pub state: TelescopeId,
-    /// `below` of `acc(below) = fuel;`, which a call applies to get the fuel
-    /// of the next turn. An `unbounded` loop has none, and owes nothing.
+    /// `below` of `Acc(below) = fuel;`, which a call applies to get the fuel
+    /// of the next turn. A recursion with no fuel has none, and owes nothing.
     pub below: Option<Lvl>,
-    /// The search for the measure of a `decreases _`, by its place among the
+    /// The search for the measure of the fuel, by its place among the
     /// searches of the definition, when the checker was asked for the
     /// measure (`lang.md` 2.14). Every call owes a decrease of it.
     pub search: Option<u32>,
@@ -454,6 +454,14 @@ pub struct Checkpoint {
     replaced: usize,
 }
 
+/// An expression of the source, by its module and its place in the tree,
+/// which stays the same when a rewind hands the origins out again.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct SourceExpr {
+    module: u32,
+    expr: u32,
+}
+
 /// A binder a call left out, by the metavariable that stands for it: what
 /// "cannot infer" names and what it says to write (`lang.md` 2.3).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -508,9 +516,15 @@ pub struct Ctx<'s> {
     /// oldest first. A call drains the ones its arguments made; one that no
     /// call drains is settled at the end of the definition.
     deferred: Vec<DeferredCast>,
-    /// The searches for the measure of a `decreases _` of the definition
-    /// being elaborated, in the order their loops were met (`lang.md` 2.14).
+    /// The searches for the measure of a recursion of the definition being
+    /// elaborated, in the order their `loop`s and functions were met
+    /// (`lang.md` 2.14).
     searches: Vec<Search>,
+    /// The `loop`s and functions of the definition being elaborated that the
+    /// structural check refused, by the module and the expression that writes
+    /// each: they are elaborated with a fuel the checker makes
+    /// (`lang.md` 2.14).
+    fuelled: BTreeMap<SourceExpr, ()>,
     /// The arguments given to a binder of type `c Type` in the definition
     /// being elaborated, checked by class once its holes are decided
     /// (`lang.md` 1.3).
@@ -570,6 +584,7 @@ impl<'s> Ctx<'s> {
             casts: Vec::new(),
             deferred: Vec::new(),
             searches: Vec::new(),
+            fuelled: BTreeMap::new(),
             class_checks: Vec::new(),
             const_sites: Vec::new(),
             key_sites: Vec::new(),
@@ -1611,9 +1626,9 @@ impl<'s> Ctx<'s> {
         // what they fix is what tells a cast whether its two types are known;
         // then every cast that waited is settled; then the holes are decided,
         // the equations the casts owe among them.
-        // The measures of `decreases _` come after the casts and before the
-        // other holes: a candidate is judged by the decrease holes of its
-        // loop alone, and once one is taken those holes are decided again
+        // The measures the checker searches come after the casts and before
+        // the other holes: a candidate is judged by the decrease holes of its
+        // recursion alone, and once one is taken those holes are decided again
         // with everything else (`lang.md` 2.14).
         self.settle_equations()?;
         self.settle_casts()?;
@@ -1685,8 +1700,48 @@ impl<'s> Ctx<'s> {
         }
     }
 
-    /// Registers the search for the measure of a `decreases _` and gives its
-    /// place, which the calls of its loop name it by.
+    /// Says which `loop`s and functions of the definition being elaborated
+    /// take a fuel the checker makes, because the structural check refused
+    /// them (`lang.md` 2.14). The set holds for every attempt at the
+    /// definition until it is set again.
+    pub fn set_fuelled(&mut self, fuelled: &[SourceExpr]) {
+        self.fuelled = fuelled.iter().map(|site| (*site, ())).collect();
+    }
+
+    /// Whether the `loop` or the function this expression of the module being
+    /// elaborated writes takes a fuel the checker makes.
+    pub fn is_fuelled(&self, expr: ExprId) -> bool {
+        let site = SourceExpr {
+            module: self.module.index(),
+            expr: index_of(expr.index()),
+        };
+        self.fuelled.contains_key(&site)
+    }
+
+    /// The expression an origin was made for, when it was made for one. It is
+    /// what names a `loop` or a function across a rewind, which hands the
+    /// origins out again.
+    pub fn written_at(&self, origin: Origin) -> Option<SourceExpr> {
+        self.origin_of
+            .iter()
+            .find(|((_, kind, _), found)| *kind == 0 && **found == origin)
+            .map(|((module, _, expr), _)| SourceExpr {
+                module: *module,
+                expr: *expr,
+            })
+    }
+
+    /// The expression of the module being elaborated, as [`Ctx::written_at`]
+    /// names it.
+    pub fn written(&self, expr: ExprId) -> SourceExpr {
+        SourceExpr {
+            module: self.module.index(),
+            expr: index_of(expr.index()),
+        }
+    }
+
+    /// Registers the search for the measure of a recursion and gives its
+    /// place, which its calls name it by.
     pub fn register_search(&mut self, search: Search) -> u32 {
         self.searches.push(search);
         u32::try_from(self.searches.len().saturating_sub(1)).unwrap_or(u32::MAX)

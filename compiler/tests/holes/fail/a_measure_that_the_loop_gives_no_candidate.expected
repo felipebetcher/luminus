@@ -1,11 +1,12 @@
-error[LUS3004]: cannot infer the measure: this `decreases` asks the checker for the measure, and the loop gives it no candidate
- --> compiler/tests/holes/fail/a_measure_that_the_loop_gives_no_candidate/main.lus:9:48
+error[LUS5005]: cannot prove that it ends: no state of this loop goes down structurally, and the list of measures gives no candidate
+ --> compiler/tests/holes/fail/a_measure_that_the_loop_gives_no_candidate/main.lus:9:5
   |
-9 |     loop step(state: Switch = start) decreases _ {   //~ ERROR LUS3004
-  |                                                ^
+9 |     loop (state: Switch = start) {   //~ ERROR LUS5005
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = structural: state
   = tried: 
-note: the list is empty: the body has no test `a < b` with a side that leaves, and the loop has no state of type `u64`, `Nat` or `List`
- --> compiler/tests/holes/fail/a_measure_that_the_loop_gives_no_candidate/main.lus:9:48
-note: write the measure after `decreases`, or say `unbounded`
- --> compiler/tests/holes/fail/a_measure_that_the_loop_gives_no_candidate/main.lus:9:48
+note: the list is empty: the body has no test `a < b` with a side that leaves, and there is no state or parameter of type `u64`, `Nat` or `List`
+ --> compiler/tests/holes/fail/a_measure_that_the_loop_gives_no_candidate/main.lus:9:5
+note: write a `fuel`, or `unbounded` on a loop
+ --> compiler/tests/holes/fail/a_measure_that_the_loop_gives_no_candidate/main.lus:9:5
 1 error

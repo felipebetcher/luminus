@@ -1,11 +1,12 @@
-error[LUS5001]: recursion is not structural
- --> compiler/tests/check/fail/a_call_on_a_piece_rebuilt_with_a_constructor/main.lus:9:21
-  |
-9 |         succ(n1) => bad(succ(n1)),   //~ ERROR LUS5001
-  |                     ^^^^^^^^^^^^^
-  = call: bad(succ(n1))
-  = name: bad
-  = argument: succ(n1)
-note: add `decreases` to the function, or write a `loop`
- --> compiler/tests/check/fail/a_call_on_a_piece_rebuilt_with_a_constructor/main.lus:9:21
+error[LUS5005]: cannot prove that it ends: no parameter of this function goes down structurally, and the one candidate measure does not go down at every call
+  --> compiler/tests/check/fail/a_call_on_a_piece_rebuilt_with_a_constructor/main.lus:10:21
+   |
+10 |         .Succ(n1) { self(.Succ(n1)) }   //~ ERROR LUS5005
+   |                     ^^^^^^^^^^^^^^^
+   = structural: n
+   = tried: measure = n, goal = Lt(Succ(n1), Succ(n1)), counterexample = n1 = 0
+note: with `n` this call owes `Lt(Succ(n1), Succ(n1))`: n1 = 0 breaks it
+  --> compiler/tests/check/fail/a_call_on_a_piece_rebuilt_with_a_constructor/main.lus:10:21
+note: write a `fuel`, or `unbounded` on a loop
+  --> compiler/tests/check/fail/a_call_on_a_piece_rebuilt_with_a_constructor/main.lus:10:21
 1 error

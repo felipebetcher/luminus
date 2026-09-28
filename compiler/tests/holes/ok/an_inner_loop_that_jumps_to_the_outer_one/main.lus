@@ -1,0 +1,28 @@
+// Two loops, the inner one the last statement of the outer body, so its tail
+// positions are tail positions of the outer body and a call of the outer
+// label from there is a jump to the outer head (lang.md 2.14). Neither loop
+// goes down structurally, so the checker finds both measures from the tests
+// that leave, `sub(nat(n), nat(i))` and `sub(nat(m), nat(j))`, and makes both
+// fuels (lang.md 2.14). The jump owes the decrease of the outer loop and
+// nothing of the inner one's, since it leaves that loop.
+// The holes: the two sums, which `more_rows` and `more_cols` bound, and the
+// two decreases, each from the fact its test leaves in scope.
+
+// What stands in the grid, which the loops read and no hole looks at.
+pub cell = function (i: u64, j: u64) -> u64 {
+    j
+};
+
+pub first_zero = function (n: u64, m: u64) -> Option((row: u64, col: u64)) {
+    found: Option((row: u64, col: u64)) = loop rows (i: u64 = 0) {
+        .Yes(proof = more_rows) = i < n else { .No { .None } };
+        loop (j: u64 = 0) {
+            .Yes(proof = more_cols) = j < m else { .No { rows(i = i + 1) } };
+            match cell(i, j) == 0 {
+                .Yes { .Some(value = (row = i, col = j)) }
+                .No { self(j = j + 1) }
+            }
+        }
+    };
+    found
+};

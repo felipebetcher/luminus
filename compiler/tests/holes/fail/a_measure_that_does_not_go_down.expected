@@ -1,10 +1,16 @@
-error[LUS3001]: an arithmetic hole fails: the measure does not go down
-  --> compiler/tests/holes/fail/a_measure_that_does_not_go_down/main.lus:14:9
+error[LUS5005]: cannot prove that it ends: no state of this loop goes down structurally, and none of the 3 candidate measures goes down at every call
+  --> compiler/tests/holes/fail/a_measure_that_does_not_go_down/main.lus:11:5
    |
-14 |         step(mid, upper);   //~ ERROR LUS3001
-   |         ^^^^^^^^^^^^^^^^
-   = asked_by: measure
-   = goal: Lt(sub(nat(upper), nat(mid)), sub(nat(upper), nat(lower)))
-   = hypotheses: nonempty, eq: Eq(Nat, nat(diff), sub(nat(upper), nat(lower))), eq: Eq(Nat, nat(h), half(nat(diff))), eq: Eq(Nat, nat(mid), add(nat(lower), nat(h)))
-   = counterexample: nat(lower) = 0, nat(upper) = 1, nat(diff) = 1, nat(h) = 0, nat(mid) = 0
+11 |     loop (lower: u64 = 0, upper = count) {   //~ ERROR LUS5005
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = structural: lower, upper
+   = tried: measure = sub(nat(upper), nat(lower)), goal = Lt(sub(nat(upper), nat(mid)), sub(nat(upper), nat(lower))), counterexample = nat(lower) = 0, nat(upper) = 1, nat(diff) = 1, nat(h) = 0, nat(mid) = 0, measure = nat(lower), goal = Lt(nat(mid), nat(lower)), counterexample = nat(lower) = 0, nat(upper) = 1, nat(diff) = 1, nat(h) = 0, nat(mid) = 0, measure = nat(upper), goal = Lt(nat(upper), nat(upper)), counterexample = nat(lower) = 0, nat(upper) = 1, nat(diff) = 1, nat(h) = 0, nat(mid) = 0
+note: with `sub(nat(upper), nat(lower))` this call owes `Lt(sub(nat(upper), nat(mid)), sub(nat(upper), nat(lower)))`: nat(lower) = 0, nat(upper) = 1, nat(diff) = 1, nat(h) = 0, nat(mid) = 0 breaks it
+  --> compiler/tests/holes/fail/a_measure_that_does_not_go_down/main.lus:16:9
+note: with `nat(lower)` this call owes `Lt(nat(mid), nat(lower))`: nat(lower) = 0, nat(upper) = 1, nat(diff) = 1, nat(h) = 0, nat(mid) = 0 breaks it
+  --> compiler/tests/holes/fail/a_measure_that_does_not_go_down/main.lus:16:9
+note: with `nat(upper)` this call owes `Lt(nat(upper), nat(upper))`: nat(lower) = 0, nat(upper) = 1, nat(diff) = 1, nat(h) = 0, nat(mid) = 0 breaks it
+  --> compiler/tests/holes/fail/a_measure_that_does_not_go_down/main.lus:16:9
+note: write a `fuel`, or `unbounded` on a loop
+  --> compiler/tests/holes/fail/a_measure_that_does_not_go_down/main.lus:11:5
 1 error

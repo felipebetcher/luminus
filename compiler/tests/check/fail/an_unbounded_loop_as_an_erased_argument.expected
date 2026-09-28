@@ -1,6 +1,6 @@
 error[LUS5003]: something that may not end is in an erased position
-  --> compiler/tests/check/fail/an_unbounded_loop_as_an_erased_argument/main.lus:11:12
+  --> compiler/tests/check/fail/an_unbounded_loop_as_an_erased_argument/main.lus:11:19
    |
-11 |     ignore(loop spin() unbounded { spin(); }, x);   //~ ERROR LUS5003
-   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+11 |     ignore(x, n = loop () unbounded { self() })   //~ ERROR LUS5003
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 1 error

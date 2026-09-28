@@ -6,7 +6,7 @@
 //! itself, so in the body the function is index 0 and the last parameter is
 //! index 1.
 
-use lus_core::check::recursion::{check_globals, check_term};
+use lus_core::check::recursion::{Unproved, check_globals, check_term, unproved};
 use lus_core::check::{CheckCode, CheckError, Datum};
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, Mark, Origin, TermId, TypeConId};
@@ -191,10 +191,7 @@ fn a_call_on_the_parameter_itself_is_not_structural() {
     assert_eq!(error.code, CheckCode::NotStructural);
     assert_eq!(shown(&error, "call"), Some(&Datum::Term(call)));
     assert_eq!(shown(&error, "argument"), Some(&Datum::Term(same)));
-    assert_eq!(
-        error.notes,
-        vec!["add `decreases` to the function, or write a `loop`"]
-    );
+    assert_eq!(error.notes, vec!["write a `fuel` or a `loop`"]);
 }
 
 #[test]
@@ -702,11 +699,12 @@ fn a_loop_called_inside_a_lambda_is_not_in_tail_position() {
     assert_eq!(error.related, vec![(Origin(32), "what runs after it")]);
 }
 
-#[test]
-fn a_loop_inside_a_loop_may_not_call_the_outer_name() {
-    // `loop l(x) { loop m(z) { l(x) } }`: the body of an inner `Fix` is no
-    // tail position of the outer loop (lang.md 2.14).
+/// `loop l(x) { loop m(z) { l(x) } }`, with the inner loop the last thing of
+/// the outer body, or bound to a name first: `loop l(x) { y = loop m(z) {
+/// l(x) }; y }`.
+fn nested_loops(bound: bool) -> (Prelude, TermId, TermId) {
     let mut p = Prelude::new(false);
+    let ty = p.nat_ty;
     // In the body of `m` the scope is [x, l, z, m].
     let outer = p.b.var(2);
     let x = p.b.var(3);
@@ -714,12 +712,85 @@ fn a_loop_inside_a_loop_may_not_call_the_outer_name() {
     let z = nat(&mut p, "z");
     let inner = fix_at(&mut p, "m", FixKind::Loop, &[z], call, Origin(42));
     let first = p.b.ctor(p.zero);
-    let body = p.b.app(inner, &[first]);
+    let entered = app_at(&mut p, inner, &[first], Origin(42));
+    let body = if bound {
+        let y = p.b.var(0);
+        p.b.let_in("y", ty, entered, y)
+    } else {
+        entered
+    };
     let term = a_loop(&mut p, body, Unfold::Opaque);
+    (p, term, call)
+}
+
+#[test]
+fn an_inner_loop_in_tail_position_may_jump_to_the_outer_one() {
+    // The tail positions of the inner body are tail positions of the outer
+    // one, so the call of `l` is a jump (lang.md 2.14).
+    let (mut p, term, _) = nested_loops(false);
+    assert_eq!(check_in(&mut p, term), Vec::new());
+}
+
+#[test]
+fn an_inner_loop_bound_to_a_name_may_not_call_the_outer_one() {
+    // Code after the inner loop waits for its value, so the call is no jump.
+    let (mut p, term, call) = nested_loops(true);
     let error = only(check_in(&mut p, term));
     assert_eq!(error.code, CheckCode::NotInTailPosition);
     assert_eq!(error.origin, Origin(41));
-    assert_eq!(error.related, vec![(Origin(42), "what runs after it")]);
+    assert_eq!(shown(&error, "call"), Some(&Datum::Term(call)));
+}
+
+#[test]
+fn a_call_in_a_lambda_says_to_label_the_function() {
+    // `loop l(x) { function (w) { l(x) } }`: inside a lambda `self` is the
+    // loop, and the note says how to reach the function around it.
+    let mut p = Prelude::new(false);
+    let itself = p.b.var(1);
+    let x = p.b.var(2);
+    let call = app_at(&mut p, itself, &[x], Origin(31));
+    let w = nat(&mut p, "w");
+    let body = lam_at(&mut p, &[w], call, Origin(32));
+    let term = a_loop(&mut p, body, Unfold::Opaque);
+    let error = only(check_in(&mut p, term));
+    assert!(
+        error.notes.iter().any(|note| note.contains("label")),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn a_function_that_is_not_structural_is_unproved() {
+    // What the elaborator reads to make a fuel: the function, and nothing
+    // for one that is structural.
+    let (mut p, global) = two_deep(false);
+    let mut cx = p.b.take_cx();
+    let mut levels = LevelGraph::new();
+    let found = ok(unproved(&mut cx, &mut levels, &[global]));
+    // The value of the global is its `Fix`, which is what is not structural.
+    assert!(matches!(found.as_slice(), [Unproved::Fix(_)]), "{found:?}");
+    let (mut p, global) = two_deep(true);
+    let mut cx = p.b.take_cx();
+    let found = ok(unproved(&mut cx, &mut levels, &[global]));
+    assert_eq!(found, Vec::new());
+}
+
+#[test]
+fn an_unbounded_loop_is_never_unproved_and_a_loop_that_says_nothing_is() {
+    // `loop l(x) { l(x) }`: the call passes the state itself.
+    for (unfold, expected) in [(Unfold::Opaque, 0), (Unfold::Transparent, 1)] {
+        let mut p = Prelude::new(false);
+        let itself = p.b.var(0);
+        let x = p.b.var(1);
+        let call = p.b.app(itself, &[x]);
+        let term = a_loop(&mut p, call, unfold);
+        let ty = p.nat_ty;
+        let global = p.b.define("walk", ty, term);
+        let mut cx = p.b.take_cx();
+        let mut levels = LevelGraph::new();
+        let found = ok(unproved(&mut cx, &mut levels, &[global]));
+        assert_eq!(found.len(), expected, "{found:?}");
+    }
 }
 
 #[test]
@@ -737,8 +808,8 @@ fn a_loop_name_that_is_not_called_is_not_a_value() {
     );
 }
 
-/// `loop l(x, fuel) decreases { match fuel { acc(below) => call } }`: the loop
-/// a `decreases` clause makes, which recurses on its fuel like any other
+/// `loop l(x, fuel) { match fuel { Acc(below) => call } }`: a loop with a
+/// fuel, written or made by the checker, which recurses on it like any other
 /// function (`lang.md` 2.14).
 fn a_loop_with_fuel(in_tail_position: bool) -> (Prelude, TermId) {
     let mut p = Prelude::new(false);

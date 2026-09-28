@@ -1,10 +1,10 @@
-error[LUS5002]: the loop name is not in tail position
-  --> compiler/tests/check/fail/a_loop_call_in_an_inner_loop/main.lus:10:13
-   |
-10 |             outer(m);   //~ ERROR LUS5002
-   |             ^^^^^^^^
-   = call: outer(m)
-   = name: outer
+error[LUS5002]: a call to a loop is not in tail position
+ --> compiler/tests/check/fail/a_loop_call_in_an_inner_loop/main.lus:9:13
+  |
+9 |             outer(n = m)   //~ ERROR LUS5002
+  |             ^^^^^^^^^^^^
+  = call: outer(m)
+  = name: outer
 note: what runs after it
-  --> compiler/tests/check/fail/a_loop_call_in_an_inner_loop/main.lus:9:9
+ --> compiler/tests/check/fail/a_loop_call_in_an_inner_loop/main.lus:8:13
 1 error

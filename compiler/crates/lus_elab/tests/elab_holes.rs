@@ -1075,19 +1075,18 @@ pub probe = function (a: u64, b: u64, differ: Not(Eq(a, b))) -> u64 {
 }
 
 #[test]
-#[ignore = "waits for the ending check"]
 fn a_loop_ends_because_two_numbers_differ() {
     // Without that reading this loop has nothing to show that it ends: the
     // decrease of `n - 1` holds only because `differ` says `nat(n)` is not
-    // zero.
+    // zero. The checker finds the measure `nat(n)` (`lang.md` 2.14).
     let out = run("\
-pub to_zero = function (* n: u64) -> u64 {
-    loop step(n) decreases nat(n) {
-        no(differ) = n == 0 else {
-            yes(_) => n,
+pub to_zero = function (n: u64) -> u64 {
+    loop (n) {
+        .No(refutation = differ) = n == 0 else {
+            .Yes { n }
         };
-        step(n - 1);
-    };
+        self(n = n - 1)
+    }
 };
 ");
     assert!(out.all_decided(), "{:#?}", out.goals());

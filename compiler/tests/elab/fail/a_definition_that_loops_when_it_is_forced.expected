@@ -1,17 +1,18 @@
-error[LUS5001]: recursion is not structural
-  --> compiler/tests/elab/fail/a_definition_that_loops_when_it_is_forced/main.lus:15:5
+error[LUS5005]: cannot prove that it ends: no parameter of this function goes down structurally, and the one candidate measure does not go down at every call
+  --> compiler/tests/elab/fail/a_definition_that_loops_when_it_is_forced/main.lus:16:5
    |
-15 |     spin(n);   //~ ERROR LUS5001
+16 |     self(n)   //~ ERROR LUS5005
    |     ^^^^^^^
-   = call: spin(n)
-   = name: spin
-   = argument: n
-note: add `decreases` to the function, or write a `loop`
-  --> compiler/tests/elab/fail/a_definition_that_loops_when_it_is_forced/main.lus:15:5
+   = structural: n
+   = tried: measure = n, goal = Lt(n, n), counterexample = n = 0
+note: with `n` this call owes `Lt(n, n)`: n = 0 breaks it
+  --> compiler/tests/elab/fail/a_definition_that_loops_when_it_is_forced/main.lus:16:5
+note: write a `fuel`, or `unbounded` on a loop
+  --> compiler/tests/elab/fail/a_definition_that_loops_when_it_is_forced/main.lus:16:5
 
 error[LUS9002]: a term is too deep for the checker: this definition is deeper than the checker goes
-  --> compiler/tests/elab/fail/a_definition_that_loops_when_it_is_forced/main.lus:18:1
+  --> compiler/tests/elab/fail/a_definition_that_loops_when_it_is_forced/main.lus:19:1
    |
-18 | forced: Eq(Nat, spin(zero), zero) = refl;   //~ ERROR LUS9002
+19 | forced: Eq(spin(.Zero), .Zero) = .Refl;   //~ ERROR LUS9002
    | ^^^^^^
 2 errors

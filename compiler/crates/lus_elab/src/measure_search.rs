@@ -1,25 +1,25 @@
-//! `decreases _`: the measure the checker finds (`lang.md` 2.14).
+//! The measure the checker finds for a recursion that is not structural
+//! (`lang.md` 2.14, step 2 of "How it ends").
 //!
 //! The checker tries a fixed list, in order, and takes the first candidate
-//! that goes down at every call of the loop: `sub(nat(b), nat(a))` for each
-//! test `a < b` in the body with a side that leaves, `nat(x)` for each `u64`
-//! state variable, `x` for each `Nat` one and `length(x)` for each `List` one.
+//! that goes down at every self call: `sub(nat(b), nat(a))` for each test
+//! `a < b` in the body with a side that leaves, `nat(x)` for each `u64` state
+//! or parameter, `x` for each `Nat` one and `length(x)` for each `List` one.
 //!
-//! **One elaboration.** The loop is elaborated once, with an unknown `?m` in
-//! place of the measure: a `Nat` of the state, as a written measure is. Its
-//! fuel is `Acc` over `?m` at the state, and every call owes
-//! `Lt(?m(new), ?m(old))` as a hole like any other. The candidates are read
-//! from the syntax of the body and elaborated in the scope of the loop's
-//! head, where a written measure would stand, and each keeps the solution it
-//! would give `?m`.
+//! **One elaboration.** The `loop` or the `function` is elaborated with an
+//! unknown `?m` in place of the measure: a `Nat` of the state. Its fuel is
+//! `Acc` over `?m` at the state, and every call owes `Lt(?m(new), ?m(old))`
+//! as a hole like any other. The candidates are read from the syntax of the
+//! body and elaborated in the scope of the head, where the state is in
+//! scope, and each keeps the solution it would give `?m`.
 //!
 //! **The search.** At the end of the definition, before the other holes are
 //! decided, each candidate is given to `?m` in turn and the decrease holes of
-//! that loop alone are decided. The first candidate under which all of them
-//! hold is kept. A candidate that fails is taken back, and so is everything
-//! its holes solved. When none is left, LUS3004 lists each candidate with the
-//! counterexample that ruled it out. The measure is erased, so which one was
-//! found changes nothing that runs.
+//! that recursion alone are decided. The first candidate under which all of
+//! them hold is kept. A candidate that fails is taken back, and so is
+//! everything its holes solved. When none is left, LUS5005 lists each
+//! candidate with the counterexample that ruled it out. The measure is
+//! erased, so which one was found changes nothing that runs.
 //!
 //! **Which tests count.** A test is a `<` that a binding with exits
 //! (`yes(..) = a < b else { .. }`) or a `match a < b { .. }` takes apart. Its
@@ -55,7 +55,7 @@ const MAX_WALK: u32 = 512;
 /// for it.
 #[derive(Clone)]
 pub struct Candidate {
-    /// The measure as a reader would write it after `decreases`.
+    /// The measure as a reader would write it in `wf_nat(n = ...)`.
     pub text: String,
     /// The measure, under the binders of the loop's head.
     pub term: TermId,
@@ -63,14 +63,19 @@ pub struct Candidate {
     solution: Value,
 }
 
-/// The search for the measure of one `decreases _`.
+/// The search for the measure of one recursion.
 #[derive(Clone)]
 pub struct Search {
     /// The unknown that stands for the measure, a function of the head's
     /// scope.
     pub meta: MetaId,
-    /// Where the `_` is written, which is where LUS3004 points.
+    /// Where the `loop` or the `function` is written.
     pub origin: Origin,
+    /// Whether it is a `loop`: LUS5005 points at a loop, and at the first
+    /// call that does not go down in a function (`lang.md` 2.14).
+    pub is_loop: bool,
+    /// The state or the parameters, which the structural check tried first.
+    pub params: Vec<String>,
     /// The candidates, in the order of `lang.md` 2.14.
     pub candidates: Vec<Candidate>,
     /// The hole site of each decrease a call of the loop owes, in the order
@@ -89,13 +94,20 @@ pub struct Head {
     pub body: ExprId,
 }
 
-/// The measure of a `decreases _`, made where a written measure is
-/// elaborated: an unknown `Nat` of the scope, its fuel, and the search that
-/// will find it, registered on the context. The number is the place of the
-/// search, which the calls of the loop give their decrease holes to.
+/// The measure of a recursion the checker makes a fuel for, made where the
+/// state is in scope: an unknown `Nat` of the scope, its fuel, and the search
+/// that will find it, registered on the context. `written` is the `loop` or
+/// the `function`. The number is the place of the search, which the calls
+/// give their decrease holes to.
 pub fn begin(ctx: &mut Ctx, written: ExprId, head: &Head, origin: Origin) -> Elab<(Built, u32)> {
     let loc = ctx.expr_loc(written);
     let at_hole = ctx.origin_of_expr(written);
+    let is_loop = matches!(ctx.expr(written), Expr::Loop(_));
+    let params = head
+        .states
+        .iter()
+        .map(|sym| ctx.text(*sym).to_string())
+        .collect();
     let nat = measure::nat_value(ctx, loc)?;
     // A measure is erased (`lang.md` 2.14), and so is everything it is made
     // of.
@@ -114,15 +126,17 @@ pub fn begin(ctx: &mut Ctx, written: ExprId, head: &Head, origin: Origin) -> Ela
     let search = ctx.register_search(Search {
         meta,
         origin: at_hole,
+        is_loop,
+        params,
         candidates: found,
         sites: Vec::new(),
     });
     Ok((built, search))
 }
 
-/// Runs every search of the definition, in the order their loops were met,
-/// and leaves each unknown solved with the first candidate that goes down at
-/// every call (`lang.md` 2.14). The first loop with none is LUS3004.
+/// Runs every search of the definition, in the order their recursions were
+/// met, and leaves each unknown solved with the first candidate that goes
+/// down at every call (`lang.md` 2.14). The first with none is LUS5005.
 pub fn run(ctx: &mut Ctx) -> Elab<()> {
     for search in ctx.take_searches() {
         // Something else fixed the measure already, and the holes judge it
@@ -144,14 +158,36 @@ pub fn run(ctx: &mut Ctx) -> Elab<()> {
             tried.push(ruled_out(ctx, candidate, &hole));
         }
         if !taken {
-            let loc = ctx.loc(search.origin);
-            return Err(crate::error::cannot_infer_measure(loc, &tried));
+            // A loop is what cannot be shown to end. In a function it is the
+            // first call the first candidate does not go down at, or the
+            // first call at all when the list is empty.
+            let at = match search.is_loop {
+                true => search.origin,
+                false => tried
+                    .first()
+                    .map(|one| one.origin)
+                    .or_else(|| {
+                        search
+                            .sites
+                            .first()
+                            .and_then(|site| ctx.hole_sites().get(*site))
+                            .map(|site| site.origin)
+                    })
+                    .unwrap_or(search.origin),
+            };
+            let loc = ctx.loc(at);
+            return Err(crate::error::cannot_prove_that_it_ends(
+                loc,
+                search.is_loop,
+                &search.params,
+                &tried,
+            ));
         }
     }
     Ok(())
 }
 
-/// What LUS3004 says about one candidate: the hole that failed with it.
+/// What LUS5005 says about one candidate: the hole that failed with it.
 fn ruled_out(ctx: &Ctx, candidate: &Candidate, hole: &FoundHole) -> RuledOut {
     let data = hole
         .error
@@ -173,6 +209,7 @@ fn ruled_out(ctx: &Ctx, candidate: &Candidate, hole: &FoundHole) -> RuledOut {
     RuledOut {
         measure: candidate.text.clone(),
         at: ctx.loc(hole.origin),
+        origin: hole.origin,
         goal,
         counterexample,
         reason: hole
@@ -185,8 +222,8 @@ fn ruled_out(ctx: &Ctx, candidate: &Candidate, hole: &FoundHole) -> RuledOut {
 
 // ---- the candidates ----------------------------------------------------------
 
-/// The candidates of `lang.md` 2.14 for a loop, in order, each elaborated in
-/// the scope of the loop's head. A candidate that is not a `Nat` there, or
+/// The candidates of `lang.md` 2.14 for a recursion, in order, each
+/// elaborated in the scope of its head. A candidate that is not a `Nat` there, or
 /// that reads as one already taken, is left out.
 pub fn candidates(ctx: &mut Ctx, head: &Head, meta: MetaId) -> Elab<Vec<Candidate>> {
     let mut terms: Vec<TermId> = Vec::new();
@@ -325,7 +362,9 @@ fn is_a_nat(ctx: &mut Ctx, term: TermId) -> Elab<bool> {
 /// whatever the program calls its own names (`lang.md` 2.14).
 fn prelude_item(ctx: &Ctx, name: &str) -> Option<ItemRef> {
     let session = ctx.session();
-    let module = session.module_by_name("prelude")?;
+    let module = session
+        .module_by_name("std.prelude")
+        .or_else(|| session.module_by_name("prelude"))?;
     let index = session
         .items(module)
         .iter()
@@ -385,7 +424,7 @@ impl Walk<'_, '_> {
                 let list = self.ctx.stmt_list(stmts);
                 for (at, stmt) in list.iter().enumerate() {
                     let rest = list.get(at.saturating_add(1)..).unwrap_or_default();
-                    self.stmt(*stmt, rest, next);
+                    self.stmt(*stmt, rest, tail, next);
                 }
                 if let Some(tail) = tail {
                     self.expr(tail, next);
@@ -450,7 +489,9 @@ impl Walk<'_, '_> {
         }
     }
 
-    fn stmt(&mut self, stmt: StmtId, rest: &[StmtId], depth: u32) {
+    /// One statement of a block, with the statements after it and the value
+    /// the block ends with, which are the rest of the block.
+    fn stmt(&mut self, stmt: StmtId, rest: &[StmtId], tail: Option<ExprId>, depth: u32) {
         let next = depth.saturating_add(1);
         match self.ctx.stmt(stmt) {
             Stmt::Let {
@@ -465,7 +506,8 @@ impl Walk<'_, '_> {
                         let after_else = branches
                             .iter()
                             .all(|branch| !self.calls_in_expr(branch.body, 0));
-                        let after_binding = rest.iter().all(|stmt| !self.calls_in_stmt(*stmt, 0));
+                        let after_binding = rest.iter().all(|stmt| !self.calls_in_stmt(*stmt, 0))
+                            && !tail.is_some_and(|tail| self.calls_in_expr(tail, 0));
                         self.note(lower, upper, after_else || after_binding);
                     }
                     self.walk_branches(&branches, next);
@@ -564,9 +606,6 @@ impl Walk<'_, '_> {
     /// Whether an expression holds a call of the loop's name anywhere. A body
     /// deeper than the walk goes counts as one, which only keeps a test out.
     fn calls_in_expr(&self, expr: ExprId, depth: u32) -> bool {
-        let Some(me) = self.self_name else {
-            return false;
-        };
         if depth >= MAX_WALK {
             return true;
         }
@@ -574,7 +613,9 @@ impl Walk<'_, '_> {
         let ctx = self.ctx;
         match ctx.expr(expr) {
             Expr::Call { head, args } => {
-                if matches!(ctx.expr(head), Expr::Name(name) if name.sym == me)
+                // A `self` of a function or a loop inside counts too, which
+                // only keeps a test out.
+                if matches!(ctx.expr(head), Expr::Name(name) if Some(name.sym) == self.self_name)
                     || matches!(ctx.expr(head), Expr::SelfFn)
                 {
                     return true;

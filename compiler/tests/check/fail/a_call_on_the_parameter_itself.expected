@@ -1,11 +1,12 @@
-error[LUS5001]: recursion is not structural
- --> compiler/tests/check/fail/a_call_on_the_parameter_itself/main.lus:9:21
+error[LUS5005]: cannot prove that it ends: no parameter of this function goes down structurally, and the one candidate measure does not go down at every call
+ --> compiler/tests/check/fail/a_call_on_the_parameter_itself/main.lus:8:21
   |
-9 |         succ(n1) => bad(n),   //~ ERROR LUS5001
-  |                     ^^^^^^
-  = call: bad(n)
-  = name: bad
-  = argument: n
-note: add `decreases` to the function, or write a `loop`
- --> compiler/tests/check/fail/a_call_on_the_parameter_itself/main.lus:9:21
+8 |         .Succ(n1) { self(n) }   //~ ERROR LUS5005
+  |                     ^^^^^^^
+  = structural: n
+  = tried: measure = n, goal = Lt(Succ(n1), Succ(n1)), counterexample = n1 = 0
+note: with `n` this call owes `Lt(Succ(n1), Succ(n1))`: n1 = 0 breaks it
+ --> compiler/tests/check/fail/a_call_on_the_parameter_itself/main.lus:8:21
+note: write a `fuel`, or `unbounded` on a loop
+ --> compiler/tests/check/fail/a_call_on_the_parameter_itself/main.lus:8:21
 1 error

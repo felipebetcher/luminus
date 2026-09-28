@@ -110,8 +110,7 @@ pub struct Builtins {
     /// The proofs the equations of the machine externs give on literals,
     /// which no term of the program holds (`lang.md` 2.15).
     pub equations: Equations,
-    /// `Acc` of the prelude, the type of the fuel of a `decreases`
-    /// (`lang.md` 2.8).
+    /// `Acc` of the prelude, the type of a fuel (`lang.md` 2.8).
     pub acc_type: Option<TypeConId>,
     /// Its `acc` constructor, which a loop body takes apart to reach `below`.
     pub acc: Option<CtorId>,

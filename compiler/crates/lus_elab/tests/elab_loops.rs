@@ -1,6 +1,6 @@
-//! `loop` and `decreases` (`lang.md` 2.14 and 2.8), over the real library, so
-//! that `Acc`, `acc`, `wf_nat`, `wf_lex`, `Lex` and `Lt` are the ones the
-//! prelude defines.
+//! `loop`, and how a recursion ends (`lang.md` 2.14 and 2.8), over the real
+//! library, so that `Acc`, `wf_nat` and `Lt` are the ones the prelude
+//! defines.
 //!
 //! Each test writes one file beside `std/` and reads the core term the
 //! run made, the errors it reported, and the proof holes it left open.
@@ -77,14 +77,6 @@ impl Out {
             .collect()
     }
 
-    /// The hypotheses of one open hole, in the order they were bound.
-    fn hypotheses(&self, at: usize) -> Vec<String> {
-        match self.open_holes.get(at) {
-            Some(hole) => hole.hypotheses.clone(),
-            None => Vec::new(),
-        }
-    }
-
     /// The whole run passed and left no hole open.
     fn is_clean(&self) -> bool {
         self.diagnostics.is_empty()
@@ -111,7 +103,15 @@ fn run(text: &str) -> Out {
             Some(module) => dump::print_module(&mut elaboration, module),
             None => String::new(),
         };
-        let open_holes = holes::reported(elaboration.ctx_mut());
+        // The holes of the library are the library's; a test reads its own.
+        let file = session
+            .module_by_name("std.one_loop_of_a_test")
+            .and_then(|module| session.module(module))
+            .map(|module| module.file);
+        let open_holes = holes::reported(elaboration.ctx_mut())
+            .into_iter()
+            .filter(|hole| Some(hole.loc.file) == file)
+            .collect();
         Out {
             diagnostics,
             dump,
@@ -130,70 +130,325 @@ fn body_of(out: &Out, name: &str) -> String {
         .to_string()
 }
 
-// ---- one measure ------------------------------------------------------------
+// ---- structural recursion ---------------------------------------------------
 
-/// A `loop` over `Nat` state that exits at `zero` and goes around at
-/// `succ(k)`: the translation at the end of `lang.md` 2.14, with the call of
-/// the name owing that the measure went down.
-const ONE_MEASURE: &str = "\
-pub walk = function (* n: Nat) -> Nat {
-    loop go(k = n) -> Nat decreases k {
+/// A `loop` over a `Nat` state that exits at `.Zero` and goes around at
+/// `.Succ(j)`: every call passes a piece of the state, so the structural check
+/// accepts it and no fuel is made (`lang.md` 2.14, step 1).
+const STRUCTURAL_LOOP: &str = "\
+pub walk = function (n: Nat) -> Nat {
+    loop (k: Nat = n) {
         match k {
-            zero => zero,
-            succ(j) => go(j),
-        };
-    };
+            .Zero { k }
+            .Succ(j) { self(k = j) }
+        }
+    }
 };
 ";
 
 #[test]
-#[ignore = "waits for the ending check"]
-fn a_loop_is_a_fix_applied_to_the_first_values_and_the_first_fuel() {
-    let out = run(ONE_MEASURE);
+fn a_structural_loop_takes_no_fuel() {
+    let out = run(STRUCTURAL_LOOP);
     assert!(out.is_clean(), "{:#?}", out.shown());
     let body = body_of(&out, "walk");
-    assert!(body.contains("loop go("), "{body}");
-    // `App(Fix, [first, wf_nat(first)])`.
-    assert!(body.contains("})(n, wf_nat(n))"), "{body}");
-    // The body is opened with `acc(below) = fuel;`, a `match` on the fuel.
-    assert!(body.contains("match _ as"), "{body}");
-    assert!(body.contains("acc(below)"), "{body}");
-    // The call gives the state and the fuel of the next turn.
-    assert!(body.contains("go(j, below("), "{body}");
+    assert!(body.contains("loop _("), "{body}");
+    assert!(!body.contains("wf_nat"), "{body}");
+    assert!(!body.contains("unbounded"), "{body}");
+    assert_eq!(out.goals(), Vec::<String>::new());
 }
 
-#[test]
-#[ignore = "waits for the ending check"]
-fn a_call_with_no_proof_owes_that_the_measure_went_down() {
-    let out = run(ONE_MEASURE);
-    assert!(out.is_clean(), "{:#?}", out.shown());
-    assert_eq!(out.goals().len(), 1, "{:?}", out.goals());
-    // `j` is the measure of the next turn and `k` is the one of this turn.
-    // The branch says `k` is `succ(j)`, and a goal is shown as it was
-    // decided, under what the branch refines (`lang.md` 2.6).
-    assert_eq!(out.goals(), vec!["Lt(j, succ(j))"]);
-    assert_eq!(out.hypotheses(0), Vec::<String>::new());
-}
-
-/// The same call with the proof passed by name (`lang.md` 2.14). `le_refl`
-/// proves `Le(succ(j), succ(j))`, which is `Lt(j, succ(j))`.
-const PROOF_BY_NAME: &str = "\
-pub walk = function (* n: Nat) -> Nat {
-    loop go(k = n) -> Nat decreases k {
-        match k {
-            zero => zero,
-            succ(j) => go(j, decreases: le_refl),
-        };
-    };
+/// The same for a `function`: a structural one is the function as written.
+const STRUCTURAL_FUNCTION: &str = "\
+pub down = function (n: Nat) -> Nat {
+    match n {
+        .Zero { n }
+        .Succ(k) { self(k) }
+    }
 };
 ";
 
 #[test]
-#[ignore = "waits for the ending check"]
-fn a_call_that_gives_the_proof_by_name_owes_nothing() {
-    let out = run(PROOF_BY_NAME);
+fn a_structural_function_takes_no_fuel() {
+    let out = run(STRUCTURAL_FUNCTION);
     assert!(out.is_clean(), "{:#?}", out.shown());
-    assert_eq!(out.goals(), Vec::<String>::new());
+    let body = body_of(&out, "down");
+    assert!(!body.contains("wf_nat"), "{body}");
+    assert!(body.contains("down(k)"), "{body}");
+}
+
+// ---- a fuel the checker makes -------------------------------------------------
+
+/// A loop over `u64` state: no state goes down structurally, so the checker
+/// finds the measure from the test that leaves and makes the fuel
+/// (`lang.md` 2.14, step 2): a state `Acc(Nat, Lt, m)` started at `wf_nat`,
+/// and `below(_)` at each call.
+const COUNTED_LOOP: &str = "\
+pub count_up = function (upper: u64) -> u64 {
+    loop (lower: u64 = 0, upper) {
+        .Yes(proof = nonempty) = lower < upper else {
+            .No { lower }
+        };
+        self(lower = lower + 1, upper)
+    }
+};
+";
+
+#[test]
+fn a_loop_that_is_not_structural_gets_the_fuel_of_its_measure() {
+    let out = run(COUNTED_LOOP);
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    let body = body_of(&out, "count_up");
+    assert!(body.contains("wf_nat("), "{body}");
+    assert!(body.contains("Acc("), "{body}");
+    assert!(body.contains("below("), "{body}");
+    assert!(
+        !body.contains('?'),
+        "an unknown is left in the core: {body}"
+    );
+    // The sum and the decrease, each once: the attempt with no fuel left
+    // nothing behind.
+    assert_eq!(
+        out.goals(),
+        vec![
+            "Lt(add(nat(lower), 1), pow2_64)",
+            "Lt(sub(nat(upper), nat(sum)), sub(nat(upper), nat(lower)))",
+        ]
+    );
+}
+
+/// A proof hole written in the body is elaborated once in each attempt. The
+/// attempt with no fuel is taken back whole, so the hole is reported once,
+/// with the numbers the second attempt gave it.
+const A_HOLE_IN_A_LOOP_WITH_A_FUEL: &str = "\
+pub count_up = function (upper: u64) -> u64 {
+    loop (lower: u64 = 0, upper) {
+        .Yes(proof = nonempty) = lower < upper else {
+            .No { lower }
+        };
+        fact: Le(nat(lower), nat(upper)) = _;
+        self(lower = lower + 1, upper)
+    }
+};
+";
+
+#[test]
+fn a_rewind_leaves_no_trace_of_the_first_attempt() {
+    let out = run(A_HOLE_IN_A_LOOP_WITH_A_FUEL);
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    let goals = out.goals();
+    assert_eq!(
+        goals
+            .iter()
+            .filter(|goal| goal.as_str() == "Le(nat(lower), nat(upper))")
+            .count(),
+        1,
+        "{goals:?}"
+    );
+    assert_eq!(goals.len(), 3, "{goals:?}");
+    // Each run numbers its unknowns and holes from the definition's first,
+    // so the dump of a second run is the same as the first.
+    assert_eq!(run(A_HOLE_IN_A_LOOP_WITH_A_FUEL).dump, out.dump);
+}
+
+/// A `function` whose measure the checker finds: the declared function
+/// keeps its binders and calls an inner `Fix` that takes the fuel, entered
+/// with `wf_nat` (`lang.md` 2.14).
+const COUNTED_FUNCTION: &str = "\
+pub last = function (index: u64, upper: u64) -> u64 {
+    .Yes(proof = more) = index < upper else {
+        .No { index }
+    };
+    self(index = index + 1, upper)
+};
+
+pub use_it = function (n: u64) -> u64 {
+    last(index = 0, upper = n)
+};
+";
+
+#[test]
+fn a_function_that_is_not_structural_calls_an_inner_fix_with_the_fuel() {
+    let out = run(COUNTED_FUNCTION);
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    let body = body_of(&out, "last");
+    assert!(
+        body.starts_with("function (index: u64, upper: u64)"),
+        "{body}"
+    );
+    assert!(
+        body.contains("wf_nat(sub(nat(upper), nat(index)))"),
+        "{body}"
+    );
+    assert!(body.contains("below("), "{body}");
+    // A caller sees the declared parameters only.
+    assert!(
+        out.dump
+            .contains("last : function (index: u64, upper: u64) -> u64"),
+        "{}",
+        out.dump
+    );
+    assert!(
+        body_of(&out, "use_it").contains("last(0, n)"),
+        "{}",
+        out.dump
+    );
+}
+
+/// The same for a local function, which stays a `Fix` of its own.
+const COUNTED_LOCAL_FUNCTION: &str = "\
+pub outer = function (n: u64) -> u64 {
+    go = function (index: u64) -> u64 {
+        .Yes(proof = more) = index < n else {
+            .No { index }
+        };
+        self(index = index + 1)
+    };
+    go(index = 0)
+};
+";
+
+#[test]
+fn a_local_function_keeps_its_fix_around_the_one_with_the_fuel() {
+    let out = run(COUNTED_LOCAL_FUNCTION);
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    let body = body_of(&out, "outer");
+    assert!(body.contains("wf_nat(sub(nat(n), nat(index)))"), "{body}");
+    // The declared `Fix` and the inner one that takes the fuel.
+    assert_eq!(body.matches("function _").count(), 2, "{body}");
+}
+
+// ---- no proof that it ends ---------------------------------------------------
+
+/// No state goes down structurally, and the one candidate, `nat(n)`, stays
+/// where it is: LUS5005 with the candidate and its counterexample, at the loop
+/// (`lang.md` 2.14, step 3).
+const NO_MEASURE: &str = "\
+pub spin = function (n: u64) -> u64 {
+    loop (n) {
+        self(n)
+    }
+};
+";
+
+#[test]
+fn a_loop_with_no_measure_cannot_be_proved_to_end() {
+    let out = run(NO_MEASURE);
+    assert_eq!(out.codes(), vec!["LUS5005"], "{:#?}", out.shown());
+    let diag = &out.diagnostics[0];
+    assert!(diag.message.contains("no state of this loop"), "{diag:#?}");
+    assert!(
+        diag.notes
+            .iter()
+            .any(|note| note.message == "write a `fuel`, or `unbounded` on a loop"),
+        "{diag:#?}"
+    );
+    assert!(
+        diag.notes
+            .iter()
+            .any(|note| note.message.contains("nat(n) = 0 breaks it")),
+        "{diag:#?}"
+    );
+    // It stands at the loop.
+    let at = NO_MEASURE.find("loop").unwrap_or(0);
+    assert_eq!(diag.loc.span.start as usize, at, "{diag:#?}");
+}
+
+/// A function stands at the first call that does not go down.
+const A_FUNCTION_WITH_NO_MEASURE: &str = "\
+pub bad = function (n: Nat) -> Nat {
+    match n {
+        .Zero { .Zero }
+        .Succ(n1) { self(n) }
+    }
+};
+";
+
+#[test]
+fn a_function_with_no_measure_is_refused_at_its_call() {
+    let out = run(A_FUNCTION_WITH_NO_MEASURE);
+    assert_eq!(out.codes(), vec!["LUS5005"], "{:#?}", out.shown());
+    let diag = &out.diagnostics[0];
+    assert!(
+        diag.message.contains("no parameter of this function"),
+        "{diag:#?}"
+    );
+    let call = A_FUNCTION_WITH_NO_MEASURE.find("self(n)").unwrap_or(0);
+    assert_eq!(diag.loc.span.start as usize, call, "{diag:#?}");
+}
+
+// ---- `unbounded` ------------------------------------------------------------
+
+/// An `unbounded` loop has no fuel and never unfolds (`lang.md` 2.14).
+const UNBOUNDED: &str = "\
+pub walk = function (n: u64) -> u64 {
+    loop (n) unbounded { self(n) }
+};
+";
+
+#[test]
+fn an_unbounded_loop_has_no_fuel_and_is_opaque() {
+    let out = run(UNBOUNDED);
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    let body = body_of(&out, "walk");
+    assert!(body.contains("unbounded"), "{body}");
+    assert!(!body.contains("wf_nat"), "{body}");
+}
+
+// ---- nested loops -------------------------------------------------------------
+
+/// An inner loop that is the last statement of the outer body may jump to the
+/// outer loop from its own tail positions (`lang.md` 2.14): both loops get the
+/// measure of their test, and the jump owes the decrease of the outer one.
+const NESTED: &str = "\
+pub first_zero = function (n: u64, m: u64) -> u64 {
+    found: u64 = loop rows (i: u64 = 0) {
+        .Yes(proof = more_rows) = i < n else { .No { n } };
+        loop (j: u64 = 0) {
+            .Yes(proof = more_cols) = j < m else { .No { rows(i = i + 1) } };
+            match j == i {
+                .Yes { i }
+                .No { self(j = j + 1) }
+            }
+        }
+    };
+    found
+};
+";
+
+#[test]
+fn an_inner_loop_in_tail_position_jumps_to_the_outer_one() {
+    let out = run(NESTED);
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert_eq!(passes(NESTED), Vec::<String>::new());
+    let goals = out.goals();
+    assert!(
+        goals.contains(&"Lt(sub(nat(n), nat(sum)), sub(nat(n), nat(i)))".to_string()),
+        "{goals:?}"
+    );
+    assert!(
+        goals.contains(&"Lt(sub(nat(m), nat(sum)), sub(nat(m), nat(j)))".to_string()),
+        "{goals:?}"
+    );
+}
+
+/// An inner loop bound to a name is not in tail position, so a call of the
+/// outer label from inside it is no jump (`lang.md` 2.14).
+const NESTED_AND_BOUND: &str = "\
+pub bad = function (n: u64) -> u64 {
+    loop outer (n) unbounded {
+        m: u64 = loop (m: u64 = n) unbounded {
+            outer(n = m)
+        };
+        m
+    }
+};
+";
+
+#[test]
+fn a_call_of_the_outer_label_from_a_bound_inner_loop_is_refused() {
+    let out = run(NESTED_AND_BOUND);
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert_eq!(passes(NESTED_AND_BOUND), vec!["LUS5002"]);
 }
 
 // ---- the state --------------------------------------------------------------
@@ -201,41 +456,67 @@ fn a_call_that_gives_the_proof_by_name_owes_nothing() {
 /// A state variable with no `= e` whose record a rebind opened before the
 /// loop (`lang.md` 2.10 and 2.14).
 const A_REBOUND_RECORD_AS_A_FIRST_VALUE: &str = "\
-pub Counter = type Counter { pub counter(* seen: Nat, * left: Nat); };
+pub Counter = type { pub Counter(seen: u64, left: u64) };
 
-pub walk = function (* start: Nat, * c: Counter) -> Nat {
+pub walk = function (start: u64, c: Counter) -> u64 {
     c.seen = start;
-    loop go(c) -> Nat unbounded { c.seen; };
+    loop (c) unbounded { c.seen }
 };
 ";
 
 #[test]
-#[ignore = "waits for the ending check"]
 fn a_state_variable_with_no_value_reads_the_record_a_rebind_opened() {
     let out = run(A_REBOUND_RECORD_AS_A_FIRST_VALUE);
     assert!(out.is_clean(), "{:#?}", out.shown());
     let body = body_of(&out, "walk");
     // The name outside the loop is no variable any more: it is the fields as
-    // they are now, put together again. The rebind binds no name of the
-    // source, so the field it replaced is the nameless local it made.
-    assert!(body.contains("counter(_, c.left)"), "{body}");
+    // they are now, put together again.
+    // The rebind binds no name of the source, so the field it replaced is the
+    // nameless local it made.
+    assert!(body.contains("Counter(_, c.left)"), "{body}");
 }
 
-// ---- where the result type comes from ---------------------------------------
-
-/// The type of the loop comes from the place it stands in, with no `-> R`.
-const FROM_THE_PLACE: &str = "\
-pub walk = function (* n: Nat) -> Nat {
-    loop go(k = n) decreases k { k; };
+/// A written fuel is a state whose start value mentions a state before it:
+/// its type is read with that state as a variable, so it follows the state
+/// from turn to turn, and the loop is structural on it (`lang.md` 2.14).
+const A_WRITTEN_FUEL: &str = "\
+pub count_up = function (count: u64) -> u64 {
+    loop (i: u64 = 0, fuel = wf_nat(n = sub(nat(count), nat(i)))) {
+        .Yes(proof = more) = i < count else { .No { i } };
+        self(i = i + 1, fuel = fuel.below(_))
+    }
 };
 ";
 
 #[test]
-#[ignore = "waits for the ending check"]
+fn a_written_fuel_follows_the_state_before_it() {
+    let out = run(A_WRITTEN_FUEL);
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    let body = body_of(&out, "count_up");
+    assert!(
+        body.contains("Acc(Nat, Lt, sub(nat(count), nat(i"),
+        "{body}"
+    );
+}
+
+// ---- where the result type comes from ---------------------------------------
+
+/// The type of the loop comes from the place it stands in.
+const FROM_THE_PLACE: &str = "\
+pub walk = function (n: u64) -> u64 {
+    loop (k: u64 = n) unbounded { k }
+};
+";
+
+#[test]
 fn a_loop_takes_the_type_its_place_asks_for() {
     let out = run(FROM_THE_PLACE);
     assert!(out.is_clean(), "{:#?}", out.shown());
-    assert!(body_of(&out, "walk").contains("loop go("), "{}", out.dump);
+    assert!(
+        body_of(&out, "walk").contains("-> u64 unbounded"),
+        "{}",
+        out.dump
+    );
 }
 
 /// A loop with an exit and no `-> R`, whose value is bound: the type comes
@@ -253,443 +534,37 @@ fn a_loop_with_an_exit_and_no_result_type_is_inferred() {
     assert!(out.is_clean(), "{:#?}", out.shown());
 }
 
-/// A loop with no exit, no `-> R`, and nothing to take its type from
-/// (`lang.md` 2.14).
+/// A loop with no exit and nothing to take its type from (`lang.md` 2.14).
 const NO_EXIT_AND_NO_TYPE: &str = "\
-pub walk = function (* n: Nat) -> Nat {
-    found = loop go(k = n) unbounded { go(k); };
-    n;
+pub walk = function (n: u64) -> u64 {
+    found = loop (k: u64 = n) unbounded { self(k) };
+    n
 };
 ";
 
 #[test]
-#[ignore = "waits for the ending check"]
 fn a_loop_with_no_exit_and_no_type_cannot_be_inferred() {
     let out = run(NO_EXIT_AND_NO_TYPE);
     assert_eq!(out.codes(), vec!["LUS2002"], "{:#?}", out.shown());
 }
 
-// ---- two measures -----------------------------------------------------------
-
-/// `decreases (a, b)`: the fuel is over `Lex` and starts as `wf_lex`
-/// (`lang.md` 2.8).
-const TWO_MEASURES: &str = "\
-pub walk = function (* n: Nat, * m: Nat) -> Nat {
-    loop go(a = n, b = m) -> Nat decreases (a, b) {
-        match b {
-            zero => a,
-            succ(j) => go(a, j),
-        };
-    };
-};
-";
-
-#[test]
-#[ignore = "waits for the ending check"]
-fn a_pair_of_measures_is_a_fuel_over_lex_that_starts_as_wf_lex() {
-    let out = run(TWO_MEASURES);
-    assert!(out.is_clean(), "{:#?}", out.shown());
-    let body = body_of(&out, "walk");
-    assert!(body.contains("Acc(tuple ("), "{body}");
-    assert!(body.contains("Lex(Nat, Nat"), "{body}");
-    assert!(body.contains("wf_lex(Nat, Nat"), "{body}");
-    // The branch says `b` is `succ(j)`.
-    assert_eq!(
-        out.goals(),
-        vec!["Lex(Nat, Nat, Lt, Lt, (a, j), (a, succ(j)))"]
-    );
-}
-
-// ---- `unbounded` ------------------------------------------------------------
-
-/// An `unbounded` loop has no fuel and never unfolds (`lang.md` 2.14).
-const UNBOUNDED: &str = "\
-pub walk = function (* n: Nat) -> Nat {
-    loop go(k = n) -> Nat unbounded { go(k); };
-};
-";
-
-#[test]
-#[ignore = "waits for the ending check"]
-fn an_unbounded_loop_has_no_fuel_and_is_opaque() {
-    let out = run(UNBOUNDED);
-    assert!(out.is_clean(), "{:#?}", out.shown());
-    let body = body_of(&out, "walk");
-    assert!(body.contains("unbounded"), "{body}");
-    assert!(body.contains("})(n)"), "{body}");
-    assert!(!body.contains("wf_nat"), "{body}");
-    assert!(!body.contains("acc("), "{body}");
-}
-
-// ---- a `function` with `decreases` -----------------------------------------
-
-/// `function walk(n: Nat) -> Nat decreases n` at the top level: the declared
-/// function is a `Lam` over a call of the inner `Fix` (`lang.md` 2.8).
-const TOP_LEVEL_FUNCTION: &str = "\
-pub walk = function walk(* n: Nat) -> Nat decreases n {
-    match n {
-        zero => zero,
-        succ(j) => walk(j),
-    };
-};
-";
-
-#[test]
-#[ignore = "waits for the ending check"]
-fn a_function_with_decreases_is_a_lambda_over_its_fix() {
-    let out = run(TOP_LEVEL_FUNCTION);
-    assert!(out.is_clean(), "{:#?}", out.shown());
-    let body = body_of(&out, "walk");
-    assert!(body.starts_with("function (* n: Nat) {"), "{body}");
-    assert!(body.contains("function walk("), "{body}");
-    assert!(body.contains("})(n, wf_nat(n))"), "{body}");
-    assert!(body.contains("walk(j, below("), "{body}");
-    assert_eq!(out.goals().len(), 1, "{:?}", out.goals());
-}
-
-/// The same inside a definition, where the function is a local value.
-const LOCAL_FUNCTION: &str = "\
-pub outer = function (* n: Nat) -> Nat {
-    walk = function walk(* k: Nat) -> Nat decreases k {
+/// An invariant is a state of class `0` with no start value: found at the
+/// entry and at every `self`, by unification and by 3.1 (`lang.md` 2.14).
+const INVARIANT: &str = "\
+pub fill = function (m: Nat) -> Nat {
+    loop (k: Nat = m, j: Nat = .Zero, inv: Eq(add(k, j), m)) {
         match k {
-            zero => zero,
-            succ(j) => walk(j),
-        };
-    };
-    walk(n);
+            .Zero { j }
+            .Succ(rest) { self(k = rest, j = .Succ(j)) }
+        }
+    }
 };
 ";
 
 #[test]
-#[ignore = "waits for the ending check"]
-fn a_local_function_with_decreases_is_built_the_same_way() {
-    let out = run(LOCAL_FUNCTION);
+fn an_invariant_is_found_at_the_entry_and_at_each_self() {
+    let out = run(INVARIANT);
     assert!(out.is_clean(), "{:#?}", out.shown());
-    let body = body_of(&out, "outer");
-    assert!(body.contains("function walk("), "{body}");
-    assert!(body.contains("wf_nat(k)"), "{body}");
-    assert_eq!(out.goals().len(), 1, "{:?}", out.goals());
-}
-
-/// A `decreases` with no self name: the measure is pointless and no error.
-const NO_SELF_NAME: &str = "\
-pub walk = function (* n: Nat) -> Nat decreases n { n; };
-";
-
-#[test]
-#[ignore = "waits for the ending check"]
-fn a_decreases_with_no_self_name_is_no_error() {
-    let out = run(NO_SELF_NAME);
-    assert!(out.is_clean(), "{:#?}", out.shown());
-    assert!(body_of(&out, "walk").contains("wf_nat(n)"), "{}", out.dump);
-}
-
-// ---- what a loop refuses ----------------------------------------------------
-
-/// `decreases _` asks the checker for the measure (`lang.md` 2.14), and the
-/// one candidate, the `Nat` state `k`, stays where it is at the call.
-const INFERRED_MEASURE: &str = "\
-pub walk = function (* n: Nat) -> Nat {
-    loop go(k = n) -> Nat decreases _ { go(k); };
-};
-";
-
-#[test]
-#[ignore = "waits for the ending check"]
-fn a_measure_the_checker_cannot_find_is_reported() {
-    let out = run(INFERRED_MEASURE);
-    assert_eq!(out.codes(), vec!["LUS3004"], "{:#?}", out.shown());
-}
-
-/// An `unbounded` loop owes no decrease, so it takes no `decreases:`.
-const DECREASES_ON_UNBOUNDED: &str = "\
-pub walk = function (* n: Nat) -> Nat {
-    loop go(k = n) -> Nat unbounded { go(k, decreases: le_refl); };
-};
-";
-
-#[test]
-#[ignore = "waits for the ending check"]
-fn an_unbounded_loop_takes_no_proof_of_a_decrease() {
-    let out = run(DECREASES_ON_UNBOUNDED);
-    assert_eq!(out.codes(), vec!["LUS2009"], "{:#?}", out.shown());
-}
-
-/// A call of a loop knows `decreases` and no other name.
-const ANOTHER_NAME: &str = "\
-pub walk = function (* n: Nat) -> Nat {
-    loop go(k = n) -> Nat decreases k { go(k, other: n); };
-};
-";
-
-#[test]
-#[ignore = "waits for the ending check"]
-fn a_call_of_a_loop_knows_no_other_name() {
-    let out = run(ANOTHER_NAME);
-    assert_eq!(out.codes(), vec!["LUS2009"], "{:#?}", out.shown());
-}
-
-/// A call that gives the wrong number of state values.
-const WRONG_COUNT: &str = "\
-pub walk = function (* n: Nat) -> Nat {
-    loop go(k = n, other = n) -> Nat decreases k { go(k); };
-};
-";
-
-#[test]
-#[ignore = "waits for the ending check"]
-fn a_call_of_a_loop_gives_every_state_variable() {
-    let out = run(WRONG_COUNT);
-    assert_eq!(out.codes(), vec!["LUS2008"], "{:#?}", out.shown());
-}
-
-/// A state value whose type is not the type of its state variable.
-const WRONG_TYPE: &str = "\
-pub walk = function (* n: Nat, items: List(Nat)) -> Nat {
-    loop go(k = n) -> Nat decreases k { go(items); };
-};
-";
-
-#[test]
-#[ignore = "waits for the ending check"]
-fn an_argument_of_the_wrong_type_is_a_mismatch() {
-    let out = run(WRONG_TYPE);
-    assert_eq!(out.codes(), vec!["LUS2001"], "{:#?}", out.shown());
-}
-
-/// The measure of a `decreases` is a `Nat` (`lang.md` 2.8).
-const MEASURE_IS_NO_NAT: &str = "\
-pub walk = function (* n: Nat, items: List(Nat)) -> Nat {
-    loop go(k = n, rest = items) -> Nat decreases rest { k; };
-};
-";
-
-#[test]
-#[ignore = "waits for the ending check"]
-fn a_measure_that_is_no_nat_is_a_mismatch() {
-    let out = run(MEASURE_IS_NO_NAT);
-    assert_eq!(out.codes(), vec!["LUS2001"], "{:#?}", out.shown());
-}
-
-// ---- the shapes the library writes ------------------------------------------
-
-/// A walk over a list whose measure is the length of what is left, which is
-/// how the library writes a loop over a structure (`lang.md` 2.14).
-const OVER_A_LIST: &str = "\
-pub walk = function (items: List(Nat), * n: Nat) -> Nat {
-    loop drain(rest = items, seen = n) -> Nat decreases length(rest) {
-        match rest {
-            nil => seen,
-            cons(head, tail) => drain(tail, seen),
-        };
-    };
-};
-";
-
-#[test]
-#[ignore = "waits for the ending check"]
-fn a_measure_may_be_a_call_on_the_state() {
-    let out = run(OVER_A_LIST);
-    assert!(out.is_clean(), "{:#?}", out.shown());
-    let body = body_of(&out, "walk");
-    assert!(body.contains("wf_nat(length(Nat, items))"), "{body}");
-    // The branch says `rest` is `cons(head, tail)`.
-    assert_eq!(
-        out.goals(),
-        vec!["Lt(length(tail), length(cons(head, tail)))"]
-    );
-}
-
-/// Three measures nest: `(a, (b, c))` (`lang.md` 2.8).
-const NESTED_MEASURES: &str = "\
-pub walk = function (* n: Nat, * m: Nat, * o: Nat) -> Nat {
-    loop go(a = n, b = m, c = o) -> Nat decreases (a, (b, c)) {
-        match c {
-            zero => a,
-            succ(j) => go(a, b, j),
-        };
-    };
-};
-";
-
-#[test]
-#[ignore = "waits for the ending check"]
-fn measures_nest_in_pairs() {
-    let out = run(NESTED_MEASURES);
-    assert!(out.is_clean(), "{:#?}", out.shown());
-    let body = body_of(&out, "walk");
-    // The second part of the pair is a pair itself, so its order and its
-    // accessibility are the `Lex` and the `wf_lex` of the two inside it.
-    assert!(body.contains("wf_lex(Nat, tuple ("), "{body}");
-    assert!(body.contains("function (pair"), "{body}");
-    let goal = out.goals().first().cloned().unwrap_or_default();
-    assert_eq!(
-        goal,
-        "Lex(Nat, tuple (* first: Nat, * second: Nat), Lt, function (small: tuple (* first: Nat, * second: Nat), big: tuple (* first: Nat, * second: Nat)) { Lex(Nat, Nat, Lt, Lt, small, big); }, (a, (b, j)), (a, (b, succ(j))))"
-    );
-}
-
-/// A measure is no call, so a tuple of measures takes no name in front of a
-/// colon, and it holds two measures.
-const NAMED_MEASURE: &str = "\
-pub walk = function (* n: Nat, * m: Nat) -> Nat {
-    loop go(a = n, b = m) -> Nat decreases (a, second: b) { a; };
-};
-";
-
-/// More than two measures nest, so a tuple of three is none.
-const THREE_MEASURES: &str = "\
-pub walk = function (* n: Nat, * m: Nat, * o: Nat) -> Nat {
-    loop go(a = n, b = m, c = o) -> Nat decreases (a, b, c) { a; };
-};
-";
-
-#[test]
-#[ignore = "waits for the ending check"]
-fn a_tuple_of_measures_is_a_pair_and_takes_no_name() {
-    let named = run(NAMED_MEASURE);
-    assert_eq!(named.codes(), vec!["LUS2009"], "{:#?}", named.shown());
-    let three = run(THREE_MEASURES);
-    assert_eq!(three.codes(), vec!["LUS2008"], "{:#?}", three.shown());
-}
-
-// ---- what a hole of a proposition is ----------------------------------------
-
-/// A `_` whose type is a proposition is a proof, and a proof is erased
-/// wherever it is written (`lang.md` section 3): as the first value of a
-/// state variable, as an argument of a call of the loop, and as a binding of
-/// a block outside any loop.
-const HOLES_THAT_ARE_PROOFS: &str = "\
-pub walk = function (* n: Nat) -> Nat {
-    fact: Le(n, n) = _;
-    loop go(k = n, ok: Le(k, n) = _) -> Nat decreases k {
-        match k {
-            zero => zero,
-            succ(j) => go(j, _),
-        };
-    };
-};
-";
-
-#[test]
-#[ignore = "waits for the ending check"]
-fn a_hole_of_a_proposition_stays_open_wherever_it_is_written() {
-    let out = run(HOLES_THAT_ARE_PROOFS);
-    assert!(out.is_clean(), "{:#?}", out.shown());
-    assert_eq!(
-        out.goals(),
-        vec!["Le(n, n)", "Le(n, n)", "Le(j, n)", "Lt(j, succ(j))"]
-    );
-    // The call owes the decrease under everything in scope: the binding of
-    // the block outside the loop and what the state says (`lang.md` 3.1).
-    // A hypothesis is shown as the decision read it, so `k` is what the
-    // branch says it is (`lang.md` 2.6).
-    assert_eq!(
-        out.hypotheses(3),
-        vec!["fact: Le(n, n)", "ok: Le(succ(j), n)"]
-    );
-}
-
-/// A `_` that is no proof still has to be solved: nothing fixes this state
-/// value, so it is LUS2002 (`lang.md` 2.3).
-const A_HOLE_THAT_IS_NO_PROOF: &str = "\
-pub walk = function (* n: Nat) -> Nat {
-    loop go(k = n) -> Nat decreases k {
-        match k {
-            zero => zero,
-            succ(j) => go(_),
-        };
-    };
-};
-";
-
-#[test]
-#[ignore = "waits for the ending check"]
-fn a_hole_that_is_no_proof_is_not_left_open() {
-    let out = run(A_HOLE_THAT_IS_NO_PROOF);
-    assert_eq!(out.codes(), vec!["LUS2002"], "{:#?}", out.shown());
-}
-
-// ---- a call that gives implicit binders -------------------------------------
-
-/// A `function` with `decreases` may have implicit binders, and its self call
-/// gives the explicit ones by position (`lang.md` 2.3).
-const IMPLICIT_BINDERS: &str = "\
-pub walk = function walk(n: Nat, k: Nat, e: Eq(Nat, n, n)) -> Nat decreases k {
-    match k {
-        zero => n,
-        succ(j) => walk(j, e),
-    };
-};
-";
-
-/// The same call, with the implicit binder passed by name.
-const IMPLICIT_BY_NAME: &str = "\
-pub walk = function walk(n: Nat, k: Nat, e: Eq(Nat, n, n)) -> Nat decreases k {
-    match k {
-        zero => n,
-        succ(j) => walk(j, e, n: n),
-    };
-};
-";
-
-#[test]
-#[ignore = "waits for the ending check"]
-fn a_self_call_counts_the_binders_a_caller_writes() {
-    let positional = run(IMPLICIT_BINDERS);
-    assert!(positional.is_clean(), "{:#?}", positional.shown());
-    assert_eq!(positional.goals(), vec!["Lt(j, succ(j))"]);
-    let by_name = run(IMPLICIT_BY_NAME);
-    assert!(by_name.is_clean(), "{:#?}", by_name.shown());
-    assert_eq!(by_name.goals(), vec!["Lt(j, succ(j))"]);
-}
-
-// ---- what the scope around the `Fix` holds ----------------------------------
-
-/// A measure that speaks of a binder of an enclosing scope: the `Fix` of a
-/// `function` stands under the binders of the declared function, so the
-/// measure has to be read again there and not shifted onto them.
-const A_MEASURE_THAT_CAPTURES: &str = "\
-pub outer = function (* m: Nat) -> Nat {
-    walk = function walk(* k: Nat) -> Nat decreases add(k, m) {
-        match k { zero => zero, succ(j) => walk(j), };
-    };
-    walk(m);
-};
-";
-
-#[test]
-#[ignore = "waits for the ending check"]
-fn a_measure_may_speak_of_a_binder_of_an_enclosing_scope() {
-    let out = run(A_MEASURE_THAT_CAPTURES);
-    assert!(out.is_clean(), "{:#?}", out.shown());
-    let body = body_of(&out, "outer");
-    assert!(body.contains("walk(j, below(add(j, m), _))"), "{body}");
-    assert!(body.contains("(k, wf_nat(add(k, m)))"), "{body}");
-    assert_eq!(out.goals(), vec!["Lt(add(j, m), add(succ(j), m))"]);
-}
-
-/// The same for a state type of a `loop` written inside a local function.
-const A_LOOP_INSIDE_A_LOCAL_FUNCTION: &str = "\
-pub outer = function (* n: Nat) -> Nat {
-    inner = function inner(* k: Nat) -> Nat {
-        loop go(x = k, same: Eq(Nat, x, x) = refl) -> Nat decreases add(x, k) {
-            match x {
-                zero => k,
-                succ(j) => go(j, refl),
-            };
-        };
-    };
-    inner(n);
-};
-";
-
-#[test]
-#[ignore = "waits for the ending check"]
-fn a_loop_inside_a_local_function_reads_its_scope() {
-    let out = run(A_LOOP_INSIDE_A_LOCAL_FUNCTION);
-    assert!(out.is_clean(), "{:#?}", out.shown());
-    assert_eq!(out.goals(), vec!["Lt(add(j, k), add(succ(j), k))"]);
 }
 
 // ---- the library ------------------------------------------------------------
@@ -715,6 +590,26 @@ fn library(inputs: &[&str]) -> Vec<String> {
     })
 }
 
+/// The codes the passes over the core give a source, after the elaborator.
+fn passes(text: &str) -> Vec<String> {
+    lus_testkit::with_big_stack(|| {
+        let root = lus_testkit::repo_root();
+        let library = root.join("std").to_string_lossy().to_string();
+        let path = format!("{library}/one_loop_of_a_test.lus");
+        let files = WithSource {
+            path: path.clone(),
+            text: text.to_string(),
+        };
+        let mut session = load(&files, &[("std".to_string(), library)], &[path]);
+        collect(&mut session);
+        let mut elaboration = top::elaborate(&session);
+        lus_elab::passes::run(&mut elaboration)
+            .iter()
+            .map(|diag| diag.code.to_string())
+            .collect()
+    })
+}
+
 #[test]
 #[ignore = "waits for lends (lang.md 2.10)"]
 fn the_unbounded_loop_of_the_library_elaborates() {
@@ -722,74 +617,32 @@ fn the_unbounded_loop_of_the_library_elaborates() {
 }
 
 #[test]
-#[ignore = "waits for the ending check"]
+#[ignore = "waits for lends (lang.md 2.10)"]
 fn the_loop_of_the_library_over_a_structure_elaborates() {
-    // `free` walks a `Stack` with the length of what is left as its measure.
-    // The paths on the pointer and on the permission check (`lang.md` 2.10),
-    // and the chain that comes back, at the address that was read, is cast to
-    // the address it is declared at (`lang.md` 3.4).
+    // `drain` walks a `Stack` with the length of what is left as its measure,
+    // which the checker infers (`lang.md` 2.14).
     assert_eq!(library(&["chain.lus"]), Vec::<String>::new());
 }
 
-// ---- a prelude that lacks what a `decreases` needs ---------------------------
+// ---- a prelude that lacks what a fuel needs -----------------------------------
 
 #[test]
-#[ignore = "waits for the ending check"]
-fn a_decreases_names_what_the_prelude_does_not_define() {
+fn a_prelude_with_no_fuel_leaves_the_recursion_to_the_structural_check() {
     // The prelude of this run states `Nat` and nothing of `lang.md` 2.8, so
-    // the measure has no order to go down in.
+    // no fuel can be made: the recursion elaborates as written, and the
+    // structural check is what refuses it.
     let out = elab_lib::main(
         "\
-pub walk = function (* n: Nat) -> Nat {
-    loop go(k = n) -> Nat decreases k { k; };
+pub walk = function (n: Nat, m: Nat) -> Nat {
+    match n {
+        .zero { m }
+        .succ(k) { self(m, k) }
+    }
 };
 ",
     );
-    assert_eq!(out.codes(), vec!["LUS1004"], "{:?}", out.messages());
-    assert_eq!(out.field("name"), vec!["Lt"]);
-}
-
-/// A loop with no state and no fuel is the `Fix` itself: a call with no
-/// argument is no call.
-const NO_STATE: &str = "\
-pub walk = function (* n: Nat) -> Nat {
-    loop go() -> Nat unbounded { go(); };
-};
-";
-
-#[test]
-#[ignore = "waits for the ending check"]
-fn a_loop_with_no_state_and_no_fuel_is_the_fix_itself() {
-    let out = run(NO_STATE);
-    assert!(out.is_clean(), "{:#?}", out.shown());
-    let body = body_of(&out, "walk");
-    assert!(body.contains("loop go() -> Nat unbounded"), "{body}");
-    assert!(!body.contains("})()"), "{body}");
-}
-
-// ---- a state variable that holds a proof of every value ----------------------
-
-/// A state variable whose type is a function type to a proposition is one
-/// proof for every value of its parameters, so it is erased like any other
-/// proof (`lang.md` section 3) and its argument at a call of the loop stands
-/// in an erased position, where an operator has no statement to stand in
-/// front of (`lang.md` 2.12).
-const A_PROOF_OF_EVERY_VALUE: &str = "\
-pub walk = function (* n: Nat, * w: u64) -> Nat {
-    loop go(k = n, fits: function (m: Nat) -> Le(k, add(k, m)) = _) -> Nat decreases k {
-        match k {
-            zero => zero,
-            succ(j) => go(j, w + w),
-        };
-    };
-};
-";
-
-#[test]
-#[ignore = "waits for the ending check"]
-fn an_argument_at_a_state_variable_of_a_function_type_to_a_proof_is_erased() {
-    let out = run(A_PROOF_OF_EVERY_VALUE);
-    assert_eq!(out.codes(), vec!["LUS2016"], "{:#?}", out.shown());
+    assert_eq!(out.codes(), Vec::<String>::new(), "{:?}", out.messages());
+    assert!(!out.dump.contains("wf_nat"), "{}", out.dump);
 }
 
 // ---- start values -------------------------------------------------------------

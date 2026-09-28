@@ -55,20 +55,6 @@ const LATER: &[&str] = &[
     // waits for places, literals and allocation, and for lends (lang.md 2.10):
     // `std.memory` is refused
     "no_size_of_an_axiom_type",
-    // waits for the ending check
-    "a_loop_that_ends_because_two_numbers_differ",
-    "a_measure_after_a_test_that_does_not_go_down",
-    "a_measure_from_a_list_state",
-    "a_measure_from_a_nat_state",
-    "a_measure_from_a_test_that_leaves",
-    "a_measure_from_a_u64_state",
-    "a_measure_from_the_second_of_two_tests",
-    "a_measure_of_a_function_from_a_test",
-    "a_measure_that_does_not_go_down",
-    "a_measure_that_no_candidate_finds",
-    "a_measure_that_the_loop_gives_no_candidate",
-    "a_measure_that_two_candidates_miss",
-    "two_measures_under_wf_lex",
     // waits for lends (lang.md 2.10)
     "a_permission_bound_with_no_type",
     // waits for places, literals and allocation, and for lends (lang.md 2.10)
@@ -242,12 +228,17 @@ fn every_failing_case_reaches_its_hole() {
         // never be reached. LUS2001 is about a hole too: the equation a cast
         // of `lang.md` 3.4 owes is reported as the type mismatch the value
         // stands at, with the equation under it. LUS6001 is the judgment of
-        // 3.3 asked of an axiom, as a `NoSize` hole asks it of a type.
+        // 3.3 asked of an axiom, as a `NoSize` hole asks it of a type. LUS5005
+        // is the measure of a loop or a function the checker did not find
+        // (lang.md 2.14), which a hole of `decreases _` used to ask.
         let (_, out, err) = check(&case, &[]);
         let (_, own) = split(codes_of_text(&format!("{out}{err}")));
         for (_, _, code) in own {
             assert!(
-                code.starts_with("LUS3") || code == "LUS2001" || code == "LUS6001",
+                code.starts_with("LUS3")
+                    || code == "LUS2001"
+                    || code == "LUS5005"
+                    || code == "LUS6001",
                 "{name} reports {code}, which is not about a hole:\n{out}{err}"
             );
         }
@@ -296,10 +287,10 @@ fn a_case_of_ok_has_no_marker_and_a_case_of_fail_has_one() {
 
 /// The codes of the holes and of the layout of an axiom, which `lang.md`
 /// section 8 lists and which this suite owes a failing case each.
-const CODES: &[&str] = &["LUS3001", "LUS3002", "LUS3003", "LUS3004", "LUS6001"];
+const CODES: &[&str] = &["LUS3001", "LUS3002", "LUS3003", "LUS5005", "LUS6001"];
 
 #[test]
-#[ignore = "waits for the ending check"]
+#[ignore = "waits for places, literals and allocation, and for lends (lang.md 2.10): the cases of LUS6001 read std.memory"]
 fn every_code_of_a_hole_has_a_failing_case() {
     let mut found = BTreeSet::new();
     for case in cases(&fail_dir()) {

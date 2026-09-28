@@ -1,9 +1,11 @@
-hole compiler/tests/holes/ok/a_measure_of_a_function_from_a_test/main.lus:12:10
+hole compiler/tests/holes/ok/a_measure_of_a_function_from_a_test/main.lus:12:18
   goal Lt(add(nat(index), 1), pow2_64)
   hypothesis more: Lt(nat(index), nat(upper))
+  hypothesis the hypothesis of the branch `.Yes(proof = more)` at line 9: Eq(lt_u64(a = index, b = upper), Yes)
   decided
 hole compiler/tests/holes/ok/a_measure_of_a_function_from_a_test/main.lus:12:5
   goal Lt(sub(nat(upper), nat(sum)), sub(nat(upper), nat(index)))
   hypothesis more: Lt(nat(index), nat(upper))
-  hypothesis eq: Eq(Nat, nat(sum), add(nat(index), 1))
+  hypothesis the hypothesis of the branch `.Yes(proof = more)` at line 9: Eq(lt_u64(a = index, b = upper), Yes)
+  hypothesis the `eq` of `index + 1` at line 12: Eq(nat(sum), add(nat(index), 1))
   decided

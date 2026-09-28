@@ -1,11 +1,14 @@
-error[LUS5001]: recursion is not structural
-  --> compiler/tests/check/fail/no_parameter_that_every_call_goes_down_on/main.lus:11:25
+error[LUS5005]: cannot prove that it ends: no parameter of this function goes down structurally, and none of the 2 candidate measures goes down at every call
+  --> compiler/tests/check/fail/no_parameter_that_every_call_goes_down_on/main.lus:13:29
    |
-11 |             succ(b1) => bad(b1, b),   //~ ERROR LUS5001
-   |                         ^^^^^^^^^^
-   = call: bad(b1, b)
-   = name: bad
-   = argument: b
-note: add `decreases` to the function, or write a `loop`
-  --> compiler/tests/check/fail/no_parameter_that_every_call_goes_down_on/main.lus:11:25
+13 |                 .Succ(b1) { self(b1, b) }   //~ ERROR LUS5005
+   |                             ^^^^^^^^^^^
+   = structural: a, b
+   = tried: measure = a, goal = Lt(b1, 0), counterexample = b1 = 0, measure = b, goal = Lt(Succ(b1), Succ(b1)), counterexample = b1 = 0
+note: with `a` this call owes `Lt(b1, 0)`: b1 = 0 breaks it
+  --> compiler/tests/check/fail/no_parameter_that_every_call_goes_down_on/main.lus:13:29
+note: with `b` this call owes `Lt(Succ(b1), Succ(b1))`: b1 = 0 breaks it
+  --> compiler/tests/check/fail/no_parameter_that_every_call_goes_down_on/main.lus:13:29
+note: write a `fuel`, or `unbounded` on a loop
+  --> compiler/tests/check/fail/no_parameter_that_every_call_goes_down_on/main.lus:13:29
 1 error

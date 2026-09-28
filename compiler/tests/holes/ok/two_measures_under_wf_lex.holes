@@ -1,20 +1,30 @@
-hole compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:20:19
+hole compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:24:25
   goal Lt(add(nat(col), 1), pow2_64)
   hypothesis more_rows: Lt(nat(row), nat(rows))
+  hypothesis the hypothesis of the branch `.Yes(proof = more_rows)` at line 18: Eq(lt_u64(a = row, b = rows), Yes)
   hypothesis more_cols: Lt(nat(col), nat(cols))
+  hypothesis the hypothesis of the branch `.Yes(proof = more_cols)` at line 21: Eq(lt_u64(a = col, b = cols), Yes)
   decided
-hole compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:20:9
-  goal Lex(Nat, Nat, Lt, Lt, (sub(nat(rows), nat(row)), sub(nat(cols), nat(sum))), (sub(nat(rows), nat(row)), sub(nat(cols), nat(col))))
+hole compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:24:52
+  goal Lex(Lt, Lt, (sub(nat(rows), nat(row)), sub(nat(cols), nat(sum))), (sub(nat(rows), nat(row)), sub(nat(cols), nat(col))))
   hypothesis more_rows: Lt(nat(row), nat(rows))
+  hypothesis the hypothesis of the branch `.Yes(proof = more_rows)` at line 18: Eq(lt_u64(a = row, b = rows), Yes)
   hypothesis more_cols: Lt(nat(col), nat(cols))
-  hypothesis eq: Eq(Nat, nat(sum), add(nat(col), 1))
+  hypothesis the hypothesis of the branch `.Yes(proof = more_cols)` at line 21: Eq(lt_u64(a = col, b = cols), Yes)
+  hypothesis the `eq` of `col + 1` at line 24: Eq(nat(sum), add(nat(col), 1))
   decided
-hole compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:18:27
+hole compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:22:30
   goal Lt(add(nat(row), 1), pow2_64)
   hypothesis more_rows: Lt(nat(row), nat(rows))
+  hypothesis the hypothesis of the branch `.Yes(proof = more_rows)` at line 18: Eq(lt_u64(a = row, b = rows), Yes)
+  hypothesis the `refutation` that `.No` leaves out at line 22: Not(Lt(nat(col), nat(cols)))
+  hypothesis the hypothesis of the branch `.No` at line 22: Eq(lt_u64(a = col, b = cols), No)
   decided
-hole compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:18:22
-  goal Lex(Nat, Nat, Lt, Lt, (sub(nat(rows), nat(sum)), sub(nat(cols), 0)), (sub(nat(rows), nat(row)), sub(nat(cols), nat(col))))
+hole compiler/tests/holes/ok/two_measures_under_wf_lex/main.lus:22:66
+  goal Lex(Lt, Lt, (sub(nat(rows), nat(sum)), sub(nat(cols), 0)), (sub(nat(rows), nat(row)), sub(nat(cols), nat(col))))
   hypothesis more_rows: Lt(nat(row), nat(rows))
-  hypothesis eq: Eq(Nat, nat(sum), add(nat(row), 1))
+  hypothesis the hypothesis of the branch `.Yes(proof = more_rows)` at line 18: Eq(lt_u64(a = row, b = rows), Yes)
+  hypothesis the `refutation` that `.No` leaves out at line 22: Not(Lt(nat(col), nat(cols)))
+  hypothesis the hypothesis of the branch `.No` at line 22: Eq(lt_u64(a = col, b = cols), No)
+  hypothesis the `eq` of `row + 1` at line 22: Eq(nat(sum), add(nat(row), 1))
   decided

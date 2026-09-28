@@ -1,11 +1,12 @@
-error[LUS5001]: recursion is not structural
-  --> compiler/tests/check/fail/a_call_on_a_binding_that_is_not_a_piece/main.lus:11:13
+error[LUS5005]: cannot prove that it ends: no parameter of this function goes down structurally, and the one candidate measure does not go down at every call
+  --> compiler/tests/check/fail/a_call_on_a_binding_that_is_not_a_piece/main.lus:13:13
    |
-11 |             bad(held);   //~ ERROR LUS5001
-   |             ^^^^^^^^^
-   = call: bad(held)
-   = name: bad
-   = argument: held
-note: add `decreases` to the function, or write a `loop`
-  --> compiler/tests/check/fail/a_call_on_a_binding_that_is_not_a_piece/main.lus:11:13
+13 |             self(held)   //~ ERROR LUS5005
+   |             ^^^^^^^^^^
+   = structural: n
+   = tried: measure = n, goal = Lt(Succ(n1), Succ(n1)), counterexample = n1 = 0
+note: with `n` this call owes `Lt(Succ(n1), Succ(n1))`: n1 = 0 breaks it
+  --> compiler/tests/check/fail/a_call_on_a_binding_that_is_not_a_piece/main.lus:13:13
+note: write a `fuel`, or `unbounded` on a loop
+  --> compiler/tests/check/fail/a_call_on_a_binding_that_is_not_a_piece/main.lus:13:13
 1 error
