@@ -188,6 +188,8 @@ Decided while C0 was written, from the writers' questions:
 | A split on an undecided index has no single proof term: joining the two sides needs a decision of `Eq` over `Nat` (MD1) | The prelude gains `pub eq_nat = function (a: Nat, b: Nat) -> Dec(Eq(a, b))`, proven by structural recursion; the proof of a split is an erased `match eq_nat(i, j)` whose two branches are the two sides under their branch hypotheses. A read whose value differs on the two sides has no single value and is not `full`. |
 | When `set_nth_append` applies (MD1) | Only to a write that no `cell_at` or `length` reads; under a read the read-over-write steps go first. |
 | The length of an array's content (MD1) | Not a step: the elaborator puts `array_len(T, n, a)` of every array content in scope among the hypotheses of a content question. |
+| Which instance a generic `pub` definition of the root module exports as a C symbol (B3) | None: it is not a symbol. `lang.md` 5 says so. |
+| B3's build programs need `main = function (host: ref Host)`, a lend, which the elaborator builds at ME1a and ME1b | The build of a whole program moves to B3b, wave 10, after the lends: `lends_host`, the build programs and `build/fail`, the differential generator, the C symbols (with exports in the runtime IR). |
 | `ord.max` with `T: * Type`; `Cell`'s constructors `pub`; `Sorted` non-strict; `hello.lus` keeps today's body; `binary_search`'s `main` ends with `clear`, `free`, `close_heap`, `exit` | All confirmed. |
 
 ### 3.2 The core
@@ -450,7 +452,7 @@ in the milestone files; no two WPs of a wave own one file.
 | 7 | C3: ME1a MK1a | places, literals, twins and allocation; the kernel's memory terms |
 | 8 | C3: ME1b MK1b | the content discipline and lend typing; the kernel's discipline |
 | 9 | C3: ML1 MK2; C4: MB2a MB2b | the lends pass and its twin; paths and lends lowered; the externs table and the facts |
-| 10 | C3: L1a | the library ladder, file by file |
+| 10 | C3: L1a; C4: B3b | the library ladder, file by file; the build of a whole program |
 | 11 | C3: L1b | the corpus: every `LATER` list empty, mutants, differential, parity |
 | 12 | C4: X1 | close |
 
@@ -509,4 +511,5 @@ records the WP's state in section 7 with its commit.
 | MD1 | done (7400c7b); owed by MD1b after MC1a: `eq_nat` and the proof of a split, the hypotheses brought to normal form before the closure of `full_cell` (3.2), `CellNames` from `Builtins` (`cell_at`, `update`, `append`, `replicate`, `take`, `drop`, `length`, `set_nth`, `List` and its constructors, `Cell`'s own `Uninit`/`Init`, the sixteen lemmas) instead of names, a test against the real prelude |
 | review E3b/K5 | done: `reviews/e3b-k5.md`; three decisions in 3.1; E3c (elaborator and core) and K5b (kernel, after K7b) fix it |
 | review E5 | done: `reviews/e5.md`; E5b fixes it with the core side of the rows "review of K7" (after MC1a and E4) |
+| B3 | done in part (2f86bcf): `main_of` (with the stub `lends_host`), `lower_roots`, keys as instance arguments, direct calls through a key, a `match` on a key, value forms for top-level values, LUS6008. Owed by B3b (wave 10): `lends_host`, the build programs, `build/fail` (LUS6005, LUS6008), the differential generator, the C symbols of the root module (a field on the runtime IR's `Program`, print, parse, verify), a data symbol for an `extern` value with a size (LUS9001 today), `ERASED_*` in `erase.rs`; `a_const_over_a_key_is_computed_at_the_instance` waits for `const` over a key in the elaborator (LUS9003 on `k = const { n / 2 }`: E5b). F5 respells `check.rs`, `cli.rs`, `lowering.rs` tests |
 | wave 5 | running: E4, K6, B3, MC1a, MD1, and the reviews of E3b with K5, of E5 and of K7. The tests need `clang` 21 on the path (`SUPPORTED_LLVM`); agents build with no debug info and no incremental cache, or the disk fills |

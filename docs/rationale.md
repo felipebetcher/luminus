@@ -594,6 +594,8 @@ Each entry names the decision, then the reason, then what was rejected.
 
 **A field path on a module reduces, and a `pub` alias is a symbol alias.** A module is a value the checker knows, so `vec.push` is `push` of `vec.lus` and the backend sees no module. A re-export emits an alias, no call.
 
+**A generic `pub` definition of the root module is not a symbol.** A symbol has one C type, and a definition with a `Type` binder or a key has one body per instance, so it has as many C types as instances, or none when nothing in the program calls it. Exporting one chosen instance would pick for the program, and an error would forbid a generic helper in the file that holds `main`. So such a definition stays inside, like a private one.
+
 ## 6. System library
 
 **`succ_u64` requires `succ(nat(x)) < 2^64`.** The earlier `nat(x) < 2^64` was always true and did not prevent overflow.

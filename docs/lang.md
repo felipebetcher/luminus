@@ -3626,7 +3626,9 @@ every erased definition:
 - a `0 function` produces nothing, and the source says so (section 2.2). It
   is never a symbol, declared or defined. The root module is the file
   named on the command line of `lus build` or `lus run`, the one that holds
-  `main`. A `pub` definition of it that is not a `0 function` is a symbol. An
+  `main`. A `pub` definition of it that is not a `0 function` is a symbol,
+unless it has a `Type` binder or a key: then it has no one C type and is
+not a symbol. An
   `extern` `function` referenced at runtime is one of two things:
   - an **instruction**, when the backend has it in its table. It is lowered in
     place, after monomorphization, so it may use the size of `T`: the
