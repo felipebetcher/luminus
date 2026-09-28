@@ -2,40 +2,55 @@
 //!
 //! `eval` and `whnf` are lazy: an argument is kept as it was given, and a
 //! loop of many turns builds a chain of calls that each turn forces again.
-//! Here every argument is a value before the call, and the evaluator is a
-//! machine with its own stack of what is left to do: a call in tail position
-//! replaces the term it runs, so a loop turns in place, and a call that is
-//! not in tail position grows that stack, never the stack of the kernel.
-//! A `Fix` is unrolled by iteration, not recursion.
+//! Here every argument that runs is a value before the call, and the
+//! evaluator is a machine with its own stack of what is left to do: a call in
+//! tail position replaces the term it runs, so a loop turns in place, and a
+//! call that is not in tail position grows that stack, never the stack of the
+//! kernel. A `Fix` is unrolled by iteration, not recursion.
 //!
-//! What cannot reduce is kept as a stuck value, as `eval` keeps it: a proof
-//! or a type that mentions a variable, or a call of an extern with no
-//! equation. It stops the evaluation only where its value is needed, when a
-//! `match` takes it apart, or when it stands in a field of the result that
-//! runs. That place names the head that stopped it: a variable, an extern
-//! with no equation, or a definition that may not end.
+//! What is erased never runs: an argument, a field or a binding whose binder
+//! is written `0` or whose type is of class `0` is evaluated lazily, as the
+//! checker reads erased code, and it is not looked at again unless what runs
+//! takes it apart. A value made lazily that what runs needs is run by the
+//! machine itself, so a lazy rule never computes what the machine would
+//! refuse to.
+//!
+//! The machine stops at a head that does not reduce, wherever what runs
+//! needs it: a runtime variable, an extern with no equation or a machine
+//! extern on what is not a literal, a definition that may not end, an
+//! `unbounded` loop, or a function that takes a cell (`lang.md` 2.8, 2.15).
+//!
+//! One step is one reduction: a function called on its arguments, a global
+//! unfolded, a `match` that takes a branch, a projection, a rule on literals.
+//! At most `MAX_NESTING` evaluations wait on one another.
 //!
 //! The kernel adds no term to the store, so the result is not quoted to a
 //! term: it is a value whose runtime part is a value form all the way down,
-//! and `conv` compares it with the value form the elaborator wrote.
+//! and `agrees` compares it with the value form the elaborator wrote.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::ids::{FixId, GlobalId, Lvl, MatchId, Origin, TermId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Range, Term, Unfold, Written};
+use lus_core::term::{PiClass, Range, Term, Unfold, Written};
 use num_bigint::BigUint;
 
 use crate::class::{self, Class4};
 use crate::eval::{self, apart};
 use crate::typing::Context;
-use crate::value::{Closure, Env, Value, ValueKind};
+use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
 /// How many steps one strict evaluation may take (`lang.md` 2.15). A `const`
 /// cut short there is refused with `Why::Limit`: a limit of the compiler, not
 /// of the language.
 pub const MAX_STRICT_STEPS: u64 = 10_000_000;
+
+/// How many evaluations may wait on one another, the outermost included: a
+/// call that is not in tail position, an argument, a scrutinee. A call in
+/// tail position waits on nothing, so a loop of any length stays at one. Past
+/// it the evaluation is refused with `Why::Limit`.
+pub const MAX_NESTING: u32 = 2_000;
 
 /// The head that stopped a strict evaluation.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -49,6 +64,10 @@ pub enum Stuck {
     MayNotEnd(GlobalId),
     /// An `unbounded` loop, which never reduces (`lang.md` 2.8).
     Unbounded(FixId),
+    /// A function that takes a `mut` or a `Ptr`, or whose type says it runs:
+    /// it needs a cell, which no closed term has (`lang.md` 2.15). The global
+    /// when the function is one.
+    Cell(Option<GlobalId>),
     /// Something that is no value form and has no head of those kinds: a
     /// decided hole or a permission where a value that runs is asked for.
     Other,
@@ -75,8 +94,7 @@ pub fn normalize(
     normalize_within(kernel, cx, term, ty, MAX_STRICT_STEPS)
 }
 
-/// The same, within `limit` steps. A step is one move of the machine: a term
-/// taken up, a value handed back, or a part of the result read back.
+/// The same, within `limit` steps.
 pub fn normalize_within(
     kernel: &mut Kernel,
     cx: &Context,
@@ -87,25 +105,37 @@ pub fn normalize_within(
     let at = kernel.store.origin(term).unwrap_or(Origin::CHECKER);
     let mut machine = Machine {
         kernel,
+        cx,
         frames: Vec::new(),
         globals: BTreeMap::new(),
+        types: BTreeMap::new(),
+        classes: BTreeMap::new(),
         steps: 0,
         limit,
         at,
     };
-    let value = match machine.run(term, cx.env().clone())? {
+    let value = match machine.run(Control::Eval(term, cx.env().clone()))? {
         Ok(value) => value,
         Err(stuck) => return Ok(Outcome::Stuck(stuck)),
     };
-    match machine.read_back(cx, &value, ty)? {
-        None => Ok(Outcome::Value(value)),
-        Some(stuck) => Ok(Outcome::Stuck(stuck)),
+    match machine.read_back(&value, ty) {
+        Ok(None) => Ok(Outcome::Value(value)),
+        Ok(Some(stuck)) => {
+            discard([value]);
+            Ok(Outcome::Stuck(stuck))
+        }
+        Err(refusal) => {
+            discard([value]);
+            Err(refusal)
+        }
     }
 }
 
-/// True when `term`, evaluated strictly, is a value that converts with the
-/// value form `form`: what a `const` computes is what the elaborator wrote
-/// in its place.
+/// True when `term`, evaluated strictly, is the value form `form`: what a
+/// `const` computes is what the elaborator wrote in its place. What runs in
+/// the two is compared part by part, with a list of its own, so a deep value
+/// form costs no stack; a type, a function and an erased part are compared
+/// by conversion.
 pub fn agrees(
     kernel: &mut Kernel,
     cx: &Context,
@@ -116,8 +146,256 @@ pub fn agrees(
     let Outcome::Value(value) = normalize(kernel, cx, term, ty)? else {
         return Ok(false);
     };
-    let written = eval::eval(kernel, cx.env(), form)?;
-    crate::conv::conv(kernel, cx.depth(), &value, &written)
+    let written = match eval::eval(kernel, cx.env(), form) {
+        Ok(written) => written,
+        Err(refusal) => {
+            discard([value]);
+            return Err(refusal);
+        }
+    };
+    let same = same_form(kernel, cx, &value, &written, ty);
+    discard([value, written]);
+    same
+}
+
+/// Drops values one node at a time, parents before children, so that a
+/// value thousands of constructors deep costs no stack: when a node goes, the
+/// nodes under it are still held by the list, and each goes in its own turn.
+pub fn discard(values: impl IntoIterator<Item = Value>) {
+    let mut stack: Vec<(Value, bool)> = values.into_iter().map(|value| (value, false)).collect();
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    let mut envs: BTreeSet<usize> = BTreeSet::new();
+    // Every node after the nodes under it.
+    let mut order: Vec<Value> = Vec::new();
+    while let Some((value, expanded)) = stack.pop() {
+        if expanded {
+            order.push(value);
+            continue;
+        }
+        if !seen.insert(value.address()) {
+            continue;
+        }
+        let mut children = Vec::new();
+        children_of(&value, &mut envs, &mut children);
+        stack.push((value, true));
+        stack.extend(children.into_iter().map(|child| (child, false)));
+    }
+    while order.pop().is_some() {}
+}
+
+/// The values a value holds, the ones of environments not seen before
+/// included.
+fn children_of(value: &Value, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) {
+    let spine = |spine: &[Elim], envs: &mut BTreeSet<usize>, out: &mut Vec<Value>| {
+        for elim in spine {
+            match elim {
+                Elim::App(args) => out.extend(args.iter().cloned()),
+                Elim::Proj(_) => {}
+                Elim::Match(_, env) => env_values(env, envs, out),
+            }
+        }
+    };
+    let closure =
+        |closure: &Closure, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>| match closure {
+            Closure::Term { env, .. } => env_values(env, envs, out),
+            Closure::Value { value, .. } => out.push(value.clone()),
+        };
+    match value.kind() {
+        ValueKind::Var(_, elims) | ValueKind::Global(_, elims) | ValueKind::Decided(_, elims) => {
+            spine(elims, envs, out);
+        }
+        ValueKind::Fix(_, env, elims) => {
+            env_values(env, envs, out);
+            spine(elims, envs, out);
+        }
+        ValueKind::Pi(telescope, body, _) | ValueKind::Lam(telescope, body) => {
+            env_values(&telescope.env, envs, out);
+            closure(body, envs, out);
+        }
+        ValueKind::TupleTy(telescope, _) => env_values(&telescope.env, envs, out),
+        ValueKind::Tuple(values) | ValueKind::TypeCon(_, values) | ValueKind::Ctor(_, values) => {
+            out.extend(values.iter().cloned());
+        }
+        ValueKind::Join(joined) => {
+            out.extend([
+                joined.record.clone(),
+                joined.ptr.clone(),
+                joined.state.clone(),
+            ]);
+            out.extend(joined.perms.iter().cloned());
+        }
+        ValueKind::Sort(..) | ValueKind::Nat(_) | ValueKind::U64(_) | ValueKind::Str(_) => {}
+    }
+}
+
+/// The values of an environment down to the first cell seen before.
+fn env_values(env: &Env, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) {
+    let mut at = env.clone();
+    while !at.is_empty() && envs.insert(at.address()) {
+        let Some((value, rest)) = at.split() else {
+            break;
+        };
+        out.push(value.clone());
+        let rest = rest.clone();
+        at = rest;
+    }
+}
+
+/// True when a value is runtime data: a literal, a constructor or a tuple.
+fn is_data(value: &Value) -> bool {
+    matches!(
+        value.kind(),
+        ValueKind::U64(_)
+            | ValueKind::Nat(_)
+            | ValueKind::Str(_)
+            | ValueKind::Ctor(..)
+            | ValueKind::Tuple(_)
+    )
+}
+
+/// True when a value is a head with eliminations waiting on it: a call, a
+/// projection or a `match` that did not reduce, which no value form is.
+fn waits(value: &Value) -> bool {
+    match value.kind() {
+        ValueKind::Var(_, spine)
+        | ValueKind::Global(_, spine)
+        | ValueKind::Fix(_, _, spine)
+        | ValueKind::Decided(_, spine) => !spine.is_empty(),
+        _ => false,
+    }
+}
+
+/// The comparison of `agrees`: `computed`, a strict result, and `written`, a
+/// value form, of type `ty`. The parts that run are compared by shape, and a
+/// part the elaborator wrote that is not a value form is never equal to one.
+fn same_form(
+    kernel: &mut Kernel,
+    cx: &Context,
+    computed: &Value,
+    written: &Value,
+    ty: &Value,
+) -> Result<bool, Refusal> {
+    let mut todo: Vec<(Value, Value, Value)> =
+        vec![(computed.clone(), written.clone(), ty.clone())];
+    // A pair compared once is not compared again: a value may share a part.
+    let mut seen: BTreeSet<(usize, usize)> = BTreeSet::new();
+    while let Some((one, other, ty)) = todo.pop() {
+        if !seen.insert((one.address(), other.address())) {
+            continue;
+        }
+        let class = apart(kernel, |kernel| class::class_of(kernel, cx, &ty))?;
+        if class == Class4::Zero {
+            if !converts(kernel, cx, &one, &other)? {
+                return Ok(false);
+            }
+            continue;
+        }
+        let equal = match (one.kind(), other.kind()) {
+            (ValueKind::U64(a), ValueKind::U64(b)) => a == b,
+            (ValueKind::Nat(a), ValueKind::Nat(b)) => a == b,
+            (ValueKind::Str(a), ValueKind::Str(b)) => a == b,
+            (ValueKind::Ctor(c, xs), ValueKind::Ctor(d, ys)) => {
+                if c != d || xs.len() != ys.len() {
+                    return Ok(false);
+                }
+                let Some((params, count)) = eval::ctor_shape(kernel, *c) else {
+                    return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+                };
+                if xs.len() != params + count {
+                    // A constructor given only some of its arguments is a
+                    // function.
+                    converts(kernel, cx, &one, &other)?
+                } else {
+                    let telescope = ctor_telescope(kernel, *c)?;
+                    let pairs = xs.iter().zip(ys).enumerate();
+                    if !parts(kernel, cx, &telescope, xs, pairs, &mut todo)? {
+                        return Ok(false);
+                    }
+                    true
+                }
+            }
+            (ValueKind::Tuple(xs), ValueKind::Tuple(ys)) => {
+                let shape = apart(kernel, |kernel| eval::whnf(kernel, &ty))?;
+                let ValueKind::TupleTy(telescope, _) = shape.kind() else {
+                    return Ok(false);
+                };
+                if xs.len() != ys.len() {
+                    return Ok(false);
+                }
+                let pairs = xs.iter().zip(ys).enumerate();
+                if !parts(kernel, cx, telescope, xs, pairs, &mut todo)? {
+                    return Ok(false);
+                }
+                true
+            }
+            _ if is_data(&one) || is_data(&other) || waits(&other) => false,
+            // A function, a type, the name of a function or an extern value.
+            _ => converts(kernel, cx, &one, &other)?,
+        };
+        if !equal {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The fields of two constructors or tuples of the telescope `telescope`:
+/// an erased one is compared by conversion now, and one that runs is added
+/// to `todo` with its type at the fields of `computed` before it.
+fn parts<'v>(
+    kernel: &mut Kernel,
+    cx: &Context,
+    telescope: &Telescope,
+    computed: &[Value],
+    pairs: impl Iterator<Item = (usize, (&'v Value, &'v Value))>,
+    todo: &mut Vec<(Value, Value, Value)>,
+) -> Result<bool, Refusal> {
+    let list = eval::binders(kernel, telescope, Origin::CHECKER)?;
+    for (at, (one, other)) in pairs {
+        let Some(binder) = list.get(at) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        if binder.written == Written::Ghost {
+            if !converts(kernel, cx, one, other)? {
+                return Ok(false);
+            }
+            continue;
+        }
+        let before = computed.get(..at).unwrap_or(&[]);
+        let ty = apart(kernel, |kernel| {
+            eval::binder_type(kernel, telescope, binder, before)
+        })?;
+        todo.push((one.clone(), other.clone(), ty));
+    }
+    Ok(true)
+}
+
+/// Conversion, with a count of steps of its own.
+fn converts(
+    kernel: &mut Kernel,
+    cx: &Context,
+    one: &Value,
+    other: &Value,
+) -> Result<bool, Refusal> {
+    apart(kernel, |kernel| {
+        crate::conv::conv(kernel, cx.depth(), one, other)
+    })
+}
+
+/// The telescope of a constructor's type: the parameters of its former, read
+/// as erased, then its fields (`lang.md` 2.3).
+fn ctor_telescope(kernel: &Kernel, ctor: lus_core::ids::CtorId) -> Result<Telescope, Refusal> {
+    let decl = kernel.signature.ctor(ctor);
+    let owner = decl.and_then(|decl| kernel.signature.type_con(decl.type_con));
+    let (Some(decl), Some(owner)) = (decl, owner) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    Ok(Telescope {
+        env: Env::new(),
+        id: owner.params,
+        rest: Some(decl.fields),
+        implicit_first: true,
+    })
 }
 
 /// What the machine does next.
@@ -136,7 +414,7 @@ enum Frame {
         env: Env,
         at: Origin,
     },
-    /// The value is the next argument of a call.
+    /// The value is the next argument of a call that runs.
     Arg {
         fun: Value,
         done: Vec<Value>,
@@ -146,20 +424,65 @@ enum Frame {
     },
     /// The value is a function, to be called with these arguments.
     Apply { args: Vec<Value>, at: Origin },
+    /// The value is the body of this global, a function kept for its next
+    /// call and called now with these arguments.
+    Unfold {
+        id: GlobalId,
+        args: Vec<Value>,
+        at: Origin,
+    },
     /// The value is bound, and the body runs under it.
     Let { body: TermId, env: Env },
-    /// The value is the next field of a tuple.
+    /// The value is the next field of a tuple of that type.
     Field {
         done: Vec<Value>,
         fields: Range<TermId>,
         env: Env,
+        shape: Option<Telescope>,
     },
-    /// The value is projected.
-    Proj { field: u32, at: Origin },
-    /// The value is taken apart.
-    Match { id: MatchId, env: Env, at: Origin },
-    /// The value is the body of this global, kept for its next mention.
+    /// The value is projected. `forced` once a lazy value was run for it.
+    Proj {
+        field: u32,
+        at: Origin,
+        forced: bool,
+    },
+    /// The value is taken apart. `forced` once a lazy value was run for it.
+    Match {
+        id: MatchId,
+        env: Env,
+        at: Origin,
+        forced: bool,
+    },
+    /// The value is the body of this constant, kept for its next mention.
     Global(GlobalId),
+}
+
+impl Frame {
+    /// The values the frame holds, the ones of its environment included.
+    fn values(&self, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) {
+        match self {
+            Frame::Fun { env, .. } | Frame::Let { env, .. } => env_values(env, envs, out),
+            Frame::Arg { fun, done, env, .. } => {
+                out.push(fun.clone());
+                out.extend(done.iter().cloned());
+                env_values(env, envs, out);
+            }
+            Frame::Apply { args, .. } | Frame::Unfold { args, .. } => {
+                out.extend(args.iter().cloned());
+            }
+            Frame::Field {
+                done, env, shape, ..
+            } => {
+                out.extend(done.iter().cloned());
+                env_values(env, envs, out);
+                if let Some(shape) = shape {
+                    env_values(&shape.env, envs, out);
+                }
+            }
+            Frame::Match { env, .. } => env_values(env, envs, out),
+            Frame::Proj { .. } | Frame::Global(_) => {}
+        }
+    }
 }
 
 /// One move: go on, or stop at a head.
@@ -168,24 +491,57 @@ enum Next {
     Stuck(Stuck),
 }
 
-struct Machine<'k, 'a> {
+struct Machine<'k, 'a, 'c> {
     kernel: &'k mut Kernel<'a>,
+    /// The context the term stands in: the classes of its variables.
+    cx: &'c Context,
     frames: Vec<Frame>,
-    /// The value of each global of no call that the run unfolded, so that a
-    /// table is computed once.
+    /// The value of each constant, and the body of each function, that the
+    /// run unfolded, so that a table is computed once.
     globals: BTreeMap<GlobalId, Value>,
+    /// The declared type of each global the run read, in weak head normal
+    /// form.
+    types: BTreeMap<GlobalId, Value>,
+    /// Whether a type written as a global alone is of class `0`: the type of
+    /// most binders, read once.
+    classes: BTreeMap<TermId, bool>,
     steps: u64,
     limit: u64,
     /// Where a refusal of the whole evaluation stands.
     at: Origin,
 }
 
-impl<'k, 'a> Machine<'k, 'a> {
+// The frames and the values kept may hold a long list the run built, which
+// the default recursive `Drop` would take apart with one frame of stack for
+// each node.
+impl Drop for Machine<'_, '_, '_> {
+    fn drop(&mut self) {
+        let mut envs = BTreeSet::new();
+        let mut values = Vec::new();
+        for frame in std::mem::take(&mut self.frames) {
+            frame.values(&mut envs, &mut values);
+        }
+        values.extend(std::mem::take(&mut self.globals).into_values());
+        discard(values);
+    }
+}
+
+impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
+    /// Counts one reduction against the limit.
     fn tick(&mut self) -> Result<(), Refusal> {
         self.steps = self.steps.saturating_add(1);
         if self.steps > self.limit {
             return Err(self.kernel.refuse(self.at, Why::Limit));
         }
+        Ok(())
+    }
+
+    /// One more evaluation waiting, within `MAX_NESTING`.
+    fn push(&mut self, frame: Frame) -> Result<(), Refusal> {
+        if self.frames.len().saturating_add(1) >= MAX_NESTING as usize {
+            return Err(self.kernel.refuse(self.at, Why::Limit));
+        }
+        self.frames.push(frame);
         Ok(())
     }
 
@@ -197,11 +553,15 @@ impl<'k, 'a> Machine<'k, 'a> {
         self.kernel.refuse(at, Why::Malformed)
     }
 
-    /// Runs the machine on `term` until the stack is empty.
-    fn run(&mut self, term: TermId, env: Env) -> Result<Result<Value, Stuck>, Refusal> {
-        let mut control = Control::Eval(term, env);
+    /// The value of `term` under `env` by the lazy rules: what is erased.
+    fn lazy(&mut self, env: &Env, term: TermId) -> Result<Value, Refusal> {
+        apart(self.kernel, |kernel| eval::eval(kernel, env, term))
+    }
+
+    /// Runs the machine until the stack is empty.
+    fn run(&mut self, control: Control) -> Result<Result<Value, Stuck>, Refusal> {
+        let mut control = control;
         loop {
-            self.tick()?;
             let next = match control {
                 Control::Eval(term, env) => self.eval(term, env)?,
                 Control::Return(value) => match self.frames.pop() {
@@ -225,95 +585,192 @@ impl<'k, 'a> Machine<'k, 'a> {
         };
         let control = match node {
             Term::Var(ix) => match env.get(ix) {
-                Some(value) => Control::Return(value.clone()),
+                Some(value) => return self.forced(value.clone()),
                 None => return Err(self.malformed(at)),
             },
             Term::Meta(_) => return Err(self.kernel.refuse(at, Why::Meta)),
             Term::App(fun, args) => {
-                self.frames.push(Frame::Fun {
+                self.push(Frame::Fun {
                     args,
                     env: env.clone(),
                     at,
-                });
+                })?;
                 Control::Eval(fun, env)
             }
             Term::Let(id) => {
                 let Some(data) = store.let_data(id) else {
                     return Err(self.malformed(at));
                 };
-                self.frames.push(Frame::Let {
-                    body: data.body,
-                    env: env.clone(),
-                });
-                Control::Eval(data.value, env)
-            }
-            Term::Tuple(_, fields) => match store.terms(fields).first() {
-                None => Control::Return(Value::new(ValueKind::Tuple(Vec::new()))),
-                Some(&first) => {
-                    self.frames.push(Frame::Field {
-                        done: Vec::new(),
-                        fields,
+                let ty = self.lazy(&env, data.ty)?;
+                if self.erased(data.written, data.ty, &ty)? {
+                    let value = self.lazy(&env, data.value)?;
+                    Control::Eval(data.body, env.push(value))
+                } else {
+                    self.push(Frame::Let {
+                        body: data.body,
                         env: env.clone(),
-                    });
-                    Control::Eval(first, env)
+                    })?;
+                    Control::Eval(data.value, env)
                 }
-            },
+            }
+            Term::Tuple(ty, fields) => {
+                let ty = self.lazy(&env, ty)?;
+                let ty = apart(self.kernel, |kernel| eval::whnf(kernel, &ty))?;
+                let shape = match ty.kind() {
+                    ValueKind::TupleTy(telescope, _) => Some(telescope.clone()),
+                    _ => None,
+                };
+                return self.next_field(Vec::new(), fields, env, shape);
+            }
             Term::Proj(base, field, _) => {
-                self.frames.push(Frame::Proj { field, at });
+                self.push(Frame::Proj {
+                    field,
+                    at,
+                    forced: false,
+                })?;
                 Control::Eval(base, env)
             }
             Term::Match(id) => {
                 let Some(data) = store.match_data(id) else {
                     return Err(self.malformed(at));
                 };
-                self.frames.push(Frame::Match {
+                self.push(Frame::Match {
                     id,
                     env: env.clone(),
                     at,
-                });
+                    forced: false,
+                })?;
                 Control::Eval(data.scrutinee, env)
             }
-            Term::Global(id) => self.global(id)?,
+            Term::Global(id) => return self.global(id),
             Term::Fix(id) => {
+                let Some(data) = store.fix_data(id) else {
+                    return Err(self.malformed(at));
+                };
                 let itself = Value::new(ValueKind::Fix(id, env.clone(), Vec::new()));
                 // A loop with no state is its result where it is written
                 // (`lang.md` 2.14): it runs now.
-                match store.fix_data(id) {
-                    Some(data)
-                        if data.unfold == Unfold::Transparent
-                            && eval::is_stateless_loop(self.kernel, id) =>
-                    {
-                        Control::Eval(data.body, env.push(itself))
-                    }
-                    Some(_) => Control::Return(itself),
-                    None => return Err(self.malformed(at)),
+                if !eval::is_stateless_loop(self.kernel, id) {
+                    Control::Return(itself)
+                } else if data.unfold == Unfold::Transparent {
+                    self.tick()?;
+                    Control::Eval(data.body, env.push(itself))
+                } else {
+                    return Ok(Next::Stuck(Stuck::Unbounded(id)));
                 }
             }
             // The rest computes nothing: a type, a function, a literal, a
             // constructor with no argument yet, a hole, a permission.
-            _ => Control::Return(apart(self.kernel, |kernel| eval::eval(kernel, &env, term))?),
+            _ => Control::Return(self.lazy(&env, term)?),
         };
         Ok(Next::Go(control))
     }
 
-    /// A global mentioned: the value of its body when it reduces, from the
-    /// ones kept when it was unfolded before, and otherwise the global itself.
-    /// A builtin a rule computes stays itself until it is called.
-    fn global(&mut self, id: GlobalId) -> Result<Control, Refusal> {
-        let kernel = &*self.kernel;
-        if eval::is_literal_builtin(kernel, id) || eval::machine(kernel, id).is_some() {
-            return Ok(Control::Return(bare(id)));
+    /// A value read from an environment: a lazy value that the machine can
+    /// run is run, so that what runs never holds one.
+    fn forced(&mut self, value: Value) -> Result<Next, Refusal> {
+        if self.replayable(&value)? {
+            return self.replay(&value);
         }
-        if let Some(value) = self.globals.get(&id) {
-            return Ok(Control::Return(value.clone()));
-        }
-        match self.body(id) {
-            Some(body) => {
-                self.frames.push(Frame::Global(id));
-                Ok(Control::Eval(body, Env::new()))
+        Ok(Next::Go(Control::Return(value)))
+    }
+
+    /// True when `value` is a lazy value whose head the machine reduces: a
+    /// call of a global that reduces, a constant that has a body, or a local
+    /// function or a running loop with eliminations waiting on it.
+    fn replayable(&mut self, value: &Value) -> Result<bool, Refusal> {
+        Ok(match value.kind() {
+            ValueKind::Global(id, spine) => {
+                let kernel = &*self.kernel;
+                let builtin =
+                    eval::machine(kernel, *id).is_some() || eval::is_literal_builtin(kernel, *id);
+                if spine.is_empty() {
+                    !builtin && self.body(*id).is_some() && !self.is_function(*id)?
+                } else {
+                    builtin || self.body(*id).is_some()
+                }
             }
-            None => Ok(Control::Return(bare(id))),
+            ValueKind::Fix(id, _, spine) => {
+                !spine.is_empty()
+                    && self
+                        .kernel
+                        .store
+                        .fix_data(*id)
+                        .is_some_and(|data| data.unfold == Unfold::Transparent)
+            }
+            _ => false,
+        })
+    }
+
+    /// Runs a value `replayable` said yes to: its head, and then each
+    /// elimination waiting on it, by the machine.
+    fn replay(&mut self, value: &Value) -> Result<Next, Refusal> {
+        let at = self.at;
+        let spine = match value.kind() {
+            ValueKind::Global(_, spine) | ValueKind::Fix(_, _, spine) => spine,
+            _ => return Ok(Next::Go(Control::Return(value.clone()))),
+        };
+        for elim in spine.iter().rev() {
+            let frame = match elim {
+                Elim::App(args) => Frame::Apply {
+                    args: args.clone(),
+                    at,
+                },
+                Elim::Proj(field) => Frame::Proj {
+                    field: *field,
+                    at,
+                    forced: false,
+                },
+                Elim::Match(id, env) => Frame::Match {
+                    id: *id,
+                    env: env.clone(),
+                    at,
+                    forced: false,
+                },
+            };
+            self.push(frame)?;
         }
+        match value.kind() {
+            ValueKind::Global(id, _) => self.global(*id),
+            ValueKind::Fix(id, env, _) => {
+                let itself = Value::new(ValueKind::Fix(*id, env.clone(), Vec::new()));
+                match self.kernel.store.fix_data(*id) {
+                    Some(data) if eval::is_stateless_loop(self.kernel, *id) => {
+                        self.tick()?;
+                        Ok(Next::Go(Control::Eval(data.body, env.push(itself))))
+                    }
+                    Some(_) => Ok(Next::Go(Control::Return(itself))),
+                    None => Err(self.malformed(at)),
+                }
+            }
+            _ => Ok(Next::Go(Control::Return(value.clone()))),
+        }
+    }
+
+    /// A global mentioned. A function, a builtin a rule computes included,
+    /// stands for itself until it is called. A constant is the value of its
+    /// body, from the ones kept when it was unfolded before; one that may not
+    /// end stops the run there, and one with no body is itself.
+    fn global(&mut self, id: GlobalId) -> Result<Next, Refusal> {
+        let kernel = &*self.kernel;
+        if eval::is_literal_builtin(kernel, id)
+            || eval::machine(kernel, id).is_some()
+            || self.is_function(id)?
+        {
+            return Ok(Next::Go(Control::Return(bare(id))));
+        }
+        if self.may_not_end(id) {
+            return Ok(Next::Stuck(Stuck::MayNotEnd(id)));
+        }
+        let Some(body) = self.body(id) else {
+            return Ok(Next::Go(Control::Return(bare(id))));
+        };
+        self.tick()?;
+        if let Some(value) = self.globals.get(&id) {
+            return Ok(Next::Go(Control::Return(value.clone())));
+        }
+        self.push(Frame::Global(id))?;
+        Ok(Next::Go(Control::Eval(body, Env::new())))
     }
 
     /// The body of a global that reduces: a transparent definition with a
@@ -322,31 +779,190 @@ impl<'k, 'a> Machine<'k, 'a> {
         let decl = self.kernel.signature.global(id)?;
         let reduces = decl.kind == GlobalKind::Def
             && decl.unfold == Unfold::Transparent
-            && !self.table_says_may_not_end(id);
+            && !self.may_not_end(id);
         if reduces { decl.body } else { None }
     }
 
-    fn table_says_may_not_end(&self, id: GlobalId) -> bool {
-        self.kernel.info.may_not_end.get(id.index() as usize) == Some(&true)
+    /// True when the global is a definition that may not end: the table says
+    /// so, or it is opaque (`lang.md` 2.8).
+    fn may_not_end(&self, id: GlobalId) -> bool {
+        let table = self.kernel.info.may_not_end.get(id.index() as usize) == Some(&true);
+        table
+            || self
+                .kernel
+                .signature
+                .global(id)
+                .is_some_and(|decl| decl.kind == GlobalKind::Def && decl.unfold == Unfold::Opaque)
+    }
+
+    /// The declared type of a global, in weak head normal form.
+    fn global_type(&mut self, id: GlobalId) -> Result<Value, Refusal> {
+        if let Some(ty) = self.types.get(&id) {
+            return Ok(ty.clone());
+        }
+        let Some(decl) = self.kernel.signature.global(id) else {
+            return Err(self.malformed(self.at));
+        };
+        let term = decl.ty;
+        let ty = apart(self.kernel, |kernel| {
+            let ty = eval::eval(kernel, &Env::new(), term)?;
+            eval::whnf(kernel, &ty)
+        })?;
+        self.types.insert(id, ty.clone());
+        Ok(ty)
+    }
+
+    /// True when the global is of a function type: its name is a value form.
+    fn is_function(&mut self, id: GlobalId) -> Result<bool, Refusal> {
+        Ok(matches!(self.global_type(id)?.kind(), ValueKind::Pi(..)))
+    }
+
+    /// True when a binder written `written` with the type `ty`, written as the
+    /// term `term`, is erased: written `0`, or of a type of class `0`
+    /// (`lang.md` 1.1).
+    fn erased(&mut self, written: Written, term: TermId, ty: &Value) -> Result<bool, Refusal> {
+        if written == Written::Ghost {
+            return Ok(true);
+        }
+        // A type written as a global alone reads the same everywhere.
+        let alone = matches!(self.kernel.store.term(term), Some(Term::Global(_)));
+        if alone && let Some(&erased) = self.classes.get(&term) {
+            return Ok(erased);
+        }
+        let cx = self.cx;
+        let class = apart(self.kernel, |kernel| class::class_of(kernel, cx, ty))?;
+        let erased = class == Class4::Zero;
+        if alone {
+            self.classes.insert(term, erased);
+        }
+        Ok(erased)
+    }
+
+    /// True when the binder at `at` of `telescope`, after the values
+    /// `earlier`, is erased.
+    fn erased_binder(
+        &mut self,
+        telescope: &Telescope,
+        at: usize,
+        earlier: &[Value],
+    ) -> Result<bool, Refusal> {
+        let list = eval::binders(self.kernel, telescope, self.at)?;
+        let Some(binder) = list.get(at) else {
+            return Ok(false);
+        };
+        if binder.written == Written::Ghost {
+            return Ok(true);
+        }
+        let before = earlier.get(..at).unwrap_or(earlier);
+        let ty = apart(self.kernel, |kernel| {
+            eval::binder_type(kernel, telescope, binder, before)
+        })?;
+        self.erased(binder.written, binder.ty, &ty)
+    }
+
+    /// True when the next argument of a call of `fun`, after `done`, is given
+    /// to an erased binder: a parameter of a constructor's type, an argument
+    /// of a type former, or a binder written `0` or of a type of class `0`.
+    fn erased_arg(&mut self, fun: &Value, done: &[Value]) -> Result<bool, Refusal> {
+        let at = done.len();
+        match fun.kind() {
+            ValueKind::Lam(telescope, _) => self.erased_binder(telescope, at, done),
+            ValueKind::Fix(id, env, spine) if spine.is_empty() => {
+                let Some(data) = self.kernel.store.fix_data(*id) else {
+                    return Err(self.malformed(self.at));
+                };
+                let telescope = Telescope::of_term(env.clone(), data.telescope);
+                self.erased_binder(&telescope, at, done)
+            }
+            ValueKind::Global(id, spine) if spine.is_empty() => {
+                match self.global_type(*id)?.kind() {
+                    ValueKind::Pi(telescope, _, _) => self.erased_binder(telescope, at, done),
+                    _ => Ok(false),
+                }
+            }
+            ValueKind::Ctor(ctor, taken) => {
+                let telescope = ctor_telescope(self.kernel, *ctor)?;
+                let mut earlier = taken.clone();
+                earlier.extend(done.iter().cloned());
+                self.erased_binder(&telescope, taken.len().saturating_add(at), &earlier)
+            }
+            ValueKind::TypeCon(..) => Ok(true),
+            _ => Ok(false),
+        }
+    }
+
+    /// The next argument of a call of `fun`, after `done`: an erased one is
+    /// taken lazily, and the first that runs is evaluated. With none left,
+    /// the call.
+    fn next_arg(
+        &mut self,
+        fun: Value,
+        mut done: Vec<Value>,
+        args: Range<TermId>,
+        env: Env,
+        at: Origin,
+    ) -> Result<Next, Refusal> {
+        let store = self.kernel.store;
+        loop {
+            let Some(&term) = store.terms(args).get(done.len()) else {
+                return self.apply(fun, done, at);
+            };
+            if self.erased_arg(&fun, &done)? {
+                let value = self.lazy(&env, term)?;
+                done.push(value);
+                continue;
+            }
+            self.push(Frame::Arg {
+                fun,
+                done,
+                args,
+                env: env.clone(),
+                at,
+            })?;
+            return Ok(Next::Go(Control::Eval(term, env)));
+        }
+    }
+
+    /// The next field of a tuple, after `done`, as `next_arg` takes the next
+    /// argument. With none left, the tuple.
+    fn next_field(
+        &mut self,
+        mut done: Vec<Value>,
+        fields: Range<TermId>,
+        env: Env,
+        shape: Option<Telescope>,
+    ) -> Result<Next, Refusal> {
+        let store = self.kernel.store;
+        loop {
+            let at = done.len();
+            let Some(&term) = store.terms(fields).get(at) else {
+                return Ok(Next::Go(Control::Return(Value::new(ValueKind::Tuple(
+                    done,
+                )))));
+            };
+            let erased = match &shape {
+                Some(telescope) => self.erased_binder(telescope, at, &done)?,
+                None => false,
+            };
+            if erased {
+                let value = self.lazy(&env, term)?;
+                done.push(value);
+                continue;
+            }
+            self.push(Frame::Field {
+                done,
+                fields,
+                env: env.clone(),
+                shape,
+            })?;
+            return Ok(Next::Go(Control::Eval(term, env)));
+        }
     }
 
     /// Hands a value to a frame.
     fn resume(&mut self, frame: Frame, value: Value) -> Result<Next, Refusal> {
-        let store = self.kernel.store;
         let control = match frame {
-            Frame::Fun { args, env, at } => match store.terms(args).first() {
-                None => return self.apply(value, Vec::new(), at),
-                Some(&first) => {
-                    self.frames.push(Frame::Arg {
-                        fun: value,
-                        done: Vec::new(),
-                        args,
-                        env: env.clone(),
-                        at,
-                    });
-                    Control::Eval(first, env)
-                }
-            },
+            Frame::Fun { args, env, at } => return self.next_arg(value, Vec::new(), args, env, at),
             Frame::Arg {
                 fun,
                 mut done,
@@ -355,47 +971,63 @@ impl<'k, 'a> Machine<'k, 'a> {
                 at,
             } => {
                 done.push(value);
-                match store.terms(args).get(done.len()) {
-                    None => return self.apply(fun, done, at),
-                    Some(&next) => {
-                        self.frames.push(Frame::Arg {
-                            fun,
-                            done,
-                            args,
-                            env: env.clone(),
-                            at,
-                        });
-                        Control::Eval(next, env)
-                    }
-                }
+                return self.next_arg(fun, done, args, env, at);
             }
             Frame::Apply { args, at } => return self.apply(value, args, at),
+            Frame::Unfold { id, args, at } => {
+                self.globals.insert(id, value.clone());
+                return self.apply(value, args, at);
+            }
             Frame::Let { body, env } => Control::Eval(body, env.push(value)),
             Frame::Field {
                 mut done,
                 fields,
                 env,
+                shape,
             } => {
                 done.push(value);
-                match store.terms(fields).get(done.len()) {
-                    None => Control::Return(Value::new(ValueKind::Tuple(done))),
-                    Some(&next) => {
-                        self.frames.push(Frame::Field {
-                            done,
-                            fields,
-                            env: env.clone(),
-                        });
-                        Control::Eval(next, env)
-                    }
-                }
+                return self.next_field(done, fields, env, shape);
             }
-            Frame::Proj { field, at } => {
-                let value = self.forced(value)?;
+            Frame::Proj { field, at, forced } => {
+                if !forced && self.replayable(&value)? {
+                    self.push(Frame::Proj {
+                        field,
+                        at,
+                        forced: true,
+                    })?;
+                    return self.replay(&value);
+                }
+                let full = match value.kind() {
+                    ValueKind::Tuple(_) | ValueKind::Join(_) => true,
+                    ValueKind::Ctor(ctor, args) => eval::ctor_shape(self.kernel, *ctor)
+                        .is_some_and(|(params, fields)| args.len() == params + fields),
+                    _ => false,
+                };
+                if !full {
+                    return Ok(Next::Stuck(self.head(&value)));
+                }
+                self.tick()?;
                 Control::Return(apart(self.kernel, |kernel| {
                     eval::project(kernel, &value, field, at)
                 })?)
             }
-            Frame::Match { id, env, at } => return self.take_apart(id, env, value, at),
+            Frame::Match {
+                id,
+                env,
+                at,
+                forced,
+            } => {
+                if !forced && self.replayable(&value)? {
+                    self.push(Frame::Match {
+                        id,
+                        env,
+                        at,
+                        forced: true,
+                    })?;
+                    return self.replay(&value);
+                }
+                return self.take_apart(id, env, value, at);
+            }
             Frame::Global(id) => {
                 self.globals.insert(id, value.clone());
                 Control::Return(value)
@@ -404,22 +1036,9 @@ impl<'k, 'a> Machine<'k, 'a> {
         Ok(Next::Go(control))
     }
 
-    /// A value whose head may still reduce, as a value made outside the
-    /// machine can be, in weak head normal form. Anything else is returned as
-    /// it is.
-    fn forced(&mut self, value: Value) -> Result<Value, Refusal> {
-        match value.kind() {
-            ValueKind::Var(..)
-            | ValueKind::Global(..)
-            | ValueKind::Fix(..)
-            | ValueKind::Decided(..) => apart(self.kernel, |kernel| eval::whnf(kernel, &value)),
-            _ => Ok(value),
-        }
-    }
-
-    /// `fun` called with `args`, every one a value already. A function
-    /// substitutes and runs its body in the place of the call, so a call in
-    /// tail position takes no room on the stack.
+    /// `fun` called with `args`, every one that runs a value already. A
+    /// function substitutes and runs its body in the place of the call, so a
+    /// call in tail position takes no room on the stack.
     fn apply(&mut self, fun: Value, args: Vec<Value>, at: Origin) -> Result<Next, Refusal> {
         let store = self.kernel.store;
         match fun.kind() {
@@ -428,62 +1047,173 @@ impl<'k, 'a> Machine<'k, 'a> {
                 if count != args.len() {
                     return Err(self.kernel.refuse(at, Why::Arity));
                 }
-                return Ok(Next::Go(Control::Eval(*term, env.extend(&args))));
+                if self.takes_a_cell(telescope, &args)? {
+                    return Ok(Next::Stuck(Stuck::Cell(None)));
+                }
+                self.tick()?;
+                Ok(Next::Go(Control::Eval(*term, env.extend(&args))))
             }
             ValueKind::Fix(id, env, spine) if spine.is_empty() => {
                 let Some(data) = store.fix_data(*id) else {
                     return Err(self.malformed(at));
                 };
-                if data.unfold == Unfold::Transparent {
-                    let stateless = eval::is_stateless_loop(self.kernel, *id);
-                    let wanted = store.telescope_len(data.telescope) as usize;
-                    if args.len() != wanted {
-                        return Err(self.kernel.refuse(at, Why::Arity));
-                    }
-                    let inner = if stateless {
-                        env.push(fun.clone())
-                    } else {
-                        env.extend(&args).push(fun.clone())
-                    };
-                    return Ok(Next::Go(Control::Eval(data.body, inner)));
+                if data.unfold != Unfold::Transparent {
+                    return Ok(Next::Stuck(Stuck::Unbounded(*id)));
                 }
+                let stateless = eval::is_stateless_loop(self.kernel, *id);
+                let wanted = store.telescope_len(data.telescope) as usize;
+                if args.len() != wanted {
+                    return Err(self.kernel.refuse(at, Why::Arity));
+                }
+                let telescope = Telescope::of_term(env.clone(), data.telescope);
+                if self.takes_a_cell(&telescope, &args)? {
+                    return Ok(Next::Stuck(Stuck::Cell(None)));
+                }
+                let inner = if stateless {
+                    env.push(fun.clone())
+                } else {
+                    env.extend(&args).push(fun.clone())
+                };
+                self.tick()?;
+                Ok(Next::Go(Control::Eval(data.body, inner)))
             }
             ValueKind::Global(id, spine) if spine.is_empty() => {
-                let id = *id;
-                let kernel = &*self.kernel;
-                if let Some(which) = eval::machine(kernel, id) {
-                    let computed = apart(self.kernel, |kernel| {
-                        eval::equation(kernel, which, id, &args)
-                    })?;
-                    if let Some(value) = computed {
-                        return Ok(Next::Go(Control::Return(value)));
-                    }
-                } else if eval::is_literal_builtin(kernel, id) {
-                    let computed =
-                        apart(self.kernel, |kernel| eval::literal_call(kernel, id, &args))?;
-                    if let Some(value) = computed {
-                        return Ok(Next::Go(Control::Return(value)));
-                    }
-                    // Not closed numbers: the builtin runs through its body,
-                    // as `whnf` runs it.
-                    if let Some(body) = self.body(id) {
-                        self.frames.push(Frame::Apply { args, at });
-                        return Ok(Next::Go(Control::Eval(body, Env::new())));
-                    }
-                }
+                self.call_global(*id, fun.clone(), args, at)
             }
-            _ => {}
+            // A constructor or a type former takes its arguments; a proof
+            // applied is a proof.
+            ValueKind::Ctor(..)
+            | ValueKind::TypeCon(..)
+            | ValueKind::Decided(..)
+            | ValueKind::Lam(_, Closure::Value { .. }) => {
+                let value = apart(self.kernel, |kernel| eval::apply(kernel, &fun, args, at))?;
+                Ok(Next::Go(Control::Return(value)))
+            }
+            _ => Ok(Next::Stuck(self.head(&fun))),
         }
-        // A constructor or a type former takes its arguments; a stuck head
-        // keeps the call waiting on it.
-        let value = apart(self.kernel, |kernel| eval::apply(kernel, &fun, args, at))?;
-        Ok(Next::Go(Control::Return(value)))
+    }
+
+    /// A call of a global: a rule of `lang.md` 2.11 or 2.15 when one fires,
+    /// the body when there is one that may be run, and stuck otherwise.
+    fn call_global(
+        &mut self,
+        id: GlobalId,
+        fun: Value,
+        args: Vec<Value>,
+        at: Origin,
+    ) -> Result<Next, Refusal> {
+        let kernel = &*self.kernel;
+        if let Some(which) = eval::machine(kernel, id) {
+            let computed = apart(self.kernel, |kernel| {
+                eval::equation(kernel, which, id, &args)
+            })?;
+            return match computed {
+                Some(value) => {
+                    self.tick()?;
+                    Ok(Next::Go(Control::Return(value)))
+                }
+                None => Ok(Next::Stuck(self.waiting(id, args))),
+            };
+        }
+        if eval::is_literal_builtin(kernel, id) {
+            let computed = apart(self.kernel, |kernel| eval::literal_call(kernel, id, &args))?;
+            if let Some(value) = computed {
+                self.tick()?;
+                return Ok(Next::Go(Control::Return(value)));
+            }
+            // Not closed numbers: the builtin runs through its body, as
+            // `whnf` runs it.
+        }
+        let ty = self.global_type(id)?;
+        let cx = self.cx;
+        if apart(self.kernel, |kernel| class::class_of(kernel, cx, &ty))? == Class4::Zero {
+            // A `0 function` or a function to a type is the checker's: its
+            // call stays as it is written.
+            let value = apart(self.kernel, |kernel| eval::apply(kernel, &fun, args, at))?;
+            return Ok(Next::Go(Control::Return(value)));
+        }
+        if let ValueKind::Pi(telescope, _, class) = ty.kind()
+            && (*class == PiClass::Runs || self.takes_a_cell(telescope, &args)?)
+        {
+            return Ok(Next::Stuck(Stuck::Cell(Some(id))));
+        }
+        if self.may_not_end(id) {
+            return Ok(Next::Stuck(Stuck::MayNotEnd(id)));
+        }
+        let Some(body) = self.body(id) else {
+            return Ok(Next::Stuck(self.waiting(id, args)));
+        };
+        self.tick()?;
+        if let Some(value) = self.globals.get(&id).cloned() {
+            return self.apply(value, args, at);
+        }
+        self.push(Frame::Unfold { id, args, at })?;
+        Ok(Next::Go(Control::Eval(body, Env::new())))
+    }
+
+    /// The head that stops a call of the global `id` on `args` that no rule
+    /// computes and no body runs: a variable among the arguments, and the
+    /// global otherwise.
+    fn waiting(&self, id: GlobalId, args: Vec<Value>) -> Stuck {
+        self.head(&Value::new(ValueKind::Global(id, vec![Elim::App(args)])))
+    }
+
+    /// True when a binder of `telescope` at `args` is a `Ptr`: a pointer is a
+    /// cell, which no closed term holds (`lang.md` 2.15). The core has no
+    /// lend yet, so no binder is a `mut`. A type written as a type former, a
+    /// function type, a tuple type or a global with no body other than `Ptr`
+    /// is none, and is not evaluated.
+    fn takes_a_cell(&mut self, telescope: &Telescope, args: &[Value]) -> Result<bool, Refusal> {
+        let Some(ptr) = self.kernel.signature.builtins().ptr else {
+            return Ok(false);
+        };
+        let list = eval::binders(self.kernel, telescope, self.at)?;
+        if list.len() != args.len() {
+            return Ok(false);
+        }
+        for (at, binder) in list.iter().enumerate() {
+            if !self.may_be(ptr, binder.ty) {
+                continue;
+            }
+            let before = args.get(..at).unwrap_or(args);
+            let ty = apart(self.kernel, |kernel| {
+                let ty = eval::binder_type(kernel, telescope, binder, before)?;
+                eval::whnf(kernel, &ty)
+            })?;
+            if matches!(ty.kind(), ValueKind::Global(id, _) if *id == ptr) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// False when the type term `ty` cannot evaluate to the global `ptr`
+    /// applied: its head is a type former, a function type, a tuple type, a
+    /// sort, or a global with no body that is not `ptr`.
+    fn may_be(&self, ptr: GlobalId, ty: TermId) -> bool {
+        let store = self.kernel.store;
+        let head = match store.term(ty) {
+            Some(Term::App(head, _)) => store.term(head),
+            other => other,
+        };
+        match head {
+            Some(Term::Global(id)) => {
+                id == ptr
+                    || self
+                        .kernel
+                        .signature
+                        .global(id)
+                        .is_none_or(|decl| decl.body.is_some())
+            }
+            Some(Term::TypeCon(_) | Term::Pi(..) | Term::TupleTy(..) | Term::Sort(..)) => false,
+            _ => true,
+        }
     }
 
     /// The `match` `id`, under `env`, on `scrutinee`: the branch of its
-    /// constructor with the fields bound, the `zero` or `succ` branch of a
-    /// literal, the branch of a tuple, or the catch-all. A stuck scrutinee
-    /// stops the evaluation at its head.
+    /// constructor with the fields and then the proofs of its hypotheses
+    /// bound, the `zero` or `succ` branch of a literal, the branch of a tuple,
+    /// or the catch-all. A stuck scrutinee stops the evaluation at its head.
     fn take_apart(
         &mut self,
         id: MatchId,
@@ -491,7 +1221,6 @@ impl<'k, 'a> Machine<'k, 'a> {
         scrutinee: Value,
         at: Origin,
     ) -> Result<Next, Refusal> {
-        let scrutinee = self.forced(scrutinee)?;
         let store = self.kernel.store;
         let Some(data) = store.match_data(id) else {
             return Err(self.malformed(at));
@@ -506,7 +1235,7 @@ impl<'k, 'a> Machine<'k, 'a> {
                 branches
                     .iter()
                     .find(|branch| branch.ctor == Some(*ctor))
-                    .map(|branch| (branch.body, fields.to_vec()))
+                    .map(|branch| (branch, fields.to_vec()))
             }
             ValueKind::Nat(number) => {
                 let builtins = self.kernel.signature.builtins();
@@ -519,20 +1248,53 @@ impl<'k, 'a> Machine<'k, 'a> {
                 branches
                     .iter()
                     .find(|branch| ctor.is_some() && branch.ctor == ctor)
-                    .map(|branch| (branch.body, fields))
+                    .map(|branch| (branch, fields))
             }
             ValueKind::Tuple(fields) => branches
                 .iter()
                 .find(|branch| branch.ctor.is_none())
-                .map(|branch| (branch.body, fields.clone())),
-            _ => return Ok(Next::Stuck(self.head(&scrutinee))),
+                .map(|branch| (branch, fields.clone())),
+            // A proof of a type of one constructor with no field, `Eq`, is
+            // taken apart with nothing to read: its branch is the only one
+            // (`lang.md` 2.6), and the proof, erased, is never run.
+            _ => match self.only_ctor(data.type_con) {
+                Some(ctor) => branches
+                    .iter()
+                    .find(|branch| branch.ctor == Some(ctor))
+                    .map(|branch| (branch, Vec::new())),
+                None => return Ok(Next::Stuck(self.head(&scrutinee))),
+            },
         };
+        self.tick()?;
         let control = match (taken, data.default) {
-            (Some((body, fields)), _) => Control::Eval(body, env.extend(&fields)),
+            (Some((branch, fields)), _) => {
+                // The body stands under the fields and then the hypotheses of
+                // its branch (`lang.md` 2.6).
+                let env = env.extend(&fields);
+                let hypotheses = branch.hypotheses;
+                let proofs = apart(self.kernel, |kernel| {
+                    crate::matching::proofs(kernel, &env, hypotheses, at)
+                })?;
+                Control::Eval(branch.body, env.extend(&proofs))
+            }
             (None, Some(default)) => Control::Eval(default, env),
             (None, None) => return Err(self.kernel.refuse_at(data.scrutinee, Why::NoBranch)),
         };
         Ok(Next::Go(control))
+    }
+
+    /// The one constructor of the type former, when it has exactly one and
+    /// that one has no field.
+    fn only_ctor(
+        &self,
+        type_con: Option<lus_core::ids::TypeConId>,
+    ) -> Option<lus_core::ids::CtorId> {
+        let decl = self.kernel.signature.type_con(type_con?)?;
+        let &[only] = decl.ctors.as_slice() else {
+            return None;
+        };
+        let fields = self.kernel.signature.ctor(only)?.fields;
+        (self.kernel.store.telescope_len(fields) == 0).then_some(only)
     }
 
     /// The head that keeps a stuck value from reducing. A builtin or a
@@ -550,15 +1312,22 @@ impl<'k, 'a> Machine<'k, 'a> {
                     let Some(decl) = kernel.signature.global(*id) else {
                         return Stuck::Other;
                     };
-                    if self.table_says_may_not_end(*id) || decl.unfold == Unfold::Opaque {
+                    if self.may_not_end(*id) {
                         return Stuck::MayNotEnd(*id);
                     }
                     let computed = eval::machine(kernel, *id).is_some()
                         || eval::is_literal_builtin(kernel, *id);
+                    // An extern with no equation is named, but a variable
+                    // among its arguments is the better name for what stops
+                    // it.
                     let waiting = match spine.first() {
-                        Some(crate::value::Elim::App(args)) if computed => {
+                        Some(Elim::App(args)) if computed => {
                             args.iter().find(|arg| stuck_value(arg)).cloned()
                         }
+                        Some(Elim::App(args)) if decl.body.is_none() => args
+                            .iter()
+                            .find(|arg| matches!(arg.kind(), ValueKind::Var(..)))
+                            .cloned(),
                         _ => None,
                     };
                     match waiting {
@@ -590,23 +1359,19 @@ impl<'k, 'a> Machine<'k, 'a> {
     /// Reads the result back: every part of it that runs, by the class of its
     /// type, is a value form (`lang.md` 2.15). A part of class `0` is not
     /// looked at: a proof in it may stay stuck. The walk keeps its own list
-    /// of what is left, so a long list costs no stack. It gives the head of
-    /// the first part that is no value form, or `None`.
-    fn read_back(
-        &mut self,
-        cx: &Context,
-        value: &Value,
-        ty: &Value,
-    ) -> Result<Option<Stuck>, Refusal> {
+    /// of what is left, so a long list costs no stack, and reads a part shared
+    /// in many places once. It gives the head of the first part that is no
+    /// value form, or `None`.
+    fn read_back(&mut self, value: &Value, ty: &Value) -> Result<Option<Stuck>, Refusal> {
         let store = self.kernel.store;
+        let cx = self.cx;
         let mut todo: Vec<(Value, Value)> = vec![(value.clone(), ty.clone())];
+        let mut seen: BTreeSet<usize> = BTreeSet::new();
         while let Some((value, ty)) = todo.pop() {
-            self.tick()?;
             let class = apart(self.kernel, |kernel| class::class_of(kernel, cx, &ty))?;
-            if class == Class4::Zero {
+            if class == Class4::Zero || !seen.insert(value.address()) {
                 continue;
             }
-            let value = self.forced(value)?;
             match value.kind() {
                 ValueKind::U64(_)
                 | ValueKind::Nat(_)
@@ -616,8 +1381,21 @@ impl<'k, 'a> Machine<'k, 'a> {
                 | ValueKind::TupleTy(..)
                 | ValueKind::TypeCon(..)
                 | ValueKind::Lam(..) => {}
-                // The name of a function, or an extern value with a size.
-                ValueKind::Global(_, spine) if spine.is_empty() => {}
+                // The name of a function, or an extern value with a size. A
+                // constant is never left bare by the run.
+                ValueKind::Global(id, spine) if spine.is_empty() => {
+                    let declared = self
+                        .kernel
+                        .signature
+                        .global(*id)
+                        .is_some_and(|decl| decl.body.is_none());
+                    if self.may_not_end(*id) && !self.is_function(*id)? {
+                        return Ok(Some(Stuck::MayNotEnd(*id)));
+                    }
+                    if !declared && !self.is_function(*id)? {
+                        return Ok(Some(Stuck::Other));
+                    }
+                }
                 // A local function, which captures no runtime variable.
                 ValueKind::Fix(id, _, spine)
                     if spine.is_empty()

@@ -4,12 +4,12 @@
 //! and the rule that a key is given a closed term at a call.
 
 use lus_core::check::CheckInfo;
-use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, FixKind, LetData, SortClass, Term, Unfold, Written};
 use lus_core::testing::{Arm, Builder, Prelude};
 use lus_kernel::conv::conv;
-use lus_kernel::eval::{self, Machine, OPAQUE_PROOF, eval, whnf};
+use lus_kernel::eval::{self, Machine, eval, whnf};
 use lus_kernel::strict::{self, MAX_STRICT_STEPS, Outcome, Stuck};
 use lus_kernel::typing::{Context, Local, check, type_of};
 use lus_kernel::value::{Elim, Env, Value, ValueKind};
@@ -21,10 +21,9 @@ const HERE: Origin = Origin(9);
 // ---- the fixture -----------------------------------------------------------------
 
 /// `Nat` in binary with `add`, `sub` and `half`, and the pieces of
-/// `machine.lus` the equations read: `u64`, `nat`, `Eq`, `Dec`, `Result`, and
-/// the seven externs that compute. `succ_u64` and `add_u64_checked` are
-/// declared but not known by name, so their equations are reached through
-/// `eval::equation`.
+/// `machine.lus` the equations read: `u64`, `nat`, `Eq`, `Dec`, `Result`, the
+/// seven externs that compute, known by name, and the decided holes of the
+/// proofs their equations give on literals.
 struct Fx {
     b: Builder,
     nat: TermId,
@@ -54,6 +53,16 @@ struct Fx {
     lemma: GlobalId,
     /// `extern scan: function (input: u64, n: const u64) -> u64;`.
     scan: GlobalId,
+    /// `Not` of the prelude, an extern here.
+    not: GlobalId,
+    /// The proof in `.Yes` of `lt_u64` on literals.
+    lt_yes: DecidedId,
+    /// The proof in `.No` of `lt_u64` on literals.
+    lt_no: DecidedId,
+    /// The proof in `.No` of `eq_u64` on literals.
+    eq_no: DecidedId,
+    /// The proof in `.Error` of `add_u64_checked` on literals.
+    no_room: DecidedId,
 }
 
 impl Fx {
@@ -153,6 +162,11 @@ impl Fx {
             puts: GlobalId::new(0),
             lemma: GlobalId::new(0),
             scan: GlobalId::new(0),
+            not,
+            lt_yes: DecidedId::new(0),
+            lt_no: DecidedId::new(0),
+            eq_no: DecidedId::new(0),
+            no_room: DecidedId::new(0),
         };
         let builtins = fx.b.signature.builtins_mut();
         builtins.sub = Some(sub);
@@ -167,7 +181,63 @@ impl Fx {
         builtins.half_u64 = Some(fx.half_u64);
         builtins.lt_u64 = Some(fx.lt_u64);
         builtins.eq_u64 = Some(fx.eq_u64);
+        builtins.succ_u64 = Some(fx.succ_u64);
+        builtins.add_u64_checked = Some(fx.checked);
+        fx.declare_holes();
         fx
+    }
+
+    /// The decided holes of the equations, each of the goal
+    /// `function (a: u64, b: u64) -> G`, as the elaborator makes them. The
+    /// kernel types an application of one by the equation, never by `G`.
+    fn declare_holes(&mut self) {
+        let lt = self.lt;
+        let lt_yes = self.hole(|fx| fx.on_two(lt, 1, 0));
+        let lt_no = self.hole(|fx| {
+            let fact = fx.on_two(lt, 1, 0);
+            fx.not_of(fact)
+        });
+        let eq_no = self.hole(|fx| {
+            let word = fx.word();
+            let (a, b) = (fx.b.var(1), fx.b.var(0));
+            let head = fx.b.type_con(fx.eq);
+            let fact = fx.b.app(head, &[word, a, b]);
+            fx.not_of(fact)
+        });
+        let no_room = self.hole(|fx| fx.on_two(lt, 0, 1));
+        self.lt_yes = lt_yes;
+        self.lt_no = lt_no;
+        self.eq_no = eq_no;
+        self.no_room = no_room;
+        let equations = &mut self.b.signature.builtins_mut().equations;
+        equations.lt_yes = Some(lt_yes);
+        equations.lt_no = Some(lt_no);
+        equations.eq_no = Some(eq_no);
+        equations.no_room = Some(no_room);
+    }
+
+    /// A decided hole of the goal `function (a: u64, b: u64) -> goal`.
+    fn hole(&mut self, goal: impl FnOnce(&mut Fx) -> TermId) -> DecidedId {
+        let binders = self.integers();
+        let goal = goal(self);
+        let ty = self.b.pi(&binders, goal);
+        let hole = self.b.decided(ty);
+        match self.b.store.term(hole) {
+            Some(Term::Decided(id)) => id,
+            _ => panic!("a decided hole is no hole"),
+        }
+    }
+
+    /// `Not(term)`.
+    fn not_of(&mut self, term: TermId) -> TermId {
+        let head = self.b.global(self.not);
+        self.b.app(head, &[term])
+    }
+
+    /// The decided hole `hole` applied to `args`.
+    fn applied(&mut self, hole: DecidedId, args: &[TermId]) -> TermId {
+        let head = self.b.add(Term::Decided(hole));
+        self.b.app(head, args)
     }
 
     fn word(&mut self) -> TermId {
@@ -468,27 +538,39 @@ fn the_other_equations_compute_on_literals() {
 }
 
 #[test]
-fn a_decision_carries_an_opaque_proof_of_the_call() {
+fn a_decision_carries_the_hole_of_its_equation_applied_to_the_literals() {
     let mut fx = Fx::new();
     let less = fx.call2(fx.lt_u64, 3, 4);
+    let more = fx.call2(fx.lt_u64, 4, 3);
+    let other = fx.call2(fx.eq_u64, 5, 6);
+    let full = fx.call2(fx.checked, u64::MAX, 1);
     let info = CheckInfo::default();
     let mut kernel = kernel(&fx.b, &info);
-    let value = normal(&mut kernel, less).ok();
-    let Some(ValueKind::Ctor(_, args)) = value.as_ref().map(Value::kind) else {
-        panic!("lt_u64(3, 4) is no constructor: {value:?}");
-    };
-    // The parameter of `Dec`, then the proof: the call with its proof
-    // projection waiting, which no rule reduces.
-    let proof = args.get(1).cloned();
-    let Some(proof) = proof else {
-        panic!("the decision has no proof: {args:?}");
-    };
-    let still = whnf(&mut kernel, &proof).ok();
-    let Some(ValueKind::Global(head, spine)) = still.as_ref().map(Value::kind) else {
-        panic!("the proof reduced: {still:?}");
-    };
-    assert_eq!(*head, fx.lt_u64);
-    assert!(matches!(spine.last(), Some(Elim::Proj(OPAQUE_PROOF))));
+    let cases = [
+        (less, fx.yes, fx.lt_yes, [3, 4]),
+        (more, fx.no, fx.lt_no, [4, 3]),
+        (other, fx.no, fx.eq_no, [5, 6]),
+        (full, fx.error, fx.no_room, [u64::MAX, 1]),
+    ];
+    for (term, answer, hole, literals) in cases {
+        let value = normal(&mut kernel, term).ok();
+        let Some(ValueKind::Ctor(ctor, args)) = value.as_ref().map(Value::kind) else {
+            panic!("the call is no constructor: {value:?}");
+        };
+        assert_eq!(*ctor, answer);
+        // The parameters of the type, then the proof: the hole of the
+        // equation applied to the two literals, which no rule reduces.
+        let proof = args.last().map(Value::kind);
+        let Some(ValueKind::Decided(id, spine)) = proof else {
+            panic!("the proof is no decided hole: {proof:?}");
+        };
+        assert_eq!(*id, hole);
+        let [Elim::App(given)] = spine.as_slice() else {
+            panic!("the hole is not applied once: {spine:?}");
+        };
+        let given: Vec<Option<u64>> = given.iter().map(word_of).collect();
+        assert_eq!(given, literals.map(Some).to_vec());
+    }
 }
 
 #[test]
@@ -650,6 +732,96 @@ fn refl_checks_against_an_equation_of_a_call() {
 
 // ---- the strict evaluator ------------------------------------------------------------
 
+/// `spin = function (x: u64) -> u64 { x }`, transparent, as the elaborator
+/// makes every global: the table says whether it may end.
+fn spin(fx: &mut Fx) -> GlobalId {
+    let word = fx.word();
+    let x = fx.b.binder(Mark::Many, "x", word);
+    let body = fx.b.var(0);
+    let lam = fx.b.lam(&[x], body);
+    let word = fx.word();
+    let x = fx.b.binder(Mark::Many, "x", word);
+    let word = fx.word();
+    let ty = fx.b.pi(&[x], word);
+    fx.b.define("spin", ty, lam)
+}
+
+/// The answers of the checker with `globals` the ones that may not end.
+fn may_not_end(fx: &Fx, globals: &[GlobalId]) -> CheckInfo {
+    let count = fx.b.signature.global_count() as usize;
+    let mut info = CheckInfo {
+        may_not_end: vec![false; count],
+        ..CheckInfo::default()
+    };
+    for global in globals {
+        if let Some(entry) = info.may_not_end.get_mut(global.index() as usize) {
+            *entry = true;
+        }
+    }
+    info
+}
+
+/// `Rounds = * type { done, more(rest: Self) }`, a runtime list of nothing.
+struct Rounds {
+    ty: TypeConId,
+    done: CtorId,
+    more: CtorId,
+}
+
+fn rounds(fx: &mut Fx) -> Rounds {
+    let ty = fx.b.declare_type_of("Rounds", &[], &[], Some(Class::Many));
+    let done = fx.b.declare_ctor(ty, "done", &[], &[]);
+    let this = fx.b.type_con(ty);
+    let rest = fx.b.binder(Mark::Many, "rest", this);
+    let more = fx.b.declare_ctor(ty, "more", &[rest], &[]);
+    Rounds { ty, done, more }
+}
+
+/// How many `more` a value of `Rounds` holds, read in a loop.
+fn length(value: &Value, list: &Rounds) -> Option<u64> {
+    let mut at = value.clone();
+    let mut count = 0;
+    loop {
+        let next = match at.kind() {
+            ValueKind::Ctor(ctor, args) if *ctor == list.more => args.first().cloned()?,
+            ValueKind::Ctor(ctor, _) if *ctor == list.done => return Some(count),
+            _ => return None,
+        };
+        count += 1;
+        at = next;
+    }
+}
+
+/// `count(n)` for `count = function (n: u64) -> Rounds { match eq_u64(n, 0)
+/// { yes => done, no => more(count(n - 1)) } }`: each level waits on the
+/// next.
+fn counting(fx: &mut Fx, list: &Rounds, n: u64) -> TermId {
+    let this = fx.b.type_con(list.ty);
+    // In the body: [n, self]; in a branch, one field more.
+    let scrutinee = fx.b.var(1);
+    let zero = fx.lit(0);
+    let head = fx.b.global(fx.eq_u64);
+    let test = fx.b.app(head, &[scrutinee, zero]);
+    let none = fx.b.ctor(list.done);
+    let (itself, m) = (fx.b.var(1), fx.b.var(2));
+    let one = fx.lit(1);
+    let proof = fx.proof();
+    let head = fx.b.global(fx.sub_u64);
+    let before = fx.b.app(head, &[m, one, proof]);
+    let before = fx.first(before);
+    let inner = fx.b.app(itself, &[before]);
+    let head = fx.b.ctor(list.more);
+    let more = fx.b.app(head, &[inner]);
+    let body =
+        fx.b.match_on(test, fx.dec, this, &[(fx.yes, none), (fx.no, more)]);
+    let word = fx.word();
+    let binder = fx.b.binder(Mark::Many, "n", word);
+    let count =
+        fx.b.fix("count", &[binder], this, body, Unfold::Transparent);
+    let big = fx.lit(n);
+    fx.b.app(count, &[big])
+}
+
 /// `loop (i: u64, acc: u64) { match lt_u64(i, turns) { yes => self(i + 1,
 /// acc + i), no => acc } }` from `(0, 0)`: the sum of the numbers below
 /// `turns`.
@@ -708,41 +880,23 @@ fn a_loop_of_ten_thousand_turns_runs_to_its_value() {
 }
 
 #[test]
-fn a_recursion_ten_thousand_deep_costs_no_stack_of_the_kernel() {
-    // count = function (n: Nat) -> Nat { match n { zero => zero, succ(m) => succ(count(m)) } }
+fn a_recursion_runs_to_the_nesting_limit_and_is_refused_past_it() {
+    assert_eq!(strict::MAX_NESTING, 2_000);
     let mut fx = Fx::new();
-    let (zero, succ) = match (
-        fx.b.signature.builtins().zero,
-        fx.b.signature.builtins().succ,
-    ) {
-        (Some(zero), Some(succ)) => (zero, succ),
-        _ => panic!("the prelude has no Nat"),
-    };
-    let n = fx.b.var(1);
-    let motive = fx.nat;
-    let none = fx.b.ctor(zero);
-    let (itself, m) = (fx.b.var(1), fx.b.var(0));
-    let inner = fx.b.app(itself, &[m]);
-    let head = fx.b.ctor(succ);
-    let more = fx.b.app(head, &[inner]);
-    let body =
-        fx.b.match_on(n, fx.nat_type, motive, &[(zero, none), (succ, more)]);
-    let nat = fx.nat;
-    let n = fx.b.binder(Mark::Many, "n", nat);
-    let count = fx.b.fix("count", &[n], nat, body, Unfold::Transparent);
-    let big = fx.b.nat_lit(10_000);
-    let term = fx.b.app(count, &[big]);
+    let list = rounds(&mut fx);
+    let shallow = counting(&mut fx, &list, 1_000);
+    let deep = counting(&mut fx, &list, 3_000);
     let info = CheckInfo::default();
     let mut kernel = kernel(&fx.b, &info);
-    let ty = Value::new(ValueKind::TypeCon(fx.nat_type, Vec::new()));
-    let outcome = strict::normalize(&mut kernel, &Context::new(), term, &ty);
+    let ty = Value::new(ValueKind::TypeCon(list.ty, Vec::new()));
+    let outcome = strict::normalize(&mut kernel, &Context::new(), shallow, &ty);
     let Ok(Outcome::Value(value)) = outcome else {
         panic!("the recursion did not run: {outcome:?}");
     };
-    let ValueKind::Nat(number) = value.kind() else {
-        panic!("the result is no number: {value:?}");
-    };
-    assert_eq!(u64::try_from(number).ok(), Some(10_000));
+    assert_eq!(length(&value, &list), Some(1_000));
+    // Each level waits on the next, and three thousand wait at once.
+    let outcome = strict::normalize(&mut kernel, &Context::new(), deep, &ty);
+    assert_eq!(why(outcome), Some(Why::Limit));
 }
 
 #[test]
@@ -802,18 +956,7 @@ fn a_run_is_stuck_at_an_extern_with_no_equation_and_at_what_may_not_end() {
     let three = fx.lit(3);
     let head = fx.b.global(fx.puts);
     let puts = fx.b.app(head, &[three]);
-    // spin = function (x: u64) -> u64 { x }, opaque, which the table says may
-    // not end.
-    let word = fx.word();
-    let x = fx.b.binder(Mark::Many, "x", word);
-    let body = fx.b.var(0);
-    let lam = fx.b.lam(&[x], body);
-    let word = fx.word();
-    let x = fx.b.binder(Mark::Many, "x", word);
-    let word = fx.word();
-    let ty = fx.b.pi(&[x], word);
-    let spin =
-        fx.b.declare_global("spin", ty, Some(lam), Unfold::Opaque, GlobalKind::Def);
+    let spin = spin(&mut fx);
     let head = fx.b.global(spin);
     let three = fx.lit(3);
     let spun = fx.b.app(head, &[three]);
@@ -826,14 +969,7 @@ fn a_run_is_stuck_at_an_extern_with_no_equation_and_at_what_may_not_end() {
     let Some(Term::Fix(forever_id)) = fx.b.store.term(forever) else {
         panic!("no loop");
     };
-    let count = fx.b.signature.global_count() as usize;
-    let mut info = CheckInfo {
-        may_not_end: vec![false; count],
-        ..CheckInfo::default()
-    };
-    if let Some(entry) = info.may_not_end.get_mut(spin.index() as usize) {
-        *entry = true;
-    }
+    let info = may_not_end(&fx, &[spin]);
     let mut kernel = kernel(&fx.b, &info);
     let ty = Value::new(ValueKind::Global(fx.u64, Vec::new()));
     let cx = Context::new();
@@ -1097,4 +1233,715 @@ fn a_key_in_an_erased_position_is_not_looked_at() {
         fx.b.add(Term::Let(id))
     });
     assert_eq!(typed(&fx, term), Ok(()));
+}
+
+// ---- the proofs of the equations -----------------------------------------------------
+
+#[test]
+fn the_proof_of_an_equation_is_typed_on_literals_that_satisfy_it_only() {
+    let mut fx = Fx::new();
+    let (three, four, five, six) = (fx.lit(3), fx.lit(4), fx.lit(5), fx.lit(6));
+    let (one, two, top) = (fx.lit(1), fx.lit(2), fx.lit(u64::MAX));
+    let held = fx.applied(fx.lt_yes, &[three, four]);
+    let lie = fx.applied(fx.lt_yes, &[four, three]);
+    let refuted = fx.applied(fx.lt_no, &[four, three]);
+    let refuted_lie = fx.applied(fx.lt_no, &[three, four]);
+    let differ = fx.applied(fx.eq_no, &[five, six]);
+    let differ_lie = fx.applied(fx.eq_no, &[five, five]);
+    let full = fx.applied(fx.no_room, &[top, one]);
+    let full_lie = fx.applied(fx.no_room, &[one, two]);
+    let short = fx.applied(fx.lt_yes, &[three]);
+    let bare = fx.b.add(Term::Decided(fx.lt_yes));
+    let x = fx.b.var(0);
+    let open = fx.applied(fx.lt_yes, &[x, four]);
+    let (a, b) = (fx.nat_of(three), fx.nat_of(four));
+    let head = fx.b.global(fx.lt);
+    let expected = fx.b.app(head, &[a, b]);
+    let info = CheckInfo::default();
+    let mut kernel = kernel(&fx.b, &info);
+    let cx = Context::new();
+    // The type is the one the equation gives at the literals.
+    let found = type_of(&mut kernel, &cx, held);
+    let wanted = type_value(&mut kernel, expected);
+    let same = found.and_then(|found| conv(&mut kernel, Lvl(0), &found, &wanted));
+    assert_eq!(same, Ok(true));
+    for term in [refuted, differ, full] {
+        assert!(type_of(&mut kernel, &cx, term).is_ok(), "{term:?}");
+    }
+    // Literals that break the equation, the hole bare, and an argument that
+    // is no literal are refused.
+    for term in [lie, refuted_lie, differ_lie, full_lie, bare] {
+        assert_eq!(
+            why(type_of(&mut kernel, &cx, term)),
+            Some(Why::Evidence),
+            "{term:?}"
+        );
+    }
+    assert_eq!(why(type_of(&mut kernel, &cx, short)), Some(Why::Arity));
+    let word = Value::new(ValueKind::Global(fx.u64, Vec::new()));
+    let unknown = Context::new().push(Local {
+        ty: word.clone(),
+        definition: None,
+    });
+    assert_eq!(
+        why(type_of(&mut kernel, &unknown, open)),
+        Some(Why::Evidence)
+    );
+    // A variable whose value is a literal is that literal.
+    let known = Context::new().push(Local {
+        ty: word,
+        definition: Some(Value::new(ValueKind::U64(3))),
+    });
+    assert!(type_of(&mut kernel, &known, open).is_ok());
+}
+
+#[test]
+fn a_decision_on_literals_converts_with_the_hole_its_equation_names() {
+    let mut fx = Fx::new();
+    let less = fx.call2(fx.lt_u64, 3, 4);
+    let (three, four) = (fx.lit(3), fx.lit(4));
+    let (a, b) = (fx.nat_of(three), fx.nat_of(four));
+    let head = fx.b.global(fx.lt);
+    let fact = fx.b.app(head, &[a, b]);
+    let held = fx.applied(fx.lt_yes, &[three, four]);
+    let other = fx.applied(fx.lt_yes, &[four, four]);
+    let yes = fx.b.ctor(fx.yes);
+    let written = fx.b.app(yes, &[fact, held]);
+    let wrong = fx.b.app(yes, &[fact, other]);
+    let info = CheckInfo::default();
+    let mut kernel = kernel(&fx.b, &info);
+    assert!(convertible(&mut kernel, less, written));
+    assert!(!convertible(&mut kernel, less, wrong));
+}
+
+#[test]
+fn eq_u64_on_equal_literals_is_yes_of_refl() {
+    let mut fx = Fx::new();
+    let same = fx.call2(fx.eq_u64, 5, 5);
+    let word = fx.word();
+    let five = fx.lit(5);
+    let head = fx.b.type_con(fx.eq);
+    let fact = fx.b.app(head, &[word, five, five]);
+    let refl = fx.b.ctor(fx.refl);
+    let refl = fx.b.app(refl, &[word, five]);
+    let yes = fx.b.ctor(fx.yes);
+    let written = fx.b.app(yes, &[fact, refl]);
+    let info = CheckInfo::default();
+    let mut kernel = kernel(&fx.b, &info);
+    let value = normal(&mut kernel, same).ok();
+    let Some(ValueKind::Ctor(ctor, args)) = value.as_ref().map(Value::kind) else {
+        panic!("eq_u64(5, 5) is no constructor: {value:?}");
+    };
+    assert_eq!(*ctor, fx.yes);
+    assert_eq!(args.last().and_then(ctor_of), Some(fx.refl));
+    assert!(convertible(&mut kernel, same, written));
+}
+
+#[test]
+fn succ_u64_and_add_u64_checked_compute_by_name() {
+    let mut fx = Fx::new();
+    let x = fx.lit(41);
+    let proof = fx.proof();
+    let head = fx.b.global(fx.succ_u64);
+    let call = fx.b.app(head, &[x, proof]);
+    let next = fx.first(call);
+    let fits = fx.call2(fx.checked, 1, 2);
+    let info = CheckInfo::default();
+    let mut kernel = kernel(&fx.b, &info);
+    let value = normal(&mut kernel, next).ok();
+    assert_eq!(value.as_ref().and_then(word_of), Some(42));
+    let value = normal(&mut kernel, fits).ok();
+    assert_eq!(value.as_ref().and_then(ctor_of), Some(fx.ok));
+    let word = Value::new(ValueKind::Global(fx.u64, Vec::new()));
+    let outcome = strict::normalize(&mut kernel, &Context::new(), next, &word);
+    assert!(
+        matches!(&outcome, Ok(Outcome::Value(v)) if word_of(v) == Some(42)),
+        "{outcome:?}"
+    );
+}
+
+// ---- what stops a run -----------------------------------------------------------------
+
+#[test]
+fn a_definition_that_may_not_end_is_stuck_whichever_path_forces_it() {
+    let mut fx = Fx::new();
+    let spin = spin(&mut fx);
+    // spin_pair = function (x: u64) -> (a: u64, c: u64) { (x, x) }
+    let word = fx.word();
+    let a = fx.b.binder(Mark::Many, "a", word);
+    let word = fx.word();
+    let c = fx.b.binder(Mark::Many, "c", word);
+    let pair_ty = fx.b.tuple_ty(&[a, c]);
+    let word = fx.word();
+    let x = fx.b.binder(Mark::Many, "x", word);
+    let x_var = fx.b.var(0);
+    let pair = fx.b.tuple(pair_ty, &[x_var, x_var]);
+    let lam = fx.b.lam(&[x], pair);
+    let ty = fx.b.pi(&[x], pair_ty);
+    let spin_pair = fx.b.define("spin_pair", ty, lam);
+    // k: u64 = 3, a constant the table says may not end.
+    let word = fx.word();
+    let three = fx.lit(3);
+    let k = fx.b.define("k", word, three);
+
+    let head = fx.b.global(spin);
+    let call = fx.b.app(head, &[three]);
+    let head = fx.b.global(spin_pair);
+    let paired = fx.b.app(head, &[three]);
+    let projected = fx.b.proj(paired, 0, "a");
+    let four = fx.lit(4);
+    let head = fx.b.global(fx.lt_u64);
+    let test = fx.b.app(head, &[call, four]);
+    let motive = fx.word();
+    let (one, two) = (fx.lit(1), fx.lit(2));
+    let matched =
+        fx.b.match_on(test, fx.dec, motive, &[(fx.yes, one), (fx.no, two)]);
+    let field = fx.b.tuple(pair_ty, &[three, call]);
+    let constant = fx.b.global(k);
+    let lazy = fx.b.var(0);
+
+    let info = may_not_end(&fx, &[spin, spin_pair, k]);
+    let mut kernel = kernel(&fx.b, &info);
+    let word = Value::new(ValueKind::Global(fx.u64, Vec::new()));
+    let pair_value = type_value(&mut kernel, pair_ty);
+    let cx = Context::new();
+    let cases = [
+        (call, &word, spin),
+        (projected, &word, spin_pair),
+        (matched, &word, spin),
+        (field, &pair_value, spin),
+        (constant, &word, k),
+    ];
+    for (term, ty, head) in cases {
+        let outcome = strict::normalize(&mut kernel, &cx, term, ty);
+        assert!(
+            matches!(outcome, Ok(Outcome::Stuck(Stuck::MayNotEnd(id))) if id == head),
+            "{term:?}: {outcome:?}"
+        );
+    }
+    // A variable whose value the lazy rules made, `spin(3)` unfolded by none.
+    let unfolded = eval(&mut kernel, &Env::new(), call);
+    let Ok(unfolded) = unfolded else {
+        panic!("spin(3) does not evaluate: {unfolded:?}");
+    };
+    let defined = Context::new().push(Local {
+        ty: word.clone(),
+        definition: Some(unfolded),
+    });
+    let outcome = strict::normalize(&mut kernel, &defined, lazy, &word);
+    assert!(
+        matches!(outcome, Ok(Outcome::Stuck(Stuck::MayNotEnd(id))) if id == spin),
+        "{outcome:?}"
+    );
+    assert_eq!(
+        strict::agrees(&mut kernel, &cx, call, three, &word),
+        Ok(false)
+    );
+}
+
+#[test]
+fn erased_arguments_fields_and_bindings_are_not_run() {
+    let mut fx = Fx::new();
+    let (zero, succ) = match (
+        fx.b.signature.builtins().zero,
+        fx.b.signature.builtins().succ,
+    ) {
+        (Some(zero), Some(succ)) => (zero, succ),
+        _ => panic!("the prelude has no Nat"),
+    };
+    let nat = fx.nat;
+    // lemma = function (n: Nat) -> Nat { match n { zero => zero, succ(m) => m } }
+    let scrutinee = fx.b.var(0);
+    let none = fx.b.ctor(zero);
+    let piece = fx.b.var(0);
+    let body =
+        fx.b.match_on(scrutinee, fx.nat_type, nat, &[(zero, none), (succ, piece)]);
+    let n = fx.b.binder(Mark::Many, "n", nat);
+    let lam = fx.b.lam(&[n], body);
+    let ty = fx.b.pi(&[n], nat);
+    let lemma = fx.b.define("lemma", ty, lam);
+    // extern g: Nat, a ghost no rule computes.
+    let ghost = fx.b.declare("g", nat);
+    // use = function (x: u64, 0 w: Nat) -> u64 { x }, given lemma(g).
+    let word = fx.word();
+    let x = fx.b.binder(Mark::Many, "x", word);
+    let w = fx.b.erased("w", nat);
+    let body = fx.b.var(1);
+    let use_it = fx.b.lam(&[x, w], body);
+    let head = fx.b.global(lemma);
+    let g = fx.b.global(ghost);
+    let proof = fx.b.app(head, &[g]);
+    let three = fx.lit(3);
+    let given = fx.b.app(use_it, &[three, proof]);
+    // drain = function (n: Nat) -> Nat { match n { zero => zero, succ(m) => drain(m) } },
+    // twenty million turns.
+    let scrutinee = fx.b.var(1);
+    let none = fx.b.ctor(zero);
+    let (itself, m) = (fx.b.var(1), fx.b.var(0));
+    let again = fx.b.app(itself, &[m]);
+    let body =
+        fx.b.match_on(scrutinee, fx.nat_type, nat, &[(zero, none), (succ, again)]);
+    let n = fx.b.binder(Mark::Many, "n", nat);
+    let drain = fx.b.fix("drain", &[n], nat, body, Unfold::Transparent);
+    let big = fx.b.nat_lit(20_000_000);
+    let long = fx.b.app(drain, &[big]);
+    // (x: u64, 0 p: Nat) = (3, drain(20000000))
+    let word = fx.word();
+    let x = fx.b.binder(Mark::Many, "x", word);
+    let p = fx.b.erased("p", nat);
+    let pair_ty = fx.b.tuple_ty(&[x, p]);
+    let pair = fx.b.tuple(pair_ty, &[three, long]);
+    // let 0 y: Nat = drain(20000000); 3
+    let name = fx.b.name("y");
+    let id = fx.b.store.add_let(LetData {
+        name,
+        ty: nat,
+        written: Written::Ghost,
+        twin_of: None,
+        value: long,
+        body: three,
+    });
+    let bound = fx.b.add(Term::Let(id));
+    let info = CheckInfo::default();
+    let mut kernel = kernel(&fx.b, &info);
+    let word = Value::new(ValueKind::Global(fx.u64, Vec::new()));
+    let pair_value = type_value(&mut kernel, pair_ty);
+    let cx = Context::new();
+    for term in [given, bound] {
+        let outcome = strict::normalize(&mut kernel, &cx, term, &word);
+        assert!(
+            matches!(&outcome, Ok(Outcome::Value(v)) if word_of(v) == Some(3)),
+            "{term:?}: {outcome:?}"
+        );
+    }
+    let outcome = strict::normalize(&mut kernel, &cx, pair, &pair_value);
+    assert!(matches!(outcome, Ok(Outcome::Value(_))), "{outcome:?}");
+}
+
+#[test]
+fn a_match_on_a_proof_of_an_equality_takes_its_only_branch() {
+    // extern same: function (x: u64) -> Eq(u64, x, x);
+    // (function (0 p: Eq(u64, 3, 3)) -> u64 { match p { refl => 5 } })(same(3))
+    let mut fx = Fx::new();
+    let word = fx.word();
+    let x = fx.b.binder(Mark::Many, "x", word);
+    let word = fx.word();
+    let v = fx.b.var(0);
+    let head = fx.b.type_con(fx.eq);
+    let fact = fx.b.app(head, &[word, v, v]);
+    let ty = fx.b.pi(&[x], fact);
+    let same = fx.b.declare("same", ty);
+    let head = fx.b.global(same);
+    let three = fx.lit(3);
+    let proof = fx.b.app(head, &[three]);
+    let word = fx.word();
+    let head = fx.b.type_con(fx.eq);
+    let fact = fx.b.app(head, &[word, three, three]);
+    let p = fx.b.erased("p", fact);
+    let scrutinee = fx.b.var(0);
+    let five = fx.lit(5);
+    let motive = fx.word();
+    let body = fx.b.match_on(scrutinee, fx.eq, motive, &[(fx.refl, five)]);
+    let lam = fx.b.lam(&[p], body);
+    let term = fx.b.app(lam, &[proof]);
+    let info = CheckInfo::default();
+    let mut kernel = kernel(&fx.b, &info);
+    let word = Value::new(ValueKind::Global(fx.u64, Vec::new()));
+    let outcome = strict::normalize(&mut kernel, &Context::new(), term, &word);
+    assert!(
+        matches!(&outcome, Ok(Outcome::Value(v)) if word_of(v) == Some(5)),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn a_function_that_takes_a_cell_is_stuck() {
+    let mut fx = Fx::new();
+    // extern Ptr: function (T: Type) -> * Type;
+    let sort = fx.b.sort();
+    let t = fx.b.binder(Mark::Many, "T", sort);
+    let result = fx.b.sort_of(SortClass::Many);
+    let ty = fx.b.pi(&[t], result);
+    let ptr = fx.b.declare("Ptr", ty);
+    fx.b.signature.builtins_mut().ptr = Some(ptr);
+    let head = fx.b.global(ptr);
+    let word = fx.word();
+    let cell = fx.b.app(head, &[word]);
+    // extern origin: Ptr(u64);
+    let origin = fx.b.declare("origin", cell);
+    // peek = function (p: Ptr(u64)) -> u64 { 3 }
+    let p = fx.b.binder(Mark::Many, "p", cell);
+    let three = fx.lit(3);
+    let lam = fx.b.lam(&[p], three);
+    let word = fx.word();
+    let ty = fx.b.pi(&[p], word);
+    let peek = fx.b.define("peek", ty, lam);
+    // fill = function (x: u64) -> u64 { x }, of a type said to run.
+    let word = fx.word();
+    let x = fx.b.binder(Mark::Many, "x", word);
+    let body = fx.b.var(0);
+    let lam_x = fx.b.lam(&[x], body);
+    let word = fx.word();
+    let ty = fx.b.pi_of(&[x], word, lus_core::term::PiClass::Runs);
+    let fill = fx.b.define("fill", ty, lam_x);
+
+    let at = fx.b.global(origin);
+    let head = fx.b.global(peek);
+    let peeked = fx.b.app(head, &[at]);
+    let direct = fx.b.app(lam, &[at]);
+    let head = fx.b.global(fill);
+    let filled = fx.b.app(head, &[three]);
+    let info = CheckInfo::default();
+    let mut kernel = kernel(&fx.b, &info);
+    let word = Value::new(ValueKind::Global(fx.u64, Vec::new()));
+    let cx = Context::new();
+    let cases = [
+        (peeked, Stuck::Cell(Some(peek))),
+        (direct, Stuck::Cell(None)),
+        (filled, Stuck::Cell(Some(fill))),
+    ];
+    for (term, stuck) in cases {
+        let outcome = strict::normalize(&mut kernel, &cx, term, &word);
+        assert!(
+            matches!(outcome, Ok(Outcome::Stuck(found)) if found == stuck),
+            "{term:?}: {outcome:?}"
+        );
+    }
+}
+
+// ---- steps, nesting and deep values -------------------------------------------------
+
+#[test]
+fn one_step_is_one_reduction() {
+    // Each turn of the summing loop calls the loop, runs `lt_u64`, takes a
+    // branch, and runs `add_u64` twice with a projection each: seven steps.
+    // The last turn stops after the first three.
+    let turns = 10;
+    let steps = 7 * turns + 3;
+    let mut fx = Fx::new();
+    let term = summing_loop(&mut fx, turns);
+    let info = CheckInfo::default();
+    let mut kernel = kernel(&fx.b, &info);
+    let ty = Value::new(ValueKind::Global(fx.u64, Vec::new()));
+    let cx = Context::new();
+    let whole = strict::normalize_within(&mut kernel, &cx, term, &ty, steps);
+    assert!(
+        matches!(&whole, Ok(Outcome::Value(v)) if word_of(v) == Some(45)),
+        "{whole:?}"
+    );
+    let cut = strict::normalize_within(&mut kernel, &cx, term, &ty, steps - 1);
+    assert_eq!(why(cut), Some(Why::Limit));
+}
+
+/// `loop (i: u64, acc: Rounds) { match eq_u64(i, 0) { yes => acc, no =>
+/// self(i - 1, more(acc)) } }` from `(n, done)`: a value `n` constructors
+/// deep, built in one turn after another.
+fn building(fx: &mut Fx, list: &Rounds, n: u64) -> TermId {
+    let this = fx.b.type_con(list.ty);
+    // In the body: [i, acc, self]; in a branch, one field more.
+    let i = fx.b.var(2);
+    let zero = fx.lit(0);
+    let head = fx.b.global(fx.eq_u64);
+    let test = fx.b.app(head, &[i, zero]);
+    let acc = fx.b.var(2);
+    let (itself, i) = (fx.b.var(1), fx.b.var(3));
+    let one = fx.lit(1);
+    let proof = fx.proof();
+    let head = fx.b.global(fx.sub_u64);
+    let before = fx.b.app(head, &[i, one, proof]);
+    let before = fx.first(before);
+    let head = fx.b.ctor(list.more);
+    let grown = fx.b.app(head, &[acc]);
+    let again = fx.b.app(itself, &[before, grown]);
+    let body =
+        fx.b.match_on(test, fx.dec, this, &[(fx.yes, acc), (fx.no, again)]);
+    let word = fx.word();
+    let i = fx.b.binder(Mark::Many, "i", word);
+    let acc = fx.b.binder(Mark::Many, "acc", this);
+    let turn = fx.b.fix_of_kind(
+        "build",
+        FixKind::Loop,
+        &[i, acc],
+        this,
+        body,
+        Unfold::Transparent,
+    );
+    let start = fx.lit(n);
+    let empty = fx.b.ctor(list.done);
+    fx.b.app(turn, &[start, empty])
+}
+
+/// `more(more(...done))`, `n` constructors deep, as a term.
+fn written(fx: &mut Fx, list: &Rounds, n: u64) -> TermId {
+    let mut term = fx.b.ctor(list.done);
+    for _ in 0..n {
+        let head = fx.b.ctor(list.more);
+        term = fx.b.app(head, &[term]);
+    }
+    term
+}
+
+#[test]
+fn agrees_compares_a_deep_value_form_with_no_depth_limit_of_its_own() {
+    // The written form is evaluated as any term is, within the depth the core
+    // allows a term; the comparison adds no limit of its own.
+    let deep = 9_000;
+    let answers = lus_testkit::with_big_stack(|| {
+        let mut fx = Fx::new();
+        let list = rounds(&mut fx);
+        let term = building(&mut fx, &list, deep);
+        let right = written(&mut fx, &list, deep);
+        let short = written(&mut fx, &list, deep - 1);
+        let info = CheckInfo::default();
+        let mut kernel = kernel(&fx.b, &info);
+        let ty = Value::new(ValueKind::TypeCon(list.ty, Vec::new()));
+        let cx = Context::new();
+        (
+            strict::agrees(&mut kernel, &cx, term, right, &ty),
+            strict::agrees(&mut kernel, &cx, term, short, &ty),
+        )
+    });
+    assert_eq!(answers, (Ok(true), Ok(false)));
+}
+
+#[test]
+fn a_deep_result_drops_without_a_deep_stack() {
+    // A stack this small holds a few thousand frames of a recursive drop,
+    // far fewer than the constructors of the result.
+    let run = std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            let mut fx = Fx::new();
+            let list = rounds(&mut fx);
+            let term = building(&mut fx, &list, 100_000);
+            let info = CheckInfo::default();
+            let mut kernel = kernel(&fx.b, &info);
+            let ty = Value::new(ValueKind::TypeCon(list.ty, Vec::new()));
+            match strict::normalize(&mut kernel, &Context::new(), term, &ty) {
+                Ok(Outcome::Value(value)) => {
+                    strict::discard([value]);
+                    true
+                }
+                _ => false,
+            }
+        });
+    let ended = run.ok().map(std::thread::JoinHandle::join);
+    assert!(matches!(ended, Some(Ok(true))));
+}
+
+// ---- closed names -------------------------------------------------------------------
+
+#[test]
+fn a_pattern_on_a_closed_constructor_binds_closed_names() {
+    let mut fx = Fx::new();
+    let Some(result) = fx.b.signature.ctor(fx.ok).map(|decl| decl.type_con) else {
+        panic!("no Result");
+    };
+    for runtime in [false, true] {
+        let term = with_params(&mut fx, |fx| {
+            // Under [x, k, g]: match ok(v) { ok(value) => scan(x, value),
+            // error(reason) => scan(x, 8) }.
+            let result_of = |fx: &mut Fx| {
+                let (one, other) = (fx.word(), fx.word());
+                let head = fx.b.type_con(result);
+                fx.b.app(head, &[one, other])
+            };
+            let taken = |fx: &mut Fx, ix: u32| {
+                let v = if runtime { fx.b.var(ix) } else { fx.lit(3) };
+                let (one, other) = (fx.word(), fx.word());
+                let head = fx.b.ctor(fx.ok);
+                fx.b.app(head, &[one, other, v])
+            };
+            let scrutinee = taken(fx, 2);
+            // In a branch: [x, k, g, field, same].
+            let x = fx.b.var(4);
+            let value = fx.b.var(1);
+            let value = here(fx, value);
+            let ok_body = scan(fx, x, value);
+            let x = fx.b.var(4);
+            let eight = fx.lit(8);
+            let error_body = scan(fx, x, eight);
+            let motive = fx.word();
+            let arms = [
+                Arm {
+                    ctor: Some(fx.ok),
+                    names: &["value"],
+                    body: ok_body,
+                },
+                Arm {
+                    ctor: Some(fx.error),
+                    names: &["reason"],
+                    body: error_body,
+                },
+            ];
+            let matched =
+                fx.b.match_full(scrutinee, Some(result), "r", motive, &arms, None);
+            // Each branch has the hypothesis `Eq(r, .C(field))` after its
+            // field (`lang.md` 2.6), under [x, k, g, field].
+            let mut matched = matched;
+            for (branch, ctor) in [(0, fx.ok), (1, fx.error)] {
+                let ty = result_of(fx);
+                let scrutinee = taken(fx, 3);
+                let (one, other) = (fx.word(), fx.word());
+                let field = fx.b.var(0);
+                let head = fx.b.ctor(ctor);
+                let fields = fx.b.app(head, &[one, other, field]);
+                let eq = fx.b.type_con(fx.eq);
+                let same = fx.b.app(eq, &[ty, scrutinee, fields]);
+                let same = fx.b.erased("same", same);
+                matched = fx.b.with_hypotheses(matched, branch, &[same]);
+            }
+            matched
+        });
+        let found = typed(&fx, term).err();
+        let wanted = runtime.then_some((Why::Key, HERE));
+        assert_eq!(
+            found.map(|r| (r.why, r.origin)),
+            wanted,
+            "runtime: {runtime}"
+        );
+    }
+}
+
+#[test]
+fn a_refined_context_keeps_what_is_closed() {
+    // function (x: u64, k: const u64, 0 g: u64, 0 p: Eq(u64, g, 3)) -> u64 {
+    //     match p { refl => scan(x, k) }
+    // }
+    // The branch defines `g` to `3`, and the context read again under that
+    // definition still has `k` a key.
+    let mut fx = Fx::new();
+    let word = fx.word();
+    let x = fx.b.binder(Mark::Many, "x", word);
+    let word = fx.word();
+    let k = fx.key("k", word);
+    let word = fx.word();
+    let g = fx.b.erased("g", word);
+    let equality = |fx: &mut Fx, g: u32| {
+        let word = fx.word();
+        let g = fx.b.var(g);
+        let three = fx.lit(3);
+        let head = fx.b.type_con(fx.eq);
+        fx.b.app(head, &[word, g, three])
+    };
+    let fact = equality(&mut fx, 0);
+    let p = fx.b.erased("p", fact);
+    // In the branch: [x, k, g, p, same].
+    let x_var = fx.b.var(4);
+    let k_var = fx.b.var(3);
+    let k_var = here(&mut fx, k_var);
+    let body = scan(&mut fx, x_var, k_var);
+    let scrutinee = fx.b.var(0);
+    let motive = fx.word();
+    let matched = fx.b.match_on(scrutinee, fx.eq, motive, &[(fx.refl, body)]);
+    // Under [x, k, g, p]: Eq(Eq(u64, g, 3), p, refl(u64, g)).
+    let ty = equality(&mut fx, 1);
+    let p_var = fx.b.var(0);
+    let word = fx.word();
+    let g_var = fx.b.var(1);
+    let refl = fx.b.ctor(fx.refl);
+    let refl = fx.b.app(refl, &[word, g_var]);
+    let eq = fx.b.type_con(fx.eq);
+    let same = fx.b.app(eq, &[ty, p_var, refl]);
+    let same = fx.b.erased("same", same);
+    let matched = fx.b.with_hypotheses(matched, 0, &[same]);
+    let lam = fx.b.lam(&[x, k, g, p], matched);
+    assert_eq!(typed(&fx, lam), Ok(()));
+}
+
+// ---- programs through the checker -------------------------------------------------
+
+/// What the kernel says of a program the checker accepts with no error: the
+/// file `main.lus` holding `text`, checked with the library of the
+/// repository.
+fn through_the_checker(name: &str, text: &str) -> Result<(), Vec<Refusal>> {
+    use lus_elab::{DiskFiles, collect, load};
+    let repo = lus_testkit::repo_root();
+    let dir = std::env::temp_dir().join(format!("lus-strict-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    if let Err(error) = std::fs::create_dir_all(&dir) {
+        panic!("cannot make {}: {error}", dir.display());
+    }
+    let file = dir.join("main.lus");
+    if let Err(error) = std::fs::write(&file, text) {
+        panic!("cannot write {}: {error}", file.display());
+    }
+    let roots = vec![(
+        "std".to_string(),
+        repo.join("std").to_string_lossy().into_owned(),
+    )];
+    let inputs = vec![dir.to_string_lossy().into_owned()];
+    let answer = lus_testkit::with_big_stack(|| {
+        let mut session = load(&DiskFiles, &roots, &inputs);
+        collect(&mut session);
+        let mut run = lus_elab::elaborate(&session);
+        let passes = lus_elab::passes::run(&mut run);
+        assert!(
+            session.diagnostics().is_empty(),
+            "{:?}",
+            session.diagnostics()
+        );
+        assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
+        assert!(passes.is_empty(), "{passes:?}");
+        let globals: Vec<GlobalId> = run
+            .declared()
+            .iter()
+            .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
+            .collect();
+        let cx = run.ctx().cx();
+        lus_kernel::check(cx.store(), cx.signature(), run.check_info(), &globals)
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+    answer
+}
+
+#[test]
+fn a_constant_decision_holds_the_proof_of_its_equation() {
+    let text = "\
+pub less = const { 3 < 4 };
+";
+    assert_eq!(through_the_checker("const-decision", text), Ok(()));
+}
+
+#[test]
+fn a_ghost_taken_from_a_decision_on_literals_is_its_proof() {
+    let text = "\
+pub probe = function (x: u64) -> u64 {
+    pf: 0 Lt(nat(3), nat(4)) = match lt_u64(a = 3, b = 4) {
+        .Yes(proof = proof) { proof }
+        .No { _ }
+    };
+    x
+};
+";
+    assert_eq!(through_the_checker("ghost-decision", text), Ok(()));
+}
+
+#[test]
+fn a_ghost_taken_from_eq_u64_on_equal_literals_is_refl() {
+    let text = "\
+pub probe = function (x: u64) -> u64 {
+    pf: 0 Eq(3, 3, T = u64) = match eq_u64(a = 3, b = 3) {
+        .Yes(proof = proof) { proof }
+        .No { .Refl }
+    };
+    x
+};
+";
+    assert_eq!(through_the_checker("eq-refl", text), Ok(()));
+}
+
+#[test]
+fn a_constant_with_a_long_computation_in_a_ghost_field_is_checked() {
+    let text = "\
+down = function (n: Nat) -> Nat {
+    match n {
+        .Zero { .Zero }
+        .Succ(m) { self(m) }
+    }
+};
+
+pub both: (x: u64, p: 0 Nat) = const (x = 3, p = down(20000000));
+";
+    assert_eq!(through_the_checker("ghost-loop", text), Ok(()));
 }

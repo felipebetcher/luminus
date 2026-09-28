@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use lus_core::ids::{CtorId, FixId, GlobalId, Lvl, MatchId, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, MatchId, Origin, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, FixKind, Term, Unfold, Written};
 use num_bigint::BigUint;
@@ -846,9 +846,7 @@ pub fn reducible(kernel: &Kernel, value: &Value) -> bool {
             unfoldable(kernel, *id)
                 || (literal_arity(kernel, *id).is_some()
                     && matches!(spine.first(), Some(Elim::App(_))))
-                || (machine(kernel, *id).is_some()
-                    && matches!(spine.first(), Some(Elim::App(_)))
-                    && !opaque_proof(spine.get(1..).unwrap_or(&[])))
+                || (machine(kernel, *id).is_some() && matches!(spine.first(), Some(Elim::App(_))))
         }
         ValueKind::Fix(id, _, spine) => {
             kernel
@@ -1176,12 +1174,6 @@ impl Machine {
     }
 }
 
-/// The field a proof in an equation's value stands at: past every field a
-/// type can have. The proof is the call itself with this projection waiting
-/// on it, which no rule reduces, so it is opaque, and two proofs of one call
-/// on the same literals are equal.
-pub const OPAQUE_PROOF: u32 = u32::MAX;
-
 /// Which machine extern this global is, when the library named it.
 pub fn machine(kernel: &Kernel, id: GlobalId) -> Option<Machine> {
     let builtins = kernel.signature.builtins();
@@ -1189,19 +1181,15 @@ pub fn machine(kernel: &Kernel, id: GlobalId) -> Option<Machine> {
         (builtins.add_u64, Machine::Add),
         (builtins.sub_u64, Machine::Sub),
         (builtins.half_u64, Machine::Half),
+        (builtins.succ_u64, Machine::Succ),
         (builtins.lt_u64, Machine::Lt),
         (builtins.eq_u64, Machine::Eq),
+        (builtins.add_u64_checked, Machine::AddChecked),
     ];
     known
         .iter()
         .find(|(global, _)| *global == Some(id))
         .map(|&(_, which)| which)
-}
-
-/// True when a spine, after the call of a machine extern, starts with the
-/// projection of its opaque proof.
-fn opaque_proof(rest: &[Elim]) -> bool {
-    matches!(rest.first(), Some(Elim::Proj(OPAQUE_PROOF)))
 }
 
 /// A call of a machine extern whose integers read as literals, reduced to the
@@ -1220,9 +1208,6 @@ fn machine_rule(
     let Some((Elim::App(args), rest)) = spine.split_first() else {
         return Ok(None);
     };
-    if opaque_proof(rest) {
-        return Ok(None);
-    }
     let Some(value) = equation(kernel, which, id, args)? else {
         return Ok(None);
     };
@@ -1240,8 +1225,10 @@ fn machine_rule(
 /// type asks for, and it is built only when its sides convert. `.Yes` is the
 /// constructor of the decision whose field is the proposition itself, and
 /// `.Ok` the one of the result whose field is a pair; the other constructor
-/// of each is the other answer. Whether a call reduces is read off
-/// signatures, never off a body.
+/// of each is the other answer. A proof that no term holds is the decided
+/// hole of `Builtins.equations` for that answer applied to the literals,
+/// which typing accepts on literals that satisfy it only. Whether a call
+/// reduces is read off signatures, never off a body.
 pub fn equation(
     kernel: &mut Kernel,
     which: Machine,
@@ -1262,12 +1249,8 @@ pub fn equation(
     let Some(result) = result_type(kernel, id, args)? else {
         return Ok(None);
     };
-    let proof = || {
-        Value::new(ValueKind::Global(
-            id,
-            vec![Elim::App(args.to_vec()), Elim::Proj(OPAQUE_PROOF)],
-        ))
-    };
+    let equations = kernel.signature.builtins().equations;
+    let held = |hole: Option<DecidedId>| hole.map(|hole| applied_hole(hole, &literals));
     match (which, literals.as_slice()) {
         (Machine::Add, [a, b]) => match a.checked_add(*b) {
             Some(sum) => refl_pair(kernel, &result, sum),
@@ -1282,11 +1265,87 @@ pub fn equation(
             Some(next) => refl_pair(kernel, &result, next),
             None => Ok(None),
         },
-        (Machine::Lt, [a, b]) => decide(kernel, &result, a < b, proof()),
-        (Machine::Eq, [a, b]) => decide(kernel, &result, a == b, proof()),
-        (Machine::AddChecked, [a, b]) => checked(kernel, &result, a.checked_add(*b), proof()),
+        (Machine::Lt, [a, b]) if a < b => decide(kernel, &result, true, held(equations.lt_yes)),
+        (Machine::Lt, [_, _]) => decide(kernel, &result, false, held(equations.lt_no)),
+        (Machine::Eq, [a, b]) if a == b => decide_same(kernel, &result),
+        (Machine::Eq, [_, _]) => decide(kernel, &result, false, held(equations.eq_no)),
+        (Machine::AddChecked, [a, b]) => {
+            checked(kernel, &result, a.checked_add(*b), held(equations.no_room))
+        }
         _ => Ok(None),
     }
+}
+
+/// The decided hole `hole` applied to machine integer literals: the proof an
+/// equation gives at them.
+fn applied_hole(hole: DecidedId, literals: &[u64]) -> Value {
+    let args = literals
+        .iter()
+        .map(|number| Value::new(ValueKind::U64(*number)))
+        .collect();
+    Value::new(ValueKind::Decided(hole, vec![Elim::App(args)]))
+}
+
+/// The proofs the equations of the machine externs give on literals, one
+/// decided hole of `Builtins.equations` each (`lang.md` 2.15).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hole {
+    /// `lt_u64(a, b)` is `.Yes` of it when `a < b`.
+    LtYes,
+    /// `lt_u64(a, b)` is `.No` of it when `a >= b`.
+    LtNo,
+    /// `eq_u64(a, b)` is `.No` of it when `a != b`.
+    EqNo,
+    /// `add_u64_checked(a, b)` is `.Error` of it when the sum does not fit.
+    NoRoom,
+}
+
+/// Which proof of an equation the decided hole `id` is, when it is one.
+pub fn equation_hole(kernel: &Kernel, id: DecidedId) -> Option<Hole> {
+    let equations = kernel.signature.builtins().equations;
+    let known = [
+        (equations.lt_yes, Hole::LtYes),
+        (equations.lt_no, Hole::LtNo),
+        (equations.eq_no, Hole::EqNo),
+        (equations.no_room, Hole::NoRoom),
+    ];
+    known
+        .iter()
+        .find(|(hole, _)| *hole == Some(id))
+        .map(|&(_, which)| which)
+}
+
+/// The type of the proof `hole` applied to the literals `a` and `b`: the
+/// field of the answer the equation gives at them, read off the extern's own
+/// result type (`lang.md` 2.15). The kernel decides the equation first:
+/// `None` when the literals do not satisfy it, so that the proof would state
+/// what is false, or when the extern is not declared as `machine.lus`
+/// declares it.
+pub fn hole_type(
+    kernel: &mut Kernel,
+    hole: Hole,
+    a: u64,
+    b: u64,
+) -> Result<Option<Value>, Refusal> {
+    let builtins = kernel.signature.builtins();
+    let (extern_id, holds) = match hole {
+        Hole::LtYes => (builtins.lt_u64, a < b),
+        Hole::LtNo => (builtins.lt_u64, a >= b),
+        Hole::EqNo => (builtins.eq_u64, a != b),
+        Hole::NoRoom => (builtins.add_u64_checked, a.checked_add(b).is_none()),
+    };
+    let Some(id) = extern_id.filter(|_| holds) else {
+        return Ok(None);
+    };
+    let args = [Value::new(ValueKind::U64(a)), Value::new(ValueKind::U64(b))];
+    let Some(result) = result_type(kernel, id, &args)? else {
+        return Ok(None);
+    };
+    Ok(match hole {
+        Hole::LtYes => decision(kernel, &result)?.map(|(_, (_, yes), _)| yes),
+        Hole::LtNo | Hole::EqNo => decision(kernel, &result)?.map(|(_, _, (_, no))| no),
+        Hole::NoRoom => sum_or_not(kernel, &result)?.map(|(_, _, (_, error))| error),
+    })
 }
 
 /// The result type of the extern `id` at `args`, in weak head normal form, or
@@ -1416,15 +1475,12 @@ fn two_answers(
     }
 }
 
-/// `.Yes(proof)` when `holds`, `.No(proof)` otherwise, of the decision `ty`:
-/// `.Yes` is the constructor whose field is the proposition, the one
-/// parameter of `ty`.
-fn decide(
+/// The decision `ty`: its parameters, then `.Yes`, the constructor whose
+/// field is the proposition, the one parameter of `ty`, and `.No`, the other.
+fn decision(
     kernel: &mut Kernel,
     ty: &Value,
-    holds: bool,
-    proof: Value,
-) -> Result<Option<Value>, Refusal> {
+) -> Result<Option<(Vec<Value>, Answer, Answer)>, Refusal> {
     let Some((params, first, second)) = two_answers(kernel, ty)? else {
         return Ok(None);
     };
@@ -1433,40 +1489,83 @@ fn decide(
     };
     let first_says = crate::conv::conv(kernel, Lvl(0), &first.1, proposition)?;
     let second_says = crate::conv::conv(kernel, Lvl(0), &second.1, proposition)?;
-    let (yes, no) = match (first_says, second_says) {
-        (true, false) => (first.0, second.0),
-        (false, true) => (second.0, first.0),
-        _ => return Ok(None),
+    Ok(match (first_says, second_says) {
+        (true, false) => Some((params, first, second)),
+        (false, true) => Some((params, second, first)),
+        _ => None,
+    })
+}
+
+/// `.Yes(proof)` when `holds`, `.No(proof)` otherwise, of the decision `ty`,
+/// or `None` when there is no proof to put in it.
+fn decide(
+    kernel: &mut Kernel,
+    ty: &Value,
+    holds: bool,
+    proof: Option<Value>,
+) -> Result<Option<Value>, Refusal> {
+    let (Some((params, yes, no)), Some(proof)) = (decision(kernel, ty)?, proof) else {
+        return Ok(None);
     };
-    let ctor = if holds { yes } else { no };
+    let ctor = if holds { yes.0 } else { no.0 };
     let mut all = params;
     all.push(proof);
     Ok(Some(Value::new(ValueKind::Ctor(ctor, all))))
 }
 
-/// `.Ok((sum, .Refl))` when the sum fits, `.Error(proof)` otherwise, of the
-/// result `ty`: `.Ok` is the constructor whose field is a pair.
-fn checked(
+/// `.Yes(.Refl)` of the decision `ty` whose proposition is an equality of two
+/// equal literals: `.Refl` is built only when its sides convert.
+fn decide_same(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, Refusal> {
+    let Some((params, yes, _)) = decision(kernel, ty)? else {
+        return Ok(None);
+    };
+    let Some(proposition) = params.first() else {
+        return Ok(None);
+    };
+    let proposition = whnf(kernel, proposition)?;
+    let Some(refl) = refl_of(kernel, &proposition)? else {
+        return Ok(None);
+    };
+    let mut all = params;
+    all.push(refl);
+    Ok(Some(Value::new(ValueKind::Ctor(yes.0, all))))
+}
+
+/// The result `ty` of a checked sum: its parameters, then `.Ok`, the
+/// constructor whose field is a pair, and `.Error`, the other.
+fn sum_or_not(
     kernel: &mut Kernel,
     ty: &Value,
-    sum: Option<u64>,
-    proof: Value,
-) -> Result<Option<Value>, Refusal> {
+) -> Result<Option<(Vec<Value>, Answer, Answer)>, Refusal> {
     let Some((params, first, second)) = two_answers(kernel, ty)? else {
         return Ok(None);
     };
     let pair = |value: &Value| matches!(value.kind(), ValueKind::TupleTy(..));
-    let (ok, error) = match (pair(&first.1), pair(&second.1)) {
-        (true, false) => (first, second.0),
-        (false, true) => (second, first.0),
-        _ => return Ok(None),
+    Ok(match (pair(&first.1), pair(&second.1)) {
+        (true, false) => Some((params, first, second)),
+        (false, true) => Some((params, second, first)),
+        _ => None,
+    })
+}
+
+/// `.Ok((sum, .Refl))` when the sum fits, `.Error(proof)` otherwise, of the
+/// result `ty`, or `None` when there is no proof to put in the `.Error`.
+fn checked(
+    kernel: &mut Kernel,
+    ty: &Value,
+    sum: Option<u64>,
+    proof: Option<Value>,
+) -> Result<Option<Value>, Refusal> {
+    let Some((params, ok, error)) = sum_or_not(kernel, ty)? else {
+        return Ok(None);
     };
-    let (ctor, field) = match sum {
-        Some(sum) => match refl_pair(kernel, &ok.1, sum)? {
+    let (ctor, field) = match (sum, proof) {
+        (Some(sum), _) => match refl_pair(kernel, &ok.1, sum)? {
             Some(value) => (ok.0, value),
             None => return Ok(None),
         },
-        None => (error, proof),
+        (None, Some(proof)) => (error.0, proof),
+        (None, None) => return Ok(None),
     };
     let mut all = params;
     all.push(field);

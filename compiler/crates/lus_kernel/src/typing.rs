@@ -651,6 +651,9 @@ fn app_type(
         Some(Term::Decided(id)) => Some(id),
         _ => None,
     };
+    if let Some(equation) = hole.and_then(|id| eval::equation_hole(kernel, id)) {
+        return equation_proof_type(kernel, cx, equation, args, at);
+    }
     let fun_ty = match hole {
         Some(id) => decided_goal(kernel, id, place(kernel, fun))?,
         None => type_of(kernel, cx, fun)?,
@@ -687,6 +690,44 @@ fn app_type(
         arith::check_evidence_at(kernel, cx, id, &values, place(kernel, fun))?;
     }
     open(kernel, closure, &values, at)
+}
+
+/// The proof an equation of a machine extern gives, applied to `args`
+/// (`lang.md` 2.15). Each argument is a `u64` whose value is a literal, and
+/// the kernel decides the equation at the two literals itself: the type is
+/// the one the equation gives there, read off the extern's own result type,
+/// never off the goal the hole carries. Literals that do not satisfy the
+/// equation, or an argument that is no literal, are `Why::Evidence`.
+fn equation_proof_type(
+    kernel: &mut Kernel,
+    cx: &Context,
+    hole: eval::Hole,
+    args: Range<TermId>,
+    at: Origin,
+) -> Result<Value, Refusal> {
+    let Some(word) = kernel.signature.builtins().u64_type else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let word = Value::new(ValueKind::Global(word, Vec::new()));
+    let &[a, b] = kernel.store.terms(args) else {
+        return Err(kernel.refuse(at, Why::Arity));
+    };
+    // A proof stands in an erased position, and so do its arguments.
+    let erased = cx.erased();
+    let mut literals = [0u64; 2];
+    for (slot, arg) in literals.iter_mut().zip([a, b]) {
+        check(kernel, &erased, arg, &word)?;
+        let value = eval(kernel, cx.env(), arg)?;
+        match whnf(kernel, &value)?.kind() {
+            ValueKind::U64(number) => *slot = *number,
+            _ => return Err(kernel.refuse_at(arg, Why::Evidence)),
+        }
+    }
+    let [a, b] = literals;
+    match eval::hole_type(kernel, hole, a, b)? {
+        Some(ty) => Ok(ty),
+        None => Err(kernel.refuse(at, Why::Evidence)),
+    }
 }
 
 /// A `let`: its type is a type that fits what is written at its head, its
@@ -1288,8 +1329,13 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
 }
 
 /// A decided hole: its goal is a closed type, and its type is the goal. The
-/// evidence is checked by `arith.rs`.
+/// evidence is checked by `arith.rs`. The proof of an equation of a machine
+/// extern stands only applied to the literals it is the proof at (`lang.md`
+/// 2.15), so it is refused bare.
 fn decided_type(kernel: &mut Kernel, id: DecidedId, at: Origin) -> Result<Value, Refusal> {
+    if eval::equation_hole(kernel, id).is_some() {
+        return Err(kernel.refuse(at, Why::Evidence));
+    }
     let goal = decided_goal(kernel, id, at)?;
     arith::check_evidence(kernel, id, at)?;
     Ok(goal)

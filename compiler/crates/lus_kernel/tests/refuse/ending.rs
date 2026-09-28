@@ -146,6 +146,82 @@ fn a_loop_call_in_tail_position_passes() {
     tail(false).accepted();
 }
 
+// ---- a recursive call passes every key unchanged -----------------------------
+
+/// `f = function (* n: Nat, k: const u64) -> Nat { match n { zero => zero,
+/// succ(p) => f(p, key) } }`, with `key` the key `k` itself or the literal
+/// `3`. The self call is of the local function when `local` says so, and of
+/// the global by its name otherwise.
+fn keyed(local: bool, broken: bool) -> Case {
+    let mut fx = Fx::new();
+    let nat = fx.nat_ty();
+    let n = fx.many("n", nat);
+    let word = fx.u64_ty();
+    let mut k = fx.many("k", word);
+    k.key = true;
+    let ty = fx.b.pi(&[n, k], nat);
+    let this = GlobalId::new(fx.b.signature.global_count());
+    // The names in scope before the branch: [n, k, f] in the local function,
+    // [n, k] in the global's own function.
+    let before = if local { 3 } else { 2 };
+    let zero_body = fx.ctor(fx.zero);
+    // In the branch, `p` is index 0.
+    let itself = if local { fx.var(1) } else { fx.b.global(this) };
+    let p = fx.var(0);
+    let key = if broken {
+        fx.u64_lit(3)
+    } else {
+        fx.var(before - 1)
+    };
+    let key = fx.here(key);
+    let succ_body = fx.b.app(itself, &[p, key]);
+    let scrutinee = fx.var(before - 1);
+    let motive = fx.nat_ty();
+    let body = fx.b.match_on(
+        scrutinee,
+        fx.nat,
+        motive,
+        &[(fx.zero, zero_body), (fx.succ, succ_body)],
+    );
+    let body = fx.with_eq(body, nat);
+    let value = if local {
+        fx.b.fix_of_kind(
+            "f",
+            FixKind::Function,
+            &[n, k],
+            nat,
+            body,
+            Unfold::Transparent,
+        )
+    } else {
+        fx.b.lam(&[n, k], body)
+    };
+    let f = fx.define("f", ty, value, false);
+    assert_eq!(f, this);
+    let info = fx.info();
+    fx.case(info, f)
+}
+
+#[test]
+fn a_self_call_that_changes_a_key_is_refused() {
+    keyed(true, true).refused(Why::Recursion);
+}
+
+#[test]
+fn a_self_call_that_passes_its_key_passes() {
+    keyed(true, false).accepted();
+}
+
+#[test]
+fn a_call_in_the_cycle_that_changes_a_key_is_refused() {
+    keyed(false, true).refused(Why::Recursion);
+}
+
+#[test]
+fn a_call_in_the_cycle_that_passes_its_key_passes() {
+    keyed(false, false).accepted();
+}
+
 // ---- a loop with a fuel recurses on its fuel ---------------------------------
 
 /// `View = type View(n: Nat) { at_zero: View(zero); at_succ(* k: Nat):
