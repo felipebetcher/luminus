@@ -10,6 +10,13 @@
 //! inside the type, a binder of a function type or a field of a tuple type,
 //! is not of the scope and stays.
 //!
+//! **Identities fold as well.** The cell a `ref` or a `mut` type names, and
+//! an argument given at a parameter of type `Place`, the allocation of a
+//! `Ptr` or the lend identity of a `type` (`lang.md` 2.10), are erased
+//! indices that no layout reads, so the key replaces each of them by the
+//! placeholder too: `ref x` and `ref p.val` are one key, and so are two
+//! `Ptr` of two allocations.
+//!
 //! **Two types are one key when they are convertible**, which conversion
 //! decides on their values. The type is quoted without unfolding any call,
 //! so a stuck call of a recursive definition (`half(nat(x))`) stays as it
@@ -37,12 +44,12 @@ use lus_core::check::typing::Locals;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, close_body, eval, force};
-use lus_core::ids::{Ix, Lvl, Name, Origin, TermId};
+use lus_core::ids::{Ix, Lvl, Name, Origin, PlaceId, TelescopeId, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::print::print_term;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::store::TermStore;
-use lus_core::term::{Binder, PiClass, Range, SortClass, Term, Written};
+use lus_core::term::{Binder, PiClass, Place, Range, SortClass, Term, Written};
 use lus_core::value::{Env, Value};
 use lus_core::zonk::has_unsolved_meta;
 
@@ -208,7 +215,13 @@ impl TypeKeys {
     ) -> Result<TypeKey, CoreError> {
         let folded = Env::empty().extend((0..depth.0).map(|_| Value::var(PLACEHOLDER)));
         let value = eval(cx, &folded, written)?;
-        let term = quote(cx, Lvl(1), &value, QuoteMode::Folded)?;
+        let quoted = quote(cx, Lvl(1), &value, QuoteMode::Folded)?;
+        let term = fold_identities(cx, quoted, 0, 0)?;
+        let value = if term == quoted {
+            value
+        } else {
+            eval(cx, &Env::empty().push(Value::var(PLACEHOLDER)), term)?
+        };
         let at = ConvAt {
             depth: Lvl(1),
             mode: ConvMode::Full,
@@ -292,6 +305,152 @@ impl TypeKeys {
     }
 }
 
+// ---- identities ----------------------------------------------------------------
+
+/// A key's term with every identity folded into the placeholder: the cell a
+/// `ref` or a `mut` type names, and an argument given at a parameter of type
+/// `Place`, the fourth of `Ptr` or the lend identity of a `type` (`lang.md`
+/// 2.10). Both are erased indices, and a layout never reads one (`lang.md`
+/// 5), so `ref x` and `ref p.val` are one key, as are two `Ptr` of two
+/// allocations. The term stands under `bound` binders inside the one binder
+/// of the placeholder. A node no layout is read from, a `match` or a `let`,
+/// is kept as it is.
+fn fold_identities(cx: &mut Cx, term: TermId, bound: u32, rec: u32) -> Result<TermId, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    let node = cx.store().term(term).ok_or(CoreError::BadId)?;
+    let rebuilt = match node {
+        Term::Pi(telescope, body, class) => {
+            let (telescope, inner) = fold_telescope(cx, telescope, bound, next)?;
+            Term::Pi(telescope, fold_identities(cx, body, inner, next)?, class)
+        }
+        Term::Lam(telescope, body) => {
+            let (telescope, inner) = fold_telescope(cx, telescope, bound, next)?;
+            Term::Lam(telescope, fold_identities(cx, body, inner, next)?)
+        }
+        Term::TupleTy(telescope, class) => {
+            Term::TupleTy(fold_telescope(cx, telescope, bound, next)?.0, class)
+        }
+        Term::App(fun, args) => {
+            let places = place_params(cx, fun)?;
+            let fun = fold_identities(cx, fun, bound, next)?;
+            let given: Vec<TermId> = cx.store().terms(args).to_vec();
+            let mut folded = Vec::with_capacity(given.len());
+            for (position, arg) in given.iter().enumerate() {
+                folded.push(if places.get(position).copied().unwrap_or(false) {
+                    placeholder_arg(cx, *arg, bound)?
+                } else {
+                    fold_identities(cx, *arg, bound, next)?
+                });
+            }
+            if folded == given {
+                Term::App(fun, args)
+            } else {
+                Term::App(fun, cx.store_mut().add_terms(&folded))
+            }
+        }
+        Term::Array(elem, len) => Term::Array(
+            fold_identities(cx, elem, bound, next)?,
+            fold_identities(cx, len, bound, next)?,
+        ),
+        Term::Ref(ty, place) => Term::Ref(
+            fold_identities(cx, ty, bound, next)?,
+            placeholder_place(cx, place, bound)?,
+        ),
+        Term::Mut(ty, place) => Term::Mut(
+            fold_identities(cx, ty, bound, next)?,
+            placeholder_place(cx, place, bound)?,
+        ),
+        _ => node,
+    };
+    Ok(if rebuilt == node {
+        term
+    } else {
+        let origin = cx.store().origin(term).unwrap_or(Origin::CHECKER);
+        cx.store_mut().add(rebuilt, origin)
+    })
+}
+
+/// The binders of a telescope with the identities of their types folded, the
+/// same telescope when nothing changed, and the number of binders the body
+/// under it stands under.
+fn fold_telescope(
+    cx: &mut Cx,
+    telescope: TelescopeId,
+    bound: u32,
+    rec: u32,
+) -> Result<(TelescopeId, u32), CoreError> {
+    let binders: Vec<Binder> = cx
+        .store()
+        .telescope(telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let mut folded = Vec::with_capacity(binders.len());
+    let mut inner = bound;
+    for binder in &binders {
+        let ty = fold_identities(cx, binder.ty, inner, rec)?;
+        folded.push(Binder { ty, ..*binder });
+        inner = inner.saturating_add(1);
+    }
+    if folded == binders {
+        return Ok((telescope, inner));
+    }
+    Ok((cx.store_mut().add_telescope(&folded), inner))
+}
+
+/// For each argument of a call of this head, whether its parameter is of type
+/// `Place`: an identity, which a key folds. A head that is no global and no
+/// type former has none.
+fn place_params(cx: &Cx, fun: TermId) -> Result<Vec<bool>, CoreError> {
+    let Some(place) = cx.signature().builtins().place else {
+        return Ok(Vec::new());
+    };
+    let store = cx.store();
+    let telescopes: Vec<TelescopeId> = match store.term(fun).ok_or(CoreError::BadId)? {
+        Term::Global(id) => {
+            let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
+            match store.term(decl.ty).ok_or(CoreError::BadId)? {
+                Term::Pi(telescope, _, _) => vec![telescope],
+                _ => Vec::new(),
+            }
+        }
+        Term::TypeCon(id) => {
+            let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+            vec![decl.params, decl.indices]
+        }
+        _ => Vec::new(),
+    };
+    let mut found = Vec::new();
+    for telescope in telescopes {
+        for binder in store.telescope(telescope).ok_or(CoreError::BadId)? {
+            found.push(store.term(binder.ty) == Some(Term::Global(place)));
+        }
+    }
+    Ok(found)
+}
+
+/// The placeholder as a term under `bound` binders inside its own: the
+/// argument itself when it is that already.
+fn placeholder_arg(cx: &mut Cx, arg: TermId, bound: u32) -> Result<TermId, CoreError> {
+    let folded = Term::Var(Ix(bound));
+    if cx.store().term(arg).ok_or(CoreError::BadId)? == folded {
+        return Ok(arg);
+    }
+    Ok(cx.store_mut().add(folded, Origin::CHECKER))
+}
+
+/// The placeholder as the abstract place a lend type names, under `bound`
+/// binders inside its own: the same place when it is that already.
+fn placeholder_place(cx: &mut Cx, place: PlaceId, bound: u32) -> Result<PlaceId, CoreError> {
+    let folded = Place::Abstract(Ix(bound));
+    if cx.store().place(place).ok_or(CoreError::BadId)? == folded {
+        return Ok(place);
+    }
+    Ok(cx.store_mut().add_place(folded))
+}
+
 /// The arities of the function types a type goes through before it ends in
 /// `0 Type`: empty for `0 Type` itself, one for each layer of a family into
 /// it, and `None` for any other type. Fresh variables start at `depth`.
@@ -369,17 +528,37 @@ fn free_in(
         Ok(())
     };
     match store.term(term).ok_or(CoreError::BadId)? {
-        // The memory terms of `lang.md` 2.10 and `const` are not lowered yet.
-        Term::Array(..)
-        | Term::Ref(..)
-        | Term::Mut(..)
-        | Term::Lend(..)
-        | Term::Read(_)
-        | Term::Write(..)
-        | Term::Val(_)
-        | Term::List(..)
-        | Term::Repeat(..)
-        | Term::Const(..) => Err(CoreError::Malformed),
+        Term::Array(elem, len) => {
+            free_in(cx, elem, bound, found, next)?;
+            free_in(cx, len, bound, found, next)
+        }
+        Term::Ref(ty, place) | Term::Mut(ty, place) => {
+            free_in(cx, ty, bound, found, next)?;
+            free_in_place(cx, place, bound, found, next)
+        }
+        Term::Lend(_, place) | Term::Read(place) | Term::Val(place) => {
+            free_in_place(cx, place, bound, found, next)
+        }
+        Term::Write(place, value) => {
+            free_in_place(cx, place, bound, found, next)?;
+            free_in(cx, value, bound, found, next)
+        }
+        Term::List(elem, items) => {
+            free_in(cx, elem, bound, found, next)?;
+            terms(items, found)
+        }
+        Term::Repeat(elem, item, count) => {
+            for one in [elem, item, count] {
+                free_in(cx, one, bound, found, next)?;
+            }
+            Ok(())
+        }
+        // The term written and its value form name the same variables; both
+        // are walked so that neither is missed.
+        Term::Const(written, value) => {
+            free_in(cx, written, bound, found, next)?;
+            free_in(cx, value, bound, found, next)
+        }
         Term::Var(ix) => {
             if let Some(outer) = ix.0.checked_sub(bound) {
                 found.push(outer);
@@ -456,6 +635,36 @@ fn free_in(
     }
 }
 
+/// Gathers the variables a place names: the binder it starts from, and the
+/// variables of every index on the way (`lang.md` 2.10).
+fn free_in_place(
+    cx: &Cx,
+    place: PlaceId,
+    bound: u32,
+    found: &mut Vec<u32>,
+    rec: u32,
+) -> Result<(), CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    match cx.store().place(place).ok_or(CoreError::BadId)? {
+        Place::Cell(ix) | Place::Abstract(ix) => {
+            if let Some(outer) = ix.0.checked_sub(bound) {
+                found.push(outer);
+            }
+            Ok(())
+        }
+        Place::Val(inner) | Place::Proj(inner, _, _) => {
+            free_in_place(cx, inner, bound, found, next)
+        }
+        Place::Index(inner, index) => {
+            free_in_place(cx, inner, bound, found, next)?;
+            free_in(cx, index, bound, found, next)
+        }
+    }
+}
+
 /// A length as a `u32`. A term never has more binders than that.
 fn count(length: usize) -> u32 {
     u32::try_from(length).unwrap_or(u32::MAX)
@@ -502,17 +711,25 @@ pub(crate) fn children(
         todo.extend_from_slice(store.terms(range));
     };
     match *term {
-        // The memory terms of `lang.md` 2.10 and `const` are not lowered yet.
-        Term::Array(..)
-        | Term::Ref(..)
-        | Term::Mut(..)
-        | Term::Lend(..)
-        | Term::Read(_)
-        | Term::Write(..)
-        | Term::Val(_)
-        | Term::List(..)
-        | Term::Repeat(..)
-        | Term::Const(..) => return Err(CoreError::Malformed),
+        Term::Array(elem, len) => todo.extend([elem, len]),
+        // A place is no term, but the indices on its way are.
+        Term::Ref(ty, place) | Term::Mut(ty, place) => {
+            todo.push(ty);
+            todo.extend(store.place_terms(place));
+        }
+        Term::Lend(_, place) | Term::Read(place) | Term::Val(place) => {
+            todo.extend(store.place_terms(place));
+        }
+        Term::Write(place, value) => {
+            todo.extend(store.place_terms(place));
+            todo.push(value);
+        }
+        Term::List(elem, items) => {
+            todo.push(elem);
+            terms(items, todo);
+        }
+        Term::Repeat(elem, item, count) => todo.extend([elem, item, count]),
+        Term::Const(written, value) => todo.extend([written, value]),
         Term::Var(_)
         | Term::Global(_)
         | Term::TypeCon(_)
@@ -597,6 +814,16 @@ fn same_term(store: &TermStore, one: TermId, other: TermId, rec: u32) -> Result<
         }
         (Term::Tuple(_, xs), Term::Tuple(_, ys)) => same_terms(store, xs, ys, next)?,
         (Term::Proj(x, i, _), Term::Proj(y, j, _)) => i == j && same_term(store, x, y, next)?,
+        (Term::Array(t, n), Term::Array(u, m)) => {
+            same_term(store, t, u, next)? && same_term(store, n, m, next)?
+        }
+        // The cell a lend names is an erased index that no layout reads
+        // (`lang.md` 5), so two lends of one type are the same shape.
+        (Term::Ref(t, _), Term::Ref(u, _)) | (Term::Mut(t, _), Term::Mut(u, _)) => {
+            same_term(store, t, u, next)?
+        }
+        // A key is compared by its value form, which is what a call reads.
+        (Term::Const(_, x), Term::Const(_, y)) => same_term(store, x, y, next)?,
         _ => false,
     })
 }
@@ -924,6 +1151,48 @@ mod tests {
         let cx = f.p.b.take_cx();
         assert_eq!(free_levels(&cx, term, Lvl(3)), Ok(vec![Lvl(1)]));
         assert_eq!(free_levels(&cx, u64_ty, Lvl(3)), Ok(vec![]));
+    }
+
+    #[test]
+    fn the_variables_of_a_memory_type_are_found_in_its_places() {
+        let mut m = lus_core::testing::Memory::new();
+        // Under three variables `n`, `p` and `i`: `ref [u64; n]` of the cell
+        // `p.val[i]`, and `[u64; n]` alone.
+        let u64_ty = m.u64_ty;
+        let n = m.b.var(2);
+        let array = m.b.array(u64_ty, n);
+        let p = m.b.cell(1);
+        let pointee = m.b.val_place(p);
+        let i = m.b.var(0);
+        let cell = m.b.index_place(pointee, i);
+        let lent = m.b.ref_ty(array, cell);
+        let cx = m.b.take_cx();
+        assert_eq!(
+            free_levels(&cx, lent, Lvl(3)),
+            Ok(vec![Lvl(0), Lvl(1), Lvl(2)])
+        );
+        assert_eq!(free_levels(&cx, array, Lvl(3)), Ok(vec![Lvl(0)]));
+    }
+
+    #[test]
+    fn an_array_and_a_lend_contain_their_element() {
+        let mut m = lus_core::testing::Memory::new();
+        let u64_ty = m.u64_ty;
+        let list = m.list_of(u64_ty);
+        let two = m.b.nat_lit(2);
+        let array = m.b.array(list, two);
+        let place = m.b.abstract_place(0);
+        let lent = m.b.ref_ty(list, place);
+        let other = m.b.abstract_place(1);
+        let lent_again = m.b.ref_ty(list, other);
+        let wider = m.b.mut_ty(lent, other);
+        let cx = m.b.take_cx();
+        let store = cx.store();
+        assert_eq!(strictly_contains(store, array, list), Ok(true));
+        assert_eq!(strictly_contains(store, lent, list), Ok(true));
+        assert_eq!(strictly_contains(store, list, array), Ok(false));
+        // Two lends of one type are the same shape, whatever cells they name.
+        assert_eq!(strictly_contains(store, wider, lent_again), Ok(true));
     }
 
     #[test]

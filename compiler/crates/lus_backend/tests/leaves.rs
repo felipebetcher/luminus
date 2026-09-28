@@ -2,22 +2,25 @@
 //! 5): what a value of each type is made of at runtime, and how it sits in
 //! memory.
 //!
-//! Each test elaborates `std/` with a source of its own beside it, which
-//! names the types it asks about, and asks the table of leaves about the
-//! values of those names.
+//! Each test of the first part elaborates `std/` with a source of its own
+//! beside it, which names the types it asks about, and asks the table of
+//! leaves about the values of those names. The tests of the second part ask
+//! about pointers, lends and arrays built by hand as core terms.
 
 use std::collections::BTreeSet;
 
-use lus_backend::lower::NoLayout;
+use lus_backend::layout::{Layouts, Target};
 use lus_backend::lower::leaves::{LeafError, Leaves};
+use lus_backend::lower::{NoLayout, TypeKey};
 use lus_backend::rir::verify::verify;
-use lus_backend::rir::{Lay, Ty, VariantDef};
+use lus_backend::rir::{Lay, Ty, VariantDef, VariantId};
 use lus_core::eval::{Cx, close_body, eval, force};
-use lus_core::ids::{GlobalId, Lvl, Mark, Name, TypeConId};
+use lus_core::ids::{GlobalId, Lvl, Mark, Name, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::{GlobalDecl, GlobalKind};
 use lus_core::term::Unfold;
+use lus_core::testing::Memory;
 use lus_core::value::{Args, Elim, Env, Head, Value};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, top};
@@ -389,7 +392,7 @@ fn ctors(def: &VariantDef) -> Vec<(String, Vec<Ty>)> {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn a_machine_word_a_string_and_an_address_are_one_leaf_each() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -410,7 +413,7 @@ fn a_machine_word_a_string_and_an_address_are_one_leaf_each() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn a_function_type_is_one_code_address() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -420,7 +423,7 @@ fn a_function_type_is_one_code_address() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn a_type_with_no_size_has_no_leaf_and_no_layout() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -435,7 +438,7 @@ fn a_type_with_no_size_has_no_leaf_and_no_layout() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn dec_is_a_variant_of_two_constructors_with_no_fields() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -452,7 +455,7 @@ fn dec_is_a_variant_of_two_constructors_with_no_fields() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn an_option_of_a_word_holds_the_word_in_some() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -471,7 +474,7 @@ fn an_option_of_a_word_holds_the_word_in_some() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn an_option_of_a_type_with_no_size_is_still_a_variant() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -486,7 +489,7 @@ fn an_option_of_a_type_with_no_size_is_still_a_variant() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn an_option_of_an_option_holds_the_inner_variant() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -509,7 +512,7 @@ fn an_option_of_an_option_holds_the_inner_variant() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn one_type_asked_twice_is_one_variant() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -526,7 +529,7 @@ fn one_type_asked_twice_is_one_variant() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn a_vec_is_its_address_its_length_and_its_capacity() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -562,7 +565,7 @@ fn a_vec_is_its_address_its_length_and_its_capacity() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn a_tuple_is_its_fields_in_order() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -583,7 +586,7 @@ fn a_tuple_is_its_fields_in_order() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn a_node_holds_the_address_of_a_node() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -607,7 +610,7 @@ fn a_node_holds_the_address_of_a_node() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn a_record_of_records_is_laid_out_nested() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -630,7 +633,7 @@ fn a_record_of_records_is_laid_out_nested() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn a_field_whose_type_mentions_an_earlier_field_has_its_leaves() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -653,7 +656,7 @@ fn a_field_whose_type_mentions_an_earlier_field_has_its_leaves() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn a_number_and_a_list_hold_themselves() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -683,7 +686,7 @@ fn a_number_and_a_list_hold_themselves() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn a_type_stuck_on_an_erased_value_has_no_layout() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -708,7 +711,7 @@ fn a_type_stuck_on_an_erased_value_has_no_layout() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn a_type_that_a_field_binds_has_no_layout() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -724,7 +727,7 @@ fn a_type_that_a_field_binds_has_no_layout() {
 /// binder and result of every `extern`: none gives an internal error, and
 /// the ones with no layout are `Nat` and `List`, which hold themselves.
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn every_type_and_every_extern_of_the_library_is_laid_out() {
     with_library("", |lib| {
         let mut table = Leaves::new();
@@ -821,7 +824,7 @@ fn every_type_and_every_extern_of_the_library_is_laid_out() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn a_box_of_a_box_of_a_word_is_one_word() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -832,7 +835,7 @@ fn a_box_of_a_box_of_a_word_is_one_word() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn a_field_of_a_family_type_is_erased() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -845,7 +848,7 @@ fn a_field_of_a_family_type_is_erased() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn a_type_field_no_runtime_field_mentions_changes_nothing() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -863,7 +866,7 @@ fn a_type_field_no_runtime_field_mentions_changes_nothing() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn an_option_of_a_record_that_holds_an_open_option_is_laid_out() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -891,7 +894,7 @@ fn an_option_of_a_record_that_holds_an_open_option_is_laid_out() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn two_decisions_of_different_propositions_are_one_variant() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -906,7 +909,7 @@ fn two_decisions_of_different_propositions_are_one_variant() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn the_result_of_half_u64_is_keyed_and_laid_out() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -934,7 +937,7 @@ fn the_result_of_half_u64_is_keyed_and_laid_out() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn a_type_that_holds_itself_at_a_larger_type_has_no_layout() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -949,7 +952,7 @@ fn a_type_that_holds_itself_at_a_larger_type_has_no_layout() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn a_type_that_shrinks_to_an_end_is_laid_out() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -964,7 +967,7 @@ fn a_type_that_shrinks_to_an_end_is_laid_out() {
 }
 
 #[test]
-#[ignore = "waits for the layouts of cells"]
+#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
 fn an_extern_type_the_backend_does_not_know_has_no_layout() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -976,4 +979,478 @@ fn an_extern_type_the_backend_does_not_know_has_no_layout() {
             )))
         );
     });
+}
+
+// ---- memory types on terms built by hand ------------------------------------
+//
+// The library above needs the elaborator to know places, lends and arrays.
+// These tests build the core terms of `lang.md` 2.10 and 4.6 by hand, on the
+// fixture of `lus_core::testing::Memory`, and ask the same table about them.
+
+/// How many variables the scope of every memory test has. By level: `a` and
+/// `b` of type `Place`, the cell `x: u64`, `p: Ptr(u64, heap, .Whole, a)`,
+/// `n: Nat` and `count: u64`.
+const SCOPE: u32 = 6;
+
+/// The index, at the depth of the scope, of the variable at this level.
+fn at(level: u32) -> u32 {
+    SCOPE - 1 - level
+}
+
+/// The memory fixture with what the tests add to it: `Option`, two closed
+/// identities, and `nat`, which reads a `u64` as a `Nat`.
+struct Cells {
+    m: Memory,
+    option: TypeConId,
+    first: GlobalId,
+    second: GlobalId,
+    nat: GlobalId,
+}
+
+impl Cells {
+    fn new() -> Cells {
+        let mut m = Memory::new();
+        // Option = type (T: Type) { None; Some(value: T); };
+        let sort = m.b.sort();
+        let t = m.b.erased("T", sort);
+        let option = m.b.declare_type("Option", &[t], &[]);
+        m.b.declare_ctor(option, "None", &[], &[]);
+        let value_ty = m.b.var(0);
+        let value = m.b.binder(Mark::Many, "value", value_ty);
+        m.b.declare_ctor(option, "Some", &[value], &[]);
+        let place = m.place_ty;
+        let first = m.b.declare("first", place);
+        let place = m.place_ty;
+        let second = m.b.declare("second", place);
+        // nat: function (x: u64) -> Nat, which reduces on a literal.
+        let u64_ty = m.u64_ty;
+        let x = m.b.binder(Mark::Many, "x", u64_ty);
+        let nat_ty = m.nat_ty;
+        let nat_fn_ty = m.b.pi(&[x], nat_ty);
+        let nat = m.b.declare("nat", nat_fn_ty);
+        m.b.signature.builtins_mut().nat_of_u64 = Some(nat);
+        Cells {
+            m,
+            option,
+            first,
+            second,
+            nat,
+        }
+    }
+
+    /// The variable at this level of the scope.
+    fn var(&mut self, level: u32) -> TermId {
+        self.m.b.var(at(level))
+    }
+
+    /// `Ptr(elem, heap, .Whole, alloc)`.
+    fn ptr_to(&mut self, elem: TermId, alloc: TermId) -> TermId {
+        let heap = self.m.heap;
+        self.m.ptr_of(elem, heap, alloc)
+    }
+
+    /// `Option(elem)`.
+    fn option_of(&mut self, elem: TermId) -> TermId {
+        let head = self.m.b.type_con(self.option);
+        self.m.b.app(head, &[elem])
+    }
+
+    /// `nat(word)`.
+    fn nat_of(&mut self, word: TermId) -> TermId {
+        let head = self.m.b.global(self.nat);
+        self.m.b.app(head, &[word])
+    }
+
+    /// The core of the fixture, ready to be asked, and the values of these
+    /// terms in the scope.
+    fn run(mut self, terms: &[TermId]) -> (Asked, Vec<Value>) {
+        let levels = self.m.b.level_graph();
+        let cx = self.m.b.take_cx();
+        let scope = Env::empty().extend((0..SCOPE).map(|level| Value::var(Lvl(level))));
+        let values = terms
+            .iter()
+            .map(|term| eval(&cx, &scope, *term).expect("the term evaluates"))
+            .collect();
+        let asked = Asked {
+            cells: self,
+            cx,
+            levels,
+            table: Leaves::new(),
+        };
+        (asked, values)
+    }
+}
+
+/// The core of a memory test and the table it asks.
+struct Asked {
+    cells: Cells,
+    cx: Cx,
+    levels: LevelGraph,
+    table: Leaves,
+}
+
+impl Asked {
+    fn leaves(&mut self, ty: &Value) -> Result<Vec<Ty>, LeafError> {
+        let Asked {
+            cells,
+            cx,
+            levels,
+            table,
+        } = self;
+        table.leaves_of(cx, levels, &|name| cells.m.b.text(name), Lvl(SCOPE), ty)
+    }
+
+    fn lay(&mut self, ty: &Value) -> Result<Lay, LeafError> {
+        let Asked {
+            cells,
+            cx,
+            levels,
+            table,
+        } = self;
+        table.lay_of(cx, levels, &|name| cells.m.b.text(name), Lvl(SCOPE), ty)
+    }
+
+    fn index(&mut self, ty: &Value, field: u32) -> Option<u32> {
+        let Asked {
+            cells,
+            cx,
+            levels,
+            table,
+        } = self;
+        let names = |name| cells.m.b.text(name);
+        table
+            .field_index(cx, levels, &names, Lvl(SCOPE), ty, field)
+            .expect("the record has a layout")
+    }
+
+    fn key(&mut self, ty: &Value) -> TypeKey {
+        self.table
+            .keys_mut()
+            .key(&mut self.cx, &mut self.levels, Lvl(SCOPE), ty)
+            .expect("a key")
+    }
+
+    /// The variant of a type of one leaf.
+    fn variant(&mut self, ty: &Value) -> VariantDef {
+        let leaf = one(self.leaves(ty));
+        variant(&self.table, leaf)
+    }
+}
+
+#[test]
+fn a_pointer_is_one_address_whatever_its_allocation_and_its_pointee() {
+    let mut c = Cells::new();
+    let u64_ty = c.m.u64_ty;
+    let a = c.var(0);
+    let to_word = c.ptr_to(u64_ty, a);
+    let n = c.var(4);
+    let open = c.m.b.array(u64_ty, n);
+    let a = c.var(0);
+    let to_open = c.ptr_to(open, a);
+    let str_ty = c.m.b.global(c.m.str_type);
+    let first = c.m.b.global(c.first);
+    let to_text = c.ptr_to(str_ty, first);
+    let (mut run, values) = c.run(&[to_word, to_open, to_text]);
+    for value in &values {
+        assert_eq!(run.leaves(value), Ok(vec![Ty::Ptr]));
+        assert_eq!(run.lay(value), Ok(Lay::Leaf(Ty::Ptr)));
+    }
+    assert!(run.table.builder().program().layouts.is_empty());
+}
+
+#[test]
+fn two_pointers_of_two_allocations_are_one_key() {
+    let mut c = Cells::new();
+    let u64_ty = c.m.u64_ty;
+    let (a, b) = (c.var(0), c.var(1));
+    let by_a = c.ptr_to(u64_ty, a);
+    let by_b = c.ptr_to(u64_ty, b);
+    // Two closed identities are folded as well: no layout reads one.
+    let (first, second) = (c.m.b.global(c.first), c.m.b.global(c.second));
+    let by_first = c.ptr_to(u64_ty, first);
+    let by_second = c.ptr_to(u64_ty, second);
+    let first = c.m.b.global(c.first);
+    let inner = c.ptr_to(u64_ty, first);
+    let maybe_first = c.option_of(inner);
+    let second = c.m.b.global(c.second);
+    let inner = c.ptr_to(u64_ty, second);
+    let maybe_second = c.option_of(inner);
+    let terms = [by_a, by_b, by_first, by_second, maybe_first, maybe_second];
+    let (mut run, v) = c.run(&terms);
+    let keys: Vec<TypeKey> = v[..4].iter().map(|value| run.key(value)).collect();
+    assert!(keys.iter().all(|key| *key == keys[0]), "{keys:?}");
+    // So an instance at either is one instance, and an option of either is
+    // one variant.
+    assert_eq!(run.key(&v[4]), run.key(&v[5]));
+    assert_eq!(one(run.leaves(&v[4])), one(run.leaves(&v[5])));
+    assert_eq!(run.table.builder().program().variants.len(), 1);
+}
+
+#[test]
+fn two_lends_of_two_cells_are_one_key() {
+    let mut c = Cells::new();
+    let u64_ty = c.m.u64_ty;
+    let x = c.m.b.cell(at(2));
+    let of_x = c.m.b.ref_ty(u64_ty, x);
+    let p = c.m.b.cell(at(3));
+    let pointee = c.m.b.val_place(p);
+    let of_pointee = c.m.b.ref_ty(u64_ty, pointee);
+    let a = c.m.b.abstract_place(at(0));
+    let mut_a = c.m.b.mut_ty(u64_ty, a);
+    let x = c.m.b.cell(at(2));
+    let mut_x = c.m.b.mut_ty(u64_ty, x);
+    let (mut run, v) = c.run(&[of_x, of_pointee, mut_a, mut_x]);
+    assert_eq!(run.key(&v[0]), run.key(&v[1]));
+    assert_eq!(run.key(&v[2]), run.key(&v[3]));
+    assert_ne!(run.key(&v[0]), run.key(&v[2]));
+}
+
+#[test]
+fn a_lend_is_one_address_and_nothing_for_a_token() {
+    let mut c = Cells::new();
+    let u64_ty = c.m.u64_ty;
+    let heap_ty = c.m.heap_ty;
+    let x = c.m.b.cell(at(2));
+    let reader = c.m.b.ref_ty(u64_ty, x);
+    let x = c.m.b.cell(at(2));
+    let writer = c.m.b.mut_ty(u64_ty, x);
+    let a = c.m.b.abstract_place(at(0));
+    let token_reader = c.m.b.ref_ty(heap_ty, a);
+    let a = c.m.b.abstract_place(at(0));
+    let token_writer = c.m.b.mut_ty(heap_ty, a);
+    // A lend of an array reads nothing of its length.
+    let n = c.var(4);
+    let open = c.m.b.array(u64_ty, n);
+    let a = c.m.b.abstract_place(at(0));
+    let open_reader = c.m.b.ref_ty(open, a);
+    let terms = [reader, writer, token_reader, token_writer, open_reader];
+    let (mut run, v) = c.run(&terms);
+    for value in [&v[0], &v[1], &v[4]] {
+        assert_eq!(run.leaves(value), Ok(vec![Ty::Ptr]));
+        assert_eq!(run.lay(value), Ok(Lay::Leaf(Ty::Ptr)));
+    }
+    for token in [&v[2], &v[3]] {
+        assert_eq!(run.leaves(token), Ok(Vec::new()));
+        assert_eq!(run.lay(token), Err(LeafError::NoLayout(NoLayout::NoSize)));
+    }
+}
+
+#[test]
+fn a_string_is_held_behind_a_lend_and_has_no_layout_bare() {
+    let mut c = Cells::new();
+    let str_ty = c.m.b.global(c.m.str_type);
+    let a = c.m.b.abstract_place(at(0));
+    let text = c.m.b.ref_ty(str_ty, a);
+    let bare = c.m.b.global(c.m.str_type);
+    let (mut run, v) = c.run(&[text, bare]);
+    assert_eq!(run.leaves(&v[0]), Ok(vec![Ty::Ptr]));
+    assert_eq!(run.lay(&v[0]), Ok(Lay::Leaf(Ty::Ptr)));
+    assert_eq!(
+        run.leaves(&v[1]),
+        Err(LeafError::NoLayout(NoLayout::NoSize))
+    );
+    assert_eq!(run.lay(&v[1]), Err(LeafError::NoLayout(NoLayout::NoSize)));
+}
+
+#[test]
+fn an_array_is_its_element_once_per_element() {
+    let mut c = Cells::new();
+    let u64_ty = c.m.u64_ty;
+    let heap_ty = c.m.heap_ty;
+    let three = c.m.b.nat_lit(3);
+    let words = c.m.b.array(u64_ty, three);
+    let two = c.m.b.nat_lit(2);
+    let pair = c.m.b.array(u64_ty, two);
+    let two = c.m.b.nat_lit(2);
+    let square = c.m.b.array(pair, two);
+    // `nat(4)` of a literal is closed.
+    let four_word = c.m.b.u64_lit(4);
+    let four = c.nat_of(four_word);
+    let a = c.var(0);
+    let to_word = c.ptr_to(u64_ty, a);
+    let pointers = c.m.b.array(to_word, four);
+    let zero = c.m.b.nat_lit(0);
+    let empty = c.m.b.array(u64_ty, zero);
+    let four = c.m.b.nat_lit(4);
+    let tokens = c.m.b.array(heap_ty, four);
+    let (mut run, v) = c.run(&[words, square, pointers, empty, tokens]);
+    assert_eq!(run.leaves(&v[0]), Ok(vec![Ty::I64; 3]));
+    assert_eq!(run.lay(&v[0]), Ok(Lay::array(Lay::Leaf(Ty::I64), 3)));
+    assert_eq!(run.leaves(&v[1]), Ok(vec![Ty::I64; 4]));
+    assert_eq!(
+        run.lay(&v[1]),
+        Ok(Lay::array(Lay::array(Lay::Leaf(Ty::I64), 2), 2))
+    );
+    assert_eq!(run.leaves(&v[2]), Ok(vec![Ty::Ptr; 4]));
+    assert_eq!(run.lay(&v[2]), Ok(Lay::array(Lay::Leaf(Ty::Ptr), 4)));
+    // `[u64; 0]` holds no leaf and still has a layout: zero words.
+    assert_eq!(run.leaves(&v[3]), Ok(Vec::new()));
+    assert_eq!(run.lay(&v[3]), Ok(Lay::array(Lay::Leaf(Ty::I64), 0)));
+    // An array of a type with no size has none (`lang.md` 3.3).
+    assert_eq!(run.leaves(&v[4]), Ok(Vec::new()));
+    assert_eq!(run.lay(&v[4]), Err(LeafError::NoLayout(NoLayout::NoSize)));
+    assert!(run.table.builder().program().layouts.is_empty());
+}
+
+#[test]
+fn an_array_whose_length_runs_has_no_layout_at_a_local_or_in_a_record() {
+    let mut c = Cells::new();
+    let u64_ty = c.m.u64_ty;
+    let count = c.var(5);
+    let length = c.nat_of(count);
+    let running = c.m.b.array(u64_ty, length);
+    let n = c.var(4);
+    let open = c.m.b.array(u64_ty, n);
+    // (len: u64, buf: [u64; n]), an entry of a tuple.
+    let len = c.m.b.binder(Mark::Many, "len", u64_ty);
+    let n = c.m.b.var(at(4) + 1);
+    let field = c.m.b.array(u64_ty, n);
+    let buf = c.m.b.binder(Mark::Many, "buf", field);
+    let record = c.m.b.tuple_ty(&[len, buf]);
+    let (mut run, v) = c.run(&[running, open, record]);
+    for value in &v {
+        let leaves = run.leaves(value);
+        assert!(
+            matches!(leaves, Err(LeafError::NoLayout(NoLayout::StuckOnErased(_)))),
+            "{leaves:?}"
+        );
+        let lay = run.lay(value);
+        assert!(
+            matches!(lay, Err(LeafError::NoLayout(NoLayout::StuckOnErased(_)))),
+            "{lay:?}"
+        );
+    }
+    // The answer names the length as it was written.
+    let Err(LeafError::NoLayout(NoLayout::StuckOnErased(length))) = run.leaves(&v[0]) else {
+        panic!("the array has a layout");
+    };
+    let written = run.cells.m.b.print_in(&run.cx, length);
+    assert!(written.starts_with("nat("), "{written}");
+}
+
+#[test]
+fn a_record_holds_an_array_in_place() {
+    let mut c = Cells::new();
+    let u64_ty = c.m.u64_ty;
+    let len = c.m.b.binder(Mark::Many, "len", u64_ty);
+    let four = c.m.b.nat_lit(4);
+    let field = c.m.b.array(u64_ty, four);
+    let buf = c.m.b.binder(Mark::Many, "buf", field);
+    let record = c.m.b.tuple_ty(&[len, buf]);
+    // An array far longer than a list of values still has a layout.
+    let million = c.m.b.nat_lit(1_000_000);
+    let big = c.m.b.array(u64_ty, million);
+    let len = c.m.b.binder(Mark::Many, "len", u64_ty);
+    let million = c.m.b.nat_lit(1_000_000);
+    let field = c.m.b.array(u64_ty, million);
+    let buf = c.m.b.binder(Mark::Many, "buf", field);
+    let big_record = c.m.b.tuple_ty(&[len, buf]);
+    let (mut run, v) = c.run(&[record, big, big_record]);
+    assert_eq!(run.leaves(&v[0]), Ok(vec![Ty::I64; 5]));
+    let Ok(Lay::Struct(id)) = run.lay(&v[0]) else {
+        panic!("a word and an array are a struct in memory");
+    };
+    let layout = run
+        .table
+        .builder()
+        .program()
+        .layout(id)
+        .cloned()
+        .expect("the struct");
+    assert_eq!(
+        layout.fields,
+        vec![Lay::Leaf(Ty::I64), Lay::array(Lay::Leaf(Ty::I64), 4)]
+    );
+    assert_eq!(run.index(&v[0], 1), Some(1));
+    assert_eq!(run.leaves(&v[1]), Err(LeafError::TooDeep));
+    assert_eq!(
+        run.lay(&v[1]),
+        Ok(Lay::array(Lay::Leaf(Ty::I64), 1_000_000))
+    );
+    assert_eq!(run.leaves(&v[2]), Err(LeafError::TooDeep));
+    assert!(matches!(run.lay(&v[2]), Ok(Lay::Struct(_))));
+    assert_eq!(run.index(&v[2], 1), Some(1));
+    assert_eq!(verify(run.table.builder().program()), Ok(()));
+}
+
+#[test]
+fn an_option_of_one_address_is_a_niche() {
+    let mut c = Cells::new();
+    let u64_ty = c.m.u64_ty;
+    let a = c.var(0);
+    let to_word = c.ptr_to(u64_ty, a);
+    let of_pointer = c.option_of(to_word);
+    // Option((p: Ptr(u64, heap, .Whole, a), empty: 0 Cell(u64))): the fact
+    // is erased, and the one runtime leaf is the address.
+    let a = c.var(0);
+    let to_word = c.ptr_to(u64_ty, a);
+    let p = c.m.b.binder(Mark::Many, "p", to_word);
+    let content = c.m.cell_of(u64_ty);
+    let empty = c.m.b.erased("empty", content);
+    let with_fact = c.m.b.tuple_ty(&[p, empty]);
+    let of_pair = c.option_of(with_fact);
+    let x = c.m.b.cell(at(2));
+    let reader = c.m.b.ref_ty(u64_ty, x);
+    let of_reader = c.option_of(reader);
+    let of_word = c.option_of(u64_ty);
+    let (mut run, v) = c.run(&[of_pointer, of_pair, of_reader, of_word]);
+    for value in &v[..3] {
+        let def = run.variant(value);
+        assert_eq!(
+            ctors(&def),
+            vec![
+                ("None".to_string(), vec![]),
+                ("Some".to_string(), vec![Ty::Ptr]),
+            ]
+        );
+        assert_eq!(def.niche(), Some(1));
+    }
+    // The three are one variant: it is made of the same leaves.
+    assert_eq!(run.table.builder().program().variants.len(), 1);
+    assert_eq!(run.variant(&v[3]).niche(), None);
+    let program = run.table.builder().program().clone();
+    assert_eq!(verify(&program), Ok(()));
+    let layouts = Layouts::new(&program, Target::X8664Linux).expect("the program is laid out");
+    let niche = layouts
+        .of_variant(VariantId::new(0))
+        .expect("the niche is laid out");
+    assert_eq!((niche.size, niche.niche), (8, Some(1)));
+}
+
+#[test]
+fn a_runtime_field_that_lends_a_type_of_its_record_has_no_layout() {
+    let mut c = Cells::new();
+    // (T: Type, r: ref T): the address is there, but what `T` is, is not.
+    let sort = c.m.b.sort();
+    let t = c.m.b.erased("T", sort);
+    let t_var = c.m.b.var(0);
+    let a = c.m.b.abstract_place(at(0) + 1);
+    let lent = c.m.b.ref_ty(t_var, a);
+    let r = c.m.b.binder(Mark::Many, "r", lent);
+    let record = c.m.b.tuple_ty(&[t, r]);
+    let (mut run, v) = c.run(&[record]);
+    assert_eq!(
+        run.leaves(&v[0]),
+        Err(LeafError::NoLayout(NoLayout::TypeInAField))
+    );
+}
+
+#[test]
+fn a_type_that_waits_on_the_content_of_a_cell_has_no_layout() {
+    let mut c = Cells::new();
+    // match p.val { .Uninit => u64, .Init(v) => u64 }: `p` has no twin here,
+    // so its content is an erased value nothing is known of.
+    let p = c.m.b.cell(at(3));
+    let content = c.m.b.val(p);
+    let motive = c.m.b.sort();
+    let (uninit, init, cell) = (c.m.uninit, c.m.init, c.m.cell);
+    let u64_ty = c.m.u64_ty;
+    let arms = [(uninit, u64_ty), (init, u64_ty)];
+    let chosen = c.m.b.match_on(content, cell, motive, &arms);
+    let (mut run, v) = c.run(&[chosen]);
+    let found = run.leaves(&v[0]);
+    assert!(
+        matches!(found, Err(LeafError::NoLayout(NoLayout::StuckOnErased(_)))),
+        "{found:?}"
+    );
 }

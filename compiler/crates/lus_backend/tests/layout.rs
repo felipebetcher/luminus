@@ -316,6 +316,53 @@ fn a_struct_may_hold_a_variant_leaf() {
     assert_eq!(cell.size_align(), SizeAlign::new(24, 8));
 }
 
+/// The memory shapes of `lang.md` 5: an option of one address, and records
+/// that hold arrays in place.
+const MEMORY: &str = r#"variant niche OptionPtr { some(ptr); none; }
+variant niche Found { none; some(ptr); }
+layout Boxed = struct { i64, OptionPtr }
+layout Row = struct { i64, [i64; 3] }
+layout Grid = struct { ptr, [[i64; 3]; 2], i64 }
+layout Rows = struct { [Row; 2] }
+"#;
+
+#[test]
+fn an_option_of_one_address_is_one_word_with_null_for_the_other() {
+    let program = read(MEMORY);
+    for target in [Target::Arm64Apple, Target::X8664Linux] {
+        let found = layouts(&program, target);
+        for (name, holds) in [("OptionPtr", 0), ("Found", 1)] {
+            let niche = variant_layout(&program, &found, name);
+            assert_eq!(niche.size_align(), SizeAlign::new(8, 8), "{name}");
+            assert_eq!(niche.niche, Some(holds), "{name}");
+            assert_eq!(niche.payload_offset, 0, "{name}");
+        }
+        // A struct holds it as the word it is.
+        let boxed = struct_named(&program, &found, "Boxed");
+        assert_eq!(boxed.offsets, vec![0, 8]);
+        assert_eq!(boxed.size_align(), SizeAlign::new(16, 8));
+    }
+}
+
+#[test]
+fn an_array_in_a_struct_is_its_elements_in_a_row() {
+    let program = read(MEMORY);
+    let found = layouts(&program, Target::X8664Linux);
+    let row = struct_named(&program, &found, "Row");
+    assert_eq!(row.offsets, vec![0, 8]);
+    assert_eq!(row.size_align(), SizeAlign::new(32, 8));
+    let grid = struct_named(&program, &found, "Grid");
+    assert_eq!(grid.offsets, vec![0, 8, 56]);
+    assert_eq!(grid.size_align(), SizeAlign::new(64, 8));
+    let rows = struct_named(&program, &found, "Rows");
+    assert_eq!(rows.offsets, vec![0]);
+    assert_eq!(rows.size_align(), SizeAlign::new(64, 8));
+    assert_eq!(
+        found.of_lay(Lay::array(Lay::Leaf(Ty::I64), 0)),
+        Some(SizeAlign::new(0, 8))
+    );
+}
+
 #[test]
 fn both_targets_agree_while_every_scalar_is_a_word() {
     let program = read(PROGRAM);
