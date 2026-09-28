@@ -921,8 +921,28 @@ fn a_branch_that_index_unification_rules_out_is_malformed() {
 
 #[test]
 fn a_branch_that_index_unification_cannot_settle_is_malformed() {
-    // match v { vnil => 0; } on v: Vect(T, add(a, b)): the equation is open.
-    let mut p = Prelude::new(true);
+    // match v { vnil => 0; } on v: Vect(T, add(a, b)): the equation is open,
+    // and the branch owes it as a hypothesis, which it does not have.
+    let (mut run, term) = stuck_on_vect(true);
+    assert_eq!(run.try_enter(term, 0).err(), Some(CoreError::Malformed));
+}
+
+#[test]
+fn a_branch_of_a_program_with_no_eq_owes_no_hypothesis() {
+    // The same `match` where the program has no `Eq`: no hypothesis can be
+    // stated, so the branch owes none and opens with its equation left open.
+    let (mut run, term) = stuck_on_vect(false);
+    let entered = run.enter(term, 0, &[]);
+    assert!(entered.hypotheses.is_empty());
+    assert_eq!(entered.scrutinee, None);
+    run.leave(entered);
+}
+
+/// `match v { vnil => 0; }` with no hypothesis on the branch, under
+/// `[T, a, b, v]` with `v: Vect(T, add(a, b))`, in a prelude with or without
+/// `Eq`.
+fn stuck_on_vect(eq: bool) -> (Run, TermId) {
+    let mut p = if eq { with_eq().p } else { Prelude::new(true) };
     let vect = declare_vect(&mut p);
     let nat_ty = p.nat_ty;
     let sort = p.b.sort();
@@ -943,7 +963,7 @@ fn a_branch_that_index_unification_cannot_settle_is_malformed() {
     run.bind("a", nat_ty);
     run.bind("b", nat_ty);
     run.bind("v", v_ty);
-    assert_eq!(run.try_enter(term, 0).err(), Some(CoreError::Malformed));
+    (run, term)
 }
 
 #[test]
@@ -990,6 +1010,266 @@ fn a_branch_that_index_unification_cannot_settle_opens_with_its_hypothesis() {
     let h_use = run.at(h);
     assert_eq!(run.type_text(h_use), "Eq(Nat, add(a, b), 0)");
     run.leave(entered);
+}
+
+/// `Two = type (i: Nat, j: Nat) { mk(k: Nat): Two(succ(k), zero) }` and
+/// `match x { mk(k) with hypotheses => 0 }` on `x: Two(add(a, b), c)` under
+/// `[a, b, c, x]`: the first equation is open and the second, `c = zero`,
+/// has two sides of one type. Each hypothesis is made under
+/// `[a, b, c, x, k]` and the ones before it. Whether the branch opens.
+fn two_indices_open(make: impl FnOnce(&mut WithEq) -> Vec<Binder>) -> Result<(), CoreError> {
+    let mut w = with_eq();
+    let nat_ty = w.p.nat_ty;
+    let i = w.p.b.written(Written::None, "i", nat_ty);
+    let j = w.p.b.written(Written::None, "j", nat_ty);
+    let two = w.p.b.declare_type("Two", &[], &[i, j]);
+    let k = w.p.b.written(Written::None, "k", nat_ty);
+    let k_in_result = w.p.b.var(0);
+    let succ_k = w.p.successor(k_in_result);
+    let zero = w.p.b.ctor(w.p.zero);
+    let mk = w.p.b.declare_ctor(two, "mk", &[k], &[succ_k, zero]);
+    // Under [a, b, c]: `a` is index 2, `b` index 1, `c` index 0.
+    let a = w.p.b.var(2);
+    let b = w.p.b.var(1);
+    let sum = w.p.call(w.p.add, &[a, b]);
+    let c = w.p.b.var(0);
+    let head = w.p.b.type_con(two);
+    let x_ty = w.p.b.app(head, &[sum, c]);
+    let hypotheses = make(&mut w);
+    let scrutinee = w.p.b.var(0);
+    let body = w.p.b.nat_lit(0);
+    let term = w.p.b.match_on(scrutinee, two, nat_ty, &[(mk, body)]);
+    let term = w.p.b.with_hypotheses(term, 0, &hypotheses);
+    let mut run = Run::of(w.p);
+    run.bind("a", nat_ty);
+    run.bind("b", nat_ty);
+    run.bind("c", nat_ty);
+    run.bind("x", x_ty);
+    let entered = run.try_enter(term, 0)?;
+    assert_eq!(entered.scrutinee, None);
+    run.leave(entered);
+    Ok(())
+}
+
+/// `Eq(Nat, add(a, b), succ(k))` under `[a, b, c, x, k]` and `above` more
+/// binders.
+fn sum_is_succ_k(w: &mut WithEq, above: u32) -> TermId {
+    let nat_ty = w.p.nat_ty;
+    let a = w.p.b.var(above + 4);
+    let b = w.p.b.var(above + 3);
+    let sum = w.p.call(w.p.add, &[a, b]);
+    let k = w.p.b.var(above);
+    let succ_k = w.p.successor(k);
+    w.eq_of(nat_ty, sum, succ_k)
+}
+
+/// `Eq(Nat, c, zero)` under `[a, b, c, x, k]` and `above` more binders.
+fn c_is_zero(w: &mut WithEq, above: u32) -> TermId {
+    let nat_ty = w.p.nat_ty;
+    let c = w.p.b.var(above + 2);
+    let zero = w.p.b.ctor(w.p.zero);
+    w.eq_of(nat_ty, c, zero)
+}
+
+#[test]
+fn a_stuck_branch_owes_the_open_equation_and_every_one_after_it() {
+    // Both, in order.
+    assert_eq!(
+        two_indices_open(|w| {
+            let first = sum_is_succ_k(w, 0);
+            let second = c_is_zero(w, 1);
+            vec![w.p.b.erased("h", first), w.p.b.erased("k", second)]
+        }),
+        Ok(())
+    );
+    // The first alone leaves one out.
+    assert_eq!(
+        two_indices_open(|w| {
+            let first = sum_is_succ_k(w, 0);
+            vec![w.p.b.erased("h", first)]
+        }),
+        Err(CoreError::Malformed)
+    );
+    // In the other order.
+    assert_eq!(
+        two_indices_open(|w| {
+            let second = c_is_zero(w, 0);
+            let first = sum_is_succ_k(w, 1);
+            vec![w.p.b.erased("k", second), w.p.b.erased("h", first)]
+        }),
+        Err(CoreError::Malformed)
+    );
+    // The open one with its sides the other way round: the scrutinee is not
+    // refined there, so the two are not the same.
+    assert_eq!(
+        two_indices_open(|w| {
+            let nat_ty = w.p.nat_ty;
+            let k = w.p.b.var(0);
+            let succ_k = w.p.successor(k);
+            let a = w.p.b.var(4);
+            let b = w.p.b.var(3);
+            let sum = w.p.call(w.p.add, &[a, b]);
+            let first = w.eq_of(nat_ty, succ_k, sum);
+            let second = c_is_zero(w, 1);
+            vec![w.p.b.erased("h", first), w.p.b.erased("k", second)]
+        }),
+        Err(CoreError::Malformed)
+    );
+    // None at all.
+    assert_eq!(two_indices_open(|_| Vec::new()), Err(CoreError::Malformed));
+}
+
+/// `Tag = type (n: Nat) { tag(k: Nat): Tag(succ(k)) }`, `Pair = type (n: Nat,
+/// t: Tag(n)) { mk(m: Nat): Pair(succ(m), tag(m)) }` and `match x { mk(m)
+/// with hypotheses => 0 }` on `x: Pair(add(a, b), t)` with
+/// `t: Tag(add(a, b))`, under `[a, b, t, x]`. Each hypothesis is made under
+/// `[a, b, t, x, m]` and the ones before it. Whether the branch opens.
+fn dependent_indices_open(make: impl FnOnce(&mut WithEq) -> Vec<Binder>) -> Result<(), CoreError> {
+    let mut w = with_eq();
+    let nat_ty = w.p.nat_ty;
+    let n = w.p.b.written(Written::None, "n", nat_ty);
+    let tag = w.p.b.declare_type("Tag", &[], &[n]);
+    let k = w.p.b.written(Written::None, "k", nat_ty);
+    let k_in_result = w.p.b.var(0);
+    let succ_k = w.p.successor(k_in_result);
+    let tag_ctor = w.p.b.declare_ctor(tag, "tag", &[k], &[succ_k]);
+    let n_again = w.p.b.written(Written::None, "n", nat_ty);
+    let tag_head = w.p.b.type_con(tag);
+    let n_in_t = w.p.b.var(0);
+    let t_ty = w.p.b.app(tag_head, &[n_in_t]);
+    let t = w.p.b.written(Written::None, "t", t_ty);
+    let pair = w.p.b.declare_type("Pair", &[], &[n_again, t]);
+    let m = w.p.b.written(Written::None, "m", nat_ty);
+    let m_in_n = w.p.b.var(0);
+    let succ_m = w.p.successor(m_in_n);
+    let m_in_t = w.p.b.var(0);
+    let tag_head = w.p.b.ctor(tag_ctor);
+    let tag_m = w.p.b.app(tag_head, &[m_in_t]);
+    let mk = w.p.b.declare_ctor(pair, "mk", &[m], &[succ_m, tag_m]);
+    // Under [a, b]: `t: Tag(add(a, b))`.
+    let a = w.p.b.var(1);
+    let b = w.p.b.var(0);
+    let sum = w.p.call(w.p.add, &[a, b]);
+    let head = w.p.b.type_con(tag);
+    let t_ty = w.p.b.app(head, &[sum]);
+    // Under [a, b, t]: `x: Pair(add(a, b), t)`.
+    let a = w.p.b.var(2);
+    let b = w.p.b.var(1);
+    let sum = w.p.call(w.p.add, &[a, b]);
+    let t_var = w.p.b.var(0);
+    let head = w.p.b.type_con(pair);
+    let x_ty = w.p.b.app(head, &[sum, t_var]);
+    let hypotheses = make(&mut w);
+    let scrutinee = w.p.b.var(0);
+    let body = w.p.b.nat_lit(0);
+    let term = w.p.b.match_on(scrutinee, pair, nat_ty, &[(mk, body)]);
+    let term = w.p.b.with_hypotheses(term, 0, &hypotheses);
+    let mut run = Run::of(w.p);
+    run.bind("a", nat_ty);
+    run.bind("b", nat_ty);
+    run.bind("t", t_ty);
+    run.bind("x", x_ty);
+    let entered = run.try_enter(term, 0)?;
+    run.leave(entered);
+    Ok(())
+}
+
+#[test]
+fn a_later_equation_of_two_types_is_dropped_with_every_one_after_it() {
+    // `t = tag(m)` equates a `Tag(add(a, b))` with a `Tag(succ(m))`, so the
+    // branch owes `Eq(Nat, add(a, b), succ(m))` alone (`lang.md` 2.6).
+    let first = |w: &mut WithEq| {
+        let nat_ty = w.p.nat_ty;
+        let a = w.p.b.var(4);
+        let b = w.p.b.var(3);
+        let sum = w.p.call(w.p.add, &[a, b]);
+        let m = w.p.b.var(0);
+        let succ_m = w.p.successor(m);
+        w.eq_of(nat_ty, sum, succ_m)
+    };
+    assert_eq!(
+        dependent_indices_open(|w| {
+            let ty = first(w);
+            vec![w.p.b.erased("h", ty)]
+        }),
+        Ok(())
+    );
+    // Any second hypothesis is one too many.
+    assert_eq!(
+        dependent_indices_open(|w| {
+            let ty = first(w);
+            let nat_ty = w.p.nat_ty;
+            let m = w.p.b.var(1);
+            let m_again = w.p.b.var(1);
+            let second = w.eq_of(nat_ty, m, m_again);
+            vec![w.p.b.erased("h", ty), w.p.b.erased("k", second)]
+        }),
+        Err(CoreError::Malformed)
+    );
+    // None at all.
+    assert_eq!(
+        dependent_indices_open(|_| Vec::new()),
+        Err(CoreError::Malformed)
+    );
+}
+
+/// `match v { (len, data) with hypotheses => 0 }` on `v: (len: Nat, data:
+/// Vect(Nat, len))`, each hypothesis made under `[v, len, data]` and the ones
+/// before it, given the tuple type. Whether the branch opens.
+fn tuple_opens(make: impl FnOnce(&mut WithEq, TermId) -> Vec<Binder>) -> Result<(), CoreError> {
+    let mut w = with_eq();
+    let vect = declare_vect(&mut w.p);
+    let tuple_ty = vector_tuple(&mut w.p, &vect);
+    let nat_ty = w.p.nat_ty;
+    let hypotheses = make(&mut w, tuple_ty);
+    let scrutinee = w.p.b.var(0);
+    let body = w.p.b.nat_lit(0);
+    let arms = [Arm {
+        ctor: None,
+        names: &["len", "data"],
+        body,
+    }];
+    let term =
+        w.p.b
+            .match_full(scrutinee, None, "scrutinee", nat_ty, &arms, None);
+    let term = w.p.b.with_hypotheses(term, 0, &hypotheses);
+    let mut run = Run::of(w.p);
+    run.bind("v", tuple_ty);
+    let entered = run.try_enter(term, 0)?;
+    run.leave(entered);
+    Ok(())
+}
+
+#[test]
+fn a_tuple_branch_owes_the_eq_of_its_tuple() {
+    // `Eq((len: Nat, data: Vect(Nat, len)), v, (len, data))`.
+    let right = |w: &mut WithEq, tuple_ty: TermId| {
+        let v = w.p.b.var(2);
+        let len = w.p.b.var(1);
+        let data = w.p.b.var(0);
+        let tuple = w.p.b.tuple(tuple_ty, &[len, data]);
+        w.eq_of(tuple_ty, v, tuple)
+    };
+    assert_eq!(
+        tuple_opens(|w, tuple_ty| {
+            let ty = right(w, tuple_ty);
+            vec![w.p.b.erased("h", ty)]
+        }),
+        Ok(())
+    );
+    // None at all.
+    assert_eq!(tuple_opens(|_, _| Vec::new()), Err(CoreError::Malformed));
+    // An `Eq` of one of its fields.
+    assert_eq!(
+        tuple_opens(|w, _| {
+            let nat_ty = w.p.nat_ty;
+            let len = w.p.b.var(1);
+            let zero = w.p.b.ctor(w.p.zero);
+            let ty = w.eq_of(nat_ty, len, zero);
+            vec![w.p.b.erased("h", ty)]
+        }),
+        Err(CoreError::Malformed)
+    );
 }
 
 #[test]
@@ -1253,50 +1533,109 @@ impl WithEq {
 fn a_hypothesis_is_bound_after_the_fields_at_its_eq() {
     let mut w = with_eq();
     let nat_ty = w.p.nat_ty;
-    // `h: Eq(Nat, n, succ(m))` under [n, m], and a second one that names
-    // the first: `k: Eq(Eq(Nat, n, succ(m)), h, h)` under [n, m, h].
+    // `h: Eq(Nat, n, succ(m))` under [n, m]: the one hypothesis the branch
+    // of `succ` owes (`lang.md` 2.6).
     let h_ty = w.n_is_succ_m(0);
     let h = w.p.b.erased("h", h_ty);
-    let of = w.n_is_succ_m(1);
-    let h_again = w.p.b.var(0);
-    let h_once_more = w.p.b.var(0);
-    let k_ty = w.eq_of(of, h_again, h_once_more);
-    let k = w.p.b.erased("k", k_ty);
     // The body is `h` itself, where the motive asks for its `Eq`.
-    let body = w.p.b.var(1);
+    let body = w.p.b.var(0);
     let zero_body = w.p.b.nat_lit(0);
     let motive = w.n_is_succ_m(0);
-    let term = w.on_n(motive, Some(zero_body), body, &[h, k]);
+    let term = w.on_n(motive, Some(zero_body), body, &[h]);
 
     let mut run = Run::of(w.p);
     run.bind("n", nat_ty);
-    let entered = run.enter(term, 1, &["m", "h", "k"]);
+    let entered = run.enter(term, 1, &["m", "h"]);
     assert_eq!(entered.fields.len(), 1);
-    assert_eq!(entered.hypotheses.len(), 2);
-    let (Some(&(m, _)), Some(&h), Some(&k)) = (
-        entered.fields.first(),
-        entered.hypotheses.first(),
-        entered.hypotheses.get(1),
-    ) else {
+    assert_eq!(entered.hypotheses.len(), 1);
+    let (Some(&(m, _)), Some(&h)) = (entered.fields.first(), entered.hypotheses.first()) else {
         panic!("the branch lost a binder");
     };
-    // The hypotheses stand right after the fields, in order.
+    // The hypothesis stands right after the fields.
     assert_eq!(h.0, m.0 + 1);
-    assert_eq!(k.0, m.0 + 2);
-    // Each is a variable: it has no definition, and nothing runs it.
+    // It is a variable: it has no definition, and nothing runs it.
     assert!(run.locals.definition(h).is_none());
-    assert!(run.locals.definition(k).is_none());
     let h_use = run.at(h);
     assert_eq!(run.type_text(h_use), "Eq(Nat, n, succ(m))");
-    let k_use = run.at(k);
-    assert_eq!(run.type_text(k_use), "Eq(Eq(Nat, n, succ(m)), h, h)");
-    // The body is typed under both.
+    // The body is typed under it.
     assert_eq!(
         run.type_text_under_defs(body_of(&run, term, 1)),
         "Eq(Nat, succ(m), succ(m))"
     );
     run.leave(entered);
     assert_eq!(run.locals.len(), 1);
+}
+
+/// Whether the branch of `succ` in `match n { zero => 0, succ(m) => m }`
+/// under `[n]` opens with these hypotheses, each made under `[n, m]` and the
+/// ones before it.
+fn succ_branch_opens(make: impl FnOnce(&mut WithEq) -> Vec<Binder>) -> Result<(), CoreError> {
+    let mut w = with_eq();
+    let nat_ty = w.p.nat_ty;
+    let hypotheses = make(&mut w);
+    let body = w.p.b.var(u32::try_from(hypotheses.len()).unwrap_or(0));
+    let zero_body = w.p.b.nat_lit(0);
+    let term = w.on_n(nat_ty, Some(zero_body), body, &hypotheses);
+    let mut run = Run::of(w.p);
+    run.bind("n", nat_ty);
+    let (locals, defs) = (run.locals.len(), run.cx.def_count());
+    let entered = run.try_enter(term, 1);
+    if let Ok(entered) = entered {
+        run.leave(entered);
+        return Ok(());
+    }
+    // Nothing is left pushed on the error path.
+    assert_eq!(run.locals.len(), locals);
+    assert_eq!(run.cx.def_count(), defs);
+    entered.map(|_| ())
+}
+
+#[test]
+fn a_solved_branch_owes_exactly_the_eq_of_its_constructor() {
+    // `Eq(Nat, n, succ(m))` is what the branch owes.
+    assert_eq!(
+        succ_branch_opens(|w| {
+            let ty = w.n_is_succ_m(0);
+            vec![w.p.b.erased("h", ty)]
+        }),
+        Ok(())
+    );
+    // None at all, when the program has an `Eq`.
+    assert_eq!(succ_branch_opens(|_| Vec::new()), Err(CoreError::Malformed));
+    // The same one twice.
+    assert_eq!(
+        succ_branch_opens(|w| {
+            let one = w.n_is_succ_m(0);
+            let two = w.n_is_succ_m(1);
+            vec![w.p.b.erased("h", one), w.p.b.erased("k", two)]
+        }),
+        Err(CoreError::Malformed)
+    );
+    // The name the branch refines on its left side: `n` is `succ(m)` there,
+    // so the two read the same.
+    assert_eq!(
+        succ_branch_opens(|w| {
+            let nat_ty = w.p.nat_ty;
+            let m = w.p.b.var(0);
+            let succ_m = w.p.successor(m);
+            let m_again = w.p.b.var(0);
+            let succ_again = w.p.successor(m_again);
+            let ty = w.eq_of(nat_ty, succ_m, succ_again);
+            vec![w.p.b.erased("h", ty)]
+        }),
+        Ok(())
+    );
+    // Another constructor on its right side.
+    assert_eq!(
+        succ_branch_opens(|w| {
+            let nat_ty = w.p.nat_ty;
+            let n = w.p.b.var(1);
+            let zero = w.p.b.ctor(w.p.zero);
+            let ty = w.eq_of(nat_ty, n, zero);
+            vec![w.p.b.erased("h", ty)]
+        }),
+        Err(CoreError::Malformed)
+    );
 }
 
 /// The body of the branch at `at` of a `match`.

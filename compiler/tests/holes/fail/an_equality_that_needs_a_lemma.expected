@@ -6,5 +6,5 @@ error[LUS3002]: an equality hole fails: this hole has to prove `append(items, Ni
    = left: append(items, Nil)
    = right: items
    = hypotheses: 
-   = difference: at = the whole type, left = match items { Nil with (_: 0 Eq(items, Nil)) => Nil, Cons(head, tail) with (_: 0 Eq(items, Cons(head, tail))) => Cons(head, append(tail, Nil)), }, right = items
+   = difference: at = the whole type, left = match items { .Nil { Nil } .Cons(head, tail) { Cons(head, append(tail, Nil)) } }, right = items
 1 error

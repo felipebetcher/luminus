@@ -1,0 +1,17 @@
+// Two tuples of one length give an equation for each pair of fields, as two
+// applications of one constructor do (lang.md 2.6). The first pair,
+// `add(a, b) = .Succ(k)`, is stuck, and the second, `c = 0`, comes after it:
+// both are hypotheses of the branch, and the hole reads them (lang.md 3.1).
+
+Span = type (ends: (low: Nat, high: Nat)) {
+    Wide(k: Nat): Self((.Succ(k), 0)),
+};
+
+below = function (a: Nat, b: Nat, c: Nat, span: Span((add(a, b), c))) -> Nat {
+    match span {
+        .Wide(k) {
+            fact: Lt(c, add(a, b)) = _;
+            k
+        }
+    }
+};

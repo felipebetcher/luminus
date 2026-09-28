@@ -1704,7 +1704,9 @@ fn main_over_a_pack(bare: &mut Bare, branch: TermId) -> GlobalId {
 /// The same, and with `knowing` the branch has the hypothesis `h: Eq(Pack,
 /// pk, .Pack(P, proof, n))` after its fields (`lang.md` 2.6), so `branch`
 /// stands under [world, pk, P, proof, n, h]. `Eq` is declared either way,
-/// so both programs have the same signature.
+/// so both programs have the same signature; it is the `Eq` hypotheses are
+/// stated with only when `knowing`, since a branch owes its hypothesis
+/// wherever one can be stated.
 fn main_over_a_pack_knowing(bare: &mut Bare, branch: TermId, knowing: bool) -> GlobalId {
     let any = bare.b.sort();
     let a = bare.b.written(Written::None, "A", any);
@@ -1716,7 +1718,9 @@ fn main_over_a_pack_knowing(bare: &mut Bare, branch: TermId, knowing: bool) -> G
         .b
         .declare_type_of("Eq", &[a, left, right], &[], Some(Class::Zero));
     bare.b.declare_ctor(eq, "Refl", &[], &[]);
-    bare.b.signature.builtins_mut().eq = Some(eq);
+    if knowing {
+        bare.b.signature.builtins_mut().eq = Some(eq);
+    }
     let (proof_ty, mk) = bare.proof();
     let pack = bare.b.declare_type("Pack", &[], &[]);
     let zero = bare.b.sort_of(SortClass::Zero);

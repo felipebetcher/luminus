@@ -36,7 +36,7 @@
 use std::cell::{Cell, RefCell};
 
 use lus_core::arith::certificate::{Certificate, check};
-use lus_core::arith::translate::{Kind, NotInFragment, Translated, translate};
+use lus_core::arith::translate::{Kind, NotInFragment, Translated, translate, translate_empty};
 use lus_core::check::nosize::{NoSize, SizeReason, covers, is_hypothesis, no_size};
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert};
@@ -164,7 +164,30 @@ pub struct Decide<'a> {
     found: &'a mut Vec<FoundHole>,
     texts: &'a [String],
     base: u32,
+    /// For each binder of the hole being decided, the text of the fact it
+    /// holds when the program cannot name it: how its report writes it.
+    by_origin: RefCell<Vec<Option<String>>>,
 }
+
+/// The name a binding the checker made carries, which prints as `_`.
+const NO_NAME: Name = Name(0);
+
+/// A name that stands, in one print, for the `at`th text written in place of
+/// a binder with no name. The names count down from the last one, which no
+/// run reaches.
+fn made_name(at: usize) -> Name {
+    Name(u32::MAX - u32::try_from(at).unwrap_or(u32::MAX))
+}
+
+/// Which text of one print a name from [`made_name`] stands for.
+fn made_index(name: Name) -> Option<usize> {
+    let at = u32::MAX - name.0;
+    // A real name is far below the ones a print makes.
+    (at < MAX_MADE_NAMES).then_some(at as usize)
+}
+
+/// How many binders with no name one print writes by their origin.
+const MAX_MADE_NAMES: u32 = 1 << 16;
 
 impl<'a> Decide<'a> {
     /// A solver over the places the `_` of the source were written. It writes
@@ -182,6 +205,7 @@ impl<'a> Decide<'a> {
             found,
             texts,
             base,
+            by_origin: RefCell::new(Vec::new()),
         }
     }
 }
@@ -231,6 +255,9 @@ impl HoleSolver for Decide<'_> {
             }
         }
         let made = self.run(cx, levels, closed, &parts, mine);
+        // What the binders of this hole are written as says nothing of the
+        // next one.
+        self.by_origin.borrow_mut().clear();
         cx.truncate_defs(held);
         let (decided, hole) = made?;
         let solved = match decided {
@@ -403,6 +430,7 @@ impl Decide<'_> {
         site: Option<&HoleSite>,
     ) -> Result<(Option<Value>, FoundHole), CoreError> {
         let scope = self.scope(cx, parts, site)?;
+        *self.by_origin.borrow_mut() = self.origins(cx, parts, site);
         let goal = self.show_at(cx, scope.arity, &parts.names, &scope.written)?;
         let hypotheses = self.shown_facts(cx, &scope)?;
         let mut hole = FoundHole {
@@ -448,6 +476,33 @@ impl Decide<'_> {
                 Ok((None, hole))
             }
         }
+    }
+
+    /// For each binder of the metavariable, the text its fact is listed by
+    /// when the program cannot name it: a field matched by `_` or left out,
+    /// the fact of a statement (`lang.md` 3.1). A term that mentions such a
+    /// binder writes it so, and never as a `_` the reader cannot tell apart.
+    fn origins(&self, cx: &Cx, parts: &Parts, site: Option<&HoleSite>) -> Vec<Option<String>> {
+        let arity = parts.names.len();
+        let mut found = vec![None; arity];
+        let Some(site) = site else {
+            return found;
+        };
+        for hypothesis in &site.hypotheses {
+            let Some(Term::Var(ix)) = cx.store().term(hypothesis.term) else {
+                continue;
+            };
+            let Some(position) = arity.checked_sub((ix.0 as usize).saturating_add(1)) else {
+                continue;
+            };
+            if parts.names.get(position) != Some(&NO_NAME) {
+                continue;
+            }
+            if let Some(slot) = found.get_mut(position) {
+                *slot = Some(hypothesis.text.clone());
+            }
+        }
+        found
     }
 
     /// The scope of a goal: the binders of the metavariable, then those of the
@@ -1583,14 +1638,32 @@ impl Decide<'_> {
         Ok(text)
     }
 
-    /// One term as an error writes it.
+    /// One term as an error writes it: in the grammar of the source
+    /// (`lang.md` 2.1), with a binder the program cannot name written as the
+    /// hypothesis it holds is listed, by where it comes from (`lang.md` 3.1).
     fn print(&self, cx: &Cx, names: &[Name], term: TermId) -> String {
         let options = PrintOptions {
             meta_base: Some(self.base),
+            surface: true,
             ..PrintOptions::default()
         };
-        let text = |name: Name| self.text_of(name);
-        print_open_term(cx.store(), cx.signature(), &text, names, term, options)
+        let by_origin = self.by_origin.borrow();
+        let mut made: Vec<String> = Vec::new();
+        let mut shown = Vec::with_capacity(names.len());
+        for (position, name) in names.iter().enumerate() {
+            match by_origin.get(position).and_then(Option::as_ref) {
+                Some(origin) if *name == NO_NAME => {
+                    shown.push(made_name(made.len()));
+                    made.push(origin.clone());
+                }
+                _ => shown.push(*name),
+            }
+        }
+        let text = |name: Name| match made_index(name).and_then(|at| made.get(at)) {
+            Some(origin) => origin.clone(),
+            None => self.text_of(name),
+        };
+        print_open_term(cx.store(), cx.signature(), &text, &shown, term, options)
     }
 
     /// The text of a name the run made.
@@ -2538,30 +2611,46 @@ pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
     }
 }
 
-/// True when a forced type is `Empty`: a type former with no argument and no
-/// constructor. What a hole of it decides is that the hypotheses contradict
-/// each other (`lang.md` 3.1). The type is known by its shape, as the kernel
-/// knows it, and not by a name.
+/// True when a forced type is the prelude's `Empty`, the one goal form of
+/// `lang.md` 3.1 with no atom: what a hole of it decides is that the
+/// hypotheses contradict each other. Another type with no constructor is no
+/// goal form.
 pub(crate) fn is_empty_type(cx: &Cx, forced: &Value) -> bool {
     match forced {
-        Value::TypeCon(id, args) => {
-            args.is_empty()
-                && cx
-                    .signature()
-                    .type_con(*id)
-                    .is_some_and(|decl| decl.ctors.is_empty())
-        }
+        Value::TypeCon(id, args) => args.is_empty() && prelude_empty(cx) == Some(*id),
         _ => false,
     }
 }
 
+/// The prelude's `Empty`, read off the prelude's `Not`, which the checker
+/// knows by name: `Not(P)` is `function (proof: P) -> Empty` (`lang.md`
+/// 3.1). `None` while the prelude has not defined `Not`.
+fn prelude_empty(cx: &Cx) -> Option<TypeConId> {
+    let not = cx.signature().builtins().not?;
+    let body = cx.signature().global(not)?.body?;
+    let store = cx.store();
+    let Term::Lam(_, gives) = store.term(body)? else {
+        return None;
+    };
+    let Term::Pi(_, mut result, _) = store.term(gives)? else {
+        return None;
+    };
+    // `Empty` is written by the name the prelude binds the type to, a
+    // definition whose body is the type former.
+    for _ in 0..MAX_TELESCOPES {
+        match store.term(result)? {
+            Term::TypeCon(id) => return Some(id),
+            Term::Global(id) => result = cx.signature().global(id)?.body?,
+            _ => return None,
+        }
+    }
+    None
+}
+
 /// The problem of a goal of 3.1 under `facts`, as `translate` reads it. The
 /// goal `Empty` has nothing to negate, and its problem is the hypotheses
-/// alone (`lang.md` 3.1). `translate` always states a negated goal, so it is
-/// given `Eq(Nat, 0, 1)`: its negation is the difference `0 - 1 != 0`, the
-/// last one the reading states, which holds of every number and is taken out
-/// again. The problem left is the facts of the hypotheses and the bound of
-/// each atom, numbered as the kernel numbers the problem of `Empty`.
+/// alone (`lang.md` 3.1), numbered as the kernel numbers the problem of
+/// `Empty`.
 fn translate_goal(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -2570,31 +2659,10 @@ fn translate_goal(
     facts: &[(TermId, Value)],
 ) -> Result<Result<Translated, NotInFragment>, CoreError> {
     let forced = force_at_with(cx, goal.clone(), 0, Unfolding::Yes)?;
-    if !is_empty_type(cx, &forced) {
-        return translate(cx, levels, depth, goal, facts);
+    if is_empty_type(cx, &forced) {
+        return Ok(Ok(translate_empty(cx, levels, depth, facts)?));
     }
-    let builtins = *cx.signature().builtins();
-    let (Some(eq), Some(nat)) = (builtins.eq, builtins.nat) else {
-        return Ok(Err(NotInFragment::Goal(
-            "the program has no `Eq` over `Nat` to read hypotheses with".to_owned(),
-        )));
-    };
-    let nat = Value::TypeCon(nat, Vec::new().into());
-    let zero = Value::Nat(BigUint::from(0u32));
-    let one = Value::Nat(BigUint::from(1u32));
-    let stand_in = Value::TypeCon(eq, vec![nat, zero, one].into());
-    let mut translated = match translate(cx, levels, depth, &stand_in, facts)? {
-        Ok(found) => found,
-        Err(why) => return Ok(Err(why)),
-    };
-    let last = translated.problem.differ.pop();
-    let from = translated.differ_from.pop();
-    let is_stand_in =
-        last.is_some_and(|term| term.terms.is_empty() && term.constant == (-1).into());
-    if !is_stand_in || from != Some(None) {
-        return Err(CoreError::Malformed);
-    }
-    Ok(Ok(translated))
+    translate(cx, levels, depth, goal, facts)
 }
 
 /// The kind of a goal whose head is an inductive type.

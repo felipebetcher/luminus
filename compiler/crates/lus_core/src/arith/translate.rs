@@ -94,23 +94,32 @@ pub fn translate(
     let mut run = Translation::new(cx, levels, depth);
     // The hypotheses come first so that the facts of the problem are read in
     // the order the scope was written, and the negated goal is what is left.
-    for (at, (_, ty)) in hypotheses.iter().enumerate() {
-        let at = u32::try_from(at).map_err(|_| CoreError::TooDeep)?;
-        let Some(read) = run.read_prop(cx, ty)? else {
-            // `lang.md` 3.1 names the hypotheses a hole reads; a local of any
-            // other type says nothing about numbers and is passed over.
-            continue;
-        };
-        run.from = Some(at);
-        run.assert(cx, &read)?;
-    }
-    run.from = None;
+    run.read_hypotheses(cx, hypotheses)?;
     let Some(read) = run.read_prop(cx, goal)? else {
         return Ok(Err(NotInFragment::Goal(why_not(cx, &run.builtins, goal)?)));
     };
     run.assert(cx, &read.negated())?;
     run.bound_every_nat()?;
     Ok(Ok(run.finish()?))
+}
+
+/// The hypotheses in scope as a problem whose refutation proves the goal
+/// `Empty`. `Empty` has no atom and nothing to negate, so the problem is the
+/// hypotheses alone and the bound of each atom, and a certificate of it says
+/// that they contradict each other (`lang.md` 3.1).
+///
+/// Everything else is as [`translate`] reads it, so the facts are numbered as
+/// they would be under any goal, without the facts of a negated one.
+pub fn translate_empty(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    hypotheses: &[(TermId, Value)],
+) -> Result<Translated, CoreError> {
+    let mut run = Translation::new(cx, levels, depth);
+    run.read_hypotheses(cx, hypotheses)?;
+    run.bound_every_nat()?;
+    run.finish()
 }
 
 // ---- propositions -----------------------------------------------------------
@@ -246,6 +255,28 @@ impl<'a> Translation<'a> {
             facts: self.from_each,
             differ_from: self.differ_from,
         })
+    }
+
+    /// States every hypothesis of a goal form, in the order of the scope, each
+    /// fact marked with the hypothesis it came from.
+    fn read_hypotheses(
+        &mut self,
+        cx: &mut Cx,
+        hypotheses: &[(TermId, Value)],
+    ) -> Result<(), CoreError> {
+        for (at, (_, ty)) in hypotheses.iter().enumerate() {
+            let at = u32::try_from(at).map_err(|_| CoreError::TooDeep)?;
+            let Some(read) = self.read_prop(cx, ty)? else {
+                // `lang.md` 3.1 names the hypotheses a hole reads; a local of
+                // any other type says nothing about numbers and is passed
+                // over.
+                continue;
+            };
+            self.from = Some(at);
+            self.assert(cx, &read)?;
+        }
+        self.from = None;
+        Ok(())
     }
 
     /// The proposition a type states, or `None` when it is not of a goal form.
@@ -693,4 +724,26 @@ fn minus(left: &Linear, right: &Linear) -> Linear {
 /// `term + by`.
 fn shifted(term: &Linear, by: i64) -> Linear {
     term.add(&Linear::constant(BigInt::from(by)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_under_hypotheses_of_no_goal_form_is_a_problem_of_no_fact() {
+        // `Empty` states nothing of its own, and a hypothesis of no goal form
+        // states nothing either (`lang.md` 3.1).
+        let mut cx = Cx::default();
+        let mut levels = LevelGraph::new();
+        let hypotheses = [(TermId::new(0), Value::U64(1))];
+        let translated = translate_empty(&mut cx, &mut levels, Lvl(0), &hypotheses);
+        let Ok(translated) = translated else {
+            panic!("the reading failed: {translated:?}");
+        };
+        assert_eq!(translated.problem.unknowns, 0);
+        assert!(translated.problem.facts.is_empty());
+        assert!(translated.problem.differ.is_empty());
+        assert!(translated.facts.is_empty());
+    }
 }

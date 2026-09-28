@@ -1108,21 +1108,26 @@ enum Answer {
     No(Value, Value),
     /// An equation no rule settles, as the unifier held it (the constructor's
     /// side first), and then the equations the branch keeps as hypotheses:
-    /// that one and every one after it (`lang.md` 2.6). What the equations
-    /// before it solved is in force; these are not.
+    /// that one and every one after it, up to the first whose two sides have
+    /// two types (`lang.md` 2.6). What the equations before it solved is in
+    /// force; these are not.
     Open(Value, Value, Vec<OpenEquation>),
 }
 
 /// One equation of indices, as a branch whose unification stopped keeps it:
-/// `Eq(ty, scrutinee, ctor)`.
+/// `Eq(ty, scrutinee, ctor)`. Each side has its own type, read where its
+/// telescope puts it: once an equation stays open, a later one whose type
+/// mentions it can have two sides of two types (`lang.md` 2.6).
 #[derive(Clone)]
 struct OpenEquation {
     /// The side of the scrutinee's type.
     scrutinee: Value,
+    /// The type of that side.
+    scrutinee_ty: Value,
     /// The side of the constructor's result type.
     ctor: Value,
-    /// The type both sides have.
-    ty: Value,
+    /// The type of that side.
+    ctor_ty: Value,
 }
 
 /// Index unification between the constructor's result indices, under its
@@ -1163,17 +1168,23 @@ fn index_answer(
     let env = Env::empty()
         .extend(params.iter().cloned())
         .extend(fields.iter().cloned());
-    let mut type_env = Env::empty().extend(params.iter().cloned());
+    let mut scrutinee_env = Env::empty().extend(params.iter().cloned());
+    let mut ctor_env = scrutinee_env.clone();
     let mut queue: VecDeque<OpenEquation> = VecDeque::new();
     for ((term, index), binder) in written.iter().zip(indices.iter()).zip(&index_binders) {
-        // The type of an index is read at the indices of the scrutinee's
-        // type before it, where the telescope of the type former puts it.
-        let ty = ctx.eval_in(&type_env, binder.ty)?;
-        type_env = type_env.push(index.clone());
+        // The type of an index is read at the indices before it, where the
+        // telescope of the type former puts it: the scrutinee's side at the
+        // scrutinee's indices, the constructor's side at its own.
+        let ctor = ctx.eval_in(&env, *term)?;
+        let scrutinee_ty = ctx.eval_in(&scrutinee_env, binder.ty)?;
+        let ctor_ty = ctx.eval_in(&ctor_env, binder.ty)?;
+        scrutinee_env = scrutinee_env.push(index.clone());
+        ctor_env = ctor_env.push(ctor.clone());
         queue.push_back(OpenEquation {
             scrutinee: index.clone(),
-            ctor: ctx.eval_in(&env, *term)?,
-            ty,
+            scrutinee_ty,
+            ctor,
+            ctor_ty,
         });
     }
     let mut steps: u32 = 0;
@@ -1193,8 +1204,16 @@ fn index_answer(
             Indices::Yes(_) => {}
             Indices::No { left, right } => return Ok(Answer::No(left, right)),
             Indices::Open { left, right } => {
-                let mut kept = vec![equation];
-                kept.extend(queue);
+                let mut kept = Vec::with_capacity(queue.len().saturating_add(1));
+                for one in std::iter::once(equation).chain(queue) {
+                    // A hypothesis equates two values of one type: the first
+                    // equation whose sides have two types ends the list, with
+                    // every one after it (`lang.md` 2.6).
+                    if !same_type(ctx, origin, &one)? {
+                        break;
+                    }
+                    kept.push(one);
+                }
                 return Ok(Answer::Open(left, right, kept));
             }
         }
@@ -1203,9 +1222,11 @@ fn index_answer(
 }
 
 /// The equations of the fields when both sides of `equation` are one
-/// constructor applied to all its fields, each with the type of its field; a
-/// closed number counts as `zero` or `succ` (`lang.md` 2.6). `None` for
-/// anything else, which the unifier then reads whole.
+/// constructor applied to all its fields, or two tuples of one length, each
+/// side typed by its own telescope; a closed number counts as `succ` against
+/// that constructor (`lang.md` 2.6). The kernel splits the same pairs, so the
+/// equations a stuck branch keeps are the ones it reads. `None` for anything
+/// else, which the unifier then reads whole.
 fn same_constructor(ctx: &mut Ctx, equation: &OpenEquation) -> Elab<Option<Vec<OpenEquation>>> {
     let scrutinee = ctx.force(&equation.scrutinee)?;
     let other = ctx.force(&equation.ctor)?;
@@ -1231,16 +1252,63 @@ fn same_constructor(ctx: &mut Ctx, equation: &OpenEquation) -> Elab<Option<Vec<O
             if mine.len() != whole || theirs.len() != whole {
                 return Ok(None);
             }
-            let mut env = Env::empty().extend(mine.iter().take(params).cloned());
+            // Each side's fields are typed by its own parameters and its own
+            // fields before them.
+            let mut left_env = Env::empty().extend(mine.iter().take(params).cloned());
+            let mut right_env = Env::empty().extend(theirs.iter().take(params).cloned());
             let mut pairs = Vec::with_capacity(binders.len());
             let fields = mine.iter().skip(params).zip(theirs.iter().skip(params));
             for (binder, (left, right)) in binders.iter().zip(fields) {
-                let ty = ctx.eval_in(&env, binder.ty)?;
-                env = env.push(left.clone());
+                let scrutinee_ty = ctx.eval_in(&left_env, binder.ty)?;
+                let ctor_ty = ctx.eval_in(&right_env, binder.ty)?;
+                left_env = left_env.push(left.clone());
+                right_env = right_env.push(right.clone());
                 pairs.push(OpenEquation {
                     scrutinee: left.clone(),
+                    scrutinee_ty,
                     ctor: right.clone(),
-                    ty,
+                    ctor_ty,
+                });
+            }
+            Ok(Some(pairs))
+        }
+        // Two tuples of one length give an equation for each pair of fields,
+        // as two applications of one constructor do.
+        (Value::Tuple(_, mine), Value::Tuple(_, theirs)) if mine.len() == theirs.len() => {
+            let left_ty = ctx.force(&equation.scrutinee_ty)?;
+            let right_ty = ctx.force(&equation.ctor_ty)?;
+            let (Value::TupleTy(left_closure, _), Value::TupleTy(right_closure, _)) =
+                (&left_ty, &right_ty)
+            else {
+                return Ok(None);
+            };
+            let (Some(left_binders), Some(right_binders)) = (
+                ctx.cx().store().telescope(left_closure.telescope),
+                ctx.cx().store().telescope(right_closure.telescope),
+            ) else {
+                return Ok(None);
+            };
+            let left_binders = left_binders.to_vec();
+            let right_binders = right_binders.to_vec();
+            if left_binders.len() != mine.len() || right_binders.len() != theirs.len() {
+                return Ok(None);
+            }
+            let mut left_env = left_closure.env.clone();
+            let mut right_env = right_closure.env.clone();
+            let mut pairs = Vec::with_capacity(mine.len());
+            let binders = left_binders.iter().zip(&right_binders);
+            for ((left_binder, right_binder), (left, right)) in
+                binders.zip(mine.iter().zip(theirs.iter()))
+            {
+                let scrutinee_ty = ctx.eval_in(&left_env, left_binder.ty)?;
+                let ctor_ty = ctx.eval_in(&right_env, right_binder.ty)?;
+                left_env = left_env.push(left.clone());
+                right_env = right_env.push(right.clone());
+                pairs.push(OpenEquation {
+                    scrutinee: left.clone(),
+                    scrutinee_ty,
+                    ctor: right.clone(),
+                    ctor_ty,
                 });
             }
             Ok(Some(pairs))
@@ -1260,14 +1328,39 @@ fn same_constructor(ctx: &mut Ctx, equation: &OpenEquation) -> Elab<Option<Vec<O
             } else {
                 (inner.clone(), before)
             };
+            let ty = Value::TypeCon(nat, Rc::from(Vec::new()));
             Ok(Some(vec![OpenEquation {
                 scrutinee: left,
+                scrutinee_ty: ty.clone(),
                 ctor: right,
-                ty: Value::TypeCon(nat, Rc::from(Vec::new())),
+                ctor_ty: ty,
             }]))
         }
         _ => Ok(None),
     }
+}
+
+/// Whether the two sides of an equation have one type, by conversion, with
+/// nothing unknown solved by the question. An answer the checker cannot give
+/// counts as no, which ends the hypotheses there.
+fn same_type(ctx: &mut Ctx, origin: Origin, equation: &OpenEquation) -> Elab<bool> {
+    let at = ConvAt {
+        depth: ctx.depth(),
+        mode: ConvMode::Full,
+        origin,
+    };
+    let mut levels = std::mem::replace(ctx.levels_mut(), LevelGraph::new());
+    let answer = convert_at(
+        ctx.cx_mut(),
+        &mut levels,
+        at,
+        &equation.scrutinee_ty,
+        &equation.ctor_ty,
+        &mut NoSolving,
+        0,
+    );
+    *ctx.levels_mut() = levels;
+    Ok(answer.is_ok_and(|conv| conv.is_equal()))
 }
 
 /// Index unification needs the terms and the universe levels at once, and
@@ -1345,7 +1438,7 @@ fn branch(
                 let owed = kept
                     .into_iter()
                     .map(|equation| Owed {
-                        ty: equation.ty,
+                        ty: equation.scrutinee_ty,
                         left: equation.scrutinee,
                         right: equation.ctor,
                     })

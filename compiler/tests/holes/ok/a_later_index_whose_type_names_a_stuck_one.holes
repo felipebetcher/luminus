@@ -1,0 +1,4 @@
+hole compiler/tests/holes/ok/a_later_index_whose_type_names_a_stuck_one/main.lus:17:38
+  goal Lt(m, add(a, b))
+  hypothesis the hypothesis of the branch `.Mk(m = m)` at line 16: Eq(add(a, b), Succ(m))
+  decided

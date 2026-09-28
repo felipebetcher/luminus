@@ -1,0 +1,19 @@
+// A `match` on a recursive call: the call is bound with no name and its
+// value is taken apart (lang.md 2.6). The hole under the inner branch is
+// decided from arithmetic alone (lang.md 3.1), and the call stays a call on
+// a smaller argument (lang.md 2.8).
+
+g = function (n: Nat) -> Nat {
+    match n {
+        .Zero { 0 }
+        .Succ(k) {
+            match self(k) {
+                .Zero { 1 }
+                .Succ(j) {
+                    fact: Lt(j, add(j, 1)) = _;
+                    j
+                }
+            }
+        }
+    }
+};

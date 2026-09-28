@@ -1,0 +1,21 @@
+// The first index equation, `add(a, b) = .Succ(m)`, is stuck. The second
+// equates `t: Tag(add(a, b))` with `.T(m): Tag(.Succ(m))`, two values of two
+// types, so it is dropped (lang.md 2.6). The branch keeps the first as its
+// hypothesis, and the hole reads it (lang.md 3.1).
+
+Tag = type (n: Nat) {
+    T(k: Nat): Self(.Succ(k)),
+};
+
+Pair = type (n: Nat, t: Tag(n)) {
+    Mk(m: Nat): Self(.T(k = m), n = .Succ(m)),
+};
+
+f = function (a: Nat, b: Nat, t: Tag(add(a, b)), x: Pair(t, n = add(a, b))) -> Nat {
+    match x {
+        .Mk(m = m) {
+            fact: Lt(m, add(a, b)) = _;
+            m
+        }
+    }
+};

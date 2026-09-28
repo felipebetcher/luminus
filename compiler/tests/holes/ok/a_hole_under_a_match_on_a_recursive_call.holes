@@ -1,0 +1,5 @@
+hole compiler/tests/holes/ok/a_hole_under_a_match_on_a_recursive_call/main.lus:13:46
+  goal Lt(j, add(j, 1))
+  hypothesis the hypothesis of the branch `.Succ(k)` at line 9: Eq(Succ(k), Succ(k))
+  hypothesis the hypothesis of the branch `.Succ(j)` at line 12: Eq(g(k), Succ(j))
+  decided

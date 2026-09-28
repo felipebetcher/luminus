@@ -710,7 +710,7 @@ pub probe = function (a: Nat, b: Nat) -> u64 {{
         named.hypotheses(0),
         vec![
             "small: Le(a, b)".to_string(),
-            "the hypothesis of the branch `.Yes(proof = small)` at line 5: Eq(decide_le(), Yes)"
+            "the hypothesis of the branch `.Yes(proof = small)` at line 5: Eq(decide_le(a = a, b = b), Yes)"
                 .to_string(),
         ]
     );
@@ -729,7 +729,8 @@ pub probe = function (a: Nat, b: Nat) -> u64 {{
         nameless.hypotheses(0),
         vec![
             "the `proof` that `.Yes` leaves out at line 5: Le(a, b)".to_string(),
-            "the hypothesis of the branch `.Yes` at line 5: Eq(decide_le(), Yes)".to_string(),
+            "the hypothesis of the branch `.Yes` at line 5: Eq(decide_le(a = a, b = b), Yes)"
+                .to_string(),
         ]
     );
 }
@@ -755,7 +756,8 @@ pub use_it = function (a: Nat, b: Nat) -> u64 {{
         vec![
             "the `low` bound by `_` at line 5: Le(a, b)".to_string(),
             "high: Le(b, a)".to_string(),
-            "the hypothesis of the branch `(_, high)` at line 5: Eq(both(), (_'1, high))"
+            "the hypothesis of the branch `(_, high)` at line 5: \
+             Eq(both(a = a, b = b), (the `low` bound by `_` at line 5, high))"
                 .to_string(),
         ]
     );
@@ -1344,4 +1346,87 @@ claim = function (x: Nat, y: Nat) -> NoSize(U(x, y)) {
              (`lang.md` 3.3)"
         ]
     );
+}
+
+// ---- the hypotheses of a branch (lang.md 2.6) --------------------------------
+
+#[test]
+fn a_later_index_whose_sides_have_two_types_is_no_hypothesis() {
+    // `add(a, b)` against `.Succ(m)` is stuck, and `t: Tag(add(a, b))`
+    // against `.T(m): Tag(.Succ(m))` equates two values of two types: it is
+    // dropped, and the branch has the first equation alone (`lang.md` 2.6).
+    let out = run("\
+pub Tag = type (n: Nat) {
+    T(k: Nat): Self(.Succ(k)),
+};
+pub Pair = type (n: Nat, t: Tag(n)) {
+    Mk(m: Nat): Self(.T(k = m), n = .Succ(m)),
+};
+pub f = function (a: Nat, b: Nat, t: Tag(add(a, b)), x: Pair(t, n = add(a, b))) -> Nat {
+    match x {
+        .Mk(m = m) {
+            fact: Lt(m, add(a, b)) = _;
+            m
+        }
+    }
+};
+");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    assert_eq!(
+        out.hypotheses(0),
+        vec![
+            "the hypothesis of the branch `.Mk(m = m)` at line 9: Eq(add(a, b), Succ(m))"
+                .to_string()
+        ]
+    );
+}
+
+#[test]
+fn a_later_index_of_one_type_after_a_stuck_one_is_a_hypothesis_too() {
+    // `c` against `.Zero` comes after the stuck equation and its two sides
+    // are two `Nat`: it is kept, in order (`lang.md` 2.6).
+    let out = run("\
+pub Two = type (i: Nat, j: Nat) {
+    Mk(k: Nat): Self(.Succ(k), .Zero),
+};
+pub f = function (a: Nat, b: Nat, c: Nat, x: Two(add(a, b), c)) -> Nat {
+    match x {
+        .Mk(k = k) {
+            fact: Lt(c, add(a, b)) = _;
+            k
+        }
+    }
+};
+");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    assert_eq!(
+        out.hypotheses(0),
+        vec![
+            "the hypothesis of the branch `.Mk(k = k)` at line 6: Eq(add(a, b), Succ(k))"
+                .to_string(),
+            "the hypothesis of the branch `.Mk(k = k)` at line 6: Eq(c, 0)".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn a_type_with_no_constructor_is_no_goal_unless_it_is_the_prelude_s_empty() {
+    // `Empty` of the prelude is the goal form of `lang.md` 3.1; a type of the
+    // program's own with no constructor is not, and its hole is an unknown
+    // like any other.
+    let out = run("\
+pub Void = type { };
+pub extern lemma: function (a: Nat, proof: Void) -> u64;
+pub use_it = function (a: Nat) -> u64 {
+    lemma(a = a)
+};
+");
+    assert!(
+        out.holes.iter().all(|hole| !hole.is_decided()),
+        "{:?}",
+        out.goals()
+    );
+    assert_eq!(out.only().code.to_string(), "LUS2002", "{:#?}", out.shown());
 }

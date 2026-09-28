@@ -49,6 +49,12 @@ pub struct PrintOptions {
     /// when something before it in the run changes. `None`, which is the
     /// default, writes the number the metavariable really has.
     pub meta_base: Option<u32>,
+    /// Write what an error shows: a `match` in the grammar of `lang.md` 2.1,
+    /// a branch as `.C(fields) { body }` with no hypothesis, and a call that
+    /// would read as a call of no argument with the implicit arguments it
+    /// leaves out written by name. Off by default, where a branch shows its
+    /// hypotheses as `with (h: T, ...)`, which `lus dump core` wants.
+    pub surface: bool,
 }
 
 impl PrintOptions {
@@ -840,7 +846,36 @@ impl<'a> Printer<'a> {
             };
             shown.push(how);
         }
+        if self.options.surface {
+            self.write_left_out(fun, &slots, &mut shown);
+        }
         shown
+    }
+
+    /// In an error, a call of a function whose every argument is an implicit
+    /// one left out writes them by name: `decide_le(a = a, b = b)` and not
+    /// `decide_le()`, which says nothing of what it was called on. A
+    /// constructor or a type former written bare is left as it is.
+    fn write_left_out(&self, fun: TermId, slots: &[Slot], shown: &mut [Shown]) {
+        if matches!(self.store.term(fun), Some(Term::Ctor(_) | Term::TypeCon(_))) {
+            return;
+        }
+        let implicit = |position: usize| {
+            slots
+                .get(position)
+                .is_some_and(|slot| slot.role == Role::Implicit)
+        };
+        let all_left_out = !shown.is_empty()
+            && shown
+                .iter()
+                .enumerate()
+                .all(|(position, how)| *how == Shown::Hidden && implicit(position));
+        if !all_left_out {
+            return;
+        }
+        for (how, slot) in shown.iter_mut().zip(slots) {
+            *how = Shown::After(slot.name);
+        }
     }
 
     /// True when `text`, the argument of `slot`, is what its default gives
@@ -1101,6 +1136,10 @@ impl<'a> Printer<'a> {
             let _ = write!(self.out, "<match #{}>", id.index());
             return;
         };
+        if self.options.surface {
+            self.match_as_written(&data, depth);
+            return;
+        }
         self.out.push_str("match ");
         self.term(data.scrutinee, Place::Head, depth);
         if self.options.motives {
@@ -1137,6 +1176,95 @@ impl<'a> Printer<'a> {
         self.scope.push(Entry::plain(text, None));
         self.term(data.motive, Place::Top, depth);
         self.unbind(1);
+    }
+
+    /// A `match` as the source writes it (`lang.md` 2.1, 2.6): each branch a
+    /// pattern and a block, `.C(fields) { body }`, with no `=>` and no `,`,
+    /// and a catch-all as `_ { body }`. The hypotheses of a branch have no
+    /// name the program can write, so they are not written; the body still
+    /// stands under them, so they are brought into scope.
+    fn match_as_written(&mut self, data: &MatchData, depth: u32) {
+        self.out.push_str("match ");
+        self.term(data.scrutinee, Place::Head, depth);
+        self.out.push_str(" {");
+        let next = depth.saturating_add(1);
+        for branch in self.store.branches(data.branches).to_vec() {
+            self.out.push(' ');
+            let mut bound = self.pattern_as_written(&branch);
+            for binder in self
+                .store
+                .telescope(branch.hypotheses)
+                .unwrap_or(&[])
+                .to_vec()
+            {
+                let text = self.fresh(binder.name);
+                self.scope.push(Entry::plain(text, None));
+                bound = bound.saturating_add(1);
+            }
+            self.out.push_str(" { ");
+            self.term(branch.body, Place::Top, next);
+            self.out.push_str(" }");
+            self.unbind(bound);
+        }
+        if let Some(body) = data.default {
+            self.out.push_str(" _ { ");
+            self.term(body, Place::Top, next);
+            self.out.push_str(" }");
+        }
+        self.out.push_str(" }");
+    }
+
+    /// The pattern of a branch as the source writes it (`lang.md` 2.6): the
+    /// constructor with its dot, a named field bare when the branch binds it
+    /// to its own name and `name = x` when not, a positional field in its
+    /// place, an implicit one by name after them, and a bare `.C` when
+    /// nothing is written. A tuple is `(a, b)`. Every field is bound, in
+    /// declaration order, because the body is under all of them.
+    fn pattern_as_written(&mut self, branch: &BranchData) -> usize {
+        let written = self.store.names(branch.names).to_vec();
+        let fields = branch
+            .ctor
+            .and_then(|ctor| self.signature.ctor(ctor))
+            .map(|decl| decl.fields)
+            .and_then(|id| self.store.telescope(id))
+            .unwrap_or(&[])
+            .to_vec();
+        if let Some(ctor) = branch.ctor {
+            self.out.push('.');
+            self.ctor_name(ctor);
+        }
+        let count = fields.len().max(written.len());
+        let mut in_place = Vec::with_capacity(count);
+        let mut after = Vec::new();
+        for position in 0..count {
+            let binder = fields.get(position);
+            let name = written
+                .get(position)
+                .copied()
+                .or_else(|| binder.map(|b| b.name));
+            let text = match name {
+                Some(name) => self.fresh(name),
+                None => self.fresh_text("_field"),
+            };
+            let telescope = binder.and_then(|b| self.parameters_of(b.ty));
+            self.scope.push(Entry::plain(text.clone(), telescope));
+            let Some(binder) = binder else {
+                in_place.push(text);
+                continue;
+            };
+            let declared = (self.names)(binder.name);
+            match Slot::of(binder).role {
+                Role::Positional => in_place.push(text),
+                Role::Named | Role::Defaulted if text == declared => in_place.push(text),
+                Role::Named | Role::Defaulted => in_place.push(format!("{declared} = {text}")),
+                Role::Implicit => after.push(format!("{declared} = {text}")),
+            }
+        }
+        in_place.extend(after);
+        if !in_place.is_empty() || branch.ctor.is_none() {
+            let _ = write!(self.out, "({})", in_place.join(", "));
+        }
+        count
     }
 
     /// The pattern of a branch. Explicit fields come positionally and implicit

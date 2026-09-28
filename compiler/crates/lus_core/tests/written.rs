@@ -271,9 +271,22 @@ fn a_function_type_that_runs_prints_as_any_function_type() {
     assert_eq!(b.print(ty), "function () -> Type");
 }
 
-/// `match n { zero => 0, succ(m) with (h: Eq(m, m)) => m }` under `n`,
-/// where the second branch has one hypothesis.
+/// `match n { zero => 0, succ(m) with (h: Eq(Nat, n, succ(m))) => m }` under
+/// `n`, where the second branch has the hypothesis it owes (`lang.md` 2.6).
+/// `Eq` is declared here and made the builtin.
 fn with_hypothesis(p: &mut Prelude) -> TermId {
+    // Eq = type Eq(T: Type, left: T, right: T) { refl: Eq(T, left, left); };
+    let sort = p.b.sort();
+    let t_param = p.b.erased("T", sort);
+    let t_var = p.b.var(0);
+    let left = p.b.erased("left", t_var);
+    let t_again = p.b.var(1);
+    let right = p.b.erased("right", t_again);
+    let eq = p.b.declare_type("Eq", &[t_param, left], &[right]);
+    let left_in_result = p.b.var(0);
+    p.b.declare_ctor(eq, "refl", &[], &[left_in_result]);
+    p.b.signature.builtins_mut().eq = Some(eq);
+
     let scrutinee = p.b.var(0);
     let zero_body = p.b.nat_lit(0);
     // Under [n, m, h]: the body is `m`.
@@ -285,11 +298,12 @@ fn with_hypothesis(p: &mut Prelude) -> TermId {
         motive,
         &[(p.zero, zero_body), (p.succ, succ_body)],
     );
-    // Under [n, m]: h: Eq(Nat, m, m), with `Pair` standing in for `Eq`.
-    let pair = p.b.type_con(p.pair);
+    // Under [n, m]: `n` is index 1 and `m` is index 0.
+    let head = p.b.type_con(eq);
+    let n = p.b.var(1);
     let m = p.b.var(0);
-    let m_again = p.b.var(0);
-    let fact = p.b.app(pair, &[m, m_again]);
+    let succ_m = p.successor(m);
+    let fact = p.b.app(head, &[p.nat_ty, n, succ_m]);
     let h = p.b.erased("h", fact);
     p.b.with_hypotheses(term, 1, &[h])
 }
@@ -309,8 +323,52 @@ fn a_branch_prints_its_hypotheses_after_its_pattern() {
     );
     assert_eq!(
         text,
-        "match n { zero => 0, succ(pred) with (h: 0 Pair(pred, pred)) => pred, }"
+        "match n { zero => 0, succ(pred) with (h: 0 Eq(Nat, n, succ(pred))) => pred, }"
     );
+}
+
+#[test]
+fn a_match_in_an_error_prints_as_the_source_writes_it() {
+    // In an error a `match` is in the grammar of `lang.md` 2.1: a branch is a
+    // pattern with its dot and a block, with no `=>`, no `,` and no
+    // hypothesis, and a catch-all is `_ { body }`.
+    let mut p = Prelude::new(true);
+    let term = with_hypothesis(&mut p);
+    let n = p.b.name("n");
+    let surface = lus_core::print::PrintOptions {
+        surface: true,
+        ..lus_core::print::PrintOptions::default()
+    };
+    let text = lus_core::print::print_open_term(
+        &p.b.store,
+        &p.b.signature,
+        &|name| p.b.text(name),
+        &[n],
+        term,
+        surface,
+    );
+    assert_eq!(text, "match n { .zero { 0 } .succ(pred) { pred } }");
+
+    // A catch-all, and a branch that gives its positional field a name.
+    let scrutinee = p.b.var(0);
+    let field = p.b.var(0);
+    let other = p.b.nat_lit(1);
+    let arms = [lus_core::testing::Arm {
+        ctor: Some(p.succ),
+        names: &["m"],
+        body: field,
+    }];
+    let term =
+        p.b.match_full(scrutinee, Some(p.nat), "n", p.nat_ty, &arms, Some(other));
+    let text = lus_core::print::print_open_term(
+        &p.b.store,
+        &p.b.signature,
+        &|name| p.b.text(name),
+        &[n],
+        term,
+        surface,
+    );
+    assert_eq!(text, "match n { .succ(m) { m } _ { 1 } }");
 }
 
 #[test]
@@ -390,20 +448,21 @@ fn zonking_reaches_a_meta_in_a_hypothesis_and_in_a_default() {
 // ---- evaluation ------------------------------------------------------------------
 
 #[test]
-fn a_branch_with_hypotheses_is_not_taken_by_evaluation() {
-    // A constructor that reaches the branch settles its hypotheses, but no
-    // value stands for their proofs.
+fn a_branch_with_hypotheses_is_taken_by_evaluation() {
+    // A constructor that reaches the branch settles its hypothesis, and
+    // `refl` stands for its proof: `3` takes the branch of `succ` with `m`
+    // as `2`.
     let mut p = Prelude::new(true);
     let term = with_hypothesis(&mut p);
     let three = p.b.nat_lit(3);
     let zero = p.b.nat_lit(0);
     let cx = p.b.take_cx();
-    let taken = eval(
+    let taken = ok(eval(
         &cx,
         &Env::empty().push(ok(eval(&cx, &Env::empty(), three))),
         term,
-    );
-    assert_eq!(taken.err(), Some(CoreError::Malformed));
+    ));
+    assert!(matches!(taken, Value::Nat(value) if value == 2u32.into()));
     // The branch with none is taken as before.
     let taken = ok(eval(
         &cx,

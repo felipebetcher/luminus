@@ -1,0 +1,5 @@
+hole compiler/tests/holes/ok/a_tuple_index_against_a_tuple_index/main.lus:13:38
+  goal Lt(c, add(a, b))
+  hypothesis the hypothesis of the branch `.Wide(k)` at line 12: Eq(add(a, b), Succ(k))
+  hypothesis the hypothesis of the branch `.Wide(k)` at line 12: Eq(c, 0)
+  decided
