@@ -1,6 +1,7 @@
 //! What the core knows about top-level things. The elaborator
 //! fills it as it goes; evaluation only reads it.
 
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use crate::class::ClassFormula;
@@ -305,6 +306,9 @@ pub struct Signature {
     /// the type or the body of a global, or the builtins empties every one: a
     /// formula reads all of those through the types of its fields.
     formulas: Vec<OnceLock<ClassFormula>>,
+    /// The top-level definitions written `0 T`: ghost constants, erased
+    /// whatever the class of `T`, with no place in code (`lang.md` 1.2).
+    ghosts: BTreeSet<GlobalId>,
 }
 
 impl Signature {
@@ -363,6 +367,23 @@ impl Signature {
         // A declared former has the class of the sort that ends its type.
         self.forget_class_formulas();
         Ok(())
+    }
+
+    /// Makes a definition a ghost constant: it was written `0 T`, so it is
+    /// erased and has no place in code (`lang.md` 1.2). The elaborator says
+    /// so as it declares the global, so a rewind to before the declaration
+    /// takes it back with the global.
+    pub fn set_ghost(&mut self, id: GlobalId) -> Result<(), CoreError> {
+        if self.globals.get(id.index() as usize).is_none() {
+            return Err(CoreError::BadId);
+        }
+        self.ghosts.insert(id);
+        Ok(())
+    }
+
+    /// True when the global is a definition written `0 T`, a ghost constant.
+    pub fn is_ghost(&self, id: GlobalId) -> bool {
+        self.ghosts.contains(&id)
     }
 
     /// How many globals the signature holds.
@@ -560,6 +581,8 @@ impl Signature {
             }
         }
         self.globals.truncate(mark.globals);
+        self.ghosts
+            .retain(|id| (id.index() as usize) < mark.globals);
         self.type_cons.truncate(mark.type_cons);
         self.ctors.truncate(mark.ctors);
         self.builtins = mark.builtins;

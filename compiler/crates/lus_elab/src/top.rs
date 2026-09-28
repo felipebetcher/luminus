@@ -558,8 +558,11 @@ fn define(
     if expected.is_none()
         && let Some(written) = declared
     {
-        let ty = definition_type(ctx, written)?;
+        let (ty, ghost) = definition_type(ctx, written)?;
         let global = ctx.declare_item(item, name, ty, GlobalKind::Def);
+        if ghost {
+            ctx.cx_mut().signature_mut().set_ghost(global)?;
+        }
         ctx.set_definition_global(global);
         expected = Some(crate::expr::global_type(ctx, global)?);
     }
@@ -571,9 +574,13 @@ fn define(
     check_classes(ctx)?;
     crate::constant::check_keys(ctx)?;
     let term = zonked(ctx, term)?;
-    // A definition of class `0`, a `0 function` among them, has no runtime
-    // code, so nothing in it is a closed computation (`lang.md` 2.15).
-    if roles::class_here(ctx, &ty)? != Class4::Zero {
+    // A definition of class `0`, a `0 function` or a ghost constant among
+    // them, has no runtime code, so nothing in it is a closed computation
+    // (`lang.md` 2.15).
+    let ghost = ctx
+        .global_of_item(item)
+        .is_some_and(|global| ctx.cx().signature().is_ghost(global));
+    if !ghost && roles::class_here(ctx, &ty)? != Class4::Zero {
         crate::constant::closed_computations(ctx, closed, term, &skipped)?;
     }
     let global = match ctx.global_of_item(item) {
@@ -767,23 +774,20 @@ fn elaborate_value(
     }
 }
 
-/// The declared type of a top-level definition, and the mark at its head
-/// (`lang.md` 1.2): `1` makes a value of class `1`, which the top level has
-/// none of (LUS2031, `lang.md` 2.2), and a ghost has no place in the
-/// signature yet.
-fn definition_type(ctx: &mut Ctx, written: ExprId) -> Elab<TermId> {
+/// The declared type of a top-level definition, and whether it is written
+/// `0` (`lang.md` 1.2): `1` makes a value of class `1`, which the top level
+/// has none of (LUS2031, `lang.md` 2.2), and `0` makes a ghost constant,
+/// erased, with no place in code.
+fn definition_type(ctx: &mut Ctx, written: ExprId) -> Elab<(TermId, bool)> {
     let (ty, mark) = function::binding_type(ctx, written)?;
     match mark {
-        Written::None => Ok(ty),
+        Written::None => Ok((ty, false)),
         Written::Once => {
             let value = ctx.eval(ty)?;
             let loc = ctx.definition_loc();
             Err(value_of_class_one(ctx, &value, loc))
         }
-        Written::Ghost => Err(ElabError::not_implemented(
-            ctx.expr_loc(written),
-            "a ghost top-level definition",
-        )),
+        Written::Ghost => Ok((ty, true)),
     }
 }
 

@@ -7,27 +7,46 @@
 //! program: a `loop` of ten thousand turns would be ten thousand glued calls
 //! nested in one another. Here what runs is evaluated before it is passed,
 //! and a call in tail position is taken by iteration, so a loop turns in
-//! place and never deepens the stack. What is erased, a type or a proof, is
-//! left to the lazy evaluator: it never runs, and running it could only get
-//! stuck where the program does not.
+//! place and never deepens the stack.
 //!
-//! Every node visited is a step. Past the limit the evaluation is cut short,
-//! which is a limit of the compiler and not an error of the program
-//! (LUS9005). A head that stops the evaluation is named: a runtime variable,
-//! an `extern` with no equation, a definition that may not end, a function
-//! that needs a cell.
+//! **What is erased is not run and not carried.** An argument, a binding or
+//! a hypothesis whose binder is erased is not evaluated at all: its variable
+//! holds the term and the variables it stands under, and the lazy evaluator
+//! makes its value only when a type, a class or the value written back reads
+//! it. So the erased `fuel.below(_)` of a loop costs one small cell a turn,
+//! whatever the number of turns, and running it could only get stuck where
+//! the program does not. When the lazy evaluator makes a value, it is given
+//! the variables the term names and nothing else, so a value it makes holds
+//! no erased chain it does not need. A type is read for its class by its
+//! head first, as it is written, so that a class never runs a call that a
+//! type names (`lang.md` 1.1). A `match` on a value of a type of class `0`
+//! with one constructor, the fuel of a loop, takes that branch without
+//! running its scrutinee, and each field is delayed too (`lang.md` 1.3).
+//!
+//! **One step is one reduction**: a function called on its arguments, a
+//! global unfolded, a `match` that takes a branch, a projection, a rule of a
+//! builtin on its literals. Building a constructor or a tuple, binding a
+//! value and reading a variable take none. Past the limit the evaluation is
+//! cut short, which is a limit of the compiler and not an error of the
+//! program (LUS9005). A head that stops the evaluation is named: a runtime
+//! variable, an `extern` with no equation, a definition that may not end, a
+//! function that needs a cell.
 
-use std::collections::BTreeMap;
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
-use crate::class::{Class4, Locals, class_of};
-use crate::error::CoreError;
+use crate::class::{Class4, ClassFormula, Locals, class_of};
+use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{self, Cx, force, open_telescope, reduce_builtin};
-use crate::ids::{CtorId, FixId, GlobalId, Lvl, MetaId, TermId};
+use crate::ids::{
+    CtorId, FixId, GlobalId, Lvl, MatchId, MetaId, Name, TelescopeId, TermId, TypeConId,
+};
 use crate::nat;
 use crate::quote::{QuoteMode, quote};
 use crate::signature::GlobalKind;
-use crate::term::{Binder, FixKind, PiClass, Term, Unfold, Written};
-use crate::value::{Args, Closure, Env, Head, Lazy, UnfoldHead, Value};
+use crate::term::{Binder, FixKind, PiClass, Place, Term, Unfold, Written};
+use crate::value::{Args, Closure, Elim, Env, Head, Lazy, UnfoldHead, Value};
 
 /// How many steps a `const` may take before it is cut short (`lang.md`
 /// 2.15).
@@ -107,7 +126,8 @@ pub struct Scope<'a> {
 /// number of steps it took (`lang.md` 2.15).
 pub fn evaluate(cx: &Cx, scope: &Scope<'_>, term: TermId) -> Result<(Value, u64), Stop> {
     let mut run = Run::new(cx, scope);
-    let value = run.eval(scope.env, term)?;
+    let vars = Vars::over(scope.env.clone());
+    let value = run.eval(&vars, term)?;
     let value = run.whnf(value)?;
     run.value_form(&value)?;
     Ok((value, run.steps))
@@ -127,12 +147,172 @@ pub fn normalize(cx: &mut Cx, scope: &Scope<'_>, term: TermId) -> Result<Normal,
     Ok(Normal { term, steps })
 }
 
+// ---- the variables of a run -------------------------------------------------
+
+/// What a variable of the run stands for.
+#[derive(Clone)]
+enum Slot {
+    /// A value: what runs, or an erased value already made.
+    Ready(Value),
+    /// An erased part that nothing has read yet.
+    Delayed(Rc<Delayed>),
+}
+
+/// How a delayed part is made once something reads it.
+#[derive(Clone, Copy)]
+enum Make {
+    /// The value of the term.
+    Value,
+    /// The proof of a hypothesis of a branch, whose type the term is: `.Refl`,
+    /// as the lazy evaluator gives it (`lang.md` 2.6).
+    Refl,
+    /// A field of the value of the term, by its number and its name: what a
+    /// branch binds from an erased scrutinee it never ran.
+    Field(u32, Name),
+}
+
+/// An erased part, kept as the term and the variables it stands under. Its
+/// value is made by the lazy evaluator the first time it is read, and kept.
+struct Delayed {
+    vars: Vars,
+    term: TermId,
+    make: Make,
+    made: OnceCell<Value>,
+}
+
+impl Delayed {
+    fn slot(vars: &Vars, term: TermId, make: Make) -> Slot {
+        Slot::Delayed(Rc::new(Delayed {
+            vars: vars.clone(),
+            term,
+            make,
+            made: OnceCell::new(),
+        }))
+    }
+}
+
+/// The variables of one body: those the run bound, innermost first, over the
+/// environment of the closure or of the scope the body stands in.
+#[derive(Clone)]
+struct Vars {
+    base: Env,
+    top: Option<Rc<VarNode>>,
+}
+
+/// One variable the run bound.
+struct VarNode {
+    slot: Slot,
+    /// How many variables this node and the ones under it hold.
+    len: u32,
+    rest: Option<Rc<VarNode>>,
+}
+
+/// What a variable holds, read without making anything.
+enum Held<'a> {
+    Value(&'a Value),
+    Delayed(&'a Rc<Delayed>),
+}
+
+impl Vars {
+    fn over(base: Env) -> Vars {
+        Vars { base, top: None }
+    }
+
+    /// How many variables the run bound over the base.
+    fn bound(&self) -> u32 {
+        self.top.as_ref().map_or(0, |node| node.len)
+    }
+
+    fn push(&self, slot: Slot) -> Vars {
+        Vars {
+            base: self.base.clone(),
+            top: Some(Rc::new(VarNode {
+                slot,
+                len: self.bound().saturating_add(1),
+                rest: self.top.clone(),
+            })),
+        }
+    }
+
+    /// The variables with every slot of `slots`, the first one outermost.
+    fn extend(&self, slots: impl IntoIterator<Item = Slot>) -> Vars {
+        let mut vars = self.clone();
+        for slot in slots {
+            vars = vars.push(slot);
+        }
+        vars
+    }
+
+    fn get(&self, ix: u32) -> Option<Held<'_>> {
+        let mut node = self.top.as_deref();
+        let mut left = ix;
+        while let Some(here) = node {
+            if left == 0 {
+                return Some(match &here.slot {
+                    Slot::Ready(value) => Held::Value(value),
+                    Slot::Delayed(delayed) => Held::Delayed(delayed),
+                });
+            }
+            left -= 1;
+            node = here.rest.as_deref();
+        }
+        self.base.lookup(crate::ids::Ix(left)).map(Held::Value)
+    }
+}
+
+// A chain of delayed parts is as long as the loop that made it, so it is let
+// go one node at a time rather than by a recursion as deep as the chain.
+impl Drop for VarNode {
+    fn drop(&mut self) {
+        // The rest of a list is followed in place; only the variables of a
+        // delayed part that goes with it wait on a stack, which a list with
+        // no delayed part never allocates.
+        let mut stack = Vec::new();
+        let mut next = self.unlink(&mut stack);
+        loop {
+            let node = match next.take() {
+                Some(node) => node,
+                None => match stack.pop() {
+                    Some(node) => node,
+                    None => return,
+                },
+            };
+            if let Ok(mut node) = Rc::try_unwrap(node) {
+                next = node.unlink(&mut stack);
+            }
+        }
+    }
+}
+
+impl VarNode {
+    /// Takes what this node holds of other nodes: the rest of its list, which
+    /// it gives back, and the variables of its delayed part, which go onto
+    /// `stack`.
+    fn unlink(&mut self, stack: &mut Vec<Rc<VarNode>>) -> Option<Rc<VarNode>> {
+        if let Slot::Delayed(delayed) = &mut self.slot
+            && let Some(delayed) = Rc::get_mut(delayed)
+            && let Some(top) = delayed.vars.top.take()
+        {
+            stack.push(top);
+        }
+        self.rest.take()
+    }
+}
+
+/// What stands in an environment the lazy evaluator is given for a variable
+/// the term does not name. Nothing reads it.
+fn unread() -> Value {
+    Value::var(Lvl(u32::MAX))
+}
+
+// ---- the run ----------------------------------------------------------------
+
 /// What a node in tail position leaves: a value, or a call still to make.
 enum Next {
     /// The value.
     Done(Value),
     /// A call in tail position, which the caller makes by iteration.
-    Call(Value, Args),
+    Call(Value, Vec<Slot>),
 }
 
 /// One strict evaluation.
@@ -141,10 +321,25 @@ struct Run<'c, 's> {
     scope: &'s Scope<'s>,
     steps: u64,
     nesting: u32,
-    /// The value of each constant already run: a top-level name that is not a
-    /// function is its value (`lang.md` 2.2), computed once.
-    constants: BTreeMap<GlobalId, Value>,
+    /// The value of each top-level name already run: a constant, and the
+    /// function the body of a top-level function is (`lang.md` 2.2).
+    globals: BTreeMap<GlobalId, Value>,
+    /// The declared type of each global read, forced.
+    types: BTreeMap<GlobalId, Value>,
+    /// The variables each term names, by index at the term.
+    free: BTreeMap<TermId, Rc<[u32]>>,
+    /// Whether a binder of a type is erased, for a type whose head says it.
+    heads: BTreeMap<TermId, bool>,
+    /// The first head in a term that may not end, if it has one (`lang.md`
+    /// 2.8).
+    ends: BTreeMap<TermId, Option<Stuck>>,
+    /// Whether each global read is erased by its type.
+    erased_globals: BTreeMap<GlobalId, bool>,
 }
+
+/// How many turns [`Run::whnf`] takes that are no reduction, such as seeing
+/// through a solved unknown, before it gives up: none of them repeats.
+const SEEING_LIMIT: u32 = 100_000;
 
 impl<'c, 's> Run<'c, 's> {
     fn new(cx: &'c Cx, scope: &'s Scope<'s>) -> Self {
@@ -153,11 +348,16 @@ impl<'c, 's> Run<'c, 's> {
             scope,
             steps: 0,
             nesting: 0,
-            constants: BTreeMap::new(),
+            globals: BTreeMap::new(),
+            types: BTreeMap::new(),
+            free: BTreeMap::new(),
+            heads: BTreeMap::new(),
+            ends: BTreeMap::new(),
+            erased_globals: BTreeMap::new(),
         }
     }
 
-    /// Counts one step, and cuts the evaluation short past the limit.
+    /// Counts one reduction, and cuts the evaluation short past the limit.
     fn step(&mut self) -> Result<(), Stop> {
         self.steps = self.steps.saturating_add(1);
         if self.steps > self.scope.limit {
@@ -166,20 +366,304 @@ impl<'c, 's> Run<'c, 's> {
         Ok(())
     }
 
+    // ---- what is erased ----
+
+    /// The value of an erased term by the lazy evaluator, given the variables
+    /// it names.
+    fn lazy(&mut self, vars: &Vars, term: TermId) -> Result<Value, Stop> {
+        let env = self.env_for(vars, term)?;
+        Ok(eval::eval(self.cx, &env, term)?)
+    }
+
+    /// The environment the lazy evaluator reads `term` in: the base, and the
+    /// value of every variable of the run the term names.
+    fn env_for(&mut self, vars: &Vars, term: TermId) -> Result<Env, Stop> {
+        if vars.top.is_none() {
+            return Ok(vars.base.clone());
+        }
+        let free = self.free(term)?;
+        self.env_with(vars, &free)
+    }
+
+    /// The same, for the variables `free` names.
+    fn env_with(&mut self, vars: &Vars, free: &[u32]) -> Result<Env, Stop> {
+        // A term that names no variable, a literal or a closed type, reads
+        // nothing of them.
+        if free.is_empty() {
+            return Ok(vars.base.clone());
+        }
+        let mut values = Vec::with_capacity(vars.bound() as usize);
+        let mut node = vars.top.as_deref();
+        let mut ix = 0u32;
+        while let Some(here) = node {
+            let value = if free.binary_search(&ix).is_ok() {
+                match &here.slot {
+                    Slot::Ready(value) => value.clone(),
+                    Slot::Delayed(delayed) => self.made(delayed)?,
+                }
+            } else {
+                unread()
+            };
+            values.push(value);
+            ix = ix.saturating_add(1);
+            node = here.rest.as_deref();
+        }
+        Ok(vars.base.extend(values.into_iter().rev()))
+    }
+
+    /// The value of a delayed part, made now if nothing made it before. What
+    /// it names that is delayed too is made first, oldest first, with a list
+    /// of its own: a chain of them is as long as a loop.
+    fn made(&mut self, delayed: &Rc<Delayed>) -> Result<Value, Stop> {
+        if let Some(value) = delayed.made.get() {
+            return Ok(value.clone());
+        }
+        let mut todo = vec![Rc::clone(delayed)];
+        while let Some(next) = todo.last().cloned() {
+            if next.made.get().is_some() {
+                todo.pop();
+                continue;
+            }
+            let free = self.free(next.term)?;
+            let before = todo.len();
+            for &ix in free.iter() {
+                if let Some(Held::Delayed(earlier)) = next.vars.get(ix)
+                    && earlier.made.get().is_none()
+                {
+                    todo.push(Rc::clone(earlier));
+                }
+            }
+            if todo.len() > before {
+                continue;
+            }
+            let env = self.env_with(&next.vars, &free)?;
+            let value = eval::eval(self.cx, &env, next.term)?;
+            let value = match next.make {
+                Make::Value => value,
+                Make::Refl => eval::refl_of(self.cx, &value, 0)?.ok_or(CoreError::Malformed)?,
+                Make::Field(field, name) => eval::project(self.cx, value, field, name)?,
+            };
+            // Nothing set it in between: this is the only place that sets it.
+            let _ = next.made.set(value);
+            todo.pop();
+        }
+        Ok(delayed.made.get().cloned().ok_or(CoreError::Malformed)?)
+    }
+
+    /// The value of every slot, a delayed one made now: what a constructor,
+    /// a type former or a rule of a builtin is given.
+    fn values(&mut self, slots: &[Slot]) -> Result<Args, Stop> {
+        let mut values = Vec::with_capacity(slots.len());
+        for slot in slots {
+            values.push(match slot {
+                Slot::Ready(value) => value.clone(),
+                Slot::Delayed(delayed) => self.made(delayed)?,
+            });
+        }
+        Ok(Args::from(values))
+    }
+
+    /// The variables `term` names, by their index where the term stands,
+    /// in order.
+    fn free(&mut self, term: TermId) -> Result<Rc<[u32]>, Stop> {
+        if let Some(found) = self.free.get(&term) {
+            return Ok(Rc::clone(found));
+        }
+        let found: Rc<[u32]> = free_variables(self.cx, vec![(term, 0)], Vec::new())?
+            .into_iter()
+            .collect();
+        self.free.insert(term, Rc::clone(&found));
+        Ok(found)
+    }
+
+    /// True when a binder with this mark, whose type is the term `ty` read
+    /// in `vars`, is erased: written `0`, or of a type of class `0` (`lang.md`
+    /// 1.1). A class that is not known runs.
+    fn erased(&mut self, written: Written, ty: TermId, vars: &Vars) -> Result<bool, Stop> {
+        if written == Written::Ghost {
+            return Ok(true);
+        }
+        if let Some(erased) = self.erased_by_head(ty)? {
+            return Ok(erased);
+        }
+        let ty = self.lazy(vars, ty)?;
+        self.erased_value(&ty)
+    }
+
+    /// True when a value of the type `ty` is erased.
+    fn erased_value(&self, ty: &Value) -> Result<bool, Stop> {
+        let class = class_of(self.cx, Locals::Types(self.scope.types), ty)?;
+        Ok(class == Class4::Zero)
+    }
+
+    /// True when a global of the type `ty` is erased, kept for each global:
+    /// its type is of class `0`, or it is a ghost constant, written `0 T`
+    /// (`lang.md` 1.2).
+    fn erased_global(&mut self, id: GlobalId, ty: &Value) -> Result<bool, Stop> {
+        if let Some(&erased) = self.erased_globals.get(&id) {
+            return Ok(erased);
+        }
+        let erased = self.cx.signature().is_ghost(id)
+            || class_of(self.cx, Locals::closed(), ty)? == Class4::Zero;
+        self.erased_globals.insert(id, erased);
+        Ok(erased)
+    }
+
+    /// Whether a binder of the type `ty` is erased, when the type as it is
+    /// written says so: a sort, a former whose class is written, a function
+    /// type written `0` or with a `mut` parameter, a tuple type with a class
+    /// written or with a field that runs, or a global alone. Anything else
+    /// is `None` and is evaluated. The answer is the one `class_of` gives:
+    /// a class read off the head does not look at the arguments.
+    fn erased_by_head(&mut self, ty: TermId) -> Result<Option<bool>, Stop> {
+        if let Some(&known) = self.heads.get(&ty) {
+            return Ok(Some(known));
+        }
+        let found = self.erased_by_head_at(ty, 0)?;
+        // No answer is not kept: the formula of a former is kept by the
+        // signature the first time a class asks for it, and then the head
+        // says it.
+        if let Some(known) = found {
+            self.heads.insert(ty, known);
+        }
+        Ok(found)
+    }
+
+    fn erased_by_head_at(&mut self, ty: TermId, rec: u32) -> Result<Option<bool>, Stop> {
+        if rec >= MAX_DEPTH {
+            return Err(Stop::CutShort);
+        }
+        let store = self.cx.store();
+        let node = store.term(ty).ok_or(CoreError::BadId)?;
+        let signature = self.cx.signature();
+        // A former's class is written, or it is a formula over its arguments
+        // that may be the same at every instance.
+        let former = |id: TypeConId| -> Result<Option<bool>, Stop> {
+            let decl = signature.type_con(id).ok_or(CoreError::BadId)?;
+            let class = match (decl.class, signature.class_formula(id)) {
+                (Some(class), _) | (None, Some(&ClassFormula::Constant(class))) => Some(class),
+                _ => None,
+            };
+            Ok(class.map(|class| class == crate::ids::Class::Zero))
+        };
+        match node {
+            Term::Sort(..) => Ok(Some(true)),
+            Term::TypeCon(id) => former(id),
+            Term::App(head, _) => match store.term(head) {
+                Some(Term::TypeCon(id)) => former(id),
+                // A function that gives a type, `Lt`, has the class of the
+                // type its body gives when that body's head says it, whatever
+                // the arguments.
+                Some(Term::Global(id)) => {
+                    let decl = signature.global(id).ok_or(CoreError::BadId)?;
+                    let reduces = decl.kind == GlobalKind::Def
+                        && decl.unfold == Unfold::Transparent
+                        && !(self.scope.may_not_end)(id);
+                    match decl.body.map(|body| store.term(body)) {
+                        Some(Some(Term::Lam(_, inner))) if reduces => {
+                            self.erased_by_head_at(inner, rec.saturating_add(1))
+                        }
+                        _ => Ok(None),
+                    }
+                }
+                _ => Ok(None),
+            },
+            Term::Pi(_, _, PiClass::Zero) => Ok(Some(true)),
+            Term::Pi(_, _, PiClass::Runs) => Ok(Some(false)),
+            Term::TupleTy(_, Some(class)) => Ok(Some(class == crate::ids::Class::Zero)),
+            Term::TupleTy(telescope, None) => {
+                let binders = store.telescope(telescope).ok_or(CoreError::BadId)?.to_vec();
+                // The class of a tuple type is the largest of its fields, so
+                // one field that runs decides it whatever the others are.
+                let mut unknown = false;
+                for binder in binders {
+                    let field = match binder.written {
+                        Written::Ghost => Some(true),
+                        Written::Once => Some(false),
+                        Written::None => {
+                            self.erased_by_head_at(binder.ty, rec.saturating_add(1))?
+                        }
+                    };
+                    match field {
+                        Some(false) => return Ok(Some(false)),
+                        Some(true) => {}
+                        None => unknown = true,
+                    }
+                }
+                Ok(if unknown { None } else { Some(true) })
+            }
+            // A global is closed, so its class is the same wherever it is
+            // written.
+            Term::Global(_) => {
+                let value = eval::eval(self.cx, &Env::empty(), ty)?;
+                let class = class_of(self.cx, Locals::closed(), &value)?;
+                Ok(Some(class == Class4::Zero))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// The first head in `term` that may not end, in the order its parts are
+    /// written: a mention of a definition that may not end, or an
+    /// `unbounded` loop (`lang.md` 2.8: a mention is enough).
+    fn never_ends(&mut self, term: TermId) -> Result<Option<Stuck>, Stop> {
+        if let Some(&known) = self.ends.get(&term) {
+            return Ok(known);
+        }
+        let mut todo = vec![term];
+        let mut seen = BTreeSet::new();
+        let mut parts = Parts::default();
+        let mut found = None;
+        while let Some(at) = todo.pop() {
+            if !seen.insert(at) {
+                continue;
+            }
+            match self.cx.store().term(at).ok_or(CoreError::BadId)? {
+                Term::Global(id) if self.may_not_end(id)? => {
+                    found = Some(Stuck::MayNotEnd(id));
+                    break;
+                }
+                Term::Fix(id)
+                    if self.cx.store().fix_data(id).ok_or(CoreError::BadId)?.unfold
+                        == Unfold::Opaque =>
+                {
+                    found = Some(Stuck::Unbounded(id));
+                    break;
+                }
+                _ => {}
+            }
+            parts.clear();
+            parts.of_term(self.cx, at)?;
+            // The first part written is taken up first.
+            todo.extend(parts.terms.iter().rev().map(|&(part, _)| part));
+        }
+        self.ends.insert(term, found);
+        Ok(found)
+    }
+
+    /// True when a global is a definition that may not end (`lang.md` 2.8):
+    /// the table says so, or it is opaque.
+    fn may_not_end(&self, id: GlobalId) -> Result<bool, Stop> {
+        let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;
+        Ok(decl.unfold == Unfold::Opaque || (self.scope.may_not_end)(id))
+    }
+
+    // ---- what runs ----
+
     /// The value of a term, with every call in tail position taken by
     /// iteration.
-    fn eval(&mut self, env: &Env, term: TermId) -> Result<Value, Stop> {
+    fn eval(&mut self, vars: &Vars, term: TermId) -> Result<Value, Stop> {
         if self.nesting >= NESTING_LIMIT {
             return Err(Stop::CutShort);
         }
         self.nesting = self.nesting.saturating_add(1);
-        let answer = self.eval_nested(env, term);
+        let answer = self.eval_nested(vars, term);
         self.nesting = self.nesting.saturating_sub(1);
         answer
     }
 
-    fn eval_nested(&mut self, env: &Env, term: TermId) -> Result<Value, Stop> {
-        let mut next = self.eval_tail(env.clone(), term)?;
+    fn eval_nested(&mut self, vars: &Vars, term: TermId) -> Result<Value, Stop> {
+        let mut next = self.eval_tail(vars.clone(), term)?;
         loop {
             match next {
                 Next::Done(value) => return Ok(value),
@@ -190,65 +674,78 @@ impl<'c, 's> Run<'c, 's> {
 
     /// The value of a term in tail position. A `Let` body and a branch are in
     /// tail position too, so they are taken here by iteration.
-    fn eval_tail(&mut self, env: Env, term: TermId) -> Result<Next, Stop> {
-        let mut env = env;
+    fn eval_tail(&mut self, vars: Vars, term: TermId) -> Result<Next, Stop> {
+        let mut vars = vars;
         let mut term = term;
         loop {
-            self.step()?;
             let node = self.cx.store().term(term).ok_or(CoreError::BadId)?;
             match node {
                 Term::Var(ix) => {
-                    let value = env.lookup(ix).cloned().ok_or(CoreError::BadId)?;
+                    let value = match vars.get(ix.0) {
+                        Some(Held::Value(value)) => value.clone(),
+                        // An erased variable read where something runs: its
+                        // value is made now.
+                        Some(Held::Delayed(delayed)) => {
+                            let delayed = Rc::clone(delayed);
+                            self.made(&delayed)?
+                        }
+                        None => return Err(Stop::Core(CoreError::BadId)),
+                    };
                     return Ok(Next::Done(value));
                 }
                 Term::Global(id) => return Ok(Next::Done(self.global(id)?)),
                 Term::App(fun, args) => {
-                    let head = self.eval(&env, fun)?;
+                    let head = self.eval(&vars, fun)?;
                     let head = self.whnf(head)?;
                     let terms = self.cx.store().terms(args).to_vec();
-                    let values = self.arguments(&env, &head, &terms)?;
-                    return Ok(Next::Call(head, values));
+                    let slots = self.arguments(&vars, &head, &terms)?;
+                    return Ok(Next::Call(head, slots));
                 }
                 Term::Let(id) => {
                     let data = self.cx.store().let_data(id).ok_or(CoreError::BadId)?;
-                    let ty = eval::eval(self.cx, &env, data.ty)?;
-                    let value = if self.erased(data.written, &ty)? {
-                        eval::eval(self.cx, &env, data.value)?
+                    let slot = if self.erased(data.written, data.ty, &vars)? {
+                        // A binding whose value may not end runs where it is
+                        // written, whatever its class, so it is not erased,
+                        // and what reaches it is stuck there (`lang.md` 2.8).
+                        if let Some(stuck) = self.never_ends(data.value)? {
+                            return Err(Stop::Stuck(stuck));
+                        }
+                        Delayed::slot(&vars, data.value, Make::Value)
                     } else {
-                        let value = self.eval(&env, data.value)?;
-                        self.whnf(value)?
+                        let value = self.eval(&vars, data.value)?;
+                        Slot::Ready(self.whnf(value)?)
                     };
-                    env = env.push(value);
+                    vars = vars.push(slot);
                     term = data.body;
                 }
                 Term::Tuple(ty, fields) => {
-                    let ty_value = eval::eval(self.cx, &env, ty)?;
+                    let ty_value = self.lazy(&vars, ty)?;
                     let terms = self.cx.store().terms(fields).to_vec();
-                    let values = self.tuple_fields(&env, &ty_value, &terms)?;
+                    let values = self.tuple_fields(&vars, &ty_value, &terms)?;
                     return Ok(Next::Done(Value::Tuple(Lazy::ready(ty_value), values)));
                 }
                 Term::Proj(base, field, name) => {
-                    let value = self.eval(&env, base)?;
+                    let value = self.eval(&vars, base)?;
                     let value = self.whnf(value)?;
-                    let found = match value {
-                        Value::Tuple(..) | Value::Ctor(..) | Value::Join(_) => {
-                            eval::project(self.cx, value, field, name)?
-                        }
-                        other => return Err(Stop::Stuck(self.stuck_at(&other)?)),
-                    };
-                    return Ok(Next::Done(found));
+                    return Ok(Next::Done(self.project(value, field, name)?));
                 }
                 Term::Match(id) => {
                     let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
-                    let scrutinee = self.eval(&env, data.scrutinee)?;
+                    if let Some(ctor) = self.erased_only_ctor(data.type_con)? {
+                        let (body_vars, body) = self.erased_branch(&vars, id, ctor)?;
+                        vars = body_vars;
+                        term = body;
+                        continue;
+                    }
+                    let scrutinee = self.eval(&vars, data.scrutinee)?;
                     let scrutinee = self.whnf(scrutinee)?;
-                    let (body_env, body) = self.branch(&env, id, scrutinee)?;
-                    env = body_env;
+                    let (body_vars, body) = self.branch(&vars, id, scrutinee)?;
+                    vars = body_vars;
                     term = body;
                 }
                 Term::Fix(id) => {
                     let data = self.cx.store().fix_data(id).ok_or(CoreError::BadId)?;
-                    let value = eval::eval(self.cx, &env, term)?;
+                    let value = self.lazy(&vars, term)?;
                     // A loop of no state is called where it is written
                     // (`lang.md` 2.14); a function waits for its call.
                     let stateless = data.kind == FixKind::Loop
@@ -259,7 +756,8 @@ impl<'c, 's> Run<'c, 's> {
                     if data.unfold == Unfold::Opaque {
                         return Err(Stop::Stuck(Stuck::Unbounded(id)));
                     }
-                    env = env.push(value);
+                    self.step()?;
+                    vars = vars.push(Slot::Ready(value));
                     term = data.body;
                 }
                 // What is left is a type, a literal, a function, a constructor
@@ -288,20 +786,35 @@ impl<'c, 's> Run<'c, 's> {
                 | Term::Val(_)
                 | Term::List(..)
                 | Term::Repeat(..)
-                | Term::Const(..) => return Ok(Next::Done(eval::eval(self.cx, &env, term)?)),
+                | Term::Const(..) => return Ok(Next::Done(self.lazy(&vars, term)?)),
             }
         }
     }
 
+    /// The declared type of a global, forced.
+    fn global_type(&mut self, id: GlobalId) -> Result<Value, Stop> {
+        if let Some(ty) = self.types.get(&id) {
+            return Ok(ty.clone());
+        }
+        let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;
+        let ty = force(self.cx, eval::eval(self.cx, &Env::empty(), decl.ty)?)?;
+        self.types.insert(id, ty.clone());
+        Ok(ty)
+    }
+
     /// A top-level name: a function stands for itself and is called by
-    /// [`Run::apply_tail`]; a constant is its value, run once.
+    /// [`Run::apply_tail`]; a constant is its value, run once, and each
+    /// mention of it is a step, the unfolding of a global.
     fn global(&mut self, id: GlobalId) -> Result<Value, Stop> {
-        if let Some(value) = self.constants.get(&id) {
-            return Ok(value.clone());
+        if let Some(value) = self.globals.get(&id).cloned()
+            && !matches!(self.global_type(id)?, Value::Pi(..))
+        {
+            self.step()?;
+            return Ok(value);
         }
         let decl = *self.cx.signature().global(id).ok_or(CoreError::BadId)?;
         let name = Value::Rigid(Head::Global(id), Vec::new());
-        let ty = force(self.cx, eval::eval(self.cx, &Env::empty(), decl.ty)?)?;
+        let ty = self.global_type(id)?;
         if matches!(ty, Value::Pi(..)) {
             return Ok(name);
         }
@@ -309,73 +822,81 @@ impl<'c, 's> Run<'c, 's> {
             // A declared value: a symbol, or a ghost. Either is its name.
             return Ok(name);
         };
-        if class_of(self.cx, Locals::closed(), &ty)? == Class4::Zero {
-            // A ghost or a type is the checker's, and never runs.
-            return Ok(eval::eval(self.cx, &Env::empty(), body)?);
-        }
-        if decl.unfold == Unfold::Opaque || (self.scope.may_not_end)(id) {
+        if self.may_not_end(id)? {
             return Err(Stop::Stuck(Stuck::MayNotEnd(id)));
         }
-        let value = self.eval(&Env::empty(), body)?;
-        let value = self.whnf(value)?;
-        self.constants.insert(id, value.clone());
+        self.step()?;
+        let value = if self.erased_global(id, &ty)? {
+            // A ghost or a type is the checker's, and never runs.
+            eval::eval(self.cx, &Env::empty(), body)?
+        } else {
+            let value = self.eval(&Vars::over(Env::empty()), body)?;
+            self.whnf(value)?
+        };
+        self.globals.insert(id, value.clone());
         Ok(value)
     }
 
-    /// The arguments of a call, each evaluated as its binder asks: strictly
-    /// when it runs, lazily when it is erased.
-    fn arguments(&mut self, env: &Env, head: &Value, terms: &[TermId]) -> Result<Args, Stop> {
-        let (mut binder_env, binders, lazy_first) = self.binders_of(head)?;
-        let mut values = Vec::with_capacity(terms.len());
+    /// The arguments of a call, each taken as its binder asks: evaluated when
+    /// it runs, and delayed when it is erased. An erased argument of a
+    /// constructor or a type former is made now, since the value holds it.
+    fn arguments(
+        &mut self,
+        vars: &Vars,
+        head: &Value,
+        terms: &[TermId],
+    ) -> Result<Vec<Slot>, Stop> {
+        let (binder_env, binders, lazy_first, delay) = self.binders_of(head)?;
+        let mut binder_vars = Vars::over(binder_env);
+        let mut slots = Vec::with_capacity(terms.len());
         for (at, &term) in terms.iter().enumerate() {
-            let erased = if at < lazy_first {
-                true
-            } else {
-                match binders.get(at - lazy_first) {
-                    Some(binder) => {
-                        let ty = eval::eval(self.cx, &binder_env, binder.ty)?;
-                        self.erased(binder.written, &ty)?
-                    }
+            let erased = match at.checked_sub(lazy_first) {
+                None => true,
+                Some(place) => match binders.get(place) {
+                    Some(binder) => self.erased(binder.written, binder.ty, &binder_vars)?,
                     None => false,
-                }
+                },
             };
-            let value = if erased {
-                eval::eval(self.cx, env, term)?
+            let slot = if !erased {
+                let value = self.eval(vars, term)?;
+                Slot::Ready(self.whnf(value)?)
+            } else if delay {
+                Delayed::slot(vars, term, Make::Value)
             } else {
-                let value = self.eval(env, term)?;
-                self.whnf(value)?
+                Slot::Ready(self.lazy(vars, term)?)
             };
             // A constructor's fields stand under the parameters of its type,
-            // so every argument goes into the environment of the binders.
-            binder_env = binder_env.push(value.clone());
-            values.push(value);
+            // so every argument goes into the variables of the binders.
+            binder_vars = binder_vars.push(slot.clone());
+            slots.push(slot);
         }
-        Ok(Args::from(values))
+        Ok(slots)
     }
 
     /// The binders a callee takes, the environment their types are read in,
-    /// and how many arguments before them are erased whatever they are: the
-    /// parameters of a constructor's type. A callee whose binders cannot be
-    /// read takes every argument strictly.
-    fn binders_of(&self, head: &Value) -> Result<(Env, Vec<Binder>, usize), Stop> {
+    /// how many arguments before them are erased whatever they are (the
+    /// parameters of a constructor's type), and whether an erased argument is
+    /// delayed. A callee whose binders cannot be read takes every argument
+    /// strictly.
+    fn binders_of(&mut self, head: &Value) -> Result<(Env, Vec<Binder>, usize, bool), Stop> {
         let store = self.cx.store();
         let telescope = |id| -> Result<Vec<Binder>, Stop> {
             Ok(store.telescope(id).ok_or(CoreError::BadId)?.to_vec())
         };
         match head {
-            Value::Lam(closure) => Ok((closure.env.clone(), telescope(closure.telescope)?, 0)),
+            Value::Lam(closure) => {
+                Ok((closure.env.clone(), telescope(closure.telescope)?, 0, true))
+            }
             Value::Unfold(UnfoldHead::Fix(id, made_in), spine, _) if spine.is_empty() => {
                 let data = store.fix_data(*id).ok_or(CoreError::BadId)?;
-                Ok((made_in.clone(), telescope(data.telescope)?, 0))
+                Ok((made_in.clone(), telescope(data.telescope)?, 0, true))
             }
             Value::Rigid(Head::Global(id), spine) if spine.is_empty() => {
-                let decl = self.cx.signature().global(*id).ok_or(CoreError::BadId)?;
-                let ty = force(self.cx, eval::eval(self.cx, &Env::empty(), decl.ty)?)?;
-                match ty {
+                match self.global_type(*id)? {
                     Value::Pi(closure, _) => {
-                        Ok((closure.env.clone(), telescope(closure.telescope)?, 0))
+                        Ok((closure.env.clone(), telescope(closure.telescope)?, 0, true))
                     }
-                    _ => Ok((Env::empty(), Vec::new(), 0)),
+                    _ => Ok((Env::empty(), Vec::new(), 0, true)),
                 }
             }
             Value::Ctor(id, held) if held.is_empty() => {
@@ -389,67 +910,49 @@ impl<'c, 's> Run<'c, 's> {
                 // The fields stand under the parameters, which are types and
                 // are read lazily; the binder environment is filled as the
                 // arguments come, so it starts from the parameters' values.
-                Ok((Env::empty(), telescope(decl.fields)?, params))
+                Ok((Env::empty(), telescope(decl.fields)?, params, false))
             }
             // A type former's arguments are types.
-            Value::TypeCon(..) => Ok((Env::empty(), Vec::new(), usize::MAX)),
-            _ => Ok((Env::empty(), Vec::new(), 0)),
+            Value::TypeCon(..) => Ok((Env::empty(), Vec::new(), usize::MAX, false)),
+            _ => Ok((Env::empty(), Vec::new(), 0, false)),
         }
     }
 
-    /// The fields of a tuple, each evaluated as the tuple type asks.
-    fn tuple_fields(&mut self, env: &Env, ty: &Value, terms: &[TermId]) -> Result<Args, Stop> {
-        let binders = match force(self.cx, ty.clone())? {
-            Value::TupleTy(closure, _) => Some((
+    /// The fields of a tuple, each evaluated as the tuple type asks. An
+    /// erased field is made now: the tuple holds it.
+    fn tuple_fields(&mut self, vars: &Vars, ty: &Value, terms: &[TermId]) -> Result<Args, Stop> {
+        let (binder_env, binders) = match force(self.cx, ty.clone())? {
+            Value::TupleTy(closure, _) => (
                 closure.env.clone(),
                 self.cx
                     .store()
                     .telescope(closure.telescope)
                     .ok_or(CoreError::BadId)?
                     .to_vec(),
-            )),
-            _ => None,
+            ),
+            _ => (Env::empty(), Vec::new()),
         };
+        let mut binder_vars = Vars::over(binder_env);
         let mut values = Vec::with_capacity(terms.len());
-        let mut binder_env = binders
-            .as_ref()
-            .map(|(env, _)| env.clone())
-            .unwrap_or_default();
         for (at, &term) in terms.iter().enumerate() {
-            let binder = binders.as_ref().and_then(|(_, list)| list.get(at).copied());
-            let erased = match binder {
-                Some(binder) => {
-                    let ty = eval::eval(self.cx, &binder_env, binder.ty)?;
-                    self.erased(binder.written, &ty)?
-                }
+            let erased = match binders.get(at) {
+                Some(binder) => self.erased(binder.written, binder.ty, &binder_vars)?,
                 None => false,
             };
             let value = if erased {
-                eval::eval(self.cx, env, term)?
+                self.lazy(vars, term)?
             } else {
-                let value = self.eval(env, term)?;
+                let value = self.eval(vars, term)?;
                 self.whnf(value)?
             };
-            binder_env = binder_env.push(value.clone());
+            binder_vars = binder_vars.push(Slot::Ready(value.clone()));
             values.push(value);
         }
         Ok(Args::from(values))
     }
 
-    /// True when a binder with this mark and this type is erased: written
-    /// `0`, or of a type of class `0` (`lang.md` 1.1). A class that is not
-    /// known runs.
-    fn erased(&self, written: Written, ty: &Value) -> Result<bool, Stop> {
-        if written == Written::Ghost {
-            return Ok(true);
-        }
-        let class = class_of(self.cx, Locals::Types(self.scope.types), ty)?;
-        Ok(class == Class4::Zero)
-    }
-
     /// A call in tail position.
-    fn apply_tail(&mut self, fun: Value, args: Args) -> Result<Next, Stop> {
-        self.step()?;
+    fn apply_tail(&mut self, fun: Value, args: Vec<Slot>) -> Result<Next, Stop> {
         match fun {
             Value::Lam(closure) => self.enter(&closure, args),
             Value::Unfold(UnfoldHead::Fix(id, made_in), spine, work) if spine.is_empty() => {
@@ -457,14 +960,16 @@ impl<'c, 's> Run<'c, 's> {
                 if self.cx.store().telescope_len(data.telescope) as usize != args.len() {
                     return Err(Stop::Core(CoreError::Arity));
                 }
+                self.step()?;
                 let itself = Value::Unfold(UnfoldHead::Fix(id, made_in.clone()), spine, work);
-                let env = made_in.extend(args.iter().cloned()).push(itself);
-                self.eval_tail(env, data.body)
+                let vars = Vars::over(made_in).extend(args).push(Slot::Ready(itself));
+                self.eval_tail(vars, data.body)
             }
             Value::Rigid(Head::Global(id), spine) if spine.is_empty() => self.call_global(id, args),
             Value::Rigid(Head::Fix(id, _), _) => Err(Stop::Stuck(Stuck::Unbounded(id))),
             Value::Ctor(..) | Value::TypeCon(..) | Value::Rigid(Head::Decided(_), _) => {
-                Ok(Next::Done(eval::apply(self.cx, fun, args)?))
+                let values = self.values(&args)?;
+                Ok(Next::Done(eval::apply(self.cx, fun, values)?))
             }
             other => {
                 let other = self.whnf(other)?;
@@ -482,59 +987,107 @@ impl<'c, 's> Run<'c, 's> {
     }
 
     /// The body of a lambda under its arguments.
-    fn enter(&mut self, closure: &Closure, args: Args) -> Result<Next, Stop> {
+    fn enter(&mut self, closure: &Closure, args: Vec<Slot>) -> Result<Next, Stop> {
         if self.cx.store().telescope_len(closure.telescope) as usize != args.len() {
             return Err(Stop::Core(CoreError::Arity));
         }
-        let env = closure.env.extend(args.iter().cloned());
-        self.eval_tail(env, closure.body)
+        self.step()?;
+        let vars = Vars::over(closure.env.clone()).extend(args);
+        self.eval_tail(vars, closure.body)
+    }
+
+    /// True for a global a rule of `lang.md` 2.11 or 2.15 computes on its
+    /// literals.
+    fn has_rule(&self, id: GlobalId) -> bool {
+        let b = self.cx.signature().builtins();
+        [
+            b.add,
+            b.sub,
+            b.half,
+            b.nat_of_u64,
+            b.add_u64,
+            b.sub_u64,
+            b.half_u64,
+            b.succ_u64,
+            b.lt_u64,
+            b.eq_u64,
+            b.add_u64_checked,
+        ]
+        .contains(&Some(id))
     }
 
     /// A call of a top-level function: a rule of `lang.md` 2.11 or 2.15 when
     /// one fires, the body when there is one that may be run, and stuck
     /// otherwise.
-    fn call_global(&mut self, id: GlobalId, args: Args) -> Result<Next, Stop> {
-        if let Some(value) = reduce_builtin(self.cx, id, &args, 0)? {
-            return Ok(Next::Done(value));
+    fn call_global(&mut self, id: GlobalId, args: Vec<Slot>) -> Result<Next, Stop> {
+        if self.has_rule(id) {
+            // A rule reads the literals it computes on and never a proof
+            // among the arguments, so an erased argument is not made for it:
+            // the proof a `-` is given names every variable in scope, the
+            // fuel of a loop among them.
+            let values: Args = args
+                .iter()
+                .map(|slot| match slot {
+                    Slot::Ready(value) => value.clone(),
+                    Slot::Delayed(_) => unread(),
+                })
+                .collect();
+            if let Some(value) = reduce_builtin(self.cx, id, &values, 0)? {
+                self.step()?;
+                return Ok(Next::Done(value));
+            }
         }
         let decl = *self.cx.signature().global(id).ok_or(CoreError::BadId)?;
-        let ty = force(self.cx, eval::eval(self.cx, &Env::empty(), decl.ty)?)?;
+        let ty = self.global_type(id)?;
         let Value::Pi(closure, class) = &ty else {
             return Err(Stop::Core(CoreError::Malformed));
         };
-        let erased = class_of(self.cx, Locals::closed(), &ty)? == Class4::Zero;
-        if erased {
+        if self.erased_global(id, &ty)? {
+            // A definition that may not end never reduces, erased or not
+            // (`lang.md` 2.8).
+            if self.may_not_end(id)? {
+                return Err(Stop::Stuck(Stuck::MayNotEnd(id)));
+            }
             // A `0 function` or a function to a type never runs: its call is
             // the checker's, and it stays as it was written.
+            let values = self.values(&args)?;
             return Ok(Next::Done(eval::apply(
                 self.cx,
                 Value::Rigid(Head::Global(id), Vec::new()),
-                args,
+                values,
             )?));
         }
         if *class == PiClass::Runs || self.takes_a_cell(closure, &args)? {
             return Err(Stop::Stuck(Stuck::Cell(id)));
         }
-        if decl.unfold == Unfold::Opaque || (self.scope.may_not_end)(id) {
+        if self.may_not_end(id)? {
             return Err(Stop::Stuck(Stuck::MayNotEnd(id)));
         }
         match (decl.kind, decl.body) {
             (GlobalKind::Def, Some(body)) => {
-                let fun = self.eval(&Env::empty(), body)?;
-                let fun = self.whnf(fun)?;
+                self.step()?;
+                let fun = match self.globals.get(&id) {
+                    Some(fun) => fun.clone(),
+                    None => {
+                        let fun = self.eval(&Vars::over(Env::empty()), body)?;
+                        let fun = self.whnf(fun)?;
+                        self.globals.insert(id, fun.clone());
+                        fun
+                    }
+                };
                 self.apply_tail(fun, args)
             }
             _ => {
                 // An argument that is a variable of the scope is what stopped
                 // a machine operation, and it is the better name for it.
-                for arg in args.iter() {
+                for arg in &args {
                     match arg {
-                        Value::Rigid(Head::Var(level), _) => {
+                        Slot::Ready(Value::Rigid(Head::Var(level), _)) => {
                             return Err(Stop::Stuck(Stuck::Var(*level)));
                         }
                         // A declared value is a symbol whose value only the
                         // linker knows.
-                        Value::Rigid(Head::Global(value), spine)
+                        Slot::Ready(Value::Rigid(Head::Global(value), spine))
                             if spine.is_empty() && self.declared_value(*value)? =>
                         {
                             return Err(Stop::Stuck(Stuck::Extern(*value)));
@@ -548,44 +1101,126 @@ impl<'c, 's> Run<'c, 's> {
     }
 
     /// True for a declared value that is not a function or a type.
-    fn declared_value(&self, id: GlobalId) -> Result<bool, Stop> {
+    fn declared_value(&mut self, id: GlobalId) -> Result<bool, Stop> {
         let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;
         if decl.body.is_some() {
             return Ok(false);
         }
-        let ty = force(self.cx, eval::eval(self.cx, &Env::empty(), decl.ty)?)?;
+        let ty = self.global_type(id)?;
         Ok(!matches!(ty, Value::Pi(..) | Value::Sort(..)))
     }
 
     /// True when a binder of the function is a `Ptr`: a pointer is a cell,
-    /// which no closed term holds (`lang.md` 2.15).
-    fn takes_a_cell(&self, closure: &Closure, args: &Args) -> Result<bool, Stop> {
+    /// which no closed term holds (`lang.md` 2.15). A binder whose type as
+    /// it is written cannot be a `Ptr` is not evaluated.
+    fn takes_a_cell(&mut self, closure: &Closure, args: &[Slot]) -> Result<bool, Stop> {
         let Some(ptr) = self.cx.signature().builtins().ptr else {
             return Ok(false);
         };
-        if self.cx.store().telescope_len(closure.telescope) as usize != args.len() {
+        let binders = self
+            .cx
+            .store()
+            .telescope(closure.telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        if binders.len() != args.len() {
             return Ok(false);
         }
-        for binder in open_telescope(self.cx, closure, args, 0)? {
-            if let Value::Rigid(Head::Global(id), _) = force(self.cx, binder.ty)?
-                && id == ptr
-            {
-                return Ok(true);
+        let mut vars = Vars::over(closure.env.clone());
+        for (binder, arg) in binders.iter().zip(args) {
+            if self.may_be(ptr, binder.ty) {
+                let ty = self.lazy(&vars, binder.ty)?;
+                if let Value::Rigid(Head::Global(id), _) = force(self.cx, ty)?
+                    && id == ptr
+                {
+                    return Ok(true);
+                }
             }
+            vars = vars.push(arg.clone());
         }
         Ok(false)
     }
 
-    /// The branch a `match` takes on a value, and the environment its body
-    /// stands in.
+    /// False when the type term `ty` cannot evaluate to `ptr` applied: its
+    /// head is a type former, a function type, a tuple type, a sort, or a
+    /// global with no body that is not `ptr`.
+    fn may_be(&self, ptr: GlobalId, ty: TermId) -> bool {
+        let store = self.cx.store();
+        let head = match store.term(ty) {
+            Some(Term::App(head, _)) => store.term(head),
+            other => other,
+        };
+        match head {
+            Some(Term::Global(id)) => {
+                id == ptr
+                    || self
+                        .cx
+                        .signature()
+                        .global(id)
+                        .is_none_or(|decl| decl.body.is_some())
+            }
+            Some(Term::TypeCon(_) | Term::Pi(..) | Term::TupleTy(..) | Term::Sort(..)) => false,
+            _ => true,
+        }
+    }
+
+    /// A field of a value that runs, a step: of a tuple, of a permission, or
+    /// of a constructor given all it takes. Anything else is stuck at its
+    /// head.
+    fn project(&mut self, value: Value, field: u32, name: crate::ids::Name) -> Result<Value, Stop> {
+        let value = match value {
+            Value::Tuple(..) | Value::Join(_) | Value::Ctor(..) => value,
+            other => self.opened(other)?,
+        };
+        let full = match &value {
+            Value::Tuple(..) | Value::Join(_) => true,
+            Value::Ctor(id, args) => {
+                let (params, fields) = self.ctor_arity(*id)?;
+                args.len() == params.saturating_add(fields)
+            }
+            _ => false,
+        };
+        if !full {
+            return Err(Stop::Stuck(self.stuck_at(&value)?));
+        }
+        self.step()?;
+        Ok(eval::project(self.cx, value, field, name)?)
+    }
+
+    /// An erased value that what runs takes apart, as the checker computes
+    /// it: the fuel of a loop is a proof of one constructor, and a `match`
+    /// on it runs each turn (`lang.md` 1.3). The call of an erased function
+    /// is kept as it was written, since it never runs, and it is unfolded
+    /// here by the lazy evaluator, which computes no more than its head. A
+    /// definition that may not end is never unfolded (`lang.md` 2.8).
+    fn opened(&mut self, value: Value) -> Result<Value, Stop> {
+        match value {
+            Value::Rigid(Head::Global(id), spine) if !spine.is_empty() => {
+                if self.may_not_end(id)? {
+                    return Ok(Value::Rigid(Head::Global(id), spine));
+                }
+                let head = eval::global_value(self.cx, id)?;
+                Ok(force(self.cx, eval::apply_spine(self.cx, head, spine, 0)?)?)
+            }
+            other => Ok(force(self.cx, other)?),
+        }
+    }
+
+    /// The branch a `match` takes on a value, a step, and the variables its
+    /// body stands under: the fields, then a proof of each hypothesis,
+    /// delayed.
     fn branch(
         &mut self,
-        env: &Env,
-        id: crate::ids::MatchId,
+        vars: &Vars,
+        id: MatchId,
         scrutinee: Value,
-    ) -> Result<(Env, TermId), Stop> {
+    ) -> Result<(Vars, TermId), Stop> {
         let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
         let builtins = *self.cx.signature().builtins();
+        let scrutinee = match scrutinee {
+            Value::Ctor(..) | Value::Nat(_) | Value::Tuple(..) => scrutinee,
+            other => self.opened(other)?,
+        };
         let (ctor, fields): (Option<CtorId>, Vec<Value>) = match scrutinee {
             Value::Ctor(ctor, args) => {
                 let (params, _) = self.ctor_arity(ctor)?;
@@ -608,30 +1243,103 @@ impl<'c, 's> Run<'c, 's> {
             }
         };
         let branches = self.cx.store().branches(data.branches).to_vec();
-        match branches.iter().find(|branch| branch.ctor == ctor) {
+        let taken = match branches.iter().find(|branch| branch.ctor == ctor) {
             Some(branch) => {
                 // What a branch knows past its fields is erased and never
-                // read by what runs, but an erased part of the value form is
-                // written back as a term: each hypothesis is given its
-                // proof, `.Refl`, as the lazy evaluator gives it (`lang.md`
-                // 2.6).
-                let body_env = env.extend(fields);
-                let body_env = eval::branch_proofs(self.cx, &body_env, branch.hypotheses, 0)?;
-                Ok((body_env, branch.body))
+                // read by what runs; a proof of it is made only if the value
+                // written back holds one.
+                let mut body_vars = vars.extend(fields.into_iter().map(Slot::Ready));
+                let hypotheses = self
+                    .cx
+                    .store()
+                    .telescope(branch.hypotheses)
+                    .ok_or(CoreError::BadId)?
+                    .to_vec();
+                for hypothesis in hypotheses {
+                    let proof = Delayed::slot(&body_vars, hypothesis.ty, Make::Refl);
+                    body_vars = body_vars.push(proof);
+                }
+                (body_vars, branch.body)
             }
             None => match data.default {
-                Some(body) => Ok((env.clone(), body)),
-                None => Err(Stop::Core(CoreError::Malformed)),
+                Some(body) => (vars.clone(), body),
+                None => return Err(Stop::Core(CoreError::Malformed)),
             },
+        };
+        self.step()?;
+        Ok(taken)
+    }
+
+    /// The one constructor of a type of class `0` that has exactly one: a
+    /// `match` on a value of it takes its branch without running the
+    /// scrutinee, which is erased (`lang.md` 1.3). The fuel of a loop is one,
+    /// taken apart each turn.
+    fn erased_only_ctor(&self, type_con: Option<TypeConId>) -> Result<Option<CtorId>, Stop> {
+        let Some(id) = type_con else {
+            return Ok(None);
+        };
+        let signature = self.cx.signature();
+        let decl = signature.type_con(id).ok_or(CoreError::BadId)?;
+        let class = match (decl.class, signature.class_formula(id)) {
+            (Some(class), _) | (None, Some(&ClassFormula::Constant(class))) => Some(class),
+            _ => None,
+        };
+        match (class, decl.ctors.as_slice()) {
+            (Some(crate::ids::Class::Zero), [only]) => Ok(Some(*only)),
+            _ => Ok(None),
         }
+    }
+
+    /// The branch of the one constructor of an erased scrutinee, a step, and
+    /// the variables its body stands under: each field and each hypothesis
+    /// delayed, made from the scrutinee only if something reads it.
+    fn erased_branch(
+        &mut self,
+        vars: &Vars,
+        id: MatchId,
+        ctor: CtorId,
+    ) -> Result<(Vars, TermId), Stop> {
+        let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
+        let branches = self.cx.store().branches(data.branches).to_vec();
+        let taken = match branches.iter().find(|branch| branch.ctor == Some(ctor)) {
+            Some(branch) => {
+                let decl = self.cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
+                let fields = self
+                    .cx
+                    .store()
+                    .telescope(decl.fields)
+                    .ok_or(CoreError::BadId)?
+                    .to_vec();
+                let mut body_vars = vars.clone();
+                for (at, field) in fields.iter().enumerate() {
+                    let at = u32::try_from(at).map_err(|_| CoreError::Malformed)?;
+                    let slot = Delayed::slot(vars, data.scrutinee, Make::Field(at, field.name));
+                    body_vars = body_vars.push(slot);
+                }
+                let hypotheses = self
+                    .cx
+                    .store()
+                    .telescope(branch.hypotheses)
+                    .ok_or(CoreError::BadId)?
+                    .to_vec();
+                for hypothesis in hypotheses {
+                    let proof = Delayed::slot(&body_vars, hypothesis.ty, Make::Refl);
+                    body_vars = body_vars.push(proof);
+                }
+                (body_vars, branch.body)
+            }
+            None => match data.default {
+                Some(body) => (vars.clone(), body),
+                None => return Err(Stop::Core(CoreError::Malformed)),
+            },
+        };
+        self.step()?;
+        Ok(taken)
     }
 
     /// The one constructor of a type and how many fields it takes, when the
     /// type has exactly one.
-    fn only_ctor(
-        &self,
-        type_con: Option<crate::ids::TypeConId>,
-    ) -> Result<Option<(CtorId, u32)>, Stop> {
+    fn only_ctor(&self, type_con: Option<TypeConId>) -> Result<Option<(CtorId, u32)>, Stop> {
         let Some(id) = type_con else {
             return Ok(None);
         };
@@ -660,11 +1368,11 @@ impl<'c, 's> Run<'c, 's> {
 
     /// A value in the form the strict evaluator works on: a glued call a
     /// lazy part left is run strictly now, a solved unknown is its solution,
-    /// and a variable a `match` gave a definition is that definition.
+    /// and a variable a `match` gave a definition is that definition. Only
+    /// the reductions it runs are steps.
     fn whnf(&mut self, value: Value) -> Result<Value, Stop> {
         let mut current = value;
-        loop {
-            self.step()?;
+        for _ in 0..SEEING_LIMIT {
             match current {
                 Value::Unfold(UnfoldHead::Global(id), spine, _) => {
                     let mut value = self.global(id)?;
@@ -708,18 +1416,15 @@ impl<'c, 's> Run<'c, 's> {
                 other => return Ok(other),
             }
         }
+        Err(Stop::CutShort)
     }
 
     /// One elimination of a spine, run strictly.
-    fn eliminate(&mut self, value: Value, elim: crate::value::Elim) -> Result<Value, Stop> {
-        use crate::value::Elim;
+    fn eliminate(&mut self, value: Value, elim: Elim) -> Result<Value, Stop> {
         match elim {
             Elim::App(args) => {
-                let mut forced = Vec::with_capacity(args.len());
-                for arg in args.iter() {
-                    forced.push(arg.clone());
-                }
-                let mut next = self.apply_tail(value, Args::from(forced))?;
+                let slots = args.iter().cloned().map(Slot::Ready).collect();
+                let mut next = self.apply_tail(value, slots)?;
                 loop {
                     match next {
                         Next::Done(value) => return self.whnf_once(value),
@@ -729,17 +1434,12 @@ impl<'c, 's> Run<'c, 's> {
             }
             Elim::Proj(field, name) => {
                 let value = self.whnf(value)?;
-                match value {
-                    Value::Tuple(..) | Value::Ctor(..) | Value::Join(_) => {
-                        Ok(eval::project(self.cx, value, field, name)?)
-                    }
-                    other => Err(Stop::Stuck(self.stuck_at(&other)?)),
-                }
+                self.project(value, field, name)
             }
             Elim::Match(id, env) => {
                 let value = self.whnf(value)?;
-                let (env, body) = self.branch(&env, id, value)?;
-                let value = self.eval(&env, body)?;
+                let (vars, body) = self.branch(&Vars::over(env), id, value)?;
+                let value = self.eval(&vars, body)?;
                 self.whnf(value)
             }
         }
@@ -772,11 +1472,26 @@ impl<'c, 's> Run<'c, 's> {
         }
     }
 
+    // ---- the value form ----
+
     /// Checks that a value is a value form (`lang.md` 2.15): what runs in it
-    /// is a literal, a constructor or tuple of value forms, a function, a
-    /// type or a declared value. What is erased in it may be anything.
+    /// is a literal, a constructor or tuple of value forms, a function that
+    /// captures no runtime variable, a type or a declared value. What is
+    /// erased in it may be anything. The walk keeps its own list, so a long
+    /// list costs no stack.
     fn value_form(&mut self, value: &Value) -> Result<(), Stop> {
-        self.step()?;
+        let mut todo = vec![Look::Form(value.clone())];
+        while let Some(look) = todo.pop() {
+            match look {
+                Look::Form(value) => self.form(value, &mut todo)?,
+                Look::Captured(value) => self.captured(value, &mut todo)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// One part that runs of a value form.
+    fn form(&mut self, value: Value, todo: &mut Vec<Look>) -> Result<(), Stop> {
         match value {
             Value::U64(_)
             | Value::Nat(_)
@@ -785,60 +1500,399 @@ impl<'c, 's> Run<'c, 's> {
             | Value::Pi(..)
             | Value::TupleTy(..)
             | Value::TypeCon(..)
-            | Value::Lam(_)
             | Value::Join(_) => Ok(()),
-            Value::Unfold(UnfoldHead::Fix(..), spine, _) if spine.is_empty() => Ok(()),
+            // A function is a code address only when it captures no runtime
+            // variable (`lang.md` 2.5, 2.15).
+            Value::Lam(closure) => self.captures_of_lambda(&closure, todo),
+            Value::Unfold(UnfoldHead::Fix(id, made_in), spine, _) if spine.is_empty() => {
+                self.captures_of_fix(id, &made_in, todo)
+            }
             Value::Unfold(UnfoldHead::Global(_), spine, _) if spine.is_empty() => Ok(()),
             Value::Rigid(Head::Global(_) | Head::Decided(_), spine) if spine.is_empty() => Ok(()),
             Value::Ctor(id, args) => {
-                let (params, fields) = self.ctor_arity(*id)?;
-                if args.len() != params.saturating_add(fields) {
-                    // A constructor given only its parameters is a function.
-                    return Ok(());
-                }
-                let decl = *self.cx.signature().ctor(*id).ok_or(CoreError::BadId)?;
-                let binders = self
-                    .cx
-                    .store()
-                    .telescope(decl.fields)
-                    .ok_or(CoreError::BadId)?
-                    .to_vec();
-                let mut env = Env::empty().extend(args.iter().take(params).cloned());
-                for (binder, field) in binders.iter().zip(args.iter().skip(params)) {
-                    let ty = eval::eval(self.cx, &env, binder.ty)?;
-                    if !self.erased(binder.written, &ty)? {
-                        self.value_form(field)?;
-                    }
-                    env = env.push(field.clone());
+                for field in self.running_fields(id, &args)? {
+                    todo.push(Look::Form(field));
                 }
                 Ok(())
             }
             Value::Tuple(ty, fields) => {
-                let ty = ty.get(self.cx, 0)?;
-                let Value::TupleTy(closure, _) = force(self.cx, ty)? else {
-                    return Err(Stop::Core(CoreError::Malformed));
-                };
-                if self.cx.store().telescope_len(closure.telescope) as usize != fields.len() {
-                    return Err(Stop::Core(CoreError::Malformed));
-                }
-                let opened = open_telescope(self.cx, &closure, fields, 0)?;
-                for (binder, field) in opened.iter().zip(fields.iter()) {
-                    if !self.erased(binder.written, &binder.ty)? {
-                        self.value_form(field)?;
-                    }
+                for field in self.running_tuple_fields(&ty, &fields)? {
+                    todo.push(Look::Form(field));
                 }
                 Ok(())
             }
             other => {
-                let forced = self.whnf(other.clone())?;
+                let forced = self.whnf(other)?;
                 if matches!(
                     forced,
                     Value::Rigid(..) | Value::Flex(..) | Value::Unfold(..)
                 ) {
                     return Err(Stop::Stuck(self.stuck_at(&forced)?));
                 }
-                self.value_form(&forced)
+                todo.push(Look::Form(forced));
+                Ok(())
             }
         }
     }
+
+    /// A value a function captures: a runtime variable of the scope in what
+    /// runs of it stops the `const` there. A lazy value, a proof or a type
+    /// is erased and captured freely.
+    fn captured(&mut self, value: Value, todo: &mut Vec<Look>) -> Result<(), Stop> {
+        match value {
+            Value::Rigid(Head::Var(level), _) => {
+                if self.runs(level)? {
+                    return Err(Stop::Stuck(Stuck::Var(level)));
+                }
+                Ok(())
+            }
+            Value::Lam(closure) => self.captures_of_lambda(&closure, todo),
+            Value::Unfold(UnfoldHead::Fix(id, made_in), spine, _) if spine.is_empty() => {
+                self.captures_of_fix(id, &made_in, todo)
+            }
+            Value::Ctor(id, args) => {
+                for field in self.running_fields(id, &args)? {
+                    todo.push(Look::Captured(field));
+                }
+                Ok(())
+            }
+            Value::Tuple(ty, fields) => {
+                for field in self.running_tuple_fields(&ty, &fields)? {
+                    todo.push(Look::Captured(field));
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// True when a variable of the scope runs: its type is not of class `0`.
+    /// A variable whose type is not known runs.
+    fn runs(&self, level: Lvl) -> Result<bool, Stop> {
+        match self.scope.types.get(level.0 as usize) {
+            Some(ty) => Ok(!self.erased_value(ty)?),
+            None => Ok(true),
+        }
+    }
+
+    /// Adds what a lambda captures to `todo`: the value of every variable of
+    /// its environment that its binders or its body name.
+    fn captures_of_lambda(&mut self, closure: &Closure, todo: &mut Vec<Look>) -> Result<(), Stop> {
+        let mut roots = Vec::new();
+        let mut named = Vec::new();
+        let count = telescope_parts(self.cx, closure.telescope, 0, &mut roots, &mut named)?;
+        roots.push((closure.body, count));
+        let free = free_variables(self.cx, roots, named)?;
+        for ix in free {
+            let value = closure
+                .env
+                .lookup(crate::ids::Ix(ix))
+                .ok_or(CoreError::BadId)?;
+            todo.push(Look::Captured(value.clone()));
+        }
+        Ok(())
+    }
+
+    /// The same for a local function: its body stands under its binders and
+    /// then the function itself.
+    fn captures_of_fix(
+        &mut self,
+        id: FixId,
+        made_in: &Env,
+        todo: &mut Vec<Look>,
+    ) -> Result<(), Stop> {
+        let data = self.cx.store().fix_data(id).ok_or(CoreError::BadId)?;
+        let mut roots = Vec::new();
+        let mut named = Vec::new();
+        let count = telescope_parts(self.cx, data.telescope, 0, &mut roots, &mut named)?;
+        roots.push((data.result, count));
+        roots.push((data.body, count.saturating_add(1)));
+        let free = free_variables(self.cx, roots, named)?;
+        for ix in free {
+            let value = made_in.lookup(crate::ids::Ix(ix)).ok_or(CoreError::BadId)?;
+            todo.push(Look::Captured(value.clone()));
+        }
+        Ok(())
+    }
+
+    /// The fields of a constructor value that run. A constructor given only
+    /// its parameters, or not all its fields, is a function, and has none.
+    fn running_fields(&mut self, id: CtorId, args: &[Value]) -> Result<Vec<Value>, Stop> {
+        let (params, fields) = self.ctor_arity(id)?;
+        if args.len() != params.saturating_add(fields) {
+            return Ok(Vec::new());
+        }
+        let decl = *self.cx.signature().ctor(id).ok_or(CoreError::BadId)?;
+        let binders = self
+            .cx
+            .store()
+            .telescope(decl.fields)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let mut vars = Vars::over(Env::empty().extend(args.iter().take(params).cloned()));
+        let mut running = Vec::new();
+        for (binder, field) in binders.iter().zip(args.iter().skip(params)) {
+            if !self.erased(binder.written, binder.ty, &vars)? {
+                running.push(field.clone());
+            }
+            vars = Vars::over(vars.base.push(field.clone()));
+        }
+        Ok(running)
+    }
+
+    /// The fields of a tuple value that run, by the type it was written with.
+    fn running_tuple_fields(
+        &mut self,
+        ty: &Lazy<Value>,
+        fields: &[Value],
+    ) -> Result<Vec<Value>, Stop> {
+        let ty = ty.get(self.cx, 0)?;
+        let Value::TupleTy(closure, _) = force(self.cx, ty)? else {
+            return Err(Stop::Core(CoreError::Malformed));
+        };
+        if self.cx.store().telescope_len(closure.telescope) as usize != fields.len() {
+            return Err(Stop::Core(CoreError::Malformed));
+        }
+        let opened = open_telescope(self.cx, &closure, fields, 0)?;
+        let mut running = Vec::new();
+        for (binder, field) in opened.iter().zip(fields.iter()) {
+            let erased = binder.written == Written::Ghost || self.erased_value(&binder.ty)?;
+            if !erased {
+                running.push(field.clone());
+            }
+        }
+        Ok(running)
+    }
+}
+
+/// What is left to look at of a value form.
+enum Look {
+    /// A part that runs, which has to be a value form.
+    Form(Value),
+    /// A value a function captures, which has to hold no runtime variable.
+    Captured(Value),
+}
+
+// ---- the variables a term names ---------------------------------------------
+
+/// The parts of one node of a term: each term it holds, with how many binders
+/// past the node it stands under, and each variable it names itself, by its
+/// index and the binders past the node.
+#[derive(Default)]
+struct Parts {
+    terms: Vec<(TermId, u32)>,
+    vars: Vec<(u32, u32)>,
+}
+
+impl Parts {
+    fn clear(&mut self) {
+        self.terms.clear();
+        self.vars.clear();
+    }
+
+    /// The parts of the node `term`, as the binders of the core stand
+    /// (`term.rs`): a telescope's binder `i` under `i` binders, a body under
+    /// all of them, a `Let` body under one, a branch under its fields and
+    /// hypotheses, a `Fix` body under its binders and the function itself.
+    fn of_term(&mut self, cx: &Cx, term: TermId) -> Result<(), Stop> {
+        let store = cx.store();
+        let terms = |range| store.terms(range).iter().map(|&part| (part, 0));
+        match store.term(term).ok_or(CoreError::BadId)? {
+            Term::Var(ix) => self.vars.push((ix.0, 0)),
+            Term::Global(_)
+            | Term::TypeCon(_)
+            | Term::Ctor(_)
+            | Term::Meta(_)
+            | Term::Sort(..)
+            | Term::Nat(_)
+            | Term::U64(_)
+            | Term::Str(_)
+            // The goal of a decided hole is closed.
+            | Term::Decided(_) => {}
+            Term::Pi(telescope, result, _) | Term::Lam(telescope, result) => {
+                let count = telescope_parts(cx, telescope, 0, &mut self.terms, &mut self.vars)?;
+                self.terms.push((result, count));
+            }
+            Term::App(fun, args) => {
+                self.terms.push((fun, 0));
+                self.terms.extend(terms(args));
+            }
+            Term::Let(id) => {
+                let data = store.let_data(id).ok_or(CoreError::BadId)?;
+                self.terms.push((data.ty, 0));
+                self.terms.push((data.value, 0));
+                if let Some(place) = data.twin_of {
+                    place_parts(cx, place, 0, &mut self.terms, &mut self.vars)?;
+                }
+                self.terms.push((data.body, 1));
+            }
+            Term::TupleTy(telescope, _) => {
+                telescope_parts(cx, telescope, 0, &mut self.terms, &mut self.vars)?;
+            }
+            Term::Tuple(ty, fields) => {
+                self.terms.push((ty, 0));
+                self.terms.extend(terms(fields));
+            }
+            Term::Proj(base, _, _) => self.terms.push((base, 0)),
+            Term::Match(id) => {
+                let data = store.match_data(id).ok_or(CoreError::BadId)?;
+                self.terms.push((data.scrutinee, 0));
+                self.terms.push((data.motive, 1));
+                for branch in store.branches(data.branches) {
+                    let fields = match branch.ctor {
+                        Some(ctor) => cx
+                            .signature()
+                            .ctor(ctor)
+                            .map(|decl| store.telescope_len(decl.fields))
+                            .ok_or(CoreError::BadId)?,
+                        None => u32::try_from(store.names(branch.names).len()).unwrap_or(u32::MAX),
+                    };
+                    let known = telescope_parts(
+                        cx,
+                        branch.hypotheses,
+                        fields,
+                        &mut self.terms,
+                        &mut self.vars,
+                    )?;
+                    self.terms.push((branch.body, fields.saturating_add(known)));
+                }
+                if let Some(default) = data.default {
+                    self.terms.push((default, 0));
+                }
+            }
+            Term::Fix(id) => {
+                let data = store.fix_data(id).ok_or(CoreError::BadId)?;
+                let count = telescope_parts(cx, data.telescope, 0, &mut self.terms, &mut self.vars)?;
+                self.terms.push((data.result, count));
+                self.terms.push((data.body, count.saturating_add(1)));
+            }
+            Term::Join(id) => {
+                let data = store.join_data(id).ok_or(CoreError::BadId)?;
+                self.terms.push((data.record, 0));
+                self.terms.push((data.ptr, 0));
+                self.terms.push((data.state, 0));
+                self.terms.extend(terms(data.perms));
+            }
+            Term::Array(first, second) | Term::Const(first, second) => {
+                self.terms.push((first, 0));
+                self.terms.push((second, 0));
+            }
+            Term::Ref(ty, place) | Term::Mut(ty, place) => {
+                self.terms.push((ty, 0));
+                let place = store.place(place).ok_or(CoreError::BadId)?;
+                place_parts(cx, place, 0, &mut self.terms, &mut self.vars)?;
+            }
+            Term::Lend(_, place) | Term::Read(place) | Term::Val(place) => {
+                let place = store.place(place).ok_or(CoreError::BadId)?;
+                place_parts(cx, place, 0, &mut self.terms, &mut self.vars)?;
+            }
+            Term::Write(place, value) => {
+                let place = store.place(place).ok_or(CoreError::BadId)?;
+                place_parts(cx, place, 0, &mut self.terms, &mut self.vars)?;
+                self.terms.push((value, 0));
+            }
+            Term::List(elem, items) => {
+                self.terms.push((elem, 0));
+                self.terms.extend(terms(items));
+            }
+            Term::Repeat(elem, item, count) => {
+                self.terms.push((elem, 0));
+                self.terms.push((item, 0));
+                self.terms.push((count, 0));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Adds the parts of a telescope that stands under `under` binders past a
+/// node: binder `i`'s type, default and place under `under + i`. Gives how
+/// many binders it has.
+fn telescope_parts(
+    cx: &Cx,
+    telescope: TelescopeId,
+    under: u32,
+    terms: &mut Vec<(TermId, u32)>,
+    vars: &mut Vec<(u32, u32)>,
+) -> Result<u32, Stop> {
+    let binders = cx.store().telescope(telescope).ok_or(CoreError::BadId)?;
+    let mut at = under;
+    for binder in binders {
+        terms.push((binder.ty, at));
+        if let Some(default) = binder.default {
+            terms.push((default, at));
+        }
+        if let Some(place) = binder.twin_of {
+            place_parts(cx, place, at, terms, vars)?;
+        }
+        at = at.saturating_add(1);
+    }
+    Ok(at.saturating_sub(under))
+}
+
+/// Adds the parts of a place under `under` binders past a node: the variable
+/// at its root and the index of each array cell.
+fn place_parts(
+    cx: &Cx,
+    place: Place,
+    under: u32,
+    terms: &mut Vec<(TermId, u32)>,
+    vars: &mut Vec<(u32, u32)>,
+) -> Result<(), Stop> {
+    let mut place = place;
+    // A place is a chain of ids the store made in order, so it ends; the
+    // bound keeps a malformed one from looping.
+    for _ in 0..MAX_DEPTH {
+        match place {
+            Place::Cell(ix) | Place::Abstract(ix) => {
+                vars.push((ix.0, under));
+                return Ok(());
+            }
+            Place::Val(inner) | Place::Proj(inner, _, _) => {
+                place = cx.store().place(inner).ok_or(CoreError::BadId)?;
+            }
+            Place::Index(inner, index) => {
+                terms.push((index, under));
+                place = cx.store().place(inner).ok_or(CoreError::BadId)?;
+            }
+        }
+    }
+    Err(Stop::CutShort)
+}
+
+/// The variables that the terms `roots` and the variables `named` name, each
+/// with how many binders it stands under, by their index where the roots
+/// stand. The walk keeps its own list, and a part shared under the same
+/// binders is read once.
+fn free_variables(
+    cx: &Cx,
+    roots: Vec<(TermId, u32)>,
+    named: Vec<(u32, u32)>,
+) -> Result<BTreeSet<u32>, Stop> {
+    let mut found = BTreeSet::new();
+    let note = |ix: u32, under: u32, found: &mut BTreeSet<u32>| {
+        if let Some(free) = ix.checked_sub(under) {
+            found.insert(free);
+        }
+    };
+    for (ix, under) in named {
+        note(ix, under, &mut found);
+    }
+    let mut todo = roots;
+    let mut seen = BTreeSet::new();
+    let mut parts = Parts::default();
+    while let Some((term, under)) = todo.pop() {
+        if !seen.insert((term, under)) {
+            continue;
+        }
+        parts.clear();
+        parts.of_term(cx, term)?;
+        for &(ix, past) in &parts.vars {
+            note(ix, under.saturating_add(past), &mut found);
+        }
+        for &(part, past) in &parts.terms {
+            todo.push((part, under.saturating_add(past)));
+        }
+    }
+    Ok(found)
 }

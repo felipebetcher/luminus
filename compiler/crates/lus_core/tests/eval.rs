@@ -1857,3 +1857,617 @@ fn a_term_stays_sixteen_bytes_with_the_memory_terms() {
     assert_eq!(size_of::<Term>(), 16);
     assert!(size_of::<Place>() <= size_of::<Term>());
 }
+
+// ---- the equations of the machine externs in evaluation --------------------
+
+/// Each closed term forced, after the fixture moved into a context.
+fn all_forced(fx: &mut machine::Fx, terms: &[TermId]) -> Vec<Value> {
+    let cx = fx.p.b.take_cx();
+    terms
+        .iter()
+        .map(|&term| ok(force(&cx, ok(eval(&cx, &Env::empty(), term)))))
+        .collect()
+}
+
+/// The machine integer a value is, if it is one.
+fn word_of(value: &Value) -> Option<u64> {
+    match value {
+        Value::U64(number) => Some(*number),
+        _ => None,
+    }
+}
+
+/// The constructor at the head of a value, and its last argument: the field
+/// of `.Yes`, `.No`, `.Ok` or `.Error`.
+fn ctor_of(value: &Value) -> Option<(CtorId, Value)> {
+    match value {
+        Value::Ctor(id, args) => Some((*id, args.last()?.clone())),
+        _ => None,
+    }
+}
+
+/// True when a value is a call of `global` that no rule computed, or a field
+/// of one.
+fn stuck_at(value: &Value, global: GlobalId) -> bool {
+    matches!(value, Value::Rigid(Head::Global(id), _) if *id == global)
+}
+
+#[test]
+fn add_u64_computes_up_to_the_largest_word_and_no_further() {
+    let mut fx = machine::Fx::new();
+    let add = fx.add_u64;
+    let cases = [(4000, 96), (0, 0), (u64::MAX - 1, 1), (0, u64::MAX)];
+    let mut terms: Vec<TermId> = cases
+        .iter()
+        .map(|&(a, b)| {
+            let call = fx.call3(add, a, b);
+            fx.first(call)
+        })
+        .collect();
+    let over = fx.call3(add, u64::MAX, 1);
+    let over = fx.first(over);
+    let call = fx.call3(add, 4000, 96);
+    let equation = fx.p.b.proj(call, 1, "eq");
+    terms.extend([over, equation]);
+    let refl = fx.refl;
+    let values = all_forced(&mut fx, &terms);
+    let words: Vec<Option<u64>> = values.iter().take(4).map(word_of).collect();
+    assert_eq!(
+        words,
+        vec![Some(4096), Some(0), Some(u64::MAX), Some(u64::MAX)]
+    );
+    assert!(stuck_at(&values[4], add), "{:?}", values[4]);
+    assert!(matches!(values[5], Value::Ctor(id, _) if id == refl));
+}
+
+#[test]
+fn sub_u64_computes_down_to_zero_and_no_further() {
+    let mut fx = machine::Fx::new();
+    let sub = fx.sub_u64;
+    let cases = [
+        (10, 3),
+        (3, 3),
+        (0, 0),
+        (u64::MAX, u64::MAX),
+        (3, 4),
+        (0, 1),
+    ];
+    let terms: Vec<TermId> = cases
+        .iter()
+        .map(|&(a, b)| {
+            let call = fx.call3(sub, a, b);
+            fx.first(call)
+        })
+        .collect();
+    let values = all_forced(&mut fx, &terms);
+    let words: Vec<Option<u64>> = values.iter().take(4).map(word_of).collect();
+    assert_eq!(words, vec![Some(7), Some(0), Some(0), Some(0)]);
+    assert!(stuck_at(&values[4], sub));
+    assert!(stuck_at(&values[5], sub));
+}
+
+#[test]
+fn half_u64_and_succ_u64_compute_at_every_edge() {
+    let mut fx = machine::Fx::new();
+    let (half, succ) = (fx.half_u64, fx.succ_u64);
+    let mut terms = Vec::new();
+    for x in [9, 0, 1, u64::MAX] {
+        let call = fx.call1(half, x, false);
+        terms.push(fx.first(call));
+    }
+    for x in [0, u64::MAX - 1, u64::MAX] {
+        let call = fx.call1(succ, x, true);
+        terms.push(fx.first(call));
+    }
+    let values = all_forced(&mut fx, &terms);
+    let words: Vec<Option<u64>> = values.iter().take(6).map(word_of).collect();
+    assert_eq!(
+        words,
+        vec![
+            Some(4),
+            Some(0),
+            Some(0),
+            Some(u64::MAX / 2),
+            Some(1),
+            Some(u64::MAX)
+        ]
+    );
+    assert!(stuck_at(&values[6], succ));
+}
+
+#[test]
+fn lt_u64_decides_at_every_edge() {
+    let mut fx = machine::Fx::new();
+    let lt = fx.lt_u64;
+    let cases = [
+        (3, 4),
+        (4, 3),
+        (3, 3),
+        (0, u64::MAX),
+        (u64::MAX - 1, u64::MAX),
+        (u64::MAX, u64::MAX),
+    ];
+    let terms: Vec<TermId> = cases.iter().map(|&(a, b)| fx.call2(lt, a, b)).collect();
+    let (yes, no) = (fx.yes, fx.no);
+    let values = all_forced(&mut fx, &terms);
+    let heads: Vec<Option<CtorId>> = values
+        .iter()
+        .map(|value| ctor_of(value).map(|(id, _)| id))
+        .collect();
+    assert_eq!(
+        heads,
+        vec![
+            Some(yes),
+            Some(no),
+            Some(no),
+            Some(yes),
+            Some(yes),
+            Some(no)
+        ]
+    );
+    // The proof in each is the decided hole of the equation, applied to the
+    // literals.
+    for value in &values {
+        let proof = ctor_of(value).map(|(_, proof)| proof);
+        assert!(
+            matches!(proof, Some(Value::Rigid(Head::Decided(_), _))),
+            "{proof:?}"
+        );
+    }
+}
+
+#[test]
+fn eq_u64_decides_and_an_equality_holds_by_refl() {
+    let mut fx = machine::Fx::new();
+    let eq = fx.eq_u64;
+    let cases = [(5, 5), (5, 6), (u64::MAX, u64::MAX), (0, u64::MAX)];
+    let terms: Vec<TermId> = cases.iter().map(|&(a, b)| fx.call2(eq, a, b)).collect();
+    let (yes, no, refl) = (fx.yes, fx.no, fx.refl);
+    let values = all_forced(&mut fx, &terms);
+    let found: Vec<Option<(CtorId, bool)>> = values
+        .iter()
+        .map(|value| {
+            ctor_of(value)
+                .map(|(id, proof)| (id, matches!(proof, Value::Ctor(made, _) if made == refl)))
+        })
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            Some((yes, true)),
+            Some((no, false)),
+            Some((yes, true)),
+            Some((no, false))
+        ]
+    );
+}
+
+#[test]
+fn add_u64_checked_is_ok_when_the_sum_fits_and_an_error_when_not() {
+    let mut fx = machine::Fx::new();
+    let checked = fx.checked;
+    let cases = [(1, 2), (u64::MAX, 0), (u64::MAX, 1), (u64::MAX, u64::MAX)];
+    let terms: Vec<TermId> = cases
+        .iter()
+        .map(|&(a, b)| fx.call2(checked, a, b))
+        .collect();
+    let (ok_ctor, error) = (fx.ok, fx.error);
+    let values = all_forced(&mut fx, &terms);
+    let found: Vec<Option<(CtorId, Option<u64>)>> = values
+        .iter()
+        .map(|value| {
+            ctor_of(value).map(|(id, field)| {
+                let sum = match field {
+                    Value::Tuple(_, fields) => fields.first().and_then(word_of),
+                    _ => None,
+                };
+                (id, sum)
+            })
+        })
+        .collect();
+    assert_eq!(
+        found,
+        vec![
+            Some((ok_ctor, Some(3))),
+            Some((ok_ctor, Some(u64::MAX))),
+            Some((error, None)),
+            Some((error, None))
+        ]
+    );
+}
+
+#[test]
+fn no_equation_fires_on_what_is_not_a_literal() {
+    // Under `x: u64`: `add_u64(x, 1, _).sum` and `lt_u64(x, x)` stay calls.
+    let mut fx = machine::Fx::new();
+    let (add, lt) = (fx.add_u64, fx.lt_u64);
+    let (x, one, proof) = (fx.p.b.var(0), fx.lit(1), fx.proof());
+    let sum = fx.call(add, &[x, one, proof]);
+    let sum = fx.first(sum);
+    let less = fx.call(lt, &[x, x]);
+    let cx = fx.p.b.take_cx();
+    let values: Vec<Value> = [sum, less]
+        .iter()
+        .map(|&term| ok(force(&cx, ok(eval(&cx, &context(1), term)))))
+        .collect();
+    assert!(stuck_at(&values[0], add));
+    assert!(stuck_at(&values[1], lt));
+}
+
+#[test]
+fn nat_of_the_value_of_an_equation_is_a_closed_number() {
+    let mut fx = machine::Fx::new();
+    let call = fx.call3(fx.add_u64, 4000, 96);
+    let sum = fx.first(call);
+    let number = fx.nat_of(sum);
+    let values = all_forced(&mut fx, &[number]);
+    assert!(matches!(&values[0], Value::Nat(n) if *n == big(4096)));
+}
+
+// ---- the equations of the machine externs ---------------------------------
+
+/// `machine.lus` as the checker knows it, apart from the prelude of the rest
+/// of this file: `u64`, `nat`, the seven externs of `lang.md` 2.15 and the
+/// decided holes of the proofs their equations give.
+mod machine {
+    use lus_core::ids::{Class, CtorId, DecidedId, GlobalId, Mark, TermId, TypeConId};
+    use lus_core::signature::GlobalKind;
+    use lus_core::term::{Binder, SortClass, Term, Unfold};
+    use lus_core::testing::Prelude;
+
+    /// `Nat` in binary with `add`, `sub` and `half`, and the pieces of
+    /// `machine.lus` the equations read: `u64`, `nat`, `Lt`, `Eq`, `Dec`,
+    /// `Result`, the seven externs that compute, and the decided holes of the
+    /// proofs their equations give on literals.
+    pub struct Fx {
+        pub p: Prelude,
+        pub nat: TermId,
+        pub u64: GlobalId,
+        pub nat_of: GlobalId,
+        pub lt: GlobalId,
+        pub not: GlobalId,
+        pub eq: TypeConId,
+        pub refl: CtorId,
+        pub dec: TypeConId,
+        pub yes: CtorId,
+        pub no: CtorId,
+        pub ok: CtorId,
+        pub error: CtorId,
+        pub add_u64: GlobalId,
+        pub sub_u64: GlobalId,
+        pub half_u64: GlobalId,
+        pub succ_u64: GlobalId,
+        pub lt_u64: GlobalId,
+        pub eq_u64: GlobalId,
+        pub checked: GlobalId,
+    }
+
+    impl Fx {
+        pub fn new() -> Fx {
+            let mut p = Prelude::new(true);
+            let nat = p.nat_ty;
+            let b = &mut p.b;
+
+            // sub and half, known by name, computed on literals.
+            let a = b.binder(Mark::Many, "a", nat);
+            let n = b.binder(Mark::Many, "b", nat);
+            let two = b.pi(&[a, n], nat);
+            let sub = b.declare("sub", two);
+            let n = b.binder(Mark::Many, "n", nat);
+            let one = b.pi(&[n], nat);
+            let half = b.declare("half", one);
+
+            // extern u64: * Type; extern nat: function (x: u64) -> Nat;
+            let sort = b.sort_of(SortClass::Many);
+            let u64 = b.declare_global("u64", sort, None, Unfold::Transparent, GlobalKind::Extern);
+            let word = b.global(u64);
+            let x = b.binder(Mark::Many, "x", word);
+            let ty = b.pi(&[x], nat);
+            let nat_of = b.declare("nat", ty);
+
+            // extern Lt: function (m: Nat, n: Nat) -> 0 Type;
+            // extern Not: function (P: Type) -> 0 Type; both are proofs, of
+            // class `0`, as the prelude's are.
+            let m = b.binder(Mark::Many, "m", nat);
+            let n = b.binder(Mark::Many, "n", nat);
+            let sort = b.sort_of(SortClass::Zero);
+            let ty = b.pi(&[m, n], sort);
+            let lt = b.declare("Lt", ty);
+            let sort = b.sort();
+            let p_binder = b.binder(Mark::Many, "P", sort);
+            let sort = b.sort_of(SortClass::Zero);
+            let ty = b.pi(&[p_binder], sort);
+            let not = b.declare("Not", ty);
+
+            // Eq = type (T: Type, left: T) [right: T] { refl: Eq(T, left, left) };
+            let sort = b.sort();
+            let t = b.erased("T", sort);
+            let t_in_left = b.var(0);
+            let left = b.erased("left", t_in_left);
+            let t_in_right = b.var(1);
+            let right = b.erased("right", t_in_right);
+            let eq = b.declare_type("Eq", &[t, left], &[right]);
+            let left_in_refl = b.var(0);
+            let refl = b.declare_ctor(eq, "refl", &[], &[left_in_refl]);
+
+            // Dec = * type (P: 0 Type) { yes(0 proof: P), no(0 refutation: Not(P)) };
+            let sort = b.sort_of(SortClass::Zero);
+            let prop = b.erased("P", sort);
+            let dec = b.declare_type_of("Dec", &[prop], &[], Some(Class::Many));
+            let p_var = b.var(0);
+            let proof = b.erased("proof", p_var);
+            let yes = b.declare_ctor(dec, "yes", &[proof], &[]);
+            let not_head = b.global(not);
+            let p_var = b.var(0);
+            let not_p = b.app(not_head, &[p_var]);
+            let refutation = b.erased("refutation", not_p);
+            let no = b.declare_ctor(dec, "no", &[refutation], &[]);
+
+            // Result = type (T: Type, E: Type) { ok(value: T), error(reason: E) };
+            let sort = b.sort();
+            let t = b.erased("T", sort);
+            let sort = b.sort();
+            let e = b.erased("E", sort);
+            let result = b.declare_type("Result", &[t, e], &[]);
+            let t_var = b.var(1);
+            let value = b.binder(Mark::Many, "value", t_var);
+            let ok = b.declare_ctor(result, "ok", &[value], &[]);
+            let e_var = b.var(0);
+            let reason = b.binder(Mark::Many, "reason", e_var);
+            let error = b.declare_ctor(result, "error", &[reason], &[]);
+
+            let mut fx = Fx {
+                p,
+                nat,
+                u64,
+                nat_of,
+                lt,
+                not,
+                eq,
+                refl,
+                dec,
+                yes,
+                no,
+                ok,
+                error,
+                add_u64: GlobalId::new(0),
+                sub_u64: GlobalId::new(0),
+                half_u64: GlobalId::new(0),
+                succ_u64: GlobalId::new(0),
+                lt_u64: GlobalId::new(0),
+                eq_u64: GlobalId::new(0),
+                checked: GlobalId::new(0),
+            };
+            let builtins = fx.p.b.signature.builtins_mut();
+            builtins.sub = Some(sub);
+            builtins.half = Some(half);
+            fx.declare_externs(result);
+            let builtins = fx.p.b.signature.builtins_mut();
+            builtins.u64_type = Some(u64);
+            builtins.nat_of_u64 = Some(nat_of);
+            builtins.eq = Some(eq);
+            builtins.add_u64 = Some(fx.add_u64);
+            builtins.sub_u64 = Some(fx.sub_u64);
+            builtins.half_u64 = Some(fx.half_u64);
+            builtins.lt_u64 = Some(fx.lt_u64);
+            builtins.eq_u64 = Some(fx.eq_u64);
+            builtins.succ_u64 = Some(fx.succ_u64);
+            builtins.add_u64_checked = Some(fx.checked);
+            fx.declare_holes();
+            fx
+        }
+
+        /// The decided holes of the equations, each of the goal
+        /// `function (a: u64, b: u64) -> G`, as the elaborator makes them.
+        fn declare_holes(&mut self) {
+            let lt = self.lt;
+            let lt_yes = self.hole(|fx| fx.on_two(lt, 1, 0));
+            let lt_no = self.hole(|fx| {
+                let fact = fx.on_two(lt, 1, 0);
+                fx.not_of(fact)
+            });
+            let eq_no = self.hole(|fx| {
+                let word = fx.word();
+                let (a, b) = (fx.p.b.var(1), fx.p.b.var(0));
+                let head = fx.p.b.type_con(fx.eq);
+                let fact = fx.p.b.app(head, &[word, a, b]);
+                fx.not_of(fact)
+            });
+            let no_room = self.hole(|fx| fx.on_two(lt, 0, 1));
+            let equations = &mut self.p.b.signature.builtins_mut().equations;
+            equations.lt_yes = Some(lt_yes);
+            equations.lt_no = Some(lt_no);
+            equations.eq_no = Some(eq_no);
+            equations.no_room = Some(no_room);
+        }
+
+        /// A decided hole of the goal `function (a: u64, b: u64) -> goal`.
+        fn hole(&mut self, goal: impl FnOnce(&mut Fx) -> TermId) -> DecidedId {
+            let binders = self.integers();
+            let goal = goal(self);
+            let ty = self.p.b.pi(&binders, goal);
+            let hole = self.p.b.decided(ty);
+            match self.p.b.store.term(hole) {
+                Some(Term::Decided(id)) => id,
+                _ => panic!("a decided hole is no hole"),
+            }
+        }
+
+        fn not_of(&mut self, term: TermId) -> TermId {
+            let head = self.p.b.global(self.not);
+            self.p.b.app(head, &[term])
+        }
+
+        pub fn word(&mut self) -> TermId {
+            let u64 = self.u64;
+            self.p.b.global(u64)
+        }
+
+        pub fn nat_of(&mut self, term: TermId) -> TermId {
+            let head = self.p.b.global(self.nat_of);
+            self.p.b.app(head, &[term])
+        }
+
+        fn eq_nat(&mut self, left: TermId, right: TermId) -> TermId {
+            let head = self.p.b.type_con(self.eq);
+            let nat = self.nat;
+            self.p.b.app(head, &[nat, left, right])
+        }
+
+        /// `global(nat(a), nat(b))` of two variables.
+        fn on_two(&mut self, global: GlobalId, a: u32, b: u32) -> TermId {
+            let a = self.p.b.var(a);
+            let a = self.nat_of(a);
+            let b = self.p.b.var(b);
+            let b = self.nat_of(b);
+            let head = self.p.b.global(global);
+            self.p.b.app(head, &[a, b])
+        }
+
+        /// `(value: u64, 0 eq: Eq(Nat, nat(value), sides))`.
+        fn pair_type(&mut self, name: &str, sides: impl FnOnce(&mut Fx) -> TermId) -> TermId {
+            let word = self.word();
+            let value = self.p.b.binder(Mark::Many, name, word);
+            let this = self.p.b.var(0);
+            let left = self.nat_of(this);
+            let right = sides(self);
+            let equality = self.eq_nat(left, right);
+            let eq = self.p.b.erased("eq", equality);
+            self.p.b.tuple_ty(&[value, eq])
+        }
+
+        fn declare_externs(&mut self, result: TypeConId) {
+            let builtins = *self.p.b.signature.builtins();
+            let (Some(add), Some(sub), Some(half), Some(succ)) =
+                (builtins.add, builtins.sub, builtins.half, builtins.succ)
+            else {
+                return;
+            };
+            let lt = self.lt;
+
+            let binders = self.integers_and_proof(lt);
+            let ty = self.pair_type("sum", |fx| fx.on_two(add, 3, 2));
+            let ty = self.p.b.pi(&binders, ty);
+            self.add_u64 = self.p.b.declare("add_u64", ty);
+
+            let binders = self.integers_and_proof(lt);
+            let ty = self.pair_type("diff", |fx| fx.on_two(sub, 3, 2));
+            let ty = self.p.b.pi(&binders, ty);
+            self.sub_u64 = self.p.b.declare("sub_u64", ty);
+
+            let word = self.word();
+            let x = self.p.b.binder(Mark::Many, "x", word);
+            let ty = self.pair_type("h", |fx| {
+                let x = fx.p.b.var(1);
+                let x = fx.nat_of(x);
+                let head = fx.p.b.global(half);
+                fx.p.b.app(head, &[x])
+            });
+            let ty = self.p.b.pi(&[x], ty);
+            self.half_u64 = self.p.b.declare("half_u64", ty);
+
+            let word = self.word();
+            let x = self.p.b.binder(Mark::Many, "x", word);
+            let fact = self.on_two(lt, 0, 0);
+            let no_overflow = self.p.b.erased("no_overflow", fact);
+            let ty = self.pair_type("y", |fx| {
+                let x = fx.p.b.var(2);
+                let x = fx.nat_of(x);
+                let head = fx.p.b.ctor(succ);
+                fx.p.b.app(head, &[x])
+            });
+            let ty = self.p.b.pi(&[x, no_overflow], ty);
+            self.succ_u64 = self.p.b.declare("succ_u64", ty);
+
+            let binders = self.integers();
+            let fact = self.on_two(lt, 1, 0);
+            let head = self.p.b.type_con(self.dec);
+            let ty = self.p.b.app(head, &[fact]);
+            let ty = self.p.b.pi(&binders, ty);
+            self.lt_u64 = self.p.b.declare("lt_u64", ty);
+
+            let binders = self.integers();
+            let word = self.word();
+            let a = self.p.b.var(1);
+            let b = self.p.b.var(0);
+            let head = self.p.b.type_con(self.eq);
+            let fact = self.p.b.app(head, &[word, a, b]);
+            let head = self.p.b.type_con(self.dec);
+            let ty = self.p.b.app(head, &[fact]);
+            let ty = self.p.b.pi(&binders, ty);
+            self.eq_u64 = self.p.b.declare("eq_u64", ty);
+
+            let binders = self.integers();
+            let pair = self.pair_type("sum", |fx| fx.on_two(add, 2, 1));
+            let fact = self.on_two(lt, 1, 0);
+            let head = self.p.b.type_con(result);
+            let ty = self.p.b.app(head, &[pair, fact]);
+            let ty = self.p.b.pi(&binders, ty);
+            self.checked = self.p.b.declare("add_u64_checked", ty);
+        }
+
+        /// `(a: u64, b: u64)`.
+        fn integers(&mut self) -> Vec<Binder> {
+            let word = self.word();
+            let a = self.p.b.binder(Mark::Many, "a", word);
+            let word = self.word();
+            let b = self.p.b.binder(Mark::Many, "b", word);
+            vec![a, b]
+        }
+
+        /// `(a: u64, b: u64, 0 fact: Lt(nat(a), nat(b)))`.
+        fn integers_and_proof(&mut self, lt: GlobalId) -> Vec<Binder> {
+            let mut binders = self.integers();
+            let fact = self.on_two(lt, 1, 0);
+            binders.push(self.p.b.erased("fact", fact));
+            binders
+        }
+
+        /// A proof the equations never read: a decided hole of a closed goal.
+        pub fn proof(&mut self) -> TermId {
+            let zero = self.p.b.nat_lit(0);
+            let head = self.p.b.global(self.lt);
+            let goal = self.p.b.app(head, &[zero, zero]);
+            self.p.b.decided(goal)
+        }
+
+        pub fn lit(&mut self, value: u64) -> TermId {
+            self.p.b.u64_lit(value)
+        }
+
+        /// `global(args)`.
+        pub fn call(&mut self, global: GlobalId, args: &[TermId]) -> TermId {
+            let head = self.p.b.global(global);
+            self.p.b.app(head, args)
+        }
+
+        /// `global(a, b, proof)` on two literals.
+        pub fn call3(&mut self, global: GlobalId, a: u64, b: u64) -> TermId {
+            let (a, b) = (self.lit(a), self.lit(b));
+            let proof = self.proof();
+            self.call(global, &[a, b, proof])
+        }
+
+        /// `global(a, b)` on two literals.
+        pub fn call2(&mut self, global: GlobalId, a: u64, b: u64) -> TermId {
+            let (a, b) = (self.lit(a), self.lit(b));
+            self.call(global, &[a, b])
+        }
+
+        /// `global(x)`, or `global(x, proof)` when `proof` says so, on a literal.
+        pub fn call1(&mut self, global: GlobalId, x: u64, proof: bool) -> TermId {
+            let x = self.lit(x);
+            if proof {
+                let proof = self.proof();
+                self.call(global, &[x, proof])
+            } else {
+                self.call(global, &[x])
+            }
+        }
+
+        /// The first field of a term: the value of a pair an equation gives.
+        pub fn first(&mut self, term: TermId) -> TermId {
+            self.p.b.proj(term, 0, "value")
+        }
+    }
+}

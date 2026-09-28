@@ -716,7 +716,13 @@ impl<'k, 'a> Walk<'k, 'a> {
         let place = self.origin(body);
         let may_not_end = info.may_not_end.get(id.index() as usize) == Some(&true);
         let ty = eval(self.kernel, &Env::new(), decl.ty)?;
-        let by_type = class::erased_by_type(self.kernel, &ty)?;
+        // A definition written `0 T` is a ghost constant: erased whatever the
+        // class of `T` (`lang.md` 1.2).
+        let by_type = if signature.is_ghost(id) {
+            Some(true)
+        } else {
+            class::erased_by_type(self.kernel, &ty)?
+        };
         if info.erased.get(id.index() as usize) != Some(&true) {
             // A definition whose type says it is erased, and that ends, is
             // erased: a table that says it runs would give code to a value

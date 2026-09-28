@@ -612,7 +612,7 @@ fn no_values() -> Args {
 }
 
 /// A global: glued when it has a body and may be unfolded, stuck otherwise.
-fn global_value(cx: &Cx, id: GlobalId) -> Result<Value, CoreError> {
+pub(crate) fn global_value(cx: &Cx, id: GlobalId) -> Result<Value, CoreError> {
     let decl = cx.signature.global(id).ok_or(CoreError::BadId)?;
     match (decl.body, decl.unfold) {
         (Some(body), Unfold::Transparent) => {
@@ -1104,7 +1104,7 @@ fn decided_proof(id: Option<DecidedId>, args: &[Value]) -> Option<Value> {
 }
 
 /// `.Refl` of an equality type, when the type is `Eq` of the prelude.
-fn refl_of(cx: &Cx, ty: &Value, depth: u32) -> Result<Option<Value>, CoreError> {
+pub(crate) fn refl_of(cx: &Cx, ty: &Value, depth: u32) -> Result<Option<Value>, CoreError> {
     let builtins = cx.signature.builtins();
     let Value::TypeCon(id, applied) = force_at(cx, ty.clone(), depth)? else {
         return Ok(None);
@@ -1137,8 +1137,41 @@ fn pair_with_refl(
     let Value::TupleTy(closure, _) = force_at(cx, ty.clone(), depth)? else {
         return Ok(None);
     };
-    if cx.store.telescope_len(closure.telescope) != 2 {
+    let binders = cx
+        .store
+        .telescope(closure.telescope)
+        .ok_or(CoreError::BadId)?;
+    let [_, second] = binders else {
         return Ok(None);
+    };
+    // `.Refl` holds the parameters of `Eq` and never its index, the other
+    // side of the equation, so the index is not computed: a `const` pays it
+    // at every turn of a loop that adds (`lang.md` 2.15). The head is read
+    // as a value, since a module may name `Eq` through a path.
+    if let Some(Term::App(head, args)) = cx.store.term(second.ty)
+        && second.default.is_none()
+        && second.twin_of.is_none()
+    {
+        let env = closure.env.push(value.clone());
+        if let Value::TypeCon(id, applied) = force_at(cx, eval_at(cx, &env, head, depth)?, depth)?
+            && applied.is_empty()
+            && cx.signature.builtins().eq == Some(id)
+        {
+            let decl = cx.signature.type_con(id).ok_or(CoreError::BadId)?;
+            let params = cx.store.telescope_len(decl.params) as usize;
+            if let (Some(&refl), Some(written)) =
+                (decl.ctors.first(), cx.store.terms(args).get(..params))
+            {
+                let held = written
+                    .iter()
+                    .map(|&param| eval_at(cx, &env, param, depth))
+                    .collect::<Result<Vec<_>, _>>()?;
+                return Ok(Some(Value::Tuple(
+                    Lazy::ready(ty.clone()),
+                    Args::from(vec![value, Value::Ctor(refl, Args::from(held))]),
+                )));
+            }
+        }
     }
     // The second value is never read: no binder stands under the last one.
     let opened = open_telescope(cx, &closure, &[value.clone(), Value::U64(0)], depth)?;

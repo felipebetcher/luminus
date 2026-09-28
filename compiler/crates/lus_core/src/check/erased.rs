@@ -155,6 +155,13 @@ pub fn check_group(
             // What may not end runs whatever its type, and keeps every error
             // (`lang.md` 2.8).
             GlobalKind::Def if global_may_not_end(info, id) => member.body = decl.body,
+            // A definition written `0 T` is a ghost constant: erased whatever
+            // the class of `T`, as a declared one of class `0` is, and a
+            // runtime mention of it is LUS4002 (`lang.md` 1.2).
+            GlobalKind::Def if cx.signature().is_ghost(id) => {
+                set_erased(info, id, true);
+                causes.push((id, cause_at(cx, decl.ty, decl.ty, A_GHOST_CONSTANT)));
+            }
             GlobalKind::Def => match by_type(cx, decl.ty)? {
                 // Erased by its type, so no use in it is counted. Its type is
                 // the whole reason, so a chain that reaches it stops there.
@@ -296,6 +303,9 @@ fn cause_of(
             Some(cause) => Ok(Some(cause)),
             None => Ok(declared_size(cx, levels, decl.ty, no_size)?.map(|sized| sized.cause)),
         },
+        GlobalKind::Def if cx.signature().is_ghost(id) => {
+            Ok(Some(cause_at(cx, decl.ty, decl.ty, A_GHOST_CONSTANT)))
+        }
         GlobalKind::Def => match by_type(cx, decl.ty)? {
             // Its type says it, and nothing in its body is counted: a count
             // would write tables for a definition that never runs.
