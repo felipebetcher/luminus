@@ -2,7 +2,11 @@
 //! family binder is called at, the caller's variables folded, and nothing
 //! for a parameter of function type, whose value is a code address; a
 //! definition that calls itself at a larger type refused (LUS6004); `main`
-//! checked for its type (LUS6005).
+//! checked for its type (LUS6005); one instance for each value of a key,
+//! a key standing as its value, a call through a key direct, a `match` on
+//! a key compiled to the branch taken, a `const` over a key computed at the
+//! instance, and a top-level constant mentioned as its value form
+//! (`lang.md` 2.15 and 5).
 //!
 //! The library and the examples are elaborated and checked as `lus check`
 //! does. The definitions that recurse at a larger type are core terms written
@@ -10,9 +14,14 @@
 
 use std::collections::BTreeMap;
 
+use lus_backend::layout::Target;
 use lus_backend::lower::erase::{Presence, Scope};
 use lus_backend::lower::instance::{Instances, MAX_CHAIN, Printer, main_of};
-use lus_backend::lower::{Instance, InstanceArg, LowerError};
+use lus_backend::lower::names::rewrite;
+use lus_backend::lower::{Instance, InstanceArg, LowerError, lower_roots};
+use lus_backend::rir::interp::{Steps, Strict, Value as RirValue, run_function};
+use lus_backend::rir::print::print_program;
+use lus_backend::rir::{End, FuncId, Op, Program};
 use std::rc::Rc;
 
 use lus_core::check::CheckInfo;
@@ -315,7 +324,7 @@ fn value_in(cx: &Cx, scope: &Scope, term: TermId) -> Value {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "waits for lends (lang.md 4.6)"]
 fn the_main_of_the_examples_has_the_right_type() {
     let inputs = &[
         "std/prelude.lus",
@@ -349,13 +358,12 @@ fn the_main_of_the_examples_has_the_right_type() {
 
 const WRONG_MAIN: &str = "
 main = function () -> u64 {
-    7;
+    7
 };
 ";
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
-fn a_main_that_takes_no_world_is_refused() {
+fn a_main_that_takes_no_host_is_refused() {
     with_run(
         &["std/prelude.lus", "std/machine.lus"],
         Some(WRONG_MAIN),
@@ -1002,20 +1010,19 @@ fn an_instance_and_a_global_of_a_like_name_do_not_meet() {
     assert_eq!((one.as_str(), other.as_str()), ("f_d1", "f__1"));
 }
 
-const OWN_WORLD: &str = "
-axiom World: Type;
+const OWN_HOST: &str = "
+extern Host: 1 Type;
 
-main = function (1 world: World) -> World {
-    world;
+main = function (host: ref Host) {
 };
 ";
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
-fn a_main_over_a_world_of_its_own_is_refused() {
+#[ignore = "waits for lends (lang.md 4.6)"]
+fn a_main_over_a_host_of_its_own_is_refused() {
     with_run(
         &["std/prelude.lus", "std/machine.lus", "std/effects.lus"],
-        Some(OWN_WORLD),
+        Some(OWN_HOST),
         |lib| {
             assert!(lib.cx.signature().builtins().host.is_some());
             let main = lib.def("main", "main");
@@ -1025,4 +1032,285 @@ fn a_main_over_a_world_of_its_own_is_refused() {
             ));
         },
     );
+}
+
+// ---- keys and constants -------------------------------------------------------
+
+/// A program over keys and top-level constants: each root takes `x` and
+/// gives a word.
+const KEYS: &str = "
+(Ord, of_u64, max) = std.ord;
+
+Mode = * type { Low, High };
+
+limit: u64 = 4096;
+
+origin: (x: u64, y: u64) = (x = 5, y = 7);
+
+pick = function (x: u64, mode: const Mode) -> u64 {
+    match mode {
+        .Low { x / 2 }
+        .High { x }
+    }
+};
+
+below = function (x: u64, n: const u64) -> u64 {
+    match x < n {
+        .Yes { x }
+        .No { n }
+    }
+};
+
+low = function (x: u64) -> u64 { pick(x, mode = .Low) };
+
+high = function (x: u64) -> u64 { pick(x, mode = .High) };
+
+below_eight = function (x: u64) -> u64 { below(x, n = 8) };
+
+below_nine = function (x: u64) -> u64 { below(x, n = 9) };
+
+below_limit = function (x: u64) -> u64 { below(x, n = limit) };
+
+larger = function (x: u64) -> u64 { max(a = x, b = limit, ord = of_u64) };
+
+first = function (x: u64) -> u64 {
+    match x < limit {
+        .Yes { origin.x }
+        .No { origin.y }
+    }
+};
+";
+
+/// The roots of [`KEYS`], in order.
+const KEY_ROOTS: &[&str] = &[
+    "low",
+    "high",
+    "below_eight",
+    "below_nine",
+    "below_limit",
+    "larger",
+    "first",
+];
+
+/// Lowers the roots of a program written beside the library, and gives the
+/// program with the function of each root.
+fn lowered_roots(text: &str, roots: &[&str]) -> (Program, Vec<FuncId>) {
+    let roots: Vec<String> = roots.iter().map(|root| root.to_string()).collect();
+    with_run(
+        &["std/prelude.lus", "std/machine.lus", "std/ord.lus"],
+        Some(text),
+        move |lib| {
+            let names = lib.names();
+            let global_name = lib.global_names();
+            let ids: Vec<GlobalId> = roots.iter().map(|root| lib.def("main", root)).collect();
+            let program = match lower_roots(
+                lib.cx,
+                lib.levels,
+                &lib.info,
+                &names,
+                &global_name,
+                &ids,
+                Target::Arm64Apple,
+            ) {
+                Ok(program) => program,
+                Err(errors) => panic!("the lowering said: {errors:?}"),
+            };
+            let funcs = roots
+                .iter()
+                .map(|root| {
+                    let name = rewrite(&format!("main.{root}"));
+                    program
+                        .functions
+                        .iter()
+                        .position(|function| function.name == name)
+                        .map(|index| FuncId::new(index as u32))
+                        .unwrap_or_else(|| {
+                            panic!("no function {name} in\n{}", print_program(&program))
+                        })
+                })
+                .collect();
+            (program, funcs)
+        },
+    )
+}
+
+/// What the function gives for `x`, run by the interpreter with every fact
+/// checked.
+fn gives(program: &Program, func: FuncId, x: u64) -> u64 {
+    match run_function(
+        program,
+        Target::Arm64Apple,
+        func,
+        &[RirValue::I64(x)],
+        Steps::DEFAULT,
+        Strict::Yes,
+    ) {
+        Ok((values, _)) => match values.as_slice() {
+            [RirValue::I64(value)] => *value,
+            other => panic!("the function gave {other:?}"),
+        },
+        Err(error) => panic!(
+            "the interpreter stopped: {error}\n{}",
+            print_program(program)
+        ),
+    }
+}
+
+/// The instructions of the functions whose names start so.
+fn ops_of<'p>(program: &'p Program, prefix: &str) -> Vec<&'p Op> {
+    program
+        .functions
+        .iter()
+        .filter(|function| function.name.starts_with(prefix))
+        .flat_map(|function| function.blocks.iter())
+        .flat_map(|block| block.insts.iter())
+        .map(|inst| &inst.op)
+        .collect()
+}
+
+#[test]
+fn keys_and_constants_run_as_their_values() {
+    let (program, funcs) = lowered_roots(KEYS, KEY_ROOTS);
+    let run = |root: &str, x: u64| {
+        let at = KEY_ROOTS.iter().position(|name| *name == root).unwrap_or(0);
+        gives(&program, funcs[at], x)
+    };
+    assert_eq!((run("low", 10), run("high", 10)), (5, 10));
+    assert_eq!((run("below_eight", 3), run("below_eight", 30)), (3, 8));
+    assert_eq!((run("below_nine", 3), run("below_nine", 30)), (3, 9));
+    assert_eq!((run("below_limit", 3), run("below_limit", 5000)), (3, 4096));
+    assert_eq!((run("larger", 3), run("larger", 5000)), (4096, 5000));
+    assert_eq!((run("first", 3), run("first", 5000)), (5, 7));
+}
+
+#[test]
+fn a_definition_has_one_instance_for_each_value_of_its_keys() {
+    let (program, _) = lowered_roots(KEYS, KEY_ROOTS);
+    let named = |prefix: &str| {
+        program
+            .functions
+            .iter()
+            .filter(|function| function.name.starts_with(prefix))
+            .count()
+    };
+    // `pick` at `.Low` and at `.High`; `below` at 8, at 9 and at 4096.
+    assert_eq!(named("main_dpick_d"), 2, "{}", print_program(&program));
+    assert_eq!(named("main_dbelow_d"), 3, "{}", print_program(&program));
+    // A key is nothing at the call: `below` takes `x` alone.
+    for function in &program.functions {
+        if function.name.starts_with("main_dbelow_d") {
+            assert_eq!(function.params().len(), 1, "{}", function.name);
+        }
+    }
+}
+
+#[test]
+fn a_key_stands_as_its_value_and_a_match_on_it_is_the_branch_taken() {
+    let (program, _) = lowered_roots(KEYS, KEY_ROOTS);
+    // `pick` matches on its key: no instance has a switch, and one halves.
+    let picks = ops_of(&program, "main_dpick");
+    assert!(
+        !program
+            .functions
+            .iter()
+            .filter(|function| function.name.starts_with("main_dpick"))
+            .flat_map(|function| function.blocks.iter())
+            .any(|block| matches!(block.end, End::Switch { .. })),
+        "{}",
+        print_program(&program)
+    );
+    assert_eq!(
+        picks
+            .iter()
+            .filter(|op| matches!(op, Op::ShiftRight { .. }))
+            .count(),
+        1,
+        "{}",
+        print_program(&program)
+    );
+    // `below` compares with its key as an immediate.
+    let belows = ops_of(&program, "main_dbelow_d");
+    for number in [8, 9, 4096] {
+        assert!(
+            belows
+                .iter()
+                .any(|op| matches!(op, Op::ConstI64(n) if *n == number)),
+            "{number}: {}",
+            print_program(&program)
+        );
+    }
+}
+
+/// A `const` over a key, which the checker leaves as written and each
+/// instance computes (`lang.md` 2.15).
+const HALVED: &str = "
+halved = function (x: u64, n: const u64) -> u64 {
+    k = const { n / 2 };
+    match x < k {
+        .Yes { x }
+        .No { k }
+    }
+};
+
+halved_ten = function (x: u64) -> u64 { halved(x, n = 10) };
+";
+
+#[test]
+#[ignore = "waits for a `const` over a key in the checker (lang.md 2.15)"]
+fn a_const_over_a_key_is_computed_at_the_instance() {
+    let (program, funcs) = lowered_roots(HALVED, &["halved_ten"]);
+    assert_eq!(
+        (gives(&program, funcs[0], 3), gives(&program, funcs[0], 30)),
+        (3, 5)
+    );
+    // `n / 2` at `n = 10` is the immediate 5, and nothing halves.
+    let ops = ops_of(&program, "main_dhalved");
+    assert!(
+        ops.iter().any(|op| matches!(op, Op::ConstI64(5))),
+        "{}",
+        print_program(&program)
+    );
+    assert!(
+        !ops.iter()
+            .any(|op| matches!(op, Op::ShiftRight { .. } | Op::Call { .. })),
+        "{}",
+        print_program(&program)
+    );
+}
+
+#[test]
+fn a_call_through_a_key_is_a_direct_call() {
+    let (program, _) = lowered_roots(KEYS, KEY_ROOTS);
+    // `max` calls `ord.lt`, which `of_u64` names `lt_u64`: an instruction,
+    // with no address and no indirect call.
+    let ops = ops_of(&program, "std_dord_dmax");
+    assert!(
+        ops.iter().any(|op| matches!(op, Op::Less { .. })),
+        "{}",
+        print_program(&program)
+    );
+    assert!(
+        !ops.iter()
+            .any(|op| matches!(op, Op::CallCode { .. } | Op::ConstCode(_))),
+        "{}",
+        print_program(&program)
+    );
+}
+
+#[test]
+fn a_top_level_constant_is_its_value_form_and_never_a_call() {
+    let (program, _) = lowered_roots(KEYS, KEY_ROOTS);
+    // No function is made for `limit` or `origin`: a mention is operands.
+    assert!(
+        !program
+            .functions
+            .iter()
+            .any(|function| function.name.starts_with("main_dlimit")
+                || function.name.starts_with("main_dorigin")),
+        "{}",
+        print_program(&program)
+    );
+    let ops = ops_of(&program, "main_dfirst");
+    assert!(ops.iter().any(|op| matches!(op, Op::ConstI64(4096))));
+    assert!(!ops.iter().any(|op| matches!(op, Op::Call { .. })));
 }

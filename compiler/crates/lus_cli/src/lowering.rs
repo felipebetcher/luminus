@@ -91,8 +91,8 @@ fn ctor_name(run: &Elaboration, ctor: lus_core::ids::CtorId) -> String {
         .map_or_else(|| "_".to_string(), |decl| run.ctx().text_of(decl.name))
 }
 
-/// The type `main` has to have (`lang.md` 5).
-pub(crate) const MAIN_TYPE: &str = "function (1 world: World) -> World";
+/// The type `main` has to have (`lang.md` 4.2 and 5).
+pub(crate) const MAIN_TYPE: &str = "function (host: ref Host)";
 
 /// LUS6005 for a file that defines no `main`: it points at the start of the
 /// file, since there is no definition to point at.
@@ -168,6 +168,29 @@ pub(crate) fn diagnostic(
         } => Diagnostic::new(code, at(*origin), "")
             .with_data("type", Data::str(found_text.clone()))
             .with_data("expected", Data::str(MAIN_TYPE)),
+        LowerError::ErasedAtInstance {
+            origin,
+            definition,
+            argument,
+            binder,
+        } => Diagnostic::new(
+            code,
+            at(*origin),
+            format!(
+                "`{}` at `{argument}` erases what it reads: give `{binder}` the class `*` or `1`, \
+                 or match on a type with a tag",
+                global_name(*definition)
+            ),
+        )
+        .with_data("definition", Data::str(global_name(*definition)))
+        .with_data("argument", Data::str(argument.clone()))
+        .with_data("binder", Data::str(binder.clone())),
+        LowerError::NotBuilt { origin, what } => Diagnostic::new(
+            code,
+            at(*origin),
+            format!("this compiler cannot check this yet: {what}"),
+        )
+        .with_data("what", Data::str(*what)),
         LowerError::TooDeep { origin } => Diagnostic::new(
             code,
             at(*origin),

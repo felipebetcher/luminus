@@ -6,8 +6,8 @@
 //! **The worklist** is the table in the order instances were first seen: an
 //! instance is lowered once, after every instance seen before it.
 //!
-//! **What an instance fixes.** A `Type` binder and a binder of a family type
-//! get the key of their argument, with every variable of the caller folded
+//! **What an instance fixes.** A `Type` binder, a binder of a family type
+//! and a key (`lang.md` 2.15) get the key of their argument, with every variable of the caller folded
 //! into one placeholder (`types.rs`): the layout cannot depend on an erased
 //! value, so `Vec(u64, items)` and `Vec(u64, other)` are one instance. A
 //! variable of the caller whose sort is `0 Type` keeps its class there. A
@@ -35,12 +35,13 @@
 //! functions share a name.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use lus_core::check::CheckInfo;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, close_body, eval, force, open_telescope};
-use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId};
+use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::print::print_term;
 use lus_core::signature::GlobalKind;
@@ -144,8 +145,9 @@ impl Instances {
     /// for each binder of the global's signature.
     ///
     /// A `Type` binder or a family binder gives the key of its argument,
-    /// with the caller's variables folded (`lang.md` 5). Every other binder
-    /// is `Plain`.
+    /// with the caller's variables folded (`lang.md` 5), and a key gives the
+    /// key of its closed value (`lang.md` 2.15). Every other binder is
+    /// `Plain`.
     pub fn instance_of(
         &mut self,
         cx: &mut Cx,
@@ -171,18 +173,32 @@ impl Instances {
             return Err(internal(origin, "a call of a global that takes nothing"));
         };
         let binders = open_telescope(cx, &closure, args, 0).map_err(fail)?;
+        let written: Vec<bool> = cx
+            .store()
+            .telescope(closure.telescope)
+            .ok_or(internal(origin, "a telescope the store does not hold"))?
+            .iter()
+            .map(|binder| binder.key)
+            .collect();
         let depth = scope.depth();
         let mut out = Vec::with_capacity(binders.len());
-        for (binder, arg) in binders.iter().zip(args.iter()) {
+        for (place, (binder, arg)) in binders.iter().zip(args.iter()).enumerate() {
             let binder_ty = force(cx, binder.ty.clone()).map_err(fail)?;
-            let made = if is_type_or_family(cx, depth, &binder_ty).map_err(fail)? {
+            let key = written.get(place).copied().unwrap_or(false);
+            let made = if key || is_type_or_family(cx, depth, &binder_ty).map_err(fail)? {
                 // A variable of the caller of class `0` keeps its class in
-                // the key (`types.rs`).
+                // the key (`types.rs`). A key's value is closed, so it names
+                // no runtime variable of the caller (`lang.md` 2.15).
                 let arg = self
                     .keys
                     .close_erased(cx, levels, scope.locals(), depth, arg)
                     .map_err(fail)?;
-                InstanceArg::Type(self.type_key(cx, levels, depth, &arg, origin)?)
+                let made = self.type_key(cx, levels, depth, &arg, origin)?;
+                if key {
+                    InstanceArg::Key(made)
+                } else {
+                    InstanceArg::Type(made)
+                }
             } else {
                 InstanceArg::Plain
             };
@@ -295,7 +311,9 @@ impl Instances {
             .iter()
             .map(|arg| match arg {
                 InstanceArg::Plain => "_".to_string(),
-                InstanceArg::Type(key) => self.keys.text(cx, printer.names, *key),
+                InstanceArg::Type(key) | InstanceArg::Key(key) => {
+                    self.keys.text(cx, printer.names, *key)
+                }
             })
             .collect();
         format!("{name}({})", args.join(", "))
@@ -402,27 +420,29 @@ impl Instances {
     }
 }
 
-/// The key of each place of an instance that a `Type` or a family fixes, and
-/// `None` at every other place.
+/// The key of each place of an instance that a `Type`, a family or a key
+/// fixes, and `None` at every other place: keys count in an instance as its
+/// `Type` arguments do (`lang.md` 5).
 fn type_args(instance: &Instance) -> Vec<Option<TypeKey>> {
     instance
         .args
         .iter()
         .map(|arg| match arg {
-            InstanceArg::Type(key) => Some(*key),
-            _ => None,
+            InstanceArg::Type(key) | InstanceArg::Key(key) => Some(*key),
+            InstanceArg::Plain => None,
         })
         .collect()
 }
 
-/// Checks that `main` is a definition of type `function (1 world: World) ->
-/// World` (`lang.md` 5), or gives LUS6005.
+/// Checks that `main` is a definition of type `function (host: ref Host)`,
+/// with no value (`lang.md` 4.2 and 5), or gives LUS6005.
 ///
-/// `World` is the declared type the elaborator records in the builtins as
-/// the token `main` takes; a `World` a program declares itself is another
-/// type. The
-/// type is compared by conversion, so an alias of it is the same type. The
-/// error writes the type `main` has through `names`.
+/// `Host` is the declared type the elaborator records in the builtins as
+/// the root capability; a `Host` a program declares itself is another type.
+/// The one binder is explicit and carries no mark, and the result is the
+/// `Unit` of a function with no value. The types are compared by
+/// conversion, so an alias of one is the same type. The error writes the
+/// type `main` has through `names`.
 pub fn main_of(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -443,10 +463,11 @@ pub fn main_of(
     if decl.kind != GlobalKind::Def || !global_exists(cx, levels, info, main)? {
         return Err(wrong);
     }
-    let Some(world) = cx.signature().builtins().host else {
+    let builtins = cx.signature().builtins();
+    let (Some(host), Some(unit)) = (builtins.host, builtins.unit) else {
         return Err(wrong);
     };
-    if has_world_type(cx, levels, decl.ty, world).map_err(|error| core_error(origin, error))? {
+    if has_main_type(cx, levels, decl.ty, host, unit).map_err(|error| core_error(origin, error))? {
         Ok(())
     } else {
         Err(wrong)
@@ -455,12 +476,14 @@ pub fn main_of(
 
 // ---- main ----------------------------------------------------------------------
 
-/// Whether a closed type is `function (1 world: World) -> World`.
-fn has_world_type(
+/// Whether a closed type is `function (host: ref Host)`: one explicit binder
+/// with no mark whose type lends `Host`, and `Unit` as the result.
+fn has_main_type(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     ty: TermId,
-    world: GlobalId,
+    host: GlobalId,
+    unit: TypeConId,
 ) -> Result<bool, CoreError> {
     let Value::Pi(closure, _) = force(cx, eval(cx, &Env::empty(), ty)?)? else {
         return Ok(false);
@@ -473,7 +496,7 @@ fn has_world_type(
     let [binder] = binders else {
         return Ok(false);
     };
-    if binder.written != Written::Once || binder.implicit {
+    if binder.written != Written::None || binder.implicit || binder.key {
         return Ok(false);
     }
     let open = open_telescope(cx, &closure, std::slice::from_ref(&param), 0)?;
@@ -481,8 +504,24 @@ fn has_world_type(
         return Ok(false);
     };
     let result = close_body(cx, &closure, &[param], 0)?;
-    let world = Value::Rigid(Head::Global(world), Vec::new());
-    Ok(same(cx, levels, Lvl(0), &param_ty, &world)? && same(cx, levels, Lvl(1), &result, &world)?)
+    let unit = Value::TypeCon(unit, Rc::from(Vec::new()));
+    if !same(cx, levels, Lvl(1), &result, &unit)? {
+        return Ok(false);
+    }
+    let host = Value::Rigid(Head::Global(host), Vec::new());
+    lends_host(cx, levels, &param_ty, &host)
+}
+
+/// Whether a type is `ref Host`. A lend has no form in the core yet
+/// (`lang.md` 4.6), so no type is one, and every `main` is refused until
+/// the checker gives a lend its type.
+fn lends_host(
+    _cx: &mut Cx,
+    _levels: &mut LevelGraph,
+    _ty: &Value,
+    _host: &Value,
+) -> Result<bool, CoreError> {
+    Ok(false)
 }
 
 /// Whether two values are one by conversion, with nothing solved.

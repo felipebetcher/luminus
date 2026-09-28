@@ -26,8 +26,8 @@ pub mod types;
 
 /// Lowers the program that `main` stands at the root of, for `target`.
 ///
-/// It checks that `main` is `function (1 world: World) -> World`, lowers
-/// every closed instance that a runtime position reaches from it once, and
+/// It checks that `main` is `function (host: ref Host)`, with no value,
+/// lowers every closed instance that a runtime position reaches from it once, and
 /// gives every error it finds rather than stop at the first: one for each
 /// instance that cannot be lowered. `names` gives the text of a name and
 /// `global_name` the qualified name of a global, `module.name`; conversion
@@ -42,7 +42,33 @@ pub fn lower(
     main: GlobalId,
     target: Target,
 ) -> Result<Program, Vec<LowerError>> {
-    let mut program = body::lower_program(cx, levels, info, names, global_name, main)?;
+    let program = body::lower_program(cx, levels, info, names, global_name, Some(main), &[])?;
+    settled(program, target)
+}
+
+/// Lowers what `roots` reach, for `target`, as `lower` does from `main`, into
+/// a program with no `main`: a library of the functions its caller names.
+///
+/// Nothing is checked of the roots' types. A root is lowered at the one
+/// instance that fixes nothing, so it has no `Type` binder and no key; each
+/// is a function of the program, named as `lower` names an instance. The
+/// program it gives passes the verifier and has a layout on `target`.
+pub fn lower_roots(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    info: &CheckInfo,
+    names: &dyn Fn(Name) -> String,
+    global_name: &dyn Fn(GlobalId) -> String,
+    roots: &[GlobalId],
+    target: Target,
+) -> Result<Program, Vec<LowerError>> {
+    let program = body::lower_program(cx, levels, info, names, global_name, None, roots)?;
+    settled(program, target)
+}
+
+/// The facts of a whole program settled, then the program held against the
+/// verifier and the layouts of `target`.
+fn settled(mut program: Program, target: Target) -> Result<Program, Vec<LowerError>> {
     // Whether a function returns, and whether it may free, depend on every
     // function it calls, so they are read once the program is whole.
     facts::settle(&mut program);
@@ -118,7 +144,7 @@ pub enum LowerError {
         /// The C types the call gives it.
         second: (Vec<CType>, Option<CType>),
     },
-    /// LUS6005: `main` is not `function (1 world: World) -> World`.
+    /// LUS6005: `main` is not `function (host: ref Host)`, with no value.
     WrongMain {
         /// Where `main` is defined.
         origin: Origin,
@@ -126,6 +152,28 @@ pub enum LowerError {
         found: TermId,
         /// The type it has, in the surface syntax.
         found_text: String,
+    },
+    /// LUS6008: an instance erases a binder that the generic body reads or
+    /// matches on, since the type argument it depends on is of class `0`
+    /// there (`lang.md` 5).
+    ErasedAtInstance {
+        /// The read or the `match`.
+        origin: Origin,
+        /// The generic definition.
+        definition: GlobalId,
+        /// The argument of the instance that is of class `0`, in the surface
+        /// syntax.
+        argument: String,
+        /// The type parameter that argument is given to.
+        binder: String,
+    },
+    /// LUS9001: the program needs something this compiler does not build
+    /// yet.
+    NotBuilt {
+        /// Where it is needed.
+        origin: Origin,
+        /// What is not built.
+        what: &'static str,
     },
     /// LUS9002: a term or a type is nested deeper than the lowering walks.
     /// It is a limit of the compiler, not a fault of the program.
@@ -151,6 +199,8 @@ impl LowerError {
             LowerError::PolymorphicRecursion { .. } | LowerError::GrowingChain { .. } => 6004,
             LowerError::WrongMain { .. } => 6005,
             LowerError::SymbolHasTwoTypes { .. } => 6006,
+            LowerError::ErasedAtInstance { .. } => 6008,
+            LowerError::NotBuilt { .. } => 9001,
             LowerError::TooDeep { .. } => 9002,
             LowerError::Internal { .. } => 9003,
         }
@@ -194,14 +244,18 @@ pub enum InstanceArg {
     /// `cast`, bound to its argument with the variables of the caller folded
     /// (`lang.md` 5).
     Type(TypeKey),
+    /// A key, a binder written `const T`: its closed value, interned like a
+    /// type. The instance is compiled for that value, and the key is
+    /// nothing at the call (`lang.md` 2.15).
+    Key(TypeKey),
     /// Any other binder: the instance does not depend on it. A parameter of
     /// function type is one: a function value is a code address whatever
     /// function it is (`lang.md` 5).
     Plain,
 }
 
-/// A type, or a family of types, with every variable of the scope it was
-/// written in folded into one placeholder, interned to a number. Two keys are
+/// A type, a family of types, or the value of a key, with every variable of
+/// the scope it was written in folded into one placeholder, interned to a number. Two keys are
 /// equal only when those are convertible, which [`types::TypeKeys`] decides
 /// by conversion and never by the printed text.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -289,6 +343,18 @@ mod tests {
         assert_eq!(deep.code(), 9002);
         assert_eq!(main.code(), 6005);
         assert_eq!(symbol.code(), 6006);
+        let erased = LowerError::ErasedAtInstance {
+            origin: Origin(1),
+            definition: GlobalId::new(0),
+            argument: "Lt(0, 1)".to_string(),
+            binder: "T".to_string(),
+        };
+        assert_eq!(erased.code(), 6008);
+        let not_built = LowerError::NotBuilt {
+            origin: Origin(1),
+            what: "test",
+        };
+        assert_eq!(not_built.code(), 9001);
         assert_eq!(internal.code(), 9003);
     }
 

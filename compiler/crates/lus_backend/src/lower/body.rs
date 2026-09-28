@@ -41,63 +41,86 @@
 //! call of it is a direct call and its value is its address. It is known
 //! before its body is walked, so both passes read it alike.
 //!
+//! **Keys.** A key is nothing at the call: the instance is compiled for its
+//! value, which the scope defines. At each mention it stands as that value,
+//! and so does a path on it; a call through a field of it that names a
+//! function is a direct call; a `match` on it compiles to the branch taken,
+//! whose fields stand as their values; and a call closed over the keys is
+//! computed at the instance by the strict evaluator (`lang.md` 2.15).
+//!
+//! **Top-level values.** A mention of a definition that is not a function is
+//! its value form, lowered in place as operands, and never a call
+//! (`lang.md` 5).
+//!
 //! **Aliases.** A definition whose value is another global, as a re-export
 //! `pub Vec = std.vec.Vec;` is, is that global: a mention or a call of it is
 //! one of the global it names, and it has no function of its own
 //! (`lang.md` 5).
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::check::CheckInfo;
+use lus_core::check::closed;
 use lus_core::check::erased::is_zero_function;
 use lus_core::check::memory::{Memory, memory_of};
 use lus_core::check::typing::type_of_at;
 use lus_core::class::{Class4, Locals, class_of};
 use lus_core::error::MAX_DEPTH;
-use lus_core::eval::{Cx, close_body, eval, force};
+use lus_core::eval::{Cx, Unfolding, close_body, eval, force, force_at_with, open_telescope};
 use lus_core::ids::TermId;
 use lus_core::ids::{Class, FixId, GlobalId, Ix, LetId, Lvl, Mark, MatchId, Name, Origin};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
+use lus_core::strict::{self, Stop};
 use lus_core::term::{FixKind, PiClass, Range, Term};
-use lus_core::value::{Closure, Env, Value};
+use lus_core::value::{Closure, Env, Head, UnfoldHead, Value};
 
 use super::erase::{
-    Callee, MatchKind, Presence, Scope, call_presences, core_error, erased_scrutinee, let_presence,
-    mark_of, match_kind, open_fields_in, presence, runtime_position_check,
+    Callee, ERASED_MATCH, ERASED_READ, MatchKind, Presence, Scope, call_presences, core_error,
+    erased_scrutinee, let_presence, mark_of, match_kind, open_fields_in, presence,
+    runtime_position_check,
 };
 use super::externs::{ExternArg, ExternCall, Externs, Plan, Row};
 use super::facts::{FactsOf, facts_of, total};
 use super::instance::{Instances, Printer, main_of};
 use super::leaves::{LeafError, Leaves};
 use super::names::rewrite;
-use super::types::children;
+use super::types::{children, free_levels};
 use super::{Instance, InstanceArg, LowerError};
 use crate::rir::build::FunctionBuilder;
 use crate::rir::{
     BlockId, End, FuncId, FunctionFacts, Lay, LayoutId, Op, Program, StringId, Ty, ValueId,
 };
 
-/// Lowers every instance that a runtime position reaches from `main`, each
-/// once, into one program. Every instance that cannot be lowered gives its
-/// error, and the program is given only when none failed.
+/// Lowers every instance that a runtime position reaches from `main`, and
+/// from each of `roots`, each once, into one program. Every instance that
+/// cannot be lowered gives its error, and the program is given only when
+/// none failed.
 ///
-/// `names` gives the text of a name and `global_name` the qualified name of a
-/// global, `module.name`, which name the functions of the program.
+/// `main`, when there is one, is checked for its type first, and is the
+/// program's entry. A root is lowered at the one instance that fixes
+/// nothing, so a root has no `Type` binder and no key. `names` gives the
+/// text of a name and `global_name` the qualified name of a global,
+/// `module.name`, which name the functions of the program.
 pub fn lower_program(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     info: &CheckInfo,
     names: &dyn Fn(Name) -> String,
     global_name: &dyn Fn(GlobalId) -> String,
-    main: GlobalId,
+    main: Option<GlobalId>,
+    roots: &[GlobalId],
 ) -> Result<Program, Vec<LowerError>> {
-    main_of(cx, levels, info, names, main).map_err(|error| vec![error])?;
-    let main = alias_target(cx, main);
+    if let Some(main) = main {
+        main_of(cx, levels, info, names, main).map_err(|error| vec![error])?;
+    }
+    let main = main.map(|main| alias_target(cx, main));
     let instances = Instances::new(cx).map_err(|error| vec![error])?;
     let externs = Externs::new(cx, global_name);
     let mut leaves = Leaves::new();
+    let first = main.or_else(|| roots.first().copied());
     let mut lowering = Lowering {
         cx,
         levels,
@@ -116,18 +139,35 @@ pub fn lower_program(
         lambdas: 0,
         local_cycles: 0,
         local_selves: Vec::new(),
-        current: main,
+        current: first.unwrap_or(GlobalId::new(0)),
+        current_args: Vec::new(),
+        consts: BTreeSet::new(),
+        ending: closed::Table::new(),
+        closed_lambdas: BTreeMap::new(),
     };
-    let origin = lowering.origin_of_global(main);
-    let first = Instance {
-        global: main,
-        args: vec![InstanceArg::Plain],
-    };
+    let origin = first.map_or(Origin::CHECKER, |first| lowering.origin_of_global(first));
     let printer = lowering.printer();
-    let number = lowering
-        .instances
-        .enter(lowering.cx, printer, first, origin)
-        .map_err(|error| vec![error])?;
+    let mut main_number = None;
+    if let Some(main) = main {
+        let instance = Instance {
+            global: main,
+            args: vec![InstanceArg::Plain],
+        };
+        let number = lowering
+            .instances
+            .enter(lowering.cx, printer, instance, origin)
+            .map_err(|error| vec![error])?;
+        main_number = Some(number);
+    }
+    for root in roots {
+        let root = alias_target(lowering.cx, *root);
+        let instance = lowering.root_instance(root).map_err(|error| vec![error])?;
+        let at = lowering.origin_of_global(root);
+        lowering
+            .instances
+            .enter(lowering.cx, printer, instance, at)
+            .map_err(|error| vec![error])?;
+    }
     let mut errors = Vec::new();
     while let Some(instance) = lowering.instances.next() {
         let Some(at) = lowering.instances.number(&instance) else {
@@ -150,15 +190,22 @@ pub fn lower_program(
     if !errors.is_empty() {
         return Err(errors);
     }
-    let func = lowering
-        .declared
-        .get(&number)
-        .map(|declared| declared.func)
-        .ok_or_else(|| vec![internal(origin, "main has no function")])?;
+    let main_func = match main_number {
+        Some(number) => Some(
+            lowering
+                .declared
+                .get(&number)
+                .map(|declared| declared.func)
+                .ok_or_else(|| vec![internal(origin, "main has no function")])?,
+        ),
+        None => None,
+    };
     let (_, mut builder) = leaves.into_parts();
-    builder
-        .set_main(func)
-        .map_err(|_| vec![internal(origin, "the runtime IR refused main")])?;
+    if let Some(func) = main_func {
+        builder
+            .set_main(func)
+            .map_err(|_| vec![internal(origin, "the runtime IR refused main")])?;
+    }
     builder
         .finish()
         .map_err(|_| vec![internal(origin, "a function of the program has no body")])
@@ -256,6 +303,15 @@ enum Fact {
     },
     /// The leaves of each field of a branch, empty for one that has none.
     Fields(Vec<Vec<Ty>>),
+    /// A term closed over the keys of the instance: the value form it is
+    /// lowered as, or `None` when it runs as written (`lang.md` 2.15).
+    Closed(Option<TermId>),
+    /// A call whose head is closed over the keys: the global it names, when
+    /// it names one, which the call then calls directly (`lang.md` 4.7).
+    Direct(Option<GlobalId>),
+    /// Whether a `match` is on a value closed over the keys, which compiles
+    /// to the branch taken (`lang.md` 2.15).
+    Decided(bool),
     /// A `loop`: what each state is, the leaves of each, and the leaves of
     /// its value when it is not in tail position.
     Loop {
@@ -607,10 +663,46 @@ struct Lowering<'a> {
     local_selves: Vec<LocalSelf>,
     /// The global whose instance is being lowered.
     current: GlobalId,
+    /// What that instance fixes for each binder of its signature.
+    current_args: Vec<InstanceArg>,
+    /// The levels whose closed value stands for them in runtime code: the
+    /// keys of the instance, and the fields of a `match` on a key, which
+    /// compiles to the branch taken (`lang.md` 2.15). The scope defines each
+    /// as its value.
+    consts: BTreeSet<u32>,
+    /// Which globals may not end, for the strict evaluation of a `const`
+    /// over a key (`lang.md` 2.15).
+    ending: closed::Table,
+    /// The functions of lambdas that stand under no variable, as in the
+    /// value of a top-level definition: one function for each, whoever
+    /// mentions it.
+    closed_lambdas: BTreeMap<TermId, Closed>,
 }
 
 impl<'a> Lowering<'a> {
     // ---- jobs ------------------------------------------------------------------
+
+    /// The instance a root is lowered at: the one that fixes nothing. A
+    /// root with a `Type` binder or a key has no such instance.
+    fn root_instance(&mut self, root: GlobalId) -> Result<Instance, LowerError> {
+        let origin = self.origin_of_global(root);
+        let (pi, _) = self.global_pi(root, origin)?;
+        let Some(pi) = pi else {
+            return Ok(Instance {
+                global: root,
+                args: Vec::new(),
+            });
+        };
+        let arity = self.cx.store().telescope_len(pi.telescope);
+        let fresh: Vec<Value> = (0..arity).map(|place| Value::var(Lvl(place))).collect();
+        let instance =
+            self.instances
+                .instance_of(self.cx, self.levels, &Scope::new(), root, &fresh)?;
+        if instance.args.iter().any(|arg| *arg != InstanceArg::Plain) {
+            return Err(internal(origin, "a root with a `Type` binder or a key"));
+        }
+        Ok(instance)
+    }
 
     /// Lowers one instance of a definition into its function.
     fn instance_job(
@@ -624,6 +716,7 @@ impl<'a> Lowering<'a> {
         let done = self.instance_body(leaves, number, instance);
         self.cx.swap_defs(saved);
         self.scope = Scope::new();
+        self.consts.clear();
         done
     }
 
@@ -635,6 +728,7 @@ impl<'a> Lowering<'a> {
     ) -> Result<(), LowerError> {
         let declared = self.declare(leaves, number, instance)?;
         self.current = instance.global;
+        self.current_args = instance.args.clone();
         let origin = self.origin_of_global(instance.global);
         let decl = *self
             .cx
@@ -658,6 +752,16 @@ impl<'a> Lowering<'a> {
 
         self.scope = scope.clone();
         self.bound_at(Lvl(0), scope.len(), origin);
+        // A key is nothing at the call and its value at each mention; the
+        // scope defines it as that value (`lang.md` 2.15). The placeholder
+        // is at level 0, and the binders follow it.
+        self.consts = instance
+            .args
+            .iter()
+            .enumerate()
+            .filter(|(_, arg)| matches!(arg, InstanceArg::Key(_)))
+            .map(|(place, _)| count(place).saturating_add(1))
+            .collect();
         // The placeholder is at level 0, and the binders follow it.
         for (place, name) in names.iter().enumerate() {
             self.binder_names
@@ -1148,14 +1252,21 @@ impl<'a> Lowering<'a> {
             return Ok(Vec::new());
         }
         let rec = rec.saturating_add(1);
-        if w.planning() {
-            runtime_position_check(self.cx, &self.scope, term)?;
-        }
         let node = self
             .cx
             .store()
             .term(term)
             .ok_or_else(|| internal(origin, "a term the store does not hold"))?;
+        if !self.consts.is_empty()
+            && matches!(node, Term::Var(_) | Term::Proj(..) | Term::App(..))
+            && let Some(form) = self.closed_form(w, term, origin)?
+        {
+            return self.lower(w, form, tail, rec);
+        }
+        if w.planning() {
+            runtime_position_check(self.cx, &self.scope, term)
+                .map_err(|error| self.erased_at_instance(error, origin))?;
+        }
         match node {
             Term::Var(ix) => {
                 let leaves = self.var(w, ix, origin)?;
@@ -1186,7 +1297,7 @@ impl<'a> Lowering<'a> {
                 let leaves = w.one(Op::ConstString(string), origin)?;
                 self.finish_value(w, tail, leaves, origin)
             }
-            Term::Global(global) => self.global_value(w, term, global, tail, rec),
+            Term::Global(global) => self.mention_global(w, term, global, tail, rec),
             Term::Ctor(ctor) => self.ctor(w, term, ctor, Range::empty(), tail, rec),
             Term::App(head, args) => self.app(w, term, head, args, tail, rec),
             Term::Lam(..) => {
@@ -1203,6 +1314,155 @@ impl<'a> Lowering<'a> {
                 "a term with no runtime form in a runtime position",
             )),
         }
+    }
+
+    /// The value form a term closed over the keys of the instance is lowered
+    /// as, or `None` for a term that is not one, or that runs as written.
+    ///
+    /// A key, and a field of a `match` on one, stands as its value at each
+    /// mention, and so does a path on one. A call closed over the keys is a
+    /// `const` the checker could not compute, since the keys had no value
+    /// there: it is computed here, once the keys are known, by the strict
+    /// evaluator (`lang.md` 2.15). One that stops at a head that nothing
+    /// computes, an `extern` or a definition that may not end, runs as
+    /// written. A term closed without a key is left as it stands: the
+    /// checker computed every `const` of it already.
+    fn closed_form(
+        &mut self,
+        w: &mut Walk<'_>,
+        term: TermId,
+        origin: Origin,
+    ) -> Result<Option<TermId>, LowerError> {
+        if !w.planning() {
+            return match w.take(origin)? {
+                Fact::Closed(form) => Ok(form),
+                _ => Err(disagree(origin)),
+            };
+        }
+        let form = self.plan_closed_form(term, origin)?;
+        w.tape.push(Fact::Closed(form));
+        Ok(form)
+    }
+
+    fn plan_closed_form(
+        &mut self,
+        term: TermId,
+        origin: Origin,
+    ) -> Result<Option<TermId>, LowerError> {
+        if !self.closed_over_keys(term, origin)? {
+            return Ok(None);
+        }
+        let fail = |error| core_error(origin, error);
+        let depth = self.scope.depth();
+        let call = matches!(self.cx.store().term(term), Some(Term::App(..)));
+        if !call {
+            let value = self.value_here(term, origin)?;
+            let value = force_at_with(self.cx, value, 0, Unfolding::No).map_err(fail)?;
+            return quote(self.cx, depth, &value, QuoteMode::Folded)
+                .map(Some)
+                .map_err(fail);
+        }
+        let types: Vec<Value> = (0..depth.0)
+            .map(|level| {
+                self.scope
+                    .locals()
+                    .ty(Lvl(level))
+                    .cloned()
+                    .unwrap_or(Value::U64(0))
+            })
+            .collect();
+        let env = self.scope.env().clone();
+        let table = RefCell::new(std::mem::take(&mut self.ending));
+        let outcome = {
+            let cx: &Cx = self.cx;
+            let may_not_end = |id| table.borrow_mut().may_not_end(cx, id).unwrap_or(true);
+            let scope = strict::Scope {
+                env: &env,
+                types: &types,
+                may_not_end: &may_not_end,
+                limit: strict::STEP_LIMIT,
+            };
+            strict::evaluate(cx, &scope, term)
+        };
+        self.ending = table.into_inner();
+        match outcome {
+            Ok((value, _)) => match strict::write_back(self.cx, depth, &value) {
+                Ok(form) => Ok(Some(form)),
+                Err(Stop::Core(error)) => Err(fail(error)),
+                Err(_) => Err(LowerError::TooDeep { origin }),
+            },
+            // Nothing could compute it, so it runs as written (`lang.md`
+            // 2.15); and what runs computes the same value.
+            Err(Stop::Stuck(_) | Stop::CutShort) => Ok(None),
+            Err(Stop::Core(error)) => Err(fail(error)),
+        }
+    }
+
+    /// Whether a term is closed over the keys of the instance: it names a
+    /// key, or a field of a `match` on one, and no variable that runs
+    /// (`lang.md` 2.15). An erased variable is no runtime variable.
+    fn closed_over_keys(&self, term: TermId, origin: Origin) -> Result<bool, LowerError> {
+        let free = free_levels(self.cx, term, self.scope.depth())
+            .map_err(|error| core_error(origin, error))?;
+        let mut keyed = false;
+        for level in free {
+            if self.consts.contains(&level.0) {
+                keyed = true;
+            } else if self.scope.presence(level) != Some(Presence::Erased) {
+                return Ok(false);
+            }
+        }
+        Ok(keyed)
+    }
+
+    /// The error of a generic body that reads or matches on a binder its
+    /// instance erases, with the definition, the argument of class `0` and
+    /// the type parameter it is given to (`lang.md` 5, LUS6008). Any other
+    /// error is given back as it is.
+    fn erased_at_instance(&mut self, error: LowerError, origin: Origin) -> LowerError {
+        self.erased_by_instance(error, origin, false)
+    }
+
+    /// The same, where `matched` says the error came of a `match` on a value
+    /// that holds nothing to read. The checker let such a `match` stand only
+    /// when the rules of `lang.md` 1.3 hold, so a defect there at an
+    /// instance with an argument of class `0` is that argument's.
+    fn erased_by_instance(
+        &mut self,
+        error: LowerError,
+        origin: Origin,
+        matched: bool,
+    ) -> LowerError {
+        let LowerError::Internal { what, .. } = &error else {
+            return error;
+        };
+        if !matched && *what != ERASED_READ && *what != ERASED_MATCH {
+            return error;
+        }
+        for (place, arg) in self.current_args.iter().enumerate() {
+            let InstanceArg::Type(key) = arg else {
+                continue;
+            };
+            let Some(value) = self.instances.keys().value(*key).cloned() else {
+                continue;
+            };
+            let zero = class_of(self.cx, Locals::closed(), &value)
+                .is_ok_and(|class| class == Class4::Zero);
+            if !zero {
+                continue;
+            }
+            let binder = self
+                .binder_names
+                .get(&count(place).saturating_add(1))
+                .map_or_else(|| "_".to_string(), |name| (self.names)(*name));
+            return LowerError::ErasedAtInstance {
+                origin,
+                definition: self.current,
+                argument: self.instances.keys().text(self.cx, self.names, *key),
+                binder,
+            };
+        }
+        error
     }
 
     /// Hands a value back, or sends it to the exit in tail position.
@@ -1253,9 +1513,10 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    /// A global that is not applied: a constant, the address of a named
-    /// function, or nothing for what has no runtime form.
-    fn global_value(
+    /// A mention of a global that is not applied (`lang.md` 5): the address
+    /// of a named function, the value form of any other definition, as
+    /// operands and never a call, or nothing for what has no runtime form.
+    fn mention_global(
         &mut self,
         w: &mut Walk<'_>,
         term: TermId,
@@ -1276,48 +1537,79 @@ impl<'a> Lowering<'a> {
             && class_of(self.cx, Locals::closed(), &ty)
                 .map_err(|error| core_error(origin, error))?
                 == Class4::Zero;
-        match (decl.kind, &ty) {
-            _ if nothing => self.finish_value(w, tail, Vec::new(), origin),
-            (GlobalKind::Def, _) if self.erased(global) => {
-                self.finish_value(w, tail, Vec::new(), origin)
-            }
-            (_, Value::Pi(pi, _)) => {
-                if decl.kind == GlobalKind::Extern {
-                    return Err(internal(origin, "an extern used as a function value"));
-                }
-                let func = match &mut w.out {
-                    Out::Plan(leaves) => {
-                        let depth = self.scope.depth();
-                        let arity = self.cx.store().telescope_len(pi.telescope);
-                        let fresh: Vec<Value> = (0..arity)
-                            .map(|place| Value::var(Lvl(depth.0.saturating_add(place))))
-                            .collect();
-                        let instance = self.instances.instance_of(
-                            self.cx,
-                            self.levels,
-                            &self.scope,
-                            global,
-                            &fresh,
-                        )?;
-                        let printer = self.printer();
-                        let number =
-                            self.instances
-                                .enter(self.cx, printer, instance.clone(), origin)?;
-                        let declared = self.declare(leaves, number, &instance)?;
-                        let func = self.address_of(leaves, &declared, origin)?;
-                        w.tape.push(Fact::Address(func));
-                        func
-                    }
-                    Out::Emit(_) => match w.take(origin)? {
-                        Fact::Address(func) => func,
-                        _ => return Err(disagree(origin)),
-                    },
-                };
-                let leaves = w.one(Op::ConstCode(func), origin)?;
-                self.finish_value(w, tail, leaves, origin)
-            }
-            _ => self.call_global(w, term, global, Range::empty(), tail, rec),
+        if nothing || (decl.kind == GlobalKind::Def && self.erased(global)) {
+            return self.finish_value(w, tail, Vec::new(), origin);
         }
+        let body = decl
+            .body
+            .and_then(|body| self.cx.store().term(body).map(|node| (body, node)));
+        match (decl.kind, &ty, body) {
+            (GlobalKind::Extern, Value::Pi(..), _) => {
+                Err(internal(origin, "an extern used as a function value"))
+            }
+            // A declared value with a size is a data symbol (`lang.md` 2.2),
+            // which the runtime IR has no form for yet.
+            (GlobalKind::Extern, _, _) => Err(LowerError::NotBuilt {
+                origin,
+                what: "a declared value with a size, which is a data symbol",
+            }),
+            // The walk of aliases stops at another global only on a cycle,
+            // which no checked program has.
+            (GlobalKind::Def, _, Some((_, Term::Global(_)))) => Err(internal(
+                origin,
+                "a definition that names itself through its aliases",
+            )),
+            (GlobalKind::Def, Value::Pi(pi, _), Some((_, Term::Lam(..)))) => {
+                let pi = pi.clone();
+                self.function_address(w, global, &pi, origin, tail)
+            }
+            // Any other definition is a value form, or a `const` the checker
+            // computed to one (`lang.md` 2.15). It is closed, so it stands
+            // in any scope as it is.
+            (GlobalKind::Def, _, Some((body, _))) => self.lower(w, body, tail, rec),
+            (GlobalKind::Def, _, None) => Err(internal(origin, "a definition with no body")),
+        }
+    }
+
+    /// The address of a named function, one code leaf (`lang.md` 5).
+    fn function_address(
+        &mut self,
+        w: &mut Walk<'_>,
+        global: GlobalId,
+        pi: &Closure,
+        origin: Origin,
+        tail: Tail,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let func = match &mut w.out {
+            Out::Plan(leaves) => {
+                let depth = self.scope.depth();
+                let arity = self.cx.store().telescope_len(pi.telescope);
+                let fresh: Vec<Value> = (0..arity)
+                    .map(|place| Value::var(Lvl(depth.0.saturating_add(place))))
+                    .collect();
+                let instance = self.instances.instance_of(
+                    self.cx,
+                    self.levels,
+                    &self.scope,
+                    global,
+                    &fresh,
+                )?;
+                let printer = self.printer();
+                let number = self
+                    .instances
+                    .enter(self.cx, printer, instance.clone(), origin)?;
+                let declared = self.declare(leaves, number, &instance)?;
+                let func = self.address_of(leaves, &declared, origin)?;
+                w.tape.push(Fact::Address(func));
+                func
+            }
+            Out::Emit(_) => match w.take(origin)? {
+                Fact::Address(func) => func,
+                _ => return Err(disagree(origin)),
+            },
+        };
+        let leaves = w.one(Op::ConstCode(func), origin)?;
+        self.finish_value(w, tail, leaves, origin)
     }
 
     /// A call: of a global, of a constructor, of a `loop` or a local
@@ -1349,11 +1641,63 @@ impl<'a> Lowering<'a> {
                     .or_else(|| self.local_self(level).map(|found| found.call))
                 {
                     Some(call) => self.call_self(w, call, args, origin, tail, rec),
-                    None => self.call_code(w, term, head, args, tail, rec),
+                    None => self.call_value(w, term, head, args, tail, rec),
                 }
             }
-            _ => self.call_code(w, term, head, args, tail, rec),
+            _ => self.call_value(w, term, head, args, tail, rec),
         }
+    }
+
+    /// A call through a function value. When the value is closed over the
+    /// keys of the instance and names a function, `ord.lt` with `ord` a key,
+    /// the call is a direct call of it (`lang.md` 2.15 and 4.7); otherwise
+    /// it is an indirect call of the value's address.
+    fn call_value(
+        &mut self,
+        w: &mut Walk<'_>,
+        term: TermId,
+        head: TermId,
+        args: Range<TermId>,
+        tail: Tail,
+        rec: u32,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        if self.consts.is_empty() {
+            return self.call_code(w, term, head, args, tail, rec);
+        }
+        let origin = self.origin(term);
+        let direct = if w.planning() {
+            let direct = self.named_function(head, origin)?;
+            w.tape.push(Fact::Direct(direct));
+            direct
+        } else {
+            match w.take(origin)? {
+                Fact::Direct(direct) => direct,
+                _ => return Err(disagree(origin)),
+            }
+        };
+        match direct {
+            Some(global) => self.call_global(w, term, global, args, tail, rec),
+            None => self.call_code(w, term, head, args, tail, rec),
+        }
+    }
+
+    /// The function a head closed over the keys names, when it names one.
+    fn named_function(
+        &mut self,
+        head: TermId,
+        origin: Origin,
+    ) -> Result<Option<GlobalId>, LowerError> {
+        if !self.closed_over_keys(head, origin)? {
+            return Ok(None);
+        }
+        let value = self.value_here(head, origin)?;
+        let value = force_at_with(self.cx, value, 0, Unfolding::No)
+            .map_err(|error| core_error(origin, error))?;
+        Ok(match value {
+            Value::Unfold(UnfoldHead::Global(global), spine, _) if spine.is_empty() => Some(global),
+            Value::Rigid(Head::Global(global), spine) if spine.is_empty() => Some(global),
+            _ => None,
+        })
     }
 
     /// A call of a global: an instance of a definition, an extern, or a
@@ -1377,13 +1721,32 @@ impl<'a> Lowering<'a> {
             .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
         let no_code = kind == GlobalKind::Extern
             && is_zero_function(self.cx, global).map_err(|error| core_error(origin, error))?;
-        match kind {
-            GlobalKind::Extern if no_code => self.call_nothing(w, global, args, origin, tail, rec),
-            GlobalKind::Extern => self.call_extern(w, global, args, origin, tail, rec),
-            GlobalKind::Def if self.erased(global) => {
+        // A definition of function type whose value is not a lambda, a
+        // field of a record of functions, is a value form: the call goes
+        // through it (`lang.md` 2.15).
+        let lambda = self
+            .cx
+            .signature()
+            .global(global)
+            .and_then(|decl| decl.body)
+            .and_then(|body| self.cx.store().term(body))
+            .is_none_or(|body| matches!(body, Term::Lam(..)));
+        let head = match self.cx.store().term(term) {
+            Some(Term::App(head, _)) => Some(head),
+            _ => None,
+        };
+        match (kind, head) {
+            (GlobalKind::Extern, _) if no_code => {
+                self.call_nothing(w, global, args, origin, tail, rec)
+            }
+            (GlobalKind::Extern, _) => self.call_extern(w, global, args, origin, tail, rec),
+            (GlobalKind::Def, _) if self.erased(global) => {
                 self.finish_value(w, tail, Vec::new(), origin)
             }
-            GlobalKind::Def => self.call_instance(w, global, args, origin, tail, rec),
+            (GlobalKind::Def, Some(head)) if !lambda => {
+                self.call_code(w, term, head, args, tail, rec)
+            }
+            (GlobalKind::Def, _) => self.call_instance(w, global, args, origin, tail, rec),
         }
     }
 
@@ -1504,12 +1867,23 @@ impl<'a> Lowering<'a> {
         if let Some(found) = w.built.get(&term) {
             return Ok(*found);
         }
+        if let Some(found) = self.closed_lambdas.get(&term) {
+            return Ok(*found);
+        }
         let origin = self.origin(term);
+        // A lambda under no variable, as the value of a top-level definition
+        // holds, is the same function wherever it is mentioned.
+        let anywhere = free_levels(self.cx, term, self.scope.depth())
+            .map_err(|error| core_error(origin, error))?
+            .is_empty();
         let Out::Plan(leaves) = &mut w.out else {
             return Err(disagree(origin));
         };
         let closed = self.closed_job(leaves, term, rec)?;
         w.built.insert(term, closed);
+        if anywhere {
+            self.closed_lambdas.insert(term, closed);
+        }
         Ok(closed)
     }
 
@@ -2219,8 +2593,25 @@ impl<'a> Lowering<'a> {
             .store()
             .match_data(id)
             .ok_or_else(|| internal(origin, "a match the store does not hold"))?;
+        if !self.consts.is_empty() {
+            let decided = if w.planning() {
+                let decided = self.closed_over_keys(data.scrutinee, origin)?;
+                w.tape.push(Fact::Decided(decided));
+                decided
+            } else {
+                match w.take(origin)? {
+                    Fact::Decided(decided) => decided,
+                    _ => return Err(disagree(origin)),
+                }
+            };
+            if decided {
+                return self.decided_match(w, &data, origin, tail, rec);
+            }
+        }
         let kind = if w.planning() {
-            let kind = match_kind(self.cx, self.levels, &mut self.scope, &data)?;
+            let erased = erased_scrutinee(self.cx, &self.scope, data.scrutinee);
+            let kind = match_kind(self.cx, self.levels, &mut self.scope, &data)
+                .map_err(|error| self.erased_by_instance(error, origin, erased))?;
             w.tape.push(Fact::Kind(kind));
             kind
         } else {
@@ -2272,6 +2663,121 @@ impl<'a> Lowering<'a> {
                 }
             }
         }
+    }
+
+    /// A `match` on a value closed over the keys of the instance: the key is
+    /// closed there, so the `match` compiles to the branch taken, and its
+    /// fields stand as their values (`lang.md` 2.15 and 5). Nothing of the
+    /// scrutinee is read at runtime.
+    fn decided_match(
+        &mut self,
+        w: &mut Walk<'_>,
+        data: &lus_core::term::MatchData,
+        origin: Origin,
+        tail: Tail,
+        rec: u32,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let fail = |error| core_error(origin, error);
+        let value = self.value_here(data.scrutinee, origin)?;
+        let value = force(self.cx, value).map_err(fail)?;
+        let branches = self.cx.store().branches(data.branches).to_vec();
+        let (branch, fields, types) = match &value {
+            Value::Ctor(ctor, args) => {
+                let Some(branch) = branches.iter().find(|branch| branch.ctor == Some(*ctor)) else {
+                    return match data.default {
+                        Some(default) => self.lower(w, default, tail, rec),
+                        None => Err(internal(origin, "the constructor taken has no branch")),
+                    };
+                };
+                let decl =
+                    *self.cx.signature().ctor(*ctor).ok_or_else(|| {
+                        internal(origin, "a constructor the signature does not hold")
+                    })?;
+                let params = self
+                    .cx
+                    .signature()
+                    .type_con(decl.type_con)
+                    .map(|found| self.cx.store().telescope_len(found.params) as usize)
+                    .ok_or_else(|| internal(origin, "a type the signature does not hold"))?;
+                let fields: Vec<Value> = args.iter().skip(params).cloned().collect();
+                let binders = self
+                    .cx
+                    .store()
+                    .telescope(decl.fields)
+                    .map(<[lus_core::term::Binder]>::to_vec)
+                    .ok_or_else(|| internal(origin, "a telescope the store does not hold"))?;
+                if binders.len() != fields.len() {
+                    return Err(internal(origin, "a constructor short of its fields"));
+                }
+                let mut env = Env::empty().extend(args.iter().take(params).cloned());
+                let mut types = Vec::with_capacity(binders.len());
+                for (binder, field) in binders.iter().zip(fields.iter()) {
+                    types.push(eval(self.cx, &env, binder.ty).map_err(fail)?);
+                    env = env.push(field.clone());
+                }
+                (*branch, fields, types)
+            }
+            Value::Tuple(_, fields) => {
+                let Some(branch) = branches.first() else {
+                    return Err(internal(origin, "a match on a tuple with no branch"));
+                };
+                let ty = self.type_here(data.scrutinee, origin)?;
+                let Value::TupleTy(closure, _) = ty else {
+                    return Err(internal(origin, "a tuple whose type is no tuple type"));
+                };
+                let fields: Vec<Value> = fields.iter().cloned().collect();
+                let types = open_telescope(self.cx, &closure, &fields, 0)
+                    .map_err(fail)?
+                    .into_iter()
+                    .map(|binder| binder.ty)
+                    .collect();
+                (*branch, fields, types)
+            }
+            _ => return Err(internal(origin, "a key whose value is no constructor")),
+        };
+        let len = self.scope.len();
+        let names = self.branch_names(&branch, fields.len());
+        for ((field, ty), name) in fields.into_iter().zip(types).zip(names) {
+            let level = self.scope.define(ty, field, Presence::Erased);
+            self.consts.insert(level.0);
+            self.origins.insert(level.0, origin);
+            match name {
+                Some(name) => self.binder_names.insert(level.0, name),
+                None => self.binder_names.remove(&level.0),
+            };
+            if !w.planning() {
+                w.bind(level, None);
+            }
+        }
+        // The hypotheses after the fields are erased (`lang.md` 2.6).
+        let hypotheses = self
+            .cx
+            .store()
+            .telescope(branch.hypotheses)
+            .map(<[lus_core::term::Binder]>::to_vec)
+            .unwrap_or_default();
+        let mut bound = Ok(());
+        for hypothesis in &hypotheses {
+            match eval(self.cx, self.scope.env(), hypothesis.ty) {
+                Ok(ty) => {
+                    let level = self.scope.bind(ty, Mark::Erased, Presence::Erased);
+                    self.binder_names.insert(level.0, hypothesis.name);
+                    if !w.planning() {
+                        w.bind(level, None);
+                    }
+                }
+                Err(error) => {
+                    bound = Err(fail(error));
+                    break;
+                }
+            }
+        }
+        let result = bound.and_then(|()| self.lower(w, branch.body, tail, rec));
+        for level in len..self.scope.len() {
+            self.consts.remove(&count(level));
+        }
+        self.scope.truncate(len);
+        result
     }
 
     /// The scrutinee of a `match` that is no switch: lowered for its leaves

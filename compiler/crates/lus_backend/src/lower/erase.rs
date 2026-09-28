@@ -305,7 +305,7 @@ impl Scope {
         for (binder, arg) in binders.iter().zip(instance.args.iter()) {
             let binder_ty = eval(cx, &env, binder.ty).map_err(fail)?;
             let value = match arg {
-                InstanceArg::Type(key) => {
+                InstanceArg::Type(key) | InstanceArg::Key(key) => {
                     let value = keys
                         .value(*key)
                         .cloned()
@@ -322,7 +322,7 @@ impl Scope {
         // Each binder that is not defined is asked above every binder.
         let above = scope.depth();
         for (place, (binder, arg)) in binders.iter().zip(instance.args.iter()).enumerate() {
-            if let InstanceArg::Type(_) = arg {
+            if let InstanceArg::Type(_) | InstanceArg::Key(_) = arg {
                 continue;
             }
             let at = first.saturating_add(place);

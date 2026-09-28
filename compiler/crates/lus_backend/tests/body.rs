@@ -11,11 +11,11 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use lus_backend::layout::Target;
-use lus_backend::lower::{LowerError, lower};
-use lus_backend::rir::interp::{InterpError, Steps, run};
+use lus_backend::lower::{LowerError, lower, lower_roots};
+use lus_backend::rir::interp::{InterpError, Steps, Strict, run, run_function};
 use lus_backend::rir::print::print_program;
 use lus_backend::rir::verify::verify;
-use lus_backend::rir::{End, Function, Lay, Op, Program, Ty};
+use lus_backend::rir::{End, FuncId, Function, Lay, Op, Program, Ty};
 use lus_core::check::CheckInfo;
 use lus_core::eval::Cx;
 use lus_core::ids::{Class, CtorId, GlobalId, Ix, LetId, Mark, Name, Origin, TermId, TypeConId};
@@ -154,7 +154,7 @@ fn outcome_text(program: &Program) -> String {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "waits for lends (lang.md 4.6)"]
 fn every_program_lowers_verifies_and_runs_as_expected() {
     let mut waiting: Vec<(String, u16)> = Vec::new();
     let mut failures: Vec<String> = Vec::new();
@@ -233,7 +233,7 @@ fn same_as_recorded(name: &str, text: &str) -> Result<(), String> {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "waits for lends (lang.md 4.6)"]
 fn a_local_function_bound_as_a_value_calls_itself_with_a_jump() {
     let Ok(program) = lower_case("a_local_function_bound_as_a_value") else {
         panic!("a_local_function_bound_as_a_value does not lower");
@@ -257,10 +257,9 @@ fn a_local_function_bound_as_a_value_calls_itself_with_a_jump() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
-fn hello_and_rc_main_are_among_the_programs() {
+fn hello_and_binary_search_are_among_the_programs() {
     let found = cases();
-    for name in ["hello", "rc_main"] {
+    for name in ["hello", "binary_search"] {
         assert!(found.iter().any(|case| case == name), "{name}");
     }
     assert!(found.len() >= 14, "{found:?}");
@@ -278,7 +277,7 @@ fn ops(program: &Program) -> Vec<Op> {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "waits for lends (lang.md 4.6)"]
 fn a_program_of_the_suite_counts_its_functions_by_name() {
     let Ok(program) = lower_case("a_generic_at_two_types") else {
         panic!("a_generic_at_two_types does not lower");
@@ -497,7 +496,9 @@ impl Hand<'_> {
     }
 
     /// `main = function (1 world: World) -> World { body }`, the body under
-    /// `world`.
+    /// `world`: the root the program is lowered from. A lend has no form in
+    /// the core yet, so no core term here has the type of `main`
+    /// (`lang.md` 4.2), and the program is lowered from its root.
     fn main(&mut self, body: TermId) -> GlobalId {
         let world = self.world();
         let world_result = self.world();
@@ -629,9 +630,25 @@ fn param_types(function: &Function) -> Vec<Ty> {
         .collect()
 }
 
-/// What a program prints and the status it ends with.
+/// What a program prints and the status it ends with. A program lowered
+/// from its root `hand.main` has no `main`, and its root is run.
 fn ran(program: &Program) -> (String, i32) {
-    match run(program, Target::Arm64Apple, Steps::DEFAULT) {
+    let outcome = match program.main {
+        Some(_) => run(program, Target::Arm64Apple, Steps::DEFAULT),
+        None => {
+            let root = function_index(program, "hand_dmain");
+            run_function(
+                program,
+                Target::Arm64Apple,
+                FuncId::new(root),
+                &[],
+                Steps::DEFAULT,
+                Strict::No,
+            )
+            .map(|(_, outcome)| outcome)
+        }
+    };
+    match outcome {
         Ok(outcome) => (
             String::from_utf8_lossy(&outcome.output).into_owned(),
             outcome.exit,
@@ -1204,7 +1221,9 @@ impl Bare {
     }
 
     /// `main = function (1 world: World) -> World { body }`, the body under
-    /// `world`.
+    /// `world`: the root the program is lowered from. A lend has no form in
+    /// the core yet, so no core term here has the type of `main`
+    /// (`lang.md` 4.2), and the program is lowered from its root.
     fn main(&mut self, body: TermId) -> GlobalId {
         let world = self.world();
         let binder = self.b.written(Written::Once, "world", world);
@@ -1258,13 +1277,13 @@ impl Bare {
         let names = |name: Name| b.text(name);
         let qualified = self.names.clone();
         let global_name = move |id: GlobalId| qualified.get(&id).cloned().unwrap_or_default();
-        lower(
+        lower_roots(
             &mut cx,
             &mut levels,
             &info,
             &names,
             &global_name,
-            main,
+            &[main],
             Target::Arm64Apple,
         )
     }
@@ -1602,17 +1621,20 @@ fn a_function_value_in_a_field_of_a_record_is_its_address() {
 
 #[test]
 fn a_binding_of_class_zero_that_may_not_end_runs() {
-    // diverge: Proof = .Mk, a constant the checker says may not end, and
-    // main: p: Proof = diverge; world. A binding of class `0` whose value
-    // may not end runs where it is written (`lang.md` 2.8); one that ends is
-    // erased.
+    // diverge = function () -> Proof { .Mk }, a function the checker says
+    // may not end, and main: p: Proof = diverge(); world. A binding of class
+    // `0` whose value may not end runs where it is written (`lang.md` 2.8);
+    // one that ends is erased.
     let build = || {
         let mut bare = Bare::new();
         let (proof, mk) = bare.proof();
-        let ty = bare.b.type_con(proof);
+        let result = bare.b.type_con(proof);
+        let ty = bare.b.pi(&[], result);
         let body = bare.b.ctor(mk);
+        let body = bare.b.lam(&[], body);
         let diverge = bare.define("diverge", ty, body);
-        let value = bare.b.global(diverge);
+        let head = bare.b.global(diverge);
+        let value = bare.b.app(head, &[]);
         let world = bare.b.var(1);
         let ty = bare.b.type_con(proof);
         let body = bare.b.let_in("p", ty, value, world);
@@ -1940,5 +1962,78 @@ fn self_of_a_local_function_as_a_value_is_its_address() {
                 .any(|op| matches!(op, Op::ConstCode(func) if func.index() == address)),
             "{ops:?}"
         );
+    });
+}
+
+#[test]
+fn a_generic_match_on_a_binder_its_instance_erases_is_refused_there() {
+    // count = function (T: Type, o: Option(T), n: u64) -> u64 {
+    //     match o { .None { 0 } .Some(value) { n } } }
+    // main: r = count(Proof, .None, 5); world. At `Proof`, of class `0`, `o`
+    // is erased and both constructors fit it: the instance is refused, with
+    // the definition, the argument and the binder (`lang.md` 5, LUS6008).
+    with_big_stack(|| {
+        let mut bare = Bare::new();
+        let (proof, _) = bare.proof();
+        let sort = bare.b.sort();
+        let tp = bare.b.written(Written::None, "T", sort);
+        let option = bare.b.declare_type("Option", &[tp], &[]);
+        let none = bare.b.declare_ctor(option, "None", &[], &[]);
+        let tv = bare.b.var(0);
+        let value = bare.b.written(Written::None, "value", tv);
+        let some = bare.b.declare_ctor(option, "Some", &[value], &[]);
+        let binders = |bare: &mut Bare| {
+            let sort = bare.b.sort();
+            let t = bare.b.written(Written::None, "T", sort);
+            let head = bare.b.type_con(option);
+            let tv = bare.b.var(0);
+            let ot = bare.b.app(head, &[tv]);
+            let o = bare.b.written(Written::None, "o", ot);
+            let word = bare.word();
+            let n = bare.b.written(Written::None, "n", word);
+            vec![t, o, n]
+        };
+        let own = binders(&mut bare);
+        let word = bare.word();
+        let ty = bare.b.pi(&own, word);
+        let own = binders(&mut bare);
+        let scrutinee = bare.b.var(1);
+        let zero = bare.b.u64_lit(0);
+        let n = bare.b.var(1);
+        let motive = bare.word();
+        let found = bare
+            .b
+            .match_on(scrutinee, option, motive, &[(none, zero), (some, n)]);
+        let lam = bare.b.lam(&own, found);
+        let count = bare.define("count", ty, lam);
+
+        let head = bare.b.global(count);
+        let at = bare.b.type_con(proof);
+        let empty = bare.b.ctor(none);
+        let of = bare.b.type_con(proof);
+        let empty = bare.b.app(empty, &[of]);
+        let five = bare.b.u64_lit(5);
+        let call = bare.b.app(head, &[at, empty, five]);
+        let world = bare.b.var(1);
+        let word = bare.word();
+        let body = bare.b.let_in("r", word, call, world);
+        let main = bare.main(body);
+        let Err(errors) = bare.lower(main) else {
+            panic!("the lowering gave a program");
+        };
+        let [
+            LowerError::ErasedAtInstance {
+                definition,
+                argument,
+                binder,
+                ..
+            },
+        ] = errors.as_slice()
+        else {
+            panic!("{errors:?}");
+        };
+        assert_eq!(*definition, count);
+        assert_eq!((argument.as_str(), binder.as_str()), ("Proof", "T"));
+        assert_eq!(errors[0].code(), 6008);
     });
 }
