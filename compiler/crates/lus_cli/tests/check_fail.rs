@@ -46,11 +46,10 @@ const WAITS: &[(&str, &str)] = &[];
 /// `lang.md` 1.1: "does not match its type, which is owned" where it said
 /// "its binder says `1`". That snapshot is blessed again when the case runs.
 const LATER: &[&str] = &[
-    // waits for places, literals and allocation, and for lends (lang.md 2.10); its call is also
-    // LUS2028, a closed computation (lang.md 2.15)
+    // waits for places, literals and allocation, and for lends (lang.md 2.10), and for a name
+    // bound to a runtime variable to be no closed term (lang.md 2.15)
     "a_catch_all_name_used_twice",
-    // waits for places, literals and allocation, and for lends (lang.md 2.10); its `.Zero` at a
-    // bare parameter is also LUS2025 (lang.md 2.3)
+    // waits for places, literals and allocation, and for lends (lang.md 2.10)
     "an_owned_name_used_in_one_branch_only",
     // waits for a match on a record with a runtime field to report usage (lang.md 1.3); the
     // snapshot beside it is written again when it runs

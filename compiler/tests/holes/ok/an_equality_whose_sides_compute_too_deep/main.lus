@@ -8,6 +8,6 @@
 // kept the hypothesis as written would never meet the two.
 
 pub deep = function (other: List(Nat), big: Eq(other, replicate(16384, 0)))
-    -> Eq(.Cons(1, other), .Cons(1, replicate(16384, 0))) {
+    -> Eq(List.Cons(1, other), List.Cons(1, replicate(16384, 0))) {
     _
 };

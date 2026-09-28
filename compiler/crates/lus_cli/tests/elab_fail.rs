@@ -40,11 +40,6 @@ const WAITS_FOR_A_FORM: &[(&str, &str)] = &[];
 /// The cases skipped until the checker builds the rules they need, by the
 /// name of their folder.
 const LATER: &[&str] = &[
-    // waits for `Nat.Zero` where the type is a bare parameter: `.Zero` there is
-    // LUS2025 (lang.md 2.3)
-    "a_field_on_a_type_that_refines_an_index",
-    "an_equation_that_only_waits",
-    "mismatch_of_a_constructor_index",
     // waits for the ending check
     "a_definition_that_loops_when_it_is_forced",
     "a_loop_whose_type_nothing_says",

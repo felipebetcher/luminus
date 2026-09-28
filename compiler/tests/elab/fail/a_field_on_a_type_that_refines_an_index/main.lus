@@ -3,6 +3,6 @@
 // (lang.md 2.10). `left` is a parameter of the type and not a field of the
 // value. The marker is on the path.
 
-same: Eq(.Zero, .Zero) = .Refl;
+same: Eq(Nat.Zero, Nat.Zero) = .Refl;
 
 bad: Nat = same.left;   //~ ERROR LUS2011

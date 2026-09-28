@@ -6,7 +6,7 @@
 
 Heap = std.memory.Heap;
 
-bad = function (heap: Heap, d: Dec(Eq(.Zero, .Zero))) -> Option(Heap) {
+bad = function (heap: Heap, d: Dec(Eq(Nat.Zero, Nat.Zero))) -> Option(Heap) {
     match d {
         .Yes { .Some(value = heap) }
         .No { .None }   //~ ERROR LUS4001

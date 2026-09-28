@@ -1,13 +1,13 @@
-error[LUS2001]: type mismatch: expected `Eq(Nat, 0, 1)`, found `Eq(Nat, 0, 0)`
- --> compiler/tests/elab/fail/mismatch_of_a_constructor_index/main.lus:9:34
+error[LUS2001]: type mismatch: expected `Eq(0, 1)`, found `Eq(0, 0)`
+ --> compiler/tests/elab/fail/mismatch_of_a_constructor_index/main.lus:9:38
   |
-9 | bad: Eq(Nat, zero, succ(zero)) = refl;   //~ ERROR LUS2001
-  |                                  ^^^^
-  = expected: Eq(Nat, 0, 1)
-  = found: Eq(Nat, 0, 0)
+9 | bad: Eq(Nat.Zero, Nat.Succ(.Zero)) = .Refl;   //~ ERROR LUS2001
+  |                                      ^^^^^
+  = expected: Eq(0, 1)
+  = found: Eq(0, 0)
   = difference: at = argument 2, expected = 1, found = 0
-note: the equation section 3.4 could not prove: `Eq(Nat, 0, 1)`
- --> compiler/tests/elab/fail/mismatch_of_a_constructor_index/main.lus:9:34
-note: this hole has to prove `Eq(Nat, 0, 1)`, which is false as it stands
- --> compiler/tests/elab/fail/mismatch_of_a_constructor_index/main.lus:9:34
+note: the equation section 3.4 could not prove: `Eq(0, 1)`
+ --> compiler/tests/elab/fail/mismatch_of_a_constructor_index/main.lus:9:38
+note: this hole has to prove `Eq(0, 1)`, which is false as it stands
+ --> compiler/tests/elab/fail/mismatch_of_a_constructor_index/main.lus:9:38
 1 error

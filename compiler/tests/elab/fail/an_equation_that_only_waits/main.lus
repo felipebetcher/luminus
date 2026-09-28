@@ -6,6 +6,6 @@
 // definition ends is not a mismatch: it is "cannot infer" for the oldest
 // unknown left, at the call that made it, with that equation.
 
-same: Eq(.Zero, .Zero) = .Refl;
+same: Eq(Nat.Zero, Nat.Zero) = .Refl;
 
-bad: Eq(.Zero, .Zero) = cong(_, same);   //~ ERROR LUS2002
+bad: Eq(Nat.Zero, Nat.Zero) = cong(_, same);   //~ ERROR LUS2002

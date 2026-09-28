@@ -6,4 +6,4 @@
 // the error is the ordinary mismatch with that equation under it. The marker
 // is on the constructor.
 
-bad: Eq(.Zero, .Succ(.Zero)) = .Refl;   //~ ERROR LUS2001
+bad: Eq(Nat.Zero, Nat.Succ(.Zero)) = .Refl;   //~ ERROR LUS2001

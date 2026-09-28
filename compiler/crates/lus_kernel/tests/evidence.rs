@@ -1004,64 +1004,61 @@ fn through_the_checker(name: &str, text: &str) -> Result<(), Vec<Refusal>> {
 }
 
 #[test]
-#[ignore = "waits for probes that take an input: a call that depends on nothing is LUS2028 (lang.md 2.15)"]
 fn a_hole_of_function_type_is_checked_with_the_certificate_the_checker_stores() {
     let with_h = "\
-use_it = function (a: Nat, b: Nat, f: function (c: Nat) -> Le(a, add(a, c))) -> u64 {
+use_it = function (a: Nat, b: Nat, f: function (c: Nat) -> Le(a, add(a, c)), x: u64) -> u64 {
     0
 };
 
-pub probe = function (a: Nat, b: Nat, h: Le(a, b)) -> u64 {
-    use_it(a = a, b = b)
+pub probe = function (a: Nat, b: Nat, h: Le(a, b), x: u64) -> u64 {
+    use_it(x, a = a, b = b)
 };
 ";
     assert_eq!(through_the_checker("function-hole", with_h), Ok(()));
     let alone = "\
-use_it = function (a: Nat, b: Nat, f: function (c: Nat) -> Le(a, add(a, c))) -> u64 {
+use_it = function (a: Nat, b: Nat, f: function (c: Nat) -> Le(a, add(a, c)), x: u64) -> u64 {
     0
 };
 
-pub probe = function (a: Nat, b: Nat) -> u64 {
-    use_it(a = a, b = b)
+pub probe = function (a: Nat, b: Nat, x: u64) -> u64 {
+    use_it(x, a = a, b = b)
 };
 ";
     assert_eq!(through_the_checker("function-hole-alone", alone), Ok(()));
 }
 
 #[test]
-#[ignore = "waits for probes that take an input: a call that depends on nothing is LUS2028 (lang.md 2.15)"]
 fn every_atom_whose_normal_form_is_nat_is_bounded() {
     // `len_nat(x)` computes to `nat(x)`, so it is below `2^64` as `nat(x)`
     // is (`lang.md` 3.1, "Built in"). In `met_twice` the atom is met first
     // as `len_nat(x)`, in the hypothesis, and then as `nat(x)`.
     let text = "\
-needlt = function (m: Nat, n: Nat, p: Lt(m, n)) -> u64 {
+needlt = function (m: Nat, n: Nat, p: Lt(m, n), x: u64) -> u64 {
     0
 };
 
-len_nat = function (x: u64) -> Nat {
+pub len_nat = function (x: u64) -> Nat {
     nat(x)
 };
 
 pub through_a_definition = function (x: u64) -> u64 {
-    needlt(m = len_nat(x), n = pow2_64)
+    needlt(x, m = len_nat(x), n = pow2_64)
 };
 
 pub met_twice = function (x: u64, h: Le(len_nat(x), len_nat(x))) -> u64 {
-    needlt(m = nat(x), n = pow2_64)
+    needlt(x, m = nat(x), n = pow2_64)
 };
 ";
     assert_eq!(through_the_checker("nat-bound", text), Ok(()));
 }
 
 #[test]
-#[ignore = "waits for probes that take an input: a call that depends on nothing is LUS2028 (lang.md 2.15)"]
 fn the_arguments_of_half_and_sub_are_numbered_before_an_earlier_one_is_found() {
     // `half(len2(a, b))` converts with `half(add(a, b))`, met first, but its
     // argument is read before that is found, so `len2(a, b)` is an atom
     // numbered there. The same holds of `sub`.
     let text = "\
-need = function (m: Nat, n: Nat, p: Le(m, n)) -> u64 {
+need = function (m: Nat, n: Nat, p: Le(m, n), x: u64) -> u64 {
     0
 };
 
@@ -1069,12 +1066,12 @@ len2 = function (a: Nat, b: Nat) -> Nat {
     add(a, b)
 };
 
-pub halves = function (a: Nat, b: Nat, c: Nat) -> u64 {
-    need(m = half(add(a, b)), n = add(half(len2(a, b)), c))
+pub halves = function (a: Nat, b: Nat, c: Nat, x: u64) -> u64 {
+    need(x, m = half(add(a, b)), n = add(half(len2(a, b)), c))
 };
 
-pub subs = function (a: Nat, b: Nat, c: Nat, e: Nat) -> u64 {
-    need(m = sub(add(a, b), c), n = add(sub(len2(a, b), c), e))
+pub subs = function (a: Nat, b: Nat, c: Nat, e: Nat, x: u64) -> u64 {
+    need(x, m = sub(add(a, b), c), n = add(sub(len2(a, b), c), e))
 };
 ";
     assert_eq!(through_the_checker("reuse", text), Ok(()));

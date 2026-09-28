@@ -1,8 +1,8 @@
-error[LUS2011]: a value has no such field: this value has no field `left`: its type is `Eq(Nat, 0, 0)`
+error[LUS2011]: a value has no such field: this value has no field `left`: its type is `Eq(0, 0)`
  --> compiler/tests/elab/fail/a_field_on_a_type_that_refines_an_index/main.lus:8:17
   |
 8 | bad: Nat = same.left;   //~ ERROR LUS2011
   |                 ^^^^
   = name: left
-  = type: Eq(Nat, 0, 0)
+  = type: Eq(0, 0)
 1 error

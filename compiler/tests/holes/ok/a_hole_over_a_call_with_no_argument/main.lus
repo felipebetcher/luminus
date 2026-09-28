@@ -3,7 +3,7 @@
 // call as the number its body gives. `three` alone is the function and not
 // its result.
 
-three = function () -> Nat {
+pub three = function () -> Nat {
     3
 };
 

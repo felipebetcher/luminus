@@ -47,15 +47,6 @@ const WAITS: &[(&str, &str)] = &[];
 /// The cases of `ok/` and of `fail/` skipped until the compiler builds what
 /// they need, by the name of their folder, under what they wait for.
 const LATER: &[&str] = &[
-    // waits for `Room` called with the one argument it takes: LUS2008 (lang.md 2.3)
-    "a_cast_at_a_position_a_later_argument_needs",
-    // waits for `three` to be `pub`: a `pub` signature that mentions it is LUS1011 (lang.md 2.9)
-    "a_hole_over_a_call_with_no_argument",
-    // waits for the tuples of `Lex` written by name: LUS2020 (lang.md 2.13)
-    "a_lex_whose_cases_read_different_facts",
-    // waits for `List.Cons` where the type is a bare parameter: `.Cons` there
-    // is LUS2025 (lang.md 2.3)
-    "an_equality_whose_sides_compute_too_deep",
     // waits for places, literals and allocation, and for lends (lang.md 2.10):
     // `std.memory` is refused
     "no_size_of_an_axiom_type",
