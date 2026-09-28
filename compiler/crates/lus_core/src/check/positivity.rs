@@ -82,6 +82,11 @@ const NOT_A_TYPE: &str = "in an argument of `f`, which is not a `Type`";
 /// its arguments.
 const IN_A_PARAMETER_OF_SELF: &str = "in a parameter of `D`, which is being defined";
 
+/// Rule 6 for the memory types: the occurrence is in the length of an array or
+/// in the cell a lend names, which are no types.
+const NOT_AN_ELEMENT: &str =
+    "in the length of an array or the cell of a lend, which is not a `Type`";
+
 /// Rule 7: the occurrence stands under something the checker cannot look
 /// through, a stuck `match` or a variable applied included.
 const STUCK: &str = "under a term that is stuck, so the checker cannot see where it stands";
@@ -267,6 +272,11 @@ impl Run<'_> {
             }
             // Rule 6.
             Value::Rigid(Head::Global(id), spine) => self.in_declared(*id, spine, hit, at),
+            // Rule 6 for the memory types: an array and a lend hold their
+            // element as a `Ptr` holds what it points to (`lang.md` 2.10,
+            // 4.6).
+            Value::Array(parts) => self.in_memory(&parts.0, std::slice::from_ref(&parts.1), at),
+            Value::Lent(_, parts) => self.in_memory(&parts.0, &parts.1.values(), at),
             // Rule 7.
             _ => Ok(Some(Reason::new(hit, STUCK))),
         }
@@ -353,8 +363,8 @@ impl Run<'_> {
     }
 
     /// Rule 6: a global with no body, applied. It is taken to be positive in
-    /// the arguments whose binder is a `Type`, which is what `Ptr(Self)` and
-    /// `CellPerm(Self, ..)` need, and nothing may occur in the others.
+    /// the arguments whose binder is a `Type`, which is what `Ptr(Self)`
+    /// needs, and nothing may occur in the others.
     fn in_declared(
         &self,
         id: GlobalId,
@@ -397,6 +407,22 @@ impl Run<'_> {
         Ok(None)
     }
 
+    /// Rule 6 for `[T; n]`, `ref T` and `mut T`: the element is checked, and
+    /// nothing may occur in the length or in the cell.
+    fn in_memory(
+        &self,
+        elem: &Value,
+        others: &[Value],
+        at: At,
+    ) -> Result<Option<Reason>, CoreError> {
+        for other in others {
+            if let Some(hit) = self.occurs(other.clone(), at)? {
+                return Ok(Some(Reason::new(hit, NOT_AN_ELEMENT)));
+            }
+        }
+        self.positive(elem.clone(), at)
+    }
+
     /// The first thing the run looks for that occurs in a value. The check
     /// opens what it meets, so `Const(Self)` holds no occurrence when `Const`
     /// drops its argument. A definition the walk already stands inside is read
@@ -425,6 +451,13 @@ impl Run<'_> {
                     && self.look.is_param(level)
                 {
                     return Ok(Some(Hit::Param));
+                }
+                // A memory operation that waits holds its place and what it
+                // writes.
+                if let Head::Memory(waits) = &head
+                    && let Some(hit) = self.occurs_in_all(&waits.values(), at)?
+                {
+                    return Ok(Some(hit));
                 }
                 self.occurs_in_spine(&spine, at)
             }
@@ -465,24 +498,17 @@ impl Run<'_> {
                 }
                 Ok(None)
             }
-            // A permission over a record holds the parts it was put together
-            // from, and each of them is looked at.
-            Value::Join(joined) => {
-                for part in [&joined.record, &joined.ptr, &joined.state] {
-                    if let Some(hit) = self.occurs(part.clone(), at)? {
-                        return Ok(Some(hit));
-                    }
-                }
-                for (_, perm) in &joined.perms {
-                    if let Some(hit) = self.occurs(perm.clone(), at)? {
-                        return Ok(Some(hit));
-                    }
-                }
-                Ok(None)
-            }
+            // Memory is cells and their twins (`lang.md` 2.10): a permission
+            // put together from its fields is no value the checker takes.
+            Value::Join(_) => Err(CoreError::Malformed),
             Value::Sort(..) | Value::Nat(_) | Value::U64(_) | Value::Str(_) => Ok(None),
-            // The memory types of `lang.md` 2.10 are not checked here yet.
-            Value::Array(_) | Value::Lent(..) => Err(CoreError::Malformed),
+            Value::Array(parts) => self.occurs_in_all(&[parts.0.clone(), parts.1.clone()], at),
+            Value::Lent(_, parts) => {
+                if let Some(hit) = self.occurs(parts.0.clone(), at)? {
+                    return Ok(Some(hit));
+                }
+                self.occurs_in_all(&parts.1.values(), at)
+            }
         }
     }
 

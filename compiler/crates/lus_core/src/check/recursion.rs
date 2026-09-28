@@ -28,9 +28,9 @@ use super::typing::{Entered, Locals, enter_branch_at, type_of_at};
 use super::{CheckCode, CheckError, Datum};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, SavedDefs, eval_at};
-use crate::ids::{FixId, GlobalId, Ix, Lvl, Name, Origin, TelescopeId, TermId};
+use crate::ids::{FixId, GlobalId, Ix, Lvl, Name, Origin, PlaceId, TelescopeId, TermId};
 use crate::level::LevelGraph;
-use crate::term::{BranchData, FixKind, MatchData, Term, Unfold};
+use crate::term::{BranchData, FixKind, MatchData, Place, Term, Unfold};
 use crate::value::{Elim, Head, Value};
 
 /// How many ways of giving one parameter to each function of a cycle the pass
@@ -313,7 +313,7 @@ fn open_telescope_into(cx: &Cx, locals: &mut Locals, telescope: TelescopeId) -> 
     for binder in binders {
         let env = locals.env().clone();
         let ty = eval_at(cx, &env, binder.ty, 0).ok()?;
-        locals.push_bound(ty);
+        locals.push_bound_twin(cx, ty, binder.twin_of, 0).ok()?;
     }
     Some(())
 }
@@ -672,14 +672,15 @@ impl<'a> Walk<'a> {
     /// Brings in a variable the walk opened itself, with the type the replay
     /// of a `match` needs. A type that does not evaluate ends the replay for
     /// the rest of this walk.
-    fn push_typed(&mut self, rank: Rank, ty: TermId, rec: u32) {
+    fn push_typed(&mut self, rank: Rank, ty: TermId, twin_of: Option<Place>, rec: u32) {
         self.ranks.push(rank);
         let Some(mut locals) = self.locals.take() else {
             return;
         };
         let env = locals.env().clone();
-        if let Ok(value) = eval_at(self.cx, &env, ty, rec) {
-            locals.push_bound(value);
+        if let Ok(value) = eval_at(self.cx, &env, ty, rec)
+            && locals.push_bound_twin(self.cx, value, twin_of, rec).is_ok()
+        {
             self.locals = Some(locals);
         }
     }
@@ -697,7 +698,13 @@ impl<'a> Walk<'a> {
 
     /// Brings in a binding, which is transparent: what it stands for is in
     /// scope with it (`lang.md` 2.2).
-    fn push_binding(&mut self, rank: Rank, ty: TermId, value: TermId, rec: u32) {
+    fn push_binding(
+        &mut self,
+        rank: Rank,
+        (ty, value): (TermId, TermId),
+        twin_of: Option<Place>,
+        rec: u32,
+    ) {
         self.ranks.push(rank);
         let Some(mut locals) = self.locals.take() else {
             return;
@@ -709,8 +716,12 @@ impl<'a> Walk<'a> {
         ) else {
             return;
         };
-        locals.push_defined(ty, value);
-        self.locals = Some(locals);
+        if locals
+            .push_defined_twin(self.cx, ty, value, twin_of, rec)
+            .is_ok()
+        {
+            self.locals = Some(locals);
+        }
     }
 
     /// Leaves every binder past `len`.
@@ -908,17 +919,39 @@ impl<'a> Walk<'a> {
         // running once what stands there is done.
         let after = Tail::No(origin);
         match term {
-            // The memory terms of `lang.md` 2.10 and `const` are not checked here yet.
-            Term::Array(..)
-            | Term::Ref(..)
-            | Term::Mut(..)
-            | Term::Lend(..)
-            | Term::Read(_)
-            | Term::Write(..)
-            | Term::Val(_)
-            | Term::List(..)
-            | Term::Repeat(..)
-            | Term::Const(..) => return Err(CoreError::Malformed),
+            // None of the parts of a memory term, and neither part of a
+            // `const`, is in tail position: the term itself runs once they
+            // are done.
+            Term::Array(elem, len) => {
+                self.term(elem, after, next)?;
+                self.term(len, after, next)?;
+            }
+            Term::Ref(ty, place) | Term::Mut(ty, place) => {
+                self.term(ty, after, next)?;
+                self.place(place, after, next)?;
+            }
+            Term::Lend(_, place) | Term::Read(place) | Term::Val(place) => {
+                self.place(place, after, next)?;
+            }
+            Term::Write(place, value) => {
+                self.place(place, after, next)?;
+                self.term(value, after, next)?;
+            }
+            Term::List(elem, items) => {
+                self.term(elem, after, next)?;
+                for item in self.cx.store().terms(items).to_vec() {
+                    self.term(item, after, next)?;
+                }
+            }
+            Term::Repeat(elem, item, count) => {
+                for part in [elem, item, count] {
+                    self.term(part, after, next)?;
+                }
+            }
+            Term::Const(written, value) => {
+                self.term(written, after, next)?;
+                self.term(value, after, next)?;
+            }
             Term::Var(ix) => {
                 if let Some(member) = self.var_self(ix) {
                     self.self_name(id, origin, member, tail);
@@ -938,7 +971,7 @@ impl<'a> Walk<'a> {
                 // A binding is transparent, so what the value is worth the
                 // name is worth (`lang.md` 2.8).
                 let rank = self.classify(data.value, next)?;
-                self.push_binding(rank, data.ty, data.value, next);
+                self.push_binding(rank, (data.ty, data.value), data.twin_of, next);
                 self.term(data.body, tail, next)?;
                 self.truncate(mark);
             }
@@ -1001,17 +1034,9 @@ impl<'a> Walk<'a> {
                 }
             }
             Term::Proj(base, _, _) => self.term(base, after, next)?,
-            // Every part of a permission put together again is a value the
-            // `Join` holds, and none of them is in tail position.
-            Term::Join(join_id) => {
-                let data = self.cx.store().join_data(join_id).ok_or(CoreError::BadId)?;
-                for part in [data.record, data.ptr, data.state] {
-                    self.term(part, after, next)?;
-                }
-                for perm in self.cx.store().terms(data.perms).to_vec() {
-                    self.term(perm, after, next)?;
-                }
-            }
+            // Memory is cells and their twins (`lang.md` 2.10): a permission
+            // put together from its fields is no term the checker takes.
+            Term::Join(_) => return Err(CoreError::Malformed),
             // A decided hole holds a goal and no call, so there is no
             // recursion to find in it.
             Term::TypeCon(_)
@@ -1024,6 +1049,23 @@ impl<'a> Walk<'a> {
             | Term::Decided(_) => {}
         }
         Ok(())
+    }
+
+    /// The indices of a place, from its head outwards (`lang.md` 2.10). The
+    /// variable a place stands on is a cell, never a call.
+    fn place(&mut self, id: PlaceId, tail: Tail, depth: u32) -> Result<(), CoreError> {
+        if depth >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = depth.saturating_add(1);
+        match self.cx.store().place(id).ok_or(CoreError::BadId)? {
+            Place::Cell(_) | Place::Abstract(_) => Ok(()),
+            Place::Val(inner) | Place::Proj(inner, ..) => self.place(inner, tail, next),
+            Place::Index(inner, index) => {
+                self.place(inner, tail, next)?;
+                self.term(index, tail, next)
+            }
+        }
     }
 
     /// The types of a telescope, each under the binders before it. The binders
@@ -1040,7 +1082,7 @@ impl<'a> Walk<'a> {
             self.term(binder.ty, Tail::No(origin), depth)?;
             let level = self.depth();
             let rank = self.rank_of_binder(level);
-            self.push_typed(rank, binder.ty, depth);
+            self.push_typed(rank, binder.ty, binder.twin_of, depth);
         }
         Ok(())
     }

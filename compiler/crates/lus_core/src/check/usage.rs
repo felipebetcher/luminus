@@ -25,6 +25,13 @@
 //! The class of each binding and of each state of a loop is also written to
 //! [`CheckInfo`], as the mark it stands for, for the code that reads it there.
 //!
+//! A read of a cell that is a variable's own, reached through no `Val`, is a
+//! use of that variable at the class of what the cell holds (`lang.md`
+//! 2.10). A read, a write or a lend of the cell a pointer or a lend points to
+//! uses no value of the variable, whose content its twin carries; it is a
+//! runtime mention of it all the same. A writer, `mut T`, is used at most
+//! once whole and may die unused (`lang.md` 4.6).
+//!
 //! Nothing here changes a term. Types come from `check::typing`, which adds
 //! the nodes it has to write, and one depth count goes through the walk and
 //! through every call into `typing` and `ends`, so a term nested past
@@ -33,7 +40,6 @@
 use super::count::{Count, How, Limit, Tree, Uses, class_times};
 use super::ends::{global_may_not_end, runtime_may_not_end_at, term_may_not_end_at};
 use super::erased::is_zero_function;
-use super::memory;
 use super::nosize::{is_hypothesis, no_size_at};
 use super::typing::type_of_at;
 use super::typing::{
@@ -42,10 +48,11 @@ use super::typing::{
 use super::{CheckCode, CheckError, CheckInfo, Datum};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at, force_at, open_telescope, project_at};
-use crate::ids::{Class, FixId, GlobalId, JoinId, LetId, Lvl, Mark, MatchId, Name, Origin};
+use crate::ids::{Class, FixId, GlobalId, Ix, LetId, Lvl, Mark, MatchId, Name, Origin, PlaceId};
 use crate::ids::{TelescopeId, TermId};
 use crate::level::LevelGraph;
-use crate::term::{BranchData, FixData, FixKind, MatchData, PiClass, Range, Term, Written};
+use crate::term::{BranchData, FixData, FixKind, LendKind, MatchData, PiClass, Place, Range};
+use crate::term::{Term, Written};
 use crate::value::{Env, Value};
 
 /// The three errors that only mean "this definition is erased" (`lang.md` 1.2).
@@ -141,6 +148,9 @@ struct Slot {
     /// Whether it is the name a local function calls itself by: a code
     /// address, which a lambda inside may mention (`lang.md` 2.5).
     code: bool,
+    /// Whether its type is a `mut T`: a writer is used at most once whole,
+    /// and may die unused (`lang.md` 4.6).
+    writer: bool,
 }
 
 /// Whether a term can be reached past. A `match` with no branch never lets
@@ -227,38 +237,51 @@ impl<'a> Walk<'a> {
 
     // ---- the scope ---------------------------------------------------------
 
-    /// Brings a variable into scope at its class. `slots` and `locals` grow
-    /// together, so the index of a slot is the level of its binder.
-    fn push_binder(&mut self, ty: Value, class: Class, name: Name, origin: Origin) -> Lvl {
-        let level = self.locals.push_bound(ty);
-        self.slots.push(Slot {
-            tree: Tree::new(),
-            class,
-            name,
-            origin,
-            code: false,
-        });
-        level
-    }
-
-    /// Brings a transparent binding into scope at its class.
-    fn push_binding(
+    /// Brings a variable into scope at its class, as the twin of a place when
+    /// it is one. `slots` and `locals` grow together, so the index of a slot
+    /// is the level of its binder.
+    fn push_binder(
         &mut self,
         ty: Value,
-        value: Value,
-        class: Class,
-        name: Name,
-        origin: Origin,
-    ) -> Lvl {
-        let level = self.locals.push_defined(ty, value);
+        twin_of: Option<Place>,
+        (class, name, origin): (Class, Name, Origin),
+        rec: u32,
+    ) -> Result<Lvl, CoreError> {
+        let writer = is_writer(self.cx, &ty, rec)?;
+        let level = self.locals.push_bound_twin(self.cx, ty, twin_of, rec)?;
         self.slots.push(Slot {
             tree: Tree::new(),
             class,
             name,
             origin,
             code: false,
+            writer,
         });
-        level
+        Ok(level)
+    }
+
+    /// Brings a transparent binding into scope at its class, as the twin of a
+    /// place when it is one.
+    fn push_binding(
+        &mut self,
+        (ty, value): (Value, Value),
+        twin_of: Option<Place>,
+        (class, name, origin): (Class, Name, Origin),
+        rec: u32,
+    ) -> Result<Lvl, CoreError> {
+        let writer = is_writer(self.cx, &ty, rec)?;
+        let level = self
+            .locals
+            .push_defined_twin(self.cx, ty, value, twin_of, rec)?;
+        self.slots.push(Slot {
+            tree: Tree::new(),
+            class,
+            name,
+            origin,
+            code: false,
+            writer,
+        });
+        Ok(level)
     }
 
     /// Leaves a scope, in both lists at once.
@@ -347,17 +370,50 @@ impl<'a> Walk<'a> {
         let node = self.cx.store().term(term).ok_or(CoreError::BadId)?;
         let origin = self.origin_of(term);
         match node {
-            // The memory terms of `lang.md` 2.10 and `const` are not checked here yet.
-            Term::Array(..)
-            | Term::Ref(..)
-            | Term::Mut(..)
-            | Term::Lend(..)
-            | Term::Read(_)
-            | Term::Write(..)
-            | Term::Val(_)
-            | Term::List(..)
-            | Term::Repeat(..)
-            | Term::Const(..) => Err(CoreError::Malformed),
+            Term::Read(place) => {
+                self.read(term, place, origin, scale, next)?;
+                Ok(Flow::Normal)
+            }
+            // A write uses the value it writes (`lang.md` 2.10), and the cell
+            // it writes is no value of its head.
+            Term::Write(place, value) => {
+                self.touch_place(place, origin, scale, next)?;
+                self.count(value, scale, next)?;
+                Ok(Flow::Normal)
+            }
+            // A lend is the address of the cell: it moves nothing out of it
+            // (`lang.md` 4.6).
+            Term::Lend(_, place) => {
+                self.touch_place(place, origin, scale, next)?;
+                Ok(Flow::Normal)
+            }
+            // The erased content of a cell is a `Cell(T)` or a `List(Cell(T))`,
+            // of class `0`: at runtime it is a use of an erased path, which
+            // only an erased definition may make (`lang.md` 1.2).
+            Term::Val(place) => {
+                self.erased_content(place, origin, next)?;
+                Ok(Flow::Normal)
+            }
+            Term::List(elem, items) => {
+                self.erased_position(elem, next)?;
+                for item in self.cx.store().terms(items).to_vec() {
+                    self.count(item, scale, next)?;
+                }
+                Ok(Flow::Normal)
+            }
+            // `[e; n]` holds `n` copies of `e`, so `e` is used many times.
+            Term::Repeat(elem, item, count) => {
+                self.erased_position(elem, next)?;
+                self.erased_position(count, next)?;
+                self.count(item, class_times(scale, Class::Many), next)?;
+                Ok(Flow::Normal)
+            }
+            // The term written is computed by the checker and erased; its
+            // value form is what runs (`lang.md` 2.15).
+            Term::Const(written, value) => {
+                self.erased_position(written, next)?;
+                self.count(value, scale, next)
+            }
             Term::Var(_) | Term::Proj(_, _, _) => {
                 self.use_path(term, scale, next)?;
                 Ok(Flow::Normal)
@@ -379,7 +435,12 @@ impl<'a> Walk<'a> {
             // No metavariable should reach the core.
             Term::Meta(_) => Err(CoreError::BadId),
             // A type is an erased position wherever it stands (`lang.md` 1.3).
-            Term::Sort(..) | Term::Pi(_, _, _) | Term::TupleTy(_, _) => {
+            Term::Sort(..)
+            | Term::Pi(_, _, _)
+            | Term::TupleTy(_, _)
+            | Term::Array(..)
+            | Term::Ref(..)
+            | Term::Mut(..) => {
                 self.erased_position(term, next)?;
                 Ok(Flow::Normal)
             }
@@ -388,10 +449,9 @@ impl<'a> Walk<'a> {
                 self.tuple(ty, fields, scale, next)?;
                 Ok(Flow::Normal)
             }
-            Term::Join(id) => {
-                self.join(id, scale, next)?;
-                Ok(Flow::Normal)
-            }
+            // Memory is cells and their twins (`lang.md` 2.10): a permission
+            // put together from its fields is no term the checker takes.
+            Term::Join(_) => Err(CoreError::Malformed),
             Term::Let(id) => self.binding(id, origin, scale, next),
             Term::Match(id) => self.match_on(id, origin, scale, next),
             Term::Lam(telescope, body) => {
@@ -672,19 +732,152 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    /// A permission over a record, from the permissions over its fields
-    /// (`lang.md` 2.10): each of them is used where the whole is. The record,
-    /// the address and the state say what the permission is over, which is a
-    /// type and an erased position.
-    fn join(&mut self, id: JoinId, scale: Class, rec: u32) -> Result<(), CoreError> {
-        let data = self.cx.store().join_data(id).ok_or(CoreError::BadId)?;
-        for part in [data.record, data.ptr, data.state] {
-            self.erased_position(part, rec)?;
+    // ---- places ------------------------------------------------------------
+
+    /// A runtime read of the cell at a place (`lang.md` 2.10).
+    ///
+    /// A cell of the head's own, reached through no `Val`, is part of the
+    /// head: the read is a use of the head, on the path of the fields it
+    /// names, at the class of what the cell holds, so a `*` content is copied
+    /// and a `1` content moved. A cell reached through a `Val` is the one a
+    /// pointer or a lend points to, whose content its twin carries: the read
+    /// uses no value of the head and only mentions it, as a writer is used
+    /// any number of times through its paths (`lang.md` 4.6).
+    fn read(
+        &mut self,
+        term: TermId,
+        place: PlaceId,
+        origin: Origin,
+        scale: Class,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        let reached = self.walk_place(place, scale, rec)?;
+        let Some(head) = reached.head else {
+            // A variable of type `Place` names no cell to read.
+            return Err(CoreError::Malformed);
+        };
+        if !reached.own {
+            return self.touch(head, origin);
         }
-        for perm in self.cx.store().terms(data.perms).to_vec() {
-            self.count(perm, scale, rec)?;
+        let ty = type_of_at(self.cx, self.levels, &mut self.locals, term, rec)?;
+        let content = class_at(self.cx, &self.locals, Written::None, &ty)?;
+        let uses = Uses::once(Count::of(class_times(scale, content)), origin, &[]);
+        match self.slots.get_mut(head.0 as usize) {
+            Some(slot) => slot.tree.add_at(&reached.fields, &uses, rec),
+            None => Err(CoreError::BadId),
         }
+    }
+
+    /// A write or a lend of the cell at a place: its indices run, and its
+    /// head is mentioned at runtime, which uses no value of it.
+    fn touch_place(
+        &mut self,
+        place: PlaceId,
+        origin: Origin,
+        scale: Class,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        let reached = self.walk_place(place, scale, rec)?;
+        match reached.head {
+            Some(head) => self.touch(head, origin),
+            None => Ok(()),
+        }
+    }
+
+    /// Notes a runtime mention of a variable that uses no value of it. A
+    /// variable of class `0` has no bits, so nothing at runtime reaches a cell
+    /// through it: that is the error of a runtime use of an erased path
+    /// (`lang.md` 1.2).
+    fn touch(&mut self, head: Lvl, origin: Origin) -> Result<(), CoreError> {
+        let slot = self
+            .slots
+            .get_mut(head.0 as usize)
+            .ok_or(CoreError::BadId)?;
+        slot.tree.touch(origin);
+        if slot.class != Class::Zero {
+            return Ok(());
+        }
+        let error = CheckError::new(origin, CheckCode::Usage)
+            .with("path", Datum::Path(slot.name, Vec::new()))
+            .with("mark", Datum::Mark(Mark::Erased))
+            .with("count", Datum::Text(Count::One.text()));
+        self.push_error(UsageError {
+            error,
+            kind: Some(ErasedKind::ErasedPath),
+        });
         Ok(())
+    }
+
+    /// The erased content of a cell standing where a value runs: the error of
+    /// a runtime use of an erased path, on the variable the place stands on.
+    fn erased_content(
+        &mut self,
+        place: PlaceId,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        let head = place_head(self.cx, place, rec)?;
+        let name = Lvl::of_index(self.locals.depth(), head)
+            .and_then(|level| self.slots.get(level.0 as usize))
+            .map_or(Name(0), |slot| slot.name);
+        let error = CheckError::new(origin, CheckCode::Usage)
+            .with("path", Datum::Path(name, Vec::new()))
+            .with("mark", Datum::Mark(Mark::Erased))
+            .with("count", Datum::Text(Count::One.text()));
+        self.push_error(UsageError {
+            error,
+            kind: Some(ErasedKind::ErasedPath),
+        });
+        Ok(())
+    }
+
+    /// Walks a place from its head outwards: each index runs at the scale of
+    /// the place, and what comes back is the variable the place stands on,
+    /// whether the cell is one of that variable's own, and the fields of the
+    /// variable the place names on the way.
+    fn walk_place(&mut self, id: PlaceId, scale: Class, rec: u32) -> Result<Reached, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let place = self.cx.store().place(id).ok_or(CoreError::BadId)?;
+        match place {
+            Place::Cell(ix) => {
+                let level = Lvl::of_index(self.locals.depth(), ix).ok_or(CoreError::BadId)?;
+                Ok(Reached {
+                    head: Some(level),
+                    own: true,
+                    fields: Vec::new(),
+                    indexed: false,
+                })
+            }
+            // An identity nothing writes: no variable of the program is read
+            // to reach it.
+            Place::Abstract(_) => Ok(Reached {
+                head: None,
+                own: false,
+                fields: Vec::new(),
+                indexed: false,
+            }),
+            Place::Val(inner) => {
+                let mut reached = self.walk_place(inner, scale, next)?;
+                reached.own = false;
+                Ok(reached)
+            }
+            Place::Proj(inner, field, _) => {
+                let mut reached = self.walk_place(inner, scale, next)?;
+                if reached.own && !reached.indexed {
+                    reached.fields.push(field);
+                }
+                Ok(reached)
+            }
+            Place::Index(inner, index) => {
+                let mut reached = self.walk_place(inner, scale, next)?;
+                self.count(index, scale, next)?;
+                reached.indexed = true;
+                Ok(reached)
+            }
+        }
     }
 
     // ---- bindings ----------------------------------------------------------
@@ -744,7 +937,7 @@ impl<'a> Walk<'a> {
         };
 
         let here = self.locals.len();
-        self.push_binding(ty, value, class, data.name, origin);
+        self.push_binding((ty, value), data.twin_of, (class, data.name, origin), rec)?;
         let flow = self.count(data.body, scale, rec)?;
         // A binding the rest of the block never reaches is dropped in a body
         // control never gets past, which `lang.md` 2.6 excuses.
@@ -832,26 +1025,15 @@ impl<'a> Walk<'a> {
             return Ok(());
         }
         let fields = self.record_fields(ty, next)?;
-        for (at, (name, occupies)) in fields.iter().enumerate() {
+        for (at, name) in fields.iter().enumerate() {
             let number = u32::try_from(at).unwrap_or(u32::MAX);
             let sub = tree.field(number);
-            // A field that occupies no cell of an address or of a permission
-            // is part of the stored value and has no path in memory
-            // (`lang.md` 2.10): nothing of it is there to be used.
-            let typed = match (*occupies, sub) {
-                (false, None) => None,
-                _ => Some(field_type_at(self.cx, base, ty, number, next)?),
-            };
-            let field_class = match (&typed, *occupies) {
-                (Some((written, field_ty)), true) => {
-                    class_at(self.cx, &self.locals, *written, field_ty)?
-                }
-                _ => Class::Zero,
-            };
+            let (written, field_ty) = field_type_at(self.cx, base, ty, number, next)?;
+            let field_class = class_at(self.cx, &self.locals, written, &field_ty)?;
             let here = class_times(fields_class, field_class);
             names.push(*name);
-            match (sub, typed) {
-                (Some(sub), Some((_, field_ty))) => {
+            match sub {
+                Some(sub) => {
                     let field_base = project_at(self.cx, base.clone(), number, *name, next)?;
                     self.walk_leaves(sub, &field_base, &field_ty, here, names, out, next)?;
                 }
@@ -875,21 +1057,9 @@ impl<'a> Walk<'a> {
     }
 
     /// The name of each field of a record type, a tuple or a type with one
-    /// constructor that refines no index (`lang.md` 2.10), with whether it is
-    /// there to be used. Every field of a value is; a field of the record an
-    /// address or a permission speaks of is there when it occupies a cell.
-    fn record_fields(&mut self, ty: &Value, rec: u32) -> Result<Vec<(Name, bool)>, CoreError> {
+    /// constructor that refines no index (`lang.md` 2.10).
+    fn record_fields(&mut self, ty: &Value, rec: u32) -> Result<Vec<Name>, CoreError> {
         let forced = force_at(self.cx, ty.clone(), rec)?;
-        if let Some(found) = memory::memory_of(self.cx, &forced) {
-            let record = memory::record_of(&found).clone();
-            let depth = self.locals.depth();
-            let fields = memory::fields_of(self.cx, self.levels, depth, &record, rec)?
-                .ok_or(CoreError::Malformed)?;
-            return Ok(fields
-                .into_iter()
-                .map(|field| (field.name, field.cell))
-                .collect());
-        }
         let telescope = match forced {
             Value::TupleTy(closure, _) => closure.telescope,
             Value::TypeCon(id, _) => {
@@ -911,7 +1081,7 @@ impl<'a> Walk<'a> {
             .telescope(telescope)
             .ok_or(CoreError::BadId)?
             .iter()
-            .map(|binder| (binder.name, true))
+            .map(|binder| binder.name)
             .collect())
     }
 
@@ -942,7 +1112,13 @@ impl<'a> Walk<'a> {
     fn report_leaves(&mut self, slot: &Slot, leaves: &[Leaf], class: Class) {
         for leaf in leaves {
             let want = class_times(class, leaf.fields_class);
-            if leaf.uses.count.fits(Limit::from(want)) {
+            // A writer is used at most once whole, and unlike another `1` it
+            // may die unused (`lang.md` 4.6).
+            let limit = match (slot.writer, want) {
+                (true, Class::One) => Limit::AtMostOne,
+                _ => Limit::from(want),
+            };
+            if leaf.uses.count.fits(limit) {
                 continue;
             }
             let erased_path = want == Class::Zero && leaf.uses.count != Count::Zero;
@@ -1055,10 +1231,14 @@ impl<'a> Walk<'a> {
                 class_times(slot.class, leaf.fields_class) != Class::Zero
                     && !matches!(leaf.uses.count, Count::Zero | Count::Excused)
             });
-            let Some(leaf) = used else {
-                continue;
+            // A read, a write or a lend through a variable outside is a
+            // runtime mention of it too, although it uses no value of it: it
+            // is reported, and there is no use to count for it.
+            let (stands, names, counted) = match (used, tree.touched()) {
+                (Some(leaf), _) => (leaf.uses.first.unwrap_or(origin), leaf.names.clone(), true),
+                (None, Some(at)) => (at, Vec::new(), false),
+                (None, None) => continue,
             };
-            let stands = leaf.uses.first.unwrap_or(origin);
             // A lambda inside another one reported this use already, and the
             // outer one meets it again as its own.
             let seen = self.errors.iter().any(|found| {
@@ -1067,7 +1247,7 @@ impl<'a> Walk<'a> {
             });
             if !seen {
                 let mut error = CheckError::new(stands, CheckCode::CapturesARuntimeVariable)
-                    .with("variable", Datum::Path(slot.name, leaf.names.clone()));
+                    .with("variable", Datum::Path(slot.name, names));
                 if !origin.is_checker() {
                     error = error.at(origin, CAPTURED_BY);
                 }
@@ -1077,7 +1257,9 @@ impl<'a> Walk<'a> {
                 });
             }
             *tree = Tree::new();
-            captured.push((at, stands));
+            if counted {
+                captured.push((at, stands));
+            }
         }
         Ok((delta, captured))
     }
@@ -1104,7 +1286,7 @@ impl<'a> Walk<'a> {
             let ty = eval_at(self.cx, &env, binder.ty, rec)?;
             let class = class_at(self.cx, &self.locals, binder.written, &ty)?;
             let stands = self.binder_origin(binder.ty, origin);
-            self.push_binder(ty, class, binder.name, stands);
+            self.push_binder(ty, binder.twin_of, (class, binder.name, stands), rec)?;
             classes.push(class);
         }
         Ok(classes)
@@ -1159,7 +1341,7 @@ impl<'a> Walk<'a> {
         let self_ty = self.self_type(data, rec)?;
         let here = self.locals.len();
         let classes = self.open_telescope(data.telescope, origin, rec)?;
-        let self_level = self.push_binder(self_ty, Class::Many, data.name, origin);
+        let self_level = self.push_binder(self_ty, None, (Class::Many, data.name, origin), rec)?;
         if let Some(slot) = self.slots.get_mut(self_level.0 as usize) {
             slot.code = true;
         }
@@ -1352,13 +1534,16 @@ impl<'a> Walk<'a> {
         let names = self.branch_names(branch)?;
         let saved = self.take_trees(width);
         let entered = enter_branch_at(self.cx, self.levels, &mut self.locals, *data, *branch, rec)?;
-        for (at, (_, field_class)) in entered.fields.iter().enumerate() {
+        for (at, (level, field_class)) in entered.fields.iter().enumerate() {
+            let ty = self.locals.ty(*level).cloned().ok_or(CoreError::BadId)?;
+            let writer = is_writer(self.cx, &ty, rec)?;
             self.slots.push(Slot {
                 tree: Tree::new(),
                 class: class_times(taking.class, *field_class),
                 name: names.get(at).copied().unwrap_or(Name(0)),
                 origin: taking.origin,
                 code: false,
+                writer,
             });
         }
         let hypotheses = self
@@ -1375,6 +1560,7 @@ impl<'a> Walk<'a> {
                 name: binder.name,
                 origin: taking.origin,
                 code: false,
+                writer: false,
             });
         }
         if taking.reads && taking.class != Class::Zero {
@@ -1457,6 +1643,41 @@ struct Taking<'p> {
     reads: bool,
     /// Where the `match` stands.
     origin: Origin,
+}
+
+/// What walking a place found (`lang.md` 2.10).
+struct Reached {
+    /// The variable it stands on, or `None` for a variable of type `Place`.
+    head: Option<Lvl>,
+    /// Whether the cell is one of the variable's own, reached through no
+    /// `Val`.
+    own: bool,
+    /// The fields of the variable it names, while the cell is its own and no
+    /// index came before them.
+    fields: Vec<u32>,
+    /// Whether an index stands on the way.
+    indexed: bool,
+}
+
+/// The index of the variable a place stands on, read without running
+/// anything.
+fn place_head(cx: &Cx, id: PlaceId, rec: u32) -> Result<Ix, CoreError> {
+    let mut current = id;
+    for _ in rec..MAX_DEPTH {
+        match cx.store().place(current).ok_or(CoreError::BadId)? {
+            Place::Cell(ix) | Place::Abstract(ix) => return Ok(ix),
+            Place::Val(inner) | Place::Proj(inner, ..) | Place::Index(inner, _) => current = inner,
+        }
+    }
+    Err(CoreError::TooDeep)
+}
+
+/// Whether a type is a `mut T`, a writer (`lang.md` 4.6).
+fn is_writer(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+    Ok(matches!(
+        force_at(cx, ty.clone(), rec)?,
+        Value::Lent(LendKind::Mut, _)
+    ))
 }
 
 /// Whether at most one constructor fits the type of a scrutinee, which is

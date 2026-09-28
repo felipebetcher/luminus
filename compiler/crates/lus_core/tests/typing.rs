@@ -21,9 +21,11 @@ use lus_core::level::LevelGraph;
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
+use lus_core::term::Place;
 use lus_core::term::Written;
 use lus_core::term::{Binder, BranchData, FixKind, MatchData, Range, SortClass, Term, Unfold};
-use lus_core::testing::{Arm, Prelude};
+use lus_core::testing::{Arm, Memory, Prelude};
+use lus_core::value::Head;
 use lus_core::value::Value;
 
 /// The value, or a test that fails saying why.
@@ -2190,4 +2192,72 @@ fn a_term_nested_past_the_limit_is_too_deep_and_not_a_crash() {
         run.try_ty(term).err()
     });
     assert_eq!(answer, Some(CoreError::TooDeep));
+}
+
+// ---- twins in the scope ------------------------------------------------------
+
+/// `Boxed = type { Boxed(a: 0 Place, p: Ptr(u64, heap, whole, a), p_in: 0
+/// Cell(u64)) }` with `p_in` the twin of `p.val`, then `b: Boxed` in scope and
+/// `match b { Boxed(a, p, p_in) { p.val } }`: the term of the match, its body
+/// and the context with `b` bound.
+fn boxed_twin() -> (Cx, LevelGraph, Locals, TermId, TermId) {
+    let mut m = Memory::new();
+    let boxed = m.b.declare_type("Boxed", &[], &[]);
+    let a = m.b.erased("a", m.place_ty);
+    let alloc = m.b.var(0);
+    let ptr = m.ptr_of(m.u64_ty, m.heap, alloc);
+    let p = m.b.binder(Mark::Many, "p", ptr);
+    let cell = m.cell_of(m.u64_ty);
+    let pointer = m.b.cell(0);
+    let p_in = m.b.twin("p_in", cell, Place::Val(pointer));
+    let ctor = m.b.declare_ctor(boxed, "Boxed", &[a, p, p_in], &[]);
+    let ty = m.b.type_con(boxed);
+    // In the body `p` is the second field of three.
+    let pointer = m.b.cell(1);
+    let body = m.b.val(pointer);
+    let scrutinee = m.b.var(0);
+    let motive = m.cell_of(m.u64_ty);
+    let term = m.b.match_on(scrutinee, boxed, motive, &[(ctor, body)]);
+    let levels = m.b.level_graph();
+    let cx = m.b.take_cx();
+    let mut locals = Locals::new();
+    let env = locals.env().clone();
+    let ty = ok(eval(&cx, &env, ty));
+    locals.push_bound(ty);
+    (cx, levels, locals, term, body)
+}
+
+#[test]
+fn a_field_that_is_a_twin_is_the_content_of_its_place_in_the_branch() {
+    let (mut cx, mut levels, mut locals, term, body) = boxed_twin();
+    let Some(Term::Match(id)) = cx.store().term(term) else {
+        panic!("that term is no match");
+    };
+    let Some(data) = cx.store().match_data(id) else {
+        panic!("the store lost the match");
+    };
+    let Some(branch) = cx.store().branches(data.branches).first().copied() else {
+        panic!("the match has no branch");
+    };
+    let entered = ok(enter_branch(
+        &mut cx,
+        &mut levels,
+        &mut locals,
+        data,
+        branch,
+    ));
+    let env = locals.env().clone();
+    // `p.val` is `p_in`, the third field, at level 3.
+    let found = ok(eval(&cx, &env, body));
+    assert!(
+        matches!(&found, Value::Rigid(Head::Var(level), spine) if level.0 == 3 && spine.is_empty())
+    );
+    leave_branch(&mut cx, &mut locals, entered);
+}
+
+#[test]
+fn the_match_on_a_value_that_holds_a_twin_has_the_type_of_its_motive() {
+    let (mut cx, mut levels, mut locals, term, _) = boxed_twin();
+    let found = ok(type_of(&mut cx, &mut levels, &mut locals, term));
+    assert!(matches!(found, Value::TypeCon(..)));
 }

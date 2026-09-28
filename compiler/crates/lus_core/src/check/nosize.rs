@@ -6,6 +6,8 @@
 //! `Ptr`, and none otherwise; a tuple type has no size when every runtime field has none; a `type`
 //! has no size when every runtime field of every constructor has none and no
 //! two constructors have result types that unify; a function type has a size;
+//! an array `[T; n]` has none when `T` has none; a lend `ref T` or `mut T` is
+//! one word, and none when `T` has none, but a lend of `Str` is one word;
 //! anything else is unknown, which counts as having a size.
 //!
 //! The judgment is asked of an applied type, as `NoSize(Chain(head, items))`
@@ -239,6 +241,19 @@ fn judge(
         Value::TypeCon(id, args) => inductive(cx, levels, depth, id, &args, taken, rec),
         // Rule 4.
         Value::Pi(_, _) => Ok(NoSize::No(SizeReason::FunctionType)),
+        // An array is `n` times its element, so it has no size when its
+        // element has none (`lang.md` 3.3).
+        Value::Array(parts) => judge(cx, levels, depth, &parts.0, taken, rec),
+        // A lend is one word, the address, and none for a type with no size:
+        // a lend of a token is nothing. `Str` has no size of its own, and its
+        // bytes are held behind a lend (`lang.md` 3.3), which is then one
+        // word, as a `Ptr` is.
+        Value::Lent(_, parts) => {
+            if is_str(cx, &parts.0, rec)? {
+                return Ok(NoSize::No(lend_of_str(cx)));
+            }
+            judge(cx, levels, depth, &parts.0, taken, rec)
+        }
         // Rule 5: a `Type` is erased and is never there to occupy anything
         // (`lang.md` 1.3 rule 3). Everything else is a value and no type, or a
         // type the rules cannot read: a variable, a stuck term, a
@@ -668,6 +683,27 @@ fn declared(cx: &Cx, id: GlobalId) -> Result<NoSize, CoreError> {
         GlobalKind::Extern => NoSize::Yes,
         GlobalKind::Def => NoSize::No(SizeReason::Unknown),
     })
+}
+
+/// Whether a type is the declared `Str`, which has no size of its own
+/// (`lang.md` 3.3).
+fn is_str(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+    let Some(str_type) = cx.signature().builtins().str_type else {
+        return Ok(false);
+    };
+    Ok(matches!(
+        force_at(cx, ty.clone(), rec)?,
+        Value::Rigid(Head::Global(id), spine) if id == str_type && spine.is_empty()
+    ))
+}
+
+/// Why a lend of `Str` has a size: it is an address, one word, as a `Ptr` is,
+/// and `Ptr` is in the backend's table.
+fn lend_of_str(cx: &Cx) -> SizeReason {
+    match cx.signature().builtins().ptr {
+        Some(ptr) => SizeReason::Extern(ptr),
+        None => SizeReason::Unknown,
+    }
 }
 
 /// Whether a declared type is one the backend lays out (`lang.md` 2.2).

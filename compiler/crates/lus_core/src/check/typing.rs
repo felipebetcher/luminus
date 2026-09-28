@@ -5,9 +5,13 @@
 //! elaborator already checked what it built and a later checking layer checks
 //! it again, so a pass that only has to know the type of a position — the
 //! classes of a call, the type of a field, what a branch learns — asks here and
-//! nothing more. The one comparison is the hypotheses of a branch: a pass
-//! that enters a branch binds them, so it checks that they are the ones the
-//! branch owes (`lang.md` 2.6). The class of a binder at the instance where
+//! nothing more. The comparisons are few: the hypotheses of a branch, which a
+//! pass that enters a branch binds, so it checks that they are the ones the
+//! branch owes (`lang.md` 2.6); and the memory terms (`lang.md` 2.10, 4.6),
+//! whose type is read off their place, so the place has to name a cell of
+//! the type written, a write has to fit its cell, the elements of a list its
+//! element type, and the out twin of a `mut` parameter the layout of the
+//! cell it lends. The class of a binder at the instance where
 //! it stands (`lang.md` 1.3, rule 2) is asked here too, since the passes that
 //! count ask it of the same binders.
 //!
@@ -23,21 +27,24 @@
 
 use std::collections::VecDeque;
 
-use crate::check::memory::{self, memory_of};
-use crate::class::{self, class_of};
+use std::rc::Rc;
+
+use crate::class::{self, Class4, class_of};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, close_body, eval_at, force_at, open_telescope, project_at};
-use crate::ids::{Class, CtorId, GlobalId, Ix, JoinId, Lvl, Origin, TelescopeId};
+use crate::eval::{Cx, close_body, eval_at, eval_place, force_at, open_telescope};
+use crate::eval::{place_value, project_at};
+use crate::ids::{Class, CtorId, GlobalId, Ix, Lvl, Origin, PlaceId, TelescopeId};
 use crate::ids::{TermId, TypeConId};
 use crate::index_unify::{Indices, unify_indices_at};
 use crate::level::LevelGraph;
 use crate::nat;
 use crate::quote::{QuoteMode, quote_at};
 use crate::term::{
-    Binder, BranchData, FixKind, MatchData, PiClass, Role, SortClass, Term, Written,
+    Binder, BranchData, FixKind, LendKind, MatchData, PiClass, Place, Role, SortClass, Term,
+    Written,
 };
-use crate::value::{Args, Env, Head, Lazy, Value};
+use crate::value::{Args, Elim, Env, Head, Lazy, Value};
 
 // ---- the context ------------------------------------------------------------
 
@@ -133,6 +140,56 @@ impl Locals {
         level
     }
 
+    /// Brings a variable into scope as a binder of a telescope does: when the
+    /// binder is the twin of a place, the environment knows it as that
+    /// place's content, as evaluation does (`lang.md` 2.10). The place is read
+    /// under the binders before this one.
+    pub fn push_bound_twin(
+        &mut self,
+        cx: &Cx,
+        ty: Value,
+        twin_of: Option<Place>,
+        rec: u32,
+    ) -> Result<Lvl, CoreError> {
+        let Some(place) = twin_of else {
+            return Ok(self.push_bound(ty));
+        };
+        let place = place_value(cx, &self.env, place, rec)?;
+        let level = self.depth();
+        self.entries.push(Entry {
+            ty,
+            value: None,
+            env_before: self.env.clone(),
+        });
+        self.env = self.env.push_twin(Value::var(level), place);
+        Ok(level)
+    }
+
+    /// Brings a transparent binding into scope as a `Let` does: when it is the
+    /// twin of a place, the environment knows its value as that place's
+    /// content from here on (`lang.md` 2.10).
+    pub fn push_defined_twin(
+        &mut self,
+        cx: &Cx,
+        ty: Value,
+        value: Value,
+        twin_of: Option<Place>,
+        rec: u32,
+    ) -> Result<Lvl, CoreError> {
+        let Some(place) = twin_of else {
+            return Ok(self.push_defined(ty, value));
+        };
+        let place = place_value(cx, &self.env, place, rec)?;
+        let level = self.depth();
+        self.entries.push(Entry {
+            ty,
+            value: Some(value.clone()),
+            env_before: self.env.clone(),
+        });
+        self.env = self.env.push_twin(value, place);
+        Ok(level)
+    }
+
     /// Leaves a scope: every binder past `len` goes away, and the environment
     /// is the one that stood before the first of them.
     pub fn truncate(&mut self, len: usize) {
@@ -178,17 +235,45 @@ pub fn type_of_at(
     let next = rec.saturating_add(1);
     let node = cx.store().term(term).ok_or(CoreError::BadId)?;
     match node {
-        // The memory terms of `lang.md` 2.10 and `const` are not checked here yet.
-        Term::Array(..)
-        | Term::Ref(..)
-        | Term::Mut(..)
-        | Term::Lend(..)
-        | Term::Read(_)
-        | Term::Write(..)
-        | Term::Val(_)
-        | Term::List(..)
-        | Term::Repeat(..)
-        | Term::Const(..) => Err(CoreError::Malformed),
+        Term::Array(elem, len) => array_type(cx, levels, locals, elem, len, next),
+        Term::Ref(ty, place) | Term::Mut(ty, place) => {
+            lent_type(cx, levels, locals, ty, place, next)
+        }
+        // A lend has the lend type of its place: what the cell holds, and the
+        // cell (`lang.md` 4.6). A variable of type `Place` names no cell to
+        // lend.
+        Term::Lend(kind, place) => {
+            let held = held_type(cx, levels, locals, place, next)?.ok_or(CoreError::Malformed)?;
+            let place = eval_place(cx, locals.env(), place, next)?;
+            Ok(Value::Lent(kind, Rc::new((held, place))))
+        }
+        // A read has the type its cell holds (`lang.md` 2.10).
+        Term::Read(place) => {
+            held_type(cx, levels, locals, place, next)?.ok_or(CoreError::Malformed)
+        }
+        Term::Write(place, value) => write_type(cx, levels, locals, place, value, next),
+        Term::Val(pointer) => content_type(cx, levels, locals, pointer, next),
+        Term::List(elem, items) => {
+            let elem = type_value(cx, levels, locals, elem, next)?;
+            for item in cx.store().terms(items).to_vec() {
+                of_type(cx, levels, locals, item, &elem, next)?;
+            }
+            list_of(cx, elem)
+        }
+        Term::Repeat(elem, item, count) => {
+            let elem = type_value(cx, levels, locals, elem, next)?;
+            of_type(cx, levels, locals, item, &elem, next)?;
+            is_nat(cx, levels, locals, count, next)?;
+            list_of(cx, elem)
+        }
+        // The term written and its value form have one type. The term is only
+        // typed: it is erased, and the value form is what runs (`lang.md`
+        // 2.15).
+        Term::Const(written, value) => {
+            let ty = type_of_at(cx, levels, locals, written, next)?;
+            of_type(cx, levels, locals, value, &ty, next)?;
+            Ok(ty)
+        }
         Term::Var(ix) => {
             let level = Lvl::of_index(locals.depth(), ix).ok_or(CoreError::BadId)?;
             locals.ty(level).cloned().ok_or(CoreError::BadId)
@@ -204,7 +289,9 @@ pub fn type_of_at(
         Term::Meta(_) => Err(CoreError::BadId),
         // The level of the sort is inferred by the universe rules
         // (`lang.md` 1.4), so a fresh one is right and cheap here.
-        Term::Sort(..) | Term::Pi(_, _, _) | Term::TupleTy(_, _) => {
+        Term::Sort(..) | Term::TupleTy(_, _) => Ok(Value::Sort(levels.fresh(), SortClass::Any)),
+        Term::Pi(telescope, result, _) => {
+            out_twins(cx, levels, locals, telescope, result, next)?;
             Ok(Value::Sort(levels.fresh(), SortClass::Any))
         }
         Term::Lam(telescope, body) => lam_type(cx, levels, locals, telescope, body, next),
@@ -230,8 +317,9 @@ pub fn type_of_at(
             let ty = eval_at(cx, &env, data.ty, next)?;
             let value = eval_at(cx, &env, data.value, next)?;
             let here = locals.len();
-            locals.push_defined(ty, value);
-            let made = type_of_at(cx, levels, locals, data.body, next);
+            let made = locals
+                .push_defined_twin(cx, ty, value, data.twin_of, next)
+                .and_then(|_| type_of_at(cx, levels, locals, data.body, next));
             locals.truncate(here);
             made
         }
@@ -243,12 +331,6 @@ pub fn type_of_at(
         }
         Term::Proj(base, field, _) => {
             let base_type = type_of_at(cx, levels, locals, base, next)?;
-            // A field of a pointer or of a permission is the field in memory,
-            // and it needs a path (`lang.md` 2.10).
-            let forced = force_at(cx, base_type.clone(), next)?;
-            if let Some(memory) = memory_of(cx, &forced) {
-                return memory_field(cx, levels, locals.depth(), &memory, field, next);
-            }
             // The type of a field stands on the fields before it, so the base
             // is needed and not only its type.
             let env = locals.env().clone();
@@ -256,7 +338,9 @@ pub fn type_of_at(
             let (_, ty) = field_type_at(cx, &value, &base_type, field, next)?;
             Ok(ty)
         }
-        Term::Join(id) => join_type(cx, levels, locals, id, next),
+        // Memory is cells and their twins (`lang.md` 2.10): a permission put
+        // together from its fields is no term the checker takes.
+        Term::Join(_) => Err(CoreError::Malformed),
         Term::Match(id) => {
             let data = cx.store().match_data(id).ok_or(CoreError::BadId)?;
             let scrutinee_ty = type_of_at(cx, levels, locals, data.scrutinee, next)?;
@@ -275,6 +359,7 @@ pub fn type_of_at(
             if data.kind == FixKind::Loop && cx.store().telescope_len(data.telescope) == 0 {
                 return eval_at(cx, &env, data.result, next);
             }
+            out_twins(cx, levels, locals, data.telescope, data.result, next)?;
             let pi = cx.store_mut().add(
                 Term::Pi(data.telescope, data.result, PiClass::Computed),
                 Origin::CHECKER,
@@ -302,70 +387,6 @@ pub fn type_of_at(
             let data = cx.store().decided(id).ok_or(CoreError::BadId)?;
             eval_at(cx, &Env::empty(), data.goal, next)
         }
-    }
-}
-
-/// The type of `base.field` where the type of `base` is `Ptr(T)` or
-/// `CellPerm(T, ptr, state, part)` (`lang.md` 2.10).
-///
-/// The field has to have a path: a field that is erased or whose type has no
-/// size occupies no cell, and a field whose type mentions an earlier field
-/// cannot be typed from an address alone.
-fn memory_field(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    depth: Lvl,
-    memory: &memory::Memory,
-    field: u32,
-    rec: u32,
-) -> Result<Value, CoreError> {
-    let record = match memory {
-        memory::Memory::Pointer(record) => record.clone(),
-        memory::Memory::Permission(cell) => cell.record.clone(),
-    };
-    let fields = memory::fields_of(cx, levels, depth, &record, rec)?.ok_or(CoreError::Malformed)?;
-    let found = fields
-        .get(field as usize)
-        .ok_or(CoreError::Malformed)?
-        .clone();
-    if found.path().is_none() {
-        return Err(CoreError::Malformed);
-    }
-    let (_, ty) = memory::field_at(cx, memory, field, rec)?;
-    Ok(ty)
-}
-
-/// The type of a permission over a record, from the permissions over its
-/// fields (`lang.md` 2.10).
-fn join_type(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    locals: &mut Locals,
-    id: JoinId,
-    rec: u32,
-) -> Result<Value, CoreError> {
-    let data = cx.store().join_data(id).ok_or(CoreError::BadId)?;
-    let terms = cx.store().terms(data.perms).to_vec();
-    let numbers = cx.store().numbers(data.cells).to_vec();
-    if terms.len() != numbers.len() {
-        return Err(CoreError::Malformed);
-    }
-    let env = locals.env().clone();
-    let cell = memory::Opened {
-        record: eval_at(cx, &env, data.record, rec)?,
-        ptr: eval_at(cx, &env, data.ptr, rec)?,
-        state: eval_at(cx, &env, data.state, rec)?,
-    };
-    let mut perms = Vec::with_capacity(terms.len());
-    for (term, number) in terms.into_iter().zip(numbers) {
-        perms.push((number, type_of_at(cx, levels, locals, term, rec)?));
-    }
-    let depth = locals.depth();
-    match memory::whole_of(cx, levels, depth, &cell, &perms, rec)? {
-        memory::Whole::Type(ty) => Ok(ty),
-        // A mixture of states and a record that no longer holds together are
-        // ill typed terms, which the elaborator reports before it builds one.
-        memory::Whole::Mixed(_) | memory::Whole::DoesNotFit(_) => Err(CoreError::Malformed),
     }
 }
 
@@ -420,7 +441,7 @@ fn lam_result(
     for binder in &binders {
         let env = locals.env().clone();
         let ty = eval_at(cx, &env, binder.ty, rec)?;
-        locals.push_bound(ty);
+        locals.push_bound_twin(cx, ty, binder.twin_of, rec)?;
     }
     let result = type_of_at(cx, levels, locals, body, rec)?;
     let depth = locals.depth();
@@ -528,6 +549,629 @@ fn check_scrutinee(cx: &Cx, data: &MatchData, ty: &Value, rec: u32) -> Result<Va
     }
 }
 
+// ---- memory -----------------------------------------------------------------
+
+/// The value of a term that has to be a type: its own type is a sort.
+fn type_value(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    ty: TermId,
+    rec: u32,
+) -> Result<Value, CoreError> {
+    let sort = type_of_at(cx, levels, locals, ty, rec)?;
+    if !matches!(force_at(cx, sort, rec)?, Value::Sort(..)) {
+        return Err(CoreError::Malformed);
+    }
+    let env = locals.env().clone();
+    eval_at(cx, &env, ty, rec)
+}
+
+/// The class of a type that stands under the binders of `locals`, with a
+/// class that is not known kept apart from `1`.
+fn class4_at(cx: &Cx, locals: &Locals, ty: &Value) -> Result<Class4, CoreError> {
+    let depth = locals.depth();
+    let lookup = |level: Lvl| locals.ty(level).cloned();
+    class_of(cx, class::Locals::Lookup(depth, &lookup), ty)
+}
+
+/// Checks that a term has the type `expected`, by conversion.
+fn of_type(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    term: TermId,
+    expected: &Value,
+    rec: u32,
+) -> Result<(), CoreError> {
+    let found = type_of_at(cx, levels, locals, term, rec)?;
+    let depth = locals.depth();
+    if same(cx, levels, depth, &found, expected, rec)? {
+        Ok(())
+    } else {
+        Err(CoreError::Malformed)
+    }
+}
+
+/// Checks that a term is a `Nat`: the length of an array, the count of a
+/// `[e; n]`.
+fn is_nat(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    term: TermId,
+    rec: u32,
+) -> Result<(), CoreError> {
+    let ty = type_of_at(cx, levels, locals, term, rec)?;
+    let nat = cx.signature().builtins().nat.ok_or(CoreError::BadId)?;
+    match force_at(cx, ty, rec)? {
+        Value::TypeCon(id, args) if id == nat && args.is_empty() => Ok(()),
+        _ => Err(CoreError::Malformed),
+    }
+}
+
+/// Checks that a term indexes an array: a `u64` at runtime, or a `Nat`
+/// (`lang.md` 2.10).
+fn is_index(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    term: TermId,
+    rec: u32,
+) -> Result<(), CoreError> {
+    let ty = type_of_at(cx, levels, locals, term, rec)?;
+    let builtins = *cx.signature().builtins();
+    match force_at(cx, ty, rec)? {
+        Value::TypeCon(id, args) if Some(id) == builtins.nat && args.is_empty() => Ok(()),
+        Value::Rigid(Head::Global(id), spine)
+            if Some(id) == builtins.u64_type && spine.is_empty() =>
+        {
+            Ok(())
+        }
+        _ => Err(CoreError::Malformed),
+    }
+}
+
+/// `List(elem)`, the prelude's list.
+fn list_of(cx: &Cx, elem: Value) -> Result<Value, CoreError> {
+    let list = cx.signature().builtins().list.ok_or(CoreError::BadId)?;
+    Ok(Value::TypeCon(list, Args::from(vec![elem])))
+}
+
+/// `Cell(elem)`, the prelude's content of one cell.
+fn cell_of(cx: &Cx, elem: Value) -> Result<Value, CoreError> {
+    let cell = cx.signature().builtins().cell.ok_or(CoreError::BadId)?;
+    Ok(Value::TypeCon(cell, Args::from(vec![elem])))
+}
+
+/// The arguments of `Ptr` when a forced type is one.
+fn ptr_args(cx: &Cx, forced: &Value) -> Option<Args> {
+    let ptr = cx.signature().builtins().ptr?;
+    match forced {
+        Value::Rigid(Head::Global(id), spine) if *id == ptr => match spine.as_slice() {
+            [Elim::App(args)] => Some(args.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// What the cell a value of this type points to holds: `T` for a `Ptr(T,
+/// ..)`, a `ref T` and a `mut T`, and `None` for any other type.
+fn pointee(cx: &Cx, holder: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
+    Ok(match force_at(cx, holder.clone(), rec)? {
+        Value::Lent(_, parts) => Some(parts.0.clone()),
+        forced => ptr_args(cx, &forced).and_then(|args| args.first().cloned()),
+    })
+}
+
+/// The type `[T; n]` is a type when `T` is a type of class `1` or `*` and `n`
+/// a `Nat` (`lang.md` 2.10): a cell of a ghost holds nothing.
+fn array_type(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    elem: TermId,
+    len: TermId,
+    rec: u32,
+) -> Result<Value, CoreError> {
+    let elem = type_value(cx, levels, locals, elem, rec)?;
+    if class4_at(cx, locals, &elem)? == Class4::Zero {
+        return Err(CoreError::Malformed);
+    }
+    is_nat(cx, levels, locals, len, rec)?;
+    Ok(Value::Sort(levels.fresh(), SortClass::Any))
+}
+
+/// The types `ref T` and `mut T` are types when the place names a cell of `T`,
+/// or is a variable of type `Place`, which names a cell but not what it holds
+/// (`lang.md` 4.6). The type a `mut T -> U` leaves is in its out twin.
+fn lent_type(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    ty: TermId,
+    place: PlaceId,
+    rec: u32,
+) -> Result<Value, CoreError> {
+    let content = type_value(cx, levels, locals, ty, rec)?;
+    if let Some(held) = held_type(cx, levels, locals, place, rec)? {
+        let depth = locals.depth();
+        if !same(cx, levels, depth, &held, &content, rec)? {
+            return Err(CoreError::Malformed);
+        }
+    }
+    Ok(Value::Sort(levels.fresh(), SortClass::Any))
+}
+
+/// The type the cell at a place holds, or `None` for a variable of type
+/// `Place`: an identity of a cell that says nothing of its content
+/// (`lang.md` 2.10). A place that names no cell is `CoreError::Malformed`.
+///
+/// A local is a cell of its own type; `Val(p)` is the cell a `Ptr(T, ..)`, a
+/// `ref T` or a `mut T` in `p` points to; a field of a record content is a
+/// cell of the field's type when the field is not erased; a cell of an array
+/// content is a cell of its element type.
+fn held_type(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    id: PlaceId,
+    rec: u32,
+) -> Result<Option<Value>, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    let place = cx.store().place(id).ok_or(CoreError::BadId)?;
+    match place {
+        Place::Cell(ix) => {
+            let level = Lvl::of_index(locals.depth(), ix).ok_or(CoreError::BadId)?;
+            locals.ty(level).cloned().map(Some).ok_or(CoreError::BadId)
+        }
+        Place::Abstract(ix) => {
+            let level = Lvl::of_index(locals.depth(), ix).ok_or(CoreError::BadId)?;
+            let ty = locals.ty(level).cloned().ok_or(CoreError::BadId)?;
+            let place_type = cx.signature().builtins().place.ok_or(CoreError::BadId)?;
+            match force_at(cx, ty, next)? {
+                Value::Rigid(Head::Global(found), spine)
+                    if found == place_type && spine.is_empty() =>
+                {
+                    Ok(None)
+                }
+                _ => Err(CoreError::Malformed),
+            }
+        }
+        Place::Val(inner) => {
+            let holder = held_type(cx, levels, locals, inner, next)?.ok_or(CoreError::Malformed)?;
+            pointee(cx, &holder, next)?
+                .map(Some)
+                .ok_or(CoreError::Malformed)
+        }
+        Place::Proj(inner, field, _) => {
+            let holder = held_type(cx, levels, locals, inner, next)?.ok_or(CoreError::Malformed)?;
+            let base = content_value(cx, locals, inner, next)?;
+            let (written, ty) = field_type_at(cx, &base, &holder, field, next)?;
+            // An erased field occupies no cell (`lang.md` 2.10): a path to it
+            // is a projection of the content, and names no cell.
+            if class_at(cx, locals, written, &ty)? == Class::Zero {
+                return Err(CoreError::Malformed);
+            }
+            Ok(Some(ty))
+        }
+        Place::Index(inner, index) => {
+            let holder = held_type(cx, levels, locals, inner, next)?.ok_or(CoreError::Malformed)?;
+            let Value::Array(parts) = force_at(cx, holder, next)? else {
+                return Err(CoreError::Malformed);
+            };
+            is_index(cx, levels, locals, index, next)?;
+            Ok(Some(parts.0.clone()))
+        }
+    }
+}
+
+/// What the cell at a place holds, as an erased position reads it: a local is
+/// its value (`lang.md` 1.3, rule 1), and any other cell is the read of it,
+/// which is its value when its twin is full and stuck otherwise. A field of a
+/// record content stands on the fields before it, so its type needs this.
+fn content_value(cx: &mut Cx, locals: &Locals, id: PlaceId, rec: u32) -> Result<Value, CoreError> {
+    let env = locals.env().clone();
+    if let Some(Place::Cell(ix)) = cx.store().place(id) {
+        return env.lookup(ix).cloned().ok_or(CoreError::BadId);
+    }
+    let read = cx.store_mut().add(Term::Read(id), Origin::CHECKER);
+    eval_at(cx, &env, read, rec)
+}
+
+/// A write is of type `Unit` (`lang.md` 2.10). The value has the type the cell
+/// holds, or another type of the same layout: a write may change the type of
+/// a cell and keep its layout, as the cell of a `mut T -> U` parameter does
+/// (`lang.md` 4.6).
+fn write_type(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    place: PlaceId,
+    value: TermId,
+    rec: u32,
+) -> Result<Value, CoreError> {
+    let held = held_type(cx, levels, locals, place, rec)?.ok_or(CoreError::Malformed)?;
+    let found = type_of_at(cx, levels, locals, value, rec)?;
+    if !layout_at(cx, levels, locals, &held, &found, false, rec)? {
+        return Err(CoreError::Malformed);
+    }
+    let unit = cx.signature().builtins().unit.ok_or(CoreError::BadId)?;
+    Ok(Value::TypeCon(unit, Args::from(Vec::new())))
+}
+
+/// `Val(p)`, the erased content of the cell `p` points to, is a `Cell(T)`
+/// for a `p` of type `Ptr(T, ..)`, `ref T` or `mut T`, and a
+/// `List(Cell(T))` when what it points to is an array `[T; n]` (`lang.md`
+/// 2.10).
+fn content_type(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    pointer: PlaceId,
+    rec: u32,
+) -> Result<Value, CoreError> {
+    let holder = held_type(cx, levels, locals, pointer, rec)?.ok_or(CoreError::Malformed)?;
+    let inner = pointee(cx, &holder, rec)?.ok_or(CoreError::Malformed)?;
+    match force_at(cx, inner.clone(), rec)? {
+        Value::Array(parts) => {
+            let cell = cell_of(cx, parts.0.clone())?;
+            list_of(cx, cell)
+        }
+        _ => cell_of(cx, inner),
+    }
+}
+
+/// Each `mut` parameter of a function type leaves in its cell what its out
+/// twin holds: a hidden field at the head of the result tuple, of type
+/// `Cell(U)`, or `List(Cell(U))` for an array, where `U` has the layout of the
+/// `T` it was lent with (`lang.md` 4.6). An out twin is a field of the result
+/// that is the twin of a place on that parameter.
+fn out_twins(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    telescope: TelescopeId,
+    result: TermId,
+    rec: u32,
+) -> Result<(), CoreError> {
+    let Some(Term::TupleTy(fields, _)) = cx.store().term(result) else {
+        return Ok(());
+    };
+    let fields = cx
+        .store()
+        .telescope(fields)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    if fields.iter().all(|field| field.twin_of.is_none()) {
+        return Ok(());
+    }
+    let binders = cx
+        .store()
+        .telescope(telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let here = locals.len();
+    let checked = check_out_twins(cx, levels, locals, &binders, &fields, rec);
+    locals.truncate(here);
+    checked
+}
+
+/// The walk of [`out_twins`], with the binders left pushed: its caller takes
+/// them back.
+fn check_out_twins(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    binders: &[Binder],
+    fields: &[Binder],
+    rec: u32,
+) -> Result<(), CoreError> {
+    let mut writers: Vec<Option<Value>> = Vec::with_capacity(binders.len());
+    for binder in binders {
+        let env = locals.env().clone();
+        let ty = eval_at(cx, &env, binder.ty, rec)?;
+        writers.push(match force_at(cx, ty.clone(), rec)? {
+            Value::Lent(LendKind::Mut, parts) => Some(parts.0.clone()),
+            _ => None,
+        });
+        locals.push_bound_twin(cx, ty, binder.twin_of, rec)?;
+    }
+    for (at, field) in fields.iter().enumerate() {
+        let env = locals.env().clone();
+        let ty = eval_at(cx, &env, field.ty, rec)?;
+        // The root of the place counts back past the fields before this one
+        // to the parameter it stands on.
+        let lent = field
+            .twin_of
+            .and_then(|place| root_of(cx, place, 0))
+            .and_then(|ix| (ix.0 as usize).checked_sub(at))
+            .and_then(|back| writers.len().checked_sub(back.saturating_add(1)))
+            .and_then(|param| writers.get(param).cloned().flatten());
+        if let Some(lent) = lent
+            && !out_twin_fits(cx, levels, locals, &lent, &ty, rec)?
+        {
+            return Err(CoreError::Malformed);
+        }
+        locals.push_bound(ty);
+    }
+    Ok(())
+}
+
+/// Whether the type of an out twin is the content of a cell of the layout of
+/// `lent`: `Cell(U)`, or `List(Cell(U))` for an array.
+fn out_twin_fits(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    lent: &Value,
+    twin: &Value,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let (Some(cell), Some(list)) = (builtins.cell, builtins.list) else {
+        return Err(CoreError::BadId);
+    };
+    let cell_content = |value: Value| -> Result<Option<Value>, CoreError> {
+        Ok(match force_at(cx, value, rec)? {
+            Value::TypeCon(id, args) if id == cell => args.first().cloned(),
+            _ => None,
+        })
+    };
+    let (lent, left) = match force_at(cx, lent.clone(), rec)? {
+        // An array's content is a list of cells, so its out twin says the
+        // element each cell is left with.
+        Value::Array(parts) => {
+            let Value::TypeCon(id, args) = force_at(cx, twin.clone(), rec)? else {
+                return Ok(false);
+            };
+            let item = match args.first() {
+                Some(item) if id == list => item.clone(),
+                _ => return Ok(false),
+            };
+            (parts.0.clone(), cell_content(item)?)
+        }
+        other => (other, cell_content(twin.clone())?),
+    };
+    match left {
+        Some(left) => layout_at(cx, levels, locals, &lent, &left, false, rec),
+        None => Ok(false),
+    }
+}
+
+/// The variable a place stands on, by its index, when it is a cell.
+fn root_of(cx: &Cx, place: Place, rec: u32) -> Option<Ix> {
+    if rec >= MAX_DEPTH {
+        return None;
+    }
+    match place {
+        Place::Cell(ix) => Some(ix),
+        Place::Abstract(_) => None,
+        Place::Val(inner) | Place::Proj(inner, ..) | Place::Index(inner, _) => {
+            root_of(cx, cx.store().place(inner)?, rec.saturating_add(1))
+        }
+    }
+}
+
+/// Whether two types have one layout (`lang.md` 4.6): the same type once the
+/// erased indices are removed, with every array length in them that is not
+/// behind a `Ptr` equal. Two types that convert have one layout. The core has
+/// no decided arithmetic, so two lengths are equal here when they convert: a
+/// length with a layout is a closed term (`lang.md` 2.10), and two closed
+/// lengths convert exactly when they are equal. Both types stand under the
+/// binders of `locals`.
+pub fn same_layout(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    one: &Value,
+    other: &Value,
+) -> Result<bool, CoreError> {
+    layout_at(cx, levels, locals, one, other, false, 0)
+}
+
+/// The walk of [`same_layout`]. `behind` is true under a `Ptr`, where an
+/// array length is no part of the layout.
+fn layout_at(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    one: &Value,
+    other: &Value,
+    behind: bool,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    let depth = locals.depth();
+    if same(cx, levels, depth, one, other, next)? {
+        return Ok(true);
+    }
+    let one = force_at(cx, one.clone(), next)?;
+    let other = force_at(cx, other.clone(), next)?;
+    match (&one, &other) {
+        (Value::Array(left), Value::Array(right)) => Ok(layout_at(
+            cx, levels, locals, &left.0, &right.0, behind, next,
+        )? && (behind
+            || same(cx, levels, depth, &left.1, &right.1, next)?)),
+        (Value::Lent(left_kind, left), Value::Lent(right_kind, right)) => Ok(left_kind
+            == right_kind
+            && layout_at(cx, levels, locals, &left.0, &right.0, behind, next)?),
+        (Value::TypeCon(left_id, left), Value::TypeCon(right_id, right)) if left_id == right_id => {
+            let (params, indices) = {
+                let decl = cx.signature().type_con(*left_id).ok_or(CoreError::BadId)?;
+                (decl.params, decl.indices)
+            };
+            let mut binders = cx
+                .store()
+                .telescope(params)
+                .ok_or(CoreError::BadId)?
+                .to_vec();
+            binders.extend_from_slice(cx.store().telescope(indices).ok_or(CoreError::BadId)?);
+            let args = (left.as_ref(), right.as_ref());
+            args_layout(
+                cx,
+                levels,
+                locals,
+                &binders,
+                Env::empty(),
+                args,
+                behind,
+                next,
+            )
+        }
+        (
+            Value::Rigid(Head::Global(left_id), left),
+            Value::Rigid(Head::Global(right_id), right),
+        ) if left_id == right_id => {
+            let (left, right) = match (left.as_slice(), right.as_slice()) {
+                ([Elim::App(left)], [Elim::App(right)]) => (left.clone(), right.clone()),
+                _ => return Ok(false),
+            };
+            let declared = cx.signature().global(*left_id).ok_or(CoreError::BadId)?.ty;
+            let ty = eval_at(cx, &Env::empty(), declared, next)?;
+            let Value::Pi(closure, _) = force_at(cx, ty, next)? else {
+                return Ok(false);
+            };
+            let binders = cx
+                .store()
+                .telescope(closure.telescope)
+                .ok_or(CoreError::BadId)?
+                .to_vec();
+            // A `Ptr` is one word whatever it points to, and a length behind
+            // it is no part of the layout (`lang.md` 4.6).
+            let behind = behind || cx.signature().builtins().ptr == Some(*left_id);
+            let args = (left.as_ref(), right.as_ref());
+            args_layout(
+                cx,
+                levels,
+                locals,
+                &binders,
+                closure.env,
+                args,
+                behind,
+                next,
+            )
+        }
+        (Value::TupleTy(left, _), Value::TupleTy(right, _)) => {
+            let here = locals.len();
+            let made = tuple_layout(cx, levels, locals, (left, right), behind, next);
+            locals.truncate(here);
+            made
+        }
+        _ => Ok(false),
+    }
+}
+
+/// The arguments of one former on both sides, each binder read at the
+/// arguments before it on the left: a type argument has one layout on both,
+/// an erased one is no part of the layout, and any other is one value.
+#[allow(clippy::too_many_arguments)]
+fn args_layout(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    binders: &[Binder],
+    mut env: Env,
+    (left, right): (&[Value], &[Value]),
+    behind: bool,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    if left.len() != right.len() || left.len() != binders.len() {
+        return Ok(false);
+    }
+    for ((binder, one), other) in binders.iter().zip(left).zip(right) {
+        let ty = eval_at(cx, &env, binder.ty, rec)?;
+        env = env.push(one.clone());
+        let fits = if matches!(force_at(cx, ty.clone(), rec)?, Value::Sort(..)) {
+            layout_at(cx, levels, locals, one, other, behind, rec)?
+        } else if class_at(cx, locals, binder.written, &ty)? == Class::Zero {
+            true
+        } else {
+            let depth = locals.depth();
+            same(cx, levels, depth, one, other, rec)?
+        };
+        if !fits {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Two tuple types field by field, each field under the same fresh variables
+/// for the fields before it. The fields are left pushed: the caller takes
+/// them back.
+fn tuple_layout(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    (left, right): (&crate::value::Closure, &crate::value::Closure),
+    behind: bool,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let left_binders = cx
+        .store()
+        .telescope(left.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let right_binders = cx
+        .store()
+        .telescope(right.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    if left_binders.len() != right_binders.len() {
+        return Ok(false);
+    }
+    let (mut left_env, mut right_env) = (left.env.clone(), right.env.clone());
+    for (one, other) in left_binders.iter().zip(&right_binders) {
+        if one.written != other.written {
+            return Ok(false);
+        }
+        let one_ty = eval_at(cx, &left_env, one.ty, rec)?;
+        let other_ty = eval_at(cx, &right_env, other.ty, rec)?;
+        if one.written != Written::Ghost
+            && !layout_at(cx, levels, locals, &one_ty, &other_ty, behind, rec)?
+        {
+            return Ok(false);
+        }
+        let level = locals.push_bound(one_ty);
+        left_env = left_env.push(Value::var(level));
+        right_env = right_env.push(Value::var(level));
+    }
+    Ok(true)
+}
+
+/// The twin a field of a branch is, when it is one: the place it is the
+/// content of, when that place stands on the fields before it, which are the
+/// binders just below it in the branch. A place that reaches past them names
+/// a parameter of the type, which is no binder of the branch.
+fn field_twin(cx: &Cx, twin_of: Option<Place>, before: u32) -> Option<Place> {
+    let place = twin_of?;
+    within(cx, place, before, 0).then_some(place)
+}
+
+/// Whether a place stands on a variable among the `before` innermost ones,
+/// with no index, which could mention anything.
+fn within(cx: &Cx, place: Place, before: u32, rec: u32) -> bool {
+    if rec >= MAX_DEPTH {
+        return false;
+    }
+    match place {
+        Place::Cell(ix) | Place::Abstract(ix) => ix.0 < before,
+        Place::Val(inner) | Place::Proj(inner, ..) => cx
+            .store()
+            .place(inner)
+            .is_some_and(|inner| within(cx, inner, before, rec.saturating_add(1))),
+        Place::Index(..) => false,
+    }
+}
+
 // ---- fields and binders -----------------------------------------------------
 
 /// The mark written on one field of a tuple or of a value of a type with one
@@ -564,16 +1208,6 @@ pub fn field_type_at(
     }
     let next = rec.saturating_add(1);
     let forced = force_at(cx, base_type.clone(), next)?;
-    // A record in memory is its fields in memory (`lang.md` 2.10). Whether
-    // the field occupies a cell is asked where the term is typed; here the
-    // term is read as it stands, so that a pass that wants the class of a
-    // path does not walk the size judgment again. The field of an address or
-    // of a permission has the class of its own type, and nothing is written
-    // on it.
-    if let Some(memory) = memory_of(cx, &forced) {
-        let (_, ty) = memory::field_at(cx, &memory, field, next)?;
-        return Ok((Written::None, ty));
-    }
     match forced {
         Value::TupleTy(closure, _) => {
             let binders = cx
@@ -1054,7 +1688,8 @@ fn ctor_branch(
     for binder in &binders {
         let ty = eval_at(cx, &env, binder.ty, rec)?;
         let class = class_at(cx, locals, binder.written, &ty)?;
-        let level = locals.push_bound(ty);
+        let twin = field_twin(cx, binder.twin_of, count(fields.len()));
+        let level = locals.push_bound_twin(cx, ty, twin, rec)?;
         entered.fields.push((level, class));
         let value = Value::var(level);
         env = env.push(value.clone());
@@ -1271,7 +1906,8 @@ fn tuple_branch(
     for binder in &binders {
         let ty = eval_at(cx, &env, binder.ty, rec)?;
         let class = class_at(cx, locals, binder.written, &ty)?;
-        let level = locals.push_bound(ty);
+        let twin = field_twin(cx, binder.twin_of, count(fields.len()));
+        let level = locals.push_bound_twin(cx, ty, twin, rec)?;
         entered.fields.push((level, class));
         let value = Value::var(level);
         env = env.push(value.clone());

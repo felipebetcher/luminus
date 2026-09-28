@@ -18,7 +18,7 @@ use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, SortClass, Unfold, Written};
-use lus_core::testing::{Builder, Prelude};
+use lus_core::testing::{Builder, Memory, Prelude};
 use lus_core::value::{Env, Head, Value};
 
 // ---- helpers ----------------------------------------------------------------
@@ -118,8 +118,8 @@ fn token_type(b: &mut Builder, name: &str) -> (GlobalId, TermId) {
     (id, ty)
 }
 
-/// `extern name: function (T: Type) -> Type;`, as `CellPerm` of `memory.lus`
-/// is one, and in the backend's table when `in_table` says so, as `Ptr` is.
+/// `extern name: function (T: Type) -> Type;`, a declared type former such as
+/// `Thread`, and in the backend's table when `in_table` says so, as `Ptr` is.
 fn one_parameter(b: &mut Builder, name: &str, in_table: bool) -> GlobalId {
     let sort = b.sort();
     let param = b.erased("T", sort);
@@ -196,9 +196,9 @@ fn chain(p: &mut Prelude) -> (TypeConId, CtorId, CtorId) {
 fn a_declared_type_in_no_table_has_no_size() {
     let mut b = Builder::new();
     let (_, heap) = token_type(&mut b, "Heap");
-    let cell_perm = one_parameter(&mut b, "CellPerm", false);
+    let thread = one_parameter(&mut b, "Thread", false);
     let (_, u64_ty) = extern_type(&mut b, "u64");
-    let head = b.global(cell_perm);
+    let head = b.global(thread);
     let applied = b.app(head, &[u64_ty]);
     let (mut cx, mut levels, values) = settle(b, &[heap, applied], 0);
     // Applied or not, a declared type the backend does not lay out has no
@@ -1211,4 +1211,85 @@ fn a_meta_in_the_type_is_refused_where_the_subject_has_a_shape() {
         &ty,
         0
     )));
+}
+
+// ---- arrays, lends, `Ptr` and `Str` -------------------------------------------
+
+/// The types a test of the memory fixture asks about, each under one
+/// variable `a: Place`, judged in a context of one variable.
+fn memory_answers(build: impl Fn(&mut Memory) -> Vec<TermId>) -> (Memory, Vec<NoSize>) {
+    let mut m = Memory::new();
+    let terms = build(&mut m);
+    let levels = m.b.level_graph();
+    let mut cx = m.b.take_cx();
+    let mut levels = levels;
+    let env = context(1);
+    let answers = terms
+        .iter()
+        .map(|&term| {
+            let ty = ok(eval(&cx, &env, term));
+            judge(&mut cx, &mut levels, 1, &ty)
+        })
+        .collect();
+    (m, answers)
+}
+
+/// The answer at a place, or a test that fails.
+fn answer(answers: &[NoSize], place: usize) -> &NoSize {
+    match answers.get(place) {
+        Some(answer) => answer,
+        None => panic!("no answer at {place}"),
+    }
+}
+
+#[test]
+fn an_array_has_no_size_when_its_element_has_none() {
+    let (_, answers) = memory_answers(|m| {
+        let two = m.b.nat_lit(2);
+        let heaps = m.b.array(m.heap_ty, two);
+        let numbers = m.b.array(m.u64_ty, two);
+        vec![heaps, numbers]
+    });
+    assert!(answer(&answers, 0).is_yes());
+    // The array has a size because its element has one.
+    assert!(matches!(why(answer(&answers, 1)), SizeReason::Extern(_)));
+}
+
+#[test]
+fn a_lend_is_one_word_and_nothing_for_a_token() {
+    let (_, answers) = memory_answers(|m| {
+        let at = m.b.abstract_place(0);
+        let read_number = m.b.ref_ty(m.u64_ty, at);
+        let write_number = m.b.mut_ty(m.u64_ty, at);
+        let read_heap = m.b.ref_ty(m.heap_ty, at);
+        let write_heap = m.b.mut_ty(m.heap_ty, at);
+        vec![read_number, write_number, read_heap, write_heap]
+    });
+    assert!(!answer(&answers, 0).is_yes());
+    assert!(!answer(&answers, 1).is_yes());
+    assert!(answer(&answers, 2).is_yes());
+    assert!(answer(&answers, 3).is_yes());
+}
+
+#[test]
+fn str_has_no_size_and_a_lend_of_it_is_one_word() {
+    let (m, answers) = memory_answers(|m| {
+        let text = m.b.global(m.str_type);
+        let at = m.b.abstract_place(0);
+        let text_again = m.b.global(m.str_type);
+        let lent = m.b.ref_ty(text_again, at);
+        vec![text, lent]
+    });
+    assert!(answer(&answers, 0).is_yes());
+    assert!(matches!(why(answer(&answers, 1)), SizeReason::Extern(id) if *id == m.ptr));
+}
+
+#[test]
+fn a_pointer_is_one_word_whatever_it_points_to() {
+    let (m, answers) = memory_answers(|m| {
+        let alloc = m.b.var(0);
+        let to_heap = m.ptr_of(m.heap_ty, m.heap, alloc);
+        vec![to_heap]
+    });
+    assert!(matches!(why(answer(&answers, 0)), SizeReason::Extern(id) if *id == m.ptr));
 }
