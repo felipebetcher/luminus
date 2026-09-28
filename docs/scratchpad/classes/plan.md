@@ -105,14 +105,14 @@ A writer or implementer that finds one not answered stops (rule 3).
 | The class of `Ptr` (`extern.md` E3 and `marks.md` say `*`, `cells.md` C5 says `1`) | `1`. `Ptr(T, static)` is `*` by a rule of the checker (C5), stated in `lang.md` 2.10. |
 | `1 function`, `* function` (`marks.md` R2 refuses, R5 and `lends.md` L8 mention them) | Both are errors, LUS2018. The L8 row and the R5 sentence go. |
 | `absurd(_)` (`match.md` M3) against `labels.md` N3 | `absurd()`: `absurd` is a runtime callee, `e: Empty` is class `0`, implicit, decided by 3.1 as an `Empty` goal (N6). |
-| A lend on a path: by name (`labels.md` N1) or bare (`lends.md`, `cells.md`, `host.md` examples) | By name: `fill(n = 4, buf = mut buf.val, value = 0)`. A bare `ref x` or `mut x` is the pun on a binder named `x`. `alloc(state = mut heap, X = u64)`. |
+| A lend on a path: by name (`labels.md` N1) or bare (`lends.md`, `cells.md`, `host.md` examples) | By name: `fill(n = 4, buf = mut buf.val, value = 0)`. A bare `ref x` or `mut x` is the pun on a binder named `x`. `alloc(state = mut heap, X = u64)`. Respelled by `places.md` P4 and P5: `buf = mut buf.deref`, and a lend the caller holds is passed bare. |
 | The error "a type written where `.name` resolves" (`match.md` line 415) | Dropped; M5 allows it. |
 | `Ord.less: function (a: T, b: T) -> Type` (`traits.md` T1) makes `less(a, b)` class `1` by R1 | Every relation-valued binder writes `-> 0 Type`: `Ord.less`, `Acc`'s `less`, `Lex`'s, `Sorted`'s. |
 | A default on `A: Allocator(id)` in `Vec`'s type (`calls.md` C1 allows class `0` or a key only) | C1's condition is "a binder the call leaves out": class `0`, a key, or any parameter of an erased callee. A `type` is an erased callee. |
 | `A: Allocator(id)` as a parameter of a runtime function (`Allocator` is `*`, so `A` would be a runtime argument) | A function that only mentions `A` in types writes `A: 0 Allocator(id)`; one that calls through `A` writes `A: const Allocator(id)`. `vec.get`, `set`, `push`, `size`: `0`. `vec.new`, `grow`, `free`: `const`. |
 | `allocator.malloc` (`traits.md`, `host.md`) | `memory.malloc`. There is no `allocator.lus`. |
 | The instance `pub u64: Ord(u64)` of `ord.lus` (`traits.md` T2) hides the prelude's `u64` in its own signature (`modules.md` M7) | Instances are named `of_<type>`: `ord.of_u64`. |
-| `mut T -> U` on a field, a binding or a result (`lends.md` L2) | Allowed on a parameter only. A field, a binding or a result of lend type is `ref T` or `mut T` and leaves what it found. Owed for a later round. |
+| `mut T -> U` on a field, a binding or a result (`lends.md` L2) | Allowed on a parameter only. A field, a binding or a result of lend type is `ref T` or `mut T` and leaves what it found. Owed for a later round. Superseded by `places.md` P8: `Mut e -> U` stands in any position. |
 | `puts -> i32` (`cells.md` C9 example) | `puts` has no result (`host.md` A3). |
 | `join` and `whole` as `0 function` returning a sized `Ptr` (forbidden at runtime by `extern.md` E1) | Both are `function`, instructions of the backend's table that emit nothing. E1 stays. |
 | `move_array`'s `memmove` has no runtime count | `move_array: function (T: 1 Type, n: Nat, count: u64, same: Eq(Nat, nat(count), n), src: mut [T; n], dst: mut [T; n], room: Eq(dst, [.Uninit; n])) -> (moved: Eq(dst, src), emptied: Eq(src, [.Uninit; n]))`. |
@@ -122,7 +122,7 @@ A writer or implementer that finds one not answered stops (rule 3).
 | `LUS2009` (`tuples.md` "as is", `labels.md` rewords) and `LUS6001` (two wordings) | `labels.md`'s and `extern.md` E5's wordings. |
 | `punctuation.md` says a block is never the head of a call or a path | Extended: no postfix after any primary that ends in `}`: a block, a `match`, a `loop`, a `type`, a `function` with a body, a lambda. |
 | The `2.3` rules on runtime unknowns (`calls.md` C6, "check before they go") | They stay, reworded on the metavariables that stand for runtime arguments: such a meta never takes the extra step and is solved only by what holds where it stands. |
-| `const.md` K8's "a `const` that reaches `alloc` is stuck" | Stays: `alloc` and every function that takes a `mut` or a `Ptr` is stuck under `const`. |
+| `const.md` K8's "a `const` that reaches `alloc` is stuck" | Stays: `alloc` and every function that takes a `mut` or a `Ptr` is stuck under `const`. Superseded by `places.md` P14: the checker has memory of its own. |
 
 Decided while C0 was written, from the writers' questions:
 
@@ -137,7 +137,7 @@ Decided while C0 was written, from the writers' questions:
 | The heading of `lang.md` 1.2 | "Where marks are written". |
 | A fifth trusted part in `lang.md` 0: the equations of `machine.lus` on literals | Yes: they are in both evaluators (3.2). |
 | `match mut path`: `match.md` M1 (fields bind as writers) against `lends.md` L4 (fields moved out, the cell `.Uninit`) | L4, as `c3.md` 1.1: the runtime fields are moved out one by one and the cell is `.Uninit` until `path = .Ctor(..)` writes it back. |
-| A write in a branch or a loop body, and the content after the statement | A local of scalar or record type: a rebind, scoped as today (it does not reach the enclosing block; a loop state carries it). A cell that memory can change: the write reaches memory; after a `match` or a `loop` statement the content is the one every falling-through branch leaves when they convert, and otherwise unknown (a fresh erased variable of `Cell(T)`, no fact), which a later write makes known again; an array filled by a loop carries its content as a `0` state. |
+| A write in a branch or a loop body, and the content after the statement | A local of scalar or record type: a rebind, scoped as today (it does not reach the enclosing block; a loop state carries it). A cell that memory can change: the write reaches memory; after a `match` or a `loop` statement the content is the one every falling-through branch leaves when they convert, and otherwise unknown (a fresh erased variable of `Cell(T)`, no fact), which a later write makes known again; an array filled by a loop carries its content as a `0` state. Superseded by `places.md` P1 and P2: a write is `mut path = e`, reaches the block with its content per path, and a loop body's write to an outer variable leaves it unknown. |
 | Roles of loop states (`calls.md` C4 "found and left out" against N4) | A loop is a runtime callee wherever it stands: runtime states are named, `0` states are implicit, found or given `name = e`. |
 | A trailing `self(...);` as a tail position | Yes: the tail position of a block is its last expression, or its last statement when it has no value. |
 | `rationale.md` 2.15 | Exists: the reasons of `const.md` K1 to K9 go there, under the same number as the rule. |
@@ -154,14 +154,14 @@ Decided while C0 was written, from the writers' questions:
 | A `pub` signature mentions a private alias of a `pub` name (`Heap = std.memory.Heap;`) | Allowed: M6 refuses a private definition, not a private name whose value is a `pub` name reachable from the root; the printer prints the `pub` path. |
 | 3.4 at an array length inside a `Ptr` (`vec.grow`'s `buf = moved_buf`) | 3.4 casts through `Ptr` and `[T; n]`, which are injective: the cast is the decided equation of the lengths. |
 | `1 ref T` (`lends.md` L8 says redundant) | Allowed, as `1 u64` is: `1` before a `*` type counts the value once. L8's row goes. |
-| The returned-lend rule and a value that holds a lend passed by move and returned (`Writer`) | The rule is about a result of lend type, `-> ref T` or `-> mut T`. A record that holds a lend passes by value with the cell it lends in its type. |
+| The returned-lend rule and a value that holds a lend passed by move and returned (`Writer`) | The rule is about a result of lend type, `-> ref T` or `-> mut T`. A record that holds a lend passes by value with the cell it lends in its type. Superseded by `places.md` P6 and P9. |
 | `move_array`'s result names `src` twice: its entry content in `moved` and its exit content in `emptied` (2.3 says a `mut` name in the result is the exit content) | The entry content is a ghost parameter: `move_array: function (T: 1 Type, n: Nat, count: u64, same: Eq(nat(count), n), items: 0 List(Cell(T)), src: mut [T; n], dst: mut [T; n], was: Eq(src, items), room: Eq(dst, [.Uninit; n])) -> (moved: Eq(dst, items), emptied: Eq(src, [.Uninit; n]))`. |
 | `chain.pop` frees a node whose `*` field is still full | A record cell is forgotten field by field: a `*` field is forgotten where `.Uninit` is asked, a `1` field must have been moved out; a cell is empty when every field is. |
 | A field left out of a pattern: 2.6 says "stays in the value", then "dropped" | Its fact is dropped from 3.1's hypotheses only; the field stays in the value, reachable by a path, and 3.2 reads it. A pattern on a writer moves out the runtime fields it names and leaves the others in the cell; the write-back keeps them. |
 | `length_take` asks `Lt(n, length(c))` | `Le(n, length(c))`, in the prelude and in 3.1's step. |
-| `mut T -> U` on a field, a binding or a result has no code | LUS2018. |
-| `ref r` with `r: ref T`, `mut m` with `m: mut T` (4.6 allows, LUS4015 lists) | Allowed: a lend of a lend is a lend of the same cell. LUS4015 covers the doubled prefix `ref ref e`, `mut mut e` only. |
-| A returned lend from a function with two lend parameters of its kind | LUS4009, stated in 4.6 as a rule about a result of lend type. |
+| `mut T -> U` on a field, a binding or a result has no code | LUS2018. Superseded by `places.md` P8. |
+| `ref r` with `r: ref T`, `mut m` with `m: mut T` (4.6 allows, LUS4015 lists) | Allowed: a lend of a lend is a lend of the same cell. LUS4015 covers the doubled prefix `ref ref e`, `mut mut e` only. Superseded by `places.md` P3: `ref r` lends the variable `r`, and `.deref` reaches the cell. |
+| A returned lend from a function with two lend parameters of its kind | LUS4009, stated in 4.6 as a rule about a result of lend type. Superseded by `places.md` P6 and P7: a result names its cell. |
 | `x = .Uninit;`, `[e; n]` with `e` of class `1`, `.None` where a tuple type is expected | LUS4002 (a value of an erased type at runtime), LUS4001 (`e` is used `n` times), LUS2024 (a tuple type has no constructors). |
 | "A call that gives the same arguments has one spelling" (2.3) against defaults by value or by name | The sentence goes: a default has two spellings. |
 | The `Integers` entry of `rationale.md` 2.12 | Stays: it is older than the round and says what was rejected. |
@@ -191,7 +191,7 @@ Decided while C0 was written, from the writers' questions:
 | Which instance a generic `pub` definition of the root module exports as a C symbol (B3) | None: it is not a symbol. `lang.md` 5 says so. |
 | B3's build programs need `main = function (host: ref Host)`, a lend, which the elaborator builds at ME1a and ME1b | The build of a whole program moves to B3b, wave 10, after the lends: `lends_host`, the build programs and `build/fail`, the differential generator, the C symbols (with exports in the runtime IR). |
 | How a `Read` counts in usage (MC1b: "a use of the head at the class of the content" would make `x = p.val; free(p)` a double use) | A read of a cell that has a twin (a pointee at any depth, an array) is a runtime mention of the head only: whether it empties the cell is the content discipline's (`lang.md` 2.10, ME1b). A read of a local that has no twin (a scalar or a record) is a use of it at the class of its content. A lend is a mention; the lends pass counts it (ML1). MC1c applies it to arrays (today moving two elements out of a local `[Heap; n]` is LUS4001). |
-| A concrete place where a `Place` is expected (a type's hidden `Place` parameter filled by the place of a lend; MC1a found no term for it) | `Term::Place(PlaceId)`, a term of the prelude's `Place` that names a concrete place; conversion structural; typing needs the place to name a cell in scope. MC1c adds it with its typing. |
+| A concrete place where a `Place` is expected (a type's hidden `Place` parameter filled by the place of a lend; MC1a found no term for it) | `Term::Place(PlaceId)`, a term of the prelude's `Place` that names a concrete place; conversion structural; typing needs the place to name a cell in scope. MC1c adds it with its typing. The hidden `Place` parameter of a type goes with `places.md` P9: a type names the cell of a lend field through its written parameters; `Term::Place` stays for the cell a lend type names. |
 | "Passes every key unchanged" for a call to another member of the cycle (K7b) | The callee's key gets a key of the caller's own parameters, unchanged: the key values in a cycle are those a call from outside gave it. |
 | A binding whose value may not end, of class `0`, under `const` (K7b) | 2.8: it runs where it is written whatever its class, so it is not erased, and a `const` that reaches it is stuck there, in both evaluators. |
 | `List` and `Repeat` in the core carry their element type (MC1a) | Confirmed: `List(T, items)`, `Repeat(T, item, n)`. |
@@ -201,6 +201,26 @@ Decided while C0 was written, from the writers' questions:
 | A bare `Str` binder or field (MB1: erased silently by `no_size`) | Refused: `Str` has no layout (LUS6002); `nosize.rs` answers "no size" for `Str` and the backend refuses a bare `Str` wherever a layout is asked. MC1b and MB2a. |
 | `Builtins.empty` (E3c and K5b read `Empty` off `Not`) | A field `empty`, set where the other builtins are; `holes.rs` and the kernel's `arith.rs` read it. MC1c. |
 | `ord.max` with `T: * Type`; `Cell`'s constructors `pub`; `Sorted` non-strict; `hello.lus` keeps today's body; `binary_search`'s `main` ends with `clear`, `free`, `close_heap`, `exit` | All confirmed. |
+
+Decided after the second stop, in `places.md`, and written into `lang.md`
+and `rationale.md`; the library text in the new spelling is in `lib/` until
+the compiler parses it. The milestone files and the briefs of waves 7 to 12
+predate it and are read with it:
+
+| Question | Decision |
+|---|---|
+| How a change is written | `mut path = e`; `x = e` only creates, LUS2032; no shadowing (P1). |
+| A write in a branch or a loop body | Reaches the block, content per path; an outer variable written in a loop body is unknown after it unless a state carries it (P2). |
+| What a path names | Its own cell; a lend of a lend exists; `.deref` replaces `.val`; field and index steps go through `Ptr` and lends (P3, P4). |
+| Passing a lend on | A reader is copied, a writer is lent on, both bare (P5). |
+| The type of a lend | `Ref e`, `Mut e -> U`, naming the cell: a type (any cell) or a place; results and fields name it, or LUS4017 (P6). |
+| The rule of lends | One rule on cells cited by live values' types, path by path; LUS4009 for one call only; LUS4013 for scope (P7). |
+| `Mut e -> U` | Any position; the promise is kept where the lend ends; `U` may name the result and the exit content (P8). |
+| A value that holds a lend | A type parameter or a ghost reader; no hidden index (P9, P10, P11). |
+| `const` and keys | `Const T`; keys `n: Const T`; `Ref Const T`, `Const Ref T`; `ref const e` always; constants that change; the checker's memory with `checker_heap`; functions with a `Const` result run in the checker; LUS2033 to LUS2035 (P12 to P15). |
+| `[T; n]` | `Array(T, n)`, an extern of the prelude (P16). |
+| A tuple of one field | Exists, by name; a tuple value where a type is expected is LUS2036 (P17). |
+| `Cell(T)` | `Content(T)`, `contents`, `content_at` (P18). |
 
 ### 3.2 The core
 
@@ -538,3 +558,4 @@ records the WP's state in section 7 with its commit.
 | MC1b | done (74d7ab1); `check/memory.rs` stays until `memory_path.rs` goes (it imports it: MC1c or ME1a); `closed.rs` still refuses the new terms (E5d or MC1c); `SizeReason` has no variant for a lend (an arm in `holes.rs`); `testing::Memory` declares `Cell` and `List` with no class (structurally `*`, the prelude says `0 type`) and no `Unit` (MC1c); `Join` is still built by the elaborator for `CellPerm` programs (MC1c takes it out) |
 | E5c | done (2c49fd1); edited `lus_kernel/src/marks.rs` so the kernel counts a ghost constant erased; a forward declaration written `k: 0 u64;` is not a ghost constant yet; no committed test compares the step counts of the two evaluators (one belongs in `lus_kernel/tests`); `lus check` on `const count_down(n = 100000, ..)` takes 1.8 s, never profiled |
 | stop 2 | The owner asked that the execution stop here, to continue in another session. The three agents running at the stop (E5c, MC1b, the review of E4) all landed; nothing runs. Next, in order: E4b, the fixes of `reviews/e4.md` (brief to write; defect 1 first, it is a soundness hole, and the kernel must walk defaults and declared types too); MC1c (`briefs/mc1c.md`) after E5c and MC1b; E5d (`briefs/e5d.md`) after MC1b; then wave 7, ME1a and MK1a (briefs to write from `c3.md`), and on through wave 12 with B3b in wave 10. The machine needs `clang` 21 on the path (`apt.llvm.org`, `llvm-toolchain-noble-21`, then `clang` linked to `clang-21`), and agents build with `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0` or the disk fills |
+| places | Decided with the owner after stop 2, written into `lang.md` and `rationale.md` (`places.md`); the library text in the new spelling is in `lib/std/` and `lib/examples/`, and `std/` and `examples/` keep the old text until the compiler parses the new one. The compiler implements none of it: the lend WPs of wave 7 on (ME1a, MK1a, ML1 and after) are briefed from `places.md` P1 to P11, and the syntax of P1, P4, P6, P12, P16 and P17 needs a parser WP before the swap of `lib/`. Found while testing a design: the kernel refuses a `match` on a value whose type a branch refined (LUS7001, "this term is malformed"), which the checker accepts; a kernel WP owes it. |

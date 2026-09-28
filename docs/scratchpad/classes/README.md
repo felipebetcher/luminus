@@ -153,7 +153,31 @@ change and grows as more are decided.
   `Host` where they wrote `World`. A4 changed with `lends.md`: a reader
   goes into a thread body by move and comes back in its result.
 
+- `places.md`: decided after the second stop. A change is `mut path = e`
+  and `x = e` only creates, with no shadowing; a write in a branch reaches
+  the block. A path names its own cell, so there is a lend of a lend, and
+  `.deref` replaces `.val`; field and index steps go through `Ptr` and
+  lends; a lend the caller holds is passed bare. The type of a lend names
+  its cell, `Ref e` and `Mut e -> U`, with one rule over the cells that live
+  values' types cite, path by path, and `Mut e -> U` in any position. A
+  value that holds a lend takes a type parameter or a ghost reader. `Const
+  T` is the type of what the checker computed: keys, `Ref Const T`, `Const
+  Ref T`, constants that change in the checker, the checker's memory, and
+  functions with a `Const` result that the checker runs. `[T; n]` becomes
+  `Array(T, n)`, a tuple of one field exists, and `Cell(T)` becomes
+  `Content(T)`. Written into `lang.md` and `rationale.md`; the library text
+  is in `lib/`.
+- `lib/std/` and `lib/examples/`: the library in the spelling of
+  `places.md`. `std/` and `examples/` keep the old text, which the compiler
+  parses, until a parser WP takes the new one and the swap moves `lib/` into
+  place, as `c0.md` did.
+
 ## Decided and not written yet
+
+- **`places.md` in the compiler and the tree.** `lang.md` and
+  `rationale.md` have it; `std/` and `examples/` do not (the new text is in
+  `lib/`), and the compiler implements none of it. `plan.md` 3.1 lists the
+  rows it overrides.
 
 - Everything in `marks.md`, `extern.md`, `tuples.md`, `recursion.md`,
   `holes.md`, `calls.md`, `match.md`, `blocks.md`, `lends.md`,
@@ -254,7 +278,9 @@ change and grows as more are decided.
   the only write**, the second `lends.md`: it has no `extern` form for a
   C function that writes through a pointer. **`&mut`** as a type; **`A ->
   B` and `&A -> B`** as an in-out type with nothing at the call; **`Ref(T)`
-  and `Mut(T, U)`** as formers of the library beside `ref x` and `mut x`;
+  and `Mut(T, U)`** as formers of the library beside `ref x` and `mut x`
+  (the types `Ref e` and `Mut e` came later as forms of the language,
+  `places.md` P6);
   **`ref` and `mut` as ordinary functions**, which cannot take a place;
   **`mut` on a binder**: every write is already in the text. **A reader
   count on the owner**, its spellings `out = k` and `out(x)`, and
@@ -273,7 +299,8 @@ change and grows as more are decided.
   **`Cells(T, n)`** with the array in the former, and **`Array(T, 1) ≡
   T`**: the first needs an elision of `[0]`, the second makes the former
   non-injective. **`Cell(X)`** as the name of the owning pointer, and
-  **`Content`, `Contents`, `Slot`** for the hidden sum. **`glue`**: no
+  **`Contents`, `Slot`** for the hidden sum (`Content` was rejected here
+  too, and taken up in `places.md` P18 once "cell" meant the place only). **`glue`**: no
   precedent; `join` is Pulse's, Steel's, Verus's and VeriFast's. **`()`
   and `empty`** for the empty cell, and **`.Empty`**, which reads as the
   type `Empty`. **`calloc`** as a way to have no `.Uninit`. **One `alloc`
@@ -377,9 +404,26 @@ change and grows as more are decided.
   FFI call). A task is a state and a step; a runtime is a trait. All in
   `host.md`, "Why".
 
+- **From `places.md`.** A lend that lives only during the call; `@` for a
+  cell; the cell of a result read off the body; removing `Ref` and `Mut` for
+  `ref` and `mut` read by the expected type; a region `frozen` and the type
+  `Ref const e`; a transparent lend; `.val`, `.*`, a prefix `deref` and `^`
+  for the dereference; `* src` and `text: src`; `[T; n]` as a type; no tuple
+  of one. All in `places.md`, "Rejected", and `rationale.md`.
+
 ## Under discussion
 
 Not written as files yet.
+
+- **Address and permission apart** (`places.md`, "Pending"): `Addr(p)` at
+  runtime and copyable, `Own(p, c)` and `Free(p, id)` ghost and linear, and
+  `Ptr` their junction. Open: where the `Own`s live, a ghost map; number and
+  address conversions; how the content facts move.
+- **Freezing the heap** (`places.md`, "Pending"): `ref const` over a result
+  that holds `Ptr`s, the blocks moved into static data and the tokens
+  consumed there, C++'s non-transient allocation.
+- **Owed by the kernel**: a `match` on a value whose type a branch refined
+  is LUS7001 in the kernel and accepted by the checker (`plan.md` 7).
 
 - **Integers.** An `Int(w)` family in `machine.lus`, the externs generic in
   the width and lowered per width as `read` is lowered per `T`; `pow2(w)`

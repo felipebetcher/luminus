@@ -1,0 +1,25 @@
+// hello.lus
+// A whole program.
+//
+// main receives the host lent, and every effect takes it lent too: the order of
+// the effects is the order of the lines. The heap is opened from the host, lent
+// to what allocates and frees, and closed at the end.
+
+(Host, puts, open_heap, close_heap) = std.effects;
+vec = std.vec;
+
+main = function (host: Ref Host) {
+    puts(host, text = "hello");
+    puts(host, text = "world");
+    heap = open_heap(host);
+    // No memory: there is nothing to free, so the program says so and ends.
+    .Some(value = numbers) = vec.new(state = mut heap, cap = 16, T = u64) else {
+        .None {
+            puts(host, text = "out of memory");
+            close_heap(host, heap);
+        }
+    };
+    // numbers : Vec(.Nil, T = u64). An empty Vec may be freed.
+    vec.free(state = mut heap, vector = numbers);
+    close_heap(host, heap);
+};
