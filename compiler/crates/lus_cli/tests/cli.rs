@@ -90,20 +90,23 @@ const ONE_LEXER_ERROR: &str = "x = @;\n";
 const SMALL: &str = "pub double = function (* x: u64) -> u64 {\n    x + x;\n};\n";
 
 /// A file that parses and checks with the empty `prelude` and `machine` that
-/// `write_lib` writes: it brings its own type and uses nothing else.
+/// `write_lib` writes, or with no root at all: it brings its own type and
+/// uses nothing else.
 ///
-/// `b` is marked `*`, so the `match` looks at a value that is there at
-/// runtime: an unmarked parameter is erased and a runtime `match` on it is an
-/// error of its own (`lang.md` 1.1 and rule 5 of 1.3).
+/// `Bit` is a `* type`, so `b` has class `*` and the `match` looks at a value
+/// that is there at runtime (`lang.md` 1.2 and 2.4).
 const CHECKS: &str = "\
-pub Bit = type { pub off; pub on; };
-pub flip = function (* b: Bit) -> Bit {
+pub Bit = * type { pub off, pub on };
+pub flip = function (b: Bit) -> Bit {
     match b {
-        off => on,
-        on => off,
-    };
+        .off { .on }
+        .on { .off }
+    }
 };
 ";
+
+/// The text `dump ast` prints the tree of. It parses with no error.
+const TREE: &str = "pub double = function (x: u64) -> u64 {\n    x + x\n};\n";
 
 /// A file with two errors of the parser, one on each of its last two lines:
 /// LUS0006 for the late import, with a note, and LUS0001 for the tuple of one.
@@ -396,7 +399,6 @@ fn a_file_that_is_not_there_gives_one_line_and_status_two() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn a_file_that_is_not_utf8_gives_one_line_and_status_two() {
     let dir = scratch("not_utf8");
     write_lib(&dir);
@@ -521,7 +523,6 @@ fn a_path_is_printed_the_way_it_was_reached() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn check_on_files_that_read_prints_nothing_and_returns_zero() {
     let dir = scratch("clean");
     write_lib(&dir);
@@ -540,7 +541,6 @@ fn check_on_files_that_read_prints_nothing_and_returns_zero() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn timings_prints_the_time_of_each_phase_to_standard_error() {
     let dir = scratch("timings");
     write_lib(&dir);
@@ -572,7 +572,6 @@ fn timings_prints_the_time_of_each_phase_to_standard_error() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn the_json_form_is_one_object_on_each_line_and_the_text_form_is_not() {
     let dir = scratch("formats");
     write_lib(&dir);
@@ -591,17 +590,22 @@ fn the_json_form_is_one_object_on_each_line_and_the_text_form_is_not() {
     for line in text.lines() {
         assert!(!line.starts_with('{'), "{line}");
     }
-    // A root that holds nothing changes nothing: the directory of the file is
-    // a root of its own and answers `prelude` and `machine`.
+    // Roots that hold nothing change nothing: the file is under none of
+    // them, and neither is `std` (`lang.md` 2.9).
+    let lib = format!("lib={}", dir.join("lib").display());
+    let vendor = format!("vendor={}", dir.join("vendor").display());
+    for empty in ["lib", "vendor"] {
+        fs::create_dir_all(dir.join(empty))
+            .unwrap_or_else(|error| panic!("cannot make {empty}: {error}"));
+    }
     let (status, with_roots, _) = call(&[
-        "check", "--root", "lib", "--root", "vendor", "--format", "text", &path,
+        "check", "--root", &lib, "--root", &vendor, "--format", "text", &path,
     ]);
     assert_eq!(status, 0);
     assert_eq!(with_roots, text);
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn the_count_of_errors_is_the_last_line_of_a_text_run() {
     let dir = scratch("count");
     write_lib(&dir);
@@ -620,7 +624,7 @@ fn the_count_of_errors_is_the_last_line_of_a_text_run() {
     let one = dir.join("one.lus").to_string_lossy().into_owned();
     let (status, out, err) = call(&["check", &one]);
     assert_eq!(status, 1);
-    assert!(out.contains("there is no tuple of one"), "{out}");
+    assert!(out.contains("a list of one entry is not a value"), "{out}");
     assert_eq!(err, "1 error\n", "{err}");
 }
 
@@ -659,17 +663,16 @@ fn dump_tokens_reports_the_errors_of_the_lexer_and_returns_one() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn dump_ast_prints_the_tree() {
     let dir = scratch("ast");
     let file = dir.join("small.lus");
-    write(&file, SMALL.as_bytes());
+    write(&file, TREE.as_bytes());
 
     // What `dump ast` prints is what the printer makes of what the parser
     // gives, and nothing else.
     let mut interner = Interner::new();
-    let (ast, diags) = parse(FileId::new(0), SMALL, &mut interner);
-    let tree = print_ast(&ast, SMALL, &interner);
+    let (ast, diags) = parse(FileId::new(0), TREE, &mut interner);
+    let tree = print_ast(&ast, TREE, &interner);
     assert!(diags.is_empty(), "{diags:?}");
     assert!(tree.starts_with("(def (pub) double"), "{tree}");
 
@@ -694,7 +697,7 @@ fn without_the_machine(path: &Path, text: &str) -> String {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "asserts LUS0006, which lang.md 8 retires: there is no `import` (lang.md 2.9)"]
 fn check_prints_the_errors_of_a_real_file_in_text_form() {
     let dir = scratch("end_to_end_text");
     write_lib(&dir);
@@ -714,7 +717,7 @@ fn check_prints_the_errors_of_a_real_file_in_text_form() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "asserts LUS0006, which lang.md 8 retires: there is no `import` (lang.md 2.9)"]
 fn check_prints_the_errors_of_a_real_file_in_json_form() {
     let dir = scratch("end_to_end_json");
     write_lib(&dir);
@@ -743,7 +746,6 @@ fn check_prints_the_errors_of_a_real_file_in_json_form() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn the_run_has_three_exit_statuses() {
     let dir = scratch("statuses");
     write_lib(&dir);
@@ -775,23 +777,23 @@ fn the_run_has_three_exit_statuses() {
 }
 
 /// A file that checks with the empty library `write_lib` writes and has a
-/// `main` of the wrong type: it takes a `Bit` and not the `World`.
+/// `main` of the wrong type: it takes a `Bit` and not the `Host`.
 const WRONG_MAIN: &str = "\
-pub Bit = type { pub off; pub on; };
-main = function (* b: Bit) -> Bit {
+pub Bit = * type { pub off, pub on };
+main = function (b: Bit) -> Bit {
     match b {
-        off => on,
-        on => off,
-    };
+        .off { .on }
+        .on { .off }
+    }
 };
 ";
 
-/// The root of the real library and the path of one example, as the command
-/// is given them.
+/// The root of the real library, named `std`, and the path of one example, as
+/// the command is given them.
 fn example(name: &str) -> (String, String) {
     let repo = lus_testkit::repo_root();
     (
-        repo.join("std").to_string_lossy().into_owned(),
+        format!("std={}", repo.join("std").display()),
         repo.join("examples")
             .join(name)
             .to_string_lossy()
@@ -808,7 +810,6 @@ fn require_clang() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn build_of_a_file_with_no_main_is_lus6005_and_writes_nothing() {
     let dir = scratch("build_no_main");
     write_lib(&dir);
@@ -818,7 +819,7 @@ fn build_of_a_file_with_no_main_is_lus6005_and_writes_nothing() {
     let (status, stdout, err) = call(&[
         "build",
         "--root",
-        &dir.to_string_lossy(),
+        &format!("std={}", dir.display()),
         "-o",
         &out.to_string_lossy(),
         &file.to_string_lossy(),
@@ -831,7 +832,7 @@ fn build_of_a_file_with_no_main_is_lus6005_and_writes_nothing() {
     );
     assert!(err.contains("a.lus:1:1"), "{err}");
     assert!(
-        err.contains("= expected: function (1 world: World) -> World"),
+        err.contains("= expected: function (host: ref Host)"),
         "{err}"
     );
     assert!(err.ends_with("1 error\n"), "{err}");
@@ -839,7 +840,6 @@ fn build_of_a_file_with_no_main_is_lus6005_and_writes_nothing() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn build_of_a_main_of_the_wrong_type_shows_its_type() {
     let dir = scratch("build_wrong_main");
     write_lib(&dir);
@@ -849,7 +849,7 @@ fn build_of_a_main_of_the_wrong_type_shows_its_type() {
     let (status, stdout, err) = call(&[
         "build",
         "--root",
-        &dir.to_string_lossy(),
+        &format!("std={}", dir.display()),
         "-o",
         &out.to_string_lossy(),
         &file.to_string_lossy(),
@@ -860,14 +860,13 @@ fn build_of_a_main_of_the_wrong_type_shows_its_type() {
     assert!(err.contains("= type: "), "{err}");
     assert!(err.contains("Bit"), "{err}");
     assert!(
-        err.contains("= expected: function (1 world: World) -> World"),
+        err.contains("= expected: function (host: ref Host)"),
         "{err}"
     );
     assert!(!out.exists());
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn build_of_a_file_with_a_check_error_prints_it_and_writes_nothing() {
     let dir = scratch("build_check_error");
     write_lib(&dir);
@@ -877,7 +876,7 @@ fn build_of_a_file_with_a_check_error_prints_it_and_writes_nothing() {
     let (status, stdout, err) = call(&[
         "build",
         "--root",
-        &dir.to_string_lossy(),
+        &format!("std={}", dir.display()),
         "-o",
         &out.to_string_lossy(),
         &file.to_string_lossy(),
@@ -891,7 +890,7 @@ fn build_of_a_file_with_a_check_error_prints_it_and_writes_nothing() {
     // `run` and `dump rir` stop at the same error.
     for command in [&["run"][..], &["dump", "rir"][..]] {
         let mut args = command.to_vec();
-        let root = dir.to_string_lossy();
+        let root = format!("std={}", dir.display());
         let path = file.to_string_lossy();
         args.extend(["--root", &root, &path]);
         let (status, stdout, err) = call(&args);
@@ -916,7 +915,7 @@ fn build_of_a_file_that_is_not_there_gives_status_two() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "waits for lends (lang.md 4.6)"]
 fn dump_rir_prints_the_runtime_ir_of_hello() {
     let (std, hello) = example("hello.lus");
     let (status, out, err) = call(&["dump", "rir", "--root", &std, &hello]);
@@ -927,7 +926,7 @@ fn dump_rir_prints_the_runtime_ir_of_hello() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "waits for lends (lang.md 4.6)"]
 fn build_for_x86_64_linux_on_another_machine_compiles_to_an_object() {
     require_clang();
     let dir = scratch("build_x86_64_linux");
@@ -951,7 +950,7 @@ fn build_for_x86_64_linux_on_another_machine_compiles_to_an_object() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "waits for lends (lang.md 4.6)"]
 fn emit_ir_writes_the_llvm_ir_beside_the_output_and_nothing_else_does() {
     require_clang();
     let dir = scratch("build_emit_ir");
@@ -987,7 +986,7 @@ fn emit_ir_writes_the_llvm_ir_beside_the_output_and_nothing_else_does() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "waits for lends (lang.md 4.6)"]
 fn timings_on_build_prints_the_phases_of_check_and_then_the_back_end() {
     require_clang();
     let dir = scratch("build_timings");
@@ -1027,7 +1026,8 @@ fn timings_on_build_prints_the_phases_of_check_and_then_the_back_end() {
 }
 
 /// Builds `main.lus` among `files`, written to a directory of this test,
-/// with that directory and the real library as the roots. The build has to
+/// with that directory as the root `case` and the real library as the root
+/// `std`. The build has to
 /// be refused by the lowering, and what it wrote to standard error is given
 /// back.
 fn refused_by_the_lowering(name: &str, files: &[(&str, &str)]) -> String {
@@ -1040,7 +1040,7 @@ fn refused_by_the_lowering(name: &str, files: &[(&str, &str)]) -> String {
     let (status, stdout, err) = call(&[
         "build",
         "--root",
-        &dir.to_string_lossy(),
+        &format!("case={}", dir.display()),
         "--root",
         &std,
         "-o",
@@ -1066,27 +1066,27 @@ fn names_everything(err: &str) {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "asserts a runtime `List`, and lang.md 2.4 makes `List` a `0 type`: a runtime match on it is LUS4003"]
 fn build_of_a_runtime_list_shows_its_type_by_name() {
     let err = refused_by_the_lowering(
         "build_runtime_list",
         &[(
             "main.lus",
-            "import effects (World, puts);
+            "(Host, puts) = std.effects;
 
-count = function (* items: List(u64)) -> u64 {
+count = function (items: List(u64)) -> u64 {
     match items {
-        nil => 0,
-        cons(_, _) => 1,
-    };
+        .Nil { 0 }
+        .Cons(_, _) { 1 }
+    }
 };
 
-main = function (1 world: World) -> World {
-    items: List(u64) = cons(7, nil);
-    match count(items) == 1 {
-        yes(_) => puts(world, \"one\"),
-        no(_) => puts(world, \"not one\"),
-    };
+main = function (host: ref Host) {
+    items: List(u64) = .Cons(7, .Nil);
+    match count(items = items) == 1 {
+        .Yes { puts(ref host, text = \"one\"); }
+        .No { puts(ref host, text = \"not one\"); }
+    }
 };
 ",
         )],
@@ -1098,77 +1098,78 @@ main = function (1 world: World) -> World {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "waits for lends (lang.md 4.6)"]
 fn build_of_a_definition_that_calls_itself_at_a_larger_type_shows_both_instances() {
     let err = refused_by_the_lowering(
         "build_larger_type",
         &[(
             "main.lus",
-            "import effects (World, puts);
+            "(Host, puts) = std.effects;
 
-grow = function grow(T: Type, * n: u64, fuel: Acc(Nat, Lt, nat(n))) -> u64 {
-    acc(below) = fuel;
-    yes(positive) = 0 < n else {
-        no(_) => 0,
+grow = function (T: Type, n: u64, fuel: Acc(Lt, nat(n))) -> u64 {
+    .Yes = 0 < n else {
+        .No { 0 }
     };
-    grow(List(T), n - 1, below(_));
+    self(n = n - 1, T = List(T), fuel = fuel.below(_))
 };
 
-main = function (1 world: World) -> World {
-    match grow(u64, 3, wf_nat()) == 0 {
-        yes(_) => puts(world, \"zero\"),
-        no(_) => puts(world, \"not zero\"),
-    };
+main = function (host: ref Host) {
+    match grow(n = 3, T = u64, fuel = wf_nat()) == 0 {
+        .Yes { puts(ref host, text = \"zero\"); }
+        .No { puts(ref host, text = \"not zero\"); }
+    }
 };
 ",
         )],
     );
     assert!(err.starts_with("error[LUS6004]: "), "{err}");
-    assert!(err.contains("= building: main.grow(u64, _, _)\n"), "{err}");
     assert!(
-        err.contains("= asked: main.grow(List(u64), _, _)\n"),
+        err.contains("= building: case.main.grow(u64, _, _)\n"),
+        "{err}"
+    );
+    assert!(
+        err.contains("= asked: case.main.grow(List(u64), _, _)\n"),
         "{err}"
     );
     names_everything(&err);
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn build_of_a_main_that_takes_no_world_shows_its_type() {
     let err = refused_by_the_lowering(
         "build_main_of_no_world",
-        &[("main.lus", "main = function () -> u64 {\n    7;\n};\n")],
+        &[("main.lus", "main = function () -> u64 {\n    7\n};\n")],
     );
     assert!(err.starts_with("error[LUS6005]: "), "{err}");
     assert!(err.contains("= type: function () -> u64\n"), "{err}");
     assert!(
-        err.contains("= expected: function (1 world: World) -> World\n"),
+        err.contains("= expected: function (host: ref Host)\n"),
         "{err}"
     );
     names_everything(&err);
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "waits for lends (lang.md 4.6)"]
 fn build_of_two_externs_of_one_c_name_shows_both_c_types() {
     let err = refused_by_the_lowering(
         "build_one_c_name",
         &[
             (
                 "own.lus",
-                "import effects (Str);\n\npub extern puts: function (* text: Str) -> u64;\n",
+                "Str = std.effects.Str;\n\npub extern puts: function (text: ref Str) -> u64;\n",
             ),
             (
                 "main.lus",
-                "import effects (World, puts);
-import own;
+                "(Host, puts) = std.effects;
+own = case.own;
 
-main = function (1 world: World) -> World {
-    n: u64 = own.puts(\"a\");
+main = function (host: ref Host) {
+    n: u64 = own.puts(text = \"a\");
     match n == 0 {
-        yes(_) => puts(world, \"b\"),
-        no(_) => puts(world, \"c\"),
-    };
+        .Yes { puts(ref host, text = \"b\"); }
+        .No { puts(ref host, text = \"c\"); }
+    }
 };
 ",
             ),

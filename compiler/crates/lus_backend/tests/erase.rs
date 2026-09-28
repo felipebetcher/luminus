@@ -672,7 +672,7 @@ fn a_binding_marked_erased_does_not_exist() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "waits for lends (lang.md 4.6)"]
 fn the_matches_of_pop_are_a_switch_nothing_and_one_of() {
     with_run(EVERYTHING, None, |lib| {
         let found = found_in(lib, "std.chain", "pop");

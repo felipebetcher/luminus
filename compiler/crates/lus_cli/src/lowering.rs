@@ -285,18 +285,20 @@ mod tests {
     use lus_core::ids::CtorId;
 
     /// A type and a function over it, with the two modules every module
-    /// imports left empty.
+    /// has in scope left empty. `Bit` is a `* type`, so `flip` runs
+    /// (`lang.md` 1.2 and 2.4).
     const BIT: &str = "\
-pub Bit = type { pub off; pub on; };
-pub flip = function (* b: Bit) -> Bit {
+pub Bit = * type { pub off, pub on };
+pub flip = function (b: Bit) -> Bit {
     match b {
-        off => on,
-        on => off,
-    };
+        .off { .on }
+        .on { .off }
+    }
 };
 ";
 
-    /// A directory of its own with `text` in `a.lus`.
+    /// A directory of its own with `text` in `a.lus`, beside an empty
+    /// `prelude` and `machine`, so that it is the root `std`.
     fn written(name: &str, text: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("lus-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -311,6 +313,13 @@ pub flip = function (* b: Bit) -> Bit {
         dir
     }
 
+    /// The session of a directory `written` made: the directory is the root
+    /// `std` and the one input (`lang.md` 2.9).
+    fn session_in(dir: &std::path::Path) -> Session {
+        let path = dir.to_string_lossy().into_owned();
+        crate::session_of(&[("std".to_string(), path.clone())], &[path])
+    }
+
     /// The global of the top-level definition `name`.
     fn global_named(run: &Elaboration, name: &str) -> GlobalId {
         let found = run
@@ -322,17 +331,16 @@ pub flip = function (* b: Bit) -> Bit {
     }
 
     #[test]
-    #[ignore = "waits for the build of a whole program"]
     fn the_kernel_runs_only_on_a_run_with_no_error_and_then_on_every_global() {
         // `wrong` fails in phase 2 and `unused` is refused by the count of the
         // uses, so the run compiles nothing and the kernel says nothing
         // (`lang.md` section 8), whatever `flip` is.
         let text = format!(
-            "{BIT}pub wrong = function (* b: Bit) -> Bit {{ flip; }};\n\
-             pub unused = function (1 b: Bit) -> Bit {{ off; }};\n"
+            "{BIT}pub wrong = function (b: Bit) -> Bit {{ flip }};\n\
+             pub unused = function (b: 1 Bit) -> Bit {{ .off }};\n"
         );
         let dir = written("kernel-with-errors", &text);
-        let session = crate::session_of(&[], &[dir.to_string_lossy().into_owned()]);
+        let session = session_in(&dir);
         let mut run = lus_elab::elaborate(&session);
         let passes = lus_elab::passes::run(&mut run);
         let codes: Vec<u16> = session
@@ -348,9 +356,9 @@ pub flip = function (* b: Bit) -> Bit {
 
         // With no error, every global of the run goes to the kernel, which
         // accepts them.
-        let text = format!("{BIT}pub twice = function (* b: Bit) -> Bit {{ flip(flip(b)); }};\n");
+        let text = format!("{BIT}pub twice = function (b: Bit) -> Bit {{ flip(b = flip(b)) }};\n");
         let dir = written("kernel-clean", &text);
-        let session = crate::session_of(&[], &[dir.to_string_lossy().into_owned()]);
+        let session = session_in(&dir);
         let mut run = lus_elab::elaborate(&session);
         let passes = lus_elab::passes::run(&mut run);
         assert!(
@@ -369,10 +377,9 @@ pub flip = function (* b: Bit) -> Bit {
     }
 
     #[test]
-    #[ignore = "waits for the build of a whole program"]
     fn a_refusal_of_the_kernel_names_the_definition_and_asks_for_the_file() {
         let dir = written("kernel-refusal", BIT);
-        let session = crate::session_of(&[], &[dir.to_string_lossy().into_owned()]);
+        let session = session_in(&dir);
         let mut run = lus_elab::elaborate(&session);
         let passes = lus_elab::passes::run(&mut run);
         assert!(run.diagnostics().is_empty() && passes.is_empty());

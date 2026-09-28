@@ -1,4 +1,4 @@
-hole main.lus:3:20
+hole main.lus:3:5
   goal Le(a, b)
   hypothesis known: Le(a, b)
   decided

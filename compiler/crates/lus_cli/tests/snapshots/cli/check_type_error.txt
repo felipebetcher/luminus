@@ -1,8 +1,8 @@
-error[LUS2001]: type mismatch: `on` is no constructor of `Unit`
+error[LUS2001]: type mismatch: expected `Unit`, found `Bit`
  --> main.lus:1:15
   |
-1 | wrong: Unit = on;
-  |               ^^
+1 | wrong: Unit = Bit.on;
+  |               ^^^^^^
   = expected: Unit
-  = name: on
-  = types: Bit
+  = found: Bit
+  = difference: at = the whole type, expected = Unit, found = Bit

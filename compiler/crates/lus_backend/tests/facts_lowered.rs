@@ -504,29 +504,29 @@ fn main_of_hello_is_total() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "waits for lends (lang.md 4.6)"]
 fn a_lambda_and_a_local_function_take_the_answer_of_their_definition() {
     let text = r#"
-import effects (World, puts);
+(Host, puts) = std.effects;
 
-apply = function (* f: function (* x: u64) -> u64, * x: u64) -> u64 {
-    f(x);
+apply = function (f: function (x: u64) -> u64, x: u64) -> u64 {
+    f(x)
 };
 
-main = function (1 world: World) -> World {
+main = function (host: ref Host) {
     offset: u64 = 3;
-    shifted = apply(function (x) { offset; }, 4);
-    counted = function count(* n: u64) -> u64 {
-        n;
+    shifted = apply(f = function (x) { offset }, x = 4);
+    counted = function (n: u64) -> u64 {
+        n
     };
-    world = match shifted == 3 {
-        yes(_) => puts(world, "three"),
-        no(_) => puts(world, "not three"),
+    match shifted == 3 {
+        .Yes { puts(ref host, text = "three"); }
+        .No { puts(ref host, text = "not three"); }
     };
-    match counted(1) == 1 {
-        yes(_) => puts(world, "one"),
-        no(_) => puts(world, "not one"),
-    };
+    match counted(n = 1) == 1 {
+        .Yes { puts(ref host, text = "one"); }
+        .No { puts(ref host, text = "not one"); }
+    }
 };
 "#;
     let program = lowered(text);

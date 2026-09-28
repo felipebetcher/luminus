@@ -25,20 +25,41 @@ fn call(args: &[&str]) -> (u8, String, String) {
     )
 }
 
-/// Runs `check` over the files of a directory, with that directory as the one
-/// root, and writes the paths of this machine back the way the test names
-/// them, so that a snapshot holds no absolute path.
+/// The roots of a directory of this test: the directory itself is `case`, and
+/// its folder `std` is `std`, which holds the prelude and `machine`
+/// (`lang.md` 2.9). The deepest root names a file, so the files of `std` are
+/// `std.prelude` and `std.machine`, and the others are under `case`.
+fn roots(dir: &Path) -> Vec<String> {
+    vec![
+        "--root".to_string(),
+        format!("case={}", dir.display()),
+        "--root".to_string(),
+        format!("std={}", dir.join("std").display()),
+    ]
+}
+
+/// Runs `check` over the files of a directory, with its two roots, and writes
+/// the paths of this machine back the way the test names them, so that a
+/// snapshot holds no absolute path.
 fn check(dir: &Path, before: &[&str]) -> (u8, String, String) {
     let path = dir.to_string_lossy().into_owned();
     let mut args = vec!["check".to_string()];
     args.extend(before.iter().map(|arg| (*arg).to_string()));
-    args.push("--root".to_string());
-    args.push(path.clone());
+    args.extend(roots(dir));
     args.push(path.clone());
     let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
     let (status, out, err) = call(&borrowed);
     let short = |text: String| text.replace(&format!("{path}/"), "");
     (status, short(out), short(err))
+}
+
+/// Runs a dump of one file of a directory, with its two roots.
+fn dump(what: &str, dir: &Path, file: &str) -> (u8, String, String) {
+    let mut args = vec!["dump".to_string(), what.to_string()];
+    args.extend(roots(dir));
+    args.push(dir.join(file).to_string_lossy().into_owned());
+    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
+    call(&borrowed)
 }
 
 /// An empty directory of this test, under the directory Cargo gives the test
@@ -62,10 +83,11 @@ fn write(path: &Path, text: &str) {
 }
 
 /// A prelude of its own for these tests: two types and nothing else, so that
-/// what a case reports comes from the case.
+/// what a case reports comes from the case. Both are `* type`, so a value of
+/// either runs and a `match` on it is a runtime `match` (`lang.md` 2.4).
 const PRELUDE: &str = "\
-pub Unit = type { pub unit; };
-pub Bit = type { pub off; pub on; };
+pub Unit = * type { pub unit };
+pub Bit = * type { pub off, pub on };
 ";
 
 /// Where the snapshots of the command live.
@@ -75,19 +97,18 @@ fn snapshot_path(name: &str) -> PathBuf {
         .join(name)
 }
 
-/// Writes the prelude and an empty `machine`, which every module imports
-/// without saying so.
+/// Writes the prelude and an empty `machine` in the folder `std`, which every
+/// module has in scope without saying so (`lang.md` 2.9).
 fn write_lib(dir: &Path) {
-    write(&dir.join("prelude.lus"), PRELUDE);
-    write(&dir.join("machine.lus"), "");
+    write(&dir.join("std/prelude.lus"), PRELUDE);
+    write(&dir.join("std/machine.lus"), "");
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn a_type_error_is_reported_in_text_form() {
     let dir = scratch("check_text");
     write_lib(&dir);
-    write(&dir.join("main.lus"), "wrong: Unit = on;\n");
+    write(&dir.join("main.lus"), "wrong: Unit = Bit.on;\n");
 
     let (status, out, err) = check(&dir, &[]);
     assert_eq!(status, 1, "{err}");
@@ -97,11 +118,10 @@ fn a_type_error_is_reported_in_text_form() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn a_type_error_is_reported_in_json_form() {
     let dir = scratch("check_json");
     write_lib(&dir);
-    write(&dir.join("main.lus"), "wrong: Unit = on;\n");
+    write(&dir.join("main.lus"), "wrong: Unit = Bit.on;\n");
 
     let (status, out, err) = check(&dir, &["--format", "json"]);
     assert_eq!(status, 1, "{err}");
@@ -117,7 +137,6 @@ fn a_type_error_is_reported_in_json_form() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn the_errors_of_the_two_phases_come_in_one_order() {
     let dir = scratch("check_order");
     write_lib(&dir);
@@ -126,7 +145,7 @@ fn the_errors_of_the_two_phases_come_in_one_order() {
     // run reports them in the order of their positions and not by phase.
     write(
         &dir.join("main.lus"),
-        "first: Unit = nowhere;\nsecond: Unit = on;\nthird: Unit = missing;\n",
+        "first: Unit = nowhere;\nsecond: Unit = Bit.on;\nthird: Unit = missing;\n",
     );
 
     let (status, out, err) = check(&dir, &["--format", "json"]);
@@ -146,7 +165,6 @@ fn the_errors_of_the_two_phases_come_in_one_order() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn a_definition_that_mentions_one_with_no_type_is_not_checked() {
     let dir = scratch("check_not_checked");
     write_lib(&dir);
@@ -163,7 +181,7 @@ fn a_definition_that_mentions_one_with_no_type_is_not_checked() {
     // The line goes to standard output, after the errors, and only the count
     // is left on standard error.
     assert!(
-        out.ends_with("not checked: main.user (mentions broken)\n"),
+        out.ends_with("not checked: case.main.user (mentions broken)\n"),
         "{out}"
     );
     assert_eq!(err, "1 error\n", "{err}");
@@ -175,21 +193,24 @@ fn a_definition_that_mentions_one_with_no_type_is_not_checked() {
     let last = out.lines().next_back().unwrap_or_default();
     let value: serde_json::Value =
         serde_json::from_str(last).unwrap_or_else(|error| panic!("{last}: {error}"));
-    assert_eq!(value["not_checked"].as_str(), Some("main.user"), "{out}");
+    assert_eq!(
+        value["not_checked"].as_str(),
+        Some("case.main.user"),
+        "{out}"
+    );
     assert_eq!(value["because"].as_str(), Some("broken"), "{out}");
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn a_module_and_a_definition_that_are_not_checked_come_in_module_order() {
     let dir = scratch("check_both_kinds");
     write_lib(&dir);
-    // `broken` has a syntax error, `middle` imports it, and `main` has a
+    // `broken` has a syntax error, `middle` reaches it, and `main` has a
     // definition of its own that leaves no type behind. The order of the
     // modules is `broken`, `main`, `middle`: a module comes after the ones it
-    // imports, and the rest is the order of the paths.
+    // reaches, and the rest is the order of the paths.
     write(&dir.join("broken.lus"), "x = (a,);\n");
-    write(&dir.join("middle.lus"), "import broken;\n");
+    write(&dir.join("middle.lus"), "broken = case.broken;\n");
     write(
         &dir.join("main.lus"),
         "gone = nowhere;\nuser: Unit = gone;\n",
@@ -203,8 +224,8 @@ fn a_module_and_a_definition_that_are_not_checked_come_in_module_order() {
     assert_eq!(
         lines,
         vec![
-            "not checked: main.user (mentions gone)",
-            "not checked: middle (imports broken)",
+            "not checked: case.main.user (mentions gone)",
+            "not checked: case.middle (imports case.broken)",
         ],
         "{out}"
     );
@@ -212,16 +233,14 @@ fn a_module_and_a_definition_that_are_not_checked_come_in_module_order() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn a_run_that_checks_prints_nothing_and_exits_with_zero() {
     let dir = scratch("check_clean");
     write_lib(&dir);
-    // `b` is marked `*`, so the `match` looks at a value that is there at
-    // runtime: an unmarked parameter is erased and a runtime `match` on it is
-    // an error of its own (`lang.md` 1.1 and rule 5 of 1.3).
+    // `Bit` is a `* type`, so `b` has class `*` and the `match` looks at a
+    // value that is there at runtime (`lang.md` 1.2 and 2.6).
     write(
         &dir.join("main.lus"),
-        "pub flip = function (* b: Bit) -> Bit {\n    match b {\n        off => on,\n        on => off,\n    };\n};\n",
+        "pub flip = function (b: Bit) -> Bit {\n    match b {\n        .off { .on }\n        .on { .off }\n    }\n};\n",
     );
 
     for format in [&[][..], &["--format", "json"][..]] {
@@ -233,16 +252,15 @@ fn a_run_that_checks_prints_nothing_and_exits_with_zero() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn a_loop_state_that_a_match_reads_is_raised() {
     let dir = scratch("check_loop_state_read");
     write_lib(&dir);
-    // A state variable starts erased and is raised by the uses of it
-    // (`lang.md` 1.2). A `match` on `b` reads its tag, which is a use, so
-    // `b` comes out `*` and the `match` is on a value that is there.
+    // A state has the class of its type (`lang.md` 1.2 and 2.14). `b` starts
+    // from the parameter `b`, a `Bit`, so it is `*`, and the `match` on it
+    // reads a value that is there.
     write(
         &dir.join("main.lus"),
-        "pub last = function (* b: Bit) -> Bit {\n    loop step(b) unbounded {\n        match b {\n            off => off,\n            on => step(off),\n        };\n    };\n};\n",
+        "pub last = function (b: Bit) -> Bit {\n    loop (b) unbounded {\n        match b {\n            .off { .off }\n            .on { self(b = .off) }\n        }\n    }\n};\n",
     );
 
     let (status, out, err) = check(&dir, &[]);
@@ -252,7 +270,7 @@ fn a_loop_state_that_a_match_reads_is_raised() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "asserts a mark inferred from the uses, and lang.md 1.2 infers none"]
 fn a_loop_state_read_only_on_the_way_out_is_many() {
     let dir = scratch("check_loop_state_read_on_exit");
     write_lib(&dir);
@@ -262,7 +280,7 @@ fn a_loop_state_read_only_on_the_way_out_is_many() {
     // not run, and the `match` in it is no use of `kept`.
     write(
         &dir.join("main.lus"),
-        "pub last = function (* b: Bit, * c: Bit) -> Bit {\n    loop step(b, kept: Bit = c) unbounded {\n        match b {\n            off => kept,\n            on => {\n                unused = match kept {\n                    off => b,\n                    on => b,\n                };\n                step(off, on);\n            },\n        };\n    };\n};\n",
+        "pub last = function (b: Bit, c: Bit) -> Bit {\n    loop (b, kept: Bit = c) unbounded {\n        match b {\n            .off { kept }\n            .on {\n                unused = match kept {\n                    .off { b }\n                    .on { b }\n                };\n                self(b = .off, kept = .on)\n            }\n        }\n    }\n};\n",
     );
 
     let (status, out, err) = check(&dir, &[]);
@@ -270,25 +288,23 @@ fn a_loop_state_read_only_on_the_way_out_is_many() {
     assert!(out.is_empty(), "{out}");
     assert!(err.is_empty(), "{err}");
 
-    let file = dir.join("main.lus").to_string_lossy().into_owned();
-    let root = dir.to_string_lossy().into_owned();
-    let (status, out, err) = call(&["dump", "core", "--root", &root, &file]);
+    let (status, out, err) = dump("core", &dir, "main.lus");
     assert_eq!(status, 0, "{err}");
-    assert!(out.contains("* kept: Bit"), "{out}");
+    assert!(out.contains("kept: * Bit"), "{out}");
     assert!(out.contains("unused: 0 "), "{out}");
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "waits for the mark written on a loop state on its start value (lang.md 1.2 and 2.14)"]
 fn an_owned_loop_state_dropped_on_a_path_stays_one_and_names_the_path() {
     let dir = scratch("check_loop_state_owned_dropped");
     write_lib(&dir);
-    // `b` is `1` outside, so at `*` its first value would be needed many
-    // times: `*` does not work, the state stays `1`, and the error names the
-    // path that drops it (`lang.md` 1.2).
+    // `b` is `1` outside and its state says `1`, so its first value is
+    // consumed once, and the path that drops it is the error (`lang.md` 1.2
+    // and 2.14).
     write(
         &dir.join("main.lus"),
-        "pub lost = function (1 b: Bit, * c: Bit) -> Bit {\n    loop step(b, n: Bit = c) unbounded {\n        match n {\n            off => b,\n            on => step(c, off),\n        };\n    };\n};\n",
+        "pub lost = function (b: 1 Bit, c: Bit) -> Bit {\n    loop (b: 1 Bit, n: Bit = c) unbounded {\n        match n {\n            .off { b }\n            .on { self(b = c, n = .off) }\n        }\n    }\n};\n",
     );
 
     let (status, out, err) = check(&dir, &[]);
@@ -320,40 +336,36 @@ fn the_same_run_twice_gives_the_same_bytes() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "asserts an erased declared value with a size, and lang.md 2.2 makes it a symbol"]
 fn dump_core_writes_every_definition_of_the_file() {
     let dir = scratch("dump_core");
     write_lib(&dir);
     write(
         &dir.join("main.lus"),
-        "pub flip = function (b: Bit) -> Bit {\n    match b {\n        off => on,\n        on => off,\n    };\n};\npub axiom always: Bit;\npub extern outside: function (b: Bit) -> Bit;\n",
+        "pub flip = 0 function (b: Bit) -> Bit {\n    match b {\n        .off { .on }\n        .on { .off }\n    }\n};\npub extern always: Bit;\npub extern outside: function (b: Bit) -> Bit;\n",
     );
-    let file = dir.join("main.lus").to_string_lossy().into_owned();
-    let root = dir.to_string_lossy().into_owned();
 
-    let (status, out, err) = call(&["dump", "core", "--root", &root, &file]);
+    let (status, out, err) = dump("core", &dir, "main.lus");
     assert_eq!(status, 0, "{err}");
     assert!(err.is_empty(), "{err}");
     snapshot(&snapshot_path("dump_core.txt"), &out);
     // The two that have no body write their type alone, with the word that
-    // declares them. `always` is an axiom of a type with a size, so it is
-    // erased and says so; `flip` matches on an erased value and is a lemma.
-    assert!(out.contains("axiom always erased : Bit\n"), "{out}");
+    // declares them. `always` is a declared value of a type with a size, so
+    // it is erased and says so; `flip` is a `0 function`, erased whatever its
+    // result (`lang.md` 1.2).
+    assert!(out.contains("extern always erased : Bit\n"), "{out}");
     assert!(out.contains("flip erased : "), "{out}");
     assert!(!out.contains("always ="), "{out}");
     assert!(out.contains("extern outside : "), "{out}");
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn dump_core_reports_the_errors_on_standard_error() {
     let dir = scratch("dump_core_error");
     write_lib(&dir);
-    write(&dir.join("main.lus"), "wrong: Unit = on;\n");
-    let file = dir.join("main.lus").to_string_lossy().into_owned();
-    let root = dir.to_string_lossy().into_owned();
+    write(&dir.join("main.lus"), "wrong: Unit = Bit.on;\n");
 
-    let (status, out, err) = call(&["dump", "core", "--root", &root, &file]);
+    let (status, out, err) = dump("core", &dir, "main.lus");
     assert_eq!(status, 1);
     // A definition that failed keeps its declared type and has no body.
     assert!(out.contains("wrong : Unit\n"), "{out}");
@@ -375,22 +387,22 @@ fn dump_core_on_a_file_that_is_not_there_gives_one_line_and_status_two() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn a_definition_nested_twenty_thousand_deep_gives_an_error_and_no_crash() {
     let dir = scratch("check_deep");
     write_lib(&dir);
     // The stack of the run is 1 GiB, so the depth counters of the core and
     // the parser are what stops this, not the machine. Whether the parser's
     // limit of 256 (LUS0007) or the core's of 10,000 (LUS9002) speaks first
-    // is the parser's to decide; what matters is that one of them does.
+    // is the parser's to decide; what matters is that one of them does. A
+    // block groups (`lang.md` 2.1), so the nesting is of blocks.
     let mut text = String::from("deep: Unit = ");
     let depth = 20_000;
     for _ in 0..depth {
-        text.push('(');
+        text.push_str("{ ");
     }
-    text.push_str("unit");
+    text.push_str(".unit");
     for _ in 0..depth {
-        text.push(')');
+        text.push_str(" }");
     }
     text.push_str(";\n");
     write(&dir.join("main.lus"), &text);
@@ -407,16 +419,20 @@ fn a_definition_nested_twenty_thousand_deep_gives_an_error_and_no_crash() {
     );
 }
 
+/// The value of `--root` for the real library.
+fn library_root() -> String {
+    format!("std={}", lus_testkit::repo_root().join("std").display())
+}
+
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn a_run_of_the_real_prelude_and_machine_reports_only_what_it_still_owes() {
-    // `lus check --root std std/prelude.lus std/machine.lus`
+    // `lus check --root std=std std/prelude.lus std/machine.lus`
     // reports nothing: the standard library the checker ships with is itself
     // well-typed, every recursion goes down, and every lemma comes out erased
     // (`lang.md` 1.2). `support::LIBRARY_STILL_REPORTS` is what it would say
     // if any of that stopped holding.
     let root = lus_testkit::repo_root();
-    let library = root.join("std").to_string_lossy().into_owned();
+    let library = library_root();
     let prelude = root.join("std/prelude.lus").to_string_lossy().into_owned();
     let machine = root.join("std/machine.lus").to_string_lossy().into_owned();
     let (status, out, err) = call(&["check", "--root", &library, &prelude, &machine]);
@@ -446,12 +462,11 @@ fn a_run_of_the_real_prelude_and_machine_reports_only_what_it_still_owes() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn dump_core_of_the_prelude_is_the_last_step_of_the_ladder() {
     // The last step of the ladder is the whole prelude, so the command and
     // the suite of `lus_elab` print the same bytes for it.
     let root = lus_testkit::repo_root();
-    let library = root.join("std").to_string_lossy().into_owned();
+    let library = library_root();
     let prelude = root.join("std/prelude.lus").to_string_lossy().into_owned();
     let (status, out, err) = call(&["dump", "core", "--root", &library, &prelude]);
     assert_eq!(status, 0, "{err}");
@@ -465,38 +480,47 @@ fn dump_core_of_the_prelude_is_the_last_step_of_the_ladder() {
 // ---- holes that stay open ---------------------------------------------------
 
 /// A prelude that states `Le`, so that a hole of it is one the checker owes
-/// (`lang.md` section 3). `Le` has to be in the module `prelude` and nowhere
-/// else for the checker to know it by name (`lang.md` 2.11).
+/// (`lang.md` section 3). `Le` has to be in the module `std.prelude` and
+/// nowhere else for the checker to know it by name (`lang.md` 2.11). `Nat`
+/// is declared `* Type`, so a `Nat` runs and a function over it is a runtime
+/// callee.
 const LE_PRELUDE: &str = "\
-pub axiom Nat: Type;
-pub Le = type Le(m: Nat, n: Nat) {
-    pub le_refl: Le(m, m);
+pub extern Nat: * Type;
+pub Le = type (m: Nat, n: Nat) {
+    pub le_refl: Self(m, m),
 };
 ";
 
 /// A file with one hole that arithmetic owes, and one hypothesis in scope.
+/// The proof is a binder of class `0` of a runtime callee, so the call leaves
+/// it out and the checker decides it (`lang.md` 2.3).
 const ONE_HOLE: &str = "\
-pub axiom needs_le: function (* a: Nat, * b: Nat, proof: Le(a, b)) -> Nat;
-pub probe = function (* a: Nat, * b: Nat, known: Le(a, b)) -> Nat {
-    needs_le(a, b, _);
+pub extern needs_le: function (a: Nat, b: Nat, proof: Le(a, b)) -> Nat;
+pub probe = function (a: Nat, b: Nat, known: Le(a, b)) -> Nat {
+    needs_le(a, b)
 };
 ";
 
 /// The same hole with nothing in scope that decides it.
 const NO_HYPOTHESIS: &str = "\
-pub axiom needs_le: function (* a: Nat, * b: Nat, proof: Le(a, b)) -> Nat;
-pub probe = function (* a: Nat, * b: Nat) -> Nat {
-    needs_le(a, b, _);
+pub extern needs_le: function (a: Nat, b: Nat, proof: Le(a, b)) -> Nat;
+pub probe = function (a: Nat, b: Nat) -> Nat {
+    needs_le(a, b)
 };
 ";
 
-/// A directory with that prelude and that file.
-fn with_a_hole(name: &str) -> PathBuf {
+/// Writes that prelude, an empty `machine` and a file.
+fn with_le(name: &str, main: &str) -> PathBuf {
     let dir = scratch(name);
-    write(&dir.join("prelude.lus"), LE_PRELUDE);
-    write(&dir.join("machine.lus"), "");
-    write(&dir.join("main.lus"), ONE_HOLE);
+    write(&dir.join("std/prelude.lus"), LE_PRELUDE);
+    write(&dir.join("std/machine.lus"), "");
+    write(&dir.join("main.lus"), main);
     dir
+}
+
+/// A directory with that prelude and the file with one hole.
+fn with_a_hole(name: &str) -> PathBuf {
+    with_le(name, ONE_HOLE)
 }
 
 /// Runs `check` over a directory with the environment given, and writes the
@@ -504,10 +528,9 @@ fn with_a_hole(name: &str) -> PathBuf {
 /// is passed and never set: one process runs every test of this binary.
 fn check_with(dir: &Path, settings: lus_cli::Settings) -> (u8, String, String) {
     let path = dir.to_string_lossy().into_owned();
-    let args: Vec<String> = ["check", "--root", &path, &path]
-        .iter()
-        .map(|arg| (*arg).to_string())
-        .collect();
+    let mut args = vec!["check".to_string()];
+    args.extend(roots(dir));
+    args.push(path.clone());
     let mut out = Vec::new();
     let mut err = Vec::new();
     let status = lus_cli::run_with(&args, settings, &mut out, &mut err);
@@ -516,7 +539,6 @@ fn check_with(dir: &Path, settings: lus_cli::Settings) -> (u8, String, String) {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn a_hole_the_checker_decides_is_no_error() {
     let dir = with_a_hole("decided_hole");
     let (status, out, err) = check_with(&dir, lus_cli::Settings::default());
@@ -526,14 +548,10 @@ fn a_hole_the_checker_decides_is_no_error() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn a_hole_the_checker_cannot_decide_is_an_error_with_a_counterexample() {
     // Nothing in scope ties `a` to `b`, so the goal has an assignment that
     // breaks it and the error shows it (`lang.md` 3.1).
-    let dir = scratch("undecided_hole");
-    write(&dir.join("prelude.lus"), LE_PRELUDE);
-    write(&dir.join("machine.lus"), "");
-    write(&dir.join("main.lus"), NO_HYPOTHESIS);
+    let dir = with_le("undecided_hole", NO_HYPOTHESIS);
     let (status, out, err) = check_with(&dir, lus_cli::Settings::default());
     assert_eq!(status, 1, "{out}{err}");
     assert!(out.contains("error[LUS3001]"), "{out}");
@@ -545,12 +563,9 @@ fn a_hole_the_checker_cannot_decide_is_an_error_with_a_counterexample() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn dump_holes_says_that_a_decided_hole_is_decided() {
     let dir = with_a_hole("decided_hole_dump");
-    let file = dir.join("main.lus").to_string_lossy().into_owned();
-    let root = dir.to_string_lossy().into_owned();
-    let (status, out, err) = call(&["dump", "holes", "--root", &root, &file]);
+    let (status, out, err) = dump("holes", &dir, "main.lus");
     assert_eq!(status, 0, "{err}");
     assert!(out.contains("  goal Le(a, b)"), "{out}");
     assert!(out.contains("  hypothesis known: Le(a, b)"), "{out}");
@@ -558,13 +573,11 @@ fn dump_holes_says_that_a_decided_hole_is_decided() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn dump_holes_writes_every_hole_of_the_file() {
     let dir = with_a_hole("dump_holes");
-    let file = dir.join("main.lus").to_string_lossy().into_owned();
     let root = dir.to_string_lossy().into_owned();
 
-    let (status, out, err) = call(&["dump", "holes", "--root", &root, &file]);
+    let (status, out, err) = dump("holes", &dir, "main.lus");
     assert_eq!(status, 0, "{err}");
     assert!(err.is_empty(), "{err}");
     let out = out.replace(&format!("{root}/"), "");
@@ -572,20 +585,13 @@ fn dump_holes_writes_every_hole_of_the_file() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn dump_holes_of_a_file_with_no_hole_writes_nothing() {
-    let dir = scratch("dump_holes_none");
-    write(&dir.join("prelude.lus"), LE_PRELUDE);
-    write(&dir.join("machine.lus"), "");
-    write(&dir.join("main.lus"), "pub axiom n: Nat;\n");
-    let file = dir.join("main.lus").to_string_lossy().into_owned();
-    let root = dir.to_string_lossy().into_owned();
+    let dir = with_le("dump_holes_none", "pub extern n: Nat;\n");
 
-    let (status, out, err) = call(&["dump", "holes", "--root", &root, &file]);
+    let (status, out, err) = dump("holes", &dir, "main.lus");
     assert_eq!(status, 0, "{err}");
     assert!(out.is_empty(), "{out}");
 }
-
 #[test]
 fn dump_holes_gives_the_same_bytes_twice() {
     let dir = with_a_hole("dump_holes_twice");
@@ -596,10 +602,10 @@ fn dump_holes_gives_the_same_bytes_twice() {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "asserts no hole at all, and the library has holes the checker decides (lang.md 3.1)"]
 fn the_real_prelude_and_machine_leave_no_hole_open() {
     let root = lus_testkit::repo_root();
-    let library = root.join("std").to_string_lossy().into_owned();
+    let library = library_root();
     for name in ["std/prelude.lus", "std/machine.lus"] {
         let file = root.join(name).to_string_lossy().into_owned();
         let (status, out, err) = call(&["dump", "holes", "--root", &library, &file]);
@@ -616,227 +622,237 @@ fn check_on_the_library(name: &str, text: &str) -> (u8, String, String) {
     let dir = scratch(name);
     let file = dir.join("main.lus");
     write(&file, text);
-    let library = lus_testkit::repo_root()
-        .join("std")
-        .to_string_lossy()
-        .into_owned();
+    let library = library_root();
     let file = file.to_string_lossy().into_owned();
     let (status, out, err) = call(&["check", "--root", &library, &file]);
     let (_, dump, _) = call(&["dump", "core", "--root", &library, &file]);
     (status, format!("{out}{err}"), dump)
 }
 
-/// A type with two constructors and a function that consumes one of its
-/// values, so that a use of it is one use at `1` (`lang.md` 1.1).
+/// A resource with two constructors and a function that consumes one of its
+/// values, so that a use of it is one use at `1` (`lang.md` 1.1 and 2.4).
+/// `make` takes its input from its caller, so that a call of it computes
+/// something at runtime (`lang.md` 2.15).
 const FLAG: &str = "\
-import effects (World, puts, abort);
-Flag = type { up; down; };
-make = function (* n: u64) -> Flag {
+(Host, puts, abort) = std.effects;
+Flag = 1 type { up, down };
+make = function (n: u64) -> Flag {
     match n == 3 {
-        yes(_) => up,
-        no(_) => down,
-    };
+        .Yes { .up }
+        .No { .down }
+    }
 };
-spend = function (1 world: World, 1 flag: Flag) -> World {
+spend = function (host: ref Host, flag: Flag) {
     match flag {
-        up => puts(world, \"up\"),
-        down => puts(world, \"down\"),
-    };
+        .up { puts(ref host, text = \"up\"); }
+        .down { puts(ref host, text = \"down\"); }
+    }
 };
 ";
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "waits for lends (lang.md 4.6)"]
 fn a_value_read_only_on_the_branch_that_never_returns_is_many() {
-    // `flag` is read once on the `no` path, which ends in `abort`, and not
-    // on the `yes` path, which returns. What a branch that never returns reads
+    // `flag` is read once on the `.No` path, which ends in `abort`, and not
+    // on the `.Yes` path, which returns. What a branch that never returns reads
     // is a use on its path (`lang.md` 2.6), so the paths disagree and the
     // binding is `*` (`lang.md` 1.2), not `0`.
     let text = format!(
-        "{FLAG}main = function (1 world: World) -> World {{
-    flag = make(3);
-    yes(_) = 1 < 2 else {{
-        no(_) => match abort(spend(world, flag), 1) {{}},
+        "{FLAG}run = function (host: ref Host, n: u64) {{
+    flag = make(n);
+    .Yes = 1 < n else {{
+        .No {{
+            spend(ref host, flag);
+            match abort(ref host, status = 1) {{ }}
+        }}
     }};
-    world;
 }};
 "
     );
     let (status, out, dump) = check_on_the_library("never_returns_read_only_there", &text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("flag: * Flag = make(3)"), "{dump}");
+    assert!(dump.contains("flag: * Flag = make(n)"), "{dump}");
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "waits for lends (lang.md 4.6)"]
 fn a_value_read_once_on_each_path_is_one() {
     // Once on the path that returns and once on the one that ends in
     // `abort`: exactly one use on every path is `1` (`lang.md` 1.2).
     let text = format!(
-        "{FLAG}main = function (1 world: World) -> World {{
-    flag = make(3);
-    yes(_) = 1 < 2 else {{
-        no(_) => match abort(spend(world, flag), 1) {{}},
+        "{FLAG}run = function (host: ref Host, n: u64) {{
+    flag = make(n);
+    .Yes = 1 < n else {{
+        .No {{
+            spend(ref host, flag);
+            match abort(ref host, status = 1) {{ }}
+        }}
     }};
-    spend(world, flag);
+    spend(ref host, flag);
 }};
 "
     );
     let (status, out, dump) = check_on_the_library("never_returns_read_on_both", &text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("flag: 1 Flag = make(3)"), "{dump}");
+    assert!(dump.contains("flag: 1 Flag = make(n)"), "{dump}");
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "waits for lends (lang.md 4.6)"]
 fn a_value_the_branch_that_never_returns_leaves_unused_stays_one() {
-    // The `no` path ends in `abort` and does not read `flag`: that is the one
+    // The `.No` path ends in `abort` and does not read `flag`: that is the one
     // thing such a branch is excused (`lang.md` 2.6), so the join is the
-    // `yes` path alone, and `flag` is `1`. This is the shape of
-    // `some(v) = found else { none => match abort(world, 1) {} };`.
+    // `.Yes` path alone, and `flag` is `1`. This is the shape of
+    // `.Some(value = cell) = found else { .None { match abort(ref host, status = 1) { } } };`.
     let text = format!(
-        "{FLAG}main = function (1 world: World) -> World {{
-    flag = make(3);
-    yes(_) = 1 < 2 else {{
-        no(_) => match abort(world, 1) {{}},
+        "{FLAG}run = function (host: ref Host, n: u64) {{
+    flag = make(n);
+    .Yes = 1 < n else {{
+        .No {{ match abort(ref host, status = 1) {{ }} }}
     }};
-    spend(world, flag);
+    spend(ref host, flag);
 }};
 "
     );
     let (status, out, dump) = check_on_the_library("never_returns_leaves_unused", &text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("flag: 1 Flag = make(3)"), "{dump}");
+    assert!(dump.contains("flag: 1 Flag = make(n)"), "{dump}");
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "waits for lends (lang.md 4.6)"]
 fn a_tuple_taken_apart_on_the_way_to_abort_is_one() {
     // Each destructuring binding is a `match` whose one branch is the rest of
-    // the block (`lang.md` 2.7), and here the rest ends in `abort`. The tuple
-    // is taken apart once on that path, so its binding is `1` and its value
-    // is computed: `push` really runs.
+    // the block (`lang.md` 2.7), and here the rest ends in `abort`. The value
+    // `vec.new` gives is taken apart once on that path, so its binding is `1`
+    // and its value is computed: `push` really runs.
     let text = "\
-import effects (World, puts, open_heap, abort);
-import vec (Vec);
+(Host, puts, open_heap, abort) = std.effects;
+vec = std.vec;
 
-main = function (1 world: World) -> World {
-    (world, heap) = open_heap(world);
-    (heap, made) = vec.new(heap, 4, T: u64);
-    some(vector) = made else {
-        none => match abort(puts(world, \"out of memory\"), 1) {},
+main = function (host: ref Host) {
+    heap = open_heap(ref host);
+    .Some(value = vector) = vec.new(state = mut heap, cap = 4, T = u64) else {
+        .None {
+            puts(ref host, text = \"out of memory\");
+            match abort(ref host, status = 1) { }
+        }
     };
-    (heap, pushed) = vec.push(heap, vector, 7);
-    ok(vector) = pushed else {
-        error((vector, item, same)) => match abort(puts(world, \"full\"), 1) {},
+    .Yes(proof = room) = vec.grow(state = mut heap, mut vector) else {
+        .No {
+            puts(ref host, text = \"full\");
+            match abort(ref host, status = 1) { }
+        }
     };
-    (count, count_ok, vector) = vec.size(vector);
-    world = match count == 1 {
-        yes(_) => puts(world, \"one\"),
-        no(_) => puts(world, \"not one\"),
+    vec.push(mut vector, item = 7);
+    (count, same) = vec.size(ref vector);
+    match count == 1 {
+        .Yes { puts(ref host, text = \"one\"); }
+        .No { puts(ref host, text = \"not one\"); }
     };
-    match abort(world, 0) {};
+    match abort(ref host, status = 0) { }
 };
 ";
     let (status, out, dump) = check_on_the_library("never_returns_push", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(
-        dump.contains("_'2: 1 tuple (1 heap: Heap, 1 pushed: Pushed("),
-        "{dump}"
-    );
-    assert!(!dump.contains(": 0 tuple"), "{dump}");
+    assert!(dump.contains(": 1 Option(Vec("), "{dump}");
+    assert!(!dump.contains(": 0 Option(Vec("), "{dump}");
 }
 
 // ---- the fields a pattern binds ------------------------------------------------
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn a_payload_read_in_a_copyable_position_makes_its_binding_many() {
-    // `x` is a binding with no mark yet, so the field `some(v)` binds is a
-    // path of it (`lang.md` 2.6). `==` reads `v` in a `*` position, which is
-    // more than once, so `x` is `*` and `v` is bound at `1` times `*`.
+    // `x` is a binding, so the field `.Some(value = v)` binds is a path of it
+    // (`lang.md` 2.6). `==` reads `v` in a `*` position, which is more than
+    // once, and `x` is an `Option(u64)`, of class `*`, so that is allowed.
+    // `x` holds the input, so the `match` computes something at runtime
+    // (`lang.md` 2.15).
     let text = "\
-check = function (* n: u64) -> u64 {
-    x: Option(u64) = some(3);
+check = function (n: u64) -> u64 {
+    x: Option(u64) = .Some(value = n);
     match x {
-        some(v) => match v == 3 {
-            yes(_) => 1,
-            no(_) => n,
-        },
-        none => 0,
-    };
+        .Some(value = v) {
+            match v == 3 {
+                .Yes { 1 }
+                .No { n }
+            }
+        }
+        .None { 0 }
+    }
 };
 ";
     let (status, out, dump) = check_on_the_library("pattern_payload_compared", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("x: * Option(u64) = some(u64, 3)"), "{dump}");
+    assert!(dump.contains("x: * Option(u64) = Some(u64, n)"), "{dump}");
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
 fn a_payload_that_a_pattern_drops_makes_its_binding_many() {
-    // `_` drops the `1` payload, which is a field left unused: the binding is
-    // `*`, and at `*` the payload may be dropped (`lang.md` 2.6).
+    // `.Some` leaves the payload out, which is a field left unused: it stays
+    // in `x`, and `x` is `*`, so it may be dropped (`lang.md` 2.6).
     let text = "\
-check = function (* n: u64) -> u64 {
-    x: Option(u64) = some(n);
+check = function (n: u64) -> u64 {
+    x: Option(u64) = .Some(value = n);
     match x {
-        some(_) => 1,
-        none => 0,
-    };
+        .Some { 1 }
+        .None { 0 }
+    }
 };
 ";
     let (status, out, dump) = check_on_the_library("pattern_payload_dropped", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("x: * Option(u64) = some(u64, n)"), "{dump}");
+    assert!(dump.contains("x: * Option(u64) = Some(u64, n)"), "{dump}");
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "waits for lends (lang.md 4.6)"]
 fn a_field_used_once_in_every_branch_leaves_its_binding_one() {
-    // The payload is consumed once in `some`, and `none` has no field: taking
+    // The payload is consumed once in `.Some`, and `.None` has no field: taking
     // the value apart is its one use there. So the binding is `1`
     // (`lang.md` 2.6).
     let text = format!(
-        "{FLAG}pick = function (* n: u64) -> Option(Flag) {{
-    some(make(n));
+        "{FLAG}pick = function (n: u64) -> Option(Flag) {{
+    .Some(value = make(n))
 }};
-main = function (1 world: World) -> World {{
-    held = pick(3);
+run = function (host: ref Host, n: u64) {{
+    held = pick(n);
     match held {{
-        some(flag) => spend(world, flag),
-        none => world,
-    }};
+        .Some(value = flag) {{ spend(ref host, flag); }}
+        .None {{ }}
+    }}
 }};
 "
     );
     let (status, out, dump) = check_on_the_library("pattern_field_once", &text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("held: 1 Option(Flag) = pick(3)"), "{dump}");
+    assert!(dump.contains("held: 1 Option(Flag) = pick(n)"), "{dump}");
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "asserts that a `*` field of a `1` value is `1`, and lang.md 2.4 makes it copyable"]
 fn a_payload_of_an_owned_parameter_read_twice_is_refused_at_the_field() {
-    // A parameter has its mark, so it is taken apart at `1` and the payload
-    // arrives at `1` (`lang.md` 2.6). `==` reads it in a `*` position, and the
-    // error stands on the field.
+    // A parameter of type `1 Option(u64)` is taken apart at `1` and the
+    // payload arrives at `1` (`lang.md` 2.4 and 2.6). `==` reads it in a `*`
+    // position, and the error stands on the field.
     let text = "\
-check = function (1 x: Option(u64)) -> u64 {
+check = function (x: 1 Option(u64)) -> u64 {
     match x {
-        some(v) => match v == 3 {
-            yes(_) => 1,
-            no(_) => 0,
-        },
-        none => 0,
-    };
+        .Some(value = v) {
+            match v == 3 {
+                .Yes { 1 }
+                .No { 0 }
+            }
+        }
+        .None { 0 }
+    }
 };
 ";
     let (status, out, _) = check_on_the_library("pattern_parameter_payload", text);
@@ -845,89 +861,91 @@ check = function (1 x: Option(u64)) -> u64 {
         out.contains("`v` is used more than once, and its binder says `1`"),
         "{out}"
     );
-    assert!(out.contains("main.lus:3:26"), "{out}");
+    assert!(out.contains("main.lus:4:19"), "{out}");
     assert!(out.ends_with("1 error\n"), "{out}");
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "asserts a mark inferred from the uses, and lang.md 1.2 infers none"]
 fn a_tuple_field_used_twice_makes_the_binding_many() {
-    // `(a, b) = pair(4)` takes apart a binding with no name and no mark yet
+    // `(a, b) = pair(n = 4)` takes apart a binding with no name and no mark yet
     // (`lang.md` 2.6 and 2.7). `a` is read twice, so that binding is `*`;
     // `b` is used once on each path.
     let text = "\
-pair = function (* n: u64) -> tuple (1 a: u64, 1 b: u64) {
-    (n, n);
+pair = function (n: u64) -> (a: 1 u64, b: 1 u64) {
+    (a = n, b = n)
 };
-keep = function (1 value: u64) -> u64 {
-    value;
+keep = function (value: 1 u64) -> u64 {
+    value
 };
-check = function (* n: u64) -> u64 {
-    (a, b) = pair(4);
+check = function (n: u64) -> u64 {
+    (a, b) = pair(n);
     match a == a {
-        yes(_) => keep(b),
-        no(_) => keep(b),
-    };
+        .Yes { keep(value = b) }
+        .No { keep(value = b) }
+    }
 };
-once = function (* n: u64) -> tuple (1 a: u64, 1 b: u64) {
-    (a, b) = pair(5);
-    (keep(a), keep(b));
+once = function (n: u64) -> (a: 1 u64, b: 1 u64) {
+    (a, b) = pair(n);
+    (a = keep(value = a), b = keep(value = b))
 };
 ";
     let (status, out, dump) = check_on_the_library("pattern_tuple_field_twice", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
     assert!(
-        dump.contains(": * tuple (1 a: u64, 1 b: u64) = pair(4)"),
+        dump.contains(": * (a: 1 u64, b: 1 u64) = pair(n)"),
         "{dump}"
     );
     assert!(
-        dump.contains(": 1 tuple (1 a: u64, 1 b: u64) = pair(5)"),
+        dump.contains(": 1 (a: 1 u64, b: 1 u64) = pair(n)"),
         "{dump}"
     );
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "asserts a mark inferred from the uses, and lang.md 1.2 infers none"]
 fn a_nested_pattern_reaches_the_binding_through_its_inner_match() {
-    // `some((index, _))` is a `match` on the payload inside the branch of
-    // `some` (`lang.md` 2.6). The payload is a field of `found`, so its own
-    // fields are paths of `found` too: `index` read twice makes `found` `*`,
-    // and read once leaves `kept` at `1`.
+    // `.Some(value = (index))` is a `match` on the payload inside the branch
+    // of `.Some` (`lang.md` 2.6). The payload is a field of `found`, so its
+    // own fields are paths of `found` too: `index` read twice makes `found`
+    // `*`, and read once leaves `kept` at `1`.
     let text = "\
-make = function (* n: u64) -> Option(tuple (1 index: u64, * other: u64)) {
-    some((n, n));
+make = function (n: u64) -> Option((index: 1 u64, other: u64)) {
+    .Some(value = (index = n, other = n))
 };
-keep = function (1 value: u64) -> u64 {
-    value;
+keep = function (value: 1 u64) -> u64 {
+    value
 };
-twice = function (* n: u64) -> u64 {
+twice = function (n: u64) -> u64 {
     found = make(n);
     match found {
-        some((index, _)) => match index == index {
-            yes(_) => 1,
-            no(_) => 0,
-        },
-        none => 0,
-    };
+        .Some(value = (index = index)) {
+            match index == index {
+                .Yes { 1 }
+                .No { 0 }
+            }
+        }
+        .None { 0 }
+    }
 };
-once = function (* n: u64) -> u64 {
+once = function (n: u64) -> u64 {
     kept = make(n);
     match kept {
-        some((index, _)) => keep(index),
-        none => 0,
-    };
+        .Some(value = (index = index)) { keep(value = index) }
+        .None { 0 }
+    }
 };
 ";
     let (status, out, dump) = check_on_the_library("pattern_nested", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
     assert!(
-        dump.contains("found: * Option(tuple (1 index: u64, * other: u64)) = make(n)"),
+        dump.contains("found: * Option((index: 1 u64, other: u64)) = make(n)"),
         "{dump}"
     );
     assert!(
-        dump.contains("kept: 1 Option(tuple (1 index: u64, * other: u64)) = make(n)"),
+        dump.contains("kept: 1 Option((index: 1 u64, other: u64)) = make(n)"),
         "{dump}"
     );
 }
@@ -961,22 +979,22 @@ count = function (* n: u64) -> u64 {
 }
 
 #[test]
-#[ignore = "waits for the build of a whole program"]
+#[ignore = "waits for lends (lang.md 4.6)"]
 fn an_owned_name_inside_a_binding_a_dropped_field_made_many_names_both() {
-    // `some(_)` drops the payload, so `held` is `*` (`lang.md` 2.6), and its
-    // value is then needed many times: the owned `flag` inside it fails. The
-    // error names the binding and the `match` that dropped the field
+    // `.Some` leaves the payload out, so `held` is `*` (`lang.md` 2.6), and
+    // its value is then needed many times: the owned `flag` inside it fails.
+    // The error names the binding and the `match` that dropped the field
     // (`lang.md` 1.2).
     let text = format!(
-        "{FLAG}wrap = function (1 flag: Flag) -> Option(Flag) {{
-    some(flag);
+        "{FLAG}wrap = function (flag: Flag) -> Option(Flag) {{
+    .Some(value = flag)
 }};
-bad = function (1 world: World, 1 flag: Flag) -> World {{
+bad = function (host: ref Host, flag: Flag) {{
     held = wrap(flag);
     match held {{
-        some(_) => world,
-        none => world,
-    }};
+        .Some {{ }}
+        .None {{ }}
+    }}
 }};
 "
     );
