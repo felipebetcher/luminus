@@ -38,12 +38,16 @@ the low-level side wins. A proof feature is welcome only if it erases to zero.
 
 - Keep `lang.md` and the `.lus` files in sync. A syntax or rule change updates
   both.
-- Prove every lemma. `extern` and `axiom` are the only trust boundary, so never
-  add one to skip a proof.
+- Prove every lemma. `extern` is the only trust boundary, so never add one to
+  skip a proof.
 - A design decision is a rule in `lang.md` and an entry in the same section of
   `rationale.md`: the decision, then the reason and what was rejected. Both are
   edited in place when a rule changes. What is decided and not written yet is
   listed in the round's README.
+- A design decision is for the whole language, not for the code that exists
+  today. `std/` and `examples/` are evidence, never the whole argument.
+  Reason from every use the language will have, in every scenario, before
+  reading a count off the library.
 - Write in English, in plain short sentences, like `lang.md`.
 - Commits follow Conventional Commits: `docs(lang): ...`, `feat(std): ...`.
 - The code, its comments, its tests and fixtures, and every commit message
