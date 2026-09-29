@@ -482,6 +482,11 @@ pub fn bind_rebinds(
     let locals = ctx.locals_len();
     let mut made = Vec::with_capacity(rebinds.len());
     for rebind in rebinds {
+        if let Some(path) = &rebind.place {
+            for reset in arrays_to_rebind(ctx, path)? {
+                made.push(rebind_whole(ctx, &reset, origin)?);
+            }
+        }
         let ty = ctx.quote(&rebind.ty)?;
         let value = ctx.quote(&rebind.value)?;
         let twin_of = match &rebind.place {
@@ -522,6 +527,169 @@ pub fn bind_rebinds(
         term = ctx.add(Term::Let(id), origin);
     }
     Ok(term)
+}
+
+/// The arrays whose twin is bound again, whole, before a twin keyed under
+/// an index of theirs: a twin of `x[i]` stands beside a live twin of `x[j]`
+/// only where `i` and `j` are decided apart, and otherwise the two may be
+/// one cell (`lang.md` 2.10). A newer twin of the whole array ends every
+/// twin under it, so the new one stands alone.
+fn arrays_to_rebind(ctx: &mut Ctx, path: &PlacePath) -> Elab<Vec<PlacePath>> {
+    let mut found = Vec::new();
+    for (at, step) in path.steps.iter().enumerate() {
+        let Step::Index(index, _) = step else {
+            continue;
+        };
+        let array = PlacePath {
+            head: path.head,
+            steps: path.steps.get(..at).unwrap_or_default().to_vec(),
+        };
+        let key = place_value(&array);
+        let key = ctx.env().resolved(&key).unwrap_or(key);
+        let here = PlaceValue::Index(Rc::new(key.clone()), index.clone());
+        let mut apart = true;
+        for other in live_indices(ctx, &key) {
+            // The same cell is one twin, which the new one replaces.
+            let there = PlaceValue::Index(Rc::new(key.clone()), other.clone());
+            if here.same_cell(&there) {
+                continue;
+            }
+            if !decided_apart(ctx, index, &other)? {
+                apart = false;
+                break;
+            }
+        }
+        if !apart {
+            found.push(array);
+        }
+    }
+    Ok(found)
+}
+
+/// The indices of the twins in scope keyed under an index of the array,
+/// innermost first, up to a twin of the array itself, which ends them.
+fn live_indices(ctx: &Ctx, array: &PlaceValue) -> Vec<Value> {
+    let mut found = Vec::new();
+    for local in ctx.locals().iter().rev() {
+        let Some(of) = &local.twin_of else {
+            continue;
+        };
+        if of.same_cell(array) || of.is_under(array) || of.is_unknown() {
+            break;
+        }
+        let mut current = of;
+        loop {
+            current = match current {
+                PlaceValue::Val(inner) | PlaceValue::Proj(inner, ..) => inner,
+                PlaceValue::Index(inner, index) => {
+                    if inner.same_cell(array) {
+                        found.push(index.clone());
+                    }
+                    inner
+                }
+                PlaceValue::Cell(_)
+                | PlaceValue::Abstract(_)
+                | PlaceValue::Term(_)
+                | PlaceValue::Static => break,
+            };
+        }
+    }
+    found
+}
+
+/// Whether two indices of one array are decided apart where the new twin
+/// is made: two numbers that differ, or a proof in scope of
+/// `Not(Eq(Nat, i, j))` either way round, each index as a `u64` or as its
+/// `nat`.
+fn decided_apart(ctx: &mut Ctx, one: &Value, other: &Value) -> Elab<bool> {
+    if let (Some(a), Some(b)) = (closed(ctx, one)?, closed(ctx, other)?) {
+        return Ok(a != b);
+    }
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(eq), Some(not)) = (builtins.eq, builtins.not) else {
+        return Ok(false);
+    };
+    let u64_ty = u64_type(ctx)?;
+    let forms = |ctx: &mut Ctx, value: &Value| -> Elab<Vec<Value>> {
+        Ok(vec![value.clone(), nat_of(ctx, value, &u64_ty)?])
+    };
+    let firsts = forms(ctx, one)?;
+    let seconds = forms(ctx, other)?;
+    let nat_ty = nat_type(ctx)?;
+    let types: Vec<Value> = ctx.locals().iter().map(|local| local.ty.clone()).collect();
+    for left in &firsts {
+        for right in &seconds {
+            for (a, b) in [(left, right), (right, left)] {
+                let equal =
+                    Value::TypeCon(eq, Args::from(vec![nat_ty.clone(), a.clone(), b.clone()]));
+                let goal = apply(ctx, not, &[equal])?;
+                for ty in &types {
+                    if converts(ctx, ty, &goal)? {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// The number an index is, when it is closed.
+fn closed(ctx: &mut Ctx, value: &Value) -> Elab<Option<lus_core::nat::BigUint>> {
+    Ok(match ctx.force(value)? {
+        Value::U64(number) => Some(lus_core::nat::BigUint::from(number)),
+        Value::Nat(number) => Some(number),
+        _ => None,
+    })
+}
+
+/// Whether two types convert, with nothing solved.
+fn converts(ctx: &mut Ctx, one: &Value, other: &Value) -> Elab<bool> {
+    use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
+    let at = ConvAt {
+        depth: ctx.depth(),
+        mode: ConvMode::Full,
+        origin: Origin::CHECKER,
+    };
+    let (cx, levels) = ctx.core_mut();
+    Ok(convert(cx, levels, at, one, other, &mut NoSolving)?.is_equal())
+}
+
+/// The twin of the whole array bound again to what it holds now, so that
+/// no twin under it stays live; the name, the type, the place and the
+/// value of the erased `Let` it is.
+fn rebind_whole(
+    ctx: &mut Ctx,
+    array: &PlacePath,
+    origin: Origin,
+) -> Elab<(Name, TermId, Option<Place>, TermId)> {
+    let key = place_value(array);
+    let Some((level, value)) = ctx
+        .env()
+        .twin_at(&key)
+        .map(|(level, value)| (level, value.clone()))
+    else {
+        return Err(ElabError::not_built_yet(
+            ctx.loc(origin),
+            "a twin under an index that is not decided apart from another, of an array with no twin",
+        ));
+    };
+    let ty = ctx
+        .locals()
+        .iter()
+        .find(|local| local.level == level)
+        .map(|local| local.ty.clone())
+        .ok_or(ElabError::Core(CoreError::BadId))?;
+    let ty_term = ctx.quote(&ty)?;
+    let value_term = ctx.quote(&value)?;
+    let id = array.place(ctx)?;
+    let place = ctx
+        .cx()
+        .store()
+        .place(id)
+        .ok_or(ElabError::Core(CoreError::BadId))?;
+    ctx.push_twin(HIDDEN, ty, Some(value), place)?;
+    Ok((HIDDEN, ty_term, Some(place), value_term))
 }
 
 /// True for a memory operation that evaluation leaves stuck, such as a

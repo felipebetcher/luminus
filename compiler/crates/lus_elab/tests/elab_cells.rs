@@ -536,3 +536,113 @@ fn a_pointer_to_an_array_is_a_parameter() {
         with_memory("pub f = function (p: Ptr(Array(u64, 4))) -> Ptr(Array(u64, 4)) { p };\n");
     assert_eq!(messages(&out), Vec::new());
 }
+
+// ---- a lambda body ------------------------------------------------------------
+
+#[test]
+fn a_change_of_a_cell_in_a_lambda_body_stays_in_it() {
+    let out = with_memory(
+        "pub extern later: function (k: function () -> u64) -> u64;\n\
+         pub f = function () -> u64 {\n\
+         buf: Array(u64, 2) = [1, 2];\n\
+         n = later(k = function () { own: Array(u64, 1) = [3]; mut own[0] = 5; 7 });\n\
+         buf[0]\n\
+         };\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+    let read_after = with_memory(
+        "pub extern later: function (k: function () -> u64) -> u64;\n\
+         pub f = function () -> u64 {\n\
+         buf: Array(u64, 2) = [1, 2];\n\
+         n = later(k = function () { mut buf[0] = 5; 7 });\n\
+         buf[0]\n\
+         };\n",
+    );
+    assert_eq!(codes_of(&read_after), vec!["LUS9001".to_string()]);
+}
+
+#[test]
+fn a_move_in_a_lambda_body_is_no_twin_after_the_lambda() {
+    // The lambda may run later, many times or never: the cell after it is
+    // not the one its body left.
+    let out = with_memory(
+        "pub extern consume: function (h: Held) -> u64;\n\
+         pub extern later: function (k: function () -> u64) -> u64;\n\
+         pub f = function (q: Ptr(Held)) -> Ptr(Held) {\n\
+         n = later(k = function () { consume(h = q.deref) });\n\
+         gone: Eq(q.deref, .Uninit) = .Refl;\n\
+         q\n\
+         };\n",
+    );
+    let found = messages(&out);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "LUS9001");
+    assert!(
+        found[0]
+            .1
+            .contains("a change in a branch that reaches the block"),
+        "{found:?}"
+    );
+}
+
+// ---- the bound of any index -----------------------------------------------------
+
+#[test]
+fn an_index_that_is_a_path_is_bound_before_its_statement() {
+    // The index runs once, in front of the statement, and its bound stands
+    // there with it, where the core asks for it.
+    let out = with_memory(
+        "pub f = function (r: Node, small: Lt(nat(r.item), 2)) -> u64 {\n\
+         buf: Array(u64, 2) = [1, 2];\n\
+         got = buf[r.item];\n\
+         got\n\
+         };\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+    let dump = defined(&out, "f");
+    let hidden = dump.find("_: u64 = r.item").unwrap_or(usize::MAX);
+    let read = dump.find("got: u64 = buf[").unwrap_or(0);
+    assert!(hidden < read, "{dump}");
+}
+
+#[test]
+fn an_index_that_is_a_path_with_no_bound_is_refused() {
+    let out = with_memory(
+        "pub f = function (r: Node) -> u64 {\n\
+         buf: Array(u64, 2) = [1, 2];\n\
+         got = buf[r.item];\n\
+         got\n\
+         };\n",
+    );
+    assert_ne!(messages(&out), Vec::new());
+}
+
+// ---- twins under an index -------------------------------------------------------
+
+/// A function that writes the pointees of two cells of an array of
+/// pointers, and states what the first holds after the second write.
+fn two_pointees(apart: &str) -> String {
+    format!(
+        "pub f = function (p: Array(Ptr(u64), 2), i: u64, j: u64,\n\
+         si: Lt(nat(i), 2), sj: Lt(nat(j), 2){apart}) -> Array(Ptr(u64), 2) {{\n\
+         mut p[i].deref = 5;\n\
+         mut p[j].deref = 6;\n\
+         kept: Eq(p[i].deref, .Init(5)) = .Refl;\n\
+         p\n\
+         }};\n"
+    )
+}
+
+#[test]
+fn a_twin_under_an_index_decided_apart_stands_beside_the_other() {
+    let out = with_memory(&two_pointees(", apart: Not(Eq(nat(i), nat(j)))"));
+    assert_eq!(messages(&out), Vec::new());
+}
+
+#[test]
+fn a_twin_under_an_index_not_decided_apart_ends_the_other() {
+    // `i` and `j` may be one cell, so the write through `p[j]` leaves
+    // nothing known of `p[i]`: the array's twin is bound again first.
+    let out = with_memory(&two_pointees(""));
+    assert_eq!(codes_of(&out), vec!["LUS2001".to_string()]);
+}

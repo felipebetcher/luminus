@@ -196,6 +196,8 @@ pub struct Local {
     /// True for a parameter that is a key (`lang.md` 2.15): closed, though
     /// it is a variable.
     pub key: bool,
+    /// The cell this local is the twin of, when it is one (`lang.md` 2.10).
+    pub twin_of: Option<lus_core::value::PlaceValue>,
     /// The environment as it was before this local. Leaving a scope puts it
     /// back, which costs one pointer copy.
     env_before: Env,
@@ -980,6 +982,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::Bound,
             anonymous: None,
             key: false,
+            twin_of: None,
             env_before: self.env.clone(),
         });
         level
@@ -1004,6 +1007,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::Defined(value),
             anonymous: None,
             key: false,
+            twin_of: None,
             env_before: self.env.clone(),
         });
         level
@@ -1027,6 +1031,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::SelfFunction(what),
             anonymous: None,
             key: false,
+            twin_of: None,
             env_before: self.env.clone(),
         });
         level
@@ -1052,6 +1057,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::SelfLoop(data),
             anonymous: None,
             key: false,
+            twin_of: None,
             env_before: self.env.clone(),
         });
         level
@@ -1070,6 +1076,7 @@ impl<'s> Ctx<'s> {
             kind: LocalKind::FromModule(target),
             anonymous: None,
             key: false,
+            twin_of: None,
             env_before: self.env.clone(),
         });
     }
@@ -1100,6 +1107,10 @@ impl<'s> Ctx<'s> {
             None => self.push_bound(None, name, ty, Some(Mark::Erased)),
         };
         let content = value.unwrap_or_else(|| Value::var(level));
+        let place = env_before.resolved(&place).unwrap_or(place);
+        if let Some(local) = self.locals.last_mut() {
+            local.twin_of = Some(place.clone());
+        }
         self.env = env_before.push_twin(content, place);
         Ok(level)
     }

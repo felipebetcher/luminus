@@ -343,6 +343,9 @@ pub fn erased_read(ctx: &mut Ctx, path: &PlacePath, origin: Origin) -> Elab<Term
 /// `u64` or a `Nat` in an erased position (`lang.md` 2.10).
 fn index_of(ctx: &mut Ctx, index: ExprId) -> Elab<(TermId, Value)> {
     let u64_ty = crate::twins::u64_type(ctx)?;
+    if let Some(found) = hidden_index(ctx, index)? {
+        return Ok((found, u64_ty));
+    }
     if ctx.position() == Position::Runtime || matches!(ctx.expr(index), Expr::Number(_)) {
         let term = crate::expr::check(ctx, index, &u64_ty)?;
         return Ok((term, u64_ty));
@@ -427,6 +430,13 @@ fn bind_bounds(
     let Some((&first, rest)) = found.split_first() else {
         return body(ctx);
     };
+    if let Some(index) = index_to_hide(ctx, first)
+        && let Some(hidden) = hide_index(ctx, index)?
+    {
+        return hidden.bind(ctx, index, origin, &mut |ctx| {
+            bind_bounds(ctx, found, origin, body)
+        });
+    }
     // Whatever cannot be resolved here is reported by the statement itself,
     // where it is elaborated for good.
     let before = ctx.rebinds_len();
@@ -447,12 +457,7 @@ fn bound_of(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<crate::twins::Rebind>> {
     let Expr::Index { base, index } = ctx.expr(expr) else {
         return Ok(None);
     };
-    let plain = match ctx.expr(index) {
-        Expr::Name(_) | Expr::Number(_) => true,
-        Expr::Binary { .. } => ctx.operator(index).is_some(),
-        _ => false,
-    };
-    if !plain {
+    if !is_plain(ctx, index) {
         return Ok(None);
     }
     let Some(found) = resolve(ctx, base)? else {
@@ -482,6 +487,108 @@ fn bound_of(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<crate::twins::Rebind>> {
         place: None,
         branch: None,
     }))
+}
+
+/// Whether an index is read the same before its statement and inside it: a
+/// name, a number, or an expression bound in front of the statement.
+fn is_plain(ctx: &Ctx, index: ExprId) -> bool {
+    matches!(ctx.expr(index), Expr::Name(_) | Expr::Number(_)) || ctx.operator(index).is_some()
+}
+
+/// The index of `x[i]` that is not plain and so is bound to a hidden `let`
+/// in front of its statement, so that its bound can stand there too
+/// (`lang.md` 2.10). An operator is bound by its hoist point, and a type
+/// has no statement to bind in front of.
+fn index_to_hide(ctx: &Ctx, expr: ExprId) -> Option<ExprId> {
+    let Expr::Index { index, .. } = ctx.expr(expr) else {
+        return None;
+    };
+    if is_plain(ctx, index)
+        || matches!(ctx.expr(index), Expr::Binary { .. })
+        || ctx.position() != Position::Runtime
+    {
+        return None;
+    }
+    Some(index)
+}
+
+/// The value of an index bound in front of its statement, as the local
+/// that holds it.
+fn hidden_index(ctx: &mut Ctx, index: ExprId) -> Elab<Option<TermId>> {
+    if matches!(ctx.expr(index), Expr::Binary { .. }) {
+        return Ok(None);
+    }
+    let Some(level) = ctx.operator(index) else {
+        return Ok(None);
+    };
+    let at = ctx
+        .locals()
+        .iter()
+        .position(|local| local.kind.binds() && local.level == level)
+        .ok_or(ElabError::Core(CoreError::BadId))?;
+    let origin = ctx.origin_of_expr(index);
+    let (term, _) = ctx.local_use(at, origin)?;
+    Ok(Some(term))
+}
+
+/// An index elaborated in front of its statement: its term and its value.
+struct HiddenIndex {
+    term: TermId,
+    value: Value,
+    ty: Value,
+}
+
+impl HiddenIndex {
+    /// Binds the index to a hidden `let` that runs, around what `body`
+    /// makes, where every use of the index is that `let`'s variable.
+    fn bind(
+        self,
+        ctx: &mut Ctx,
+        index: ExprId,
+        origin: Origin,
+        body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+    ) -> Elab<TermId> {
+        let ty = ctx.quote(&self.ty)?;
+        let table = ctx.swap_operators(std::collections::BTreeMap::new());
+        ctx.swap_operators(table.clone());
+        let here = ctx.locals_len();
+        let level = ctx.push_defined(None, crate::twins::HIDDEN, self.ty, self.value);
+        ctx.set_operator(index, level);
+        let made = body(ctx);
+        ctx.truncate_locals(here);
+        ctx.swap_operators(table);
+        let rest = made?;
+        let id = ctx.cx_mut().store_mut().add_let(lus_core::term::LetData {
+            name: crate::twins::HIDDEN,
+            ty,
+            written: lus_core::term::Written::None,
+            twin_of: None,
+            value: self.term,
+            body: rest,
+        });
+        Ok(ctx.add(Term::Let(id), origin))
+    }
+}
+
+/// Elaborates an index in front of its statement, or `None` when it cannot
+/// stand there: it fails, or it changes a cell, which has to happen in the
+/// order the statement runs. The statement then elaborates it where it is
+/// written and reports what is wrong.
+fn hide_index(ctx: &mut Ctx, index: ExprId) -> Elab<Option<HiddenIndex>> {
+    let ty = crate::twins::u64_type(ctx)?;
+    let start = ctx.checkpoint();
+    let before = ctx.rebinds_len();
+    let made = crate::expr::check(ctx, index, &ty);
+    let changed = ctx.take_rebinds(before);
+    let term = match made {
+        Ok(term) if changed.is_empty() => term,
+        _ => {
+            ctx.rewind(start);
+            return Ok(None);
+        }
+    };
+    let value = ctx.eval(term)?;
+    Ok(Some(HiddenIndex { term, value, ty }))
 }
 
 /// The index expressions a statement runs, inner ones before the ones
