@@ -111,6 +111,9 @@ const NO_TAG: &str = "a value of a type with no size has no tag to tell its cons
 const PASS_AS_STATE: &str = "a function value is a code address and holds nothing: pass it as \
      state, an argument the function takes and gives back";
 
+/// What LUS4001 says of a writer used twice whole (`lang.md` 4.6).
+const UNIQUE: &str = "a `mut` is unique: it is stored, returned or passed on at most once whole";
+
 /// What LUS4004 calls the function that captures.
 const CAPTURED_BY: &str = "the function that captures it";
 
@@ -128,7 +131,15 @@ pub fn check_body(
 ) -> Result<Vec<UsageError>, CoreError> {
     let mut walk = Walk::new(cx, levels, info);
     walk.count(body, Class::Many, 0)?;
-    Ok(walk.errors)
+    let mut errors = walk.errors;
+    // The rule of lends reads the uses as counted, so it runs on a body whose
+    // count holds (`lang.md` 4.6).
+    if errors.is_empty() {
+        for error in super::lends::check_body(cx, levels, body)? {
+            errors.push(UsageError { error, kind: None });
+        }
+    }
+    Ok(errors)
 }
 
 // ---- what the walk carries ---------------------------------------------------
@@ -1147,6 +1158,9 @@ impl<'a> Walk<'a> {
                 .with("count", Datum::Text(count.text()));
             for (origin, what) in related {
                 error = error.at(origin, what);
+            }
+            if limit == Limit::AtMostOne {
+                error = error.note(UNIQUE);
             }
             self.push_error(UsageError {
                 error,

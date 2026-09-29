@@ -1,5 +1,5 @@
 //! The passes over the core: typing of terms, positivity, recursion,
-//! what may not end, usage, erased definitions.
+//! what may not end, usage, erased definitions, lends.
 //!
 //! A pass reads core terms and nothing else, and never changes one. What it
 //! infers goes into [`CheckInfo`]. What it refuses is a [`CheckError`], which
@@ -9,6 +9,7 @@ pub mod closed;
 pub mod count;
 pub mod ends;
 pub mod erased;
+pub mod lends;
 pub mod nosize;
 pub mod positivity;
 pub mod recursion;
@@ -50,6 +51,14 @@ pub enum CheckCode {
     RuntimeMatchOnErased,
     /// LUS4004: a lambda or a local function captures a runtime variable.
     CapturesARuntimeVariable,
+    /// LUS4009: two lends of one cell in one call beside a `mut`.
+    LendDoesNotMatch,
+    /// LUS4010: a reader is written, moved out of, or lent by `mut`.
+    ReaderWritten,
+    /// LUS4012: a cell is used while a live value cites it.
+    CellUsedWhileLent,
+    /// LUS4013: a lend of a local leaves its frame.
+    LeavesItsFrame,
     /// LUS5001: recursion is not structural.
     NotStructural,
     /// LUS5002: the loop name is not in tail position.
@@ -70,6 +79,10 @@ impl CheckCode {
             CheckCode::ErasedDefinitionAtRuntime => 4002,
             CheckCode::RuntimeMatchOnErased => 4003,
             CheckCode::CapturesARuntimeVariable => 4004,
+            CheckCode::LendDoesNotMatch => 4009,
+            CheckCode::ReaderWritten => 4010,
+            CheckCode::CellUsedWhileLent => 4012,
+            CheckCode::LeavesItsFrame => 4013,
             CheckCode::NotStructural => 5001,
             CheckCode::NotInTailPosition => 5002,
             CheckCode::MayNotEndInErasedPosition => 5003,
