@@ -18,7 +18,7 @@ use lus_syntax::intern::Symbol;
 
 use crate::block;
 use crate::call;
-use crate::ctx::{ClassCheck, Ctx, DeferredCast};
+use crate::ctx::{ClassCheck, Ctx, DeferredCast, Position};
 use crate::equal_types::{self, Cast};
 use crate::error::{CastFailure, Elab, ElabError};
 use crate::function::{self, SelfAs};
@@ -31,6 +31,7 @@ use crate::opened;
 use crate::operator;
 use crate::path;
 use crate::tuple;
+use crate::twins::Coercion;
 use crate::unify::Mismatch;
 
 /// Elaborates an expression against the type its place asks for.
@@ -74,11 +75,32 @@ fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
         let origin = ctx.origin_of_expr(expr);
         return check_against(ctx, term, &found, expected, origin);
     }
+    // A value of `T` where a `Content(T)` is asked is its `.Init`, and so is
+    // a constructor of `T` there (`lang.md` 2.10).
+    if let Some(elem) = crate::twins::content_elem(ctx, expected)? {
+        match value_for_content(ctx, expr, expected)? {
+            ForContent::Wrap => {
+                let origin = ctx.origin_of_expr(expr);
+                let term = check(ctx, expr, &elem)?;
+                return crate::twins::init_term(ctx, &elem, term, origin);
+            }
+            ForContent::Infer => {
+                let (term, found) = infer(ctx, expr)?;
+                let origin = ctx.origin_of_expr(expr);
+                return check_against(ctx, term, &found, expected, origin);
+            }
+            ForContent::AsIs => {}
+        }
+    }
     match ctx.expr(expr) {
         Expr::Hole => {
             let origin = ctx.origin_of_expr(expr);
             let (term, _) = ctx.hole(expected, origin)?;
             Ok(term)
+        }
+        Expr::List(elems) => check_list(ctx, expr, Literal::Items(elems), expected),
+        Expr::Repeat { value, count } => {
+            check_list(ctx, expr, Literal::Repeat(value, count), expected)
         }
         Expr::Number(digits) => check_number(ctx, expr, digits, expected),
         Expr::Name(name) => check_name(ctx, expr, name, expected),
@@ -116,6 +138,109 @@ fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
     }
 }
 
+/// How a form meets a `Content(T)` its place asks for.
+enum ForContent {
+    /// It is a value of `T`, checked against `T` and wrapped in `.Init`.
+    Wrap,
+    /// It is inferred, and [`check_against`] wraps it when its type is `T`.
+    Infer,
+    /// It is checked against the `Content(T)` itself.
+    AsIs,
+}
+
+/// How a form meets a `Content(T)` (`lang.md` 2.10): a literal, a tuple, a
+/// lambda, an operator and a constructor of `T` are values of `T`; `.Init`
+/// and `.Uninit` are the content's own; a call is inferred, so that one that
+/// gives a `T` is wrapped and one that gives a content is not.
+fn value_for_content(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<ForContent> {
+    let ctor = match ctx.expr(expr) {
+        Expr::Ctor(name) => Some(name),
+        Expr::Call { head, .. } => match ctx.expr(head) {
+            Expr::Ctor(name) => Some(name),
+            _ => return Ok(ForContent::Infer),
+        },
+        Expr::Number(_)
+        | Expr::Tuple(_)
+        | Expr::Lambda { .. }
+        | Expr::List(_)
+        | Expr::Repeat { .. }
+        | Expr::Binary { .. }
+        | Expr::Str(_) => return Ok(ForContent::Wrap),
+        _ => return Ok(ForContent::AsIs),
+    };
+    match ctor {
+        Some(name) if names::constructor_of(ctx, expected, name.sym)?.is_none() => {
+            Ok(ForContent::Wrap)
+        }
+        _ => Ok(ForContent::AsIs),
+    }
+}
+
+/// The two literals of a list or an array (`lang.md` 2.11).
+#[derive(Clone, Copy)]
+enum Literal {
+    /// `[a, b]`, and `[]`.
+    Items(lus_syntax::ast::Range<ExprId>),
+    /// `[e; n]`.
+    Repeat(ExprId, ExprId),
+}
+
+/// `[a, b]`, `[]` and `[e; n]`, typed by the type their place asks for: a
+/// `List(T)` (`lang.md` 2.11). An array literal is typed by its elements as
+/// a list is, and the core has no value of `Array(T, n)` to give it yet.
+fn check_list(ctx: &mut Ctx, expr: ExprId, literal: Literal, expected: &Value) -> Elab<TermId> {
+    let origin = ctx.origin_of_expr(expr);
+    // A library with no `List` has no type to give a literal.
+    if ctx.cx().signature().builtins().list.is_none() {
+        return Err(ElabError::not_implemented(
+            ctx.expr_loc(expr),
+            "a list or an array",
+        ));
+    }
+    let forced = ctx.force(expected)?;
+    if let Value::Array(_) = forced {
+        return Err(ElabError::not_built_yet(
+            ctx.expr_loc(expr),
+            "an array literal",
+        ));
+    }
+    if let Value::Flex(..) = forced {
+        return Err(ElabError::cannot_infer(
+            ctx.expr_loc(expr),
+            "a list literal takes its type from where it is used: write the type",
+        ));
+    }
+    let elem = match crate::twins::list_elem(ctx, &forced)? {
+        Some(elem) => elem,
+        None => ctx.fresh_type_meta(origin)?.1,
+    };
+    let elem_term = ctx.quote(&elem)?;
+    let term = match literal {
+        Literal::Items(range) => {
+            let items = ctx
+                .ast()
+                .map(|ast| ast.expr_list(range).to_vec())
+                .unwrap_or_default();
+            let mut terms = Vec::with_capacity(items.len());
+            for item in items {
+                terms.push(check(ctx, item, &elem)?);
+            }
+            let range = ctx.cx_mut().store_mut().add_terms(&terms);
+            ctx.add(Term::List(elem_term, range), origin)
+        }
+        Literal::Repeat(value, count) => {
+            let item = check(ctx, value, &elem)?;
+            let nat = crate::twins::nat_type(ctx)?;
+            let was = ctx.set_position(Position::Erased);
+            let count = check(ctx, count, &nat);
+            ctx.set_position(was);
+            ctx.add(Term::Repeat(elem_term, item, count?), origin)
+        }
+    };
+    let found = crate::twins::list_type(ctx, elem)?;
+    check_against(ctx, term, &found, expected, origin)
+}
+
 /// Makes the type a form inferred equal to the type its place asks for, and
 /// puts in the casts of `lang.md` 3.4 when the two are the same type former at
 /// arguments that differ.
@@ -132,6 +257,18 @@ pub fn check_against(
     expected: &Value,
     origin: Origin,
 ) -> Elab<TermId> {
+    match crate::twins::coercion(ctx, found, expected)? {
+        Coercion::Itself => {}
+        Coercion::Init(elem) => {
+            let term = check_against(ctx, term, found, &elem, origin)?;
+            return crate::twins::init_term(ctx, &elem, term, origin);
+        }
+        Coercion::Contents(elem) => {
+            let list = crate::twins::list_type(ctx, elem.clone())?;
+            let term = check_against(ctx, term, found, &list, origin)?;
+            return crate::twins::contents_term(ctx, &elem, term, origin);
+        }
+    }
     let failed = match ctx.unify(origin, found, expected) {
         // The equation holds, or it waits on an unknown. One that waits may
         // still turn out to be a cast, so it is put off with the equation it
@@ -389,9 +526,9 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
             Some(found) => Ok(found),
             None => Err(ElabError::not_implemented(ctx.expr_loc(expr), "an index")),
         },
-        Expr::List(_) | Expr::Repeat { .. } => Err(ElabError::not_implemented(
+        Expr::List(_) | Expr::Repeat { .. } => Err(ElabError::cannot_infer(
             ctx.expr_loc(expr),
-            "a list or an array",
+            "a list literal takes its type from where it is used: write the type",
         )),
         // A literal, a lambda and a tuple take their type from where they are
         // used (`lang.md` 2.3 and 2.13).

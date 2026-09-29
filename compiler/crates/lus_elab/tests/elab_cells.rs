@@ -197,3 +197,82 @@ fn a_write_of_the_wrong_type_is_refused() {
     let out = with_memory("pub f = function (p: Ptr(u64), n: Node) { mut p.deref = n; };\n");
     assert_eq!(out.codes(), vec!["LUS2001".to_string()]);
 }
+
+// ---- literals and contents ----------------------------------------------------
+
+#[test]
+fn a_list_literal_is_typed_by_its_place() {
+    let out = with_memory(
+        "pub f = function () -> List(u64) { [1, 2] };\n\
+         pub g = function () -> List(u64) { [] };\n\
+         pub h = function () -> List(u64) { [7; 3] };\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+}
+
+#[test]
+fn a_list_literal_with_no_type_cannot_be_inferred() {
+    let out = with_memory("pub f = function () -> u64 { xs = [1, 2]; 0 };\n");
+    assert_eq!(out.codes(), vec!["LUS2002".to_string()]);
+}
+
+#[test]
+fn an_array_literal_waits_for_a_value_of_an_array() {
+    let out = with_memory("pub f = function () -> Array(u64, 2) { [1, 2] };\n");
+    assert_eq!(out.codes(), vec!["LUS9001".to_string()]);
+}
+
+#[test]
+fn a_value_where_a_content_is_asked_is_its_init() {
+    let out = with_memory(
+        "pub f = function (p: Ptr(u64), is: Eq(p.deref, 7)) -> Ptr(u64) { p };\n\
+         pub g = function (p: Ptr(Node), n: 0 u64, is: Eq(p.deref, .Node(item = n, next = 2))) -> Ptr(Node) { p };\n\
+         pub h = function (p: Ptr(u64), n: 0 u64, is: Eq(p.deref, n)) -> Ptr(u64) { p };\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+}
+
+#[test]
+fn a_value_of_another_type_where_a_content_is_asked_is_refused() {
+    let out = with_memory(
+        "pub f = function (p: Ptr(u64), n: 0 Node, is: Eq(p.deref, n)) -> Ptr(u64) { p };\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS2001".to_string()]);
+}
+
+#[test]
+fn uninit_stands_only_where_a_content_is_asked() {
+    let out = with_memory(
+        "pub f = function (p: Ptr(u64), empty: Eq(p.deref, .Uninit)) -> Ptr(u64) { p };\n\
+         pub g = function (a: 0 Array(u64, 3), empty: Eq(a, [.Uninit; 3])) {};\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+    let out = with_memory("pub f = function () -> u64 { .Uninit };\n");
+    assert_eq!(out.codes(), vec!["LUS2024".to_string()]);
+}
+
+#[test]
+fn a_list_where_a_list_of_contents_is_asked_is_its_contents() {
+    let out = with_memory(
+        "pub f = function (xs: 0 List(u64), a: 0 Array(u64, 2), is: Eq(a, xs)) {};\n\
+         pub g = function (a: 0 Array(u64, 2), is: Eq(a, [1, 2])) {};\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+    let out =
+        with_memory("pub f = function (xs: 0 List(Node), a: 0 Array(u64, 2), is: Eq(a, xs)) {};\n");
+    assert_eq!(out.codes(), vec!["LUS2001".to_string()]);
+}
+
+#[test]
+fn a_ghost_array_is_its_content() {
+    let out = with_memory(
+        "pub extern array_len: 0 function (T: Type, n: Nat, a: 0 Array(T, n)) -> Eq(length(a), n);\n\
+         pub f = function (b: 0 Array(u64, 2)) -> Eq(length(b), 2) { array_len(b) };\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+    // An array that is no ghost is no list.
+    let out = with_memory(
+        "pub extern array_len: 0 function (T: Type, n: Nat, a: Array(T, n)) -> Eq(length(a), n);\n",
+    );
+    assert_eq!(out.codes(), vec!["LUS2001".to_string()]);
+}

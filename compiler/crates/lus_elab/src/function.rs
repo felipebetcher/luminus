@@ -551,6 +551,14 @@ pub fn elab_binder_waiting(
     let value = ctx.eval(ty)?;
     let class = roles::class_here(ctx, &value)?;
     let written_mark = mark_on(ctx, &prefix, &value, class)?;
+    // A ghost of type `Array(T, n)` is its content (`lang.md` 2.10).
+    let (ty, value, class) = match ghost_content(ctx, written_mark, &value)? {
+        Some(content) => {
+            let class = roles::class_here(ctx, &content)?;
+            (ctx.quote(&content)?, content, class)
+        }
+        None => (ty, value, class),
+    };
     if let Some(key) = prefix.key
         && holds_a_cell(ctx, &value)?
     {
@@ -639,7 +647,19 @@ pub fn binding_type(ctx: &mut Ctx, declared: ExprId) -> Elab<(TermId, Written)> 
     let value = ctx.eval(ty)?;
     let class = roles::class_here(ctx, &value)?;
     let written = mark_on(ctx, &prefix, &value, class)?;
-    Ok((ty, written))
+    match ghost_content(ctx, written, &value)? {
+        Some(content) => Ok((ctx.quote(&content)?, written)),
+        None => Ok((ty, written)),
+    }
+}
+
+/// The type a ghost of type `Array(T, n)` has: its content, a
+/// `List(Content(T))` (`lang.md` 2.10). Any other binder keeps its type.
+fn ghost_content(ctx: &mut Ctx, written: Written, ty: &Value) -> Elab<Option<Value>> {
+    if written != Written::Ghost {
+        return Ok(None);
+    }
+    crate::twins::array_content(ctx, ty)
 }
 
 /// The errors of the prefixes that the type itself has no part in
