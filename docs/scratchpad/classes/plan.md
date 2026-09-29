@@ -38,14 +38,13 @@ pass their WP twins (`m7.md`, "Why a second checker").
 and tests, no decision.
 
 **Every agent of this round** is the general-purpose agent and works in
-its own git worktree. From the third session on, the model is chosen per
-WP: Sonnet for a WP whose brief decides everything (a list of findings
-with one test each, a rename, a parser from a written grammar, fixtures
-respelled, a lowering from a table); Opus for soundness, design and
-diagnosis (a hole that accepts a wrong program, the elaborator's side of
-places and lends, the corpus). A kernel twin runs on the other model than
-the elaborator WP it twins, and a reviewer on the other model than the
-implementer it reviews. An agent that launches one uses its own model. A WP is sized for about 250k tokens, so that
+its own git worktree. From the third session on, every agent that does real work (an
+implementer, a writer, a reviewer, a fixture writer) runs on Opus, by
+the owner's decision; Sonnet runs only helpers: search, exploration,
+reading code to answer a question. An agent that launches another tells
+it the same. A kernel twin stays independent by what it may read
+(`m7.md`, "Why a second checker"), not by its model. The WPs already
+done on Sonnet (K6b to PS3, MK1a, MK2) are reviewed on Opus. A WP is sized for about 250k tokens, so that
 its overrun stays under the 350k to 400k limit; one larger than that is
 split before it is briefed. At
 most three agents run at once (4 cores); a worktree and its `target/` are
