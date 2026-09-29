@@ -7,8 +7,9 @@ milestone files are `docs/scratchpad/classes/c0.md` to `c4.md`; the
 language is `docs/lang.md`. Your brief names the WPs, their commits and
 what to read.
 
-You work in your own git worktree. First run `git merge --ff-only main`
-in it.
+You work in your own git worktree. First run `git merge --ff-only
+claude/happy-babbage-ke0hq7` in it (the round's branch; the worktree may
+be cut from an older commit).
 
 1. Read `CLAUDE.md`, the milestone sections of your WPs, `plan.md`
    sections 3 and 7, and the sections of `lang.md` your brief names.
@@ -34,14 +35,14 @@ in it.
    behaviour, then missing tests, then the rest.
 5. Edit nothing: no file of the tree changes. You may write scratch files
    outside the worktree, and build and run tests. Several agents share
-   this machine (4 cores, 15 GB, little disk): run every cargo command
-   with this environment in the same shell command:
-   `export CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0
-   CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0`.
+   this machine (4 cores, 15 GB): run every cargo command with
+   `export CARGO_BUILD_JOBS=2` in the same shell command. Keep output
+   short: cargo with `-q`, test runs through `tail` or `grep`, files read
+   by ranges. Your budget is about 250k tokens, a hard limit.
 6. Do not report what `plan.md` section 7 already lists as owed, unless
    you find it is worse than the row says.
-7. If you launch an agent for anything, launch it on the model Opus and
-   give it these rules.
+7. If you launch an agent for anything, launch it on the model you run
+   on and give it these rules.
 
 Your report is your final message: the defects in order, each with its
 case, then a short list of what you checked and found right.
