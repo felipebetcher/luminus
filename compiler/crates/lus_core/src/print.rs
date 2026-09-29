@@ -8,7 +8,7 @@
 //! `match` print after its pattern as `with (h: T, ...)`.
 //!
 //! A binder prints as the source writes it: `name: 0 T`, `name: 1 T`,
-//! `name: const T`, `name: T = default` (`lang.md` 1.2 and 2.3).
+//! `name: Const T`, `name: T = default` (`lang.md` 1.2 and 2.3).
 //!
 //! A call writes what its source writes (`lang.md` 2.3): a named argument as
 //! `name = e`, or `name` when it is the variable of that name; an implicit
@@ -694,7 +694,7 @@ impl<'a> Printer<'a> {
     }
 
     /// The base of a field or of an index: the pointer itself when the base
-    /// is its content, since the source writes that `val` once and implied.
+    /// is its content, since the source writes that `deref` once and implied.
     fn implied(&mut self, id: PlaceId, depth: u32) {
         match self.store.place(id) {
             Some(Path::Val(pointer)) => self.place(pointer, depth),
@@ -1439,7 +1439,7 @@ impl<'a> Printer<'a> {
             None => self.out.push_str(written_text(binder.written)),
         }
         if binder.key {
-            self.out.push_str("const ");
+            self.out.push_str("Const ");
         }
         self.term(binder.ty, Place::Top, depth);
         if let Some(default) = binder.default {

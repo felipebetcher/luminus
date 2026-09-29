@@ -1134,6 +1134,21 @@ fn a_default_that_stands_is_left_out_and_every_later_entry_is_named() {
 }
 
 #[test]
+fn a_key_binder_is_written_with_the_type_former_const() {
+    // `Const` is a type former (`lang.md` 2.15): the key stands at the head
+    // of its type, after the class of its binder.
+    let mut prelude = Prelude::new();
+    let nat = prelude.nat;
+    let b = &mut prelude.builder;
+    let nat_ty = b.type_con(nat);
+    let n = b.binder(Mark::Many, "n", nat_ty);
+    let n = Binder { key: true, ..n };
+    let x = b.binder(Mark::Many, "x", nat_ty);
+    let ty = b.pi(&[n, x], nat_ty);
+    assert_eq!(b.print(ty), "function (n: Const Nat, x: Nat) -> Nat");
+}
+
+#[test]
 fn a_named_argument_is_written_by_name_and_a_variable_of_its_name_is_a_pun() {
     let mut prelude = Prelude::new();
     let b = &mut prelude.builder;

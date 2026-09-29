@@ -10,7 +10,7 @@ extern Ptr : function (T: 1 Type, id: Region = heap, whole: Whole = Whole) -> 1 
 roles Ptr(T positional, id defaulted, whole defaulted)
 extern checker_heap : function () -> Heap
 roles checker_heap()
-extern close_checker_heap : function (heap: const Heap) -> Unit
+extern close_checker_heap : function (heap: Const Heap) -> Unit
 roles close_checker_heap(heap implicit)
 extern stack erased : Region
 extern libc erased : Region

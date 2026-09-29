@@ -37,7 +37,7 @@ const WAITS: &[(&str, &str)] = &[];
 const LATER: &[&str] = &[
     // waits for lends (lang.md 2.10)
     "a_lambda_with_a_capture",
-    // waits for lends (lang.md 4.6): `main` takes `ref Host`
+    // waits for lends (lang.md 4.6): `main` takes `Ref Host`
     "a_cast_over_an_index",
     "a_cycle_of_two_functions",
     "a_function_of_no_parameter",

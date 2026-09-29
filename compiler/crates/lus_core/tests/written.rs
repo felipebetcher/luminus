@@ -224,7 +224,7 @@ fn quoting_keeps_every_class_and_every_part_of_a_binder() {
     assert_eq!(b.print_in(&cx, quoted), before);
     assert_eq!(
         before,
-        "0 function (T: 0 1 Type, n: const 1 Type = 8, x: 1 T) -> 0 (y: T)"
+        "0 function (T: 0 1 Type, n: Const 1 Type = 8, x: 1 T) -> 0 (y: T)"
     );
     // The role rides along too, which printing does not show.
     let Some(Term::Pi(telescope, _, class)) = cx.store().term(quoted) else {

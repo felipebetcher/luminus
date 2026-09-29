@@ -824,7 +824,7 @@ fn build_of_a_file_with_no_main_is_lus6005_and_writes_nothing() {
     );
     assert!(err.contains("a.lus:1:1"), "{err}");
     assert!(
-        err.contains("= expected: function (host: ref Host)"),
+        err.contains("= expected: function (host: Ref Host)"),
         "{err}"
     );
     assert!(err.ends_with("1 error\n"), "{err}");
@@ -852,7 +852,7 @@ fn build_of_a_main_of_the_wrong_type_shows_its_type() {
     assert!(err.contains("= type: "), "{err}");
     assert!(err.contains("Bit"), "{err}");
     assert!(
-        err.contains("= expected: function (host: ref Host)"),
+        err.contains("= expected: function (host: Ref Host)"),
         "{err}"
     );
     assert!(!out.exists());
@@ -1140,7 +1140,7 @@ fn build_of_a_main_that_takes_no_world_shows_its_type() {
     assert!(err.starts_with("error[LUS6005]: "), "{err}");
     assert!(err.contains("= type: function () -> u64\n"), "{err}");
     assert!(
-        err.contains("= expected: function (host: ref Host)\n"),
+        err.contains("= expected: function (host: Ref Host)\n"),
         "{err}"
     );
     names_everything(&err);

@@ -92,7 +92,7 @@ fn ctor_name(run: &Elaboration, ctor: lus_core::ids::CtorId) -> String {
 }
 
 /// The type `main` has to have (`lang.md` 4.2 and 5).
-pub(crate) const MAIN_TYPE: &str = "function (host: ref Host)";
+pub(crate) const MAIN_TYPE: &str = "function (host: Ref Host)";
 
 /// LUS6005 for a file that defines no `main`: it points at the start of the
 /// file, since there is no definition to point at.
