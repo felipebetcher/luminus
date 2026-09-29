@@ -3,10 +3,13 @@
     (function
       (binder items
         (type
-          (ref
-            (repeat
-              (name u64)
-              (number 4)))))
+          (Ref
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (number 4))))))
       (binder count
         (type
           (name u64)))
@@ -20,13 +23,16 @@
           (name u64)))
       (binder buf
         (type
-          (mut
-            (repeat
-              (name u64)
-              (call
-                (name nat)
-                (arg
-                  (name n)))))))
+          (Mut
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name n))))))))
       (binder value
         (type
           (name u64)))
@@ -34,7 +40,8 @@
         (call
           (name Eq)
           (arg
-            (name buf))
+            (deref
+              (name buf)))
           (arg
             (repeat
               (name value)
@@ -54,9 +61,12 @@
   (type
     (function
       (result
-        (repeat
-          (name u64)
-          (number 256))))))
+        (call
+          (name Array)
+          (arg
+            (name u64))
+          (arg
+            (number 256)))))))
 (def (pub) total
   (function
     (binder buf
@@ -64,18 +74,24 @@
         (call
           (name Ptr)
           (arg
-            (repeat
-              (name u64)
-              (number 4))))))
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (number 4)))))))
     (binder grid
       (type
-        (ref
+        (Ref
           (tuple_type
             (binder rows
               (type
-                (repeat
-                  (name u64)
-                  (number 4))))
+                (call
+                  (name Array)
+                  (arg
+                    (name u64))
+                  (arg
+                    (number 4)))))
             (binder count
               (type
                 (name u64)))))))
@@ -90,9 +106,8 @@
               (number 4))
             (arg buf
               (mut
-                (path
-                  (name buf)
-                  val)))
+                (deref
+                  (name buf))))
             (arg value
               (number 0))))
         (let
@@ -101,9 +116,8 @@
             (name sum)
             (arg items
               (ref
-                (path
-                  (name buf)
-                  val)))
+                (deref
+                  (name buf))))
             (arg count
               (number 4))))
         (let
@@ -117,14 +131,16 @@
         (let
           (name r)
           (type
-            (ref
-              (repeat
-                (name u64)
-                (number 4))))
+            (Ref
+              (call
+                (name Array)
+                (arg
+                  (name u64))
+                (arg
+                  (number 4)))))
           (ref
-            (path
-              (name buf)
-              val)))
+            (deref
+              (name buf))))
         (tail
           (binary +
             (name s)
@@ -138,7 +154,7 @@
         (name u64)))
     (binder n
       (type
-        (const
+        (Const
           (name u64))))
     (result
       (name u64))
@@ -165,11 +181,10 @@
                 (name crc_table)))))
         (let
           (name once)
-          (mark 1
-            (ref
-              (const
-                (call
-                  (name crc_table))))))
+          (mut
+            (const
+              (call
+                (name crc_table)))))
         (tail
           (binary +
             (name next)

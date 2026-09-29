@@ -529,13 +529,12 @@ const A_REBOUND_RECORD_AS_A_FIRST_VALUE: &str = "\
 pub Counter = type { pub Counter(seen: u64, left: u64) };
 
 pub walk = function (start: u64, c: Counter) -> u64 {
-    c.seen = start;
+    mut c.seen = start;
     loop (c) unbounded { c.seen }
 };
 ";
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_state_variable_with_no_value_reads_the_record_a_rebind_opened() {
     let out = run(A_REBOUND_RECORD_AS_A_FIRST_VALUE);
     assert!(out.is_clean(), "{:#?}", out.shown());

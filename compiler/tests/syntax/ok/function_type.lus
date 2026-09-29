@@ -4,4 +4,4 @@
 
 Endo = function (T: * Type, x: T) -> T;
 
-pub extern puts: function (host: ref Host, text: ref Str);
+pub extern puts: function (host: Ref Host, text: Ref Str);

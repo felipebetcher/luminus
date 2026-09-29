@@ -9,7 +9,7 @@
   (function
     (binder host
       (type
-        (ref
+        (Ref
           (name Host))))))
 (def Thunk
   (function))

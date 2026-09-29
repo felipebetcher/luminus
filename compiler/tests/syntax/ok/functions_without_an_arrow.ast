@@ -2,7 +2,7 @@
   (function
     (binder host
       (type
-        (ref
+        (Ref
           (name Host))))
     (binder code
       (type
@@ -35,7 +35,7 @@
           (function
             (binder host
               (type
-                (ref
+                (Ref
                   (name Host))))
             (body
               (block
@@ -61,7 +61,7 @@
   (function
     (binder host
       (type
-        (ref
+        (Ref
           (name Host))))))
 (def (pub) Thunk
   (function))

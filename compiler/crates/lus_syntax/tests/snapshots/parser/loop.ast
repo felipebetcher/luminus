@@ -15,7 +15,7 @@
             (loop_state seen)
             (loop_state host
               (type
-                (ref
+                (Ref
                   (name Host))))
             (body
               (block

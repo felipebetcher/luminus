@@ -13,20 +13,8 @@ use lus_syntax::parser::parse;
 use lus_testkit::repo_root;
 
 /// The fixtures skipped until they are written in the grammar of `lang.md`
-/// 2.1, by the name of their file without `.lus`. Each is still spelled
-/// the old way.
-const LATER: &[&str] = &[
-    // waits for its program respelled
-    "indexes",
-    // waits for its program respelled
-    "lend_and_const_prefixes",
-    // waits for its program respelled
-    "marks_on_types",
-    // waits for its program respelled
-    "mut_with_an_arrow",
-    // waits for its program respelled
-    "patterns_in_bindings",
-];
+/// 2.1, by the name of their file without `.lus`. None is left.
+const LATER: &[&str] = &[];
 
 /// The folder the fixtures are in.
 fn fixtures() -> PathBuf {

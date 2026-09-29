@@ -7,7 +7,7 @@
     (function
       (binder host
         (type
-          (ref
+          (Ref
             (name Host))))
       (binder status
         (type

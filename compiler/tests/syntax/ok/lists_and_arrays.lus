@@ -4,17 +4,17 @@
 // with `,`.
 
 pub Grid = [[u64; 4]; 4];
-pub Table = (entries: [Ptr(u64); 8], count: u64);
+pub Table = (entries: Array(Ptr(u64), 8), count: u64);
 
-pub zeros: [u64; 4] = [0; 4];
-pub primes: [u64; 4] = [2, 3, 5, 7];
-pub more: [u64; 3] = [
+pub zeros: Array(u64, 4) = [0; 4];
+pub primes: Array(u64, 4) = [2, 3, 5, 7];
+pub more: Array(u64, 3) = [
     11,
     13,
     17,
 ];
 pub nothing = [];
 
-pub fresh = function () -> [Option(u64); 8] {
+pub fresh = function () -> Array(Option(u64), 8) {
     [.None; 8]
 };

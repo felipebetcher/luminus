@@ -14,9 +14,9 @@
     (function
       (binder host
         (type
-          (ref
+          (Ref
             (name Host))))
       (binder text
         (type
-          (ref
+          (Ref
             (name Str)))))))

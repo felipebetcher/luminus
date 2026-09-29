@@ -5,7 +5,8 @@
         (name Content)))
     (binder cell
       (type
-        (name Cell)))
+        (Mut
+          (name Slot))))
     (result
       (name u64))
     (body
@@ -60,8 +61,10 @@
                 (path
                   (name cell)
                   value)))))
-        (let
-          (path cell value)
+        (write
+          (path
+            (name cell)
+            value)
           (name found))
         (tail
           (name value))))))

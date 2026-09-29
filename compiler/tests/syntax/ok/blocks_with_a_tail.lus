@@ -16,7 +16,7 @@ pub clamp = function (x: u64, top: u64) -> u64 {
     x
 };
 
-pub log = function (host: ref Host) {
+pub log = function (host: Ref Host) {
     puts(ref host, text = "a");
     {
         puts(ref host, text = "b");

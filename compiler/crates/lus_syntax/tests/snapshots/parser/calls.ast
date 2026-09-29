@@ -7,9 +7,8 @@
       (number 4))
     (arg buf
       (mut
-        (path
-          (name b)
-          val)))))
+        (deref
+          (name b))))))
 (def b
   (call
     (name f)))

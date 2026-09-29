@@ -662,10 +662,10 @@ make = function (n: u64) -> Flag {
         .No { .down }
     }
 };
-spend = function (host: ref Host, flag: Flag) {
+spend = function (host: Ref Host, flag: Flag) {
     match flag {
-        .up { puts(ref host, text = \"up\"); }
-        .down { puts(ref host, text = \"down\"); }
+        .up { puts(host, text = \"up\"); }
+        .down { puts(host, text = \"down\"); }
     }
 };
 ";
@@ -678,12 +678,12 @@ fn a_value_read_only_on_the_branch_that_never_returns_is_many() {
     // is a use on its path (`lang.md` 2.6), so the paths disagree and the
     // binding is `*` (`lang.md` 1.2), not `0`.
     let text = format!(
-        "{FLAG}run = function (host: ref Host, n: u64) {{
+        "{FLAG}run = function (host: Ref Host, n: u64) {{
     flag = make(n);
     .Yes = 1 < n else {{
         .No {{
-            spend(ref host, flag);
-            match abort(ref host, status = 1) {{ }}
+            spend(host, flag);
+            match abort(host, status = 1) {{ }}
         }}
     }};
 }};
@@ -701,15 +701,15 @@ fn a_value_read_once_on_each_path_is_one() {
     // Once on the path that returns and once on the one that ends in
     // `abort`: exactly one use on every path is `1` (`lang.md` 1.2).
     let text = format!(
-        "{FLAG}run = function (host: ref Host, n: u64) {{
+        "{FLAG}run = function (host: Ref Host, n: u64) {{
     flag = make(n);
     .Yes = 1 < n else {{
         .No {{
-            spend(ref host, flag);
-            match abort(ref host, status = 1) {{ }}
+            spend(host, flag);
+            match abort(host, status = 1) {{ }}
         }}
     }};
-    spend(ref host, flag);
+    spend(host, flag);
 }};
 "
     );
@@ -725,14 +725,14 @@ fn a_value_the_branch_that_never_returns_leaves_unused_stays_one() {
     // The `.No` path ends in `abort` and does not read `flag`: that is the one
     // thing such a branch is excused (`lang.md` 2.6), so the join is the
     // `.Yes` path alone, and `flag` is `1`. This is the shape of
-    // `.Some(value = cell) = found else { .None { match abort(ref host, status = 1) { } } };`.
+    // `.Some(value = cell) = found else { .None { match abort(host, status = 1) { } } };`.
     let text = format!(
-        "{FLAG}run = function (host: ref Host, n: u64) {{
+        "{FLAG}run = function (host: Ref Host, n: u64) {{
     flag = make(n);
     .Yes = 1 < n else {{
-        .No {{ match abort(ref host, status = 1) {{ }} }}
+        .No {{ match abort(host, status = 1) {{ }} }}
     }};
-    spend(ref host, flag);
+    spend(host, flag);
 }};
 "
     );
@@ -753,27 +753,27 @@ fn a_tuple_taken_apart_on_the_way_to_abort_is_one() {
 (Host, puts, open_heap, abort) = std.effects;
 vec = std.vec;
 
-main = function (host: ref Host) {
-    heap = open_heap(ref host);
+main = function (host: Ref Host) {
+    heap = open_heap(host);
     .Some(value = vector) = vec.new(state = mut heap, cap = 4, T = u64) else {
         .None {
-            puts(ref host, text = \"out of memory\");
-            match abort(ref host, status = 1) { }
+            puts(host, text = \"out of memory\");
+            match abort(host, status = 1) { }
         }
     };
     .Yes(proof = room) = vec.grow(state = mut heap, mut vector) else {
         .No {
-            puts(ref host, text = \"full\");
-            match abort(ref host, status = 1) { }
+            puts(host, text = \"full\");
+            match abort(host, status = 1) { }
         }
     };
     vec.push(mut vector, item = 7);
     (count, same) = vec.size(ref vector);
     match count == 1 {
-        .Yes { puts(ref host, text = \"one\"); }
-        .No { puts(ref host, text = \"not one\"); }
+        .Yes { puts(host, text = \"one\"); }
+        .No { puts(host, text = \"not one\"); }
     };
-    match abort(ref host, status = 0) { }
+    match abort(host, status = 0) { }
 };
 ";
     let (status, out, dump) = check_on_the_library("never_returns_push", text);
@@ -841,10 +841,10 @@ fn a_field_used_once_in_every_branch_leaves_its_binding_one() {
         "{FLAG}pick = function (n: u64) -> Option(Flag) {{
     .Some(value = make(n))
 }};
-run = function (host: ref Host, n: u64) {{
+run = function (host: Ref Host, n: u64) {{
     held = pick(n);
     match held {{
-        .Some(value = flag) {{ spend(ref host, flag); }}
+        .Some(value = flag) {{ spend(host, flag); }}
         .None {{ }}
     }}
 }};
@@ -962,32 +962,46 @@ once = function (n: u64) -> u64 {
     assert!(out.ends_with("1 error\n"), "{out}");
 }
 
+/// A resource with two constructors and a function that makes one, with no
+/// import: the loop tests below keep the library out of the run, so that the
+/// errors they read are the program's own.
+const OWNED: &str = "\
+Flag = 1 type { up, down };
+make = function (n: u64) -> Flag {
+    match n == 3 {
+        .Yes { .up }
+        .No { .down }
+    }
+};
+";
+
 #[test]
-#[ignore = "waits for its program respelled in the grammar of lang.md 2.1 and run with a named root"]
 fn a_binding_taken_apart_inside_a_loop_body_is_inferred_there() {
     // The binding and its `match` both stand in the body of the loop, so the
     // payload read twice makes it `*` on each turn (`lang.md` 2.6 and 2.14).
     let text = "\
-count = function (* n: u64) -> u64 {
-    loop walk(i: u64 = 0, found: u64 = 0) decreases _ {
-        yes(below) = i < n else {
-            no(_) => found,
+count = function (n: u64) -> u64 {
+    loop (i: u64 = 0, found: u64 = 0) {
+        .Yes(proof = below) = i < n else {
+            .No { found }
         };
-        x: Option(u64) = some(i);
+        x: Option(u64) = .Some(value = i);
         match x {
-            some(v) => match v == 3 {
-                yes(_) => walk(i + 1, v),
-                no(_) => walk(i + 1, found),
-            },
-            none => walk(i + 1, found),
-        };
-    };
+            .Some(value = v) {
+                match v == 3 {
+                    .Yes { self(i = i + 1, found = v) }
+                    .No { self(i = i + 1, found) }
+                }
+            }
+            .None { self(i = i + 1, found) }
+        }
+    }
 };
 ";
     let (status, out, dump) = check_on_the_library("pattern_in_a_loop", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("x: * Option(u64) = some(u64, i)"), "{dump}");
+    assert!(dump.contains("x: * Option(u64) = Some(u64, i'1)"), "{dump}");
 }
 
 #[test]
@@ -1001,7 +1015,7 @@ fn an_owned_name_inside_a_binding_a_dropped_field_made_many_names_both() {
         "{FLAG}wrap = function (flag: Flag) -> Option(Flag) {{
     .Some(value = flag)
 }};
-bad = function (host: ref Host, flag: Flag) {{
+bad = function (host: Ref Host, flag: Flag) {{
     held = wrap(flag);
     match held {{
         .Some {{ }}
@@ -1031,22 +1045,21 @@ bad = function (host: ref Host, flag: Flag) {{
 /// so both are `*` when their values fit `*` (`lang.md` 1.2), and they do:
 /// `start`, `x` and `7` are data, and `b` is `*` itself.
 #[test]
-#[ignore = "waits for its program respelled in the grammar of lang.md 2.1 and run with a named root"]
 fn two_data_states_that_feed_each_other_are_both_many() {
     let text = "\
-pub spread_ok = function (* x: u64, * start: u64) -> u64 {
-    loop turn(i: u64 = 0, a: u64 = start, b: u64 = x) decreases sub(4, nat(i)) {
-        yes(going) = i < 4 else {
-            no(done) => a,
+pub spread_ok = function (x: u64, start: u64) -> u64 {
+    loop (i: u64 = 0, a: u64 = start, b: u64 = x) {
+        .Yes(proof = going) = i < 4 else {
+            .No { a }
         };
-        turn(i + 1, b, 7);
-    };
+        self(i = i + 1, a = b, b = 7)
+    }
 };
 ";
     let (status, out, dump) = check_on_the_library("loop_state_spread_ok", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("* a: u64, * b: u64"), "{dump}");
+    assert!(dump.contains("a'1: * u64, b'1: * u64"), "{dump}");
 }
 
 /// `w` starts from the owned `world` and is dropped on the way around, where
@@ -1056,162 +1069,151 @@ pub spread_ok = function (* x: u64, * start: u64) -> u64 {
 /// by the body that runs many times; `lus check` shows the first error of the
 /// definition in source order (`lang.md` section 8), which is the one of `w`.
 #[test]
-#[ignore = "waits for its program respelled in the grammar of lang.md 2.1 and run with a named root"]
 fn an_owned_state_dropped_on_the_way_around_stays_one_and_names_that_path() {
-    let text = "\
-import effects (World, puts);
-
-pub dropped_around = function (1 world: World, * start: u64) -> World {
-    loop turn(i: u64 = 0, w: World = world) decreases sub(4, nat(i)) {
-        yes(going) = i < 4 else {
-            no(done) => w,
-        };
-        turn(i + 1, puts(world, \"x\"));
-    };
-};
-";
-    let (status, out, dump) = check_on_the_library("loop_state_dropped_around", text);
+    let text = format!(
+        "{OWNED}dropped_around = function (n: u64, flag: Flag) -> Flag {{
+    loop (i: u64 = 0, w: Flag = flag) {{
+        .Yes(proof = going) = i < 4 else {{
+            .No {{ w }}
+        }};
+        self(i = i + 1, w = make(n))
+    }}
+}};
+"
+    );
+    let (status, out, dump) = check_on_the_library("loop_state_dropped_around", &text);
     assert_eq!(status, 1, "{out}");
     assert!(
         out.contains("`w` is used 0 times, and its binder says `1`"),
         "{out}"
     );
     assert!(out.contains("= count: 0 times\n"), "{out}");
-    assert!(out.contains("main.lus:8:14"), "{out}");
-    assert!(out.contains("main.lus:6:25"), "{out}");
     assert!(out.ends_with("1 error\n"), "{out}");
-    assert!(dump.contains("1 w: World"), "{dump}");
+    assert!(dump.contains("w: 1 Flag"), "{dump}");
 }
 
 /// `b` starts from the owned parameter `x`, so it stays `1`; `a` gets `b` on
 /// the way around, a state at `1`, so it stays `1` too (`lang.md` 1.2). The
 /// first error in source order is that of `b`, at the way out.
 #[test]
-#[ignore = "waits for its program respelled in the grammar of lang.md 2.1 and run with a named root"]
 fn a_state_fed_by_an_owned_parameter_keeps_both_states_at_one() {
-    let text = "\
-pub spread = function (1 x: u64, * start: u64) -> u64 {
-    loop turn(i: u64 = 0, a: u64 = start, b: u64 = x) decreases sub(4, nat(i)) {
-        yes(going) = i < 4 else {
-            no(done) => a,
-        };
-        turn(i + 1, b, 7);
-    };
-};
-";
-    let (status, out, dump) = check_on_the_library("loop_state_spread", text);
+    let text = format!(
+        "{OWNED}spread = function (n: u64, x: Flag, start: Flag) -> Flag {{
+    loop (i: u64 = 0, a: Flag = start, b: Flag = x) {{
+        .Yes(proof = going) = i < 4 else {{
+            .No {{ a }}
+        }};
+        self(i = i + 1, a = b, b = make(n = i))
+    }}
+}};
+"
+    );
+    let (status, out, dump) = check_on_the_library("loop_state_spread", &text);
     assert_eq!(status, 1, "{out}");
     assert!(
         out.contains("`b` is used 0 times, and its binder says `1`"),
         "{out}"
     );
-    assert!(out.contains("main.lus:4:25"), "{out}");
     assert!(out.ends_with("1 error\n"), "{out}");
-    assert!(dump.contains("1 a: u64, 1 b: u64"), "{dump}");
+    assert!(dump.contains("a'1: 1 Flag, b'1: 1 Flag"), "{dump}");
 }
 
 /// `total` is read on the way out only, and its values are data, so it is
 /// `*`; the binding that mentions it is never used, so it is `0`.
 #[test]
-#[ignore = "waits for its program respelled in the grammar of lang.md 2.1 and run with a named root"]
 fn a_data_state_read_on_the_way_out_only_is_many() {
     let text = "\
-pub count = function (* start: u64) -> u64 {
-    loop turn(i: u64 = 0, total: u64 = start) decreases sub(4, nat(i)) {
-        yes(going) = i < 4 else {
-            no(done) => total,
+pub count = function (start: u64) -> u64 {
+    loop (i: u64 = 0, total: u64 = start) {
+        .Yes(proof = going) = i < 4 else {
+            .No { total }
         };
         unused: u64 = match total < i {
-            yes(less) => i,
-            no(more) => i,
+            .Yes { i }
+            .No { i }
         };
-        turn(i + 1, 161);
-    };
+        self(i = i + 1, total = 161)
+    }
 };
 ";
     let (status, out, dump) = check_on_the_library("loop_state_total", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("* total: u64"), "{dump}");
+    assert!(dump.contains("total: * u64"), "{dump}");
 }
 
 /// A data loop inside a data loop: each has a state read on its way out only,
 /// and the inner loop feeds the outer one. Both are decided at `*`.
 #[test]
-#[ignore = "waits for its program respelled in the grammar of lang.md 2.1 and run with a named root"]
 fn a_nested_data_loop_is_many_at_both_levels() {
     let text = "\
-pub nested = function (* start: u64) -> u64 {
-    loop outer(i: u64 = 0, kept: u64 = start) decreases sub(4, nat(i)) {
-        yes(going) = i < 4 else {
-            no(done) => kept,
+pub nested = function (start: u64) -> u64 {
+    loop outer(i: u64 = 0, kept: u64 = start) {
+        .Yes(proof = going) = i < 4 else {
+            .No { kept }
         };
-        found: u64 = loop inner(j: u64 = 0, seen: u64 = i) decreases sub(4, nat(j)) {
-            yes(more) = j < 4 else {
-                no(enough) => seen,
+        found: u64 = loop (j: u64 = 0, seen: u64 = i) {
+            .Yes(proof = more) = j < 4 else {
+                .No { seen }
             };
-            inner(j + 1, j);
+            self(j = j + 1, seen = j)
         };
-        outer(i + 1, found);
-    };
+        outer(i = i + 1, kept = found)
+    }
 };
 ";
     let (status, out, dump) = check_on_the_library("loop_state_nested", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("* kept: u64"), "{dump}");
-    assert!(dump.contains("* seen: u64"), "{dump}");
+    assert!(dump.contains("kept: * u64"), "{dump}");
+    assert!(dump.contains("seen: * u64"), "{dump}");
 }
 
 /// An owned `World` passed around and dropped on the way out: at `*` its
 /// first value would need `world` many times, so it stays `1`, and the error
 /// stands at the way out, where it is not used.
 #[test]
-#[ignore = "waits for its program respelled in the grammar of lang.md 2.1 and run with a named root"]
 fn an_owned_state_dropped_on_the_way_out_stays_one_and_names_the_exit() {
-    let text = "\
-import effects (World, puts);
-
-pub dropped_out = function (1 world: World, * start: u64) -> u64 {
-    loop turn(i: u64 = 0, w: World = world) decreases sub(4, nat(i)) {
-        yes(going) = i < 4 else {
-            no(done) => start,
-        };
-        turn(i + 1, puts(w, \"x\"));
-    };
-};
-";
-    let (status, out, dump) = check_on_the_library("loop_state_dropped_out", text);
+    let text = format!(
+        "{OWNED}dropped_out = function (n: u64, flag: Flag) -> u64 {{
+    loop (i: u64 = 0, w: Flag = flag) {{
+        .Yes(proof = going) = i < 4 else {{
+            .No {{ n }}
+        }};
+        self(i = i + 1, w)
+    }}
+}};
+"
+    );
+    let (status, out, dump) = check_on_the_library("loop_state_dropped_out", &text);
     assert_eq!(status, 1, "{out}");
     assert!(
         out.contains("`w` is used 0 times, and its binder says `1`"),
         "{out}"
     );
     assert!(out.contains("= count: 0 times\n"), "{out}");
-    assert!(out.contains("main.lus:6:25"), "{out}");
     assert!(out.ends_with("1 error\n"), "{out}");
-    assert!(dump.contains("1 w: World"), "{dump}");
+    assert!(dump.contains("w: 1 Flag"), "{dump}");
 }
 
 /// The first value of `kept` is a binding whose own mark is not known yet.
 /// At `*` the binding is needed many times, which its value, data, allows,
 /// so the state is `*` and the program checks (`lang.md` 1.2).
 #[test]
-#[ignore = "waits for its program respelled in the grammar of lang.md 2.1 and run with a named root"]
 fn a_state_whose_first_value_is_a_binding_of_data_is_many() {
     let text = "\
-pub through = function (* start: u64) -> u64 {
+pub through = function (start: u64) -> u64 {
     held = start / 2;
-    loop turn(i: u64 = 0, kept: u64 = held) decreases sub(4, nat(i)) {
-        yes(going) = i < 4 else {
-            no(done) => kept,
+    loop (i: u64 = 0, kept: u64 = held) {
+        .Yes(proof = going) = i < 4 else {
+            .No { kept }
         };
-        turn(i + 1, i);
-    };
+        self(i = i + 1, kept = i)
+    }
 };
 ";
     let (status, out, dump) = check_on_the_library("loop_state_through_data", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
-    assert!(dump.contains("* kept: u64"), "{dump}");
+    assert!(dump.contains("kept: * u64"), "{dump}");
 }

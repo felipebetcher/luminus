@@ -978,9 +978,8 @@ fn a_zero_function_is_an_erased_callee_whatever_its_result() {
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_key_is_left_out_by_a_runtime_callee() {
-    let out = classes("extern f: function (n: const u64, x: u64) -> u64;\n");
+    let out = classes("extern f: function (n: Const u64, x: u64) -> u64;\n");
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert_eq!(out.roles, "f(n implicit, x named)\n");
     assert!(out.dump.contains("n: const u64"), "{}", out.dump);
@@ -1053,7 +1052,6 @@ fn a_tuple_type_is_a_callee_by_its_class() {
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_mark_that_does_not_fit_its_type_is_an_error() {
     for text in [
         "extern f: function (h: 1 Heap) -> Nat;\n",
@@ -1064,14 +1062,23 @@ fn a_mark_that_does_not_fit_its_type_is_an_error() {
         "extern f: function (x: u64) -> 0 u64;\n",
         "extern f: 1 function (x: u64) -> u64;\n",
         "extern f: * function (x: u64) -> u64;\n",
-        "extern f: function (n: 0 const u64) -> Nat;\n",
-        "extern f: function (n: mut const u64) -> Nat;\n",
-        "extern f: function (n: 1 mut u64) -> Nat;\n",
+        "extern f: function (n: 0 Const u64) -> Nat;\n",
+        "extern f: function (n: 1 Mut u64) -> Nat;\n",
         "extern f: function (p: * (a: u64, b: u64)) -> Nat;\n",
         "extern f: function (p: 1 (a: u64, b: u64)) -> Nat;\n",
     ] {
         assert_eq!(code_of(text), Some("LUS2018".to_string()), "{text}");
     }
+}
+
+#[test]
+#[ignore = "waits for lends that name their cell (lang.md 4.6)"]
+fn a_writer_of_a_constant_is_an_error() {
+    // Nothing computed is a cell that runtime code writes (`lang.md` 2.15).
+    assert_eq!(
+        code_of("extern f: function (n: Mut Const u64) -> Nat;\n"),
+        Some("LUS4015".to_string())
+    );
 }
 
 #[test]
@@ -1265,15 +1272,14 @@ fn a_function_type_in_a_field_reads_the_class_of_its_own_type() {
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_key_on_a_type_is_read_at_each_instance_of_a_former() {
     let source = "extern heap: Region;\n\
                   Two = type (A: 1 Type, B: 1 Type) { Two(a: Box(A), b: Box(B)) };\n\
-                  extern f: function (r: const Two(u64, std.memory.Ptr(u64, heap))) -> Nat;\n";
+                  extern f: function (r: Const Two(u64, std.memory.Ptr(u64, heap))) -> Nat;\n";
     let out = classes_with(&[("lib/memory.lus", MEMORY)], source);
     assert_eq!(out.codes(), vec!["LUS2018"]);
     let fine = "Two = type (A: 1 Type, B: 1 Type) { Two(a: Box(A), b: Box(B)) };\n\
-                extern f: function (r: const Two(u64, u64)) -> Nat;\n";
+                extern f: function (r: Const Two(u64, u64)) -> Nat;\n";
     assert_eq!(code_of(fine), None);
 }
 
@@ -1318,11 +1324,10 @@ fn a_type_is_checked_by_class_wherever_a_sort_with_a_class_is_expected() {
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_one_before_a_ref_counts_it_once() {
-    // `1 ref T` is allowed as `1 u64` is; a lend itself is not read yet, so
+    // `1 Ref T` is allowed as `1 u64` is; a lend itself is not read yet, so
     // what comes back is no refusal of the mark.
-    let code = code_of("extern f: function (n: 1 ref u64) -> Nat;\n");
+    let code = code_of("extern f: function (n: 1 Ref u64) -> Nat;\n");
     assert_ne!(code.as_deref(), Some("LUS2018"));
 }
 

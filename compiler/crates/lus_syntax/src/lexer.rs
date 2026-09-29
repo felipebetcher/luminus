@@ -914,9 +914,10 @@ mod tests {
             vec![Star, KwRef, KwConst, Name, LParen, Name, RParen]
         );
         assert_eq!(
-            clean("x: mut Vec(T) -> Vec(U)"),
+            clean("x: Mut Vec(T) -> Vec(U)"),
             vec![
-                Name, Colon, KwMut, Name, LParen, Name, RParen, Arrow, Name, LParen, Name, RParen,
+                Name, Colon, KwMutType, Name, LParen, Name, RParen, Arrow, Name, LParen, Name,
+                RParen,
             ]
         );
     }

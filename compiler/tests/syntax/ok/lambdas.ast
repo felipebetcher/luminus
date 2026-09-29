@@ -3,10 +3,13 @@
     (function
       (binder items
         (type
-          (ref
-            (repeat
-              (name u64)
-              (number 4)))))
+          (Ref
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (number 4))))))
       (binder state
         (type
           (name u64)))
@@ -27,10 +30,13 @@
   (function
     (binder items
       (type
-        (ref
-          (repeat
-            (name u64)
-            (number 4)))))
+        (Ref
+          (call
+            (name Array)
+            (arg
+              (name u64))
+            (arg
+              (number 4))))))
     (result
       (name u64))
     (body

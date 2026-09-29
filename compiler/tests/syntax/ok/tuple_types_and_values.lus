@@ -6,7 +6,7 @@
 // as `name = pattern`.
 
 pub Range = (low: u64, high: u64);
-pub Sized = (n: Nat, items: [u64; n]);
+pub Sized = (n: Nat, items: Array(u64, n));
 
 pub make = function (a: u64, b: u64) -> Range {
     (low = a, high = b)

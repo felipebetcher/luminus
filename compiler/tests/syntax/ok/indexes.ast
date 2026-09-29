@@ -2,10 +2,13 @@
   (function
     (binder buf
       (type
-        (ref
-          (repeat
-            (name u64)
-            (number 3)))))
+        (Ref
+          (call
+            (name Array)
+            (arg
+              (name u64))
+            (arg
+              (number 3))))))
     (result
       (name u64))
     (body
@@ -26,10 +29,13 @@
   (function
     (binder buf
       (type
-        (mut
-          (repeat
-            (name u64)
-            (number 4)))))
+        (Mut
+          (call
+            (name Array)
+            (arg
+              (name u64))
+            (arg
+              (number 4))))))
     (binder i
       (type
         (name u64)))
@@ -46,10 +52,10 @@
             (number 4)))))
     (body
       (block
-        (let
-          (path buf
-            (index
-              (name i)))
+        (write
+          (index
+            (name buf)
+            (name i))
           (binary +
             (index
               (name buf)
@@ -59,12 +65,18 @@
   (function
     (binder grid
       (type
-        (ref
-          (repeat
-            (repeat
-              (name u64)
-              (number 4))
-            (number 4)))))
+        (Ref
+          (call
+            (name Array)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name u64))
+                (arg
+                  (number 4))))
+            (arg
+              (number 4))))))
     (result
       (name u64))
     (body
@@ -79,7 +91,7 @@
   (function
     (binder vector
       (type
-        (mut
+        (Mut
           (call
             (name Vec)
             (arg
@@ -89,15 +101,19 @@
         (name u64)))
     (body
       (block
-        (let
-          (path vector buf
-            (index
-              (path
-                (name vector)
-                len)))
+        (write
+          (index
+            (path
+              (name vector)
+              buf)
+            (path
+              (name vector)
+              len))
           (name item))
-        (let
-          (path vector len)
+        (write
+          (path
+            (name vector)
+            len)
           (binary +
             (path
               (name vector)

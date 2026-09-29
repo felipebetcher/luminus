@@ -33,7 +33,7 @@ fn declarations() {
     snap(
         "declarations",
         "pub extern u64: * Type;\n\
-         extern exit: function (host: ref Host, status: u64);\n\
+         extern exit: function (host: Ref Host, status: u64);\n\
          pub pow2: Nat = 18446744073709551616;\n\
          g: 0 Type;\n\
          x = \"text\";\n",
@@ -75,7 +75,7 @@ fn prefixes() {
 fn tuple_type() {
     snap(
         "tuple_type",
-        "Range = (low: u64, high: u64,);\nSized = (n: Nat = 4, items: [u64; n]);\n",
+        "Range = (low: u64, high: u64,);\nSized = (n: Nat = 4, items: Array(u64, n));\n",
     );
 }
 
@@ -99,7 +99,7 @@ fn function() {
 fn function_without_a_value() {
     snap(
         "function_no_value",
-        "report = function (host: ref Host) { puts(ref host, text = \"done\"); };\n\
+        "report = function (host: Ref Host) { puts(ref host, text = \"done\"); };\n\
          start = function begin () { begin(); };\n\
          one = function () -> u64 { 1 };\n",
     );
@@ -109,7 +109,7 @@ fn function_without_a_value() {
 fn function_types() {
     snap(
         "function_types",
-        "Unary = function (a: u64) -> u64;\nAction = function (host: ref Host);\nThunk = function ();\nMake = function () -> u64;\n",
+        "Unary = function (a: u64) -> u64;\nAction = function (host: Ref Host);\nThunk = function ();\nMake = function () -> u64;\n",
     );
 }
 
@@ -167,7 +167,7 @@ fn a_block_of_one_expression_keeps_no_node_but_as_a_body() {
 fn match_form() {
     snap(
         "match",
-        "x = match ref cell {\n    .Some(value = p) { p.val }\n    .Cons(_, _) as whole { first(whole) }\n    (a, b as c) { c }\n    .Yes() { 1 }\n    other { 0 }\n};\ny = match absurd { };\n",
+        "x = match ref cell {\n    .Some(value = p) { p.deref }\n    .Cons(_, _) as whole { first(whole) }\n    (a, b as c) { c }\n    .Yes() { 1 }\n    other { 0 }\n};\ny = match absurd { };\n",
     );
 }
 
@@ -191,7 +191,7 @@ fn lists_and_arrays() {
 fn loop_form() {
     snap(
         "loop",
-        "a = function () -> u64 {\n    loop (i: u64 = 0, total = 0, seen, host: ref Host) { self(i = i + 1) }\n};\nb = function () { loop () unbounded { self() } };\n",
+        "a = function () -> u64 {\n    loop (i: u64 = 0, total = 0, seen, host: Ref Host) { self(i = i + 1) }\n};\nb = function () { loop () unbounded { self() } };\n",
     );
 }
 
@@ -215,7 +215,7 @@ fn primaries() {
 fn calls() {
     snap(
         "calls",
-        "a = f(x, n = 4, buf = mut b.val,);\nb = f();\nc = s.below(shorter(t)).x;\n",
+        "a = f(x, n = 4, buf = mut b.deref,);\nb = f();\nc = s.below(shorter(t)).x;\n",
     );
 }
 

@@ -37,9 +37,8 @@
                     (name p))))
               (block
                 (tail
-                  (path
-                    (name p)
-                    val))))
+                  (deref
+                    (name p)))))
             (branch
               (ctor None)
               (block
@@ -55,7 +54,7 @@
   (function
     (binder cell
       (type
-        (mut
+        (Mut
           (call
             (name Option)
             (arg
@@ -72,8 +71,9 @@
                   (field_pat
                     (name value))))
               (block
-                (let
-                  (name value)
+                (write
+                  (deref
+                    (name value))
                   (number 0))))
             (branch
               (ctor None)
@@ -82,7 +82,7 @@
   (function
     (binder cell
       (type
-        (ref
+        (Ref
           (call
             (name Option)
             (arg

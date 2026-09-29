@@ -15,6 +15,9 @@
         (number 4)))
     (binder items
       (type
-        (repeat
-          (name u64)
-          (name n))))))
+        (call
+          (name Array)
+          (arg
+            (name u64))
+          (arg
+            (name n)))))))

@@ -3,7 +3,7 @@
 // its states (lang.md 2.14). A loop without it ends by a measure that the
 // checker finds.
 
-serve = function (host: ref Host, heap: Heap) {
+serve = function (host: Ref Host, heap: Heap) {
     loop tick (heap) unbounded {
         tick(heap)
     }

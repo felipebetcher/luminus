@@ -13,7 +13,7 @@
               (name T)))))
       (binder vector
         (type
-          (mut
+          (Mut
             (call
               (name Vec)
               (arg
@@ -34,18 +34,27 @@
     (function
       (binder buf
         (type
-          (mut
-            (repeat
-              (name u64)
-              (number 4))
+          (Mut
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (number 4)))
             (to
-              (repeat
-                (name u64)
-                (number 4))))))
+              (call
+                (name Array)
+                (arg
+                  (name u64))
+                (arg
+                  (number 4)))))))
       (result
-        (repeat
-          (name u64)
-          (number 4))))))
+        (call
+          (name Array)
+          (arg
+            (name u64))
+          (arg
+            (number 4)))))))
 (def (pub) Writer
   (type_def
     (params
@@ -60,10 +69,13 @@
       (fields
         (binder view
           (type
-            (mut
-              (repeat
-                (name T)
-                (name n)))))
+            (Mut
+              (call
+                (name Array)
+                (arg
+                  (name T))
+                (arg
+                  (name n))))))
         (binder index
           (type
             (name u64)))))))
@@ -84,7 +96,7 @@
         (name T)))
     (binder vector
       (type
-        (mut
+        (Mut
           (call
             (name Vec)
             (arg
@@ -105,15 +117,19 @@
                     (name item)))))))))
     (body
       (block
-        (let
-          (path vector buf
-            (index
-              (path
-                (name vector)
-                len)))
+        (write
+          (index
+            (path
+              (name vector)
+              buf)
+            (path
+              (name vector)
+              len))
           (name item))
-        (let
-          (path vector len)
+        (write
+          (path
+            (name vector)
+            len)
           (binary +
             (path
               (name vector)
@@ -133,7 +149,7 @@
             (name T)))))
     (binder vector
       (type
-        (mut
+        (Mut
           (call
             (name Vec)
             (arg
@@ -147,7 +163,7 @@
         (let
           (name w)
           (type
-            (mut
+            (Mut
               (call
                 (name Vec)
                 (arg

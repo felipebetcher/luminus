@@ -13,9 +13,12 @@
         (name Nat)))
     (binder items
       (type
-        (repeat
-          (name u64)
-          (name n))))))
+        (call
+          (name Array)
+          (arg
+            (name u64))
+          (arg
+            (name n)))))))
 (def (pub) make
   (function
     (binder a

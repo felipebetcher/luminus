@@ -5,20 +5,20 @@
 
 pub peek = function (cell: Option(Ptr(u64))) -> (value: u64, cell: Option(Ptr(u64))) {
     value = match ref cell {
-        .Some(value = p) { p.val }
+        .Some(value = p) { p.deref }
         .None { 0 }
     };
     (value, cell)
 };
 
-pub reset = function (cell: mut Option(u64)) {
+pub reset = function (cell: Mut Option(u64)) {
     match mut cell {
-        .Some(value) { value = 0; }
+        .Some(value) { mut value.deref = 0; }
         .None { }
     };
 };
 
-pub look = function (cell: ref Option(u64)) -> u64 {
+pub look = function (cell: Ref Option(u64)) -> u64 {
     .Some(value = v) = ref cell else { .None { 0 } };
     v
 };

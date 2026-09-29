@@ -1,7 +1,7 @@
 // marks_on_types.lus
 // A mark is written on a type, never on a binder (lang.md 2.1). `0`, `1` or
 // `*` is a mark when the next token is a name, `Type`, `type`, `function`,
-// `(`, `[`, `ref`, `mut`, `const` or `Self`. Before any other token a number
+// `(`, `Ref`, `Mut`, `Const` or `Self`. Before any other token a number
 // is a literal: `0;`, `1,` and `1 +` below are numbers.
 
 pub extern u64: * Type;
@@ -14,7 +14,8 @@ pub List = 0 type (T: Type) {
     Cons(head: T, tail: Self(T)),
 };
 pub Pair = 0 (low: Nat, high: Nat);
-pub Block = 0 [u64; 4];
+pub Block = 0 Array(u64, 4);
+pub Shared = 0 Ref Const Str;
 
 pub keep = function (T: * Type, x: T, seen: 0 u64, token: 1 u64) -> u64 {
     token

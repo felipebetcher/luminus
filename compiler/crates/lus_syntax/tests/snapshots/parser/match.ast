@@ -9,9 +9,8 @@
             (name p))))
       (block
         (tail
-          (path
-            (name p)
-            val))))
+          (deref
+            (name p)))))
     (branch
       (as whole
         (ctor Cons

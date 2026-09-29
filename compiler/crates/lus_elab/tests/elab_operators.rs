@@ -566,7 +566,7 @@ fn a_string_literal_has_the_type_str_of_the_module_effects() {
     let out = run("\
 Str = std.effects.Str;
 
-pub greeting: ref Str = \"hello\";
+pub greeting: Ref Const Str = \"hello\";
 ");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(body(&out, "greeting"), "\"hello\"");
@@ -578,7 +578,7 @@ fn the_escapes_of_a_string_literal_are_resolved() {
     let out = run("\
 Str = std.effects.Str;
 
-pub lines: ref Str = \"a\\nb\\t\\\\\\\"\\x41\\0\";
+pub lines: Ref Const Str = \"a\\nb\\t\\\\\\\"\\x41\\0\";
 ");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(body(&out, "lines"), "\"a\\nb\\t\\\\\\\"A\\0\"");

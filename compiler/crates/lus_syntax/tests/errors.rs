@@ -187,13 +187,13 @@ fn a_semicolon_between_constructors_costs_the_next_one() {
 
 #[test]
 fn a_bad_constructor_costs_that_constructor() {
-    let source = "T = type {\n    good,\n    bad(a b, [c; d]),\n    other(x: [u64; 4]),\n};\n";
+    let source = "T = type {\n    good,\n    bad(a b, [c; d]),\n    other(x: Array(u64, 4)),\n};\n";
     let (tree, diags) = run(source);
     assert_eq!(diags.len(), 1, "{diags:?}");
     assert_eq!(lines(source), vec![3]);
     assert_eq!(
         tree,
-        "(def T (type_def (ctor_decl good) (ctor_decl other (fields (binder x (type (repeat (name u64) (number 4))))))))"
+        "(def T (type_def (ctor_decl good) (ctor_decl other (fields (binder x (type (call (name Array) (arg (name u64)) (arg (number 4)))))))))"
     );
 }
 

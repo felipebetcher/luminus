@@ -4,7 +4,7 @@
 // bad statement is on one line, and recovery skips to its `;`, so each
 // error is on its own line.
 
-use = function (buf: [u64; 4]) -> u64 {
+use = function (buf: Array(u64, 4)) -> u64 {
     a = const ref buf;   //~ ERROR LUS0001 write `ref const e`
     b = ref ref buf;     //~ ERROR LUS0001
     c = mut ref buf;     //~ ERROR LUS0001

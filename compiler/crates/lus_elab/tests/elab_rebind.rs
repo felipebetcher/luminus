@@ -138,9 +138,8 @@ fn over_box(result: &str, body: &str) -> Out {
 // ---- the statement ----------------------------------------------------------
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_rebind_binds_the_value_and_the_field_reads_it() {
-    let out = over_vec("Nat", "    v.len = four;\n    v.len");
+    let out = over_vec("Nat", "    mut v.len = four;\n    v.len");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body(),
@@ -149,9 +148,8 @@ fn a_rebind_binds_the_value_and_the_field_reads_it() {
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_field_that_was_not_rebound_is_still_the_projection() {
-    let out = over_vec("Bag(Nat)", "    v.len = four;\n    v.items");
+    let out = over_vec("Bag(Nat)", "    mut v.len = four;\n    v.items");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body(),
@@ -160,9 +158,11 @@ fn a_field_that_was_not_rebound_is_still_the_projection() {
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_second_rebind_of_one_field_hides_the_first() {
-    let out = over_vec("Nat", "    v.len = four;\n    v.len = five;\n    v.len");
+    let out = over_vec(
+        "Nat",
+        "    mut v.len = four;\n    mut v.len = five;\n    v.len",
+    );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body(),
@@ -173,13 +173,12 @@ fn a_second_rebind_of_one_field_hides_the_first() {
 // ---- reading the record whole -----------------------------------------------
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn two_fields_that_depend_on_each_other_are_replaced_one_after_the_other() {
     // `ok` ties `len` to the parameter, so the whole comes back at the
     // parameter the new `ok` names (`lang.md` 2.10).
     let out = over_vec(
         "Vec(Nat, four)",
-        "    v.len = four;\n    v.ok = four_is_four;\n    v",
+        "    mut v.len = four;\n    mut v.ok = four_is_four;\n    v",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
@@ -189,9 +188,8 @@ fn two_fields_that_depend_on_each_other_are_replaced_one_after_the_other() {
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn one_field_of_a_pair_that_depends_on_the_other_does_not_fit() {
-    let out = over_vec("Vec(Nat, 3)", "    v.len = four;\n    v");
+    let out = over_vec("Vec(Nat, 3)", "    mut v.len = four;\n    v");
     assert_eq!(out.codes(), vec!["LUS2001".to_string()]);
     assert_eq!(out.field("path"), vec!["v.ok".to_string()]);
 }
@@ -206,9 +204,11 @@ fn a_whole_read_with_nothing_rebound_is_the_variable() {
 // ---- a tuple ----------------------------------------------------------------
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_tuple_read_whole_in_check_is_the_tuple_of_its_fields_now() {
-    let out = over_tuple("(first: Nat, second: Nat)", "    p.first = four;\n    p");
+    let out = over_tuple(
+        "(first: Nat, second: Nat)",
+        "    mut p.first = four;\n    p",
+    );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body(),
@@ -217,13 +217,12 @@ fn a_tuple_read_whole_in_check_is_the_tuple_of_its_fields_now() {
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_tuple_read_whole_in_infer_takes_its_type_from_nowhere() {
     // A binding with no declared type infers its value, and a tuple has no
     // type of its own (`lang.md` 2.13).
     let out = over_tuple(
         "(first: Nat, second: Nat)",
-        "    p.first = four;\n    q = p;\n    q",
+        "    mut p.first = four;\n    q = p;\n    q",
     );
     assert_eq!(out.codes(), vec!["LUS2002".to_string()]);
     assert_eq!(
@@ -232,33 +231,14 @@ fn a_tuple_read_whole_in_infer_takes_its_type_from_nowhere() {
     );
 }
 
-// ---- a path as the pattern of a binding -------------------------------------
-
-#[test]
-#[ignore = "waits for its program respelled"]
-fn a_path_that_is_the_whole_pattern_of_a_binding_with_an_else_is_a_catch_all() {
-    // A catch-all leaves no constructor for the `else`, which is what a name
-    // there gives too (`lang.md` 2.6).
-    let path = over_vec(
-        "Nat",
-        "    v.len = four else {\n        .Zero { four }\n    };\n    v.len",
-    );
-    let name = over_vec(
-        "Nat",
-        "    x = four else {\n        .Zero { four }\n    };\n    x",
-    );
-    assert_eq!(path.codes(), name.codes());
-    assert_eq!(path.codes(), vec!["LUS2003".to_string()]);
-}
-
 // ---- what a scope keeps -----------------------------------------------------
 
 #[test]
-#[ignore = "waits for its program respelled"]
+#[ignore = "its rule changed: a write in a branch reaches the block after the match (lang.md 2.7), and that is not built yet"]
 fn a_rebind_inside_a_branch_is_gone_after_the_match() {
     let out = over_vec(
         "Nat",
-        "    n = match four {\n        .Zero { four }\n        .Succ(pred = k) {\n            v.len = k;\n            v.len\n        }\n    };\n    v.len",
+        "    n = match four {\n        .Zero { four }\n        .Succ(pred = k) {\n            mut v.len = k;\n            v.len\n        }\n    };\n    v.len",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     // Outside the branch the field is the projection it always was.
@@ -268,9 +248,8 @@ fn a_rebind_inside_a_branch_is_gone_after_the_match() {
 // ---- a nested path ----------------------------------------------------------
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_nested_rebind_is_read_at_each_depth() {
-    let out = over_box("Nat", "    b.inner.len = four;\n    b.inner.len");
+    let out = over_box("Nat", "    mut b.inner.len = four;\n    b.inner.len");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body(),
@@ -279,9 +258,8 @@ fn a_nested_rebind_is_read_at_each_depth() {
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_field_beside_a_nested_rebind_is_the_projection_of_the_projection() {
-    let out = over_box("Bag(Nat)", "    b.inner.len = four;\n    b.inner.items");
+    let out = over_box("Bag(Nat)", "    mut b.inner.len = four;\n    b.inner.items");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(
         out.body(),
@@ -290,11 +268,10 @@ fn a_field_beside_a_nested_rebind_is_the_projection_of_the_projection() {
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_nested_record_read_whole_is_put_together_again() {
     let out = over_box(
         "Vec(Nat, four)",
-        "    b.inner.len = four;\n    b.inner.ok = four_is_four;\n    b.inner",
+        "    mut b.inner.len = four;\n    mut b.inner.ok = four_is_four;\n    b.inner",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(
@@ -306,11 +283,10 @@ fn a_nested_record_read_whole_is_put_together_again() {
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn the_record_around_a_nested_rebind_is_put_together_again_too() {
     let out = over_box(
         "Box(Nat, four)",
-        "    b.inner.len = four;\n    b.inner.ok = four_is_four;\n    b",
+        "    mut b.inner.len = four;\n    mut b.inner.ok = four_is_four;\n    b",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(
@@ -324,9 +300,8 @@ fn the_record_around_a_nested_rebind_is_put_together_again_too() {
 // ---- the errors -------------------------------------------------------------
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_field_that_does_not_exist_is_no_field() {
-    let out = over_vec("Nat", "    v.width = four;\n    v.len");
+    let out = over_vec("Nat", "    mut v.width = four;\n    v.len");
     assert_eq!(out.codes(), vec!["LUS2011".to_string()]);
     assert_eq!(out.field("name"), vec!["width".to_string()]);
     assert_eq!(
@@ -336,28 +311,26 @@ fn a_field_that_does_not_exist_is_no_field() {
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_local_that_is_no_record_has_no_field_to_rebind() {
-    let out = main("go = function (n: Nat) -> Nat {\n    n.len = four;\n    n\n};\n");
+    let out = main("go = function (n: Nat) -> Nat {\n    mut n.len = four;\n    n\n};\n");
     assert_eq!(out.codes(), vec!["LUS2011".to_string()]);
     assert_eq!(out.field("type"), vec!["Nat".to_string()]);
     assert_eq!(out.field("fields"), Vec::<String>::new());
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_type_with_two_constructors_has_no_field_to_rebind() {
-    let out =
-        main("go = function (o: Option(Nat)) -> Option(Nat) {\n    o.value = four;\n    o\n};\n");
+    let out = main(
+        "go = function (o: Option(Nat)) -> Option(Nat) {\n    mut o.value = four;\n    o\n};\n",
+    );
     assert_eq!(out.codes(), vec!["LUS2011".to_string()]);
     assert_eq!(out.field("name"), vec!["value".to_string()]);
     assert_eq!(out.field("fields"), Vec::<String>::new());
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn the_head_of_a_path_has_to_be_a_variable_in_scope() {
-    let out = over_vec("Nat", "    w.len = four;\n    v.len");
+    let out = over_vec("Nat", "    mut w.len = four;\n    v.len");
     assert_eq!(out.codes(), vec!["LUS1004".to_string()]);
     assert_eq!(out.field("name"), vec!["w".to_string()]);
     assert_eq!(out.field("closest"), vec!["v".to_string()]);
@@ -404,32 +377,29 @@ fn over_pair(result: &str, body: &str) -> Out {
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_block_right_after_a_rebind_does_not_take_the_record_with_it() {
     // The record was opened at the depth this block starts at, so it belongs
     // to the scope the block stands in and not to the block.
-    let out = over_pair("Two", "    p.left = t;\n    q = { t };\n    p.left");
+    let out = over_pair("Two", "    mut p.left = t;\n    q = { t };\n    p.left");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(!out.body().contains("p.left"), "{}", out.body());
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_match_right_after_a_rebind_does_not_take_the_record_with_it() {
     let out = over_pair(
         "Two",
-        "    p.left = t;\n    q = match t {\n        .One { t }\n        .Two { t }\n    };\n    p.left",
+        "    mut p.left = t;\n    q = match t {\n        .One { t }\n        .Two { t }\n    };\n    p.left",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(!out.body().contains("p.left"), "{}", out.body());
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_whole_read_after_a_match_right_after_a_rebind_still_sees_the_rebind() {
     let out = over_pair(
         "Pair(Two, Two)",
-        "    p.left = t;\n    q = match t {\n        .One { t }\n        .Two { t }\n    };\n    p",
+        "    mut p.left = t;\n    q = match t {\n        .One { t }\n        .Two { t }\n    };\n    p",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(
@@ -449,22 +419,20 @@ fn over_outer(result: &str, body: &str) -> Out {
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_rebind_inside_a_field_that_was_replaced_whole_is_read_at_that_field() {
     let out = over_outer(
         "Two",
-        "    v.inner = w;\n    v.inner.left = t;\n    v.inner.left",
+        "    mut v.inner = w;\n    mut v.inner.left = t;\n    v.inner.left",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(out.body().ends_with("_'1; }; }; }"), "{}", out.body());
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn that_field_read_whole_holds_the_rebind_of_the_field_inside_it() {
     let out = over_outer(
         "Pair(Two, Two)",
-        "    v.inner = w;\n    v.inner.left = t;\n    v.inner",
+        "    mut v.inner = w;\n    mut v.inner.left = t;\n    v.inner",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(
@@ -475,9 +443,11 @@ fn that_field_read_whole_holds_the_rebind_of_the_field_inside_it() {
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn the_record_around_it_holds_the_rebind_of_the_field_inside_it_too() {
-    let out = over_outer("Outer", "    v.inner = w;\n    v.inner.left = t;\n    v");
+    let out = over_outer(
+        "Outer",
+        "    mut v.inner = w;\n    mut v.inner.left = t;\n    v",
+    );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(
         out.body()
@@ -490,11 +460,10 @@ fn the_record_around_it_holds_the_rebind_of_the_field_inside_it_too() {
 // ---- a tuple field read whole through a path --------------------------------
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_tuple_field_read_whole_in_check_takes_the_type_of_its_place() {
     let out = main(
         "go = function (h: Holder) -> (first: Nat, second: Nat) {\n\
-         \x20   h.inner.first = four;\n    h.inner\n};\n",
+         \x20   mut h.inner.first = four;\n    h.inner\n};\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(
@@ -505,11 +474,10 @@ fn a_tuple_field_read_whole_in_check_takes_the_type_of_its_place() {
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_tuple_field_read_whole_in_infer_still_takes_its_type_from_nowhere() {
     let out = main(
         "go = function (h: Holder) -> (first: Nat, second: Nat) {\n\
-         \x20   h.inner.first = four;\n    q = h.inner;\n    q\n};\n",
+         \x20   mut h.inner.first = four;\n    q = h.inner;\n    q\n};\n",
     );
     assert_eq!(out.codes(), vec!["LUS2002".to_string()]);
     assert_eq!(
@@ -519,17 +487,6 @@ fn a_tuple_field_read_whole_in_infer_still_takes_its_type_from_nowhere() {
 }
 
 // ---- what an unreachable branch names ---------------------------------------
-
-#[test]
-#[ignore = "waits for its program respelled"]
-fn an_unreachable_branch_after_a_path_names_the_whole_path() {
-    let out = main(
-        "go = function (p: Pair(Two, Two), o: Two) -> Two {\n\
-         \x20   p.right = o else {\n        .One { o }\n    };\n    p.right\n};\n",
-    );
-    assert_eq!(out.codes(), vec!["LUS2003".to_string()]);
-    assert_eq!(out.field("covered_by"), vec!["p.right".to_string()]);
-}
 
 #[test]
 fn a_path_on_a_name_of_a_module_is_still_a_name_and_a_field() {

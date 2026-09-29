@@ -1078,11 +1078,11 @@ count = function (items: Items(u64)) -> u64 {
     }
 };
 
-main = function (host: ref Host) {
+main = function (host: Ref Host) {
     items: Items(u64) = .Cons(head = 7, tail = .Nil);
     match count(items) == 1 {
-        .Yes { puts(ref host, text = \"one\"); }
-        .No { puts(ref host, text = \"not one\"); }
+        .Yes { puts(host, text = \"one\"); }
+        .No { puts(host, text = \"not one\"); }
     }
 };
 ",
@@ -1110,10 +1110,10 @@ grow = function (T: Type, n: u64, fuel: Acc(Lt, nat(n))) -> u64 {
     self(n = n - 1, T = List(T), fuel = fuel.below(_))
 };
 
-main = function (host: ref Host) {
+main = function (host: Ref Host) {
     match grow(n = 3, T = u64, fuel = wf_nat()) == 0 {
-        .Yes { puts(ref host, text = \"zero\"); }
-        .No { puts(ref host, text = \"not zero\"); }
+        .Yes { puts(host, text = \"zero\"); }
+        .No { puts(host, text = \"not zero\"); }
     }
 };
 ",
@@ -1154,18 +1154,18 @@ fn build_of_two_externs_of_one_c_name_shows_both_c_types() {
         &[
             (
                 "own.lus",
-                "Str = std.effects.Str;\n\npub extern puts: function (text: ref Str) -> u64;\n",
+                "Str = std.effects.Str;\n\npub extern puts: function (text: Ref Str) -> u64;\n",
             ),
             (
                 "main.lus",
                 "(Host, puts) = std.effects;
 own = case.own;
 
-main = function (host: ref Host) {
+main = function (host: Ref Host) {
     n: u64 = own.puts(text = \"a\");
     match n == 0 {
-        .Yes { puts(ref host, text = \"b\"); }
-        .No { puts(ref host, text = \"c\"); }
+        .Yes { puts(host, text = \"b\"); }
+        .No { puts(host, text = \"c\"); }
     }
 };
 ",

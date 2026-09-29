@@ -23,7 +23,7 @@ pub walk = function (node: u64, rest: List(u64), fuel: Acc(Nat, Lt, length(rest)
     }
 };
 
-pub reserve = function (cap: u64, id: Region = heap, A: const Allocator(id) = malloc) -> u64 {
+pub reserve = function (cap: u64, id: Region = heap, A: Const Allocator(id) = malloc) -> u64 {
     cap
 };
 

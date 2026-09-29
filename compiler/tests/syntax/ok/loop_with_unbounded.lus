@@ -3,14 +3,14 @@
 // list may be empty. A state may leave out its type, its start value, or
 // both. `unbounded` stands after the `)`.
 
-pub spin = function (host: ref Host) {
+pub spin = function (host: Ref Host) {
     loop () unbounded {
         puts(ref host, text = "tick");
         self()
     }
 };
 
-pub serve = function (host: ref Host) {
+pub serve = function (host: Ref Host) {
     loop (host) unbounded {
         puts(ref host, text = "ready");
         self(host)
