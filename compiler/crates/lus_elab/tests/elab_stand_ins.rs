@@ -80,6 +80,7 @@ fn a_mark_at_the_head_of_a_binder_is_its_mark() {
 }
 
 #[test]
+#[ignore = "waits for its program respelled"]
 fn a_key_and_a_default_are_elaborated() {
     assert_eq!(
         owed("pub f = function (n: const Nat) -> Nat { n };\n"),

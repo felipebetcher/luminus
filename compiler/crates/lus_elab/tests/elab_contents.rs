@@ -17,7 +17,7 @@ use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::Builtins;
 use lus_core::term::Term;
 use lus_core::value::Value;
-use lus_decide::cells::{CellNames, Scope, full, normalize, proof_of};
+use lus_decide::cells::{ContentNames, Scope, full, normalize, proof_of};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, top};
 
@@ -118,7 +118,7 @@ use E::{C, G, T, V};
 struct Fx<'a> {
     cx: &'a mut Cx,
     levels: &'a mut LevelGraph,
-    names: CellNames,
+    names: ContentNames,
     b: Builtins,
     locals: Locals,
     hypotheses: Vec<(TermId, Value)>,
@@ -204,13 +204,13 @@ impl Fx<'_> {
 
     // Shorthands over the prelude.
     fn cell(&self, t: E) -> E {
-        T(self.names.cell, vec![t])
+        T(self.names.content, vec![t])
     }
     fn cells(&self, items: E) -> E {
-        G(self.names.cells, vec![V("T"), items])
+        G(self.names.contents, vec![V("T"), items])
     }
     fn at(&self, c: E, i: E) -> E {
-        G(self.names.cell_at, vec![V("T"), c, i])
+        G(self.names.content_at, vec![V("T"), c, i])
     }
     fn update(&self, c: E, i: E, v: E) -> E {
         G(self.names.update, vec![V("T"), c, i, v])
@@ -281,7 +281,7 @@ fn with_prelude(test: impl FnOnce(&mut Fx<'_>) + Send) {
         let probe = set(probe, "probe");
         let (cx, levels) = ctx.core_mut();
         let b = *cx.signature().builtins();
-        let names = set(CellNames::from_builtins(&b), "names of the steps");
+        let names = set(ContentNames::from_builtins(&b), "names of the steps");
         let ty = set(cx.signature().global(probe).map(|decl| decl.ty), "probe");
         let Some(Term::Pi(telescope, _, _)) = cx.store().term(ty) else {
             panic!("`probe` is not a function");

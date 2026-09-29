@@ -359,17 +359,17 @@ pub fn open_signature(ctx: &mut Ctx, signature: &FunctionSignature) {
 
 // ---- the prefixes of a binder's type ----------------------------------------
 
-/// What the prefixes at the head of a binder's type say, in the order they
-/// stand: a mark, `ref` or `mut`, `const` (`lang.md` 2.1 and 4.6).
+/// What the words at the head of a binder's type say, in the order they
+/// stand: a mark, `Ref` or `Mut`, `Const` (`lang.md` 2.1 and 4.6).
 #[derive(Clone, Copy, Debug)]
 pub struct Prefix {
     /// The mark and the expression it heads, when one is written. A mark
     /// before `Type`, `type`, `function` or a tuple type with `0` is part of
     /// that type and no mark of the binder.
     pub mark: Option<(AstMark, ExprId)>,
-    /// `ref` or `mut`, with the expression it heads. True for `mut`.
+    /// `Ref` or `Mut`, with the expression it heads. True for `Mut`.
     pub lend: Option<(bool, ExprId)>,
-    /// `const`, which makes the binder a key, with the expression it heads.
+    /// `Const`, which makes the binder a key, with the expression it heads.
     pub key: Option<ExprId>,
     /// The type to elaborate.
     pub ty: ExprId,
@@ -392,10 +392,10 @@ pub fn read_prefix(ast: &Ast, ty: ExprId) -> Prefix {
     }
     match *ast.expr(prefix.ty) {
         // A lend is elaborated whole: its prefixes are the lend's.
-        Expr::Ref(_) | Expr::RefType(_) => prefix.lend = Some((false, prefix.ty)),
-        Expr::Mut { .. } | Expr::MutType { .. } => prefix.lend = Some((true, prefix.ty)),
-        // `Const T` at the head is a key, as `const T` is (`lang.md` 2.15).
-        Expr::Const(inner) | Expr::ConstType(inner) => {
+        Expr::RefType(_) => prefix.lend = Some((false, prefix.ty)),
+        Expr::MutType { .. } => prefix.lend = Some((true, prefix.ty)),
+        // `Const T` at the head is a key (`lang.md` 2.15).
+        Expr::ConstType(inner) => {
             prefix.key = Some(prefix.ty);
             prefix.ty = inner;
         }
@@ -600,7 +600,7 @@ pub fn binding_type(ctx: &mut Ctx, declared: ExprId) -> Elab<(TermId, Written)> 
 }
 
 /// The errors of the prefixes that the type itself has no part in
-/// (`lang.md` 4.6): a mark on a lend, a mark on a key, `mut const`.
+/// (`lang.md` 4.6): a mark on a lend and a mark on a key.
 fn before_the_type(ctx: &mut Ctx, prefix: &Prefix) -> Elab<()> {
     let Some(ast) = ctx.ast() else {
         return Err(ElabError::Core(CoreError::BadId));
@@ -616,23 +616,13 @@ fn before_the_type(ctx: &mut Ctx, prefix: &Prefix) -> Elab<()> {
             "`Const` as a type",
         ));
     }
-    if let Some((true, lend)) = prefix.lend
-        && let Expr::Mut { inner, .. } = *ast.expr(lend)
-        && let Expr::Const(_) = ast.expr(inner)
-    {
-        return Err(plain_prefix_error(
-            ctx,
-            lend,
-            "`mut const` writes nothing computed: write `ref const e`",
-        ));
-    }
     let Some((mark, at)) = prefix.mark else {
         return Ok(());
     };
     if let Some((writes, _)) = prefix.lend {
         let why = match mark {
             AstMark::Zero => return Ok(()),
-            // `1 ref T` counts a copyable lend once, as `1 u64` counts a
+            // `1 Ref T` counts a copyable lend once, as `1 u64` counts a
             // `u64` (`lang.md` 4.6).
             AstMark::One if !writes => return Ok(()),
             AstMark::One => "a `mut` lend is used once already: the `1` says nothing",
@@ -960,8 +950,9 @@ fn mentions(ast: &Ast, expr: ExprId, looking: Looking, depth: u32) -> bool {
         | Expr::Const(inner)
         | Expr::RefType(inner)
         | Expr::ConstType(inner)
+        | Expr::Mut { inner }
         | Expr::Deref(inner) => mentions(ast, inner, looking, next),
-        Expr::Mut { inner, to } | Expr::MutType { inner, to } => {
+        Expr::MutType { inner, to } => {
             mentions(ast, inner, looking, next)
                 || to.is_some_and(|to| mentions(ast, to, looking, next))
         }
@@ -1169,8 +1160,7 @@ fn binds(ast: &Ast, pat: PatId, sym: Symbol) -> bool {
         Pat::Ctor { fields, .. } => binds_field_pats(ast, fields, sym),
         Pat::Tuple(fields) => binds_field_pats(ast, fields, sym),
         Pat::As { pat, name } => name.sym == sym || binds(ast, pat, sym),
-        // A path rebinds a field of its base and binds no new name.
-        Pat::Path { .. } | Pat::Wildcard | Pat::Error => false,
+        Pat::Wildcard | Pat::Error => false,
     }
 }
 

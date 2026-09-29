@@ -1064,13 +1064,13 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         // (`lang.md` 2.10).
         ("std.prelude", "Array", Builtin::Global(id)) => builtins.array = Some(id),
         // The content of a cell and of an array (`lang.md` 2.10).
-        ("std.prelude", "Cell", Builtin::Type(id)) => builtins.cell = Some(id),
-        ("std.prelude", "cells", Builtin::Global(id)) => builtins.cells = Some(id),
+        ("std.prelude", "Content", Builtin::Type(id)) => builtins.content = Some(id),
+        ("std.prelude", "contents", Builtin::Global(id)) => builtins.contents = Some(id),
         ("std.prelude", "Place", Builtin::Global(id)) => builtins.place = Some(id),
         // What `[a, b]` and `[e; n]` are in an erased position, and the
         // functions over the content of an array (`lang.md` 2.10).
         ("std.prelude", "List", Builtin::Type(id)) => builtins.list = Some(id),
-        ("std.prelude", "cell_at", Builtin::Global(id)) => builtins.cell_at = Some(id),
+        ("std.prelude", "content_at", Builtin::Global(id)) => builtins.content_at = Some(id),
         ("std.prelude", "update", Builtin::Global(id)) => builtins.update = Some(id),
         ("std.prelude", "take", Builtin::Global(id)) => builtins.take = Some(id),
         ("std.prelude", "drop", Builtin::Global(id)) => builtins.drop = Some(id),
@@ -1081,29 +1081,37 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         // The decision a split on an index is a `match` on, and the lemmas
         // the steps of the contents are (`lang.md` 3.1).
         ("std.prelude", "eq_nat", Builtin::Global(id)) => builtins.eq_nat = Some(id),
-        ("std.prelude", "cell_at_update_same", Builtin::Global(id)) => {
-            builtins.cell_at_update_same = Some(id);
+        ("std.prelude", "content_at_update_same", Builtin::Global(id)) => {
+            builtins.content_at_update_same = Some(id);
         }
-        ("std.prelude", "cell_at_update_other", Builtin::Global(id)) => {
-            builtins.cell_at_update_other = Some(id);
+        ("std.prelude", "content_at_update_other", Builtin::Global(id)) => {
+            builtins.content_at_update_other = Some(id);
         }
-        ("std.prelude", "cell_at_append_left", Builtin::Global(id)) => {
-            builtins.cell_at_append_left = Some(id);
+        ("std.prelude", "content_at_append_left", Builtin::Global(id)) => {
+            builtins.content_at_append_left = Some(id);
         }
-        ("std.prelude", "cell_at_append_right", Builtin::Global(id)) => {
-            builtins.cell_at_append_right = Some(id);
+        ("std.prelude", "content_at_append_right", Builtin::Global(id)) => {
+            builtins.content_at_append_right = Some(id);
         }
-        ("std.prelude", "cell_at_replicate", Builtin::Global(id)) => {
-            builtins.cell_at_replicate = Some(id);
+        ("std.prelude", "content_at_replicate", Builtin::Global(id)) => {
+            builtins.content_at_replicate = Some(id);
         }
-        ("std.prelude", "cell_at_cells", Builtin::Global(id)) => builtins.cell_at_cells = Some(id),
-        ("std.prelude", "cell_at_take", Builtin::Global(id)) => builtins.cell_at_take = Some(id),
-        ("std.prelude", "cell_at_drop", Builtin::Global(id)) => builtins.cell_at_drop = Some(id),
+        ("std.prelude", "content_at_contents", Builtin::Global(id)) => {
+            builtins.content_at_contents = Some(id)
+        }
+        ("std.prelude", "content_at_take", Builtin::Global(id)) => {
+            builtins.content_at_take = Some(id)
+        }
+        ("std.prelude", "content_at_drop", Builtin::Global(id)) => {
+            builtins.content_at_drop = Some(id)
+        }
         ("std.prelude", "length_update", Builtin::Global(id)) => builtins.length_update = Some(id),
         ("std.prelude", "length_append", Builtin::Global(id)) => builtins.length_append = Some(id),
         ("std.prelude", "length_take", Builtin::Global(id)) => builtins.length_take = Some(id),
         ("std.prelude", "length_drop", Builtin::Global(id)) => builtins.length_drop = Some(id),
-        ("std.prelude", "length_cells", Builtin::Global(id)) => builtins.length_cells = Some(id),
+        ("std.prelude", "length_contents", Builtin::Global(id)) => {
+            builtins.length_contents = Some(id)
+        }
         ("std.prelude", "length_replicate", Builtin::Global(id)) => {
             builtins.length_replicate = Some(id);
         }

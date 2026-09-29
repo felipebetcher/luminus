@@ -62,20 +62,21 @@ std/prelude.lus
   take_past: erased
   drop_past: erased
   Place: not erased
-  Cell: erased
-  cells: erased
-  cell_at: erased
+  Array: not erased
+  Content: erased
+  contents: erased
+  content_at: erased
   update: erased
-  cell_at_update_same: erased
-  cell_at_update_other: erased
-  cell_at_append_left: erased
-  cell_at_append_right: erased
-  cell_at_replicate: erased
-  cell_at_cells: erased
-  cell_at_take: erased
-  cell_at_drop: erased
+  content_at_update_same: erased
+  content_at_update_other: erased
+  content_at_append_left: erased
+  content_at_append_right: erased
+  content_at_replicate: erased
+  content_at_contents: erased
+  content_at_take: erased
+  content_at_drop: erased
   length_update: erased
-  length_cells: erased
+  length_contents: erased
   set_nth_append: erased
   update_snoc: erased
   snoc_spare: erased

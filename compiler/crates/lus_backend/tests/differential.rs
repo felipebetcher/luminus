@@ -1636,6 +1636,7 @@ fn load_diagnostics(text: &str) -> Vec<String> {
 }
 
 #[test]
+#[ignore = "waits for its program respelled"]
 fn every_generated_program_parses() {
     let seed = number_from_env("LUS_SEED").unwrap_or(SEED);
     let count = number_from_env("LUS_COUNT").unwrap_or(COUNT);

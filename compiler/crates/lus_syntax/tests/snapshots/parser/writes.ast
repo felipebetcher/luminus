@@ -24,10 +24,5 @@
         (expr
           (mut
             (name x)))
-        (expr
-          (mut
-            (name x)
-            (to
-              (name T))))
         (tail
           (name x))))))

@@ -372,7 +372,7 @@ pub(crate) fn pattern_names(ast: &Ast, pat: PatId) -> Vec<Symbol> {
                     stack.push(field.pat);
                 }
             }
-            Pat::Error | Pat::Wildcard | Pat::Path { .. } => {}
+            Pat::Error | Pat::Wildcard => {}
         }
     }
     names

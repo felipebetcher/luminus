@@ -810,8 +810,8 @@ fn define_add(
 /// are read against, each known to the checker by its name: `Nat`, `u64: *
 /// Type`, `Heap: 1 Type`, `Region` with `heap` and `static`, `Whole` with
 /// `whole`, `Place`, `Ptr(T, id, whole, alloc)` with its allocation as a
-/// fourth parameter, `Str`, `List(T)`, `Cell(T)`, and `replicate` and
-/// `cells` as externs, so that a call of either stays as it is written.
+/// fourth parameter, `Str`, `List(T)`, `Content(T)`, and `replicate` and
+/// `contents` as externs, so that a call of either stays as it is written.
 pub struct Memory {
     /// The builder the declarations live in.
     pub b: Builder,
@@ -841,7 +841,7 @@ pub struct Memory {
     pub nil: CtorId,
     /// `.Cons(head, tail)`.
     pub cons: CtorId,
-    /// `Cell`.
+    /// `Content`.
     pub cell: TypeConId,
     /// `.Uninit`.
     pub uninit: CtorId,
@@ -849,7 +849,7 @@ pub struct Memory {
     pub init: CtorId,
     /// `replicate(T, count, item)`.
     pub replicate: GlobalId,
-    /// `cells(T, items)`.
+    /// `contents(T, items)`.
     pub cells: GlobalId,
 }
 
@@ -918,7 +918,7 @@ impl Memory {
         // Cell = 0 type (T: Type) { Uninit; Init(value: T); };
         let sort = b.sort();
         let t = b.erased("T", sort);
-        let cell = b.declare_type("Cell", &[t], &[]);
+        let cell = b.declare_type("Content", &[t], &[]);
         let uninit = b.declare_ctor(cell, "Uninit", &[], &[]);
         let value_ty = b.var(0);
         let value = b.binder(Mark::Many, "value", value_ty);
@@ -936,7 +936,7 @@ impl Memory {
         let replicate_ty = b.pi(&[t, count, item], result);
         let replicate = b.declare("replicate", replicate_ty);
 
-        // cells: function (T: Type, items: List(T)) -> List(Cell(T))
+        // cells: function (T: Type, items: List(T)) -> List(Content(T))
         let sort = b.sort();
         let t = b.implicit(Mark::Erased, "T", sort);
         let list_head = b.type_con(list);
@@ -964,11 +964,11 @@ impl Memory {
         builtins.list = Some(list);
         builtins.nil = Some(nil);
         builtins.cons = Some(cons);
-        builtins.cell = Some(cell);
+        builtins.content = Some(cell);
         builtins.uninit = Some(uninit);
         builtins.init = Some(init);
         builtins.replicate = Some(replicate);
-        builtins.cells = Some(cells);
+        builtins.contents = Some(cells);
 
         Memory {
             b,
@@ -1002,7 +1002,7 @@ impl Memory {
         self.b.app(head, &[elem, region, whole, alloc])
     }
 
-    /// `Cell(elem)`.
+    /// `Content(elem)`.
     pub fn cell_of(&mut self, elem: TermId) -> TermId {
         let head = self.b.type_con(self.cell);
         self.b.app(head, &[elem])
@@ -1014,13 +1014,13 @@ impl Memory {
         self.b.app(head, &[elem])
     }
 
-    /// `.Init(value)` at `Cell(elem)`.
+    /// `.Init(value)` at `Content(elem)`.
     pub fn init_of(&mut self, elem: TermId, value: TermId) -> TermId {
         let head = self.b.ctor(self.init);
         self.b.app(head, &[elem, value])
     }
 
-    /// `.Uninit` at `Cell(elem)`.
+    /// `.Uninit` at `Content(elem)`.
     pub fn uninit_of(&mut self, elem: TermId) -> TermId {
         let head = self.b.ctor(self.uninit);
         self.b.app(head, &[elem])
@@ -1043,7 +1043,7 @@ impl Memory {
         self.b.app(head, &[elem, count, item])
     }
 
-    /// `cells(elem, items)`.
+    /// `contents(elem, items)`.
     pub fn cells_of(&mut self, elem: TermId, items: TermId) -> TermId {
         let head = self.b.global(self.cells);
         self.b.app(head, &[elem, items])

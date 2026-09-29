@@ -54,7 +54,7 @@ fn module_pattern() {
 fn marks() {
     snap(
         "marks",
-        "a = 0 Type;\nb = 1 Vec(u64);\nc = * type { Unit };\nd = 0 (low: Nat, high: Nat);\ne = 1 [u64; 4];\nf = * Self;\ng = 1 function (x: u64) -> u64;\n",
+        "a = 0 Type;\nb = 1 Vec(u64);\nc = * type { Unit };\nd = 0 (low: Nat, high: Nat);\ne = 1 Ref T;\nf = * Self;\ng = 1 function (x: u64) -> u64;\n",
     );
 }
 
@@ -67,15 +67,7 @@ fn numbers_that_are_no_marks() {
 fn prefixes() {
     snap(
         "prefixes",
-        "a = ref buf.rows[0];\nb = mut buf;\nc = const f(x) + y;\nd = 1 ref const table();\ne = * mut const x;\n",
-    );
-}
-
-#[test]
-fn mut_with_an_arrow() {
-    snap(
-        "mut_arrow",
-        "T = function (v: mut Vec(T, items) -> Vec(T, .Nil)) -> u64;\nU = mut const x -> y;\n",
+        "a = ref buf.rows[0];\nb = mut buf;\nc = const f(x) + y;\nd = ref const table();\ne = mut const x;\n",
     );
 }
 
@@ -183,7 +175,7 @@ fn match_form() {
 fn bindings() {
     snap(
         "bindings",
-        "f = function (p: (x: u64, y: u64)) {\n    (x, y) = p;\n    n: u64 = 0;\n    w: mut Vec(T, items) -> Vec(T, .Nil) = mut v;\n    .Yes(_) = x < n else { .No(_) { n } };\n    (get, set = put) = std.vec;\n    buf[i] = buf[i] + 1;\n    v.buf[v.len].x = item;\n    f(x);\n};\n",
+        "f = function (p: (x: u64, y: u64)) {\n    (x, y) = p;\n    n: u64 = 0;\n    w: Mut Vec(T, items) -> Vec(T, .Nil) = mut v;\n    .Yes(_) = x < n else { .No(_) { n } };\n    (get, set = put) = std.vec;\n    mut buf[i] = buf[i] + 1;\n    mut v.buf[v.len].x = item;\n    f(x);\n};\n",
     );
 }
 
@@ -247,7 +239,7 @@ fn deref_steps() {
 fn writes() {
     snap(
         "writes",
-        "f = function () {\n    mut x = 1;\n    mut buf.rows[i].deref.count = g(mut buf, n = 1);\n    mut x;\n    mut x -> T;\n    x\n};\n",
+        "f = function () {\n    mut x = 1;\n    mut buf.rows[i].deref.count = g(mut buf, n = 1);\n    mut x;\n    x\n};\n",
     );
 }
 

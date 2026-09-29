@@ -403,8 +403,7 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
 }
 
 /// `Ref e` and `Mut e`. A type as the operand is a lend on any cell of that
-/// content, which is the lend `ref T` and `mut T` write, and the checker has
-/// no rule for a lend yet. A cell as the operand, and a reader of static
+/// content, and the checker has no rule for a lend yet. A cell as the operand, and a reader of static
 /// data, are not built either (`lang.md` 2.10 and 2.15).
 fn lend_type(ctx: &mut Ctx, expr: ExprId, operand: ExprId, writes: bool) -> Elab<(TermId, Value)> {
     if !writes && let Expr::ConstType(_) = ctx.expr(operand) {

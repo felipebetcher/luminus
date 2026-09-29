@@ -453,7 +453,7 @@ fn is_parameter(ctx: &Ctx, sym: Symbol, loc: Loc) -> bool {
                     found = false;
                 }
             }
-            NodeId::Pat(_) | NodeId::FieldPat(_) | NodeId::Step(_) => continue,
+            NodeId::Pat(_) | NodeId::FieldPat(_) => continue,
             NodeId::Binder(_) | NodeId::Arg(_) | NodeId::Ctor(_) | NodeId::State(_) => {}
         }
         let children: Vec<NodeId> = ast.children(node).collect();
@@ -481,7 +481,7 @@ fn binds(ast: &Ast, pat: PatId, sym: Symbol) -> bool {
                 }
                 todo.push(pat);
             }
-            Pat::Error | Pat::Wildcard | Pat::Path { .. } => {}
+            Pat::Error | Pat::Wildcard => {}
         }
     }
     false

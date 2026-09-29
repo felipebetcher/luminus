@@ -3629,7 +3629,20 @@
   (type
     (mark 0
       (type))))
-(def (pub) Cell
+(extern (pub) Array
+  (type
+    (function
+      (binder T
+        (type
+          (mark 1
+            (type))))
+      (binder n
+        (type
+          (name Nat)))
+      (result
+        (mark 1
+          (type))))))
+(def (pub) Content
   (mark 0
     (type_def
       (params
@@ -3642,7 +3655,7 @@
           (binder value
             (type
               (name T))))))))
-(def (pub) cells
+(def (pub) contents
   (function
     (binder T
       (type
@@ -3658,7 +3671,7 @@
         (name List)
         (arg
           (call
-            (name Cell)
+            (name Content)
             (arg
               (name T))))))
     (body
@@ -3692,18 +3705,18 @@
                         (self_fn)
                         (arg
                           (name tail))))))))))))))
-(def (pub) cell_at
+(def (pub) content_at
   (function
     (binder T
       (type
         (type)))
-    (binder cells
+    (binder c
       (type
         (call
           (name List)
           (arg
             (call
-              (name Cell)
+              (name Content)
               (arg
                 (name T)))))))
     (binder i
@@ -3711,14 +3724,14 @@
         (name Nat)))
     (result
       (call
-        (name Cell)
+        (name Content)
         (arg
           (name T))))
     (body
       (block
         (tail
           (match
-            (name cells)
+            (name c)
             (branch
               (ctor Nil)
               (block
@@ -3758,13 +3771,13 @@
     (binder T
       (type
         (type)))
-    (binder cells
+    (binder c
       (type
         (call
           (name List)
           (arg
             (call
-              (name Cell)
+              (name Content)
               (arg
                 (name T)))))))
     (binder i
@@ -3773,7 +3786,7 @@
     (binder value
       (type
         (call
-          (name Cell)
+          (name Content)
           (arg
             (name T)))))
     (result
@@ -3781,14 +3794,14 @@
         (name List)
         (arg
           (call
-            (name Cell)
+            (name Content)
             (arg
               (name T))))))
     (body
       (block
         (tail
           (match
-            (name cells)
+            (name c)
             (branch
               (ctor Nil)
               (block
@@ -3835,18 +3848,18 @@
                                   (name i1))
                                 (arg
                                   (name value))))))))))))))))))
-(def (pub) cell_at_update_same
+(def (pub) content_at_update_same
   (function
     (binder T
       (type
         (type)))
-    (binder cells
+    (binder c
       (type
         (call
           (name List)
           (arg
             (call
-              (name Cell)
+              (name Content)
               (arg
                 (name T)))))))
     (binder i
@@ -3855,7 +3868,7 @@
     (binder value
       (type
         (call
-          (name Cell)
+          (name Content)
           (arg
             (name T)))))
     (binder in_range
@@ -3868,18 +3881,18 @@
             (call
               (name length)
               (arg
-                (name cells)))))))
+                (name c)))))))
     (result
       (call
         (name Eq)
         (arg
           (call
-            (name cell_at)
+            (name content_at)
             (arg
               (call
                 (name update)
                 (arg
-                  (name cells))
+                  (name c))
                 (arg
                   (name i))
                 (arg
@@ -3892,7 +3905,7 @@
       (block
         (tail
           (match
-            (name cells)
+            (name c)
             (branch
               (ctor Nil)
               (block
@@ -3937,18 +3950,18 @@
                                   (hole))
                                 (arg
                                   (name in_range))))))))))))))))))
-(def (pub) cell_at_update_other
+(def (pub) content_at_update_other
   (function
     (binder T
       (type
         (type)))
-    (binder cells
+    (binder c
       (type
         (call
           (name List)
           (arg
             (call
-              (name Cell)
+              (name Content)
               (arg
                 (name T)))))))
     (binder i
@@ -3960,7 +3973,7 @@
     (binder value
       (type
         (call
-          (name Cell)
+          (name Content)
           (arg
             (name T)))))
     (binder other
@@ -3979,12 +3992,12 @@
         (name Eq)
         (arg
           (call
-            (name cell_at)
+            (name content_at)
             (arg
               (call
                 (name update)
                 (arg
-                  (name cells))
+                  (name c))
                 (arg
                   (name i))
                 (arg
@@ -3993,16 +4006,16 @@
               (name j))))
         (arg
           (call
-            (name cell_at)
+            (name content_at)
             (arg
-              (name cells))
+              (name c))
             (arg
               (name j))))))
     (body
       (block
         (tail
           (match
-            (name cells)
+            (name c)
             (branch
               (ctor Nil)
               (block
@@ -4075,7 +4088,7 @@
                                       (name value))
                                     (arg
                                       (hole))))))))))))))))))))
-(def (pub) cell_at_append_left
+(def (pub) content_at_append_left
   (function
     (binder T
       (type
@@ -4086,7 +4099,7 @@
           (name List)
           (arg
             (call
-              (name Cell)
+              (name Content)
               (arg
                 (name T)))))))
     (binder right
@@ -4095,7 +4108,7 @@
           (name List)
           (arg
             (call
-              (name Cell)
+              (name Content)
               (arg
                 (name T)))))))
     (binder i
@@ -4117,7 +4130,7 @@
         (name Eq)
         (arg
           (call
-            (name cell_at)
+            (name content_at)
             (arg
               (call
                 (name append)
@@ -4129,7 +4142,7 @@
               (name i))))
         (arg
           (call
-            (name cell_at)
+            (name content_at)
             (arg
               (name left))
             (arg
@@ -4185,7 +4198,7 @@
                                   (hole))
                                 (arg
                                   (name in_left))))))))))))))))))
-(def (pub) cell_at_append_right
+(def (pub) content_at_append_right
   (function
     (binder T
       (type
@@ -4196,7 +4209,7 @@
           (name List)
           (arg
             (call
-              (name Cell)
+              (name Content)
               (arg
                 (name T)))))))
     (binder right
@@ -4205,7 +4218,7 @@
           (name List)
           (arg
             (call
-              (name Cell)
+              (name Content)
               (arg
                 (name T)))))))
     (binder i
@@ -4227,7 +4240,7 @@
         (name Eq)
         (arg
           (call
-            (name cell_at)
+            (name content_at)
             (arg
               (call
                 (name append)
@@ -4239,7 +4252,7 @@
               (name i))))
         (arg
           (call
-            (name cell_at)
+            (name content_at)
             (arg
               (name right))
             (arg
@@ -4297,7 +4310,7 @@
                                 (name le_pred_both)
                                 (arg
                                   (name past))))))))))))))))))
-(def (pub) cell_at_replicate
+(def (pub) content_at_replicate
   (function
     (binder T
       (type
@@ -4308,7 +4321,7 @@
     (binder value
       (type
         (call
-          (name Cell)
+          (name Content)
           (arg
             (name T)))))
     (binder i
@@ -4327,7 +4340,7 @@
         (name Eq)
         (arg
           (call
-            (name cell_at)
+            (name content_at)
             (arg
               (call
                 (name replicate)
@@ -4386,7 +4399,7 @@
                                   (hole))
                                 (arg
                                   (name in_range))))))))))))))))))
-(def (pub) cell_at_cells
+(def (pub) content_at_contents
   (function
     (binder T
       (type
@@ -4416,10 +4429,10 @@
         (name Eq)
         (arg
           (call
-            (name cell_at)
+            (name content_at)
             (arg
               (call
-                (name cells)
+                (name contents)
                 (arg
                   (name items))))
             (arg
@@ -4485,18 +4498,18 @@
                                   (hole))
                                 (arg
                                   (name in_bounds))))))))))))))))))
-(def (pub) cell_at_take
+(def (pub) content_at_take
   (function
     (binder T
       (type
         (type)))
-    (binder cells
+    (binder c
       (type
         (call
           (name List)
           (arg
             (call
-              (name Cell)
+              (name Content)
               (arg
                 (name T)))))))
     (binder n
@@ -4518,21 +4531,21 @@
         (name Eq)
         (arg
           (call
-            (name cell_at)
+            (name content_at)
             (arg
               (call
                 (name take)
                 (arg
                   (name n))
                 (arg
-                  (name cells))))
+                  (name c))))
             (arg
               (name i))))
         (arg
           (call
-            (name cell_at)
+            (name content_at)
             (arg
-              (name cells))
+              (name c))
             (arg
               (name i))))))
     (body
@@ -4554,7 +4567,7 @@
               (block
                 (tail
                   (match
-                    (name cells)
+                    (name c)
                     (branch
                       (ctor Nil)
                       (block
@@ -4600,18 +4613,18 @@
                                           (hole))
                                         (arg
                                           (name in_range))))))))))))))))))))))
-(def (pub) cell_at_drop
+(def (pub) content_at_drop
   (function
     (binder T
       (type
         (type)))
-    (binder cells
+    (binder c
       (type
         (call
           (name List)
           (arg
             (call
-              (name Cell)
+              (name Content)
               (arg
                 (name T)))))))
     (binder n
@@ -4625,21 +4638,21 @@
         (name Eq)
         (arg
           (call
-            (name cell_at)
+            (name content_at)
             (arg
               (call
                 (name drop)
                 (arg
                   (name n))
                 (arg
-                  (name cells))))
+                  (name c))))
             (arg
               (name i))))
         (arg
           (call
-            (name cell_at)
+            (name content_at)
             (arg
-              (name cells))
+              (name c))
             (arg
               (call
                 (name add)
@@ -4665,7 +4678,7 @@
               (block
                 (tail
                   (match
-                    (name cells)
+                    (name c)
                     (branch
                       (ctor Nil)
                       (block
@@ -4693,13 +4706,13 @@
     (binder T
       (type
         (type)))
-    (binder cells
+    (binder c
       (type
         (call
           (name List)
           (arg
             (call
-              (name Cell)
+              (name Content)
               (arg
                 (name T)))))))
     (binder i
@@ -4708,7 +4721,7 @@
     (binder value
       (type
         (call
-          (name Cell)
+          (name Content)
           (arg
             (name T)))))
     (result
@@ -4721,7 +4734,7 @@
               (call
                 (name update)
                 (arg
-                  (name cells))
+                  (name c))
                 (arg
                   (name i))
                 (arg
@@ -4730,12 +4743,12 @@
           (call
             (name length)
             (arg
-              (name cells))))))
+              (name c))))))
     (body
       (block
         (tail
           (match
-            (name cells)
+            (name c)
             (branch
               (ctor Nil)
               (block
@@ -4786,7 +4799,7 @@
                                   (name i1))
                                 (arg
                                   (name value))))))))))))))))))
-(def (pub) length_cells
+(def (pub) length_contents
   (function
     (binder T
       (type
@@ -4805,7 +4818,7 @@
             (name length)
             (arg
               (call
-                (name cells)
+                (name contents)
                 (arg
                   (name items))))))
         (arg
@@ -4867,7 +4880,7 @@
           (name List)
           (arg
             (call
-              (name Cell)
+              (name Content)
               (arg
                 (name T)))))))
     (binder i
@@ -4898,7 +4911,7 @@
                 (name append)
                 (arg
                   (call
-                    (name cells)
+                    (name contents)
                     (arg
                       (name items))))
                 (arg
@@ -4915,7 +4928,7 @@
             (name append)
             (arg
               (call
-                (name cells)
+                (name contents)
                 (arg
                   (call
                     (name set_nth)
@@ -5019,7 +5032,7 @@
           (name List)
           (arg
             (call
-              (name Cell)
+              (name Content)
               (arg
                 (name T)))))))
     (result
@@ -5033,7 +5046,7 @@
                 (name append)
                 (arg
                   (call
-                    (name cells)
+                    (name contents)
                     (arg
                       (name items))))
                 (arg
@@ -5058,7 +5071,7 @@
             (name append)
             (arg
               (call
-                (name cells)
+                (name contents)
                 (arg
                   (call
                     (name snoc)
@@ -5156,7 +5169,7 @@
                 (name append)
                 (arg
                   (call
-                    (name cells)
+                    (name contents)
                     (arg
                       (name items))))
                 (arg
@@ -5181,7 +5194,7 @@
             (name append)
             (arg
               (call
-                (name cells)
+                (name contents)
                 (arg
                   (call
                     (name snoc)

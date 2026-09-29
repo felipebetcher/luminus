@@ -84,13 +84,9 @@ fn a_mark_before_each_token_that_takes_one() {
         "a = 1 (x: T, y: T);",
         "(def a (mark 1 (tuple_type (binder x (type (name T))) (binder y (type (name T))))))",
     );
-    same(
-        "a = * [T; n];",
-        "(def a (mark * (repeat (name T) (name n))))",
-    );
-    same("a = 1 ref x;", "(def a (mark 1 (ref (name x))))");
-    same("a = 1 mut x;", "(def a (mark 1 (mut (name x))))");
-    same("a = 0 const x;", "(def a (mark 0 (const (name x))))");
+    same("a = 1 Ref x;", "(def a (mark 1 (Ref (name x))))");
+    same("a = 1 Mut x;", "(def a (mark 1 (Mut (name x))))");
+    same("a = 0 Const x;", "(def a (mark 0 (Const (name x))))");
     same("a = * Self;", "(def a (mark * (self_type)))");
 }
 
@@ -126,14 +122,8 @@ fn a_star_that_is_no_mark_is_an_error() {
 
 #[test]
 fn the_prefixes_come_in_their_order() {
-    same(
-        "a = 1 ref const x;",
-        "(def a (mark 1 (ref (const (name x)))))",
-    );
-    same(
-        "a = * mut const x;",
-        "(def a (mark * (mut (const (name x)))))",
-    );
+    same("a = ref const x;", "(def a (ref (const (name x))))");
+    same("a = mut const x;", "(def a (mut (const (name x))))");
 }
 
 #[test]
@@ -178,26 +168,33 @@ fn a_prefix_binds_looser_than_a_postfix_and_tighter_than_an_operator() {
     );
 }
 
-// ---- rule 3: `mut X -> Y` -----------------------------------------------------
+// ---- rule 3: `Mut X -> Y` -----------------------------------------------------
 
 #[test]
 fn an_arrow_after_mut_belongs_to_the_mut() {
-    same("a = mut x -> y;", "(def a (mut (name x) (to (name y))))");
+    same("a = Mut x -> y;", "(def a (Mut (name x) (to (name y))))");
     same(
-        "a = mut v -> Vec(T).x;",
-        "(def a (mut (name v) (to (path (call (name Vec) (arg (name T))) x))))",
+        "a = Mut v -> Vec(T).x;",
+        "(def a (Mut (name v) (to (path (call (name Vec) (arg (name T))) x))))",
     );
+    // The value `mut e` takes no arrow: the type the writer leaves is
+    // written on its type.
+    syntax("a = mut x -> y;", "found `->`, expected `;`");
 }
 
 #[test]
 fn the_arrow_of_a_function_follows_its_parenthesis() {
     same(
-        "F = function (v: mut X) -> R;",
-        "(def F (function (binder v (type (mut (name X)))) (result (name R))))",
+        "F = function (v: Mut X) -> R;",
+        "(def F (function (binder v (type (Mut (name X)))) (result (name R))))",
     );
     same(
+        "F = function (v: Mut X -> Y) -> R;",
+        "(def F (function (binder v (type (Mut (name X) (to (name Y))))) (result (name R))))",
+    );
+    syntax(
         "F = function (v: mut X -> Y) -> R;",
-        "(def F (function (binder v (type (mut (name X) (to (name Y))))) (result (name R))))",
+        "found `->`, expected `,` or `)`",
     );
 }
 
@@ -292,10 +289,14 @@ fn a_tuple_pattern_has_two_fields_or_one_by_name() {
 }
 
 #[test]
-fn a_path_is_a_pattern_only_as_the_whole_of_a_binding() {
-    same(
+fn a_path_is_never_a_pattern() {
+    syntax(
         &in_block("a.b[i] = x;"),
-        "(def f (lambda (body (block (let (path a b (index (name i))) (name x))))))",
+        "a path is not a pattern: a write is `mut x.f = e`",
+    );
+    syntax(
+        &in_block("a[0] = x;"),
+        "a path is not a pattern: a write is `mut x.f = e`",
     );
     syntax(
         &in_block("(a.b, c) = x;"),
@@ -619,9 +620,9 @@ fn an_equals_first_makes_a_binding() {
         &in_block("x = e;"),
         "(def f (lambda (body (block (let (name x) (name e))))))",
     );
-    same(
+    syntax(
         &in_block("x.f = e;"),
-        "(def f (lambda (body (block (let (path x f) (name e))))))",
+        "a path is not a pattern: a write is `mut x.f = e`",
     );
     same(
         &in_block("f(x == e);"),
@@ -815,8 +816,8 @@ fn a_number_before_a_token_that_takes_no_mark_is_a_number() {
 
 #[test]
 fn the_type_after_the_arrow_of_mut_is_an_operand() {
-    syntax("a = mut a -> b -> c;", "found `->`, expected `;`");
-    syntax("a = mut a -> ref b;", "found `ref`, expected an expression");
+    syntax("a = Mut a -> b -> c;", "found `->`, expected `;`");
+    syntax("a = Mut a -> ref b;", "found `ref`, expected an expression");
 }
 
 #[test]
@@ -963,18 +964,18 @@ fn a_lend_type_needs_an_operand() {
 }
 
 #[test]
-fn a_mark_goes_before_a_lend_type_and_no_longer_before_the_old_openers_only() {
+fn a_mark_goes_before_a_lend_type_and_not_before_a_list_or_a_lend() {
     // 3. A mark before `Ref`, `Mut` and `Const`.
     same("a = 1 Ref T;", "(def a (mark 1 (Ref (name T))))");
     same("a = * Mut T;", "(def a (mark * (Mut (name T))))");
     same("a = 0 Const T;", "(def a (mark 0 (Const (name T))))");
-    // A number before a name that is a lend word of the old kind is still
-    // read as it was, until the library moves.
-    same("a = 1 ref x;", "(def a (mark 1 (ref (name x))))");
-    same(
-        "a = 0 [T; n];",
-        "(def a (mark 0 (repeat (name T) (name n))))",
-    );
+    // Before `[`, `ref`, `mut` and `const` a digit is a number: a list is a
+    // value, and a lend or a `const` is a value, not a type.
+    syntax("a = 1 ref x;", "found `ref`, expected `;`");
+    syntax("a = 1 mut x;", "found `mut`, expected `;`");
+    syntax("a = 0 const x;", "found `const`, expected `;`");
+    same("a = 1 [x];", "(def a (index (number 1) (name x)))");
+    syntax("a = 0 [T; n];", "found `;`, expected `]`");
     // A number before a token that takes no mark stays a number.
     same(
         "a = 1 + Ref T;",
@@ -1021,10 +1022,7 @@ fn a_write_is_a_statement_of_its_own() {
         &in_block("mut x;"),
         "(def f (lambda (body (block (expr (mut (name x)))))))",
     );
-    same(
-        &in_block("mut x -> T;"),
-        "(def f (lambda (body (block (expr (mut (name x) (to (name T))))))))",
-    );
+    syntax(&in_block("mut x -> T;"), "found `->`, expected `;`");
     // An `=` inside a bracket is a label of an argument, not a write.
     same(
         &in_block("f(mut x, n = 1);"),
@@ -1095,23 +1093,6 @@ fn a_list_or_an_array_is_a_value_the_parser_reads_in_any_place() {
         "a = function (x: [T; n]) -> [T];",
         "(def a (function (binder x (type (repeat (name T) (name n)))) (result (list (name T)))))",
     );
-}
-
-#[test]
-fn the_old_spellings_are_read_until_the_library_moves() {
-    // A type `mut operand -> operand`, a write through a path pattern, a
-    // mark before `[`, `ref`, `mut` and `const`.
-    same("a = mut T -> U;", "(def a (mut (name T) (to (name U))))");
-    same(
-        &in_block("x.f = e;"),
-        "(def f (lambda (body (block (let (path x f) (name e))))))",
-    );
-    same(
-        "a = 1 [T; n];",
-        "(def a (mark 1 (repeat (name T) (name n))))",
-    );
-    same("a = 1 mut x;", "(def a (mark 1 (mut (name x))))");
-    same("a = 0 const x;", "(def a (mark 0 (const (name x))))");
 }
 
 #[test]

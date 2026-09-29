@@ -150,7 +150,7 @@
           (type))))
     (binder ord
       (type
-        (const
+        (Const
           (call
             (name Ord)
             (arg

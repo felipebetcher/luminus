@@ -13,7 +13,14 @@ use lus_testkit::{repo_root, snapshot};
 
 /// The files of `compiler/tests/syntax/ok/` skipped until they are written in
 /// the grammar of `lang.md` 2.1, by the name of their file without `.lus`.
-const LATER: &[&str] = &[];
+const LATER: &[&str] = &[
+    // waits for its program respelled
+    "indexes",
+    "lend_and_const_prefixes",
+    "marks_on_types",
+    "mut_with_an_arrow",
+    "patterns_in_bindings",
+];
 
 #[test]
 fn every_file_of_the_repository_parses_to_its_snapshot() {

@@ -900,7 +900,7 @@ fn the_builtin_types_and_constructors_are_read_by_the_names_of_the_prelude() {
     let prelude = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
                    pub Unit = * type { pub Unit };\n\
                    pub extern Place: 0 Type;\n\
-                   pub Cell = 0 type (T: Type) { pub Uninit, pub Init(value: T) };\n\
+                   pub Content = 0 type (T: Type) { pub Uninit, pub Init(value: T) };\n\
                    pub Acc = 0 type (T: Type, less: function (small: T, big: T) -> 0 Type, x: T) {\n\
                    \x20   pub Acc(below: function (y: T, smaller: less(y, x)) -> Self(less, y)),\n\
                    };\n";
@@ -923,7 +923,7 @@ fn the_builtin_types_and_constructors_are_read_by_the_names_of_the_prelude() {
         ("zero", known.zero.is_some()),
         ("succ", known.succ.is_some()),
         ("acc", known.acc.is_some()),
-        ("cell", known.cell.is_some()),
+        ("content", known.content.is_some()),
         ("uninit", known.uninit.is_some()),
         ("init", known.init.is_some()),
         ("place", known.place.is_some()),

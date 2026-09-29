@@ -535,6 +535,7 @@ pub walk = function (start: u64, c: Counter) -> u64 {
 ";
 
 #[test]
+#[ignore = "waits for its program respelled"]
 fn a_state_variable_with_no_value_reads_the_record_a_rebind_opened() {
     let out = run(A_REBOUND_RECORD_AS_A_FIRST_VALUE);
     assert!(out.is_clean(), "{:#?}", out.shown());

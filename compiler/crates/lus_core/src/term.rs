@@ -165,7 +165,7 @@ pub enum Term {
     /// `Let` of type `Unit`.
     Write(PlaceId, TermId),
     /// The erased content of the cell a pointer or a lend in this place points
-    /// to: `p.val` in an erased position, of type `Cell(T)`, or `List(Cell(T))`
+    /// to: `p.val` in an erased position, of type `Content(T)`, or `List(Content(T))`
     /// for an array.
     Val(PlaceId),
     /// `[a, b]`: the element type, then the elements. It is the prelude's

@@ -32,7 +32,7 @@ Holds = 0 type (id: Region, head: Option(Ptr(Node(id), id)), items: List(u64)) {
         item: u64,
         next: Option(Ptr(Node(id), id)),
         tail: List(u64),
-        is: Eq(p.val, .Node(item, next)),
+        is: Eq(p.deref, .Node(item, next)),
         rest: Self(next, tail),
     ): Self(.Some(value = p), .Cons(item, tail)),
 };
@@ -56,16 +56,16 @@ pub empty = function (id: Region) -> Stack(.Nil, id) {
 pub push = function (
     items: List(u64),
     id: Region,
-    A: const Allocator(id),
-    state: mut A.State,
+    A: Const Allocator(id),
+    state: Mut A.State,
     stack: Stack(items, id),
     item: u64,
 ) -> Result(Stack(.Cons(item, items), id), (stack: Stack(items, id), item: u64)) {
-    .Some(value = (p, empty = fresh)) = A.alloc(mut state, X = Node(id)) else {
+    .Some(value = (p, empty = fresh)) = A.alloc(state, X = Node(id)) else {
         .None { .Error(reason = (stack, item)) }
     };
     .Stack(head, head_ok = held) = stack;
-    p.val = .Node(item, next = head);
+    mut p.deref = .Node(item, next = head);
     // The new node holds `item` and the old head, and the old chain goes on
     // from there.
     .Ok(value = .Stack(head = .Some(value = p), head_ok = .Cons(_, held)))
@@ -79,8 +79,8 @@ pub pop = function (
     item: 0 u64,
     rest: List(u64),
     id: Region,
-    A: const Allocator(id),
-    state: mut A.State,
+    A: Const Allocator(id),
+    state: Mut A.State,
     stack: Stack(.Cons(item, rest), id),
 ) -> (got: u64, same: Eq(got, item), stack: Stack(rest, id)) {
     .Stack(head, head_ok = held) = stack;
@@ -96,7 +96,7 @@ pub pop = function (
     after = p.next;
     // A node is forgotten field by field (lang.md 2.10): `next` was moved out,
     // and `item` is copyable and is forgotten, so the cell is empty.
-    A.free(mut state, ptr = p);
+    A.free(state, ptr = p);
     (got, stack = .Stack(head = after, head_ok = below))
 };
 
@@ -107,8 +107,8 @@ pub pop = function (
 pub drain = function (
     items: List(u64),
     id: Region,
-    A: const Allocator(id),
-    state: mut A.State,
+    A: Const Allocator(id),
+    state: Mut A.State,
     stack: Stack(items, id),
 ) -> Stack(.Nil, id) {
     loop (items, stack: Stack(items, id)) {
@@ -126,7 +126,7 @@ pub drain = function (
         // call gives `A`.
         .Cons(_, _) = held;
         (stack = left) = pop(
-            mut state,
+            state,
             stack = .Stack(head = .Some(value = p), head_ok = held),
             A = A,
         );

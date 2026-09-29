@@ -3,10 +3,10 @@
 //
 // A binder with a size is a cell, and the checker keeps its content: a value,
 // or .Uninit (lang.md 2.10). `Ptr(T, id)` is the address of a cell of T that
-// the allocator with identity `id` gave, with that cell as its one field,
-// `val`. It is of class `1`: it is the right to free, and it is freed once.
-// `ref` and `mut` lend a cell for a while and are of the language, not of this
-// file (lang.md 4.6).
+// the allocator with identity `id` gave, and `p.deref` is that cell. It is of
+// class `1`: it is the right to free, and it is freed once. `ref` and `mut`
+// lend a cell for a while, and `Ref` and `Mut` are their types; they are of the
+// language, not of this file (lang.md 4.6).
 //
 // Everything here is `extern` but `Whole`, `part_of`, `Allocator` and `malloc`: the types
 // say what the checker assumes of each, and the contents an operation needs and
@@ -17,6 +17,8 @@
 //                  restores the stack at its block
 //   a call to C    alloc, alloc_array (malloc), resize_array (realloc),
 //                  free, free_array and free_libc (free), move_array (memmove)
+//   the checker    checker_heap and close_checker_heap run in the checker only;
+//                  under const the allocators have equations there (lang.md 2.15)
 // alloc, alloc_array, resize_array and move_array need the size of T. The
 // backend fills it in after monomorphization.
 
@@ -49,23 +51,23 @@ pub part_of = function (w: Whole, n: Nat, o: Nat) -> Whole {
     }
 };
 
-// One word, the address of its field `val`, never null: an allocation that
-// fails says .None instead, so Option(Ptr(T, id)) is one word too. Every Ptr
-// also carries the identity of its allocation, hidden and erased, which only
-// unification sees.
+// One word, the address of the cell `.deref` names, never null: an allocation
+// that fails says .None instead, so Option(Ptr(T, id)) is one word too. Every
+// Ptr also carries the identity of its allocation, hidden and erased, which
+// only unification sees.
 pub extern Ptr: function (T: 1 Type, id: Region = heap, whole: Whole = .Whole) -> 1 Type;
 
-// The content of an array [T; n] is n cells long. It is the one equation of
-// an array the checker takes on trust (lang.md 2.10). `a` is erased, so it is
-// the content of the array, a List(Cell(T)): array_len(buf.val) for the array
-// a Ptr([T; n]) points to, array_len(a) for a local array.
-pub extern array_len: 0 function (T: Type, n: Nat, a: 0 [T; n]) -> Eq(length(a), n);
+// The content of an array Array(T, n) is n cells long. It is the one equation
+// of an array the checker takes on trust (lang.md 2.10). `a` is erased, so it
+// is the content of the array, a List(Content(T)): array_len(buf.deref) for the
+// array a Ptr(Array(T, n)) points to, array_len(a) for a local array.
+pub extern array_len: 0 function (T: Type, n: Nat, a: 0 Array(T, n)) -> Eq(length(a), n);
 
 // ---- Allocators ------------------------------------------------------------
 // An allocator is a record of five functions over a state, indexed by the
 // identity its pieces carry (lang.md 4.7). A function that allocates takes the
-// instance as a key, `A: const Allocator(id)`, so every call through it is
-// direct, and its state lent, `state: mut A.State`.
+// instance as a key, `A: Const Allocator(id)`, so every call through it is
+// direct, and its state lent, `state: Mut A.State`.
 //
 // alloc and alloc_array give fresh cells, .Uninit. resize grows or shrinks in
 // place: it wants the cells it may drop empty and keeps the rest, or, when it
@@ -76,70 +78,77 @@ pub extern array_len: 0 function (T: Type, n: Nat, a: 0 [T; n]) -> Eq(length(a),
 pub Allocator = * type (id: Region) {
     pub Allocator(
         State: Type,
-        alloc: function (X: 1 Type, state: mut State)
-            -> Option((p: Ptr(X, id), empty: Eq(p.val, .Uninit))),
-        alloc_array: function (T: 1 Type, state: mut State, count: u64)
-            -> Option((p: Ptr([T; nat(count)], id), fresh: Eq(p.val, [.Uninit; nat(count)]))),
+        alloc: function (X: 1 Type, state: Mut State)
+            -> Option((p: Ptr(X, id), empty: Eq(p.deref, .Uninit))),
+        alloc_array: function (T: 1 Type, state: Mut State, count: u64)
+            -> Option((p: Ptr(Array(T, nat(count)), id), fresh: Eq(p.deref, [.Uninit; nat(count)]))),
         resize: function (
             T: 1 Type,
             n: Nat,
-            state: mut State,
-            buf: Ptr([T; n], id),
+            state: Mut State,
+            buf: Ptr(Array(T, n), id),
             count: u64,
-            spare: Eq(drop(nat(count), buf.val), [.Uninit; sub(n, nat(count))]),
+            spare: Eq(drop(nat(count), buf.deref), [.Uninit; sub(n, nat(count))]),
         ) -> Result(
             (
-                p: Ptr([T; nat(count)], id),
-                kept: Eq(p.val, append(take(nat(count), buf.val), [.Uninit; sub(nat(count), n)])),
+                p: Ptr(Array(T, nat(count)), id),
+                kept: Eq(p.deref, append(take(nat(count), buf.deref), [.Uninit; sub(nat(count), n)])),
             ),
-            (p: Ptr([T; n], id), same: Eq(p.val, buf.val)),
+            (p: Ptr(Array(T, n), id), same: Eq(p.deref, buf.deref)),
         ),
-        free: function (X: 1 Type, state: mut State, ptr: Ptr(X, id), empty: Eq(ptr.val, .Uninit)),
+        free: function (X: 1 Type, state: Mut State, ptr: Ptr(X, id), empty: Eq(ptr.deref, .Uninit)),
         free_array: function (
             T: 1 Type,
             n: Nat,
-            state: mut State,
-            ptr: Ptr([T; n], id),
-            empty: Eq(ptr.val, [.Uninit; n]),
+            state: Mut State,
+            ptr: Ptr(Array(T, n), id),
+            empty: Eq(ptr.deref, [.Uninit; n]),
         ),
     ),
 };
 
 // The C allocator. `.None` is what a null from malloc becomes, and it also
 // covers a count whose size in bytes does not fit in 64 bits.
-pub extern alloc: function (X: 1 Type, state: mut Heap)
-    -> Option((p: Ptr(X), empty: Eq(p.val, .Uninit)));
+pub extern alloc: function (X: 1 Type, state: Mut Heap)
+    -> Option((p: Ptr(X), empty: Eq(p.deref, .Uninit)));
 
-pub extern alloc_array: function (T: 1 Type, state: mut Heap, count: u64)
-    -> Option((p: Ptr([T; nat(count)]), fresh: Eq(p.val, [.Uninit; nat(count)])));
+pub extern alloc_array: function (T: 1 Type, state: Mut Heap, count: u64)
+    -> Option((p: Ptr(Array(T, nat(count))), fresh: Eq(p.deref, [.Uninit; nat(count)])));
 
 pub extern resize_array: function (
     T: 1 Type,
     n: Nat,
-    state: mut Heap,
-    buf: Ptr([T; n]),
+    state: Mut Heap,
+    buf: Ptr(Array(T, n)),
     count: u64,
-    spare: Eq(drop(nat(count), buf.val), [.Uninit; sub(n, nat(count))]),
+    spare: Eq(drop(nat(count), buf.deref), [.Uninit; sub(n, nat(count))]),
 ) -> Result(
     (
-        p: Ptr([T; nat(count)]),
-        kept: Eq(p.val, append(take(nat(count), buf.val), [.Uninit; sub(nat(count), n)])),
+        p: Ptr(Array(T, nat(count))),
+        kept: Eq(p.deref, append(take(nat(count), buf.deref), [.Uninit; sub(nat(count), n)])),
     ),
-    (p: Ptr([T; n]), same: Eq(p.val, buf.val)),
+    (p: Ptr(Array(T, n)), same: Eq(p.deref, buf.deref)),
 );
 
-pub extern free: function (X: 1 Type, state: mut Heap, ptr: Ptr(X), empty: Eq(ptr.val, .Uninit));
+pub extern free: function (X: 1 Type, state: Mut Heap, ptr: Ptr(X), empty: Eq(ptr.deref, .Uninit));
 
 pub extern free_array: function (
     T: 1 Type,
     n: Nat,
-    state: mut Heap,
-    ptr: Ptr([T; n]),
-    empty: Eq(ptr.val, [.Uninit; n]),
+    state: Mut Heap,
+    ptr: Ptr(Array(T, n)),
+    empty: Eq(ptr.deref, [.Uninit; n]),
 );
 
 // The one instance of the library. Its state is `Heap`, found from `alloc`.
 pub malloc: Allocator(heap) = .Allocator(alloc, alloc_array, resize = resize_array, free, free_array);
+
+// The state of malloc in the checker's memory. Both run in the checker only:
+// their results are `Const`, and a `Heap` of the checker never reaches the
+// program, so everything allocated under it is freed before the value that
+// was computed leaves (lang.md 2.15).
+pub extern checker_heap: function () -> Const Heap;
+pub extern close_checker_heap: function (heap: Const Heap) -> Const Unit;
 
 // ---- Cutting and mending ---------------------------------------------------
 // split cuts an array in two at `at`; join takes back two pieces that are next
@@ -153,14 +162,14 @@ pub extern split: function (
     n: Nat,
     id: Region,
     w: Whole,
-    buf: Ptr([T; n], id, w),
+    buf: Ptr(Array(T, n), id, w),
     at: u64,
     fits: Le(nat(at), n),
 ) -> (
-    left: Ptr([T; nat(at)], id, part_of(w, n, 0)),
-    right: Ptr([T; sub(n, nat(at))], id, part_of(w, n, nat(at))),
-    cut: Eq(left.val, take(nat(at), buf.val)),
-    rest: Eq(right.val, drop(nat(at), buf.val)),
+    left: Ptr(Array(T, nat(at)), id, part_of(w, n, 0)),
+    right: Ptr(Array(T, sub(n, nat(at))), id, part_of(w, n, nat(at))),
+    cut: Eq(left.deref, take(nat(at), buf.deref)),
+    rest: Eq(right.deref, drop(nat(at), buf.deref)),
 );
 
 pub extern join: function (
@@ -170,28 +179,28 @@ pub extern join: function (
     id: Region,
     k: Nat,
     o: Nat,
-    left: Ptr([T; m], id, .Part(k, o)),
-    right: Ptr([T; n], id, .Part(k, add(o, m))),
-) -> (p: Ptr([T; add(m, n)], id, .Part(k, o)), mended: Eq(p.val, append(left.val, right.val)));
+    left: Ptr(Array(T, m), id, .Part(k, o)),
+    right: Ptr(Array(T, n), id, .Part(k, add(o, m))),
+) -> (p: Ptr(Array(T, add(m, n)), id, .Part(k, o)), mended: Eq(p.deref, append(left.deref, right.deref)));
 
-pub extern whole: function (T: 1 Type, k: Nat, id: Region, p: Ptr([T; k], id, .Part(k, 0)))
-    -> (q: Ptr([T; k], id), same: Eq(q.val, p.val));
+pub extern whole: function (T: 1 Type, k: Nat, id: Region, p: Ptr(Array(T, k), id, .Part(k, 0)))
+    -> (q: Ptr(Array(T, k), id), same: Eq(q.deref, p.deref));
 
-// memmove of `count` cells. `items` is a ghost of what `src` holds on entry,
-// as `was` says. In the result `src` and `dst` name the contents the two cells
-// are left with (lang.md 2.3), so `moved` says that `dst` holds what `src`
-// held. The destination has to be empty, so nothing in it is overwritten.
+// memmove of `count` cells. `items` is a ghost of what `src` lends on entry,
+// as `was` says. In the result `src.deref` and `dst.deref` are the contents the
+// two cells are left with (lang.md 2.3), so `moved` says that `dst` holds what
+// `src` held. The destination has to be empty, so nothing in it is overwritten.
 pub extern move_array: function (
     T: 1 Type,
     n: Nat,
     count: u64,
     same: Eq(nat(count), n),
-    items: 0 List(Cell(T)),
-    src: mut [T; n],
-    dst: mut [T; n],
-    was: Eq(src, items),
-    room: Eq(dst, [.Uninit; n]),
-) -> (moved: Eq(dst, items), emptied: Eq(src, [.Uninit; n]));
+    items: 0 List(Content(T)),
+    src: Mut Array(T, n),
+    dst: Mut Array(T, n),
+    was: Eq(src.deref, items),
+    room: Eq(dst.deref, [.Uninit; n]),
+) -> (moved: Eq(dst.deref, items), emptied: Eq(src.deref, [.Uninit; n]));
 
 // ---- The stack and C's memory ----------------------------------------------
 // An array on the stack whose length arrives at runtime is C99's variable-length
@@ -202,13 +211,13 @@ pub extern move_array: function (
 pub extern stack: Region;
 
 pub extern alloca: function (T: 1 Type, count: u64)
-    -> (p: Ptr([T; nat(count)], stack), fresh: Eq(p.val, [.Uninit; nat(count)]));
+    -> (p: Ptr(Array(T, nat(count)), stack), fresh: Eq(p.deref, [.Uninit; nat(count)]));
 
 // Memory that C hands out, freed with C's `free`. Nothing allocates in it from
 // Luminus, so it is an identity with a `free` and no instance.
 pub extern libc: Region;
 
-pub extern free_libc: function (X: 1 Type, ptr: Ptr(X, libc), empty: Eq(ptr.val, .Uninit));
+pub extern free_libc: function (X: 1 Type, ptr: Ptr(X, libc), empty: Eq(ptr.deref, .Uninit));
 
 // Static data and device registers: nothing frees them. A Ptr(T, static) is of
 // class `*` over a `*` type, and its content is never known (lang.md 2.10).

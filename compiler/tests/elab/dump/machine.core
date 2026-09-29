@@ -1,14 +1,23 @@
-extern u64 : Type
-axiom nat erased : function (x: u64) -> Nat
-pow2_64 : Nat
+extern u64 : * Type
+extern nat erased : function (x: u64) -> Nat
+roles nat(x positional)
+pow2_64 erased : Nat
 pow2_64 = 18446744073709551616
-axiom u64_bound erased : function (x: u64) -> Lt(nat(x), pow2_64)
-axiom copy_u64 : Copy(u64)
-axiom nat_inj : function (a: u64, b: u64, same: Eq(Nat, nat(a), nat(b))) -> Eq(u64, a, b)
-extern lt_u64 : function (* a: u64, * b: u64) -> Dec(Lt(nat(a), nat(b)))
-extern eq_u64 : function (* a: u64, * b: u64) -> Dec(Eq(u64, a, b))
-extern succ_u64 : function (* x: u64, no_overflow: Lt(succ(nat(x)), pow2_64)) -> tuple self (* y: u64, eq: Eq(Nat, nat(self.y), succ(nat(x))))
-extern sub_u64 : function (* a: u64, * b: u64, no_underflow: Le(nat(b), nat(a))) -> tuple self (* diff: u64, eq: Eq(Nat, nat(self.diff), sub(nat(a), nat(b))))
-extern half_u64 : function (* x: u64) -> tuple self (* h: u64, eq: Eq(Nat, nat(self.h), half(nat(x))))
-extern add_u64 : function (* a: u64, * b: u64, no_overflow: Lt(add(nat(a), nat(b)), pow2_64)) -> tuple self (* sum: u64, eq: Eq(Nat, nat(self.sum), add(nat(a), nat(b))))
-extern add_u64_checked : function (* a: u64, * b: u64) -> Option(tuple self (* sum: u64, eq: Eq(Nat, nat(self.sum), add(nat(a), nat(b)))))
+extern u64_bound erased : function (x: u64) -> Lt(nat(x), pow2_64)
+roles u64_bound(x positional)
+extern nat_inj erased : function (a: u64, b: u64, same: Eq(Nat, nat(a), nat(b))) -> Eq(u64, a, b)
+roles nat_inj(a implicit, b implicit, same positional)
+extern lt_u64 : function (a: u64, b: u64) -> Dec(Lt(nat(a), nat(b)))
+roles lt_u64(a named, b named)
+extern eq_u64 : function (a: u64, b: u64) -> Dec(Eq(u64, a, b))
+roles eq_u64(a named, b named)
+extern succ_u64 : function (x: u64, no_overflow: Lt(Succ(nat(x)), pow2_64)) -> (y: u64, eq: Eq(Nat, nat(y), Succ(nat(x))))
+roles succ_u64(x named, no_overflow implicit)
+extern sub_u64 : function (a: u64, b: u64, no_underflow: Le(nat(b), nat(a))) -> (diff: u64, eq: Eq(Nat, nat(diff), sub(nat(a), nat(b))))
+roles sub_u64(a named, b named, no_underflow implicit)
+extern half_u64 : function (x: u64) -> (h: u64, eq: Eq(Nat, nat(h), half(nat(x))))
+roles half_u64(x named)
+extern add_u64 : function (a: u64, b: u64, no_overflow: Lt(add(nat(a), nat(b)), pow2_64)) -> (sum: u64, eq: Eq(Nat, nat(sum), add(nat(a), nat(b))))
+roles add_u64(a named, b named, no_overflow implicit)
+extern add_u64_checked : function (a: u64, b: u64) -> Result((sum: u64, same: Eq(Nat, nat(sum), add(nat(a), nat(b)))), Not(Lt(add(nat(a), nat(b)), pow2_64)))
+roles add_u64_checked(a named, b named)

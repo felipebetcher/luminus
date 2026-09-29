@@ -1,0 +1,12 @@
+// A write inside a branch reaches the block after the `match` (lang.md 2.7).
+// The checker does not yet join what each branch leaves, so a local written in
+// a branch and read after the `match` is not built yet.
+
+bad = function (n: Nat, m: Nat) -> Nat {
+    k = n;
+    match m {
+        .Zero { mut k = m; }   //~ ERROR LUS9001
+        .Succ(p) { }
+    };
+    k
+};

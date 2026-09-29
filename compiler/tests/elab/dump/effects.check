@@ -1,1 +1,131 @@
-exit 0
+exit 1
+error[LUS2001]: type mismatch: expected `List(?5(T, n, a))`, found `[T; n]`
+  --> std/memory.lus:64:83
+   |
+64 | pub extern array_len: 0 function (T: Type, n: Nat, a: 0 Array(T, n)) -> Eq(length(a), n);
+   |                                                                                   ^
+   = expected: List(?5(T, n, a))
+   = found: [T; n]
+   = difference: at = the whole type, expected = List(?5(T, n, a)), found = [T; n]
+
+error[LUS9001]: this compiler cannot check this yet: a lend
+  --> std/memory.lus:81:44
+   |
+81 |         alloc: function (X: 1 Type, state: Mut State)
+   |                                            ^^^^^^^^^
+   = what: a lend
+
+error[LUS9001]: this compiler cannot check this yet: a lend
+   --> std/memory.lus:112:47
+    |
+112 | pub extern alloc: function (X: 1 Type, state: Mut Heap)
+    |                                               ^^^^^^^^
+    = what: a lend
+
+error[LUS9001]: this compiler cannot check this yet: a lend
+   --> std/memory.lus:115:53
+    |
+115 | pub extern alloc_array: function (T: 1 Type, state: Mut Heap, count: u64)
+    |                                                     ^^^^^^^^
+    = what: a lend
+
+error[LUS9001]: this compiler cannot check this yet: a lend
+   --> std/memory.lus:121:12
+    |
+121 |     state: Mut Heap,
+    |            ^^^^^^^^
+    = what: a lend
+
+error[LUS9001]: this compiler cannot check this yet: a lend
+   --> std/memory.lus:133:46
+    |
+133 | pub extern free: function (X: 1 Type, state: Mut Heap, ptr: Ptr(X), empty: Eq(ptr.deref, .Uninit));
+    |                                              ^^^^^^^^
+    = what: a lend
+
+error[LUS9001]: this compiler cannot check this yet: a lend
+   --> std/memory.lus:138:12
+    |
+138 |     state: Mut Heap,
+    |            ^^^^^^^^
+    = what: a lend
+
+error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
+   --> std/memory.lus:160:12
+    |
+160 | pub extern split: function (
+    |            ^^^^^
+    = what: a core term that cannot be
+
+error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
+   --> std/memory.lus:175:12
+    |
+175 | pub extern join: function (
+    |            ^^^^
+    = what: a core term that cannot be
+
+error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
+   --> std/memory.lus:186:12
+    |
+186 | pub extern whole: function (T: 1 Type, k: Nat, id: Region, p: Ptr(Array(T, k), id, .Part(k, 0)))
+    |            ^^^^^
+    = what: a core term that cannot be
+
+error[LUS9001]: this compiler cannot check this yet: a lend
+   --> std/memory.lus:199:10
+    |
+199 |     src: Mut Array(T, n),
+    |          ^^^^^^^^^^^^^^^
+    = what: a lend
+
+error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
+   --> std/memory.lus:213:12
+    |
+213 | pub extern alloca: function (T: 1 Type, count: u64)
+    |            ^^^^^^
+    = what: a core term that cannot be
+
+error[LUS2011]: a value has no such field: this value has no field `deref`: its type is `Ptr(X, libc)`
+   --> std/memory.lus:220:77
+    |
+220 | pub extern free_libc: function (X: 1 Type, ptr: Ptr(X, libc), empty: Eq(ptr.deref, .Uninit));
+    |                                                                             ^^^^^
+    = name: deref
+    = type: Ptr(X, libc)
+
+error[LUS9001]: this compiler cannot check this yet: a lend
+  --> std/effects.lus:24:34
+   |
+24 | pub extern puts: function (host: Ref Host, text: Ref Str);
+   |                                  ^^^^^^^^
+   = what: a lend
+
+error[LUS9001]: this compiler cannot check this yet: a lend
+  --> std/effects.lus:31:41
+   |
+31 | pub extern open_heap: 0 function (host: Ref Host) -> Heap;
+   |                                         ^^^^^^^^
+   = what: a lend
+
+error[LUS9001]: this compiler cannot check this yet: a lend
+  --> std/effects.lus:32:42
+   |
+32 | pub extern close_heap: 0 function (host: Ref Host, heap: Heap);
+   |                                          ^^^^^^^^
+   = what: a lend
+
+error[LUS9001]: this compiler cannot check this yet: a lend
+  --> std/effects.lus:51:34
+   |
+51 | pub extern exit: function (host: Ref Host, status: u64);
+   |                                  ^^^^^^^^
+   = what: a lend
+
+error[LUS9001]: this compiler cannot check this yet: a lend
+  --> std/effects.lus:53:29
+   |
+53 | pub abort = function (host: Ref Host, status: u64) -> Empty {
+   |                             ^^^^^^^^
+   = what: a lend
+not checked: std.memory.malloc (mentions Allocator)
+18 errors

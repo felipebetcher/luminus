@@ -263,7 +263,7 @@
               (name id))))))
     (binder vector
       (type
-        (ref
+        (Ref
           (call
             (name Vec)
             (arg
@@ -275,7 +275,7 @@
         (name T)))
     (binder ord
       (type
-        (const
+        (Const
           (call
             (name Ord)
             (arg
@@ -310,8 +310,7 @@
               (name vec)
               size)
             (arg
-              (ref
-                (name vector)))))
+              (name vector))))
         (tail
           (loop
             (loop_state lower
@@ -367,8 +366,7 @@
                       (name vec)
                       get)
                     (arg
-                      (ref
-                        (name vector)))
+                      (name vector))
                     (arg index
                       (name mid))))
                 (tail
@@ -454,15 +452,15 @@
             (name u64)))))
     (binder host
       (type
-        (ref
+        (Ref
           (name Host))))
     (binder heap
       (type
-        (mut
+        (Mut
           (name Heap))))
     (binder vector
       (type
-        (mut
+        (Mut
           (call
             (name Vec)
             (arg
@@ -492,11 +490,9 @@
               (name vec)
               grow)
             (arg state
-              (mut
-                (name heap)))
+              (name heap))
             (arg
-              (mut
-                (name vector))))
+              (name vector)))
           (else
             (branch
               (ctor No)
@@ -505,8 +501,7 @@
                   (call
                     (name puts)
                     (arg
-                      (ref
-                        (name host)))
+                      (name host))
                     (arg text
                       (str "full"))))
                 (tail
@@ -514,8 +509,7 @@
                     (call
                       (name abort)
                       (arg
-                        (ref
-                          (name host)))
+                        (name host))
                       (arg status
                         (number 1)))))))))
         (expr
@@ -524,15 +518,14 @@
               (name vec)
               push)
             (arg
-              (mut
-                (name vector)))
+              (name vector))
             (arg
               (name item))))))))
 (def main
   (function
     (binder host
       (type
-        (ref
+        (Ref
           (name Host))))
     (body
       (block
@@ -541,8 +534,7 @@
           (call
             (name open_heap)
             (arg
-              (ref
-                (name host)))))
+              (name host))))
         (let
           (ctor Some
             (fields
@@ -567,24 +559,21 @@
                   (call
                     (name puts)
                     (arg
-                      (ref
-                        (name host)))
+                      (name host))
                     (arg text
                       (str "out of memory"))))
                 (expr
                   (call
                     (name close_heap)
                     (arg
-                      (ref
-                        (name host)))
+                      (name host))
                     (arg
                       (name heap))))))))
         (expr
           (call
             (name put)
             (arg
-              (ref
-                (name host)))
+              (name host))
             (arg
               (mut
                 (name heap)))
@@ -597,8 +586,7 @@
           (call
             (name put)
             (arg
-              (ref
-                (name host)))
+              (name host))
             (arg
               (mut
                 (name heap)))
@@ -611,8 +599,7 @@
           (call
             (name put)
             (arg
-              (ref
-                (name host)))
+              (name host))
             (arg
               (mut
                 (name heap)))
@@ -625,8 +612,7 @@
           (call
             (name put)
             (arg
-              (ref
-                (name host)))
+              (name host))
             (arg
               (mut
                 (name heap)))
@@ -639,8 +625,7 @@
           (call
             (name put)
             (arg
-              (ref
-                (name host)))
+              (name host))
             (arg
               (mut
                 (name heap)))
@@ -653,8 +638,7 @@
           (call
             (name put)
             (arg
-              (ref
-                (name host)))
+              (name host))
             (arg
               (mut
                 (name heap)))
@@ -667,8 +651,7 @@
           (call
             (name put)
             (arg
-              (ref
-                (name host)))
+              (name host))
             (arg
               (mut
                 (name heap)))
@@ -681,8 +664,7 @@
           (call
             (name put)
             (arg
-              (ref
-                (name host)))
+              (name host))
             (arg
               (mut
                 (name heap)))
@@ -695,8 +677,7 @@
           (call
             (name put)
             (arg
-              (ref
-                (name host)))
+              (name host))
             (arg
               (mut
                 (name heap)))
@@ -799,8 +780,7 @@
                   (call
                     (name puts)
                     (arg
-                      (ref
-                        (name host)))
+                      (name host))
                     (arg text
                       (str "2 is found"))))
                 (tail
@@ -814,8 +794,7 @@
                   (call
                     (name puts)
                     (arg
-                      (ref
-                        (name host)))
+                      (name host))
                     (arg text
                       (str "2 is not found"))))
                 (tail
@@ -845,8 +824,7 @@
                   (call
                     (name puts)
                     (arg
-                      (ref
-                        (name host)))
+                      (name host))
                     (arg text
                       (str "5 is found"))))))
             (branch
@@ -856,8 +834,7 @@
                   (call
                     (name puts)
                     (arg
-                      (ref
-                        (name host)))
+                      (name host))
                     (arg text
                       (str "5 is not found"))))))))
         (expr
@@ -882,15 +859,13 @@
           (call
             (name close_heap)
             (arg
-              (ref
-                (name host)))
+              (name host))
             (arg
               (name heap))))
         (expr
           (call
             (name exit)
             (arg
-              (ref
-                (name host)))
+              (name host))
             (arg
               (name status))))))))

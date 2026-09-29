@@ -9,7 +9,7 @@
 
 use lus_core::class::Class4;
 use lus_core::ids::{Class, LevelId, TermId};
-use lus_core::term::{Binder, SortClass, Term};
+use lus_core::term::{Binder, Role, SortClass, Term};
 use lus_core::value::Value;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -61,6 +61,13 @@ pub fn infer_tuple_type_of_class(
     };
     let found = roles::findable(ctx, &binders, &[]);
     roles::assign(ctx, callee, &mut binders, &entries, &found)?;
+    // A tuple of one field is written by name whatever its class, so that
+    // `(x = e)` is never the grouping `(e)` (`lang.md` 2.13).
+    if let [only] = binders.as_mut_slice()
+        && only.role == Role::Positional
+    {
+        only.role = Role::Named;
+    }
 
     let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
     let term = ctx.add(Term::TupleTy(telescope, class), origin);

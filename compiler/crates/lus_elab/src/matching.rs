@@ -42,7 +42,7 @@ use lus_core::zonk::has_unsolved_meta;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Span;
-use lus_syntax::ast::{Branch, Expr, ExprId, FieldPat, Ident, Pat, PatId, Range, Step};
+use lus_syntax::ast::{Branch, Expr, ExprId, FieldPat, Ident, Pat, PatId, Range};
 
 use crate::closest::closest;
 use crate::ctx::{Ctx, Opened as CtxOpened, OpenedField};
@@ -50,7 +50,6 @@ use crate::error::{Elab, ElabError};
 use crate::expr::check;
 use crate::hoist;
 use crate::hypotheses::Anonymous;
-use crate::opened;
 use crate::pattern;
 
 /// How deep a chain of projections a scrutinee may be, and how deep the walk
@@ -344,8 +343,7 @@ fn names_of(ctx: &Ctx, pat: PatId, out: &mut Vec<Ident>, rec: u32) {
                 names_of(ctx, field.pat, out, next);
             }
         }
-        // A path rebinds a field of a record in scope and binds no name.
-        Pat::Wildcard | Pat::Path { .. } | Pat::Error => {}
+        Pat::Wildcard | Pat::Error => {}
     }
 }
 
@@ -2243,19 +2241,6 @@ fn catch_all(ctx: &mut Ctx, shape: &Shape<'_>, case: &Case, rest: Rest<'_, '_>) 
                 );
                 Some(name)
             }
-            // A path binds the value to a variable with no name of the source
-            // and makes that variable the field it names (`lang.md` 2.10).
-            Pat::Path { .. } => {
-                let name = ctx.no_name();
-                let level = ctx.push_defined(
-                    None,
-                    name,
-                    shape.subject.ty.clone(),
-                    shape.inner_value.clone(),
-                );
-                opened::bind_path(ctx, pat, level)?;
-                Some(name)
-            }
             _ => None,
         };
         // `_ as name` and `other as name` name the scrutinee as it is.
@@ -2309,9 +2294,8 @@ fn tuple(
     };
     let (pat, _) = without_as(ctx, case.pat);
     let (branches, default) = match ctx.pat(pat) {
-        // A catch-all takes the tuple as it is and binds no field, and a path
-        // rebinds a field of another record with it (`lang.md` 2.10).
-        Pat::Wildcard | Pat::Name(_) | Pat::Path { .. } => {
+        // A catch-all takes the tuple as it is and binds no field.
+        Pat::Wildcard | Pat::Name(_) => {
             (Vec::new(), Some(catch_all(ctx, shape, case, &mut *rest)?))
         }
         Pat::Tuple(fields) => {
@@ -2435,9 +2419,6 @@ fn kind(ctx: &mut Ctx, pat: PatId, type_con: TypeConId) -> Elab<Kind> {
         },
         Pat::Tuple(_) => Ok(Kind::Tuple),
         Pat::As { .. } => Err(as_on_as(ctx, pat)),
-        // A path takes the whole value, as a variable does, and rebinds a
-        // field of another record with it (`lang.md` 2.10).
-        Pat::Path { .. } => Ok(Kind::CatchAll),
         Pat::Error => {
             let origin = ctx.origin_of_pat(pat);
             let loc = ctx.loc(origin);
@@ -2525,7 +2506,6 @@ fn open_fields(
     let mut values = Vec::with_capacity(binders.len());
     let mut names = Vec::with_capacity(binders.len());
     let mut nested: Vec<Nested> = Vec::new();
-    let mut rebinds: Vec<(PatId, Lvl)> = Vec::new();
     let mut left: Vec<(usize, Lvl)> = Vec::new();
     for (at, binder) in binders.iter().enumerate() {
         let ty = ctx.eval_in(&env, binder.ty)?;
@@ -2549,7 +2529,7 @@ fn open_fields(
         };
         let (sym, name) = match bound {
             BoundAs::Variable(sym, name) => (sym, name),
-            BoundAs::Rebind(_) | BoundAs::Nested(_) => (None, ctx.no_name()),
+            BoundAs::Nested(_) => (None, ctx.no_name()),
         };
         let level = ctx.push_bound(sym, name, ty.clone(), Some(binder.mark_shim()));
         // A field matched with `_` or left out is still a fact a hole reads
@@ -2581,14 +2561,8 @@ fn open_fields(
                     pat: inner,
                 });
             }
-            BoundAs::Rebind(inner) => rebinds.push((inner, level)),
             BoundAs::Variable(..) => {}
         }
-    }
-    // The record of a path opens once every field is bound, so a path reaches
-    // the variable the pattern gave that name and not an outer one.
-    for (pat, level) in rebinds {
-        opened::bind_path(ctx, pat, level)?;
     }
     Ok(Opened {
         values,
@@ -2602,16 +2576,13 @@ fn open_fields(
 enum BoundAs {
     /// A plain variable, with the name the source gave it.
     Variable(Option<lus_syntax::intern::Symbol>, Name),
-    /// A path: a fresh variable with no name of the source, which becomes the
-    /// field the path names (`lang.md` 2.10).
-    Rebind(PatId),
     /// Anything else: a fresh variable and a nested match around the body.
     Nested(PatId),
 }
 
 /// What a field pattern does: a bare name binds the field, `_` binds it to a
-/// local no name reaches, and any other pattern but a path takes it apart
-/// (`lang.md` 2.6).
+/// local no name reaches, and any other pattern takes it apart (`lang.md`
+/// 2.6).
 fn field_name(ctx: &mut Ctx, pat: PatId) -> BoundAs {
     match ctx.pat(pat) {
         Pat::Wildcard => BoundAs::Variable(None, ctx.no_name()),
@@ -2619,7 +2590,6 @@ fn field_name(ctx: &mut Ctx, pat: PatId) -> BoundAs {
             let text = ctx.name(name.sym);
             BoundAs::Variable(Some(name.sym), text)
         }
-        Pat::Path { .. } => BoundAs::Rebind(pat),
         _ => BoundAs::Nested(pat),
     }
 }
@@ -3011,22 +2981,6 @@ fn pattern_text(ctx: &Ctx, pat: PatId) -> String {
         Pat::Ctor { name, .. } => format!(".{}", ctx.text(name.sym)),
         Pat::Tuple(_) => "a tuple pattern".to_string(),
         Pat::As { pat, name } => format!("{} as {}", pattern_text(ctx, pat), ctx.text(name.sym)),
-        // A path names the field it rebinds, so the whole path is the pattern
-        // and its head alone would name another value (`lang.md` 2.10).
-        Pat::Path { base, steps } => {
-            let mut text = ctx.text(base.sym).to_string();
-            let written = ctx.ast().map_or(&[][..], |ast| ast.steps(steps));
-            for step in written {
-                match step {
-                    Step::Field(name) => {
-                        text.push('.');
-                        text.push_str(ctx.text(name.sym));
-                    }
-                    Step::Index(_) => text.push_str("[..]"),
-                }
-            }
-            text
-        }
         Pat::Error => "an earlier branch".to_string(),
     }
 }

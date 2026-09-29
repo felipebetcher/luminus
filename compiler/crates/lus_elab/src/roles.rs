@@ -185,7 +185,7 @@ fn occurs(ctx: &Ctx, term: TermId, target: u32, depth: u32) -> bool {
         }
         Term::TupleTy(telescope, _) => telescope_occurs(ctx, telescope, target, depth),
         // An array, a reader and a writer are types unification takes apart:
-        // `[T; n]` at `[U; m]` gives `T` and `n`, and `ref T` over a cell
+        // `Array(T, n)` at `Array(U, m)` gives `T` and `n`, and `Ref T` over a cell
         // gives the type and the cell (`lang.md` 2.10, 4.6).
         Term::Array(elem, len) => {
             occurs(ctx, elem, target, depth) || occurs(ctx, len, target, depth)

@@ -18,7 +18,7 @@ use lus_core::quote::{QuoteMode, quote};
 use lus_core::testing::Builder;
 use lus_core::value::Value;
 use lus_decide::cells::{
-    CellNames, Lemma, MAX_SPLITS, Normal, Reach, Rule, Scope, Tree, full, full_cell, normalize,
+    ContentNames, Lemma, MAX_SPLITS, Normal, Reach, Rule, Scope, Tree, full, full_cell, normalize,
     proof_of, reach,
 };
 
@@ -79,7 +79,7 @@ struct Sig {
     set_nth: GlobalId,
     nth: GlobalId,
     cells: GlobalId,
-    cell_at: GlobalId,
+    content_at: GlobalId,
     update: GlobalId,
     dec: TypeConId,
     eq_nat: GlobalId,
@@ -178,7 +178,7 @@ impl Sig {
         let cons = b.declare_ctor(list, "Cons", &[head, tail], &[]);
         let sort = b.sort();
         let t_param = b.erased("T", sort);
-        let cell = b.declare_type("Cell", &[t_param], &[]);
+        let cell = b.declare_type("Content", &[t_param], &[]);
         let uninit = b.declare_ctor(cell, "Uninit", &[], &[]);
         let t_var = b.var(0);
         let value = b.binder(Mark::Many, "value", t_var);
@@ -205,7 +205,7 @@ impl Sig {
             set_nth: GlobalId::new(0),
             nth: GlobalId::new(0),
             cells: GlobalId::new(0),
-            cell_at: GlobalId::new(0),
+            content_at: GlobalId::new(0),
             update: GlobalId::new(0),
             dec: nat,
             eq_nat: GlobalId::new(0),
@@ -371,8 +371,8 @@ impl Sig {
             "cells",
             pi(&[("T", Sort), ("items", listt(V("T")))], cellst(V("T"))),
         );
-        s.cell_at = s.declare(
-            "cell_at",
+        s.content_at = s.declare(
+            "content_at",
             pi(
                 &[("T", Sort), ("cells", cellst(V("T"))), ("i", natt())],
                 cellt(V("T")),
@@ -405,14 +405,14 @@ impl Sig {
         builtins.sym = Some(sym);
         builtins.trans = Some(trans);
         builtins.cong = Some(cong);
-        builtins.cell = Some(cell);
-        builtins.cells = Some(s.cells);
+        builtins.content = Some(cell);
+        builtins.contents = Some(s.cells);
         builtins.uninit = Some(uninit);
         builtins.init = Some(init);
         builtins.list = Some(list);
         builtins.nil = Some(nil);
         builtins.cons = Some(cons);
-        builtins.cell_at = Some(s.cell_at);
+        builtins.content_at = Some(s.content_at);
         builtins.update = Some(s.update);
         builtins.append = Some(s.append);
         builtins.replicate = Some(s.replicate);
@@ -429,7 +429,7 @@ impl Sig {
     fn lemmas(&mut self) {
         let (nat, le, eq, list, cell) = (self.nat, self.le, self.eq, self.list, self.cell);
         let (lt, not, length, add, sub) = (self.lt, self.not, self.length, self.add, self.sub);
-        let (append, replicate, take, drop, set_nth, nth, cells, cell_at, update) = (
+        let (append, replicate, take, drop, set_nth, nth, cells, content_at, update) = (
             self.append,
             self.replicate,
             self.take,
@@ -437,7 +437,7 @@ impl Sig {
             self.set_nth,
             self.nth,
             self.cells,
-            self.cell_at,
+            self.content_at,
             self.update,
         );
         let init = self.init;
@@ -452,13 +452,13 @@ impl Sig {
         let lev = |a: E, b: E| T(le, vec![a, b]);
         let len = |t: E, x: E| G(length, vec![t, x]);
         let lenc = |x: E| len(cellt(V("T")), x);
-        let at = |c: E, i: E| G(cell_at, vec![V("T"), c, i]);
+        let at = |c: E, i: E| G(content_at, vec![V("T"), c, i]);
         let upd = |c: E, i: E, v: E| G(update, vec![V("T"), c, i, v]);
         let app_ = |l: E, r: E| G(append, vec![cellt(V("T")), l, r]);
         let t = ("T", Sort);
         let lemmas: Vec<(&str, Telescope, E)> = vec![
             (
-                "cell_at_update_same",
+                "content_at_update_same",
                 vec![
                     t.clone(),
                     ("cells", cellst()),
@@ -469,7 +469,7 @@ impl Sig {
                 eqc(at(upd(V("cells"), V("i"), V("value")), V("i")), V("value")),
             ),
             (
-                "cell_at_update_other",
+                "content_at_update_other",
                 vec![
                     t.clone(),
                     ("cells", cellst()),
@@ -484,7 +484,7 @@ impl Sig {
                 ),
             ),
             (
-                "cell_at_append_left",
+                "content_at_append_left",
                 vec![
                     t.clone(),
                     ("left", cellst()),
@@ -498,7 +498,7 @@ impl Sig {
                 ),
             ),
             (
-                "cell_at_append_right",
+                "content_at_append_right",
                 vec![
                     t.clone(),
                     ("left", cellst()),
@@ -512,7 +512,7 @@ impl Sig {
                 ),
             ),
             (
-                "cell_at_replicate",
+                "content_at_replicate",
                 vec![
                     t.clone(),
                     ("n", natt()),
@@ -529,7 +529,7 @@ impl Sig {
                 ),
             ),
             (
-                "cell_at_cells",
+                "content_at_contents",
                 vec![
                     t.clone(),
                     ("items", listt(V("T"))),
@@ -548,7 +548,7 @@ impl Sig {
                 ),
             ),
             (
-                "cell_at_take",
+                "content_at_take",
                 vec![
                     t.clone(),
                     ("cells", cellst()),
@@ -562,7 +562,7 @@ impl Sig {
                 ),
             ),
             (
-                "cell_at_drop",
+                "content_at_drop",
                 vec![t.clone(), ("cells", cellst()), ("n", natt()), ("i", natt())],
                 eqc(
                     at(G(drop, vec![cellt(V("T")), V("n"), V("cells")]), V("i")),
@@ -609,7 +609,7 @@ impl Sig {
                 ),
             ),
             (
-                "length_cells",
+                "length_contents",
                 vec![t.clone(), ("items", listt(V("T")))],
                 eqn(
                     lenc(G(cells, vec![V("T"), V("items")])),
@@ -676,19 +676,19 @@ impl Sig {
         }
         let builtins = self.b.signature.builtins_mut();
         let slots: [&mut Option<GlobalId>; 16] = [
-            &mut builtins.cell_at_update_same,
-            &mut builtins.cell_at_update_other,
-            &mut builtins.cell_at_append_left,
-            &mut builtins.cell_at_append_right,
-            &mut builtins.cell_at_replicate,
-            &mut builtins.cell_at_cells,
-            &mut builtins.cell_at_take,
-            &mut builtins.cell_at_drop,
+            &mut builtins.content_at_update_same,
+            &mut builtins.content_at_update_other,
+            &mut builtins.content_at_append_left,
+            &mut builtins.content_at_append_right,
+            &mut builtins.content_at_replicate,
+            &mut builtins.content_at_contents,
+            &mut builtins.content_at_take,
+            &mut builtins.content_at_drop,
             &mut builtins.length_update,
             &mut builtins.length_append,
             &mut builtins.length_take,
             &mut builtins.length_drop,
-            &mut builtins.length_cells,
+            &mut builtins.length_contents,
             &mut builtins.length_replicate,
             &mut builtins.length_set_nth,
             &mut builtins.set_nth_append,
@@ -707,7 +707,7 @@ struct Fx {
     s: Sig,
     cx: Cx,
     levels: LevelGraph,
-    names: CellNames,
+    names: ContentNames,
     locals: Locals,
     bound: Vec<&'static str>,
     hypotheses: Vec<(TermId, Value)>,
@@ -724,7 +724,7 @@ impl Fx {
         }
         let levels = s.b.level_graph();
         let cx = s.b.take_cx();
-        let names = CellNames::from_builtins(cx.signature().builtins())
+        let names = ContentNames::from_builtins(cx.signature().builtins())
             .unwrap_or_else(|| panic!("the names of the steps are not all set"));
         let mut locals = Locals::new();
         for ty in &types {
@@ -942,7 +942,7 @@ struct W {
     drop: GlobalId,
     set_nth: GlobalId,
     cells: GlobalId,
-    cell_at: GlobalId,
+    content_at: GlobalId,
     update: GlobalId,
     add: GlobalId,
     sub: GlobalId,
@@ -968,7 +968,7 @@ impl W {
             drop: s.drop,
             set_nth: s.set_nth,
             cells: s.cells,
-            cell_at: s.cell_at,
+            content_at: s.content_at,
             update: s.update,
             add: s.add,
             sub: s.sub,
@@ -1006,7 +1006,7 @@ impl W {
         G(self.length, vec![t, x])
     }
     fn at(&self, c: E, i: E) -> E {
-        G(self.cell_at, vec![V("T"), c, i])
+        G(self.content_at, vec![V("T"), c, i])
     }
     fn update(&self, c: E, i: E, v: E) -> E {
         G(self.update, vec![V("T"), c, i, v])
@@ -1061,7 +1061,7 @@ fn is_nth(fx: &mut Fx, value: &Value) -> bool {
 fn every_name_of_the_steps_is_read_from_the_signature() {
     let (s, w) = start();
     let fx = Fx::with(s, &[]);
-    assert_eq!(fx.names.cell_at, w.cell_at);
+    assert_eq!(fx.names.content_at, w.content_at);
     assert_eq!(fx.names.update, w.update);
     assert_eq!(fx.names.length, w.length);
     assert_eq!(fx.names.init, w.init);
@@ -1079,10 +1079,10 @@ fn every_name_of_the_steps_is_read_from_the_signature() {
 #[test]
 fn a_signature_without_the_lemmas_gives_no_names() {
     let b = Builder::new();
-    assert!(CellNames::from_builtins(b.signature.builtins()).is_none());
+    assert!(ContentNames::from_builtins(b.signature.builtins()).is_none());
     let (mut s, _) = start();
     s.b.signature.builtins_mut().length_drop = None;
-    assert!(CellNames::from_builtins(s.b.signature.builtins()).is_none());
+    assert!(ContentNames::from_builtins(s.b.signature.builtins()).is_none());
 }
 
 // ---- a read over a write ------------------------------------------------------------
@@ -1105,7 +1105,7 @@ fn a_read_over_a_write_at_the_same_index_is_the_value_written() {
     assert!(fx.same(&normal.term, &v), "{}", fx.show(&normal.term));
     assert_eq!(
         Fx::rules(&normal),
-        vec![Rule::Lemma(Lemma::CellAtUpdateSame)]
+        vec![Rule::Lemma(Lemma::ContentAtUpdateSame)]
     );
     assert_eq!(normal.steps.first().map(|step| step.sides.len()), Some(1));
     fx.steps_typed(&normal);
@@ -1154,7 +1154,7 @@ fn a_read_over_a_write_at_another_index_is_the_cell_before() {
     assert!(fx.same(&normal.term, &before), "{}", fx.show(&normal.term));
     assert_eq!(
         Fx::rules(&normal),
-        vec![Rule::Lemma(Lemma::CellAtUpdateOther)]
+        vec![Rule::Lemma(Lemma::ContentAtUpdateOther)]
     );
     assert!(normal.undecided.is_none());
     fx.steps_typed(&normal);
@@ -1480,9 +1480,9 @@ fn get_after_set_at_another_index_reads_the_item() {
     assert_eq!(
         Fx::rules(&normal),
         vec![
-            Rule::Lemma(Lemma::CellAtUpdateOther),
-            Rule::Lemma(Lemma::CellAtAppendLeft),
-            Rule::Lemma(Lemma::CellAtCells),
+            Rule::Lemma(Lemma::ContentAtUpdateOther),
+            Rule::Lemma(Lemma::ContentAtAppendLeft),
+            Rule::Lemma(Lemma::ContentAtContents),
         ]
     );
     // The printer hides `.Init` (`lang.md` 2.10), so the head is read off
@@ -1518,9 +1518,9 @@ fn a_read_past_the_items_of_a_vec_is_uninit() {
     assert_eq!(
         Fx::rules(&normal),
         vec![
-            Rule::Lemma(Lemma::CellAtAppendRight),
-            Rule::Lemma(Lemma::LengthCells),
-            Rule::Lemma(Lemma::CellAtReplicate),
+            Rule::Lemma(Lemma::ContentAtAppendRight),
+            Rule::Lemma(Lemma::LengthContents),
+            Rule::Lemma(Lemma::ContentAtReplicate),
         ]
     );
     fx.steps_typed(&normal);
@@ -1553,7 +1553,7 @@ fn the_length_of_a_vec_after_set_is_its_items_and_its_spare() {
         vec![
             Rule::Lemma(Lemma::LengthUpdate),
             Rule::Lemma(Lemma::LengthAppend),
-            Rule::Lemma(Lemma::LengthCells),
+            Rule::Lemma(Lemma::LengthContents),
             Rule::Lemma(Lemma::LengthReplicate),
         ]
     );
@@ -1632,8 +1632,8 @@ fn a_read_of_the_left_piece_of_a_split_reads_the_same_cell() {
     assert_eq!(
         Fx::rules(&normal),
         vec![
-            Rule::Lemma(Lemma::CellAtTake),
-            Rule::Lemma(Lemma::CellAtCells)
+            Rule::Lemma(Lemma::ContentAtTake),
+            Rule::Lemma(Lemma::ContentAtContents)
         ]
     );
     fx.steps_typed(&normal);
@@ -1681,7 +1681,7 @@ fn a_content_stated_by_a_hypothesis_is_read_through_it() {
     let normal = fx.normalize(&w.at(V("c"), V("i")));
     assert_eq!(
         Fx::rules(&normal),
-        vec![Rule::Hypothesis(0), Rule::Lemma(Lemma::CellAtCells)]
+        vec![Rule::Hypothesis(0), Rule::Lemma(Lemma::ContentAtContents)]
     );
     fx.steps_typed(&normal);
     fx.proved(&normal);
@@ -1830,8 +1830,8 @@ fn two_stores_then_a_read_of_the_first_reads_what_it_stored() {
     assert_eq!(
         Fx::rules(&normal),
         vec![
-            Rule::Lemma(Lemma::CellAtUpdateOther),
-            Rule::Lemma(Lemma::CellAtUpdateSame),
+            Rule::Lemma(Lemma::ContentAtUpdateOther),
+            Rule::Lemma(Lemma::ContentAtUpdateSame),
         ]
     );
     fx.steps_typed(&normal);
@@ -2094,7 +2094,7 @@ fn a_value_read_and_written_at_an_undecided_index_is_read_again() {
         let head = fx
             .cx
             .store_mut()
-            .add(lus_core::term::Term::Global(w.cell_at), Origin::CHECKER);
+            .add(lus_core::term::Term::Global(w.content_at), Origin::CHECKER);
         let range = fx.cx.store_mut().add_terms(&[t, content, k]);
         let term = fx
             .cx
@@ -2125,7 +2125,7 @@ fn full_cell_reads_a_hypothesis_brought_to_normal_form() {
             ),
         ],
     );
-    // `x` is `cell_at(cells(items), i)`, which is full only after a step.
+    // `x` is `content_at(cells(items), i)`, which is full only after a step.
     let x = fx.value(&V("x"));
     let got = fx.scoped(|cx, scope| full_cell(cx, scope, &x));
     let Some((value, proof)) = got else {

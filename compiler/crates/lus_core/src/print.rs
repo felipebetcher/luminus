@@ -730,7 +730,7 @@ impl<'a> Printer<'a> {
     }
 
     /// What a coercion the checker inserted stands for: `v` for `.Init(v)` and
-    /// `items` for `cells(items)`, which the source writes bare (`lang.md`
+    /// `items` for `contents(items)`, which the source writes bare (`lang.md`
     /// 2.10). `None` for any other call, and when the options ask for every
     /// implicit argument: then the call is written whole.
     fn coerced(&self, fun: TermId, args: Range<TermId>) -> Option<TermId> {
@@ -742,16 +742,16 @@ impl<'a> Printer<'a> {
         let is_coercion = match head {
             Term::Ctor(id) => {
                 builtins.init == Some(id)
-                    && builtins.cell.is_some()
-                    && self.signature.ctor(id).map(|decl| decl.type_con) == builtins.cell
+                    && builtins.content.is_some()
+                    && self.signature.ctor(id).map(|decl| decl.type_con) == builtins.content
             }
-            Term::Global(id) => builtins.cells == Some(id),
+            Term::Global(id) => builtins.contents == Some(id),
             _ => false,
         };
         if !is_coercion {
             return None;
         }
-        // Both take the parameter of `Cell` or `List` first, then the one
+        // Both take the parameter of `Content` or `List` first, then the one
         // value they wrap.
         match self.store.terms(args) {
             [_, inside] => Some(*inside),

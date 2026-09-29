@@ -22,7 +22,7 @@ use lus_core::value::Value;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{Loc, Span};
-use lus_syntax::ast::{BinOp, Expr, ExprId, Ident, Pat, Range, Stmt, StmtId};
+use lus_syntax::ast::{Ast, BinOp, Expr, ExprId, Ident, NodeId, Pat, Range, Stmt, StmtId};
 
 use crate::ctx::{Ctx, Position};
 use crate::error::{Elab, ElabError};
@@ -85,6 +85,8 @@ fn statements(
         return hoist::point(ctx, &[tail], None, Some(expected), &mut body);
     };
     written_local(ctx, stmt)?;
+    created_local(ctx, stmt)?;
+    write_that_reaches_the_block(ctx, stmt, rest, tail)?;
     let roots = roots_of(ctx, stmt);
     let names = operator_binding(ctx, stmt);
     let mut body = |ctx: &mut Ctx| one_statement(ctx, block, stmt, rest, tail, expected);
@@ -351,15 +353,6 @@ fn one_statement(
                     statements(ctx, block, rest, tail, expected)
                 });
             }
-            // `v.f = e;` rebinds a field and opens the record (`lang.md` 2.10).
-            // With an `else` it is a `match` like any other pattern, and the
-            // path takes the whole value there.
-            if let Pat::Path { .. } = ctx.pat(pat)
-                && exits.is_none()
-            {
-                let mut body = |ctx: &mut Ctx| statements(ctx, block, rest, tail, expected);
-                return opened::rebind(ctx, stmt, pat, scrutinee, &scrutinee_ty, &mut body);
-            }
             // A bare name is never a constructor: a constructor is written
             // `.Name` (`lang.md` 2.1).
             let name = match ctx.pat(pat) {
@@ -517,6 +510,135 @@ fn written_local(ctx: &mut Ctx, stmt: StmtId) -> Elab<()> {
         loc,
         "a write to what is not a local",
     ))
+}
+
+/// A binding only creates: a name it binds that is already a local in scope
+/// is LUS2032, since there is no shadowing and a change is a write (`lang.md`
+/// 2.7).
+fn created_local(ctx: &mut Ctx, stmt: StmtId) -> Elab<()> {
+    let Stmt::Let { pat, .. } = ctx.stmt(stmt) else {
+        return Ok(());
+    };
+    let Some(ast) = ctx.ast() else {
+        return Ok(());
+    };
+    let mut todo = vec![pat];
+    let mut bound = Vec::new();
+    // A pattern is as deep as the parser allows, so the walk ends.
+    while let Some(at) = todo.pop() {
+        match *ast.pat(at) {
+            Pat::Name(name) => bound.push(name),
+            Pat::As { pat, name } => {
+                bound.push(name);
+                todo.push(pat);
+            }
+            Pat::Ctor { fields, .. } | Pat::Tuple(fields) => {
+                todo.extend(ast.field_pats(fields).iter().map(|field| field.pat));
+            }
+            Pat::Wildcard | Pat::Error => {}
+        }
+    }
+    let Some(name) = bound
+        .into_iter()
+        .find(|name| ctx.lookup_local(name.sym).is_some())
+    else {
+        return Ok(());
+    };
+    let text = ctx.text(name.sym).to_string();
+    let loc = ctx.loc_of_span(name.span);
+    Err(ElabError::of(
+        Diagnostic::new(
+            codes::NAME_ALREADY_BOUND,
+            loc,
+            format!("`{text}` already exists: write `mut {text} = e`"),
+        )
+        .with_data("name", Data::str(&text)),
+    ))
+}
+
+/// A write inside a `match` branch to a local from outside the `match`
+/// reaches the block, which then reads what each branch left (`lang.md`
+/// 2.7). The checker keeps a write to the branch it stands in, so a block
+/// that mentions the local after the statement is LUS9001.
+fn write_that_reaches_the_block(
+    ctx: &mut Ctx,
+    stmt: StmtId,
+    rest: &[StmtId],
+    tail: Option<ExprId>,
+) -> Elab<()> {
+    let Some(ast) = ctx.ast() else {
+        return Ok(());
+    };
+    let mut todo = vec![(NodeId::Stmt(stmt), false)];
+    let mut found = None;
+    while let Some((node, in_branch)) = todo.pop() {
+        match node {
+            NodeId::Expr(expr) => match *ast.expr(expr) {
+                Expr::Match {
+                    scrutinee,
+                    branches,
+                } => {
+                    todo.push((NodeId::Expr(scrutinee), in_branch));
+                    for branch in ast.branches(branches) {
+                        todo.push((NodeId::Expr(branch.body), true));
+                    }
+                    continue;
+                }
+                // A function has locals of its own, and what it writes stays
+                // in it.
+                Expr::Function(_) | Expr::Lambda { .. } | Expr::TypeDef(_) => continue,
+                _ => {}
+            },
+            NodeId::Stmt(inner) if in_branch => {
+                if let Stmt::Write { target, .. } = *ast.stmt(inner)
+                    && let Some(root) = root_of_target(ast, target)
+                    && ctx.lookup_local(root.sym).is_some()
+                    && mentioned_after(ast, root, rest, tail)
+                {
+                    found = Some(target);
+                    break;
+                }
+            }
+            _ => {}
+        }
+        todo.extend(ast.children(node).map(|child| (child, in_branch)));
+    }
+    let Some(target) = found else {
+        return Ok(());
+    };
+    Err(ElabError::not_built_yet(
+        ctx.expr_loc(target),
+        "a write in a branch that reaches the block",
+    ))
+}
+
+/// The name at the head of the path a write names.
+fn root_of_target(ast: &Ast, target: ExprId) -> Option<Ident> {
+    let mut at = target;
+    for _ in 0..crate::path::MAX_PATH {
+        match *ast.expr(at) {
+            Expr::Name(name) => return Some(name),
+            Expr::Path { base, .. } | Expr::Deref(base) | Expr::Index { base, .. } => at = base,
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Whether the rest of a block names the local.
+fn mentioned_after(ast: &Ast, name: Ident, rest: &[StmtId], tail: Option<ExprId>) -> bool {
+    let mut todo: Vec<NodeId> = rest.iter().map(|&stmt| NodeId::Stmt(stmt)).collect();
+    todo.extend(tail.map(NodeId::Expr));
+    while let Some(node) = todo.pop() {
+        if let NodeId::Expr(expr) = node
+            && let Expr::Name(found) = *ast.expr(expr)
+            && found.sym == name.sym
+        {
+            return true;
+        }
+        todo.extend(ast.children(node));
+    }
+    false
 }
 
 /// A statement `e;`: its value is bound with no name around the rest of the

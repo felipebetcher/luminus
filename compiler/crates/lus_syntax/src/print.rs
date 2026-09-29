@@ -58,7 +58,7 @@
 
 use crate::ast::{
     Arg, Ast, BinOp, Binder, Branch, CtorDecl, Expr, ExprId, FieldPat, Ident, LoopState, Mark, Pat,
-    PatId, Range, Step, Stmt, StmtId,
+    PatId, Range, Stmt, StmtId,
 };
 use crate::intern::{Interner, Symbol};
 
@@ -267,12 +267,7 @@ impl<'a> Printer<'a> {
             }
             Expr::Ref(inner) => self.wrap(level, "ref", inner),
             Expr::Const(inner) => self.wrap(level, "const", inner),
-            Expr::Mut { inner, to } => {
-                self.open("mut");
-                self.child(level + 1, inner);
-                self.labelled_opt(level + 1, "to", to);
-                self.close();
-            }
+            Expr::Mut { inner } => self.wrap(level, "mut", inner),
             Expr::RefType(inner) => self.wrap(level, "Ref", inner),
             Expr::ConstType(inner) => self.wrap(level, "Const", inner),
             Expr::MutType { inner, to } => {
@@ -549,29 +544,6 @@ impl<'a> Printer<'a> {
                 self.pat(level + 1, pat);
                 self.close();
             }
-            Pat::Path { base, steps } => {
-                self.open("path");
-                self.ident(base);
-                // A field name stays on the head line until an index has
-                // taken a line of its own.
-                let mut broken = false;
-                for step in self.ast.steps(steps) {
-                    match *step {
-                        Step::Field(field) if !broken => self.ident(field),
-                        Step::Field(field) => {
-                            self.line(level + 1);
-                            let field = self.sym(field.sym);
-                            self.out.push_str(field);
-                        }
-                        Step::Index(index) => {
-                            broken = true;
-                            self.line(level + 1);
-                            self.wrap(level + 1, "index", index);
-                        }
-                    }
-                }
-                self.close();
-            }
         }
     }
 }
@@ -601,9 +573,7 @@ mod tests {
     use lus_diag::span::{FileId, Span};
 
     use super::*;
-    use crate::ast::{
-        AstBuilder, FunctionData, LoopData, LoopState, PatId, Step, StmtId, TypeDefData,
-    };
+    use crate::ast::{AstBuilder, FunctionData, LoopData, LoopState, PatId, StmtId, TypeDefData};
 
     /// A builder, its interner and the source the string literals are read
     /// from.
@@ -832,7 +802,7 @@ mod tests {
 
     #[test]
     fn marks_lends_and_keys() {
-        // [0 T, ref const v, mut xs -> List(U), mut ys]
+        // [0 T, ref const v, mut ys]
         let mut t = Tree::new();
         let inner = t.name("T");
         let zero = t.expr(Expr::Marked {
@@ -842,24 +812,9 @@ mod tests {
         let v = t.name("v");
         let key = t.expr(Expr::Const(v));
         let reader = t.expr(Expr::Ref(key));
-        let xs = t.name("xs");
-        let list = t.name("List");
-        let u = t.name("U");
-        let args = t.builder.add_args(&[Arg {
-            name: None,
-            value: u,
-        }]);
-        let to = t.expr(Expr::Call { head: list, args });
-        let changing = t.expr(Expr::Mut {
-            inner: xs,
-            to: Some(to),
-        });
         let ys = t.name("ys");
-        let writer = t.expr(Expr::Mut {
-            inner: ys,
-            to: None,
-        });
-        let elems = t.builder.add_expr_list(&[zero, reader, changing, writer]);
+        let writer = t.expr(Expr::Mut { inner: ys });
+        let elems = t.builder.add_expr_list(&[zero, reader, writer]);
         let list = t.expr(Expr::List(elems));
         assert_eq!(
             t.print_value(list),
@@ -871,13 +826,6 @@ mod tests {
     (ref
       (const
         (name v)))
-    (mut
-      (name xs)
-      (to
-        (call
-          (name List)
-          (arg
-            (name U)))))
     (mut
       (name ys))))
 "
@@ -1465,38 +1413,6 @@ mod tests {
       (as d
         (name c))))
   (name m))
-"
-        );
-    }
-
-    #[test]
-    fn a_write_through_a_path() {
-        // xs.data[i].len = 0;
-        let mut t = Tree::new();
-        let xs = t.ident("xs");
-        let data = t.ident("data");
-        let len = t.ident("len");
-        let i = t.name("i");
-        let steps = t
-            .builder
-            .add_steps(&[Step::Field(data), Step::Index(i), Step::Field(len)]);
-        let pat = t.pat(Pat::Path { base: xs, steps });
-        let zero = t.number("0");
-        let write = t.stmt(Stmt::Let {
-            pat,
-            ty: None,
-            value: zero,
-            exits: None,
-        });
-        assert_eq!(
-            t.print(&[write]),
-            "\
-(let
-  (path xs data
-    (index
-      (name i))
-    len)
-  (number 0))
 "
         );
     }

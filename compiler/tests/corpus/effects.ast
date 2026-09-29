@@ -17,11 +17,11 @@
     (function
       (binder host
         (type
-          (ref
+          (Ref
             (name Host))))
       (binder text
         (type
-          (ref
+          (Ref
             (name Str)))))))
 (extern (pub) open_heap
   (type
@@ -29,7 +29,7 @@
       (function
         (binder host
           (type
-            (ref
+            (Ref
               (name Host))))
         (result
           (name Heap))))))
@@ -39,7 +39,7 @@
       (function
         (binder host
           (type
-            (ref
+            (Ref
               (name Host))))
         (binder heap
           (type
@@ -49,7 +49,7 @@
     (function
       (binder host
         (type
-          (ref
+          (Ref
             (name Host))))
       (binder status
         (type
@@ -58,7 +58,7 @@
   (function
     (binder host
       (type
-        (ref
+        (Ref
           (name Host))))
     (binder status
       (type
@@ -76,8 +76,7 @@
                   (call
                     (name exit)
                     (arg
-                      (ref
-                        (name host)))
+                      (name host))
                     (arg
                       (name status))))
                 (tail

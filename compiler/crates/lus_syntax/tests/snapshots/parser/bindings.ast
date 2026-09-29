@@ -26,7 +26,7 @@
         (let
           (name w)
           (type
-            (mut
+            (Mut
               (call
                 (name Vec)
                 (arg
@@ -68,18 +68,21 @@
           (path
             (name std)
             vec))
-        (let
-          (path buf
-            (index
-              (name i)))
+        (write
+          (index
+            (name buf)
+            (name i))
           (binary +
             (index
               (name buf)
               (name i))
             (number 1)))
-        (let
-          (path v buf
+        (write
+          (path
             (index
+              (path
+                (name v)
+                buf)
               (path
                 (name v)
                 len))

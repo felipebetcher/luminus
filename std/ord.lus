@@ -3,7 +3,7 @@
 //
 // A trait is a record over the type it constrains, and an instance is a value
 // of it (lang.md 4.7). There is no instance search: a function that needs
-// an order takes one as a key, `ord: const Ord(T)`, the call names it or it is
+// an order takes one as a key, `ord: Const Ord(T)`, the call names it or it is
 // found from the other arguments, and the function is compiled once per
 // instance, so every call through a field is direct (lang.md 2.15).
 //
@@ -28,7 +28,7 @@ pub of_u64: Ord(u64) = .Ord(lt = lt_u64, eq = eq_u64);
 
 // The larger of two values, for every instance. `a` and `b` are read by `lt`
 // and one of them is returned, so T is copied: `* Type`.
-pub max = function (T: * Type, ord: const Ord(T), a: T, b: T) -> T {
+pub max = function (T: * Type, ord: Const Ord(T), a: T, b: T) -> T {
     match ord.lt(a, b) {
         .Yes { b }
         .No { a }

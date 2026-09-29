@@ -1,0 +1,7 @@
+error[LUS9001]: this compiler cannot check this yet: a write in a branch that reaches the block
+ --> compiler/tests/elab/fail/a_write_in_a_branch_that_the_block_reads_after/main.lus:8:21
+  |
+8 |         .Zero { mut k = m; }   //~ ERROR LUS9001
+  |                     ^
+  = what: a write in a branch that reaches the block
+1 error

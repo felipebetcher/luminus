@@ -116,9 +116,8 @@
               (call
                 (name Eq)
                 (arg
-                  (path
-                    (name p)
-                    val))
+                  (deref
+                    (name p)))
                 (arg
                   (call
                     (ctor Node)
@@ -221,14 +220,14 @@
         (name Region)))
     (binder A
       (type
-        (const
+        (Const
           (call
             (name Allocator)
             (arg
               (name id))))))
     (binder state
       (type
-        (mut
+        (Mut
           (path
             (name A)
             State))))
@@ -287,8 +286,7 @@
               (name A)
               alloc)
             (arg
-              (mut
-                (name state)))
+              (name state))
             (arg X
               (call
                 (name Node)
@@ -315,8 +313,9 @@
               (field_pat head_ok
                 (name held))))
           (name stack))
-        (let
-          (path p val)
+        (write
+          (deref
+            (name p))
           (call
             (ctor Node)
             (arg
@@ -358,14 +357,14 @@
         (name Region)))
     (binder A
       (type
-        (const
+        (Const
           (call
             (name Allocator)
             (arg
               (name id))))))
     (binder state
       (type
-        (mut
+        (Mut
           (path
             (name A)
             State))))
@@ -450,8 +449,7 @@
               (name A)
               free)
             (arg
-              (mut
-                (name state)))
+              (name state))
             (arg ptr
               (name p))))
         (tail
@@ -478,14 +476,14 @@
         (name Region)))
     (binder A
       (type
-        (const
+        (Const
           (call
             (name Allocator)
             (arg
               (name id))))))
     (binder state
       (type
-        (mut
+        (Mut
           (path
             (name A)
             State))))
@@ -562,8 +560,7 @@
                   (call
                     (name pop)
                     (arg
-                      (mut
-                        (name state)))
+                      (name state))
                     (arg stack
                       (call
                         (ctor Stack)

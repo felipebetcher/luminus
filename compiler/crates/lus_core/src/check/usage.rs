@@ -387,7 +387,7 @@ impl<'a> Walk<'a> {
                 self.touch_place(place, origin, scale, next)?;
                 Ok(Flow::Normal)
             }
-            // The erased content of a cell is a `Cell(T)` or a `List(Cell(T))`,
+            // The erased content of a cell is a `Content(T)` or a `List(Content(T))`,
             // of class `0`: at runtime it is a use of an erased path, which
             // only an erased definition may make (`lang.md` 1.2).
             Term::Val(place) => {

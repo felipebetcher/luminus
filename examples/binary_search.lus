@@ -84,18 +84,18 @@ pub binary_search = function (
     items: List(T),
     id: Region,
     A: 0 Allocator(id),
-    vector: ref Vec(items, A = A),
+    vector: Ref Vec(items, A = A),
     key: T,
-    ord: const Ord(T),
+    ord: Const Ord(T),
     sorted: Sorted(ord.less, items),
 ) -> Found(items, key) {
-    (count, same = count_ok) = vec.size(ref vector);
+    (count, same = count_ok) = vec.size(vector);
     loop (lower: u64 = 0, upper = count, upper_ok: Le(nat(upper), length(items))) {
         .Yes = lower < upper else {
             .No { .None }
         };
         mid = lower + { upper - lower } / 2;
-        (got = found, same = found_eq) = vec.get(ref vector, index = mid);
+        (got = found, same = found_eq) = vec.get(vector, index = mid);
         match ord.eq(a = found, b = key) {
             .Yes(proof = same) {
                 .Some(value = (index = mid, holds = .Holds(_, trans(sym(found_eq), same))))
@@ -127,37 +127,37 @@ pub binary_search = function (
 // Pushes one number, or aborts with 1 when the Vec cannot take it.
 put = function (
     items: List(u64),
-    host: ref Host,
-    heap: mut Heap,
-    vector: mut Vec(items) -> Vec(snoc(items, item)),
+    host: Ref Host,
+    heap: Mut Heap,
+    vector: Mut Vec(items) -> Vec(snoc(items, item)),
     item: u64,
 ) {
-    .Yes(proof = room) = vec.grow(state = mut heap, mut vector) else {
+    .Yes(proof = room) = vec.grow(state = heap, vector) else {
         .No {
-            puts(ref host, text = "full");
-            match abort(ref host, status = 1) { }
+            puts(host, text = "full");
+            match abort(host, status = 1) { }
         }
     };
-    vec.push(mut vector, item);
+    vec.push(vector, item);
 };
 
-main = function (host: ref Host) {
-    heap = open_heap(ref host);
+main = function (host: Ref Host) {
+    heap = open_heap(host);
     .Some(value = vector) = vec.new(state = mut heap, cap = 16, T = u64) else {
         .None {
-            puts(ref host, text = "out of memory");
-            close_heap(ref host, heap);
+            puts(host, text = "out of memory");
+            close_heap(host, heap);
         }
     };
-    put(ref host, mut heap, mut vector, item = 0);
-    put(ref host, mut heap, mut vector, item = 1);
-    put(ref host, mut heap, mut vector, item = 2);
-    put(ref host, mut heap, mut vector, item = 2);
-    put(ref host, mut heap, mut vector, item = 4);
-    put(ref host, mut heap, mut vector, item = 65);
-    put(ref host, mut heap, mut vector, item = 83);
-    put(ref host, mut heap, mut vector, item = 99);
-    put(ref host, mut heap, mut vector, item = 782);
+    put(host, mut heap, mut vector, item = 0);
+    put(host, mut heap, mut vector, item = 1);
+    put(host, mut heap, mut vector, item = 2);
+    put(host, mut heap, mut vector, item = 2);
+    put(host, mut heap, mut vector, item = 4);
+    put(host, mut heap, mut vector, item = 65);
+    put(host, mut heap, mut vector, item = 83);
+    put(host, mut heap, mut vector, item = 99);
+    put(host, mut heap, mut vector, item = 782);
     // The numbers are in order: each step compares two literals, which the
     // checker decides.
     in_order: Sorted(ord.of_u64.less, [0, 1, 2, 2, 4, 65, 83, 99, 782]) =
@@ -165,25 +165,25 @@ main = function (host: ref Host) {
     two = binary_search(ref vector, key = 2, ord = ord.of_u64, sorted = in_order);
     status: u64 = match two {
         .Some(value = at) {
-            puts(ref host, text = "2 is found");
+            puts(host, text = "2 is found");
             at.index
         }
         .None {
-            puts(ref host, text = "2 is not found");
+            puts(host, text = "2 is not found");
             9
         }
     };
     five = binary_search(ref vector, key = 5, ord = ord.of_u64, sorted = in_order);
     match five {
-        .Some { puts(ref host, text = "5 is found"); }
-        .None { puts(ref host, text = "5 is not found"); }
+        .Some { puts(host, text = "5 is found"); }
+        .None { puts(host, text = "5 is not found"); }
     };
     // The numbers are copyable, so emptying the Vec is one store, and an empty
     // Vec is freed.
     vec.clear(mut vector);
     vec.free(state = mut heap, vector);
-    close_heap(ref host, heap);
-    exit(ref host, status);
+    close_heap(host, heap);
+    exit(host, status);
 };
 
 // ---- What the backend sees -------------------------------------------------

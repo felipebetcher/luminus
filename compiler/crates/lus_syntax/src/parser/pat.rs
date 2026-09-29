@@ -1,23 +1,17 @@
-//! Patterns: `.Ctor`, tuples, names, `_`, `as`, and the path a binding
-//! writes through (`lang.md` 2.1).
+//! Patterns: `.Ctor`, tuples, names, `_` and `as` (`lang.md` 2.1).
 
-use lus_diag::span::Span;
-
-use crate::ast::{FieldPat, Ident, Pat, PatId, Range, Step};
+use crate::ast::{FieldPat, Pat, PatId, Range};
 use crate::parser::{A_PATH_IS_NO_PATTERN, A_PATTERN, NO_LIST_PATTERN, Parsed, Parser, Place};
 use crate::token::TokenKind;
 
 /// Where a pattern stands, which says what it may hold.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum PatPlace {
-    /// The whole left side of a binding in a block. A path may stand here
-    /// still: the old spelling of a write, read until the library moves.
-    Binding,
     /// The tuple pattern of a statement of the top level: `pub` may stand
     /// before each of its entries.
     Module,
-    /// Anywhere else: a branch, a parameter of a lambda, a field of a
-    /// pattern.
+    /// Anywhere else: a binding, a branch, a parameter of a lambda, a field
+    /// of a pattern.
     Nested,
 }
 
@@ -48,7 +42,7 @@ impl Parser<'_> {
                 Ok(self.builder.add_pat(Pat::Wildcard, span))
             }
             TokenKind::Dot => self.ctor_pattern(),
-            TokenKind::Name => self.named_pattern(place),
+            TokenKind::Name => self.named_pattern(),
             TokenKind::LParen => self.tuple_pattern(place),
             TokenKind::LBracket => Err(self.syntax_message_here(NO_LIST_PATTERN)),
             _ => Err(self.syntax_error(&[A_PATTERN])),
@@ -82,9 +76,8 @@ impl Parser<'_> {
         Ok(self.builder.add_pat(pat, start.join(close)))
     }
 
-    /// A pattern that starts with a name: the name, or the path a binding
-    /// writes through.
-    fn named_pattern(&mut self, place: PatPlace) -> Parsed<PatId> {
+    /// A pattern that starts with a name: the name alone.
+    fn named_pattern(&mut self) -> Parsed<PatId> {
         let start = self.bump().span;
         let base = self.ident(start);
         match self.peek() {
@@ -93,44 +86,13 @@ impl Parser<'_> {
                 let found = format!("`{}`", self.text_of(start));
                 Err(self.syntax_message(start, &found, "a constructor is written `.name`"))
             }
-            TokenKind::Dot | TokenKind::LBracket if place == PatPlace::Binding => {
-                // The old spelling, read until the library moves.
-                self.path_pattern(base, start)
-            }
             TokenKind::Dot | TokenKind::LBracket => {
-                // A write is a statement of its own, so two paths written
-                // from one value are two statements.
+                // A write is a statement of its own that starts with `mut`,
+                // so two paths written from one value are two statements.
                 Err(self.syntax_message_here(A_PATH_IS_NO_PATTERN))
             }
             _ => Ok(self.builder.add_pat(Pat::Name(base), start)),
         }
-    }
-
-    /// `name step step*`, where a step is `.name` or `[expr]`.
-    fn path_pattern(&mut self, base: Ident, start: Span) -> Parsed<PatId> {
-        let mut steps = Vec::new();
-        loop {
-            match self.peek() {
-                TokenKind::Dot => {
-                    self.bump();
-                    steps.push(Step::Field(self.name()?));
-                }
-                TokenKind::LBracket => {
-                    let index = self.nested(|parser| {
-                        parser.bump();
-                        let index = parser.expression()?;
-                        parser.expect_only(TokenKind::RBracket)?;
-                        Ok(index)
-                    })?;
-                    steps.push(Step::Index(index));
-                }
-                _ => break,
-            }
-        }
-        let end = self.last_span();
-        let steps = self.builder.add_steps(&steps);
-        let pat = Pat::Path { base, steps };
-        Ok(self.builder.add_pat(pat, start.join(end)))
     }
 
     /// `( field, field, ... )`, or one field bound by name. A bare field alone

@@ -896,18 +896,17 @@ fn a_block_with_no_statement_has_no_value() {
 }
 
 #[test]
-fn a_name_bound_again_hides_the_one_before_it() {
+fn a_name_bound_again_is_already_there() {
+    // There is no shadowing: a change is a write (`lang.md` 2.7).
     let out = with_calls(
         "pub extern T: 0 Type;\n\
          pub extern other: T;\n\
          pub n: T = { x = one; x = other; x };\n",
     );
-    assert_eq!(out.codes(), Vec::<String>::new());
-    // Each binding is a `Let`, and the printer writes one pair of braces for
-    // each; the inner `x` hides the outer one, which the printer tells apart.
+    assert_eq!(out.codes(), vec!["LUS2032".to_string()]);
     assert_eq!(
-        out.dump,
-        "extern T : 0 Type\nextern other : T\nn : T\nn = { x: Nat = one; { x'1: T = other; x'1; }; }\n"
+        out.diagnostics[0].message,
+        "`x` already exists: write `mut x = e`"
     );
 }
 

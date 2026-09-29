@@ -470,7 +470,7 @@ impl<T: Clone + 'static> Lazy<T> {
     /// otherwise. It is what lets a printer show a glued value without forcing
     /// it, and what says whether `get` has work to do.
     pub fn peek(&self, cx: &Cx) -> Option<T> {
-        // The cell is taken and put back: a `Cell` cannot lend what it holds,
+        // The cell is taken and put back: a `Content` cannot lend what it holds,
         // and a `RefCell` would fail if the work asked for this very value
         // again. Here that call finds an empty cell and computes it again.
         let cache = self.cell.take()?;

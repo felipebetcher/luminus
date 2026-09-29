@@ -704,36 +704,41 @@ pub drop_past = function (T: Type, list: List(T), n: Nat, item: T, past: Le(leng
     }
 };
 
-// ---- Cells -----------------------------------------------------------------
+// ---- Contents and arrays ---------------------------------------------------
 // Every binder with a size is a cell, and the checker keeps its content: a value
-// of Cell(T), .Uninit or .Init(value) (lang.md 2.10). The content of an array
-// [T; n] is a List(Cell(T)) of length n. Programs write .Uninit, in facts and
-// in [.Uninit; n], and never .Init: a T where a Cell(T) is expected is its
-// .Init, and a List(T) where a List(Cell(T)) is expected is its `cells`.
+// of Content(T), .Uninit or .Init(value) (lang.md 2.10). The content of an array
+// Array(T, n) is a List(Content(T)) of length n. Programs write .Uninit, in facts
+// and in [.Uninit; n], and never .Init: a T where a Content(T) is expected is its
+// .Init, and a List(T) where a List(Content(T)) is expected is its `contents`.
 //
-// cell_at and update read and write one cell of a content. Both are total: out
-// of range cell_at is .Uninit and update changes nothing. The checker reduces
-// them in types and proofs with the steps of lang.md 3.1, and the lemmas after
-// them are those steps, each with its conditions as hypotheses.
+// content_at and update read and write one content of a list. Both are total:
+// out of range content_at is .Uninit and update changes nothing. The checker
+// reduces them in types and proofs with the steps of lang.md 3.1, and the
+// lemmas after them are those steps, each with its conditions as hypotheses.
 
-// An abstract place: the hidden identity of an allocation or of a lent cell.
+// An abstract place: the identity of a cell, which the type of a lend names.
 pub extern Place: 0 Type;
 
-pub Cell = 0 type (T: Type) {
+// n values of T at consecutive addresses, of the class of T. The checker and
+// the backend know it, as they know Ptr (lang.md 2.10). [e; n] and [a, b, c]
+// are its values.
+pub extern Array: function (T: 1 Type, n: Nat) -> 1 Type;
+
+pub Content = 0 type (T: Type) {
     pub Uninit,
     pub Init(value: T),
 };
 
 // The content of an array full of `items`.
-pub cells = function (T: Type, items: List(T)) -> List(Cell(T)) {
+pub contents = function (T: Type, items: List(T)) -> List(Content(T)) {
     match items {
         .Nil { .Nil }
         .Cons(head, tail) { .Cons(.Init(head), self(tail)) }
     }
 };
 
-pub cell_at = function (T: Type, cells: List(Cell(T)), i: Nat) -> Cell(T) {
-    match cells {
+pub content_at = function (T: Type, c: List(Content(T)), i: Nat) -> Content(T) {
+    match c {
         .Nil { .Uninit }
         .Cons(head, tail) {
             match i {
@@ -744,8 +749,8 @@ pub cell_at = function (T: Type, cells: List(Cell(T)), i: Nat) -> Cell(T) {
     }
 };
 
-pub update = function (T: Type, cells: List(Cell(T)), i: Nat, value: Cell(T)) -> List(Cell(T)) {
-    match cells {
+pub update = function (T: Type, c: List(Content(T)), i: Nat, value: Content(T)) -> List(Content(T)) {
+    match c {
         .Nil { .Nil }
         .Cons(head, tail) {
             match i {
@@ -757,14 +762,14 @@ pub update = function (T: Type, cells: List(Cell(T)), i: Nat, value: Cell(T)) ->
 };
 
 // A cell just written holds what was written.
-pub cell_at_update_same = function (
+pub content_at_update_same = function (
     T: Type,
-    cells: List(Cell(T)),
+    c: List(Content(T)),
     i: Nat,
-    value: Cell(T),
-    in_range: Lt(i, length(cells)),
-) -> Eq(cell_at(update(cells, i, value), i), value) {
-    match cells {
+    value: Content(T),
+    in_range: Lt(i, length(c)),
+) -> Eq(content_at(update(c, i, value), i), value) {
+    match c {
         .Nil { match in_range { } }
         .Cons(_, tail) {
             match i {
@@ -776,15 +781,15 @@ pub cell_at_update_same = function (
 };
 
 // A write to another cell leaves this one as it was.
-pub cell_at_update_other = function (
+pub content_at_update_other = function (
     T: Type,
-    cells: List(Cell(T)),
+    c: List(Content(T)),
     i: Nat,
     j: Nat,
-    value: Cell(T),
+    value: Content(T),
     other: Not(Eq(i, j)),
-) -> Eq(cell_at(update(cells, i, value), j), cell_at(cells, j)) {
-    match cells {
+) -> Eq(content_at(update(c, i, value), j), content_at(c, j)) {
+    match c {
         .Nil { .Refl }
         .Cons(_, tail) {
             match i {
@@ -805,13 +810,13 @@ pub cell_at_update_other = function (
     }
 };
 
-pub cell_at_append_left = function (
+pub content_at_append_left = function (
     T: Type,
-    left: List(Cell(T)),
-    right: List(Cell(T)),
+    left: List(Content(T)),
+    right: List(Content(T)),
     i: Nat,
     in_left: Lt(i, length(left)),
-) -> Eq(cell_at(append(left, right), i), cell_at(left, i)) {
+) -> Eq(content_at(append(left, right), i), content_at(left, i)) {
     match left {
         .Nil { match in_left { } }
         .Cons(_, tail) {
@@ -823,13 +828,13 @@ pub cell_at_append_left = function (
     }
 };
 
-pub cell_at_append_right = function (
+pub content_at_append_right = function (
     T: Type,
-    left: List(Cell(T)),
-    right: List(Cell(T)),
+    left: List(Content(T)),
+    right: List(Content(T)),
     i: Nat,
     past: Le(length(left), i),
-) -> Eq(cell_at(append(left, right), i), cell_at(right, sub(i, length(left)))) {
+) -> Eq(content_at(append(left, right), i), content_at(right, sub(i, length(left)))) {
     match left {
         .Nil { .Refl }
         .Cons(_, tail) {
@@ -841,8 +846,8 @@ pub cell_at_append_right = function (
     }
 };
 
-pub cell_at_replicate = function (T: Type, n: Nat, value: Cell(T), i: Nat, in_range: Lt(i, n))
-    -> Eq(cell_at(replicate(n, value), i), value) {
+pub content_at_replicate = function (T: Type, n: Nat, value: Content(T), i: Nat, in_range: Lt(i, n))
+    -> Eq(content_at(replicate(n, value), i), value) {
     match n {
         .Zero { match in_range { } }
         .Succ(n1) {
@@ -855,8 +860,8 @@ pub cell_at_replicate = function (T: Type, n: Nat, value: Cell(T), i: Nat, in_ra
 };
 
 // A cell of a full array holds the element at its index.
-pub cell_at_cells = function (T: Type, items: List(T), i: Nat, in_bounds: Lt(i, length(items)))
-    -> Eq(cell_at(cells(items), i), .Init(nth(items, i, in_bounds))) {
+pub content_at_contents = function (T: Type, items: List(T), i: Nat, in_bounds: Lt(i, length(items)))
+    -> Eq(content_at(contents(items), i), .Init(nth(items, i, in_bounds))) {
     match items {
         .Nil { match in_bounds { } }
         .Cons(_, tail) {
@@ -869,12 +874,12 @@ pub cell_at_cells = function (T: Type, items: List(T), i: Nat, in_bounds: Lt(i, 
 };
 
 // The two pieces of a split: `take` and `drop` of the content.
-pub cell_at_take = function (T: Type, cells: List(Cell(T)), n: Nat, i: Nat, in_range: Lt(i, n))
-    -> Eq(cell_at(take(n, cells), i), cell_at(cells, i)) {
+pub content_at_take = function (T: Type, c: List(Content(T)), n: Nat, i: Nat, in_range: Lt(i, n))
+    -> Eq(content_at(take(n, c), i), content_at(c, i)) {
     match n {
         .Zero { match in_range { } }
         .Succ(n1) {
-            match cells {
+            match c {
                 .Nil { .Refl }
                 .Cons(_, tail) {
                     match i {
@@ -887,12 +892,12 @@ pub cell_at_take = function (T: Type, cells: List(Cell(T)), n: Nat, i: Nat, in_r
     }
 };
 
-pub cell_at_drop = function (T: Type, cells: List(Cell(T)), n: Nat, i: Nat)
-    -> Eq(cell_at(drop(n, cells), i), cell_at(cells, add(n, i))) {
+pub content_at_drop = function (T: Type, c: List(Content(T)), n: Nat, i: Nat)
+    -> Eq(content_at(drop(n, c), i), content_at(c, add(n, i))) {
     match n {
         .Zero { .Refl }
         .Succ(n1) {
-            match cells {
+            match c {
                 .Nil { .Refl }
                 .Cons(_, tail) { self(tail, n1, i) }
             }
@@ -900,9 +905,9 @@ pub cell_at_drop = function (T: Type, cells: List(Cell(T)), n: Nat, i: Nat)
     }
 };
 
-pub length_update = function (T: Type, cells: List(Cell(T)), i: Nat, value: Cell(T))
-    -> Eq(length(update(cells, i, value)), length(cells)) {
-    match cells {
+pub length_update = function (T: Type, c: List(Content(T)), i: Nat, value: Content(T))
+    -> Eq(length(update(c, i, value)), length(c)) {
+    match c {
         .Nil { .Refl }
         .Cons(_, tail) {
             match i {
@@ -913,7 +918,7 @@ pub length_update = function (T: Type, cells: List(Cell(T)), i: Nat, value: Cell
     }
 };
 
-pub length_cells = function (T: Type, items: List(T)) -> Eq(length(cells(items)), length(items)) {
+pub length_contents = function (T: Type, items: List(T)) -> Eq(length(contents(items)), length(items)) {
     match items {
         .Nil { .Refl }
         .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail)) }
@@ -925,13 +930,13 @@ pub length_cells = function (T: Type, items: List(T)) -> Eq(length(cells(items))
 pub set_nth_append = function (
     T: Type,
     items: List(T),
-    spare: List(Cell(T)),
+    spare: List(Content(T)),
     i: Nat,
     value: T,
     in_range: Lt(i, length(items)),
 ) -> Eq(
-    update(append(cells(items), spare), i, .Init(value)),
-    append(cells(set_nth(items, i, value)), spare),
+    update(append(contents(items), spare), i, .Init(value)),
+    append(contents(set_nth(items, i, value)), spare),
 ) {
     match items {
         .Nil { match in_range { } }
@@ -951,9 +956,9 @@ pub set_nth_append = function (
 
 // A write to the first empty cell after the full part adds the item at the end:
 // the content of a Vec after a push.
-pub update_snoc = function (T: Type, items: List(T), item: T, rest: List(Cell(T))) -> Eq(
-    update(append(cells(items), .Cons(.Uninit, rest)), length(items), .Init(item)),
-    append(cells(snoc(items, item)), rest),
+pub update_snoc = function (T: Type, items: List(T), item: T, rest: List(Content(T))) -> Eq(
+    update(append(contents(items), .Cons(.Uninit, rest)), length(items), .Init(item)),
+    append(contents(snoc(items, item)), rest),
 ) {
     match items {
         .Nil { .Refl }
@@ -973,8 +978,8 @@ pub snoc_spare = function (
     rest: Nat,
     room: Eq(spare, .Succ(rest)),
 ) -> Eq(
-    update(append(cells(items), replicate(spare, .Uninit)), length(items), .Init(item)),
-    append(cells(snoc(items, item)), replicate(rest, .Uninit)),
+    update(append(contents(items), replicate(spare, .Uninit)), length(items), .Init(item)),
+    append(contents(snoc(items, item)), replicate(rest, .Uninit)),
 ) {
     .Refl = room;
     update_snoc(items, item, replicate(rest, .Uninit))

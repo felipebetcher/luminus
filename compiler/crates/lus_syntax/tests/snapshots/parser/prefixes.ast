@@ -17,13 +17,11 @@
           (name x))))
     (name y)))
 (def d
-  (mark 1
-    (ref
-      (const
-        (call
-          (name table))))))
+  (ref
+    (const
+      (call
+        (name table)))))
 (def e
-  (mark *
-    (mut
-      (const
-        (name x)))))
+  (mut
+    (const
+      (name x))))

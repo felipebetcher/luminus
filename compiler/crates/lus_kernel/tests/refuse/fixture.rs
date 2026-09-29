@@ -274,7 +274,7 @@ impl Fx {
         // Cell = type (T: Type) { Uninit; Init(value: T); };
         let sort = b.sort();
         let t = b.erased("T", sort);
-        let cell = b.declare_type("Cell", &[t], &[]);
+        let cell = b.declare_type("Content", &[t], &[]);
         let uninit = b.declare_ctor(cell, "Uninit", &[], &[]);
         let t_in_value = b.var(0);
         let value = b.erased("value", t_in_value);

@@ -223,7 +223,7 @@ fn deep_prefixes_and_keywords_are_levels() {
     assert_eq!(codes(&source), vec![7]);
     let source = format!("x = {}y{};\n", "match ".repeat(400), " { }".repeat(400));
     assert_eq!(codes(&source), vec![7]);
-    let source = format!("x = {}y{};\n", "[mut a -> ".repeat(300), "]".repeat(300));
+    let source = format!("x = {}y{};\n", "[Mut a -> ".repeat(300), "]".repeat(300));
     assert_eq!(codes(&source), vec![7]);
 }
 

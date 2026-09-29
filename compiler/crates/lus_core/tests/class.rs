@@ -440,7 +440,7 @@ fn a_parameter_of_a_classed_sort_has_the_class_of_the_sort() {
         let mut f = Fixture::new();
         let sort_ty = f.b.sort_of(sort);
         let t = f.b.erased("T", sort_ty);
-        let cell = f.b.declare_type("Cell", &[t], &[]);
+        let cell = f.b.declare_type("Content", &[t], &[]);
         let t_var = f.b.var(0);
         let value = f.b.binder(Mark::Many, "value", t_var);
         f.b.declare_ctor(cell, "cell", &[value], &[]);

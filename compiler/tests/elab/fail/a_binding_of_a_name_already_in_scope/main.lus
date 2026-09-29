@@ -1,0 +1,7 @@
+// A binding only creates (lang.md 2.7). `n` is a parameter, so `n = ..` would
+// bind it a second time: there is no shadowing, and a change is a write.
+
+bad = function (n: Nat) -> Nat {
+    n = .Succ(n);   //~ ERROR LUS2032
+    n
+};

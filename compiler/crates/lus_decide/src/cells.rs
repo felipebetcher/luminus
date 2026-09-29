@@ -2,7 +2,7 @@
 //! between decided arithmetic and decided equality.
 //!
 //! The content of an array is a list of cells, and what a read needs is the
-//! cell at an index. [`normalize`] brings every `cell_at` and every `length`
+//! cell at an index. [`normalize`] brings every `content_at` and every `length`
 //! of a content term to a constructor where it can, one step at a time. Each
 //! step is a lemma of the prelude, and each condition a step needs is asked of
 //! 3.1 under the hypotheses in scope and answered with a decided term. So what
@@ -16,13 +16,13 @@
 //! split is an erased `match` on `eq_nat(i, j)` of the prelude, whose two
 //! branches are the two sides, each under its hypothesis ([`join`]).
 //!
-//! [`full`] is what a read asks: the 3.2 closure of `cell_at(content, i)`,
+//! [`full`] is what a read asks: the 3.2 closure of `content_at(content, i)`,
 //! after the steps, holds a term `.Init(v)`, and `v` is what is read. The
 //! hypotheses the closure reads are brought to normal form by the steps
 //! first.
 //!
 //! The functions, the constructors and the lemmas of the prelude are known by
-//! the ids of [`CellNames`], which [`CellNames::from_builtins`] reads.
+//! the ids of [`ContentNames`], which [`ContentNames::from_builtins`] reads.
 
 use lus_core::arith::translate::{Translated, translate};
 use lus_core::check::typing::{Locals, type_of_at};
@@ -59,22 +59,22 @@ const MAX_WALK: u32 = 200;
 /// The lemmas of the prelude that the steps are (`lang.md` 3.1).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Lemma {
-    /// `cell_at(update(c, i, v), i)` is `v` when `i` is in range.
-    CellAtUpdateSame,
-    /// `cell_at(update(c, i, v), j)` is `cell_at(c, j)` when `i` is not `j`.
-    CellAtUpdateOther,
+    /// `content_at(update(c, i, v), i)` is `v` when `i` is in range.
+    ContentAtUpdateSame,
+    /// `content_at(update(c, i, v), j)` is `content_at(c, j)` when `i` is not `j`.
+    ContentAtUpdateOther,
     /// A read on the left of an `append`.
-    CellAtAppendLeft,
+    ContentAtAppendLeft,
     /// A read on the right of an `append`.
-    CellAtAppendRight,
+    ContentAtAppendRight,
     /// A read in range of a `replicate`.
-    CellAtReplicate,
+    ContentAtReplicate,
     /// A read of a full array.
-    CellAtCells,
+    ContentAtContents,
     /// A read of the left piece of a split.
-    CellAtTake,
+    ContentAtTake,
     /// A read of the right piece of a split.
-    CellAtDrop,
+    ContentAtDrop,
     /// A write keeps the length.
     LengthUpdate,
     /// The length of an `append` is the sum.
@@ -83,8 +83,8 @@ pub enum Lemma {
     LengthTake,
     /// The length of a `drop`, truncated.
     LengthDrop,
-    /// `cells` keeps the length.
-    LengthCells,
+    /// `contents` keeps the length.
+    LengthContents,
     /// The length of a `replicate` is its count.
     LengthReplicate,
     /// `set_nth` keeps the length.
@@ -94,21 +94,21 @@ pub enum Lemma {
 }
 
 impl Lemma {
-    /// Every lemma, in the order [`CellNames::lemmas`] holds them.
+    /// Every lemma, in the order [`ContentNames::lemmas`] holds them.
     pub const ALL: [Lemma; 16] = [
-        Lemma::CellAtUpdateSame,
-        Lemma::CellAtUpdateOther,
-        Lemma::CellAtAppendLeft,
-        Lemma::CellAtAppendRight,
-        Lemma::CellAtReplicate,
-        Lemma::CellAtCells,
-        Lemma::CellAtTake,
-        Lemma::CellAtDrop,
+        Lemma::ContentAtUpdateSame,
+        Lemma::ContentAtUpdateOther,
+        Lemma::ContentAtAppendLeft,
+        Lemma::ContentAtAppendRight,
+        Lemma::ContentAtReplicate,
+        Lemma::ContentAtContents,
+        Lemma::ContentAtTake,
+        Lemma::ContentAtDrop,
         Lemma::LengthUpdate,
         Lemma::LengthAppend,
         Lemma::LengthTake,
         Lemma::LengthDrop,
-        Lemma::LengthCells,
+        Lemma::LengthContents,
         Lemma::LengthReplicate,
         Lemma::LengthSetNth,
         Lemma::SetNthAppend,
@@ -117,19 +117,19 @@ impl Lemma {
     /// The name the prelude gives the lemma.
     pub fn name(self) -> &'static str {
         match self {
-            Lemma::CellAtUpdateSame => "cell_at_update_same",
-            Lemma::CellAtUpdateOther => "cell_at_update_other",
-            Lemma::CellAtAppendLeft => "cell_at_append_left",
-            Lemma::CellAtAppendRight => "cell_at_append_right",
-            Lemma::CellAtReplicate => "cell_at_replicate",
-            Lemma::CellAtCells => "cell_at_cells",
-            Lemma::CellAtTake => "cell_at_take",
-            Lemma::CellAtDrop => "cell_at_drop",
+            Lemma::ContentAtUpdateSame => "content_at_update_same",
+            Lemma::ContentAtUpdateOther => "content_at_update_other",
+            Lemma::ContentAtAppendLeft => "content_at_append_left",
+            Lemma::ContentAtAppendRight => "content_at_append_right",
+            Lemma::ContentAtReplicate => "content_at_replicate",
+            Lemma::ContentAtContents => "content_at_contents",
+            Lemma::ContentAtTake => "content_at_take",
+            Lemma::ContentAtDrop => "content_at_drop",
             Lemma::LengthUpdate => "length_update",
             Lemma::LengthAppend => "length_append",
             Lemma::LengthTake => "length_take",
             Lemma::LengthDrop => "length_drop",
-            Lemma::LengthCells => "length_cells",
+            Lemma::LengthContents => "length_contents",
             Lemma::LengthReplicate => "length_replicate",
             Lemma::LengthSetNth => "length_set_nth",
             Lemma::SetNthAppend => "set_nth_append",
@@ -138,20 +138,20 @@ impl Lemma {
 }
 
 /// The ids of what the steps read and write: the functions of the prelude
-/// over lists and cells, the constructors of `Cell` and `List`, the lemmas,
+/// over lists and contents, the constructors of `Content` and `List`, the lemmas,
 /// and the decision a split is a `match` on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct CellNames {
-    /// `cell_at`.
-    pub cell_at: GlobalId,
+pub struct ContentNames {
+    /// `content_at`.
+    pub content_at: GlobalId,
     /// `update`.
     pub update: GlobalId,
     /// `append`.
     pub append: GlobalId,
     /// `replicate`.
     pub replicate: GlobalId,
-    /// `cells`.
-    pub cells: GlobalId,
+    /// `contents`.
+    pub contents: GlobalId,
     /// `take`.
     pub take: GlobalId,
     /// `drop`.
@@ -160,11 +160,11 @@ pub struct CellNames {
     pub length: GlobalId,
     /// `set_nth`.
     pub set_nth: GlobalId,
-    /// `Cell`.
-    pub cell: TypeConId,
-    /// `Cell.Uninit`.
+    /// `Content`.
+    pub content: TypeConId,
+    /// `Content.Uninit`.
     pub uninit: CtorId,
-    /// `Cell.Init`.
+    /// `Content.Init`.
     pub init: CtorId,
     /// `List`.
     pub list: TypeConId,
@@ -178,7 +178,7 @@ pub struct CellNames {
     pub lemmas: [GlobalId; 16],
 }
 
-impl CellNames {
+impl ContentNames {
     /// The id of a lemma.
     pub fn lemma(&self, lemma: Lemma) -> GlobalId {
         // `Lemma` has sixteen variants numbered from zero, one for each slot.
@@ -187,19 +187,19 @@ impl CellNames {
 
     /// Reads the ids from the names the checker knows (`lang.md` 2.11).
     /// `None` when one of them is not set, and then no step fires.
-    pub fn from_builtins(builtins: &Builtins) -> Option<CellNames> {
+    pub fn from_builtins(builtins: &Builtins) -> Option<ContentNames> {
         let b = builtins;
-        Some(CellNames {
-            cell_at: b.cell_at?,
+        Some(ContentNames {
+            content_at: b.content_at?,
             update: b.update?,
             append: b.append?,
             replicate: b.replicate?,
-            cells: b.cells?,
+            contents: b.contents?,
             take: b.take?,
             drop: b.drop?,
             length: b.length?,
             set_nth: b.set_nth?,
-            cell: b.cell?,
+            content: b.content?,
             uninit: b.uninit?,
             init: b.init?,
             list: b.list?,
@@ -207,19 +207,19 @@ impl CellNames {
             cons: b.cons?,
             eq_nat: b.eq_nat?,
             lemmas: [
-                b.cell_at_update_same?,
-                b.cell_at_update_other?,
-                b.cell_at_append_left?,
-                b.cell_at_append_right?,
-                b.cell_at_replicate?,
-                b.cell_at_cells?,
-                b.cell_at_take?,
-                b.cell_at_drop?,
+                b.content_at_update_same?,
+                b.content_at_update_other?,
+                b.content_at_append_left?,
+                b.content_at_append_right?,
+                b.content_at_replicate?,
+                b.content_at_contents?,
+                b.content_at_take?,
+                b.content_at_drop?,
                 b.length_update?,
                 b.length_append?,
                 b.length_take?,
                 b.length_drop?,
-                b.length_cells?,
+                b.length_contents?,
                 b.length_replicate?,
                 b.length_set_nth?,
                 b.set_nth_append?,
@@ -234,7 +234,7 @@ impl CellNames {
 /// in scope and the hypotheses (`lang.md` 3.1).
 pub struct Scope<'a> {
     /// The ids of the prelude.
-    pub names: &'a CellNames,
+    pub names: &'a ContentNames,
     /// The levels of the run, which conversion and typing record into.
     pub levels: &'a mut LevelGraph,
     /// The binders the content stands under. A decided term is closed over
@@ -254,7 +254,7 @@ impl<'a> Scope<'a> {
     /// that scope and its type.
     pub fn new(
         cx: &Cx,
-        names: &'a CellNames,
+        names: &'a ContentNames,
         levels: &'a mut LevelGraph,
         locals: &'a mut Locals,
         hypotheses: &[(TermId, Value)],
@@ -351,13 +351,13 @@ struct Gathered {
 enum Place {
     /// Anywhere else.
     Free,
-    /// The list a `cell_at` or a `length` reads. A write there is read over
+    /// The list a `content_at` or a `length` reads. A write there is read over
     /// by the step of the reader and is not turned into a `set_nth`, and a
     /// hypothesis may give it a constructor.
     Read,
 }
 
-/// Brings every `cell_at` and every `length` under `term` to a constructor
+/// Brings every `content_at` and every `length` under `term` to a constructor
 /// where the steps of `lang.md` 3.1 can, asking 3.1 for each condition.
 pub fn normalize(cx: &mut Cx, scope: &mut Scope<'_>, term: &Value) -> Result<Normal, CoreError> {
     normalize_at(cx, scope, term, 0)
@@ -445,7 +445,7 @@ impl Run<'_, '_> {
         let n = self.scope.names;
         let builtins = *self.cx.signature().builtins();
         match head {
-            Callee::Global(id) if id == n.cell_at => vec![(1, Place::Read), (2, Place::Free)],
+            Callee::Global(id) if id == n.content_at => vec![(1, Place::Read), (2, Place::Free)],
             Callee::Global(id) if id == n.length => vec![(1, Place::Read)],
             Callee::Global(id) if id == n.update => {
                 vec![(1, place), (2, Place::Free), (3, Place::Free)]
@@ -458,7 +458,7 @@ impl Run<'_, '_> {
                 vec![(1, Place::Free), (2, place)]
             }
             Callee::Global(id) if id == n.replicate => vec![(1, Place::Free), (2, Place::Free)],
-            Callee::Global(id) if id == n.cells => vec![(1, Place::Free)],
+            Callee::Global(id) if id == n.contents => vec![(1, Place::Free)],
             Callee::Global(id) if Some(id) == builtins.add || Some(id) == builtins.sub => {
                 vec![(0, Place::Free), (1, Place::Free)]
             }
@@ -478,7 +478,7 @@ impl Run<'_, '_> {
                 n.update,
                 n.append,
                 n.replicate,
-                n.cells,
+                n.contents,
                 n.take,
                 n.drop,
                 n.set_nth,
@@ -555,7 +555,7 @@ impl Run<'_, '_> {
     ) -> Result<Option<Value>, CoreError> {
         let n = *self.scope.names;
         match head {
-            Callee::Global(id) if id == n.cell_at => {
+            Callee::Global(id) if id == n.content_at => {
                 let [t, content, index] = args else {
                     return Ok(None);
                 };
@@ -582,7 +582,7 @@ impl Run<'_, '_> {
         }
     }
 
-    /// `cell_at(content, j)` by the head of `content`.
+    /// `content_at(content, j)` by the head of `content`.
     fn read_step(
         &mut self,
         current: &Value,
@@ -604,9 +604,9 @@ impl Run<'_, '_> {
             if let Some(proof) = self.decide(&apart)? {
                 let sides = vec![Side { goal: apart, proof }];
                 let instance =
-                    self.lemma(Lemma::CellAtUpdateOther, &[t, c, k, index, w], &[proof])?;
+                    self.lemma(Lemma::ContentAtUpdateOther, &[t, c, k, index, w], &[proof])?;
                 return self.record(
-                    Rule::Lemma(Lemma::CellAtUpdateOther),
+                    Rule::Lemma(Lemma::ContentAtUpdateOther),
                     sides,
                     path,
                     current,
@@ -626,7 +626,7 @@ impl Run<'_, '_> {
             let Some(range_proof) = self.decide(&in_range)? else {
                 return Ok(None);
             };
-            let at_k = self.lemma(Lemma::CellAtUpdateSame, &[t, c, k, w], &[range_proof])?;
+            let at_k = self.lemma(Lemma::ContentAtUpdateSame, &[t, c, k, w], &[range_proof])?;
             let mut sides = vec![Side {
                 goal: in_range,
                 proof: range_proof,
@@ -634,7 +634,7 @@ impl Run<'_, '_> {
             let instance = if self.convertible(index, k)? {
                 at_k
             } else {
-                // `cell_at(upd, j)` is `cell_at(upd, k)` by `cong` over the
+                // `content_at(upd, j)` is `content_at(upd, k)` by `cong` over the
                 // decided `Eq(j, k)`, and that is `w` by the lemma at `k`.
                 sides.push(Side {
                     goal: equal,
@@ -642,7 +642,7 @@ impl Run<'_, '_> {
                 });
                 let nat = self.nat_ty()?;
                 let moved = self.value(
-                    Term::Global(n.cell_at),
+                    Term::Global(n.content_at),
                     &[t.clone(), content.clone(), k.clone()],
                 )?;
                 let family = self.family(current, &[2], &nat)?;
@@ -650,7 +650,7 @@ impl Run<'_, '_> {
                 self.trans(&cell_ty, (current, &moved, w), lifted, at_k)?
             };
             return self.record(
-                Rule::Lemma(Lemma::CellAtUpdateSame),
+                Rule::Lemma(Lemma::ContentAtUpdateSame),
                 sides,
                 path,
                 current,
@@ -665,10 +665,11 @@ impl Run<'_, '_> {
             let length = self.length_of(l, t)?;
             let left = self.lt(index, &length)?;
             if let Some(proof) = self.decide(&left)? {
-                let instance = self.lemma(Lemma::CellAtAppendLeft, &[t, l, r, index], &[proof])?;
+                let instance =
+                    self.lemma(Lemma::ContentAtAppendLeft, &[t, l, r, index], &[proof])?;
                 let sides = vec![Side { goal: left, proof }];
                 return self.record(
-                    Rule::Lemma(Lemma::CellAtAppendLeft),
+                    Rule::Lemma(Lemma::ContentAtAppendLeft),
                     sides,
                     path,
                     current,
@@ -678,10 +679,11 @@ impl Run<'_, '_> {
             }
             let right = self.le(&length, index)?;
             if let Some(proof) = self.decide(&right)? {
-                let instance = self.lemma(Lemma::CellAtAppendRight, &[t, l, r, index], &[proof])?;
+                let instance =
+                    self.lemma(Lemma::ContentAtAppendRight, &[t, l, r, index], &[proof])?;
                 let sides = vec![Side { goal: right, proof }];
                 return self.record(
-                    Rule::Lemma(Lemma::CellAtAppendRight),
+                    Rule::Lemma(Lemma::ContentAtAppendRight),
                     sides,
                     path,
                     current,
@@ -699,14 +701,17 @@ impl Run<'_, '_> {
             let Some(proof) = self.decide(&in_range)? else {
                 return Ok(None);
             };
-            let instance =
-                self.lemma(Lemma::CellAtReplicate, &[t, count, item, index], &[proof])?;
+            let instance = self.lemma(
+                Lemma::ContentAtReplicate,
+                &[t, count, item, index],
+                &[proof],
+            )?;
             let sides = vec![Side {
                 goal: in_range,
                 proof,
             }];
             return self.record(
-                Rule::Lemma(Lemma::CellAtReplicate),
+                Rule::Lemma(Lemma::ContentAtReplicate),
                 sides,
                 path,
                 current,
@@ -714,7 +719,7 @@ impl Run<'_, '_> {
                 instance,
             );
         }
-        if id == n.cells {
+        if id == n.contents {
             let [_, items] = inner.as_slice() else {
                 return Ok(None);
             };
@@ -723,13 +728,13 @@ impl Run<'_, '_> {
             let Some(proof) = self.decide(&in_bounds)? else {
                 return Ok(None);
             };
-            let instance = self.lemma(Lemma::CellAtCells, &[t, items, index], &[proof])?;
+            let instance = self.lemma(Lemma::ContentAtContents, &[t, items, index], &[proof])?;
             let sides = vec![Side {
                 goal: in_bounds,
                 proof,
             }];
             return self.record(
-                Rule::Lemma(Lemma::CellAtCells),
+                Rule::Lemma(Lemma::ContentAtContents),
                 sides,
                 path,
                 current,
@@ -745,13 +750,13 @@ impl Run<'_, '_> {
             let Some(proof) = self.decide(&in_range)? else {
                 return Ok(None);
             };
-            let instance = self.lemma(Lemma::CellAtTake, &[t, c, count, index], &[proof])?;
+            let instance = self.lemma(Lemma::ContentAtTake, &[t, c, count, index], &[proof])?;
             let sides = vec![Side {
                 goal: in_range,
                 proof,
             }];
             return self.record(
-                Rule::Lemma(Lemma::CellAtTake),
+                Rule::Lemma(Lemma::ContentAtTake),
                 sides,
                 path,
                 current,
@@ -763,9 +768,9 @@ impl Run<'_, '_> {
             let [_, count, c] = inner.as_slice() else {
                 return Ok(None);
             };
-            let instance = self.lemma(Lemma::CellAtDrop, &[t, c, count, index], &[])?;
+            let instance = self.lemma(Lemma::ContentAtDrop, &[t, c, count, index], &[])?;
             return self.record(
-                Rule::Lemma(Lemma::CellAtDrop),
+                Rule::Lemma(Lemma::ContentAtDrop),
                 Vec::new(),
                 path,
                 current,
@@ -815,12 +820,12 @@ impl Run<'_, '_> {
                 vec![t.clone(), count.clone(), item.clone()],
                 Vec::new(),
             )
-        } else if id == n.cells {
+        } else if id == n.contents {
             let [t, items] = inner.as_slice() else {
                 return Ok(None);
             };
             (
-                Lemma::LengthCells,
+                Lemma::LengthContents,
                 vec![t.clone(), items.clone()],
                 Vec::new(),
             )
@@ -866,8 +871,8 @@ impl Run<'_, '_> {
         self.record(Rule::Lemma(lemma), sides, path, current, nat, instance)
     }
 
-    /// `update(append(cells(items), spare), i, .Init(v))` is
-    /// `append(cells(set_nth(items, i, v)), spare)` when `i` is below the
+    /// `update(append(contents(items), spare), i, .Init(v))` is
+    /// `append(contents(set_nth(items, i, v)), spare)` when `i` is below the
     /// length of `items`: the content of a `Vec` after a store.
     fn set_nth_step(
         &mut self,
@@ -885,7 +890,7 @@ impl Run<'_, '_> {
         let [_, full, spare] = inner.as_slice() else {
             return Ok(None);
         };
-        let Some(cells_args) = call_of(self.cx, full, n.cells)? else {
+        let Some(cells_args) = call_of(self.cx, full, n.contents)? else {
             return Ok(None);
         };
         let [_, items] = cells_args.as_slice() else {
@@ -1026,7 +1031,7 @@ impl Run<'_, '_> {
     /// A decided term of `goal` in scope, or `None` when 3.1 does not decide
     /// it. The `length` of a content in the goal is normalized first, and the
     /// equation each normalization proves is one more hypothesis, since 3.1
-    /// reads `length(cells(items))` and `length(items)` as two atoms.
+    /// reads `length(contents(items))` and `length(items)` as two atoms.
     ///
     /// Under a split, a goal that holds without the hypotheses of the splits
     /// is decided without them: its term is then the same on every side, so
@@ -1191,7 +1196,7 @@ impl Run<'_, '_> {
     }
 
     fn cell_ty(&mut self, t: &Value) -> Result<Value, CoreError> {
-        let cell = self.scope.names.cell;
+        let cell = self.scope.names.content;
         self.value(Term::TypeCon(cell), std::slice::from_ref(t))
     }
 
@@ -1920,8 +1925,8 @@ fn under<T>(
 // ---- a read -----------------------------------------------------------------------
 
 /// A read of cell `i` of `twin` (`lang.md` 3.1): when the 3.2 closure of
-/// `cell_at(twin, i)`, after the steps, holds `.Init(v)`, the value `v` and a
-/// term of `Eq(Cell(T), cell_at(twin, i), .Init(v))`.
+/// `content_at(twin, i)`, after the steps, holds `.Init(v)`, the value `v` and a
+/// term of `Eq(Content(T), content_at(twin, i), .Init(v))`.
 ///
 /// A read that needs a split is full when every side gives `.Init` of one
 /// value, and the proof is then the `match` of [`join`]. A read whose value
@@ -1949,19 +1954,19 @@ pub fn full(
     let [t] = args.as_ref() else {
         return Ok(None);
     };
-    if cell != names.cell {
+    if cell != names.content {
         return Ok(None);
     }
     let t = quote(cx, scope, t)?;
     let twin = quote(cx, scope, twin)?;
     let index = quote(cx, scope, i)?;
-    let read = app(cx, Term::Global(names.cell_at), &[t, twin, index]);
+    let read = app(cx, Term::Global(names.content_at), &[t, twin, index]);
     let read = eval_at(cx, scope.locals.env(), read, 0)?;
     full_cell(cx, scope, &read)
 }
 
 /// The same for a content that is one cell: the twin of a pointee, or a
-/// `cell_at` already written out.
+/// `content_at` already written out.
 pub fn full_cell(
     cx: &mut Cx,
     scope: &mut Scope<'_>,
@@ -2002,7 +2007,7 @@ pub fn full_cell(
 }
 
 /// `v` when the value is `.Init(v)`.
-fn init_value(cx: &Cx, names: &CellNames, value: &Value) -> Result<Option<Value>, CoreError> {
+fn init_value(cx: &Cx, names: &ContentNames, value: &Value) -> Result<Option<Value>, CoreError> {
     Ok(match parts(cx, value, 0)? {
         Some((Callee::Ctor(id), args)) if id == names.init => match args.as_slice() {
             [_, v] => Some(v.clone()),

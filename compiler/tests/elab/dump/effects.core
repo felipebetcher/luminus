@@ -1,8 +1,4 @@
-axiom World : Type
-extern Str : Type
-extern puts : function (1 world: World, * text: Str) -> World
-axiom open_heap : function (1 world: World) -> tuple (1 world: World, 1 heap: Heap)
-axiom close_heap : function (1 world: World, 1 heap: Heap) -> World
-extern exit : function (1 world: World, * status: u64) -> World
-abort may not end : function (1 world: World, * status: u64) -> Empty
-abort = function (1 world: World, * status: u64) { (loop spin(1 world'1: World) -> Empty unbounded { spin(exit(world'1, status)); })(world); }
+Heap erased : 1 Type
+Heap = Heap
+extern Host : 1 Type
+extern Str : * Type

@@ -88,7 +88,7 @@ pub struct Cx {
     metas: MetaStore,
     defs: Vec<Def>,
     /// How many glued values were unfolded. It is a count and not a borrow, so
-    /// a `Cell` keeps `eval` on a shared reference.
+    /// a `Content` keeps `eval` on a shared reference.
     forces: Cell<u64>,
     /// How many local definitions were read. A `Lazy` watches it to learn
     /// whether its value rests on one.
@@ -485,7 +485,7 @@ fn lent_value(
 /// What a read of the cell at the place gives in an erased position: the
 /// value inside `.Init` when the twin of the cell is full, and `None`
 /// otherwise. A cell of an array is read out of the twin of the whole array
-/// when its index is a closed number, as the prelude's `cell_at` would.
+/// when its index is a closed number, as the prelude's `content_at` would.
 fn full_content(
     cx: &Cx,
     env: &Env,
@@ -518,7 +518,7 @@ fn full_content(
     if cx.signature.builtins().init != Some(*id) {
         return Ok(None);
     }
-    // `.Init` holds the parameter of `Cell` and then the value.
+    // `.Init` holds the parameter of `Content` and then the value.
     Ok(match &args[..] {
         [_, value] => Some(value.clone()),
         _ => None,

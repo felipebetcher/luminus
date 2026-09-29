@@ -70,8 +70,6 @@ define_id!(
     BranchId,
     /// One field of a pattern, or one parameter of a lambda.
     FieldPatId,
-    /// One step of a path pattern.
-    StepId,
 );
 
 /// A run of neighbours in one of the side vectors of the tree. `T` says which
@@ -204,13 +202,10 @@ pub enum Expr {
     },
     /// `ref e`.
     Ref(ExprId),
-    /// `mut e`, and `mut e -> to` when the writer changes the type.
+    /// `mut e`.
     Mut {
         /// What it is written on.
         inner: ExprId,
-        /// The type the cell holds when the writer is done, when it was
-        /// written.
-        to: Option<ExprId>,
     },
     /// `const e`.
     Const(ExprId),
@@ -369,15 +364,6 @@ pub struct FieldPat {
     pub pat: PatId,
 }
 
-/// One step of a path pattern, after its head.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Step {
-    /// `.name`
-    Field(Ident),
-    /// `[index]`
-    Index(ExprId),
-}
-
 /// `function [label] (params) [-> result] [{ body }]`. With no body it is a
 /// function type.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -443,13 +429,6 @@ pub enum Pat {
         pat: PatId,
         /// The name the whole value takes.
         name: Ident,
-    },
-    /// `base.f[i]...`, which writes through a path. One step or more.
-    Path {
-        /// The name at the head of the path.
-        base: Ident,
-        /// The steps after the head.
-        steps: Range<Step>,
     },
 }
 
@@ -525,8 +504,6 @@ pub enum NodeId {
     Branch(BranchId),
     /// A field of a pattern, or a parameter of a lambda.
     FieldPat(FieldPatId),
-    /// A step of a path pattern.
-    Step(StepId),
 }
 
 /// One parsed file: its statements and every node they are made of.
@@ -550,7 +527,6 @@ pub struct Ast {
     field_pats: Vec<FieldPat>,
     ctors: Vec<CtorDecl>,
     loop_states: Vec<LoopState>,
-    steps: Vec<Step>,
     stmt_lists: Vec<StmtId>,
     expr_lists: Vec<ExprId>,
 
@@ -653,11 +629,6 @@ impl Ast {
         self.field_pats.get(id.index())
     }
 
-    /// The step of a path that `id` stands for.
-    pub fn step(&self, id: StepId) -> Option<&Step> {
-        self.steps.get(id.index())
-    }
-
     /// The arguments of a call, or the elements of a tuple.
     pub fn args(&self, range: Range<Arg>) -> &[Arg] {
         slice(&self.args, range)
@@ -686,11 +657,6 @@ impl Ast {
     /// The states of a loop.
     pub fn loop_states(&self, range: Range<LoopState>) -> &[LoopState] {
         slice(&self.loop_states, range)
-    }
-
-    /// The steps of a path pattern.
-    pub fn steps(&self, range: Range<Step>) -> &[Step] {
-        slice(&self.steps, range)
     }
 
     /// The statements of a block, or of the file.
@@ -748,11 +714,6 @@ impl Ast {
                     out.nodes.push(NodeId::Pat(field.pat));
                 }
             }
-            NodeId::Step(id) => {
-                if let Some(Step::Index(index)) = self.step(id) {
-                    out.expr(*index);
-                }
-            }
         }
         out.nodes.into_iter()
     }
@@ -804,8 +765,9 @@ impl Ast {
             | Expr::Const(inner)
             | Expr::RefType(inner)
             | Expr::ConstType(inner)
+            | Expr::Mut { inner }
             | Expr::Deref(inner) => out.expr(inner),
-            Expr::Mut { inner, to } | Expr::MutType { inner, to } => {
+            Expr::MutType { inner, to } => {
                 out.expr(inner);
                 out.opt_expr(to);
             }
@@ -880,10 +842,6 @@ impl Ast {
             Pat::Error | Pat::Wildcard | Pat::Name(_) => {}
             Pat::Ctor { fields, .. } | Pat::Tuple(fields) => self.push_field_pats(fields, out),
             Pat::As { pat, .. } => out.nodes.push(NodeId::Pat(pat)),
-            Pat::Path { steps, .. } => {
-                let ids = ids(self.steps.len(), steps, StepId::from_index);
-                out.nodes.extend(ids.map(NodeId::Step));
-            }
         }
     }
 
@@ -977,7 +935,6 @@ impl AstBuilder {
                 field_pats: Vec::new(),
                 ctors: Vec::new(),
                 loop_states: Vec::new(),
-                steps: Vec::new(),
                 stmt_lists: Vec::new(),
                 expr_lists: Vec::new(),
                 functions: Vec::new(),
@@ -1059,11 +1016,6 @@ impl AstBuilder {
     /// Appends the states of one loop as neighbours.
     pub fn add_loop_states(&mut self, states: &[LoopState]) -> Range<LoopState> {
         append(&mut self.ast.loop_states, states)
-    }
-
-    /// Appends the steps of one path pattern as neighbours.
-    pub fn add_steps(&mut self, steps: &[Step]) -> Range<Step> {
-        append(&mut self.ast.steps, steps)
     }
 
     /// Appends the statements of one block, or of the file, as neighbours.
@@ -1305,7 +1257,6 @@ mod tests {
                 Pat::Ctor { .. } => "pat ctor",
                 Pat::Tuple(_) => "pat tuple",
                 Pat::As { .. } => "as",
-                Pat::Path { .. } => "pat path",
             },
             NodeId::Binder(_) => "binder",
             NodeId::Arg(_) => "arg",
@@ -1313,16 +1264,11 @@ mod tests {
             NodeId::State(_) => "state",
             NodeId::Branch(_) => "branch",
             NodeId::FieldPat(_) => "field pat",
-            NodeId::Step(id) => match ast.step(id) {
-                Some(Step::Field(_)) => "field step",
-                Some(Step::Index(_)) => "index step",
-                None => "missing step",
-            },
         }
     }
 
     /// Every kind `kind` can give, but the missing step.
-    const KINDS: [&str; 52] = [
+    const KINDS: [&str; 49] = [
         "stmt error",
         "def",
         "extern",
@@ -1366,15 +1312,12 @@ mod tests {
         "pat ctor",
         "pat tuple",
         "as",
-        "pat path",
         "binder",
         "arg",
         "ctor decl",
         "state",
         "branch",
         "field pat",
-        "field step",
-        "index step",
     ];
 
     /// A tree that holds one node of every kind, each reachable from the top.
@@ -1435,11 +1378,7 @@ mod tests {
             inner: self_type,
         });
         let referred = t.expr(Expr::Ref(self_fn));
-        let to = t.name("U");
-        let written = t.expr(Expr::Mut {
-            inner: number,
-            to: Some(to),
-        });
+        let written = t.expr(Expr::Mut { inner: number });
         let constant = t.expr(Expr::Const(string));
         let field = t.ident("f");
         let path = t.expr(Expr::Path { base: ctor, field });
@@ -1547,12 +1486,8 @@ mod tests {
             },
         ]);
         let pat_tuple = t.pat(Pat::Tuple(tuple_fields));
-        let step_at = t.name("j");
-        let steps = t
-            .builder
-            .add_steps(&[Step::Field(field), Step::Index(step_at)]);
         let xs = t.ident("xs");
-        let pat_path = t.pat(Pat::Path { base: xs, steps });
+        let pat_bound = t.pat(Pat::Name(xs));
 
         // A match with two branches.
         let arm = t.expr(Expr::Hole);
@@ -1627,7 +1562,7 @@ mod tests {
         }]);
         let let_ty = t.expr(Expr::Type);
         let bind = t.stmt(Stmt::Let {
-            pat: pat_path,
+            pat: pat_bound,
             ty: Some(let_ty),
             value: lambda,
             exits: Some(exits),
@@ -1695,8 +1630,7 @@ mod tests {
             + ast.ctors.len()
             + ast.loop_states.len()
             + ast.branches.len()
-            + ast.field_pats.len()
-            + ast.steps.len();
+            + ast.field_pats.len();
         (ast, added)
     }
 

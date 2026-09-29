@@ -1,7 +1,7 @@
 //! The spellings of `lang.md` 2.1 that name a lend, a key, a write and an
-//! array, read beside the spellings the tree writes: each one elaborates as
-//! its twin does where the meaning is the same, and is LUS9001 with the name
-//! of what it waits for where it is not built.
+//! array: each one elaborates where the checker has its rule, and is LUS9001
+//! with the name of what it waits for where it is not built. A binding of a
+//! name in scope is LUS2032, since a change is a write (`lang.md` 2.7).
 
 mod elab_lib;
 
@@ -60,12 +60,7 @@ fn a_reader_of_a_type_at_the_head_of_a_binder_is_the_lend_ref_writes() {
         "main.lus",
         "pub f = function (x: Ref Nat) -> Nat { .zero };\n",
     )]);
-    let old = files(&[(
-        "main.lus",
-        "pub f = function (x: ref Nat) -> Nat { .zero };\n",
-    )]);
     assert_eq!(owed(&new), one("LUS9001", "a lend"));
-    assert_eq!(messages(&new), messages(&old));
 }
 
 #[test]
@@ -74,12 +69,7 @@ fn a_writer_of_a_type_is_the_lend_mut_writes_with_its_result() {
         "main.lus",
         "pub f = function (x: Mut Nat -> Nat) -> Nat { .zero };\n",
     )]);
-    let old = files(&[(
-        "main.lus",
-        "pub f = function (x: mut Nat -> Nat) -> Nat { .zero };\n",
-    )]);
     assert_eq!(owed(&new), one("LUS9001", "a lend"));
-    assert_eq!(messages(&new), messages(&old));
     let plain = files(&[(
         "main.lus",
         "pub f = function (x: Mut Nat) -> Nat { .zero };\n",
@@ -88,21 +78,17 @@ fn a_writer_of_a_type_is_the_lend_mut_writes_with_its_result() {
 }
 
 #[test]
-fn a_mark_on_a_lend_is_read_as_it_is_on_the_old_spelling() {
-    for (new, old) in [
-        ("1 Mut Nat", "1 mut Nat"),
-        ("* Ref Nat", "* ref Nat"),
-        ("0 Ref Nat", "0 ref Nat"),
+fn a_mark_on_a_lend_is_read_before_the_lend() {
+    for (written, code) in [
+        ("1 Mut Nat", "LUS2018"),
+        ("* Ref Nat", "LUS2018"),
+        ("0 Ref Nat", "LUS9001"),
     ] {
-        let new = files(&[(
+        let out = files(&[(
             "main.lus",
-            &format!("pub f = function (x: {new}) -> Nat {{ .zero }};\n"),
+            &format!("pub f = function (x: {written}) -> Nat {{ .zero }};\n"),
         )]);
-        let old = files(&[(
-            "main.lus",
-            &format!("pub f = function (x: {old}) -> Nat {{ .zero }};\n"),
-        )]);
-        assert_eq!(messages(&new), messages(&old));
+        assert_eq!(out.codes(), vec![code.to_string()], "{written}");
     }
 }
 
@@ -142,25 +128,18 @@ fn a_reader_of_static_data_is_not_built_yet() {
 #[test]
 fn a_constant_at_the_head_of_a_binder_is_a_key() {
     let new = with_records("pub f = function (n: Const Nat, m: Nat) -> Nat { n };\n");
-    let old = with_records("pub f = function (n: const Nat, m: Nat) -> Nat { n };\n");
     assert_eq!(owed(&new), Vec::new());
-    assert_eq!(defined(&new), defined(&old));
-    assert_eq!(new.passes.len(), old.passes.len());
 }
 
 #[test]
 fn a_constant_in_a_tuple_field_is_a_key_too() {
     let new = with_records("pub f = function (p: (n: Const Nat, m: Nat)) -> Nat { p.m };\n");
-    let old = with_records("pub f = function (p: (n: const Nat, m: Nat)) -> Nat { p.m };\n");
     assert_eq!(owed(&new), Vec::new());
-    assert_eq!(defined(&new), defined(&old));
 }
 
 #[test]
-fn a_key_of_a_mark_is_read_as_the_old_one_is() {
+fn a_mark_on_a_key_is_an_error() {
     let new = with_records("pub f = function (n: 0 Const Nat) -> Nat { .zero };\n");
-    let old = with_records("pub f = function (n: 0 const Nat) -> Nat { .zero };\n");
-    assert_eq!(messages(&new), messages(&old));
     assert_eq!(owed(&new).len(), 1);
 }
 
@@ -259,7 +238,13 @@ fn a_write_to_a_local_is_the_rebinding_of_its_name() {
     let new = with_records("pub f = function (n: Nat) -> Nat { mut n = four; n };\n");
     let old = with_records("pub f = function (n: Nat) -> Nat { n = four; n };\n");
     assert_eq!(owed(&new), Vec::new());
-    assert_eq!(defined(&new), defined(&old));
+    assert_eq!(
+        messages(&old),
+        vec![(
+            "LUS2032".to_string(),
+            "`n` already exists: write `mut n = e`".to_string()
+        )]
+    );
 }
 
 #[test]
@@ -268,7 +253,13 @@ fn a_write_reads_the_name_it_replaces_in_its_value() {
         with_records("pub f = function (n: u64, m: u64) -> u64 { mut n = m; mut n = n; n };\n");
     let old = with_records("pub f = function (n: u64, m: u64) -> u64 { n = m; n = n; n };\n");
     assert_eq!(owed(&new), Vec::new());
-    assert_eq!(defined(&new), defined(&old));
+    assert_eq!(
+        messages(&old),
+        vec![(
+            "LUS2032".to_string(),
+            "`n` already exists: write `mut n = e`".to_string()
+        )]
+    );
 }
 
 #[test]
@@ -276,7 +267,13 @@ fn a_write_to_a_local_is_scoped_to_its_block() {
     let new = with_records("pub f = function (n: Nat) -> Nat { { mut n = four; n }; n };\n");
     let old = with_records("pub f = function (n: Nat) -> Nat { { n = four; n }; n };\n");
     assert_eq!(owed(&new), Vec::new());
-    assert_eq!(messages(&new), messages(&old));
+    assert_eq!(
+        messages(&old),
+        vec![(
+            "LUS2032".to_string(),
+            "`n` already exists: write `mut n = e`".to_string()
+        )]
+    );
 }
 
 #[test]
@@ -288,7 +285,13 @@ fn a_write_of_a_record_local_is_the_rebinding_of_its_name() {
         "pub f = function (p: Pair) -> Pair { p = Pair.Pair(first = four, second = five); p };\n",
     );
     assert_eq!(owed(&new), Vec::new());
-    assert_eq!(defined(&new), defined(&old));
+    assert_eq!(
+        messages(&old),
+        vec![(
+            "LUS2032".to_string(),
+            "`p` already exists: write `mut p = e`".to_string()
+        )]
+    );
 }
 
 /// The prelude and the machine an operator needs, written as the library
@@ -333,7 +336,7 @@ fn with_operators(text: &str) -> Out {
 }
 
 #[test]
-fn a_write_of_an_operator_binds_the_name_as_the_old_spelling_does() {
+fn a_write_of_an_operator_binds_the_name_and_a_binding_of_it_is_refused() {
     let text = |spelling: &str| {
         format!("pub f = function (a: u64, b: u64) -> u64 {{ {spelling}b = a + b; b }};\n")
     };
@@ -341,7 +344,13 @@ fn a_write_of_an_operator_binds_the_name_as_the_old_spelling_does() {
     let old = with_operators(&text(""));
     assert_eq!(owed(&new), Vec::new());
     assert!(new.dump.contains("(b'1, eq)"), "{}", new.dump);
-    assert_eq!(defined(&new), defined(&old));
+    assert_eq!(
+        messages(&old),
+        vec![(
+            "LUS2032".to_string(),
+            "`b` already exists: write `mut b = e`".to_string()
+        )]
+    );
 }
 
 #[test]
@@ -351,11 +360,9 @@ fn a_write_of_an_operator_to_a_name_that_is_not_there_is_an_unknown_name() {
 }
 
 #[test]
-fn a_write_to_a_field_opens_the_record_as_the_old_spelling_does() {
+fn a_write_to_a_field_opens_the_record() {
     let new = with_records("pub f = function (p: Pair) -> Nat { mut p.first = four; p.first };\n");
-    let old = with_records("pub f = function (p: Pair) -> Nat { p.first = four; p.first };\n");
     assert_eq!(owed(&new), Vec::new());
-    assert_eq!(defined(&new), defined(&old));
 }
 
 #[test]
@@ -367,41 +374,26 @@ fn a_write_to_a_field_of_a_field_is_read_at_each_depth() {
          o\n\
          };\n",
     );
-    let old = with_records(
-        "pub f = function (o: Outer) -> Outer {\n\
-         o.inner.first = four;\n\
-         o.tail = five;\n\
-         o\n\
-         };\n",
-    );
     assert_eq!(owed(&new), Vec::new());
-    assert_eq!(messages(&new), messages(&old));
-    assert_eq!(defined(&new), defined(&old));
 }
 
 #[test]
-fn a_write_to_a_field_that_is_no_field_says_so_as_the_old_spelling_does() {
+fn a_write_to_a_field_that_is_no_field_says_so() {
     let new = with_records("pub f = function (p: Pair) -> Nat { mut p.third = four; four };\n");
-    let old = with_records("pub f = function (p: Pair) -> Nat { p.third = four; four };\n");
     assert_eq!(new.codes(), vec!["LUS2011".to_string()]);
-    assert_eq!(messages(&new), messages(&old));
 }
 
 #[test]
-fn a_write_through_a_deref_is_read_where_val_is() {
+fn a_write_through_a_deref_of_a_record_has_no_cell_to_write() {
     let new = with_records("pub f = function (p: Pair) -> Nat { mut p.deref = four; four };\n");
-    let old = with_records("pub f = function (p: Pair) -> Nat { p.val = four; four };\n");
     assert_eq!(new.codes(), vec!["LUS2011".to_string()]);
-    assert_eq!(new.codes(), old.codes());
     assert_eq!(new.field("name"), vec!["deref".to_string()]);
 }
 
 #[test]
 fn a_write_through_an_index_is_not_built_yet() {
     let new = with_records("pub f = function (p: Pair) -> Nat { mut p.first[0] = four; four };\n");
-    let old = with_records("pub f = function (p: Pair) -> Nat { p.first[0] = four; four };\n");
     assert_eq!(owed(&new), one("LUS9001", "a write through an index"));
-    assert_eq!(messages(&new), messages(&old));
 }
 
 #[test]
@@ -513,5 +505,71 @@ fn a_tuple_type_of_one_field_is_a_type_of_its_own() {
 #[test]
 fn a_tuple_type_of_one_field_may_be_erased() {
     let out = with_records("pub f = function (p: 0 (x: Nat)) -> Nat { p.x };\n");
+    assert_eq!(owed(&out), Vec::new());
+}
+
+// ---- no shadowing, writes in branches ----------------------------------------
+
+#[test]
+fn a_name_of_a_pattern_already_in_scope_is_refused() {
+    let out = with_records(
+        "pub f = function (p: Pair, first: Nat) -> Nat { .Pair(first, second) = p; second };\n",
+    );
+    assert_eq!(
+        messages(&out),
+        vec![(
+            "LUS2032".to_string(),
+            "`first` already exists: write `mut first = e`".to_string()
+        )]
+    );
+}
+
+#[test]
+fn a_write_in_a_branch_that_nothing_reads_after_is_read() {
+    let out = with_records(
+        "pub f = function (n: Nat, q: Pair) -> Nat {\n\
+         k = n;\n\
+         r = match q { .Pair(first = a, second = b) { mut k = a; k } };\n\
+         r\n\
+         };\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+}
+
+#[test]
+fn a_write_in_a_block_of_a_branch_that_the_block_reads_after_is_not_built_yet() {
+    let out = with_records(
+        "pub f = function (n: Nat, q: Pair) -> Nat {\n\
+         k = n;\n\
+         match q { .Pair(first = a, second = b) { { mut k = a; } } };\n\
+         k\n\
+         };\n",
+    );
+    assert_eq!(
+        owed(&out),
+        one("LUS9001", "a write in a branch that reaches the block")
+    );
+}
+
+#[test]
+fn a_write_to_a_local_of_the_branch_is_read() {
+    let out = with_records(
+        "pub f = function (q: Pair) -> Nat {\n\
+         k = match q { .Pair(first = a, second = b) { j = a; mut j = b; j } };\n\
+         k\n\
+         };\n",
+    );
+    assert_eq!(owed(&out), Vec::new());
+}
+
+// ---- a tuple of one field -----------------------------------------------------
+
+#[test]
+fn a_tuple_of_one_erased_field_is_written_by_name() {
+    let out = with_records(
+        "pub f = function (n: Nat) -> (x: Nat) { (x = n) };\n\
+         pub g = function (p: (x: Nat)) -> Nat { (x = m) = p; m };\n\
+         pub h = function (n: Nat) -> Nat { t: (x: Nat) = (x = n); t.x };\n",
+    );
     assert_eq!(owed(&out), Vec::new());
 }

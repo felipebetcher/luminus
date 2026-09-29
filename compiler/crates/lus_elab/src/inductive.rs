@@ -640,7 +640,7 @@ fn item_is_pub(ctx: &Ctx, item: ItemRef) -> bool {
         .is_some_and(|found| found.is_pub)
 }
 
-/// Fills `Builtins` for `Nat`, `Acc`, `Cell` and `List` and their
+/// Fills `Builtins` for `Nat`, `Acc`, `Content` and `List` and their
 /// constructors (`lang.md` 2.11, 2.8 and 2.10), by the names the prelude
 /// writes them with.
 ///
@@ -653,7 +653,7 @@ fn builtins(ctx: &mut Ctx, type_con: TypeConId, ctors: &[CtorInfo]) {
     let known = *ctx.cx().signature().builtins();
     let of_nat = known.nat == Some(type_con);
     let of_acc = known.acc_type == Some(type_con);
-    let of_cell = known.cell == Some(type_con);
+    let of_cell = known.content == Some(type_con);
     let of_list = known.list == Some(type_con);
     if !of_nat && !of_acc && !of_cell && !of_list {
         return;

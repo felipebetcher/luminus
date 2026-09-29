@@ -132,11 +132,11 @@ pub struct Builtins {
     pub heap: Option<GlobalId>,
     /// `stack`, the region of what a frame holds.
     pub stack: Option<GlobalId>,
-    /// `Cell` of the prelude, the content of one cell.
-    pub cell: Option<TypeConId>,
-    /// `cells` of the prelude, which reads a list of values as a list of full
-    /// cells.
-    pub cells: Option<GlobalId>,
+    /// `Content` of the prelude, what one cell holds.
+    pub content: Option<TypeConId>,
+    /// `contents` of the prelude, which reads a list of values as a list of
+    /// full contents.
+    pub contents: Option<GlobalId>,
     /// `array_len` of `memory.lus`, the length of the content of an array.
     pub array_len: Option<GlobalId>,
     /// `Place` of the prelude, the type of an identity of a cell.
@@ -173,10 +173,10 @@ pub struct Builtins {
     pub no_size: Option<GlobalId>,
     /// `Ptr` of `memory.lus`, an `extern`.
     pub ptr: Option<GlobalId>,
-    /// `.Uninit`, the constructor of an empty cell, of `Cell`.
+    /// `.Uninit`, the constructor of an empty cell, of `Content`.
     pub uninit: Option<CtorId>,
-    /// `.Init`, the constructor of a full cell, of `Cell`. A value where a
-    /// `Cell` is expected is its `.Init`.
+    /// `.Init`, the constructor of a full cell, of `Content`. A value where a
+    /// `Content` is expected is its `.Init`.
     pub init: Option<CtorId>,
     /// `Array` of the prelude, the `extern` former of the type of `n` values of
     /// a `T` (`lang.md` 2.10).
@@ -187,9 +187,9 @@ pub struct Builtins {
     pub nil: Option<CtorId>,
     /// Its `Cons` constructor.
     pub cons: Option<CtorId>,
-    /// `cell_at` of the prelude, which reads one cell of the content of an
+    /// `content_at` of the prelude, which reads one cell of the content of an
     /// array.
-    pub cell_at: Option<GlobalId>,
+    pub content_at: Option<GlobalId>,
     /// `update` of the prelude, which writes one cell of the content of an
     /// array.
     pub update: Option<GlobalId>,
@@ -208,23 +208,23 @@ pub struct Builtins {
     /// `eq_nat` of the prelude, the decision a split on an index of a content
     /// is a `match` on (`lang.md` 3.1).
     pub eq_nat: Option<GlobalId>,
-    /// `cell_at_update_same` of the prelude, a step of the contents
+    /// `content_at_update_same` of the prelude, a step of the contents
     /// (`lang.md` 3.1).
-    pub cell_at_update_same: Option<GlobalId>,
-    /// `cell_at_update_other` of the prelude, a step of the contents.
-    pub cell_at_update_other: Option<GlobalId>,
-    /// `cell_at_append_left` of the prelude, a step of the contents.
-    pub cell_at_append_left: Option<GlobalId>,
-    /// `cell_at_append_right` of the prelude, a step of the contents.
-    pub cell_at_append_right: Option<GlobalId>,
-    /// `cell_at_replicate` of the prelude, a step of the contents.
-    pub cell_at_replicate: Option<GlobalId>,
-    /// `cell_at_cells` of the prelude, a step of the contents.
-    pub cell_at_cells: Option<GlobalId>,
-    /// `cell_at_take` of the prelude, a step of the contents.
-    pub cell_at_take: Option<GlobalId>,
-    /// `cell_at_drop` of the prelude, a step of the contents.
-    pub cell_at_drop: Option<GlobalId>,
+    pub content_at_update_same: Option<GlobalId>,
+    /// `content_at_update_other` of the prelude, a step of the contents.
+    pub content_at_update_other: Option<GlobalId>,
+    /// `content_at_append_left` of the prelude, a step of the contents.
+    pub content_at_append_left: Option<GlobalId>,
+    /// `content_at_append_right` of the prelude, a step of the contents.
+    pub content_at_append_right: Option<GlobalId>,
+    /// `content_at_replicate` of the prelude, a step of the contents.
+    pub content_at_replicate: Option<GlobalId>,
+    /// `content_at_contents` of the prelude, a step of the contents.
+    pub content_at_contents: Option<GlobalId>,
+    /// `content_at_take` of the prelude, a step of the contents.
+    pub content_at_take: Option<GlobalId>,
+    /// `content_at_drop` of the prelude, a step of the contents.
+    pub content_at_drop: Option<GlobalId>,
     /// `length_update` of the prelude, a step of the contents.
     pub length_update: Option<GlobalId>,
     /// `length_append` of the prelude, a step of the contents.
@@ -233,8 +233,8 @@ pub struct Builtins {
     pub length_take: Option<GlobalId>,
     /// `length_drop` of the prelude, a step of the contents.
     pub length_drop: Option<GlobalId>,
-    /// `length_cells` of the prelude, a step of the contents.
-    pub length_cells: Option<GlobalId>,
+    /// `length_contents` of the prelude, a step of the contents.
+    pub length_contents: Option<GlobalId>,
     /// `length_replicate` of the prelude, a step of the contents.
     pub length_replicate: Option<GlobalId>,
     /// `length_set_nth` of the prelude, a step of the contents.

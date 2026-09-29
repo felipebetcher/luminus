@@ -60,12 +60,15 @@
             (call
               (name Ptr)
               (arg
-                (repeat
-                  (name T)
-                  (call
-                    (name nat)
-                    (arg
-                      (name cap)))))
+                (call
+                  (name Array)
+                  (arg
+                    (name T))
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name cap))))))
               (arg
                 (name id)))))
         (binder len_ok
@@ -101,9 +104,8 @@
             (call
               (name Eq)
               (arg
-                (path
-                  (name buf)
-                  val))
+                (deref
+                  (name buf)))
               (arg
                 (call
                   (name append)
@@ -135,7 +137,7 @@
         (name Region)))
     (binder A
       (type
-        (const
+        (Const
           (call
             (name Allocator)
             (arg
@@ -146,7 +148,7 @@
           malloc)))
     (binder state
       (type
-        (mut
+        (Mut
           (path
             (name A)
             State))))
@@ -181,8 +183,7 @@
               (name A)
               alloc_array)
             (arg
-              (mut
-                (name state)))
+              (name state))
             (arg count
               (name cap))
             (arg T
@@ -229,7 +230,7 @@
               (name id))))))
     (binder vector
       (type
-        (ref
+        (Ref
           (call
             (name Vec)
             (arg
@@ -291,7 +292,7 @@
               (name id))))))
     (binder vector
       (type
-        (ref
+        (Ref
           (call
             (name Vec)
             (arg
@@ -387,7 +388,7 @@
               (name id))))))
     (binder vector
       (type
-        (mut
+        (Mut
           (call
             (name Vec)
             (arg
@@ -449,10 +450,10 @@
               (field_pat buf_ok
                 (name buf_ok))))
           (name vector))
-        (let
-          (path buf
-            (index
-              (name index)))
+        (write
+          (index
+            (name buf)
+            (name index))
           (name value))
         (let
           (name same_len)
@@ -497,8 +498,9 @@
               (name value))
             (arg
               (name in_bounds))))
-        (let
-          (name vector)
+        (write
+          (deref
+            (name vector))
           (call
             (ctor Vec)
             (arg
@@ -524,20 +526,20 @@
         (name Region)))
     (binder A
       (type
-        (const
+        (Const
           (call
             (name Allocator)
             (arg
               (name id))))))
     (binder state
       (type
-        (mut
+        (Mut
           (path
             (name A)
             State))))
     (binder vector
       (type
-        (mut
+        (Mut
           (call
             (name Vec)
             (arg
@@ -639,8 +641,9 @@
             (branch
               (ctor Error)
               (block
-                (let
-                  (name vector)
+                (write
+                  (deref
+                    (name vector))
                   (call
                     (ctor Vec)
                     (arg
@@ -661,9 +664,8 @@
           (call
             (name drop_past)
             (arg
-              (path
-                (name buf)
-                val))
+              (deref
+                (name buf)))
             (arg
               (ctor Uninit))
             (arg
@@ -680,9 +682,8 @@
             (arg
               (hole))
             (arg list
-              (path
-                (name buf)
-                val))
+              (deref
+                (name buf)))
             (arg n
               (call
                 (name nat)
@@ -694,7 +695,7 @@
             (name append_assoc)
             (arg
               (call
-                (name cells)
+                (name contents)
                 (arg
                   (name items))))
             (arg
@@ -737,7 +738,7 @@
               (hole))
             (arg T
               (call
-                (name Cell)
+                (name Content)
                 (arg
                   (name T))))
             (arg count
@@ -773,8 +774,7 @@
                 (name A)
                 resize)
               (arg
-                (mut
-                  (name state)))
+                (name state))
               (arg
                 (name buf))
               (arg count
@@ -789,8 +789,9 @@
                       (field_pat kept
                         (name kept))))))
               (block
-                (let
-                  (name vector)
+                (write
+                  (deref
+                    (name vector))
                   (call
                     (ctor Vec)
                     (arg
@@ -841,8 +842,7 @@
                       (name A)
                       alloc_array)
                     (arg
-                      (mut
-                        (name state)))
+                      (name state))
                     (arg count
                       (name bigger))
                     (arg T
@@ -861,8 +861,9 @@
                     (branch
                       (ctor None)
                       (block
-                        (let
-                          (name vector)
+                        (write
+                          (deref
+                            (name vector))
                           (call
                             (ctor Vec)
                             (arg
@@ -876,7 +877,7 @@
                 (let
                   (name full_len)
                   (call
-                    (name length_cells)
+                    (name length_contents)
                     (arg
                       (name items))))
                 (let
@@ -900,7 +901,7 @@
                                 (name len)))))))
                     (arg left
                       (call
-                        (name cells)
+                        (name contents)
                         (arg
                           (name items))))))
                 (let
@@ -909,7 +910,7 @@
                     (name drop_append)
                     (arg
                       (call
-                        (name cells)
+                        (name contents)
                         (arg
                           (name items))))
                     (arg right
@@ -937,7 +938,7 @@
                       (hole))
                     (arg T
                       (call
-                        (name Cell)
+                        (name Content)
                         (arg
                           (name T))))
                     (arg count
@@ -960,7 +961,7 @@
                       (hole))
                     (arg T
                       (call
-                        (name Cell)
+                        (name Content)
                         (arg
                           (name T))))
                     (arg m
@@ -991,7 +992,7 @@
                       (ctor Uninit))
                     (arg T
                       (call
-                        (name Cell)
+                        (name Content)
                         (arg
                           (name T))))))
                 (let
@@ -1038,17 +1039,15 @@
                       (name len))
                     (arg src
                       (mut
-                        (path
-                          (name src)
-                          val)))
+                        (deref
+                          (name src))))
                     (arg dst
                       (mut
-                        (path
-                          (name dst)
-                          val)))
+                        (deref
+                          (name dst))))
                     (arg items
                       (call
-                        (name cells)
+                        (name contents)
                         (arg
                           (name items))))))
                 (let
@@ -1079,8 +1078,7 @@
                       (name A)
                       free_array)
                     (arg
-                      (mut
-                        (name state)))
+                      (name state))
                     (arg ptr
                       (name spent))))
                 (let
@@ -1105,8 +1103,9 @@
                     (name whole)
                     (arg p
                       (name new_joined))))
-                (let
-                  (name vector)
+                (write
+                  (deref
+                    (name vector))
                   (call
                     (ctor Vec)
                     (arg
@@ -1164,7 +1163,7 @@
               (name id))))))
     (binder vector
       (type
-        (mut
+        (Mut
           (call
             (name Vec)
             (arg
@@ -1222,10 +1221,10 @@
               (field_pat buf_ok
                 (name buf_ok))))
           (name vector))
-        (let
-          (path buf
-            (index
-              (name len)))
+        (write
+          (index
+            (name buf)
+            (name len))
           (name item))
         (let
           (name len1)
@@ -1281,8 +1280,9 @@
                     (name nat)
                     (arg
                       (name len1))))))))
-        (let
-          (name vector)
+        (write
+          (deref
+            (name vector))
           (call
             (ctor Vec)
             (arg len
@@ -1315,7 +1315,7 @@
               (name id))))))
     (binder vector
       (type
-        (mut
+        (Mut
           (call
             (name Vec)
             (arg
@@ -1341,8 +1341,9 @@
               (field_pat
                 (name buf))))
           (name vector))
-        (let
-          (name vector)
+        (write
+          (deref
+            (name vector))
           (call
             (ctor Vec)
             (arg len
@@ -1362,14 +1363,14 @@
         (name Region)))
     (binder A
       (type
-        (const
+        (Const
           (call
             (name Allocator)
             (arg
               (name id))))))
     (binder state
       (type
-        (mut
+        (Mut
           (path
             (name A)
             State))))
@@ -1397,7 +1398,6 @@
               (name A)
               free_array)
             (arg
-              (mut
-                (name state)))
+              (name state))
             (arg ptr
               (name buf))))))))

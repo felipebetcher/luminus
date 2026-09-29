@@ -53,15 +53,6 @@ fn a_mark_goes_before(kind: TokenKind) -> bool {
             | TokenKind::KwMutType
             | TokenKind::KwConstType
             | TokenKind::KwSelfType
-    ) || a_mark_goes_before_old(kind)
-}
-
-/// The old spelling, read until the library moves: a mark before `[`, `ref`,
-/// `mut` and `const`.
-fn a_mark_goes_before_old(kind: TokenKind) -> bool {
-    matches!(
-        kind,
-        TokenKind::LBracket | TokenKind::KwRef | TokenKind::KwMut | TokenKind::KwConst
     )
 }
 
@@ -201,25 +192,11 @@ impl Parser<'_> {
         })
     }
 
-    /// `mut e` and `mut e -> U`: after `mut` and its operand, a `->` belongs to
-    /// the `mut` (`lang.md` 2.1). The `->` of a function type follows its
-    /// `)`, so the two never meet. The form with `->` is the old spelling,
-    /// read until the library moves: the type is `Mut e -> U` now.
+    /// `mut e`: a writer of the cell `e` names. Its type is `Mut e -> U`
+    /// (`lang.md` 2.1), so no `->` follows the value.
     fn writer(&mut self, start: Span, inner: ExprId) -> Parsed<ExprId> {
-        if !self.at_kind(TokenKind::Arrow) {
-            let span = start.join(self.builder.expr_span(inner));
-            return Ok(self.builder.add_expr(Expr::Mut { inner, to: None }, span));
-        }
-        self.nested(|parser| {
-            parser.bump();
-            let to = parser.operand()?;
-            let span = start.join(parser.builder.expr_span(to));
-            let expr = Expr::Mut {
-                inner,
-                to: Some(to),
-            };
-            Ok(parser.builder.add_expr(expr, span))
-        })
+        let span = start.join(self.builder.expr_span(inner));
+        Ok(self.builder.add_expr(Expr::Mut { inner }, span))
     }
 
     /// A primary and every `( args )`, `. name` and `[ index ]` after it. No

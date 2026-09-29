@@ -604,8 +604,6 @@ impl Walk<'_, '_> {
                     self.bind(field.pat, next);
                 }
             }
-            // `base.a = ..` gives `base` a new value.
-            Pat::Path { base, .. } => self.bound.push(base.sym),
             Pat::Error | Pat::Wildcard => {}
         }
     }

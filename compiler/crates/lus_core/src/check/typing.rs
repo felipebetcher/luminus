@@ -643,9 +643,9 @@ fn list_of(cx: &Cx, elem: Value) -> Result<Value, CoreError> {
     Ok(Value::TypeCon(list, Args::from(vec![elem])))
 }
 
-/// `Cell(elem)`, the prelude's content of one cell.
+/// `Content(elem)`, the prelude's content of one cell.
 fn cell_of(cx: &Cx, elem: Value) -> Result<Value, CoreError> {
-    let cell = cx.signature().builtins().cell.ok_or(CoreError::BadId)?;
+    let cell = cx.signature().builtins().content.ok_or(CoreError::BadId)?;
     Ok(Value::TypeCon(cell, Args::from(vec![elem])))
 }
 
@@ -809,9 +809,9 @@ fn write_type(
     Ok(Value::TypeCon(unit, Args::from(Vec::new())))
 }
 
-/// `Val(p)`, the erased content of the cell `p` points to, is a `Cell(T)`
+/// `Val(p)`, the erased content of the cell `p` points to, is a `Content(T)`
 /// for a `p` of type `Ptr(T, ..)`, `ref T` or `mut T`, and a
-/// `List(Cell(T))` when what it points to is an array `[T; n]` (`lang.md`
+/// `List(Content(T))` when what it points to is an array `[T; n]` (`lang.md`
 /// 2.10).
 fn content_type(
     cx: &mut Cx,
@@ -833,7 +833,7 @@ fn content_type(
 
 /// Each `mut` parameter of a function type leaves in its cell what its out
 /// twin holds: a hidden field at the head of the result tuple, of type
-/// `Cell(U)`, or `List(Cell(U))` for an array, where `U` has the layout of the
+/// `Content(U)`, or `List(Content(U))` for an array, where `U` has the layout of the
 /// `T` it was lent with (`lang.md` 4.6). An out twin is a field of the result
 /// that is the twin of a place on that parameter.
 fn out_twins(
@@ -908,7 +908,7 @@ fn check_out_twins(
 }
 
 /// Whether the type of an out twin is the content of a cell of the layout of
-/// `lent`: `Cell(U)`, or `List(Cell(U))` for an array.
+/// `lent`: `Content(U)`, or `List(Content(U))` for an array.
 fn out_twin_fits(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -918,7 +918,7 @@ fn out_twin_fits(
     rec: u32,
 ) -> Result<bool, CoreError> {
     let builtins = *cx.signature().builtins();
-    let (Some(cell), Some(list)) = (builtins.cell, builtins.list) else {
+    let (Some(cell), Some(list)) = (builtins.content, builtins.list) else {
         return Err(CoreError::BadId);
     };
     let cell_content = |value: Value| -> Result<Option<Value>, CoreError> {

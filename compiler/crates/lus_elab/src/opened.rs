@@ -25,7 +25,7 @@ use lus_core::term::{Binder, LetData, Term, Written};
 use lus_core::value::{Args, Env, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
-use lus_syntax::ast::{Ident, Pat, PatId, Range, Step, StmtId};
+use lus_syntax::ast::{Ident, StmtId};
 
 use crate::closest::closest;
 use crate::ctx::{Ctx, Opened, OpenedField, Position};
@@ -36,24 +36,10 @@ use crate::path::{self, Field, MAX_PATH, Selector};
 /// the reason `expr.rs` gives for any tuple (`lang.md` 2.13).
 const A_TUPLE_TAKES_ITS_TYPE: &str = "a tuple takes its type from where it is used";
 
-/// `v.f = e;`: the value is bound to a local with no surface name and the
-/// field becomes `Rebound`. `body` is the rest of the block, which runs with
-/// the record opened, and the term is the binding around what it made.
-pub fn rebind(
-    ctx: &mut Ctx,
-    stmt: StmtId,
-    pat: PatId,
-    value: TermId,
-    value_ty: &Value,
-    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
-) -> Elab<TermId> {
-    let origin = ctx.origin_of_stmt(stmt);
-    let place = place_of(ctx, pat, origin)?;
-    rebind_at(ctx, origin, &place, value, value_ty, body)
-}
-
-/// `mut v.f = e;`: the same rebind, with the path written as a target. The
-/// steps are the fields of `v` from the outside in.
+/// `mut v.f = e;`: the value is bound to a local with no surface name and
+/// the field becomes `Rebound`. The steps are the fields of `v` from the
+/// outside in; `body` is the rest of the block, which runs with the record
+/// opened, and the term is the binding around what it made.
 pub fn rebind_target(
     ctx: &mut Ctx,
     stmt: StmtId,
@@ -92,17 +78,6 @@ fn rebind_at(
         body,
     });
     Ok(ctx.add(Term::Let(id), origin))
-}
-
-/// A path inside a pattern, `(found, same, v.f) = call;`: the caller bound the
-/// field to a variable of its own, and this makes that variable the field of
-/// the record (`lang.md` 2.10). It is in force until the scope ends, so a
-/// rebind of a `match` branch is gone after the branch.
-pub fn bind_path(ctx: &mut Ctx, pat: PatId, local: Lvl) -> Elab<()> {
-    let origin = ctx.origin_of_pat(pat);
-    let place = place_of(ctx, pat, origin)?;
-    open_with(ctx, &place, local);
-    Ok(())
 }
 
 /// Where a rebind put one field, when it put it in a local of its own.
@@ -294,19 +269,6 @@ fn path_text(ctx: &Ctx, term: TermId, depth: u32) -> String {
 
 // ---- the record a rebind opens ----------------------------------------------
 
-/// The names of the steps of a path pattern, or `None` when a step is an
-/// index, which writes a cell of an array and not a field (`lang.md` 2.10).
-pub fn step_names(ctx: &Ctx, steps: Range<Step>) -> Option<Vec<Ident>> {
-    let ast = ctx.ast()?;
-    ast.steps(steps)
-        .iter()
-        .map(|step| match step {
-            Step::Field(name) => Some(*name),
-            Step::Index(_) => None,
-        })
-        .collect()
-}
-
 /// Which field of which record a rebind changes.
 struct Place {
     /// The local at the head of the path.
@@ -314,21 +276,6 @@ struct Place {
     /// From the root down to the field being rebound: the number of the field
     /// and how many fields the record it lives in has.
     steps: Vec<(u32, usize)>,
-}
-
-/// The path of a rebinding pattern, followed field by field from the local at
-/// its head. A path whose head is no local is LUS1004 and a field that is no
-/// field is LUS2011, as a read of the same path reports it.
-fn place_of(ctx: &mut Ctx, pat: PatId, origin: Origin) -> Elab<Place> {
-    let Pat::Path { base, steps } = ctx.pat(pat) else {
-        return Err(ElabError::Core(CoreError::Malformed));
-    };
-    let Some(written) = step_names(ctx, steps) else {
-        let loc = ctx.loc(origin);
-        return Err(ElabError::not_implemented(loc, "a write through an index"));
-    };
-    let written: Vec<Selector> = written.into_iter().map(Selector::Field).collect();
-    place_along(ctx, base, &written, origin)
 }
 
 /// The path of a rebind written as a head and its steps.

@@ -346,7 +346,7 @@ impl Parser<'_> {
             };
             return Ok(self.builder.add_stmt(stmt, start.join(end)));
         }
-        let pat = self.pattern(PatPlace::Binding)?;
+        let pat = self.pattern(PatPlace::Nested)?;
         self.expect_only(TokenKind::Eq)?;
         let value = self.expression()?;
         let exits = if self.eat(TokenKind::KwElse).is_some() {
