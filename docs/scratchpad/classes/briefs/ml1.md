@@ -5,7 +5,8 @@ replaces `c3.md`'s liveness list): the pass over the core that applies
 the rule of lends of `lang.md` 4.6 ("Alive", "The rule", "Loops and
 threads"), `places.md` P7. Read `lang.md` 2.7 (a lend bound in a block
 dies at its last mention), 2.10 and 4.6 whole, `c5.md` 3.1 and 3.2, the
-rows ME1a1, ME1a2, ME1b1 and ME1b2 of `plan.md` section 7, and
+rows ME1a1 to ME1a1d, MK2, MK2b and MK2c of `plan.md` section 7,
+`reviews/mk2.md`, and
 `lus_core/src/check/{mod,usage}.rs` before you write the pass.
 
 ## Start
@@ -48,6 +49,18 @@ rows ME1a1, ME1a2, ME1b1 and ME1b2 of `plan.md` section 7, and
   what leaves, carried out of the body by a `self`, or passed to a tail
   call, is LUS4013.
 
+- **The kernel's decisions hold here too** (rows MK2, MK2b, MK2c,
+  `reviews/mk2.md`; read the decisions, not the kernel's code): a
+  parameter held by value is a local of the frame; a move or a
+  consumption of a value frees every cell behind every `Ptr` among its
+  runtime fields at any depth, pointees of pointees included; a field a
+  branch binds from a path names that path's field; a stuck `Place::Term`
+  cites every branch's place; a body applied where it stands is walked;
+  a write whose cell is not a local of the block checks its value as a
+  value that leaves; a write, a `mut` or a move-out through a reader is
+  LUS4010; a type cites through the runtime fields of its constructors
+  and tuple types.
+
 Gone from `c3.md`'s list: "alive in every branch of a statement", "a
 returned lend only from a function with one lend parameter of its
 kind", the hidden `Place` parameters of a type.
@@ -73,5 +86,8 @@ Nothing else.
 
 ## Budget
 
-About 300k tokens. If you will not finish, stop where `check.sh` passes,
-in the order alive and cites, the rule, calls, loops, scope.
+About 250k tokens, a hard limit: past two thirds of it, finish the item
+you are on and stop where `check.sh` passes, in the order alive and
+cites, the rule, calls, scope, loops, the kernel's decisions. Fixtures
+that need `Ptr` wait for `std.memory` (refused by LUS9001 "a lend"
+today): write them as `lus_core/tests/lends.rs` core terms instead.
