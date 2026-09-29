@@ -1719,3 +1719,631 @@ fn a_tuple_that_lends_what_its_own_pointer_points_to_moves_whole() {
     let f = m.func("f", &[t], result, body);
     m.case(f).accepted();
 }
+
+// ---- a scrutinee that writes --------------------------------------------------------------
+
+/// `g = extern function (c: 0 Place, w: Mut(u64, c)) -> Bool` and `f =
+/// function (x: u64) -> u64 { r = ref x; match g(x, mut x) { yes => { v =
+/// read r.deref; v }, no => 0 } }`, or with no branch that reads `r`: every
+/// branch is on the rest of the path while the scrutinee runs.
+fn scrutinee_writes(read_in_branch: bool) -> Case {
+    let mut m = Lw::new();
+    let place = m.place_ty();
+    let c = m.fx.erased("c", place);
+    let (word, at_c) = (m.word(), m.fx.b.abstract_place(0));
+    let writer = m.fx.b.mut_ty(word, at_c);
+    let w = m.fx.many("w", writer);
+    let boolean = m.fx.b.type_con(m.fx.boolean);
+    let g = m.extern_fn("g", &[c, w], boolean);
+    let word = m.word();
+    let x = m.fx.many("x", word);
+    let mut blk = Blk::new(&["x"]);
+    let held = m.word();
+    m.ref_of(&mut blk, "r", held, Cell::Var("x"));
+    let cell = Cell::Var("x").make(&mut m, &blk);
+    let named = m.fx.b.place_term(cell);
+    let cell = Cell::Var("x").make(&mut m, &blk);
+    let lent = m.fx.b.lend(LendKind::Mut, cell);
+    let lent = m.fx.here(lent);
+    let scrutinee = m.fx.call(g, &[named, lent]);
+    let yes = if read_in_branch {
+        let mut inner = Blk::new(&["x", "r", "same"]);
+        let word = m.word();
+        m.read_into(&mut inner, "v", word, Cell::Deref("r"));
+        let tail = inner.var(&mut m, "v");
+        inner.finish(&mut m, tail)
+    } else {
+        m.fx.u64_lit(1)
+    };
+    let no = m.fx.u64_lit(0);
+    let result = m.word();
+    let (yes_ctor, no_ctor, boolean) = (m.fx.yes, m.fx.no, m.fx.boolean);
+    let matched = m.fx.b.match_on(
+        scrutinee,
+        boolean,
+        result,
+        &[(yes_ctor, yes), (no_ctor, no)],
+    );
+    // Each branch knows what the call gave, `Eq(Bool, g(x, mut x), <ctor>)`.
+    let mut matched = matched;
+    for (number, ctor) in [yes_ctor, no_ctor].into_iter().enumerate() {
+        let boolean_ty = m.fx.b.type_con(boolean);
+        let cell = Cell::Var("x").make(&mut m, &blk);
+        let named = m.fx.b.place_term(cell);
+        let cell = Cell::Var("x").make(&mut m, &blk);
+        let lent = m.fx.b.lend(LendKind::Mut, cell);
+        let again = m.fx.call(g, &[named, lent]);
+        let taken = m.fx.ctor(ctor);
+        let own = m.fx.eq_of(boolean_ty, again, taken);
+        let own = m.fx.erased("same", own);
+        matched = m.fx.b.with_hypotheses(matched, number, &[own]);
+    }
+    let body = blk.finish(&mut m, matched);
+    let result = m.word();
+    let f = m.func("f", &[x], result, body);
+    m.case(f)
+}
+
+#[test]
+fn a_scrutinee_that_writes_a_cell_a_branch_reads_through_a_reader_is_refused() {
+    scrutinee_writes(true).refused(Why::LendWrite);
+}
+
+#[test]
+fn a_scrutinee_that_writes_a_cell_no_branch_reads_again_passes() {
+    scrutinee_writes(false).accepted();
+}
+
+// ---- a writer parameter used again --------------------------------------------------------
+
+/// `give = extern function (c: 0 Place, w: Mut(u64, c)) -> Unit`, the writer
+/// passed on bare.
+fn give_of(m: &mut Lw) -> GlobalId {
+    let place = m.place_ty();
+    let c = m.fx.erased("c", place);
+    let (word, at_c) = (m.word(), m.fx.b.abstract_place(0));
+    let writer = m.fx.b.mut_ty(word, at_c);
+    let w = m.fx.many("w", writer);
+    let unit = m.unit();
+    m.extern_fn("give", &[c, w], unit)
+}
+
+/// `_: Unit = give(c, w)`, with `w` at the expected place when `mark`.
+fn give_in(m: &mut Lw, blk: &mut Blk, give: GlobalId, mark: bool) {
+    let named = blk.var(m, "c");
+    let given = blk.var(m, "w");
+    let given = m.fx.here_if(given, mark);
+    let call = m.fx.call(give, &[named, given]);
+    let unit = m.unit();
+    blk.bind("_", Written::None, unit, call);
+}
+
+/// `f = function (c: 0 Place, w: Mut(u64, c)) -> u64 { write w.deref = 5; v
+/// = read w.deref; write w.deref = 6; _ = give(c, w); v }`: every access goes
+/// through the writer, which is used again. With `lent_on`, `f { s = mut
+/// w.deref; write w.deref = 5; write s.deref = 6; 0 }`: the writer `s` lent
+/// on from `w` is another value that cites the cell.
+fn through_the_writer(lent_on: bool) -> Case {
+    let mut m = Lw::new();
+    let give = give_of(&mut m);
+    let place = m.place_ty();
+    let c = m.fx.erased("c", place);
+    let (word, at_c) = (m.word(), m.fx.b.abstract_place(0));
+    let writer = m.fx.b.mut_ty(word, at_c);
+    let w = m.fx.many("w", writer);
+    let mut blk = Blk::new(&["c", "w"]);
+    if lent_on {
+        let held = m.word();
+        m.mut_of(&mut blk, "s", held, Cell::Deref("w"));
+    }
+    let five = m.fx.u64_lit(5);
+    blk.at_fault(true);
+    m.write_to(&mut blk, Cell::Deref("w"), five);
+    blk.at_fault(false);
+    let six = m.fx.u64_lit(6);
+    let tail = if lent_on {
+        m.write_to(&mut blk, Cell::Deref("s"), six);
+        m.fx.u64_lit(0)
+    } else {
+        let word = m.word();
+        m.read_into(&mut blk, "v", word, Cell::Deref("w"));
+        m.write_to(&mut blk, Cell::Deref("w"), six);
+        give_in(&mut m, &mut blk, give, false);
+        blk.var(&mut m, "v")
+    };
+    let body = blk.finish(&mut m, tail);
+    let result = m.word();
+    let f = m.func("f", &[c, w], result, body);
+    m.case(f)
+}
+
+#[test]
+fn a_write_through_a_writer_parameter_while_a_writer_lent_on_from_it_lives_is_refused() {
+    through_the_writer(true).refused(Why::LendWrite);
+}
+
+#[test]
+fn a_writer_parameter_written_read_and_passed_on_passes() {
+    through_the_writer(false).accepted();
+}
+
+// ---- a lend passed bare -------------------------------------------------------------------
+
+/// `f = function (c: 0 Place, w: Mut(u64, c), r: Ref(u64, c)) -> u64 { _ =
+/// give(c, w); v = read r.deref; v }`, or `0` in place of the read: a writer
+/// passed bare writes the cell its type lends. (Read before the call, `r`
+/// reads a cell `w`, alive, writes.)
+fn writer_passed_bare(broken: bool) -> Case {
+    let mut m = Lw::new();
+    let give = give_of(&mut m);
+    let place = m.place_ty();
+    let c = m.fx.erased("c", place);
+    let (word, at_c) = (m.word(), m.fx.b.abstract_place(0));
+    let writer = m.fx.b.mut_ty(word, at_c);
+    let w = m.fx.many("w", writer);
+    let (word, at_c) = (m.word(), m.fx.b.abstract_place(1));
+    let reader = m.fx.b.ref_ty(word, at_c);
+    let r = m.fx.many("r", reader);
+    let mut blk = Blk::new(&["c", "w", "r"]);
+    give_in(&mut m, &mut blk, give, true);
+    let tail = if broken {
+        let word = m.word();
+        m.read_into(&mut blk, "v", word, Cell::Deref("r"));
+        blk.var(&mut m, "v")
+    } else {
+        m.fx.u64_lit(0)
+    };
+    let body = blk.finish(&mut m, tail);
+    let result = m.word();
+    let f = m.func("f", &[c, w, r], result, body);
+    m.case(f)
+}
+
+#[test]
+fn a_writer_passed_bare_while_a_reader_of_its_cell_lives_is_refused() {
+    writer_passed_bare(true).refused(Why::LendWrite);
+}
+
+#[test]
+fn a_writer_passed_bare_with_no_reader_of_its_cell_used_later_passes() {
+    writer_passed_bare(false).accepted();
+}
+
+/// `look = extern function (c: 0 Place, r: Ref(u64, c)) -> Unit` and `f =
+/// function (c: 0 Place, w: Mut(u64, c), r: Ref(u64, c)) -> Unit { _ =
+/// look(c, r); give(c, w) }`, or with no call of `give`: a reader passed bare
+/// reads the cell its type lends, which `w`, alive, writes. (After the call
+/// of `give`, `r` would be alive where `w` writes the cell.)
+fn reader_passed_bare(broken: bool) -> Case {
+    let mut m = Lw::new();
+    let give = give_of(&mut m);
+    let place = m.place_ty();
+    let c = m.fx.erased("c", place);
+    let (word, at_c) = (m.word(), m.fx.b.abstract_place(0));
+    let reader = m.fx.b.ref_ty(word, at_c);
+    let r = m.fx.many("r", reader);
+    let unit = m.unit();
+    let look = m.extern_fn("look", &[c, r], unit);
+    let place = m.place_ty();
+    let c = m.fx.erased("c", place);
+    let (word, at_c) = (m.word(), m.fx.b.abstract_place(0));
+    let writer = m.fx.b.mut_ty(word, at_c);
+    let w = m.fx.many("w", writer);
+    let (word, at_c) = (m.word(), m.fx.b.abstract_place(1));
+    let reader = m.fx.b.ref_ty(word, at_c);
+    let r = m.fx.many("r", reader);
+    let mut blk = Blk::new(&["c", "w", "r"]);
+    let look_in = |m: &mut Lw, blk: &mut Blk| {
+        let named = blk.var(m, "c");
+        let given = blk.var(m, "r");
+        let given = m.fx.here(given);
+        let call = m.fx.call(look, &[named, given]);
+        let unit = m.unit();
+        blk.bind("_", Written::None, unit, call);
+    };
+    look_in(&mut m, &mut blk);
+    if broken {
+        give_in(&mut m, &mut blk, give, false);
+    }
+    let tail = m.unit_value();
+    let body = blk.finish(&mut m, tail);
+    let result = m.unit();
+    let f = m.func("f", &[c, w, r], result, body);
+    m.case(f)
+}
+
+#[test]
+fn a_reader_passed_bare_while_a_writer_of_its_cell_lives_is_refused() {
+    reader_passed_bare(true).refused(Why::LendRead);
+}
+
+#[test]
+fn a_reader_passed_bare_with_no_writer_of_its_cell_used_later_passes() {
+    reader_passed_bare(false).accepted();
+}
+
+// ---- a body with no memory term -------------------------------------------------------
+
+/// `consume = extern function (b: Ptr(u64)) -> Unit` and `f = function (p:
+/// Ptr(u64), r: Ref(u64, p.deref)) -> Ref(u64, p.deref) { _ = consume(p); r
+/// }`, or `-> Unit` with `unit` as the tail: a body that reads, writes and
+/// lends nothing is walked all the same.
+fn nothing_but_a_free(broken: bool) -> Case {
+    let mut m = Lw::new();
+    let word = m.word();
+    let ptr = m.fx.ptr_of(word);
+    let b = m.fx.many("b", ptr);
+    let unit = m.unit();
+    let consume = m.extern_fn("consume", &[b], unit);
+    let word = m.word();
+    let ptr = m.fx.ptr_of(word);
+    let p = m.fx.many("p", ptr);
+    let word = m.word();
+    let base = m.fx.b.cell(0);
+    let behind = m.fx.b.val_place(base);
+    let reader = m.fx.b.ref_ty(word, behind);
+    let r = m.fx.many("r", reader);
+    let mut blk = Blk::new(&["p", "r"]);
+    consume_of(&mut m, &mut blk, consume, "p");
+    let (tail, result) = if broken {
+        let tail = blk.var(&mut m, "r");
+        let word = m.word();
+        let base = m.fx.b.cell(1);
+        let behind = m.fx.b.val_place(base);
+        (tail, m.fx.b.ref_ty(word, behind))
+    } else {
+        (m.unit_value(), m.unit())
+    };
+    let body = blk.finish(&mut m, tail);
+    let f = m.func("f", &[p, r], result, body);
+    m.case(f)
+}
+
+#[test]
+fn giving_away_an_allocation_a_returned_reader_reads_is_refused_with_no_memory_term() {
+    nothing_but_a_free(true).refused(Why::LendFree);
+}
+
+#[test]
+fn giving_away_an_allocation_no_later_reader_reads_passes() {
+    nothing_but_a_free(false).accepted();
+}
+
+// ---- through a reader held in a field -------------------------------------------------------
+
+/// `f = function (c: 0 Place, s: (r: Ref(u64, c))) -> u64 { write s.r.deref =
+/// 1; 0 }`, or `v = read s.r.deref; v`: a reader is known by the type held
+/// where the place follows it, not by the shape of the place.
+fn write_through_a_field(write: bool) -> Case {
+    let mut m = Lw::new();
+    let place = m.place_ty();
+    let c = m.fx.erased("c", place);
+    let (word, at_c) = (m.word(), m.fx.b.abstract_place(0));
+    let lend = m.fx.b.ref_ty(word, at_c);
+    let field = m.fx.many("r", lend);
+    let tuple = m.fx.b.tuple_ty(&[field]);
+    let s = m.fx.many("s", tuple);
+    let mut blk = Blk::new(&["c", "s"]);
+    let base = m.fx.b.cell(blk.ix("s"));
+    let at = m.fx.b.proj_place(base, 0, "r");
+    let cell = m.fx.b.val_place(at);
+    let tail = if write {
+        let one = m.fx.u64_lit(1);
+        let write = m.fx.b.write(cell, one);
+        let write = m.fx.here(write);
+        let unit = m.unit();
+        blk.bind("_", Written::None, unit, write);
+        m.fx.u64_lit(0)
+    } else {
+        let read = m.fx.b.read(cell);
+        let word = m.word();
+        blk.bind("v", Written::None, word, read);
+        blk.var(&mut m, "v")
+    };
+    let body = blk.finish(&mut m, tail);
+    let result = m.word();
+    let f = m.func("f", &[c, s], result, body);
+    m.case(f)
+}
+
+#[test]
+fn a_write_through_a_reader_held_in_a_field_is_refused() {
+    write_through_a_field(true).refused(Why::LendReader);
+}
+
+#[test]
+fn a_read_through_a_reader_held_in_a_field_passes() {
+    write_through_a_field(false).accepted();
+}
+
+// ---- a read beside a writer in one call ----------------------------------------------------
+
+/// `h = extern function (d: 0 Place, v: u64, w: Mut(u64, d)) -> Unit` and `f
+/// = function (x: u64, y: u64) -> Unit { h(x, read <x or y>, mut x) }`: the
+/// arguments are made in any order, so a read beside a writer of its cell
+/// in one call reads a cell lent to be written.
+fn read_beside_a_writer(broken: bool) -> Case {
+    let mut m = Lw::new();
+    let place = m.place_ty();
+    let d = m.fx.erased("d", place);
+    let word = m.word();
+    let v = m.fx.many("v", word);
+    let (word, at_d) = (m.word(), m.fx.b.abstract_place(1));
+    let writer = m.fx.b.mut_ty(word, at_d);
+    let w = m.fx.many("w", writer);
+    let unit = m.unit();
+    let h = m.extern_fn("h", &[d, v, w], unit);
+    let word = m.word();
+    let x = m.fx.many("x", word);
+    let word = m.word();
+    let y = m.fx.many("y", word);
+    let blk = Blk::new(&["x", "y"]);
+    let cell = Cell::Var("x").make(&mut m, &blk);
+    let named = m.fx.b.place_term(cell);
+    let read = Cell::Var(if broken { "x" } else { "y" }).make(&mut m, &blk);
+    let read = m.fx.b.read(read);
+    let read = m.fx.here(read);
+    let cell = Cell::Var("x").make(&mut m, &blk);
+    let lent = m.fx.b.lend(LendKind::Mut, cell);
+    let body = m.fx.call(h, &[named, read, lent]);
+    let result = m.unit();
+    let f = m.func("f", &[x, y], result, body);
+    m.case(f)
+}
+
+#[test]
+fn a_call_that_reads_a_cell_it_lends_to_a_writer_is_refused() {
+    read_beside_a_writer(true).refused(Why::LendAlias);
+}
+
+#[test]
+fn a_call_that_reads_another_cell_than_the_one_it_lends_to_a_writer_passes() {
+    read_beside_a_writer(false).accepted();
+}
+
+// ---- a lend into the same value, out of its heap cell ----------------------------------------
+
+/// `Held = type { Held(p: u64, r: Ref(u64, p)) }`, `consume = extern
+/// function (q: Ptr(Held)) -> Unit` and `f = function (q: Ptr(Held)) -> u64 {
+/// v = match read q.deref { _ => 0 }; _ = consume(q); v }`, or `v = read
+/// q.deref.p`: the record is built in place in the heap, and a read of it
+/// whole moves it out, where its lend would name the old place.
+fn self_lending_read_out(whole: bool) -> Case {
+    let mut m = Lw::new();
+    let held = m.fx.b.declare_type("Held", &[], &[]);
+    let word = m.word();
+    let first = m.fx.many("p", word);
+    let (word, base) = (m.word(), m.fx.b.cell(0));
+    let lent = m.fx.b.ref_ty(word, base);
+    let second = m.fx.many("r", lent);
+    m.fx.b.declare_ctor(held, "Held", &[first, second], &[]);
+    let ty = m.fx.b.type_con(held);
+    let ptr = m.fx.ptr_of(ty);
+    let taken = m.fx.many("q", ptr);
+    let unit = m.unit();
+    let consume = m.extern_fn("consume", &[taken], unit);
+    let ty = m.fx.b.type_con(held);
+    let ptr = m.fx.ptr_of(ty);
+    let q = m.fx.many("q", ptr);
+    let mut blk = Blk::new(&["q"]);
+    let word = m.word();
+    let value = if whole {
+        let cell = Cell::Deref("q").make(&mut m, &blk);
+        let read = m.fx.b.read(cell);
+        let read = m.fx.here(read);
+        // A catch-all takes nothing apart, so it binds no field.
+        let result = m.word();
+        let zero = m.fx.u64_lit(0);
+        m.fx.b
+            .match_full(read, Some(held), "s", result, &[], Some(zero))
+    } else {
+        let base = m.fx.b.cell(blk.ix("q"));
+        let behind = m.fx.b.val_place(base);
+        let field = m.fx.b.proj_place(behind, 0, "p");
+        m.fx.b.read(field)
+    };
+    blk.bind("v", Written::None, word, value);
+    consume_of(&mut m, &mut blk, consume, "q");
+    let tail = blk.var(&mut m, "v");
+    let body = blk.finish(&mut m, tail);
+    let result = m.word();
+    let f = m.func("f", &[q], result, body);
+    m.case(f)
+}
+
+#[test]
+fn a_record_that_lends_into_itself_read_out_of_its_heap_cell_is_refused() {
+    self_lending_read_out(true).refused(Why::LendScope);
+}
+
+#[test]
+fn a_field_read_out_of_a_record_that_lends_into_itself_passes() {
+    self_lending_read_out(false).accepted();
+}
+
+// ---- a reader in a ghost position -------------------------------------------------------------
+
+/// `(a: u64, b: u64)`.
+fn pair(m: &mut Lw) -> TermId {
+    let word = m.word();
+    let a = m.fx.many("a", word);
+    let word = m.word();
+    let b = m.fx.many("b", word);
+    m.fx.b.tuple_ty(&[a, b])
+}
+
+/// `c: 0 Place, src: 0 Ref((a: u64, b: u64), c)`.
+fn ghost_reader(m: &mut Lw) -> [lus_core::term::Binder; 2] {
+    let place = m.place_ty();
+    let c = m.fx.erased("c", place);
+    let held = pair(m);
+    let at_c = m.fx.b.abstract_place(0);
+    let lent = m.fx.b.ref_ty(held, at_c);
+    let src = m.fx.erased("src", lent);
+    [c, src]
+}
+
+/// `Ends = type (c: 0 Place, src: 0 Ref((a: u64, b: u64), c)) { Ends(first:
+/// Ref(u64, src.deref.a)) }`, `keep = extern function (c: 0 Place, s: 0
+/// Ref((a: u64, b: u64), c), e: Ends(c, s)) -> Unit` and `f = function (t:
+/// (a: u64, b: u64)) -> Unit { e: Ends(t, ref t) = Ends(t, ref t, ref t.a);
+/// write t.<a or b> = 1; keep(t, ref t, e) }`: the reader in the ghost
+/// position locks nothing, the field that runs locks `t.a`.
+fn ghost_reader_argument(field: u32) -> Case {
+    let mut m = Lw::new();
+    let params = ghost_reader(&mut m);
+    let ends = m.fx.b.declare_type("Ends", &params, &[]);
+    let word = m.word();
+    let src = m.fx.b.cell(0);
+    let behind = m.fx.b.val_place(src);
+    let first = m.fx.b.proj_place(behind, 0, "a");
+    let lent = m.fx.b.ref_ty(word, first);
+    let first = m.fx.many("first", lent);
+    let ctor = m.fx.b.declare_ctor(ends, "Ends", &[first], &[]);
+    let [c, s] = ghost_reader(&mut m);
+    let (at_c, at_s) = (m.fx.var(1), m.fx.var(0));
+    let ty = m.fx.type_app(ends, &[at_c, at_s]);
+    let e = m.fx.many("e", ty);
+    let unit = m.unit();
+    let keep = m.extern_fn("keep", &[c, s, e], unit);
+
+    let held = pair(&mut m);
+    let t = m.fx.many("t", held);
+    let mut blk = Blk::new(&["t"]);
+    let ghosts = |m: &mut Lw, blk: &Blk| {
+        let cell = Cell::Var("t").make(m, blk);
+        let named = m.fx.b.place_term(cell);
+        let cell = Cell::Var("t").make(m, blk);
+        let lent = m.fx.b.lend(LendKind::Ref, cell);
+        [named, lent]
+    };
+    let [named, lent] = ghosts(&mut m, &blk);
+    let ty = m.fx.type_app(ends, &[named, lent]);
+    let [named, lent] = ghosts(&mut m, &blk);
+    let cell = Cell::Field("t", 0).make(&mut m, &blk);
+    let first = m.fx.b.lend(LendKind::Ref, cell);
+    let value = m.fx.ctor_app(ctor, &[named, lent, first]);
+    blk.bind("e", Written::None, ty, value);
+    let one = m.fx.u64_lit(1);
+    blk.at_fault(true);
+    m.write_to(&mut blk, Cell::Field("t", field), one);
+    blk.at_fault(false);
+    let [named, lent] = ghosts(&mut m, &blk);
+    let given = blk.var(&mut m, "e");
+    let tail = m.fx.call(keep, &[named, lent, given]);
+    let body = blk.finish(&mut m, tail);
+    let result = m.unit();
+    let f = m.func("f", &[t], result, body);
+    m.case(f)
+}
+
+#[test]
+fn a_write_of_the_cell_a_runtime_field_of_a_live_record_lends_is_refused() {
+    ghost_reader_argument(0).refused(Why::LendWrite);
+}
+
+#[test]
+fn a_reader_given_as_a_ghost_argument_of_a_type_locks_nothing() {
+    ghost_reader_argument(1).accepted();
+}
+
+// ---- a match of places inside a match of places -----------------------------------------------
+
+/// `match b { yes => <yes>, no => <no> }` on the variable `b` at index `at`,
+/// of type `Place`, each branch given its hypothesis `Eq(Bool, b, <ctor>)`;
+/// each body stands under one more binder, the hypothesis.
+fn choice(m: &mut Lw, at: u32, yes: TermId, no: TermId) -> TermId {
+    let boolean = m.fx.boolean;
+    let (yes_ctor, no_ctor) = (m.fx.yes, m.fx.no);
+    let scrutinee = m.fx.var(at);
+    let place = m.place_ty();
+    let mut matched =
+        m.fx.b
+            .match_on(scrutinee, boolean, place, &[(yes_ctor, yes), (no_ctor, no)]);
+    for (number, ctor) in [yes_ctor, no_ctor].into_iter().enumerate() {
+        let boolean_ty = m.fx.b.type_con(boolean);
+        let at_b = m.fx.var(at);
+        let taken = m.fx.ctor(ctor);
+        let own = m.fx.eq_of(boolean_ty, at_b, taken);
+        let own = m.fx.erased("same", own);
+        matched = m.fx.b.with_hypotheses(matched, number, &[own]);
+    }
+    matched
+}
+
+/// `Ref(u64, match b { yes => match b { yes => x, no => y }, no => z })`,
+/// under `[b, x, y, z]`.
+fn reader_of_a_nested_choice(m: &mut Lw) -> TermId {
+    // The inner branches stand under [b, x, y, z, same, same].
+    let x = m.fx.b.cell(4);
+    let y = m.fx.b.cell(3);
+    let (x, y) = (m.fx.b.place_term(x), m.fx.b.place_term(y));
+    let inner = choice(m, 4, x, y);
+    // The outer branch `no` stands under [b, x, y, z, same].
+    let z = m.fx.b.cell(1);
+    let z = m.fx.b.place_term(z);
+    let outer = choice(m, 3, inner, z);
+    let named = m.fx.b.place(lus_core::term::Place::Term(outer));
+    let word = m.word();
+    m.fx.b.ref_ty(word, named)
+}
+
+/// `g = extern function (b: Bool, x: u64, y: u64, z: u64) -> Ref(u64, match b
+/// { yes => match b { yes => x, no => y }, no => z })` and `f = function
+/// (flag: Bool, a: u64, c: u64, d: u64) -> u64 { r = g(flag, a, c, d);
+/// <write>; v = read r.deref; v }`: the reader cites every cell the inner
+/// `match` may name too.
+fn write_under_a_nested_choice(written: Option<&'static str>) -> Case {
+    let mut m = Lw::new();
+    let mut params = Vec::new();
+    let boolean = m.fx.b.type_con(m.fx.boolean);
+    params.push(m.fx.many("b", boolean));
+    for name in ["x", "y", "z"] {
+        let word = m.word();
+        params.push(m.fx.many(name, word));
+    }
+    let chosen = reader_of_a_nested_choice(&mut m);
+    let g = m.extern_fn("g", &params, chosen);
+    let mut params = Vec::new();
+    let boolean = m.fx.b.type_con(m.fx.boolean);
+    params.push(m.fx.many("flag", boolean));
+    for name in ["a", "c", "d"] {
+        let word = m.word();
+        params.push(m.fx.many(name, word));
+    }
+    let mut blk = Blk::new(&["flag", "a", "c", "d"]);
+    let ty = reader_of_a_nested_choice(&mut m);
+    let args = [
+        blk.var(&mut m, "flag"),
+        blk.var(&mut m, "a"),
+        blk.var(&mut m, "c"),
+        blk.var(&mut m, "d"),
+    ];
+    let call = m.fx.call(g, &args);
+    blk.bind("r", Written::None, ty, call);
+    if let Some(cell) = written {
+        let five = m.fx.u64_lit(5);
+        blk.at_fault(true);
+        m.write_to(&mut blk, Cell::Var(cell), five);
+        blk.at_fault(false);
+    }
+    let word = m.word();
+    m.read_into(&mut blk, "v", word, Cell::Deref("r"));
+    let tail = blk.var(&mut m, "v");
+    let body = blk.finish(&mut m, tail);
+    let result = m.word();
+    let f = m.func("f", &params, result, body);
+    m.case(f)
+}
+
+#[test]
+fn a_write_to_a_cell_a_nested_branch_of_a_live_reader_names_is_refused() {
+    write_under_a_nested_choice(Some("a")).refused(Why::LendWrite);
+    write_under_a_nested_choice(Some("c")).refused(Why::LendWrite);
+    write_under_a_nested_choice(Some("d")).refused(Why::LendWrite);
+}
+
+#[test]
+fn a_reader_of_a_cell_a_nested_match_chooses_passes_when_nothing_writes() {
+    write_under_a_nested_choice(None).accepted();
+}

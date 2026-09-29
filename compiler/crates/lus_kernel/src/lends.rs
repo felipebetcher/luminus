@@ -302,12 +302,11 @@ impl Collector<'_> {
                 }
             }
             ValueKind::Global(_, spine) => self.spine(kernel, spine, budget)?,
-            ValueKind::TypeCon(id, args) => {
-                for arg in args {
-                    self.value(kernel, arg, None, budget)?;
-                }
-                self.fields(kernel, *id, args, at, budget)?;
-            }
+            // The arguments of a type former are erased: a reader given as
+            // one locks nothing, and what the runtime fields hold under them
+            // is what a value of the type cites (`lang.md` 2.10, "A type that
+            // holds a lend").
+            ValueKind::TypeCon(id, args) => self.fields(kernel, *id, args, at, budget)?,
             ValueKind::Ctor(_, args) | ValueKind::Tuple(args) => {
                 for arg in args {
                     self.value(kernel, arg, None, budget)?;
@@ -1061,6 +1060,44 @@ impl<'k, 'a> Walk<'k, 'a> {
         if kind == Kind::Move && frees {
             self.free_behind(scope, live, check, place, ty, Some(lvl), at)?;
         }
+        self.use_lend(scope, live, check, lvl, ty, at)
+    }
+
+    /// A lend used whole, passed on bare or bound again, reads the cells its
+    /// type cites, and writes those it cites as a writer: the callee or the
+    /// value built with it uses them for as long as it runs or lives
+    /// (`lang.md` 4.6, "Passing a lend on"). What goes through the lend is
+    /// its own.
+    fn use_lend(
+        &mut self,
+        scope: &Scope,
+        live: &Live,
+        check: bool,
+        lvl: Lvl,
+        ty: &Value,
+        at: Origin,
+    ) -> Result<(), Refusal> {
+        if !check
+            || !matches!(
+                whnf(self.kernel, ty)?.kind(),
+                ValueKind::Ref(..) | ValueKind::Mut(..)
+            )
+        {
+            return Ok(());
+        }
+        for cite in self.cites_of_type(scope, ty, None, at)? {
+            let kind = if cite.writer { Kind::Write } else { Kind::Read };
+            self.access(
+                scope,
+                live,
+                &Access {
+                    place: cite.place,
+                    kind,
+                    via: Some(lvl),
+                    at,
+                },
+            )?;
+        }
         Ok(())
     }
 
@@ -1286,6 +1323,14 @@ impl<'k, 'a> Walk<'k, 'a> {
                     };
                     if check && kind == Kind::Move {
                         self.not_through_reader(scope, cell, at)?;
+                    }
+                    // The value read stands in no cell once it is out, so a
+                    // field of it that lends an earlier field held inline would
+                    // point at the cell it came from: a record that lends into
+                    // itself is built in place in the heap and never moved
+                    // (`lang.md` 4.6, "A lend into the same value").
+                    if check {
+                        self.cites_of_type(scope, &ty, None, at)?;
                     }
                     self.touch(
                         scope,
