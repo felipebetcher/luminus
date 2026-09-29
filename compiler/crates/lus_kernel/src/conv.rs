@@ -362,7 +362,9 @@ fn cells(
     }
 }
 
-/// Two stuck operations on cells: the same operation on the same cell.
+/// Two stuck operations on cells: the same operation on the same cell, and a
+/// `Val` or a read at the same time, under the same twin or both under none
+/// (`lang.md` 2.10).
 fn heads(
     kernel: &mut Kernel,
     depth: Lvl,
@@ -374,7 +376,9 @@ fn heads(
         (MemoryHead::Val(p), MemoryHead::Val(q)) | (MemoryHead::Read(p), MemoryHead::Read(q)) => {
             cells(kernel, depth, p, q, mode)
         }
-        (MemoryHead::Write(p, a), MemoryHead::Write(q, b)) => {
+        (MemoryHead::ValAt(p, a), MemoryHead::ValAt(q, b))
+        | (MemoryHead::ReadAt(p, a), MemoryHead::ReadAt(q, b))
+        | (MemoryHead::Write(p, a), MemoryHead::Write(q, b)) => {
             let at = cells(kernel, depth, p, q, mode)?;
             if at != Answer::Equal {
                 return Ok(at);

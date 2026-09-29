@@ -8,17 +8,18 @@
 //! `.deref` of a lend is the place its type names, so a place is read by the
 //! type of the variable that holds the lend and never by its value.
 
-use lus_core::ids::{Origin, PlaceId, TermId};
+use lus_core::ids::{Lvl, Origin, PlaceId, TermId, TypeConId};
 use std::rc::Rc;
 
 use lus_core::term::{LendKind, Place, SortClass, Term, Written};
 
 use crate::class::{self, Class4};
 use crate::conv::conv;
+use crate::eval::whnf;
 use crate::eval::{binder_type, binders, enter, eval, eval_place_node, leave};
-use crate::eval::{fresh, whnf};
+use crate::matching::mentions;
 use crate::typing::{Closedness, Context, Local, check, is_type, type_of};
-use crate::value::{Elim, Env, MemoryHead, PlaceValue, Value, ValueKind, same_index};
+use crate::value::{Elim, Env, MemoryHead, PlaceValue, Telescope, Value, ValueKind, same_index};
 use crate::{Kernel, Refusal, Why};
 
 /// What a place stands for, by its type.
@@ -291,10 +292,26 @@ fn in_bounds(
         vec![Elim::App(vec![index.clone(), len.clone()])],
     ));
     if has_proof(kernel, cx, &fact)? {
-        Ok(())
-    } else {
-        Err(kernel.refuse(at, Why::Cell))
+        return Ok(());
     }
+    // A proof of `Lt(nat(i), m)` with `m` decided equal to the length bounds
+    // the index as well (`lang.md` 3.1).
+    let types: Vec<Value> = cx.locals().map(|local| local.ty.clone()).collect();
+    for ty in types {
+        let ValueKind::Global(id, spine) = ty.kind() else {
+            continue;
+        };
+        let (true, [Elim::App(args)]) = (*id == lt, spine.as_slice()) else {
+            continue;
+        };
+        let [below, bound] = args.as_slice() else {
+            continue;
+        };
+        if conv(kernel, cx.depth(), below, index)? && length_decided(kernel, cx, bound, len)? {
+            return Ok(());
+        }
+    }
+    Err(kernel.refuse(at, Why::Cell))
 }
 
 /// The type of the cell that a pointer or a lend of type `ty` points to: what
@@ -643,9 +660,91 @@ pub(crate) fn push_binder(
     if matches!(key.root(), PlaceValue::Static) {
         return Err(kernel.refuse(at, Why::Cell));
     }
+    // Nor is a cell behind a `Ptr` into static memory: hardware may change
+    // it with no write, and no fact is read from it (`lang.md` 2.10).
+    if let Some((_, true)) = walk_key(kernel, cx, &key, at)? {
+        return Err(kernel.refuse(at, Why::Cell));
+    }
     twin_layout(kernel, cx, &held, &local.ty, at)?;
     check_twin_key(kernel, cx, &key, at)?;
     Ok(cx.push_twin_as(local, key, closedness))
+}
+
+/// The type of the content of the cell at `key`, and whether the path to it
+/// goes through a `Ptr` into static memory. The key is resolved, so each of
+/// its `.deref` steps is through a pointer or a lend of a variable. `None`
+/// when a step names no cell of a known type: an identity, or a place a
+/// stuck term computes.
+fn walk_key(
+    kernel: &mut Kernel,
+    cx: &Context,
+    key: &PlaceValue,
+    at: Origin,
+) -> Result<Option<(Value, bool)>, Refusal> {
+    enter(kernel, at)?;
+    let found = walk_key_step(kernel, cx, key, at);
+    leave(kernel);
+    found
+}
+
+fn walk_key_step(
+    kernel: &mut Kernel,
+    cx: &Context,
+    key: &PlaceValue,
+    at: Origin,
+) -> Result<Option<(Value, bool)>, Refusal> {
+    let (declared, through) = match key {
+        PlaceValue::Cell(lvl) => match cx.at_level(*lvl) {
+            Some(local) => (local.ty.clone(), false),
+            None => return Ok(None),
+        },
+        PlaceValue::Proj(inner, field) => {
+            let Some((ty, through)) = walk_key(kernel, cx, inner, at)? else {
+                return Ok(None);
+            };
+            (field_type(kernel, &ty, inner, *field, at)?, through)
+        }
+        PlaceValue::Index(inner, _) => {
+            let Some((ty, through)) = walk_key(kernel, cx, inner, at)? else {
+                return Ok(None);
+            };
+            let array = whnf(kernel, &ty)?;
+            let ValueKind::Array(elem, _) = array.kind() else {
+                return Ok(None);
+            };
+            (elem.clone(), through)
+        }
+        PlaceValue::Val(inner) => {
+            let Some((ty, through)) = walk_key(kernel, cx, inner, at)? else {
+                return Ok(None);
+            };
+            let fixed = into_static(kernel, &ty)?;
+            (pointee(kernel, &ty, at)?, through || fixed)
+        }
+        PlaceValue::Abstract(_) | PlaceValue::Term(_) | PlaceValue::Static => return Ok(None),
+    };
+    Ok(Some((follow(kernel, cx, key, declared, at)?, through)))
+}
+
+/// True when `ty` is `Ptr(T, static)`: a pointer into static memory or a
+/// device register (`lang.md` 2.10).
+fn into_static(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
+    let builtins = *kernel.signature.builtins();
+    let (Some(ptr), Some(region)) = (builtins.ptr, builtins.static_region) else {
+        return Ok(false);
+    };
+    let ty = whnf(kernel, ty)?;
+    let ValueKind::Global(id, spine) = ty.kind() else {
+        return Ok(false);
+    };
+    let (true, [Elim::App(args)]) = (*id == ptr, spine.as_slice()) else {
+        return Ok(false);
+    };
+    let Some(named) = args.get(1) else {
+        return Ok(false);
+    };
+    let named = whnf(kernel, named)?;
+    Ok(matches!(named.kind(), ValueKind::Global(id, spine) if *id == region && spine.is_empty()))
 }
 
 /// The local with its type in weak head normal form when that form is a
@@ -862,22 +961,35 @@ fn layout_step(
             if one != other {
                 return Ok(false);
             }
-            // Only the parameters that are types, or families of types,
-            // decide the layout: the other parameters and every index are
-            // erased.
+            // Only the parameters the layout depends on decide it: a type
+            // by its layout, and a value, such as a length, decided equal.
+            // The other parameters and every index are erased.
             let Some(decl) = kernel.signature.type_con(*one) else {
                 return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
             };
-            let Some(params) = store.telescope(decl.params) else {
+            let own = decl.params;
+            let Some(params) = store.telescope(own) else {
                 return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
             };
             let params = params.to_vec();
+            let relevant = layout_params(kernel, *one, &mut Vec::new())?;
+            let telescope = Telescope::of_term(Env::new(), own);
             for (at, binder) in params.iter().enumerate() {
                 let (Some(x), Some(y)) = (a.get(at), b.get(at)) else {
                     return Ok(false);
                 };
-                let is_type = ends_in_sort(kernel, binder.ty);
-                if is_type && !layout(kernel, cx, x, y, behind_ptr)? {
+                if !relevant.get(at).copied().unwrap_or(true) {
+                    continue;
+                }
+                let same = if ends_in_sort(kernel, binder.ty) {
+                    layout(kernel, cx, x, y, behind_ptr)?
+                } else if behind_ptr {
+                    true
+                } else {
+                    let ty = binder_type(kernel, &telescope, binder, a.get(..at).unwrap_or(&[]))?;
+                    decided_equal(kernel, cx, &ty, x, y)?
+                };
+                if !same {
                     return Ok(false);
                 }
             }
@@ -888,24 +1000,13 @@ fn layout_step(
             // compared once the erased ones are removed on each side. A
             // binder stands for the same variable on both sides only where
             // it has the same position in both.
-            let first = binders(kernel, one, Origin::CHECKER)?;
-            let second = binders(kernel, other, Origin::CHECKER)?;
-            let kept = |list: &[lus_core::term::Binder]| -> Vec<(usize, lus_core::term::Binder)> {
-                list.iter()
-                    .enumerate()
-                    .filter(|(_, binder)| binder.written != Written::Ghost)
-                    .map(|(at, binder)| (at, *binder))
-                    .collect()
-            };
-            let (left_kept, right_kept) = (kept(&first), kept(&second));
+            let left_kept = runtime_fields(kernel, cx, one)?;
+            let right_kept = runtime_fields(kernel, cx, other)?;
             if left_kept.len() != right_kept.len() {
                 return Ok(false);
             }
-            let vars = fresh(cx.depth(), first.len().max(second.len()));
-            for ((at_x, x), (at_y, y)) in left_kept.iter().zip(&right_kept) {
-                let a = binder_type(kernel, one, x, vars.get(..*at_x).unwrap_or(&[]))?;
-                let b = binder_type(kernel, other, y, vars.get(..*at_y).unwrap_or(&[]))?;
-                if !layout(kernel, cx, &a, &b, behind_ptr)? {
+            for (a, b) in left_kept.iter().zip(&right_kept) {
+                if !layout(kernel, cx, a, b, behind_ptr)? {
                     return Ok(false);
                 }
             }
@@ -913,6 +1014,176 @@ fn layout_step(
         }
         (ValueKind::Sort(..), ValueKind::Sort(..)) => Ok(true),
         _ => conv(kernel, cx.depth(), &left, &right),
+    }
+}
+
+/// The types of the fields of a tuple type that have a layout, in order: a
+/// field is erased when it is written `0` or its type is of class `0`
+/// (`lang.md` 2.12, 4.6). Each binder is the variable of its position, below
+/// `cx`, so that two tuple types read field by field name the same variable
+/// for a binder at the same position.
+fn runtime_fields(
+    kernel: &mut Kernel,
+    cx: &Context,
+    telescope: &Telescope,
+) -> Result<Vec<Value>, Refusal> {
+    let list = binders(kernel, telescope, Origin::CHECKER)?;
+    let (inner, _) = class::open_binders(kernel, cx, telescope)?;
+    let mut kept = Vec::new();
+    for (at, binder) in list.iter().enumerate() {
+        let lvl = Lvl(cx
+            .depth()
+            .0
+            .saturating_add(u32::try_from(at).unwrap_or(u32::MAX)));
+        let Some(ty) = inner.at_level(lvl).map(|local| local.ty.clone()) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        if binder.written == Written::Ghost || class::class_of(kernel, &inner, &ty)? == Class4::Zero
+        {
+            continue;
+        }
+        kept.push(ty);
+    }
+    Ok(kept)
+}
+
+/// Which parameters of the type `id` its layout depends on, by position: a
+/// parameter that occurs in the type of a runtime field of a constructor
+/// outside a `Ptr`, directly or as an argument that another type's layout
+/// depends on (`lang.md` 4.6, "Layout"). A type met again inside its own
+/// fields, in `in_progress`, depends on all of its parameters.
+fn layout_params(
+    kernel: &mut Kernel,
+    id: TypeConId,
+    in_progress: &mut Vec<TypeConId>,
+) -> Result<Vec<bool>, Refusal> {
+    let Some(decl) = kernel.signature.type_con(id) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let (params, ctors) = (decl.params, decl.ctors.clone());
+    let Some(count) = kernel.store.telescope(params).map(<[_]>::len) else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    if in_progress.contains(&id) {
+        return Ok(vec![true; count]);
+    }
+    in_progress.push(id);
+    let mut relevant = vec![false; count];
+    for ctor in ctors {
+        let Some(fields) = kernel.signature.ctor(ctor).map(|decl| decl.fields) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let telescope = Telescope {
+            env: Env::new(),
+            id: params,
+            rest: Some(fields),
+            implicit_first: true,
+        };
+        // The parameters are the variables of the first levels, and the
+        // fields those after them.
+        for ty in runtime_fields(kernel, &Context::new(), &telescope)? {
+            let mut walk = Relevant {
+                count,
+                relevant: &mut relevant,
+                in_progress,
+            };
+            walk.in_layout(kernel, &Context::new(), &ty)?;
+        }
+    }
+    in_progress.pop();
+    Ok(relevant)
+}
+
+/// The walk of [`layout_params`] over the type of one field.
+struct Relevant<'a> {
+    /// How many parameters there are: the variables below it.
+    count: usize,
+    /// For each parameter, whether the layout depends on it so far.
+    relevant: &'a mut Vec<bool>,
+    /// The types whose parameters are being found.
+    in_progress: &'a mut Vec<TypeConId>,
+}
+
+impl Relevant<'_> {
+    /// Marks the parameters that the layout of the type `ty` depends on.
+    fn in_layout(&mut self, kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<(), Refusal> {
+        enter(kernel, Origin::CHECKER)?;
+        let done = self.in_layout_step(kernel, cx, ty);
+        leave(kernel);
+        done
+    }
+
+    fn in_layout_step(
+        &mut self,
+        kernel: &mut Kernel,
+        cx: &Context,
+        ty: &Value,
+    ) -> Result<(), Refusal> {
+        let ty = whnf(kernel, ty)?;
+        let ptr = kernel.signature.builtins().ptr;
+        match ty.kind() {
+            ValueKind::Array(elem, len) => {
+                self.in_layout(kernel, cx, elem)?;
+                self.anywhere(len);
+                Ok(())
+            }
+            // A pointer and a lend are one word whatever they point to, a
+            // function is a code address, and a sort has no bits.
+            ValueKind::Global(id, _) if Some(*id) == ptr => Ok(()),
+            ValueKind::Ref(..) | ValueKind::Mut(..) | ValueKind::Pi(..) | ValueKind::Sort(..) => {
+                Ok(())
+            }
+            ValueKind::Var(lvl, spine) if spine.is_empty() => {
+                if let Some(slot) = self.relevant.get_mut(lvl.0 as usize) {
+                    *slot = true;
+                }
+                Ok(())
+            }
+            ValueKind::TypeCon(other, args) => {
+                let Some(decl) = kernel.signature.type_con(*other) else {
+                    return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+                };
+                let Some(params) = kernel.store.telescope(decl.params).map(<[_]>::to_vec) else {
+                    return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+                };
+                let inner = layout_params(kernel, *other, self.in_progress)?;
+                for ((binder, arg), used) in params.iter().zip(args).zip(inner) {
+                    if !used {
+                        continue;
+                    }
+                    if ends_in_sort(kernel, binder.ty) {
+                        self.in_layout(kernel, cx, arg)?;
+                    } else {
+                        self.anywhere(arg);
+                    }
+                }
+                Ok(())
+            }
+            ValueKind::TupleTy(telescope, _) => {
+                for field in runtime_fields(kernel, cx, telescope)? {
+                    self.in_layout(kernel, cx, &field)?;
+                }
+                Ok(())
+            }
+            // Anything else the layout may depend on as a whole.
+            _ => {
+                self.anywhere(&ty);
+                Ok(())
+            }
+        }
+    }
+
+    /// Marks every parameter that occurs in `value`.
+    fn anywhere(&mut self, value: &Value) {
+        for at in 0..self.count {
+            let lvl = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
+            if let Some(slot) = self.relevant.get_mut(at)
+                && !*slot
+                && mentions(value, lvl)
+            {
+                *slot = true;
+            }
+        }
     }
 }
 
@@ -941,21 +1212,32 @@ fn length_decided(
     n: &Value,
     m: &Value,
 ) -> Result<bool, Refusal> {
+    let Some(nat) = kernel.signature.builtins().nat else {
+        return Ok(false);
+    };
+    let nat = Value::new(ValueKind::TypeCon(nat, Vec::new()));
+    decided_equal(kernel, cx, &nat, n, m)
+}
+
+/// True when two values of the type `ty` are decided equal: they convert, or
+/// a proof of `Eq(ty, n, m)` either way round is in scope (`lang.md` 3.1).
+fn decided_equal(
+    kernel: &mut Kernel,
+    cx: &Context,
+    ty: &Value,
+    n: &Value,
+    m: &Value,
+) -> Result<bool, Refusal> {
     if conv(kernel, cx.depth(), n, m)? {
         return Ok(true);
     }
-    let builtins = *kernel.signature.builtins();
-    let (Some(nat), Some(eq)) = (builtins.nat, builtins.eq) else {
+    let Some(eq) = kernel.signature.builtins().eq else {
         return Ok(false);
     };
     for (left, right) in [(n, m), (m, n)] {
         let same = Value::new(ValueKind::TypeCon(
             eq,
-            vec![
-                Value::new(ValueKind::TypeCon(nat, Vec::new())),
-                left.clone(),
-                right.clone(),
-            ],
+            vec![ty.clone(), left.clone(), right.clone()],
         ));
         if has_proof(kernel, cx, &same)? {
             return Ok(true);

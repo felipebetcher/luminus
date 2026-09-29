@@ -918,7 +918,18 @@ impl<'k, 'a> Walk<'k, 'a> {
                 }
                 Ok(flow)
             }
-            Term::Repeat(_, item, _) => self.count(scope, item, scale),
+            // `[e; n]` at runtime stores the one value of `e` in `n` cells:
+            // an item of class `1` is used `n` times, whatever `n`, and `0`
+            // or more than one use of it is refused (`lang.md` 2.10, 1.1).
+            Term::Repeat(elem, item, _) => {
+                if scale != Class::Zero {
+                    let ty = eval(self.kernel, scope.typing.env(), elem)?;
+                    if class::class_of(self.kernel, &scope.typing, &ty)?.counted() == Class::One {
+                        return Err(self.refuse(at, Why::Marks));
+                    }
+                }
+                self.count(scope, item, scale)
+            }
             // The checker computes the term of a `const` and it never runs:
             // it counts `0`, and what runs is the value form (`lang.md`
             // 2.15).

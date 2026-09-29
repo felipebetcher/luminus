@@ -1232,7 +1232,10 @@ fn runtime_parts(
 
 /// A tuple: its type term is a type whose normal form is a tuple type of as
 /// many binders as there are fields, and each field checks against its
-/// binder's type with the earlier fields in it.
+/// binder's type with the earlier fields in it. An earlier field that is a
+/// local stands for that local's cell as well as its value, so `(q, ref
+/// q.deref)` is a `(p: Ptr(u64), r: Ref(u64, p.deref))` (`lang.md` 2.10,
+/// 4.6).
 fn tuple_type(
     kernel: &mut Kernel,
     cx: &Context,
@@ -1251,12 +1254,22 @@ fn tuple_type(
     if list.len() != fields.len() {
         return Err(kernel.refuse(at, Why::Malformed));
     }
-    let mut values = Vec::with_capacity(fields.len());
+    let mut env = telescope.env.clone();
     for (binder, &field) in list.iter().zip(fields) {
-        let expected = binder_type(kernel, telescope, binder, &values)?;
+        let expected = eval(kernel, &env, binder.ty)?;
         let class = class::counting(kernel, cx, binder.written, &expected)?;
         check(kernel, &cx.under(class), field, &expected)?;
-        values.push(eval(kernel, cx.env(), field)?);
+        let value = eval(kernel, cx.env(), field)?;
+        let local = match store.term(field) {
+            Some(Term::Var(ix)) if binder.twin_of.is_none() => {
+                Lvl::of_index(Lvl(cx.env().len()), ix)
+            }
+            _ => None,
+        };
+        env = match local {
+            Some(local) => env.push_cell_of(value, local),
+            None => eval::bind(kernel, &env, value, binder.twin_of, at)?,
+        };
     }
     Ok(tuple_ty)
 }

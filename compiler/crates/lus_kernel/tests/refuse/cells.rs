@@ -1808,3 +1808,609 @@ fn a_twin_of_static_data_is_refused() {
 fn a_twin_of_a_pointee_passes() {
     twin_behind(false).accepted();
 }
+
+// ---- the time of a read ------------------------------------------------------------------
+
+/// `refl(ty, v)`: the proof of `Eq(ty, v, v)`.
+fn refl_of(m: &mut Mem, ty: TermId, v: TermId) -> TermId {
+    let Some(eq) = m.fx.b.signature.builtins().eq else {
+        panic!("the world has Eq");
+    };
+    let Some(refl) =
+        m.fx.b
+            .signature
+            .type_con(eq)
+            .and_then(|d| d.ctors.first().copied())
+    else {
+        panic!("Eq has refl");
+    };
+    m.fx.ctor_app(refl, &[ty, v])
+}
+
+/// The place `ix.deref`, as a twin keys it.
+fn deref_key(m: &mut Mem, ix: u32) -> Place {
+    let pointer = m.fx.b.cell(ix);
+    let key = m.fx.b.val_place(pointer);
+    match m.fx.b.store.place(key) {
+        Some(key) => key,
+        None => panic!("the place is in the store"),
+    }
+}
+
+/// An extern `unk: Content(u64)`: a content nothing is known of.
+fn unknown_content(m: &mut Mem) -> GlobalId {
+    let word = m.word();
+    let content = m.content_of(word);
+    m.fx.declare("unk", content, None, GlobalKind::Extern, false)
+}
+
+/// `f = function (p: Ptr(u64), t1: 0 Content(u64)) -> Ptr(u64)` with `t1`
+/// the twin of `p.deref`: `a = read p.deref`, then, when `written`, a new
+/// twin of `p.deref` bound to a content nothing is known of, then
+/// `b = read p.deref` and `z: 0 Eq(u64, a, b) = refl(a)`.
+fn two_reads(written: bool) -> Case {
+    let mut m = Mem::new();
+    let unk = unknown_content(&mut m);
+    let word = m.word();
+    let held = m.fx.ptr_of(word);
+    let p = m.fx.many("p", held);
+    let word = m.word();
+    let content = m.content_of(word);
+    let key = deref_key(&mut m, 0);
+    let t1 = m.fx.b.twin("t1", content, key);
+    // What is bound between `a` and `b`: the new twin when written.
+    let after = u32::from(written);
+    // Under `[p, t1, a, (t2), b, z]`.
+    let back = m.fx.var(after + 4);
+    // Under `[p, t1, a, (t2), b]`.
+    let word = m.word();
+    let (a, b) = (m.fx.var(after + 1), m.fx.var(0));
+    let z_ty = m.fx.eq_of(word, a, b);
+    let word = m.word();
+    let a = m.fx.var(after + 1);
+    let proof = refl_of(&mut m, word, a);
+    let proof = m.fx.here(proof);
+    let body = m.fx.binding("z", Written::Ghost, z_ty, proof, back);
+    // Under `[p, t1, a, (t2)]`.
+    let pointer = m.fx.b.cell(after + 2);
+    let place = m.fx.b.val_place(pointer);
+    let read = m.fx.b.read(place);
+    let read = m.fx.here(read);
+    let word = m.word();
+    let mut body = m.fx.binding("b", Written::None, word, read, body);
+    if written {
+        // Under `[p, t1, a]`.
+        let key = deref_key(&mut m, 2);
+        let word = m.word();
+        let content = m.content_of(word);
+        let unknown = m.fx.b.global(unk);
+        body = m.fx.b.twin_let(key, content, unknown, body);
+        body = m.fx.here(body);
+    }
+    // Under `[p, t1]`.
+    let pointer = m.fx.b.cell(1);
+    let place = m.fx.b.val_place(pointer);
+    let read = m.fx.b.read(place);
+    let read = m.fx.here(read);
+    let word = m.word();
+    let body = m.fx.binding("a", Written::None, word, read, body);
+    let word = m.word();
+    let result = m.fx.ptr_of(word);
+    let f = m.func("f", &[p, t1], result, body, false);
+    m.case(f)
+}
+
+#[test]
+fn two_reads_of_a_cell_with_a_write_between_are_not_one_value() {
+    two_reads(true).refused_in(Why::Mismatch);
+}
+
+#[test]
+fn two_reads_of_a_cell_under_one_twin_are_one_value() {
+    two_reads(false).accepted();
+}
+
+/// `f = function (p: Ptr(u64), t1: 0 Content(u64), h: 0 Eq(u64, read
+/// p.deref, 0)) -> Ptr(u64)` with `t1` the twin of `p.deref`: when
+/// `written`, a new twin of `p.deref` bound to a content nothing is known
+/// of, then `b = read p.deref` and `z: 0 Eq(u64, b, 0) = h`.
+fn fact_of_a_read(written: bool) -> Case {
+    let mut m = Mem::new();
+    let unk = unknown_content(&mut m);
+    let word = m.word();
+    let held = m.fx.ptr_of(word);
+    let p = m.fx.many("p", held);
+    let word = m.word();
+    let content = m.content_of(word);
+    let key = deref_key(&mut m, 0);
+    let t1 = m.fx.b.twin("t1", content, key);
+    // Under `[p, t1]`.
+    let pointer = m.fx.b.cell(1);
+    let place = m.fx.b.val_place(pointer);
+    let read = m.fx.b.read(place);
+    let word = m.word();
+    let zero = m.fx.u64_lit(0);
+    let h_ty = m.fx.eq_of(word, read, zero);
+    let h = m.fx.erased("h", h_ty);
+    let after = u32::from(written);
+    // Under `[p, t1, h, (t2), b, z]`.
+    let back = m.fx.var(after + 4);
+    // Under `[p, t1, h, (t2), b]`.
+    let word = m.word();
+    let (b, zero) = (m.fx.var(0), m.fx.u64_lit(0));
+    let z_ty = m.fx.eq_of(word, b, zero);
+    let proof = m.fx.var(after + 1);
+    let proof = m.fx.here(proof);
+    let body = m.fx.binding("z", Written::Ghost, z_ty, proof, back);
+    // Under `[p, t1, h, (t2)]`.
+    let pointer = m.fx.b.cell(after + 2);
+    let place = m.fx.b.val_place(pointer);
+    let read = m.fx.b.read(place);
+    let read = m.fx.here(read);
+    let word = m.word();
+    let mut body = m.fx.binding("b", Written::None, word, read, body);
+    if written {
+        // Under `[p, t1, h]`.
+        let key = deref_key(&mut m, 2);
+        let word = m.word();
+        let content = m.content_of(word);
+        let unknown = m.fx.b.global(unk);
+        body = m.fx.b.twin_let(key, content, unknown, body);
+        body = m.fx.here(body);
+    }
+    let word = m.word();
+    let result = m.fx.ptr_of(word);
+    let f = m.func("f", &[p, t1, h], result, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_fact_of_a_read_does_not_hold_past_a_write() {
+    fact_of_a_read(true).refused_in(Why::Mismatch);
+}
+
+#[test]
+fn a_fact_of_a_read_holds_of_a_read_under_the_same_twin() {
+    fact_of_a_read(false).accepted();
+}
+
+// ---- the item of a repeat ---------------------------------------------------------------
+
+/// `f = function (p: <Ptr(u64) or u64>) -> Array(<elem>, count) { xs = [p;
+/// count]; xs }`: the one value of `p` stored in `count` cells.
+fn repeat_of(owned: bool, count: u64) -> Case {
+    let mut m = Mem::new();
+    let elem = |m: &mut Mem| {
+        let word = m.word();
+        if owned { m.fx.ptr_of(word) } else { word }
+    };
+    let held = elem(&mut m);
+    let p = m.fx.many("p", held);
+    let item_ty = elem(&mut m);
+    let item = m.fx.var(0);
+    let n = m.fx.lit(count);
+    let repeat = m.fx.b.repeat(item_ty, item, n);
+    let repeat = m.fx.here(repeat);
+    let item_ty = elem(&mut m);
+    let n = m.fx.lit(count);
+    let array = m.fx.b.array(item_ty, n);
+    let back = m.fx.var(0);
+    let body = m.fx.binding("xs", Written::None, array, repeat, back);
+    let item_ty = elem(&mut m);
+    let n = m.fx.lit(count);
+    let result = m.fx.b.array(item_ty, n);
+    let f = m.func("f", &[p], result, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_repeat_of_an_owned_item_is_refused_whatever_its_count() {
+    repeat_of(true, 2).refused_in(Why::Marks);
+    repeat_of(true, 1).refused_in(Why::Marks);
+    repeat_of(true, 0).refused_in(Why::Marks);
+}
+
+#[test]
+fn a_repeat_of_a_word_passes() {
+    repeat_of(false, 2).accepted();
+    repeat_of(false, 0).accepted();
+}
+
+// ---- the parameters a layout depends on ----------------------------------------------------
+
+/// How the length `n` of `Buf(n: Nat)` reaches its one field.
+#[derive(Clone, Copy)]
+enum Length {
+    /// `mk(data: Array(u64, n))`: in the layout.
+    Inline,
+    /// `mk(data: Ptr(Array(u64, n)))`: behind a pointer, one word.
+    Behind,
+    /// `mk(data: Inner(n))`, with `Inner(k: Nat) { mk(data: Array(u64,
+    /// k)) }`: through a type whose layout depends on its parameter.
+    Through,
+}
+
+/// `f = function (p: Ptr(Buf(4)), v: Buf(given)) -> Ptr(Buf(4)) { write
+/// p.deref = v; p }`.
+fn write_of_a_buffer(length: Length, given: u64) -> Case {
+    let mut m = Mem::new();
+    let inner = if let Length::Through = length {
+        let nat = m.nat();
+        let k = m.fx.erased("k", nat);
+        let inner =
+            m.fx.b
+                .declare_type_of("Inner", &[k], &[], Some(Class::Many));
+        let word = m.word();
+        let len = m.fx.var(0);
+        let array = m.fx.b.array(word, len);
+        let data = m.fx.many("data", array);
+        m.fx.b.declare_ctor(inner, "mk", &[data], &[]);
+        Some(inner)
+    } else {
+        None
+    };
+    let nat = m.nat();
+    let n = m.fx.erased("n", nat);
+    let buf = m.fx.b.declare_type_of("Buf", &[n], &[], Some(Class::One));
+    let len = m.fx.var(0);
+    let field = match (length, inner) {
+        (Length::Through, Some(inner)) => m.fx.type_app(inner, &[len]),
+        (Length::Behind, _) => {
+            let word = m.word();
+            let array = m.fx.b.array(word, len);
+            m.fx.ptr_of(array)
+        }
+        _ => {
+            let word = m.word();
+            m.fx.b.array(word, len)
+        }
+    };
+    let data = m.fx.many("data", field);
+    m.fx.b.declare_ctor(buf, "mk", &[data], &[]);
+    let buf_of = |m: &mut Mem, len: u64| {
+        let len = m.fx.lit(len);
+        m.fx.type_app(buf, &[len])
+    };
+    let four = buf_of(&mut m, 4);
+    let held = m.fx.ptr_of(four);
+    let p = m.fx.many("p", held);
+    let other = buf_of(&mut m, given);
+    let v = m.fx.many("v", other);
+    let back = m.fx.var(2);
+    let pointer = m.fx.b.cell(1);
+    let place = m.fx.b.val_place(pointer);
+    let value = m.fx.var(0);
+    let write = m.fx.b.write(place, value);
+    let write = m.fx.here(write);
+    let unit = m.unit();
+    let body = m.fx.binding("w", Written::None, unit, write, back);
+    let four = buf_of(&mut m, 4);
+    let result = m.fx.ptr_of(four);
+    let f = m.func("f", &[p, v], result, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_write_of_a_type_whose_length_parameter_differs_is_refused() {
+    write_of_a_buffer(Length::Inline, 8).refused(Why::Layout);
+    write_of_a_buffer(Length::Through, 8).refused(Why::Layout);
+}
+
+#[test]
+fn a_write_of_a_type_whose_length_parameter_is_behind_a_pointer_passes() {
+    write_of_a_buffer(Length::Behind, 8).accepted();
+    write_of_a_buffer(Length::Inline, 4).accepted();
+}
+
+// ---- a field of class 0 by its type ------------------------------------------------------
+
+/// `f = function (x: (a: u64, h: Eq(u64, a, 0)), v: <(a: u64) or (a: u64,
+/// b: u64)>) -> Unit { write x = v; unit }`: `h` has no mark, and its type is
+/// of class `0`.
+fn write_over_a_proof_field(broken: bool) -> Case {
+    let mut m = Mem::new();
+    let word = m.word();
+    let a = m.fx.many("a", word);
+    let word = m.word();
+    let a_here = m.fx.var(0);
+    let zero = m.fx.u64_lit(0);
+    let fact = m.fx.eq_of(word, a_here, zero);
+    let h = m.fx.many("h", fact);
+    let held = m.fx.b.tuple_ty(&[a, h]);
+    let x = m.fx.many("x", held);
+    let word = m.word();
+    let mut fields = vec![m.fx.many("a", word)];
+    if broken {
+        let word = m.word();
+        fields.push(m.fx.many("b", word));
+    }
+    let given = m.fx.b.tuple_ty(&fields);
+    let v = m.fx.many("v", given);
+    let cell = m.fx.b.cell(1);
+    let value = m.fx.var(0);
+    let write = m.fx.b.write(cell, value);
+    let write = m.fx.here(write);
+    let unit = m.unit();
+    let done = m.unit_value();
+    let body = m.fx.binding("w", Written::None, unit, write, done);
+    let unit = m.unit();
+    let f = m.func("f", &[x, v], unit, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_field_of_class_zero_by_its_type_has_no_layout() {
+    write_over_a_proof_field(false).accepted();
+}
+
+#[test]
+fn a_write_of_a_word_over_a_field_of_class_zero_is_refused() {
+    write_over_a_proof_field(true).refused(Why::Layout);
+}
+
+// ---- a pointer into static memory -------------------------------------------------------
+
+/// `f = function (p: Ptr(u64, <static or heap>)) -> Ptr(u64, ..)`, with a
+/// `Ptr` that names its region: a twin of `p.deref` bound to `.Init(5)`,
+/// `a = read p.deref` and `z: 0 Eq(u64, a, 5) = refl(5)`.
+fn twin_through_a_pointer(is_static: bool) -> Case {
+    let mut m = Mem::new();
+    let Some(init) = m.fx.b.signature.builtins().init else {
+        panic!("the world has Content");
+    };
+    let zero = m.fx.b.sort_of(SortClass::Zero);
+    let region = m.fx.b.declare("Region", zero);
+    let region_ty = m.fx.b.global(region);
+    let static_region = m.fx.b.declare("static", region_ty);
+    let region_ty = m.fx.b.global(region);
+    let heap = m.fx.b.declare("heap", region_ty);
+    let one = m.fx.b.sort_of(SortClass::One);
+    let t = m.fx.erased("T", one);
+    let region_ty = m.fx.b.global(region);
+    let id = m.fx.many("id", region_ty);
+    let one = m.fx.b.sort_of(SortClass::One);
+    let ptr_ty = m.fx.b.pi(&[t, id], one);
+    let ptr = m.fx.b.declare_global(
+        "Ptr",
+        ptr_ty,
+        None,
+        lus_core::term::Unfold::Transparent,
+        GlobalKind::Extern,
+    );
+    {
+        let builtins = m.fx.b.signature.builtins_mut();
+        builtins.ptr = Some(ptr);
+        builtins.static_region = Some(static_region);
+    }
+    let named = if is_static { static_region } else { heap };
+    let pointer_ty = |m: &mut Mem| {
+        let head = m.fx.b.global(ptr);
+        let word = m.word();
+        let region = m.fx.b.global(named);
+        m.fx.b.app(head, &[word, region])
+    };
+    let held = pointer_ty(&mut m);
+    let p = m.fx.many("p", held);
+    // Under `[p, t, a, z]`.
+    let back = m.fx.var(3);
+    // Under `[p, t, a]`.
+    let word = m.word();
+    let (a, five) = (m.fx.var(0), m.fx.u64_lit(5));
+    let z_ty = m.fx.eq_of(word, a, five);
+    let word = m.word();
+    let five = m.fx.u64_lit(5);
+    let proof = refl_of(&mut m, word, five);
+    let proof = m.fx.here(proof);
+    let body = m.fx.binding("z", Written::Ghost, z_ty, proof, back);
+    // Under `[p, t]`.
+    let pointer = m.fx.b.cell(1);
+    let place = m.fx.b.val_place(pointer);
+    let read = m.fx.b.read(place);
+    let read = m.fx.here(read);
+    let word = m.word();
+    let body = m.fx.binding("a", Written::None, word, read, body);
+    // Under `[p]`.
+    let key = deref_key(&mut m, 0);
+    let word = m.word();
+    let content = m.content_of(word);
+    let word = m.word();
+    let five = m.fx.u64_lit(5);
+    let full = m.fx.ctor_app(init, &[word, five]);
+    let body = m.fx.b.twin_let(key, content, full, body);
+    let body = m.fx.here(body);
+    let result = pointer_ty(&mut m);
+    let f = m.func("f", &[p], result, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_twin_of_a_cell_behind_a_pointer_into_static_memory_is_refused() {
+    twin_through_a_pointer(true).refused_in(Why::Cell);
+}
+
+#[test]
+fn a_twin_of_a_cell_behind_a_pointer_into_the_heap_passes() {
+    twin_through_a_pointer(false).accepted();
+}
+
+// ---- a dependent tuple of a pointer and a lend of its pointee ------------------------------
+
+/// `(p: Ptr(u64), r: Ref(u64, p.deref))`, under `under` binders.
+fn owner_and_reader(m: &mut Mem) -> TermId {
+    let word = m.word();
+    let held = m.fx.ptr_of(word);
+    let p = m.fx.many("p", held);
+    let word = m.word();
+    let pointer = m.fx.b.cell(0);
+    let pointee = m.fx.b.val_place(pointer);
+    let r_ty = m.fx.b.ref_ty(word, pointee);
+    let r = m.fx.many("r", r_ty);
+    m.fx.b.tuple_ty(&[p, r])
+}
+
+/// `f = function (q: Ptr(u64), s: Ptr(u64)) -> ((p: Ptr(u64), r: Ref(u64,
+/// p.deref)), Ptr(u64)) { ((q, ref <q or s>.deref), <s or q>) }`: the lend
+/// is of the pointee of the pointer given as the first field, or of another.
+fn pointer_and_lend(same: bool) -> Case {
+    let mut m = Mem::new();
+    let word = m.word();
+    let held = m.fx.ptr_of(word);
+    let q = m.fx.many("q", held);
+    let word = m.word();
+    let held = m.fx.ptr_of(word);
+    let s = m.fx.many("s", held);
+    // Under `[q, s]`: q = var(1), s = var(0).
+    let lent = if same { 1 } else { 0 };
+    let pointer = m.fx.b.cell(lent);
+    let pointee = m.fx.b.val_place(pointer);
+    let lend = m.fx.b.lend(LendKind::Ref, pointee);
+    let first = m.fx.var(1);
+    let pair_ty = owner_and_reader(&mut m);
+    let pair = m.fx.b.tuple(pair_ty, &[first, lend]);
+    let pair = m.fx.here(pair);
+    let pair_ty = owner_and_reader(&mut m);
+    let word = m.word();
+    let rest = m.fx.ptr_of(word);
+    let whole = m.fx.many("pair", pair_ty);
+    let other = m.fx.many("other", rest);
+    let result_ty = m.fx.b.tuple_ty(&[whole, other]);
+    let left = m.fx.var(1 - lent);
+    let body = m.fx.b.tuple(result_ty, &[pair, left]);
+    let body = m.fx.here(body);
+    let pair_ty = owner_and_reader(&mut m);
+    let word = m.word();
+    let rest = m.fx.ptr_of(word);
+    let whole = m.fx.many("pair", pair_ty);
+    let other = m.fx.many("other", rest);
+    let result = m.fx.b.tuple_ty(&[whole, other]);
+    let f = m.func("f", &[q, s], result, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_field_that_lends_the_pointee_of_an_earlier_field_is_typed_by_that_field() {
+    pointer_and_lend(true).accepted();
+}
+
+#[test]
+fn a_field_that_lends_another_pointee_than_the_earlier_field_is_refused() {
+    pointer_and_lend(false).refused_in(Why::Mismatch);
+}
+
+// ---- the bound of an index in a lend and in a twin key ------------------------------------
+
+/// `f = function (buf: 0 Ptr(Array(u64, 4))) -> Unit`, whose body is a twin
+/// of `buf.deref[at]` bound to `.Uninit`, or `r: 0 Ref(u64, buf.deref[at]) =
+/// ref buf.deref[at]`.
+fn index_in(twin: bool, at: u64) -> Case {
+    let mut m = Mem::new();
+    let (word, len) = (m.word(), m.fx.lit(4));
+    let array = m.fx.b.array(word, len);
+    let held = m.fx.ptr_of(array);
+    let buf = m.fx.erased("buf", held);
+    let cell_at = |m: &mut Mem| {
+        let pointer = m.fx.b.cell(0);
+        let array = m.fx.b.val_place(pointer);
+        let index = m.fx.u64_lit(at);
+        m.fx.b.index_place(array, index)
+    };
+    let cell = cell_at(&mut m);
+    let done = m.unit_value();
+    let body = if twin {
+        let Some(key) = m.fx.b.store.place(cell) else {
+            panic!("the place is in the store");
+        };
+        let word = m.word();
+        let content = m.content_of(word);
+        let word = m.word();
+        let empty = m.uninit_of(word);
+        m.fx.b.twin_let(key, content, empty, done)
+    } else {
+        let word = m.word();
+        let named = cell_at(&mut m);
+        let r_ty = m.fx.b.ref_ty(word, named);
+        let lend = m.fx.b.lend(LendKind::Ref, cell);
+        let lend = m.fx.here(lend);
+        m.fx.binding("r", Written::Ghost, r_ty, lend, done)
+    };
+    let body = m.fx.here(body);
+    let unit = m.unit();
+    let f = m.func("f", &[buf], unit, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_lend_of_a_cell_past_the_end_of_its_array_is_refused() {
+    index_in(false, 7).refused(Why::Cell);
+}
+
+#[test]
+fn a_lend_of_a_cell_inside_its_array_passes() {
+    index_in(false, 3).accepted();
+}
+
+#[test]
+fn a_twin_of_a_cell_past_the_end_of_its_array_is_refused() {
+    index_in(true, 9).refused(Why::Cell);
+}
+
+#[test]
+fn a_twin_of_a_cell_inside_its_array_passes() {
+    index_in(true, 3).accepted();
+}
+
+// ---- a bound by a length decided equal ------------------------------------------------------
+
+/// `f = function (n: 0 Nat, [e: 0 Eq(Nat, n, 4),] p: Ptr(Array(u64, n)), i:
+/// 0 u64, ib: 0 Lt(nat(i), 4)) -> Ptr(Array(u64, n)) { v = read p.deref[i];
+/// p }`: the bound names `4`, and the length is `n`.
+fn bound_by_an_equal_length(with_equality: bool) -> Case {
+    let mut m = Mem::new();
+    let nat = m.nat();
+    let mut params = vec![m.fx.erased("n", nat)];
+    if with_equality {
+        let nat = m.nat();
+        let (n, four) = (m.fx.var(0), m.fx.lit(4));
+        let same = m.fx.eq_of(nat, n, four);
+        params.push(m.fx.erased("e", same));
+    }
+    let shift = u32::from(with_equality);
+    // Under `[n, (e)]`.
+    let word = m.word();
+    let len = m.fx.var(shift);
+    let array = m.fx.b.array(word, len);
+    let held = m.fx.ptr_of(array);
+    params.push(m.fx.many("p", held));
+    let word = m.word();
+    params.push(m.fx.erased("i", word));
+    let (i_here, four) = (m.fx.var(0), m.fx.lit(4));
+    let fact = m.below(i_here, four);
+    params.push(m.fx.erased("ib", fact));
+    // Under `[n, (e), p, i, ib]`.
+    let pointer = m.fx.b.cell(2);
+    let pointee = m.fx.b.val_place(pointer);
+    let i_here = m.fx.var(1);
+    let cell = m.fx.b.index_place(pointee, i_here);
+    let read = m.fx.b.read(cell);
+    let read = m.fx.here(read);
+    let word = m.word();
+    let back = m.fx.var(3);
+    let body = m.fx.binding("v", Written::None, word, read, back);
+    // The result, under the parameters.
+    let word = m.word();
+    let len = m.fx.var(shift + 3);
+    let array = m.fx.b.array(word, len);
+    let result = m.fx.ptr_of(array);
+    let f = m.func("f", &params, result, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_bound_by_a_number_the_length_is_decided_equal_to_passes() {
+    bound_by_an_equal_length(true).accepted();
+}
+
+#[test]
+fn a_bound_by_a_number_the_length_is_not_decided_equal_to_is_refused() {
+    bound_by_an_equal_length(false).refused(Why::Cell);
+}

@@ -470,14 +470,16 @@ fn a_read_of_a_full_twin_is_the_value_and_otherwise_it_waits() {
         .push(number(0))
         .push_twin(value_of_full, deref(cell(0)));
     assert!(same(&w, &env, read, held));
-    // An empty twin, and no twin, leave the read stuck.
+    // An empty twin, and no twin, leave the read stuck: at the empty twin,
+    // which the read waits on, and under none.
     let env = Env::new()
         .push(number(0))
         .push_twin(value_of_empty, deref(cell(0)));
     let found = value(&w, &env, read);
     assert!(matches!(
         found.kind(),
-        ValueKind::Memory(MemoryHead::Read(_), _)
+        ValueKind::Memory(MemoryHead::ReadAt(_, twin), _)
+            if matches!(twin.kind(), ValueKind::Var(Lvl(1), spine) if spine.is_empty())
     ));
     let env = Env::new().push(number(0)).push(number(0));
     let found = value(&w, &env, read);
@@ -542,16 +544,24 @@ fn sized(w: &mut World) -> TypeConId {
     sized
 }
 
-/// `Boxed = type (F: function (Nat) -> Type) { boxed; }`: a type whose
-/// parameter is a family of types.
-fn boxed(w: &mut World) -> TypeConId {
+/// `Boxed = type (F: function (Nat) -> Type) { boxed(item: F(0)); }`, or
+/// `boxed;` with no field when `used` is false: a type whose parameter is a
+/// family of types.
+fn boxed(w: &mut World, used: bool) -> TypeConId {
     let nat = w.fx.nat_ty();
     let n = w.fx.many("n", nat);
     let sort = w.fx.sort();
     let family = w.fx.b.pi(&[n], sort);
     let f = w.fx.erased("F", family);
     let boxed = w.fx.b.declare_type("Boxed", &[f], &[]);
-    let _ = w.fx.b.declare_ctor(boxed, "boxed", &[], &[]);
+    let mut fields = Vec::new();
+    if used {
+        let head = w.fx.var(0);
+        let zero = w.fx.lit(0);
+        let item_ty = w.fx.b.app(head, &[zero]);
+        fields.push(w.fx.many("item", item_ty));
+    }
+    let _ = w.fx.b.declare_ctor(boxed, "boxed", &fields, &[]);
     boxed
 }
 
@@ -566,7 +576,7 @@ fn family(w: &mut World, word: bool) -> TermId {
 #[test]
 fn a_family_of_types_as_a_parameter_decides_the_layout() {
     let mut w = World::new();
-    let boxed = boxed(&mut w);
+    let boxed = boxed(&mut w, true);
     let words = family(&mut w, true);
     let left = w.fx.type_app(boxed, &[words]);
     let words = family(&mut w, true);
@@ -575,6 +585,17 @@ fn a_family_of_types_as_a_parameter_decides_the_layout() {
     let numbers = family(&mut w, false);
     let other = w.fx.type_app(boxed, &[numbers]);
     assert!(!layout(&w, &[], left, other));
+}
+
+#[test]
+fn a_parameter_no_runtime_field_names_does_not_decide_the_layout() {
+    let mut w = World::new();
+    let boxed = boxed(&mut w, false);
+    let words = family(&mut w, true);
+    let left = w.fx.type_app(boxed, &[words]);
+    let numbers = family(&mut w, false);
+    let other = w.fx.type_app(boxed, &[numbers]);
+    assert!(layout(&w, &[], left, other));
 }
 
 #[test]

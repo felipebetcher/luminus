@@ -129,13 +129,25 @@ pub enum PlaceValue {
 }
 
 /// What an operation on a cell is, when it is stuck.
+///
+/// A cell's content changes at each write, and each write binds a new twin
+/// (`lang.md` 2.10). So a stuck `Val` or read stands for the content at one
+/// time: under no twin of the cell at all, or at the twin it waited on, the
+/// innermost twin in scope that keys the cell, a cell under it or a place
+/// it lies under. Two of them are one value only at the same time.
 #[derive(Clone, Debug)]
 pub enum MemoryHead {
     /// The content of the cell a pointer or a lend in this place points to,
-    /// with no twin in scope to say what it is.
+    /// with no twin of the cell in scope.
     Val(PlaceValue),
-    /// A read of the cell at the place that found no full twin.
+    /// A read of the cell at the place, with no twin of the cell in scope.
     Read(PlaceValue),
+    /// The content of the cell a pointer or a lend in this place points to,
+    /// at the twin it waited on: the variable of that twin's binder.
+    ValAt(PlaceValue, Value),
+    /// A read of the cell at the place, at the twin it waited on, which is
+    /// not full: the variable of that twin's binder.
+    ReadAt(PlaceValue, Value),
     /// A write of the value into the cell at the place.
     Write(PlaceValue, Value),
 }
@@ -237,6 +249,9 @@ struct EnvCell {
     twin_of: Option<Rc<PlaceValue>>,
     /// The cell the variable's type says it lends, when its type is a lend.
     lends: Option<Rc<PlaceValue>>,
+    /// The local whose cell this variable's cell is, when the variable is a
+    /// field of a tuple being built and the field is that local.
+    cell_of: Option<Lvl>,
 }
 
 impl Env {
@@ -275,7 +290,31 @@ impl Env {
             len,
             twin_of,
             lends,
+            cell_of: None,
         })))
+    }
+
+    /// This environment with one more variable, bound last, that is the
+    /// local at `local` given as a field of a tuple: a place that names the
+    /// field's cell names the local's (`lang.md` 2.10, 4.6).
+    pub fn push_cell_of(&self, value: Value, local: Lvl) -> Self {
+        let len = self.len().saturating_add(1);
+        Env(Some(Rc::new(EnvCell {
+            value,
+            rest: self.clone(),
+            len,
+            twin_of: None,
+            lends: None,
+            cell_of: Some(local),
+        })))
+    }
+
+    /// The cell a place of the variable at `lvl` names: that of the local the
+    /// variable stands for, when it is one, and its own otherwise.
+    pub fn cell_of(&self, lvl: Lvl) -> Lvl {
+        self.node_at(lvl)
+            .and_then(|cell| cell.cell_of)
+            .unwrap_or(lvl)
     }
 
     /// The place the variable at level `lvl` is a twin of, and the cell its
@@ -375,6 +414,28 @@ impl Env {
                 if place.is_under(of) || of.is_under(&place) || of.names_any_cell() {
                     return None;
                 }
+            }
+            at = cell.rest.0.as_deref();
+        }
+        None
+    }
+
+    /// The level of the twin an operation on the cell at `place` waits on:
+    /// the innermost twin in scope keyed at that cell, at a place the cell
+    /// lies under, at a cell under it, or at a place a stuck `match`
+    /// computes. `None` when no twin in scope is any of them. It is where
+    /// [`Env::twin_at`] stops its search.
+    pub fn waited_on(&self, place: &PlaceValue) -> Option<Lvl> {
+        let place = self.resolve(place);
+        let mut at = self.0.as_deref();
+        while let Some(cell) = at {
+            if let Some(of) = &cell.twin_of
+                && (of.same_cell(&place)
+                    || place.is_under(of)
+                    || of.is_under(&place)
+                    || of.names_any_cell())
+            {
+                return Some(Lvl(cell.len.saturating_sub(1)));
             }
             at = cell.rest.0.as_deref();
         }
@@ -593,7 +654,11 @@ impl MemoryHead {
     /// The place the operation names.
     pub fn place(&self) -> &PlaceValue {
         match self {
-            MemoryHead::Val(cell) | MemoryHead::Read(cell) | MemoryHead::Write(cell, _) => cell,
+            MemoryHead::Val(cell)
+            | MemoryHead::Read(cell)
+            | MemoryHead::ValAt(cell, _)
+            | MemoryHead::ReadAt(cell, _)
+            | MemoryHead::Write(cell, _) => cell,
         }
     }
 }
@@ -613,8 +678,11 @@ impl Value {
             ValueKind::Lent(_, cell) | ValueKind::Place(cell) => cell.values(),
             ValueKind::Memory(head, _) => {
                 let mut all = head.place().values();
-                if let MemoryHead::Write(_, written) = head {
-                    all.push(written.clone());
+                match head {
+                    MemoryHead::Write(_, other)
+                    | MemoryHead::ValAt(_, other)
+                    | MemoryHead::ReadAt(_, other) => all.push(other.clone()),
+                    MemoryHead::Val(_) | MemoryHead::Read(_) => {}
                 }
                 all
             }

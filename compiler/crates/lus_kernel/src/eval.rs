@@ -234,7 +234,13 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
             let cell = env.resolve(&PlaceValue::Val(Rc::new(inner)));
             match env.twin(&cell) {
                 Some(twin) => twin,
-                None => Value::new(ValueKind::Memory(MemoryHead::Val(cell), Vec::new())),
+                None => {
+                    let head = match env.waited_on(&cell) {
+                        Some(lvl) => MemoryHead::ValAt(cell, Value::var(lvl)),
+                        None => MemoryHead::Val(cell),
+                    };
+                    Value::new(ValueKind::Memory(head, Vec::new()))
+                }
             }
         }
         // `[a, b]` is the prelude's `List` of them.
@@ -627,7 +633,7 @@ pub fn eval_place_node(
 ) -> Result<PlaceValue, Refusal> {
     Ok(match node {
         Place::Cell(ix) => match Lvl::of_index(Lvl(env.len()), ix) {
-            Some(lvl) => PlaceValue::Cell(lvl),
+            Some(lvl) => PlaceValue::Cell(env.cell_of(lvl)),
             None => return Err(kernel.refuse(at, Why::Malformed)),
         },
         Place::Abstract(ix) => match env.get(ix) {
@@ -734,7 +740,8 @@ pub fn open_call(
 }
 
 /// A read of the cell at `cell`: the value in its twin when the twin is full,
-/// and otherwise a read that waits.
+/// and otherwise a read that waits on the twin in scope, so that it is the
+/// content of that time only (`lang.md` 2.10).
 fn read_cell(kernel: &Kernel, env: &Env, cell: PlaceValue) -> Value {
     if let Some(twin) = env.twin(&cell)
         && let ValueKind::Ctor(id, args) = twin.kind()
@@ -743,7 +750,11 @@ fn read_cell(kernel: &Kernel, env: &Env, cell: PlaceValue) -> Value {
     {
         return held.clone();
     }
-    Value::new(ValueKind::Memory(MemoryHead::Read(cell), Vec::new()))
+    let head = match env.waited_on(&cell) {
+        Some(lvl) => MemoryHead::ReadAt(cell, Value::var(lvl)),
+        None => MemoryHead::Read(cell),
+    };
+    Value::new(ValueKind::Memory(head, Vec::new()))
 }
 
 // ---- telescopes and closures --------------------------------------------------
@@ -937,6 +948,14 @@ fn subst_kind(
             let head = match head {
                 MemoryHead::Val(cell) => MemoryHead::Val(subst_place(kernel, work, cell)?),
                 MemoryHead::Read(cell) => MemoryHead::Read(subst_place(kernel, work, cell)?),
+                MemoryHead::ValAt(cell, twin) => MemoryHead::ValAt(
+                    subst_place(kernel, work, cell)?,
+                    subst_value(kernel, work, twin)?,
+                ),
+                MemoryHead::ReadAt(cell, twin) => MemoryHead::ReadAt(
+                    subst_place(kernel, work, cell)?,
+                    subst_value(kernel, work, twin)?,
+                ),
                 MemoryHead::Write(cell, written) => MemoryHead::Write(
                     subst_place(kernel, work, cell)?,
                     subst_value(kernel, work, written)?,
