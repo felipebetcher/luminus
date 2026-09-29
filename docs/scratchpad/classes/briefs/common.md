@@ -8,7 +8,9 @@ rules below say "the milestone file" they mean the `c*.md` file that holds
 your WP.
 
 You work in your own git worktree (your current working directory). Every
-path below is relative to its root. Do not touch the main checkout.
+path below is relative to its root. Do not touch the main checkout. The
+round's commits are on the branch `claude/happy-babbage-ke0hq7`: where a
+brief says `git merge --ff-only main`, merge that branch instead.
 
 1. Read `CLAUDE.md`, the milestone file, and the sections of `lang.md` that your
    WP names. Read the code that exists in `compiler/` before you add to it.
@@ -62,8 +64,8 @@ path below is relative to its root. Do not touch the main checkout.
     the text of `lang.md` is not written yet, as the rule of the
     proposal file, `cells.md C4`, which the orchestrator replaces by the
     section when it lands. Never both.
-14. If you launch an agent for anything, launch it on the model Opus
-    and give it these rules.
+14. If you launch an agent for anything, launch it on the model you run
+    on and give it these rules.
 15. Your budget is about 350k tokens. If you see you will not finish inside
     it, stop at a point where the tree compiles and tests pass, stage, and
     report what is done and what is left, so that a fresh agent continues.

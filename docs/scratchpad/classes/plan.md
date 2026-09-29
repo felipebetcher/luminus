@@ -37,9 +37,19 @@ pass their WP twins (`m7.md`, "Why a second checker").
 **A fixture writer** is an agent for a WP of pure respelling of fixtures
 and tests, no decision.
 
-**Every agent of this round** is launched on the model Opus, the
-general-purpose agent, by the orchestrator and by any agent that launches
-one, and works in its own git worktree. Its brief is
+**Every agent of this round** is the general-purpose agent and works in
+its own git worktree. From the third session on, the model is chosen per
+WP: Sonnet for a WP whose brief decides everything (a list of findings
+with one test each, a rename, a parser from a written grammar, fixtures
+respelled, a lowering from a table); Opus for soundness, design and
+diagnosis (a hole that accepts a wrong program, the elaborator's side of
+places and lends, the corpus). A kernel twin runs on the other model than
+the elaborator WP it twins, and a reviewer on the other model than the
+implementer it reviews. An agent that launches one uses its own model. At
+most three agents run at once (4 cores); a worktree and its `target/` are
+removed as soon as its diff is taken. The commits of the third session go
+on the branch `claude/happy-babbage-ke0hq7`, not `main`; the owner merges
+it, and a brief's `git merge --ff-only` names that branch. Its brief is
 `briefs/common.md` (the rules below with the deltas of this plan) plus a
 WP brief written by the orchestrator beside it, `briefs/<wp>.md`
 (`briefs/e3b.md` and `briefs/sweep.md` are the models); a reviewer's
@@ -92,6 +102,11 @@ Every implementer also gets these rules, word for word:
   `libc` with `free_libc`, `static` and `stack`, and nothing for files.
 - Integers `Int(w)`, iterators, a runtime library, `fmt`, types from data,
   the checker's memory, `[a, ..rest]`: as the README lists them.
+- `places.md` P13 to P15: constants that change, the checker's memory
+  (`checker_heap`), and functions with a `Const` result that the checker
+  runs. `lang.md` states them; the compiler refuses them with LUS9001 in
+  the words of the language. The rest of P12 (`Const T` as a type, keys
+  `n: Const T`, `ref const e`) is in.
 
 ## 3. Decisions
 
@@ -559,3 +574,4 @@ records the WP's state in section 7 with its commit.
 | E5c | done (2c49fd1); edited `lus_kernel/src/marks.rs` so the kernel counts a ghost constant erased; a forward declaration written `k: 0 u64;` is not a ghost constant yet; no committed test compares the step counts of the two evaluators (one belongs in `lus_kernel/tests`); `lus check` on `const count_down(n = 100000, ..)` takes 1.8 s, never profiled |
 | stop 2 | The owner asked that the execution stop here, to continue in another session. The three agents running at the stop (E5c, MC1b, the review of E4) all landed; nothing runs. Next, in order: E4b, the fixes of `reviews/e4.md` (brief to write; defect 1 first, it is a soundness hole, and the kernel must walk defaults and declared types too); MC1c (`briefs/mc1c.md`) after E5c and MC1b; E5d (`briefs/e5d.md`) after MC1b; then wave 7, ME1a and MK1a (briefs to write from `c3.md`), and on through wave 12 with B3b in wave 10. The machine needs `clang` 21 on the path (`apt.llvm.org`, `llvm-toolchain-noble-21`, then `clang` linked to `clang-21`), and agents build with `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0` or the disk fills |
 | places | Decided with the owner after stop 2, written into `lang.md` and `rationale.md` (`places.md`); the library text in the new spelling is in `lib/std/` and `lib/examples/`, and `std/` and `examples/` keep the old text until the compiler parses the new one. The compiler implements none of it: the lend WPs of wave 7 on (ME1a, MK1a, ML1 and after) are briefed from `places.md` P1 to P11, and the syntax of P1, P4, P6, P12, P16 and P17 needs a parser WP before the swap of `lib/`. Found while testing a design: the kernel refuses a `match` on a value whose type a branch refined (LUS7001, "this term is malformed"), which the checker accepts; a kernel WP owes it. |
+| session 3 | Started at d8a945a on the branch `claude/happy-babbage-ke0hq7`. The owner put `places.md` P13 to P15 out of the round (section 2) and chose the model per WP (section 1). First: E4b (`briefs/e4b.md`, Opus), K6b (`briefs/k6b.md`, the kernel's side of `reviews/e4.md` 1, Sonnet), K5c (`briefs/k5c.md`, the kernel's LUS7001 on a refined `match`, Opus), MC1c (Sonnet), E5d (Sonnet, after MC1c). Then a milestone for `places.md` in the parser and the swap of `lib/`, and waves 7 to 12 briefed from it. `lus check` on the tree at the start: 20 LUS9001, 2 LUS2011, 1 LUS2013, 1 LUS2024 |

@@ -10,12 +10,11 @@ each copy).
 
 ## Start
 
-1. `git merge --ff-only main` in your worktree. Confirm `git log -1` is
+1. `git merge --ff-only claude/happy-babbage-ke0hq7` in your worktree. Confirm `git log -1` is
    the commit that added this brief or later.
-2. Several agents share this machine (4 cores, 15 GB, little disk). Run
-   every cargo command, `check.sh` included, with this environment, in the
-   same shell command: `export CARGO_BUILD_JOBS=2 CARGO_INCREMENTAL=0
-   CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0`.
+2. Up to three agents share this machine (4 cores, 15 GB). Run every
+   cargo command, `check.sh` included, with `export CARGO_BUILD_JOBS=2`
+   in the same shell command.
 
 ## What to build
 
