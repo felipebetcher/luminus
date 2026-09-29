@@ -498,6 +498,7 @@ in the milestone files; no two WPs of a wave own one file.
 | 6b | C5: PS1 | the grammar as a superset, beside E4b, K5c, K6b, MC1c, E5d |
 | 6c | C5: PS2 | the swap: one implementer |
 | 6d | C5: PF1 PF2 | fixtures respelled |
+| 6e | C5: MC2 | the core's places; waves 7 to 11 read `c5.md` 3 with `c3.md` |
 | 7 | C3: ME1a MK1a | places, literals, twins and allocation; the kernel's memory terms |
 | 8 | C3: ME1b MK1b | the content discipline and lend typing; the kernel's discipline |
 | 9 | C3: ML1 MK2; C4: MB2a MB2b | the lends pass and its twin; paths and lends lowered; the externs table and the facts |
