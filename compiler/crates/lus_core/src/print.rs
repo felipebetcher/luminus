@@ -326,19 +326,12 @@ struct Entry {
     /// itself, or a binder whose type is a function type. A call of it can
     /// then leave its implicit arguments out, as a call of a global does.
     telescope: Option<TelescopeId>,
-    /// True when its type is `ref T` or `mut T`: the source writes such a
-    /// variable bare where it means the content of the cell it lends.
-    lend: bool,
 }
 
 impl Entry {
     /// A binder, with its parameters when it is known to be a function.
     fn plain(text: String, telescope: Option<TelescopeId>) -> Self {
-        Entry {
-            text,
-            telescope,
-            lend: false,
-        }
+        Entry { text, telescope }
     }
 }
 
@@ -584,22 +577,14 @@ impl<'a> Printer<'a> {
             // A decided hole prints as the `_` the source wrote.
             Term::Decided(_) => self.out.push('_'),
             Term::Array(elem, len) => {
-                self.out.push('[');
+                self.out.push_str("Array(");
                 self.term(elem, Place::Top, next);
-                self.out.push_str("; ");
+                self.out.push_str(", ");
                 self.term(len, Place::Top, next);
-                self.out.push(']');
+                self.out.push(')');
             }
-            // The cell of a lend type is its identity, which the source
-            // never writes (`lang.md` 4.6).
-            Term::Ref(ty, _) => {
-                self.out.push_str("ref ");
-                self.term(ty, Place::Head, next);
-            }
-            Term::Mut(ty, _) => {
-                self.out.push_str("mut ");
-                self.term(ty, Place::Head, next);
-            }
+            Term::Ref(ty, place) => self.lend_type("Ref", ty, place, next),
+            Term::Mut(ty, place) => self.lend_type("Mut", ty, place, next),
             Term::Lend(kind, place) => {
                 let _ = write!(self.out, "{} ", kind.as_str());
                 self.place(place, next);
@@ -637,9 +622,27 @@ impl<'a> Printer<'a> {
         }
     }
 
-    /// A place, as the source writes it: `p.val` for the content of a
-    /// pointer, and `p.f` and `p[i]` with the one `val` a path on a pointer
-    /// implies (`lang.md` 2.10).
+    /// A lend type: `Ref e` and `Mut e` with the place `e` it names, `Ref
+    /// Const T` for static data, and `Ref T` where the place is a variable of
+    /// type `Place`, which the source writes as the type of the content of
+    /// any cell (`lang.md` 4.6).
+    fn lend_type(&mut self, word: &str, ty: TermId, place: PlaceId, depth: u32) {
+        self.out.push_str(word);
+        self.out.push(' ');
+        match self.store.place(place) {
+            Some(Path::Static) => {
+                self.out.push_str("Const ");
+                self.term(ty, Place::Head, depth);
+            }
+            Some(Path::Abstract(_)) | None => self.term(ty, Place::Head, depth),
+            Some(Path::Term(term)) => self.term(term, Place::Head, depth),
+            Some(named) => self.path(named, depth),
+        }
+    }
+
+    /// A place, as the source writes it: `p.deref` for the cell a pointer or
+    /// a lend points to, and `p.f` and `p[i]` with the one `deref` a path on
+    /// a pointer implies (`lang.md` 2.10).
     fn place(&mut self, id: PlaceId, depth: u32) {
         match self.store.place(id) {
             Some(place) => self.path(place, depth),
@@ -658,6 +661,9 @@ impl<'a> Printer<'a> {
         match place {
             Path::Cell(ix) | Path::Abstract(ix) => self.variable(ix),
             Path::Val(inner) => self.content(inner, next),
+            // A place a term gives is that term: a `match` of places.
+            Path::Term(term) => self.term(term, Place::Top, next),
+            Path::Static => self.out.push_str("static"),
             Path::Proj(inner, _, name) => {
                 self.implied(inner, next);
                 let field = (self.names)(name);
@@ -672,31 +678,12 @@ impl<'a> Printer<'a> {
         }
     }
 
-    /// The content of the cell the place holds a pointer to: `p.val` for a
-    /// pointer, and the variable bare for a lend, which the source writes as
-    /// the content it lends (`lang.md` 4.6).
+    /// The cell the place holds a pointer or a lend to: `p.deref`. A lend is
+    /// a cell like any other, so its variable is written whole
+    /// (`lang.md` 2.10).
     fn content(&mut self, pointer: PlaceId, depth: u32) {
         self.place(pointer, depth);
-        if !self.is_lend_place(pointer) {
-            self.out.push_str(".val");
-        }
-    }
-
-    /// True when the place is a variable whose type is a lend.
-    fn is_lend_place(&self, id: PlaceId) -> bool {
-        let Some(Path::Cell(ix) | Path::Abstract(ix)) = self.store.place(id) else {
-            return false;
-        };
-        (ix.0 as usize)
-            .checked_add(1)
-            .and_then(|back| self.scope.len().checked_sub(back))
-            .and_then(|position| self.scope.get(position))
-            .is_some_and(|entry| entry.lend)
-    }
-
-    /// True when `ty` is `ref T` or `mut T`.
-    fn is_lend_type(&self, ty: TermId) -> bool {
-        matches!(self.store.term(ty), Some(Term::Ref(..) | Term::Mut(..)))
+        self.out.push_str(".deref");
     }
 
     /// True for a binder the checker made and the source never writes: a twin,
@@ -1127,7 +1114,7 @@ impl<'a> Printer<'a> {
             return;
         };
         // A twin is the content of a cell, which the source names by its
-        // place: the binding is not written, and a mention of it is `p.val`.
+        // place: the binding is not written, and a mention of it is `p.deref`.
         if let Some(place) = data.twin_of {
             let text = self.path_text(place, depth);
             self.scope.push(Entry::plain(text, None));
@@ -1151,11 +1138,7 @@ impl<'a> Printer<'a> {
         self.term(data.value, Place::Top, depth);
         self.out.push_str("; ");
         let telescope = self.parameters_of(data.ty);
-        let lend = self.is_lend_type(data.ty);
-        self.scope.push(Entry {
-            lend,
-            ..Entry::plain(text, telescope)
-        });
+        self.scope.push(Entry::plain(text, telescope));
         self.term(data.body, Place::Top, depth);
         self.unbind(1);
         self.out.push_str("; }");
@@ -1419,7 +1402,7 @@ impl<'a> Printer<'a> {
         let mut written = 0;
         for (position, binder) in binders.iter().enumerate() {
             // A twin and a place the checker added are binders the source
-            // never writes: a twin is named by its place, `p.val`, and such a
+            // never writes: a twin is named by its place, `p.deref`, and such a
             // place not at all. A `Place` the program wrote is shown.
             if let Some(place) = binder.twin_of {
                 let text = self.path_text(place, depth);
@@ -1464,11 +1447,7 @@ impl<'a> Printer<'a> {
             self.term(default, Place::Top, depth);
         }
         let telescope = self.parameters_of(binder.ty);
-        let lend = self.is_lend_type(binder.ty);
-        self.scope.push(Entry {
-            lend,
-            ..Entry::plain(text, telescope)
-        });
+        self.scope.push(Entry::plain(text, telescope));
     }
 
     // ---- names -------------------------------------------------------------

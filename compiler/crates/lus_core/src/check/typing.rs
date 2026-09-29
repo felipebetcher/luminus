@@ -257,7 +257,15 @@ pub fn type_of_at(
         // name a cell in scope. A variable of type `Place` is no cell, and is
         // written as the variable (`lang.md` 4.6).
         Term::Place(place) => {
-            held_type(cx, levels, locals, place, next)?.ok_or(CoreError::Malformed)?;
+            let held = held_type(cx, levels, locals, place, next)?;
+            // Static data and a place a term gives name no one cell to hold.
+            let names_no_cell = matches!(
+                cx.store().place(place),
+                Some(Place::Static | Place::Term(_))
+            );
+            if held.is_none() && !names_no_cell {
+                return Err(CoreError::Malformed);
+            }
             let place_type = cx.signature().builtins().place.ok_or(CoreError::BadId)?;
             global_value(cx, place_type)
         }
@@ -747,6 +755,13 @@ fn held_type(
                 _ => Err(CoreError::Malformed),
             }
         }
+        // Static data names no cell, and a place a `match` gives names one
+        // per branch: neither says what its cell holds.
+        Place::Static => Ok(None),
+        Place::Term(term) => {
+            check_place_term(cx, levels, locals, term, next)?;
+            Ok(None)
+        }
         Place::Val(inner) => {
             let holder = held_type(cx, levels, locals, inner, next)?.ok_or(CoreError::Malformed)?;
             pointee(cx, &holder, next)?
@@ -772,6 +787,42 @@ fn held_type(
             is_index(cx, levels, locals, index, next)?;
             Ok(Some(parts.0.clone()))
         }
+    }
+}
+
+/// A term that gives a place has the type `Place`, and when it is a `match`,
+/// every branch gives one too: a concrete place names a cell that is in scope
+/// under the fields of its branch (`lang.md` 4.6).
+fn check_place_term(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    term: TermId,
+    rec: u32,
+) -> Result<(), CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    let found = type_of_at(cx, levels, locals, term, next)?;
+    let place_type = cx.signature().builtins().place.ok_or(CoreError::BadId)?;
+    match force_at(cx, found, next)? {
+        Value::Rigid(Head::Global(id), spine) if id == place_type && spine.is_empty() => {}
+        _ => return Err(CoreError::Malformed),
+    }
+    let Some(Term::Match(id)) = cx.store().term(term) else {
+        return Ok(());
+    };
+    let data = cx.store().match_data(id).ok_or(CoreError::BadId)?;
+    for branch in cx.store().branches(data.branches).to_vec() {
+        let entered = enter_branch_at(cx, levels, locals, data, branch, next)?;
+        let checked = check_place_term(cx, levels, locals, branch.body, next);
+        leave_branch(cx, locals, entered);
+        checked?;
+    }
+    match data.default {
+        Some(body) => check_place_term(cx, levels, locals, body, next),
+        None => Ok(()),
     }
 }
 
@@ -955,7 +1006,7 @@ fn root_of(cx: &Cx, place: Place, rec: u32) -> Option<Ix> {
     }
     match place {
         Place::Cell(ix) => Some(ix),
-        Place::Abstract(_) => None,
+        Place::Abstract(_) | Place::Static | Place::Term(_) => None,
         Place::Val(inner) | Place::Proj(inner, ..) | Place::Index(inner, _) => {
             root_of(cx, cx.store().place(inner)?, rec.saturating_add(1))
         }
@@ -1173,7 +1224,7 @@ fn within(cx: &Cx, place: Place, before: u32, rec: u32) -> bool {
             .store()
             .place(inner)
             .is_some_and(|inner| within(cx, inner, before, rec.saturating_add(1))),
-        Place::Index(..) => false,
+        Place::Index(..) | Place::Term(_) | Place::Static => false,
     }
 }
 

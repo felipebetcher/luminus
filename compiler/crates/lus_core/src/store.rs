@@ -288,7 +288,7 @@ impl TermStore {
     }
 
     /// The terms a place holds: the index of each array cell on its path,
-    /// the outermost first. A place the store does not hold, or one nested
+    /// the outermost first, and the term of a place a term gives. A place the store does not hold, or one nested
     /// deeper than the store has places, gives what was found up to there.
     pub fn place_terms(&self, id: PlaceId) -> Vec<TermId> {
         let mut found = Vec::new();
@@ -302,7 +302,13 @@ impl TermStore {
                     found.push(index);
                     current = inner;
                 }
-                Some(Place::Cell(_)) | Some(Place::Abstract(_)) | None => break,
+                Some(Place::Term(term)) => {
+                    found.push(term);
+                    break;
+                }
+                Some(Place::Cell(_)) | Some(Place::Abstract(_)) | Some(Place::Static) | None => {
+                    break;
+                }
             }
         }
         found.reverse();

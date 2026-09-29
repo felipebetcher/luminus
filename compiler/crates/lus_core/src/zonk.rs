@@ -310,7 +310,8 @@ fn zonk_place_parts(cx: &mut Cx, depth: Lvl, place: Place, rec: u32) -> Result<P
     }
     let next = rec.saturating_add(1);
     Ok(match place {
-        Place::Cell(_) | Place::Abstract(_) => place,
+        Place::Cell(_) | Place::Abstract(_) | Place::Static => place,
+        Place::Term(term) => Place::Term(zonk_at(cx, depth, term, next)?),
         Place::Val(inner) => Place::Val(zonk_place_at(cx, depth, inner, next)?),
         Place::Proj(inner, field, name) => {
             Place::Proj(zonk_place_at(cx, depth, inner, next)?, field, name)
@@ -660,7 +661,8 @@ fn unsolved_in_place(cx: &Cx, id: PlaceId, rec: u32) -> Option<MetaId> {
     }
     let next = rec.saturating_add(1);
     match cx.store().place(id)? {
-        Place::Cell(_) | Place::Abstract(_) => None,
+        Place::Cell(_) | Place::Abstract(_) | Place::Static => None,
+        Place::Term(term) => unsolved_in_term(cx, term, next),
         Place::Val(inner) | Place::Proj(inner, ..) => unsolved_in_place(cx, inner, next),
         Place::Index(inner, index) => {
             unsolved_in_place(cx, inner, next).or_else(|| unsolved_in_term(cx, index, next))

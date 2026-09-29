@@ -520,8 +520,9 @@ impl<'a, 'f> Walk<'a, 'f> {
                     _ => self.class(elem.clone(), next),
                 }
             }
-            // A reader is copied freely; the owner of a cell for a while is
-            // one (`lang.md` 4.6).
+            // A reader is copied freely, the reader of static data included,
+            // which never dies; the owner of a cell for a while is one
+            // (`lang.md` 4.6).
             Value::Lent(LendKind::Ref, _) => Ok(Sym::constant(Class4::Many)),
             Value::Lent(LendKind::Mut, _) => Ok(Sym::constant(Class4::One)),
         }

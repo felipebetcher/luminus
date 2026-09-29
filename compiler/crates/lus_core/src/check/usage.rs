@@ -849,9 +849,10 @@ impl<'a> Walk<'a> {
                     indexed: false,
                 })
             }
-            // An identity nothing writes: no variable of the program is read
-            // to reach it.
-            Place::Abstract(_) => Ok(Reached {
+            // An identity nothing writes, a place of static data and a place a
+            // `match` gives are all erased: no variable of the program is read
+            // to reach them.
+            Place::Abstract(_) | Place::Static | Place::Term(_) => Ok(Reached {
                 head: None,
                 own: false,
                 fields: Vec::new(),
@@ -1665,6 +1666,8 @@ fn place_head(cx: &Cx, id: PlaceId, rec: u32) -> Result<Ix, CoreError> {
         match cx.store().place(current).ok_or(CoreError::BadId)? {
             Place::Cell(ix) | Place::Abstract(ix) => return Ok(ix),
             Place::Val(inner) | Place::Proj(inner, ..) | Place::Index(inner, _) => current = inner,
+            // Neither stands on one variable.
+            Place::Static | Place::Term(_) => return Err(CoreError::Malformed),
         }
     }
     Err(CoreError::TooDeep)

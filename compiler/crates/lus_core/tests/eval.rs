@@ -2915,3 +2915,273 @@ mod machine {
         }
     }
 }
+
+// ---- places, in the spelling of places -------------------------------------------
+
+/// A term of `Place` that is a `match` on the list in the scope `[x, y, l]`:
+/// the cell of `x` for `.Nil`, the cell of `y` for `.Cons`. Its scrutinee is
+/// the variable `l`, the innermost.
+fn a_match_of_places(m: &mut Memory) -> TermId {
+    let l = m.b.var(0);
+    let x = m.b.cell(2);
+    let for_nil = m.b.place_term(x);
+    // Under the two fields of `.Cons`, `y` is the fourth binder out.
+    let y = m.b.cell(3);
+    let for_cons = m.b.place_term(y);
+    m.b.match_on(
+        l,
+        m.list,
+        m.place_ty,
+        &[(m.nil, for_nil), (m.cons, for_cons)],
+    )
+}
+
+#[test]
+fn a_place_given_by_a_match_that_reduces_is_the_place_of_its_branch() {
+    let mut m = Memory::new();
+    let branches = a_match_of_places(&mut m);
+    let id = m.b.place(Place::Term(branches));
+    let term = m.b.place_term(id);
+    let one = m.b.u64_lit(1);
+    let nil = m.list_ctors(m.u64_ty, &[]);
+    let cons = m.list_ctors(m.u64_ty, &[one]);
+    let cx = memory_cx(&mut m);
+    let scope = |list: TermId| {
+        let list = ok(eval(&cx, &Env::empty(), list));
+        Env::empty()
+            .push(Value::var(Lvl(0)))
+            .push(Value::var(Lvl(1)))
+            .push(list)
+    };
+    let Value::Place(place) = ok(eval(&cx, &scope(nil), term)) else {
+        panic!("a place is a place value");
+    };
+    assert!(matches!(&*place, PlaceValue::Cell(Lvl(0))));
+    let Value::Place(place) = ok(eval(&cx, &scope(cons), term)) else {
+        panic!("a place is a place value");
+    };
+    assert!(matches!(&*place, PlaceValue::Cell(Lvl(1))));
+}
+
+#[test]
+fn a_place_given_by_a_stuck_match_holds_the_stuck_term() {
+    let mut m = Memory::new();
+    let branches = a_match_of_places(&mut m);
+    let id = m.b.place(Place::Term(branches));
+    let term = m.b.place_term(id);
+    let cx = memory_cx(&mut m);
+    let Value::Place(place) = ok(eval(&cx, &context(3), term)) else {
+        panic!("a place is a place value");
+    };
+    let PlaceValue::Term(stuck) = &*place else {
+        panic!("a stuck match stays a term");
+    };
+    let Value::Rigid(Head::Var(Lvl(2)), spine) = stuck else {
+        panic!("the term is the match on the variable");
+    };
+    assert!(matches!(&spine[..], [Elim::Match(..)]));
+}
+
+#[test]
+fn a_place_given_by_a_term_is_written_back_as_that_term() {
+    let mut m = Memory::new();
+    let branches = a_match_of_places(&mut m);
+    let id = m.b.place(Place::Term(branches));
+    let term = m.b.place_term(id);
+    let mut cx = memory_cx(&mut m);
+    let value = ok(eval(&cx, &context(3), term));
+    let back = ok(quote(&mut cx, Lvl(3), &value, QuoteMode::Folded));
+    let Some(Term::Place(place)) = cx.store().term(back) else {
+        panic!("a place is written back as a place");
+    };
+    let Some(Place::Term(written)) = cx.store().place(place) else {
+        panic!("a stuck place is written back as the term it holds");
+    };
+    let Some(Term::Match(id)) = cx.store().term(written) else {
+        panic!("the term is a match");
+    };
+    // The cell of `y` is under the two fields of `.Cons`, where it was.
+    let data = cx.store().match_data(id).expect("the match is there");
+    let cons = cx.store().branches(data.branches)[1];
+    let Some(Term::Place(place)) = cx.store().term(cons.body) else {
+        panic!("a branch is a place");
+    };
+    assert_eq!(cx.store().place(place), Some(Place::Cell(Ix(3))));
+}
+
+#[test]
+fn a_lend_type_over_a_place_given_by_a_term_keeps_the_term() {
+    let mut m = Memory::new();
+    let branches = a_match_of_places(&mut m);
+    let id = m.b.place(Place::Term(branches));
+    let reader = m.b.ref_ty(m.u64_ty, id);
+    let mut cx = memory_cx(&mut m);
+    let value = ok(eval(&cx, &context(3), reader));
+    let Value::Lent(LendKind::Ref, parts) = &value else {
+        panic!("a reader is a lend type");
+    };
+    assert!(matches!(parts.1, PlaceValue::Term(_)));
+    let back = ok(quote(&mut cx, Lvl(3), &value, QuoteMode::Folded));
+    let Some(Term::Ref(_, place)) = cx.store().term(back) else {
+        panic!("a reader is written back as one");
+    };
+    assert!(matches!(cx.store().place(place), Some(Place::Term(_))));
+}
+
+#[test]
+fn the_place_of_static_data_evaluates_to_itself_and_is_no_cell() {
+    let mut m = Memory::new();
+    let fixed = m.b.place(Place::Static);
+    let reader = m.b.ref_ty(m.u64_ty, fixed);
+    let term = m.b.place_term(fixed);
+    let mut cx = memory_cx(&mut m);
+    let Value::Place(place) = ok(eval(&cx, &Env::empty(), term)) else {
+        panic!("a place is a place value");
+    };
+    assert!(matches!(&*place, PlaceValue::Static));
+    // Static data overlaps nothing: not even itself, as a cell.
+    assert!(!place.same_cell(&PlaceValue::Static));
+    assert!(!PlaceValue::Static.is_under(&PlaceValue::Cell(Lvl(0))));
+    assert!(place.values().is_empty());
+    let value = ok(eval(&cx, &Env::empty(), reader));
+    let Value::Lent(LendKind::Ref, parts) = &value else {
+        panic!("a reader is a lend type");
+    };
+    assert!(matches!(parts.1, PlaceValue::Static));
+    let back = ok(quote(&mut cx, Lvl(0), &value, QuoteMode::Folded));
+    let Some(Term::Ref(_, place)) = cx.store().term(back) else {
+        panic!("a reader is written back as one");
+    };
+    assert_eq!(cx.store().place(place), Some(Place::Static));
+}
+
+#[test]
+fn a_variable_of_type_place_that_stands_for_static_data_is_static_data() {
+    // Under [a] with `a` given the place of static data.
+    let mut m = Memory::new();
+    let a = m.b.abstract_place(0);
+    let reader = m.b.ref_ty(m.u64_ty, a);
+    let fixed = m.b.place(Place::Static);
+    let given = m.b.place_term(fixed);
+    let cx = memory_cx(&mut m);
+    let given = ok(eval(&cx, &Env::empty(), given));
+    let env = Env::empty().push(given);
+    let Value::Lent(LendKind::Ref, parts) = ok(eval(&cx, &env, reader)) else {
+        panic!("a reader is a lend type");
+    };
+    assert!(matches!(parts.1, PlaceValue::Static));
+}
+
+#[test]
+fn the_frozen_reader_is_of_class_many() {
+    let mut m = Memory::new();
+    let fixed = m.b.place(Place::Static);
+    let frozen = m.b.ref_ty(m.u64_ty, fixed);
+    let cx = memory_cx(&mut m);
+    let frozen = ok(eval(&cx, &Env::empty(), frozen));
+    assert_eq!(ok(class_of(&cx, Locals::closed(), &frozen)), Class4::Many);
+}
+
+/// The scope `[x, r]` where `r` is a lend of `x`, with the twin of the cell of
+/// `x` bound to `7` after them, and the content of the cell `r` points to.
+fn a_lend_and_the_twin_of_its_cell(kind: LendKind) -> (Cx, Env, TermId) {
+    let mut m = Memory::new();
+    let x = m.b.cell(0);
+    let lend = m.b.lend(kind, x);
+    let r = m.b.cell(1);
+    let content = m.b.val(r);
+    let cx = memory_cx(&mut m);
+    let start = Env::empty().push(Value::var(Lvl(0)));
+    let lend = ok(eval(&cx, &start, lend));
+    let env = start
+        .push(lend)
+        .push_twin(Value::U64(7), PlaceValue::Cell(Lvl(0)));
+    (cx, env, content)
+}
+
+#[test]
+fn the_cell_a_lend_points_to_is_the_place_it_names() {
+    // In the scope [x, r, x_in] where `r = ref x` and `x_in` is the twin of
+    // `x`: the content of the cell `r` points to is `x_in`.
+    for kind in [LendKind::Ref, LendKind::Mut] {
+        let (cx, env, content) = a_lend_and_the_twin_of_its_cell(kind);
+        assert!(matches!(ok(eval(&cx, &env, content)), Value::U64(7)));
+    }
+}
+
+#[test]
+fn the_cell_a_pointer_points_to_stays_the_cell_of_its_pointee() {
+    // The same scope, but `r` is a variable that holds no lend: the content
+    // of its pointee is not the twin of `x`.
+    let (cx, _, content) = a_lend_and_the_twin_of_its_cell(LendKind::Ref);
+    let env = Env::empty()
+        .push(Value::var(Lvl(0)))
+        .push(Value::var(Lvl(1)))
+        .push_twin(Value::U64(7), PlaceValue::Cell(Lvl(0)));
+    let value = ok(eval(&cx, &env, content));
+    assert!(matches!(
+        stuck_memory(&value),
+        Some(MemoryHead::Val(PlaceValue::Cell(Lvl(1))))
+    ));
+}
+
+#[test]
+fn the_twin_map_finds_the_cell_a_lend_points_to() {
+    let (_, env, _) = a_lend_and_the_twin_of_its_cell(LendKind::Ref);
+    let through_the_lend = PlaceValue::Val(std::rc::Rc::new(PlaceValue::Cell(Lvl(1))));
+    assert!(matches!(env.twin(&through_the_lend), Some(Value::U64(7))));
+    // The variable `r` is a cell of its own, and has no twin.
+    assert!(env.twin(&PlaceValue::Cell(Lvl(1))).is_none());
+}
+
+#[test]
+fn a_twin_bound_at_the_deref_of_a_lend_is_the_twin_of_the_cell_it_names() {
+    // In the scope [x, r]: a twin bound for `r.deref` is found for `x`.
+    let mut m = Memory::new();
+    let x = m.b.cell(0);
+    let lend = m.b.lend(LendKind::Mut, x);
+    let cx = memory_cx(&mut m);
+    let start = Env::empty().push(Value::var(Lvl(0)));
+    let lend = ok(eval(&cx, &start, lend));
+    let pointee = PlaceValue::Val(std::rc::Rc::new(PlaceValue::Cell(Lvl(1))));
+    let env = start.push(lend).push_twin(Value::U64(9), pointee);
+    assert!(matches!(
+        env.twin(&PlaceValue::Cell(Lvl(0))),
+        Some(Value::U64(9))
+    ));
+}
+
+#[test]
+fn a_lend_of_a_lend_names_the_variable_that_holds_the_lend() {
+    // In the scope [x, r, rr] where `r = ref x` and `rr = ref r`, with the
+    // twin of `r` bound to `9` and then the twin of `x` bound to `7`:
+    // `rr.deref` is the cell of `r`, and `rr.deref.deref` is the cell of `x`.
+    let mut m = Memory::new();
+    let x = m.b.cell(0);
+    let of_x = m.b.lend(LendKind::Ref, x);
+    let r_cell = m.b.cell(0);
+    let of_r = m.b.lend(LendKind::Ref, r_cell);
+    // Under the two twins, `rr` is the third binder out.
+    let rr = m.b.cell(2);
+    let once = m.b.val(rr);
+    let rr_again = m.b.cell(2);
+    let through = m.b.val_place(rr_again);
+    let twice = m.b.val(through);
+    let mut cx = memory_cx(&mut m);
+    let start = Env::empty().push(Value::var(Lvl(0)));
+    let r = ok(eval(&cx, &start, of_x));
+    let env = start.push(r);
+    let rr = ok(eval(&cx, &env, of_r));
+    // The lend of `r` is a lend of the variable, not of what `r` lends.
+    let back = ok(quote(&mut cx, Lvl(2), &rr, QuoteMode::Folded));
+    let Some(Term::Lend(_, place)) = cx.store().term(back) else {
+        panic!("a lend is written back as a lend");
+    };
+    assert_eq!(cx.store().place(place), Some(Place::Cell(Ix(0))));
+    let env = env
+        .push(rr)
+        .push_twin(Value::U64(9), PlaceValue::Cell(Lvl(1)))
+        .push_twin(Value::U64(7), PlaceValue::Cell(Lvl(0)));
+    assert!(matches!(ok(eval(&cx, &env, once)), Value::U64(9)));
+    assert!(matches!(ok(eval(&cx, &env, twice)), Value::U64(7)));
+}

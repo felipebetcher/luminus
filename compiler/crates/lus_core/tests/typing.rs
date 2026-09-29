@@ -2322,3 +2322,250 @@ fn a_concrete_place_that_names_no_cell_is_refused() {
         assert!(type_of(&mut cx, &mut levels, &mut locals, term).is_err());
     }
 }
+
+// ---- places, in the spelling of places -------------------------------------------
+
+/// The context whose binders have the types `types`, each a term under the
+/// binders before it, with the terms the caller built in `m` meanwhile.
+fn scope_of_types(mut m: Memory, types: &[TermId]) -> (Cx, LevelGraph, Locals, Memory) {
+    let levels = m.b.level_graph();
+    let cx = m.b.take_cx();
+    let mut locals = Locals::new();
+    for ty in types {
+        let value = ok(eval(&cx, &locals.env().clone(), *ty));
+        locals.push_bound(value);
+    }
+    (cx, levels, locals, m)
+}
+
+/// Whether the term is of the type `Place`.
+fn is_place(cx: &Cx, found: &Value) -> bool {
+    let place = cx.signature().builtins().place;
+    matches!(found, Value::Rigid(Head::Global(id), _) if Some(*id) == place)
+}
+
+/// A `match` on the list `l` of the scope `[x, y, l]` whose branches are the
+/// concrete places `nil` and `cons`, each an index under its own fields: none
+/// for `.Nil` and two for `.Cons`.
+fn a_match_giving(m: &mut Memory, nil: u32, cons: u32) -> TermId {
+    let l = m.b.var(0);
+    let nil_cell = m.b.cell(nil);
+    let cons_cell = m.b.cell(cons);
+    let for_nil = m.b.place_term(nil_cell);
+    let for_cons = m.b.place_term(cons_cell);
+    m.b.match_on(
+        l,
+        m.list,
+        m.place_ty,
+        &[(m.nil, for_nil), (m.cons, for_cons)],
+    )
+}
+
+/// The scope `[x: u64, y: u64, l: List(u64)]` and the terms `build` made.
+fn list_scope(
+    build: impl FnOnce(&mut Memory) -> Vec<TermId>,
+) -> (Cx, LevelGraph, Locals, Vec<TermId>) {
+    let mut m = Memory::new();
+    let list = m.list_of(m.u64_ty);
+    let types = [m.u64_ty, m.u64_ty, list];
+    let terms = build(&mut m);
+    let (cx, levels, locals, _) = scope_of_types(m, &types);
+    (cx, levels, locals, terms)
+}
+
+#[test]
+fn a_place_given_by_a_match_of_places_is_a_term_of_place() {
+    // Each branch names a cell in scope under its own fields: `x` for `.Nil`,
+    // and for `.Cons` its `head` (the second binder out) and `y`.
+    let (mut cx, mut levels, mut locals, terms) = list_scope(|m| {
+        let of_x = a_match_giving(m, 2, 1);
+        let of_y = a_match_giving(m, 1, 3);
+        let mut found = Vec::new();
+        for branches in [of_x, of_y] {
+            let given = m.b.place(Place::Term(branches));
+            found.push(m.b.place_term(given));
+            found.push(branches);
+        }
+        found
+    });
+    for term in terms {
+        let found = ok(type_of(&mut cx, &mut levels, &mut locals, term));
+        assert!(is_place(&cx, &found), "a place a term gives is a `Place`");
+    }
+}
+
+#[test]
+fn a_place_given_by_a_match_that_names_no_cell_in_a_branch_is_refused() {
+    // `.Nil` binds no field, so the fourth binder out is past the scope
+    // there; and `.Cons` names a cell that does not exist at all.
+    let (mut cx, mut levels, mut locals, terms) = list_scope(|m| {
+        let in_nil = a_match_giving(m, 3, 3);
+        let in_cons = a_match_giving(m, 2, 9);
+        let mut found = Vec::new();
+        for branches in [in_nil, in_cons] {
+            let given = m.b.place(Place::Term(branches));
+            found.push(m.b.place_term(given));
+        }
+        found
+    });
+    for term in terms {
+        assert!(type_of(&mut cx, &mut levels, &mut locals, term).is_err());
+    }
+}
+
+#[test]
+fn a_place_given_by_a_term_that_is_not_of_type_place_is_refused() {
+    let (mut cx, mut levels, mut locals, terms) = list_scope(|m| {
+        // A number, and a `match` whose branches are numbers.
+        let number = m.b.u64_lit(4);
+        let l = m.b.var(0);
+        let one = m.b.u64_lit(1);
+        let two = m.b.u64_lit(2);
+        let numbers =
+            m.b.match_on(l, m.list, m.u64_ty, &[(m.nil, one), (m.cons, two)]);
+        let mut found = Vec::new();
+        for term in [number, numbers] {
+            let given = m.b.place(Place::Term(term));
+            found.push(m.b.place_term(given));
+        }
+        found
+    });
+    for term in terms {
+        assert!(type_of(&mut cx, &mut levels, &mut locals, term).is_err());
+    }
+}
+
+#[test]
+fn a_lend_type_over_a_place_a_term_gives_is_a_type() {
+    let (mut cx, mut levels, mut locals, terms) = list_scope(|m| {
+        let branches = a_match_giving(m, 2, 3);
+        let given = m.b.place(Place::Term(branches));
+        let reader = m.b.ref_ty(m.u64_ty, given);
+        // A branch that names no cell makes the type ill-formed.
+        let broken = a_match_giving(m, 7, 3);
+        let given = m.b.place(Place::Term(broken));
+        let refused = m.b.ref_ty(m.u64_ty, given);
+        vec![reader, refused]
+    });
+    let ok_type = ok(type_of(&mut cx, &mut levels, &mut locals, terms[0]));
+    assert!(matches!(ok_type, Value::Sort(..)));
+    assert!(type_of(&mut cx, &mut levels, &mut locals, terms[1]).is_err());
+}
+
+#[test]
+fn the_place_of_static_data_is_a_term_of_place_and_types_a_frozen_reader() {
+    let (mut cx, mut levels, mut locals, terms) = list_scope(|m| {
+        let fixed = m.b.place(Place::Static);
+        let frozen = m.b.ref_ty(m.u64_ty, fixed);
+        let three = m.b.nat_lit(3);
+        let array = m.b.array(m.u64_ty, three);
+        let of_array = m.b.ref_ty(array, fixed);
+        vec![m.b.place_term(fixed), frozen, of_array]
+    });
+    let found = ok(type_of(&mut cx, &mut levels, &mut locals, terms[0]));
+    assert!(is_place(&cx, &found));
+    for ty in &terms[1..] {
+        let found = ok(type_of(&mut cx, &mut levels, &mut locals, *ty));
+        assert!(matches!(found, Value::Sort(..)));
+    }
+}
+
+#[test]
+fn static_data_is_no_cell_to_read_lend_or_point_into() {
+    // Nothing is known of what it holds, so a lend of it, a read of it and
+    // a `deref` of it are refused.
+    let (mut cx, mut levels, mut locals, terms) = list_scope(|m| {
+        let fixed = m.b.place(Place::Static);
+        let lend = m.b.lend(lus_core::term::LendKind::Ref, fixed);
+        let read = m.b.read(fixed);
+        let into = m.b.val_place(fixed);
+        let content = m.b.val(fixed);
+        let inside = m.b.place_term(into);
+        vec![lend, read, content, inside]
+    });
+    for term in terms {
+        assert!(type_of(&mut cx, &mut levels, &mut locals, term).is_err());
+    }
+}
+
+/// The scope `[x: u64, r: Ref u64 x, rr: Ref (Ref u64 x) r]`: a lend of a lend,
+/// and the terms `build` made.
+fn lend_scope(
+    build: impl FnOnce(&mut Memory) -> Vec<TermId>,
+) -> (Cx, LevelGraph, Locals, Vec<TermId>) {
+    let mut m = Memory::new();
+    let x = m.b.cell(0);
+    let r_type = m.b.ref_ty(m.u64_ty, x);
+    // Under `[x, r]`, `x` is one binder out and `r` is the innermost.
+    let x_out = m.b.cell(1);
+    let of_x = m.b.ref_ty(m.u64_ty, x_out);
+    let r = m.b.cell(0);
+    let rr_type = m.b.ref_ty(of_x, r);
+    let types = [m.u64_ty, r_type, rr_type];
+    let terms = build(&mut m);
+    let (cx, levels, locals, _) = scope_of_types(m, &types);
+    (cx, levels, locals, terms)
+}
+
+#[test]
+fn a_lend_of_a_lend_points_to_the_variable_that_holds_the_lend() {
+    // In the scope [x, r, rr]: `rr.deref` is the cell of `r`, which holds a
+    // `Ref u64`, and `rr.deref.deref` is the cell of `x`, which holds a
+    // `u64`. The value `ref r` lends the variable `r`.
+    let (mut cx, mut levels, mut locals, terms) = lend_scope(|m| {
+        let rr = m.b.cell(0);
+        let once = m.b.val(rr);
+        let rr_again = m.b.cell(0);
+        let through = m.b.val_place(rr_again);
+        let twice = m.b.val(through);
+        let r = m.b.cell(1);
+        let of_r = m.b.lend(lus_core::term::LendKind::Ref, r);
+        vec![once, twice, of_r]
+    });
+    let content = cx.signature().builtins().content;
+    let held: Vec<Value> = terms
+        .iter()
+        .map(|term| ok(type_of(&mut cx, &mut levels, &mut locals, *term)))
+        .collect();
+    // `Content(Ref u64 x)`, then `Content(u64)`.
+    let Value::TypeCon(id, args) = &held[0] else {
+        panic!("the content of a cell is a `Content`");
+    };
+    assert_eq!(Some(*id), content);
+    assert!(matches!(
+        args.first(),
+        Some(Value::Lent(lus_core::term::LendKind::Ref, _))
+    ));
+    let Value::TypeCon(id, args) = &held[1] else {
+        panic!("the content of a cell is a `Content`");
+    };
+    assert_eq!(Some(*id), content);
+    assert!(!matches!(args.first(), Some(Value::Lent(..))));
+    // `ref r` is a reader of the variable `r`, whose content is a reader.
+    let Value::Lent(lus_core::term::LendKind::Ref, parts) = &held[2] else {
+        panic!("a lend has the type of a lend");
+    };
+    assert!(matches!(
+        parts.0,
+        Value::Lent(lus_core::term::LendKind::Ref, _)
+    ));
+    assert!(matches!(parts.1, lus_core::value::PlaceValue::Cell(Lvl(1))));
+}
+
+#[test]
+fn a_cell_that_holds_no_pointer_and_no_lend_has_no_deref() {
+    let (mut cx, mut levels, mut locals, terms) = lend_scope(|m| {
+        // `x` holds a `u64`.
+        let x = m.b.cell(2);
+        let content = m.b.val(x);
+        // Past the lend of a lend, `rr.deref.deref.deref` reaches a `u64`.
+        let rr = m.b.cell(0);
+        let once = m.b.val_place(rr);
+        let twice = m.b.val_place(once);
+        let thrice = m.b.val(twice);
+        vec![content, thrice]
+    });
+    for term in terms {
+        assert!(type_of(&mut cx, &mut levels, &mut locals, term).is_err());
+    }
+}

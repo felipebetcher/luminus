@@ -340,11 +340,11 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
         Term::Mut(ty, place) => lent_value(cx, env, LendKind::Mut, ty, place, next),
         Term::Place(place) => Ok(Value::Place(Rc::new(eval_place(cx, env, place, next)?))),
         Term::Val(pointer) => {
-            let pointer = Rc::new(eval_place(cx, env, pointer, next)?);
-            let place = PlaceValue::Val(Rc::clone(&pointer));
+            let pointer = eval_place(cx, env, pointer, next)?;
+            let place = deref_place(cx, env, &pointer, next)?;
             match env.twin(&place) {
                 Some(twin) => Ok(twin.clone()),
-                None => Ok(memory(MemoryHead::Val(PlaceValue::clone(&pointer)))),
+                None => Ok(memory(MemoryHead::Val(pointer))),
             }
         }
         Term::Read(place) => {
@@ -452,7 +452,10 @@ pub fn place_value(cx: &Cx, env: &Env, place: Place, depth: u32) -> Result<Place
             Value::Place(concrete) => PlaceValue::clone(concrete),
             value => PlaceValue::Abstract(value.clone()),
         },
-        Place::Val(inner) => PlaceValue::Val(Rc::new(eval_place(cx, env, inner, next)?)),
+        Place::Val(inner) => {
+            let inner = eval_place(cx, env, inner, next)?;
+            deref_place(cx, env, &inner, next)?
+        }
         Place::Proj(inner, field, name) => {
             PlaceValue::Proj(Rc::new(eval_place(cx, env, inner, next)?), field, name)
         }
@@ -460,7 +463,45 @@ pub fn place_value(cx: &Cx, env: &Env, place: Place, depth: u32) -> Result<Place
             Rc::new(eval_place(cx, env, inner, next)?),
             eval_at(cx, env, index, next)?,
         ),
+        // A `match` that reduces gives the place of its branch. One that is
+        // stuck stays a place that holds the stuck term.
+        Place::Term(term) => {
+            let value = eval_at(cx, env, term, next)?;
+            match force_at(cx, value, next)? {
+                Value::Place(concrete) => PlaceValue::clone(&concrete),
+                stuck => PlaceValue::Term(stuck),
+            }
+        }
+        Place::Static => PlaceValue::Static,
     })
+}
+
+/// The cell the place holds a pointer or a lend to. For a pointer it is the
+/// cell `Val` of the place. For a lend it is the place the lend names, since
+/// the cell a lend points to is the place its type names (`lang.md` 4.6), and
+/// the value of a lend is that place.
+fn deref_place(
+    cx: &Cx,
+    env: &Env,
+    holder: &PlaceValue,
+    depth: u32,
+) -> Result<PlaceValue, CoreError> {
+    let held = match holder {
+        PlaceValue::Cell(level) => env.at_level(*level).cloned(),
+        // The content of any other cell is known only through its twin.
+        PlaceValue::Val(_) | PlaceValue::Proj(..) | PlaceValue::Index(..) => {
+            full_content(cx, env, holder, depth)?
+        }
+        PlaceValue::Abstract(_) | PlaceValue::Term(_) | PlaceValue::Static => None,
+    };
+    if let Some(held) = held
+        && let Value::Rigid(Head::Memory(operation), spine) = force_at(cx, held, depth)?
+        && spine.is_empty()
+        && let MemoryHead::Lend(_, target) = &*operation
+    {
+        return Ok(target.clone());
+    }
+    Ok(PlaceValue::Val(Rc::new(holder.clone())))
 }
 
 /// The position in the environment of the binder an index names.
@@ -1494,6 +1535,9 @@ fn place_reaches_within(cx: &Cx, place: Place, within: usize) -> bool {
     for _ in 0..MAX_DEPTH {
         match current {
             Place::Cell(ix) | Place::Abstract(ix) => return (ix.0 as usize) < within,
+            // Neither stands on a binder of a declaration: a field's twin is
+            // the content of a cell, and these name none.
+            Place::Term(_) | Place::Static => return false,
             Place::Val(inner) | Place::Proj(inner, ..) | Place::Index(inner, _) => {
                 match cx.store.place(inner) {
                     Some(next) => current = next,

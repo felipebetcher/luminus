@@ -226,6 +226,8 @@ fn quote_place_parts(
             }
             _ => return Err(CoreError::Malformed),
         },
+        PlaceValue::Term(value) => Place::Term(quote_at(cx, depth, value, mode, next)?),
+        PlaceValue::Static => Place::Static,
         PlaceValue::Val(inner) => Place::Val(quote_place(cx, depth, inner, mode, next)?),
         PlaceValue::Proj(inner, field, name) => {
             Place::Proj(quote_place(cx, depth, inner, mode, next)?, *field, *name)

@@ -905,6 +905,9 @@ impl Conversion<'_> {
             (PlaceValue::Abstract(mine), PlaceValue::Abstract(theirs)) => {
                 self.values(at, mine, theirs)
             }
+            // Static data is one place, and a place a term gives is that term.
+            (PlaceValue::Static, PlaceValue::Static) => Ok(Conv::Equal),
+            (PlaceValue::Term(mine), PlaceValue::Term(theirs)) => self.values(at, mine, theirs),
             (PlaceValue::Val(mine), PlaceValue::Val(theirs)) => self.places(at, here, mine, theirs),
             (PlaceValue::Proj(mine, left_field, _), PlaceValue::Proj(theirs, right_field, _)) => {
                 if left_field != right_field {

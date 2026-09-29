@@ -94,6 +94,11 @@ pub enum PlaceValue {
     Proj(Rc<PlaceValue>, u32, Name),
     /// A cell of the array that place holds, at that index.
     Index(Rc<PlaceValue>, Value),
+    /// A place a term gives that evaluation could not reduce to one: a stuck
+    /// `match` whose branches are places.
+    Term(Value),
+    /// The place of static data. It names no cell and overlaps nothing.
+    Static,
 }
 
 impl PlaceValue {
@@ -112,6 +117,8 @@ impl PlaceValue {
             (PlaceValue::Index(one, first), PlaceValue::Index(two, second)) => {
                 same_index(first, second) && one.same_cell(two)
             }
+            // Static data names no cell, so it is no cell twice, and a stuck
+            // term names one that is not known.
             _ => false,
         }
     }
@@ -127,7 +134,10 @@ impl PlaceValue {
                 PlaceValue::Val(inner)
                 | PlaceValue::Proj(inner, ..)
                 | PlaceValue::Index(inner, _) => inner,
-                PlaceValue::Cell(_) | PlaceValue::Abstract(_) => return false,
+                PlaceValue::Cell(_)
+                | PlaceValue::Abstract(_)
+                | PlaceValue::Term(_)
+                | PlaceValue::Static => return false,
             };
             if self.same_cell(current) {
                 return true;
@@ -148,10 +158,11 @@ impl PlaceValue {
                     found.push(Value::var(*level));
                     break;
                 }
-                PlaceValue::Abstract(value) => {
+                PlaceValue::Abstract(value) | PlaceValue::Term(value) => {
                     found.push(value.clone());
                     break;
                 }
+                PlaceValue::Static => break,
                 PlaceValue::Val(inner) | PlaceValue::Proj(inner, ..) => current = inner,
                 PlaceValue::Index(inner, index) => {
                     indices.push(index.clone());
@@ -327,6 +338,7 @@ impl Env {
     /// The environment with one more value, the content of the cell at the
     /// place: a twin, which `twin` finds again.
     pub fn push_twin(&self, value: Value, place: PlaceValue) -> Env {
+        let place = self.resolved(&place).unwrap_or(place);
         self.push_with(value, Some(Rc::new(place)))
     }
 
@@ -349,6 +361,8 @@ impl Env {
     /// cells under it are, so a twin bound before that write says nothing
     /// about them now.
     pub fn twin(&self, place: &PlaceValue) -> Option<&Value> {
+        let resolved = self.resolved(place);
+        let place = resolved.as_ref().unwrap_or(place);
         let mut current = self;
         loop {
             let node = current.0.as_deref()?;
@@ -361,6 +375,44 @@ impl Env {
                 }
             }
             current = &node.rest;
+        }
+    }
+
+    /// The value bound at a level, as it was pushed and without forcing it.
+    pub fn at_level(&self, level: Lvl) -> Option<&Value> {
+        let back = self.len().checked_sub(1)?.checked_sub(level.0)?;
+        self.lookup(Ix(back))
+    }
+
+    /// The place with every `Val` of a cell that holds a lend replaced by the
+    /// cell the lend names: the cell a lend points to is the place its type
+    /// names, and the value of a lend is that place (`lang.md` 4.6). `None`
+    /// when nothing changes. Only a lend that is already a value is seen; one
+    /// behind a definition is seen by evaluation, which forces.
+    pub fn resolved(&self, place: &PlaceValue) -> Option<PlaceValue> {
+        match place {
+            PlaceValue::Val(inner) => {
+                let moved = self.resolved(inner);
+                if let PlaceValue::Cell(level) = moved.as_ref().unwrap_or(inner)
+                    && let Some(Value::Rigid(Head::Memory(operation), spine)) =
+                        self.at_level(*level)
+                    && spine.is_empty()
+                    && let MemoryHead::Lend(_, target) = &**operation
+                {
+                    return Some(target.clone());
+                }
+                moved.map(|inner| PlaceValue::Val(Rc::new(inner)))
+            }
+            PlaceValue::Proj(inner, field, name) => self
+                .resolved(inner)
+                .map(|inner| PlaceValue::Proj(Rc::new(inner), *field, *name)),
+            PlaceValue::Index(inner, index) => self
+                .resolved(inner)
+                .map(|inner| PlaceValue::Index(Rc::new(inner), index.clone())),
+            PlaceValue::Cell(_)
+            | PlaceValue::Abstract(_)
+            | PlaceValue::Term(_)
+            | PlaceValue::Static => None,
         }
     }
 

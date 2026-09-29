@@ -423,7 +423,7 @@ fn an_array_type_is_the_term_of_an_array() {
     let out = with_array("pub f = function (a: Array(u64, .zero)) -> Array(u64, .zero) { a };\n");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(
-        out.dump.contains("[u64; zero]"),
+        out.dump.contains("Array(u64, zero)"),
         "the dump does not hold an array term:\n{}",
         out.dump
     );

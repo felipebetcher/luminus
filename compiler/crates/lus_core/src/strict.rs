@@ -1852,6 +1852,11 @@ fn place_parts(
                 terms.push((index, under));
                 place = cx.store().place(inner).ok_or(CoreError::BadId)?;
             }
+            Place::Term(term) => {
+                terms.push((term, under));
+                return Ok(());
+            }
+            Place::Static => return Ok(()),
         }
     }
     Err(Stop::CutShort)

@@ -148,12 +148,13 @@ pub enum Term {
     /// in scope, and stands where a `Place` is expected, as the cell a lend
     /// type names (`lang.md` 4.6).
     Place(PlaceId),
-    /// The array type `[T; n]`: the element type, then the length, a `Nat`
-    /// (`lang.md` 2.10).
+    /// The array type `Array(T, n)`: the element type, then the length, a
+    /// `Nat` (`lang.md` 2.10).
     Array(TermId, TermId),
-    /// The type `ref T` of a reader of the cell at the place (`lang.md` 4.6).
+    /// The type `Ref e` of a reader of the cell at the place, or `Ref Const T`
+    /// when the place is static data, the frozen reader (`lang.md` 4.6).
     Ref(TermId, PlaceId),
-    /// The type `mut T` of the owner for a while of the cell at the place. The
+    /// The type `Mut e` of the owner for a while of the cell at the place. The
     /// type it leaves there lives in the out twin (`lang.md` 4.6).
     Mut(TermId, PlaceId),
     /// `ref place` or `mut place` as a value.
@@ -165,8 +166,8 @@ pub enum Term {
     /// `Let` of type `Unit`.
     Write(PlaceId, TermId),
     /// The erased content of the cell a pointer or a lend in this place points
-    /// to: `p.val` in an erased position, of type `Content(T)`, or `List(Content(T))`
-    /// for an array.
+    /// to: `p.deref` in an erased position, of type `Content(T)`, or
+    /// `List(Content(T))` for an array.
     Val(PlaceId),
     /// `[a, b]`: the element type, then the elements. It is the prelude's
     /// `List` of them.
@@ -315,13 +316,22 @@ pub enum Place {
     Cell(Ix),
     /// A variable of type `Place`: an identity nothing writes.
     Abstract(Ix),
-    /// The cell a pointer in that place points to.
+    /// The cell a pointer in that place points to. For a place that holds a
+    /// lend it is the place the lend names, and evaluation says so
+    /// (`lang.md` 4.6).
     Val(PlaceId),
     /// A field of the record that place holds, by its number. The name rides
     /// along so that an error can write `p.len`, as it does on `Term::Proj`.
     Proj(PlaceId, u32, Name),
     /// A cell of the array that place holds, at that index.
     Index(PlaceId, TermId),
+    /// A place given by a term of type `Place`: a `match` whose branches are
+    /// places. It stays a term so that a stuck `match` can be quoted back
+    /// (`lang.md` 4.6).
+    Term(TermId),
+    /// The place of static data. It names no cell and overlaps nothing, so
+    /// the reader of it never dies (`lang.md` 4.6, "The frozen reader").
+    Static,
 }
 
 /// One binder of a telescope. In a telescope the type of binder `i` is under

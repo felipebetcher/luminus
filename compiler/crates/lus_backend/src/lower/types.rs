@@ -426,6 +426,10 @@ fn one_cell_place(
     let moved = match found {
         Place::Cell(_) => Place::Cell(root),
         Place::Abstract(_) => Place::Abstract(root),
+        // Static data has no root to move, and a place a term gives is that
+        // term, folded like any other.
+        Place::Static => Place::Static,
+        Place::Term(term) => Place::Term(one_cell(cx, term, bound, depth, next)?),
         Place::Val(inner) => Place::Val(one_cell_place(cx, inner, bound, depth, next)?),
         Place::Proj(inner, field, name) => {
             Place::Proj(one_cell_place(cx, inner, bound, depth, next)?, field, name)
@@ -785,6 +789,8 @@ fn free_in_place(
             }
             Ok(())
         }
+        Place::Static => Ok(()),
+        Place::Term(term) => free_in(cx, term, bound, found, next),
         Place::Val(inner) | Place::Proj(inner, _, _) => {
             free_in_place(cx, inner, bound, found, next)
         }

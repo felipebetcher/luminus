@@ -434,7 +434,8 @@ fn in_place(
     }
     let next = rec.saturating_add(1);
     match store.place(id).ok_or(CoreError::BadId)? {
-        Place::Cell(_) | Place::Abstract(_) => Ok(None),
+        Place::Cell(_) | Place::Abstract(_) | Place::Static => Ok(None),
+        Place::Term(term) => term_may_not_end_at(store, info, term, next),
         Place::Val(inner) | Place::Proj(inner, ..) => in_place(store, info, inner, next),
         Place::Index(inner, index) => {
             if let Some(origin) = in_place(store, info, inner, next)? {
@@ -459,7 +460,8 @@ fn runtime_in_place(
     }
     let next = rec.saturating_add(1);
     match store.place(id).ok_or(CoreError::BadId)? {
-        Place::Cell(_) | Place::Abstract(_) => Ok(None),
+        Place::Cell(_) | Place::Abstract(_) | Place::Static => Ok(None),
+        Place::Term(term) => runtime_may_not_end_at(store, signature, info, term, next),
         Place::Val(inner) | Place::Proj(inner, ..) => {
             runtime_in_place(store, signature, info, inner, next)
         }

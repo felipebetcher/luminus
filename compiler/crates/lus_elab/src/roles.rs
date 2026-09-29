@@ -216,7 +216,8 @@ fn place_occurs(ctx: &Ctx, place: PlaceId, target: u32, depth: u32) -> bool {
                 }
                 current = inner;
             }
-            None => return false,
+            Some(Place::Term(term)) => return occurs(ctx, term, target, depth),
+            Some(Place::Static) | None => return false,
         }
     }
     false

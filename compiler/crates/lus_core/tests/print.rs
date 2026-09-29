@@ -1289,7 +1289,7 @@ fn a_twin_is_written_as_its_place() {
     let binding = m.b.twin_let(Place::Val(p), cell_ty, full, twin);
     assert_eq!(
         print_memory(&mut m, &["p"], binding, PrintOptions::default()),
-        "p.val"
+        "p.deref"
     );
 
     // function (p: Ptr(u64, heap, whole, a), p_in: 0 Cell(u64)) -> Cell(u64),
@@ -1307,7 +1307,7 @@ fn a_twin_is_written_as_its_place() {
     let function = m.b.pi(&[p, p_in], result);
     assert_eq!(
         print_memory(&mut m, &["a"], function, PrintOptions::default()),
-        "function (p: Ptr(u64, heap, whole)) -> replicate(1, p.val)"
+        "function (p: Ptr(u64, heap, whole)) -> replicate(1, p.deref)"
     );
 }
 
@@ -1349,7 +1349,7 @@ fn a_twin_is_written_as_its_place_after_quoting() {
         quoted,
         PrintOptions::default(),
     );
-    assert_eq!(text, "function (p: Ptr(u64, heap, whole)) -> p.val");
+    assert_eq!(text, "function (p: Ptr(u64, heap, whole)) -> p.deref");
 }
 
 #[test]
@@ -1394,8 +1394,8 @@ fn places_are_written_as_the_source_reaches_them() {
         vec![
             "p.len",
             "p[i]",
-            "p.val.val",
-            "p.val = 5",
+            "p.deref.deref",
+            "p.deref = 5",
             "mut x",
             "ref p.len"
         ]
@@ -1425,7 +1425,12 @@ fn the_memory_types_and_literals_print() {
     assert_eq!(
         shown,
         vec![
-            "[u64; 3]", "ref u64", "mut u64", "[1, 2]", "[x; 3]", "const x"
+            "Array(u64, 3)",
+            "Ref u64",
+            "Mut u64",
+            "[1, 2]",
+            "[x; 3]",
+            "const x"
         ]
     );
 }
@@ -1517,9 +1522,10 @@ fn a_twin_argument_of_a_call_stays_left_out_when_the_implicits_are_shown() {
 }
 
 #[test]
-fn the_twin_of_a_lend_is_written_as_the_lend() {
-    // function (r: ref u64, 0 r_in: Cell(u64)) -> replicate(1, r_in), where
-    // the source names the content a lend lends by the lend itself.
+fn the_twin_of_a_lend_is_written_as_its_deref() {
+    // function (r: Ref u64, 0 r_in: Content(u64)) -> replicate(1, r_in), where
+    // the source names the content a lend lends by `r.deref`, as it does for a
+    // pointer.
     let mut m = Memory::new();
     let cell = m.b.abstract_place(0);
     let reader = m.b.ref_ty(m.u64_ty, cell);
@@ -1534,7 +1540,7 @@ fn the_twin_of_a_lend_is_written_as_the_lend() {
     let function = m.b.pi(&[r, r_in], result);
     assert_eq!(
         print_memory(&mut m, &["a"], function, PrintOptions::default()),
-        "function (r: ref u64) -> replicate(1, r)"
+        "function (r: Ref u64) -> replicate(1, r.deref)"
     );
 }
 
@@ -1570,6 +1576,173 @@ fn a_concrete_place_is_written_as_its_path() {
     );
     assert_eq!(
         print_memory(&mut m, &["p"], content, PrintOptions::default()),
-        "p.val"
+        "p.deref"
+    );
+}
+
+// ---- places, in the spelling of places -------------------------------------------
+
+#[test]
+fn a_lend_type_is_written_with_the_place_it_names() {
+    // In the scope [x, p, r, buf], `r` a lend, `buf` an array.
+    let mut m = Memory::new();
+    let x = m.b.cell(3);
+    let of_x = m.b.ref_ty(m.u64_ty, x);
+    let writer = m.b.mut_ty(m.u64_ty, x);
+    let r = m.b.cell(1);
+    let behind_r = m.b.val_place(r);
+    let of_deref = m.b.ref_ty(m.u64_ty, behind_r);
+    let buf = m.b.cell(0);
+    let three = m.b.nat_lit(3);
+    let at_three = m.b.index_place(buf, three);
+    let of_element = m.b.mut_ty(m.u64_ty, at_three);
+    // A lend of a lend is the lend of the variable that holds the lend.
+    let of_variable = m.b.ref_ty(m.u64_ty, r);
+    let shown: Vec<String> = [of_x, writer, of_deref, of_element, of_variable]
+        .into_iter()
+        .map(|term| {
+            print_memory(
+                &mut m,
+                &["x", "p", "r", "buf"],
+                term,
+                PrintOptions::default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        vec!["Ref x", "Mut x", "Ref r.deref", "Mut buf[3]", "Ref r"]
+    );
+}
+
+#[test]
+fn a_lend_type_over_a_variable_of_type_place_is_written_with_its_type() {
+    // In the scope [a], `a` of type `Place`: the cell is any cell of that
+    // content, and the source writes the type.
+    let mut m = Memory::new();
+    let a = m.b.abstract_place(0);
+    let reader = m.b.ref_ty(m.u64_ty, a);
+    let three = m.b.nat_lit(3);
+    let array = m.b.array(m.u64_ty, three);
+    let of_array = m.b.mut_ty(array, a);
+    let inside = m.b.ref_ty(reader, a);
+    let shown: Vec<String> = [reader, of_array, inside]
+        .into_iter()
+        .map(|term| print_memory(&mut m, &["a"], term, PrintOptions::default()))
+        .collect();
+    assert_eq!(shown, vec!["Ref u64", "Mut Array(u64, 3)", "Ref Ref u64"]);
+}
+
+#[test]
+fn the_frozen_reader_is_written_ref_const() {
+    let mut m = Memory::new();
+    let fixed = m.b.place(Place::Static);
+    let frozen = m.b.ref_ty(m.u64_ty, fixed);
+    let three = m.b.nat_lit(3);
+    let array = m.b.array(m.u64_ty, three);
+    let of_array = m.b.ref_ty(array, fixed);
+    let shown: Vec<String> = [frozen, of_array]
+        .into_iter()
+        .map(|term| print_memory(&mut m, &[], term, PrintOptions::default()))
+        .collect();
+    assert_eq!(shown, vec!["Ref Const u64", "Ref Const Array(u64, 3)"]);
+}
+
+#[test]
+fn the_array_is_written_as_a_former_and_the_content_by_its_name() {
+    // In the scope [n].
+    let mut m = Memory::new();
+    let n = m.b.var(0);
+    let array = m.b.array(m.u64_ty, n);
+    let nested = m.b.array(array, n);
+    let content = m.cell_of(m.u64_ty);
+    let contents = m.list_of(content);
+    let shown: Vec<String> = [array, nested, content, contents]
+        .into_iter()
+        .map(|term| print_memory(&mut m, &["n"], term, PrintOptions::default()))
+        .collect();
+    assert_eq!(
+        shown,
+        vec![
+            "Array(u64, n)",
+            "Array(Array(u64, n), n)",
+            "Content(u64)",
+            "List(Content(u64))"
+        ]
+    );
+}
+
+#[test]
+fn the_cell_a_pointer_or_a_lend_points_to_is_written_deref() {
+    // In the scope [p, r], `p` a pointer and `r` a lend: a field goes through
+    // a pointer, so `deref` is written only where the whole cell is meant.
+    let mut m = Memory::new();
+    let p = m.b.cell(1);
+    let r = m.b.cell(0);
+    let pointee = m.b.val_place(p);
+    let behind_r = m.b.val_place(r);
+    let field = m.b.proj_place(pointee, 1, "len");
+    let content_of_p = m.b.val(p);
+    let content_of_r = m.b.val(r);
+    let cell_of_p = m.b.place_term(pointee);
+    let cell_of_r = m.b.place_term(behind_r);
+    let len = m.b.read(field);
+    let shown: Vec<String> = [content_of_p, content_of_r, cell_of_p, cell_of_r, len]
+        .into_iter()
+        .map(|term| print_memory(&mut m, &["p", "r"], term, PrintOptions::default()))
+        .collect();
+    assert_eq!(
+        shown,
+        vec!["p.deref", "r.deref", "p.deref", "r.deref", "p.len"]
+    );
+}
+
+#[test]
+fn a_place_given_by_a_match_is_written_as_the_match() {
+    // In the scope [x, y, l]: the cell of `x` for `.Nil` and of `y` for
+    // `.Cons`, written as the `match` it is, and under a lend type.
+    let mut m = Memory::new();
+    let l = m.b.var(0);
+    let nil_cell = m.b.cell(2);
+    let cons_cell = m.b.cell(3);
+    let for_nil = m.b.place_term(nil_cell);
+    let for_cons = m.b.place_term(cons_cell);
+    let branches = m.b.match_on(
+        l,
+        m.list,
+        m.place_ty,
+        &[(m.nil, for_nil), (m.cons, for_cons)],
+    );
+    let given = m.b.place(Place::Term(branches));
+    let as_term = m.b.place_term(given);
+    let reader = m.b.ref_ty(m.u64_ty, given);
+    let scope = ["x", "y", "l"];
+    let options = PrintOptions::default();
+    let bare = print_memory(&mut m, &scope, branches, options);
+    assert_eq!(bare, "match l { Nil => x, Cons(head, tail) => y, }");
+    assert_eq!(print_memory(&mut m, &scope, as_term, options), bare);
+    assert_eq!(
+        print_memory(&mut m, &scope, reader, options),
+        format!("Ref ({bare})")
+    );
+    // As the source writes it.
+    let surface = PrintOptions {
+        surface: true,
+        ..options
+    };
+    assert_eq!(
+        print_memory(&mut m, &scope, as_term, surface),
+        "match l { .Nil { x } .Cons(head, tail) { y } }"
+    );
+}
+
+#[test]
+fn a_static_place_is_written_when_it_stands_alone() {
+    let mut m = Memory::new();
+    let fixed = m.b.place(Place::Static);
+    let term = m.b.place_term(fixed);
+    assert_eq!(
+        print_memory(&mut m, &[], term, PrintOptions::default()),
+        "static"
     );
 }

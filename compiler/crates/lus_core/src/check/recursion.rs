@@ -1106,7 +1106,8 @@ impl<'a> Walk<'a> {
         }
         let next = depth.saturating_add(1);
         match self.cx.store().place(id).ok_or(CoreError::BadId)? {
-            Place::Cell(_) | Place::Abstract(_) => Ok(()),
+            Place::Cell(_) | Place::Abstract(_) | Place::Static => Ok(()),
+            Place::Term(term) => self.term(term, tail, next),
             Place::Val(inner) | Place::Proj(inner, ..) => self.place(inner, tail, next),
             Place::Index(inner, index) => {
                 self.place(inner, tail, next)?;

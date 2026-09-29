@@ -2616,3 +2616,106 @@ mod machine {
         }
     }
 }
+
+// ---- places, in the spelling of places -------------------------------------------
+
+/// A term of `Place`: the `match` on the list `l` of the scope `[x, y, l]`
+/// that gives the cell of `x` for `.Nil` and the cell of `y` for `.Cons`, or
+/// the other way round.
+fn a_match_of_cells(m: &mut Memory, swapped: bool) -> TermId {
+    let l = m.b.var(0);
+    // Under the two fields of `.Cons`, every cell is two binders further out.
+    let (nil_cell, cons_cell) = if swapped { (1, 4) } else { (2, 3) };
+    let nil_cell = m.b.cell(nil_cell);
+    let cons_cell = m.b.cell(cons_cell);
+    let for_nil = m.b.place_term(nil_cell);
+    let for_cons = m.b.place_term(cons_cell);
+    m.b.match_on(
+        l,
+        m.list,
+        m.place_ty,
+        &[(m.nil, for_nil), (m.cons, for_cons)],
+    )
+}
+
+#[test]
+fn places_given_by_terms_convert_by_their_terms() {
+    // In the scope [x, y, l] with `l` a variable: two `match`es of the same
+    // cells are one place, and one that gives the cells the other way round
+    // is another.
+    let mut m = Memory::new();
+    let first = a_match_of_cells(&mut m, false);
+    let second = a_match_of_cells(&mut m, false);
+    let other = a_match_of_cells(&mut m, true);
+    let first = m.b.place(Place::Term(first));
+    let second = m.b.place(Place::Term(second));
+    let other = m.b.place(Place::Term(other));
+    let reads_first = m.b.ref_ty(m.u64_ty, first);
+    let reads_second = m.b.ref_ty(m.u64_ty, second);
+    let reads_other = m.b.ref_ty(m.u64_ty, other);
+    let answers = compare_memory(
+        m,
+        3,
+        &[(reads_first, reads_second), (reads_first, reads_other)],
+    );
+    assert_eq!(answers, vec!["equal", "different"]);
+}
+
+#[test]
+fn a_place_given_by_a_term_is_not_a_cell_and_not_static_data() {
+    let mut m = Memory::new();
+    let branches = a_match_of_cells(&mut m, false);
+    let given = m.b.place(Place::Term(branches));
+    let x = m.b.cell(2);
+    let fixed = m.b.place(Place::Static);
+    let reads_given = m.b.ref_ty(m.u64_ty, given);
+    let reads_x = m.b.ref_ty(m.u64_ty, x);
+    let reads_static = m.b.ref_ty(m.u64_ty, fixed);
+    let answers = compare_memory(m, 3, &[(reads_given, reads_x), (reads_given, reads_static)]);
+    assert_eq!(answers, vec!["different", "different"]);
+}
+
+#[test]
+fn the_place_of_static_data_converts_with_itself_only() {
+    let mut m = Memory::new();
+    let first = m.b.place(Place::Static);
+    let second = m.b.place(Place::Static);
+    let x = m.b.cell(0);
+    let frozen = m.b.ref_ty(m.u64_ty, first);
+    let frozen_again = m.b.ref_ty(m.u64_ty, second);
+    let of_x = m.b.ref_ty(m.u64_ty, x);
+    let of_heap = m.b.ref_ty(m.heap_ty, second);
+    let answers = compare_memory(
+        m,
+        1,
+        &[(frozen, frozen_again), (frozen, of_x), (frozen, of_heap)],
+    );
+    assert_eq!(answers, vec!["equal", "different", "different"]);
+}
+
+#[test]
+fn a_place_a_variable_stands_for_converts_as_that_place() {
+    // Under [x, a] with `a` given static data: `Ref u64` over `a` is the
+    // frozen reader, and not the reader of `x`.
+    let mut m = Memory::new();
+    let a = m.b.abstract_place(0);
+    let x = m.b.cell(1);
+    let fixed = m.b.place(Place::Static);
+    let over_a = m.b.ref_ty(m.u64_ty, a);
+    let frozen = m.b.ref_ty(m.u64_ty, fixed);
+    let of_x = m.b.ref_ty(m.u64_ty, x);
+    let given = m.b.place_term(fixed);
+    let mut levels = m.b.level_graph();
+    let mut cx = m.b.take_cx();
+    let given = ok(eval(&cx, &Env::empty(), given));
+    let env = Env::empty().push(Value::var(Lvl(0))).push(given);
+    let over_a = ok(eval(&cx, &env, over_a));
+    let frozen = ok(eval(&cx, &env, frozen));
+    let of_x = ok(eval(&cx, &env, of_x));
+    let mut same = |left: &Value, right: &Value| {
+        let answer = convert(&mut cx, &mut levels, at(2), left, right, &mut NoSolving);
+        kind(&ok(answer))
+    };
+    assert_eq!(same(&over_a, &frozen), "equal");
+    assert_eq!(same(&over_a, &of_x), "different");
+}
