@@ -64,10 +64,10 @@ brief says `git merge --ff-only main`, merge that branch instead.
     the text of `lang.md` is not written yet, as the rule of the
     proposal file, `cells.md C4`, which the orchestrator replaces by the
     section when it lands. Never both.
-14. If you launch an agent for real work (to build, write, fix or
-    review), launch it on the model Opus and give it these rules; the
-    model Sonnet is only for helpers that search or explore. Tell any
-    agent you launch this rule too.
+14. If you launch an agent to build, write or fix, launch it on the
+    model Opus and give it these rules; the model Sonnet is for
+    reviewers and for helpers that search or explore. Tell any agent you
+    launch this rule too.
 15. Your budget is about 350k tokens, and it is a hard limit: the WP is
     sized for about 250k. Keep output short: cargo with `-q`, test runs
     piped through `tail -30` or a `grep` for `FAILED|panicked|error`,

@@ -41,9 +41,9 @@ be cut from an older commit).
    by ranges. Your budget is about 250k tokens, a hard limit.
 6. Do not report what `plan.md` section 7 already lists as owed, unless
    you find it is worse than the row says.
-7. If you launch an agent for real work, launch it on the model Opus
-   and give it these rules; the model Sonnet is only for helpers that
-   search or explore. Tell any agent you launch this rule too.
+7. If you launch an agent to build, write or fix, launch it on the
+   model Opus; a reviewer or a helper that searches runs on the model
+   Sonnet. Tell any agent you launch this rule too.
 
 Your report is your final message: the defects in order, each with its
 case, then a short list of what you checked and found right.
