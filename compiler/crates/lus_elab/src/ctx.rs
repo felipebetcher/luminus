@@ -173,6 +173,61 @@ pub struct Opened {
     pub fields: Vec<OpenedField>,
 }
 
+/// A cell or a local that a change made, where its new content is not
+/// bound yet (`lang.md` 2.7 and 2.10).
+#[derive(Clone, Debug)]
+pub struct Stale {
+    /// What changed.
+    pub what: StaleWhat,
+    /// How long the new content stays unbound.
+    pub kind: StaleKind,
+    /// What the refusal of a read of it says is not built.
+    pub why: &'static str,
+}
+
+/// What a change made that is not bound where the checker goes on.
+#[derive(Clone, Debug)]
+pub enum StaleWhat {
+    /// A local, by its level, and every cell whose place starts at it.
+    Local(Lvl),
+    /// A cell, as a twin in scope keys it.
+    Cell(lus_core::value::PlaceValue),
+}
+
+/// How long the new content of a change stays unbound.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StaleKind {
+    /// Until the end of the statement: a block inside an expression changed
+    /// it, and the statement binds the change after it.
+    Statement,
+    /// Until the end of the `match`: a branch changed it, and the branches
+    /// after it do not run on the same path.
+    Branch,
+    /// Until the end of that block: a branch changed it, and the source
+    /// names it by no name the block can look for.
+    Block(ExprId),
+    /// Until the end of that `loop` body: the body changes it from outside,
+    /// and a turn reads it as the turn before left it.
+    Loop(ExprId),
+}
+
+/// The local a place starts at, when it starts at one.
+fn place_head(place: &lus_core::value::PlaceValue) -> Option<Lvl> {
+    use lus_core::value::PlaceValue;
+    let mut current = place;
+    // A place is as deep as the path that wrote it.
+    for _ in 0..crate::path::MAX_PATH {
+        current = match current {
+            PlaceValue::Val(inner) | PlaceValue::Proj(inner, ..) | PlaceValue::Index(inner, _) => {
+                inner
+            }
+            PlaceValue::Cell(level) => return Some(*level),
+            PlaceValue::Abstract(_) | PlaceValue::Term(_) | PlaceValue::Static => return None,
+        };
+    }
+    None
+}
+
 /// One name in scope.
 #[derive(Clone, Debug)]
 pub struct Local {
@@ -557,6 +612,10 @@ pub struct Ctx<'s> {
     /// The twins the reads of the statement being elaborated rebind, bound
     /// after it by the block (`lang.md` 2.10).
     rebinds: Vec<crate::twins::Rebind>,
+    /// The cells and locals a change made earlier than where the checker
+    /// stands, whose new content is not bound yet: a read of one here would
+    /// see the old content, so it is refused (`lang.md` 2.7 and 2.10).
+    stale: Vec<Stale>,
     types: BTreeMap<TypeConId, TypeInfo>,
     ctors_by_name: BTreeMap<Symbol, Vec<(TypeConId, CtorId)>>,
     globals: BTreeMap<ItemRef, GlobalId>,
@@ -607,6 +666,7 @@ impl<'s> Ctx<'s> {
             operators: BTreeMap::new(),
             opened: Vec::new(),
             rebinds: Vec::new(),
+            stale: Vec::new(),
             types: BTreeMap::new(),
             ctors_by_name: BTreeMap::new(),
             globals: BTreeMap::new(),
@@ -1128,6 +1188,101 @@ impl<'s> Ctx<'s> {
         self.rebinds.split_off(from)
     }
 
+    /// Notes a cell or a local whose new content is not bound where the
+    /// checker goes on.
+    pub fn note_stale(&mut self, stale: Stale) {
+        self.stale.push(stale);
+    }
+
+    /// The stale entries of that kind, taken out.
+    pub fn take_stale(&mut self, kind: StaleKind) -> Vec<Stale> {
+        let (taken, kept) = std::mem::take(&mut self.stale)
+            .into_iter()
+            .partition(|stale| stale.kind == kind);
+        self.stale = kept;
+        taken
+    }
+
+    /// Refuses a read of the local at that level when a change not bound
+    /// here made it.
+    pub fn read_of_local(&self, level: Lvl, origin: Origin) -> Elab<()> {
+        // A branch's change is not on the path of the branches after it.
+        let mut live = self
+            .stale
+            .iter()
+            .filter(|stale| stale.kind != StaleKind::Branch);
+        let found = live.find(|stale| match &stale.what {
+            StaleWhat::Local(at) => *at == level,
+            StaleWhat::Cell(_) => false,
+        });
+        match found {
+            Some(stale) => Err(ElabError::not_built_yet(self.loc(origin), stale.why)),
+            None => Ok(()),
+        }
+    }
+
+    /// Refuses a read of the cell at that place when a change not bound here
+    /// made it, a cell inside it or a cell around it, or wrote the local it
+    /// starts at.
+    ///
+    /// A write of a field reads the record it is in, but not what a `loop`
+    /// body changes from outside: the body keeps a record full, since a move
+    /// out of it is a read.
+    pub fn read_of_cell(
+        &self,
+        place: &lus_core::value::PlaceValue,
+        origin: Origin,
+        write: bool,
+    ) -> Elab<()> {
+        let place = self.resolved_place(place.clone());
+        // A branch's change is not on the path of the branches after it.
+        let mut live = self.stale.iter().filter(|stale| match stale.kind {
+            StaleKind::Branch => false,
+            StaleKind::Loop(_) => !write,
+            StaleKind::Statement | StaleKind::Block(_) => true,
+        });
+        let found = live.find(|stale| match &stale.what {
+            StaleWhat::Local(at) => place_head(&place) == Some(*at),
+            StaleWhat::Cell(other) => {
+                other.same_cell(&place) || other.is_under(&place) || place.is_under(other)
+            }
+        });
+        match found {
+            Some(stale) => Err(ElabError::not_built_yet(self.loc(origin), stale.why)),
+            None => Ok(()),
+        }
+    }
+
+    /// The locals whose records a rebind opened after there were `len`
+    /// locals in scope.
+    pub fn opened_since(&self, len: usize) -> Vec<Lvl> {
+        let mut found: Vec<Lvl> = Vec::new();
+        for (here, opened) in &self.opened {
+            if *here > len && !found.contains(&opened.local) {
+                found.push(opened.local);
+            }
+        }
+        found
+    }
+
+    /// Every stale entry, for a caller that elaborates again from here.
+    pub fn stale_now(&self) -> Vec<Stale> {
+        self.stale.clone()
+    }
+
+    /// Puts back the stale entries a caller saved.
+    pub fn set_stale(&mut self, stale: Vec<Stale>) {
+        self.stale = stale;
+    }
+
+    /// The place as a twin in scope keys it.
+    pub fn resolved_place(
+        &self,
+        place: lus_core::value::PlaceValue,
+    ) -> lus_core::value::PlaceValue {
+        self.env.resolved(&place).unwrap_or(place)
+    }
+
     /// How many twins are noted: where a statement starts noting its own.
     pub fn rebinds_len(&self) -> usize {
         self.rebinds.len()
@@ -1275,6 +1430,7 @@ impl<'s> Ctx<'s> {
             let value = self.eval(term)?;
             return Ok((term, value));
         }
+        self.read_of_local(local.level, origin)?;
         let Some(ix) = local.level.to_index(self.depth) else {
             return Err(ElabError::Core(CoreError::BadId));
         };

@@ -178,9 +178,12 @@ pub(crate) fn run(
     if !subject.from_field {
         let before = ctx.take_rebinds(0);
         if !before.is_empty() {
-            return after_the_scrutinee(ctx, subject, before, cases, at, expected, rest);
+            let made = after_the_scrutinee(ctx, subject, before, cases, at, expected, rest);
+            branches_done(ctx);
+            return made;
         }
     }
+    let from_field = subject.from_field;
     let outer = ctx.locals_len();
     let defs = ctx.cx().def_count();
     let made = walk(ctx, subject, cases, at, expected, rest);
@@ -188,7 +191,20 @@ pub(crate) fn run(
     // an error path that a later branch may add.
     ctx.cx_mut().truncate_defs(defs);
     ctx.truncate_locals(outer);
+    if !from_field {
+        branches_done(ctx);
+    }
     made
+}
+
+/// Every branch is checked: what any of them changed is unbound for the
+/// rest of the statement around the `match` (`lang.md` 2.7).
+fn branches_done(ctx: &mut Ctx) {
+    use crate::ctx::StaleKind;
+    for mut stale in ctx.take_stale(StaleKind::Branch) {
+        stale.kind = StaleKind::Statement;
+        ctx.note_stale(stale);
+    }
 }
 
 /// A `match` whose scrutinee changed cells: the scrutinee runs into a binder
@@ -2234,20 +2250,48 @@ fn body_of(
     expected: &Value,
     rest: Rest<'_, '_>,
 ) -> Elab<TermId> {
+    use crate::ctx::StaleKind;
     let aside = ctx.take_rebinds(0);
+    // What the branches before this one changed is not on its path. What
+    // the statement changed before the `match` stays unbound in it, and a
+    // block puts those back first when it ends.
+    let aside_branches = ctx.take_stale(StaleKind::Branch);
+    let before = ctx.take_stale(StaleKind::Statement);
+    let count = before.len();
+    for stale in before {
+        ctx.note_stale(stale);
+    }
     let made = branch_body(ctx, shape, case, expected, rest);
     let changed = ctx.take_rebinds(0);
+    let mut own = ctx.take_stale(StaleKind::Statement);
+    let own_new = own.split_off(count.min(own.len()));
+    for stale in own {
+        ctx.note_stale(stale);
+    }
+    let mut own = own_new;
+    own.extend(ctx.take_stale(StaleKind::Branch));
     let at = ctx.loc_of_span(pat_span(ctx, case.pat));
     for rebind in aside {
         ctx.note_rebind(rebind);
     }
+    for stale in aside_branches {
+        ctx.note_stale(stale);
+    }
+    // The rest of the statement after the `match` reads what this branch
+    // changed only once every branch is checked.
+    for mut stale in own {
+        stale.kind = StaleKind::Branch;
+        ctx.note_stale(stale);
+    }
     for mut rebind in changed {
-        let Some(path) = &rebind.place else {
-            continue;
+        let root = match (&rebind.place, rebind.local) {
+            (Some(path), _) => crate::twins::root_of(ctx, path.head),
+            (None, Some(sym)) => Some(sym),
+            (None, None) => continue,
         };
         if rebind.branch.is_none() {
-            let root = crate::twins::root_of(ctx, path.head);
-            rebind.branch = Some(crate::twins::Branched { at, root });
+            let why = crate::twins::IN_A_BRANCH;
+            rebind.branch = Some(crate::twins::Branched { at, root, why });
         }
         ctx.note_rebind(rebind);
     }

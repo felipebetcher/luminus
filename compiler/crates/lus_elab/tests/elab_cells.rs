@@ -558,31 +558,26 @@ fn a_change_of_a_cell_in_a_lambda_body_stays_in_it() {
          buf[0]\n\
          };\n",
     );
-    assert_eq!(codes_of(&read_after), vec!["LUS9001".to_string()]);
+    // A lambda captures no runtime variable (`lang.md` 2.5): `buf` there is
+    // a usage error, and the body changes no cell from outside it.
+    assert_eq!(codes_of(&read_after), vec!["LUS4004".to_string()]);
 }
 
 #[test]
 fn a_move_in_a_lambda_body_is_no_twin_after_the_lambda() {
-    // The lambda may run later, many times or never: the cell after it is
-    // not the one its body left.
+    // A lambda captures no runtime variable and no lend (`lang.md` 2.5):
+    // `q` there is a usage error, and nothing the body does reaches the
+    // cell after the lambda.
     let out = with_memory(
         "pub extern consume: function (h: Held) -> u64;\n\
          pub extern later: function (k: function () -> u64) -> u64;\n\
          pub f = function (q: Ptr(Held)) -> Ptr(Held) {\n\
          n = later(k = function () { consume(h = q.deref) });\n\
-         gone: Eq(q.deref, .Uninit) = .Refl;\n\
+         m = consume(h = q.deref);\n\
          q\n\
          };\n",
     );
-    let found = messages(&out);
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].0, "LUS9001");
-    assert!(
-        found[0]
-            .1
-            .contains("a change in a branch that reaches the block"),
-        "{found:?}"
-    );
+    assert_eq!(codes_of(&out), vec!["LUS4004".to_string()]);
 }
 
 // ---- the bound of any index -----------------------------------------------------
@@ -645,4 +640,133 @@ fn a_twin_under_an_index_not_decided_apart_ends_the_other() {
     // nothing known of `p[i]`: the array's twin is bound again first.
     let out = with_memory(&two_pointees(""));
     assert_eq!(codes_of(&out), vec!["LUS2001".to_string()]);
+}
+
+// ---- a change inside an expression ------------------------------------------
+
+#[test]
+fn a_change_in_a_block_inside_a_call_is_not_read_later_in_the_statement() {
+    // The block runs before the later argument, and its change is bound
+    // only after the statement (`lang.md` 2.7).
+    let out = with_memory(
+        "pub extern take2: function (a: u64, b: u64) -> u64;\n\
+         pub f = function (q: Ptr(u64)) -> (q: Ptr(u64), r: u64) {\n\
+         mut q.deref = 3;\n\
+         r = take2(a = { mut q.deref = 5; 0 }, b = { wrong: Eq(q.deref, .Init(3)) = .Refl; 1 });\n\
+         (q, r)\n\
+         };\n",
+    );
+    let found = messages(&out);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "LUS9001");
+    assert!(
+        found[0]
+            .1
+            .contains("a change inside an expression that a later part of the statement reads"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_change_in_a_block_inside_a_call_is_read_after_the_statement() {
+    let out = with_memory(
+        "pub extern take2: function (a: u64, b: u64) -> u64;\n\
+         pub f = function (q: Ptr(u64)) -> (q: Ptr(u64), r: u64) {\n\
+         mut q.deref = 3;\n\
+         r = take2(a = { mut q.deref = 5; 0 }, b = 1);\n\
+         now: Eq(q.deref, .Init(5)) = .Refl;\n\
+         (q, r)\n\
+         };\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+}
+
+#[test]
+fn a_local_written_in_a_block_inside_a_call_is_not_read_later_in_the_statement() {
+    let out = with_memory(
+        "pub extern take2: function (a: u64, b: u64) -> u64;\n\
+         pub f = function (i: u64, nine: u64) -> u64 {\n\
+         a = take2(a = { mut i = nine; 0 }, b = i);\n\
+         a\n\
+         };\n",
+    );
+    let found = messages(&out);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "LUS9001");
+    assert!(
+        found[0].1.contains("a later part of the statement reads"),
+        "{found:?}"
+    );
+}
+
+// ---- a write to an outer local in a block -----------------------------------
+
+#[test]
+fn a_write_to_an_outer_local_in_a_block_reaches_the_statement_after_it() {
+    let out = with_memory(
+        "pub f = function (i: u64, nine: u64) -> u64 {\n\
+         a: u64 = { mut i = nine; 0 };\n\
+         z: Eq(i, nine) = .Refl;\n\
+         i\n\
+         };\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+}
+
+#[test]
+fn a_bound_of_an_outer_local_does_not_hold_after_a_block_writes_it() {
+    // `ok` bounds the old `i`; after the block `i` is `nine`, which nothing
+    // bounds.
+    let out = with_memory(
+        "pub f = function (buf: Array(u64, 4), i: u64, nine: u64, ok: Lt(nat(i), 4)) -> u64 {\n\
+         a: u64 = { mut i = nine; 0 };\n\
+         buf[i]\n\
+         };\n",
+    );
+    assert_eq!(codes_of(&out), vec!["LUS3001".to_string()]);
+}
+
+#[test]
+fn a_value_of_the_block_written_to_an_outer_local_is_not_read_after_it() {
+    // The value is a read of a cell inside the block, which the statement
+    // after it cannot run again.
+    let out = with_memory(
+        "pub f = function (q: Ptr(u64), i: u64) -> (q: Ptr(u64), i: u64) {\n\
+         a: u64 = { y = q.deref; mut i = y; 0 };\n\
+         (q, i)\n\
+         };\n",
+    );
+    let found = messages(&out);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "LUS9001");
+    assert!(found[0].1.contains("not a name or a literal"), "{found:?}");
+}
+
+// ---- a twin that names a local of its block ---------------------------------
+
+#[test]
+fn a_twin_that_names_a_local_of_the_body_ends_with_the_function() {
+    let out = with_memory(
+        "pub extern consume: function (h: Held) -> u64;\n\
+         pub f = function (p: Ptr(Held)) -> Ptr(Held) {\n\
+         y = p.deref;\n\
+         z = consume(h = y);\n\
+         mut p.deref = .Held(item = z);\n\
+         p\n\
+         };\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+}
+
+#[test]
+fn a_twin_that_names_a_local_of_a_block_is_not_read_after_it() {
+    let out = with_memory(
+        "pub extern consume: function (h: Held) -> u64;\n\
+         pub f = function (p: Ptr(Held)) -> (p: Ptr(Held), n: u64) {\n\
+         a: u64 = { y = p.deref; z = consume(h = y); mut p.deref = .Held(item = z); 0 };\n\
+         n = consume(h = p.deref);\n\
+         (p, n)\n\
+         };\n",
+    );
+    assert_eq!(codes_of(&out), vec!["LUS9001".to_string()]);
 }

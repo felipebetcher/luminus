@@ -373,6 +373,7 @@ fn owe_in_bounds(ctx: &mut Ctx, number: &Value, len: &Value, origin: Origin) -> 
         value: proof,
         place: None,
         branch: None,
+        local: None,
     });
     Ok(())
 }
@@ -486,6 +487,7 @@ fn bound_of(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<crate::twins::Rebind>> {
         value: proof,
         place: None,
         branch: None,
+        local: None,
     }))
 }
 
@@ -749,6 +751,8 @@ pub fn read_path(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value)>> {
     if !found.path.in_memory() {
         return Ok(None);
     }
+    let key = crate::twins::place_value(&found.path);
+    ctx.read_of_cell(&key, found.origin, false)?;
     if ctx.position() == Position::Runtime {
         return runtime_read(ctx, &found).map(Some);
     }
@@ -830,6 +834,7 @@ fn rebind_written(
             value: content,
             place: Some(path.clone()),
             branch: None,
+            local: None,
         });
         return Ok(());
     }
@@ -844,6 +849,7 @@ fn rebind_written(
             value: content,
             place: Some(array),
             branch: None,
+            local: None,
         });
         return Ok(());
     }
@@ -861,6 +867,8 @@ fn rebind_written(
         head: path.head,
         steps,
     };
+    // The other fields of the record are read as they are here.
+    ctx.read_of_cell(&crate::twins::place_value(&parent), origin, true)?;
     if !record_is_full(ctx, &parent)? {
         return Err(ElabError::of(Diagnostic::new(
             codes::CELL_NOT_FULL,

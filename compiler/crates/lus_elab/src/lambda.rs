@@ -10,7 +10,7 @@
 //! through it is written as a call through the type.
 
 use lus_core::error::CoreError;
-use lus_core::ids::{Lvl, Origin, TelescopeId, TermId};
+use lus_core::ids::{Origin, TelescopeId, TermId};
 use lus_core::term::{Binder, Role, Term};
 use lus_core::value::{Closure, Value};
 use lus_diag::codes;
@@ -103,42 +103,19 @@ pub fn check_lambda(
     }
 
     let outer = ctx.locals_len();
-    let depth = ctx.depth();
     // What the statement around the lambda changes is bound after that
-    // statement; the body's own changes are set apart from it.
+    // statement. A lambda captures erased variables only and no lend
+    // (`lang.md` 2.5), so every cell its body changes is its own, and
+    // what the body changed or owes ends with it.
     let aside = ctx.take_rebinds(0);
     let made = binders(ctx, &closure, &list, &named, &plain, body, origin);
-    let changed = ctx.take_rebinds(0);
+    ctx.take_rebinds(0);
     ctx.truncate_locals(outer);
     for rebind in aside {
         ctx.note_rebind(rebind);
     }
-    let at = ctx.expr_loc(expr);
-    body_changes(ctx, changed, depth, at);
     let (telescope, term) = made?;
     Ok(ctx.add(Term::Lam(telescope, term), origin))
-}
-
-/// What a lambda body changed in cells from outside it. The body runs
-/// where the lambda is called, never where it is written, maybe many times
-/// or not at all: its change is one path of several, as a branch's is
-/// (`lang.md` 2.10). A cell of the lambda's own is gone with it, and so is
-/// a proof the body owed: the hole of that proof is decided where it
-/// stands.
-fn body_changes(ctx: &mut Ctx, changed: Vec<crate::twins::Rebind>, depth: Lvl, at: Loc) {
-    for mut rebind in changed {
-        let Some(path) = &rebind.place else {
-            continue;
-        };
-        if path.head >= depth {
-            continue;
-        }
-        if rebind.branch.is_none() {
-            let root = crate::twins::root_of(ctx, path.head);
-            rebind.branch = Some(crate::twins::Branched { at, root });
-        }
-        ctx.note_rebind(rebind);
-    }
 }
 
 /// Brings every binder of the function type into scope, with the name the

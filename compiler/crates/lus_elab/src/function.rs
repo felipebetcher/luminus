@@ -215,7 +215,12 @@ pub fn infer_function_of_class(
     }
     open_signature(ctx, &signature);
     let result_ty = signature.result_ty.clone();
+    // A function's body runs where it is called: nothing changed around it
+    // is unbound in it, and nothing it changes is unbound after it.
+    let saved = ctx.stale_now();
+    ctx.set_stale(Vec::new());
     let body = check(ctx, body, &result_ty);
+    ctx.set_stale(saved);
     // What the value of the body read leaves no statement after it to bind.
     ctx.take_rebinds(0);
     let body = body?;

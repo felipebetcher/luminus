@@ -35,6 +35,10 @@ pub struct Rebind {
     /// Set when a branch of a `match` made the change: only that branch
     /// took it, so it is no twin of the cell after the `match`.
     pub branch: Option<Branched>,
+    /// The name of the local from outside a block that a write inside the
+    /// block gave this new value: it is bound again after the statement
+    /// that holds the block (`lang.md` 2.7).
+    pub local: Option<Symbol>,
 }
 
 /// Where a branch changed a cell that outlives the `match`, and the name at
@@ -46,7 +50,12 @@ pub struct Branched {
     pub at: Loc,
     /// The name the place starts at, when the source wrote one.
     pub root: Option<Symbol>,
+    /// What the refusal of a read after it says is not built.
+    pub why: &'static str,
 }
+
+/// What a read after a change in a branch says is not built.
+pub const IN_A_BRANCH: &str = "a change in a branch that reaches the block";
 
 /// The name the local at that level was written with, when it has one.
 pub fn root_of(ctx: &Ctx, head: Lvl) -> Option<Symbol> {
@@ -350,6 +359,7 @@ pub fn note_emptied(ctx: &mut Ctx, path: &PlacePath, ty: &Value) -> Elab<()> {
             value,
             place: Some(path.clone()),
             branch: None,
+            local: None,
         });
         return Ok(());
     }
@@ -364,6 +374,7 @@ pub fn note_emptied(ctx: &mut Ctx, path: &PlacePath, ty: &Value) -> Elab<()> {
             value,
             place: Some(array),
             branch: None,
+            local: None,
         });
     }
     Ok(())
@@ -484,7 +495,8 @@ pub fn bind_rebinds(
     for rebind in rebinds {
         if let Some(path) = &rebind.place {
             for reset in arrays_to_rebind(ctx, path)? {
-                made.push(rebind_whole(ctx, &reset, origin)?);
+                let (name, ty, twin_of, value) = rebind_whole(ctx, &reset, origin)?;
+                made.push((name, ty, twin_of, value, Written::Ghost));
             }
         }
         let ty = ctx.quote(&rebind.ty)?;
@@ -506,20 +518,31 @@ pub fn bind_rebinds(
                 Some(place)
             }
             None => {
-                ctx.push_defined(None, rebind.name, rebind.ty.clone(), rebind.value.clone());
+                ctx.push_defined(
+                    rebind.local,
+                    rebind.name,
+                    rebind.ty.clone(),
+                    rebind.value.clone(),
+                );
                 None
             }
         };
-        made.push((rebind.name, ty, twin_of, value));
+        // A local keeps the value it was written in the block, which runs
+        // where the program does; a twin and a proof are erased.
+        let written = match rebind.local {
+            Some(_) => Written::None,
+            None => Written::Ghost,
+        };
+        made.push((rebind.name, ty, twin_of, value, written));
     }
     let result = body(ctx);
     ctx.truncate_locals(locals);
     let mut term = result?;
-    for (name, ty, twin_of, value) in made.into_iter().rev() {
+    for (name, ty, twin_of, value, written) in made.into_iter().rev() {
         let id = ctx.cx_mut().store_mut().add_let(LetData {
             name,
             ty,
-            written: Written::Ghost,
+            written,
             twin_of,
             value,
             body: term,
