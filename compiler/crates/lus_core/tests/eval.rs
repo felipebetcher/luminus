@@ -1710,7 +1710,7 @@ fn a_read_of_an_empty_twin_is_stuck() {
     let cx = memory_cx(&mut m);
     assert!(matches!(
         stuck_memory(&forced(&cx, 1, term)),
-        Some(MemoryHead::Read(PlaceValue::Val(_)))
+        Some(MemoryHead::ReadAt(PlaceValue::Val(_), _))
     ));
 }
 
@@ -1903,7 +1903,7 @@ fn a_newer_twin_of_a_pointer_hides_the_older_twin_of_what_it_pointed_to() {
     let term = m.b.twin_let(Place::Val(pp), cell_ty, holds_q0, middle);
     let cx = memory_cx(&mut m);
     let value = forced(&cx, 3, term);
-    assert!(matches!(stuck_memory(&value), Some(MemoryHead::Read(_))));
+    assert!(matches!(stuck_memory(&value), Some(MemoryHead::ReadAt(..))));
 }
 
 #[test]
@@ -1932,7 +1932,7 @@ fn a_newer_twin_of_an_array_hides_the_older_twin_of_what_a_cell_of_it_pointed_to
     let term = m.b.twin_let(Place::Val(first), cell_ty, holds_seven, outer);
     let cx = memory_cx(&mut m);
     let value = forced(&cx, 1, term);
-    assert!(matches!(stuck_memory(&value), Some(MemoryHead::Read(_))));
+    assert!(matches!(stuck_memory(&value), Some(MemoryHead::ReadAt(..))));
 }
 
 #[test]
@@ -1959,7 +1959,7 @@ fn a_newer_twin_of_a_pointee_hides_the_older_twin_of_a_field_of_it() {
     let term = m.b.twin_let(Place::Val(field), cell_ty, holds_seven, outer);
     let cx = memory_cx(&mut m);
     let value = forced(&cx, 1, term);
-    assert!(matches!(stuck_memory(&value), Some(MemoryHead::Read(_))));
+    assert!(matches!(stuck_memory(&value), Some(MemoryHead::ReadAt(..))));
 }
 
 #[test]
@@ -2015,7 +2015,7 @@ fn a_newer_twin_of_an_array_hides_the_older_twin_of_a_cell_at_a_variable_index()
     let term = m.b.twin_let(Place::Val(older), cell_ty, holds_seven, outer);
     let cx = memory_cx(&mut m);
     let value = forced(&cx, 2, term);
-    assert!(matches!(stuck_memory(&value), Some(MemoryHead::Read(_))));
+    assert!(matches!(stuck_memory(&value), Some(MemoryHead::ReadAt(..))));
 }
 
 #[test]
@@ -2066,7 +2066,7 @@ fn the_twin_of_a_cell_at_a_variable_index_is_kept_beside_the_twin_of_another_ind
     assert!(matches!(read_beside_two_indices(4), Value::U64(7)));
     assert!(matches!(read_beside_two_indices(3), Value::U64(8)));
     let at_k = read_beside_two_indices(2);
-    assert!(matches!(stuck_memory(&at_k), Some(MemoryHead::Read(_))));
+    assert!(matches!(stuck_memory(&at_k), Some(MemoryHead::ReadAt(..))));
 }
 
 #[test]
@@ -2157,7 +2157,7 @@ fn an_erased_read_past_the_end_of_a_list_is_stuck() {
     let cx = memory_cx(&mut m);
     assert!(matches!(
         stuck_memory(&forced(&cx, 1, term)),
-        Some(MemoryHead::Read(_))
+        Some(MemoryHead::ReadAt(..))
     ));
 }
 

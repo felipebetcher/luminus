@@ -161,6 +161,61 @@ impl PlaceValue {
         }
     }
 
+    /// True when the two places may be one cell, or one may lie inside the
+    /// other, for all the twin map knows: they differ only at indices that
+    /// are not the same closed number or variable, or at a stuck term. Two
+    /// cells of one array at indices nothing tells apart may be one cell.
+    pub fn may_be(&self, other: &PlaceValue) -> bool {
+        let mine = self.steps();
+        let theirs = other.steps();
+        let (Some(my_root), Some(their_root)) = (mine.first(), theirs.first()) else {
+            return false;
+        };
+        let roots = match (my_root, their_root) {
+            (PlaceValue::Term(_), _) | (_, PlaceValue::Term(_)) => return true,
+            (one, two) => one.same_cell(two),
+        };
+        if !roots {
+            return false;
+        }
+        for (one, two) in mine.iter().zip(theirs.iter()).skip(1) {
+            match (one, two) {
+                (PlaceValue::Val(_), PlaceValue::Val(_)) => {}
+                (PlaceValue::Proj(_, first, _), PlaceValue::Proj(_, second, _)) => {
+                    if first != second {
+                        return false;
+                    }
+                }
+                (PlaceValue::Index(_, first), PlaceValue::Index(_, second)) => {
+                    if apart_numbers(first, second) {
+                        return false;
+                    }
+                }
+                // A place that goes on in another way is not the same path:
+                // the typing of places keeps one shape per cell.
+                _ => return false,
+            }
+        }
+        true
+    }
+
+    /// The place and every place it is reached from, from the root outwards.
+    fn steps(&self) -> Vec<&PlaceValue> {
+        let mut found = vec![self];
+        let mut current = self;
+        loop {
+            current = match current {
+                PlaceValue::Val(inner)
+                | PlaceValue::Proj(inner, ..)
+                | PlaceValue::Index(inner, _) => inner,
+                _ => break,
+            };
+            found.push(current);
+        }
+        found.reverse();
+        found
+    }
+
     /// The root of the place: the cell, the abstract place, the term or the
     /// static data every step of it starts from.
     pub fn root(&self) -> &PlaceValue {
@@ -216,9 +271,11 @@ impl MemoryHead {
     /// written.
     pub fn values(&self) -> Vec<Value> {
         match self {
-            MemoryHead::Val(place) | MemoryHead::Read(place) | MemoryHead::Lend(_, place) => {
-                place.values()
-            }
+            MemoryHead::Val(place)
+            | MemoryHead::Read(place)
+            | MemoryHead::ValAt(place, _)
+            | MemoryHead::ReadAt(place, _)
+            | MemoryHead::Lend(_, place) => place.values(),
             MemoryHead::Write(place, value) => {
                 let mut found = place.values();
                 found.push(value.clone());
@@ -241,6 +298,15 @@ fn same_index(one: &Value, two: &Value) -> bool {
     }
 }
 
+/// True when two indices are closed numbers that differ.
+fn apart_numbers(one: &Value, two: &Value) -> bool {
+    match (one, two) {
+        (Value::Nat(first), Value::Nat(second)) => first != second,
+        (Value::U64(first), Value::U64(second)) => first != second,
+        _ => false,
+    }
+}
+
 /// A memory operation that evaluation cannot run: it waits on the place it
 /// names (`lang.md` 2.10).
 #[derive(Clone, Debug)]
@@ -251,6 +317,15 @@ pub enum MemoryHead {
     Val(PlaceValue),
     /// A runtime read of the cell, whose content is not known to be full.
     Read(PlaceValue),
+    /// `Val` under a twin: the content of the cell a pointer in this place
+    /// points to, where the twin bound at the level stopped the search for
+    /// it. A cell's content changes at each write, so the operation is
+    /// the content at the time of that twin (`lang.md` 2.10).
+    ValAt(PlaceValue, Lvl),
+    /// `Read` under a twin: a read of the cell, whose content the twin
+    /// bound at the level does not know to be full. It is the read at the
+    /// time of that twin (`lang.md` 2.10).
+    ReadAt(PlaceValue, Lvl),
     /// A runtime write of the value into the cell.
     Write(PlaceValue, Value),
     /// `ref place` or `mut place`.
@@ -421,6 +496,30 @@ impl Env {
                 if of.is_under(place) || place.holds(of) || of.is_unknown() {
                     return None;
                 }
+            }
+            current = &node.rest;
+        }
+    }
+
+    /// The level of the innermost twin that decides what the cell at the
+    /// place holds now: its own twin, or a newer twin of a place it lies
+    /// under, of a part of it, or of a cell that may be it. `None` when no
+    /// twin of the environment touches the cell. A stuck read of the cell
+    /// is the read at the time of that twin (`lang.md` 2.10).
+    pub fn waited_on(&self, place: &PlaceValue) -> Option<Lvl> {
+        let resolved = self.resolved(place);
+        let place = resolved.as_ref().unwrap_or(place);
+        let mut current = self;
+        loop {
+            let node = current.0.as_deref()?;
+            if let Some(of) = node.twin_of.as_ref()
+                && (of.same_cell(place)
+                    || of.is_under(place)
+                    || place.holds(of)
+                    || of.is_unknown()
+                    || place.may_be(of))
+            {
+                return Some(Lvl(node.len.saturating_sub(1)));
             }
             current = &node.rest;
         }

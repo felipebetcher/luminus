@@ -900,3 +900,486 @@ fn what_may_not_end_is_found_inside_the_memory_terms() {
     ));
     assert_eq!(found, Some(Origin(9)));
 }
+
+// ---- the time of a stuck read ------------------------------------------------
+
+/// `a: Place, p: Ptr(u64, heap, whole, a), t: Cell(u64)`, with `t` a twin of
+/// `p.deref` whose content nothing knows.
+fn unknown_twin_scope(s: &mut Setup) -> Vec<Local> {
+    let elem = s.m.u64_ty;
+    let mut scope = pointer_scope(s, elem);
+    let cell = s.m.cell_of(s.m.u64_ty);
+    let p = s.m.b.cell(0);
+    scope.push(Local {
+        ty: cell,
+        twin: Some(Place::Val(p)),
+    });
+    scope
+}
+
+/// `read p.deref`, with `p` the binder `back` places out.
+fn read_pointee(s: &mut Setup, back: u32) -> TermId {
+    let p = s.m.b.cell(back);
+    let pointee = s.m.b.val_place(p);
+    s.m.b.read(pointee)
+}
+
+/// A fresh twin of `p.deref` whose content nothing knows, with `p` the
+/// binder `back` places out: its type and its place, made before the store
+/// moves into the run.
+fn unknown_twin(s: &mut Setup, back: u32) -> (TermId, Place) {
+    let cell = s.m.cell_of(s.m.u64_ty);
+    let p = s.m.b.cell(back);
+    (cell, Place::Val(p))
+}
+
+/// The twin bound on top of the scope.
+fn rebind(run: &mut Run, (cell, place): (TermId, Place)) {
+    let env = run.locals.env().clone();
+    let ty = ok(eval(&run.cx, &env, cell));
+    ok(run.locals.push_bound_twin(&run.cx, ty, Some(place), 0));
+}
+
+/// A binder of type `u64` on top of the scope, which is no twin.
+fn bind_plain(s: &Setup, run: &mut Run) {
+    let env = run.locals.env().clone();
+    let ty = ok(eval(&run.cx, &env, s.m.u64_ty));
+    let _ = run.locals.push_bound(ty);
+}
+
+#[test]
+fn two_reads_of_a_cell_rebound_between_them_are_not_one_value() {
+    let mut s = setup();
+    let scope = unknown_twin_scope(&mut s);
+    let before = read_pointee(&mut s, 1);
+    let after = read_pointee(&mut s, 2);
+    let twin = unknown_twin(&mut s, 1);
+    let mut run = Run::of(&mut s, &scope);
+    let first = run.value(before);
+    rebind(&mut run, twin);
+    let second = run.value(after);
+    assert!(!run.same(&first, &second));
+}
+
+#[test]
+fn two_reads_of_a_cell_under_one_twin_are_one_value() {
+    let mut s = setup();
+    let scope = unknown_twin_scope(&mut s);
+    let before = read_pointee(&mut s, 1);
+    let after = read_pointee(&mut s, 2);
+    let mut run = Run::of(&mut s, &scope);
+    let first = run.value(before);
+    bind_plain(&s, &mut run);
+    let second = run.value(after);
+    assert!(run.same(&first, &second));
+}
+
+#[test]
+fn two_reads_of_a_cell_with_no_twin_are_one_value() {
+    let mut s = setup();
+    let elem = s.m.u64_ty;
+    let scope = pointer_scope(&mut s, elem);
+    let before = read_pointee(&mut s, 0);
+    let after = read_pointee(&mut s, 1);
+    let mut run = Run::of(&mut s, &scope);
+    let first = run.value(before);
+    bind_plain(&s, &mut run);
+    let second = run.value(after);
+    assert!(run.same(&first, &second));
+}
+
+#[test]
+fn a_read_before_the_first_twin_is_not_a_read_after_it() {
+    let mut s = setup();
+    let elem = s.m.u64_ty;
+    let scope = pointer_scope(&mut s, elem);
+    let before = read_pointee(&mut s, 0);
+    let after = read_pointee(&mut s, 1);
+    let twin = unknown_twin(&mut s, 0);
+    let mut run = Run::of(&mut s, &scope);
+    let first = run.value(before);
+    rebind(&mut run, twin);
+    let second = run.value(after);
+    assert!(!run.same(&first, &second));
+}
+
+#[test]
+fn two_contents_through_a_pointer_rebound_between_them_are_not_one_value() {
+    let mut s = setup();
+    // a: Place, pp: Ptr(Ptr(u64, heap, whole, a), heap, whole, a); then
+    // `pp.deref.deref` before and after a twin of `pp.deref` nothing knows.
+    let alloc = s.m.b.var(0);
+    let inner = s.m.ptr_of(s.m.u64_ty, s.m.heap, alloc);
+    let alloc = s.m.b.var(0);
+    let outer = s.m.ptr_of(inner, s.m.heap, alloc);
+    let scope = [bound(s.m.place_ty), bound(outer)];
+    let through = |s: &mut Setup, back: u32| {
+        let pp = s.m.b.cell(back);
+        let pointee = s.m.b.val_place(pp);
+        s.m.b.val(pointee)
+    };
+    let before = through(&mut s, 0);
+    let also = through(&mut s, 0);
+    let after = through(&mut s, 1);
+    // The twin of `pp.deref`, a cell of the inner pointer, under [a, pp].
+    let alloc = s.m.b.var(1);
+    let inner = s.m.ptr_of(s.m.u64_ty, s.m.heap, alloc);
+    let cell = s.m.cell_of(inner);
+    let pp = s.m.b.cell(0);
+    let twin = (cell, Place::Val(pp));
+    let mut run = Run::of(&mut s, &scope);
+    let first = run.value(before);
+    let again = run.value(also);
+    assert!(run.same(&first, &again));
+    rebind(&mut run, twin);
+    // Both stay stuck: the new twin holds the pointer, not what it points to.
+    let second = run.value(after);
+    assert!(matches!(second, Value::Rigid(Head::Memory(_), _)));
+    assert!(!run.same(&first, &second));
+}
+
+/// `Eq: function (T: Type, x: T, y: T) -> Type`, declared with no body.
+fn eq_global(s: &mut Setup) -> TermId {
+    let sort = s.m.b.sort();
+    let t = s.m.b.erased("T", sort);
+    let x_ty = s.m.b.var(0);
+    let x = s.m.b.binder(Mark::Many, "x", x_ty);
+    let y_ty = s.m.b.var(1);
+    let y = s.m.b.binder(Mark::Many, "y", y_ty);
+    let sort = s.m.b.sort();
+    let eq_ty = s.m.b.pi(&[t, x, y], sort);
+    let eq = s.m.b.declare("Eq", eq_ty);
+    s.m.b.global(eq)
+}
+
+#[test]
+fn a_fact_on_a_read_is_not_carried_past_a_new_twin() {
+    let mut s = setup();
+    let eq = eq_global(&mut s);
+    let mut scope = unknown_twin_scope(&mut s);
+    // h: Eq(u64, read p.deref, 0)
+    let read = read_pointee(&mut s, 1);
+    let zero = s.m.b.u64_lit(0);
+    let fact = s.m.b.app(eq, &[s.m.u64_ty, read, zero]);
+    scope.push(bound(fact));
+    let h_now = s.m.b.var(0);
+    let h_later = s.m.b.var(1);
+    let read_now = read_pointee(&mut s, 2);
+    let fact_now = s.m.b.app(eq, &[s.m.u64_ty, read_now, zero]);
+    let read_later = read_pointee(&mut s, 3);
+    let fact_later = s.m.b.app(eq, &[s.m.u64_ty, read_later, zero]);
+    let twin = unknown_twin(&mut s, 2);
+    let mut run = Run::of(&mut s, &scope);
+    // Under the same twin the fact is about the read.
+    let found = ok(run.ty(h_now));
+    let expected = run.value(fact_now);
+    assert!(run.same(&found, &expected));
+    rebind(&mut run, twin);
+    let found = ok(run.ty(h_later));
+    let expected = run.value(fact_later);
+    assert!(!run.same(&found, &expected));
+}
+
+// ---- the parameters a layout depends on --------------------------------------
+
+/// `Eq = type (T: Type, x: T, y: T)`, set as the builtin a fact is read
+/// with, and the term `Eq(Nat, left, right)`.
+fn nat_eq(s: &mut Setup, left: TermId, right: TermId) -> TermId {
+    let sort = s.m.b.sort();
+    let t = s.m.b.erased("T", sort);
+    let x_ty = s.m.b.var(0);
+    let x = s.m.b.erased("x", x_ty);
+    let y_ty = s.m.b.var(1);
+    let y = s.m.b.erased("y", y_ty);
+    let eq =
+        s.m.b
+            .declare_type_of("Eq", &[t, x, y], &[], Some(Class::Zero));
+    s.m.b.signature.builtins_mut().eq = Some(eq);
+    let head = s.m.b.type_con(eq);
+    s.m.b.app(head, &[s.m.nat_ty, left, right])
+}
+
+/// `name = type (n: 0 Nat) { mk(data: field) }`, with `field` under `n`.
+fn sized_type(s: &mut Setup, name: &str, field: TermId) -> TypeConId {
+    let n = s.m.b.erased("n", s.m.nat_ty);
+    let id = s.m.b.declare_type(name, &[n], &[]);
+    let data = s.m.b.binder(Mark::Many, "data", field);
+    let _ = s.m.b.declare_ctor(id, "mk", &[data], &[]);
+    id
+}
+
+/// `Buf = type (n: 0 Nat) { mk(data: [u64; n]) }`.
+fn buf_type(s: &mut Setup) -> TypeConId {
+    let n = s.m.b.var(0);
+    let data = s.m.b.array(s.m.u64_ty, n);
+    sized_type(s, "Buf", data)
+}
+
+/// The type applied to the arguments.
+fn applied(s: &mut Setup, id: TypeConId, args: &[TermId]) -> TermId {
+    let head = s.m.b.type_con(id);
+    s.m.b.app(head, args)
+}
+
+/// Whether `one` and `other` have one layout under the scope.
+fn one_layout(mut s: Setup, scope: &[Local], one: TermId, other: TermId) -> bool {
+    let mut run = Run::of(&mut s, scope);
+    let (one, other) = (run.value(one), run.value(other));
+    ok(same_layout(
+        &mut run.cx,
+        &mut run.levels,
+        &mut run.locals,
+        &one,
+        &other,
+    ))
+}
+
+#[test]
+fn a_parameter_that_sizes_an_array_is_part_of_the_layout() {
+    let mut s = setup();
+    let buf = buf_type(&mut s);
+    let (four, eight) = (s.m.b.nat_lit(4), s.m.b.nat_lit(8));
+    let short = applied(&mut s, buf, &[four]);
+    let long = applied(&mut s, buf, &[eight]);
+    assert!(!one_layout(s, &[], short, long));
+}
+
+#[test]
+fn a_type_sized_by_equal_parameters_has_one_layout() {
+    let mut s = setup();
+    let buf = buf_type(&mut s);
+    let (four, again) = (s.m.b.nat_lit(4), s.m.b.nat_lit(4));
+    let one = applied(&mut s, buf, &[four]);
+    let other = applied(&mut s, buf, &[again]);
+    assert!(one_layout(s, &[], one, other));
+}
+
+#[test]
+fn a_write_of_a_longer_buffer_into_a_shorter_one_is_refused() {
+    let mut s = setup();
+    // `a: Place, p: Ptr(Buf(4), heap, whole, a), v: Buf(8)`; `p.deref = v`
+    let buf = buf_type(&mut s);
+    let four = s.m.b.nat_lit(4);
+    let short = applied(&mut s, buf, &[four]);
+    let mut scope = pointer_scope(&mut s, short);
+    let eight = s.m.b.nat_lit(8);
+    let long = applied(&mut s, buf, &[eight]);
+    scope.push(bound(long));
+    let p = s.m.b.cell(1);
+    let pointee = s.m.b.val_place(p);
+    let v = s.m.b.var(0);
+    let term = s.m.b.write(pointee, v);
+    refused(s, &scope, term);
+}
+
+#[test]
+fn a_write_of_a_buffer_of_the_same_length_is_of_type_unit() {
+    let mut s = setup();
+    let buf = buf_type(&mut s);
+    let four = s.m.b.nat_lit(4);
+    let short = applied(&mut s, buf, &[four]);
+    let mut scope = pointer_scope(&mut s, short);
+    let again = s.m.b.nat_lit(4);
+    let same = applied(&mut s, buf, &[again]);
+    scope.push(bound(same));
+    let p = s.m.b.cell(1);
+    let pointee = s.m.b.val_place(p);
+    let v = s.m.b.var(0);
+    let term = s.m.b.write(pointee, v);
+    let expected = s.unit_ty;
+    has_type(s, &scope, term, expected);
+}
+
+#[test]
+fn a_parameter_that_sizes_an_array_behind_a_pointer_is_no_part_of_the_layout() {
+    let mut s = setup();
+    // Far = type (a: 0 Place, n: 0 Nat) { mk(data: Ptr([u64; n], heap, whole, a)) }
+    let a = s.m.b.erased("a", s.m.place_ty);
+    let n = s.m.b.erased("n", s.m.nat_ty);
+    let far = s.m.b.declare_type("Far", &[a, n], &[]);
+    let (n, alloc) = (s.m.b.var(0), s.m.b.var(1));
+    let array = s.m.b.array(s.m.u64_ty, n);
+    let data = s.m.ptr_of(array, s.m.heap, alloc);
+    let data = s.m.b.binder(Mark::Many, "data", data);
+    let _ = s.m.b.declare_ctor(far, "mk", &[data], &[]);
+    let scope = [bound(s.m.place_ty)];
+    let (four, eight) = (s.m.b.nat_lit(4), s.m.b.nat_lit(8));
+    let a = s.m.b.var(0);
+    let short = applied(&mut s, far, &[a, four]);
+    let long = applied(&mut s, far, &[a, eight]);
+    assert!(one_layout(s, &scope, short, long));
+}
+
+#[test]
+fn a_parameter_that_sizes_a_nested_type_is_part_of_the_layout() {
+    let mut s = setup();
+    // Wrap = type (n: 0 Nat) { mk(data: Buf(n)) }
+    let buf = buf_type(&mut s);
+    let n = s.m.b.var(0);
+    let inner = applied(&mut s, buf, &[n]);
+    let wrap = sized_type(&mut s, "Wrap", inner);
+    let (four, eight) = (s.m.b.nat_lit(4), s.m.b.nat_lit(8));
+    let short = applied(&mut s, wrap, &[four]);
+    let long = applied(&mut s, wrap, &[eight]);
+    assert!(!one_layout(s, &[], short, long));
+}
+
+#[test]
+fn a_parameter_a_nested_type_does_not_size_is_no_part_of_the_layout() {
+    let mut s = setup();
+    // Tag = type (n: 0 Nat) { mk(data: u64) }; Held = type (n: 0 Nat) { mk(data: Tag(n)) }
+    let data = s.m.u64_ty;
+    let tag = sized_type(&mut s, "Tag", data);
+    let n = s.m.b.var(0);
+    let inner = applied(&mut s, tag, &[n]);
+    let held = sized_type(&mut s, "Held", inner);
+    let (four, eight) = (s.m.b.nat_lit(4), s.m.b.nat_lit(8));
+    let short = applied(&mut s, held, &[four]);
+    let long = applied(&mut s, held, &[eight]);
+    assert!(one_layout(s, &[], short, long));
+}
+
+#[test]
+fn a_length_decided_equal_by_a_fact_in_scope_has_one_layout() {
+    let mut s = setup();
+    // n: Nat, e: Eq(Nat, n, 4); Buf(n) and Buf(4)
+    let buf = buf_type(&mut s);
+    let (n, four) = (s.m.b.var(0), s.m.b.nat_lit(4));
+    let fact = nat_eq(&mut s, n, four);
+    let scope = [bound(s.m.nat_ty), bound(fact)];
+    let n = s.m.b.var(1);
+    let by_name = applied(&mut s, buf, &[n]);
+    let four = s.m.b.nat_lit(4);
+    let by_number = applied(&mut s, buf, &[four]);
+    assert!(one_layout(s, &scope, by_name, by_number));
+}
+
+#[test]
+fn a_length_no_fact_decides_has_no_one_layout() {
+    let mut s = setup();
+    let buf = buf_type(&mut s);
+    let (n, five) = (s.m.b.var(0), s.m.b.nat_lit(5));
+    let fact = nat_eq(&mut s, n, five);
+    let scope = [bound(s.m.nat_ty), bound(fact)];
+    let n = s.m.b.var(1);
+    let by_name = applied(&mut s, buf, &[n]);
+    let four = s.m.b.nat_lit(4);
+    let by_number = applied(&mut s, buf, &[four]);
+    assert!(!one_layout(s, &scope, by_name, by_number));
+}
+
+// ---- a field of class 0 by its type ------------------------------------------
+
+/// `Proof = 0 type (n: 0 Nat)`, with no constructor, applied to the term.
+fn proof_of(s: &mut Setup, n: TermId) -> TermId {
+    let m = s.m.b.erased("m", s.m.nat_ty);
+    let proof = s.m.b.declare_type_of("Proof", &[m], &[], Some(Class::Zero));
+    applied(s, proof, &[n])
+}
+
+#[test]
+fn a_field_of_class_zero_by_its_type_is_no_part_of_the_layout() {
+    let mut s = setup();
+    // Tagged = type (n: 0 Nat) { mk(item: u64, proof: Proof([u64; n])) },
+    // whose second field has no `0` mark.
+    let n = s.m.b.var(0);
+    let proof = proof_of(&mut s, n);
+    let tagged = s.m.b.erased("n", s.m.nat_ty);
+    let tagged = s.m.b.declare_type("Tagged", &[tagged], &[]);
+    let item = s.m.b.binder(Mark::Many, "item", s.m.u64_ty);
+    let proof = s.m.b.binder(Mark::Many, "proof", proof);
+    let _ = s.m.b.declare_ctor(tagged, "mk", &[item, proof], &[]);
+    let (four, eight) = (s.m.b.nat_lit(4), s.m.b.nat_lit(8));
+    let short = applied(&mut s, tagged, &[four]);
+    let long = applied(&mut s, tagged, &[eight]);
+    assert!(one_layout(s, &[], short, long));
+}
+
+#[test]
+fn a_tuple_field_of_class_zero_by_its_type_is_no_part_of_the_layout() {
+    let mut s = setup();
+    // (item: u64, proof: Proof(4)) and (item: u64)
+    let four = s.m.b.nat_lit(4);
+    let proof = proof_of(&mut s, four);
+    let item = s.m.b.binder(Mark::Many, "item", s.m.u64_ty);
+    let proof = s.m.b.binder(Mark::Many, "proof", proof);
+    let with_proof = s.m.b.tuple_ty(&[item, proof]);
+    let item = s.m.b.binder(Mark::Many, "item", s.m.u64_ty);
+    let bare = s.m.b.tuple_ty(&[item]);
+    let item = s.m.b.binder(Mark::Many, "item", s.m.u64_ty);
+    let heap = s.m.b.binder(Mark::Many, "heap", s.m.heap_ty);
+    let other = s.m.b.tuple_ty(&[item, heap]);
+    let mut run = Run::of(&mut s, &[]);
+    let (with_proof, bare, other) = (run.value(with_proof), run.value(bare), run.value(other));
+    let mut fits = |one: &Value, two: &Value| {
+        ok(same_layout(
+            &mut run.cx,
+            &mut run.levels,
+            &mut run.locals,
+            one,
+            two,
+        ))
+    };
+    assert!(fits(&with_proof, &bare));
+    assert!(!fits(&other, &bare));
+}
+
+// ---- the bound of an index ---------------------------------------------------
+
+/// `n: Nat, a: Place, p: Ptr([u64; n], heap, whole, a), i: u64,
+/// e: fact, h: Lt(nat(i), 4)`, with `fact` under the first four, and the
+/// read `p.deref[i]`.
+fn bound_by_a_fact(s: &mut Setup, fact: impl Fn(&mut Setup) -> TermId) -> (Vec<Local>, TermId) {
+    let n = s.m.b.var(1);
+    let array = s.m.b.array(s.m.u64_ty, n);
+    let alloc = s.m.b.var(0);
+    let ptr = s.m.ptr_of(array, s.m.heap, alloc);
+    let fact = fact(s);
+    let (i, four) = (s.m.b.var(1), s.m.b.nat_lit(4));
+    let bound_ty = in_bounds(s, i, four);
+    let scope = vec![
+        bound(s.m.nat_ty),
+        bound(s.m.place_ty),
+        bound(ptr),
+        bound(s.m.u64_ty),
+        bound(fact),
+        bound(bound_ty),
+    ];
+    let p = s.m.b.cell(3);
+    let content = s.m.b.val_place(p);
+    let i = s.m.b.var(2);
+    let cell = s.m.b.index_place(content, i);
+    (scope, s.m.b.read(cell))
+}
+
+#[test]
+fn a_bound_by_a_length_decided_equal_to_the_array_length_counts() {
+    let mut s = setup();
+    let (scope, term) = bound_by_a_fact(&mut s, |s| {
+        let (n, four) = (s.m.b.var(3), s.m.b.nat_lit(4));
+        nat_eq(s, n, four)
+    });
+    let expected = s.m.u64_ty;
+    has_type(s, &scope, term, expected);
+}
+
+#[test]
+fn a_bound_by_a_length_decided_equal_the_other_way_counts() {
+    let mut s = setup();
+    let (scope, term) = bound_by_a_fact(&mut s, |s| {
+        let (n, four) = (s.m.b.var(3), s.m.b.nat_lit(4));
+        nat_eq(s, four, n)
+    });
+    let expected = s.m.u64_ty;
+    has_type(s, &scope, term, expected);
+}
+
+#[test]
+fn a_bound_by_a_length_nothing_decides_equal_is_refused() {
+    let mut s = setup();
+    let (scope, term) = bound_by_a_fact(&mut s, |s| {
+        let (n, five) = (s.m.b.var(3), s.m.b.nat_lit(5));
+        nat_eq(s, n, five)
+    });
+    refused(s, &scope, term);
+}

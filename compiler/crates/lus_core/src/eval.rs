@@ -342,17 +342,27 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
         Term::Val(pointer) => {
             let pointer = eval_place(cx, env, pointer, next)?;
             let place = deref_place(cx, env, &pointer, next)?;
-            match env.twin(&place) {
-                Some(twin) => Ok(twin.clone()),
-                None => Ok(memory(MemoryHead::Val(pointer))),
+            if let Some(twin) = env.twin(&place) {
+                return Ok(twin.clone());
             }
+            // The content stays stuck, and it is the content at the time of
+            // the twin that stopped the search (`lang.md` 2.10).
+            Ok(memory(match env.waited_on(&place) {
+                Some(level) => MemoryHead::ValAt(pointer, level),
+                None => MemoryHead::Val(pointer),
+            }))
         }
         Term::Read(place) => {
             let place = eval_place(cx, env, place, next)?;
-            match full_content(cx, env, &place, next)? {
-                Some(value) => Ok(value),
-                None => Ok(memory(MemoryHead::Read(place))),
+            if let Some(value) = full_content(cx, env, &place, next)? {
+                return Ok(value);
             }
+            // A cell's content changes at each write, so a read that stays
+            // stuck names the twin it waited on (`lang.md` 2.10).
+            Ok(memory(match env.waited_on(&place) {
+                Some(level) => MemoryHead::ReadAt(place, level),
+                None => MemoryHead::Read(place),
+            }))
         }
         Term::Write(place, value) => Ok(memory(MemoryHead::Write(
             eval_place(cx, env, place, next)?,

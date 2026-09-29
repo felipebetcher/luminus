@@ -863,6 +863,15 @@ impl Conversion<'_> {
             | (MemoryHead::Read(mine), MemoryHead::Read(theirs)) => {
                 self.places(at, here, mine, theirs)
             }
+            // A cell's content changes at each write: two reads of it are
+            // one value only under the same twin (`lang.md` 2.10).
+            (MemoryHead::ValAt(mine, left_twin), MemoryHead::ValAt(theirs, right_twin))
+            | (MemoryHead::ReadAt(mine, left_twin), MemoryHead::ReadAt(theirs, right_twin)) => {
+                if left_twin != right_twin {
+                    return Ok(self.different(here.0, here.1));
+                }
+                self.places(at, here, mine, theirs)
+            }
             (MemoryHead::Lend(left_kind, mine), MemoryHead::Lend(right_kind, theirs)) => {
                 if left_kind != right_kind {
                     return Ok(self.different(here.0, here.1));

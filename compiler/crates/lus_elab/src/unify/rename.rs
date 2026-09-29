@@ -279,11 +279,13 @@ impl Rename {
         rec: u32,
     ) -> Result<TermId, RenameError> {
         Ok(match stuck {
-            MemoryHead::Val(pointer) => {
+            // A term names no time: the operation waits again on the
+            // innermost twin of its cell where the solution is read.
+            MemoryHead::Val(pointer) | MemoryHead::ValAt(pointer, _) => {
                 let pointer = self.place(cx, depth, pointer, rec)?;
                 add(cx, Term::Val(pointer))
             }
-            MemoryHead::Read(place) => {
+            MemoryHead::Read(place) | MemoryHead::ReadAt(place, _) => {
                 let place = self.place(cx, depth, place, rec)?;
                 add(cx, Term::Read(place))
             }

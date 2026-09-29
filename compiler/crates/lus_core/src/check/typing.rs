@@ -46,7 +46,7 @@ use crate::term::{
     Binder, BranchData, FixKind, LendKind, MatchData, PiClass, Place, Role, SortClass, Term,
     Written,
 };
-use crate::value::{Args, Elim, Env, Head, Lazy, PlaceValue, Value};
+use crate::value::{Args, Elim, Env, Head, Lazy, PlaceValue, UnfoldHead, Value};
 
 // ---- the context ------------------------------------------------------------
 
@@ -929,10 +929,7 @@ fn runs(
                     } else {
                         index
                     };
-                    let lt = cx.signature().builtins().lt.ok_or(CoreError::Malformed)?;
-                    let args = Args::from(vec![number, parts.1.clone()]);
-                    let fact = apply(cx, global_value(cx, lt)?, args)?;
-                    if has_proof(cx, levels, locals, &fact, next)? {
+                    if has_bound(cx, levels, locals, number, &parts.1, next)? {
                         Ok(())
                     } else {
                         Err(CoreError::Malformed)
@@ -959,6 +956,97 @@ fn nat_of_u64(cx: &Cx, index: Value) -> Result<Value, CoreError> {
         .nat_of_u64
         .ok_or(CoreError::Malformed)?;
     apply(cx, global_value(cx, nat)?, Args::from(vec![index]))
+}
+
+/// True when a local in scope proves `Lt(number, len)`: its type converts
+/// with it, or it is `Lt(number, m)` with `m` decided equal to `len`
+/// (`lang.md` 3.1).
+fn has_bound(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &Locals,
+    number: Value,
+    len: &Value,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let lt = cx.signature().builtins().lt.ok_or(CoreError::Malformed)?;
+    let args = Args::from(vec![number.clone(), len.clone()]);
+    let fact = apply(cx, global_value(cx, lt)?, args)?;
+    if has_proof(cx, levels, locals, &fact, rec)? {
+        return Ok(true);
+    }
+    let depth = locals.depth();
+    let bounds: Vec<(Value, Value)> = locals
+        .entries
+        .iter()
+        .filter_map(|entry| call_args(&entry.ty, lt))
+        .filter_map(|args| match args.as_ref() {
+            [of, bound] => Some((of.clone(), bound.clone())),
+            _ => None,
+        })
+        .collect();
+    for (of, bound) in bounds {
+        if same(cx, levels, depth, &of, &number, rec)?
+            && decided_equal(cx, levels, locals, &bound, len, rec)?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The arguments of a call of the global, as the value stands, unfolded or
+/// not: a fact is read by its head before its definition is opened.
+fn call_args(value: &Value, global: GlobalId) -> Option<Args> {
+    match value {
+        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)
+            if *id == global =>
+        {
+            match spine.as_slice() {
+                [Elim::App(args)] => Some(args.clone()),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// True when two values are decided equal (`lang.md` 3.1): they convert, or
+/// a local in scope is an `Eq` between them, either way round.
+fn decided_equal(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &Locals,
+    one: &Value,
+    other: &Value,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let depth = locals.depth();
+    if same(cx, levels, depth, one, other, rec)? {
+        return Ok(true);
+    }
+    let Some(eq) = cx.signature().builtins().eq else {
+        return Ok(false);
+    };
+    let mut sides = Vec::new();
+    for entry in &locals.entries {
+        if let Value::TypeCon(id, args) = force_at(cx, entry.ty.clone(), rec)?
+            && id == eq
+            && let [_, left, right] = args.as_ref()
+        {
+            sides.push((left.clone(), right.clone()));
+        }
+    }
+    for (left, right) in sides {
+        if (same(cx, levels, depth, &left, one, rec)?
+            && same(cx, levels, depth, &right, other, rec)?)
+            || (same(cx, levels, depth, &left, other, rec)?
+                && same(cx, levels, depth, &right, one, rec)?)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// True when a local in scope has a type that converts with `fact`: a proof
@@ -1135,14 +1223,14 @@ fn twin_type(
         Value::Array(parts) => {
             let item = inside(cx, twin, list)?.ok_or(CoreError::Malformed)?;
             let elem = inside(cx, item, content)?.ok_or(CoreError::Malformed)?;
-            if !layout_at(cx, levels, locals, &parts.0, &elem, false, rec)? {
+            if !layout_at(cx, levels, locals, &parts.0, &elem, Layout::TOP, rec)? {
                 return Err(CoreError::Malformed);
             }
             Ok(Value::Array(Rc::new((elem, parts.1.clone()))))
         }
         _ => {
             let held = inside(cx, twin, content)?.ok_or(CoreError::Malformed)?;
-            if !layout_at(cx, levels, locals, &declared, &held, false, rec)? {
+            if !layout_at(cx, levels, locals, &declared, &held, Layout::TOP, rec)? {
                 return Err(CoreError::Malformed);
             }
             Ok(held)
@@ -1219,7 +1307,7 @@ fn write_type(
         Some(fits) => fits,
         None => {
             let found = type_of_at(cx, levels, locals, value, rec)?;
-            layout_at(cx, levels, locals, &held, &found, false, rec)?
+            layout_at(cx, levels, locals, &held, &found, Layout::TOP, rec)?
         }
     };
     if !fits {
@@ -1365,7 +1453,7 @@ fn out_twin_fits(
         other => (other, cell_content(twin.clone())?),
     };
     match left {
-        Some(left) => layout_at(cx, levels, locals, &lent, &left, false, rec),
+        Some(left) => layout_at(cx, levels, locals, &lent, &left, Layout::TOP, rec),
         None => Ok(false),
     }
 }
@@ -1385,12 +1473,10 @@ fn root_of(cx: &Cx, place: Place, rec: u32) -> Option<Ix> {
 }
 
 /// Whether two types have one layout (`lang.md` 4.6): the same type once the
-/// erased indices are removed, with every array length in them that is not
-/// behind a `Ptr` equal. Two types that convert have one layout. The core has
-/// no decided arithmetic, so two lengths are equal here when they convert: a
-/// length with a layout is a closed term (`lang.md` 2.10), and two closed
-/// lengths convert exactly when they are equal. Both types stand under the
-/// binders of `locals`.
+/// erased parameters that size nothing are removed, with every array length
+/// in them that is not behind a `Ptr` decided equal: the two convert, or an
+/// `Eq` in scope says so (`lang.md` 3.1). Two types that convert have one
+/// layout. Both types stand under the binders of `locals`.
 pub fn same_layout(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -1398,18 +1484,47 @@ pub fn same_layout(
     one: &Value,
     other: &Value,
 ) -> Result<bool, CoreError> {
-    layout_at(cx, levels, locals, one, other, false, 0)
+    layout_at(cx, levels, locals, one, other, Layout::TOP, 0)
 }
 
-/// The walk of [`same_layout`]. `behind` is true under a `Ptr`, where an
-/// array length is no part of the layout.
+/// Where a walk of [`same_layout`] stands: under a `Ptr` or not, and the
+/// types whose constructors it is reading, outermost first.
+#[derive(Clone, Copy)]
+struct Layout<'a> {
+    /// True under a `Ptr`, where an array length is no part of the layout.
+    behind: bool,
+    /// The types whose fields are being read to find which of their
+    /// parameters their layout depends on.
+    visiting: &'a [TypeConId],
+}
+
+impl Layout<'_> {
+    /// The start of a walk: no `Ptr` and no type being read.
+    const TOP: Layout<'static> = Layout {
+        behind: false,
+        visiting: &[],
+    };
+}
+
+/// The former whose arguments [`args_layout`] reads: a type, whose
+/// constructors say which erased parameter is part of its layout; a `Ptr`,
+/// none of whose erased parameters is; or a global with no constructors to
+/// read, all of whose parameters are.
+#[derive(Clone, Copy)]
+enum Former {
+    Type(TypeConId),
+    Ptr,
+    Opaque,
+}
+
+/// The walk of [`same_layout`].
 fn layout_at(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     locals: &mut Locals,
     one: &Value,
     other: &Value,
-    behind: bool,
+    walk: Layout<'_>,
     rec: u32,
 ) -> Result<bool, CoreError> {
     if rec >= MAX_DEPTH {
@@ -1424,12 +1539,12 @@ fn layout_at(
     let other = force_at(cx, other.clone(), next)?;
     match (&one, &other) {
         (Value::Array(left), Value::Array(right)) => Ok(layout_at(
-            cx, levels, locals, &left.0, &right.0, behind, next,
-        )? && (behind
-            || same(cx, levels, depth, &left.1, &right.1, next)?)),
+            cx, levels, locals, &left.0, &right.0, walk, next,
+        )? && (walk.behind
+            || decided_equal(cx, levels, locals, &left.1, &right.1, next)?)),
         (Value::Lent(left_kind, left), Value::Lent(right_kind, right)) => Ok(left_kind
             == right_kind
-            && layout_at(cx, levels, locals, &left.0, &right.0, behind, next)?),
+            && layout_at(cx, levels, locals, &left.0, &right.0, walk, next)?),
         (Value::TypeCon(left_id, left), Value::TypeCon(right_id, right)) if left_id == right_id => {
             let (params, indices) = {
                 let decl = cx.signature().type_con(*left_id).ok_or(CoreError::BadId)?;
@@ -1442,16 +1557,8 @@ fn layout_at(
                 .to_vec();
             binders.extend_from_slice(cx.store().telescope(indices).ok_or(CoreError::BadId)?);
             let args = (left.as_ref(), right.as_ref());
-            args_layout(
-                cx,
-                levels,
-                locals,
-                &binders,
-                Env::empty(),
-                args,
-                behind,
-                next,
-            )
+            let former = (Former::Type(*left_id), binders.as_slice(), Env::empty());
+            args_layout(cx, levels, locals, former, args, walk, next)
         }
         (
             Value::Rigid(Head::Global(left_id), left),
@@ -1473,22 +1580,19 @@ fn layout_at(
                 .to_vec();
             // A `Ptr` is one word whatever it points to, and a length behind
             // it is no part of the layout (`lang.md` 4.6).
-            let behind = behind || cx.signature().builtins().ptr == Some(*left_id);
+            let ptr = cx.signature().builtins().ptr == Some(*left_id);
+            let walk = Layout {
+                behind: walk.behind || ptr,
+                ..walk
+            };
+            let kind = if ptr { Former::Ptr } else { Former::Opaque };
             let args = (left.as_ref(), right.as_ref());
-            args_layout(
-                cx,
-                levels,
-                locals,
-                &binders,
-                closure.env,
-                args,
-                behind,
-                next,
-            )
+            let former = (kind, binders.as_slice(), closure.env);
+            args_layout(cx, levels, locals, former, args, walk, next)
         }
         (Value::TupleTy(left, _), Value::TupleTy(right, _)) => {
             let here = locals.len();
-            let made = tuple_layout(cx, levels, locals, (left, right), behind, next);
+            let made = tuple_layout(cx, levels, locals, (left, right), walk, next);
             locals.truncate(here);
             made
         }
@@ -1497,40 +1601,143 @@ fn layout_at(
 }
 
 /// The arguments of one former on both sides, each binder read at the
-/// arguments before it on the left: a type argument has one layout on both,
-/// an erased one is no part of the layout, and any other is one value.
-#[allow(clippy::too_many_arguments)]
+/// arguments before it on the left. A type argument has one layout on both.
+/// An erased one is part of the layout only when the former's layout depends
+/// on it, and is then decided equal (`lang.md` 4.6 and 3.1). Any other is
+/// decided equal.
 fn args_layout(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     locals: &mut Locals,
-    binders: &[Binder],
-    mut env: Env,
+    (former, binders, mut env): (Former, &[Binder], Env),
     (left, right): (&[Value], &[Value]),
-    behind: bool,
+    walk: Layout<'_>,
     rec: u32,
 ) -> Result<bool, CoreError> {
     if left.len() != right.len() || left.len() != binders.len() {
         return Ok(false);
     }
-    for ((binder, one), other) in binders.iter().zip(left).zip(right) {
+    for (position, ((binder, one), other)) in binders.iter().zip(left).zip(right).enumerate() {
         let ty = eval_at(cx, &env, binder.ty, rec)?;
         env = env.push(one.clone());
         let fits = if matches!(force_at(cx, ty.clone(), rec)?, Value::Sort(..)) {
-            layout_at(cx, levels, locals, one, other, behind, rec)?
+            layout_at(cx, levels, locals, one, other, walk, rec)?
         } else if class_at(cx, locals, binder.written, &ty)? == Class::Zero
             && !ends_in_sort(cx, locals.depth(), ty, rec)?
         {
-            true
-        } else {
             let depth = locals.depth();
             same(cx, levels, depth, one, other, rec)?
+                || !sizes(cx, levels, locals, former, position, walk, rec)?
+                || decided_equal(cx, levels, locals, one, other, rec)?
+        } else {
+            decided_equal(cx, levels, locals, one, other, rec)?
         };
         if !fits {
             return Ok(false);
         }
     }
     Ok(true)
+}
+
+/// Whether the layout of the former depends on its erased parameter at the
+/// position (`lang.md` 4.6): the parameter sizes an array outside a `Ptr` in
+/// a runtime field of one of the type's constructors, directly or through a
+/// type that takes it as such a parameter. A type read inside itself counts
+/// all its parameters, which may ask too much but never too little.
+fn sizes(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    former: Former,
+    position: usize,
+    walk: Layout<'_>,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let id = match former {
+        Former::Type(id) => id,
+        Former::Ptr => return Ok(false),
+        Former::Opaque => return Ok(true),
+    };
+    if walk.visiting.contains(&id) {
+        return Ok(true);
+    }
+    let mut visiting = walk.visiting.to_vec();
+    visiting.push(id);
+    let inner = Layout {
+        behind: false,
+        visiting: &visiting,
+    };
+    let here = locals.len();
+    let found = fields_move(cx, levels, locals, id, position, inner, rec);
+    locals.truncate(here);
+    found
+}
+
+/// Whether some runtime field of a constructor of the type changes its
+/// layout when the parameter at the position is another value. Each field
+/// is read twice: under fresh variables, and with that parameter fresh on
+/// its own. A position past the parameters is an index, which no field
+/// names; its value can only pick the earlier fields, so each field is read
+/// under two fresh sets of earlier fields instead. The fresh variables are
+/// pushed on `locals`, and the caller takes them back.
+fn fields_move(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    id: TypeConId,
+    position: usize,
+    walk: Layout<'_>,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let (params, ctors) = {
+        let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+        (decl.params, decl.ctors.clone())
+    };
+    let params = cx
+        .store()
+        .telescope(params)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let on_index = position >= params.len();
+    let (mut left, mut right) = (Env::empty(), Env::empty());
+    for (at, binder) in params.iter().enumerate() {
+        let ty = eval_at(cx, &left, binder.ty, rec)?;
+        let level = locals.push_bound(ty.clone());
+        left = left.push(Value::var(level));
+        if at == position {
+            let apart = locals.push_bound(ty);
+            right = right.push(Value::var(apart));
+        } else {
+            right = right.push(Value::var(level));
+        }
+    }
+    for ctor in ctors {
+        let fields = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
+        let fields = cx
+            .store()
+            .telescope(fields)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let (mut one, mut other) = (left.clone(), right.clone());
+        for binder in &fields {
+            let one_ty = eval_at(cx, &one, binder.ty, rec)?;
+            let other_ty = eval_at(cx, &other, binder.ty, rec)?;
+            if !is_erased(cx, locals, binder, &one_ty)?
+                && !layout_at(cx, levels, locals, &one_ty, &other_ty, walk, rec)?
+            {
+                return Ok(true);
+            }
+            let level = locals.push_bound(one_ty);
+            one = one.push(Value::var(level));
+            if on_index {
+                let apart = locals.push_bound(other_ty);
+                other = other.push(Value::var(apart));
+            } else {
+                other = other.push(Value::var(level));
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// Whether a type ends in a sort after its parameters: a family of types,
@@ -1564,7 +1771,7 @@ fn tuple_layout(
     levels: &mut LevelGraph,
     locals: &mut Locals,
     (left, right): (&crate::value::Closure, &crate::value::Closure),
-    behind: bool,
+    walk: Layout<'_>,
     rec: u32,
 ) -> Result<bool, CoreError> {
     let left_binders = cx
@@ -1619,7 +1826,7 @@ fn tuple_layout(
             }
             (Some((one_binder, one_ty, false)), Some((other_binder, other_ty, false))) => {
                 if one_binder.written != other_binder.written
-                    || !layout_at(cx, levels, locals, &one_ty, &other_ty, behind, rec)?
+                    || !layout_at(cx, levels, locals, &one_ty, &other_ty, walk, rec)?
                 {
                     return Ok(false);
                 }

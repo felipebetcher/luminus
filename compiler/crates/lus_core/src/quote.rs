@@ -174,7 +174,14 @@ fn quote_memory(
             let pointer = quote_place(cx, depth, pointer, mode, rec)?;
             add(cx, Term::Val(pointer))
         }
-        MemoryHead::Read(place) => {
+        // A term names no time: evaluated again in the scope it was quoted
+        // into, the operation waits on the same twin, the innermost one
+        // that touches its cell there.
+        MemoryHead::ValAt(pointer, _) => {
+            let pointer = quote_place(cx, depth, pointer, mode, rec)?;
+            add(cx, Term::Val(pointer))
+        }
+        MemoryHead::Read(place) | MemoryHead::ReadAt(place, _) => {
             let place = quote_place(cx, depth, place, mode, rec)?;
             add(cx, Term::Read(place))
         }
