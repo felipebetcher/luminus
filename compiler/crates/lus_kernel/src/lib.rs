@@ -16,6 +16,7 @@ pub mod class;
 pub mod conv;
 pub mod ending;
 pub mod eval;
+pub mod lends;
 pub mod level;
 pub mod marks;
 pub mod matching;
@@ -139,6 +140,27 @@ pub enum Why {
     /// it has: the same type once the erased indices are removed, with the
     /// lengths of arrays decided equal (`lang.md` 4.6).
     Layout,
+    /// A cell is written, or lent to be written, while a live value cites it
+    /// or a cell that overlaps it (`lang.md` 4.6, "The rule").
+    LendWrite,
+    /// A cell is read, or lent to be read, while a live writer cites it or a
+    /// cell that overlaps it (`lang.md` 4.6, "The rule").
+    LendRead,
+    /// A cell is moved or consumed while a live value cites it or a cell that
+    /// overlaps it (`lang.md` 4.6, "The rule").
+    LendMove,
+    /// The allocation behind a pointer is given away, and may be freed, while
+    /// a live value cites it or a cell that overlaps it (`lang.md` 4.6, "The
+    /// rule").
+    LendFree,
+    /// The arguments of one call lend a cell, or a cell that overlaps it, to
+    /// more than one of them and one is a writer, or one reads what another
+    /// writes (`lang.md` 4.6, "The rule").
+    LendAlias,
+    /// A lend of a local is returned, stored in what leaves the block, or
+    /// passed on to the next turn of a loop, and outlives the local
+    /// (`lang.md` 4.6, "Alive").
+    LendScope,
 }
 
 impl fmt::Display for Why {
@@ -171,6 +193,12 @@ impl fmt::Display for Why {
             Why::Const => "a constant is not a value form its term computes to",
             Why::Cell => "a place names no cell, or a twin of a cell cannot be told apart",
             Why::Layout => "a cell is given a type of another layout",
+            Why::LendWrite => "a cell is written while a lend of it is still alive",
+            Why::LendRead => "a cell is read while a writer of it is still alive",
+            Why::LendMove => "a cell is moved while a lend of it is still alive",
+            Why::LendFree => "an allocation is given away while a lend of it is still alive",
+            Why::LendAlias => "the arguments of one call lend a cell to a writer and to another",
+            Why::LendScope => "a lend of a local outlives it",
         };
         out.write_str(text)
     }
@@ -248,7 +276,7 @@ impl<'a> Kernel<'a> {
 ///
 /// Each global goes through typing (with its `match`es, holes and joins, and
 /// the type former it is bound to, whose class is checked there), then
-/// positivity and ending, then the uses of every binder by class,
+/// positivity and ending, then the uses of every binder by class and the rule of lends,
 /// and stops at its first refusal. Typing runs over every global before the
 /// rest, since the rules of recursion of a cycle read what typing learned in
 /// the branches of each of its members. The levels of the whole program are
@@ -346,8 +374,8 @@ fn check_types(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Positivity, recursion and ending, then marks, of one global that typing
-/// accepted. It stops at the first refusal.
+/// Positivity, recursion and ending, then marks, then lends, of one global
+/// that typing accepted. It stops at the first refusal.
 fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();
@@ -363,7 +391,8 @@ fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Res
     if let Some(type_con) = bound_type_con(kernel, id) {
         ending::check_former_ending(kernel, type_con)?;
     }
-    marks::check_marks(kernel, id)
+    marks::check_marks(kernel, id)?;
+    lends::check_lends(kernel, id)
 }
 
 /// Checks every type former that no global is bound to, in id order, as a
@@ -576,6 +605,12 @@ mod tests {
             Why::Const,
             Why::Cell,
             Why::Layout,
+            Why::LendWrite,
+            Why::LendRead,
+            Why::LendMove,
+            Why::LendFree,
+            Why::LendAlias,
+            Why::LendScope,
         ];
         let mut counted = 0;
         for why in &all {
@@ -604,10 +639,16 @@ mod tests {
                 | Why::Key
                 | Why::Const
                 | Why::Cell
-                | Why::Layout => 1,
+                | Why::Layout
+                | Why::LendWrite
+                | Why::LendRead
+                | Why::LendMove
+                | Why::LendFree
+                | Why::LendAlias
+                | Why::LendScope => 1,
             };
         }
-        assert_eq!(counted, 25);
+        assert_eq!(counted, 31);
         all
     }
 

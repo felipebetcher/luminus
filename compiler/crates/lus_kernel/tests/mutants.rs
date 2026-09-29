@@ -68,9 +68,13 @@ enum Mutation {
     /// scrutinee that is a name to its constructor, and there the two sides
     /// are one value, so it is the same equation.
     EquationReversed,
+    /// A write of a cell moved to where a reader of it, used later, is still
+    /// alive (`lang.md` 4.6). No program of the corpus lends a cell yet, so
+    /// the mutant is made by hand from a program that does.
+    WriteUnderLend,
 }
 
-const ALL: [Mutation; 18] = [
+const ALL: [Mutation; 19] = [
     Mutation::DropBranch,
     Mutation::OneToZero,
     Mutation::LetToZero,
@@ -89,6 +93,7 @@ const ALL: [Mutation; 18] = [
     Mutation::MarkUp,
     Mutation::TransparentToOpaque,
     Mutation::EquationReversed,
+    Mutation::WriteUnderLend,
 ];
 
 impl Mutation {
@@ -102,7 +107,8 @@ impl Mutation {
             | Mutation::DropPositive
             | Mutation::MayNotEndFalse
             | Mutation::DropHypothesisOfBranch
-            | Mutation::IndexEquationsForSolved => Class::MustRefuse,
+            | Mutation::IndexEquationsForSolved
+            | Mutation::WriteUnderLend => Class::MustRefuse,
             Mutation::SwapArgs
             | Mutation::OtherBranchBody
             | Mutation::OtherCertificate
@@ -135,6 +141,7 @@ impl Mutation {
             Mutation::MarkUp => "a mark upward",
             Mutation::TransparentToOpaque => "a transparent loop opaque",
             Mutation::EquationReversed => "a branch's equation reversed",
+            Mutation::WriteUnderLend => "a write under a live reader",
         }
     }
 }
@@ -1566,4 +1573,73 @@ fn a_solved_branch_given_its_index_equations_is_refused() {
         (Mutation::EquationReversed, Verdict::Convertible),
     ];
     assert_eq!(found, expected);
+}
+
+/// `function (x: u64) -> u64 { r = ref x; v = read r.deref; write x = 5; v }`,
+/// and with the write moved before the read of `r`, so that a reader used
+/// later is alive at the write. The kernel accepts the first and refuses the
+/// second, whatever the checker said of it (`lang.md` 4.6).
+fn reader_and_write(write_first: bool) -> (fixture::Fx, GlobalId) {
+    let mut fx = fixture::Fx::new();
+    let word = fx.u64_ty();
+    let x = fx.many("x", word);
+    let Some(unit) = fx.b.signature.builtins().unit else {
+        panic!("the fixture has Unit");
+    };
+    let unit_ty = fx.b.type_con(unit);
+    // `r` under [x].
+    let (held, at_x) = (fx.u64_ty(), fx.b.cell(0));
+    let reader_ty = fx.b.ref_ty(held, at_x);
+    let at_x = fx.b.cell(0);
+    let reader = fx.b.lend(lus_core::term::LendKind::Ref, at_x);
+    let (word, five) = (fx.u64_ty(), fx.u64_lit(5));
+    let body = if write_first {
+        // The write under [x, r], the read under [x, r, _], the tail under
+        // [x, r, _, v].
+        let at_x = fx.b.cell(1);
+        let write = fx.b.write(at_x, five);
+        let write = fx.here(write);
+        let at_r = fx.b.cell(1);
+        let behind = fx.b.val_place(at_r);
+        let read = fx.b.read(behind);
+        let tail = fx.var(0);
+        let inner = fx.binding("v", Written::None, word, read, tail);
+        let inner = fx.binding("_", Written::None, unit_ty, write, inner);
+        fx.binding("r", Written::None, reader_ty, reader, inner)
+    } else {
+        // The read under [x, r], the write under [x, r, v], the tail under
+        // [x, r, v, _].
+        let at_r = fx.b.cell(0);
+        let behind = fx.b.val_place(at_r);
+        let read = fx.b.read(behind);
+        let at_x = fx.b.cell(2);
+        let write = fx.b.write(at_x, five);
+        let write = fx.here(write);
+        let tail = fx.var(1);
+        let inner = fx.binding("_", Written::None, unit_ty, write, tail);
+        let inner = fx.binding("v", Written::None, word, read, inner);
+        fx.binding("r", Written::None, reader_ty, reader, inner)
+    };
+    let result = fx.u64_ty();
+    let ty = fx.b.pi(&[x], result);
+    let value = fx.b.lam(&[x], body);
+    let global = fx.define("f", ty, value, false);
+    (fx, global)
+}
+
+#[test]
+fn a_write_under_a_live_reader_is_refused() {
+    assert_eq!(Mutation::WriteUnderLend.class(), Class::MustRefuse);
+    let (fx, _) = reader_and_write(false);
+    assert_eq!(fx.run(&fx.info()), Ok(()));
+    let (fx, global) = reader_and_write(true);
+    match fx.run(&fx.info()) {
+        Ok(()) => panic!("the kernel accepted a write under a live reader"),
+        Err(refusals) => assert!(
+            refusals
+                .iter()
+                .any(|r| r.global == global && r.why == lus_kernel::Why::LendWrite),
+            "{refusals:?}"
+        ),
+    }
 }
