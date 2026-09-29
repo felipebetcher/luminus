@@ -2701,10 +2701,66 @@ fn a_read_after_a_write_of_another_type_has_the_type_written_and_proves_no_more(
     assert!(!converts(&mut cx, &mut levels, &locals, &found, &proved));
 }
 
+/// The globals a bound and an apartness are read with: `nat` of a `u64`,
+/// `Lt` and `Not`, each declared with no body and set as the builtin.
+struct Facts {
+    nat: GlobalId,
+    lt: GlobalId,
+    not: GlobalId,
+}
+
+impl Cells {
+    fn facts(&mut self) -> Facts {
+        let i = self.m.b.binder(Mark::Many, "i", self.m.u64_ty);
+        let nat_ty = self.m.nat_ty;
+        let ty = self.m.b.pi(&[i], nat_ty);
+        let nat = self.m.b.declare("nat", ty);
+        let m = self.m.b.binder(Mark::Many, "m", nat_ty);
+        let n = self.m.b.binder(Mark::Many, "n", nat_ty);
+        let sort = self.m.b.sort();
+        let ty = self.m.b.pi(&[m, n], sort);
+        let lt = self.m.b.declare("Lt", ty);
+        let sort = self.m.b.sort();
+        let fact = self.m.b.binder(Mark::Many, "P", sort);
+        let sort = self.m.b.sort();
+        let ty = self.m.b.pi(&[fact], sort);
+        let not = self.m.b.declare("Not", ty);
+        let builtins = self.m.b.signature.builtins_mut();
+        builtins.nat_of_u64 = Some(nat);
+        builtins.lt = Some(lt);
+        builtins.not = Some(not);
+        Facts { nat, lt, not }
+    }
+
+    /// `nat(i)`.
+    fn nat_of(&mut self, facts: &Facts, index: TermId) -> TermId {
+        let nat = self.m.b.global(facts.nat);
+        self.m.b.app(nat, &[index])
+    }
+
+    /// `Lt(nat(i), n)`.
+    fn lt_nat(&mut self, facts: &Facts, index: TermId, len: TermId) -> TermId {
+        let number = self.nat_of(facts, index);
+        let lt = self.m.b.global(facts.lt);
+        self.m.b.app(lt, &[number, len])
+    }
+
+    /// `Not(Eq(Nat, nat(i), nat(j)))`.
+    fn apart(&mut self, facts: &Facts, i: TermId, j: TermId) -> TermId {
+        let (one, other) = (self.nat_of(facts, i), self.nat_of(facts, j));
+        let head = self.m.b.type_con(self.eq);
+        let nat_ty = self.m.nat_ty;
+        let same = self.m.b.app(head, &[nat_ty, one, other]);
+        let not = self.m.b.global(facts.not);
+        self.m.b.app(not, &[same])
+    }
+}
+
 /// `a: Place, p: Ptr([u64; 4], heap, whole, a), i: u64`, and a read of
 /// `p.val[index]`, where `index` is built under that scope.
 fn read_of_an_element(index: impl FnOnce(&mut Cells) -> TermId) -> Result<Value, CoreError> {
     let mut c = cells();
+    c.facts();
     let four = c.m.b.nat_lit(4);
     let array = c.m.b.array(c.m.u64_ty, four);
     let mut scope = c.pointer(array);
@@ -2729,9 +2785,155 @@ fn a_read_at_a_closed_index_past_the_length_is_refused() {
 }
 
 #[test]
-#[ignore = "waits for the proof `Lt(nat(i), n)` in scope where an index runs (lang.md 2.10)"]
 fn a_read_at_a_variable_index_with_no_bound_in_scope_is_refused() {
     let found = read_of_an_element(|c| c.m.b.var(0));
+    assert_eq!(found.err(), Some(CoreError::Malformed));
+}
+
+#[test]
+fn a_read_and_a_write_at_a_variable_index_with_its_bound_in_scope_are_accepted() {
+    // a: Place, p: Ptr([u64; 4]), i: u64, in_bounds: Lt(nat(i), 4), and
+    // `p.val[i]` read, then written.
+    let mut c = cells();
+    let facts = c.facts();
+    let four = c.m.b.nat_lit(4);
+    let array = c.m.b.array(c.m.u64_ty, four);
+    let mut scope = c.pointer(array);
+    scope.push((c.m.u64_ty, None));
+    let (i, four) = (c.m.b.var(0), c.m.b.nat_lit(4));
+    let bound = c.lt_nat(&facts, i, four);
+    scope.push((bound, None));
+    let at = |c: &mut Cells| {
+        let p = c.m.b.cell(2);
+        let pointee = c.m.b.val_place(p);
+        let i = c.m.b.var(1);
+        c.m.b.index_place(pointee, i)
+    };
+    let read = at(&mut c);
+    let read = c.m.b.read(read);
+    let written = at(&mut c);
+    let seven = c.m.b.u64_lit(7);
+    let write = c.m.b.write(written, seven);
+    let (mut cx, mut levels, mut locals) = twin_scope(c, &scope);
+    assert!(type_of(&mut cx, &mut levels, &mut locals, read).is_ok());
+    assert!(type_of(&mut cx, &mut levels, &mut locals, write).is_ok());
+}
+
+/// `a: Place, p: Ptr([u64; 4]), i: u64, j: u64`, with `apart:
+/// Not(Eq(Nat, nat(i), nat(j)))` after them when `with_apart`, and twins of
+/// `p.val[first]` then of `p.val[second]`, each index built under the scope.
+fn two_element_twins(
+    with_apart: bool,
+    first: impl Fn(&mut Cells) -> TermId,
+    second: impl Fn(&mut Cells) -> TermId,
+) -> Result<Value, CoreError> {
+    let mut c = cells();
+    let facts = c.facts();
+    let four = c.m.b.nat_lit(4);
+    let array = c.m.b.array(c.m.u64_ty, four);
+    let mut scope = c.pointer(array);
+    scope.push((c.m.u64_ty, None));
+    scope.push((c.m.u64_ty, None));
+    if with_apart {
+        let (i, j) = (c.m.b.var(1), c.m.b.var(0));
+        let apart = c.apart(&facts, i, j);
+        scope.push((apart, None));
+    }
+    let pointer = if with_apart { 3 } else { 2 };
+    let element = |c: &mut Cells, index: TermId, under: u32| {
+        let p = c.m.b.cell(pointer + under);
+        let pointee = c.m.b.val_place(p);
+        Place::Index(pointee, index)
+    };
+    let u64_ty = c.m.u64_ty;
+    let body = c.m.b.u64_lit(0);
+    let index = second(&mut c);
+    let shifted = shift(&mut c, index);
+    let place = element(&mut c, shifted, 1);
+    let content = c.m.cell_of(u64_ty);
+    let seven = c.m.b.u64_lit(7);
+    let full = c.m.init_of(u64_ty, seven);
+    let inner = c.m.b.twin_let(place, content, full, body);
+    let index = first(&mut c);
+    let place = element(&mut c, index, 0);
+    let content = c.m.cell_of(u64_ty);
+    let five = c.m.b.u64_lit(5);
+    let full = c.m.init_of(u64_ty, five);
+    let term = c.m.b.twin_let(place, content, full, inner);
+    let (mut cx, mut levels, mut locals) = twin_scope(c, &scope);
+    type_of(&mut cx, &mut levels, &mut locals, term)
+}
+
+/// An index built under the scope, read one binder deeper: a variable
+/// moves out by one, and a literal stays.
+fn shift(c: &mut Cells, index: TermId) -> TermId {
+    match c.m.b.store.term(index) {
+        Some(Term::Var(ix)) => c.m.b.var(ix.0 + 1),
+        _ => index,
+    }
+}
+
+/// `i` and `j` in the scope of [`two_element_twins`].
+fn index_i(with_apart: bool) -> impl Fn(&mut Cells) -> TermId {
+    move |c| c.m.b.var(if with_apart { 2 } else { 1 })
+}
+
+fn index_j(with_apart: bool) -> impl Fn(&mut Cells) -> TermId {
+    move |c| c.m.b.var(if with_apart { 1 } else { 0 })
+}
+
+#[test]
+fn twins_of_two_cells_of_one_array_are_made_where_their_indices_are_decided_apart() {
+    assert!(two_element_twins(true, index_i(true), index_j(true)).is_ok());
+    // Two closed numbers that differ are apart, and one index twice is one cell.
+    assert!(two_element_twins(false, |c| c.m.b.u64_lit(0), |c| c.m.b.u64_lit(1)).is_ok());
+    assert!(two_element_twins(false, index_i(false), index_i(false)).is_ok());
+}
+
+#[test]
+fn twins_of_two_cells_of_one_array_are_refused_where_nothing_decides_them_apart() {
+    let found = two_element_twins(false, index_i(false), index_j(false));
+    assert_eq!(found.err(), Some(CoreError::Malformed));
+    let found = two_element_twins(false, |c| c.m.b.u64_lit(2), |c| c.m.b.u64_lit(2));
+    assert!(found.is_ok(), "one closed index twice is one cell");
+}
+
+/// A write of `value` into `p.val`, with `p: Ptr([u64; 2])`.
+fn write_of_an_array(value: impl FnOnce(&mut Cells) -> TermId) -> Result<Value, CoreError> {
+    let mut c = cells();
+    let two = c.m.b.nat_lit(2);
+    let array = c.m.b.array(c.m.u64_ty, two);
+    let scope = c.pointer(array);
+    let value = value(&mut c);
+    let p = c.m.b.cell(0);
+    let pointee = c.m.b.val_place(p);
+    let write = c.m.b.write(pointee, value);
+    let (mut cx, mut levels, mut locals) = twin_scope(c, &scope);
+    type_of(&mut cx, &mut levels, &mut locals, write)
+}
+
+fn numbers(c: &mut Cells, count: u64) -> TermId {
+    let items: Vec<TermId> = (0..count).map(|n| c.m.b.u64_lit(n)).collect();
+    let u64_ty = c.m.u64_ty;
+    c.m.b.list(u64_ty, &items)
+}
+
+fn repeated(c: &mut Cells, count: u64) -> TermId {
+    let (u64_ty, seven, count) = (c.m.u64_ty, c.m.b.u64_lit(7), c.m.b.nat_lit(count));
+    c.m.b.repeat(u64_ty, seven, count)
+}
+
+#[test]
+fn a_list_literal_of_the_length_of_an_array_is_one() {
+    assert!(write_of_an_array(|c| numbers(c, 2)).is_ok());
+    assert!(write_of_an_array(|c| repeated(c, 2)).is_ok());
+}
+
+#[test]
+fn a_list_literal_of_another_length_is_no_array() {
+    let found = write_of_an_array(|c| numbers(c, 3));
+    assert_eq!(found.err(), Some(CoreError::Malformed));
+    let found = write_of_an_array(|c| repeated(c, 1));
     assert_eq!(found.err(), Some(CoreError::Malformed));
 }
 

@@ -1,0 +1,14 @@
+// A local array is a row of cells, full of its literal, and each cell is
+// written and read as a cell in memory is (lang.md 2.10). An index owes
+// `Lt(nat(i), 3)`, bound in front of the statement it runs in: a closed
+// index is decided by its number, and `i` by the parameter `small`.
+
+pub fill = function (i: u64, small: Lt(nat(i), 3), v: u64) -> u64 {
+    buf: Array(u64, 3) = [0; 3];
+    mut buf[0] = 1;
+    mut buf[1] = 2;
+    mut buf[2] = v;
+    first = buf[0];
+    mut buf[i] = first;
+    buf[i]
+};

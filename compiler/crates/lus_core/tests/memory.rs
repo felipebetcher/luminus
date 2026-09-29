@@ -143,6 +143,27 @@ fn pointer_scope(s: &mut Setup, elem: TermId) -> Vec<Local> {
     vec![bound(s.m.place_ty), bound(ptr)]
 }
 
+/// `nat: function (i: u64) -> Nat` and `Lt: function (m: Nat, n: Nat) ->
+/// Type`, with no body, set as the builtins a bound is read with. The term
+/// is `Lt(nat(i), n)` for an index `i` and a length `n`.
+fn in_bounds(s: &mut Setup, index: TermId, len: TermId) -> TermId {
+    let i = s.m.b.binder(Mark::Many, "i", s.m.u64_ty);
+    let nat_ty = s.m.b.pi(&[i], s.m.nat_ty);
+    let nat = s.m.b.declare("nat", nat_ty);
+    let m = s.m.b.binder(Mark::Many, "m", s.m.nat_ty);
+    let n = s.m.b.binder(Mark::Many, "n", s.m.nat_ty);
+    let sort = s.m.b.sort();
+    let lt_ty = s.m.b.pi(&[m, n], sort);
+    let lt = s.m.b.declare("Lt", lt_ty);
+    let builtins = s.m.b.signature.builtins_mut();
+    builtins.nat_of_u64 = Some(nat);
+    builtins.lt = Some(lt);
+    let nat = s.m.b.global(nat);
+    let number = s.m.b.app(nat, &[index]);
+    let lt = s.m.b.global(lt);
+    s.m.b.app(lt, &[number, len])
+}
+
 /// `x: u64, h: Heap, a: Place`.
 fn plain_scope(s: &Setup) -> Vec<Local> {
     vec![bound(s.m.u64_ty), bound(s.m.heap_ty), bound(s.m.place_ty)]
@@ -246,10 +267,14 @@ fn a_cell_of_an_array_holds_the_element_type() {
     let array = s.m.b.array(s.m.u64_ty, four);
     let mut scope = pointer_scope(&mut s, array);
     scope.push(bound(s.m.u64_ty));
-    // buf[i], with buf at index 1 and i at index 0
-    let buf = s.m.b.cell(1);
+    // `in_bounds: Lt(nat(i), 4)`, the proof the index owes where it runs.
+    let (i, four) = (s.m.b.var(0), s.m.b.nat_lit(4));
+    let bound_ty = in_bounds(&mut s, i, four);
+    scope.push(bound(bound_ty));
+    // buf[i], with buf at index 2 and i at index 1
+    let buf = s.m.b.cell(2);
     let content = s.m.b.val_place(buf);
-    let i = s.m.b.var(0);
+    let i = s.m.b.var(1);
     let cell = s.m.b.index_place(content, i);
     let term = s.m.b.read(cell);
     let expected = s.m.u64_ty;

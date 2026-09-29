@@ -217,9 +217,75 @@ fn a_list_literal_with_no_type_cannot_be_inferred() {
 }
 
 #[test]
-fn an_array_literal_waits_for_a_value_of_an_array() {
-    let out = with_memory("pub f = function () -> Array(u64, 2) { [1, 2] };\n");
-    assert_eq!(out.codes(), vec!["LUS9001".to_string()]);
+fn an_array_literal_of_the_length_of_its_array_is_one() {
+    let out = with_memory(
+        "pub f = function () -> Array(u64, 2) { [1, 2] };\n\
+         pub g = function () -> Array(u64, 2) { [7; 2] };\n\
+         pub h = function () -> u64 { buf: Array(u64, 2) = [1, 2]; 0 };\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+}
+
+#[test]
+fn an_array_literal_of_another_length_is_refused() {
+    let out = with_memory("pub f = function () -> Array(u64, 2) { [1, 2, 3] };\n");
+    assert_eq!(out.codes(), vec!["LUS2001".to_string()]);
+    let out = with_memory("pub f = function () -> Array(u64, 2) { [7; 3] };\n");
+    assert_eq!(out.codes(), vec!["LUS2001".to_string()]);
+}
+
+// ---- local arrays and the bounds of their indices ----------------------------
+
+#[test]
+fn a_local_array_is_full_of_its_literal() {
+    let out = with_memory(
+        "pub f = function () -> u64 {\n\
+         buf: Array(u64, 2) = [1, 2];\n\
+         known: Eq(buf[1], .Init(2)) = .Refl;\n\
+         buf[0]\n\
+         };\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+}
+
+#[test]
+fn a_write_to_a_cell_of_a_local_array_rebinds_its_twin() {
+    let out = with_memory(
+        "pub f = function (n: u64) -> u64 {\n\
+         buf: Array(u64, 2) = [1, 2];\n\
+         mut buf[0] = n;\n\
+         known: Eq(buf[0], .Init(n)) = .Refl;\n\
+         buf[0]\n\
+         };\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+}
+
+#[test]
+fn the_bound_of_an_index_is_in_scope_where_the_index_runs() {
+    // The core refuses an index that runs with no `Lt(nat(i), n)` in scope,
+    // so the proof the index owes stands in front of each statement.
+    let out = with_memory(
+        "pub f = function (i: u64, small: Lt(nat(i), 2), n: u64) -> u64 {\n\
+         buf: Array(u64, 2) = [1, 2];\n\
+         mut buf[i] = n;\n\
+         got = buf[i];\n\
+         mut buf[1] = got;\n\
+         buf[1]\n\
+         };\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+    let dump = defined(&out, "f");
+    // `i` is paid by `small`; the closed index `1` gets its own proof.
+    let bound = dump.find("Lt(1, 2) = _").unwrap_or(usize::MAX);
+    let write = dump.find("buf[1] = got").unwrap_or(0);
+    assert!(bound < write, "{dump}");
+}
+
+#[test]
+fn an_index_of_what_is_no_array_is_refused() {
+    let out = with_memory("pub f = function (n: u64) -> u64 { n[0] };\n");
+    assert_eq!(out.codes().len(), 1, "{:?}", messages(&out));
 }
 
 #[test]

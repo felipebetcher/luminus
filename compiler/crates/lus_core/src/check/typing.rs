@@ -35,7 +35,7 @@ use crate::class::{self, Class4, class_of};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, close_body, eval_at, eval_place, force_at, open_telescope};
-use crate::eval::{global_value, number_of, place_value, project_at};
+use crate::eval::{apply, global_value, number_of, place_value, project_at};
 use crate::ids::{Class, CtorId, GlobalId, Ix, Lvl, Origin, PlaceId, TelescopeId};
 use crate::ids::{TermId, TypeConId};
 use crate::index_unify::{Indices, unify_indices_at};
@@ -60,6 +60,9 @@ struct Entry {
     /// The environment as it was before this binder. Leaving a scope puts it
     /// back, which costs one pointer copy.
     env_before: Env,
+    /// The place this binder is the twin of, when it is one: the key the
+    /// apartness of the cells of one array is checked against.
+    twin_of: Option<PlaceValue>,
 }
 
 /// The binders a term stands under: for each level, its type as a value, and
@@ -124,6 +127,7 @@ impl Locals {
             ty,
             value: None,
             env_before: self.env.clone(),
+            twin_of: None,
         });
         self.env = self.env.push(Value::var(level));
         level
@@ -137,6 +141,7 @@ impl Locals {
             ty,
             value: Some(value.clone()),
             env_before: self.env.clone(),
+            twin_of: None,
         });
         self.env = self.env.push(value);
         level
@@ -162,6 +167,7 @@ impl Locals {
             ty,
             value: None,
             env_before: self.env.clone(),
+            twin_of: Some(place.clone()),
         });
         self.env = self.env.push_twin(Value::var(level), place);
         Ok(level)
@@ -187,6 +193,7 @@ impl Locals {
             ty,
             value: Some(value.clone()),
             env_before: self.env.clone(),
+            twin_of: Some(place.clone()),
         });
         self.env = self.env.push_twin(value, place);
         Ok(level)
@@ -346,6 +353,9 @@ pub fn type_of_at(
             let env = locals.env().clone();
             let ty = eval_at(cx, &env, data.ty, next)?;
             let value = eval_at(cx, &env, data.value, next)?;
+            if let Some(place) = data.twin_of {
+                twin_key_apart(cx, levels, locals, place, next)?;
+            }
             let here = locals.len();
             let made = locals
                 .push_defined_twin(cx, ty, value, data.twin_of, next)
@@ -468,6 +478,9 @@ fn lam_result(
     for binder in &binders {
         let env = locals.env().clone();
         let ty = eval_at(cx, &env, binder.ty, rec)?;
+        if let Some(place) = binder.twin_of {
+            twin_key_apart(cx, levels, locals, place, rec)?;
+        }
         locals.push_bound_twin(cx, ty, binder.twin_of, rec)?;
     }
     let result = type_of_at(cx, levels, locals, body, rec)?;
@@ -611,6 +624,13 @@ fn of_type(
     expected: &Value,
     rec: u32,
 ) -> Result<(), CoreError> {
+    if let Some(fits) = array_literal(cx, levels, locals, term, expected, rec)? {
+        return if fits {
+            Ok(())
+        } else {
+            Err(CoreError::Malformed)
+        };
+    }
     let found = type_of_at(cx, levels, locals, term, rec)?;
     let depth = locals.depth();
     if same(cx, levels, depth, &found, expected, rec)? {
@@ -618,6 +638,51 @@ fn of_type(
     } else {
         Err(CoreError::Malformed)
     }
+}
+
+/// Whether a list literal fits an array type: `[a, b]` fits `[T; n]` when
+/// each element is a `T` and the number of elements converts with `n`, and
+/// `[e; m]` when `e` is a `T` and `m` converts with `n` (`lang.md` 2.10,
+/// 2.11). `None` when the term is no literal or the type no array, which
+/// the caller types as it types anything else.
+fn array_literal(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    term: TermId,
+    expected: &Value,
+    rec: u32,
+) -> Result<Option<bool>, CoreError> {
+    let node = cx.store().term(term).ok_or(CoreError::BadId)?;
+    if !matches!(node, Term::List(..) | Term::Repeat(..)) {
+        return Ok(None);
+    }
+    let Value::Array(parts) = force_at(cx, expected.clone(), rec)? else {
+        return Ok(None);
+    };
+    let (elem, len) = (parts.0.clone(), parts.1.clone());
+    let depth = locals.depth();
+    let (written, count) = match node {
+        Term::List(written, items) => {
+            let items = cx.store().terms(items).to_vec();
+            for item in &items {
+                of_type(cx, levels, locals, *item, &elem, rec)?;
+            }
+            (written, Value::Nat(BigUint::from(items.len())))
+        }
+        Term::Repeat(written, item, count) => {
+            of_type(cx, levels, locals, item, &elem, rec)?;
+            is_nat(cx, levels, locals, count, rec)?;
+            let env = locals.env().clone();
+            (written, eval_at(cx, &env, count, rec)?)
+        }
+        _ => return Ok(None),
+    };
+    let written = type_value(cx, levels, locals, written, rec)?;
+    Ok(Some(
+        same(cx, levels, depth, &written, &elem, rec)?
+            && same(cx, levels, depth, &count, &len, rec)?,
+    ))
 }
 
 /// Checks that a term is a `Nat`: the length of an array, the count of a
@@ -638,22 +703,22 @@ fn is_nat(
 }
 
 /// Checks that a term indexes an array: a `u64` at runtime, or a `Nat`
-/// (`lang.md` 2.10).
+/// (`lang.md` 2.10). True for a `u64`, whose number is `nat(i)`.
 fn is_index(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     locals: &mut Locals,
     term: TermId,
     rec: u32,
-) -> Result<(), CoreError> {
+) -> Result<bool, CoreError> {
     let ty = type_of_at(cx, levels, locals, term, rec)?;
     let builtins = *cx.signature().builtins();
     match force_at(cx, ty, rec)? {
-        Value::TypeCon(id, args) if Some(id) == builtins.nat && args.is_empty() => Ok(()),
+        Value::TypeCon(id, args) if Some(id) == builtins.nat && args.is_empty() => Ok(false),
         Value::Rigid(Head::Global(id), spine)
             if Some(id) == builtins.u64_type && spine.is_empty() =>
         {
-            Ok(())
+            Ok(true)
         }
         _ => Err(CoreError::Malformed),
     }
@@ -828,7 +893,8 @@ fn declared_type(
 
 /// A place that runs, read, written or lent: each index in it is in the
 /// bounds of its array (`lang.md` 2.10). An index and a length that are both
-/// closed numbers are compared here.
+/// closed numbers are compared here; otherwise a local in scope proves
+/// `Lt(nat(i), n)`.
 fn runs(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -849,18 +915,190 @@ fn runs(
             let Value::Array(parts) = force_at(cx, holder, next)? else {
                 return Err(CoreError::Malformed);
             };
+            let machine = is_index(cx, levels, locals, index, next)?;
             let env = locals.env().clone();
             let index = eval_at(cx, &env, index, next)?;
-            let number = match force_at(cx, index, next)? {
-                Value::U64(value) => Some(BigUint::from(value)),
-                other => number_of(cx, other, next)?,
-            };
-            let len = number_of(cx, parts.1.clone(), next)?;
+            let number = closed_number(cx, &index, next)?;
+            let len = closed_number(cx, &parts.1, next)?;
             match (number, len) {
-                (Some(number), Some(len)) if number >= len => Err(CoreError::Malformed),
-                _ => Ok(()),
+                (Some(number), Some(len)) if number < len => Ok(()),
+                (Some(_), Some(_)) => Err(CoreError::Malformed),
+                _ => {
+                    let number = if machine {
+                        nat_of_u64(cx, index)?
+                    } else {
+                        index
+                    };
+                    let lt = cx.signature().builtins().lt.ok_or(CoreError::Malformed)?;
+                    let args = Args::from(vec![number, parts.1.clone()]);
+                    let fact = apply(cx, global_value(cx, lt)?, args)?;
+                    if has_proof(cx, levels, locals, &fact, next)? {
+                        Ok(())
+                    } else {
+                        Err(CoreError::Malformed)
+                    }
+                }
             }
         }
+    }
+}
+
+/// The number a value is when it is closed: a `u64` or a `Nat` literal.
+fn closed_number(cx: &Cx, value: &Value, rec: u32) -> Result<Option<BigUint>, CoreError> {
+    Ok(match force_at(cx, value.clone(), rec)? {
+        Value::U64(value) => Some(BigUint::from(value)),
+        other => number_of(cx, other, rec)?,
+    })
+}
+
+/// `nat(i)`, the number of a `u64` (`lang.md` 2.11).
+fn nat_of_u64(cx: &Cx, index: Value) -> Result<Value, CoreError> {
+    let nat = cx
+        .signature()
+        .builtins()
+        .nat_of_u64
+        .ok_or(CoreError::Malformed)?;
+    apply(cx, global_value(cx, nat)?, Args::from(vec![index]))
+}
+
+/// True when a local in scope has a type that converts with `fact`: a proof
+/// of it is at hand.
+fn has_proof(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &Locals,
+    fact: &Value,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let depth = locals.depth();
+    let types: Vec<Value> = locals
+        .entries
+        .iter()
+        .map(|entry| entry.ty.clone())
+        .collect();
+    for ty in types {
+        if same(cx, levels, depth, &ty, fact, rec)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The twins of the cells of one array sit side by side, so a twin whose
+/// key has an index step is made only where that index is decided apart
+/// from the index of each live twin keyed by a step on the same array: two
+/// closed numbers that differ, or a local of type `Not(Eq(Nat, i, j))`
+/// (`lang.md` 2.10).
+pub fn twin_key_apart(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &Locals,
+    place: Place,
+    rec: u32,
+) -> Result<(), CoreError> {
+    let env = locals.env().clone();
+    let key = place_value(cx, &env, place, rec)?;
+    let key = env.resolved(&key).unwrap_or(key);
+    for (array, index) in index_steps(&key) {
+        let here = PlaceValue::Index(Rc::new(array.clone()), index.clone());
+        for other in locals.index_twins(&array) {
+            let there = PlaceValue::Index(Rc::new(array.clone()), other.clone());
+            if here.same_cell(&there) {
+                continue;
+            }
+            if !decided_apart(cx, levels, locals, &index, &other, rec)? {
+                return Err(CoreError::Malformed);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// True when two indices are decided apart: two closed numbers that differ,
+/// or a local whose type is `Not(Eq(Nat, i, j))` either way round, each
+/// index as a `Nat` or as `nat` of a `u64`.
+fn decided_apart(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &Locals,
+    one: &Value,
+    other: &Value,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    if let (Some(a), Some(b)) = (closed_number(cx, one, rec)?, closed_number(cx, other, rec)?) {
+        return Ok(a != b);
+    }
+    let builtins = *cx.signature().builtins();
+    let (Some(nat), Some(eq), Some(not)) = (builtins.nat, builtins.eq, builtins.not) else {
+        return Ok(false);
+    };
+    // An index of a place is a `u64` where the program runs and a `Nat` in a
+    // ghost, and the fact is about numbers, so both readings are tried.
+    let forms = |cx: &Cx, value: &Value| -> Result<Vec<Value>, CoreError> {
+        let mut found = vec![value.clone()];
+        if builtins.nat_of_u64.is_some() {
+            found.push(nat_of_u64(cx, value.clone())?);
+        }
+        Ok(found)
+    };
+    let firsts = forms(cx, one)?;
+    let seconds = forms(cx, other)?;
+    for left in &firsts {
+        for right in &seconds {
+            for (a, b) in [(left, right), (right, left)] {
+                let nat_ty = Value::TypeCon(nat, Args::from(Vec::new()));
+                let equal = Value::TypeCon(eq, Args::from(vec![nat_ty, a.clone(), b.clone()]));
+                let apart = apply(cx, global_value(cx, not)?, Args::from(vec![equal]))?;
+                if has_proof(cx, levels, locals, &apart, rec)? {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Every index step of a place, as the array it is on and the index.
+fn index_steps(key: &PlaceValue) -> Vec<(PlaceValue, Value)> {
+    let mut out = Vec::new();
+    let mut current = key;
+    loop {
+        current = match current {
+            PlaceValue::Val(inner) | PlaceValue::Proj(inner, ..) => inner,
+            PlaceValue::Index(inner, index) => {
+                out.push(((**inner).clone(), index.clone()));
+                inner
+            }
+            PlaceValue::Cell(_)
+            | PlaceValue::Abstract(_)
+            | PlaceValue::Term(_)
+            | PlaceValue::Static => break,
+        };
+    }
+    out
+}
+
+impl Locals {
+    /// The indices of the steps on `array` in the keys of the live twins. The
+    /// walk stops at a newer twin of the array or of a place it lies under,
+    /// which a write left, and at a key a stuck term gives, which may be any
+    /// cell.
+    fn index_twins(&self, array: &PlaceValue) -> Vec<Value> {
+        let mut out = Vec::new();
+        for entry in self.entries.iter().rev() {
+            let Some(of) = &entry.twin_of else {
+                continue;
+            };
+            if of.same_cell(array) || of.is_under(array) || of.is_unknown() {
+                break;
+            }
+            for (on, index) in index_steps(of) {
+                if on.same_cell(array) {
+                    out.push(index);
+                }
+            }
+        }
+        out
     }
 }
 
@@ -975,8 +1213,16 @@ fn write_type(
 ) -> Result<Value, CoreError> {
     runs(cx, levels, locals, place, rec)?;
     let held = held_type(cx, levels, locals, place, rec)?.ok_or(CoreError::Malformed)?;
-    let found = type_of_at(cx, levels, locals, value, rec)?;
-    if !layout_at(cx, levels, locals, &held, &found, false, rec)? {
+    // A list literal written into an array cell fills it: its type is the
+    // array's when its length is (`lang.md` 2.10).
+    let fits = match array_literal(cx, levels, locals, value, &held, rec)? {
+        Some(fits) => fits,
+        None => {
+            let found = type_of_at(cx, levels, locals, value, rec)?;
+            layout_at(cx, levels, locals, &held, &found, false, rec)?
+        }
+    };
+    if !fits {
         return Err(CoreError::Malformed);
     }
     let unit = cx.signature().builtins().unit.ok_or(CoreError::BadId)?;

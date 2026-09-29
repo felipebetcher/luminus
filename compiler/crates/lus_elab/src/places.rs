@@ -11,6 +11,7 @@
 //! A path that never leaves the variable's own value is a record path, which
 //! `path.rs` and `opened.rs` read.
 
+use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
 use lus_core::ids::{Lvl, Name, Origin, PlaceId, TermId};
 use lus_core::term::{Place, Term};
@@ -18,7 +19,7 @@ use lus_core::value::{Args, Elim, Head, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Span;
-use lus_syntax::ast::{Expr, ExprId};
+use lus_syntax::ast::{Ast, Expr, ExprId};
 
 use crate::ctx::{Ctx, Position};
 use crate::error::{Elab, ElabError};
@@ -349,8 +350,13 @@ fn index_of(ctx: &mut Ctx, index: ExprId) -> Elab<(TermId, Value)> {
 }
 
 /// `x[i]` owes `Lt(nat(i), n)`, which the checker decides as a hole
-/// (`lang.md` 2.10).
+/// (`lang.md` 2.10). A proof already in scope pays it: the statement the
+/// index runs in bound one in front of it, or the program wrote one. What
+/// no statement bound is bound after the statement.
 fn owe_in_bounds(ctx: &mut Ctx, number: &Value, len: &Value, origin: Origin) -> Elab<()> {
+    if has_bound(ctx, number, len)? {
+        return Ok(());
+    }
     let goal = crate::twins::lt(ctx, number, len)?;
     let was = ctx.set_position(Position::Erased);
     let made = ctx.hole(&goal, origin);
@@ -364,6 +370,169 @@ fn owe_in_bounds(ctx: &mut Ctx, number: &Value, len: &Value, origin: Origin) -> 
         place: None,
     });
     Ok(())
+}
+
+/// True when a local in scope proves `Lt(number, len)`.
+fn has_bound(ctx: &mut Ctx, number: &Value, len: &Value) -> Elab<bool> {
+    let goal = crate::twins::lt(ctx, number, len)?;
+    let at = ConvAt {
+        depth: ctx.depth(),
+        mode: ConvMode::Full,
+        origin: Origin::CHECKER,
+    };
+    let types: Vec<Value> = ctx.locals().iter().map(|local| local.ty.clone()).collect();
+    for ty in types {
+        let (cx, levels) = ctx.core_mut();
+        if convert(cx, levels, at, &ty, &goal, &mut NoSolving)?.is_equal() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Binds, in front of what `body` makes, the proof `Lt(nat(i), n)` of each
+/// index `x[i]` under `roots` that no proof in scope pays yet: an index runs
+/// only where its bound is in scope (`lang.md` 2.10), so a statement that
+/// reads, writes or lends `x[i]` stands under it. Each proof is a hole the
+/// checker decides, and an erased `Let`.
+///
+/// An index is bound here when it is a name, a number or an operator bound
+/// in front of the statement, since only those are read the same before
+/// the statement and inside it. Any other is owed after the statement.
+pub fn bounds_before(
+    ctx: &mut Ctx,
+    roots: &[ExprId],
+    origin: Origin,
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    let Some(ast) = ctx.ast() else {
+        return body(ctx);
+    };
+    let mut found = Vec::new();
+    for root in roots {
+        indices(ast, *root, &mut found);
+    }
+    bind_bounds(ctx, &found, origin, body)
+}
+
+/// The bounds of `found`, in order, each in scope for the ones after it.
+fn bind_bounds(
+    ctx: &mut Ctx,
+    found: &[ExprId],
+    origin: Origin,
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    let Some((&first, rest)) = found.split_first() else {
+        return body(ctx);
+    };
+    // Whatever cannot be resolved here is reported by the statement itself,
+    // where it is elaborated for good.
+    let before = ctx.rebinds_len();
+    let bound = bound_of(ctx, first).unwrap_or(None);
+    ctx.take_rebinds(before);
+    match bound {
+        Some(rebind) => crate::twins::bind_rebinds(ctx, vec![rebind], origin, &mut |ctx| {
+            bind_bounds(ctx, rest, origin, body)
+        }),
+        None => bind_bounds(ctx, rest, origin, body),
+    }
+}
+
+/// The proof one index owes, as the erased binding that holds it, or `None`
+/// when a proof is in scope already or the index is not one read the same
+/// before its statement.
+fn bound_of(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<crate::twins::Rebind>> {
+    let Expr::Index { base, index } = ctx.expr(expr) else {
+        return Ok(None);
+    };
+    let plain = match ctx.expr(index) {
+        Expr::Name(_) | Expr::Number(_) => true,
+        Expr::Binary { .. } => ctx.operator(index).is_some(),
+        _ => false,
+    };
+    if !plain {
+        return Ok(None);
+    }
+    let Some(found) = resolve(ctx, base)? else {
+        return Ok(None);
+    };
+    let found = through(ctx, found, expr)?;
+    let Holder::Array(_, len) = holder(ctx, &found.ty)? else {
+        return Ok(None);
+    };
+    let (index_term, index_ty) = index_of(ctx, index)?;
+    let index_value = ctx.eval(index_term)?;
+    let number = crate::twins::nat_of(ctx, &index_value, &index_ty)?;
+    if has_bound(ctx, &number, &len)? {
+        return Ok(None);
+    }
+    let goal = crate::twins::lt(ctx, &number, &len)?;
+    let origin = ctx.origin_of_expr(expr);
+    let was = ctx.set_position(Position::Erased);
+    let made = ctx.hole(&goal, origin);
+    ctx.set_position(was);
+    let (proof, _) = made?;
+    let proof = ctx.eval(proof)?;
+    Ok(Some(crate::twins::Rebind {
+        name: crate::twins::HIDDEN,
+        ty: goal,
+        value: proof,
+        place: None,
+    }))
+}
+
+/// The index expressions a statement runs, inner ones before the ones
+/// around them. The walk stops where `hoist.rs` stops: at a nested block
+/// with statements, a branch body, a function and a type, which stand in
+/// scopes of their own.
+fn indices(ast: &Ast, expr: ExprId, found: &mut Vec<ExprId>) {
+    match *ast.expr(expr) {
+        Expr::Index { base, index } => {
+            indices(ast, base, found);
+            indices(ast, index, found);
+            found.push(expr);
+        }
+        Expr::Path { base, .. } | Expr::Deref(base) | Expr::Ref(base) => {
+            indices(ast, base, found);
+        }
+        Expr::Mut { inner } => indices(ast, inner, found),
+        Expr::Binary { lhs, rhs, .. } => {
+            indices(ast, lhs, found);
+            indices(ast, rhs, found);
+        }
+        Expr::Call { head, args } => {
+            indices(ast, head, found);
+            for arg in ast.args(args) {
+                indices(ast, arg.value, found);
+            }
+        }
+        Expr::Tuple(elems) => {
+            for elem in ast.args(elems) {
+                indices(ast, elem.value, found);
+            }
+        }
+        Expr::List(items) => {
+            for item in ast.expr_list(items) {
+                indices(ast, *item, found);
+            }
+        }
+        Expr::Repeat { value, .. } => indices(ast, value, found),
+        Expr::Block {
+            stmts,
+            tail: Some(tail),
+        } if stmts.is_empty() => indices(ast, tail, found),
+        Expr::Match { scrutinee, .. } => indices(ast, scrutinee, found),
+        Expr::Loop(id) => {
+            if let Some(data) = ast.loop_data(id) {
+                for state in ast.loop_states(data.states) {
+                    if let Some(start) = state.start {
+                        indices(ast, start, found);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// LUS9001: a step through a lend.

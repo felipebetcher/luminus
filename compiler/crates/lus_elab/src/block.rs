@@ -97,16 +97,64 @@ fn statements(
         let Some(tail) = tail else {
             return no_value(ctx, block, expected);
         };
-        let mut body = |ctx: &mut Ctx| tail_value(ctx, tail, expected);
-        return hoist::point(ctx, &[tail], None, Some(expected), &mut body);
+        let origin = ctx.origin_of_expr(tail);
+        let mut inner = |ctx: &mut Ctx| {
+            crate::places::bounds_before(ctx, &[tail], origin, &mut |ctx| {
+                tail_value(ctx, tail, expected)
+            })
+        };
+        let mut body = |ctx: &mut Ctx| hoist::point(ctx, &[tail], None, Some(expected), &mut inner);
+        return crate::places::bounds_before(ctx, &[tail], origin, &mut body);
     };
     written_local(ctx, stmt)?;
     created_local(ctx, stmt)?;
     write_that_reaches_the_block(ctx, stmt, rest, tail)?;
     let roots = roots_of(ctx, stmt);
     let names = operator_binding(ctx, stmt);
-    let mut body = |ctx: &mut Ctx| one_statement(ctx, block, stmt, rest, tail, expected);
-    hoist::point(ctx, &roots, names, Some(expected), &mut body)
+    let runs = runs_of(ctx, stmt);
+    let origin = ctx.origin_of_stmt(stmt);
+    // The bound of an index runs in front of the statement (`lang.md`
+    // 2.10): an index that is a name or a number is bound before the
+    // operators of the statement, which may read it, and an index that is
+    // an operator right after that operator.
+    let mut inner = |ctx: &mut Ctx| {
+        crate::places::bounds_before(ctx, &runs, origin, &mut |ctx| {
+            one_statement(ctx, block, stmt, rest, tail, expected)
+        })
+    };
+    let mut body = |ctx: &mut Ctx| hoist::point(ctx, &roots, names, Some(expected), &mut inner);
+    crate::places::bounds_before(ctx, &runs, origin, &mut body)
+}
+
+/// A local array is a row of cells, and its twin is bound right after it:
+/// the contents of the value it was made with, each cell full (`lang.md`
+/// 2.10). Its cells are then read and written as a parameter's are.
+fn local_array_twin(ctx: &mut Ctx, level: lus_core::ids::Lvl, ty: &Value, made: Value) -> Elab<()> {
+    let Some(crate::twins::Twinned::Many(elem)) = crate::twins::twinned_content(ctx, ty)? else {
+        return Ok(());
+    };
+    let builtins = ctx.cx().signature().builtins();
+    if builtins.content.is_none() || builtins.contents.is_none() {
+        return Ok(());
+    }
+    let twinned = crate::twins::Twinned::Many(elem.clone());
+    let twin_ty = twinned.twin_type(ctx)?;
+    let value = crate::twins::contents(ctx, elem, made)?;
+    ctx.note_rebind(crate::twins::Rebind {
+        name: crate::twins::HIDDEN,
+        ty: twin_ty,
+        value,
+        place: Some(crate::places::PlacePath::of(level)),
+    });
+    Ok(())
+}
+
+/// What a statement runs: its value, and the target of a write.
+fn runs_of(ctx: &Ctx, stmt: StmtId) -> Vec<ExprId> {
+    match ctx.stmt(stmt) {
+        Stmt::Write { target, value } => vec![target, value],
+        _ => roots_of(ctx, stmt),
+    }
 }
 
 /// The value of a block with no tail: the one value of the `Unit` of the
@@ -404,7 +452,11 @@ fn one_statement(
             if crate::twins::is_memory(&made) {
                 ctx.push_bound(Some(bound.sym), text, scrutinee_ty, None);
             } else {
-                ctx.push_defined(Some(bound.sym), text, scrutinee_ty, made);
+                let level =
+                    ctx.push_defined(Some(bound.sym), text, scrutinee_ty.clone(), made.clone());
+                if written != Written::Ghost {
+                    local_array_twin(ctx, level, &scrutinee_ty, made)?;
+                }
             }
             let body = statements(ctx, block, rest, tail, expected)?;
             Ok(binding_term(

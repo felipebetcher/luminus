@@ -186,8 +186,8 @@ enum Literal {
 }
 
 /// `[a, b]`, `[]` and `[e; n]`, typed by the type their place asks for: a
-/// `List(T)` (`lang.md` 2.11). An array literal is typed by its elements as
-/// a list is, and the core has no value of `Array(T, n)` to give it yet.
+/// `List(T)`, or an `Array(T, n)` when the number of elements, or the count,
+/// is `n` (`lang.md` 2.10, 2.11).
 fn check_list(ctx: &mut Ctx, expr: ExprId, literal: Literal, expected: &Value) -> Elab<TermId> {
     let origin = ctx.origin_of_expr(expr);
     // A library with no `List` has no type to give a literal.
@@ -198,11 +198,8 @@ fn check_list(ctx: &mut Ctx, expr: ExprId, literal: Literal, expected: &Value) -
         ));
     }
     let forced = ctx.force(expected)?;
-    if let Value::Array(_) = forced {
-        return Err(ElabError::not_built_yet(
-            ctx.expr_loc(expr),
-            "an array literal",
-        ));
+    if let Value::Array(parts) = &forced {
+        return check_array(ctx, expr, literal, parts.0.clone(), expected);
     }
     if let Value::Flex(..) = forced {
         return Err(ElabError::cannot_infer(
@@ -238,6 +235,50 @@ fn check_list(ctx: &mut Ctx, expr: ExprId, literal: Literal, expected: &Value) -
         }
     };
     let found = crate::twins::list_type(ctx, elem)?;
+    check_against(ctx, term, &found, expected, origin)
+}
+
+/// An array literal where an `Array(T, n)` is asked for: each element a `T`,
+/// and the literal of type `Array(T, m)`, `m` the number of elements or the
+/// count, which has to be `n` (`lang.md` 2.10).
+fn check_array(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    literal: Literal,
+    elem: Value,
+    expected: &Value,
+) -> Elab<TermId> {
+    let origin = ctx.origin_of_expr(expr);
+    let elem_term = ctx.quote(&elem)?;
+    let (term, count) = match literal {
+        Literal::Items(range) => {
+            let items = ctx
+                .ast()
+                .map(|ast| ast.expr_list(range).to_vec())
+                .unwrap_or_default();
+            let mut terms = Vec::with_capacity(items.len());
+            for item in &items {
+                terms.push(check(ctx, *item, &elem)?);
+            }
+            let range = ctx.cx_mut().store_mut().add_terms(&terms);
+            let count = Value::Nat(BigUint::from(items.len()));
+            (ctx.add(Term::List(elem_term, range), origin), count)
+        }
+        Literal::Repeat(value, count) => {
+            let item = check(ctx, value, &elem)?;
+            let nat = crate::twins::nat_type(ctx)?;
+            let was = ctx.set_position(Position::Erased);
+            let count = check(ctx, count, &nat);
+            ctx.set_position(was);
+            let count = count?;
+            let number = ctx.eval(count)?;
+            (
+                ctx.add(Term::Repeat(elem_term, item, count), origin),
+                number,
+            )
+        }
+    };
+    let found = Value::Array(std::rc::Rc::new((elem, count)));
     check_against(ctx, term, &found, expected, origin)
 }
 

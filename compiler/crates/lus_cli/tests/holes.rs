@@ -33,10 +33,13 @@ type Found = (String, u32, String);
 
 /// The cases of `ok/` that do not check yet, each with the code that still
 /// stands in the way. They are right programs, and what they wait for is a
-/// rule of the language that fills their hole. None waits now. The test
+/// rule of the language that fills their hole, or of the kernel. The test
 /// asserts that this is exactly the set of cases that do not check, so a case
 /// that starts or stops checking is seen here.
-const WAITS_OK: &[(&str, &str)] = &[];
+const WAITS_OK: &[(&str, &str)] = &[
+    // waits for the kernel to type a list literal as an array (lang.md 2.10)
+    ("cells_local_array", "LUS7001"),
+];
 
 /// The cases of `fail/` whose markers no build meets yet, each with the code it
 /// waits on. None waits now. The test asserts that this is exactly the set of
