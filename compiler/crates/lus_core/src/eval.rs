@@ -803,7 +803,7 @@ fn glued_constant(value: &Value) -> bool {
 
 /// An argument of a builtin as a closed number, when it is one: forced, and
 /// then read by [`closed_number`], since a forced value may be `succ` of one.
-fn number_of(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigUint>, CoreError> {
+pub(crate) fn number_of(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigUint>, CoreError> {
     let forced = force_at(cx, value, depth)?;
     closed_number(cx, forced, depth)
 }

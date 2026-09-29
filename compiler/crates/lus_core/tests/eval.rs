@@ -3185,3 +3185,89 @@ fn a_lend_of_a_lend_names_the_variable_that_holds_the_lend() {
     assert!(matches!(ok(eval(&cx, &env, once)), Value::U64(9)));
     assert!(matches!(ok(eval(&cx, &env, twice)), Value::U64(7)));
 }
+
+// ---- which twin a lookup finds ---------------------------------------------------
+
+/// `p.val` for the pointer bound at level 0.
+fn pointee_of_first() -> PlaceValue {
+    PlaceValue::Val(std::rc::Rc::new(PlaceValue::Cell(Lvl(0))))
+}
+
+/// The cell at `index` of the array `place` holds.
+fn element_of(place: PlaceValue, index: Value) -> PlaceValue {
+    PlaceValue::Index(std::rc::Rc::new(place), index)
+}
+
+#[test]
+fn a_newer_twin_of_an_element_hides_an_older_twin_of_the_whole_array() {
+    // [p, twin p.val = X, twin p.val[1] = Y]: the whole array is partly `Y`
+    // now, which `X` does not hold, so a lookup of `p.val` finds nothing.
+    let env = Env::empty()
+        .push(Value::var(Lvl(0)))
+        .push_twin(Value::U64(10), pointee_of_first())
+        .push_twin(
+            Value::U64(11),
+            element_of(pointee_of_first(), Value::U64(1)),
+        );
+    assert!(env.twin(&pointee_of_first()).is_none());
+    // The element itself is found.
+    let element = element_of(pointee_of_first(), Value::U64(1));
+    assert!(matches!(env.twin(&element), Some(Value::U64(11))));
+}
+
+#[test]
+fn a_newer_twin_of_the_whole_array_is_read_past_an_older_twin_of_an_element() {
+    // In the scope [p]: `p.val[1]` bound to `.Init(5)`, then `p.val` to
+    // `[.Init(1), .Init(2)]`: a read of `p.val[1]` reads the newer twin.
+    let mut m = Memory::new();
+    let cell_ty = m.cell_of(m.u64_ty);
+    let content_ty = m.list_of(cell_ty);
+    let five = m.b.u64_lit(5);
+    let holds_five = m.init_of(m.u64_ty, five);
+    let one = m.b.u64_lit(1);
+    let first = m.init_of(m.u64_ty, one);
+    let two = m.b.u64_lit(2);
+    let second = m.init_of(m.u64_ty, two);
+    let cells = m.list_ctors(cell_ty, &[first, second]);
+    let p = m.b.cell(2);
+    let array = m.b.val_place(p);
+    let index = m.b.nat_lit(1);
+    let at = m.b.index_place(array, index);
+    let read = m.b.read(at);
+    let p_twice = m.b.cell(1);
+    let inner = m.b.twin_let(Place::Val(p_twice), content_ty, cells, read);
+    let p_once = m.b.cell(0);
+    let array = m.b.val_place(p_once);
+    let index = m.b.nat_lit(1);
+    let element = Place::Index(array, index);
+    let term = m.b.twin_let(element, cell_ty, holds_five, inner);
+    let cx = memory_cx(&mut m);
+    assert!(matches!(forced(&cx, 1, term), Value::U64(2)));
+}
+
+#[test]
+fn a_newer_twin_of_an_array_hides_an_older_twin_keyed_under_an_element_of_it() {
+    // [p, i, twin p.val[i].val = X, twin p.val = Y]: the key under the index
+    // counts with the twins of the array it indexes, so `Y` hides `X`.
+    let under = PlaceValue::Val(std::rc::Rc::new(element_of(
+        pointee_of_first(),
+        Value::var(Lvl(1)),
+    )));
+    let env = Env::empty()
+        .push(Value::var(Lvl(0)))
+        .push(Value::var(Lvl(1)))
+        .push_twin(Value::U64(10), under.clone())
+        .push_twin(Value::U64(11), pointee_of_first());
+    assert!(env.twin(&under).is_none());
+}
+
+#[test]
+fn a_newer_twin_keyed_at_a_stuck_place_hides_every_older_twin() {
+    // A place a stuck `match` gives may be any cell its branches name.
+    let env = Env::empty()
+        .push(Value::var(Lvl(0)))
+        .push(Value::var(Lvl(1)))
+        .push_twin(Value::U64(10), pointee_of_first())
+        .push_twin(Value::U64(11), PlaceValue::Term(Value::var(Lvl(1))));
+    assert!(env.twin(&pointee_of_first()).is_none());
+}

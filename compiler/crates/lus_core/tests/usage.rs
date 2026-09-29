@@ -4210,3 +4210,59 @@ fn the_content_of_a_cell_as_a_whole_body_is_a_use_of_an_erased_path() {
         |error| error.error.origin == Origin(15) && error.kind == Some(ErasedKind::ErasedPath)
     ));
 }
+
+/// `(first, second)` at the tuple type whose two fields have the type `ty`
+/// written under `a` at index `at`, and one more binder for the second.
+fn pair_of(m: &mut Memory, lent: bool, at: u32, (first, second): (TermId, TermId)) -> TermId {
+    let field = |m: &mut Memory, ix: u32| {
+        if lent {
+            let place = m.b.abstract_place(ix);
+            m.b.mut_ty(m.u64_ty, place)
+        } else {
+            let alloc = m.b.var(ix);
+            m.ptr_of(m.u64_ty, m.heap, alloc)
+        }
+    };
+    let one = field(m, at);
+    let other = field(m, at.saturating_add(1));
+    let one = m.b.binder(Mark::Many, "first", one);
+    let other = m.b.binder(Mark::Many, "second", other);
+    let pair = m.b.tuple_ty(&[one, other]);
+    m.b.tuple(pair, &[first, second])
+}
+
+#[test]
+fn a_read_of_a_local_with_no_twin_uses_it_at_the_class_of_its_content() {
+    // function (a: 0 Place, p: Ptr(u64, heap, whole, a)) { (read p, p) }
+    // `p` holds a `1` value and has no twin: the read moves it out, and the
+    // second mention is a second use.
+    let mut m = cells();
+    let elem = m.u64_ty;
+    let params = pointer_params(&mut m, elem, Written::None);
+    let p = m.b.cell(0);
+    let read = m.b.add_at(Term::Read(p), Origin(30));
+    let again = var(&mut m.b, 0, 31);
+    let body = pair_of(&mut m, false, 1, (read, again));
+    let body = m.b.lam(&params, body);
+    let errors = cell_errors(m, body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 31, None);
+    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
+
+    // function (a: 0 Place, w: mut u64 over a) { (read w, read w) }: a read
+    // of a writer is a use of it, and a writer is used at most once.
+    let mut m = cells();
+    let a = m.b.erased("a", m.place_ty);
+    let at = m.b.abstract_place(0);
+    let writer = m.b.mut_ty(m.u64_ty, at);
+    let w = m.b.binder(Mark::Many, "w", writer);
+    let cell = m.b.cell(0);
+    let first = m.b.add_at(Term::Read(cell), Origin(30));
+    let cell = m.b.cell(0);
+    let second = m.b.add_at(Term::Read(cell), Origin(31));
+    let body = pair_of(&mut m, true, 1, (first, second));
+    let body = m.b.lam(&[a, w], body);
+    let errors = cell_errors(m, body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 31, None);
+}

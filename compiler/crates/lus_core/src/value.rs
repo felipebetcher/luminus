@@ -145,6 +145,42 @@ impl PlaceValue {
         }
     }
 
+    /// True when `other` is a part of the content of this place: a field or
+    /// an element of it, however deep, reached through no `Val`. The cell a
+    /// pointer points to is no part of the cell that holds the pointer.
+    pub fn holds(&self, other: &PlaceValue) -> bool {
+        let mut current = other;
+        loop {
+            current = match current {
+                PlaceValue::Proj(inner, ..) | PlaceValue::Index(inner, _) => inner,
+                _ => return false,
+            };
+            if self.same_cell(current) {
+                return true;
+            }
+        }
+    }
+
+    /// The root of the place: the cell, the abstract place, the term or the
+    /// static data every step of it starts from.
+    pub fn root(&self) -> &PlaceValue {
+        let mut current = self;
+        loop {
+            current = match current {
+                PlaceValue::Val(inner)
+                | PlaceValue::Proj(inner, ..)
+                | PlaceValue::Index(inner, _) => inner,
+                root => return root,
+            };
+        }
+    }
+
+    /// True when the place stands on a term that did not reduce to a place:
+    /// it may name any cell its branches name.
+    pub fn is_unknown(&self) -> bool {
+        matches!(self.root(), PlaceValue::Term(_))
+    }
+
     /// Every value the place holds, from its binder outwards: the variable
     /// of its cell or the value of its abstract place, then each index. A walk
     /// that looks for a variable or a meta reads these.
@@ -360,7 +396,19 @@ impl Env {
     /// `None`: writing a pointer, or an element of an array, changes what the
     /// cells under it are, so a twin bound before that write says nothing
     /// about them now.
+    ///
+    /// A newer twin of a field or an element of the place ends it too: the
+    /// content of the place is then partly that twin's, which a twin bound
+    /// before it does not hold. A newer twin keyed at a place a stuck term
+    /// gives may be any cell, so it ends every search.
     pub fn twin(&self, place: &PlaceValue) -> Option<&Value> {
+        self.twin_at(place).map(|(_, value)| value)
+    }
+
+    /// The innermost twin of the cell at the place, as [`Env::twin`] finds
+    /// it, with the level of its binder: the type of that binder is the type
+    /// the cell holds now (`lang.md` 2.10).
+    pub fn twin_at(&self, place: &PlaceValue) -> Option<(Lvl, &Value)> {
         let resolved = self.resolved(place);
         let place = resolved.as_ref().unwrap_or(place);
         let mut current = self;
@@ -368,9 +416,9 @@ impl Env {
             let node = current.0.as_deref()?;
             if let Some(of) = node.twin_of.as_ref() {
                 if of.same_cell(place) {
-                    return Some(&node.value);
+                    return Some((Lvl(node.len.saturating_sub(1)), &node.value));
                 }
-                if of.is_under(place) {
+                if of.is_under(place) || place.holds(of) || of.is_unknown() {
                     return None;
                 }
             }
