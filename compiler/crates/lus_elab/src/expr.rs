@@ -65,6 +65,15 @@ pub fn check(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
 
 /// [`check`] by the form of the expression.
 fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
+    // A path to a cell in memory is a read of it (`lang.md` 2.10).
+    if matches!(
+        ctx.expr(expr),
+        Expr::Path { .. } | Expr::Deref(_) | Expr::Index { .. }
+    ) && let Some((term, found)) = crate::places::read_path(ctx, expr)?
+    {
+        let origin = ctx.origin_of_expr(expr);
+        return check_against(ctx, term, &found, expected, origin);
+    }
     match ctx.expr(expr) {
         Expr::Hole => {
             let origin = ctx.origin_of_expr(expr);
@@ -339,7 +348,10 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
             Ok((term, ty))
         }
         Expr::Name(name) => infer_name(ctx, expr, name),
-        Expr::Path { base, field } => infer_path(ctx, expr, base, field),
+        Expr::Path { base, field } => match crate::places::read_path(ctx, expr)? {
+            Some(found) => Ok(found),
+            None => infer_path(ctx, expr, base, field),
+        },
         Expr::SelfFn => infer_self(ctx, expr, false),
         Expr::SelfType => infer_self(ctx, expr, true),
         Expr::Call { head, args } => call::infer_call(ctx, expr, head, args),
@@ -369,8 +381,14 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
             ctx.expr_loc(expr),
             "`Const` as a type",
         )),
-        Expr::Deref(base) => path::infer_deref(ctx, expr, base),
-        Expr::Index { .. } => Err(ElabError::not_implemented(ctx.expr_loc(expr), "an index")),
+        Expr::Deref(base) => match crate::places::read_path(ctx, expr)? {
+            Some(found) => Ok(found),
+            None => path::infer_deref(ctx, expr, base),
+        },
+        Expr::Index { .. } => match crate::places::read_path(ctx, expr)? {
+            Some(found) => Ok(found),
+            None => Err(ElabError::not_implemented(ctx.expr_loc(expr), "an index")),
+        },
         Expr::List(_) | Expr::Repeat { .. } => Err(ElabError::not_implemented(
             ctx.expr_loc(expr),
             "a list or an array",

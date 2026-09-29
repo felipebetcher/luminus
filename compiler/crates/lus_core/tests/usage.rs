@@ -4035,20 +4035,25 @@ fn first_cell(m: &mut Memory, ix: u32) -> lus_core::ids::PlaceId {
 }
 
 #[test]
-fn a_read_of_a_cell_of_its_own_uses_the_variable_at_the_class_of_the_content() {
+fn a_read_of_a_cell_of_an_array_mentions_the_array_and_uses_no_value_of_it() {
     let mut m = cells();
-    // function (buf: [Heap; 1]) { buf[0] }: the `Heap` moves out once.
+    // function (buf: [Heap; 1]) { buf[0] }: a cell of an array has a twin, so
+    // the read moves nothing out of `buf`, which is then never used
+    // (`lang.md` 2.10).
     let body = array_of_heaps(&mut m, |m| {
         let cell = first_cell(m, 0);
         m.b.read(cell)
     });
-    assert_eq!(cell_errors(m, body), Vec::new());
+    let errors = cell_errors(m, body);
+    assert_eq!(errors.len(), 1);
+    assert!(shows(&errors[0], "count") == &Datum::Text("0 times"));
 }
 
 #[test]
-fn two_reads_of_a_cell_of_its_own_that_holds_a_one_move_it_twice() {
+fn two_reads_of_a_cell_of_an_array_are_no_two_uses_of_it() {
     let mut m = cells();
-    // function (buf: [Heap; 1]) { h = buf[0]; buf[0] }
+    // function (buf: [Heap; 1]) { h = buf[0]; buf[0] }: whether the second
+    // read finds the cell full is the content's to say, not the usage's.
     let body = array_of_heaps(&mut m, |m| {
         let cell = first_cell(m, 0);
         let first = m.b.read(cell);
@@ -4058,10 +4063,13 @@ fn two_reads_of_a_cell_of_its_own_that_holds_a_one_move_it_twice() {
         let_at(&mut m.b, 10, "h", heap, first, second)
     });
     let errors = cell_errors(m, body);
-    // `h` is never used, and `buf` is used twice.
+    // `h` is never used, and neither is `buf`.
     assert_eq!(errors.len(), 2);
-    assert!(errors.iter().any(|error| error.error.origin == Origin(21)
-        && shows(error, "count") == &Datum::Text("more than once")));
+    assert!(
+        errors
+            .iter()
+            .all(|error| shows(error, "count") != &Datum::Text("more than once"))
+    );
 }
 
 #[test]

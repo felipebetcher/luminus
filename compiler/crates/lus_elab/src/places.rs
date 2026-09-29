@@ -1,0 +1,683 @@
+//! Places from paths (`lang.md` 2.10, "Paths").
+//!
+//! A path is a variable followed by field, index and `.deref` steps. A path
+//! that goes through a `Ptr`, or that indexes an array, names a cell in
+//! memory: the steps become a core `Place`, and the path is read as a `Read`
+//! of it where the program runs and as the twin of the cell in an erased
+//! position. A field or an index step goes through a `Ptr` at any depth,
+//! since a `Ptr` has no field of its own, so `.deref` is written only where
+//! the whole cell is meant.
+//!
+//! A path that never leaves the variable's own value is a record path, which
+//! `path.rs` and `opened.rs` read.
+
+use lus_core::error::CoreError;
+use lus_core::ids::{Lvl, Name, Origin, PlaceId, TermId};
+use lus_core::term::{Place, Term};
+use lus_core::value::{Args, Elim, Head, Value};
+use lus_diag::codes;
+use lus_diag::diagnostic::{Data, Diagnostic};
+use lus_diag::span::Span;
+use lus_syntax::ast::{Expr, ExprId};
+
+use crate::ctx::{Ctx, Position};
+use crate::error::{Elab, ElabError};
+use crate::path::MAX_PATH;
+
+/// One step of a place, read from the outside in.
+#[derive(Clone, Debug)]
+pub enum Step {
+    /// The cell a `Ptr` in the place points to.
+    Val,
+    /// A field of the record the place holds, by its number and its name.
+    Proj(u32, Name),
+    /// A cell of the array the place holds, at the index: a `u64` or a
+    /// `Nat`, as a value so that the place can be written at any depth; then
+    /// the index as a `Nat`, which the content of the array is read at.
+    Index(Value, Value),
+}
+
+/// A place by the level of its variable and its steps, so that it can be
+/// written as a core `Place` at any depth under that variable.
+#[derive(Clone, Debug)]
+pub struct PlacePath {
+    /// The variable the path starts at.
+    pub head: Lvl,
+    /// The steps, from the variable out.
+    pub steps: Vec<Step>,
+}
+
+impl PlacePath {
+    /// The place of the variable itself.
+    pub fn of(head: Lvl) -> PlacePath {
+        PlacePath {
+            head,
+            steps: Vec::new(),
+        }
+    }
+
+    /// The same place with one more step.
+    pub fn with(&self, step: Step) -> PlacePath {
+        let mut steps = self.steps.clone();
+        steps.push(step);
+        PlacePath {
+            head: self.head,
+            steps,
+        }
+    }
+
+    /// True when a step goes through a `Ptr` or into an array: the cell is in
+    /// memory and has a twin, and is no part of the variable's own value.
+    pub fn in_memory(&self) -> bool {
+        self.steps
+            .iter()
+            .any(|step| matches!(step, Step::Val | Step::Index(..)))
+    }
+
+    /// The place as a core `Place` at the depth of the context.
+    pub fn place(&self, ctx: &mut Ctx) -> Elab<PlaceId> {
+        let depth = ctx.depth().0;
+        let ix = depth
+            .checked_sub(self.head.0.saturating_add(1))
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        let mut id = ctx
+            .cx_mut()
+            .store_mut()
+            .add_place(Place::Cell(lus_core::ids::Ix(ix)));
+        for step in &self.steps {
+            let place = match step {
+                Step::Val => Place::Val(id),
+                Step::Proj(field, name) => Place::Proj(id, *field, *name),
+                Step::Index(index, _) => Place::Index(id, ctx.quote(index)?),
+            };
+            id = ctx.cx_mut().store_mut().add_place(place);
+        }
+        Ok(id)
+    }
+
+    /// The place of the pointer this place is the pointee of, when its last
+    /// step is a `Val`.
+    pub fn pointer(&self) -> Option<PlacePath> {
+        match self.steps.last() {
+            Some(Step::Val) => {
+                let mut steps = self.steps.clone();
+                steps.pop();
+                Some(PlacePath {
+                    head: self.head,
+                    steps,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// The array this place is a cell of, and the index as a `Nat`, when
+    /// its last step is an index.
+    pub fn array(&self) -> Option<(PlacePath, Value)> {
+        match self.steps.last() {
+            Some(Step::Index(_, index)) => {
+                let mut steps = self.steps.clone();
+                steps.pop();
+                Some((
+                    PlacePath {
+                        head: self.head,
+                        steps,
+                    },
+                    index.clone(),
+                ))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// A path the program wrote, read as the cell it names.
+#[derive(Clone, Debug)]
+pub struct CellPath {
+    /// The place.
+    pub path: PlacePath,
+    /// The type the cell holds.
+    pub ty: Value,
+    /// Where the path is written.
+    pub origin: Origin,
+}
+
+/// What a type is to a step of a path.
+enum Holder {
+    /// `Ptr(T, ..)`, pointing to a `T`.
+    Pointer(Value),
+    /// `Array(T, n)`, `n` cells of `T`.
+    Array(Value, Value),
+    /// A lend, `Ref` or `Mut`.
+    Lend,
+    /// Anything else.
+    Other,
+}
+
+/// What a type holds, forced.
+fn holder(ctx: &mut Ctx, ty: &Value) -> Elab<Holder> {
+    let ptr = ctx.cx().signature().builtins().ptr;
+    Ok(match ctx.force(ty)? {
+        Value::Array(parts) => Holder::Array(parts.0.clone(), parts.1.clone()),
+        Value::Lent(..) => Holder::Lend,
+        Value::Rigid(Head::Global(id), spine) if Some(id) == ptr => match spine.as_slice() {
+            [Elim::App(args)] => match args.first() {
+                Some(pointee) => Holder::Pointer(pointee.clone()),
+                None => Holder::Other,
+            },
+            _ => Holder::Other,
+        },
+        _ => Holder::Other,
+    })
+}
+
+/// The args of `Ptr` when a type is one: the pointee, the region and the
+/// rest.
+pub fn ptr_args(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Args>> {
+    let ptr = ctx.cx().signature().builtins().ptr;
+    Ok(match ctx.force(ty)? {
+        Value::Rigid(Head::Global(id), spine) if Some(id) == ptr => match spine.as_slice() {
+            [Elim::App(args)] => Some(args.clone()),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// True when an expression is a path whose steps name a cell in memory: it
+/// goes through a `Ptr`, indexes an array, or writes `.deref`. The steps
+/// are only looked at, not checked.
+pub fn is_memory_form(ctx: &Ctx, expr: ExprId) -> bool {
+    let mut at = expr;
+    for _ in 0..MAX_PATH {
+        match ctx.expr(at) {
+            Expr::Deref(_) | Expr::Index { .. } => return true,
+            Expr::Path { base, .. } => at = base,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Reads a path as the cell it names, or `None` when the path is not a
+/// variable of the context followed by steps: a module path, a global, a
+/// call. A path that stays in the variable's own value is given too, with
+/// no step that goes into memory.
+pub fn resolve(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<CellPath>> {
+    resolve_at(ctx, expr, 0)
+}
+
+fn resolve_at(ctx: &mut Ctx, expr: ExprId, depth: u32) -> Elab<Option<CellPath>> {
+    if depth >= MAX_PATH {
+        return Ok(None);
+    }
+    let next = depth.saturating_add(1);
+    let origin = ctx.origin_of_expr(expr);
+    match ctx.expr(expr) {
+        Expr::Name(name) => {
+            let Some(local) = ctx.lookup_local(name.sym).and_then(|at| ctx.local(at)) else {
+                return Ok(None);
+            };
+            if !matches!(
+                local.kind,
+                crate::ctx::LocalKind::Bound | crate::ctx::LocalKind::Defined(_)
+            ) {
+                return Ok(None);
+            }
+            Ok(Some(CellPath {
+                path: PlacePath::of(local.level),
+                ty: local.ty.clone(),
+                origin,
+            }))
+        }
+        Expr::Path { base, field } => {
+            // `p.deref.f` names the cell `p.f` names: the step goes through
+            // the pointer by itself (`lang.md` 2.10).
+            if let Expr::Deref(inner) = ctx.expr(base)
+                && let Some(found) = resolve_at(ctx, inner, next)?
+                && let Holder::Pointer(_) = holder(ctx, &found.ty)?
+            {
+                return Err(deref_before_a_step(ctx, inner, base, field.sym));
+            }
+            let Some(found) = resolve_at(ctx, base, next)? else {
+                return Ok(None);
+            };
+            let found = through(ctx, found, expr)?;
+            let content = content_value(ctx, &found.path)?;
+            let chosen = crate::path::field_by_name(ctx, &found.ty, &content, field)?;
+            Ok(Some(CellPath {
+                path: found.path.with(Step::Proj(chosen.number, chosen.name)),
+                ty: chosen.ty,
+                origin,
+            }))
+        }
+        Expr::Index { base, index } => {
+            let Some(found) = resolve_at(ctx, base, next)? else {
+                return Ok(None);
+            };
+            let found = through(ctx, found, expr)?;
+            let Holder::Array(elem, len) = holder(ctx, &found.ty)? else {
+                return Err(not_an_array(ctx, expr, &found.ty));
+            };
+            let (index_term, index_ty) = index_of(ctx, index)?;
+            let index_value = ctx.eval(index_term)?;
+            let number = crate::twins::nat_of(ctx, &index_value, &index_ty)?;
+            owe_in_bounds(ctx, &number, &len, origin)?;
+            Ok(Some(CellPath {
+                path: found.path.with(Step::Index(index_value, number)),
+                ty: elem,
+                origin,
+            }))
+        }
+        Expr::Deref(base) => {
+            let Some(found) = resolve_at(ctx, base, next)? else {
+                return Ok(None);
+            };
+            match holder(ctx, &found.ty)? {
+                Holder::Pointer(pointee) => Ok(Some(CellPath {
+                    path: found.path.with(Step::Val),
+                    ty: pointee,
+                    origin,
+                })),
+                Holder::Lend => Err(lend_not_built(ctx, expr)),
+                _ => Err(points_to_nothing(ctx, base, expr, &found.ty)),
+            }
+        }
+        _ => Ok(None),
+    }
+}
+
+/// A field or an index step goes through every `Ptr` first, at any depth,
+/// since a `Ptr` has no field and no cell of its own (`lang.md` 2.10).
+fn through(ctx: &mut Ctx, mut found: CellPath, at: ExprId) -> Elab<CellPath> {
+    for _ in 0..MAX_PATH {
+        match holder(ctx, &found.ty)? {
+            Holder::Pointer(pointee) => {
+                found = CellPath {
+                    path: found.path.with(Step::Val),
+                    ty: pointee,
+                    origin: found.origin,
+                };
+            }
+            Holder::Lend => return Err(lend_not_built(ctx, at)),
+            _ => return Ok(found),
+        }
+    }
+    Ok(found)
+}
+
+/// What the cell at a place holds, as an erased position reads it: the
+/// variable's own value for a record path, and the read of the cell
+/// otherwise, which is the value inside a full twin and stuck on any other.
+/// The type of a later field of a record may depend on it.
+pub fn content_value(ctx: &mut Ctx, path: &PlacePath) -> Elab<Value> {
+    let term = erased_read(ctx, path, Origin::CHECKER)?;
+    ctx.eval(term)
+}
+
+/// A read of the cell at a place in an erased position: the value it holds
+/// (`lang.md` 2.10). A record path is the projection of the variable, and a
+/// cell in memory is the `Read` of it, which the checker sees through a
+/// full twin.
+pub fn erased_read(ctx: &mut Ctx, path: &PlacePath, origin: Origin) -> Elab<TermId> {
+    if !path.in_memory() {
+        let depth = ctx.depth().0;
+        let ix = depth
+            .checked_sub(path.head.0.saturating_add(1))
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        let mut term = ctx.add(Term::Var(lus_core::ids::Ix(ix)), origin);
+        for step in &path.steps {
+            if let Step::Proj(field, name) = step {
+                term = ctx.add(Term::Proj(term, *field, *name), origin);
+            }
+        }
+        return Ok(term);
+    }
+    let place = path.place(ctx)?;
+    Ok(ctx.add(Term::Read(place), origin))
+}
+
+/// The index of `x[i]` and its type: a `u64` where the program runs, and a
+/// `u64` or a `Nat` in an erased position (`lang.md` 2.10).
+fn index_of(ctx: &mut Ctx, index: ExprId) -> Elab<(TermId, Value)> {
+    let u64_ty = crate::twins::u64_type(ctx)?;
+    if ctx.position() == Position::Runtime || matches!(ctx.expr(index), Expr::Number(_)) {
+        let term = crate::expr::check(ctx, index, &u64_ty)?;
+        return Ok((term, u64_ty));
+    }
+    crate::expr::infer(ctx, index)
+}
+
+/// `x[i]` owes `Lt(nat(i), n)`, which the checker decides as a hole
+/// (`lang.md` 2.10).
+fn owe_in_bounds(ctx: &mut Ctx, number: &Value, len: &Value, origin: Origin) -> Elab<()> {
+    let goal = crate::twins::lt(ctx, number, len)?;
+    let was = ctx.set_position(Position::Erased);
+    let made = ctx.hole(&goal, origin);
+    ctx.set_position(was);
+    let (proof, _) = made?;
+    let proof = ctx.eval(proof)?;
+    ctx.note_rebind(crate::twins::Rebind {
+        name: Name(0),
+        ty: goal,
+        value: proof,
+        place: None,
+    });
+    Ok(())
+}
+
+/// LUS9001: a step through a lend.
+fn lend_not_built(ctx: &Ctx, at: ExprId) -> ElabError {
+    ElabError::not_built_yet(ctx.expr_loc(at), "a lend")
+}
+
+/// The span of the word `deref` of `base.deref`.
+fn deref_word(ctx: &Ctx, deref: ExprId) -> Span {
+    crate::path::deref_span(ctx.ast().map_or(Span::empty(0), |ast| ast.expr_span(deref)))
+}
+
+/// The text of the path an expression is, for a message.
+fn text_of(ctx: &Ctx, expr: ExprId) -> String {
+    let mut parts = Vec::new();
+    let mut at = expr;
+    for _ in 0..MAX_PATH {
+        match ctx.expr(at) {
+            Expr::Name(name) => {
+                parts.push(ctx.text(name.sym).to_string());
+                break;
+            }
+            Expr::Path { base, field } => {
+                parts.push(format!(".{}", ctx.text(field.sym)));
+                at = base;
+            }
+            Expr::Deref(base) => {
+                parts.push(".deref".to_string());
+                at = base;
+            }
+            Expr::Index { base, .. } => {
+                parts.push("[..]".to_string());
+                at = base;
+            }
+            _ => {
+                parts.push("this".to_string());
+                break;
+            }
+        }
+    }
+    parts.reverse();
+    parts.concat()
+}
+
+/// LUS2011: `p.deref.f` where `p.f` names the cell.
+fn deref_before_a_step(
+    ctx: &mut Ctx,
+    pointer: ExprId,
+    deref: ExprId,
+    field: lus_syntax::intern::Symbol,
+) -> ElabError {
+    let loc = ctx.loc_of_span(deref_word(ctx, deref));
+    let path = text_of(ctx, pointer);
+    let field = ctx.text(field).to_string();
+    ElabError::of(
+        Diagnostic::new(
+            codes::NO_SUCH_FIELD,
+            loc,
+            format!("write `{path}.{field}`: the step goes through the pointer"),
+        )
+        .with_data("name", Data::str("deref".to_string())),
+    )
+}
+
+/// LUS2011: `.deref` on what is neither a `Ptr` nor a lend.
+fn points_to_nothing(ctx: &mut Ctx, base: ExprId, deref: ExprId, ty: &Value) -> ElabError {
+    let loc = ctx.loc_of_span(deref_word(ctx, deref));
+    let path = text_of(ctx, base);
+    let names = ctx.names();
+    let shown = ctx.show(ty, &names);
+    ElabError::of(
+        Diagnostic::new(
+            codes::NO_SUCH_FIELD,
+            loc,
+            format!("`{path}` points to nothing: its type is `{shown}`"),
+        )
+        .with_data("name", Data::str("deref".to_string()))
+        .with_data("type", Data::str(shown)),
+    )
+}
+
+/// LUS2011 for an index step on what is no array.
+fn not_an_array(ctx: &mut Ctx, at: ExprId, ty: &Value) -> ElabError {
+    let loc = ctx.expr_loc(at);
+    let names = ctx.names();
+    let shown = ctx.show(ty, &names);
+    ElabError::of(
+        Diagnostic::new(
+            codes::NO_SUCH_FIELD,
+            loc,
+            format!("this value has no cells to index: its type is `{shown}`"),
+        )
+        .with_data("type", Data::str(shown)),
+    )
+}
+
+/// A path that names a cell in memory, read: a `Read` of the cell where the
+/// program runs, and its twin in an erased position (`lang.md` 2.10). A path
+/// that stays in its variable's own value is `None`, for `path.rs`.
+pub fn read_path(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value)>> {
+    let Some(found) = resolve(ctx, expr)? else {
+        return Ok(None);
+    };
+    if !found.path.in_memory() {
+        return Ok(None);
+    }
+    if ctx.position() == Position::Runtime {
+        return runtime_read(ctx, &found).map(Some);
+    }
+    erased_content(ctx, &found).map(Some)
+}
+
+/// A runtime read of a cell. A content of class `1` moves out, and the twin
+/// is `.Uninit` after it (`lang.md` 2.10).
+fn runtime_read(ctx: &mut Ctx, found: &CellPath) -> Elab<(TermId, Value)> {
+    let place = found.path.place(ctx)?;
+    let term = ctx.add(Term::Read(place), found.origin);
+    let class = crate::roles::class_here(ctx, &found.ty)?;
+    if class == lus_core::class::Class4::One {
+        crate::twins::note_emptied(ctx, &found.path, &found.ty)?;
+    }
+    Ok((term, found.ty.clone()))
+}
+
+/// What a path to a cell in memory is in an erased position: `p.deref` is
+/// the twin of the pointee, a `Content(T)`; `x[i]` is `content_at(twin,
+/// nat(i))`; a field of a pointee is the field of the value in its full
+/// twin (`lang.md` 2.10).
+fn erased_content(ctx: &mut Ctx, found: &CellPath) -> Elab<(TermId, Value)> {
+    let origin = found.origin;
+    if let Some(pointer) = found.path.pointer() {
+        let twinned = crate::twins::twin_kind(ctx, &found.ty)?;
+        let place = pointer.place(ctx)?;
+        let term = ctx.add(Term::Val(place), origin);
+        return Ok((term, twinned.twin_type(ctx)?));
+    }
+    if let Some((array, number)) = found.path.array() {
+        let twin = crate::twins::array_twin(ctx, &array, origin)?;
+        let content = crate::twins::content_at(ctx, found.ty.clone(), twin, number)?;
+        let term = ctx.quote(&content)?;
+        let ty = crate::twins::content_type(ctx, found.ty.clone())?;
+        return Ok((term, ty));
+    }
+    let term = erased_field(ctx, &found.path, origin)?;
+    Ok((term, found.ty.clone()))
+}
+
+/// `mut path = e;` on a cell in memory: the `Write` of the value, of type
+/// `Unit`, with the twin rebound after the statement (`lang.md` 2.10): the
+/// pointee to `.Init(e)`, an array to `update(twin, nat(i), .Init(e))`, a
+/// record in memory to the record with the field replaced.
+pub fn write_cell(ctx: &mut Ctx, target: &CellPath, value: ExprId) -> Elab<TermId> {
+    let written = crate::expr::check(ctx, value, &target.ty)?;
+    let written_value = ctx.eval(written)?;
+    let place = target.path.place(ctx)?;
+    let term = ctx.add(Term::Write(place, written), target.origin);
+    rebind_written(ctx, &target.path, &target.ty, written_value, target.origin)?;
+    Ok(term)
+}
+
+/// Notes the twin a write of `value` into the cell at `path` leaves.
+fn rebind_written(
+    ctx: &mut Ctx,
+    path: &PlacePath,
+    ty: &Value,
+    value: Value,
+    origin: Origin,
+) -> Elab<()> {
+    use crate::twins::{HIDDEN, Rebind, Twinned};
+    if path.pointer().is_some() {
+        let twinned = crate::twins::twin_kind(ctx, ty)?;
+        let (twin_ty, content) = match &twinned {
+            Twinned::One(elem) => (
+                twinned.twin_type(ctx)?,
+                crate::twins::init(ctx, elem.clone(), value)?,
+            ),
+            Twinned::Many(elem) => (
+                twinned.twin_type(ctx)?,
+                crate::twins::contents(ctx, elem.clone(), value)?,
+            ),
+        };
+        ctx.note_rebind(Rebind {
+            name: HIDDEN,
+            ty: twin_ty,
+            value: content,
+            place: Some(path.clone()),
+        });
+        return Ok(());
+    }
+    if let Some((array, number)) = path.array() {
+        let twin = crate::twins::array_twin(ctx, &array, origin)?;
+        let full = crate::twins::init(ctx, ty.clone(), value)?;
+        let content = crate::twins::update(ctx, ty.clone(), twin, number, full)?;
+        let twin_ty = Twinned::Many(ty.clone()).twin_type(ctx)?;
+        ctx.note_rebind(Rebind {
+            name: HIDDEN,
+            ty: twin_ty,
+            value: content,
+            place: Some(array),
+        });
+        return Ok(());
+    }
+    // A field of a record in memory: the record it is in holds the same
+    // record with that field replaced. Whether the later fields are still
+    // well typed is the content discipline's (`lang.md` 2.10).
+    let mut steps = path.steps.clone();
+    let Some(Step::Proj(field, _)) = steps.pop() else {
+        return Err(ElabError::not_built_yet(
+            ctx.loc(origin),
+            "a write to this place",
+        ));
+    };
+    let parent = PlacePath {
+        head: path.head,
+        steps,
+    };
+    let record_ty = parent_type(ctx, &parent)?;
+    let old = content_value(ctx, &parent)?;
+    let record = replaced(ctx, &record_ty, &old, field, value, origin)?;
+    rebind_written(ctx, &parent, &record_ty, record, origin)
+}
+
+/// The type the cell at a place holds, read off its variable and its steps.
+fn parent_type(ctx: &mut Ctx, path: &PlacePath) -> Elab<Value> {
+    let Some(local) = ctx.locals().iter().find(|local| local.level == path.head) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let mut ty = local.ty.clone();
+    let mut walked = PlacePath::of(path.head);
+    for step in &path.steps {
+        ty = match step {
+            Step::Val => match holder(ctx, &ty)? {
+                Holder::Pointer(pointee) => pointee,
+                _ => return Err(ElabError::Core(CoreError::Malformed)),
+            },
+            Step::Index(..) => match holder(ctx, &ty)? {
+                Holder::Array(elem, _) => elem,
+                _ => return Err(ElabError::Core(CoreError::Malformed)),
+            },
+            Step::Proj(field, _) => {
+                let content = content_value(ctx, &walked)?;
+                let forced = ctx.force(&ty)?;
+                let fields = crate::path::fields_of(ctx, &forced, &content)?
+                    .ok_or(ElabError::Core(CoreError::Malformed))?;
+                fields
+                    .into_iter()
+                    .find(|found| found.number == *field)
+                    .map(|found| found.ty)
+                    .ok_or(ElabError::Core(CoreError::Malformed))?
+            }
+        };
+        walked = walked.with(step.clone());
+    }
+    Ok(ty)
+}
+
+/// The record of a type with one constructor, with one field replaced and
+/// every other one read off the old record.
+fn replaced(
+    ctx: &mut Ctx,
+    ty: &Value,
+    old: &Value,
+    field: u32,
+    value: Value,
+    origin: Origin,
+) -> Elab<Value> {
+    let Value::TypeCon(type_con, params) = ctx.force(ty)? else {
+        return Err(ElabError::not_built_yet(
+            ctx.loc(origin),
+            "a write to a field of a tuple in memory",
+        ));
+    };
+    let ctor = crate::path::the_one_constructor(ctx, type_con)
+        .ok_or(ElabError::Core(CoreError::Malformed))?;
+    let fields = ctx
+        .cx()
+        .signature()
+        .ctor(ctor)
+        .map(|decl| decl.fields)
+        .ok_or(ElabError::Core(CoreError::BadId))?;
+    let binders = ctx
+        .cx()
+        .store()
+        .telescope(fields)
+        .ok_or(ElabError::Core(CoreError::BadId))?
+        .to_vec();
+    let mut args: Vec<Value> = params.iter().cloned().collect();
+    let old_term = ctx.quote(old)?;
+    for (at, binder) in binders.iter().enumerate() {
+        let number = u32::try_from(at).map_err(|_| ElabError::Core(CoreError::Malformed))?;
+        if number == field {
+            args.push(value.clone());
+            continue;
+        }
+        let proj = ctx.add(Term::Proj(old_term, number, binder.name), origin);
+        args.push(ctx.eval(proj)?);
+    }
+    Ok(Value::Ctor(ctor, std::rc::Rc::from(args)))
+}
+
+/// A field of a cell in memory in an erased position: the projection of the
+/// value its record holds.
+fn erased_field(ctx: &mut Ctx, path: &PlacePath, origin: Origin) -> Elab<TermId> {
+    let mut steps = path.steps.clone();
+    let Some(Step::Proj(field, name)) = steps.pop() else {
+        return erased_read(ctx, path, origin);
+    };
+    let parent = PlacePath {
+        head: path.head,
+        steps,
+    };
+    let base = match parent.steps.last() {
+        Some(Step::Proj(..)) => erased_field(ctx, &parent, origin)?,
+        _ => erased_read(ctx, &parent, origin)?,
+    };
+    Ok(ctx.add(Term::Proj(base, field, name), origin))
+}

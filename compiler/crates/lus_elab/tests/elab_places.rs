@@ -391,9 +391,9 @@ fn a_write_through_a_deref_of_a_record_has_no_cell_to_write() {
 }
 
 #[test]
-fn a_write_through_an_index_is_not_built_yet() {
+fn a_write_through_an_index_of_what_is_no_array_is_refused() {
     let new = with_records("pub f = function (p: Pair) -> Nat { mut p.first[0] = four; four };\n");
-    assert_eq!(owed(&new), one("LUS9001", "a write through an index"));
+    assert_eq!(new.codes(), vec!["LUS2011".to_string()]);
 }
 
 #[test]

@@ -46,7 +46,14 @@ pub fn check_block(
 ) -> Elab<TermId> {
     let list = ctx.stmt_list(stmts);
     let outer = ctx.locals_len();
+    // The twins a statement outside rebinds are bound after that statement,
+    // so the block sets them aside; what its tail leaves is the outside's.
+    let aside = ctx.take_rebinds(0);
     let made = statements(ctx, expr, &list, tail, expected);
+    let left = ctx.take_rebinds(0);
+    for rebind in aside.into_iter().chain(left) {
+        ctx.note_rebind(rebind);
+    }
     ctx.truncate_locals(outer);
     made
 }
@@ -77,6 +84,15 @@ fn statements(
     tail: Option<ExprId>,
     expected: &Value,
 ) -> Elab<TermId> {
+    // The twins the statement before rebinds, and the proofs it owes, are
+    // bound right after it (`lang.md` 2.10).
+    let rebinds = ctx.take_rebinds(0);
+    if !rebinds.is_empty() {
+        let origin = ctx.origin_of_expr(block);
+        return crate::twins::bind_rebinds(ctx, rebinds, origin, &mut |ctx| {
+            statements(ctx, block, stmts, tail, expected)
+        });
+    }
     let Some((&stmt, rest)) = stmts.split_first() else {
         let Some(tail) = tail else {
             return no_value(ctx, block, expected);
@@ -383,7 +399,13 @@ fn one_statement(
             let text = ctx.name(bound.sym);
             let ty = ctx.quote(&scrutinee_ty)?;
             let made = ctx.eval(scrutinee)?;
-            ctx.push_defined(Some(bound.sym), text, scrutinee_ty, made);
+            // A runtime read of a cell has no value the checker knows: the
+            // name stands for what was read (`lang.md` 2.10).
+            if crate::twins::is_memory(&made) {
+                ctx.push_bound(Some(bound.sym), text, scrutinee_ty, None);
+            } else {
+                ctx.push_defined(Some(bound.sym), text, scrutinee_ty, made);
+            }
             let body = statements(ctx, block, rest, tail, expected)?;
             Ok(binding_term(
                 ctx, text, ty, written, scrutinee, body, origin,
@@ -404,6 +426,30 @@ fn one_statement(
             // The operator's own binding gave the name its new value.
             if operator_binding(ctx, stmt).is_some() {
                 return statements(ctx, block, rest, tail, expected);
+            }
+            // A path that goes through a `Ptr` or into an array names a cell
+            // in memory, and the write is a `Write` of it (`lang.md` 2.10).
+            if let Some(found) = crate::places::resolve(ctx, target)?
+                && found.path.in_memory()
+            {
+                let write = crate::places::write_cell(ctx, &found, value)?;
+                let loc = ctx.loc(origin);
+                let (unit, _) = unit_of(ctx, loc)?;
+                let unit_ty = Value::TypeCon(unit, lus_core::value::Args::from(Vec::new()));
+                let ty = ctx.quote(&unit_ty)?;
+                let made = ctx.eval(write)?;
+                ctx.push_defined(None, crate::twins::HIDDEN, unit_ty, made);
+                let body = statements(ctx, block, rest, tail, expected)?;
+                let name = crate::twins::HIDDEN;
+                return Ok(binding_term(
+                    ctx,
+                    name,
+                    ty,
+                    Written::None,
+                    write,
+                    body,
+                    origin,
+                ));
             }
             let loc = ctx.loc(origin);
             let (base, steps) = match write_target(ctx, target) {

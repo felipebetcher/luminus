@@ -52,6 +52,8 @@ pub struct SignatureLocal {
     pub ty: Value,
     /// Its mark.
     pub mark: Mark,
+    /// The cell whose content it is, for a hidden twin (`lang.md` 2.10).
+    pub twin_of: Option<lus_core::term::Place>,
 }
 
 /// A function type as elaboration produces it. The binders are in scope when this is
@@ -213,7 +215,10 @@ pub fn infer_function_of_class(
     }
     open_signature(ctx, &signature);
     let result_ty = signature.result_ty.clone();
-    let body = check(ctx, body, &result_ty)?;
+    let body = check(ctx, body, &result_ty);
+    // What the value of the body read leaves no statement after it to bind.
+    ctx.take_rebinds(0);
+    let body = body?;
     ctx.truncate_locals(outer);
     let term = ctx.add(Term::Lam(signature.telescope, body), origin);
     Ok((term, pi_value))
@@ -245,7 +250,7 @@ pub fn signature_of_class(
     let was = ctx.set_position(Position::Erased);
     let made = binders_and_result(ctx, expr, &list, data.result, level, written);
     ctx.set_position(was);
-    let (mut binders, entries, locals, result, result_ty, class, pending) = made?;
+    let (mut binders, entries, locals, result, result_ty, class, pending, hidden) = made?;
     let callee = match class {
         PiClass::Zero => Callee::Erased,
         PiClass::Runs => Callee::Runtime,
@@ -253,6 +258,13 @@ pub fn signature_of_class(
     };
     let found = roles::findable(ctx, &binders, &[result]);
     roles::assign(ctx, callee, &mut binders, &entries, &found)?;
+    // A hidden binder is always left out: the call finds it.
+    for at in hidden {
+        if let Some(binder) = binders.get_mut(at) {
+            binder.role = Role::Implicit;
+            binder.implicit = true;
+        }
+    }
     if let Some(error) = pending {
         return Err(error);
     }
@@ -280,6 +292,7 @@ type Signed = (
     Value,
     PiClass,
     Option<ElabError>,
+    Vec<usize>,
 );
 
 /// The binders of a signature, each pushed as it is read, and the result.
@@ -297,6 +310,7 @@ fn binders_and_result(
     let mut locals = Vec::with_capacity(list.len());
     let mut writes = false;
     let mut pending = None;
+    let mut hidden = Vec::new();
     for binder in list {
         let mut made = elab_binder_waiting(ctx, binder, Some(level))?;
         pending = pending.or(made.pending.take());
@@ -309,9 +323,30 @@ fn binders_and_result(
             name,
             ty: made.value.clone(),
             mark,
+            twin_of: None,
         });
         binders.push(made.binder);
         entries.push(made.entry);
+        // A parameter of a cell type is followed by the twin of its content
+        // and, unless a fact states that content, what makes it full on
+        // entry (`lang.md` 2.10).
+        let stated = crate::twins::states_the_content(ctx, binder.name.sym, list);
+        for made in crate::twins::parameter_twins(ctx, &made.value, stated)? {
+            hidden.push(binders.len());
+            locals.push(SignatureLocal {
+                sym: None,
+                name: made.binder.name,
+                ty: made.ty.clone(),
+                mark: Mark::Erased,
+                twin_of: made.binder.twin_of,
+            });
+            binders.push(made.binder);
+            entries.push(Entry {
+                class: lus_core::class::Class4::Zero,
+                default_at: None,
+                ty: made.ty,
+            });
+        }
     }
     let of_result = ctx.fresh_level();
     let result = match written_result {
@@ -336,7 +371,9 @@ fn binders_and_result(
         PiClass::Computed if writes => PiClass::Runs,
         other => other,
     };
-    Ok((binders, entries, locals, result, result_ty, class, pending))
+    Ok((
+        binders, entries, locals, result, result_ty, class, pending, hidden,
+    ))
 }
 
 /// Brings the binders of a signature back into scope, as they were.
@@ -350,7 +387,13 @@ pub fn open_signature(ctx: &mut Ctx, signature: &FunctionSignature) {
         .map(|binders| binders.iter().map(|binder| binder.key).collect())
         .unwrap_or_default();
     for (at, local) in signature.locals.iter().enumerate() {
-        let level = ctx.push_bound(local.sym, local.name, local.ty.clone(), Some(local.mark));
+        let level = match local.twin_of {
+            Some(place) => match ctx.push_twin(local.name, local.ty.clone(), None, place) {
+                Ok(level) => level,
+                Err(_) => ctx.push_bound(local.sym, local.name, local.ty.clone(), Some(local.mark)),
+            },
+            None => ctx.push_bound(local.sym, local.name, local.ty.clone(), Some(local.mark)),
+        };
         if keys.get(at).copied().unwrap_or(false) {
             ctx.set_key(level);
         }

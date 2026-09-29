@@ -488,6 +488,10 @@ pub fn match_entries(
         given(ctx, binders, &metas, at, written.expr, &mut terms, binder)?;
     }
 
+    // The twin of a cell the call hands over is the caller's twin of that
+    // cell (`lang.md` 2.10).
+    crate::twins::fill_twins(ctx, &list, &metas, origin)?;
+
     // A default the call left out is put in once the other entries are
     // known, and checked against its binder's type at this call.
     if !call.inside {

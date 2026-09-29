@@ -874,6 +874,10 @@ impl<'a> Walk<'a> {
                 let mut reached = self.walk_place(inner, scale, next)?;
                 self.count(index, scale, next)?;
                 reached.indexed = true;
+                // A cell of an array has a twin, as a pointee has: reading
+                // it mentions the head and uses no value of it, and whether
+                // it empties the cell is the content's (`lang.md` 2.10).
+                reached.own = false;
                 Ok(reached)
             }
         }

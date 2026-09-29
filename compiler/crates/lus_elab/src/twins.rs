@@ -1,0 +1,561 @@
+//! Twins: the erased content of a cell that memory can change (`lang.md`
+//! 2.10).
+//!
+//! The pointee of a `Ptr` and every array have a twin, a hidden erased
+//! binder of type `Content(T)`, or `List(Content(T))` for an array, whose
+//! `twin_of` names the cell. The environment knows it as that cell's
+//! content, so a fact about `p.deref` reads it. Every operation on a cell
+//! binds a new twin right after it, by an erased `Let`.
+
+use std::rc::Rc;
+
+use lus_core::error::CoreError;
+use lus_core::ids::{GlobalId, Ix, Lvl, Mark, Name, Origin, TermId};
+use lus_core::term::{Binder, LetData, Place, Role, Term, Written};
+use lus_core::value::{Args, Head, PlaceValue, Value};
+
+use crate::ctx::Ctx;
+use crate::error::{Elab, ElabError};
+use crate::places::{PlacePath, Step};
+
+/// An erased binding the block puts after the statement being elaborated:
+/// a new twin of a cell, or a proof the statement owes.
+#[derive(Clone, Debug)]
+pub struct Rebind {
+    /// The name, `_` for a binder the checker made.
+    pub name: Name,
+    /// The type.
+    pub ty: Value,
+    /// The value.
+    pub value: Value,
+    /// The cell whose twin this is, or `None` for a proof.
+    pub place: Option<PlacePath>,
+}
+
+/// The name of a binder the checker made, which the printer writes `_`.
+pub const HIDDEN: Name = Name(0);
+
+/// A builtin the checker needs, or LUS9003 when the prelude sets none.
+fn builtin<X>(found: Option<X>) -> Elab<X> {
+    found.ok_or(ElabError::Core(CoreError::BadId))
+}
+
+/// A global applied to values, evaluated.
+fn apply(ctx: &mut Ctx, global: GlobalId, args: &[Value]) -> Elab<Value> {
+    let head = ctx.add(Term::Global(global), Origin::CHECKER);
+    let mut terms = Vec::with_capacity(args.len());
+    for arg in args {
+        terms.push(ctx.quote(arg)?);
+    }
+    let range = ctx.cx_mut().store_mut().add_terms(&terms);
+    let app = ctx.add(Term::App(head, range), Origin::CHECKER);
+    ctx.eval(app)
+}
+
+/// `u64` of the machine module.
+pub fn u64_type(ctx: &mut Ctx) -> Elab<Value> {
+    let id = builtin(ctx.cx().signature().builtins().u64_type)?;
+    let term = ctx.add(Term::Global(id), Origin::CHECKER);
+    ctx.eval(term)
+}
+
+/// The number of an index: `nat(i)` for a `u64`, the index itself for a
+/// `Nat`.
+pub fn nat_of(ctx: &mut Ctx, index: &Value, ty: &Value) -> Elab<Value> {
+    let builtins = *ctx.cx().signature().builtins();
+    let forced = ctx.force(ty)?;
+    match forced {
+        Value::Rigid(Head::Global(id), _) if Some(id) == builtins.u64_type => {
+            let nat = builtin(builtins.nat_of_u64)?;
+            apply(ctx, nat, std::slice::from_ref(index))
+        }
+        _ => Ok(index.clone()),
+    }
+}
+
+/// `Lt(m, n)` of the prelude.
+pub fn lt(ctx: &mut Ctx, m: &Value, n: &Value) -> Elab<Value> {
+    let lt = builtin(ctx.cx().signature().builtins().lt)?;
+    apply(ctx, lt, &[m.clone(), n.clone()])
+}
+
+/// `Content(T)`.
+pub fn content_type(ctx: &Ctx, elem: Value) -> Elab<Value> {
+    let content = builtin(ctx.cx().signature().builtins().content)?;
+    Ok(Value::TypeCon(content, Args::from(vec![elem])))
+}
+
+/// `List(T)`.
+pub fn list_type(ctx: &Ctx, elem: Value) -> Elab<Value> {
+    let list = builtin(ctx.cx().signature().builtins().list)?;
+    Ok(Value::TypeCon(list, Args::from(vec![elem])))
+}
+
+/// `.Init(v)`, the content of a full cell of `T`.
+pub fn init(ctx: &Ctx, elem: Value, value: Value) -> Elab<Value> {
+    let id = builtin(ctx.cx().signature().builtins().init)?;
+    Ok(Value::Ctor(id, Rc::from(vec![elem, value])))
+}
+
+/// `.Uninit`, the content of an empty cell of `T`.
+pub fn uninit(ctx: &Ctx, elem: Value) -> Elab<Value> {
+    let id = builtin(ctx.cx().signature().builtins().uninit)?;
+    Ok(Value::Ctor(id, Rc::from(vec![elem])))
+}
+
+/// `contents(T, items)`: a list of values as a list of full contents.
+pub fn contents(ctx: &mut Ctx, elem: Value, items: Value) -> Elab<Value> {
+    let id = builtin(ctx.cx().signature().builtins().contents)?;
+    apply(ctx, id, &[elem, items])
+}
+
+/// `content_at(T, c, i)`: one cell of the content of an array.
+pub fn content_at(ctx: &mut Ctx, elem: Value, twin: Value, index: Value) -> Elab<Value> {
+    let id = builtin(ctx.cx().signature().builtins().content_at)?;
+    apply(ctx, id, &[elem, twin, index])
+}
+
+/// `update(T, c, i, v)`: the content of an array with one cell written.
+pub fn update(ctx: &mut Ctx, elem: Value, twin: Value, index: Value, value: Value) -> Elab<Value> {
+    let id = builtin(ctx.cx().signature().builtins().update)?;
+    apply(ctx, id, &[elem, twin, index, value])
+}
+
+/// `Eq(T, left, right)`.
+fn eq(ctx: &Ctx, ty: Value, left: Value, right: Value) -> Elab<Value> {
+    let id = builtin(ctx.cx().signature().builtins().eq)?;
+    Ok(Value::TypeCon(id, Args::from(vec![ty, left, right])))
+}
+
+/// What a cell whose content has a twin holds.
+#[derive(Clone, Debug)]
+pub enum Twinned {
+    /// One value of `T`: its twin is a `Content(T)`.
+    One(Value),
+    /// An array of `T`: its twin is a `List(Content(T))`.
+    Many(Value),
+}
+
+impl Twinned {
+    /// The type of the twin.
+    pub fn twin_type(&self, ctx: &Ctx) -> Elab<Value> {
+        match self {
+            Twinned::One(elem) => content_type(ctx, elem.clone()),
+            Twinned::Many(elem) => {
+                let cell = content_type(ctx, elem.clone())?;
+                list_type(ctx, cell)
+            }
+        }
+    }
+}
+
+/// What the cell of a type holds when that cell has a twin: an array.
+pub fn twinned_content(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Twinned>> {
+    Ok(match ctx.force(ty)? {
+        Value::Array(parts) => Some(Twinned::Many(parts.0.clone())),
+        _ => None,
+    })
+}
+
+/// What the pointee of a `Ptr` type holds, when it has a twin: every
+/// pointee but the one of `Ptr(T, static)`, whose content is never known
+/// (`lang.md` 2.10).
+pub fn pointee_twin(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Twinned>> {
+    let Some(args) = crate::places::ptr_args(ctx, ty)? else {
+        return Ok(None);
+    };
+    let Some(pointee) = args.first().cloned() else {
+        return Ok(None);
+    };
+    if let Some(region) = args.get(1) {
+        let static_region = ctx.cx().signature().builtins().static_region;
+        if matches!(ctx.force(region)?, Value::Rigid(Head::Global(id), _) if Some(id) == static_region)
+        {
+            return Ok(None);
+        }
+    }
+    Ok(Some(match ctx.force(&pointee)? {
+        Value::Array(parts) => Twinned::Many(parts.0.clone()),
+        _ => Twinned::One(pointee),
+    }))
+}
+
+/// What a cell of a type holds, as its twin sees it: an array is many
+/// cells, anything else one.
+pub fn twin_kind(ctx: &mut Ctx, ty: &Value) -> Elab<Twinned> {
+    Ok(match twinned_content(ctx, ty)? {
+        Some(many) => many,
+        None => Twinned::One(ty.clone()),
+    })
+}
+
+/// The twin of an array in the context now: the pointee of a `Ptr` is read
+/// by `Val`, and a local array by the twin bound for it. An array with no
+/// twin in scope has no content the checker knows.
+pub fn array_twin(ctx: &mut Ctx, array: &PlacePath, origin: Origin) -> Elab<Value> {
+    if let Some(pointer) = array.pointer() {
+        let place = pointer.place(ctx)?;
+        let term = ctx.add(Term::Val(place), origin);
+        return ctx.eval(term);
+    }
+    match twin_now(ctx, array) {
+        Some(twin) => Ok(twin),
+        None => Err(ElabError::not_built_yet(
+            ctx.loc(origin),
+            "an array whose content has no twin",
+        )),
+    }
+}
+
+/// Notes that a runtime read moved the content of a cell out: its twin is
+/// `.Uninit` after the statement, or the array's with that cell `.Uninit`
+/// (`lang.md` 2.10). A field of a record in memory moved out is the
+/// content discipline's.
+pub fn note_emptied(ctx: &mut Ctx, path: &PlacePath, ty: &Value) -> Elab<()> {
+    if path.pointer().is_some() {
+        let Twinned::One(elem) = twin_kind(ctx, ty)? else {
+            return Ok(());
+        };
+        let value = uninit(ctx, elem.clone())?;
+        ctx.note_rebind(Rebind {
+            name: HIDDEN,
+            ty: content_type(ctx, elem)?,
+            value,
+            place: Some(path.clone()),
+        });
+        return Ok(());
+    }
+    if let Some((array, number)) = path.array() {
+        let twin = array_twin(ctx, &array, Origin::CHECKER)?;
+        let empty = uninit(ctx, ty.clone())?;
+        let value = update(ctx, ty.clone(), twin, number, empty)?;
+        let twin_ty = Twinned::Many(ty.clone()).twin_type(ctx)?;
+        ctx.note_rebind(Rebind {
+            name: HIDDEN,
+            ty: twin_ty,
+            value,
+            place: Some(array),
+        });
+    }
+    Ok(())
+}
+
+/// The twin a cell has in the context now, when one is bound.
+pub fn twin_now(ctx: &Ctx, path: &PlacePath) -> Option<Value> {
+    let place = place_value(path);
+    ctx.env().twin(&place).cloned()
+}
+
+/// A place as the value the twin map compares.
+pub fn place_value(path: &PlacePath) -> PlaceValue {
+    let mut place = PlaceValue::Cell(path.head);
+    for step in &path.steps {
+        place = match step {
+            Step::Val => PlaceValue::Val(Rc::new(place)),
+            Step::Proj(field, name) => PlaceValue::Proj(Rc::new(place), *field, *name),
+            Step::Index(index, _) => PlaceValue::Index(Rc::new(place), index.clone()),
+        };
+    }
+    place
+}
+
+/// One hidden binder of a signature: the binder, its type as a value, and
+/// its mark.
+pub struct Hidden {
+    /// The binder of the telescope.
+    pub binder: Binder,
+    /// Its type.
+    pub ty: Value,
+}
+
+/// The hidden binders that follow a parameter of a cell type, pushed as
+/// they are made: the twin of its pointee or of the array, then, when no
+/// fact of the parameter list states the content, a value `v` and the
+/// hypothesis that the twin is full of it, `Eq(twin, .Init(v))` or
+/// `Eq(twin, contents(vs))` ("full on entry", `lang.md` 2.10). The parameter
+/// is the last local of the context.
+pub fn parameter_twins(ctx: &mut Ctx, ty: &Value, stated: bool) -> Elab<Vec<Hidden>> {
+    // A library with no `Content` has no twin to give: its cells are never
+    // read in an erased position.
+    let builtins = ctx.cx().signature().builtins();
+    if builtins.content.is_none() || builtins.list.is_none() || builtins.init.is_none() {
+        return Ok(Vec::new());
+    }
+    let (twinned, place) = match pointee_twin(ctx, ty)? {
+        Some(twinned) => {
+            let cell = ctx.cx_mut().store_mut().add_place(Place::Cell(Ix(0)));
+            (twinned, Place::Val(cell))
+        }
+        None => match twinned_content(ctx, ty)? {
+            Some(twinned) => (twinned, Place::Cell(Ix(0))),
+            None => return Ok(Vec::new()),
+        },
+    };
+    let mut made = Vec::new();
+    let twin_ty = twinned.twin_type(ctx)?;
+    let twin_term = ctx.quote(&twin_ty)?;
+    let twin = ctx.push_twin(HIDDEN, twin_ty.clone(), None, place)?;
+    made.push(Hidden {
+        binder: hidden_binder(twin_term, Some(place)),
+        ty: twin_ty.clone(),
+    });
+    if stated {
+        return Ok(made);
+    }
+    let (vals_ty, full) = match &twinned {
+        Twinned::One(elem) => (elem.clone(), None),
+        Twinned::Many(elem) => (list_type(ctx, elem.clone())?, Some(elem.clone())),
+    };
+    let vals_term = ctx.quote(&vals_ty)?;
+    let vals = ctx.push_bound(None, HIDDEN, vals_ty.clone(), Some(Mark::Erased));
+    made.push(Hidden {
+        binder: hidden_binder(vals_term, None),
+        ty: vals_ty,
+    });
+    let right = match (&twinned, full) {
+        (Twinned::Many(_), Some(elem)) => contents(ctx, elem, Value::var(vals))?,
+        (Twinned::One(elem), _) | (Twinned::Many(elem), None) => {
+            init(ctx, elem.clone(), Value::var(vals))?
+        }
+    };
+    let fact = eq(ctx, twin_ty, Value::var(twin), right)?;
+    let fact_term = ctx.quote(&fact)?;
+    ctx.push_bound(None, HIDDEN, fact.clone(), Some(Mark::Erased));
+    made.push(Hidden {
+        binder: hidden_binder(fact_term, None),
+        ty: fact,
+    });
+    Ok(made)
+}
+
+/// An erased binder a call leaves out.
+fn hidden_binder(ty: TermId, twin_of: Option<Place>) -> Binder {
+    Binder {
+        name: HIDDEN,
+        ty,
+        written: Written::Ghost,
+        implicit: true,
+        role: Role::Implicit,
+        key: false,
+        default: None,
+        twin_of,
+    }
+}
+
+/// Binds the rebinds of a statement, in order, around what `body` makes
+/// under them: each one an erased `Let`, a twin when it names a cell.
+pub fn bind_rebinds(
+    ctx: &mut Ctx,
+    rebinds: Vec<Rebind>,
+    origin: Origin,
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    let locals = ctx.locals_len();
+    let mut made = Vec::with_capacity(rebinds.len());
+    for rebind in rebinds {
+        let ty = ctx.quote(&rebind.ty)?;
+        let value = ctx.quote(&rebind.value)?;
+        let twin_of = match &rebind.place {
+            Some(path) => {
+                let id = path.place(ctx)?;
+                let place = ctx
+                    .cx()
+                    .store()
+                    .place(id)
+                    .ok_or(ElabError::Core(CoreError::BadId))?;
+                ctx.push_twin(
+                    rebind.name,
+                    rebind.ty.clone(),
+                    Some(rebind.value.clone()),
+                    place,
+                )?;
+                Some(place)
+            }
+            None => {
+                ctx.push_defined(None, rebind.name, rebind.ty.clone(), rebind.value.clone());
+                None
+            }
+        };
+        made.push((rebind.name, ty, twin_of, value));
+    }
+    let result = body(ctx);
+    ctx.truncate_locals(locals);
+    let mut term = result?;
+    for (name, ty, twin_of, value) in made.into_iter().rev() {
+        let id = ctx.cx_mut().store_mut().add_let(LetData {
+            name,
+            ty,
+            written: Written::Ghost,
+            twin_of,
+            value,
+            body: term,
+        });
+        term = ctx.add(Term::Let(id), origin);
+    }
+    Ok(term)
+}
+
+/// True for a memory operation that evaluation leaves stuck, such as a
+/// runtime read of a cell whose twin is not full.
+pub fn is_memory(value: &Value) -> bool {
+    matches!(value, Value::Rigid(Head::Memory(_), _))
+}
+
+/// The level of the variable a value is, when it is one with no
+/// eliminations: an argument that names a local of the caller.
+pub fn variable_of(ctx: &mut Ctx, value: &Value) -> Elab<Option<Lvl>> {
+    Ok(match ctx.force(value)? {
+        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(level),
+        _ => None,
+    })
+}
+
+/// Fills the twin binders of a callee from the caller: the twin of the cell
+/// of an argument that is a variable of the caller is the caller's twin of
+/// that cell, and when that twin is `.Init(v)` the hidden value that makes
+/// it full on entry is `v` (`lang.md` 2.10). A twin the caller has none of
+/// stays for the unifier.
+pub fn fill_twins(ctx: &mut Ctx, list: &[Binder], metas: &[Value], origin: Origin) -> Elab<()> {
+    let init_id = ctx.cx().signature().builtins().init;
+    for (at, binder) in list.iter().enumerate() {
+        let Some(place) = binder.twin_of else {
+            continue;
+        };
+        let Some(meta) = metas.get(at) else {
+            continue;
+        };
+        if !matches!(ctx.force(meta)?, Value::Flex(..)) {
+            continue;
+        }
+        let (ix, through) = match place {
+            Place::Val(inner) => match ctx.cx().store().place(inner) {
+                Some(Place::Cell(ix)) => (ix, true),
+                _ => continue,
+            },
+            Place::Cell(ix) => (ix, false),
+            _ => continue,
+        };
+        let Some(owner) = at.checked_sub((ix.0 as usize).saturating_add(1)) else {
+            continue;
+        };
+        let Some(arg) = metas.get(owner).cloned() else {
+            continue;
+        };
+        let Some(level) = variable_of(ctx, &arg)? else {
+            continue;
+        };
+        let path = if through {
+            PlacePath::of(level).with(Step::Val)
+        } else {
+            PlacePath::of(level)
+        };
+        let Some(twin) = twin_now(ctx, &path) else {
+            continue;
+        };
+        ctx.unify(origin, meta, &twin)?;
+        let full_on_entry = list
+            .get(at.saturating_add(1))
+            .is_some_and(|next| next.twin_of.is_none() && next.name == HIDDEN);
+        if !full_on_entry {
+            continue;
+        }
+        let Some(vals) = metas.get(at.saturating_add(1)).cloned() else {
+            continue;
+        };
+        let Some((inside, hypothesis)) = full_of(ctx, &twin, init_id)? else {
+            continue;
+        };
+        ctx.unify(origin, &vals, &inside)?;
+        // The caller's own hypothesis that the twin is full proves the
+        // callee's.
+        if let (Some(level), Some(proof)) = (hypothesis, metas.get(at.saturating_add(2))) {
+            ctx.unify(origin, proof, &Value::var(level))?;
+        }
+    }
+    Ok(())
+}
+
+/// The value a twin is full of: `v` of `.Init(v)`, or, for a twin that is a
+/// variable, `v` of a hypothesis in scope that says `Eq(twin, .Init(v))`,
+/// the one a parameter full on entry has, with the level of that hypothesis.
+fn full_of(
+    ctx: &mut Ctx,
+    twin: &Value,
+    init_id: Option<lus_core::ids::CtorId>,
+) -> Elab<Option<(Value, Option<Lvl>)>> {
+    let inside = |value: &Value| match value {
+        Value::Ctor(id, args) if Some(*id) == init_id => match &args[..] {
+            [_, inside] => Some(inside.clone()),
+            _ => None,
+        },
+        _ => None,
+    };
+    let forced = ctx.force(twin)?;
+    if let Some(found) = inside(&forced) {
+        return Ok(Some((found, None)));
+    }
+    let Value::Rigid(Head::Var(level), spine) = &forced else {
+        return Ok(None);
+    };
+    if !spine.is_empty() {
+        return Ok(None);
+    }
+    let eq_id = ctx.cx().signature().builtins().eq;
+    let types: Vec<(Lvl, Value)> = ctx
+        .locals()
+        .iter()
+        .rev()
+        .filter(|local| local.kind.binds())
+        .map(|local| (local.level, local.ty.clone()))
+        .collect();
+    for (at, ty) in types {
+        let Value::TypeCon(id, args) = ctx.force(&ty)? else {
+            continue;
+        };
+        if Some(id) != eq_id {
+            continue;
+        }
+        let (Some(left), Some(right)) = (args.get(1), args.get(2)) else {
+            continue;
+        };
+        if matches!(ctx.force(left)?, Value::Rigid(Head::Var(found), ref spine) if found == *level && spine.is_empty())
+        {
+            let right = ctx.force(right)?;
+            if let Some(found) = inside(&right) {
+                return Ok(Some((found, Some(at))));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// True when a binder type of the list states the content of the cell of
+/// the parameter `sym`: it writes `sym.deref` or `sym[i]` (`lang.md` 2.10).
+pub fn states_the_content(
+    ctx: &Ctx,
+    sym: lus_syntax::intern::Symbol,
+    list: &[lus_syntax::ast::Binder],
+) -> bool {
+    use lus_syntax::ast::{Expr, NodeId};
+    let Some(ast) = ctx.ast() else {
+        return false;
+    };
+    let mut todo: Vec<NodeId> = list.iter().map(|binder| NodeId::Expr(binder.ty)).collect();
+    // The walk is bounded by the size of the tree the parser made.
+    let mut left = 1usize << 20;
+    while let Some(node) = todo.pop() {
+        left = left.saturating_sub(1);
+        if left == 0 {
+            return false;
+        }
+        if let NodeId::Expr(expr) = node
+            && let Expr::Deref(base) | Expr::Index { base, .. } = ast.expr(expr)
+            && let Expr::Name(name) = ast.expr(*base)
+            && name.sym == sym
+        {
+            return true;
+        }
+        todo.extend(ast.children(node));
+    }
+    false
+}

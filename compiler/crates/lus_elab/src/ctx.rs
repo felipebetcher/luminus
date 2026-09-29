@@ -552,6 +552,9 @@ pub struct Ctx<'s> {
     /// Each opened record with the number of locals there were when it was
     /// opened, so that `truncate_locals` drops the ones a scope made.
     opened: Vec<(usize, Opened)>,
+    /// The twins the reads of the statement being elaborated rebind, bound
+    /// after it by the block (`lang.md` 2.10).
+    rebinds: Vec<crate::twins::Rebind>,
     types: BTreeMap<TypeConId, TypeInfo>,
     ctors_by_name: BTreeMap<Symbol, Vec<(TypeConId, CtorId)>>,
     globals: BTreeMap<ItemRef, GlobalId>,
@@ -601,6 +604,7 @@ impl<'s> Ctx<'s> {
             left_out: BTreeMap::new(),
             operators: BTreeMap::new(),
             opened: Vec::new(),
+            rebinds: Vec::new(),
             types: BTreeMap::new(),
             ctors_by_name: BTreeMap::new(),
             globals: BTreeMap::new(),
@@ -1076,6 +1080,46 @@ impl<'s> Ctx<'s> {
         if let Some(local) = self.locals.last_mut() {
             local.anonymous = Some(origin);
         }
+    }
+
+    /// Brings a hidden binder into scope that is the twin of a place: the
+    /// environment knows it as the content of that cell from here on
+    /// (`lang.md` 2.10). The place is read under the binders before it. With
+    /// a value it is a transparent binding, and a rigid variable otherwise.
+    pub fn push_twin(
+        &mut self,
+        name: Name,
+        ty: Value,
+        value: Option<Value>,
+        place: lus_core::term::Place,
+    ) -> Elab<Lvl> {
+        let env_before = self.env.clone();
+        let place = lus_core::eval::place_value(&self.cx, &env_before, place, 0)?;
+        let level = match value.clone() {
+            Some(value) => self.push_defined(None, name, ty, value),
+            None => self.push_bound(None, name, ty, Some(Mark::Erased)),
+        };
+        let content = value.unwrap_or_else(|| Value::var(level));
+        self.env = env_before.push_twin(content, place);
+        Ok(level)
+    }
+
+    /// Notes a twin that the statement being elaborated rebinds after it.
+    pub fn note_rebind(&mut self, rebind: crate::twins::Rebind) {
+        self.rebinds.push(rebind);
+    }
+
+    /// The twins noted since `from`, taken out.
+    pub fn take_rebinds(&mut self, from: usize) -> Vec<crate::twins::Rebind> {
+        if from >= self.rebinds.len() {
+            return Vec::new();
+        }
+        self.rebinds.split_off(from)
+    }
+
+    /// How many twins are noted: where a statement starts noting its own.
+    pub fn rebinds_len(&self) -> usize {
+        self.rebinds.len()
     }
 
     /// Leaves a scope: every local past `len` goes away, and so does every
