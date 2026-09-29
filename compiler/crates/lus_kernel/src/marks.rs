@@ -27,6 +27,7 @@ use lus_core::ids::{
 };
 use lus_core::term::{Binder, FixKind, PiClass, Place, Range, Term};
 
+use crate::cells::{self, Held};
 use crate::class::{self, open_binders};
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
 use crate::matching::{self, Fit};
@@ -893,7 +894,18 @@ impl<'k, 'a> Walk<'k, 'a> {
             // after a read through it, and a writer is used through its
             // paths any number of times (`lang.md` 2.10, 4.6). A write uses
             // its value. Which cell holds what is the content's rule.
-            Term::Lend(_, cell) | Term::Read(cell) => Ok(self.name_cell(scope, cell, at)),
+            Term::Lend(_, cell) => Ok(self.name_cell(scope, cell, at)),
+            // A local that is no array has no twin to say what its cell
+            // holds, so a read of it, or of a field of it, is a use of that
+            // path at the class of its content: reading a `1` value out
+            // copies it (`lang.md` 2.10).
+            Term::Read(cell) => match self.local_path(scope, cell, at)? {
+                Some((lvl, path)) => {
+                    let counts = self.use_path(scope, lvl, &path, Count::at(scale), at)?;
+                    Ok(Flow::of(counts))
+                }
+                None => Ok(self.name_cell(scope, cell, at)),
+            },
             Term::Write(cell, value) => {
                 let named = self.name_cell(scope, cell, at);
                 let written = self.count(scope, value, scale)?;
@@ -1548,6 +1560,43 @@ impl<'k, 'a> Walk<'k, 'a> {
             }
             Place::Abstract(_) | Place::Term(_) | Place::Static => None,
         }
+    }
+
+    /// The variable and the fields of a place that is a path of a local
+    /// with no twin: a variable under projections, whose cell holds no
+    /// array. A place with a `.deref` or an index step, or of an array,
+    /// is `None`: its content has a twin.
+    fn local_path(
+        &mut self,
+        scope: &Scope,
+        cell: PlaceId,
+        at: Origin,
+    ) -> Result<Option<(Lvl, Vec<u32>)>, Refusal> {
+        let store = self.kernel.store;
+        let mut fields = Vec::new();
+        let mut current = cell;
+        let lvl = loop {
+            match store.place(current) {
+                Some(Place::Proj(inner, field, _)) => {
+                    fields.push(field);
+                    current = inner;
+                }
+                Some(Place::Cell(ix)) => match scope.level(ix) {
+                    Some(lvl) => break lvl,
+                    None => return Err(self.refuse(at, Why::Malformed)),
+                },
+                _ => return Ok(None),
+            }
+        };
+        fields.reverse();
+        let Held::Cell(ty) = cells::check_place(self.kernel, &scope.typing, cell, at)? else {
+            return Ok(None);
+        };
+        let ty = whnf(self.kernel, &ty)?;
+        if matches!(ty.kind(), ValueKind::Array(..)) {
+            return Ok(None);
+        }
+        Ok(Some((lvl, fields)))
     }
 
     /// The uses of a runtime mention of a cell: the variable that heads it

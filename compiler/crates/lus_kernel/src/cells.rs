@@ -9,11 +9,13 @@
 //! type of the variable that holds the lend and never by its value.
 
 use lus_core::ids::{Origin, PlaceId, TermId};
+use std::rc::Rc;
+
 use lus_core::term::{LendKind, Place, SortClass, Term, Written};
 
 use crate::class::{self, Class4};
 use crate::conv::conv;
-use crate::eval::{binder_type, binders, enter, eval, eval_place, eval_place_node, leave};
+use crate::eval::{binder_type, binders, enter, eval, eval_place_node, leave};
 use crate::eval::{fresh, whnf};
 use crate::typing::{Closedness, Context, Local, check, is_type, type_of};
 use crate::value::{Elim, Env, MemoryHead, PlaceValue, Value, ValueKind, same_index};
@@ -47,6 +49,14 @@ fn nat_type(kernel: &Kernel, at: Origin) -> Result<Value, Refusal> {
     }
 }
 
+/// Whether a place is checked for an operation that runs on its cell (a
+/// read, a write, a lend, a twin), or only named in a type or in the content.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Use {
+    Runs,
+    Named,
+}
+
 /// The place `id`, checked in `cx`: every part is well typed, and it says
 /// what the place stands for.
 pub(crate) fn check_place(
@@ -55,37 +65,61 @@ pub(crate) fn check_place(
     id: PlaceId,
     at: Origin,
 ) -> Result<Held, Refusal> {
+    Ok(place_of(kernel, cx, id, Use::Named, at)?.0)
+}
+
+/// The place `id`, checked in `cx` for `usage`, with the cell it names as the
+/// twin map keys it.
+fn place_of(
+    kernel: &mut Kernel,
+    cx: &Context,
+    id: PlaceId,
+    usage: Use,
+    at: Origin,
+) -> Result<(Held, PlaceValue), Refusal> {
     let Some(node) = kernel.store.place(id) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    check_place_node(kernel, cx, node, at)
+    place_node(kernel, cx, node, usage, at)
 }
 
-/// The place `node`, checked in `cx`, as [`check_place`] checks one of the
-/// store.
-pub(crate) fn check_place_node(
+/// The place `node`, checked in `cx` for `usage`, as [`place_of`] checks one
+/// of the store.
+fn place_node(
     kernel: &mut Kernel,
     cx: &Context,
     node: Place,
+    usage: Use,
     at: Origin,
-) -> Result<Held, Refusal> {
+) -> Result<(Held, PlaceValue), Refusal> {
     enter(kernel, at)?;
-    let found = check_place_step(kernel, cx, node, at);
+    let found = place_step(kernel, cx, node, usage, at);
     leave(kernel);
     found
 }
 
-fn check_place_step(
+/// One step of a place. The key of a `.deref` of a lend is the cell its type
+/// names, read after `whnf`; that of a `.deref` of a pointer is the pointee.
+/// A cell's type is what its twin holds when it has one, since a write may
+/// change the type of a cell; without a twin it is the declared type
+/// (`lang.md` 2.10, 4.6).
+fn place_step(
     kernel: &mut Kernel,
     cx: &Context,
     node: Place,
+    usage: Use,
     at: Origin,
-) -> Result<Held, Refusal> {
+) -> Result<(Held, PlaceValue), Refusal> {
     match node {
-        Place::Cell(ix) => match cx.at_index(ix) {
-            Some(local) => Ok(Held::Cell(local.ty.clone())),
-            None => Err(kernel.refuse(at, Why::Malformed)),
-        },
+        Place::Cell(ix) => {
+            let Some(local) = cx.at_index(ix) else {
+                return Err(kernel.refuse(at, Why::Malformed));
+            };
+            let declared = local.ty.clone();
+            let key = eval_place_node(kernel, cx.env(), node, at)?;
+            let ty = follow(kernel, cx, &key, declared, at)?;
+            Ok((Held::Cell(ty), key))
+        }
         Place::Abstract(ix) => {
             let Some(local) = cx.at_index(ix) else {
                 return Err(kernel.refuse(at, Why::Malformed));
@@ -95,31 +129,48 @@ fn check_place_step(
             if !conv(kernel, cx.depth(), &ty, &expected)? {
                 return Err(kernel.refuse(at, Why::Mismatch));
             }
-            Ok(Held::Named)
+            let key = eval_place_node(kernel, cx.env(), node, at)?;
+            Ok((Held::Named, key))
         }
         Place::Val(inner) => {
-            let Held::Cell(ty) = check_place(kernel, cx, inner, at)? else {
+            let (Held::Cell(ty), base) = place_of(kernel, cx, inner, usage, at)? else {
                 return Err(kernel.refuse(at, Why::Cell));
             };
-            Ok(Held::Cell(pointee(kernel, &ty, at)?))
+            let lent = whnf(kernel, &ty)?;
+            let key = match lent.kind() {
+                ValueKind::Ref(_, named) | ValueKind::Mut(_, named) => cx.env().resolve(named),
+                _ => cx.env().resolve(&PlaceValue::Val(Rc::new(base))),
+            };
+            let declared = pointee(kernel, &ty, at)?;
+            let held = follow(kernel, cx, &key, declared, at)?;
+            Ok((Held::Cell(held), key))
         }
         Place::Proj(inner, field, _) => {
-            let Held::Cell(ty) = check_place(kernel, cx, inner, at)? else {
+            let (Held::Cell(ty), base) = place_of(kernel, cx, inner, usage, at)? else {
                 return Err(kernel.refuse(at, Why::Cell));
             };
-            let base = eval_place(kernel, cx.env(), inner, at)?;
-            Ok(Held::Cell(field_type(kernel, &ty, &base, field, at)?))
+            let declared = field_type(kernel, &ty, &base, field, at)?;
+            let key = PlaceValue::Proj(Rc::new(base), field);
+            let held = follow(kernel, cx, &key, declared, at)?;
+            Ok((Held::Cell(held), key))
         }
         Place::Index(inner, index) => {
-            let Held::Cell(ty) = check_place(kernel, cx, inner, at)? else {
+            let (Held::Cell(ty), base) = place_of(kernel, cx, inner, usage, at)? else {
                 return Err(kernel.refuse(at, Why::Cell));
             };
             let nat = nat_type(kernel, at)?;
             check(kernel, &cx.erased(), index, &nat)?;
-            match whnf(kernel, &ty)?.kind() {
-                ValueKind::Array(elem, _) => Ok(Held::Cell(elem.clone())),
-                _ => Err(kernel.refuse(at, Why::Mismatch)),
+            let number = eval(kernel, cx.env(), index)?;
+            let array = whnf(kernel, &ty)?;
+            let ValueKind::Array(elem, len) = array.kind() else {
+                return Err(kernel.refuse(at, Why::Mismatch));
+            };
+            if usage == Use::Runs {
+                in_bounds(kernel, cx, &number, len, at)?;
             }
+            let key = PlaceValue::Index(Rc::new(base), number);
+            let held = follow(kernel, cx, &key, elem.clone(), at)?;
+            Ok((Held::Cell(held), key))
         }
         Place::Term(term) => {
             let ty = type_of(kernel, &cx.erased(), term)?;
@@ -127,9 +178,84 @@ fn check_place_step(
             if !conv(kernel, cx.depth(), &ty, &expected)? {
                 return Err(kernel.refuse(at, Why::Mismatch));
             }
-            Ok(Held::Named)
+            let key = eval_place_node(kernel, cx.env(), node, at)?;
+            Ok((Held::Named, key))
         }
-        Place::Static => Ok(Held::Static),
+        Place::Static => Ok((Held::Static, PlaceValue::Static)),
+    }
+}
+
+/// The type of the cell at `key`: what its twin holds when a twin of it is
+/// in scope, and `declared` otherwise. A twin holds `Content(U)`, or
+/// `List(Content(U))` for an array, whose length stays the declared one
+/// (`lang.md` 2.10, 4.6).
+fn follow(
+    kernel: &mut Kernel,
+    cx: &Context,
+    key: &PlaceValue,
+    declared: Value,
+    at: Origin,
+) -> Result<Value, Refusal> {
+    let Some((lvl, _)) = cx.env().twin_at(key) else {
+        return Ok(declared);
+    };
+    let Some(local) = cx.at_level(lvl) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let twin = local.ty.clone();
+    let builtins = *kernel.signature.builtins();
+    let twin = whnf(kernel, &twin)?;
+    let content_of = |kernel: &mut Kernel, value: &Value| -> Result<Option<Value>, Refusal> {
+        let value = whnf(kernel, value)?;
+        Ok(match value.kind() {
+            ValueKind::TypeCon(id, args) if Some(*id) == builtins.content => args.first().cloned(),
+            _ => None,
+        })
+    };
+    let array = whnf(kernel, &declared)?;
+    if let ValueKind::Array(_, len) = array.kind() {
+        if let ValueKind::TypeCon(id, args) = twin.kind()
+            && Some(*id) == builtins.list
+            && let Some(one) = args.first()
+            && let Some(elem) = content_of(kernel, one)?
+        {
+            return Ok(Value::new(ValueKind::Array(elem, len.clone())));
+        }
+        return Ok(declared);
+    }
+    Ok(content_of(kernel, &twin)?.unwrap_or(declared))
+}
+
+/// An index step that runs stays inside its array: the index and the length
+/// are two numbers in order, or a proof of `Lt(i, n)` is in scope (`lang.md`
+/// 2.10, 3.1).
+fn in_bounds(
+    kernel: &mut Kernel,
+    cx: &Context,
+    index: &Value,
+    len: &Value,
+    at: Origin,
+) -> Result<(), Refusal> {
+    let number = whnf(kernel, index)?;
+    let length = whnf(kernel, len)?;
+    if let (ValueKind::Nat(i), ValueKind::Nat(n)) = (number.kind(), length.kind()) {
+        return if i < n {
+            Ok(())
+        } else {
+            Err(kernel.refuse(at, Why::Cell))
+        };
+    }
+    let Some(lt) = kernel.signature.builtins().lt else {
+        return Err(kernel.refuse(at, Why::Cell));
+    };
+    let fact = Value::new(ValueKind::Global(
+        lt,
+        vec![Elim::App(vec![index.clone(), len.clone()])],
+    ));
+    if has_proof(kernel, cx, &fact)? {
+        Ok(())
+    } else {
+        Err(kernel.refuse(at, Why::Cell))
     }
 }
 
@@ -285,24 +411,23 @@ pub(crate) fn lend_value_type(
     cell: PlaceId,
     at: Origin,
 ) -> Result<Value, Refusal> {
-    let Held::Cell(held) = check_place(kernel, cx, cell, at)? else {
+    let (Held::Cell(held), named) = place_of(kernel, cx, cell, Use::Runs, at)? else {
         return Err(kernel.refuse(at, Why::Cell));
     };
-    let named = eval_place(kernel, cx.env(), cell, at)?;
     Ok(Value::new(match kind {
         LendKind::Ref => ValueKind::Ref(held, named),
         LendKind::Mut => ValueKind::Mut(held, named),
     }))
 }
 
-/// The type of a read of `cell`: what the cell holds.
+/// The type of a read of `cell`: what the cell holds now (`lang.md` 2.10).
 pub(crate) fn read_type(
     kernel: &mut Kernel,
     cx: &Context,
     cell: PlaceId,
     at: Origin,
 ) -> Result<Value, Refusal> {
-    match check_place(kernel, cx, cell, at)? {
+    match place_of(kernel, cx, cell, Use::Runs, at)?.0 {
         Held::Cell(held) => Ok(held),
         Held::Named | Held::Static => Err(kernel.refuse(at, Why::Cell)),
     }
@@ -318,7 +443,7 @@ pub(crate) fn write_type(
     value: TermId,
     at: Origin,
 ) -> Result<Value, Refusal> {
-    let Held::Cell(held) = check_place(kernel, cx, cell, at)? else {
+    let (Held::Cell(held), _) = place_of(kernel, cx, cell, Use::Runs, at)? else {
         return Err(kernel.refuse(at, Why::Cell));
     };
     let given = type_of(kernel, cx, value)?;
@@ -333,17 +458,18 @@ pub(crate) fn write_type(
 }
 
 /// The type of `Val(pointer)`: the content of the cell the pointer or the
-/// lend in `pointer` points to (`lang.md` 2.10).
+/// lend in `pointer` points to, of the type that cell holds now (`lang.md`
+/// 2.10).
 pub(crate) fn val_type(
     kernel: &mut Kernel,
     cx: &Context,
     pointer: PlaceId,
     at: Origin,
 ) -> Result<Value, Refusal> {
-    let Held::Cell(ty) = check_place(kernel, &cx.erased(), pointer, at)? else {
+    let place = Place::Val(pointer);
+    let (Held::Cell(held), _) = place_node(kernel, &cx.erased(), place, Use::Named, at)? else {
         return Err(kernel.refuse(at, Why::Cell));
     };
-    let held = pointee(kernel, &ty, at)?;
     content_type(kernel, &held, at)
 }
 
@@ -413,17 +539,35 @@ pub(crate) fn push_binder(
     twin_of: Option<Place>,
     at: Origin,
 ) -> Result<Context, Refusal> {
+    let local = lend_noted(kernel, local)?;
     let Some(place) = twin_of else {
         return Ok(cx.push_as(local, closedness));
     };
-    let Held::Cell(held) = check_place_node(kernel, &cx.erased(), place, at)? else {
+    let (Held::Cell(held), key) = place_node(kernel, &cx.erased(), place, Use::Runs, at)? else {
         return Err(kernel.refuse(at, Why::Cell));
     };
+    // Static data is no cell: nothing writes it, so it has no twin
+    // (`lang.md` 4.6).
+    if matches!(key.root(), PlaceValue::Static) {
+        return Err(kernel.refuse(at, Why::Cell));
+    }
     twin_layout(kernel, cx, &held, &local.ty, at)?;
-    let key = eval_place_node(kernel, cx.env(), place, at)?;
-    let key = cx.env().resolve(&key);
     check_twin_key(kernel, cx, &key, at)?;
     Ok(cx.push_twin_as(local, key, closedness))
+}
+
+/// The local with its type in weak head normal form when that form is a
+/// lend, so that the environment notes the cell the lend names and `.deref`
+/// of the local finds it (`lang.md` 4.6).
+fn lend_noted(kernel: &mut Kernel, mut local: Local) -> Result<Local, Refusal> {
+    if matches!(local.ty.kind(), ValueKind::Ref(..) | ValueKind::Mut(..)) {
+        return Ok(local);
+    }
+    let ty = whnf(kernel, &local.ty)?;
+    if matches!(ty.kind(), ValueKind::Ref(..) | ValueKind::Mut(..)) {
+        local.ty = ty;
+    }
+    Ok(local)
 }
 
 /// A twin holds `Content(U)`, or `List(Content(U))` for an array, and `U` has
@@ -464,24 +608,24 @@ fn twin_layout(
 }
 
 /// Twins of the cells of one array sit side by side in the twin map, so a
-/// twin keyed by an index is made only where its index is decided apart from
-/// the index of every other such twin: two closed numbers that differ, or a
-/// proof in scope of `Not(Eq(Nat, i, j))` (`lang.md` 2.10, 3.1).
+/// twin whose key has an index step is made only where that index is
+/// decided apart from the index of every step on the same array in the key
+/// of another twin: two closed numbers that differ, or a proof in scope of
+/// `Not(Eq(Nat, i, j))` (`lang.md` 2.10, 3.1).
 fn check_twin_key(
     kernel: &mut Kernel,
     cx: &Context,
     key: &PlaceValue,
     at: Origin,
 ) -> Result<(), Refusal> {
-    let PlaceValue::Index(array, index) = key else {
-        return Ok(());
-    };
-    for other in cx.env().index_twins(array) {
-        if same_index(index, &other) {
-            continue;
-        }
-        if !decided_apart(kernel, cx, index, &other)? {
-            return Err(kernel.refuse(at, Why::Cell));
+    for (array, index) in key.index_steps() {
+        for other in cx.env().index_twins(&array) {
+            if same_index(&index, &other) {
+                continue;
+            }
+            if !decided_apart(kernel, cx, &index, &other)? {
+                return Err(kernel.refuse(at, Why::Cell));
+            }
         }
     }
     Ok(())
@@ -607,8 +751,9 @@ fn layout_step(
             if one != other {
                 return Ok(false);
             }
-            // Only the parameters that are types decide the layout: the
-            // other parameters and every index are erased.
+            // Only the parameters that are types, or families of types,
+            // decide the layout: the other parameters and every index are
+            // erased.
             let Some(decl) = kernel.signature.type_con(*one) else {
                 return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
             };
@@ -620,7 +765,7 @@ fn layout_step(
                 let (Some(x), Some(y)) = (a.get(at), b.get(at)) else {
                     return Ok(false);
                 };
-                let is_type = matches!(store.term(binder.ty), Some(Term::Sort(..)));
+                let is_type = ends_in_sort(kernel, binder.ty);
                 if is_type && !layout(kernel, cx, x, y, behind_ptr)? {
                     return Ok(false);
                 }
@@ -628,19 +773,27 @@ fn layout_step(
             Ok(true)
         }
         (ValueKind::TupleTy(one, _), ValueKind::TupleTy(other, _)) => {
+            // An erased field has no layout, so the fields that stay are
+            // compared once the erased ones are removed on each side. A
+            // binder stands for the same variable on both sides only where
+            // it has the same position in both.
             let first = binders(kernel, one, Origin::CHECKER)?;
             let second = binders(kernel, other, Origin::CHECKER)?;
-            if first.len() != second.len() {
+            let kept = |list: &[lus_core::term::Binder]| -> Vec<(usize, lus_core::term::Binder)> {
+                list.iter()
+                    .enumerate()
+                    .filter(|(_, binder)| binder.written != Written::Ghost)
+                    .map(|(at, binder)| (at, *binder))
+                    .collect()
+            };
+            let (left_kept, right_kept) = (kept(&first), kept(&second));
+            if left_kept.len() != right_kept.len() {
                 return Ok(false);
             }
-            let vars = fresh(cx.depth(), first.len());
-            for (at, (x, y)) in first.iter().zip(&second).enumerate() {
-                if x.written == Written::Ghost && y.written == Written::Ghost {
-                    continue;
-                }
-                let before = vars.get(..at).unwrap_or(&[]);
-                let a = binder_type(kernel, one, x, before)?;
-                let b = binder_type(kernel, other, y, before)?;
+            let vars = fresh(cx.depth(), first.len().max(second.len()));
+            for ((at_x, x), (at_y, y)) in left_kept.iter().zip(&right_kept) {
+                let a = binder_type(kernel, one, x, vars.get(..*at_x).unwrap_or(&[]))?;
+                let b = binder_type(kernel, other, y, vars.get(..*at_y).unwrap_or(&[]))?;
                 if !layout(kernel, cx, &a, &b, behind_ptr)? {
                     return Ok(false);
                 }
@@ -650,6 +803,23 @@ fn layout_step(
         (ValueKind::Sort(..), ValueKind::Sort(..)) => Ok(true),
         _ => conv(kernel, cx.depth(), &left, &right),
     }
+}
+
+/// True when the type `ty` is a sort once its parameters are taken: a type,
+/// or a family of types such as `function (Nat) -> Type`.
+fn ends_in_sort(kernel: &Kernel, ty: TermId) -> bool {
+    let store = kernel.store;
+    let mut current = ty;
+    // A chain of function types is as long as the store is deep; the bound
+    // keeps a malformed store from looping.
+    for _ in 0..1024 {
+        match store.term(current) {
+            Some(Term::Sort(..)) => return true,
+            Some(Term::Pi(_, body, _)) => current = body,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// True when two array lengths are decided equal: they convert, or a proof of

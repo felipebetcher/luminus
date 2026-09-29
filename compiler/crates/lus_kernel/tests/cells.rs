@@ -308,13 +308,83 @@ fn a_newer_twin_of_a_prefix_hides_an_older_twin_of_a_cell_under_it() {
     assert!(env.twin(&cell_one).is_none());
     // The whole array's own twin is found.
     assert!(env.twin(&array).is_some());
-    // An older twin of the whole is not hidden by a newer one of a cell
-    // under it, which is no twin of the whole.
+}
+
+#[test]
+fn a_newer_twin_of_a_cell_under_a_place_hides_the_older_twin_of_the_place() {
+    // The twin of the whole array is stale for cell 1 once cell 1 has a
+    // newer twin of its own, so a lookup of the whole finds nothing.
+    let array = deref(cell(0));
+    let cell_one = index(array.clone(), number(1));
     let env = Env::new()
         .push(number(0))
         .push_twin(number(22), array.clone())
         .push_twin(number(11), cell_one.clone());
-    assert!(env.twin(&array).is_some());
+    assert!(env.twin(&array).is_none());
+    assert!(env.twin(&cell_one).is_some());
+    // A cell of the array that no newer twin covers is still under the
+    // whole's twin, which ends its search: it has no twin of its own.
+    assert!(env.twin(&index(array, number(2))).is_none());
+}
+
+#[test]
+fn a_newer_twin_keyed_at_a_stuck_place_hides_every_older_twin() {
+    // A place that a stuck `match` computes may be any cell in scope, so
+    // the older twin of `p.deref` may be stale after it.
+    let pointee = deref(cell(0));
+    let computed = PlaceValue::Term(Value::var(Lvl(1)));
+    let env = Env::new()
+        .push(number(0))
+        .push(number(1))
+        .push_twin(number(11), pointee.clone());
+    assert!(env.twin(&pointee).is_some());
+    let env = env.push_twin(number(22), computed.clone());
+    assert!(env.twin(&pointee).is_none());
+    assert!(env.twin(&computed).is_some());
+}
+
+#[test]
+fn static_data_is_never_the_same_cell() {
+    assert!(!PlaceValue::Static.same_cell(&PlaceValue::Static));
+    let env = Env::new().push_twin(number(1), PlaceValue::Static);
+    assert!(env.twin(&PlaceValue::Static).is_none());
+}
+
+#[test]
+fn an_index_step_anywhere_in_a_key_is_counted_with_its_array() {
+    // `buf.deref[i].deref` has an index step on `buf.deref`, deep in the key.
+    let array = deref(cell(0));
+    let at_i = Value::var(Lvl(1));
+    let under = deref(index(array.clone(), at_i));
+    let env = Env::new()
+        .push(number(0))
+        .push(number(1))
+        .push_twin(number(11), under);
+    assert_eq!(env.index_twins(&array).len(), 1);
+}
+
+#[test]
+fn the_index_twins_stop_at_a_newer_twin_of_the_array_or_of_a_prefix() {
+    let array = deref(cell(0));
+    let env = Env::new()
+        .push(number(0))
+        .push_twin(number(11), index(array.clone(), number(1)));
+    assert_eq!(env.index_twins(&array).len(), 1);
+    let whole = env.push_twin(number(22), array.clone());
+    assert!(whole.index_twins(&array).is_empty());
+    let prefix = env.push_twin(number(33), cell(0));
+    assert!(prefix.index_twins(&array).is_empty());
+}
+
+#[test]
+fn a_lend_in_a_field_of_a_tuple_names_its_cell() {
+    // `s = (ref x)`: `s.0.deref` is `x`.
+    let lend = Value::new(ValueKind::Lent(LendKind::Ref, cell(0)));
+    let env = Env::new()
+        .push(number(0))
+        .push(Value::new(ValueKind::Tuple(vec![lend])));
+    let through = deref(PlaceValue::Proj(Rc::new(cell(1)), 0));
+    assert!(env.resolve(&through).same_cell(&cell(0)));
 }
 
 #[test]
@@ -470,6 +540,63 @@ fn sized(w: &mut World) -> TypeConId {
     let item = w.fx.many("item", item_ty);
     let _ = w.fx.b.declare_ctor(sized, "sized", &[item], &[]);
     sized
+}
+
+/// `Boxed = type (F: function (Nat) -> Type) { boxed; }`: a type whose
+/// parameter is a family of types.
+fn boxed(w: &mut World) -> TypeConId {
+    let nat = w.fx.nat_ty();
+    let n = w.fx.many("n", nat);
+    let sort = w.fx.sort();
+    let family = w.fx.b.pi(&[n], sort);
+    let f = w.fx.erased("F", family);
+    let boxed = w.fx.b.declare_type("Boxed", &[f], &[]);
+    let _ = w.fx.b.declare_ctor(boxed, "boxed", &[], &[]);
+    boxed
+}
+
+/// `function (n: Nat) -> <body>`, a family of types.
+fn family(w: &mut World, word: bool) -> TermId {
+    let nat = w.fx.nat_ty();
+    let n = w.fx.many("n", nat);
+    let body = if word { w.word() } else { w.fx.nat_ty() };
+    w.fx.b.lam(&[n], body)
+}
+
+#[test]
+fn a_family_of_types_as_a_parameter_decides_the_layout() {
+    let mut w = World::new();
+    let boxed = boxed(&mut w);
+    let words = family(&mut w, true);
+    let left = w.fx.type_app(boxed, &[words]);
+    let words = family(&mut w, true);
+    let same = w.fx.type_app(boxed, &[words]);
+    assert!(layout(&w, &[], left, same));
+    let numbers = family(&mut w, false);
+    let other = w.fx.type_app(boxed, &[numbers]);
+    assert!(!layout(&w, &[], left, other));
+}
+
+#[test]
+fn erased_fields_are_removed_before_the_fields_are_compared() {
+    let mut w = World::new();
+    // (a: 0 u64, b: u64) against (a: u64, b: u64): one word against two.
+    let word = w.word();
+    let a = w.fx.erased("a", word);
+    let word = w.word();
+    let b = w.fx.many("b", word);
+    let small = w.fx.b.tuple_ty(&[a, b]);
+    let word = w.word();
+    let a = w.fx.many("a", word);
+    let word = w.word();
+    let b = w.fx.many("b", word);
+    let big = w.fx.b.tuple_ty(&[a, b]);
+    assert!(!layout(&w, &[], small, big));
+    // (a: 0 u64, b: u64) against (b: u64): one word each.
+    let word = w.word();
+    let b = w.fx.many("b", word);
+    let one = w.fx.b.tuple_ty(&[b]);
+    assert!(layout(&w, &[], small, one));
 }
 
 #[test]

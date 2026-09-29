@@ -707,11 +707,18 @@ fn apart_indices(with_proof: bool) -> Case {
     let i = m.fx.erased("i", nat);
     let nat = m.nat();
     let j = m.fx.erased("j", nat);
-    let mut params = vec![buf, i, j];
-    let mut names = vec!["buf", "i", "j"];
+    // Both indices are in bounds (`lang.md` 2.10).
+    let (at_i, four) = (m.fx.var(1), m.fx.lit(4));
+    let i_in = m.fx.lt_of(at_i, four);
+    let ib = m.fx.erased("ib", i_in);
+    let (at_j, four) = (m.fx.var(1), m.fx.lit(4));
+    let j_in = m.fx.lt_of(at_j, four);
+    let jb = m.fx.erased("jb", j_in);
+    let mut params = vec![buf, i, j, ib, jb];
+    let mut names = vec!["buf", "i", "j", "ib", "jb"];
     if with_proof {
         let nat = m.nat();
-        let (at_i, at_j) = (m.fx.var(1), m.fx.var(0));
+        let (at_i, at_j) = (m.fx.var(3), m.fx.var(2));
         let same = m.fx.eq_of(nat, at_i, at_j);
         let apart = m.not_of(same);
         params.push(m.fx.erased("ne", apart));

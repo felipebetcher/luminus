@@ -307,21 +307,22 @@ impl Env {
 
     /// The same place, with every `Val` of a variable that holds a lend
     /// replaced by the cell the lend names: by the type of the variable when
-    /// it says one, and by the value of the variable when that is a lend
-    /// (`lang.md` 2.10, 4.6). A place that names its own cell is unchanged.
+    /// it says one, and by the value of the variable, or of a field of a
+    /// tuple it holds, when that is a lend (`lang.md` 2.10, 4.6). A place that names its own cell is unchanged.
     pub fn resolve(&self, place: &PlaceValue) -> PlaceValue {
         match place {
             PlaceValue::Val(inner) => {
                 let inner = self.resolve(inner);
                 if let PlaceValue::Cell(lvl) = &inner
                     && let Some(cell) = self.node_at(*lvl)
+                    && let Some(named) = &cell.lends
                 {
-                    if let Some(named) = &cell.lends {
-                        return (**named).clone();
-                    }
-                    if let ValueKind::Lent(_, target) = cell.value.kind() {
-                        return self.resolve(target);
-                    }
+                    return (**named).clone();
+                }
+                if let Some(held) = self.value_at(&inner)
+                    && let ValueKind::Lent(_, target) = held.kind()
+                {
+                    return self.resolve(target);
                 }
                 PlaceValue::Val(Rc::new(inner))
             }
@@ -335,21 +336,43 @@ impl Env {
         }
     }
 
+    /// The value held at a path of a local: the local's value, or a field of
+    /// a tuple it holds. `None` for any other place, or a field of a value
+    /// that is no tuple yet.
+    fn value_at(&self, place: &PlaceValue) -> Option<Value> {
+        match place {
+            PlaceValue::Cell(lvl) => self.node_at(*lvl).map(|cell| cell.value.clone()),
+            PlaceValue::Proj(inner, field) => match self.value_at(inner)?.kind() {
+                ValueKind::Tuple(fields) => fields.get(*field as usize).cloned(),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// The innermost twin of the cell at `place`: the value its content is
     /// bound to, or `None` when no variable is a twin of it. Every operation
     /// on a cell binds a new twin after it, so the innermost is the content
-    /// now. A newer twin of a place the cell lies under ends the search with
-    /// `None`: the write changed what the cells under it are, so a twin bound
-    /// before it says nothing (`lang.md` 2.10).
+    /// now (`lang.md` 2.10).
     pub fn twin(&self, place: &PlaceValue) -> Option<Value> {
+        self.twin_at(place).map(|(_, value)| value)
+    }
+
+    /// The level of the innermost twin of the cell at `place`, and its value,
+    /// as [`Env::twin`] finds it. A newer twin of a place the cell lies under,
+    /// or of a cell under it, ends the search with `None`: the write changed
+    /// what the cells under it are, or a part of this cell, so a twin bound
+    /// before it says nothing. So does a newer twin keyed at a place a stuck
+    /// `match` computes, which may be any cell in scope (`lang.md` 2.10).
+    pub fn twin_at(&self, place: &PlaceValue) -> Option<(Lvl, Value)> {
         let place = self.resolve(place);
         let mut at = self.0.as_deref();
         while let Some(cell) = at {
             if let Some(of) = &cell.twin_of {
                 if of.same_cell(&place) {
-                    return Some(cell.value.clone());
+                    return Some((Lvl(cell.len.saturating_sub(1)), cell.value.clone()));
                 }
-                if place.is_under(of) {
+                if place.is_under(of) || of.is_under(&place) || of.names_any_cell() {
                     return None;
                 }
             }
@@ -358,17 +381,19 @@ impl Env {
         None
     }
 
-    /// The indices of the twins of index cells of the array at `array` that
-    /// are in scope, newest first.
+    /// The indices of every `Index` step on the array at `array` in the keys
+    /// of the twins in scope, newest first. The search stops at a twin of the
+    /// array or of a place it lies under, and at a twin keyed at a place a
+    /// stuck `match` computes: a twin bound before it is no longer found.
     pub fn index_twins(&self, array: &PlaceValue) -> Vec<Value> {
         let mut out = Vec::new();
         let mut at = self.0.as_deref();
         while let Some(cell) = at {
-            if let Some(of) = &cell.twin_of
-                && let PlaceValue::Index(inner, index) = &**of
-                && inner.same_cell(array)
-            {
-                out.push(index.clone());
+            if let Some(of) = &cell.twin_of {
+                if of.same_cell(array) || array.is_under(of) || of.names_any_cell() {
+                    break;
+                }
+                out.extend(of.indices_on(array));
             }
             at = cell.rest.0.as_deref();
         }
@@ -455,7 +480,8 @@ impl PlaceValue {
             (PlaceValue::Index(one, first), PlaceValue::Index(two, second)) => {
                 one.same_cell(two) && same_index(first, second)
             }
-            (PlaceValue::Static, PlaceValue::Static) => true,
+            // Static data is no cell: nothing writes it, and two places
+            // of it are never known to be one (`lang.md` 4.6).
             _ => false,
         }
     }
@@ -482,6 +508,71 @@ impl PlaceValue {
 }
 
 impl PlaceValue {
+    /// The index of every `Index` step of this place that is on the array at
+    /// `array`, outermost first.
+    pub fn indices_on(&self, array: &PlaceValue) -> Vec<Value> {
+        let mut out = Vec::new();
+        let mut current = self;
+        loop {
+            current = match current {
+                PlaceValue::Val(inner) | PlaceValue::Proj(inner, _) => inner,
+                PlaceValue::Index(inner, index) => {
+                    if inner.same_cell(array) {
+                        out.push(index.clone());
+                    }
+                    inner
+                }
+                PlaceValue::Cell(_)
+                | PlaceValue::Abstract(_)
+                | PlaceValue::Term(_)
+                | PlaceValue::Static => break,
+            };
+        }
+        out.reverse();
+        out
+    }
+
+    /// Every `Index` step of this place, as the array it is on and the index.
+    pub fn index_steps(&self) -> Vec<(PlaceValue, Value)> {
+        let mut out = Vec::new();
+        let mut current = self;
+        loop {
+            current = match current {
+                PlaceValue::Val(inner) | PlaceValue::Proj(inner, _) => inner,
+                PlaceValue::Index(inner, index) => {
+                    out.push(((**inner).clone(), index.clone()));
+                    inner
+                }
+                PlaceValue::Cell(_)
+                | PlaceValue::Abstract(_)
+                | PlaceValue::Term(_)
+                | PlaceValue::Static => break,
+            };
+        }
+        out
+    }
+
+    /// The place this one starts from: a variable, an identity, a stuck
+    /// `match` of places, or static data.
+    pub fn root(&self) -> &PlaceValue {
+        let mut current = self;
+        loop {
+            current = match current {
+                PlaceValue::Val(inner)
+                | PlaceValue::Proj(inner, _)
+                | PlaceValue::Index(inner, _) => inner,
+                root => return root,
+            };
+        }
+    }
+
+    /// True when the place starts from a stuck `match` of places: its
+    /// branches may name any cell in scope, so a twin keyed at it hides
+    /// every twin bound before it.
+    pub fn names_any_cell(&self) -> bool {
+        matches!(self.root(), PlaceValue::Term(_))
+    }
+
     /// The values a place holds: an abstract variable, the indices, and the
     /// stuck term of a place computed by a `match`.
     pub fn values(&self) -> Vec<Value> {
