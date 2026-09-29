@@ -2364,7 +2364,9 @@ the first of these that holds:
    leaves; `nat(x)` for each `u64` state or parameter; `x` for each `Nat`
    one; `length(x)` for each `List` one. The fuel is then made by the
    translation below. The list is finite and each check is decided, so
-   this is a hole like any other.
+   this is a hole like any other. It is tried for one function or one
+   loop: a cycle of two or more forward-declared functions that no
+   parameter proves writes its fuel.
 3. **Error.** "Cannot prove that it ends": what was tried, the
    counterexample of the best candidate, and the two ways out, a written
    `fuel` or `unbounded` on a loop. With `self(lower = mid, upper)` in
