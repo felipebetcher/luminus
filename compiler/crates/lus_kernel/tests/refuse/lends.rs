@@ -2347,3 +2347,133 @@ fn a_write_to_a_cell_a_nested_branch_of_a_live_reader_names_is_refused() {
 fn a_reader_of_a_cell_a_nested_match_chooses_passes_when_nothing_writes() {
     write_under_a_nested_choice(None).accepted();
 }
+
+// ---- a lend lent on -------------------------------------------------------------------------
+
+/// `f = function (c: 0 Place, w: Mut(u64, c)) -> Mut(u64, c) { s = mut
+/// w.deref; write s.deref = 1; w }`, and with `v = read w.deref` while `s`
+/// is used later: a writer lent on from `w` writes through `w` too, and `w`
+/// is not touched while it lives.
+fn writer_lent_on(broken: bool) -> Case {
+    let mut m = Lw::new();
+    let place = m.place_ty();
+    let c = m.fx.erased("c", place);
+    let (word, at_c) = (m.word(), m.fx.b.abstract_place(0));
+    let writer = m.fx.b.mut_ty(word, at_c);
+    let w = m.fx.many("w", writer);
+    let mut blk = Blk::new(&["c", "w"]);
+    let held = m.word();
+    m.mut_of(&mut blk, "s", held, Cell::Deref("w"));
+    if broken {
+        let word = m.word();
+        blk.at_fault(true);
+        m.read_into(&mut blk, "v", word, Cell::Deref("w"));
+        blk.at_fault(false);
+    }
+    let one = m.fx.u64_lit(1);
+    m.write_to(&mut blk, Cell::Deref("s"), one);
+    let tail = blk.var(&mut m, "w");
+    let body = blk.finish(&mut m, tail);
+    let (word, at_c) = (m.word(), m.fx.b.abstract_place(1));
+    let result = m.fx.b.mut_ty(word, at_c);
+    let f = m.func("f", &[c, w], result, body);
+    m.case(f)
+}
+
+#[test]
+fn a_read_of_a_writer_while_a_writer_lent_on_from_it_lives_is_refused() {
+    writer_lent_on(true).refused(Why::LendRead);
+}
+
+#[test]
+fn a_write_through_a_writer_lent_on_then_the_writer_given_back_passes() {
+    writer_lent_on(false).accepted();
+}
+
+/// `f = function (c: 0 Place, w: Mut(u64, c)) -> u64 { r = ref w.deref; v =
+/// read r.deref; write w.deref = 2; v }`, or with the write before the read
+/// through `r`: a reader lent on from a writer reads through it, and the
+/// writer does not write while the reader lives.
+fn reader_lent_on(broken: bool) -> Case {
+    let mut m = Lw::new();
+    let place = m.place_ty();
+    let c = m.fx.erased("c", place);
+    let (word, at_c) = (m.word(), m.fx.b.abstract_place(0));
+    let writer = m.fx.b.mut_ty(word, at_c);
+    let w = m.fx.many("w", writer);
+    let mut blk = Blk::new(&["c", "w"]);
+    let held = m.word();
+    m.ref_of(&mut blk, "r", held, Cell::Deref("w"));
+    let two = m.fx.u64_lit(2);
+    let word = m.word();
+    if broken {
+        blk.at_fault(true);
+        m.write_to(&mut blk, Cell::Deref("w"), two);
+        blk.at_fault(false);
+        m.read_into(&mut blk, "v", word, Cell::Deref("r"));
+    } else {
+        m.read_into(&mut blk, "v", word, Cell::Deref("r"));
+        m.write_to(&mut blk, Cell::Deref("w"), two);
+    }
+    let tail = blk.var(&mut m, "v");
+    let body = blk.finish(&mut m, tail);
+    let result = m.word();
+    let f = m.func("f", &[c, w], result, body);
+    m.case(f)
+}
+
+#[test]
+fn a_write_of_a_writer_while_a_reader_lent_on_from_it_lives_is_refused() {
+    reader_lent_on(true).refused(Why::LendWrite);
+}
+
+#[test]
+fn a_read_through_a_reader_lent_on_from_a_writer_passes() {
+    reader_lent_on(false).accepted();
+}
+
+/// `f = function (c: 0 Place, w: Mut(u64, c)) -> u64 { s = mut w.deref; t =
+/// mut s.deref; write t.deref = 3; u = read s.deref; v = read w.deref; v }`,
+/// or with the read through `s` before the write through `t`: a chain of
+/// lends lent on, each one used again once the next is dead.
+fn writer_lent_on_twice(broken: bool) -> Case {
+    let mut m = Lw::new();
+    let place = m.place_ty();
+    let c = m.fx.erased("c", place);
+    let (word, at_c) = (m.word(), m.fx.b.abstract_place(0));
+    let writer = m.fx.b.mut_ty(word, at_c);
+    let w = m.fx.many("w", writer);
+    let mut blk = Blk::new(&["c", "w"]);
+    let held = m.word();
+    m.mut_of(&mut blk, "s", held, Cell::Deref("w"));
+    let held = m.word();
+    m.mut_of(&mut blk, "t", held, Cell::Deref("s"));
+    let three = m.fx.u64_lit(3);
+    let word = m.word();
+    if broken {
+        blk.at_fault(true);
+        m.read_into(&mut blk, "u", word, Cell::Deref("s"));
+        blk.at_fault(false);
+        m.write_to(&mut blk, Cell::Deref("t"), three);
+    } else {
+        m.write_to(&mut blk, Cell::Deref("t"), three);
+        m.read_into(&mut blk, "u", word, Cell::Deref("s"));
+    }
+    let word = m.word();
+    m.read_into(&mut blk, "v", word, Cell::Deref("w"));
+    let tail = blk.var(&mut m, "v");
+    let body = blk.finish(&mut m, tail);
+    let result = m.word();
+    let f = m.func("f", &[c, w], result, body);
+    m.case(f)
+}
+
+#[test]
+fn a_read_through_a_writer_while_a_writer_lent_on_from_it_lives_is_refused() {
+    writer_lent_on_twice(true).refused(Why::LendRead);
+}
+
+#[test]
+fn a_chain_of_writers_lent_on_used_in_turn_passes() {
+    writer_lent_on_twice(false).accepted();
+}

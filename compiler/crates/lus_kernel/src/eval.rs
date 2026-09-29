@@ -711,13 +711,27 @@ pub fn extend_twins(
 
 /// The environment the binders of `telescope` after the first
 /// `earlier.len()` stand under: the telescope's own, and then those values.
+/// An earlier value that is a bare variable stands for that local's cell as
+/// well as its value, so a later binder's place of it names the local: a
+/// field bound by a pattern, or a local given as a field (`lang.md` 2.10,
+/// 4.6).
 pub fn telescope_env(
     kernel: &mut Kernel,
     telescope: &Telescope,
     earlier: &[Value],
 ) -> Result<Env, Refusal> {
     let list = binders(kernel, telescope, Origin::CHECKER)?;
-    extend_twins(kernel, &telescope.env, &list, earlier, Origin::CHECKER)
+    let mut env = telescope.env.clone();
+    for (at_binder, value) in earlier.iter().enumerate() {
+        let twin_of = list.get(at_binder).and_then(|binder| binder.twin_of);
+        env = match (twin_of, value.kind()) {
+            (None, ValueKind::Var(lvl, spine)) if spine.is_empty() => {
+                env.push_cell_of(value.clone(), *lvl)
+            }
+            _ => bind(kernel, &env, value.clone(), twin_of, Origin::CHECKER)?,
+        };
+    }
+    Ok(env)
 }
 
 /// What a closure stands for with `args` for the binders of `telescope`: as

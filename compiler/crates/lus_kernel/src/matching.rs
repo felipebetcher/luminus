@@ -598,6 +598,12 @@ fn tuple_match(
         return Err(kernel.refuse_at(data.scrutinee, Why::Mismatch));
     };
     let branches = kernel.store.branches(data.branches).to_vec();
+    // A catch-all takes the tuple as it is, binds no field and refines
+    // nothing (`lang.md` 2.6).
+    if let ([], Some(default)) = (branches.as_slice(), data.default) {
+        let expected = eval(kernel, &cx.env().push(scrutinee.clone()), data.motive)?;
+        return typing::check(kernel, cx, default, &expected);
+    }
     let ([branch], None) = (branches.as_slice(), data.default) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };

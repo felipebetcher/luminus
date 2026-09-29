@@ -10,6 +10,8 @@ use lus_core::term::{Binder, LendKind, PiClass, Place, SortClass, Written};
 use lus_kernel::Why;
 
 use crate::fixture::{Case, Fx};
+use crate::lends::{Blk, Cell, Lw};
+use lus_core::testing::Arm;
 
 /// The fixture with the declarations of the prelude and `memory.lus` that the
 /// memory terms are read against.
@@ -2413,4 +2415,160 @@ fn a_bound_by_a_number_the_length_is_decided_equal_to_passes() {
 #[test]
 fn a_bound_by_a_number_the_length_is_not_decided_equal_to_is_refused() {
     bound_by_an_equal_length(false).refused(Why::Cell);
+}
+
+// ---- a dependent tuple taken apart ----------------------------------------------------------
+
+/// `(p: u64, r: Ref(u64, p))`, whose second field reads the first held
+/// inline, or with `behind` `(p: Ptr(u64), r: Ref(u64, p.deref))`, whose
+/// second field reads the cell the first points to.
+fn lending_pair(m: &mut Lw, behind: bool) -> TermId {
+    let word = m.word();
+    let held = if behind { m.fx.ptr_of(word) } else { word };
+    let first = m.fx.many("p", held);
+    let (word, at_p) = (m.word(), m.fx.b.cell(0));
+    let at_p = if behind { m.fx.b.val_place(at_p) } else { at_p };
+    let lent = m.fx.b.ref_ty(word, at_p);
+    let second = m.fx.many("r", lent);
+    m.fx.b.tuple_ty(&[first, second])
+}
+
+/// `consume = extern function (q: Ptr(T)) -> Unit`, `drop = extern function
+/// (p: Ptr(u64)) -> Unit` and `f = function (q: Ptr(T)) -> u64 { v = match
+/// read q.deref { (p, r) => w = read r.deref; _ = drop(p); w }; _ =
+/// consume(q); v }`, the branch under `same: Eq(T, read q.deref, (p, r))`:
+/// the type of `r` names the cell of the field `p` the branch binds. With
+/// `T` of [`lending_pair`] (and no `drop` when `p` is a `u64`).
+fn dependent_tuple_read(behind: bool) -> Case {
+    let mut m = Lw::new();
+    let ty = lending_pair(&mut m, behind);
+    let ptr = m.fx.ptr_of(ty);
+    let taken = m.fx.many("q", ptr);
+    let unit = m.unit();
+    let consume = m.extern_fn("consume", &[taken], unit);
+    let word = m.word();
+    let ptr = m.fx.ptr_of(word);
+    let taken = m.fx.many("p", ptr);
+    let unit = m.unit();
+    let drop = m.extern_fn("drop", &[taken], unit);
+    let ty = lending_pair(&mut m, behind);
+    let ptr = m.fx.ptr_of(ty);
+    let q = m.fx.many("q", ptr);
+    let mut blk = Blk::new(&["q"]);
+    let cell = Cell::Deref("q").make(&mut m, &blk);
+    let read = m.fx.b.read(cell);
+    let read = m.fx.here(read);
+    let result = m.word();
+    // The body stands under the fields and the hypothesis.
+    let mut inner = Blk::new(&["q", "p", "r", "same"]);
+    let word = m.word();
+    m.read_into(&mut inner, "w", word, Cell::Deref("r"));
+    if behind {
+        let given = inner.var(&mut m, "p");
+        let call = m.fx.call(drop, &[given]);
+        let unit = m.unit();
+        inner.bind("_", Written::None, unit, call);
+    }
+    let tail = inner.var(&mut m, "w");
+    let body = inner.finish(&mut m, tail);
+    let arm = Arm {
+        ctor: None,
+        names: &["p", "r"],
+        body,
+    };
+    let matched = m.fx.b.match_full(read, None, "s", result, &[arm], None);
+    // `same: Eq(T, read q.deref, (p, r))`, under [q, p, r].
+    let fields = Blk::new(&["q", "p", "r"]);
+    let ty = lending_pair(&mut m, behind);
+    let cell = Cell::Deref("q").make(&mut m, &fields);
+    let left = m.fx.b.read(cell);
+    let (p, r) = (m.fx.var(1), m.fx.var(0));
+    let pair = lending_pair(&mut m, behind);
+    let right = m.fx.b.tuple(pair, &[p, r]);
+    let same = m.fx.eq_of(ty, left, right);
+    let same = m.fx.erased("same", same);
+    let matched = m.fx.b.with_hypotheses(matched, 0, &[same]);
+    let word = m.word();
+    blk.bind("v", Written::None, word, matched);
+    let given = blk.var(&mut m, "q");
+    let call = m.fx.call(consume, &[given]);
+    let unit = m.unit();
+    blk.bind("_", Written::None, unit, call);
+    let tail = blk.var(&mut m, "v");
+    let body = blk.finish(&mut m, tail);
+    let result = m.word();
+    let f = m.func("f", &[q], result, body);
+    m.case(f)
+}
+
+/// The types of the case's global alone, before the rule of lends.
+fn typed(case: &Case) -> Result<(), lus_kernel::Refusal> {
+    let mut kernel = lus_kernel::Kernel::new(&case.fx.b.store, &case.fx.b.signature, &case.info);
+    lus_kernel::typing::check_global(&mut kernel, case.global)
+}
+
+#[test]
+fn a_tuple_that_lends_into_itself_read_whole_out_of_its_heap_cell_is_refused() {
+    let case = dependent_tuple_read(false);
+    assert_eq!(typed(&case), Ok(()));
+    case.refused(Why::LendScope);
+}
+
+#[test]
+fn a_dependent_tuple_read_and_taken_apart_under_its_hypothesis_types() {
+    assert_eq!(typed(&dependent_tuple_read(true)), Ok(()));
+}
+
+/// `consume = extern function (q: Ptr(T)) -> Unit` and `f = function (q:
+/// Ptr(T)) -> u64 { v = match read q.deref { _ => 0 }; _ = consume(q); v }`,
+/// with `T = (a: u64, b: u64)`, or `T` a tuple that lends into itself: a
+/// catch-all takes the tuple whole.
+fn catch_all_on_a_tuple(lending: bool) -> Case {
+    let mut m = Lw::new();
+    let make = |m: &mut Lw| {
+        if lending {
+            return lending_pair(m, false);
+        }
+        let word = m.word();
+        let a = m.fx.many("a", word);
+        let word = m.word();
+        let b = m.fx.many("b", word);
+        m.fx.b.tuple_ty(&[a, b])
+    };
+    let ty = make(&mut m);
+    let ptr = m.fx.ptr_of(ty);
+    let taken = m.fx.many("q", ptr);
+    let unit = m.unit();
+    let consume = m.extern_fn("consume", &[taken], unit);
+    let ty = make(&mut m);
+    let ptr = m.fx.ptr_of(ty);
+    let q = m.fx.many("q", ptr);
+    let mut blk = Blk::new(&["q"]);
+    let cell = Cell::Deref("q").make(&mut m, &blk);
+    let read = m.fx.b.read(cell);
+    let read = m.fx.here(read);
+    let result = m.word();
+    let zero = m.fx.u64_lit(0);
+    let matched = m.fx.b.match_full(read, None, "s", result, &[], Some(zero));
+    let word = m.word();
+    blk.bind("v", Written::None, word, matched);
+    let given = blk.var(&mut m, "q");
+    let call = m.fx.call(consume, &[given]);
+    let unit = m.unit();
+    blk.bind("_", Written::None, unit, call);
+    let tail = blk.var(&mut m, "v");
+    let body = blk.finish(&mut m, tail);
+    let result = m.word();
+    let f = m.func("f", &[q], result, body);
+    m.case(f)
+}
+
+#[test]
+fn a_catch_all_on_a_tuple_that_lends_into_itself_read_out_of_the_heap_is_refused() {
+    catch_all_on_a_tuple(true).refused(Why::LendScope);
+}
+
+#[test]
+fn a_catch_all_on_a_tuple_passes() {
+    catch_all_on_a_tuple(false).accepted();
 }

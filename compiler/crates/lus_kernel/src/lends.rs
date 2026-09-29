@@ -87,8 +87,9 @@ struct Live {
 
 /// The locals in scope for the walk: the context typing reads, what the type
 /// of each cites, the level the block of each starts at, the cell of the
-/// scrutinee each field a branch binds stands for, and the loops the walk is
-/// inside, each by the level of its name and the level its state starts at.
+/// scrutinee each field a branch binds stands for, the lend variables each
+/// lend was lent on from, and the loops the walk is inside, each by the level
+/// of its name and the level its state starts at.
 #[derive(Clone, Default)]
 struct Scope {
     cx: Context,
@@ -96,6 +97,7 @@ struct Scope {
     written: Vec<Written>,
     starts: Vec<Lvl>,
     aliases: Vec<Option<PlaceValue>>,
+    lent_from: Vec<Rc<Vec<Lvl>>>,
     loops: Vec<(Lvl, Lvl)>,
 }
 
@@ -105,6 +107,7 @@ struct Entry {
     written: Written,
     start: Lvl,
     alias: Option<PlaceValue>,
+    lent_from: Vec<Lvl>,
 }
 
 impl Scope {
@@ -132,14 +135,32 @@ impl Scope {
         starts.push(entry.start);
         let mut aliases = self.aliases.clone();
         aliases.push(entry.alias);
+        let mut lent_from = self.lent_from.clone();
+        lent_from.push(Rc::new(entry.lent_from));
         Scope {
             cx,
             cites: list,
             written: marks,
             starts,
             aliases,
+            lent_from,
             loops: self.loops.clone(),
         }
+    }
+
+    /// The variables an access through `head` goes through: `head` and every
+    /// lend variable it was lent on from. A lend lent on from `w` is used in
+    /// `w`'s stead while it lives, so what goes through it goes through `w`
+    /// too (`lang.md` 4.6, "Passing a lend on").
+    fn through(&self, head: Option<Lvl>) -> Vec<Lvl> {
+        let Some(head) = head else {
+            return Vec::new();
+        };
+        let mut out = vec![head];
+        if let Some(from) = self.lent_from.get(head.0 as usize) {
+            out.extend(from.iter().copied());
+        }
+        out
     }
 
     /// The level the block of the local `lvl` starts at.
@@ -368,9 +389,12 @@ impl Collector<'_> {
         budget: &mut u32,
     ) -> Result<(), Refusal> {
         let list = binders(kernel, telescope, Origin::CHECKER)?;
-        let vars = fresh(Lvl(self.depth.saturating_add(1 << 20)), list.len());
+        // An earlier field's place names the variable standing for it, so the
+        // frame starts at the first of them.
+        let base = self.depth.saturating_add(1 << 20);
+        let vars = fresh(Lvl(base), list.len());
         let frame = Frame {
-            base: telescope.env.len(),
+            base,
             params: &[],
             fields: u32::try_from(list.len()).unwrap_or(u32::MAX),
             at: at.cloned(),
@@ -693,12 +717,13 @@ enum Kind {
     Free,
 }
 
-/// One access to a cell, and the variable it goes through when it goes
-/// through one: a write through a writer is the writer's own.
+/// One access to a cell, and the variables it goes through: the one that
+/// heads its place and those that one was lent on from. A write through a
+/// writer is the writer's own.
 struct Access {
     place: PlaceValue,
     kind: Kind,
-    via: Option<Lvl>,
+    via: Vec<Lvl>,
     at: Origin,
 }
 
@@ -867,7 +892,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             if lvl >= scope.depth() {
                 continue;
             }
-            let own = Some(lvl) == access.via;
+            let own = access.via.contains(&lvl);
             for cite in scope.cites_of(lvl).iter() {
                 // A writer owns its cell for a while, so what goes through it
                 // is its own; a reader is not a writer (`lang.md` 4.6, "The
@@ -929,6 +954,69 @@ impl<'k, 'a> Walk<'k, 'a> {
                 Some(Place::Proj(inner, ..) | Place::Index(inner, _)) => current = inner,
                 _ => return Ok(()),
             }
+        }
+    }
+
+    /// The lend variables a value bound to a local is lent on from: for a
+    /// lend whose place goes through the content of a lend held in a local,
+    /// or for that lend itself given whole, the local and what it was lent on
+    /// from in turn (`lang.md` 4.6, "Passing a lend on").
+    fn lent_on_from(
+        &mut self,
+        scope: &Scope,
+        value: TermId,
+        at: Origin,
+    ) -> Result<Vec<Lvl>, Refusal> {
+        let store = self.kernel.store;
+        match store.term(value) {
+            Some(Term::Lend(_, cell)) => {
+                // The first content followed from the root of the place: the
+                // lend the place goes through, when it holds one.
+                let mut current = cell;
+                let mut first = None;
+                loop {
+                    match store.place(current) {
+                        Some(Place::Val(inner)) => {
+                            first = Some(inner);
+                            current = inner;
+                        }
+                        Some(Place::Proj(inner, ..) | Place::Index(inner, _)) => current = inner,
+                        _ => break,
+                    }
+                }
+                let Some(inner) = first else {
+                    return Ok(Vec::new());
+                };
+                let cells::Held::Cell(ty) = cells::check_place(self.kernel, &scope.cx, inner, at)?
+                else {
+                    return Ok(Vec::new());
+                };
+                if !matches!(
+                    whnf(self.kernel, &ty)?.kind(),
+                    ValueKind::Ref(..) | ValueKind::Mut(..)
+                ) {
+                    return Ok(Vec::new());
+                }
+                Ok(scope.through(self.head(scope, inner)))
+            }
+            Some(Term::Var(ix)) => {
+                let Some(lvl) = scope.level(ix) else {
+                    return Err(self.refuse(at, Why::Malformed));
+                };
+                let Some(local) = scope.cx.at_level(lvl) else {
+                    return Err(self.refuse(at, Why::Malformed));
+                };
+                let ty = local.ty.clone();
+                if matches!(
+                    whnf(self.kernel, &ty)?.kind(),
+                    ValueKind::Ref(..) | ValueKind::Mut(..)
+                ) {
+                    Ok(scope.through(Some(lvl)))
+                } else {
+                    Ok(Vec::new())
+                }
+            }
+            _ => Ok(Vec::new()),
         }
     }
 
@@ -1053,7 +1141,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             Access {
                 place: place.clone(),
                 kind,
-                via: Some(lvl),
+                via: scope.through(Some(lvl)),
                 at,
             },
         )?;
@@ -1093,7 +1181,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                 &Access {
                     place: cite.place,
                     kind,
-                    via: Some(lvl),
+                    via: scope.through(Some(lvl)),
                     at,
                 },
             )?;
@@ -1114,6 +1202,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         via: Option<Lvl>,
         at: Origin,
     ) -> Result<(), Refusal> {
+        let via = scope.through(via);
         if !check {
             return Ok(());
         }
@@ -1126,7 +1215,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                 &Access {
                     place: behind,
                     kind: Kind::Free,
-                    via,
+                    via: via.clone(),
                     at,
                 },
             )?;
@@ -1339,7 +1428,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                         Access {
                             place: place.clone(),
                             kind,
-                            via: head,
+                            via: scope.through(head),
                             at,
                         },
                     )?;
@@ -1369,7 +1458,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                     Access {
                         place,
                         kind: Kind::Write,
-                        via: head,
+                        via: scope.through(head),
                         at,
                     },
                 )?;
@@ -1394,7 +1483,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                     Access {
                         place,
                         kind,
-                        via: head,
+                        via: scope.through(head),
                         at,
                     },
                 )?;
@@ -1544,11 +1633,13 @@ impl<'k, 'a> Walk<'k, 'a> {
             cites.extend(self.cites_of_term(scope, data.value)?);
         }
         let start = start.unwrap_or(lvl);
+        let lent_from = self.lent_on_from(scope, data.value, at)?;
         let entry = Entry {
             cites,
             written: data.written,
             start,
             alias: None,
+            lent_from,
         };
         let inner = scope.with(cx, entry);
         let mut later = match store.term(data.body) {
@@ -1722,6 +1813,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             written: Written::None,
             start,
             alias,
+            lent_from: Vec::new(),
         };
         Ok(scope.with(cx, entry))
     }
@@ -1771,6 +1863,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                 written: binder.written,
                 start,
                 alias: None,
+                lent_from: Vec::new(),
             };
             inner = inner.with(cx, entry);
         }
@@ -1808,6 +1901,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             written: Written::None,
             start,
             alias: None,
+            lent_from: Vec::new(),
         };
         Ok(scope.with(cx, entry))
     }
