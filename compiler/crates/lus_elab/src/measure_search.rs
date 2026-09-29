@@ -138,53 +138,89 @@ pub fn begin(ctx: &mut Ctx, written: ExprId, head: &Head, origin: Origin) -> Ela
 /// met, and leaves each unknown solved with the first candidate that goes
 /// down at every call (`lang.md` 2.14). The first with none is LUS5005.
 pub fn run(ctx: &mut Ctx) -> Elab<()> {
-    for search in ctx.take_searches() {
+    let searches = ctx.take_searches();
+    for (at, search) in searches.iter().enumerate() {
         // Something else fixed the measure already, and the holes judge it
         // as they would judge a written one.
         if ctx.cx().metas().is_solved(search.meta) {
             continue;
         }
-        let mut tried = Vec::new();
-        let mut taken = false;
-        for candidate in &search.candidates {
-            ctx.cx_mut()
-                .metas_mut()
-                .solve(search.meta, candidate.solution.clone())?;
-            let Some(hole) = ctx.attempt_sites(&search.sites)? else {
-                taken = true;
-                break;
-            };
-            ctx.cx_mut().metas_mut().unsolve(search.meta)?;
-            tried.push(ruled_out(ctx, candidate, &hole));
+        let others = stand_ins(ctx, &searches, at)?;
+        let chosen = choose(ctx, search);
+        for meta in others {
+            ctx.cx_mut().metas_mut().unsolve(meta)?;
         }
-        if !taken {
-            // A loop is what cannot be shown to end. In a function it is the
-            // first call the first candidate does not go down at, or the
-            // first call at all when the list is empty.
-            let at = match search.is_loop {
-                true => search.origin,
-                false => tried
-                    .first()
-                    .map(|one| one.origin)
-                    .or_else(|| {
-                        search
-                            .sites
-                            .first()
-                            .and_then(|site| ctx.hole_sites().get(*site))
-                            .map(|site| site.origin)
-                    })
-                    .unwrap_or(search.origin),
-            };
-            let loc = ctx.loc(at);
-            return Err(crate::error::cannot_prove_that_it_ends(
-                loc,
-                search.is_loop,
-                &search.params,
-                &tried,
-            ));
-        }
+        chosen?;
     }
     Ok(())
+}
+
+/// Gives the measure of every other recursion that has none yet its first
+/// candidate, for the time one search runs, and says which it gave one.
+///
+/// A measure stands in the type of its fuel, and the fuel is in scope at every
+/// call nested in its recursion: a jump to an outer loop from an inner one
+/// has the inner fuel in scope, and every call of the inner loop has the
+/// outer one. A goal with an unknown in scope is not looked at (`lang.md`
+/// 3.1, "When"), so without this each of the two would wait for the other,
+/// and a decrease nobody looked at would pass for one that holds. A fuel is
+/// erased and no decision reads its type, so which candidate stands in
+/// changes no verdict of this search.
+fn stand_ins(ctx: &mut Ctx, searches: &[Search], at: usize) -> Elab<Vec<MetaId>> {
+    let mut given = Vec::new();
+    for (other, search) in searches.iter().enumerate() {
+        if other == at || ctx.cx().metas().is_solved(search.meta) {
+            continue;
+        }
+        let Some(first) = search.candidates.first() else {
+            continue;
+        };
+        ctx.cx_mut()
+            .metas_mut()
+            .solve(search.meta, first.solution.clone())?;
+        given.push(search.meta);
+    }
+    Ok(given)
+}
+
+/// Tries the candidates of one search in order and keeps the first under
+/// which every decrease of its recursion holds. None is LUS5005.
+fn choose(ctx: &mut Ctx, search: &Search) -> Elab<()> {
+    let mut tried = Vec::new();
+    for candidate in &search.candidates {
+        ctx.cx_mut()
+            .metas_mut()
+            .solve(search.meta, candidate.solution.clone())?;
+        let Some(hole) = ctx.attempt_sites(&search.sites)? else {
+            return Ok(());
+        };
+        ctx.cx_mut().metas_mut().unsolve(search.meta)?;
+        tried.push(ruled_out(ctx, candidate, &hole));
+    }
+    // A loop is what cannot be shown to end. In a function it is the first
+    // call the first candidate does not go down at, or the first call at all
+    // when the list is empty.
+    let at = match search.is_loop {
+        true => search.origin,
+        false => tried
+            .first()
+            .map(|one| one.origin)
+            .or_else(|| {
+                search
+                    .sites
+                    .first()
+                    .and_then(|site| ctx.hole_sites().get(*site))
+                    .map(|site| site.origin)
+            })
+            .unwrap_or(search.origin),
+    };
+    let loc = ctx.loc(at);
+    Err(crate::error::cannot_prove_that_it_ends(
+        loc,
+        search.is_loop,
+        &search.params,
+        &tried,
+    ))
 }
 
 /// What LUS5005 says about one candidate: the hole that failed with it.

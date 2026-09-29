@@ -1,0 +1,7 @@
+// A default is what a call that leaves its argument out gets, and the checker
+// may unfold it, so a `loop` written there owes its end as one in a body does
+// (lang.md 2.3 and 2.8). This one passes its state on as it is: no state goes
+// down structurally and no measure does either, so it cannot be proved to end
+// (lang.md 2.14).
+
+pub f = function (x: u64, k: 0 Nat = loop (n: Nat = .Succ(.Zero)) { self(n = n) }) -> u64 { x };   //~ ERROR LUS5005

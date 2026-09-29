@@ -1,0 +1,12 @@
+// A function may call itself by the name a forward declaration gave it:
+// inside its own cycle that name is read as the self name (lang.md 2.2). The
+// call halves `n`, which is no piece of anything, so the checker finds the
+// measure, `nat(n)`, and makes the fuel as for a call by `self`
+// (lang.md 2.8, "directly or through a forward declaration", and 2.14).
+
+pub count: function (n: u64) -> u64;
+
+pub count = function (n: u64) -> u64 {
+    .Yes(proof = more) = 0 < n else { .No { 0 } };
+    count(n = n / 2)
+};

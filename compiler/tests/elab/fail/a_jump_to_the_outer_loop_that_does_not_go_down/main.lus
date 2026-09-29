@@ -1,0 +1,17 @@
+// The inner loop is the last thing of the outer body, so its exit may jump
+// to the outer loop, and the jump owes what a call of the outer loop owes
+// (lang.md 2.14). It passes `i` and `r` on as they are, so none of the
+// candidates of the outer loop goes down at it, and the outer loop cannot be
+// proved to end. The jump stands inside the inner loop, whose own measure is
+// not known while the outer one is sought, and it is judged all the same.
+
+pub f = function (n: u64) -> u64 {
+    loop rows (i: u64 = 0, r: u64 = n) {   //~ ERROR LUS5005
+        .Yes(proof = more) = i < n else { .No { 0 } };
+        .Yes(proof = left) = 0 < r else { .No { 1 } };
+        loop (j: u64 = 0) {
+            .Yes(proof = inside) = j < r else { .No { rows(i, r) } };
+            self(j = j + 1)
+        }
+    }
+};

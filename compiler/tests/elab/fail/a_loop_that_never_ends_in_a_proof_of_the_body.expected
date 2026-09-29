@@ -1,0 +1,12 @@
+error[LUS5005]: cannot prove that it ends: no state of this loop goes down structurally, and the one candidate measure does not go down at every call
+  --> compiler/tests/elab/fail/a_loop_that_never_ends_in_a_proof_of_the_body/main.lus:10:19
+   |
+10 |     p: 0 Eq(zero, loop (i: u64 = x) { self(i) }) = .Refl;   //~ ERROR LUS5005
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = structural: i
+   = tried: measure = nat(i), goal = Lt(nat(i), nat(i)), counterexample = nat(i) = 0
+note: with `nat(i)` this call owes `Lt(nat(i), nat(i))`: nat(i) = 0 breaks it
+  --> compiler/tests/elab/fail/a_loop_that_never_ends_in_a_proof_of_the_body/main.lus:10:39
+note: write a `fuel`, or `unbounded` on a loop
+  --> compiler/tests/elab/fail/a_loop_that_never_ends_in_a_proof_of_the_body/main.lus:10:19
+1 error

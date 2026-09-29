@@ -1,0 +1,18 @@
+// The inner loop is the last thing of the outer body, so its exit may jump
+// to the outer loop (lang.md 2.14). The jump keeps `i` and halves `r`. The
+// first candidate of the outer loop, `sub(nat(n), nat(i))`, does not go down
+// at it; the second, `sub(nat(r), nat(0))` from the test `0 < r`, does at the
+// jump. The jump stands inside the inner loop, whose own measure is not known
+// while the outer one is sought: the search judges the jump all the same, and
+// takes the second candidate.
+
+pub f = function (n: u64) -> u64 {
+    loop rows (i: u64 = 0, r: u64 = n) {
+        .Yes(proof = more) = i < n else { .No { 0 } };
+        .Yes(proof = left) = 0 < r else { .No { 1 } };
+        loop (j: u64 = 0) {
+            .Yes(proof = inside) = j < r else { .No { rows(i, r = r / 2) } };
+            self(j = j + 1)
+        }
+    }
+};

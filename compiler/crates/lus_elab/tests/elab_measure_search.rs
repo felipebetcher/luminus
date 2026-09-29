@@ -415,3 +415,69 @@ fn a_function_asks_for_its_measure_as_a_loop_does() {
         out.goals()
     );
 }
+
+/// An outer loop and an inner one in its tail position, whose exit jumps to
+/// the outer loop keeping `i` and halving `r`. The jump stands inside the
+/// inner loop, whose fuel is in scope there, and the inner measure is not
+/// known while the outer one is sought. The first candidate of the outer
+/// loop does not go down at the jump, and the search sees it: it takes the
+/// second, `sub(nat(r), nat(0))` (`lang.md` 2.14).
+const A_JUMP_HALVING: &str = "\
+pub f = function (n: u64) -> u64 {
+    loop rows (i: u64 = 0, r: u64 = n) {
+        .Yes(proof = more) = i < n else { .No { 0 } };
+        .Yes(proof = left) = 0 < r else { .No { 1 } };
+        loop (j: u64 = 0) {
+            .Yes(proof = inside) = j < r else { .No { rows(i, r = r / 2) } };
+            self(j = j + 1)
+        }
+    }
+};
+";
+
+#[test]
+fn a_jump_from_an_inner_loop_is_judged_before_the_inner_measure_is_known() {
+    let out = run(A_JUMP_HALVING);
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
+    let goals = out.goals();
+    assert!(
+        goals.iter().any(|goal| goal.starts_with("Lt(sub(nat(h), ")),
+        "{goals:?}"
+    );
+    assert!(
+        !goals
+            .iter()
+            .any(|goal| goal == "Lt(sub(nat(n), nat(i)), sub(nat(n), nat(i)))"),
+        "{goals:?}"
+    );
+}
+
+/// The same jump passing `i` and `r` on as they are: no candidate of the
+/// outer loop goes down at it, and that is LUS5005 with all four tried, not
+/// a hole that fails once a candidate was taken.
+const A_JUMP_THAT_STAYS: &str = "\
+pub f = function (n: u64) -> u64 {
+    loop rows (i: u64 = 0, r: u64 = n) {
+        .Yes(proof = more) = i < n else { .No { 0 } };
+        .Yes(proof = left) = 0 < r else { .No { 1 } };
+        loop (j: u64 = 0) {
+            .Yes(proof = inside) = j < r else { .No { rows(i, r) } };
+            self(j = j + 1)
+        }
+    }
+};
+";
+
+#[test]
+fn a_jump_from_an_inner_loop_that_does_not_go_down_rules_out_every_candidate() {
+    let out = run(A_JUMP_THAT_STAYS);
+    assert_eq!(
+        out.tried(),
+        vec![
+            "sub(nat(n), nat(i))",
+            "sub(nat(r), nat(0))",
+            "nat(i)",
+            "nat(r)"
+        ]
+    );
+}

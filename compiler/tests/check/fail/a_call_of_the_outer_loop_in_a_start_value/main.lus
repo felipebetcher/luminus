@@ -1,0 +1,16 @@
+// A start value is no tail position: the inner loop runs after it
+// (lang.md 2.14). Both loops take a fuel the checker makes. The first fuel of
+// the inner loop is its measure at the start values, and it names them by
+// the variables they make: the call of `rows` stands once, where the source
+// writes it, and the error is at that call and shows it as the source writes
+// it, with no fuel in it (lang.md 2.8).
+
+pub g = function (n: u64) -> u64 {
+    loop rows (sum: u64 = 0) {
+        .Yes(proof = more) = sum < n else { .No { sum } };
+        loop (j: u64 = rows(sum = sum + 1)) {   //~ ERROR LUS5002
+            .Yes(proof = less) = j < n else { .No { j } };
+            self(j = j + 1)
+        }
+    }
+};

@@ -1,0 +1,10 @@
+error[LUS5002]: a call to a loop is not in tail position
+  --> compiler/tests/check/fail/a_call_of_the_outer_loop_in_a_start_value/main.lus:11:24
+   |
+11 |         loop (j: u64 = rows(sum = sum + 1)) {   //~ ERROR LUS5002
+   |                        ^^^^^^^^^^^^^^^^^^^
+   = call: rows(sum = sum + 1)
+   = name: rows
+note: what runs after it
+  --> compiler/tests/check/fail/a_call_of_the_outer_loop_in_a_start_value/main.lus:11:9
+1 error

@@ -1,0 +1,12 @@
+error[LUS5005]: cannot prove that it ends: no state of this loop goes down structurally, and the one candidate measure does not go down at every call
+ --> compiler/tests/elab/fail/a_loop_that_never_ends_in_a_default/main.lus:7:38
+  |
+7 | pub f = function (x: u64, k: 0 Nat = loop (n: Nat = .Succ(.Zero)) { self(n = n) }) -> u64 { x };   //~ ERROR LUS5005
+  |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = structural: n
+  = tried: measure = n, goal = Lt(n, n), counterexample = n = 0
+note: with `n` this call owes `Lt(n, n)`: n = 0 breaks it
+ --> compiler/tests/elab/fail/a_loop_that_never_ends_in_a_default/main.lus:7:69
+note: write a `fuel`, or `unbounded` on a loop
+ --> compiler/tests/elab/fail/a_loop_that_never_ends_in_a_default/main.lus:7:38
+1 error

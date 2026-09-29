@@ -1,0 +1,27 @@
+error[LUS5005]: cannot prove that it ends: no parameter of this function goes down structurally, and the one candidate measure does not go down at every call
+  --> compiler/tests/elab/fail/a_definition_that_cannot_be_proved_to_end_is_never_unfolded/main.lus:13:5
+   |
+13 |     self(n)   //~ ERROR LUS5005
+   |     ^^^^^^^
+   = structural: n
+   = tried: measure = n, goal = Lt(n, n), counterexample = n = 0
+note: with `n` this call owes `Lt(n, n)`: n = 0 breaks it
+  --> compiler/tests/elab/fail/a_definition_that_cannot_be_proved_to_end_is_never_unfolded/main.lus:13:5
+note: write a `fuel`, or `unbounded` on a loop
+  --> compiler/tests/elab/fail/a_definition_that_cannot_be_proved_to_end_is_never_unfolded/main.lus:13:5
+
+error[LUS2001]: type mismatch: expected `Eq(spin(0), 0)`, found `Eq(spin(0), spin(0))`
+  --> compiler/tests/elab/fail/a_definition_that_cannot_be_proved_to_end_is_never_unfolded/main.lus:16:34
+   |
+16 | forced: Eq(spin(.Zero), .Zero) = .Refl;   //~ ERROR LUS2001
+   |                                  ^^^^^
+   = expected: Eq(spin(0), 0)
+   = found: Eq(spin(0), spin(0))
+   = difference: at = argument 2, expected = 0, found = spin(0)
+note: the equation section 3.4 could not prove: `Eq(spin(0), 0)`
+  --> compiler/tests/elab/fail/a_definition_that_cannot_be_proved_to_end_is_never_unfolded/main.lus:16:34
+note: this hole has to prove `Eq(spin(0), 0)`, and these numbers break it
+  --> compiler/tests/elab/fail/a_definition_that_cannot_be_proved_to_end_is_never_unfolded/main.lus:16:34
+note: counterexample: spin(0) = 1
+  --> compiler/tests/elab/fail/a_definition_that_cannot_be_proved_to_end_is_never_unfolded/main.lus:16:34
+2 errors

@@ -1,0 +1,17 @@
+// A default is what a call that leaves its argument out gets, so a `loop`
+// written there owes its end as one in a body does (lang.md 2.3 and 2.8).
+// This one halves `n` until it is zero: no state goes down structurally, and
+// the checker finds the measure `n` and makes the fuel (lang.md 2.14). A
+// caller that leaves `k` out gets the loop with its fuel, and has nothing to
+// prove about it. The one hole is the decrease the loop owes.
+
+pub f = function (x: u64, k: 0 Nat = loop (n: Nat = .Succ(.Succ(.Zero))) {
+    match n {
+        .Zero { n }
+        .Succ(m) { self(n = half(n)) }
+    }
+}) -> u64 {
+    x
+};
+
+pub use_f = function (x: u64) -> u64 { f(x) };

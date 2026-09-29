@@ -1,0 +1,13 @@
+// A declared type is read by the checker as a body is, so a `loop` written in
+// it owes its end (lang.md 2.8). This one halves `n` until it is zero, and
+// the checker finds the measure `n` and makes the fuel (lang.md 2.14), as it
+// would in the body. The one hole is the decrease the loop owes.
+
+pub zero: Nat = .Zero;
+
+pub f: function (x: u64, p: 0 Eq(zero, loop (n: Nat = .Succ(.Zero)) {
+    match n {
+        .Zero { n }
+        .Succ(m) { self(n = half(n)) }
+    }
+})) -> u64 = function (x) { x };

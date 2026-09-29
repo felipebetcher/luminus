@@ -1,0 +1,16 @@
+// `spin` calls itself on the argument it was given, which is no piece of it,
+// and the one measure the checker can try, `n`, does not go down either, so
+// it cannot prove that `spin` ends (lang.md 2.8 and 2.14). That error is the
+// first marker.
+//
+// A definition that failed keeps its declared type, and `function (binders)
+// -> T { body }` declares one (lang.md 2.5 and section 8). So `forced` is
+// still checked against the type of `spin`, and `spin` has no body the
+// checker could unfold: the comparison stops at `spin(.Zero)`, and `forced`
+// reports its own mistake instead of running the call for ever.
+
+spin = function (n: Nat) -> Nat {
+    self(n)   //~ ERROR LUS5005
+};
+
+forced: Eq(spin(.Zero), .Zero) = .Refl;   //~ ERROR LUS2001

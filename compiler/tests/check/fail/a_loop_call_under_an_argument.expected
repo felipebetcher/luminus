@@ -3,7 +3,7 @@ error[LUS5002]: a call to a loop is not in tail position
    |
 13 |         same(x = self(n))   //~ ERROR LUS5002
    |                  ^^^^^^^
-   = call: _(n)
+   = call: self(n)
    = name: _
 note: what runs after it
   --> compiler/tests/check/fail/a_loop_call_under_an_argument/main.lus:13:9

@@ -1,0 +1,12 @@
+error[LUS5005]: cannot prove that it ends: no state of this loop goes down structurally, and the one candidate measure does not go down at every call
+ --> compiler/tests/elab/fail/a_loop_that_never_ends_in_the_type_of_an_extern/main.lus:8:43
+  |
+8 | extern g: function (x: u64, p: 0 Eq(zero, loop (i: u64 = 0) { self(i) })) -> u64;   //~ ERROR LUS5005
+  |                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = structural: i
+  = tried: measure = nat(i), goal = Lt(nat(i), nat(i)), counterexample = nat(i) = 0
+note: with `nat(i)` this call owes `Lt(nat(i), nat(i))`: nat(i) = 0 breaks it
+ --> compiler/tests/elab/fail/a_loop_that_never_ends_in_the_type_of_an_extern/main.lus:8:63
+note: write a `fuel`, or `unbounded` on a loop
+ --> compiler/tests/elab/fail/a_loop_that_never_ends_in_the_type_of_an_extern/main.lus:8:43
+1 error

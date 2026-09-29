@@ -631,7 +631,12 @@ fn diagnostic(ctx: &mut Ctx, error: &CheckError, loc: Loc) -> Diagnostic {
     let mut made = Diagnostic::new(code_of(error.code), loc, message(ctx, error));
     let names = names_around(ctx, error);
     for (key, datum) in &error.data {
-        let text = shown(ctx, datum, &names);
+        let text = match (key, datum) {
+            (&"call" | &"occurrence", Datum::Term(term)) => {
+                as_written(ctx, *term).unwrap_or_else(|| shown(ctx, datum, &names))
+            }
+            _ => shown(ctx, datum, &names),
+        };
         made = made.with_data(key, Data::Str(text));
     }
     for (origin, what) in &error.related {
@@ -646,6 +651,32 @@ fn diagnostic(ctx: &mut Ctx, error: &CheckError, loc: Loc) -> Diagnostic {
         made = made.with_note(loc, (*note).to_string());
     }
     made
+}
+
+/// A term as the source writes it, with every run of blanks read as one
+/// space and no comment: a call or a name the elaborator made from the text
+/// at its place. Nothing when the checker made it and it has no place.
+///
+/// A recursion the checker gave a fuel takes one argument more at each call,
+/// and the fuel is no part of the program (`lang.md` 2.8 and 2.14): a call
+/// printed from its term would show it, and the text never does.
+fn as_written(ctx: &Ctx, term: TermId) -> Option<String> {
+    let origin = ctx.cx().store().origin(term)?;
+    if origin.is_checker() {
+        return None;
+    }
+    let loc = ctx.loc(origin);
+    let text = ctx.session().sources.text(loc.file);
+    let slice = text.get(loc.span.start as usize..loc.span.end as usize)?;
+    // A comment inside a call written on many lines is no part of it.
+    let words: Vec<&str> = slice
+        .lines()
+        .flat_map(|line| line.split("//").next().unwrap_or("").split_whitespace())
+        .collect();
+    if words.is_empty() {
+        return None;
+    }
+    Some(words.join(" "))
 }
 
 /// The code of `lus_diag` for a row of the table the passes use.

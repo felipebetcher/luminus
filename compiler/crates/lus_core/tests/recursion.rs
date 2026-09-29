@@ -6,13 +6,13 @@
 //! itself, so in the body the function is index 0 and the last parameter is
 //! index 1.
 
-use lus_core::check::recursion::{Unproved, check_globals, check_term, unproved};
+use lus_core::check::recursion::{Unproved, check_globals, check_term, fix_unproved, unproved};
 use lus_core::check::{CheckCode, CheckError, Datum};
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, Mark, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, FixData, FixKind, LetData, Term, Unfold, Written};
+use lus_core::term::{Binder, FixKind, LetData, Term, Unfold, Written};
 use lus_core::testing::{Arm, Prelude};
 
 /// The value, or a test that fails saying why.
@@ -93,7 +93,7 @@ fn check_in(p: &mut Prelude, term: TermId) -> Vec<CheckError> {
 
 // ---- terms that stand at a place of their own --------------------------------
 //
-// The builder gives every term the checker origin. These three write the store
+// The builder gives every term the checker origin. These write the store
 // by hand so that a test can say which term an error points at.
 
 /// A call that stands at `origin`.
@@ -121,29 +121,6 @@ fn let_at(p: &mut Prelude, text: &str, value: TermId, body: TermId, origin: Orig
 fn lam_at(p: &mut Prelude, binders: &[Binder], body: TermId, origin: Origin) -> TermId {
     let telescope = p.b.telescope(binders);
     p.b.add_at(Term::Lam(telescope, body), origin)
-}
-
-/// A local function or loop that stands at `origin`.
-fn fix_at(
-    p: &mut Prelude,
-    text: &str,
-    kind: FixKind,
-    binders: &[Binder],
-    body: TermId,
-    origin: Origin,
-) -> TermId {
-    let name = p.b.name(text);
-    let result = p.nat_ty;
-    let telescope = p.b.telescope(binders);
-    let id = p.b.store.add_fix(FixData {
-        name,
-        kind,
-        telescope,
-        result,
-        body,
-        unfold: Unfold::Opaque,
-    });
-    p.b.add_at(Term::Fix(id), origin)
 }
 
 // ---- which argument decreases ------------------------------------------------
@@ -699,46 +676,174 @@ fn a_loop_called_inside_a_lambda_is_not_in_tail_position() {
     assert_eq!(error.related, vec![(Origin(32), "what runs after it")]);
 }
 
-/// `loop l(x) { loop m(z) { l(x) } }`, with the inner loop the last thing of
-/// the outer body, or bound to a name first: `loop l(x) { y = loop m(z) {
-/// l(x) }; y }`.
-fn nested_loops(bound: bool) -> (Prelude, TermId, TermId) {
+/// `loop l(x) { match x { zero => zero, succ(k) => loop m(z) { l(passed) } } }`,
+/// with the inner loop the last thing of its branch, or bound to a name
+/// first: `succ(k) => { y = loop m(z) { l(passed) }; y }`. `passed` is the
+/// piece `k`, or the state `x` itself. Neither loop says `unbounded`, so the
+/// jump owes the outer loop its decrease (`lang.md` 2.14).
+fn nested_loops(bound: bool, structural: bool) -> (Prelude, TermId, TermId) {
     let mut p = Prelude::new(false);
     let ty = p.nat_ty;
-    // In the body of `m` the scope is [x, l, z, m].
-    let outer = p.b.var(2);
-    let x = p.b.var(3);
-    let call = app_at(&mut p, outer, &[x], Origin(41));
+    // In the branch `succ(k)` the scope is [x, l, k]; in the body of `m`
+    // under it, [x, l, k, z, m].
+    let outer = p.b.var(3);
+    let passed = if structural { p.b.var(2) } else { p.b.var(4) };
+    let call = app_at(&mut p, outer, &[passed], Origin(41));
     let z = nat(&mut p, "z");
-    let inner = fix_at(&mut p, "m", FixKind::Loop, &[z], call, Origin(42));
+    let inner =
+        p.b.fix_of_kind("m", FixKind::Loop, &[z], ty, call, Unfold::Transparent);
     let first = p.b.ctor(p.zero);
     let entered = app_at(&mut p, inner, &[first], Origin(42));
-    let body = if bound {
+    let on_succ = if bound {
         let y = p.b.var(0);
         p.b.let_in("y", ty, entered, y)
     } else {
         entered
     };
-    let term = a_loop(&mut p, body, Unfold::Opaque);
+    let scrutinee = p.b.var(1);
+    let on_zero = p.b.ctor(p.zero);
+    let body = on_nat(&mut p, scrutinee, on_zero, on_succ);
+    let term = a_loop(&mut p, body, Unfold::Transparent);
     (p, term, call)
 }
 
 #[test]
 fn an_inner_loop_in_tail_position_may_jump_to_the_outer_one() {
     // The tail positions of the inner body are tail positions of the outer
-    // one, so the call of `l` is a jump (lang.md 2.14).
-    let (mut p, term, _) = nested_loops(false);
+    // one, so the call of `l` is a jump, and it passes a piece of `x`
+    // (lang.md 2.8 and 2.14).
+    let (mut p, term, _) = nested_loops(false, true);
     assert_eq!(check_in(&mut p, term), Vec::new());
+}
+
+#[test]
+fn a_jump_to_the_outer_loop_owes_the_outer_decrease() {
+    // The jump passes `x` itself: it is in tail position, and it is a call of
+    // the outer loop that does not go down.
+    let (mut p, term, call) = nested_loops(false, false);
+    let error = only(check_in(&mut p, term));
+    assert_eq!(error.code, CheckCode::NotStructural);
+    assert_eq!(error.origin, Origin(41));
+    assert_eq!(shown(&error, "call"), Some(&Datum::Term(call)));
+    // What the elaborator reads to make a fuel: the outer loop.
+    let (mut p, term, _) = nested_loops(false, false);
+    let ty = p.nat_ty;
+    let global = p.b.define("walk", ty, term);
+    let mut cx = p.b.take_cx();
+    let found = ok(unproved(&mut cx, &mut LevelGraph::new(), &[global]));
+    assert_eq!(found.len(), 1, "{found:?}");
 }
 
 #[test]
 fn an_inner_loop_bound_to_a_name_may_not_call_the_outer_one() {
     // Code after the inner loop waits for its value, so the call is no jump.
-    let (mut p, term, call) = nested_loops(true);
+    let (mut p, term, call) = nested_loops(true, true);
     let error = only(check_in(&mut p, term));
     assert_eq!(error.code, CheckCode::NotInTailPosition);
     assert_eq!(error.origin, Origin(41));
     assert_eq!(shown(&error, "call"), Some(&Datum::Term(call)));
+}
+
+// ---- recursion in a default and in a declared type ---------------------------
+
+/// `loop l(x) { l(x) }`, applied to `zero` where it is written: a loop that
+/// never ends and does not say `unbounded`.
+fn endless_loop(p: &mut Prelude) -> TermId {
+    let itself = p.b.var(0);
+    let x = p.b.var(1);
+    let call = app_at(p, itself, &[x], Origin(51));
+    a_loop(p, call, Unfold::Transparent)
+}
+
+/// `function (x: Nat, k: Nat = LOOP) -> Nat`, with the endless loop as the
+/// default of `k`.
+fn with_a_default(p: &mut Prelude) -> (TermId, Vec<Binder>) {
+    let result = p.nat_ty;
+    let x = nat(p, "x");
+    let default = endless_loop(p);
+    let k = nat(p, "k").with_default(Some(default));
+    let binders = vec![x, k];
+    let ty = p.b.pi(&binders, result);
+    (ty, binders)
+}
+
+#[test]
+fn a_loop_in_a_default_owes_its_end() {
+    // `f = function (x: Nat, k: Nat = LOOP) -> Nat { x }`: the default is
+    // what a call that leaves `k` out gets, and the checker may unfold it
+    // (lang.md 2.3 and 2.8).
+    let mut p = Prelude::new(false);
+    let (ty, binders) = with_a_default(&mut p);
+    let x = p.b.var(1);
+    let value = p.b.lam(&binders, x);
+    let f = p.b.define("f", ty, value);
+    let mut cx = p.b.take_cx();
+    let mut levels = LevelGraph::new();
+    let error = only(ok(check_globals(&mut cx, &mut levels, &[f])));
+    assert_eq!(error.code, CheckCode::NotStructural);
+    assert_eq!(error.origin, Origin(51));
+    let found = ok(unproved(&mut cx, &mut levels, &[f]));
+    assert!(matches!(found.as_slice(), [Unproved::Fix(_)]), "{found:?}");
+}
+
+#[test]
+fn a_loop_in_a_declared_type_owes_its_end() {
+    // `extern g: function (x: Nat, k: Nat = LOOP) -> Nat;`: a declaration has
+    // no body, and its type is still read and unfolded (lang.md 2.2 and 2.8).
+    let mut p = Prelude::new(false);
+    let (ty, _) = with_a_default(&mut p);
+    let g = p.b.declare("g", ty);
+    let mut cx = p.b.take_cx();
+    let mut levels = LevelGraph::new();
+    let error = only(ok(check_globals(&mut cx, &mut levels, &[g])));
+    assert_eq!(error.code, CheckCode::NotStructural);
+    assert_eq!(error.origin, Origin(51));
+    let found = ok(unproved(&mut cx, &mut levels, &[g]));
+    assert!(matches!(found.as_slice(), [Unproved::Fix(_)]), "{found:?}");
+}
+
+#[test]
+fn a_loop_in_the_type_and_the_body_of_one_function_is_checked_once() {
+    // The parameters of a function stand in its type and in the `Lam` of its
+    // body, with one default between them: one error, not two.
+    let mut p = Prelude::new(false);
+    let (ty, binders) = with_a_default(&mut p);
+    let x = p.b.var(1);
+    let value = p.b.lam(&binders, x);
+    let f = p.b.define("f", ty, value);
+    let mut cx = p.b.take_cx();
+    let errors = ok(check_globals(&mut cx, &mut LevelGraph::new(), &[f]));
+    assert_eq!(codes(&errors), vec![5001]);
+}
+
+#[test]
+fn a_fix_read_alone_is_refused_when_its_calls_pass_no_piece() {
+    // What the elaborator asks of an attempt that ran into a limit: each loop
+    // it made, with nothing of the scope around it.
+    let mut p = Prelude::new(false);
+    let term = endless_loop(&mut p);
+    let Some(Term::App(fix, _)) = p.b.store.term(term) else {
+        panic!("a loop is its `Fix` applied to its first values");
+    };
+    let mut cx = p.b.take_cx();
+    let mut levels = LevelGraph::new();
+    assert!(ok(fix_unproved(&mut cx, &mut levels, fix)));
+    // A term that is no `Fix` is never refused.
+    assert!(!ok(fix_unproved(&mut cx, &mut levels, term)));
+    // A structural loop is not refused either.
+    let mut p = Prelude::new(false);
+    let scrutinee = p.b.var(1);
+    let on_zero = p.b.ctor(p.zero);
+    let itself = p.b.var(1);
+    let k = p.b.var(0);
+    let call = p.b.app(itself, &[k]);
+    let body = on_nat(&mut p, scrutinee, on_zero, call);
+    let term = a_loop(&mut p, body, Unfold::Transparent);
+    let Some(Term::App(fix, _)) = p.b.store.term(term) else {
+        panic!("a loop is its `Fix` applied to its first values");
+    };
+    let mut cx = p.b.take_cx();
+    assert!(!ok(fix_unproved(&mut cx, &mut levels, fix)));
 }
 
 #[test]

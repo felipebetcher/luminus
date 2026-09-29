@@ -22,11 +22,13 @@
 
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, LevelId, Lvl, Mark, Name, Origin, TermId};
+use lus_core::signature::GlobalKind;
 use lus_core::term::{
     Binder, BranchData, FixData, FixKind, LetData, MatchData, PiClass, SortClass, Term, Unfold,
     Written,
 };
 use lus_core::value::{Env, Value};
+use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_diag::span::Loc;
 use lus_syntax::ast::{Arg, Expr, ExprId, FunctionId};
 use lus_syntax::ast::{LoopData, LoopId, LoopState, Range};
@@ -284,7 +286,12 @@ fn loop_term(
         };
         entry.push(ctx.add(Term::Var(ix), origin));
     }
-    let (mut term, ty) = applied_fix(ctx, &plan, &base, &at_fix, &made, &entry, &first_values)?;
+    let entered = Entry {
+        firsts: &entry,
+        values: &first_values,
+        at_levels: true,
+    };
+    let (mut term, ty) = applied_fix(ctx, &plan, &base, &at_fix, &made, &entered)?;
     ctx.truncate_locals(outer);
     for (start, first) in starts.iter().zip(firsts.iter()).rev() {
         let id = ctx.cx_mut().store_mut().add_let(LetData {
@@ -362,6 +369,21 @@ pub fn function_with_fuel(
     local: bool,
     class: PiClass,
 ) -> Elab<(TermId, Value)> {
+    function_with_fuel_named(ctx, expr, id, local, class, None)
+}
+
+/// The same, for a function that a forward declaration named: inside its own
+/// cycle that name is read as the self name (`lang.md` 2.2), so a call by it
+/// is a call of the function with the fuel. A label, when there is one, is
+/// the name a call uses instead.
+pub fn function_with_fuel_named(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    id: FunctionId,
+    local: bool,
+    class: PiClass,
+    forward: Option<Symbol>,
+) -> Elab<(TermId, Value)> {
     let Some(data) = ctx.function(id) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -377,6 +399,9 @@ pub fn function_with_fuel(
         // `function.rs` asks for a fuel only for a function with a body.
         return Err(ElabError::Core(CoreError::BadId));
     };
+    if !local {
+        declare_signature(ctx, signature.pi)?;
+    }
     let base = ctx.env().clone();
     let written = ctx
         .cx()
@@ -394,24 +419,25 @@ pub fn function_with_fuel(
 
     // The measure stands with the declared binders in scope, as the result
     // does.
+    let self_sym = data.label.map(|name| name.sym).or(forward);
     function::open_signature(ctx, &signature);
     let head = Head {
-        self_name: data.label.map(|name| name.sym),
+        self_name: self_sym,
         states: declared.iter().filter_map(|one| one.sym).collect(),
         body,
     };
     let measure = measure_search::begin(ctx, expr, &head, origin);
     ctx.truncate_locals(outer);
     let (built, search) = measure?;
-    let name = match data.label {
-        Some(name) => ctx.name(name.sym),
+    let name = match self_sym {
+        Some(sym) => ctx.name(sym),
         None => ctx.no_name(),
     };
     let plan = Plan {
         origin,
         loc,
         name,
-        sym: data.label.map(|name| name.sym),
+        sym: self_sym,
         kind: FixKind::Function,
         declared,
         result: signature.result,
@@ -438,7 +464,12 @@ pub fn function_with_fuel(
         // The inner `Fix` stands under the binders of the declared function.
         let at_fix = ctx.env().clone();
         let made = assemble(ctx, &plan, &base)?;
-        let (call, _) = applied_fix(ctx, &plan, &base, &at_fix, &made, &firsts, &values)?;
+        let entered = Entry {
+            firsts: &firsts,
+            values: &values,
+            at_levels: false,
+        };
+        let (call, _) = applied_fix(ctx, &plan, &base, &at_fix, &made, &entered)?;
         if !local {
             return Ok(ctx.add(Term::Lam(signature.telescope, call), origin));
         }
@@ -454,6 +485,32 @@ pub fn function_with_fuel(
     })(ctx);
     ctx.truncate_locals(outer);
     Ok((made?, pi))
+}
+
+/// Declares the definition a fuelled function is the whole value of, with the
+/// function type its signature writes, before the body is elaborated.
+///
+/// `function (binders) -> T { body }` is a function with a declared type
+/// (`lang.md` 2.5), and a definition that fails keeps its declared type, so
+/// the ones that mention it are still checked (`lang.md` section 8). A body
+/// whose recursion no measure proves is such a failure. A definition that
+/// has a global already, from a forward declaration, keeps it; a signature
+/// that waits for the body to solve an unknown in it is declared by the body.
+fn declare_signature(ctx: &mut Ctx, pi: TermId) -> Elab<()> {
+    let Some(definition) = ctx.definition().copied() else {
+        return Ok(());
+    };
+    if definition.global.is_some() || ctx.global_of_item(definition.item).is_some() {
+        return Ok(());
+    }
+    if has_unsolved_meta(ctx.cx(), pi).is_some() {
+        return Ok(());
+    }
+    let depth = ctx.depth();
+    let pi = zonk(ctx.cx_mut(), depth, pi)?;
+    let global = ctx.declare_item(definition.item, definition.name, pi, GlobalKind::Def);
+    ctx.set_definition_global(global);
+    Ok(())
 }
 
 /// A call whose callee is the name of an enclosing `loop`, or the self name of
@@ -785,6 +842,18 @@ fn field_binders(ctx: &Ctx, ctor: CtorId) -> Elab<Vec<Binder>> {
     Ok(binders.to_vec())
 }
 
+/// What the `Fix` of a plan is entered with.
+struct Entry<'e> {
+    /// The first argument of each binder, as terms where the call stands.
+    firsts: &'e [TermId],
+    /// The same, as values.
+    values: &'e [Value],
+    /// True when each first argument is the variable at the level its binder
+    /// had where the measure was made: the variables the start values of a
+    /// `loop` make stand where its states stood (`lang.md` 2.14).
+    at_levels: bool,
+}
+
 /// The value of the whole form: the `Fix` applied to the first values and,
 /// with a measure, to the first fuel (`lang.md` 2.14). `at_fix` is the
 /// environment the `Fix` stands in, which its binders stand on.
@@ -794,21 +863,29 @@ fn applied_fix(
     base: &Env,
     at_fix: &Env,
     made: &Made,
-    firsts: &[TermId],
-    first_values: &[Value],
+    entry: &Entry,
 ) -> Elab<(TermId, Value)> {
-    let under_firsts = base.extend(first_values.iter().cloned());
-    let mut args = firsts.to_vec();
+    let under_firsts = base.extend(entry.values.iter().cloned());
+    let mut args = entry.firsts.to_vec();
     if let (Some(built), Some(fuel)) = (&plan.fuel, made.fuel) {
         // The first fuel is the measure at the first values, made accessible:
-        // `wf_nat(m)`.
-        let at_firsts = ctx.eval_in(&under_firsts, built.value)?;
-        let at_firsts = ctx.quote(&at_firsts)?;
+        // `wf_nat(m)`. Where the variables of the start values stand at the
+        // levels of the states, the measure written over the states is the
+        // measure over them. Written out from the values instead, it would
+        // copy each start value into the fuel, and a call in one would stand
+        // twice, once where the source does not write it.
+        let at_firsts = match entry.at_levels {
+            true => built.value,
+            false => {
+                let value = ctx.eval_in(&under_firsts, built.value)?;
+                ctx.quote(&value)?
+            }
+        };
         let (term, found) = measure::first_fuel(ctx, at_firsts, plan.loc, plan.origin)?;
         // What the `Fix` asks for at the first values is what the first fuel
         // has to prove, so a fuel that does not fit is an error here and no
         // ill-typed term downstream.
-        let wanted = ctx.eval_in(&at_fix.extend(first_values.iter().cloned()), fuel)?;
+        let wanted = ctx.eval_in(&at_fix.extend(entry.values.iter().cloned()), fuel)?;
         ctx.unify(plan.origin, &found, &wanted)?;
         args.push(term);
     }

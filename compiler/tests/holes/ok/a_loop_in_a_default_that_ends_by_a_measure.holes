@@ -1,0 +1,4 @@
+hole compiler/tests/holes/ok/a_loop_in_a_default_that_ends_by_a_measure/main.lus:11:20
+  goal Lt(half(Succ(m)), Succ(m))
+  hypothesis the hypothesis of the branch `.Succ(m)` at line 11: Eq(Succ(m), Succ(m))
+  decided

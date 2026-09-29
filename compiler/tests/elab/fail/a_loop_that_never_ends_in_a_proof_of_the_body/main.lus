@@ -1,0 +1,12 @@
+// The type of `p` holds a `loop` that passes its state on as it is, and
+// `.Refl` makes the checker compare it with `zero`. The loop is not known to
+// end while the body is elaborated, so that comparison would unfold it for
+// ever. It owes its end as any `loop` does, and no measure proves it
+// (lang.md 2.8 and 2.14): that is the error, and not a limit of the checker.
+
+zero: u64 = 0;
+
+pub f = function (x: u64) -> u64 {
+    p: 0 Eq(zero, loop (i: u64 = x) { self(i) }) = .Refl;   //~ ERROR LUS5005
+    x
+};

@@ -6,21 +6,23 @@
 //! that mention it are still checked; with no declared type it is absent, and
 //! the ones that mention it are listed as not checked.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::check::CheckInfo;
 use lus_core::check::closed::Table;
 use lus_core::check::recursion::{self, Unproved};
 use lus_core::class::{Class4, Locals, class_of, fits};
+use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, Lvl, Name, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{PiClass, SortClass, Written};
+use lus_core::term::{PiClass, SortClass, Term, Unfold, Written};
 use lus_core::value::{Env, Head, Value};
-use lus_core::zonk::{zonk, zonk_type_con};
+use lus_core::zonk::{has_unsolved_meta, zonk, zonk_type_con};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic, sort};
 use lus_diag::span::Loc;
 use lus_syntax::ast::{Expr, ExprId, Mark, Stmt, StmtId};
+use lus_syntax::intern::Symbol;
 
 use crate::ctx::{Ctx, Definition, Position, SourceExpr};
 use crate::error::{Elab, ElabError, NotCheckedBecause};
@@ -71,6 +73,25 @@ pub struct Declared {
     pub type_cons: (u32, u32),
 }
 
+/// The recursions the checker gave a fuel it made, statement by statement,
+/// each by the expression that writes it (`lang.md` 2.14). The same sources
+/// name the same expressions, so a run of them may start from what another
+/// run found.
+#[derive(Clone, Default, PartialEq, Eq, Debug)]
+pub struct Fuels(BTreeMap<ItemRef, Vec<SourceExpr>>);
+
+impl Fuels {
+    /// How many recursions were given a fuel.
+    pub fn len(&self) -> usize {
+        self.0.values().map(Vec::len).sum()
+    }
+
+    /// True when no recursion was given a fuel.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
 /// What one run of the elaborator leaves: the errors, what was not checked,
 /// and everything the dump needs.
 pub struct Elaboration<'s> {
@@ -84,6 +105,12 @@ pub struct Elaboration<'s> {
     /// What never reduces, filled as `const` and the rule of closed
     /// computations ask (`lang.md` 2.15).
     closed: Table,
+    /// The fuels each statement starts its first attempt with.
+    given: Fuels,
+    /// The fuels each statement ended with.
+    fuels: Fuels,
+    /// How many times a statement was taken back to be elaborated again.
+    rewinds: u32,
 }
 
 impl<'s> Elaboration<'s> {
@@ -131,6 +158,17 @@ impl<'s> Elaboration<'s> {
         &self.check
     }
 
+    /// The recursions the run gave a fuel it made.
+    pub fn fuels(&self) -> &Fuels {
+        &self.fuels
+    }
+
+    /// How many times a statement was taken back to where it started and
+    /// elaborated again with more fuels (`lang.md` 2.14).
+    pub fn rewinds(&self) -> u32 {
+        self.rewinds
+    }
+
     /// The context and the table of the passes at once, which the driver of
     /// the passes writes into while it reads the terms.
     pub fn checking(&mut self) -> (&mut Ctx<'s>, &mut CheckInfo) {
@@ -150,6 +188,23 @@ pub fn elaborate(session: &Session) -> Elaboration<'_> {
 /// still checks what the source says about the item and keeps the global that
 /// is there.
 pub fn elaborate_with(session: &Session, prepare: impl FnOnce(&mut Ctx)) -> Elaboration<'_> {
+    elaborate_all(session, Fuels::default(), prepare)
+}
+
+/// Elaborates every module of a session, each statement starting from the
+/// fuels another run of the same sources found for it. A run that finds no
+/// more has nothing to take back, and makes what a run that took its
+/// attempts back made.
+pub fn elaborate_from<'s>(session: &'s Session, fuels: &Fuels) -> Elaboration<'s> {
+    elaborate_all(session, fuels.clone(), |_| {})
+}
+
+/// The run itself.
+fn elaborate_all(
+    session: &Session,
+    given: Fuels,
+    prepare: impl FnOnce(&mut Ctx),
+) -> Elaboration<'_> {
     let mut run = Elaboration {
         ctx: Ctx::new(session),
         diagnostics: Vec::new(),
@@ -159,6 +214,9 @@ pub fn elaborate_with(session: &Session, prepare: impl FnOnce(&mut Ctx)) -> Elab
         failed: BTreeSet::new(),
         check: CheckInfo::default(),
         closed: Table::new(),
+        given,
+        fuels: Fuels::default(),
+        rewinds: 0,
     };
     prepare(&mut run.ctx);
     for module in session.modules() {
@@ -238,20 +296,14 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
         global,
     });
     let first_new_type = run.ctx.cx().signature().type_con_count();
-    let outcome = match made {
-        Made::Declared(ty, kind) => declare(&mut run.ctx, item, text, ty, kind)
-            .and_then(|()| zonk_new_types(&mut run.ctx, first_new_type)),
-        Made::Defined(ty, value) => {
-            let attempt = Attempt {
-                item,
-                name: text,
-                declared: ty,
-                value,
-                first_new_type,
-            };
-            define_until_it_ends(run, &attempt)
-        }
+    let attempt = Attempt {
+        item,
+        name: text,
+        sym: name.sym,
+        made,
+        first_new_type,
     };
+    let outcome = until_it_ends(run, &attempt);
     if let Err(error) = outcome {
         failed(run, item, &error, loc);
     }
@@ -272,56 +324,75 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
     run.ctx.end_definition();
 }
 
-/// What one definition is elaborated from, as many times as its recursions
+/// What one statement is elaborated from, as many times as its recursions
 /// ask (`lang.md` 2.14).
 struct Attempt {
     item: ItemRef,
     name: Name,
-    declared: Option<ExprId>,
-    value: ExprId,
+    /// The name as the source writes it.
+    sym: Symbol,
+    made: Made,
     first_new_type: u32,
 }
 
-/// `name [: T] = value;`, elaborated until every recursion in it is known to
-/// end (`lang.md` 2.14, "How it ends").
+/// One statement, elaborated until every recursion in it is known to end
+/// (`lang.md` 2.14, "How it ends"). A declared type is read by the checker as
+/// a body is, so an `extern` or a forward declaration goes through this too
+/// (`lang.md` 2.8).
 ///
-/// The definition is elaborated with no fuel first, and the structural check
+/// The statement is elaborated with no fuel first, and the structural check
 /// runs on what that made. Each `loop` that is not `unbounded`, and each
-/// `function` calling itself by `self` or its label, that the check refuses
-/// is then given a fuel the checker makes: the context goes back to where the
-/// definition started and the definition is elaborated again, until the check
-/// refuses nothing new. A recursion that no measure proves is LUS5005, and
-/// the definition keeps the body it had with no fuel, so that what mentions
-/// it is still checked against it.
-fn define_until_it_ends(run: &mut Elaboration, attempt: &Attempt) -> Elab<()> {
-    let mut fuelled: Vec<SourceExpr> = Vec::new();
-    // Nothing of the definition is made yet, so going back here leaves no
+/// `function` calling itself by `self`, its label or its forward-declared
+/// name, that the check refuses is then given a fuel the checker makes: the
+/// context goes back to where the statement started and the statement is
+/// elaborated again, until the check refuses nothing new.
+///
+/// A recursion that no measure proves is LUS5005, and the statement fails as
+/// any other does (`lang.md` section 8): it keeps the type it declared, with
+/// no body, so that it never unfolds. A type that the failure left unfinished
+/// is no type, and the statement is then absent.
+fn until_it_ends(run: &mut Elaboration, attempt: &Attempt) -> Elab<()> {
+    let mut fuelled = run.given.0.get(&attempt.item).cloned().unwrap_or_default();
+    let outcome = attempts(run, attempt, &mut fuelled);
+    run.ctx.set_fuelled(&[]);
+    if !fuelled.is_empty() {
+        run.fuels.0.insert(attempt.item, fuelled);
+    }
+    outcome
+}
+
+/// The attempts at one statement, from the fuels it starts with. `fuelled`
+/// ends as the fuels of the last one.
+fn attempts(run: &mut Elaboration, attempt: &Attempt, fuelled: &mut Vec<SourceExpr>) -> Elab<()> {
+    // Nothing of the statement is made yet, so going back here leaves no
     // trace of an attempt.
     let mut start = run.ctx.checkpoint();
     loop {
-        run.ctx.set_fuelled(&fuelled);
-        let outcome = define_once(run, attempt);
+        run.ctx.set_fuelled(fuelled);
+        let first_term = run.ctx.cx().store().term_count();
+        let outcome = once(run, attempt);
         let wanted = match &outcome {
-            Ok(()) => unproved(&mut run.ctx, attempt, &fuelled),
+            Ok(()) => unproved(&mut run.ctx, attempt, fuelled),
             Err(ElabError::Plain(diagnostic))
-                if !fuelled.is_empty() && diagnostic.code == codes::CANNOT_PROVE_THAT_IT_ENDS =>
+                if diagnostic.code == codes::CANNOT_PROVE_THAT_IT_ENDS =>
             {
-                let error = ElabError::Plain(diagnostic.clone());
-                run.ctx.rewind(start);
-                run.closed.clear();
-                run.ctx.set_fuelled(&[]);
-                // The elaboration with no fuel passed before, so it passes
-                // again; the error is the one the fuel gave.
-                define_once(run, attempt)?;
-                return Err(error);
+                if !keeps_its_type(&mut run.ctx, attempt.item) {
+                    run.ctx.rewind(start);
+                    run.closed.clear();
+                }
+                return outcome;
             }
+            // A recursion that never ends, unfolded by a conversion before
+            // the statement was done, is what runs into a limit of the
+            // checker. It owes a fuel as it would at the end.
+            Err(error) if hit_a_limit(error) => made_unproved(&mut run.ctx, first_term, fuelled),
             Err(_) => Vec::new(),
         };
         if wanted.is_empty() {
-            run.ctx.set_fuelled(&[]);
             return outcome;
         }
         run.ctx.rewind(start);
+        run.rewinds = run.rewinds.saturating_add(1);
         // What never reduces was asked of bodies that are gone.
         run.closed.clear();
         start = run.ctx.checkpoint();
@@ -329,33 +400,47 @@ fn define_until_it_ends(run: &mut Elaboration, attempt: &Attempt) -> Elab<()> {
     }
 }
 
-/// One elaboration of a definition, with the fuels the context holds.
-fn define_once(run: &mut Elaboration, attempt: &Attempt) -> Elab<()> {
-    define(
-        &mut run.ctx,
-        &mut run.closed,
-        attempt.item,
-        attempt.name,
-        attempt.declared,
-        attempt.value,
-    )
-    .and_then(|()| zonk_new_types(&mut run.ctx, attempt.first_new_type))
+/// One elaboration of a statement, with the fuels the context holds.
+fn once(run: &mut Elaboration, attempt: &Attempt) -> Elab<()> {
+    let made = match attempt.made {
+        Made::Declared(ty, kind) => declare(&mut run.ctx, attempt.item, attempt.name, ty, kind),
+        Made::Defined(declared, value) => {
+            define(&mut run.ctx, &mut run.closed, attempt, declared, value)
+        }
+    };
+    made.and_then(|()| zonk_new_types(&mut run.ctx, attempt.first_new_type))
 }
 
-/// The recursions of a definition the structural check refuses and that have
+/// Whether an error is a limit of the checker and no verdict on the program.
+fn hit_a_limit(error: &ElabError) -> bool {
+    match error {
+        ElabError::Core(CoreError::TooDeep) => true,
+        ElabError::Plain(diagnostic) => diagnostic.code == codes::CONST_EVALUATION_CUT_SHORT,
+        _ => false,
+    }
+}
+
+/// Whether a statement that failed keeps the global it declared: it has one,
+/// and its type holds no unknown the failure left. The type is then written
+/// with every solution in, as the type of a definition that passed is.
+fn keeps_its_type(ctx: &mut Ctx, item: ItemRef) -> bool {
+    let Some(global) = ctx.global_of_item(item) else {
+        return false;
+    };
+    let Some(ty) = ctx.cx().signature().global(global).map(|decl| decl.ty) else {
+        return false;
+    };
+    if has_unsolved_meta(ctx.cx(), ty).is_some() {
+        return false;
+    }
+    zonk_global_ty(ctx, global).is_ok()
+}
+
+/// The recursions of a statement the structural check refuses and that have
 /// no fuel yet, by the expression that writes each (`lang.md` 2.8 and 2.14).
 /// A fault of the check is left to the passes over the core, which report it.
 fn unproved(ctx: &mut Ctx, attempt: &Attempt, fuelled: &[SourceExpr]) -> Vec<SourceExpr> {
-    // A fuel is built from `Nat`, `Lt`, `Acc` and `wf_nat` of the prelude
-    // (`lang.md` 2.8). A run whose prelude has not got them makes none, and
-    // the structural check reports what it refused.
-    let builtins = ctx.cx().signature().builtins();
-    let can_fuel = builtins.nat.is_some()
-        && builtins.lt.is_some()
-        && builtins.acc_type.is_some()
-        && builtins.acc.is_some()
-        && builtins.wf_nat.is_some();
-    if !can_fuel {
+    if !can_fuel(ctx) {
         return Vec::new();
     }
     let Some(global) = ctx.global_of_item(attempt.item) else {
@@ -370,9 +455,11 @@ fn unproved(ctx: &mut Ctx, attempt: &Attempt, fuelled: &[SourceExpr]) -> Vec<Sou
     };
     let mut wanted = Vec::new();
     for one in found {
-        let site = match one {
-            Unproved::Global(_) => Some(ctx.written(attempt.value)),
-            Unproved::Fix(term) => ctx
+        let site = match (one, attempt.made) {
+            (Unproved::Global(_), Made::Defined(_, value)) => Some(ctx.written(value)),
+            // A declaration has no body, so nothing in it calls its name.
+            (Unproved::Global(_), Made::Declared(..)) => None,
+            (Unproved::Fix(term), _) => ctx
                 .cx()
                 .store()
                 .origin(term)
@@ -386,6 +473,64 @@ fn unproved(ctx: &mut Ctx, attempt: &Attempt, fuelled: &[SourceExpr]) -> Vec<Sou
         }
     }
     wanted
+}
+
+/// The same for an attempt that did not finish: every local function and
+/// every `loop` it made, each read alone (`recursion::fix_unproved`). Only a
+/// recursion the attempt wrote, and not one the checker copied, names the
+/// expression that writes it.
+fn made_unproved(ctx: &mut Ctx, first_term: u32, fuelled: &[SourceExpr]) -> Vec<SourceExpr> {
+    if !can_fuel(ctx) {
+        return Vec::new();
+    }
+    let last = ctx.cx().store().term_count();
+    let mut wanted = Vec::new();
+    for index in first_term..last {
+        let term = TermId::new(index);
+        let Some(Term::Fix(fix)) = ctx.cx().store().term(term) else {
+            continue;
+        };
+        // An `unbounded` loop owes nothing (`lang.md` 2.14).
+        let opaque = ctx
+            .cx()
+            .store()
+            .fix_data(fix)
+            .is_none_or(|data| data.unfold == Unfold::Opaque);
+        if opaque {
+            continue;
+        }
+        let Some(site) = ctx
+            .cx()
+            .store()
+            .origin(term)
+            .and_then(|origin| ctx.written_at(origin))
+        else {
+            continue;
+        };
+        if fuelled.contains(&site) || wanted.contains(&site) {
+            continue;
+        }
+        let refused = {
+            let (cx, levels) = ctx.core_mut();
+            recursion::fix_unproved(cx, levels, term)
+        };
+        if refused.unwrap_or(false) {
+            wanted.push(site);
+        }
+    }
+    wanted
+}
+
+/// A fuel is built from `Nat`, `Lt`, `Acc` and `wf_nat` of the prelude
+/// (`lang.md` 2.8). A run whose prelude has not got them makes none, and the
+/// structural check reports what it refused.
+fn can_fuel(ctx: &Ctx) -> bool {
+    let builtins = ctx.cx().signature().builtins();
+    builtins.nat.is_some()
+        && builtins.lt.is_some()
+        && builtins.acc_type.is_some()
+        && builtins.acc.is_some()
+        && builtins.wf_nat.is_some()
 }
 
 /// LUS2017: a declaration writes bare `Type` where its class goes, as the
@@ -458,6 +603,7 @@ fn value_of_class_one(ctx: &mut Ctx, ty: &Value, loc: Loc) -> ElabError {
 }
 
 /// Which of the two forms a statement is.
+#[derive(Clone, Copy)]
 enum Made {
     /// `extern`, `axiom`, or a forward declaration: a type and no body.
     Declared(ExprId, GlobalKind),
@@ -545,12 +691,14 @@ fn declare(ctx: &mut Ctx, item: ItemRef, name: Name, ty: ExprId, kind: GlobalKin
 fn define(
     ctx: &mut Ctx,
     closed: &mut Table,
-    item: ItemRef,
-    name: Name,
+    attempt: &Attempt,
     declared: Option<ExprId>,
     value: ExprId,
 ) -> Elab<()> {
-    // A forward declaration gave the global its type already.
+    let (item, name) = (attempt.item, attempt.name);
+    // A forward declaration gave the global its type already, and inside its
+    // own cycle its name is read as the self name (`lang.md` 2.2).
+    let forward = ctx.global_of_item(item).map(|_| attempt.sym);
     let mut expected = match ctx.global_of_item(item) {
         Some(global) => Some(crate::expr::global_type(ctx, global)?),
         None => None,
@@ -566,7 +714,7 @@ fn define(
         ctx.set_definition_global(global);
         expected = Some(crate::expr::global_type(ctx, global)?);
     }
-    let (term, ty) = value_of_definition(ctx, value, expected.as_ref())?;
+    let (term, ty) = value_of_definition(ctx, value, expected.as_ref(), forward)?;
     // A `const` is run before the holes are decided: its unknown is one of
     // the definition's, and what it runs never reads a proof.
     let skipped = crate::constant::settle(ctx, closed)?;
@@ -710,6 +858,7 @@ fn value_of_definition(
     ctx: &mut Ctx,
     value: ExprId,
     expected: Option<&Value>,
+    forward: Option<Symbol>,
 ) -> Elab<(TermId, Value)> {
     let goal = match expected {
         Some(expected) => Some(expected.clone()),
@@ -721,7 +870,7 @@ fn value_of_definition(
     };
     let mut found: Option<Value> = None;
     let mut body = |ctx: &mut Ctx| {
-        let (term, ty) = elaborate_value(ctx, value, expected)?;
+        let (term, ty) = elaborate_value(ctx, value, expected, forward)?;
         if expected.is_none()
             && let Some(goal) = &goal
         {
@@ -739,11 +888,13 @@ fn value_of_definition(
 }
 
 /// The value of a definition. A `function` that is the whole value takes the
-/// definition itself as its self name.
+/// definition itself as its self name. `forward` is the name of a definition
+/// that a forward declaration put in scope before it.
 fn elaborate_value(
     ctx: &mut Ctx,
     value: ExprId,
     expected: Option<&Value>,
+    forward: Option<Symbol>,
 ) -> Elab<(TermId, Value)> {
     let function = match ctx.expr(value) {
         Expr::Function(id) => Some((id, PiClass::Computed)),
@@ -757,8 +908,15 @@ fn elaborate_value(
         _ => None,
     };
     if let Some((id, class)) = function {
-        let (term, ty) =
-            function::infer_function_of_class(ctx, value, id, SelfAs::Definition, class)?;
+        // One whose recursion the structural check refused takes a fuel the
+        // checker makes, and a call of its forward-declared name inside it is
+        // a call of that fuelled function (`lang.md` 2.2 and 2.14).
+        let fuelled =
+            ctx.is_fuelled(value) && ctx.function(id).is_some_and(|data| data.body.is_some());
+        let (term, ty) = match fuelled {
+            true => crate::loops::function_with_fuel_named(ctx, value, id, false, class, forward)?,
+            false => function::infer_function_of_class(ctx, value, id, SelfAs::Definition, class)?,
+        };
         if let Some(expected) = expected {
             let origin = ctx.origin_of_expr(value);
             ctx.unify(origin, &ty, expected)?;

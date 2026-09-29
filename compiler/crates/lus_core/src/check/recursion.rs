@@ -10,7 +10,9 @@
 //! [`check_globals`] takes one cycle of forward declarations and
 //! [`check_term`] a term that no global holds. Every `Fix` inside is a pass of
 //! its own, and the walk of the definition around it still looks for the outer
-//! name in its body.
+//! name in its body. The declared type of each global of the cycle, and every
+//! default of a binder, is walked for its `Fix`es too: the checker reads and
+//! unfolds them as it does a body. [`fix_unproved`] reads one `Fix` alone.
 //!
 //! The pass reads terms, and replays each `match` the way typing does, so that
 //! a variable a branch made equal to a piece counts as one: in `acc_below` the
@@ -23,6 +25,8 @@
 //! where the name stands instead of being called, `name` the self name, and
 //! `argument` the argument that is not a piece. LUS5002 points at what runs
 //! after a call that is not in tail position as a related place.
+
+use std::collections::BTreeSet;
 
 use super::typing::{Entered, Locals, enter_branch_at, type_of_at};
 use super::{CheckCode, CheckError, Datum};
@@ -84,7 +88,13 @@ struct Found {
     unproved: Vec<Unproved>,
 }
 
-/// The pass over one cycle, and over every `Fix` in the bodies.
+/// The pass over one cycle, and over every `Fix` in the bodies and in the
+/// declared types.
+///
+/// A declared type is a term the checker reads and may unfold, so a `loop` or
+/// a local function written in it owes its end as one in a body does
+/// (`lang.md` 2.8): an `extern`, a forward declaration and `name: T = ...`
+/// all write one. A type stands under no binder and has no self name.
 fn run_globals(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -92,7 +102,12 @@ fn run_globals(
     found: &mut Found,
 ) -> Result<(), CoreError> {
     let group = globals_group(cx, cycle)?;
-    let fixes = check_group(cx, levels, &group, true, found)?;
+    let mut fixes = check_group(cx, levels, &group, true, found)?;
+    for &id in cycle {
+        let ty = cx.signature().global(id).ok_or(CoreError::BadId)?.ty;
+        let group = term_group(ty);
+        fixes.extend(check_group(cx, levels, &group, true, found)?);
+    }
     check_fixes(cx, levels, fixes, found)
 }
 
@@ -103,7 +118,39 @@ pub fn check_term(
     levels: &mut LevelGraph,
     term: TermId,
 ) -> Result<Vec<CheckError>, CoreError> {
-    let group = Group {
+    let group = term_group(term);
+    let mut found = Found::default();
+    let fixes = check_group(cx, levels, &group, true, &mut found)?;
+    check_fixes(cx, levels, fixes, &mut found)?;
+    Ok(found.errors)
+}
+
+/// True when the local function or `loop` that `term` holds does not pass a
+/// piece of one parameter at every call of its name (`lang.md` 2.8) and does
+/// not say `unbounded`. It is read alone, with nothing of the scope around it:
+/// a variable of that scope is no piece of anything, and no `match` around it
+/// teaches anything, so this only ever refuses more than a check of the
+/// definition that holds it. A term that is no `Fix` is never refused.
+pub fn fix_unproved(cx: &mut Cx, levels: &mut LevelGraph, term: TermId) -> Result<bool, CoreError> {
+    let Some(Term::Fix(id)) = cx.store().term(term) else {
+        return Ok(false);
+    };
+    let inner = Inner {
+        id,
+        term,
+        outer: None,
+        defs: cx.save_defs(),
+    };
+    let group = fix_group(cx, levels, &inner)?;
+    let mut found = Found::default();
+    let _ = check_group(cx, levels, &group, false, &mut found)?;
+    Ok(!found.unproved.is_empty())
+}
+
+/// The group of a term that no name calls: one member with no parameter and
+/// no self name, which only gathers the `Fix`es in it.
+fn term_group(term: TermId) -> Group {
+    Group {
         globals: Vec::new(),
         term: None,
         kind: FixKind::Function,
@@ -118,11 +165,7 @@ pub fn check_term(
             self_level: None,
             params: Vec::new(),
         }],
-    };
-    let mut found = Found::default();
-    let fixes = check_group(cx, levels, &group, true, &mut found)?;
-    check_fixes(cx, levels, fixes, &mut found)?;
-    Ok(found.errors)
+    }
 }
 
 // ---- the group being checked ------------------------------------------------
@@ -340,7 +383,14 @@ fn check_fixes(
     fixes: Vec<Inner>,
     found: &mut Found,
 ) -> Result<(), CoreError> {
+    // One `Fix` may be met twice: a function's parameters stand in its type
+    // and in the `Lam` of its body, with the same defaults. It is checked
+    // once, where it was met first.
+    let mut seen: BTreeSet<FixId> = BTreeSet::new();
     for mut fix in fixes {
+        if !seen.insert(fix.id) {
+            continue;
+        }
         let saved = std::mem::take(&mut fix.defs);
         let outside = cx.swap_defs(saved);
         let checked = check_fix(cx, levels, fix, found);
@@ -1080,6 +1130,13 @@ impl<'a> Walk<'a> {
         for binder in binders {
             let origin = self.cx.store().origin(binder.ty).unwrap_or_default();
             self.term(binder.ty, Tail::No(origin), depth)?;
+            // A default stands where a call leaves the argument out, under the
+            // binders before this one as the type does, and a recursion in it
+            // owes its end as one in a body does (`lang.md` 2.3 and 2.8).
+            if let Some(default) = binder.default {
+                let origin = self.cx.store().origin(default).unwrap_or_default();
+                self.term(default, Tail::No(origin), depth)?;
+            }
             let level = self.depth();
             let rank = self.rank_of_binder(level);
             self.push_typed(rank, binder.ty, binder.twin_of, depth);

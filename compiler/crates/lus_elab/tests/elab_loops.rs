@@ -231,6 +231,70 @@ pub count_up = function (upper: u64) -> u64 {
 };
 ";
 
+/// What one run of a source left, to hold beside another run of it.
+#[derive(Debug, PartialEq, Eq)]
+struct Trace {
+    dump: String,
+    goals: Vec<String>,
+    terms: u32,
+    metas: u32,
+    globals: u32,
+}
+
+/// Two runs of one source: the first as a run goes, and the second starting
+/// every statement from the fuels the first ended with. Each gives what it
+/// left and how many times it took a statement back.
+fn run_and_run_again(text: &str) -> ((Trace, u32), (Trace, u32)) {
+    lus_testkit::with_big_stack(|| {
+        let root = lus_testkit::repo_root();
+        let library = root.join("std").to_string_lossy().to_string();
+        let path = format!("{library}/one_loop_of_a_test.lus");
+        let files = WithSource {
+            path: path.clone(),
+            text: text.to_string(),
+        };
+        let traced = |fuels: Option<&top::Fuels>| {
+            let mut session = load(
+                &files,
+                &[("std".to_string(), library.clone())],
+                std::slice::from_ref(&path),
+            );
+            collect(&mut session);
+            let mut elaboration = match fuels {
+                Some(fuels) => top::elaborate_from(&session, fuels),
+                None => top::elaborate(&session),
+            };
+            assert!(
+                elaboration.diagnostics().is_empty(),
+                "{:#?}",
+                elaboration.diagnostics()
+            );
+            let dump = match session.module_by_name("std.one_loop_of_a_test") {
+                Some(module) => dump::print_module(&mut elaboration, module),
+                None => String::new(),
+            };
+            let goals = holes::reported(elaboration.ctx_mut())
+                .into_iter()
+                .map(|hole| hole.goal)
+                .collect();
+            let cx = elaboration.ctx().cx();
+            let trace = Trace {
+                dump,
+                goals,
+                terms: cx.store().term_count(),
+                metas: cx.metas().count(),
+                globals: cx.signature().global_count(),
+            };
+            (trace, elaboration.rewinds(), elaboration.fuels().clone())
+        };
+        let (first, first_rewinds, fuels) = traced(None);
+        assert_eq!(fuels.len(), 1, "{fuels:?}");
+        let (again, again_rewinds, fuels_again) = traced(Some(&fuels));
+        assert_eq!(fuels_again, fuels);
+        ((first, first_rewinds), (again, again_rewinds))
+    })
+}
+
 #[test]
 fn a_rewind_leaves_no_trace_of_the_first_attempt() {
     let out = run(A_HOLE_IN_A_LOOP_WITH_A_FUEL);
@@ -245,9 +309,15 @@ fn a_rewind_leaves_no_trace_of_the_first_attempt() {
         "{goals:?}"
     );
     assert_eq!(goals.len(), 3, "{goals:?}");
-    // Each run numbers its unknowns and holes from the definition's first,
-    // so the dump of a second run is the same as the first.
-    assert_eq!(run(A_HOLE_IN_A_LOOP_WITH_A_FUEL).dump, out.dump);
+    // The first run tried with no fuel and took the loop back; the second
+    // started with the fuel and never tried without it. What they leave is
+    // the same, down to the number of terms, unknowns and globals: the
+    // attempt that was taken back left nothing.
+    let ((first, first_rewinds), (again, again_rewinds)) =
+        run_and_run_again(A_HOLE_IN_A_LOOP_WITH_A_FUEL);
+    assert_eq!(first_rewinds, 1);
+    assert_eq!(again_rewinds, 0);
+    assert_eq!(first, again);
 }
 
 /// A `function` whose measure the checker finds: the declared function
@@ -721,4 +791,109 @@ pub walk = function (n: u64) -> u64 {
 fn a_label_on_a_loop_that_nothing_mentions_is_an_error() {
     let out = run(LABEL_NEVER_MENTIONED);
     assert_eq!(out.codes(), vec!["LUS1012"], "{:#?}", out.shown());
+}
+
+// ---- recursions the review of the fuel found ----------------------------------
+
+/// A function that calls itself by the name a forward declaration gave it
+/// gets its fuel as one that calls itself by `self` (`lang.md` 2.2 and 2.8).
+const THROUGH_A_FORWARD_DECLARATION: &str = "\
+pub count: function (n: u64) -> u64;
+
+pub count = function (n: u64) -> u64 {
+    .Yes(proof = more) = 0 < n else { .No { 0 } };
+    count(n = n / 2)
+};
+
+pub use_it = function (n: u64) -> u64 { count(n) };
+";
+
+#[test]
+fn a_recursion_through_a_forward_declaration_gets_a_fuel() {
+    let out = run(THROUGH_A_FORWARD_DECLARATION);
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert_eq!(passes(THROUGH_A_FORWARD_DECLARATION), Vec::<String>::new());
+    let body = body_of(&out, "count");
+    assert!(body.contains("wf_nat("), "{body}");
+    assert!(body.contains("below("), "{body}");
+}
+
+/// A `loop` that never ends in the default of a parameter, and one in the
+/// type of an `extern`: each owes its end (`lang.md` 2.8).
+const IN_A_DEFAULT: &str = "\
+pub f = function (x: u64, k: 0 Nat = loop (n: Nat = .Succ(.Zero)) { self(n = n) }) -> u64 { x };
+";
+
+const IN_AN_EXTERN: &str = "\
+pub zero: Nat = .Zero;
+extern g: function (x: u64, p: 0 Eq(zero, loop (i: u64 = 0) { self(i) })) -> u64;
+";
+
+#[test]
+fn a_loop_that_never_ends_in_a_default_or_a_declared_type_is_refused() {
+    for text in [IN_A_DEFAULT, IN_AN_EXTERN] {
+        let out = run(text);
+        assert_eq!(out.codes(), vec!["LUS5005"], "{:#?}", out.shown());
+        let at = text.find("loop").unwrap_or(0);
+        assert_eq!(out.diagnostics[0].loc.span.start as usize, at);
+    }
+}
+
+/// The same loop with a measure, in a default: it gets its fuel, and a caller
+/// that leaves the argument out is checked with it.
+const A_MEASURE_IN_A_DEFAULT: &str = "\
+pub f = function (x: u64, k: 0 Nat = loop (n: Nat = .Succ(.Succ(.Zero))) {
+    match n {
+        .Zero { n }
+        .Succ(m) { self(n = half(n)) }
+    }
+}) -> u64 { x };
+
+pub use_f = function (x: u64) -> u64 { f(x) };
+";
+
+#[test]
+fn a_loop_with_a_measure_in_a_default_gets_its_fuel() {
+    let out = run(A_MEASURE_IN_A_DEFAULT);
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert_eq!(passes(A_MEASURE_IN_A_DEFAULT), Vec::<String>::new());
+    assert_eq!(out.goals(), vec!["Lt(half(Succ(m)), Succ(m))"]);
+}
+
+/// A loop that never ends, in the type of a proof the body gives: the
+/// comparison of `.Refl` with that type would unfold it for ever. It is the
+/// loop's end that is owed (`lang.md` 2.14).
+const FORCED_IN_THE_BODY: &str = "\
+zero: u64 = 0;
+
+pub f = function (x: u64) -> u64 {
+    p: 0 Eq(zero, loop (i: u64 = x) { self(i) }) = .Refl;
+    x
+};
+";
+
+#[test]
+fn a_loop_that_never_ends_forced_by_the_body_is_refused_for_its_end() {
+    let out = run(FORCED_IN_THE_BODY);
+    assert_eq!(out.codes(), vec!["LUS5005"], "{:#?}", out.shown());
+}
+
+/// A definition refused with LUS5005 keeps its declared type and no body, so
+/// a later proof that needs it to reduce reports its own mistake
+/// (`lang.md` 2.8 and section 8).
+const MENTIONS_ONE_THAT_FAILED: &str = "\
+bad = function (x: u64) -> u64 { loop (i: u64 = x) { self(i) } };
+
+p: 0 Eq(bad(x = 3), 3) = .Refl;
+";
+
+#[test]
+fn a_definition_that_cannot_be_proved_to_end_is_never_unfolded() {
+    let out = run(MENTIONS_ONE_THAT_FAILED);
+    assert_eq!(
+        out.codes(),
+        vec!["LUS5005", "LUS2001"],
+        "{:#?}",
+        out.shown()
+    );
 }

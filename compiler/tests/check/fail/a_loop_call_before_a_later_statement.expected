@@ -3,7 +3,7 @@ error[LUS5002]: a call to a loop is not in tail position
   |
 8 |         held = self(n);   //~ ERROR LUS5002
   |                ^^^^^^^
-  = call: _(n)
+  = call: self(n)
   = name: _
 note: what runs after it
  --> compiler/tests/check/fail/a_loop_call_before_a_later_statement/main.lus:8:9

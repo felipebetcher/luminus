@@ -436,12 +436,11 @@ fn an_error_of_a_pass_writes_a_term_under_the_names_of_its_binders() {
             _ => None,
         })
         .collect();
-    // The constructor may print with or without its dot; the name of the
-    // binder is what is asked.
+    // The call is shown as the source writes it (lang.md 2.8); the argument
+    // is a term of the core, whose constructor may print with or without its
+    // dot, and the name of the binder is what is asked.
     assert!(
-        shown
-            .iter()
-            .any(|entry| entry.starts_with("call: bad(") && entry.ends_with("succ(n1))")),
+        shown.iter().any(|entry| entry == "call: self(.succ(n1))"),
         "{shown:?}"
     );
     assert!(
@@ -475,9 +474,7 @@ fn the_names_around_an_error_are_read_from_a_nested_tuple_type_at_once() {
         })
         .collect();
     assert!(
-        shown
-            .iter()
-            .any(|entry| entry.starts_with("call: bad(") && entry.ends_with("succ(n))")),
+        shown.iter().any(|entry| entry == "call: self(.succ(n))"),
         "{shown:?}"
     );
 }

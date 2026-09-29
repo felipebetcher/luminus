@@ -1,0 +1,12 @@
+// The loop counts `sum` up to `n`, and the checker finds its measure and
+// makes its fuel (lang.md 2.14). Its call is bound to a name, so it is not in
+// tail position. The error shows the call as the source writes it: the fuel
+// is no part of the program, and it never shows (lang.md 2.8).
+
+pub f = function (n: u64) -> u64 {
+    loop rows (sum: u64 = 0) {
+        .Yes(proof = more) = sum < n else { .No { sum } };
+        x = rows(sum = sum + 1);   //~ ERROR LUS5002
+        x
+    }
+};

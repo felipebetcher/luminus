@@ -1,0 +1,18 @@
+error[LUS5005]: cannot prove that it ends: no state of this loop goes down structurally, and none of the 4 candidate measures goes down at every call
+ --> compiler/tests/elab/fail/a_jump_to_the_outer_loop_that_does_not_go_down/main.lus:9:5
+  |
+9 |     loop rows (i: u64 = 0, r: u64 = n) {   //~ ERROR LUS5005
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = structural: i, r
+  = tried: measure = sub(nat(n), nat(i)), goal = Lt(sub(nat(n), nat(i)), sub(nat(n), nat(i))), counterexample = nat(i) = 0, nat(n) = 1, nat(r) = 1, nat(j) = 1, measure = sub(nat(r), nat(0)), goal = Lt(sub(nat(r), 0), sub(nat(r), 0)), counterexample = nat(i) = 0, nat(n) = 1, nat(r) = 1, nat(j) = 1, measure = nat(i), goal = Lt(nat(i), nat(i)), counterexample = nat(i) = 0, nat(n) = 1, nat(r) = 1, nat(j) = 1, measure = nat(r), goal = Lt(nat(r), nat(r)), counterexample = nat(i) = 0, nat(n) = 1, nat(r) = 1, nat(j) = 1
+note: with `sub(nat(n), nat(i))` this call owes `Lt(sub(nat(n), nat(i)), sub(nat(n), nat(i)))`: nat(i) = 0, nat(n) = 1, nat(r) = 1, nat(j) = 1 breaks it
+ --> compiler/tests/elab/fail/a_jump_to_the_outer_loop_that_does_not_go_down/main.lus:13:55
+note: with `sub(nat(r), nat(0))` this call owes `Lt(sub(nat(r), 0), sub(nat(r), 0))`: nat(i) = 0, nat(n) = 1, nat(r) = 1, nat(j) = 1 breaks it
+ --> compiler/tests/elab/fail/a_jump_to_the_outer_loop_that_does_not_go_down/main.lus:13:55
+note: with `nat(i)` this call owes `Lt(nat(i), nat(i))`: nat(i) = 0, nat(n) = 1, nat(r) = 1, nat(j) = 1 breaks it
+ --> compiler/tests/elab/fail/a_jump_to_the_outer_loop_that_does_not_go_down/main.lus:13:55
+note: with `nat(r)` this call owes `Lt(nat(r), nat(r))`: nat(i) = 0, nat(n) = 1, nat(r) = 1, nat(j) = 1 breaks it
+ --> compiler/tests/elab/fail/a_jump_to_the_outer_loop_that_does_not_go_down/main.lus:13:55
+note: write a `fuel`, or `unbounded` on a loop
+ --> compiler/tests/elab/fail/a_jump_to_the_outer_loop_that_does_not_go_down/main.lus:9:5
+1 error
