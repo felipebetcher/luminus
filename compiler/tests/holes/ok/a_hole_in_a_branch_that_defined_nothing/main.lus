@@ -1,0 +1,14 @@
+// A branch that defines no name of the context leaves the closed goal as it
+// was: one `Pi` over the locals, each with its own type.
+
+plain = function (n: Nat, m: Nat, le: Le(m, n)) -> Nat {
+    match le {
+        .LeRefl { 0 }
+        .LeStep(rest) { 1 }
+    }
+};
+
+kept = function (n: Nat, m: Nat, small: Lt(m, n)) -> Nat {
+    fact: Le(m, n) = _;
+    n
+};

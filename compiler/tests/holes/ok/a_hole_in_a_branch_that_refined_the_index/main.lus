@@ -1,0 +1,14 @@
+// The branch `.LeStep` defines `n` as `.Succ(k)` (lang.md 2.6). The goal of
+// the hole, `Lt(k, n)`, reads `n` and `k`, and both stand in the hole's
+// scope: the decided hole is one closed type over them, and applied at the
+// site to `k` and to `n`, whose definition makes it the goal.
+
+below = function (m: Nat, n: Nat, le: Le(m, n)) -> Nat {
+    match le {
+        .LeRefl { 0 }
+        .LeStep(rest, k = k) {
+            fact: Lt(k, n) = _;
+            0
+        }
+    }
+};

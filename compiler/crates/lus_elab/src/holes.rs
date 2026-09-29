@@ -34,6 +34,7 @@
 //! proposition keeps its own parameters there, since the goal speaks of them.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 
 use lus_core::arith::certificate::{Certificate, check};
 use lus_core::arith::translate::{Kind, NotInFragment, Translated, translate, translate_empty};
@@ -658,9 +659,13 @@ impl Decide<'_> {
         match self.prove_once(cx, levels, scope, |this, cx, levels| {
             this.prove(cx, levels, scope, &goal, 0)
         })? {
-            Ok((evidence, facts)) => {
-                Ok(Ok(decided_value(cx, closed, &terms_of(&facts), evidence)?))
-            }
+            Ok((evidence, facts)) => Ok(Ok(decided_meta(
+                cx,
+                scope,
+                closed,
+                &terms_of(&facts),
+                evidence,
+            )?)),
             Err(error) => Ok(Err(error)),
         }
     }
@@ -833,14 +838,26 @@ impl Decide<'_> {
         // hypothesis is stored with the decision, as the facts of an
         // arithmetic hole are: what a proof rests on stands next to it.
         if let Some(assumed) = self.assumed_to_have_no_size(cx, levels, scope, ty)? {
-            return Ok(Ok(decided_value(cx, closed, &[assumed], Evidence::NoSize)?));
+            return Ok(Ok(decided_meta(
+                cx,
+                scope,
+                closed,
+                &[assumed],
+                Evidence::NoSize,
+            )?));
         }
         // Under a field, a hypothesis in scope still counts: the judgment
         // takes their types as known. Which of them it read is not said back,
         // so every one in scope is stored with the decision.
         let (facts, known) = self.no_size_facts(cx, scope)?;
         match no_size(cx, levels, scope.depth, ty, &[], &known)? {
-            NoSize::Yes => Ok(Ok(decided_value(cx, closed, &facts, Evidence::NoSize)?)),
+            NoSize::Yes => Ok(Ok(decided_meta(
+                cx,
+                scope,
+                closed,
+                &facts,
+                Evidence::NoSize,
+            )?)),
             NoSize::No(reason) => {
                 let shown = self.show(cx, scope, ty)?;
                 Ok(Err(Box::new(HoleError {
@@ -870,9 +887,13 @@ impl Decide<'_> {
         match self.prove_once(cx, levels, scope, |this, cx, levels| {
             this.lex(cx, levels, scope, args, 0)
         })? {
-            Ok((evidence, facts)) => {
-                Ok(Ok(decided_value(cx, closed, &terms_of(&facts), evidence)?))
-            }
+            Ok((evidence, facts)) => Ok(Ok(decided_meta(
+                cx,
+                scope,
+                closed,
+                &terms_of(&facts),
+                evidence,
+            )?)),
             Err(error) => Ok(Err(error)),
         }
     }
@@ -1350,9 +1371,14 @@ impl Decide<'_> {
                     continue;
                 };
                 let terms = terms_of(&facts);
-                let closed = closed_goal(cx, scope, &goal)?;
                 let evidence = Evidence::Arithmetic(certificate);
-                let term = decided_term(cx, closed, &terms, evidence, scope.depth)?;
+                let term = match closing(cx, scope, scope.depth, &goal, &terms)? {
+                    Some(closing) => decided_kept(cx, &closing, evidence, scope.depth)?,
+                    None => {
+                        let closed = closed_goal(cx, scope, &goal)?;
+                        decided_term(cx, closed, &terms, evidence, scope.depth)?
+                    }
+                };
                 let at = u32::try_from(run.reasons.arithmetic.len()).unwrap_or(u32::MAX);
                 run.reasons.arithmetic.push(term);
                 run.closure.merge(one, two, Reason::Arithmetic(at));
@@ -2344,27 +2370,286 @@ fn closed_goal(cx: &mut Cx, scope: &Scope, goal: &Value) -> Result<TermId, CoreE
     if scope.depth.0 == 0 {
         return Ok(written);
     }
-    let mut binders: Vec<Binder> = Vec::with_capacity(scope.depth.0 as usize);
-    for at in 0..scope.depth.0 {
-        // The type of binder `at` stands under the binders before it.
+    let binders = scope_binders(cx, scope, scope.depth)?;
+    Ok(pi_over(cx, &binders, written))
+}
+
+/// The first `count` binders of a scope, each with the type it has under the
+/// ones before it.
+fn scope_binders(cx: &mut Cx, scope: &Scope, count: Lvl) -> Result<Vec<Binder>, CoreError> {
+    let mut binders: Vec<Binder> = Vec::with_capacity(count.0 as usize);
+    for at in 0..count.0 {
         let ty = scope
             .types
             .get(at as usize)
             .ok_or(CoreError::BadId)?
             .clone();
         let ty = quote(cx, Lvl(at), &ty, QuoteMode::Folded)?;
-        binders.push(Binder::new(
-            scope.names.get(at as usize).copied().unwrap_or(Name(0)),
-            ty,
-            Written::from_mark(scope.marks.get(at as usize).copied().unwrap_or(Mark::Many)),
-            false,
-        ));
+        binders.push(binder_of(scope, at, ty));
     }
-    let telescope = cx.store_mut().add_telescope(&binders);
-    Ok(cx.store_mut().add(
-        Term::Pi(telescope, written, PiClass::Computed),
+    Ok(binders)
+}
+
+/// The binder of level `at` of a scope, with the type it is given.
+fn binder_of(scope: &Scope, at: u32, ty: TermId) -> Binder {
+    Binder::new(
+        scope.names.get(at as usize).copied().unwrap_or(Name(0)),
+        ty,
+        Written::from_mark(scope.marks.get(at as usize).copied().unwrap_or(Mark::Many)),
+        false,
+    )
+}
+
+/// The `Pi` over some binders to a result.
+fn pi_over(cx: &mut Cx, binders: &[Binder], result: TermId) -> TermId {
+    let telescope = cx.store_mut().add_telescope(binders);
+    cx.store_mut().add(
+        Term::Pi(telescope, result, PiClass::Computed),
         Origin::CHECKER,
-    ))
+    )
+}
+
+/// A goal closed over only the locals it needs, for a hole under a branch
+/// that defined a name of the context (`lang.md` 2.6).
+struct Closing {
+    /// The goal, a closed `Pi` over the kept locals, or the goal itself when
+    /// none is kept.
+    goal: TermId,
+    /// The proofs the certificate numbers, each under the kept locals.
+    hypotheses: Vec<TermId>,
+    /// The locals kept, in the order of the binders of `goal`.
+    kept: Vec<Lvl>,
+}
+
+/// The order of some binders in which each one's type mentions only binders
+/// before it, and `None` when no such order exists. Each entry is a binder
+/// with the binders its type mentions. The scope's own order is kept wherever
+/// it holds: the binder of the lowest level that is ready goes next.
+pub fn binder_order(mentions: &BTreeMap<Lvl, Vec<Lvl>>) -> Option<Vec<Lvl>> {
+    let mut placed: Vec<Lvl> = Vec::with_capacity(mentions.len());
+    while placed.len() < mentions.len() {
+        let ready = mentions.iter().find(|(level, needs)| {
+            !placed.contains(level) && needs.iter().all(|need| placed.contains(need))
+        });
+        placed.push(*ready?.0);
+    }
+    Some(placed)
+}
+
+/// The environment that reads every local as what a branch defined it to be,
+/// with each definition itself read the same way. One round reads one more
+/// layer of definitions, and a chain of them is no longer than the scope.
+fn unfolding_env(cx: &mut Cx, depth: Lvl) -> Result<Env, CoreError> {
+    let mut current: Vec<Value> = (0..depth.0)
+        .map(|at| {
+            cx.def(Lvl(at))
+                .cloned()
+                .unwrap_or_else(|| Value::var(Lvl(at)))
+        })
+        .collect();
+    for _ in 0..depth.0 {
+        let env = env_of(&current);
+        for at in 0..current.len() {
+            let level = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
+            if cx.def(level).is_none() {
+                continue;
+            }
+            let Some(value) = current.get(at).cloned() else {
+                continue;
+            };
+            let term = quote(cx, depth, &value, QuoteMode::Folded)?;
+            let read = eval_at(cx, &env, term, 0)?;
+            if let Some(slot) = current.get_mut(at) {
+                *slot = read;
+            }
+        }
+    }
+    Ok(env_of(&current))
+}
+
+/// An environment of these values, the first at level 0.
+fn env_of(values: &[Value]) -> Env {
+    values
+        .iter()
+        .fold(Env::empty(), |env, value| env.push(value.clone()))
+}
+
+/// The locals among `open` that a term at `depth` mentions. A local is
+/// mentioned when reading the term with that one local moved out of the scope
+/// cannot be written back.
+fn mentioned(cx: &mut Cx, depth: Lvl, term: TermId, open: &[Lvl]) -> Result<Vec<Lvl>, CoreError> {
+    // A level no scope reaches, so that it is never taken for a binder the
+    // value opens itself.
+    let away = Value::var(Lvl(1 << 30));
+    let mut found = Vec::new();
+    for &level in open {
+        let mut values: Vec<Value> = (0..depth.0).map(|at| Value::var(Lvl(at))).collect();
+        if let Some(slot) = values.get_mut(level.0 as usize) {
+            *slot = away.clone();
+        }
+        let moved = eval_at(cx, &env_of(&values), term, 0)?;
+        match quote(cx, depth, &moved, QuoteMode::Folded) {
+            Ok(_) => {}
+            Err(CoreError::BadId) => found.push(level),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(found)
+}
+
+/// A value at `depth`, read with every definition of a branch unfolded and
+/// written again at that depth.
+fn unfolded(cx: &mut Cx, depth: Lvl, unfold: &Env, value: &Value) -> Result<TermId, CoreError> {
+    let term = quote(cx, depth, value, QuoteMode::Folded)?;
+    let read = eval_at(cx, unfold, term, 0)?;
+    quote(cx, depth, &read, QuoteMode::Folded)
+}
+
+/// The goal of a hole closed over the locals it needs, when a branch defined
+/// a name of the context below `depth`, and `None` when none did.
+///
+/// The goal and the proofs it reads are written with every definition
+/// unfolded, so a defined name is no binder. The binders are the locals they
+/// mention, and those that the types of the binders kept mention in turn, in
+/// the order of the scope where each type mentions only earlier binders and
+/// otherwise in an order that holds. A definition of a branch comes from a
+/// unification that checks that it does not mention what it defines, so such
+/// an order exists (`lang.md` 2.6).
+fn closing(
+    cx: &mut Cx,
+    scope: &Scope,
+    depth: Lvl,
+    goal: &Value,
+    hypotheses: &[TermId],
+) -> Result<Option<Closing>, CoreError> {
+    if !(0..depth.0).any(|at| cx.def(Lvl(at)).is_some()) {
+        return Ok(None);
+    }
+    let unfold = unfolding_env(cx, depth)?;
+    let open: Vec<Lvl> = (0..depth.0)
+        .map(Lvl)
+        .filter(|level| cx.def(*level).is_none())
+        .collect();
+    let goal_term = unfolded(cx, depth, &unfold, goal)?;
+    let mut proofs = Vec::with_capacity(hypotheses.len());
+    for &term in hypotheses {
+        let proof = match scope.facts.iter().find(|fact| fact.term == term) {
+            Some(fact) => fact.value.clone(),
+            None => match value_of(cx, scope.arity, term) {
+                Some(value) => value,
+                None => return Ok(None),
+            },
+        };
+        proofs.push(unfolded(cx, depth, &unfold, &proof)?);
+    }
+    // What each binder kept needs, found from the goal and the proofs and then
+    // from the types of what they found.
+    let mut needs: BTreeMap<Lvl, Vec<Lvl>> = BTreeMap::new();
+    let mut types: BTreeMap<Lvl, TermId> = BTreeMap::new();
+    let mut waiting = mentioned(cx, depth, goal_term, &open)?;
+    for &proof in &proofs {
+        waiting.extend(mentioned(cx, depth, proof, &open)?);
+    }
+    while let Some(level) = waiting.pop() {
+        if needs.contains_key(&level) {
+            continue;
+        }
+        let ty = scope
+            .types
+            .get(level.0 as usize)
+            .ok_or(CoreError::BadId)?
+            .clone();
+        let ty = unfolded(cx, depth, &unfold, &ty)?;
+        let mentions = mentioned(cx, depth, ty, &open)?;
+        waiting.extend(mentions.iter().copied());
+        types.insert(level, ty);
+        needs.insert(level, mentions);
+    }
+    let Some(kept) = binder_order(&needs) else {
+        return Ok(None);
+    };
+    // Each term is read again with the locals kept at the places they now
+    // have; the others are never mentioned.
+    let mut places: Vec<Value> = (0..depth.0).map(|_| Value::var(Lvl(0))).collect();
+    for (place, level) in kept.iter().enumerate() {
+        if let Some(slot) = places.get_mut(level.0 as usize) {
+            *slot = Value::var(Lvl(u32::try_from(place).unwrap_or(u32::MAX)));
+        }
+    }
+    let places = env_of(&places);
+    let mut binders = Vec::with_capacity(kept.len());
+    for (place, level) in kept.iter().enumerate() {
+        let ty = types.get(level).copied().ok_or(CoreError::BadId)?;
+        let here = Lvl(u32::try_from(place).unwrap_or(u32::MAX));
+        let moved = eval_at(cx, &places, ty, 0)?;
+        let ty = quote(cx, here, &moved, QuoteMode::Folded)?;
+        binders.push(binder_of(scope, level.0, ty));
+    }
+    let under = Lvl(u32::try_from(kept.len()).unwrap_or(u32::MAX));
+    let moved = eval_at(cx, &places, goal_term, 0)?;
+    let goal = quote(cx, under, &moved, QuoteMode::Folded)?;
+    let mut written = Vec::with_capacity(proofs.len());
+    for proof in proofs {
+        let moved = eval_at(cx, &places, proof, 0)?;
+        written.push(quote(cx, under, &moved, QuoteMode::Folded)?);
+    }
+    let goal = if binders.is_empty() {
+        goal
+    } else {
+        pi_over(cx, &binders, goal)
+    };
+    Ok(Some(Closing {
+        goal,
+        hypotheses: written,
+        kept,
+    }))
+}
+
+/// A decided hole as a term of a scope, applied to the locals its closed goal
+/// was made over.
+fn decided_kept(
+    cx: &mut Cx,
+    closing: &Closing,
+    evidence: Evidence,
+    depth: Lvl,
+) -> Result<TermId, CoreError> {
+    let id = add_decided(cx, closing.goal, &closing.hypotheses, evidence);
+    let head = cx.store_mut().add(Term::Decided(id), Origin::CHECKER);
+    if closing.kept.is_empty() {
+        return Ok(head);
+    }
+    let mut args = Vec::with_capacity(closing.kept.len());
+    for level in &closing.kept {
+        let Some(ix) = level.to_index(depth) else {
+            return Err(CoreError::BadId);
+        };
+        args.push(cx.store_mut().add(Term::Var(ix), Origin::CHECKER));
+    }
+    let range = cx.store_mut().add_terms(&args);
+    Ok(cx.store_mut().add(Term::App(head, range), Origin::CHECKER))
+}
+
+/// The value a metavariable of a decided hole takes, over the scope of the
+/// hole. Under a branch that defined a name it is a function of every binder
+/// of the metavariable that applies the decided hole to the locals its goal
+/// needs alone.
+fn decided_meta(
+    cx: &mut Cx,
+    scope: &Scope,
+    closed: TermId,
+    terms: &[TermId],
+    evidence: Evidence,
+) -> Result<Value, CoreError> {
+    let Some(closing) = closing(cx, scope, scope.arity, &scope.written, terms)? else {
+        return decided_value(cx, closed, terms, evidence);
+    };
+    let body = decided_kept(cx, &closing, evidence, scope.arity)?;
+    let binders = scope_binders(cx, scope, scope.arity)?;
+    let telescope = cx.store_mut().add_telescope(&binders);
+    let function = cx
+        .store_mut()
+        .add(Term::Lam(telescope, body), Origin::CHECKER);
+    eval_at(cx, &Env::empty(), function, 0)
 }
 
 /// The value a metavariable of a decided hole takes: the `Decided` term with

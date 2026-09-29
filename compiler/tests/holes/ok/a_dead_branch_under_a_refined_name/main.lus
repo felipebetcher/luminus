@@ -1,0 +1,16 @@
+// The branch `.VCons` defines `n` as `.Succ(k)` (lang.md 2.6), and `zero`
+// says `n` is `.Zero`. The hypotheses refute each other, so `absurd()`
+// decides the `Empty` it needs (lang.md 3.1). The closed goal reads `n` as
+// `.Succ(k)` and puts `k` before `v`, whose type now mentions it.
+
+Vect = type (n: Nat) {
+    VNil: Self(.Zero),
+    VCons(k: Nat, head: Nat, tail: Self(k)): Self(.Succ(k)),
+};
+
+same = function (n: Nat, v: Vect(n), zero: Eq(n, .Zero)) -> Vect(n) {
+    match v {
+        .VNil { .VNil }
+        .VCons(x, t) { absurd() }
+    }
+};

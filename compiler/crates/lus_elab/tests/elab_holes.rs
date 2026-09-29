@@ -1429,3 +1429,77 @@ pub use_it = function (a: Nat) -> u64 {
     );
     assert_eq!(out.only().code.to_string(), "LUS2002", "{:#?}", out.shown());
 }
+
+// ---- a hole under a branch that defined a name (lang.md 2.6, 3.1) ------------
+
+#[test]
+fn a_hole_in_a_branch_that_defined_a_name_is_closed_over_what_it_reads() {
+    // `.VCons` defines `n` as `.Succ(k)`. The closed goal reads `n` as that:
+    // `n` is defined, so it is no binder, and `v` is read by nothing.
+    let out = run("\
+pub Vect = type (n: Nat) {
+    VNil: Self(.Zero),
+    VCons(k: Nat, head: Nat, tail: Self(k)): Self(.Succ(k)),
+};
+pub grow = function (n: Nat, v: Vect(n)) -> Nat {
+    match v {
+        .VNil { 0 }
+        .VCons(x, t) {
+            fact: Lt(0, add(n, 1)) = _;
+            x
+        }
+    }
+};
+");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert!(out.all_decided(), "{:?}", out.goals());
+    assert_eq!(out.decided.len(), 1, "{:?}", out.decided);
+    let goal = &out.decided[0];
+    assert!(goal.ends_with("-> Lt(0, add(Succ(v.k), 1))"), "{goal}");
+    assert!(
+        !goal.contains("n: Nat") && !goal.contains("v: Vect"),
+        "{goal}"
+    );
+}
+
+#[test]
+fn the_locals_of_a_closed_goal_stand_where_each_type_reads_only_earlier_ones() {
+    // The type of `zero` is `Eq(n, .Zero)` and a branch made `n` be
+    // `.Succ(k)`, with `k` a field bound after `zero`. The dead branch reads
+    // `zero`, so `k` has to come before `zero` in the closed goal.
+    let out = run("\
+pub Vect = type (n: Nat) {
+    VNil: Self(.Zero),
+    VCons(k: Nat, head: Nat, tail: Self(k)): Self(.Succ(k)),
+};
+pub same = function (n: Nat, v: Vect(n), zero: Eq(n, .Zero)) -> Vect(n) {
+    match v {
+        .VNil { .VNil }
+        .VCons(x, t) { absurd() }
+    }
+};
+");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    let first = out.decided.iter().find(|goal| goal.contains("Empty"));
+    let Some(goal) = first else {
+        panic!("no goal of `Empty` in {:?}", out.decided);
+    };
+    let k = goal.find("k: Nat").unwrap_or(usize::MAX);
+    let zero = goal.find("zero: ");
+    assert!(zero.is_some_and(|zero| k < zero), "{goal}");
+}
+
+#[test]
+fn a_hole_in_a_branch_that_defined_nothing_is_closed_over_every_local() {
+    let out = run("\
+pub kept = function (n: Nat, m: Nat, small: Lt(m, n)) -> Nat {
+    fact: Le(m, n) = _;
+    n
+};
+");
+    assert!(out.is_clean(), "{:#?}", out.shown());
+    assert_eq!(
+        out.decided,
+        vec!["function (n: Nat, m: Nat, small: Lt(m, n)) -> Le(m, n)"]
+    );
+}

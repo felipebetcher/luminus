@@ -1,0 +1,18 @@
+// The branch `.VCons` defines `n` as `.Succ(k)` (lang.md 2.6). The goal of
+// the hole mentions `n`, and the type of `v` mentions it too: the closed goal
+// reads `n` as `.Succ(k)` and keeps `k` alone.
+
+Vect = type (n: Nat) {
+    VNil: Self(.Zero),
+    VCons(k: Nat, head: Nat, tail: Self(k)): Self(.Succ(k)),
+};
+
+grow = function (n: Nat, v: Vect(n)) -> Nat {
+    match v {
+        .VNil { 0 }
+        .VCons(x, t) {
+            fact: Lt(0, add(n, 1)) = _;
+            x
+        }
+    }
+};

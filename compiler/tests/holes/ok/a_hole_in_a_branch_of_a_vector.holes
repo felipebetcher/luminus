@@ -1,0 +1,4 @@
+hole compiler/tests/holes/ok/a_hole_in_a_branch_of_a_vector/main.lus:14:38
+  goal Lt(0, add(Succ(v.k), 1))
+  hypothesis the hypothesis of the branch `.VCons(x, t)` at line 13: Eq(VCons(x, t), VCons(x, t))
+  decided
