@@ -374,6 +374,7 @@ fn owe_in_bounds(ctx: &mut Ctx, number: &Value, len: &Value, origin: Origin) -> 
         place: None,
         branch: None,
         local: None,
+        from: None,
     });
     Ok(())
 }
@@ -488,6 +489,7 @@ fn bound_of(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<crate::twins::Rebind>> {
         place: None,
         branch: None,
         local: None,
+        from: None,
     }))
 }
 
@@ -835,6 +837,7 @@ fn rebind_written(
             place: Some(path.clone()),
             branch: None,
             local: None,
+            from: None,
         });
         return Ok(());
     }
@@ -850,6 +853,7 @@ fn rebind_written(
             place: Some(array),
             branch: None,
             local: None,
+            from: None,
         });
         return Ok(());
     }

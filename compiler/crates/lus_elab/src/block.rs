@@ -17,7 +17,7 @@
 //! with no name, and a hole reads it (`lang.md` 2.7 and 3.1).
 
 use lus_core::ids::{Name, Origin, TermId, TypeConId};
-use lus_core::term::{LetData, Term, Written};
+use lus_core::term::{Binder, LetData, Term, Written};
 use lus_core::value::Value;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -47,6 +47,10 @@ pub fn check_block(
     tail: Option<ExprId>,
     expected: &Value,
 ) -> Elab<TermId> {
+    if let Some((term, found)) = in_front_value(ctx, expr)? {
+        let origin = ctx.origin_of_expr(expr);
+        return check_against(ctx, term, &found, expected, origin);
+    }
     let list = ctx.stmt_list(stmts);
     let outer = ctx.locals_len();
     let depth = ctx.depth();
@@ -65,9 +69,21 @@ pub fn check_block(
     ctx.take_stale(StaleKind::Statement);
     ctx.take_stale(StaleKind::Block(expr));
     let written = match &made {
-        Ok(_) => written_outside(ctx, (outer, depth), &left, ctx.expr_loc(expr))?,
+        Ok(_) => written_outside(ctx, (outer, depth), &left, ctx.expr_loc(expr))?
+            .into_iter()
+            .map(|(rebind, _)| rebind)
+            .collect(),
         Err(_) => Vec::new(),
     };
+    // What the tuple of the block carries out is bound by the statement
+    // that holds it, from the fields of that tuple.
+    let carried = ctx
+        .tuple_frames()
+        .last()
+        .filter(|frame| frame.block == expr)
+        .and_then(|frame| frame.made.as_ref())
+        .map(|made| made.fields.clone())
+        .unwrap_or_default();
     ctx.truncate_locals(outer);
     for rebind in aside {
         ctx.note_rebind(rebind);
@@ -83,6 +99,9 @@ pub fn check_block(
     let looped = innermost_loop(ctx);
     let at = ctx.expr_loc(expr);
     for mut rebind in written.into_iter().chain(left) {
+        if in_the_tuple(ctx, &carried, &rebind) {
+            continue;
+        }
         let head = match (&rebind.place, rebind.local) {
             (Some(path), _) => path.head,
             (None, Some(sym)) => match local_level(ctx, sym) {
@@ -141,6 +160,294 @@ pub fn check_block(
     Ok(made)
 }
 
+/// A block whose changes to locals and twins from outside it leave it in a
+/// hidden tuple beside its value, which the statement that holds it binds
+/// (`lang.md` 2.7).
+#[derive(Clone)]
+pub struct TupleFrame {
+    /// The block.
+    pub block: ExprId,
+    /// The locals in scope where it starts.
+    outer: usize,
+    /// The depth where it starts: a cell under it is the block's own.
+    depth: Lvl,
+    /// The twins of cells from outside the block that its statements
+    /// rebound, in order.
+    twins: Vec<crate::twins::Rebind>,
+    /// What its value made, once it is reached.
+    made: Option<Tupled>,
+}
+
+/// The tuple a block left: its type, and what each field after the value
+/// is the new content of.
+#[derive(Clone)]
+struct Tupled {
+    ty: Value,
+    fields: Vec<crate::twins::Rebind>,
+}
+
+/// The type a block in front of its statement is checked against.
+enum Front {
+    /// The type a binding declares.
+    Declared(ExprId),
+    /// The type its place asks for.
+    Expected(Value),
+    /// None: the block gives it.
+    Inferred,
+}
+
+/// The block that is the whole value of a statement: it runs first, so it
+/// can be bound in front of the statement with no change of order
+/// (`lang.md` 2.7).
+fn front_of(ctx: &Ctx, stmt: StmtId) -> Option<(ExprId, Front)> {
+    let (value, front) = match ctx.stmt(stmt) {
+        Stmt::Let {
+            pat,
+            ty,
+            value,
+            exits: None,
+        } if matches!(ctx.pat(pat), Pat::Name(_) | Pat::Wildcard) => {
+            (value, ty.map_or(Front::Inferred, Front::Declared))
+        }
+        Stmt::Write { target, value } if matches!(ctx.expr(target), Expr::Name(_)) => {
+            (value, Front::Inferred)
+        }
+        Stmt::Expr(value) => (value, Front::Inferred),
+        _ => return None,
+    };
+    matches!(ctx.expr(value), Expr::Block { .. }).then_some((value, front))
+}
+
+/// Elaborates a block in front of what `body` makes, which stands where the
+/// block is written. When the block changes locals or twins from outside
+/// it, its term is the tuple of its value and of those, bound to a hidden
+/// local; each is then bound again from its field, so it runs once, and the
+/// use of the block is the first field (`lang.md` 2.7 and 2.10). When it
+/// changes none, it is elaborated where it stands.
+fn block_in_front(
+    ctx: &mut Ctx,
+    block: ExprId,
+    front: Front,
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    let Expr::Block { stmts, tail } = ctx.expr(block) else {
+        return body(ctx);
+    };
+    let list = ctx.stmt_list(stmts);
+    // A binding with exits gives the block a value in each of its branches
+    // too, so its changes leave as they did.
+    let exits = list
+        .iter()
+        .any(|stmt| matches!(ctx.stmt(*stmt), Stmt::Let { exits: Some(_), .. }));
+    if list.is_empty() || exits || ctx.position() == Position::Erased {
+        return body(ctx);
+    }
+    let checkpoint = ctx.checkpoint();
+    let changes = ctx.changes_mark();
+    let origin = ctx.origin_of_expr(block);
+    let expected = match front {
+        Front::Declared(declared) => {
+            let (ty, written) = crate::function::binding_type(ctx, declared)?;
+            if written == Written::Ghost {
+                ctx.rewind(checkpoint);
+                ctx.changes_back(changes);
+                return body(ctx);
+            }
+            ctx.eval(ty)?
+        }
+        Front::Expected(ty) => ty,
+        Front::Inferred => ctx.fresh_type_meta(origin)?.1,
+    };
+    let frame = TupleFrame {
+        block,
+        outer: ctx.locals_len(),
+        depth: ctx.depth(),
+        twins: Vec::new(),
+        made: None,
+    };
+    ctx.tuple_frames().push(frame);
+    let made = check_block(ctx, block, stmts, tail, &expected);
+    let frame = ctx.tuple_frames().pop();
+    let term = made?;
+    let Some(Tupled { ty, fields }) = frame.and_then(|frame| frame.made) else {
+        // Nothing leaves the block: it is elaborated again where it stands.
+        ctx.rewind(checkpoint);
+        ctx.changes_back(changes);
+        return body(ctx);
+    };
+    let ty_term = match ctx.quote(&ty) {
+        Ok(term) => term,
+        Err(ElabError::Core(lus_core::error::CoreError::BadId)) => {
+            return Err(ElabError::not_built_yet(
+                ctx.expr_loc(block),
+                "a change that leaves a block with a type that names a local of the block",
+            ));
+        }
+        Err(error) => return Err(error),
+    };
+    let value = ctx.eval(term)?;
+    let locals = ctx.locals_len();
+    let tuple = ctx.push_defined(None, crate::twins::HIDDEN, ty, value);
+    ctx.set_block_value(block, Some((tuple, expected)));
+    let mut rebinds = Vec::with_capacity(fields.len());
+    for (at, mut rebind) in fields.into_iter().enumerate() {
+        let field = u32::try_from(at + 1).unwrap_or(u32::MAX);
+        let var = ctx.add(Term::Var(lus_core::ids::Ix(0)), origin);
+        let name = ctx.no_name();
+        let read = ctx.add(Term::Proj(var, field, name), origin);
+        rebind.value = ctx.eval(read)?;
+        rebind.from = Some((tuple, field));
+        rebinds.push(rebind);
+    }
+    let made = crate::twins::bind_rebinds(ctx, rebinds, origin, body);
+    ctx.set_block_value(block, None);
+    ctx.truncate_locals(locals);
+    let rest = made?;
+    let id = ctx.cx_mut().store_mut().add_let(LetData {
+        name: crate::twins::HIDDEN,
+        ty: ty_term,
+        written: Written::None,
+        twin_of: None,
+        value: term,
+        body: rest,
+    });
+    Ok(ctx.add(Term::Let(id), origin))
+}
+
+/// The use of a block that was elaborated in front of its statement: the
+/// first field of its hidden tuple, and its type.
+fn in_front_value(ctx: &mut Ctx, block: ExprId) -> Elab<Option<(TermId, Value)>> {
+    let Some((level, ty)) = ctx.block_value(block) else {
+        return Ok(None);
+    };
+    let origin = ctx.origin_of_expr(block);
+    let ix = level
+        .to_index(ctx.depth())
+        .ok_or(ElabError::Core(lus_core::error::CoreError::BadId))?;
+    let var = ctx.add(Term::Var(ix), origin);
+    let name = ctx.no_name();
+    Ok(Some((ctx.add(Term::Proj(var, 0, name), origin), ty)))
+}
+
+/// The value of a block whose changes leave in a tuple: the tuple of `value`
+/// and of the locals and twins from outside it as it leaves them, the twins
+/// as erased fields (`lang.md` 2.7 and 2.10). Any other block's value is
+/// `value` itself.
+fn tupled(ctx: &mut Ctx, block: ExprId, value: TermId, expected: &Value) -> Elab<TermId> {
+    let Some(frame) = ctx
+        .tuple_frames()
+        .last()
+        .filter(|frame| frame.block == block && frame.made.is_none())
+        .cloned()
+    else {
+        return Ok(value);
+    };
+    let origin = ctx.origin_of_expr(block);
+    let at = ctx.expr_loc(block);
+    let mut fields: Vec<(crate::twins::Rebind, TermId)> = Vec::new();
+    for (mut rebind, term) in written_outside(ctx, (frame.outer, frame.depth), &[], at)? {
+        // A record left invalid in the middle of a change is no value: it
+        // leaves as before, and a read of it after is refused.
+        let Some(term) = term else {
+            continue;
+        };
+        rebind.branch = None;
+        fields.push((rebind, term));
+    }
+    // The twins the value itself rebinds are the block's last change.
+    let mut twins = frame.twins;
+    for rebind in ctx.take_rebinds(0) {
+        let outside = rebind
+            .place
+            .as_ref()
+            .is_some_and(|path| path.head < frame.depth);
+        if rebind.branch.is_none() && outside {
+            twins.push(rebind.clone());
+        }
+        ctx.note_rebind(rebind);
+    }
+    let mut seen: Vec<lus_core::value::PlaceValue> = Vec::new();
+    for mut rebind in twins.into_iter().rev() {
+        let Some(path) = rebind.place.clone() else {
+            continue;
+        };
+        if path.head >= frame.depth {
+            continue;
+        }
+        let key = ctx.resolved_place(crate::twins::place_value(&path));
+        if seen.iter().any(|other| other.same_cell(&key)) {
+            continue;
+        }
+        seen.push(key);
+        if let Some(now) = crate::twins::twin_now(ctx, &path) {
+            rebind.value = now;
+        }
+        rebind.branch = None;
+        let term = ctx.quote(&rebind.value)?;
+        fields.push((rebind, term));
+    }
+    if fields.is_empty() {
+        return Ok(value);
+    }
+    let locals = ctx.locals_len();
+    let mut binders = Vec::with_capacity(fields.len() + 1);
+    let mut terms = Vec::with_capacity(fields.len() + 1);
+    let first = ctx.quote(expected)?;
+    binders.push(Binder::new(ctx.no_name(), first, Written::None, false));
+    terms.push(value);
+    ctx.push_bound(None, crate::twins::HIDDEN, expected.clone(), None);
+    // Each field's type is read under the fields before it, as a telescope's
+    // binder is.
+    let mut made = Ok(());
+    for (rebind, term) in &fields {
+        let ty = match ctx.quote(&rebind.ty) {
+            Ok(ty) => ty,
+            Err(error) => {
+                made = Err(error);
+                break;
+            }
+        };
+        let written = match rebind.local {
+            Some(_) => Written::None,
+            None => Written::Ghost,
+        };
+        binders.push(Binder::new(rebind.name, ty, written, false));
+        terms.push(*term);
+        ctx.push_bound(None, rebind.name, rebind.ty.clone(), None);
+    }
+    ctx.truncate_locals(locals);
+    made?;
+    let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
+    let tuple_ty = ctx.add(Term::TupleTy(telescope, None), origin);
+    let range = ctx.cx_mut().store_mut().add_terms(&terms);
+    let tuple = ctx.add(Term::Tuple(tuple_ty, range), origin);
+    let ty = ctx.eval(tuple_ty)?;
+    let fields = fields.into_iter().map(|(rebind, _)| rebind).collect();
+    if let Some(frame) = ctx.tuple_frames().last_mut() {
+        frame.made = Some(Tupled { ty, fields });
+    }
+    Ok(tuple)
+}
+
+/// Whether a change a block leaves is one its tuple carries.
+fn in_the_tuple(
+    ctx: &Ctx,
+    carried: &[crate::twins::Rebind],
+    rebind: &crate::twins::Rebind,
+) -> bool {
+    carried
+        .iter()
+        .any(|field| match (&field.place, &rebind.place) {
+            (Some(one), Some(other)) => {
+                let one = ctx.resolved_place(crate::twins::place_value(one));
+                let other = ctx.resolved_place(crate::twins::place_value(other));
+                one.same_cell(&other)
+            }
+            (None, None) => field.local.is_some() && field.local == rebind.local,
+            _ => false,
+        })
+}
+
 /// What a read after a value written inside a block to a local from
 /// outside it says is not built, when that value cannot be bound again
 /// after the statement.
@@ -162,7 +469,7 @@ fn written_outside(
     (outer, depth): (usize, Lvl),
     left: &[crate::twins::Rebind],
     at: Loc,
-) -> Elab<Vec<crate::twins::Rebind>> {
+) -> Elab<Vec<(crate::twins::Rebind, Option<TermId>)>> {
     let mut found: Vec<Symbol> = Vec::new();
     let inner = ctx.locals().get(outer..).unwrap_or_default().to_vec();
     for local in inner.iter().rev() {
@@ -201,7 +508,7 @@ fn written_outside(
         let Some(ty) = ty else {
             continue;
         };
-        made.push(local_rebind(ctx, sym, (ty, value), depth, at));
+        made.push((local_rebind(ctx, sym, (ty, value), depth, at), Some(term)));
     }
     for level in opened {
         if level >= depth {
@@ -217,6 +524,7 @@ fn written_outside(
         };
         if made
             .iter()
+            .map(|(rebind, _)| rebind)
             .chain(left)
             .any(|rebind| rebind.local == Some(sym))
         {
@@ -227,9 +535,9 @@ fn written_outside(
         // block, and a read of it there is refused.
         let checkpoint = ctx.checkpoint();
         let whole = crate::opened::rebound_value(ctx, Origin::CHECKER, level, None)
-            .and_then(|(term, ty)| Ok((ty, ctx.eval(term)?)));
+            .and_then(|(term, ty)| Ok((ty, ctx.eval(term)?, term)));
         let (ty, value, copy) = match whole {
-            Ok((ty, value)) => (ty, value, true),
+            Ok((ty, value, term)) => (ty, value, Some(term)),
             Err(_) => {
                 ctx.rewind(checkpoint);
                 let ty = ctx
@@ -238,18 +546,18 @@ fn written_outside(
                     .find(|local| local.level == level)
                     .map(|local| local.ty.clone())
                     .ok_or(ElabError::Core(lus_core::error::CoreError::BadId))?;
-                (ty, Value::var(level), false)
+                (ty, Value::var(level), None)
             }
         };
         let mut rebind = local_rebind(ctx, sym, (ty, value), depth, at);
-        if !copy {
+        if copy.is_none() {
             rebind.branch = Some(Branched {
                 at,
                 root: Some(sym),
                 why: NOT_A_COPY,
             });
         }
-        made.push(rebind);
+        made.push((rebind, copy));
     }
     Ok(made)
 }
@@ -278,6 +586,7 @@ fn local_rebind(
         place: None,
         branch,
         local: Some(sym),
+        from: None,
     }
 }
 
@@ -330,6 +639,9 @@ pub fn infer_block(
     stmts: Range<StmtId>,
     tail: Option<ExprId>,
 ) -> Elab<(TermId, Value)> {
+    if let Some(found) = in_front_value(ctx, expr)? {
+        return Ok(found);
+    }
     let origin = ctx.origin_of_expr(expr);
     let (_, ty) = ctx.fresh_type_meta(origin)?;
     let term = check_block(ctx, expr, stmts, tail, &ty)?;
@@ -388,6 +700,18 @@ fn statements(
             }
             passed.push(rebind);
         }
+        if let Some(frame) = ctx
+            .tuple_frames()
+            .last_mut()
+            .filter(|frame| frame.block == block)
+        {
+            frame.twins.extend(
+                passed
+                    .iter()
+                    .filter(|rebind| rebind.branch.is_none() && rebind.place.is_some())
+                    .cloned(),
+            );
+        }
         let origin = ctx.origin_of_expr(block);
         let made = if bound.is_empty() {
             statements(ctx, block, stmts, tail, expected)
@@ -406,16 +730,21 @@ fn statements(
     }
     let Some((&stmt, rest)) = stmts.split_first() else {
         let Some(tail) = tail else {
-            return no_value(ctx, block, expected);
+            let made = no_value(ctx, block, expected)?;
+            return tupled(ctx, block, made, expected);
         };
         let origin = ctx.origin_of_expr(tail);
         let mut inner = |ctx: &mut Ctx| {
             crate::places::bounds_before(ctx, &[tail], origin, &mut |ctx| {
-                tail_value(ctx, tail, expected)
+                let made = tail_value(ctx, tail, expected)?;
+                tupled(ctx, block, made, expected)
             })
         };
         let mut body = |ctx: &mut Ctx| hoist::point(ctx, &[tail], None, Some(expected), &mut inner);
-        return crate::places::bounds_before(ctx, &[tail], origin, &mut body);
+        let mut whole =
+            |ctx: &mut Ctx| crate::places::bounds_before(ctx, &[tail], origin, &mut body);
+        let front = Front::Expected(expected.clone());
+        return block_in_front(ctx, tail, front, &mut whole);
     };
     written_local(ctx, stmt)?;
     created_local(ctx, stmt)?;
@@ -434,7 +763,11 @@ fn statements(
         })
     };
     let mut body = |ctx: &mut Ctx| hoist::point(ctx, &roots, names, Some(expected), &mut inner);
-    crate::places::bounds_before(ctx, &runs, origin, &mut body)
+    let mut whole = |ctx: &mut Ctx| crate::places::bounds_before(ctx, &runs, origin, &mut body);
+    match front_of(ctx, stmt) {
+        Some((value, front)) => block_in_front(ctx, value, front, &mut whole),
+        None => whole(ctx),
+    }
 }
 
 /// A local array is a row of cells, and its twin is bound right after it:
@@ -458,6 +791,7 @@ fn local_array_twin(ctx: &mut Ctx, level: lus_core::ids::Lvl, ty: &Value, made: 
         place: Some(crate::places::PlacePath::of(level)),
         branch: None,
         local: None,
+        from: None,
     });
     Ok(())
 }

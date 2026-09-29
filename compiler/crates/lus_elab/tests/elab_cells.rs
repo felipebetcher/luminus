@@ -727,19 +727,73 @@ fn a_bound_of_an_outer_local_does_not_hold_after_a_block_writes_it() {
 }
 
 #[test]
-fn a_value_of_the_block_written_to_an_outer_local_is_not_read_after_it() {
-    // The value is a read of a cell inside the block, which the statement
-    // after it cannot run again.
+fn a_value_of_the_block_written_to_an_outer_local_is_read_after_it() {
+    // The value is a read of a cell inside the block: the block hands it
+    // out in its tuple, so it runs once and is read after the block.
     let out = with_memory(
         "pub f = function (q: Ptr(u64), i: u64) -> (q: Ptr(u64), i: u64) {\n\
          a: u64 = { y = q.deref; mut i = y; 0 };\n\
          (q, i)\n\
          };\n",
     );
-    let found = messages(&out);
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].0, "LUS9001");
-    assert!(found[0].1.contains("not a name or a literal"), "{found:?}");
+    assert_eq!(messages(&out), Vec::new());
+}
+
+#[test]
+fn a_fact_of_a_value_written_inside_a_block_reaches_after_it() {
+    let out = with_memory(
+        "pub f = function (i: u64, nine: u64) -> u64 {\n\
+         a: u64 = { mut i = nine; 0 };\n\
+         same: Eq(i, nine) = .Refl;\n\
+         i\n\
+         };\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+}
+
+#[test]
+fn an_outer_local_written_inside_a_block_is_not_what_it_was() {
+    let out = with_memory(
+        "pub f = function (i: u64, nine: u64, before: Eq(i, 0)) -> u64 {\n\
+         a: u64 = { mut i = nine; 0 };\n\
+         wrong: Eq(i, 0) = before;\n\
+         i\n\
+         };\n",
+    );
+    assert_eq!(codes_of(&out), vec!["LUS2001".to_string()]);
+}
+
+#[test]
+fn an_operator_written_to_an_outer_local_in_a_block_runs_once() {
+    // `i + 1` is bound inside the block; after it, `i` is the field of the
+    // block's tuple, and the equation of the operator ends with the block.
+    let out = with_memory(
+        "pub f = function (i: u64, small: Lt(nat(i), 100)) -> u64 {\n\
+         { mut i = i + 1; };\n\
+         mut i = { x = i; x };\n\
+         i\n\
+         };\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+    let out = with_memory(
+        "pub f = function (i: u64, small: Lt(nat(i), 100)) -> u64 {\n\
+         { mut i = i + 1; };\n\
+         i + 1\n\
+         };\n",
+    );
+    assert_eq!(codes_of(&out), vec!["LUS3001".to_string()]);
+}
+
+#[test]
+fn a_block_as_the_last_expression_hands_its_change_out() {
+    let out = with_memory(
+        "pub f = function (i: u64, nine: u64) -> u64 {\n\
+         a: u64 = { b: u64 = 1; { mut i = nine; b } };\n\
+         same: Eq(i, nine) = .Refl;\n\
+         i\n\
+         };\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
 }
 
 // ---- a twin that names a local of its block ---------------------------------
@@ -759,7 +813,7 @@ fn a_twin_that_names_a_local_of_the_body_ends_with_the_function() {
 }
 
 #[test]
-fn a_twin_that_names_a_local_of_a_block_is_not_read_after_it() {
+fn a_twin_that_names_a_local_of_a_block_is_read_after_it() {
     let out = with_memory(
         "pub extern consume: function (h: Held) -> u64;\n\
          pub f = function (p: Ptr(Held)) -> (p: Ptr(Held), n: u64) {\n\
@@ -768,5 +822,15 @@ fn a_twin_that_names_a_local_of_a_block_is_not_read_after_it() {
          (p, n)\n\
          };\n",
     );
-    assert_eq!(codes_of(&out), vec!["LUS9001".to_string()]);
+    assert_eq!(messages(&out), Vec::new());
+    // A cell a block moved out of is empty after it.
+    let out = with_memory(
+        "pub extern consume: function (h: Held) -> u64;\n\
+         pub f = function (p: Ptr(Held)) -> (p: Ptr(Held), n: u64) {\n\
+         a: u64 = { y = p.deref; consume(h = y) };\n\
+         n = consume(h = p.deref);\n\
+         (p, n)\n\
+         };\n",
+    );
+    assert_ne!(messages(&out), Vec::new());
 }

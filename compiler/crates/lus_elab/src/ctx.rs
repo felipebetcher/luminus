@@ -606,6 +606,12 @@ pub struct Ctx<'s> {
     /// The binders calls left out, by the metavariable that stands for each.
     left_out: BTreeMap<MetaId, LeftOut>,
     operators: BTreeMap<ExprId, Lvl>,
+    /// Blocks elaborated in front of the statement that holds them, with the
+    /// term and the type their use stands for.
+    block_values: BTreeMap<ExprId, (Lvl, Value)>,
+    /// The blocks being elaborated whose changes leave them in a tuple
+    /// beside their value, innermost last.
+    tuple_frames: Vec<crate::block::TupleFrame>,
     /// Each opened record with the number of locals there were when it was
     /// opened, so that `truncate_locals` drops the ones a scope made.
     opened: Vec<(usize, Opened)>,
@@ -664,6 +670,8 @@ impl<'s> Ctx<'s> {
             inside_const: 0,
             left_out: BTreeMap::new(),
             operators: BTreeMap::new(),
+            block_values: BTreeMap::new(),
+            tuple_frames: Vec::new(),
             opened: Vec::new(),
             rebinds: Vec::new(),
             stale: Vec::new(),
@@ -1175,6 +1183,18 @@ impl<'s> Ctx<'s> {
         Ok(level)
     }
 
+    /// How many rebinds and stale entries are noted, to go back to.
+    pub fn changes_mark(&self) -> (usize, usize) {
+        (self.rebinds.len(), self.stale.len())
+    }
+
+    /// Drops the rebinds and the stale entries noted since the mark, for an
+    /// elaboration that is undone.
+    pub fn changes_back(&mut self, (rebinds, stale): (usize, usize)) {
+        self.rebinds.truncate(rebinds);
+        self.stale.truncate(stale);
+    }
+
     /// Notes a twin that the statement being elaborated rebinds after it.
     pub fn note_rebind(&mut self, rebind: crate::twins::Rebind) {
         self.rebinds.push(rebind);
@@ -1387,6 +1407,24 @@ impl<'s> Ctx<'s> {
     /// nested hoist point has its own and puts the outer one back after it.
     pub fn swap_operators(&mut self, table: BTreeMap<ExprId, Lvl>) -> BTreeMap<ExprId, Lvl> {
         std::mem::replace(&mut self.operators, table)
+    }
+
+    /// Says what a block elaborated in front of its statement stands for.
+    pub fn set_block_value(&mut self, expr: ExprId, made: Option<(Lvl, Value)>) {
+        match made {
+            Some(made) => self.block_values.insert(expr, made),
+            None => self.block_values.remove(&expr),
+        };
+    }
+
+    /// What a block elaborated in front of its statement stands for.
+    pub fn block_value(&self, expr: ExprId) -> Option<(Lvl, Value)> {
+        self.block_values.get(&expr).cloned()
+    }
+
+    /// The frames of the blocks whose changes leave in a tuple.
+    pub fn tuple_frames(&mut self) -> &mut Vec<crate::block::TupleFrame> {
+        &mut self.tuple_frames
     }
 
     /// The innermost local of that name, so that a rebind hides the one before

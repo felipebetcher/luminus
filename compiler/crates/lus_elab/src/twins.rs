@@ -39,6 +39,10 @@ pub struct Rebind {
     /// block gave this new value: it is bound again after the statement
     /// that holds the block (`lang.md` 2.7).
     pub local: Option<Symbol>,
+    /// The hidden tuple a block left and the field of it that holds the
+    /// value at run time, so that it is read there, not computed again
+    /// (`lang.md` 2.7).
+    pub from: Option<(Lvl, u32)>,
 }
 
 /// Where a branch changed a cell that outlives the `match`, and the name at
@@ -360,6 +364,7 @@ pub fn note_emptied(ctx: &mut Ctx, path: &PlacePath, ty: &Value) -> Elab<()> {
             place: Some(path.clone()),
             branch: None,
             local: None,
+            from: None,
         });
         return Ok(());
     }
@@ -375,6 +380,7 @@ pub fn note_emptied(ctx: &mut Ctx, path: &PlacePath, ty: &Value) -> Elab<()> {
             place: Some(array),
             branch: None,
             local: None,
+            from: None,
         });
     }
     Ok(())
@@ -500,7 +506,17 @@ pub fn bind_rebinds(
             }
         }
         let ty = ctx.quote(&rebind.ty)?;
-        let value = ctx.quote(&rebind.value)?;
+        let value = match rebind.from {
+            Some((tuple, field)) => {
+                let ix = tuple
+                    .to_index(ctx.depth())
+                    .ok_or(ElabError::Core(CoreError::BadId))?;
+                let var = ctx.add(Term::Var(ix), origin);
+                let name = ctx.no_name();
+                ctx.add(Term::Proj(var, field, name), origin)
+            }
+            None => ctx.quote(&rebind.value)?,
+        };
         let twin_of = match &rebind.place {
             Some(path) => {
                 let id = path.place(ctx)?;
