@@ -18,7 +18,11 @@ ME1a1, ME1a1b and ME1a1c of `plan.md` section 7, `c3.md` 1.1 and 1.4,
 
 ## What to fix
 
-Findings 1, 4, 2, 5, in that order, as decided. For finding 2, the test
+Findings 1, 4, 2, 5, in that order, as decided. Then one more, from
+the row ME1a1c: any parameter of type `Ptr(Array(T, n))` is LUS9003 in
+the elaborator itself (`function (p: Ptr(Array(u64, 4))) -> u64 { 0 }`
+fails; so do `split`, `join`, `whole` and `alloca` in `std/memory.lus`):
+find it and fix it. For finding 2, the test
 of fullness is `lus_decide`'s `full` on the twin, with the hypotheses in
 scope.
 
