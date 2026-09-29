@@ -158,15 +158,15 @@ fn place_step(
             let (Held::Cell(ty), base) = place_of(kernel, cx, inner, usage, at)? else {
                 return Err(kernel.refuse(at, Why::Cell));
             };
-            let nat = nat_type(kernel, at)?;
-            check(kernel, &cx.erased(), index, &nat)?;
+            index_type(kernel, cx, index, usage, at)?;
             let number = eval(kernel, cx.env(), index)?;
             let array = whnf(kernel, &ty)?;
             let ValueKind::Array(elem, len) = array.kind() else {
                 return Err(kernel.refuse(at, Why::Mismatch));
             };
             if usage == Use::Runs {
-                in_bounds(kernel, cx, &number, len, at)?;
+                let counted = nat_of(kernel, &number, at)?;
+                in_bounds(kernel, cx, &counted, len, at)?;
             }
             let key = PlaceValue::Index(Rc::new(base), number);
             let held = follow(kernel, cx, &key, elem.clone(), at)?;
@@ -183,6 +183,44 @@ fn place_step(
         }
         Place::Static => Ok((Held::Static, PlaceValue::Static)),
     }
+}
+
+/// The index of a place is a `u64`, the number the address is computed
+/// from; a place that is only named, and never runs, may also count its
+/// index in `Nat` (`lang.md` 2.10).
+fn index_type(
+    kernel: &mut Kernel,
+    cx: &Context,
+    index: TermId,
+    usage: Use,
+    at: Origin,
+) -> Result<(), Refusal> {
+    let erased = cx.erased();
+    let ty = type_of(kernel, &erased, index)?;
+    let Some(word) = kernel.signature.builtins().u64_type else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let word = Value::new(ValueKind::Global(word, Vec::new()));
+    if conv(kernel, erased.depth(), &ty, &word)? {
+        return Ok(());
+    }
+    if usage == Use::Named {
+        let nat = nat_type(kernel, at)?;
+        if conv(kernel, erased.depth(), &ty, &nat)? {
+            return Ok(());
+        }
+    }
+    Err(kernel.refuse(at, Why::Mismatch))
+}
+
+/// `nat(i)` of the `u64` index `i` of a place that runs: the number that
+/// bounds and apartness are asked of (`lang.md` 2.10).
+fn nat_of(kernel: &mut Kernel, index: &Value, at: Origin) -> Result<Value, Refusal> {
+    let Some(nat) = kernel.signature.builtins().nat_of_u64 else {
+        return Err(kernel.refuse(at, Why::Cell));
+    };
+    let counted = Value::new(ValueKind::Global(nat, vec![Elim::App(vec![index.clone()])]));
+    whnf(kernel, &counted)
 }
 
 /// The type of the cell at `key`: what its twin holds when a twin of it is
@@ -226,9 +264,9 @@ fn follow(
     Ok(content_of(kernel, &twin)?.unwrap_or(declared))
 }
 
-/// An index step that runs stays inside its array: the index and the length
-/// are two numbers in order, or a proof of `Lt(i, n)` is in scope (`lang.md`
-/// 2.10, 3.1).
+/// An index step that runs stays inside its array: `nat(i)` of its index and
+/// the length are two numbers in order, or a proof of `Lt(nat(i), n)` is in
+/// scope (`lang.md` 2.10, 3.1).
 fn in_bounds(
     kernel: &mut Kernel,
     cx: &Context,
@@ -665,7 +703,8 @@ fn twin_layout(
 /// twin whose key has an index step is made only where that index is
 /// decided apart from the index of every step on the same array in the key
 /// of another twin: two closed numbers that differ, or a proof in scope of
-/// `Not(Eq(Nat, i, j))` (`lang.md` 2.10, 3.1).
+/// `Not(Eq(Nat, nat(i), nat(j)))` (`lang.md` 2.10, 3.1). A twin keys a cell
+/// that runs, so each index of its key is a `u64`.
 fn check_twin_key(
     kernel: &mut Kernel,
     cx: &Context,
@@ -677,7 +716,7 @@ fn check_twin_key(
             if same_index(&index, &other) {
                 continue;
             }
-            if !decided_apart(kernel, cx, &index, &other)? {
+            if !words_apart(kernel, cx, &index, &other)? {
                 return Err(kernel.refuse(at, Why::Cell));
             }
         }
@@ -685,7 +724,25 @@ fn check_twin_key(
     Ok(())
 }
 
-/// True when two indices are decided apart: two closed numbers that differ,
+/// True when two `u64` indices of places that run are decided apart: `nat(i)`
+/// and `nat(j)` are two closed numbers that differ, or a local in scope has
+/// the type `Not(Eq(Nat, nat(i), nat(j)))` either way round (`lang.md` 2.10,
+/// 3.1).
+pub(crate) fn words_apart(
+    kernel: &mut Kernel,
+    cx: &Context,
+    one: &Value,
+    other: &Value,
+) -> Result<bool, Refusal> {
+    let Some(nat) = kernel.signature.builtins().nat_of_u64 else {
+        return Ok(false);
+    };
+    let count =
+        |word: &Value| Value::new(ValueKind::Global(nat, vec![Elim::App(vec![word.clone()])]));
+    decided_apart(kernel, cx, &count(one), &count(other))
+}
+
+/// True when two numbers are decided apart: two closed numbers that differ,
 /// or a local in scope whose type is `Not(Eq(Nat, i, j))` either way round.
 fn decided_apart(
     kernel: &mut Kernel,

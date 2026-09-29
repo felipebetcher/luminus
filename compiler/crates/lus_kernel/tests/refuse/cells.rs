@@ -19,6 +19,7 @@ struct Mem {
     content: TypeConId,
     list: TypeConId,
     not: GlobalId,
+    nat_of: GlobalId,
     unit_ty: TypeConId,
 }
 
@@ -61,8 +62,16 @@ impl Mem {
         let replicate_ty = fx.b.pi(&[t, count, item], result);
         let replicate = fx.declare("replicate", replicate_ty, None, GlobalKind::Extern, false);
 
+        // nat: function (x: u64) -> Nat, which reads a `u64` as a `Nat`.
+        let word = fx.u64_ty();
+        let x = fx.many("x", word);
+        let nat = fx.nat_ty();
+        let nat_ty = fx.b.pi(&[x], nat);
+        let nat_of = fx.declare("nat", nat_ty, None, GlobalKind::Extern, false);
+
         let builtins = fx.b.signature.builtins_mut();
         builtins.place = Some(place);
+        builtins.nat_of_u64 = Some(nat_of);
         builtins.str_type = Some(str_ty);
         builtins.not = Some(not);
         builtins.list = Some(list);
@@ -85,6 +94,7 @@ impl Mem {
             content,
             list,
             not,
+            nat_of,
             unit_ty,
         }
     }
@@ -122,6 +132,17 @@ impl Mem {
     /// `List(elem)`.
     fn list_of(&mut self, elem: TermId) -> TermId {
         self.fx.type_app(self.list, &[elem])
+    }
+
+    /// `nat(word)`: the `u64` `word` read as a `Nat`.
+    fn count(&mut self, word: TermId) -> TermId {
+        self.fx.call(self.nat_of, &[word])
+    }
+
+    /// `Lt(nat(word), len)`: the bound of an index that runs.
+    fn below(&mut self, word: TermId, len: TermId) -> TermId {
+        let counted = self.count(word);
+        self.fx.lt_of(counted, len)
     }
 
     /// `Not(fact)`.
@@ -709,8 +730,8 @@ enum At {
 }
 
 /// `f = function (buf: 0 Ptr(Array(u64, 4)), contents: 0 List(Content(u64)),
-/// i: 0 Nat, j: 0 Nat, ib: 0 Lt(i, 4), jb: 0 Lt(j, 4)[, apart: 0 Not(Eq(Nat,
-/// i, j))]) -> Unit`, whose body
+/// i: 0 u64, j: 0 u64, ib: 0 Lt(nat(i), 4), jb: 0 Lt(nat(j), 4)[, apart: 0
+/// Not(Eq(Nat, nat(i), nat(j)))]) -> Unit`, whose body
 /// makes a twin of the cell of `buf` at `first` and then one of the cell at
 /// `second`. `contents` is the twin of `buf.deref`. The refusal stands at the
 /// second twin.
@@ -730,22 +751,23 @@ fn two_index_twins(first: At, second: At, with_proof: bool) -> Case {
         panic!("the place is in the store");
     };
     let contents = m.fx.b.twin("contents", list_ty, key);
-    let nat = m.nat();
-    let i = m.fx.erased("i", nat);
-    let nat = m.nat();
-    let j = m.fx.erased("j", nat);
-    // Both indices are in bounds: `ib: 0 Lt(i, 4)`, `jb: 0 Lt(j, 4)`.
+    let word = m.word();
+    let i = m.fx.erased("i", word);
+    let word = m.word();
+    let j = m.fx.erased("j", word);
+    // Both indices are in bounds: `ib: 0 Lt(nat(i), 4)`, `jb: 0 Lt(nat(j), 4)`.
     let (i_var, four) = (m.fx.var(1), m.fx.lit(4));
-    let i_in = m.fx.lt_of(i_var, four);
+    let i_in = m.below(i_var, four);
     let ib = m.fx.erased("ib", i_in);
     let (j_var, four) = (m.fx.var(1), m.fx.lit(4));
-    let j_in = m.fx.lt_of(j_var, four);
+    let j_in = m.below(j_var, four);
     let jb = m.fx.erased("jb", j_in);
     let mut params = vec![buf, contents, i, j, ib, jb];
     if with_proof {
         // `apart` stands under [buf, contents, i, j, ib, jb].
         let nat = m.nat();
         let (i_var, j_var) = (m.fx.var(3), m.fx.var(2));
+        let (i_var, j_var) = (m.count(i_var), m.count(j_var));
         let same = m.fx.eq_of(nat, i_var, j_var);
         let apart_ty = m.not_of(same);
         params.push(m.fx.erased("apart", apart_ty));
@@ -757,7 +779,7 @@ fn two_index_twins(first: At, second: At, with_proof: bool) -> Case {
         let buf_here = m.fx.b.cell(under - 1);
         let array_here = m.fx.b.val_place(buf_here);
         let at = match at {
-            At::Number(number) => m.fx.lit(number),
+            At::Number(number) => m.fx.u64_lit(number),
             At::I => m.fx.var(under - 3),
             At::J => m.fx.var(under - 4),
         };
@@ -1363,7 +1385,7 @@ fn read_at(at: u64) -> Case {
     let p = m.fx.many("p", held);
     let pointer = m.fx.b.cell(0);
     let pointee = m.fx.b.val_place(pointer);
-    let number = m.fx.lit(at);
+    let number = m.fx.u64_lit(at);
     let cell = m.fx.b.index_place(pointee, number);
     let read = m.fx.b.read(cell);
     let read = m.fx.here(read);
@@ -1388,7 +1410,7 @@ fn a_read_of_a_cell_of_an_array_at_a_closed_index_below_its_length_passes() {
     read_at(3).accepted();
 }
 
-/// `f = function (p: Ptr(Array(u64, 4)), i: 0 Nat[, ib: 0 Lt(i, 4)]) ->
+/// `f = function (p: Ptr(Array(u64, 4)), i: 0 u64[, ib: 0 Lt(nat(i), 4)]) ->
 /// Ptr(Array(u64, 4)) { v = read p.deref[i]; p }`.
 fn read_at_a_variable(with_proof: bool) -> Case {
     let mut m = Mem::new();
@@ -1396,12 +1418,12 @@ fn read_at_a_variable(with_proof: bool) -> Case {
     let array = m.fx.b.array(word, len);
     let held = m.fx.ptr_of(array);
     let p = m.fx.many("p", held);
-    let nat = m.nat();
-    let i = m.fx.erased("i", nat);
+    let word = m.word();
+    let i = m.fx.erased("i", word);
     let mut params = vec![p, i];
     if with_proof {
         let (i_here, four) = (m.fx.var(0), m.fx.lit(4));
-        let fact = m.fx.lt_of(i_here, four);
+        let fact = m.below(i_here, four);
         params.push(m.fx.erased("ib", fact));
     }
     let depth = u32::try_from(params.len()).unwrap_or(0);
@@ -1431,17 +1453,17 @@ fn a_read_at_an_index_with_a_bound_in_scope_passes() {
     read_at_a_variable(true).accepted();
 }
 
-/// `f = function (p: Ptr(Array(u64, 4)), i: 0 Nat) -> Ptr(Array(u64, 4)) {
-/// v = read p.deref[i]; ib: 0 Lt(i, 4) = bound(i); p }`, or with `ib` bound
+/// `f = function (p: Ptr(Array(u64, 4)), i: 0 u64) -> Ptr(Array(u64, 4)) {
+/// v = read p.deref[i]; ib: 0 Lt(nat(i), 4) = bound(i); p }`, or with `ib` bound
 /// before the read. The bound of an index that runs is a proof in scope
 /// where the read is (`lang.md` 2.10), so one bound after it counts for
 /// nothing.
 fn read_with_a_bound(bound_first: bool) -> Case {
     let mut m = Mem::new();
-    let nat = m.nat();
-    let i = m.fx.erased("i", nat);
+    let word = m.word();
+    let i = m.fx.erased("i", word);
     let (i_here, four) = (m.fx.var(0), m.fx.lit(4));
-    let fact = m.fx.lt_of(i_here, four);
+    let fact = m.below(i_here, four);
     let bound_ty = m.fx.b.pi(&[i], fact);
     let bound =
         m.fx.declare("bound", bound_ty, None, GlobalKind::Extern, true);
@@ -1450,8 +1472,8 @@ fn read_with_a_bound(bound_first: bool) -> Case {
     let array = m.fx.b.array(word, len);
     let held = m.fx.ptr_of(array);
     let p = m.fx.many("p", held);
-    let nat = m.nat();
-    let i = m.fx.erased("i", nat);
+    let word = m.word();
+    let i = m.fx.erased("i", word);
     // `above` counts the binders between a term and the parameters.
     let read_at = |m: &mut Mem, above: u32| {
         let pointer = m.fx.b.cell(1 + above);
@@ -1463,7 +1485,7 @@ fn read_with_a_bound(bound_first: bool) -> Case {
     };
     let bind_ib = |m: &mut Mem, above: u32, body: TermId| {
         let (i_here, four) = (m.fx.var(above), m.fx.lit(4));
-        let fact = m.fx.lt_of(i_here, four);
+        let fact = m.below(i_here, four);
         let i_here = m.fx.var(above);
         let proof = m.fx.call(bound, &[i_here]);
         m.fx.binding("ib", Written::Ghost, fact, proof, body)
@@ -1494,6 +1516,123 @@ fn a_read_whose_bound_is_bound_after_it_is_refused() {
 #[test]
 fn a_read_whose_bound_is_bound_before_it_passes() {
     read_with_a_bound(true).accepted();
+}
+
+/// How an index is written in a place.
+#[derive(Clone, Copy)]
+enum Number {
+    /// A `u64` literal, the number the address is computed from.
+    Word(u64),
+    /// A `Nat` literal, which counts but does not run.
+    Count(u64),
+}
+
+impl Number {
+    fn term(self, m: &mut Mem) -> TermId {
+        match self {
+            Number::Word(n) => m.fx.u64_lit(n),
+            Number::Count(n) => m.fx.lit(n),
+        }
+    }
+}
+
+/// `f = function (buf: Array(u64, 4)) -> u64 { x = read buf[<at>]; x }`: an
+/// array parameter read at a closed index.
+fn read_of_a_parameter(at: Number) -> Case {
+    let mut m = Mem::new();
+    let (word, len) = (m.word(), m.fx.lit(4));
+    let array = m.fx.b.array(word, len);
+    let buf = m.fx.many("buf", array);
+    let whole = m.fx.b.cell(0);
+    let index = at.term(&mut m);
+    let cell = m.fx.b.index_place(whole, index);
+    let read = m.fx.b.read(cell);
+    let read = m.fx.here(read);
+    let word = m.word();
+    let back = m.fx.var(0);
+    let body = m.fx.binding("x", Written::None, word, read, back);
+    let word = m.word();
+    let f = m.func("f", &[buf], word, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_read_of_an_array_parameter_at_a_closed_word_passes() {
+    read_of_a_parameter(Number::Word(2)).accepted();
+    read_of_a_parameter(Number::Word(3)).accepted();
+}
+
+#[test]
+fn a_read_of_an_array_parameter_past_its_end_is_refused() {
+    read_of_a_parameter(Number::Word(4)).refused(Why::Cell);
+}
+
+#[test]
+fn a_place_that_runs_with_a_nat_index_is_refused() {
+    // The address of the cell is computed from the index, so the index of a
+    // place that runs is a `u64` (`lang.md` 2.10).
+    read_of_a_parameter(Number::Count(2)).refused(Why::Mismatch);
+}
+
+/// `f = function (buf: Array(u64, 4)) -> Type { Ref(u64, buf[<at>]) }`: a
+/// place named in a type is erased, and its index may be a `u64` or a `Nat`.
+fn reader_of_an_element(at: Number) -> Case {
+    let mut m = Mem::new();
+    let (word, len) = (m.word(), m.fx.lit(4));
+    let array = m.fx.b.array(word, len);
+    let buf = m.fx.many("buf", array);
+    let whole = m.fx.b.cell(0);
+    let index = at.term(&mut m);
+    let cell = m.fx.b.index_place(whole, index);
+    let word = m.word();
+    let reader = m.fx.b.ref_ty(word, cell);
+    let reader = m.fx.here(reader);
+    let result = ty(&mut m);
+    let f = m.func("f", &[buf], result, reader, true);
+    m.case(f)
+}
+
+#[test]
+fn an_erased_place_takes_a_word_or_a_nat_as_its_index() {
+    reader_of_an_element(Number::Word(2)).accepted();
+    reader_of_an_element(Number::Count(2)).accepted();
+}
+
+/// `f = function (buf: Array(u64, 4), i: 0 u64[, ib: 0 Lt(nat(i), 4)]) ->
+/// Unit { write buf[i] = 5 }`.
+fn write_at_a_variable(with_proof: bool) -> Case {
+    let mut m = Mem::new();
+    let (word, len) = (m.word(), m.fx.lit(4));
+    let array = m.fx.b.array(word, len);
+    let buf = m.fx.many("buf", array);
+    let word = m.word();
+    let i = m.fx.erased("i", word);
+    let mut params = vec![buf, i];
+    if with_proof {
+        let (i_here, four) = (m.fx.var(0), m.fx.lit(4));
+        let fact = m.below(i_here, four);
+        params.push(m.fx.erased("ib", fact));
+    }
+    let depth = u32::try_from(params.len()).unwrap_or(0);
+    let whole = m.fx.b.cell(depth - 1);
+    let i_here = m.fx.var(depth - 2);
+    let cell = m.fx.b.index_place(whole, i_here);
+    let five = m.fx.u64_lit(5);
+    let body = m.fx.b.write(cell, five);
+    let body = m.fx.here(body);
+    let unit = m.unit();
+    let f = m.func("f", &params, unit, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_write_at_a_word_index_with_no_bound_in_scope_is_refused() {
+    write_at_a_variable(false).refused(Why::Cell);
+}
+
+#[test]
+fn a_write_at_a_word_index_with_a_bound_in_scope_passes() {
+    write_at_a_variable(true).accepted();
 }
 
 // ---- layout with erased fields -------------------------------------------------------------
@@ -1539,8 +1678,8 @@ fn a_write_of_one_word_into_a_cell_of_one_word_and_an_erased_field_passes() {
 // ---- twins under an index ------------------------------------------------------------------
 
 /// `f = function (buf: 0 Ptr(Array(Ptr(u64), 4)), contents: 0
-/// List(Content(Ptr(u64))), i: 0 Nat, j: 0 Nat, ib: 0 Lt(i, 4), jb: 0 Lt(j,
-/// 4)[, apart: 0 Not(Eq(Nat, i, j))]) -> Unit`, whose body makes a twin of
+/// List(Content(Ptr(u64))), i: 0 u64, j: 0 u64, ib: 0 Lt(nat(i), 4), jb: 0
+/// Lt(nat(j), 4)[, apart: 0 Not(Eq(Nat, nat(i), nat(j)))]) -> Unit`, whose body makes a twin of
 /// `buf.deref[i].deref` and one of `buf.deref[j]`, in that order or the
 /// other. `contents` is the twin of `buf.deref`.
 fn twin_under_an_index(deep_first: bool, with_proof: bool) -> Case {
@@ -1561,20 +1700,21 @@ fn twin_under_an_index(deep_first: bool, with_proof: bool) -> Case {
         panic!("the place is in the store");
     };
     let contents = m.fx.b.twin("contents", list_ty, key);
-    let nat = m.nat();
-    let i = m.fx.erased("i", nat);
-    let nat = m.nat();
-    let j = m.fx.erased("j", nat);
+    let word = m.word();
+    let i = m.fx.erased("i", word);
+    let word = m.word();
+    let j = m.fx.erased("j", word);
     let (i_here, four) = (m.fx.var(1), m.fx.lit(4));
-    let i_in = m.fx.lt_of(i_here, four);
+    let i_in = m.below(i_here, four);
     let ib = m.fx.erased("ib", i_in);
     let (j_here, four) = (m.fx.var(1), m.fx.lit(4));
-    let j_in = m.fx.lt_of(j_here, four);
+    let j_in = m.below(j_here, four);
     let jb = m.fx.erased("jb", j_in);
     let mut params = vec![buf, contents, i, j, ib, jb];
     if with_proof {
         let nat = m.nat();
         let (i_here, j_here) = (m.fx.var(3), m.fx.var(2));
+        let (i_here, j_here) = (m.count(i_here), m.count(j_here));
         let same = m.fx.eq_of(nat, i_here, j_here);
         let apart = m.not_of(same);
         params.push(m.fx.erased("apart", apart));
