@@ -839,6 +839,79 @@ fn a_count_that_is_a_nat_passes() {
     repeat_count(false).accepted();
 }
 
+/// `xs: Array(u64, <len>) = [1, 2, 3]`: a list literal is a value of an
+/// array whose length converts with the number of its items.
+fn list_as_array(len: u64) -> Case {
+    let mut m = Mem::new();
+    let word = m.word();
+    let items: Vec<TermId> = (1..=3).map(|n| m.fx.u64_lit(n)).collect();
+    let literal = m.fx.b.list(word, &items);
+    let literal = m.fx.here(literal);
+    let (word, len) = (m.word(), m.fx.lit(len));
+    let array = m.fx.b.array(word, len);
+    let xs = m.fx.define("xs", array, literal, false);
+    m.case(xs)
+}
+
+#[test]
+fn a_list_literal_of_another_length_than_its_array_is_refused() {
+    list_as_array(2).refused(Why::Mismatch);
+}
+
+#[test]
+fn a_list_literal_of_the_length_of_its_array_passes() {
+    list_as_array(3).accepted();
+}
+
+/// `xs: Array(u64, <len>) = [7; 3]`: a repeat is a value of an array whose
+/// length converts with its count.
+fn repeat_as_array(len: u64) -> Case {
+    let mut m = Mem::new();
+    let word = m.word();
+    let item = m.fx.u64_lit(7);
+    let count = m.fx.lit(3);
+    let repeated = m.fx.b.repeat(word, item, count);
+    let repeated = m.fx.here(repeated);
+    let (word, len) = (m.word(), m.fx.lit(len));
+    let array = m.fx.b.array(word, len);
+    let xs = m.fx.define("xs", array, repeated, false);
+    m.case(xs)
+}
+
+#[test]
+fn a_repeat_of_another_count_than_the_length_of_its_array_is_refused() {
+    repeat_as_array(4).refused(Why::Mismatch);
+}
+
+#[test]
+fn a_repeat_whose_count_is_the_length_of_its_array_passes() {
+    repeat_as_array(3).accepted();
+}
+
+/// `xs: Array(u64, 1) = [1]`, with the literal's element type `Nat` against
+/// `u64`: a literal of an array holds the array's element type.
+fn array_literal_element(broken: bool) -> Case {
+    let mut m = Mem::new();
+    let elem = if broken { m.nat() } else { m.word() };
+    let item = if broken { m.fx.lit(1) } else { m.fx.u64_lit(1) };
+    let literal = m.fx.b.list(elem, &[item]);
+    let literal = m.fx.here(literal);
+    let (word, len) = (m.word(), m.fx.lit(1));
+    let array = m.fx.b.array(word, len);
+    let xs = m.fx.define("xs", array, literal, false);
+    m.case(xs)
+}
+
+#[test]
+fn a_list_literal_of_another_element_type_than_its_array_is_refused() {
+    array_literal_element(true).refused(Why::Mismatch);
+}
+
+#[test]
+fn a_list_literal_of_the_element_type_of_its_array_passes() {
+    array_literal_element(false).accepted();
+}
+
 /// `f = function (x: u64) -> Place { place x }`, with the place of a `Nat` or
 /// with the result asking for a `u64`.
 #[test]
@@ -1335,6 +1408,71 @@ fn a_read_at_an_index_with_no_bound_in_scope_is_refused() {
 #[test]
 fn a_read_at_an_index_with_a_bound_in_scope_passes() {
     read_at_a_variable(true).accepted();
+}
+
+/// `f = function (p: Ptr(Array(u64, 4)), i: 0 Nat) -> Ptr(Array(u64, 4)) {
+/// v = read p.deref[i]; ib: 0 Lt(i, 4) = bound(i); p }`, or with `ib` bound
+/// before the read. The bound of an index that runs is a proof in scope
+/// where the read is (`lang.md` 2.10), so one bound after it counts for
+/// nothing.
+fn read_with_a_bound(bound_first: bool) -> Case {
+    let mut m = Mem::new();
+    let nat = m.nat();
+    let i = m.fx.erased("i", nat);
+    let (i_here, four) = (m.fx.var(0), m.fx.lit(4));
+    let fact = m.fx.lt_of(i_here, four);
+    let bound_ty = m.fx.b.pi(&[i], fact);
+    let bound =
+        m.fx.declare("bound", bound_ty, None, GlobalKind::Extern, true);
+
+    let (word, len) = (m.word(), m.fx.lit(4));
+    let array = m.fx.b.array(word, len);
+    let held = m.fx.ptr_of(array);
+    let p = m.fx.many("p", held);
+    let nat = m.nat();
+    let i = m.fx.erased("i", nat);
+    // `above` counts the binders between a term and the parameters.
+    let read_at = |m: &mut Mem, above: u32| {
+        let pointer = m.fx.b.cell(1 + above);
+        let pointee = m.fx.b.val_place(pointer);
+        let index = m.fx.var(above);
+        let cell = m.fx.b.index_place(pointee, index);
+        let read = m.fx.b.read(cell);
+        m.fx.here(read)
+    };
+    let bind_ib = |m: &mut Mem, above: u32, body: TermId| {
+        let (i_here, four) = (m.fx.var(above), m.fx.lit(4));
+        let fact = m.fx.lt_of(i_here, four);
+        let i_here = m.fx.var(above);
+        let proof = m.fx.call(bound, &[i_here]);
+        m.fx.binding("ib", Written::Ghost, fact, proof, body)
+    };
+    let back = m.fx.var(3);
+    let word = m.word();
+    let body = if bound_first {
+        let read = read_at(&mut m, 1);
+        let inner = m.fx.binding("v", Written::None, word, read, back);
+        bind_ib(&mut m, 0, inner)
+    } else {
+        let read = read_at(&mut m, 0);
+        let inner = bind_ib(&mut m, 1, back);
+        m.fx.binding("v", Written::None, word, read, inner)
+    };
+    let (word, len) = (m.word(), m.fx.lit(4));
+    let array = m.fx.b.array(word, len);
+    let result = m.fx.ptr_of(array);
+    let f = m.func("f", &[p, i], result, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_read_whose_bound_is_bound_after_it_is_refused() {
+    read_with_a_bound(false).refused(Why::Cell);
+}
+
+#[test]
+fn a_read_whose_bound_is_bound_before_it_passes() {
+    read_with_a_bound(true).accepted();
 }
 
 // ---- layout with erased fields -------------------------------------------------------------

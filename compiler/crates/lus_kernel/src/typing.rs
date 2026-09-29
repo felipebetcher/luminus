@@ -355,13 +355,18 @@ fn type_of_term(
 /// type at one level is also a type at every level above it (`lang.md` 1.4),
 /// so a `Sort` found where a `Sort` is expected only asks for `<=`. Where
 /// `c Type` is expected, the type given must also be of class `c`, which its
-/// class decides and conversion never does (`Why::Class` else).
+/// class decides and conversion never does (`Why::Class` else). A list
+/// literal or a repeat checked against an `Array` is a value of it by its
+/// length (`lang.md` 2.10).
 pub fn check(
     kernel: &mut Kernel,
     cx: &Context,
     term: TermId,
     expected: &Value,
 ) -> Result<(), Refusal> {
+    if cells::array_value(kernel, cx, term, expected)? {
+        return Ok(());
+    }
     let found = type_of(kernel, cx, term)?;
     let found = function_class(kernel, term, found, expected)?;
     let at = place(kernel, term);

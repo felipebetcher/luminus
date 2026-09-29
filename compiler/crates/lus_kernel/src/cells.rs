@@ -517,6 +517,60 @@ pub(crate) fn repeat_type(
     list_of(kernel, elem_ty, at)
 }
 
+/// Checks `[a, b]` or `[item; count]` against `Array(T, n)`, and says
+/// whether `term` was one of them against an array. The literal is a value
+/// of the array when its element type converts with `T` and the number of
+/// its items, or its count, converts with `n` (`lang.md` 2.10); otherwise it
+/// is a `List`, typed as one.
+pub(crate) fn array_value(
+    kernel: &mut Kernel,
+    cx: &Context,
+    term: TermId,
+    expected: &Value,
+) -> Result<bool, Refusal> {
+    let store = kernel.store;
+    let literal = match store.term(term) {
+        Some(Term::List(elem, items)) => (elem, Shape::Items(store.terms(items).to_vec())),
+        Some(Term::Repeat(elem, item, count)) => (elem, Shape::Repeat(item, count)),
+        _ => return Ok(false),
+    };
+    let expected = whnf(kernel, expected)?;
+    let ValueKind::Array(elem_ty, len) = expected.kind() else {
+        return Ok(false);
+    };
+    let at = store.origin(term).unwrap_or(Origin::CHECKER);
+    let (elem, shape) = literal;
+    is_type(kernel, &cx.erased(), elem)?;
+    let written = eval(kernel, cx.env(), elem)?;
+    if !conv(kernel, cx.depth(), &written, elem_ty)? {
+        return Err(kernel.refuse(at, Why::Mismatch));
+    }
+    let length = match shape {
+        Shape::Repeat(item, count) => {
+            check(kernel, cx, item, elem_ty)?;
+            let nat = nat_type(kernel, at)?;
+            check(kernel, &cx.erased(), count, &nat)?;
+            eval(kernel, cx.env(), count)?
+        }
+        Shape::Items(items) => {
+            for &item in &items {
+                check(kernel, cx, item, elem_ty)?;
+            }
+            Value::new(ValueKind::Nat(items.len().into()))
+        }
+    };
+    if !conv(kernel, cx.depth(), &length, len)? {
+        return Err(kernel.refuse(at, Why::Mismatch));
+    }
+    Ok(true)
+}
+
+/// What a literal of an array is made of: its items, or one item and a count.
+enum Shape {
+    Items(Vec<TermId>),
+    Repeat(TermId, TermId),
+}
+
 fn list_of(kernel: &Kernel, elem: Value, at: Origin) -> Result<Value, Refusal> {
     match kernel.signature.builtins().list {
         Some(list) => Ok(Value::new(ValueKind::TypeCon(list, vec![elem]))),
