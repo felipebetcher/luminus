@@ -474,6 +474,7 @@ and 4.7 and keeps no section 7.
 | C1 | The syntax: tokens, AST, parser, printer beside the old ones; the swap; the fixtures respelled; the library moved into `std/` and `examples/` | Every `.lus` file of the tree parses to a snapshot; the robustness test passes; `lus_elab` compiles on the new AST; every harness has its `LATER` list |
 | C2 | The core and the elaborator: classes, extern, tuples, blocks, punctuation, holes, modules, labels and calls, `match`, recursion, `const`, traits; the kernel and the backend follow each | `prelude.lus`, `machine.lus`, `ord.lus` and every fixture that does not touch memory check; the kernel accepts them; the backend builds `sum_to_hundred` and its kin (after wave 5) |
 | C3 | Memory: cells, paths, `Ptr`, arrays, contents, C4, lends, allocation, `Host`; the kernel and the backend follow | The whole library and `examples/` check under the kernel; every `LATER` list is empty; the build programs run; the parity test holds at 10 and 12 instructions |
+| C5 | `places.md` in the compiler (`c5.md`): the grammar as a superset, the swap of `lib/`, the fixtures respelled, then the memory WPs of C3 read with it | `lib/` is gone into `std/` and `examples/`; every fixture is in the spelling of `places.md` |
 | C4 | Close: `compiler.md`, `README.md`, the round's README with what is owed; the scratchpad round folder deleted | `compiler/check.sh` passes; `lus check --root std=std --root examples=examples std examples` under a second in release, kernel included |
 
 ## 5. Waves
@@ -494,6 +495,9 @@ in the milestone files; no two WPs of a wave own one file.
 | 4 | C2: E3b K5 E5 K7 H1 | branch hypotheses in the passes and `Empty`, the kernel's `match`, `const` in the core and in the kernel, holes |
 | 5 | C2: E4 K6; C4: B3; C3: MC1a MD1 | recursion with its kernel twin; `main`, keys and constants in the backend; the core's memory terms; C4 in `lus_decide` |
 | 6 | C3: MC1b; C4: MB1 | the core's memory checks; the backend's layouts |
+| 6b | C5: PS1 | the grammar as a superset, beside E4b, K5c, K6b, MC1c, E5d |
+| 6c | C5: PS2 | the swap: one implementer |
+| 6d | C5: PF1 PF2 | fixtures respelled |
 | 7 | C3: ME1a MK1a | places, literals, twins and allocation; the kernel's memory terms |
 | 8 | C3: ME1b MK1b | the content discipline and lend typing; the kernel's discipline |
 | 9 | C3: ML1 MK2; C4: MB2a MB2b | the lends pass and its twin; paths and lends lowered; the externs table and the facts |
