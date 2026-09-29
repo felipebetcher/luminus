@@ -6,12 +6,12 @@
 //! programs are blocks of bindings, so a small builder keeps the names of the
 //! variables and turns each one into its de Bruijn index.
 
-use lus_core::ids::{Class, GlobalId, TermId, TypeConId};
+use lus_core::ids::{Class, GlobalId, Origin, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, LendKind, SortClass, Unfold, Written};
 use lus_kernel::Why;
 
-use crate::fixture::{Case, Fx};
+use crate::fixture::{Case, Fx, HERE};
 
 /// The fixture with the declarations of the prelude and `memory.lus` that the
 /// memory terms are read against.
@@ -817,7 +817,6 @@ fn a_write_to_an_element_that_may_be_the_one_lent_is_refused() {
 }
 
 #[test]
-#[ignore = "waits for the rule of lends to read nat(i) of a u64 index (lang.md 2.10)"]
 fn a_write_to_an_element_decided_apart_from_the_one_lent_passes() {
     apart_indices(true).accepted();
 }
@@ -983,7 +982,6 @@ fn a_write_to_the_element_that_is_lent_is_refused() {
 }
 
 #[test]
-#[ignore = "waits for the rule of lends to read nat(i) of a u64 index (lang.md 2.10)"]
 fn a_write_to_another_element_by_number_passes() {
     element_by_number(false).accepted();
 }
@@ -1422,4 +1420,302 @@ fn a_lend_of_a_local_written_behind_a_pointer_is_refused() {
 #[test]
 fn a_lend_of_a_cell_the_caller_keeps_written_behind_a_pointer_passes() {
     lend_stored_behind_a_pointer(false).accepted();
+}
+
+// ---- the pointers behind a pointer ---------------------------------------------------
+
+/// `f = function (p: Ptr(Ptr(u64))) -> u64 { r = ref p.deref.deref; ...; v =
+/// read r.deref; ...; v }`, with `consume(p)` before the last mention of `r`,
+/// or after it: moving a pointer hands over every allocation reachable
+/// through it, the one its pointee points to included.
+fn pointer_to_pointer_given_away(broken: bool) -> Case {
+    let mut m = Lw::new();
+    let word = m.word();
+    let inner = m.fx.ptr_of(word);
+    let outer = m.fx.ptr_of(inner);
+    let arg = m.fx.many("b", outer);
+    let unit = m.unit();
+    let consume = m.extern_fn("consume", &[arg], unit);
+    let word = m.word();
+    let inner = m.fx.ptr_of(word);
+    let outer = m.fx.ptr_of(inner);
+    let p = m.fx.many("p", outer);
+    let mut blk = Blk::new(&["p"]);
+    let behind = |m: &mut Lw, blk: &Blk| {
+        let base = m.fx.b.cell(blk.ix("p"));
+        let at = m.fx.b.val_place(base);
+        m.fx.b.val_place(at)
+    };
+    let word = m.word();
+    let named = behind(&mut m, &blk);
+    let ty = m.fx.b.ref_ty(word, named);
+    let named = behind(&mut m, &blk);
+    let lent = m.fx.b.lend(LendKind::Ref, named);
+    blk.bind("r", Written::None, ty, lent);
+    if broken {
+        consume_of(&mut m, &mut blk, consume, "p");
+    }
+    let word = m.word();
+    m.read_into(&mut blk, "v", word, Cell::Deref("r"));
+    if !broken {
+        consume_of(&mut m, &mut blk, consume, "p");
+    }
+    let tail = blk.var(&mut m, "v");
+    let body = blk.finish(&mut m, tail);
+    let result = m.word();
+    let f = m.func("f", &[p], result, body);
+    m.case(f)
+}
+
+#[test]
+fn giving_away_a_pointer_while_a_reader_behind_its_pointee_lives_is_refused() {
+    pointer_to_pointer_given_away(true).refused(Why::LendFree);
+}
+
+#[test]
+fn giving_away_a_pointer_after_the_last_mention_of_the_reader_behind_it_passes() {
+    pointer_to_pointer_given_away(false).accepted();
+}
+
+// ---- a reader is not a writer --------------------------------------------------------
+
+/// `f = function (x: u64) -> u64 { w = <ref or mut> x; write w.deref = 1; v =
+/// read x; v }`: a writer writes its cell, and a reader cannot.
+fn write_through(kind: LendKind) -> Case {
+    let mut m = Lw::new();
+    let word = m.word();
+    let x = m.fx.many("x", word);
+    let mut blk = Blk::new(&["x"]);
+    let held = m.word();
+    m.lend_of(&mut blk, "w", held, Cell::Var("x"), kind);
+    let one = m.fx.u64_lit(1);
+    blk.at_fault(true);
+    m.write_to(&mut blk, Cell::Deref("w"), one);
+    blk.at_fault(false);
+    let word = m.word();
+    m.read_into(&mut blk, "v", word, Cell::Var("x"));
+    let tail = blk.var(&mut m, "v");
+    let body = blk.finish(&mut m, tail);
+    let result = m.word();
+    let f = m.func("f", &[x], result, body);
+    m.case(f)
+}
+
+#[test]
+fn a_write_through_a_reader_is_refused() {
+    write_through(LendKind::Ref).refused(Why::LendReader);
+}
+
+#[test]
+fn a_write_through_a_writer_passes() {
+    write_through(LendKind::Mut).accepted();
+}
+
+// ---- a writer is used whole once -----------------------------------------------------
+
+/// `give = extern function (c: 0 Place, w: Mut(u64, c)) -> Unit` and `f =
+/// function (x: u64) -> Unit { w = mut x; _ = give(x, w); ...; unit }`, with a
+/// second `give(x, w)` or none.
+fn writer_passed_on(twice: bool) -> Case {
+    let mut m = Lw::new();
+    let place = m.place_ty();
+    let c = m.fx.erased("c", place);
+    let (word, at_c) = (m.word(), m.fx.b.abstract_place(0));
+    let writer = m.fx.b.mut_ty(word, at_c);
+    let w = m.fx.many("w", writer);
+    let unit = m.unit();
+    let give = m.extern_fn("give", &[c, w], unit);
+    let word = m.word();
+    let x = m.fx.many("x", word);
+    let mut blk = Blk::new(&["x"]);
+    let held = m.word();
+    m.mut_of(&mut blk, "w", held, Cell::Var("x"));
+    let times = if twice { 2 } else { 1 };
+    for time in 0..times {
+        let cell = Cell::Var("x").make(&mut m, &blk);
+        let named = m.fx.b.place_term(cell);
+        let given = blk.var(&mut m, "w");
+        // The walk meets the later use first, so the earlier one is the second.
+        let given = if time == 0 { m.fx.here(given) } else { given };
+        let call = m.fx.call(give, &[named, given]);
+        let unit = m.unit();
+        blk.bind("_", Written::None, unit, call);
+    }
+    let tail = m.unit_value();
+    let body = blk.finish(&mut m, tail);
+    let result = m.unit();
+    let f = m.func("f", &[x], result, body);
+    m.case(f)
+}
+
+/// The rule of lends alone on the case's global, apart from the count of
+/// uses that runs before it.
+fn lends_alone(case: &Case) -> Result<(), lus_kernel::Refusal> {
+    let mut kernel = lus_kernel::Kernel::new(&case.fx.b.store, &case.fx.b.signature, &case.info);
+    lus_kernel::lends::check_lends(&mut kernel, case.global)
+}
+
+#[test]
+fn a_writer_passed_on_twice_is_refused_by_the_rule_of_lends() {
+    let case = writer_passed_on(true);
+    let refusal = lends_alone(&case).err();
+    assert_eq!(
+        refusal.map(|r| (r.why, r.origin)),
+        Some((Why::LendUnique, Origin(HERE)))
+    );
+    assert!(case.fx.run(&case.info).is_err());
+}
+
+#[test]
+fn a_writer_passed_on_once_passes() {
+    let case = writer_passed_on(false);
+    assert_eq!(lends_alone(&case), Ok(()));
+    case.accepted();
+}
+
+// ---- a lend into the same value --------------------------------------------------------
+
+/// `(p: Ptr(u64), r: Ref(u64, p.deref))`, or `(p: u64, r: Ref(u64, p))` when
+/// `inline`.
+fn self_lending(m: &mut Lw, inline: bool) -> TermId {
+    let word = m.word();
+    let first_ty = if inline { word } else { m.fx.ptr_of(word) };
+    let first = m.fx.many("p", first_ty);
+    let word = m.word();
+    let base = m.fx.b.cell(0);
+    let named = if inline { base } else { m.fx.b.val_place(base) };
+    let lent = m.fx.b.ref_ty(word, named);
+    let second = m.fx.many("r", lent);
+    m.fx.b.tuple_ty(&[first, second])
+}
+
+/// `(p: Ptr(u64), q: Ptr(u64), r: Ref(u64, p.deref))`, or with `declared`
+/// the type `Held = type { Held(p: Ptr(u64), q: Ptr(u64), r: Ref(u64,
+/// p.deref)) }` declared once.
+fn two_pointers_one_lent(m: &mut Lw, declared: Option<TypeConId>) -> TermId {
+    if let Some(held) = declared {
+        return m.fx.b.type_con(held);
+    }
+    let fields = two_pointers_fields(m);
+    m.fx.b.tuple_ty(&fields)
+}
+
+/// A type former whose one constructor has the fields of
+/// `two_pointers_one_lent`.
+fn two_pointers_declared(m: &mut Lw) -> TypeConId {
+    let held = m.fx.b.declare_type("Held", &[], &[]);
+    let fields = two_pointers_fields(m);
+    m.fx.b.declare_ctor(held, "Held", &fields, &[]);
+    held
+}
+
+fn two_pointers_fields(m: &mut Lw) -> [Binder; 3] {
+    let word = m.word();
+    let ptr = m.fx.ptr_of(word);
+    let first = m.fx.many("p", ptr);
+    let word = m.word();
+    let ptr = m.fx.ptr_of(word);
+    let second = m.fx.many("q", ptr);
+    let word = m.word();
+    let base = m.fx.b.cell(1);
+    let named = m.fx.b.val_place(base);
+    let lent = m.fx.b.ref_ty(word, named);
+    let third = m.fx.many("r", lent);
+    [first, second, third]
+}
+
+/// `keep = extern function (t: ty) -> Unit`.
+fn keep_of(m: &mut Lw, ty: TermId) -> GlobalId {
+    let t = m.fx.many("t", ty);
+    let unit = m.unit();
+    m.extern_fn("keep", &[t], unit)
+}
+
+/// `f = function (t: (p: Ptr(u64), q: Ptr(u64), r: Ref(u64, p.deref))) -> u64
+/// { write t.<p or q>.deref = 1; v = read t.r.deref; _ = keep(t); v }`, `t`
+/// a tuple or a `Held`: the field that lends holds the cell an earlier field
+/// points to, and no other.
+fn write_beside_own_field(field: u32, declared: bool) -> Case {
+    let mut m = Lw::new();
+    let held = declared.then(|| two_pointers_declared(&mut m));
+    let ty = two_pointers_one_lent(&mut m, held);
+    let keep = keep_of(&mut m, ty);
+    let ty = two_pointers_one_lent(&mut m, held);
+    let t = m.fx.many("t", ty);
+    let mut blk = Blk::new(&["t"]);
+    let base = m.fx.b.cell(blk.ix("t"));
+    let at = m.fx.b.proj_place(base, field, "f");
+    let cell = m.fx.b.val_place(at);
+    let one = m.fx.u64_lit(1);
+    let write = m.fx.b.write(cell, one);
+    let write = m.fx.here(write);
+    let unit = m.unit();
+    blk.bind("_", Written::None, unit, write);
+    let base = m.fx.b.cell(blk.ix("t"));
+    let at = m.fx.b.proj_place(base, 2, "r");
+    let cell = m.fx.b.val_place(at);
+    let read = m.fx.b.read(cell);
+    let word = m.word();
+    blk.bind("v", Written::None, word, read);
+    let given = blk.var(&mut m, "t");
+    let call = m.fx.call(keep, &[given]);
+    let unit = m.unit();
+    blk.bind("_", Written::None, unit, call);
+    let tail = blk.var(&mut m, "v");
+    let body = blk.finish(&mut m, tail);
+    let result = m.word();
+    let f = m.func("f", &[t], result, body);
+    m.case(f)
+}
+
+#[test]
+fn a_write_of_the_cell_a_field_of_a_live_tuple_lends_is_refused() {
+    write_beside_own_field(0, false).refused(Why::LendWrite);
+}
+
+#[test]
+fn a_write_of_a_cell_no_field_of_the_tuple_lends_passes() {
+    write_beside_own_field(1, false).accepted();
+}
+
+#[test]
+fn a_write_of_the_cell_a_field_of_a_live_record_lends_is_refused() {
+    write_beside_own_field(0, true).refused(Why::LendWrite);
+}
+
+#[test]
+fn a_write_of_a_cell_no_field_of_the_record_lends_passes() {
+    write_beside_own_field(1, true).accepted();
+}
+
+/// `f = function (t: (p: u64, r: Ref(u64, p))) -> Unit { unit }`: a field
+/// that lends a cell an earlier field holds inline would point at the old
+/// place once the tuple moves.
+#[test]
+fn a_field_that_lends_an_inline_field_of_the_same_value_is_refused() {
+    let mut m = Lw::new();
+    let ty = self_lending(&mut m, true);
+    let t = m.fx.many("t", ty);
+    let unit = m.unit_value();
+    let body = m.fx.here(unit);
+    let result = m.unit();
+    let f = m.func("f", &[t], result, body);
+    m.case(f).refused(Why::LendScope);
+}
+
+/// `f = function (t: (p: Ptr(u64), r: Ref(u64, p.deref))) -> Unit { keep(t)
+/// }`: a field may lend what an earlier field points to, and the tuple moves
+/// whole with the allocation.
+#[test]
+fn a_tuple_that_lends_what_its_own_pointer_points_to_moves_whole() {
+    let mut m = Lw::new();
+    let ty = self_lending(&mut m, false);
+    let keep = keep_of(&mut m, ty);
+    let ty = self_lending(&mut m, false);
+    let t = m.fx.many("t", ty);
+    let given = m.fx.var(0);
+    let body = m.fx.call(keep, &[given]);
+    let result = m.unit();
+    let f = m.func("f", &[t], result, body);
+    m.case(f).accepted();
 }

@@ -158,9 +158,16 @@ pub enum Why {
     /// writes (`lang.md` 4.6, "The rule").
     LendAlias,
     /// A lend of a local is returned, stored in what leaves the block, or
-    /// passed on to the next turn of a loop, and outlives the local
-    /// (`lang.md` 4.6, "Alive").
+    /// passed on to the next turn of a loop, and outlives the local; or a
+    /// field of a record that moves lends a cell an earlier field holds
+    /// inline (`lang.md` 4.6, "Alive", "A lend into the same value").
     LendScope,
+    /// A cell is written, lent to be written, or moved out of through a
+    /// reader (`lang.md` 4.6, "The body").
+    LendReader,
+    /// A writer is used whole, stored, returned or passed on, more than once
+    /// on a path (`lang.md` 4.6, "The types").
+    LendUnique,
 }
 
 impl fmt::Display for Why {
@@ -199,6 +206,8 @@ impl fmt::Display for Why {
             Why::LendFree => "an allocation is given away while a lend of it is still alive",
             Why::LendAlias => "the arguments of one call lend a cell to a writer and to another",
             Why::LendScope => "a lend of a local outlives it",
+            Why::LendReader => "a cell is written or moved out of through a reader",
+            Why::LendUnique => "a writer is used whole more than once",
         };
         out.write_str(text)
     }
@@ -611,6 +620,8 @@ mod tests {
             Why::LendFree,
             Why::LendAlias,
             Why::LendScope,
+            Why::LendReader,
+            Why::LendUnique,
         ];
         let mut counted = 0;
         for why in &all {
@@ -645,10 +656,12 @@ mod tests {
                 | Why::LendMove
                 | Why::LendFree
                 | Why::LendAlias
-                | Why::LendScope => 1,
+                | Why::LendScope
+                | Why::LendReader
+                | Why::LendUnique => 1,
             };
         }
-        assert_eq!(counted, 31);
+        assert_eq!(counted, 33);
         all
     }
 
