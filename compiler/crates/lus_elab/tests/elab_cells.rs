@@ -65,13 +65,9 @@ fn defined(out: &Out, name: &str) -> String {
 fn a_read_of_a_pointee_is_a_read_of_its_cell() {
     let out = with_memory("pub f = function (p: Ptr(u64, static)) -> u64 { p.deref };\n");
     assert_eq!(messages(&out), Vec::new());
-    // The read is of the cell `p` points to, whichever word the printer
-    // writes for it.
+    // The read is of the cell `p` points to, and the printer writes it so.
     let body = defined(&out, "f");
-    assert!(
-        body.ends_with("{ p.deref; }") || body.ends_with("{ p.val; }"),
-        "{body}"
-    );
+    assert!(body.ends_with("{ p.deref; }"), "{body}");
 }
 
 #[test]
@@ -341,4 +337,202 @@ fn a_ghost_array_is_its_content() {
         "pub extern array_len: 0 function (T: Type, n: Nat, a: Array(T, n)) -> Eq(length(a), n);\n",
     );
     assert_eq!(out.codes(), vec!["LUS2001".to_string()]);
+}
+
+// ---- twins across blocks, branches and calls ----------------------------------
+
+/// The codes of a run, the elaborator's and its passes'.
+fn codes_of(out: &Out) -> Vec<String> {
+    messages(out).into_iter().map(|(code, _)| code).collect()
+}
+
+#[test]
+fn a_move_inside_a_block_empties_the_twin_after_it() {
+    let out = with_memory(
+        "pub extern consume: function (h: Held) -> u64;\n\
+         pub f = function (q: Ptr(Held)) -> (q: Ptr(Held), n: u64) {\n\
+         a = { y = q.deref; y };\n\
+         gone: Eq(q.deref, .Uninit) = .Refl;\n\
+         n = consume(h = a);\n\
+         (q, n)\n\
+         };\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+}
+
+#[test]
+fn a_fact_from_before_a_move_inside_a_block_is_refused() {
+    let out = with_memory(
+        "pub extern consume: function (h: Held) -> u64;\n\
+         pub f = function (q: Ptr(Held), n: 0 Held, is: Eq(q.deref, .Init(n))) -> Ptr(Held) {\n\
+         a = { y = q.deref; y };\n\
+         wrong: Eq(q.deref, .Init(n)) = .Refl;\n\
+         m = consume(h = a);\n\
+         q\n\
+         };\n",
+    );
+    assert_eq!(codes_of(&out), vec!["LUS2001".to_string()]);
+}
+
+#[test]
+fn a_write_inside_a_block_is_the_twin_after_it() {
+    let out = with_memory(
+        "pub f = function (q: Ptr(u64), is: Eq(q.deref, .Init(3))) -> Ptr(u64) {\n\
+         a: u64 = { mut q.deref = 5; 0 };\n\
+         now: Eq(q.deref, .Init(5)) = .Refl;\n\
+         q\n\
+         };\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+    let wrong = with_memory(
+        "pub f = function (q: Ptr(u64), is: Eq(q.deref, .Init(3))) -> Ptr(u64) {\n\
+         a: u64 = { mut q.deref = 5; 0 };\n\
+         wrong: Eq(q.deref, .Init(3)) = .Refl;\n\
+         q\n\
+         };\n",
+    );
+    assert_eq!(codes_of(&wrong), vec!["LUS2001".to_string()]);
+}
+
+#[test]
+fn a_move_in_a_branch_that_reaches_the_block_is_not_built_yet() {
+    let out = with_memory(
+        "pub extern consume: function (h: Held) -> u64;\n\
+         pub f = function (q: Ptr(Held), c: Option(u64)) -> Ptr(Held) {\n\
+         a = match c {\n\
+         .None { consume(h = q.deref) }\n\
+         .Some(value = v) { v }\n\
+         };\n\
+         q\n\
+         };\n",
+    );
+    let found = messages(&out);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "LUS9001");
+    assert!(
+        found[0]
+            .1
+            .contains("a change in a branch that reaches the block"),
+        "{found:?}"
+    );
+}
+
+#[test]
+fn a_move_in_a_branch_inside_a_block_reaches_the_outer_block() {
+    let out = with_memory(
+        "pub extern consume: function (h: Held) -> u64;\n\
+         pub f = function (q: Ptr(Held), c: Option(u64)) -> Ptr(Held) {\n\
+         a = {\n\
+         b = match c {\n\
+         .None { consume(h = q.deref) }\n\
+         .Some(value = v) { v }\n\
+         };\n\
+         b\n\
+         };\n\
+         q\n\
+         };\n",
+    );
+    assert_eq!(codes_of(&out), vec!["LUS9001".to_string()]);
+}
+
+#[test]
+fn the_branches_read_what_the_scrutinee_left() {
+    let out = with_memory(
+        "pub f = function (q: Ptr(Held)) -> (q: Ptr(Held), i: u64) {\n\
+         a = match q.deref {\n\
+         .Held(item = i) {\n\
+         gone: Eq(q.deref, .Uninit) = .Refl;\n\
+         i\n\
+         }\n\
+         };\n\
+         (q, i = a)\n\
+         };\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+    let wrong = with_memory(
+        "pub f = function (q: Ptr(Held), n: 0 Held, is: Eq(q.deref, .Init(n))) -> Ptr(Held) {\n\
+         a = match q.deref {\n\
+         .Held(item = i) {\n\
+         wrong: Eq(q.deref, .Init(n)) = .Refl;\n\
+         i\n\
+         }\n\
+         };\n\
+         q\n\
+         };\n",
+    );
+    assert_eq!(codes_of(&wrong), vec!["LUS2001".to_string()]);
+}
+
+#[test]
+fn a_cell_read_as_an_argument_is_a_rigid_term() {
+    let out = with_memory(
+        "pub extern consume: function (h: Held) -> u64;\n\
+         pub f = function (q: Ptr(Held)) -> (q: Ptr(Held), n: u64) {\n\
+         n = consume(h = q.deref);\n\
+         (q, n)\n\
+         };\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+}
+
+#[test]
+fn an_equation_about_a_read_after_a_write_is_stated() {
+    let out = with_memory(
+        "pub f = function (pp: Ptr(Ptr(Node))) -> (pp: Ptr(Ptr(Node)), n: u64) {\n\
+         mut pp.item = 3;\n\
+         now: Eq(pp.item, 3) = .Refl;\n\
+         n = pp.next;\n\
+         (pp, n)\n\
+         };\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+    let stale = with_memory(
+        "pub f = function (pp: Ptr(Ptr(Node)), other: Ptr(Node)) -> (pp: Ptr(Ptr(Node)), old: Ptr(Node)) {\n\
+         old = pp.deref;\n\
+         mut pp.deref = other;\n\
+         stale: Eq(pp.item, 3) = .Refl;\n\
+         (pp, old)\n\
+         };\n",
+    );
+    assert_eq!(codes_of(&stale), vec!["LUS2001".to_string()]);
+}
+
+#[test]
+fn a_field_write_into_an_uninit_record_is_refused() {
+    let out = with_memory(
+        "pub f = function (p: Ptr(Node), empty: Eq(p.deref, .Uninit)) -> (p: Ptr(Node), n: u64) {\n\
+         mut p.item = 3;\n\
+         n = p.next;\n\
+         (p, n)\n\
+         };\n",
+    );
+    let found = messages(&out);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].0, "LUS4005");
+    assert!(found[0].1.contains("write the record whole"), "{found:?}");
+}
+
+#[test]
+fn a_field_write_into_a_full_record_keeps_the_other_fields() {
+    let out = with_memory(
+        "pub f = function (p: Ptr(Node)) -> (p: Ptr(Node), n: u64) {\n\
+         mut p.item = 3;\n\
+         n = p.next;\n\
+         (p, n)\n\
+         };\n\
+         pub g = function (p: Ptr(Node), v: 0 Node, full: Eq(p.deref, .Init(v))) -> (p: Ptr(Node), n: u64) {\n\
+         mut p.item = 3;\n\
+         n = p.next;\n\
+         now: Eq(p.item, 3) = .Refl;\n\
+         (p, n)\n\
+         };\n",
+    );
+    assert_eq!(messages(&out), Vec::new());
+}
+
+#[test]
+fn a_pointer_to_an_array_is_a_parameter() {
+    let out =
+        with_memory("pub f = function (p: Ptr(Array(u64, 4))) -> Ptr(Array(u64, 4)) { p };\n");
+    assert_eq!(messages(&out), Vec::new());
 }

@@ -20,9 +20,9 @@ use std::collections::BTreeMap;
 
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, apply_spine, close_body, eval_at, force_at, open_telescope};
-use lus_core::ids::{FixId, Lvl, MatchId, MetaId, Origin, TelescopeId, TermId};
-use lus_core::term::{Binder, BranchData, FixData, MatchData, Term};
-use lus_core::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
+use lus_core::ids::{FixId, Ix, Lvl, MatchId, MetaId, Origin, PlaceId, TelescopeId, TermId};
+use lus_core::term::{Binder, BranchData, FixData, LendKind, MatchData, Place, Term};
+use lus_core::value::{Closure, Elim, Env, Head, MemoryHead, PlaceValue, Spine, UnfoldHead, Value};
 
 /// Why a renaming could not go on. Neither is an error yet.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -126,11 +126,34 @@ impl Rename {
         }
         let next = rec.saturating_add(1);
         match value {
-            // The memory terms of `lang.md` 2.10 are not renamed yet.
-            Value::Array(_)
-            | Value::Lent(..)
-            | Value::Place(_)
-            | Value::Rigid(Head::Memory(_), _) => Err(CoreError::Malformed.into()),
+            // The terms of cells (`lang.md` 2.10 and 4.6) are renamed part
+            // by part, a place by its variables.
+            Value::Array(parts) => {
+                let elem = self.value(cx, depth, &parts.0, next)?;
+                let len = self.value(cx, depth, &parts.1, next)?;
+                Ok(add(cx, Term::Array(elem, len)))
+            }
+            Value::Lent(kind, parts) => {
+                let ty = self.value(cx, depth, &parts.0, next)?;
+                let place = self.place(cx, depth, &parts.1, next)?;
+                Ok(add(
+                    cx,
+                    match kind {
+                        LendKind::Ref => Term::Ref(ty, place),
+                        LendKind::Mut => Term::Mut(ty, place),
+                    },
+                ))
+            }
+            Value::Place(place) => {
+                let place = self.place(cx, depth, place, next)?;
+                Ok(add(cx, Term::Place(place)))
+            }
+            // A stuck operation on a cell is rigid: it is its place, whose
+            // variables are renamed like any other (`lang.md` 2.10).
+            Value::Rigid(Head::Memory(stuck), spine) => {
+                let base = self.memory(cx, depth, stuck, next)?;
+                self.spine(cx, depth, base, spine, next)
+            }
             Value::Rigid(Head::Var(level), spine) => self.variable(cx, depth, *level, spine, next),
             Value::Rigid(Head::Global(id), spine) => {
                 let base = add(cx, Term::Global(*id));
@@ -245,6 +268,79 @@ impl Rename {
         };
         let value = apply_spine(cx, definition, spine.clone(), rec)?;
         self.value(cx, depth, &value, rec)
+    }
+
+    /// A stuck operation on a cell, with its place renamed.
+    fn memory(
+        &self,
+        cx: &mut Cx,
+        depth: Lvl,
+        stuck: &MemoryHead,
+        rec: u32,
+    ) -> Result<TermId, RenameError> {
+        Ok(match stuck {
+            MemoryHead::Val(pointer) => {
+                let pointer = self.place(cx, depth, pointer, rec)?;
+                add(cx, Term::Val(pointer))
+            }
+            MemoryHead::Read(place) => {
+                let place = self.place(cx, depth, place, rec)?;
+                add(cx, Term::Read(place))
+            }
+            MemoryHead::Write(place, value) => {
+                let place = self.place(cx, depth, place, rec)?;
+                let value = self.value(cx, depth, value, rec)?;
+                add(cx, Term::Write(place, value))
+            }
+            MemoryHead::Lend(kind, place) => {
+                let place = self.place(cx, depth, place, rec)?;
+                add(cx, Term::Lend(*kind, place))
+            }
+        })
+    }
+
+    /// A place, with each variable it starts at renamed. A cell is its
+    /// binder and never what the binder holds (`lang.md` 4.6), so a cell
+    /// the solution cannot see escapes, whatever a `match` defined it as.
+    fn place(
+        &self,
+        cx: &mut Cx,
+        depth: Lvl,
+        place: &PlaceValue,
+        rec: u32,
+    ) -> Result<PlaceId, RenameError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep.into());
+        }
+        let next = rec.saturating_add(1);
+        let parts = match place {
+            PlaceValue::Cell(level) => Place::Cell(self.index_of(depth, *level)?),
+            PlaceValue::Abstract(Value::Rigid(Head::Var(level), spine)) if spine.is_empty() => {
+                Place::Abstract(self.index_of(depth, *level)?)
+            }
+            PlaceValue::Abstract(_) => return Err(CoreError::Malformed.into()),
+            PlaceValue::Term(value) => Place::Term(self.value(cx, depth, value, next)?),
+            PlaceValue::Static => Place::Static,
+            PlaceValue::Val(inner) => Place::Val(self.place(cx, depth, inner, next)?),
+            PlaceValue::Proj(inner, field, name) => {
+                Place::Proj(self.place(cx, depth, inner, next)?, *field, *name)
+            }
+            PlaceValue::Index(inner, index) => {
+                let inner = self.place(cx, depth, inner, next)?;
+                let index = self.value(cx, depth, index, next)?;
+                Place::Index(inner, index)
+            }
+        };
+        Ok(cx.store_mut().add_place(parts))
+    }
+
+    /// The index a variable of a place becomes, or the escape of one the
+    /// solution cannot see.
+    fn index_of(&self, depth: Lvl, level: Lvl) -> Result<Ix, RenameError> {
+        let target = self.target(level).ok_or(Blocked::Escapes)?;
+        Ok(target
+            .to_index(self.target_depth(depth))
+            .ok_or(CoreError::BadId)?)
     }
 
     /// A glued call as it was written: its head, then its spine.

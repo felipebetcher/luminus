@@ -13,6 +13,8 @@ use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, Ix, Lvl, Mark, Name, Origin, TermId};
 use lus_core::term::{Binder, LetData, Place, Role, Term, Written};
 use lus_core::value::{Args, Head, PlaceValue, Value};
+use lus_diag::span::Loc;
+use lus_syntax::intern::Symbol;
 
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
@@ -30,6 +32,35 @@ pub struct Rebind {
     pub value: Value,
     /// The cell whose twin this is, or `None` for a proof.
     pub place: Option<PlacePath>,
+    /// Set when a branch of a `match` made the change: only that branch
+    /// took it, so it is no twin of the cell after the `match`.
+    pub branch: Option<Branched>,
+}
+
+/// Where a branch changed a cell that outlives the `match`, and the name at
+/// the head of its place: the block after the `match` may not read that
+/// cell until the twin after a `match` is built (`lang.md` 2.10).
+#[derive(Clone, Copy, Debug)]
+pub struct Branched {
+    /// The branch.
+    pub at: Loc,
+    /// The name the place starts at, when the source wrote one.
+    pub root: Option<Symbol>,
+}
+
+/// The name the local at that level was written with, when it has one.
+pub fn root_of(ctx: &Ctx, head: Lvl) -> Option<Symbol> {
+    ctx.locals()
+        .iter()
+        .rev()
+        .find(|local| {
+            local.level == head
+                && matches!(
+                    local.kind,
+                    crate::ctx::LocalKind::Bound | crate::ctx::LocalKind::Defined(_)
+                )
+        })
+        .and_then(|local| local.sym)
 }
 
 /// The name of a binder the checker made, which the printer writes `_`.
@@ -318,6 +349,7 @@ pub fn note_emptied(ctx: &mut Ctx, path: &PlacePath, ty: &Value) -> Elab<()> {
             ty: content_type(ctx, elem)?,
             value,
             place: Some(path.clone()),
+            branch: None,
         });
         return Ok(());
     }
@@ -331,6 +363,7 @@ pub fn note_emptied(ctx: &mut Ctx, path: &PlacePath, ty: &Value) -> Elab<()> {
             ty: twin_ty,
             value,
             place: Some(array),
+            branch: None,
         });
     }
     Ok(())

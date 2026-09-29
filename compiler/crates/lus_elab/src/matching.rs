@@ -172,11 +172,108 @@ pub(crate) fn run(
             names_once(ctx, case.pat)?;
         }
     }
+    // What ran before the branches, the scrutinee included, changed cells
+    // whose twins are not bound yet: the branches read them as it left them
+    // (`lang.md` 2.10).
+    if !subject.from_field {
+        let before = ctx.take_rebinds(0);
+        if !before.is_empty() {
+            return after_the_scrutinee(ctx, subject, before, cases, at, expected, rest);
+        }
+    }
     let outer = ctx.locals_len();
     let defs = ctx.cx().def_count();
     let made = walk(ctx, subject, cases, at, expected, rest);
     // Each branch pops its own, so this only says that nothing can leak past
     // an error path that a later branch may add.
+    ctx.cx_mut().truncate_defs(defs);
+    ctx.truncate_locals(outer);
+    made
+}
+
+/// A `match` whose scrutinee changed cells: the scrutinee runs into a binder
+/// of its own, the twins it left are bound after it, and the `match` takes
+/// that binder apart. The changes stay queued for the statement that holds
+/// the `match`, which binds them after it as well (`lang.md` 2.10).
+fn after_the_scrutinee(
+    ctx: &mut Ctx,
+    subject: Subject,
+    before: Vec<crate::twins::Rebind>,
+    cases: &[Case],
+    at: Origin,
+    expected: Option<&Value>,
+    rest: Rest<'_, '_>,
+) -> Elab<(TermId, Value)> {
+    let outer = ctx.locals_len();
+    let origin = subject.origin;
+    let depth = ctx.depth();
+    let named = match ctx.cx().store().term(subject.term) {
+        Some(Term::Var(ix)) => Lvl::of_index(depth, ix)
+            .map(|level| (level, None))
+            .ok_or(ElabError::Core(CoreError::BadId))?,
+        _ => {
+            let name = ctx.no_name();
+            let ty = ctx.quote(&subject.ty)?;
+            let made = ctx.eval(subject.term)?;
+            // A runtime read of a cell has no value the checker knows.
+            let level = if crate::twins::is_memory(&made) {
+                ctx.push_bound(None, name, subject.ty.clone(), None)
+            } else {
+                ctx.push_defined(None, name, subject.ty.clone(), made)
+            };
+            (level, Some((name, ty)))
+        }
+    };
+    let (level, binder) = named;
+    let mut found = None;
+    let made = crate::twins::bind_rebinds(ctx, before.clone(), origin, &mut |ctx| {
+        let ix = level
+            .to_index(ctx.depth())
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        let term = ctx.add(Term::Var(ix), origin);
+        let subject = Subject {
+            term,
+            ty: subject.ty.clone(),
+            origin,
+            from_field: false,
+        };
+        let (term, ty) = walk_all(ctx, subject, cases, at, expected, &mut *rest)?;
+        found = Some(ty);
+        Ok(term)
+    });
+    ctx.truncate_locals(outer);
+    let later = ctx.take_rebinds(0);
+    for rebind in before.into_iter().chain(later) {
+        ctx.note_rebind(rebind);
+    }
+    let mut term = made?;
+    let ty = found.ok_or(ElabError::Core(CoreError::BadId))?;
+    if let Some((name, ty_term)) = binder {
+        let id = ctx.cx_mut().store_mut().add_let(LetData {
+            name,
+            ty: ty_term,
+            written: Written::None,
+            twin_of: None,
+            value: subject.term,
+            body: term,
+        });
+        term = ctx.add(Term::Let(id), origin);
+    }
+    Ok((term, ty))
+}
+
+/// The walk of a scrutinee whose names were looked at already.
+fn walk_all(
+    ctx: &mut Ctx,
+    subject: Subject,
+    cases: &[Case],
+    at: Origin,
+    expected: Option<&Value>,
+    rest: Rest<'_, '_>,
+) -> Elab<(TermId, Value)> {
+    let outer = ctx.locals_len();
+    let defs = ctx.cx().def_count();
+    let made = walk(ctx, subject, cases, at, expected, rest);
     ctx.cx_mut().truncate_defs(defs);
     ctx.truncate_locals(outer);
     made
@@ -2124,10 +2221,43 @@ fn one_more(depth: Lvl) -> Lvl {
     Lvl(depth.0.saturating_add(1))
 }
 
+/// The body of a branch, and what it changed in cells that outlive it.
+///
+/// Only this branch made those changes, so they are no twins of the cells
+/// after the `match`: they are queued marked as a branch's, and the block
+/// that reads such a cell after the `match` is refused until the twin after a
+/// `match` is built (`lang.md` 2.10).
+fn body_of(
+    ctx: &mut Ctx,
+    shape: &Shape<'_>,
+    case: &Case,
+    expected: &Value,
+    rest: Rest<'_, '_>,
+) -> Elab<TermId> {
+    let aside = ctx.take_rebinds(0);
+    let made = branch_body(ctx, shape, case, expected, rest);
+    let changed = ctx.take_rebinds(0);
+    let at = ctx.loc_of_span(pat_span(ctx, case.pat));
+    for rebind in aside {
+        ctx.note_rebind(rebind);
+    }
+    for mut rebind in changed {
+        let Some(path) = &rebind.place else {
+            continue;
+        };
+        if rebind.branch.is_none() {
+            let root = crate::twins::root_of(ctx, path.head);
+            rebind.branch = Some(crate::twins::Branched { at, root });
+        }
+        ctx.note_rebind(rebind);
+    }
+    made
+}
+
 /// The body of a branch: the expression the source wrote, or the rest of the
 /// block that a binding gives. A mismatch in a branch whose expected type
 /// kept the scrutinee says so (`lang.md` 2.6).
-fn body_of(
+fn branch_body(
     ctx: &mut Ctx,
     shape: &Shape<'_>,
     case: &Case,

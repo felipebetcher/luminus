@@ -24,6 +24,7 @@ use lus_syntax::ast::{Ast, Expr, ExprId};
 use crate::ctx::{Ctx, Position};
 use crate::error::{Elab, ElabError};
 use crate::path::MAX_PATH;
+use lus_decide::cells::{ContentNames, Scope, full, full_cell};
 
 /// One step of a place, read from the outside in.
 #[derive(Clone, Debug)]
@@ -368,6 +369,7 @@ fn owe_in_bounds(ctx: &mut Ctx, number: &Value, len: &Value, origin: Origin) -> 
         ty: goal,
         value: proof,
         place: None,
+        branch: None,
     });
     Ok(())
 }
@@ -478,6 +480,7 @@ fn bound_of(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<crate::twins::Rebind>> {
         ty: goal,
         value: proof,
         place: None,
+        branch: None,
     }))
 }
 
@@ -719,6 +722,7 @@ fn rebind_written(
             ty: twin_ty,
             value: content,
             place: Some(path.clone()),
+            branch: None,
         });
         return Ok(());
     }
@@ -732,6 +736,7 @@ fn rebind_written(
             ty: twin_ty,
             value: content,
             place: Some(array),
+            branch: None,
         });
         return Ok(());
     }
@@ -749,10 +754,84 @@ fn rebind_written(
         head: path.head,
         steps,
     };
+    if !record_is_full(ctx, &parent)? {
+        return Err(ElabError::of(Diagnostic::new(
+            codes::CELL_NOT_FULL,
+            ctx.loc(origin),
+            "a write to a field of a record cell that is `.Uninit`: write the record whole"
+                .to_string(),
+        )));
+    }
     let record_ty = parent_type(ctx, &parent)?;
     let old = content_value(ctx, &parent)?;
     let record = replaced(ctx, &record_ty, &old, field, value, origin)?;
     rebind_written(ctx, &parent, &record_ty, record, origin)
+}
+
+/// Whether the record cell at a place is full, as 3.2 decides it on its
+/// twin with the facts in scope (`lang.md` 2.10): a write to one of its
+/// fields keeps the others, which have to be there. A cell with no twin in
+/// scope is a parameter's, full on entry, and a place that is itself a field
+/// is checked at the cell that holds it.
+fn record_is_full(ctx: &mut Ctx, parent: &PlacePath) -> Elab<bool> {
+    let twin = if parent.pointer().is_some() {
+        match crate::twins::twin_now(ctx, parent) {
+            Some(twin) => (twin, None),
+            None => return Ok(true),
+        }
+    } else if let Some((array, index)) = parent.array() {
+        match crate::twins::twin_now(ctx, &array) {
+            Some(twin) => (twin, Some(index)),
+            None => return Ok(true),
+        }
+    } else {
+        return Ok(true);
+    };
+    let Some(names) = ContentNames::from_builtins(ctx.cx().signature().builtins()) else {
+        return Ok(false);
+    };
+    let facts = facts_in_scope(ctx)?;
+    let mut locals = ctx.scope_locals();
+    let (cx, levels) = ctx.core_mut();
+    let mut scope = Scope::new(cx, &names, levels, &mut locals, &facts)?;
+    let found = match &twin {
+        (twin, None) => full_cell(cx, &mut scope, twin)?,
+        (twin, Some(index)) => full(cx, &mut scope, twin, index)?,
+    };
+    Ok(found.is_some())
+}
+
+/// Every local whose type is an `Eq`, as its variable and that type: the
+/// hypotheses 3.2 reads.
+fn facts_in_scope(ctx: &mut Ctx) -> Elab<Vec<(TermId, Value)>> {
+    let Some(eq) = ctx.cx().signature().builtins().eq else {
+        return Ok(Vec::new());
+    };
+    let depth = ctx.depth();
+    let locals: Vec<(Lvl, Value)> = ctx
+        .locals()
+        .iter()
+        .filter(|local| {
+            matches!(
+                local.kind,
+                crate::ctx::LocalKind::Bound | crate::ctx::LocalKind::Defined(_)
+            )
+        })
+        .map(|local| (local.level, local.ty.clone()))
+        .collect();
+    let mut facts = Vec::new();
+    for (level, ty) in locals {
+        let forced = ctx.force(&ty)?;
+        if !matches!(&forced, Value::TypeCon(found, _) if *found == eq) {
+            continue;
+        }
+        let Some(ix) = level.to_index(depth) else {
+            continue;
+        };
+        let term = ctx.add(Term::Var(ix), Origin::CHECKER);
+        facts.push((term, forced));
+    }
+    Ok(facts)
 }
 
 /// The type the cell at a place holds, read off its variable and its steps.

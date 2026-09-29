@@ -23,6 +23,7 @@ use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{Loc, Span};
 use lus_syntax::ast::{Ast, BinOp, Expr, ExprId, Ident, NodeId, Pat, Range, Stmt, StmtId};
+use lus_syntax::intern::Symbol;
 
 use crate::ctx::{Ctx, Position};
 use crate::error::{Elab, ElabError};
@@ -47,15 +48,69 @@ pub fn check_block(
     let list = ctx.stmt_list(stmts);
     let outer = ctx.locals_len();
     // The twins a statement outside rebinds are bound after that statement,
-    // so the block sets them aside; what its tail leaves is the outside's.
+    // so the block sets them aside.
     let aside = ctx.take_rebinds(0);
     let made = statements(ctx, expr, &list, tail, expected);
     let left = ctx.take_rebinds(0);
-    for rebind in aside.into_iter().chain(left) {
+    ctx.truncate_locals(outer);
+    for rebind in aside {
         ctx.note_rebind(rebind);
     }
-    ctx.truncate_locals(outer);
-    made
+    let made = made?;
+    // The twin of a cell after the block is the one the block left, every
+    // rebind inside it included (`lang.md` 2.10): they go on to the
+    // statement that holds the block, which binds them after it.
+    let depth = ctx.depth();
+    let looped = innermost_loop(ctx);
+    let at = ctx.expr_loc(expr);
+    for mut rebind in left {
+        let Some(path) = &rebind.place else {
+            ctx.note_rebind(rebind);
+            continue;
+        };
+        // A cell of the block is gone with it.
+        if path.head >= depth {
+            continue;
+        }
+        if rebind.branch.is_none() && looped.is_some_and(|level| path.head < level) {
+            // A loop body runs again and again, and which run is the last
+            // is decided at run time: its change is one path of several,
+            // as a branch's is.
+            rebind.branch = Some(crate::twins::Branched {
+                at,
+                root: crate::twins::root_of(ctx, path.head),
+            });
+        }
+        if rebind.branch.is_none() && !reads_outside(ctx, &rebind)? {
+            return Err(ElabError::not_built_yet(
+                at,
+                "a twin after a block that names a local of the block",
+            ));
+        }
+        ctx.note_rebind(rebind);
+    }
+    Ok(made)
+}
+
+/// Whether the type and the value of a twin read only what is in scope
+/// here: a twin a block left can name a local of that block, which the
+/// statement after it cannot bind.
+fn reads_outside(ctx: &mut Ctx, rebind: &crate::twins::Rebind) -> Elab<bool> {
+    let fits = |ctx: &mut Ctx, value: &Value| match ctx.quote(value) {
+        Ok(_) => Ok(true),
+        Err(ElabError::Core(lus_core::error::CoreError::BadId)) => Ok(false),
+        Err(error) => Err(error),
+    };
+    Ok(fits(ctx, &rebind.ty)? && fits(ctx, &rebind.value)?)
+}
+
+/// The level of the name of the innermost `loop` in scope, if any.
+fn innermost_loop(ctx: &Ctx) -> Option<lus_core::ids::Lvl> {
+    ctx.locals()
+        .iter()
+        .rev()
+        .find(|local| matches!(local.kind, crate::ctx::LocalKind::SelfLoop(_)))
+        .map(|local| local.level)
 }
 
 /// `{ stmts }` with no type to go by: the block gets a fresh unknown for its
@@ -88,10 +143,43 @@ fn statements(
     // bound right after it (`lang.md` 2.10).
     let rebinds = ctx.take_rebinds(0);
     if !rebinds.is_empty() {
+        let mut bound = Vec::with_capacity(rebinds.len());
+        let mut passed = Vec::new();
+        for rebind in rebinds {
+            let Some(branched) = rebind.branch else {
+                if rebind.place.is_some() {
+                    passed.push(rebind.clone());
+                }
+                bound.push(rebind);
+                continue;
+            };
+            // A branch changed the cell, and which branch ran is known at run
+            // time only (`lang.md` 2.10).
+            if let (Some(root), Some(ast)) = (branched.root, ctx.ast())
+                && mentioned_after(ast, root, stmts, tail)
+            {
+                return Err(ElabError::not_built_yet(
+                    branched.at,
+                    "a change in a branch that reaches the block",
+                ));
+            }
+            passed.push(rebind);
+        }
         let origin = ctx.origin_of_expr(block);
-        return crate::twins::bind_rebinds(ctx, rebinds, origin, &mut |ctx| {
+        let made = if bound.is_empty() {
             statements(ctx, block, stmts, tail, expected)
-        });
+        } else {
+            crate::twins::bind_rebinds(ctx, bound, origin, &mut |ctx| {
+                statements(ctx, block, stmts, tail, expected)
+            })
+        };
+        // The twins stay the cell's past the end of the block, before the
+        // ones the statements after rebind.
+        let later = ctx.take_rebinds(0);
+        for rebind in passed.into_iter().chain(later) {
+            ctx.note_rebind(rebind);
+        }
+        return made;
     }
     let Some((&stmt, rest)) = stmts.split_first() else {
         let Some(tail) = tail else {
@@ -145,6 +233,7 @@ fn local_array_twin(ctx: &mut Ctx, level: lus_core::ids::Lvl, ty: &Value, made: 
         ty: twin_ty,
         value,
         place: Some(crate::places::PlacePath::of(level)),
+        branch: None,
     });
     Ok(())
 }
@@ -691,7 +780,7 @@ fn write_that_reaches_the_block(
                 if let Stmt::Write { target, .. } = *ast.stmt(inner)
                     && let Some(root) = root_of_target(ast, target)
                     && ctx.lookup_local(root.sym).is_some()
-                    && mentioned_after(ast, root, rest, tail)
+                    && mentioned_after(ast, root.sym, rest, tail)
                 {
                     found = Some(target);
                     break;
@@ -724,13 +813,13 @@ fn root_of_target(ast: &Ast, target: ExprId) -> Option<Ident> {
 }
 
 /// Whether the rest of a block names the local.
-fn mentioned_after(ast: &Ast, name: Ident, rest: &[StmtId], tail: Option<ExprId>) -> bool {
+fn mentioned_after(ast: &Ast, name: Symbol, rest: &[StmtId], tail: Option<ExprId>) -> bool {
     let mut todo: Vec<NodeId> = rest.iter().map(|&stmt| NodeId::Stmt(stmt)).collect();
     todo.extend(tail.map(NodeId::Expr));
     while let Some(node) = todo.pop() {
         if let NodeId::Expr(expr) = node
             && let Expr::Name(found) = *ast.expr(expr)
-            && found.sym == name.sym
+            && found.sym == name
         {
             return true;
         }

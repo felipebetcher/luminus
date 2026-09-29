@@ -1,0 +1,35 @@
+// The twin of a cell after a block is the one the block left, every change
+// inside it included, and the branches of a `match` read the cells as its
+// scrutinee left them (lang.md 2.10). A pointer to an array is a parameter
+// like any other.
+
+(Ptr, static) = std.memory;
+
+pub Held = 1 type { pub Held(item: u64) };
+
+pub extern consume: function (h: Held) -> u64;
+
+pub written = function (q: Ptr(u64), is: Eq(q.deref, .Init(3))) -> Ptr(u64) {
+    a: u64 = { mut q.deref = 5; 0 };
+    now: Eq(q.deref, .Init(5)) = .Refl;
+    q
+};
+
+pub moved = function (q: Ptr(Held)) -> (q: Ptr(Held), n: u64) {
+    a = { y = q.deref; y };
+    gone: Eq(q.deref, .Uninit) = .Refl;
+    n = consume(h = a);
+    (q, n)
+};
+
+pub taken = function (q: Ptr(Held)) -> (q: Ptr(Held), i: u64) {
+    a = match q.deref {
+        .Held(item = i) {
+            gone: Eq(q.deref, .Uninit) = .Refl;
+            i
+        }
+    };
+    (q, i = a)
+};
+
+pub rows = function (p: Ptr(Array(u64, 4))) -> Ptr(Array(u64, 4)) { p };
