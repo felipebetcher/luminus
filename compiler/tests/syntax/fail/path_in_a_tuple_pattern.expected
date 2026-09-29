@@ -1,0 +1,14 @@
+error[LUS0001]: syntax error: a path is not a pattern: a write is `mut x.f = e`
+ --> compiler/tests/syntax/fail/path_in_a_tuple_pattern.lus:7:10
+  |
+7 |     (a, x.f) = p;   //~ ERROR LUS0001 a path is not a pattern: a write is `mut x.f = e`
+  |          ^
+  = found: `.`
+
+error[LUS0001]: syntax error: a path is not a pattern: a write is `mut x.f = e`
+ --> compiler/tests/syntax/fail/path_in_a_tuple_pattern.lus:8:12
+  |
+8 |     .Pair(y[0], b) = p;   //~ ERROR LUS0001 a path is not a pattern: a write is `mut x.f = e`
+  |            ^
+  = found: `[`
+2 errors

@@ -1,0 +1,11 @@
+// deref_as_a_name.lus
+// `deref` is reserved (lang.md 2.1): it is no name, a field included. Each
+// error is on the line where the word stands.
+
+deref = 1;   //~ ERROR LUS0001 found `deref`, expected a statement
+
+Cell = type { Cell(deref: u64) };   //~ ERROR LUS0001 found `deref`, expected a name
+
+read = function (deref: Cell) -> u64 {   //~ ERROR LUS0001 found `deref`, expected a pattern
+    1
+};

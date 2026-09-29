@@ -214,6 +214,21 @@ pub enum Expr {
     },
     /// `const e`.
     Const(ExprId),
+    /// `Ref e`, the type of a reader. The operand is a type or a cell.
+    RefType(ExprId),
+    /// `Mut e`, and `Mut e -> to` when the writer changes the type.
+    MutType {
+        /// The type or the cell the writer is on.
+        inner: ExprId,
+        /// The type the cell holds when the writer is done, when it was
+        /// written.
+        to: Option<ExprId>,
+    },
+    /// `Const e`, the type of a value the checker computed.
+    ConstType(ExprId),
+    /// `base.deref`: the cell a `Ptr` or a lend points to. In the target of
+    /// a write it is a step like a field or an index.
+    Deref(ExprId),
     /// `base.field`.
     Path {
         /// What the field is taken from.
@@ -475,6 +490,15 @@ pub enum Stmt {
         value: ExprId,
         /// The branches that leave early, when `else` was written.
         exits: Option<Range<Branch>>,
+    },
+    /// `mut target = value ;`: a write to the cell a path names, inside a
+    /// block only. The target is a name followed by field, index and
+    /// `.deref` steps.
+    Write {
+        /// The path, which is a name and its steps.
+        target: ExprId,
+        /// The value written.
+        value: ExprId,
     },
     /// `expr ;`, inside a block only.
     Expr(ExprId),
@@ -755,6 +779,10 @@ impl Ast {
                     self.push_branches(exits, out);
                 }
             }
+            Stmt::Write { target, value } => {
+                out.expr(target);
+                out.expr(value);
+            }
             Stmt::Expr(value) => out.expr(value),
         }
     }
@@ -771,8 +799,13 @@ impl Ast {
             | Expr::Str(_)
             | Expr::Hole
             | Expr::Ctor(_) => {}
-            Expr::Marked { inner, .. } | Expr::Ref(inner) | Expr::Const(inner) => out.expr(inner),
-            Expr::Mut { inner, to } => {
+            Expr::Marked { inner, .. }
+            | Expr::Ref(inner)
+            | Expr::Const(inner)
+            | Expr::RefType(inner)
+            | Expr::ConstType(inner)
+            | Expr::Deref(inner) => out.expr(inner),
+            Expr::Mut { inner, to } | Expr::MutType { inner, to } => {
                 out.expr(inner);
                 out.opt_expr(to);
             }
@@ -1229,6 +1262,7 @@ mod tests {
                 Stmt::Def { .. } => "def",
                 Stmt::Extern { .. } => "extern",
                 Stmt::Let { .. } => "let",
+                Stmt::Write { .. } => "write",
                 Stmt::Expr(_) => "stmt expr",
             },
             NodeId::Expr(id) => match ast.expr(id) {
@@ -1245,6 +1279,10 @@ mod tests {
                 Expr::Ref(_) => "ref",
                 Expr::Mut { .. } => "mut",
                 Expr::Const(_) => "const",
+                Expr::RefType(_) => "ref type",
+                Expr::MutType { .. } => "mut type",
+                Expr::ConstType(_) => "const type",
+                Expr::Deref(_) => "deref",
                 Expr::Path { .. } => "path",
                 Expr::Index { .. } => "index",
                 Expr::Call { .. } => "call",
@@ -1284,12 +1322,13 @@ mod tests {
     }
 
     /// Every kind `kind` can give, but the missing step.
-    const KINDS: [&str; 47] = [
+    const KINDS: [&str; 52] = [
         "stmt error",
         "def",
         "extern",
         "let",
         "stmt expr",
+        "write",
         "expr error",
         "type",
         "self",
@@ -1303,6 +1342,10 @@ mod tests {
         "ref",
         "mut",
         "const",
+        "ref type",
+        "mut type",
+        "const type",
+        "deref",
         "path",
         "index",
         "call",
@@ -1590,7 +1633,18 @@ mod tests {
             exits: Some(exits),
         });
         let stmt_error = t.stmt(Stmt::Error);
-        let stmts = t.builder.add_stmt_list(&[used, bind, stmt_error]);
+        let cell = t.name("w");
+        let target = t.expr(Expr::Deref(cell));
+        let held = t.name("h");
+        let lent_to = t.name("V");
+        let held = t.expr(Expr::MutType {
+            inner: held,
+            to: Some(lent_to),
+        });
+        let held = t.expr(Expr::ConstType(held));
+        let value = t.expr(Expr::RefType(held));
+        let write = t.stmt(Stmt::Write { target, value });
+        let stmts = t.builder.add_stmt_list(&[used, bind, write, stmt_error]);
         let body = t.expr(Expr::Block {
             stmts,
             tail: Some(list),

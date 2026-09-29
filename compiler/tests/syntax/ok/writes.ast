@@ -1,0 +1,60 @@
+(def (pub) bump
+  (function
+    (binder buf
+      (type
+        (Mut
+          (name Buf))))
+    (binder cells
+      (type
+        (Mut
+          (call
+            (name Array)
+            (arg
+              (name u64))
+            (arg
+              (number 4))))))
+    (binder p
+      (type
+        (call
+          (name Ptr)
+          (arg
+            (name u64)))))
+    (body
+      (block
+        (write
+          (path
+            (name buf)
+            count)
+          (number 1))
+        (write
+          (index
+            (name cells)
+            (number 0))
+          (number 2))
+        (write
+          (deref
+            (name p))
+          (number 3))
+        (write
+          (path
+            (deref
+              (index
+                (path
+                  (name buf)
+                  rows)
+                (name i)))
+            b)
+          (call
+            (name f)
+            (arg
+              (mut
+                (name buf)))
+            (arg n
+              (number 1))))
+        (expr
+          (mut
+            (name buf)))
+        (write
+          (name w)
+          (ref
+            (name buf)))))))

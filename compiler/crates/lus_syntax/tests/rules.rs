@@ -259,8 +259,6 @@ fn a_list_of_one_bare_entry_or_none_is_an_error() {
         "a = (x,);",
         "a list of one entry is not a value: write `{ x }`",
     );
-    syntax("a = (x: T);", "no tuple of one");
-    syntax("a = (x: T,);", "no tuple of one");
     syntax("a = ();", "there is no empty tuple");
 }
 
@@ -299,11 +297,26 @@ fn a_path_is_a_pattern_only_as_the_whole_of_a_binding() {
         &in_block("a.b[i] = x;"),
         "(def f (lambda (body (block (let (path a b (index (name i))) (name x))))))",
     );
-    syntax(&in_block("(a.b, c) = x;"), "a path is not a pattern");
-    syntax(&in_block("(c, a[0]) = x;"), "a path is not a pattern");
-    syntax(&in_block(".Some(a.b) = x;"), "a path is not a pattern");
-    syntax("f = match x { a.b { 1 } };", "a path is not a pattern");
-    syntax("f = function (a.b) { 1 };", "a path is not a pattern");
+    syntax(
+        &in_block("(a.b, c) = x;"),
+        "a path is not a pattern: a write is `mut x.f = e`",
+    );
+    syntax(
+        &in_block("(c, a[0]) = x;"),
+        "a path is not a pattern: a write is `mut x.f = e`",
+    );
+    syntax(
+        &in_block(".Some(a.b) = x;"),
+        "a path is not a pattern: a write is `mut x.f = e`",
+    );
+    syntax(
+        "f = match x { a.b { 1 } };",
+        "a path is not a pattern: a write is `mut x.f = e`",
+    );
+    syntax(
+        "f = function (a.b) { 1 };",
+        "a path is not a pattern: a write is `mut x.f = e`",
+    );
 }
 
 #[test]
@@ -868,4 +881,255 @@ fn a_bracket_at_the_top_level_gives_the_message_of_a_list_pattern() {
         "`[a, ..rest]` is not a pattern: write `.Cons(a, rest)`",
     );
     not_allowed("[a];", "an expression is not allowed at the top level");
+}
+
+// ---- the grammar of places: the differences of `lang.md` 2.1 -------------------------
+
+#[test]
+fn place_words_are_reserved() {
+    // 1. `Const`, `Ref`, `Mut` and `deref` are reserved words.
+    let message = "found `deref`, expected a statement";
+    syntax("deref = 1;", message);
+    syntax("Const = 1;", "found `Const`, expected a statement");
+    syntax("Ref = 1;", "found `Ref`, expected a statement");
+    syntax("Mut = 1;", "found `Mut`, expected a statement");
+    syntax("a = f(Mut = 1);", "found `=`, expected an expression");
+    syntax(
+        "a = type { A(deref: T) };",
+        "found `deref`, expected a name",
+    );
+    syntax(
+        "a = function (deref: u64);",
+        "found `deref`, expected a pattern",
+    );
+    // The near words are names.
+    same("Refs = 1;", "(def Refs (number 1))");
+    same("derefs = Mutt;", "(def derefs (name Mutt))");
+}
+
+#[test]
+fn a_lend_type_is_a_primary_that_takes_an_operand() {
+    // 2. `Ref operand`, `Mut operand [-> operand]`, `Const operand`.
+    same("a = Ref T;", "(def a (Ref (name T)))");
+    same("a = Mut T;", "(def a (Mut (name T)))");
+    same("a = Const T;", "(def a (Const (name T)))");
+    same(
+        "a = Ref buf.rows[i];",
+        "(def a (Ref (index (path (name buf) rows) (name i))))",
+    );
+    same(
+        "a = Ref f(x).deref;",
+        "(def a (Ref (deref (call (name f) (arg (name x))))))",
+    );
+    same(
+        "a = Mut Vec(T) -> Vec(T);",
+        "(def a (Mut (call (name Vec) (arg (name T))) (to (call (name Vec) (arg (name T))))))",
+    );
+}
+
+#[test]
+fn lend_types_nest() {
+    same("a = Ref Const Str;", "(def a (Ref (Const (name Str))))");
+    same("a = Const Ref T;", "(def a (Const (Ref (name T))))");
+    same("a = Ref Ref T;", "(def a (Ref (Ref (name T))))");
+    same("a = 0 Ref Str;", "(def a (mark 0 (Ref (name Str))))");
+    same("a = Mut Const T;", "(def a (Mut (Const (name T))))");
+}
+
+#[test]
+fn an_arrow_after_a_mut_type_and_its_operand_belongs_to_it() {
+    same(
+        "a = function (v: Mut T -> U) -> V;",
+        "(def a (function (binder v (type (Mut (name T) (to (name U))))) (result (name V))))",
+    );
+    // The `->` of a function type follows its `)`, so a `Mut` in the result
+    // takes the next one.
+    same(
+        "a = function (x: T) -> Mut A -> B;",
+        "(def a (function (binder x (type (name T))) (result (Mut (name A) (to (name B))))))",
+    );
+    // `Ref` and `Const` take no arrow.
+    syntax("a = Ref T -> U;", "found `->`, expected `;`");
+    syntax("a = Const T -> U;", "found `->`, expected `;`");
+    syntax("a = Mut T ->;", "found `;`, expected an expression");
+}
+
+#[test]
+fn a_lend_type_needs_an_operand() {
+    syntax("a = Ref;", "found `;`, expected an expression");
+    syntax("a = Mut;", "found `;`, expected an expression");
+    syntax("a = Const ;", "found `;`, expected an expression");
+    syntax("a = Ref -> T;", "found `->`, expected an expression");
+}
+
+#[test]
+fn a_mark_goes_before_a_lend_type_and_no_longer_before_the_old_openers_only() {
+    // 3. A mark before `Ref`, `Mut` and `Const`.
+    same("a = 1 Ref T;", "(def a (mark 1 (Ref (name T))))");
+    same("a = * Mut T;", "(def a (mark * (Mut (name T))))");
+    same("a = 0 Const T;", "(def a (mark 0 (Const (name T))))");
+    // A number before a name that is a lend word of the old kind is still
+    // read as it was, until the library moves.
+    same("a = 1 ref x;", "(def a (mark 1 (ref (name x))))");
+    same(
+        "a = 0 [T; n];",
+        "(def a (mark 0 (repeat (name T) (name n))))",
+    );
+    // A number before a token that takes no mark stays a number.
+    same(
+        "a = 1 + Ref T;",
+        "(def a (binary + (number 1) (Ref (name T))))",
+    );
+}
+
+#[test]
+fn deref_is_a_step_after_an_operand() {
+    // 4. `.deref`, a postfix.
+    same("a = p.deref;", "(def a (deref (name p)))");
+    same(
+        "a = p.deref.f[i];",
+        "(def a (index (path (deref (name p)) f) (name i)))",
+    );
+    same(
+        "a = f(x).deref;",
+        "(def a (deref (call (name f) (arg (name x)))))",
+    );
+    same("a = p.deref.deref;", "(def a (deref (deref (name p))))");
+    // `.val` is an ordinary field again.
+    same("a = p.val;", "(def a (path (name p) val))");
+    // No postfix after a primary that ends in `}`, `.deref` included.
+    syntax("a = { x }.deref;", "found `.`, expected `;`");
+}
+
+#[test]
+fn a_write_is_a_statement_of_its_own() {
+    // 5. `mut name step* = expr ;`.
+    same(
+        &in_block("mut x = 1;"),
+        "(def f (lambda (body (block (write (name x) (number 1))))))",
+    );
+    same(
+        &in_block("mut x.f[i].deref.g = e;"),
+        "(def f (lambda (body (block (write (path (deref (index (path (name x) f) (name i))) g) (name e))))))",
+    );
+    same(
+        &in_block("mut w = ref y;"),
+        "(def f (lambda (body (block (write (name w) (ref (name y)))))))",
+    );
+    // A statement that starts with `mut` and has no `=` is an expression.
+    same(
+        &in_block("mut x;"),
+        "(def f (lambda (body (block (expr (mut (name x)))))))",
+    );
+    same(
+        &in_block("mut x -> T;"),
+        "(def f (lambda (body (block (expr (mut (name x) (to (name T))))))))",
+    );
+    // An `=` inside a bracket is a label of an argument, not a write.
+    same(
+        &in_block("f(mut x, n = 1);"),
+        "(def f (lambda (body (block (expr (call (name f) (arg (mut (name x))) (arg n (number 1))))))))",
+    );
+}
+
+#[test]
+fn a_write_goes_to_a_path_and_to_a_block() {
+    syntax(
+        &in_block("mut g(x).f = 1;"),
+        "a write goes to a path: a name and its steps",
+    );
+    syntax(&in_block("mut (x) = 1;"), "found `(`, expected a name");
+    syntax(&in_block("mut x.f = 1"), "found `}`, expected `;`");
+    syntax(
+        &in_block("mut x.f = ;"),
+        "found `;`, expected an expression",
+    );
+    not_allowed("mut x.f = 1;", "a write is not allowed at the top level");
+}
+
+#[test]
+fn a_path_is_no_pattern_nested_in_another() {
+    // 5. Nested in a tuple, a constructor or a branch.
+    let message = "a path is not a pattern: a write is `mut x.f = e`";
+    syntax(&in_block("(a, x.f) = p;"), message);
+    syntax(&in_block("(a, x[0]) = p;"), message);
+    syntax(&in_block(".Pair(a, x.f) = p;"), message);
+    syntax(&in_block("(a = x.f, b) = p;"), message);
+    syntax(&in_block("match v { a.b { 1 } };"), message);
+    syntax("f = function (x.f) { 1 };", message);
+}
+
+#[test]
+fn a_tuple_type_of_one_field_is_legal() {
+    // 6. `(x: T)`, with or without the trailing comma.
+    same(
+        "a = (x: T);",
+        "(def a (tuple_type (binder x (type (name T)))))",
+    );
+    same(
+        "a = (x: T,);",
+        "(def a (tuple_type (binder x (type (name T)))))",
+    );
+    same(
+        "a = (x: T = d);",
+        "(def a (tuple_type (binder x (type (name T)) (default (name d)))))",
+    );
+    // The value and the pattern of one field were legal already.
+    same("a = (x = e);", "(def a (tuple (arg x (name e))))");
+    same(
+        &in_block("(x = p) = q;"),
+        "(def f (lambda (body (block (let (tuple (field_pat x (name p))) (name q))))))",
+    );
+    // `(e)` and `()` stay errors.
+    syntax(
+        "a = (e);",
+        "a list of one entry is not a value: write `{ x }`",
+    );
+    syntax("a = ();", "there is no empty tuple");
+}
+
+#[test]
+fn a_list_or_an_array_is_a_value_the_parser_reads_in_any_place() {
+    // 7. The same nodes in a type position: the checker refuses them.
+    same(
+        "a = function (x: [T; n]) -> [T];",
+        "(def a (function (binder x (type (repeat (name T) (name n)))) (result (list (name T)))))",
+    );
+}
+
+#[test]
+fn the_old_spellings_are_read_until_the_library_moves() {
+    // A type `mut operand -> operand`, a write through a path pattern, a
+    // mark before `[`, `ref`, `mut` and `const`.
+    same("a = mut T -> U;", "(def a (mut (name T) (to (name U))))");
+    same(
+        &in_block("x.f = e;"),
+        "(def f (lambda (body (block (let (path x f) (name e))))))",
+    );
+    same(
+        "a = 1 [T; n];",
+        "(def a (mark 1 (repeat (name T) (name n))))",
+    );
+    same("a = 1 mut x;", "(def a (mark 1 (mut (name x))))");
+    same("a = 0 const x;", "(def a (mark 0 (const (name x))))");
+}
+
+#[test]
+fn a_statement_that_starts_with_a_lend_type_is_an_expression() {
+    same(
+        &in_block("Ref T;"),
+        "(def f (lambda (body (block (expr (Ref (name T)))))))",
+    );
+    not_allowed("Ref T;", "an expression is not allowed at the top level");
+}
+
+#[test]
+fn nesting_of_a_lend_type_counts() {
+    let mut source = String::from("a = ");
+    for _ in 0..300 {
+        source.push_str("Ref ");
+    }
+    source.push_str("T;");
+    let diag = only_error(&source);
+    assert_eq!(diag.code, codes::NESTING_TOO_DEEP);
 }

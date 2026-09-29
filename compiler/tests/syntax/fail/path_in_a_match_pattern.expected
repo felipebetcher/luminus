@@ -1,7 +1,7 @@
-error[LUS0001]: syntax error: a path is not a pattern
+error[LUS0001]: syntax error: a path is not a pattern: a write is `mut x.f = e`
  --> compiler/tests/syntax/fail/path_in_a_match_pattern.lus:8:16
   |
-8 |         .Some(a.b) { 1 }   //~ ERROR LUS0001 a path is not a pattern
+8 |         .Some(a.b) { 1 }   //~ ERROR LUS0001 a path is not a pattern: a write is `mut x.f = e`
   |                ^
   = found: `.`
 1 error

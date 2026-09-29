@@ -1,0 +1,12 @@
+// tuple_type_of_one.lus
+// A tuple type of one field is legal, always by name (lang.md 2.1 and 2.13).
+// The value `(x = e)` and the pattern `(x = p)` stand beside it.
+
+pub Wrapped = (x: u64);
+pub Twice = function (T: Type) -> Type { (x: T,) };
+
+pub wrap = function (n: u64) -> Wrapped {
+    w = (x = n);
+    (x = m) = w;
+    (x = m)
+};

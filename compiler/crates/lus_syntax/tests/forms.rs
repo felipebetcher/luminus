@@ -226,3 +226,35 @@ fn calls() {
         "a = f(x, n = 4, buf = mut b.val,);\nb = f();\nc = s.below(shorter(t)).x;\n",
     );
 }
+
+#[test]
+fn lend_types() {
+    snap(
+        "lend_types",
+        "a = Ref Const Str;\nb = Const Ref T;\nc = 0 Ref Str;\nd = Mut Vec(T) -> Vec(T);\ne = Mut buf.deref;\nf = function (x: Mut T, y: Ref x[0]) -> Mut Const T;\n",
+    );
+}
+
+#[test]
+fn deref_steps() {
+    snap(
+        "deref",
+        "a = p.deref;\nb = q.deref.items[0];\nc = Ref f(x).deref;\nd = p.deref.deref.val;\n",
+    );
+}
+
+#[test]
+fn writes() {
+    snap(
+        "writes",
+        "f = function () {\n    mut x = 1;\n    mut buf.rows[i].deref.count = g(mut buf, n = 1);\n    mut x;\n    mut x -> T;\n    x\n};\n",
+    );
+}
+
+#[test]
+fn tuple_type_of_one() {
+    snap(
+        "tuple_type_of_one",
+        "a = (x: T);\nb = (x: T = d,);\nc = (x = e);\n",
+    );
+}

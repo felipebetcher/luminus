@@ -363,6 +363,15 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
             Err(ElabError::not_implemented(ctx.expr_loc(expr), "a lend"))
         }
         Expr::Const(inner) => constant(ctx, expr, inner, None),
+        Expr::RefType(_) | Expr::MutType { .. } => Err(ElabError::not_implemented(
+            ctx.expr_loc(expr),
+            "a lend type",
+        )),
+        Expr::ConstType(_) => Err(ElabError::not_implemented(
+            ctx.expr_loc(expr),
+            "`Const` as a type",
+        )),
+        Expr::Deref(_) => Err(ElabError::not_implemented(ctx.expr_loc(expr), "`.deref`")),
         Expr::Index { .. } => Err(ElabError::not_implemented(ctx.expr_loc(expr), "an index")),
         Expr::List(_) | Expr::Repeat { .. } => Err(ElabError::not_implemented(
             ctx.expr_loc(expr),

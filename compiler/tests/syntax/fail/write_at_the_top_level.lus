@@ -1,0 +1,5 @@
+// write_at_the_top_level.lus
+// A write is a statement of a block (lang.md 2.1). At the top level it is
+// LUS0005.
+
+mut counter.value = 1;   //~ ERROR LUS0005 a write is not allowed at the top level

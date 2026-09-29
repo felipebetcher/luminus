@@ -70,7 +70,7 @@ pub(crate) fn root_paths(ast: &Ast, roots: &[Symbol], unbound: &[PatternName]) -
                     }
                 }
             }
-            Stmt::Error | Stmt::Expr(_) => {}
+            Stmt::Error | Stmt::Expr(_) | Stmt::Write { .. } => {}
         }
     }
     Walked {

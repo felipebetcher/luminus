@@ -92,6 +92,14 @@ pub enum TokenKind {
     KwRef,
     /// `mut`
     KwMut,
+    /// `Const`, the type of a value the checker computed.
+    KwConstType,
+    /// `Ref`, the type of a reader.
+    KwRefType,
+    /// `Mut`, the type of a writer.
+    KwMutType,
+    /// `deref`, the step to the cell a lend or a `Ptr` points to.
+    KwDeref,
     /// A name that is no reserved word.
     Name,
     /// `_`, the hole.
@@ -107,7 +115,7 @@ pub enum TokenKind {
 }
 
 /// The reserved words of `lang.md` 2.1, each with the token it makes.
-const RESERVED: [(&str, TokenKind); 15] = [
+const RESERVED: [(&str, TokenKind); 19] = [
     ("Type", TokenKind::KwType),
     ("type", TokenKind::KwTypeDef),
     ("function", TokenKind::KwFunction),
@@ -123,13 +131,17 @@ const RESERVED: [(&str, TokenKind); 15] = [
     ("const", TokenKind::KwConst),
     ("ref", TokenKind::KwRef),
     ("mut", TokenKind::KwMut),
+    ("Const", TokenKind::KwConstType),
+    ("Ref", TokenKind::KwRefType),
+    ("Mut", TokenKind::KwMutType),
+    ("deref", TokenKind::KwDeref),
 ];
 
 impl TokenKind {
     /// Every kind, in the order they are declared. The tests that must
     /// cover every token (the lexer's, the robustness test's texts) read
     /// this one table, so that a kind added here reaches all of them.
-    pub const ALL: [TokenKind; 40] = [
+    pub const ALL: [TokenKind; 44] = [
         TokenKind::LParen,
         TokenKind::RParen,
         TokenKind::LBrace,
@@ -164,6 +176,10 @@ impl TokenKind {
         TokenKind::KwConst,
         TokenKind::KwRef,
         TokenKind::KwMut,
+        TokenKind::KwConstType,
+        TokenKind::KwRefType,
+        TokenKind::KwMutType,
+        TokenKind::KwDeref,
         TokenKind::Name,
         TokenKind::Underscore,
         TokenKind::Number,
@@ -266,6 +282,10 @@ impl TokenKind {
             TokenKind::KwConst => "`const`",
             TokenKind::KwRef => "`ref`",
             TokenKind::KwMut => "`mut`",
+            TokenKind::KwConstType => "`Const`",
+            TokenKind::KwRefType => "`Ref`",
+            TokenKind::KwMutType => "`Mut`",
+            TokenKind::KwDeref => "`deref`",
             TokenKind::Name
             | TokenKind::Number
             | TokenKind::Str

@@ -1,0 +1,24 @@
+error[LUS0001]: syntax error: found `deref`, expected a statement
+ --> compiler/tests/syntax/fail/deref_as_a_name.lus:5:1
+  |
+5 | deref = 1;   //~ ERROR LUS0001 found `deref`, expected a statement
+  | ^^^^^
+  = found: `deref`
+  = expected: a statement
+
+error[LUS0001]: syntax error: found `deref`, expected a name
+ --> compiler/tests/syntax/fail/deref_as_a_name.lus:7:20
+  |
+7 | Cell = type { Cell(deref: u64) };   //~ ERROR LUS0001 found `deref`, expected a name
+  |                    ^^^^^
+  = found: `deref`
+  = expected: a name
+
+error[LUS0001]: syntax error: found `deref`, expected a pattern
+ --> compiler/tests/syntax/fail/deref_as_a_name.lus:9:18
+  |
+9 | read = function (deref: Cell) -> u64 {   //~ ERROR LUS0001 found `deref`, expected a pattern
+  |                  ^^^^^
+  = found: `deref`
+  = expected: a pattern
+3 errors

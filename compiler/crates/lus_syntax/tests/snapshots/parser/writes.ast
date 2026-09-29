@@ -1,0 +1,33 @@
+(def f
+  (lambda
+    (body
+      (block
+        (write
+          (name x)
+          (number 1))
+        (write
+          (path
+            (deref
+              (index
+                (path
+                  (name buf)
+                  rows)
+                (name i)))
+            count)
+          (call
+            (name g)
+            (arg
+              (mut
+                (name buf)))
+            (arg n
+              (number 1))))
+        (expr
+          (mut
+            (name x)))
+        (expr
+          (mut
+            (name x)
+            (to
+              (name T))))
+        (tail
+          (name x))))))

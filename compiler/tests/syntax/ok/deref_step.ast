@@ -1,0 +1,48 @@
+(def (pub) first
+  (function
+    (binder p
+      (type
+        (call
+          (name Ptr)
+          (arg
+            (name Buf)))))
+    (binder q
+      (type
+        (Ref
+          (name Buf))))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (name a)
+          (deref
+            (name p)))
+        (let
+          (name b)
+          (index
+            (path
+              (deref
+                (name q))
+              items)
+            (number 0)))
+        (let
+          (name c)
+          (Ref
+            (deref
+              (name p))))
+        (let
+          (name d)
+          (path
+            (deref
+              (call
+                (name f)
+                (arg
+                  (name x))))
+            val))
+        (tail
+          (binary +
+            (path
+              (name a)
+              val)
+            (name b)))))))

@@ -1,0 +1,23 @@
+(def a
+  (deref
+    (name p)))
+(def b
+  (index
+    (path
+      (deref
+        (name q))
+      items)
+    (number 0)))
+(def c
+  (Ref
+    (deref
+      (call
+        (name f)
+        (arg
+          (name x))))))
+(def d
+  (path
+    (deref
+      (deref
+        (name p)))
+    val))

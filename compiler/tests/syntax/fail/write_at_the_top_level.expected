@@ -1,0 +1,8 @@
+error[LUS0005]: a statement that is not allowed here: a write is not allowed at the top level
+ --> compiler/tests/syntax/fail/write_at_the_top_level.lus:5:1
+  |
+5 | mut counter.value = 1;   //~ ERROR LUS0005 a write is not allowed at the top level
+  | ^^^
+  = statement: a write
+  = place: the top level
+1 error

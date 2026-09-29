@@ -5,7 +5,7 @@
 
 take = function (v: Option(Cell)) -> u64 {
     match v {
-        .Some(a.b) { 1 }   //~ ERROR LUS0001 a path is not a pattern
+        .Some(a.b) { 1 }   //~ ERROR LUS0001 a path is not a pattern: a write is `mut x.f = e`
         .None { 0 }
     }
 };

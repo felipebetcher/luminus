@@ -1,0 +1,10 @@
+// path_in_a_tuple_pattern.lus
+// A path is no pattern, nested in a tuple or a constructor pattern either: a
+// write to two paths from one call is a binding and two writes (lang.md
+// 2.1). Each error is on the line of its statement.
+
+split = function (p: Pair) {
+    (a, x.f) = p;   //~ ERROR LUS0001 a path is not a pattern: a write is `mut x.f = e`
+    .Pair(y[0], b) = p;   //~ ERROR LUS0001 a path is not a pattern: a write is `mut x.f = e`
+    a
+};

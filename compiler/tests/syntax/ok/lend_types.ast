@@ -1,0 +1,83 @@
+(extern (pub) length
+  (type
+    (function
+      (binder text
+        (type
+          (Ref
+            (Const
+              (name Str)))))
+      (result
+        (name u64)))))
+(extern (pub) frozen
+  (type
+    (function
+      (binder item
+        (type
+          (Const
+            (Ref
+              (name u64)))))
+      (binder view
+        (type
+          (mark 0
+            (Ref
+              (name Str)))))
+      (result
+        (name u64)))))
+(extern (pub) push
+  (type
+    (function
+      (binder v
+        (type
+          (Mut
+            (call
+              (name Vec)
+              (arg
+                (name u64)))
+            (to
+              (call
+                (name Vec)
+                (arg
+                  (name u64)))))))
+      (binder x
+        (type
+          (name u64))))))
+(extern (pub) take
+  (type
+    (function
+      (binder cell
+        (type
+          (Mut
+            (deref
+              (name buf)))))
+      (binder name
+        (type
+          (Ref
+            (index
+              (name items)
+              (number 0)))))
+      (result
+        (Mut
+          (Const
+            (name u64)))))))
+(extern (pub) apply
+  (type
+    (function
+      (binder f
+        (type
+          (function
+            (binder v
+              (type
+                (Mut
+                  (call
+                    (name Vec)
+                    (arg
+                      (name u64)))
+                  (to
+                    (call
+                      (name Vec)
+                      (arg
+                        (name u64)))))))
+            (result
+              (name u64)))))
+      (result
+        (name u64)))))

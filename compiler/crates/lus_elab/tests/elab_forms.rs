@@ -264,7 +264,7 @@ fn a_tuple_value_with_too_few_fields_is_an_error() {
 
 #[test]
 fn a_value_in_braces_is_no_tuple_of_one() {
-    // `lang.md` 2.1: there is no tuple of one, and `{ e }` groups, so the
+    // `lang.md` 2.1: a tuple of one field is written by name, and `{ e }` groups, so the
     // value is checked against the tuple type as it stands.
     let out = written("pub bad: (first: u64, second: u64) = { one };\n");
     assert_eq!(out.codes(), vec!["LUS2001"]);

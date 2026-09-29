@@ -904,10 +904,13 @@ fn mentions(ast: &Ast, expr: ExprId, looking: Looking, depth: u32) -> bool {
     match *ast.expr(expr) {
         Expr::Name(name) => name.sym == sym,
         Expr::Path { base, .. } => mentions(ast, base, looking, next),
-        Expr::Marked { inner, .. } | Expr::Ref(inner) | Expr::Const(inner) => {
-            mentions(ast, inner, looking, next)
-        }
-        Expr::Mut { inner, to } => {
+        Expr::Marked { inner, .. }
+        | Expr::Ref(inner)
+        | Expr::Const(inner)
+        | Expr::RefType(inner)
+        | Expr::ConstType(inner)
+        | Expr::Deref(inner) => mentions(ast, inner, looking, next),
+        Expr::Mut { inner, to } | Expr::MutType { inner, to } => {
             mentions(ast, inner, looking, next)
                 || to.is_some_and(|to| mentions(ast, to, looking, next))
         }
@@ -1080,6 +1083,12 @@ fn statements(ast: &Ast, stmts: &[StmtId], looking: Looking, depth: u32) -> Scan
                 if binds(ast, pat, sym) {
                     return Scan::Hidden;
                 }
+            }
+            Stmt::Write { target, value }
+                if mentions(ast, target, looking, depth)
+                    || mentions(ast, value, looking, depth) =>
+            {
+                return Scan::Found;
             }
             Stmt::Expr(value) if mentions(ast, value, looking, depth) => return Scan::Found,
             _ => {}

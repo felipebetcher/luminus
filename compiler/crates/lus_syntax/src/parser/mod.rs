@@ -47,6 +47,11 @@ const A_PATTERN: &str = "a pattern";
 const A_STATEMENT: &str = "a statement";
 /// What a pattern that starts with `[` is told, wherever it stands.
 const NO_LIST_PATTERN: &str = "`[a, ..rest]` is not a pattern: write `.Cons(a, rest)`";
+/// What a path in a pattern is told, wherever it stands but at the head of a
+/// binding.
+const A_PATH_IS_NO_PATTERN: &str = "a path is not a pattern: a write is `mut x.f = e`";
+/// What a write with no path before its `=` is told.
+const A_WRITE_TARGET: &str = "a write goes to a path: a name and its steps";
 /// How `expected` names a constructor, in the body of a `type`.
 const A_CONSTRUCTOR: &str = "a constructor";
 

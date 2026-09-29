@@ -519,6 +519,10 @@ impl Walk<'_, '_> {
             | Expr::Ref(_)
             | Expr::Mut { .. }
             | Expr::Const(_)
+            | Expr::RefType(_)
+            | Expr::MutType { .. }
+            | Expr::ConstType(_)
+            | Expr::Deref(_)
             | Expr::Index { .. }
             | Expr::List(_)
             | Expr::Repeat { .. } => {}
@@ -557,6 +561,7 @@ impl Walk<'_, '_> {
                 self.bound.push(name.sym);
             }
             Stmt::Expr(expr) => self.expr(expr, next),
+            Stmt::Write { value, .. } => self.expr(value, next),
             Stmt::Error | Stmt::Extern { .. } => {}
         }
     }
@@ -704,10 +709,15 @@ impl Walk<'_, '_> {
                 .function(id)
                 .and_then(|data| data.body)
                 .is_some_and(|body| self.calls_in_expr(body, next)),
-            Expr::Marked { inner, .. } | Expr::Ref(inner) | Expr::Const(inner) => {
+            Expr::Marked { inner, .. }
+            | Expr::Ref(inner)
+            | Expr::Const(inner)
+            | Expr::RefType(inner)
+            | Expr::ConstType(inner)
+            | Expr::Deref(inner) => self.calls_in_expr(inner, next),
+            Expr::Mut { inner, .. } | Expr::MutType { inner, .. } => {
                 self.calls_in_expr(inner, next)
             }
-            Expr::Mut { inner, .. } => self.calls_in_expr(inner, next),
             Expr::Index { base, index } => {
                 self.calls_in_expr(base, next) || self.calls_in_expr(index, next)
             }
@@ -746,6 +756,9 @@ impl Walk<'_, '_> {
             }
             Stmt::Def { value, .. } => value.is_some_and(|value| self.calls_in_expr(value, next)),
             Stmt::Expr(expr) => self.calls_in_expr(expr, next),
+            Stmt::Write { target, value } => {
+                self.calls_in_expr(target, next) || self.calls_in_expr(value, next)
+            }
             Stmt::Error | Stmt::Extern { .. } => false,
         }
     }

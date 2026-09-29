@@ -1,6 +1,0 @@
-// named_tuple_element_alone.lus
-// `name :` after `(` starts a tuple type, and there is no tuple of one
-// (lang.md 2.1). An argument by name is `name = e`, so the error is on this
-// line.
-
-only = (name: e);   //~ ERROR LUS0001

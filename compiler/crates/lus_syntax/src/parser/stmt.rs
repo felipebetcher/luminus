@@ -6,7 +6,7 @@ use lus_diag::span::Span;
 use crate::ast::{Expr, ExprId, Pat, Range, Stmt, StmtId};
 use crate::parser::cursor::Shape;
 use crate::parser::pat::PatPlace;
-use crate::parser::{A_STATEMENT, Bail, NO_LIST_PATTERN, Parsed, Parser, Place};
+use crate::parser::{A_STATEMENT, A_WRITE_TARGET, Bail, NO_LIST_PATTERN, Parsed, Parser, Place};
 use crate::token::TokenKind;
 
 impl Parser<'_> {
@@ -139,6 +139,9 @@ impl Parser<'_> {
                 // The message of a list pattern, as everywhere else.
                 Err(self.syntax_message_here(NO_LIST_PATTERN))
             }
+            Shape::Binding if self.at_kind(TokenKind::KwMut) => {
+                Err(self.not_allowed(start, "a write", Place::TopLevel))
+            }
             Shape::Binding if starts_a_pattern(self.peek()) => {
                 Err(self.not_allowed(start, "a pattern binding", Place::TopLevel))
             }
@@ -234,6 +237,7 @@ impl Parser<'_> {
     /// statement of the top level is LUS0005 here.
     fn block_statement_kind(&mut self, start: Span) -> Parsed<StmtId> {
         match self.shape() {
+            Shape::Binding if self.at_kind(TokenKind::KwMut) => self.write(start),
             Shape::Binding => {
                 self.top_level_only(start)?;
                 self.binding(start)
@@ -245,6 +249,62 @@ impl Parser<'_> {
                 Ok(self.builder.add_stmt(Stmt::Expr(value), start.join(end)))
             }
         }
+    }
+
+    /// `mut name step* = expr ;`, a write to the cell the path names. A
+    /// statement that starts with `mut` and has an `=` at the depth of the
+    /// block is one: a `mut` expression has no `=` outside its brackets, so
+    /// the two never meet (`lang.md` 2.1).
+    fn write(&mut self, start: Span) -> Parsed<StmtId> {
+        self.bump();
+        let head = self.name()?;
+        let mut target = self.builder.add_expr(Expr::Name(head), head.span);
+        let mut steps = 0;
+        loop {
+            match self.peek() {
+                TokenKind::Dot if self.peek_ahead(1) == TokenKind::KwDeref => {
+                    self.chain_step(&mut steps)?;
+                    self.bump();
+                    let end = self.bump().span;
+                    let span = self.builder.expr_span(target).join(end);
+                    target = self.builder.add_expr(Expr::Deref(target), span);
+                }
+                TokenKind::Dot => {
+                    self.chain_step(&mut steps)?;
+                    self.bump();
+                    let field = self.name()?;
+                    let span = self.builder.expr_span(target).join(field.span);
+                    let path = Expr::Path {
+                        base: target,
+                        field,
+                    };
+                    target = self.builder.add_expr(path, span);
+                }
+                TokenKind::LBracket => {
+                    self.chain_step(&mut steps)?;
+                    let index = self.nested(|parser| {
+                        parser.bump();
+                        let index = parser.expression()?;
+                        parser.expect_only(TokenKind::RBracket)?;
+                        Ok(index)
+                    })?;
+                    let span = self.builder.expr_span(target).join(self.last_span());
+                    let step = Expr::Index {
+                        base: target,
+                        index,
+                    };
+                    target = self.builder.add_expr(step, span);
+                }
+                TokenKind::Eq => break,
+                _ => return Err(self.syntax_message_here(A_WRITE_TARGET)),
+            }
+        }
+        self.bump();
+        let value = self.expression()?;
+        let end = self.expect_only(TokenKind::Semi)?;
+        Ok(self
+            .builder
+            .add_stmt(Stmt::Write { target, value }, start.join(end)))
     }
 
     /// Reports LUS0005 for what only the top level takes, where a statement
@@ -333,6 +393,9 @@ fn starts_an_expression(kind: TokenKind) -> bool {
             | TokenKind::KwRef
             | TokenKind::KwMut
             | TokenKind::KwConst
+            | TokenKind::KwRefType
+            | TokenKind::KwMutType
+            | TokenKind::KwConstType
             | TokenKind::Name
             | TokenKind::Underscore
             | TokenKind::Number

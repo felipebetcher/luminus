@@ -49,11 +49,19 @@ fn a_mark_goes_before(kind: TokenKind) -> bool {
             | TokenKind::KwTypeDef
             | TokenKind::KwFunction
             | TokenKind::LParen
-            | TokenKind::LBracket
-            | TokenKind::KwRef
-            | TokenKind::KwMut
-            | TokenKind::KwConst
+            | TokenKind::KwRefType
+            | TokenKind::KwMutType
+            | TokenKind::KwConstType
             | TokenKind::KwSelfType
+    ) || a_mark_goes_before_old(kind)
+}
+
+/// The old spelling, read until the library moves: a mark before `[`, `ref`,
+/// `mut` and `const`.
+fn a_mark_goes_before_old(kind: TokenKind) -> bool {
+    matches!(
+        kind,
+        TokenKind::LBracket | TokenKind::KwRef | TokenKind::KwMut | TokenKind::KwConst
     )
 }
 
@@ -195,7 +203,8 @@ impl Parser<'_> {
 
     /// `mut e` and `mut e -> U`: after `mut` and its operand, a `->` belongs to
     /// the `mut` (`lang.md` 2.1). The `->` of a function type follows its
-    /// `)`, so the two never meet.
+    /// `)`, so the two never meet. The form with `->` is the old spelling,
+    /// read until the library moves: the type is `Mut e -> U` now.
     fn writer(&mut self, start: Span, inner: ExprId) -> Parsed<ExprId> {
         if !self.at_kind(TokenKind::Arrow) {
             let span = start.join(self.builder.expr_span(inner));
@@ -239,6 +248,12 @@ impl Parser<'_> {
                     let args = self.builder.add_args(&args);
                     let span = self.builder.expr_span(expr).join(end);
                     expr = self.builder.add_expr(Expr::Call { head: expr, args }, span);
+                }
+                TokenKind::Dot if self.peek_ahead(1) == TokenKind::KwDeref => {
+                    self.bump();
+                    let end = self.bump().span;
+                    let span = self.builder.expr_span(expr).join(end);
+                    expr = self.builder.add_expr(Expr::Deref(expr), span);
                 }
                 TokenKind::Dot => {
                     self.bump();
@@ -308,8 +323,37 @@ impl Parser<'_> {
             TokenKind::KwFunction => self.function(),
             TokenKind::KwMatch => self.match_expr(),
             TokenKind::KwLoop => self.loop_expr(),
+            TokenKind::KwRefType | TokenKind::KwMutType | TokenKind::KwConstType => {
+                self.lend_type()
+            }
             _ => Err(self.syntax_error(&[AN_EXPRESSION])),
         }
+    }
+
+    /// `Ref operand`, `Mut operand [-> operand]` and `Const operand`. They
+    /// nest, and after `Mut` and its operand a `->` belongs to the `Mut`
+    /// (`lang.md` 2.1).
+    fn lend_type(&mut self) -> Parsed<ExprId> {
+        self.nested(|parser| {
+            let head = parser.bump();
+            let inner = parser.operand()?;
+            let mut span = head.span.join(parser.builder.expr_span(inner));
+            let expr = match head.kind {
+                TokenKind::KwRefType => Expr::RefType(inner),
+                TokenKind::KwConstType => Expr::ConstType(inner),
+                _ => {
+                    let to = if parser.eat(TokenKind::Arrow).is_some() {
+                        let to = parser.operand()?;
+                        span = span.join(parser.builder.expr_span(to));
+                        Some(to)
+                    } else {
+                        None
+                    };
+                    Expr::MutType { inner, to }
+                }
+            };
+            Ok(parser.builder.add_expr(expr, span))
+        })
     }
 
     /// `(` as a primary. The first entry decides: `name :` starts a tuple type,
@@ -325,10 +369,6 @@ impl Parser<'_> {
             if parser.at_name_before(TokenKind::Colon) {
                 let binders = parser.comma_list(TokenKind::RParen, Self::tuple_binder)?;
                 let span = open.join(parser.last_span());
-                if binders.len() == 1 {
-                    let found = TokenKind::RParen.describe();
-                    return Err(parser.syntax_message(span, found, "no tuple of one"));
-                }
                 let binders = parser.builder.add_binders(&binders);
                 return Ok(parser.builder.add_expr(Expr::TupleType(binders), span));
             }

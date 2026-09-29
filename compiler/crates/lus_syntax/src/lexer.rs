@@ -531,6 +531,10 @@ mod tests {
             ("const", TokenKind::KwConst),
             ("ref", TokenKind::KwRef),
             ("mut", TokenKind::KwMut),
+            ("Const", TokenKind::KwConstType),
+            ("Ref", TokenKind::KwRefType),
+            ("Mut", TokenKind::KwMutType),
+            ("deref", TokenKind::KwDeref),
         ];
         for (word, kind) in words {
             assert_eq!(clean(word), vec![kind], "{word}");
@@ -562,9 +566,11 @@ mod tests {
             "konst",
             "reff",
             "mutt",
-            "Mut",
-            "Ref",
-            "Const",
+            "Muts",
+            "Refs",
+            "Consts",
+            "derefs",
+            "Deref",
         ];
         for word in near {
             assert_eq!(clean(word), vec![TokenKind::Name], "{word}");

@@ -31,6 +31,34 @@ fn a_lend_is_not_elaborated_yet() {
 }
 
 #[test]
+fn a_lend_type_a_constant_type_and_a_deref_are_not_elaborated_yet() {
+    assert_eq!(
+        owed("pub f = function (x: Ref Nat) -> Nat { .zero };\n"),
+        one("LUS9001", "a lend type")
+    );
+    assert_eq!(
+        owed("pub f = function (x: Mut Nat -> Nat) -> Nat { .zero };\n"),
+        one("LUS9001", "a lend type")
+    );
+    assert_eq!(
+        owed("pub f = function (x: Const Nat) -> Nat { .zero };\n"),
+        one("LUS9001", "`Const` as a type")
+    );
+    assert_eq!(
+        owed("pub f = function (x: Nat) -> Nat { x.deref };\n"),
+        one("LUS9001", "`.deref`")
+    );
+}
+
+#[test]
+fn a_write_is_not_elaborated_yet() {
+    assert_eq!(
+        owed("pub f = function (x: Nat) -> Nat { mut x = .zero; x };\n"),
+        one("LUS9001", "a write through `mut`")
+    );
+}
+
+#[test]
 fn a_mark_before_type_declares_its_class() {
     assert_eq!(owed("pub T = * type { pub A };\n"), Vec::new());
 }

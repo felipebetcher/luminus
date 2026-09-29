@@ -392,6 +392,10 @@ fn one_statement(
                 statements(ctx, block, rest, tail, expected)
             })
         }
+        Stmt::Write { .. } => {
+            let loc = ctx.loc(origin);
+            Err(ElabError::not_built_yet(loc, "a write through `mut`"))
+        }
         // The parser leaves nothing else in a block, and a file it could not
         // read is not checked.
         _ => {

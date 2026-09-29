@@ -39,13 +39,14 @@ fn lines(source: &str) -> Vec<usize> {
 
 #[test]
 fn a_bad_list_costs_its_statement_only() {
-    let source = "f = function () {\n    a = (x);\n    b = (y: T);\n    c = ();\n    d = (e, g: T);\n    h = 1;\n    h\n};\n";
+    let source =
+        "f = function () {\n    a = (x);\n    c = ();\n    d = (e, g: T);\n    h = 1;\n    h\n};\n";
     let (tree, diags) = run(source);
-    assert_eq!(codes(source), vec![1, 1, 1, 1], "{diags:?}");
-    assert_eq!(lines(source), vec![2, 3, 4, 5]);
+    assert_eq!(codes(source), vec![1, 1, 1], "{diags:?}");
+    assert_eq!(lines(source), vec![2, 3, 4]);
     assert_eq!(
         tree,
-        "(def f (lambda (body (block (error) (error) (error) (error) (let (name h) (number 1)) (tail (name h))))))"
+        "(def f (lambda (body (block (error) (error) (error) (let (name h) (number 1)) (tail (name h))))))"
     );
 }
 
@@ -368,4 +369,32 @@ fn as_is_a_level() {
         })
     });
     assert!(tipped);
+}
+
+#[test]
+fn a_bad_write_costs_its_statement_only() {
+    let source = "f = function () {\n    mut g(x).f = 1;\n    mut y.f = ;\n    mut z.f = 1\n    k = 1;\n    k\n};\n";
+    let (tree, diags) = run(source);
+    assert_eq!(codes(source), vec![1, 1, 1], "{diags:?}");
+    assert_eq!(lines(source), vec![2, 3, 5]);
+    assert_eq!(
+        tree,
+        "(def f (lambda (body (block (error) (error) (error) (tail (name k))))))"
+    );
+}
+
+#[test]
+fn a_lend_type_nested_too_deep_is_the_nesting_error() {
+    let source = format!("a = {}T;\nb = 1;\n", "Ref ".repeat(400));
+    let (tree, diags) = run(&source);
+    assert_eq!(codes(&source), vec![7], "{diags:?}");
+    assert_eq!(tree, "(error) (def b (number 1))");
+}
+
+#[test]
+fn a_deref_chain_too_long_is_the_nesting_error() {
+    let source = format!("a = x{};\nb = 1;\n", ".deref".repeat(400));
+    let (tree, diags) = run(&source);
+    assert_eq!(codes(&source), vec![7], "{diags:?}");
+    assert_eq!(tree, "(error) (def b (number 1))");
 }

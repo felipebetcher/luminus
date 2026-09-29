@@ -1,0 +1,42 @@
+(def (pub) Wrapped
+  (tuple_type
+    (binder x
+      (type
+        (name u64)))))
+(def (pub) Twice
+  (function
+    (binder T
+      (type
+        (type)))
+    (result
+      (type))
+    (body
+      (block
+        (tail
+          (tuple_type
+            (binder x
+              (type
+                (name T)))))))))
+(def (pub) wrap
+  (function
+    (binder n
+      (type
+        (name u64)))
+    (result
+      (name Wrapped))
+    (body
+      (block
+        (let
+          (name w)
+          (tuple
+            (arg x
+              (name n))))
+        (let
+          (tuple
+            (field_pat x
+              (name m)))
+          (name w))
+        (tail
+          (tuple
+            (arg x
+              (name m))))))))

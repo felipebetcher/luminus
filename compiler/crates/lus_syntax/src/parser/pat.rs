@@ -4,13 +4,14 @@
 use lus_diag::span::Span;
 
 use crate::ast::{FieldPat, Ident, Pat, PatId, Range, Step};
-use crate::parser::{A_PATTERN, NO_LIST_PATTERN, Parsed, Parser, Place};
+use crate::parser::{A_PATH_IS_NO_PATTERN, A_PATTERN, NO_LIST_PATTERN, Parsed, Parser, Place};
 use crate::token::TokenKind;
 
 /// Where a pattern stands, which says what it may hold.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum PatPlace {
-    /// The whole left side of a binding in a block: a path may stand here.
+    /// The whole left side of a binding in a block. A path may stand here
+    /// still: the old spelling of a write, read until the library moves.
     Binding,
     /// The tuple pattern of a statement of the top level: `pub` may stand
     /// before each of its entries.
@@ -93,12 +94,13 @@ impl Parser<'_> {
                 Err(self.syntax_message(start, &found, "a constructor is written `.name`"))
             }
             TokenKind::Dot | TokenKind::LBracket if place == PatPlace::Binding => {
+                // The old spelling, read until the library moves.
                 self.path_pattern(base, start)
             }
             TokenKind::Dot | TokenKind::LBracket => {
-                // A write through a path is a binding of its own, so two
-                // paths written from one value are two statements.
-                Err(self.syntax_message_here("a path is not a pattern"))
+                // A write is a statement of its own, so two paths written
+                // from one value are two statements.
+                Err(self.syntax_message_here(A_PATH_IS_NO_PATTERN))
             }
             _ => Ok(self.builder.add_pat(Pat::Name(base), start)),
         }

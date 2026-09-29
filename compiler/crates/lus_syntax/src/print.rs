@@ -6,10 +6,13 @@
 //! - One node on each line, indented two spaces for each level.
 //! - The head of a node is the name of its variant or of its struct in lower
 //!   snake case: `def`, `let`, `call`, `function`, `type_def`, `field_pat`.
-//!   An `Error` node of any kind is `(error)`. Five heads are the words of
+//!   An `Error` node of any kind is `(error)`. Some heads are the words of
 //!   the language instead: a mark is `(mark 0 ...)`, a lend `(ref ...)` or
 //!   `(mut ...)`, a key `(const ...)`, a constructor `(ctor Name ...)`, and
-//!   `self` and `Self` are `(self_fn)` and `(self_type)`.
+//!   `self` and `Self` are `(self_fn)` and `(self_type)`. The three types
+//!   keep their capital: `(Ref ...)`, `(Mut ... (to ...))` and `(Const ...)`.
+//!   The step `.deref` is `(deref ...)` and a write is `(write target
+//!   value)`.
 //! - Children come in source order.
 //! - An atom is a name as it is written, a number as its digits, a string as
 //!   its literal, a mark (`0`, `1` or `*`), an operator, or one of the two
@@ -222,6 +225,12 @@ impl<'a> Printer<'a> {
                 }
                 self.close();
             }
+            Stmt::Write { target, value } => {
+                self.open("write");
+                self.child(level + 1, target);
+                self.child(level + 1, value);
+                self.close();
+            }
             Stmt::Expr(value) => self.wrap(level, "expr", value),
         }
     }
@@ -264,6 +273,15 @@ impl<'a> Printer<'a> {
                 self.labelled_opt(level + 1, "to", to);
                 self.close();
             }
+            Expr::RefType(inner) => self.wrap(level, "Ref", inner),
+            Expr::ConstType(inner) => self.wrap(level, "Const", inner),
+            Expr::MutType { inner, to } => {
+                self.open("Mut");
+                self.child(level + 1, inner);
+                self.labelled_opt(level + 1, "to", to);
+                self.close();
+            }
+            Expr::Deref(inner) => self.wrap(level, "deref", inner),
             Expr::Path { base, field } => {
                 self.open("path");
                 self.child(level + 1, base);

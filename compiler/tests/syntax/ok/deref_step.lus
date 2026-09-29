@@ -1,0 +1,12 @@
+// deref_step.lus
+// `.deref` is a step after an operand, the cell a lend or a `Ptr` points to
+// (lang.md 2.1). It chains with the other steps, and `.val` is an ordinary
+// field name again.
+
+pub first = function (p: Ptr(Buf), q: Ref Buf) -> u64 {
+    a = p.deref;
+    b = q.deref.items[0];
+    c = Ref p.deref;
+    d = f(x).deref.val;
+    a.val + b
+};
