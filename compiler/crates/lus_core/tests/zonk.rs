@@ -984,22 +984,12 @@ fn metas_of_term(cx: &Cx, term: TermId, found: &mut Vec<MetaId>) {
         | Term::Read(_)
         | Term::Write(..)
         | Term::Val(_)
+        | Term::Place(_)
         | Term::List(..)
         | Term::Repeat(..)
         | Term::Const(..) => {
             for part in cx.store().flat_parts(node).unwrap_or_default() {
                 metas_of_term(cx, part, found);
-            }
-        }
-        // Every part of a permission over a record is part of the term.
-        Term::Join(id) => {
-            if let Some(data) = cx.store().join_data(id) {
-                for part in [data.record, data.ptr, data.state] {
-                    metas_of_term(cx, part, found);
-                }
-                for &perm in &cx.store().terms(data.perms).to_vec() {
-                    metas_of_term(cx, perm, found);
-                }
             }
         }
         // The goal of a decided hole is part of the term.

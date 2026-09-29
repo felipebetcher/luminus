@@ -213,6 +213,10 @@ impl TypeKeys {
         depth: Lvl,
         written: TermId,
     ) -> Result<TypeKey, CoreError> {
+        // A cell is its binder, so the scope's variables read as one
+        // placeholder still leave every cell at its own place. No key tells
+        // two cells apart, so they are one before the type is read.
+        let written = one_cell(cx, written, 0, depth, 0)?;
         let folded = Env::empty().extend((0..depth.0).map(|_| Value::var(PLACEHOLDER)));
         let value = eval(cx, &folded, written)?;
         let quoted = quote(cx, Lvl(1), &value, QuoteMode::Folded)?;
@@ -303,6 +307,139 @@ impl TypeKeys {
     fn entry(&self, key: TypeKey) -> Option<&Entry> {
         self.entries.get(key.0 as usize)
     }
+}
+
+// ---- cells ----------------------------------------------------------------------
+
+/// The term with the root of every place moved to the outermost variable of a
+/// scope of `depth` variables, so that a key reads every cell as the one cell
+/// it reads every variable as (`lang.md` 5). The term stands under `bound`
+/// binders of its own. A node no place is read from is kept as it is.
+fn one_cell(
+    cx: &mut Cx,
+    term: TermId,
+    bound: u32,
+    depth: Lvl,
+    rec: u32,
+) -> Result<TermId, CoreError> {
+    if depth.0 == 0 {
+        return Ok(term);
+    }
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    let node = cx.store().term(term).ok_or(CoreError::BadId)?;
+    let rebuilt = match node {
+        Term::Pi(telescope, body, class) => {
+            let (telescope, inner) = one_cell_telescope(cx, telescope, bound, depth, next)?;
+            Term::Pi(telescope, one_cell(cx, body, inner, depth, next)?, class)
+        }
+        Term::Lam(telescope, body) => {
+            let (telescope, inner) = one_cell_telescope(cx, telescope, bound, depth, next)?;
+            Term::Lam(telescope, one_cell(cx, body, inner, depth, next)?)
+        }
+        Term::TupleTy(telescope, class) => Term::TupleTy(
+            one_cell_telescope(cx, telescope, bound, depth, next)?.0,
+            class,
+        ),
+        Term::App(fun, args) => {
+            let fun = one_cell(cx, fun, bound, depth, next)?;
+            let given: Vec<TermId> = cx.store().terms(args).to_vec();
+            let mut folded = Vec::with_capacity(given.len());
+            for arg in &given {
+                folded.push(one_cell(cx, *arg, bound, depth, next)?);
+            }
+            if folded == given {
+                Term::App(fun, args)
+            } else {
+                Term::App(fun, cx.store_mut().add_terms(&folded))
+            }
+        }
+        Term::Array(elem, len) => Term::Array(
+            one_cell(cx, elem, bound, depth, next)?,
+            one_cell(cx, len, bound, depth, next)?,
+        ),
+        Term::Ref(ty, place) => Term::Ref(
+            one_cell(cx, ty, bound, depth, next)?,
+            one_cell_place(cx, place, bound, depth, next)?,
+        ),
+        Term::Mut(ty, place) => Term::Mut(
+            one_cell(cx, ty, bound, depth, next)?,
+            one_cell_place(cx, place, bound, depth, next)?,
+        ),
+        Term::Val(place) => Term::Val(one_cell_place(cx, place, bound, depth, next)?),
+        Term::Read(place) => Term::Read(one_cell_place(cx, place, bound, depth, next)?),
+        Term::Place(place) => Term::Place(one_cell_place(cx, place, bound, depth, next)?),
+        Term::Lend(kind, place) => Term::Lend(kind, one_cell_place(cx, place, bound, depth, next)?),
+        _ => node,
+    };
+    Ok(if rebuilt == node {
+        term
+    } else {
+        let origin = cx.store().origin(term).unwrap_or(Origin::CHECKER);
+        cx.store_mut().add(rebuilt, origin)
+    })
+}
+
+/// The binders of a telescope with their types read by [`one_cell`], and the
+/// number of binders the body under it stands under.
+fn one_cell_telescope(
+    cx: &mut Cx,
+    telescope: TelescopeId,
+    bound: u32,
+    depth: Lvl,
+    rec: u32,
+) -> Result<(TelescopeId, u32), CoreError> {
+    let binders: Vec<Binder> = cx
+        .store()
+        .telescope(telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let mut folded = Vec::with_capacity(binders.len());
+    let mut inner = bound;
+    for binder in &binders {
+        let ty = one_cell(cx, binder.ty, inner, depth, rec)?;
+        folded.push(Binder { ty, ..*binder });
+        inner = inner.saturating_add(1);
+    }
+    if folded == binders {
+        return Ok((telescope, inner));
+    }
+    Ok((cx.store_mut().add_telescope(&folded), inner))
+}
+
+/// The place with the same path from the outermost variable of the scope.
+fn one_cell_place(
+    cx: &mut Cx,
+    place: PlaceId,
+    bound: u32,
+    depth: Lvl,
+    rec: u32,
+) -> Result<PlaceId, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    let root = Ix(bound.saturating_add(depth.0.saturating_sub(1)));
+    let found = cx.store().place(place).ok_or(CoreError::BadId)?;
+    let moved = match found {
+        Place::Cell(_) => Place::Cell(root),
+        Place::Abstract(_) => Place::Abstract(root),
+        Place::Val(inner) => Place::Val(one_cell_place(cx, inner, bound, depth, next)?),
+        Place::Proj(inner, field, name) => {
+            Place::Proj(one_cell_place(cx, inner, bound, depth, next)?, field, name)
+        }
+        Place::Index(inner, index) => Place::Index(
+            one_cell_place(cx, inner, bound, depth, next)?,
+            one_cell(cx, index, bound, depth, next)?,
+        ),
+    };
+    Ok(if moved == found {
+        place
+    } else {
+        cx.store_mut().add_place(moved)
+    })
 }
 
 // ---- identities ----------------------------------------------------------------
@@ -536,7 +673,7 @@ fn free_in(
             free_in(cx, ty, bound, found, next)?;
             free_in_place(cx, place, bound, found, next)
         }
-        Term::Lend(_, place) | Term::Read(place) | Term::Val(place) => {
+        Term::Lend(_, place) | Term::Read(place) | Term::Val(place) | Term::Place(place) => {
             free_in_place(cx, place, bound, found, next)
         }
         Term::Write(place, value) => {
@@ -625,13 +762,6 @@ fn free_in(
             free_in(cx, data.result, inner, found, next)?;
             free_in(cx, data.body, inner.saturating_add(1), found, next)
         }
-        Term::Join(id) => {
-            let data = store.join_data(id).ok_or(CoreError::BadId)?;
-            for one in [data.record, data.ptr, data.state] {
-                free_in(cx, one, bound, found, next)?;
-            }
-            terms(data.perms, found)
-        }
     }
 }
 
@@ -717,7 +847,7 @@ pub(crate) fn children(
             todo.push(ty);
             todo.extend(store.place_terms(place));
         }
-        Term::Lend(_, place) | Term::Read(place) | Term::Val(place) => {
+        Term::Lend(_, place) | Term::Read(place) | Term::Val(place) | Term::Place(place) => {
             todo.extend(store.place_terms(place));
         }
         Term::Write(place, value) => {
@@ -774,11 +904,6 @@ pub(crate) fn children(
         Term::Decided(id) => {
             let data = store.decided(id).ok_or(CoreError::BadId)?;
             todo.push(data.goal);
-        }
-        Term::Join(id) => {
-            let data = store.join_data(id).ok_or(CoreError::BadId)?;
-            todo.extend([data.record, data.ptr, data.state]);
-            terms(data.perms, todo);
         }
     }
     Ok(())

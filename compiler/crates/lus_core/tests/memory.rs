@@ -755,20 +755,6 @@ fn a_twin_binding_is_seen_by_the_type_of_what_follows_it() {
 }
 
 #[test]
-fn a_permission_put_together_is_no_term_the_checker_takes() {
-    let mut s = setup();
-    let join = s.m.b.store.add_join(lus_core::term::JoinData {
-        record: s.m.u64_ty,
-        ptr: s.m.u64_ty,
-        state: s.m.u64_ty,
-        perms: lus_core::term::Range::empty(),
-        cells: lus_core::term::Range::empty(),
-    });
-    let term = s.m.b.add(Term::Join(join));
-    refused(s, &[], term);
-}
-
-#[test]
 fn a_place_on_a_variable_out_of_scope_is_an_error_and_not_a_panic() {
     let mut s = setup();
     let far = s.m.b.place(Place::Cell(Ix(9)));

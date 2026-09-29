@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_core::arith::linear::Linear;
-use lus_core::ids::{DecidedId, Lvl, Origin, TypeConId};
+use lus_core::ids::{DecidedId, Lvl, Origin};
 use lus_core::store::{Evidence, LexCase};
 use num_bigint::{BigInt, BigUint};
 
@@ -198,46 +198,7 @@ fn is_empty(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
         return Ok(false);
     }
     let id = *id;
-    Ok(prelude_empty(kernel)? == Some(id))
-}
-
-/// `Empty` of the prelude. The checker names `Not` of the prelude, and
-/// `Not(P)` is the function type from `P` to `Empty` (`lang.md` 3.1), so
-/// `Empty` is read off it. `None` with no `Not`, or when `Not(P)` is not a
-/// function type to a type with no constructor.
-fn prelude_empty(kernel: &mut Kernel) -> Result<Option<TypeConId>, Refusal> {
-    let Some(not) = kernel.signature.builtins().not else {
-        return Ok(None);
-    };
-    let premise = Value::var(kernel.cache.placeholders(1));
-    let applied = eval::apply(
-        kernel,
-        &Value::new(ValueKind::Global(not, Vec::new())),
-        vec![premise],
-        Origin::CHECKER,
-    )?;
-    let normal = whnf(kernel, &applied)?;
-    let ValueKind::Pi(telescope, closure, _) = normal.kind() else {
-        return Ok(None);
-    };
-    if binders(kernel, telescope, Origin::CHECKER)?.len() != 1 {
-        return Ok(None);
-    }
-    let proof = kernel.cache.placeholders(1);
-    let result = open(kernel, closure, &fresh(proof, 1), Origin::CHECKER)?;
-    let result = whnf(kernel, &result)?;
-    Ok(match result.kind() {
-        ValueKind::TypeCon(id, args)
-            if args.is_empty()
-                && kernel
-                    .signature
-                    .type_con(*id)
-                    .is_some_and(|decl| decl.ctors.is_empty()) =>
-        {
-            Some(*id)
-        }
-        _ => None,
-    })
+    Ok(kernel.signature.builtins().empty == Some(id))
 }
 
 /// True when `value` is a call of `Not` of the prelude.

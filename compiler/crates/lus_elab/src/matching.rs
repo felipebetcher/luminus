@@ -35,8 +35,7 @@ use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{
-    Binder, BranchData, FixData, JoinData, LetData, MatchData, Range as TermRange, Role, Term,
-    Written,
+    Binder, BranchData, FixData, LetData, MatchData, Range as TermRange, Role, Term, Written,
 };
 use lus_core::value::{Closure, Env, Head, Lazy, Value};
 use lus_core::zonk::has_unsolved_meta;
@@ -1792,6 +1791,7 @@ impl Inline<'_> {
             | Term::Read(_)
             | Term::Write(..)
             | Term::Val(_)
+            | Term::Place(_)
             | Term::List(..)
             | Term::Repeat(..)
             | Term::Const(..) => return Err(ElabError::Core(CoreError::Malformed)),
@@ -1904,29 +1904,6 @@ impl Inline<'_> {
                     ..data
                 });
                 Term::Fix(made)
-            }
-            Term::Join(id) => {
-                let Some(data) = ctx.cx().store().join_data(id) else {
-                    return Err(ElabError::Core(CoreError::BadId));
-                };
-                let (Some(record), Some(ptr), Some(state)) = (
-                    self.term(ctx, data.record, depth, mode, next)?,
-                    self.term(ctx, data.ptr, depth, mode, next)?,
-                    self.term(ctx, data.state, depth, mode, next)?,
-                ) else {
-                    return Ok(None);
-                };
-                let Some(perms) = self.terms(ctx, data.perms, depth, mode, next)? else {
-                    return Ok(None);
-                };
-                let made = ctx.cx_mut().store_mut().add_join(JoinData {
-                    record,
-                    ptr,
-                    state,
-                    perms,
-                    cells: data.cells,
-                });
-                Term::Join(made)
             }
         };
         Ok(Some(ctx.add(made, origin)))

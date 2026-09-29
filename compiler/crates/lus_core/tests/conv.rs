@@ -1881,13 +1881,23 @@ impl Cases {
 
 /// Pairs of terms of the memory fixture under `depth` variables, each
 /// compared both ways: what each comparison gave.
-fn compare_memory(mut m: Memory, depth: u32, pairs: &[(TermId, TermId)]) -> Vec<&'static str> {
+fn compare_memory(m: Memory, depth: u32, pairs: &[(TermId, TermId)]) -> Vec<&'static str> {
+    compare_memory_in(m, &context(depth), depth, pairs)
+}
+
+/// The same, with the values the `depth` variables stand for given.
+fn compare_memory_in(
+    mut m: Memory,
+    env: &Env,
+    depth: u32,
+    pairs: &[(TermId, TermId)],
+) -> Vec<&'static str> {
     let mut levels = m.b.level_graph();
     let mut cx = m.b.take_cx();
     let mut found = Vec::new();
     for &(left, right) in pairs {
-        let left = ok(eval(&cx, &context(depth), left));
-        let right = ok(eval(&cx, &context(depth), right));
+        let left = ok(eval(&cx, env, left));
+        let right = ok(eval(&cx, env, right));
         let mut once = |one: &Value, other: &Value| {
             ok(convert(
                 &mut cx,
@@ -1964,6 +1974,57 @@ fn places_convert_by_their_structure() {
             "different",
         ]
     );
+}
+
+#[test]
+fn two_cells_that_hold_one_value_are_two_cells() {
+    // In the scope [x, y] where `y = x;`: both hold the value of `x`.
+    let mut m = Memory::new();
+    let x = m.b.cell(1);
+    let y = m.b.cell(0);
+    let reads_x = m.b.ref_ty(m.u64_ty, x);
+    let reads_y = m.b.ref_ty(m.u64_ty, y);
+    let reads_x_again = m.b.ref_ty(m.u64_ty, x);
+    let lend_x = m.b.lend(LendKind::Mut, x);
+    let lend_y = m.b.lend(LendKind::Mut, y);
+    let env = Env::empty()
+        .push(Value::var(Lvl(0)))
+        .push(Value::var(Lvl(0)));
+    let answers = compare_memory_in(
+        m,
+        &env,
+        2,
+        &[
+            (reads_x, reads_y),
+            (reads_x, reads_x_again),
+            (lend_x, lend_y),
+        ],
+    );
+    assert_eq!(answers, vec!["different", "equal", "different"]);
+}
+
+#[test]
+fn concrete_places_convert_by_their_structure() {
+    // In the scope [p, q].
+    let mut m = Memory::new();
+    let p = m.b.cell(1);
+    let p_again = m.b.cell(1);
+    let q = m.b.cell(0);
+    let p_val = m.b.val_place(p);
+    let p_place = m.b.place_term(p);
+    let p_place_again = m.b.place_term(p_again);
+    let q_place = m.b.place_term(q);
+    let p_val_place = m.b.place_term(p_val);
+    let answers = compare_memory(
+        m,
+        2,
+        &[
+            (p_place, p_place_again),
+            (p_place, q_place),
+            (p_place, p_val_place),
+        ],
+    );
+    assert_eq!(answers, vec!["equal", "different", "different"]);
 }
 
 #[test]

@@ -220,14 +220,6 @@ fn children_of(value: &Value, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) 
         ValueKind::Tuple(values) | ValueKind::TypeCon(_, values) | ValueKind::Ctor(_, values) => {
             out.extend(values.iter().cloned());
         }
-        ValueKind::Join(joined) => {
-            out.extend([
-                joined.record.clone(),
-                joined.ptr.clone(),
-                joined.state.clone(),
-            ]);
-            out.extend(joined.perms.iter().cloned());
-        }
         ValueKind::Sort(..) | ValueKind::Nat(_) | ValueKind::U64(_) | ValueKind::Str(_) => {}
     }
 }
@@ -1045,7 +1037,7 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
                     return self.replay(&value);
                 }
                 let full = match value.kind() {
-                    ValueKind::Tuple(_) | ValueKind::Join(_) => true,
+                    ValueKind::Tuple(_) => true,
                     ValueKind::Ctor(ctor, args) => eval::ctor_shape(self.kernel, *ctor)
                         .is_some_and(|(params, fields)| args.len() == params + fields),
                     _ => false,

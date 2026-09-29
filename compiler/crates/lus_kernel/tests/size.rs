@@ -1,19 +1,18 @@
-//! Whether a type has a size, by the five rules of `lang.md` 3.3, and the
-//! `Join` whose cells are the fields that occupy one (2.10).
+//! Whether a type has a size, by the five rules of `lang.md` 3.3.
 
 #[allow(dead_code)]
 #[path = "refuse/fixture.rs"]
 mod fixture;
 
-use fixture::{Fx, HERE};
-use lus_core::ids::{CtorId, GlobalId, Mark, Origin, TermId, TypeConId};
+use fixture::Fx;
+use lus_core::ids::{Mark, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{SortClass, Unfold};
 use lus_kernel::eval::eval;
 use lus_kernel::size::no_size;
-use lus_kernel::typing::{Context, Local, check_global};
+use lus_kernel::typing::{Context, Local};
 use lus_kernel::value::{Env, Value};
-use lus_kernel::{Kernel, Refusal, Why};
+use lus_kernel::{Kernel, Refusal};
 
 /// Whether the closed type `ty` has no size, with the facts `known`, each a
 /// closed type.
@@ -310,161 +309,4 @@ fn a_fact_about_a_family_counts_for_the_members_it_matches() {
     let fact = fx.call(fx.no_size, &[any]);
     let loose = fx.b.pi(&[s, t], fact);
     assert!(!flat(&fx, member, &[loose]));
-}
-
-// ---- the cells of a Join -------------------------------------------------------------------
-
-/// `Rec = type { rec(* a: u64, tag: u64, * b: Token); }`: `tag` is erased and
-/// `b` has no size, so the one field that occupies a cell is `a`.
-fn record(fx: &mut Fx) -> (TypeConId, CtorId) {
-    let rec = fx.b.declare_type("Rec", &[], &[]);
-    let machine = fx.u64_ty();
-    let a = fx.many("a", machine);
-    let tag = fx.erased("tag", machine);
-    let token = fx.b.global(fx.token);
-    let b = fx.many("b", token);
-    let ctor = fx.b.declare_ctor(rec, "rec", &[a, tag, b], &[]);
-    (rec, ctor)
-}
-
-/// `function (* p: Ptr(Rec), * pa: CellPerm(u64, p.a, uninit, whole)) ->
-/// CellPerm(Rec, p, uninit, whole)`, whose body joins `pa` over `cells`.
-fn uninit_join(cells: &[u32]) -> (Fx, GlobalId) {
-    let mut fx = Fx::new();
-    let (rec, _) = record(&mut fx);
-    let rec_ty = fx.b.type_con(rec);
-    let machine = fx.u64_ty();
-    let ptr_rec = fx.ptr_of(rec_ty);
-    let p = fx.many("p", ptr_rec);
-    let p_in_pa = fx.var(0);
-    let p_a = fx.b.proj(p_in_pa, 0, "a");
-    let uninit_machine = fx.uninit_of(machine);
-    let pa_ty = fx.whole_perm(machine, p_a, uninit_machine);
-    let pa = fx.many("pa", pa_ty);
-    // Under [p, pa].
-    let p_in_result = fx.var(1);
-    let uninit_rec = fx.uninit_of(rec_ty);
-    let result = fx.whole_perm(rec_ty, p_in_result, uninit_rec);
-    let ty = fx.b.pi(&[p, pa], result);
-    let pa_use = fx.var(0);
-    let perms: Vec<TermId> = cells.iter().map(|_| pa_use).collect();
-    let body = fx.join(rec_ty, p_in_result, uninit_rec, &perms, cells);
-    let body = fx.here(body);
-    let value = fx.b.lam(&[p, pa], body);
-    let global = fx.define("join_rec", ty, value, false);
-    (fx, global)
-}
-
-fn verdict(fx: &Fx, global: GlobalId) -> Result<(), (Origin, Why)> {
-    let info = fx.info();
-    let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
-    check_global(&mut kernel, global).map_err(|refusal| (refusal.origin, refusal.why))
-}
-
-#[test]
-fn a_join_over_the_fields_that_occupy_a_cell_passes() {
-    let (fx, global) = uninit_join(&[0]);
-    assert_eq!(verdict(&fx, global), Ok(()));
-}
-
-#[test]
-fn a_join_that_lists_an_erased_field_or_one_with_no_size_is_refused() {
-    let (fx, global) = uninit_join(&[0, 1]);
-    assert_eq!(verdict(&fx, global), Err((Origin(HERE), Why::Cells)));
-    let (fx, global) = uninit_join(&[0, 2]);
-    assert_eq!(verdict(&fx, global), Err((Origin(HERE), Why::Cells)));
-}
-
-#[test]
-fn a_join_that_misses_a_field_with_a_size_is_refused() {
-    let (fx, global) = uninit_join(&[]);
-    assert_eq!(verdict(&fx, global), Err((Origin(HERE), Why::Cells)));
-}
-
-/// `Pair = type { pair(* a: u64, tag: u64, * b: u64); }`: `a` and `b`
-/// occupy a cell, `tag` does not.
-fn pair(fx: &mut Fx) -> (TypeConId, CtorId) {
-    let ty = fx.b.declare_type("Pair", &[], &[]);
-    let machine = fx.u64_ty();
-    let a = fx.many("a", machine);
-    let tag = fx.erased("tag", machine);
-    let b = fx.many("b", machine);
-    let ctor = fx.b.declare_ctor(ty, "pair", &[a, tag, b], &[]);
-    (ty, ctor)
-}
-
-/// `function (* p: Ptr(Pair), x: u64, t: u64, y: u64, * pa: CellPerm(u64,
-/// p.a, init(u64, 7), whole), * pb: CellPerm(u64, p.b, state_b, whole)) ->
-/// CellPerm(Pair, p, init(Pair, pair(first, t, 9)), whole)`: the cell held
-/// `pair(x, t, y)`, and `pb` holds `init(u64, 9)`, or is `uninit` when
-/// `mixed`. The field `tag` occupies no cell and is taken from the stored
-/// value.
-fn init_join(mixed: bool, first: u64) -> (Fx, GlobalId) {
-    let mut fx = Fx::new();
-    let (pair, pair_ctor) = pair(&mut fx);
-    let Some(init) = fx.b.signature.builtins().init else {
-        panic!("the fixture has init");
-    };
-    let pair_ty = fx.b.type_con(pair);
-    let machine = fx.u64_ty();
-    let ptr_pair = fx.ptr_of(pair_ty);
-    let p = fx.many("p", ptr_pair);
-    let x = fx.erased("x", machine);
-    let t = fx.erased("t", machine);
-    let y = fx.erased("y", machine);
-    // `pa` stands under [p, x, t, y].
-    let p_in_pa = fx.var(3);
-    let p_a = fx.b.proj(p_in_pa, 0, "a");
-    let seven = fx.b.u64_lit(7);
-    let state_a = fx.ctor_app(init, &[machine, seven]);
-    let pa_ty = fx.whole_perm(machine, p_a, state_a);
-    let pa = fx.many("pa", pa_ty);
-    // `pb` stands under [p, x, t, y, pa].
-    let p_in_pb = fx.var(4);
-    let p_b = fx.b.proj(p_in_pb, 2, "b");
-    let nine = fx.b.u64_lit(9);
-    let state_b = if mixed {
-        fx.uninit_of(machine)
-    } else {
-        fx.ctor_app(init, &[machine, nine])
-    };
-    let pb_ty = fx.whole_perm(machine, p_b, state_b);
-    let pb = fx.many("pb", pb_ty);
-    // Under [p, x, t, y, pa, pb].
-    let p_in_result = fx.var(5);
-    let (x_now, t_now, y_now) = (fx.var(4), fx.var(3), fx.var(2));
-    let stored = fx.ctor_app(pair_ctor, &[x_now, t_now, y_now]);
-    let stored_state = fx.ctor_app(init, &[pair_ty, stored]);
-    let first = fx.b.u64_lit(first);
-    let rebuilt = fx.ctor_app(pair_ctor, &[first, t_now, nine]);
-    let result_state = fx.ctor_app(init, &[pair_ty, rebuilt]);
-    let result = fx.whole_perm(pair_ty, p_in_result, result_state);
-    let ty = fx.b.pi(&[p, x, t, y, pa, pb], result);
-    let (pa_use, pb_use) = (fx.var(1), fx.var(0));
-    let body = fx.join(
-        pair_ty,
-        p_in_result,
-        stored_state,
-        &[pa_use, pb_use],
-        &[0, 2],
-    );
-    let body = fx.here(body);
-    let value = fx.b.lam(&[p, x, t, y, pa, pb], body);
-    let global = fx.define("join_init", ty, value, false);
-    (fx, global)
-}
-
-#[test]
-fn a_join_of_init_cells_is_init_of_the_record_they_hold() {
-    let (fx, global) = init_join(false, 7);
-    assert_eq!(verdict(&fx, global), Ok(()));
-    // The whole holds what the cells hold now, not something else.
-    let (fx, global) = init_join(false, 8);
-    assert!(matches!(verdict(&fx, global), Err((_, Why::Mismatch))));
-}
-
-#[test]
-fn a_join_of_a_mixture_of_states_is_refused() {
-    let (fx, global) = init_join(true, 7);
-    assert_eq!(verdict(&fx, global), Err((Origin(HERE), Why::Cells)));
 }

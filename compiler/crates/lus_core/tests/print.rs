@@ -1436,7 +1436,7 @@ fn a_place_parameter_is_never_written() {
     // Cursor = type (T: Type, P: Place) { ... }, the place hidden.
     let sort = m.b.sort();
     let t = m.b.erased("T", sort);
-    let p = m.b.erased("P", m.place_ty);
+    let p = m.b.made(Mark::Erased, m.place_ty);
     let cursor = m.b.declare_type("Cursor", &[t, p], &[]);
     let head = m.b.type_con(cursor);
     let a = m.b.var(0);
@@ -1455,5 +1455,89 @@ fn a_place_parameter_is_never_written() {
     assert_eq!(
         print_memory(&mut m, &["a"], ptr, every),
         "Ptr(u64, heap, whole)"
+    );
+}
+
+#[test]
+fn a_twin_argument_of_a_call_is_left_out() {
+    // f = function (q: Ptr(u64, heap, whole, a), 0 q_in: Cell(u64), x: u64)
+    // -> u64, called under [a, q] as `f(q, .Init(3), 5)`.
+    let mut m = Memory::new();
+    let alloc = m.b.var(0);
+    let ptr_ty = m.ptr_of(m.u64_ty, m.heap, alloc);
+    let q = m.b.binder(Mark::Many, "q", ptr_ty);
+    let cell_ty = m.cell_of(m.u64_ty);
+    let q_place = m.b.cell(0);
+    let q_in = m.b.twin("q_in", cell_ty, Place::Val(q_place));
+    let x = m.b.binder(Mark::Many, "x", m.u64_ty);
+    let f_ty = m.b.pi(&[q, q_in, x], m.u64_ty);
+    let f = m.b.declare("f", f_ty);
+    let head = m.b.global(f);
+    let address = m.b.var(0);
+    let three = m.b.u64_lit(3);
+    let full = m.init_of(m.u64_ty, three);
+    let five = m.b.u64_lit(5);
+    let call = m.b.app(head, &[address, full, five]);
+    assert_eq!(
+        print_memory(&mut m, &["a", "q"], call, PrintOptions::default()),
+        "f(q, 5)"
+    );
+}
+
+#[test]
+fn the_twin_of_a_lend_is_written_as_the_lend() {
+    // function (r: ref u64, 0 r_in: Cell(u64)) -> replicate(1, r_in), where
+    // the source names the content a lend lends by the lend itself.
+    let mut m = Memory::new();
+    let cell = m.b.abstract_place(0);
+    let reader = m.b.ref_ty(m.u64_ty, cell);
+    let r = m.b.binder(Mark::Many, "r", reader);
+    let cell_ty = m.cell_of(m.u64_ty);
+    let r_place = m.b.cell(0);
+    let r_in = m.b.twin("r_in", cell_ty, Place::Val(r_place));
+    let replicate = m.b.global(m.replicate);
+    let twin = m.b.var(0);
+    let one = m.b.nat_lit(1);
+    let result = m.b.app(replicate, &[cell_ty, one, twin]);
+    let function = m.b.pi(&[r, r_in], result);
+    assert_eq!(
+        print_memory(&mut m, &["a"], function, PrintOptions::default()),
+        "function (r: ref u64) -> replicate(1, r)"
+    );
+}
+
+#[test]
+fn a_place_the_program_wrote_is_shown_and_one_the_checker_made_is_not() {
+    let mut m = Memory::new();
+    let who = m.b.erased("who", m.place_ty);
+    let x = m.b.binder(Mark::Many, "x", m.u64_ty);
+    let written = m.b.pi(&[who, x], m.u64_ty);
+    let made = m.b.made(Mark::Erased, m.place_ty);
+    let y = m.b.binder(Mark::Many, "y", m.u64_ty);
+    let hidden = m.b.pi(&[made, y], m.u64_ty);
+    assert_eq!(
+        print_memory(&mut m, &[], written, PrintOptions::default()),
+        "function (who: 0 Place, x: u64) -> u64"
+    );
+    assert_eq!(
+        print_memory(&mut m, &[], hidden, PrintOptions::default()),
+        "function (y: u64) -> u64"
+    );
+}
+
+#[test]
+fn a_concrete_place_is_written_as_its_path() {
+    let mut m = Memory::new();
+    let p = m.b.cell(0);
+    let pointee = m.b.val_place(p);
+    let cell = m.b.place_term(p);
+    let content = m.b.place_term(pointee);
+    assert_eq!(
+        print_memory(&mut m, &["p"], cell, PrintOptions::default()),
+        "p"
+    );
+    assert_eq!(
+        print_memory(&mut m, &["p"], content, PrintOptions::default()),
+        "p.val"
     );
 }

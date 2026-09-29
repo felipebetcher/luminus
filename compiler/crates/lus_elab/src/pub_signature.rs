@@ -188,6 +188,7 @@ impl Mentioned {
                 | Term::Read(_)
                 | Term::Write(..)
                 | Term::Val(_)
+                | Term::Place(_)
                 | Term::List(..)
                 | Term::Repeat(..)
                 | Term::Const(..) => {
@@ -270,16 +271,6 @@ impl Mentioned {
                 Term::Decided(id) => {
                     if let Some(data) = store.decided(id) {
                         push(data.goal);
-                    }
-                }
-                Term::Join(id) => {
-                    if let Some(data) = store.join_data(id) {
-                        push(data.record);
-                        push(data.ptr);
-                        push(data.state);
-                        for perm in store.terms(data.perms) {
-                            push(*perm);
-                        }
                     }
                 }
             }

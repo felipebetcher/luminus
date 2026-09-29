@@ -45,7 +45,6 @@ enum Class {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Mutation {
     DropBranch,
-    DropCell,
     OneToZero,
     LetToZero,
     LoopToZero,
@@ -71,9 +70,8 @@ enum Mutation {
     EquationReversed,
 }
 
-const ALL: [Mutation; 19] = [
+const ALL: [Mutation; 18] = [
     Mutation::DropBranch,
-    Mutation::DropCell,
     Mutation::OneToZero,
     Mutation::LetToZero,
     Mutation::LoopToZero,
@@ -97,7 +95,6 @@ impl Mutation {
     fn class(self) -> Class {
         match self {
             Mutation::DropBranch
-            | Mutation::DropCell
             | Mutation::OneToZero
             | Mutation::LetToZero
             | Mutation::LoopToZero
@@ -121,7 +118,6 @@ impl Mutation {
     fn text(self) -> &'static str {
         match self {
             Mutation::DropBranch => "drop a branch",
-            Mutation::DropCell => "drop a cell of a join",
             Mutation::OneToZero => "a used `1` binder at `0`",
             Mutation::LetToZero => "a used binding at `0`",
             Mutation::LoopToZero => "a used loop state at `0`",
@@ -166,10 +162,6 @@ enum Slot {
     Default,
     FixResult,
     FixBody,
-    Record,
-    Ptr,
-    State,
-    Perm(usize),
 }
 
 /// The holders of a term from the body of its global down, each with the
@@ -194,7 +186,6 @@ enum Edit {
 #[derive(Clone, Copy, Debug)]
 enum Make {
     DropBranch(usize),
-    DropCell(usize),
     BinderMark(usize, Mark),
     Unfold(Unfold),
     SwapArgs(usize),
@@ -399,16 +390,6 @@ fn parts(store: &TermStore, term: Term) -> Vec<(Slot, TermId, Vec<Option<TermId>
                 out.push((Slot::FixResult, data.result, under.clone()));
                 under.push(None);
                 out.push((Slot::FixBody, data.body, under));
-            }
-        }
-        Term::Join(id) => {
-            if let Some(data) = store.join_data(id) {
-                out.push((Slot::Record, data.record, Vec::new()));
-                out.push((Slot::Ptr, data.ptr, Vec::new()));
-                out.push((Slot::State, data.state, Vec::new()));
-                for (at, perm) in store.terms(data.perms).iter().enumerate() {
-                    out.push((Slot::Perm(at), *perm, Vec::new()));
-                }
             }
         }
         // A decided hole is closed: its goal and hypotheses see no variable
@@ -701,14 +682,6 @@ impl Finder<'_> {
                         let make = Make::Certificate(other);
                         self.node(Mutation::OtherCertificate, path, term, make);
                     }
-                }
-            }
-            Term::Join(id) => {
-                let Some(data) = store.join_data(id) else {
-                    return;
-                };
-                for at in 0..store.numbers(data.cells).len() {
-                    self.node(Mutation::DropCell, path, term, Make::DropCell(at));
                 }
             }
             _ => {}
@@ -1166,20 +1139,6 @@ fn replaced(
             }
             Term::Fix(add_fix(store, info, id, data))
         }
-        (Term::Join(id), slot) => {
-            let mut data = store.join_data(id).unwrap_or_else(|| panic!("no join"));
-            match slot {
-                Slot::Record => data.record = part,
-                Slot::Ptr => data.ptr = part,
-                Slot::State => data.state = part,
-                Slot::Perm(at) => {
-                    let list = store.terms(data.perms).to_vec();
-                    data.perms = with_list(store, &list, at);
-                }
-                _ => panic!("no such part of a join"),
-            }
-            Term::Join(store.add_join(data))
-        }
         (node, slot) => panic!("{node:?} has no part {slot:?}"),
     };
     store.add(term, origin)
@@ -1282,13 +1241,6 @@ fn made(store: &mut TermStore, info: &mut CheckInfo, at: TermId, make: Make) -> 
             branches[to].body = branches[from].body;
             data.branches = store.add_branches(&branches);
             Term::Match(store.add_match(data))
-        }
-        (Term::Join(id), Make::DropCell(drop)) => {
-            let mut data = store.join_data(id).unwrap_or_else(|| panic!("no join"));
-            let mut cells = store.numbers(data.cells).to_vec();
-            cells.remove(drop);
-            data.cells = store.add_numbers(&cells);
-            Term::Join(store.add_join(data))
         }
         (Term::Lam(id, body), Make::BinderMark(at, mark)) => {
             let mut binders = store.telescope(id).unwrap_or(&[]).to_vec();

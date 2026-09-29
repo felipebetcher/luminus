@@ -20,7 +20,7 @@ use lus_core::term::Unfold;
 use num_bigint::BigUint;
 
 use crate::eval::{self, begin, binder_type, binders, end, enter, fresh, leave, open, whnf};
-use crate::value::{Closure, Elim, Env, Joined, Telescope, Value, ValueKind};
+use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
 /// True when `left` and `right`, under `depth` variables, are convertible.
@@ -299,7 +299,6 @@ fn structural(
             }
             spines(kernel, depth, s, t, mode)
         }
-        (V::Join(one), V::Join(other)) => joins(kernel, depth, one, other, mode),
         // A tuple against anything but a tuple is not equal: there is no eta
         // for tuples (`lang.md` 2.10).
         _ => Ok(Answer::Different),
@@ -614,30 +613,6 @@ fn decided_goals(
     compare(kernel, depth, &goal, &other_goal, mode)
 }
 
-/// Two `Join`s are equal when their record, address, state and permissions
-/// are, over the same cells.
-fn joins(
-    kernel: &mut Kernel,
-    depth: Lvl,
-    one: &Joined,
-    other: &Joined,
-    mode: Mode,
-) -> Result<Answer, Refusal> {
-    if one.cells != other.cells {
-        return Ok(Answer::Different);
-    }
-    for (a, b) in [
-        (&one.record, &other.record),
-        (&one.ptr, &other.ptr),
-        (&one.state, &other.state),
-    ] {
-        let found = compare(kernel, depth, a, b, mode)?;
-        if found != Answer::Equal {
-            return Ok(found);
-        }
-    }
-    values(kernel, depth, &one.perms, &other.perms, mode)
-}
 #[cfg(test)]
 mod tests {
     use super::*;

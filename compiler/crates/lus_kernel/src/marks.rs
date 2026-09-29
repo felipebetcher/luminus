@@ -863,6 +863,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             | Term::Read(_)
             | Term::Write(..)
             | Term::Val(_)
+            | Term::Place(_)
             | Term::List(..)
             | Term::Repeat(..) => Err(self.refuse(at, Why::NotBuilt)),
             // The checker computes the term of a `const` and it never runs:
@@ -966,18 +967,6 @@ impl<'k, 'a> Walk<'k, 'a> {
                     }
                     FixKind::Loop => Err(self.refuse(at, Why::Malformed)),
                 }
-            }
-            // The permissions a `Join` puts together are the paths they are;
-            // the rest of it names the cell and is erased.
-            Term::Join(id) => {
-                let Some(data) = store.join_data(id) else {
-                    return Err(self.refuse(at, Why::Malformed));
-                };
-                let mut flow = Flow::empty();
-                for &perm in store.terms(data.perms) {
-                    flow = flow.then(self.count(scope, perm, scale)?);
-                }
-                Ok(flow)
             }
         }
     }
@@ -1559,12 +1548,12 @@ impl<'k, 'a> Walk<'k, 'a> {
     }
 
     /// The node of a value of type `ty`: a record in memory when `ty` is the
-    /// address or the permission of one (`lang.md` 2.10).
+    /// address of one (`lang.md` 2.10).
     fn node(&mut self, ty: &Value, value: Value) -> Result<Node, Refusal> {
         let builtins = *self.kernel.signature.builtins();
         let ty = whnf(self.kernel, ty)?;
         if let ValueKind::Global(head, spine) = ty.kind()
-            && (Some(*head) == builtins.ptr || Some(*head) == builtins.cell_perm)
+            && Some(*head) == builtins.ptr
             && let [Elim::App(args)] = spine.as_slice()
             && let Some(record) = args.first()
         {
@@ -1719,6 +1708,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             | Term::Read(_)
             | Term::Write(..)
             | Term::Val(_)
+            | Term::Place(_)
             | Term::List(..)
             | Term::Repeat(..) => {
                 return Err(self.kernel.refuse_at(term, Why::NotBuilt));
@@ -1805,15 +1795,6 @@ impl<'k, 'a> Walk<'k, 'a> {
                             || self.mentions(data.body, count, deeper(len).saturating_add(1))?
                     }
                 },
-            },
-            Term::Join(id) => match store.join_data(id) {
-                None => true,
-                Some(data) => {
-                    self.mentions(data.record, count, depth)?
-                        || self.mentions(data.ptr, count, depth)?
-                        || self.mentions(data.state, count, depth)?
-                        || self.any(store.terms(data.perms), count, depth)?
-                }
             },
         };
         Ok(found)

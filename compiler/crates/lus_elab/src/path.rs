@@ -8,9 +8,6 @@
 //! (`lang.md` 2.10), or the self name of a tuple type, whose fields are
 //! variables of the context and no projection at all.
 //!
-//! A base whose type is an address or a permission is a record in memory, and
-//! `memory_path.rs` says what its fields are.
-//!
 //! A field a rebind moved stands somewhere else, so `opened.rs` is asked
 //! first and this makes the projection only for a field that never moved.
 
@@ -27,7 +24,6 @@ use crate::closest::closest;
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
 use crate::expr::infer;
-use crate::memory_path;
 use crate::names;
 use crate::opened;
 
@@ -165,11 +161,6 @@ pub(crate) fn field_by_name(
         && let Some(one) = fields.iter().find(|it| it.name == wanted)
     {
         return Ok(one.clone());
-    }
-    // A record in memory is its fields in memory (`lang.md` 2.10): a path on
-    // a pointer or on a permission reaches the field in the cell.
-    if let Some(found) = memory_path::field_by_name(ctx, &forced, field)? {
-        return Ok(found);
     }
     let names = field_names(ctx, &forced);
     Err(no_such_field(ctx, field, base_ty, &names))

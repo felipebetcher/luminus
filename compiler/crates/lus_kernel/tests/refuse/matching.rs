@@ -4,7 +4,7 @@
 //! `Join` names the fields that occupy a cell (2.10, 3.3).
 
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
-use lus_core::ids::{CtorId, GlobalId, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, TermId};
 use lus_core::signature::GlobalKind;
 use lus_core::store::{Evidence, LexCase};
 use lus_core::testing::Arm;
@@ -805,75 +805,4 @@ fn no_size_of_a_type_with_a_size_is_refused() {
 #[test]
 fn no_size_of_a_type_with_none_passes() {
     no_size(false).accepted();
-}
-
-// ---- the cells of a Join -----------------------------------------------------
-
-/// `Rec = type { rec(* a: u64, tag: u64, * b: u64); }`. `tag` is erased, so
-/// the fields that occupy a cell are `a` and `b`, fields 0 and 2.
-fn record(fx: &mut Fx) -> TypeConId {
-    let rec = fx.b.declare_type("Rec", &[], &[]);
-    let u64 = fx.u64_ty();
-    let a = fx.many("a", u64);
-    let tag = fx.erased("tag", u64);
-    let b = fx.many("b", u64);
-    let _ = fx.b.declare_ctor(rec, "rec", &[a, tag, b], &[]);
-    rec
-}
-
-/// A function of `p: 0 Ptr(Rec)`, `pa: CellPerm(u64, p.a, uninit, whole)`
-/// and `pb: CellPerm(u64, p.b, uninit, whole)` to `CellPerm(Rec, p, uninit,
-/// whole)`, whose body joins the permissions it names over the cells it
-/// names.
-fn join(cells: &[u32], both: bool) -> Case {
-    let mut fx = Fx::new();
-    let rec = record(&mut fx);
-    let rec_ty = fx.b.type_con(rec);
-    let u64 = fx.u64_ty();
-    let ptr_rec = fx.ptr_of(rec_ty);
-    let p = fx.erased("p", ptr_rec);
-    // `pa` stands under [p].
-    let p_in_pa = fx.var(0);
-    let p_a = fx.b.proj(p_in_pa, 0, "a");
-    let uninit_u64 = fx.uninit_of(u64);
-    let pa_ty = fx.whole_perm(u64, p_a, uninit_u64);
-    let pa = fx.many("pa", pa_ty);
-    // `pb` stands under [p, pa].
-    let p_in_pb = fx.var(1);
-    let p_b = fx.b.proj(p_in_pb, 2, "b");
-    let pb_ty = fx.whole_perm(u64, p_b, uninit_u64);
-    let pb = fx.many("pb", pb_ty);
-    // The result and the body stand under [p, pa, pb].
-    let p_in_result = fx.var(2);
-    let uninit_rec = fx.uninit_of(rec_ty);
-    let result = fx.whole_perm(rec_ty, p_in_result, uninit_rec);
-    let ty = fx.b.pi(&[p, pa, pb], result);
-    let pa_use = fx.var(1);
-    let pb_use = fx.var(0);
-    let perms = if both {
-        vec![pa_use, pb_use]
-    } else {
-        vec![pa_use]
-    };
-    let body = fx.join(rec_ty, p_in_result, uninit_rec, &perms, cells);
-    let body = fx.here(body);
-    let value = fx.b.lam(&[p, pa, pb], body);
-    let f = fx.define("join_rec", ty, value, false);
-    let info = fx.info();
-    fx.case(info, f)
-}
-
-#[test]
-fn a_join_whose_cells_list_an_erased_field_is_refused() {
-    join(&[0, 1, 2], true).refused(Why::Cells);
-}
-
-#[test]
-fn a_join_whose_cells_miss_a_field_with_a_size_is_refused() {
-    join(&[0], false).refused(Why::Cells);
-}
-
-#[test]
-fn a_join_over_exactly_the_fields_that_occupy_a_cell_passes() {
-    join(&[0, 2], true).accepted();
 }

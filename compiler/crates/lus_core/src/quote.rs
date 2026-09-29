@@ -20,9 +20,10 @@
 //! `CoreError::TooDeep`. Error messages use `Folded` for that reason.
 
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, apply_spine, close_body, eval_at, force_at, open_telescope};
+use crate::eval::open_telescope;
+use crate::eval::{Cx, apply_spine, bind_fields, close_body, ctor_binders, eval_at, force_at};
 use crate::ids::{FixId, Lvl, MatchId, Origin, PlaceId, TelescopeId, TermId};
-use crate::term::{Binder, BranchData, FixData, JoinData, LendKind, MatchData, Place, Term};
+use crate::term::{Binder, BranchData, FixData, LendKind, MatchData, Place, Term};
 use crate::value::{Closure, Elim, Env, Head, MemoryHead, PlaceValue, Spine, UnfoldHead, Value};
 
 /// How much of a glued value a quoted term shows.
@@ -137,29 +138,6 @@ pub fn quote_at(
         }
         Value::U64(number) => Ok(add(cx, Term::U64(*number))),
         Value::Str(id) => Ok(add(cx, Term::Str(*id))),
-        // A permission put together again is written back as it stands: every
-        // part of it is a value of this scope (`lang.md` 2.10).
-        Value::Join(joined) => {
-            let record = quote_at(cx, depth, &joined.record, mode, next)?;
-            let ptr = quote_at(cx, depth, &joined.ptr, mode, next)?;
-            let state = quote_at(cx, depth, &joined.state, mode, next)?;
-            let mut terms = Vec::with_capacity(joined.perms.len());
-            let mut cells = Vec::with_capacity(joined.perms.len());
-            for (number, perm) in &joined.perms {
-                terms.push(quote_at(cx, depth, perm, mode, next)?);
-                cells.push(*number);
-            }
-            let perms = cx.store_mut().add_terms(&terms);
-            let cells = cx.store_mut().add_numbers(&cells);
-            let id = cx.store_mut().add_join(JoinData {
-                record,
-                ptr,
-                state,
-                perms,
-                cells,
-            });
-            Ok(add(cx, Term::Join(id)))
-        }
         Value::Array(parts) => {
             let elem = quote_at(cx, depth, &parts.0, mode, next)?;
             let len = quote_at(cx, depth, &parts.1, mode, next)?;
@@ -175,6 +153,10 @@ pub fn quote_at(
                     LendKind::Mut => Term::Mut(ty, place),
                 },
             ))
+        }
+        Value::Place(place) => {
+            let place = quote_place(cx, depth, place, mode, next)?;
+            Ok(add(cx, Term::Place(place)))
         }
     }
 }
@@ -221,10 +203,10 @@ pub fn quote_place(
     Ok(cx.store_mut().add_place(parts))
 }
 
-/// The parts of a place value, as a place of the store. A cell and an
-/// abstract place name a variable: a place is a path from a binder, so
-/// one whose binder evaluation replaced by a value has no place to be
-/// written back as, and is malformed.
+/// The parts of a place value, as a place of the store. A cell is its binder,
+/// so it is written back as that variable, whatever the binder holds. An
+/// abstract place names a variable too: one that stands for anything else
+/// has no place to be written back as, and is malformed.
 fn quote_place_parts(
     cx: &mut Cx,
     depth: Lvl,
@@ -236,15 +218,14 @@ fn quote_place_parts(
         return Err(CoreError::TooDeep);
     }
     let next = rec.saturating_add(1);
-    let variable = |value: &Value| match value {
-        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
-            level.to_index(depth).ok_or(CoreError::BadId)
-        }
-        _ => Err(CoreError::Malformed),
-    };
     Ok(match place {
-        PlaceValue::Cell(_, value) => Place::Cell(variable(value)?),
-        PlaceValue::Abstract(value) => Place::Abstract(variable(value)?),
+        PlaceValue::Cell(level) => Place::Cell(level.to_index(depth).ok_or(CoreError::BadId)?),
+        PlaceValue::Abstract(value) => match value {
+            Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
+                Place::Abstract(level.to_index(depth).ok_or(CoreError::BadId)?)
+            }
+            _ => return Err(CoreError::Malformed),
+        },
         PlaceValue::Val(inner) => Place::Val(quote_place(cx, depth, inner, mode, next)?),
         PlaceValue::Proj(inner, field, name) => {
             Place::Proj(quote_place(cx, depth, inner, mode, next)?, *field, *name)
@@ -435,12 +416,14 @@ fn quote_match(
     let mut out = Vec::with_capacity(branches.len());
     for branch in branches {
         let fields = branch_fields(cx, &branch)?;
-        let mut env = made_in.clone();
+        let mut own = Vec::new();
         let mut level = depth;
         for _ in 0..fields {
-            env = env.push(Value::var(level));
+            own.push(Value::var(level));
             level = Lvl(level.0.saturating_add(1));
         }
+        // A field the constructor declares as a twin is a twin here too.
+        let env = bind_fields(cx, made_in, ctor_binders(cx, branch.ctor), &own, rec)?;
         // The hypotheses stand under the fields, and the body under both.
         let hypotheses = Closure {
             env: env.clone(),

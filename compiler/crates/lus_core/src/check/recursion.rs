@@ -980,7 +980,7 @@ impl<'a> Walk<'a> {
                 self.term(ty, after, next)?;
                 self.place(place, after, next)?;
             }
-            Term::Lend(_, place) | Term::Read(place) | Term::Val(place) => {
+            Term::Lend(_, place) | Term::Read(place) | Term::Val(place) | Term::Place(place) => {
                 self.place(place, after, next)?;
             }
             Term::Write(place, value) => {
@@ -1084,9 +1084,6 @@ impl<'a> Walk<'a> {
                 }
             }
             Term::Proj(base, _, _) => self.term(base, after, next)?,
-            // Memory is cells and their twins (`lang.md` 2.10): a permission
-            // put together from its fields is no term the checker takes.
-            Term::Join(_) => return Err(CoreError::Malformed),
             // A decided hole holds a goal and no call, so there is no
             // recursion to find in it.
             Term::TypeCon(_)

@@ -91,6 +91,7 @@ pub(crate) fn parts(store: &TermStore, signature: &Signature, term: Term) -> Opt
         | Term::Read(_)
         | Term::Write(..)
         | Term::Val(_)
+        | Term::Place(_)
         | Term::List(..)
         | Term::Repeat(..)
         | Term::Const(..) => {
@@ -192,13 +193,6 @@ pub(crate) fn parts(store: &TermStore, signature: &Signature, term: Term) -> Opt
                 under,
                 edge: Edge::Closed,
             }));
-        }
-        Term::Join(id) => {
-            let data = store.join_data(id)?;
-            out.push(plain(data.record, 0));
-            out.push(plain(data.ptr, 0));
-            out.push(plain(data.state, 0));
-            out.extend(store.terms(data.perms).iter().map(|perm| plain(*perm, 0)));
         }
     }
     Some(out)

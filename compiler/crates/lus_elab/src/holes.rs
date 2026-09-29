@@ -2617,34 +2617,9 @@ pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
 /// goal form.
 pub(crate) fn is_empty_type(cx: &Cx, forced: &Value) -> bool {
     match forced {
-        Value::TypeCon(id, args) => args.is_empty() && prelude_empty(cx) == Some(*id),
+        Value::TypeCon(id, args) => args.is_empty() && cx.signature().builtins().empty == Some(*id),
         _ => false,
     }
-}
-
-/// The prelude's `Empty`, read off the prelude's `Not`, which the checker
-/// knows by name: `Not(P)` is `function (proof: P) -> Empty` (`lang.md`
-/// 3.1). `None` while the prelude has not defined `Not`.
-fn prelude_empty(cx: &Cx) -> Option<TypeConId> {
-    let not = cx.signature().builtins().not?;
-    let body = cx.signature().global(not)?.body?;
-    let store = cx.store();
-    let Term::Lam(_, gives) = store.term(body)? else {
-        return None;
-    };
-    let Term::Pi(_, mut result, _) = store.term(gives)? else {
-        return None;
-    };
-    // `Empty` is written by the name the prelude binds the type to, a
-    // definition whose body is the type former.
-    for _ in 0..MAX_TELESCOPES {
-        match store.term(result)? {
-            Term::TypeCon(id) => return Some(id),
-            Term::Global(id) => result = cx.signature().global(id)?.body?,
-            _ => return None,
-        }
-    }
-    None
 }
 
 /// The problem of a goal of 3.1 under `facts`, as `translate` reads it. The

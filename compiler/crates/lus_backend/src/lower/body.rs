@@ -63,7 +63,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use lus_core::check::CheckInfo;
 use lus_core::check::closed;
 use lus_core::check::erased::is_zero_function;
-use lus_core::check::memory::{Memory, memory_of};
 use lus_core::check::typing::type_of_at;
 use lus_core::class::{Class4, Locals, class_of};
 use lus_core::error::MAX_DEPTH;
@@ -75,7 +74,7 @@ use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::strict::{self, Stop};
 use lus_core::term::{FixKind, PiClass, Range, Term};
-use lus_core::value::{Closure, Env, Head, UnfoldHead, Value};
+use lus_core::value::{Closure, Elim, Env, Head, UnfoldHead, Value};
 
 use super::erase::{
     Callee, ERASED_MATCH, ERASED_READ, MatchKind, Presence, Scope, call_presences, core_error,
@@ -287,8 +286,6 @@ enum Fact {
     /// A field of a record in memory: the struct and the field, or `None`
     /// when the record is one leaf and the field is at the address itself.
     FieldAddr(Option<(LayoutId, u32)>),
-    /// A field of a permission: nothing at runtime.
-    NoField,
     /// A binding: what it is at runtime.
     Let(Presence),
     /// How a `match` is lowered.
@@ -778,20 +775,11 @@ impl<'a> Lowering<'a> {
         drop(plan);
 
         self.scope = scope;
-        let facts = facts_of(
-            self.cx,
-            self.levels,
-            self.names,
-            self.global_name,
-            leaves,
-            &FactsOf {
-                info: self.info,
-                global: instance.global,
-                scope: &self.scope,
-                params: &declared.params,
-                origin,
-            },
-        )?;
+        let facts = facts_of(&FactsOf {
+            info: self.info,
+            global: instance.global,
+            params: &declared.params,
+        });
         let function = leaves
             .builder_mut()
             .function(declared.func)
@@ -2399,7 +2387,6 @@ impl<'a> Lowering<'a> {
                     None => vec![*base],
                 }
             }
-            Fact::NoField => Vec::new(),
             _ => return Err(disagree(origin)),
         };
         self.finish_value(w, tail, leaves, origin)
@@ -2417,8 +2404,8 @@ impl<'a> Lowering<'a> {
         let Out::Plan(leaves) = &mut w.out else {
             return Err(disagree(origin));
         };
-        match memory_of(self.cx, &ty) {
-            Some(Memory::Pointer(record)) => {
+        match pointee_of(self.cx, &ty) {
+            Some(record) => {
                 let record = self.close_erased(depth, &record, origin)?;
                 let lay = leaves
                     .lay_of(self.cx, self.levels, self.names, depth, &record)
@@ -2434,7 +2421,6 @@ impl<'a> Lowering<'a> {
                     Lay::Leaf(_) | Lay::Array { .. } => Ok(Fact::FieldAddr(None)),
                 }
             }
-            Some(Memory::Permission(_)) => Ok(Fact::NoField),
             None => {
                 let fields = self.record_fields(&ty, origin)?;
                 let above = fields
@@ -3625,6 +3611,21 @@ fn check_sizes(
 
 /// The error of the two passes over one function reading different things,
 /// which a defect of the lowering alone can give.
+/// The type a `Ptr` points to, when the forced type is one: its first
+/// argument, whatever else the pointer type is applied to.
+fn pointee_of(cx: &Cx, forced: &Value) -> Option<Value> {
+    let Value::Rigid(Head::Global(id), spine) = forced else {
+        return None;
+    };
+    let [Elim::App(args)] = spine.as_slice() else {
+        return None;
+    };
+    if cx.signature().builtins().ptr != Some(*id) {
+        return None;
+    }
+    args.first().cloned()
+}
+
 fn disagree(origin: Origin) -> LowerError {
     internal(origin, "the two passes over a function disagree")
 }

@@ -163,16 +163,16 @@ pub struct Builtins {
     pub nat_inj: Option<GlobalId>,
     /// `Not` of the prelude, a function that gives a function type.
     pub not: Option<GlobalId>,
+    /// `Empty` of the prelude, the one goal form with no atom: what a hole of
+    /// it decides is that the hypotheses contradict each other (`lang.md`
+    /// 3.1).
+    pub empty: Option<TypeConId>,
     /// `Lex` of the prelude, a `type`.
     pub lex: Option<TypeConId>,
     /// `NoSize` of the prelude, a declared type former.
     pub no_size: Option<GlobalId>,
     /// `Ptr` of `memory.lus`, an `extern`.
     pub ptr: Option<GlobalId>,
-    /// `CellPerm` of `memory.lus`, a declared type former.
-    pub cell_perm: Option<GlobalId>,
-    /// `CellState` of `memory.lus`, the state of a cell (`lang.md` 2.10).
-    pub cell_state: Option<TypeConId>,
     /// `.Uninit`, the constructor of an empty cell, of `Cell`.
     pub uninit: Option<CtorId>,
     /// `.Init`, the constructor of a full cell, of `Cell`. A value where a
@@ -202,9 +202,6 @@ pub struct Builtins {
     pub set_nth: Option<GlobalId>,
     /// `length` of the prelude, the length of a content.
     pub length: Option<GlobalId>,
-    /// `ArrayPerm` of `memory.lus`, a declared type former: a permission
-    /// with no paths.
-    pub array_perm: Option<GlobalId>,
     /// `eq_nat` of the prelude, the decision a split on an index of a content
     /// is a `match` on (`lang.md` 3.1).
     pub eq_nat: Option<GlobalId>,

@@ -773,7 +773,7 @@ impl<'c, 's> Run<'c, 's> {
                 | Term::U64(_)
                 | Term::Str(_)
                 | Term::Decided(_)
-                | Term::Join(_)
+                | Term::Place(_)
                 // A memory term evaluates as erased evaluation has it:
                 // `lang.md` 2.10 gives it no closed value of its own. A
                 // `const` is its value form.
@@ -1164,16 +1164,16 @@ impl<'c, 's> Run<'c, 's> {
         }
     }
 
-    /// A field of a value that runs, a step: of a tuple, of a permission, or
+    /// A field of a value that runs, a step: of a tuple, or
     /// of a constructor given all it takes. Anything else is stuck at its
     /// head.
     fn project(&mut self, value: Value, field: u32, name: crate::ids::Name) -> Result<Value, Stop> {
         let value = match value {
-            Value::Tuple(..) | Value::Join(_) | Value::Ctor(..) => value,
+            Value::Tuple(..) | Value::Ctor(..) => value,
             other => self.opened(other)?,
         };
         let full = match &value {
-            Value::Tuple(..) | Value::Join(_) => true,
+            Value::Tuple(..) => true,
             Value::Ctor(id, args) => {
                 let (params, fields) = self.ctor_arity(*id)?;
                 args.len() == params.saturating_add(fields)
@@ -1500,7 +1500,7 @@ impl<'c, 's> Run<'c, 's> {
             | Value::Pi(..)
             | Value::TupleTy(..)
             | Value::TypeCon(..)
-            | Value::Join(_) => Ok(()),
+            | Value::Place(_) => Ok(()),
             // A function is a code address only when it captures no runtime
             // variable (`lang.md` 2.5, 2.15).
             Value::Lam(closure) => self.captures_of_lambda(&closure, todo),
@@ -1766,12 +1766,9 @@ impl Parts {
                 self.terms.push((data.result, count));
                 self.terms.push((data.body, count.saturating_add(1)));
             }
-            Term::Join(id) => {
-                let data = store.join_data(id).ok_or(CoreError::BadId)?;
-                self.terms.push((data.record, 0));
-                self.terms.push((data.ptr, 0));
-                self.terms.push((data.state, 0));
-                self.terms.extend(terms(data.perms));
+            Term::Place(place) => {
+                let place = store.place(place).ok_or(CoreError::BadId)?;
+                place_parts(cx, place, 0, &mut self.terms, &mut self.vars)?;
             }
             Term::Array(first, second) | Term::Const(first, second) => {
                 self.terms.push((first, 0));

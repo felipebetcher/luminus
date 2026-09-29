@@ -1087,12 +1087,6 @@ pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
                         stack.push(Item::Env(env.clone()));
                         push_spine(&mut stack, spine);
                     }
-                    ValueKind::Join(joined) => {
-                        stack.push(Item::Value(joined.record.clone()));
-                        stack.push(Item::Value(joined.ptr.clone()));
-                        stack.push(Item::Value(joined.state.clone()));
-                        stack.extend(joined.perms.iter().cloned().map(Item::Value));
-                    }
                 }
             }
         }

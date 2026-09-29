@@ -638,12 +638,6 @@ fn parts(ctx: &Ctx, node: Term) -> Vec<(TermId, u32)> {
                 out.push((data.body, len.saturating_add(1)));
             }
         }
-        Term::Join(id) => {
-            if let Some(data) = store.join_data(id) {
-                out.extend([(data.record, 0), (data.ptr, 0), (data.state, 0)]);
-                out.extend(store.terms(data.perms).iter().map(|perm| (*perm, 0)));
-            }
-        }
         Term::Array(..)
         | Term::Ref(..)
         | Term::Mut(..)
@@ -651,6 +645,7 @@ fn parts(ctx: &Ctx, node: Term) -> Vec<(TermId, u32)> {
         | Term::Read(_)
         | Term::Write(..)
         | Term::Val(_)
+        | Term::Place(_)
         | Term::List(..)
         | Term::Repeat(..)
         | Term::Const(..) => {

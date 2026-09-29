@@ -440,7 +440,8 @@ impl<'a> Walk<'a> {
             | Term::TupleTy(_, _)
             | Term::Array(..)
             | Term::Ref(..)
-            | Term::Mut(..) => {
+            | Term::Mut(..)
+            | Term::Place(_) => {
                 self.erased_position(term, next)?;
                 Ok(Flow::Normal)
             }
@@ -449,9 +450,6 @@ impl<'a> Walk<'a> {
                 self.tuple(ty, fields, scale, next)?;
                 Ok(Flow::Normal)
             }
-            // Memory is cells and their twins (`lang.md` 2.10): a permission
-            // put together from its fields is no term the checker takes.
-            Term::Join(_) => Err(CoreError::Malformed),
             Term::Let(id) => self.binding(id, origin, scale, next),
             Term::Match(id) => self.match_on(id, origin, scale, next),
             Term::Lam(telescope, body) => {

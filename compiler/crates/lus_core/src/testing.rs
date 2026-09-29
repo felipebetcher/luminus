@@ -55,6 +55,7 @@ impl Builder {
 
     /// The name of `text`, the same one on every call with the same text.
     pub fn name(&mut self, text: &str) -> Name {
+        self.reserve_no_name();
         if let Some(&name) = self.names.get(text) {
             return name;
         }
@@ -62,6 +63,22 @@ impl Builder {
         self.texts.push(text.to_string());
         self.names.insert(text.to_string(), name);
         name
+    }
+
+    /// The name the checker gives what it makes and the source never writes,
+    /// which prints as `_`.
+    pub fn no_name(&mut self) -> Name {
+        self.reserve_no_name();
+        Name(0)
+    }
+
+    /// Keeps the first name for the checker's own, so that a binder the
+    /// checker made and one the program wrote never share one.
+    fn reserve_no_name(&mut self) {
+        if self.texts.is_empty() {
+            self.texts.push("_".to_string());
+            self.names.insert("_".to_string(), Name(0));
+        }
     }
 
     /// The text of a name. A name from another builder gives `?`.
@@ -163,6 +180,13 @@ impl Builder {
     pub fn implicit(&mut self, mark: Mark, name: &str, ty: TermId) -> Binder {
         let name = self.name(name);
         Binder::new(name, ty, Written::from_mark(mark), true)
+    }
+
+    /// A binder the checker made: it has no name the source writes, and it is
+    /// counted at `mark`.
+    pub fn made(&mut self, mark: Mark, ty: TermId) -> Binder {
+        let name = self.no_name();
+        Binder::new(name, ty, Written::from_mark(mark), false)
     }
 
     /// An erased binder, which is what most of the library writes.
@@ -268,6 +292,11 @@ impl Builder {
     /// The cell at `index` of the array in `base`.
     pub fn index_place(&mut self, base: PlaceId, index: TermId) -> PlaceId {
         self.place(Place::Index(base, index))
+    }
+
+    /// The concrete place `place` as a term of `Place`.
+    pub fn place_term(&mut self, place: PlaceId) -> TermId {
+        self.add(Term::Place(place))
     }
 
     /// `[elem; len]` as a type.
@@ -865,7 +894,8 @@ impl Memory {
         let t = b.erased("T", item);
         let id = b.erased("id", region_ty);
         let w = b.erased("whole", whole_ty);
-        let alloc = b.implicit(Mark::Erased, "alloc", place_ty);
+        let no_name = b.no_name();
+        let alloc = Binder::new(no_name, place_ty, Written::Ghost, true);
         let owned = b.sort_of(SortClass::One);
         let ptr_ty = b.pi(&[t, id, w, alloc], owned);
         let ptr = b.declare_global("Ptr", ptr_ty, None, Unfold::Transparent, GlobalKind::Extern);

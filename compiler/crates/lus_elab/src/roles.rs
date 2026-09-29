@@ -9,9 +9,10 @@
 //! written by name.
 
 use lus_core::class::{Class4, Locals, class_of};
-use lus_core::ids::{Class, Ix, TelescopeId, TermId, TypeConId};
+use lus_core::ids::{Class, Ix, PlaceId, TelescopeId, TermId, TypeConId};
+use lus_core::nat::BigUint;
 use lus_core::signature::GlobalDecl;
-use lus_core::term::{Binder, PiClass, Role, Term, Written};
+use lus_core::term::{Binder, PiClass, Place, Role, Term, Written};
 use lus_core::value::{Env, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -149,7 +150,8 @@ pub fn findable(ctx: &Ctx, binders: &[Binder], results: &[TermId]) -> Vec<bool> 
 /// Whether the variable of index `target`, counted outside `depth` binders
 /// the walk opened, occurs where unification can find it: bare, or as an
 /// argument of a constructor, a `type` or a declared former, or inside a
-/// function type or a tuple type, through any depth of those.
+/// function type, a tuple type, an array or a lend type, through any depth of
+/// those.
 fn occurs(ctx: &Ctx, term: TermId, target: u32, depth: u32) -> bool {
     if depth >= MAX_WALK {
         return false;
@@ -182,8 +184,42 @@ fn occurs(ctx: &Ctx, term: TermId, target: u32, depth: u32) -> bool {
                 )
         }
         Term::TupleTy(telescope, _) => telescope_occurs(ctx, telescope, target, depth),
+        // An array, a reader and a writer are types unification takes apart:
+        // `[T; n]` at `[U; m]` gives `T` and `n`, and `ref T` over a cell
+        // gives the type and the cell (`lang.md` 2.10, 4.6).
+        Term::Array(elem, len) => {
+            occurs(ctx, elem, target, depth) || occurs(ctx, len, target, depth)
+        }
+        Term::Ref(ty, place) | Term::Mut(ty, place) => {
+            occurs(ctx, ty, target, depth) || place_occurs(ctx, place, target, depth)
+        }
         _ => false,
     }
+}
+
+/// The same walk over a place: the variable it starts from, and every index
+/// on the way.
+fn place_occurs(ctx: &Ctx, place: PlaceId, target: u32, depth: u32) -> bool {
+    let store = ctx.cx().store();
+    let mut current = place;
+    // A place is built on places added before it, so a walk takes at most as
+    // many steps as there are of them.
+    for _ in 0..MAX_WALK {
+        match store.place(current) {
+            Some(Place::Cell(Ix(index)) | Place::Abstract(Ix(index))) => {
+                return index == target.saturating_add(depth);
+            }
+            Some(Place::Val(inner) | Place::Proj(inner, ..)) => current = inner,
+            Some(Place::Index(inner, index)) => {
+                if occurs(ctx, index, target, depth) {
+                    return true;
+                }
+                current = inner;
+            }
+            None => return false,
+        }
+    }
+    false
 }
 
 /// The same walk over the binder types of a telescope, each under the ones
@@ -300,6 +336,21 @@ fn formula_at(
         },
         // A region parameter at its own variable is no `static`.
         ClassFormula::ByRegion(_) => Class4::One,
+        // An array holds nothing at length `0`, and a length that is one of
+        // the parameters is not known here (`lang.md` 2.10).
+        ClassFormula::NonEmpty(at, inner) => {
+            let empty = match args.get(*at as usize) {
+                Some(length) => {
+                    matches!(ctx.force(length)?, Value::Nat(zero) if zero == BigUint::from(0u32))
+                }
+                None => false,
+            };
+            if empty {
+                Class4::Many
+            } else {
+                formula_at(ctx, inner, args, types, next)?
+            }
+        }
     })
 }
 

@@ -498,9 +498,7 @@ impl Run<'_> {
                 }
                 Ok(None)
             }
-            // Memory is cells and their twins (`lang.md` 2.10): a permission
-            // put together from its fields is no value the checker takes.
-            Value::Join(_) => Err(CoreError::Malformed),
+            Value::Place(place) => self.occurs_in_all(&place.values(), at),
             Value::Sort(..) | Value::Nat(_) | Value::U64(_) | Value::Str(_) => Ok(None),
             Value::Array(parts) => self.occurs_in_all(&[parts.0.clone(), parts.1.clone()], at),
             Value::Lent(_, parts) => {

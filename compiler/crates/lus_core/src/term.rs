@@ -3,7 +3,7 @@
 
 use std::marker::PhantomData;
 
-use crate::ids::{CertificateId, Class, CtorId, DecidedId, FixId, GlobalId, Ix, JoinId, LetId};
+use crate::ids::{CertificateId, Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId};
 use crate::ids::{LevelId, Mark, MatchId, MetaId, Name, NatId, PlaceId, StrId, TelescopeId};
 use crate::ids::{TermId, TypeConId};
 
@@ -144,9 +144,10 @@ pub enum Term {
     /// A hole the checker decided (`lang.md` section 3). Its parts are in the
     /// store under the id.
     Decided(DecidedId),
-    /// The permission over a record in a cell, from the permissions over its
-    /// fields (`lang.md` 2.10). Its parts are in the store under the id.
-    Join(JoinId),
+    /// A concrete place, as a term of the prelude's `Place`: it names a cell
+    /// in scope, and stands where a `Place` is expected, as the cell a lend
+    /// type names (`lang.md` 4.6).
+    Place(PlaceId),
     /// The array type `[T; n]`: the element type, then the length, a `Nat`
     /// (`lang.md` 2.10).
     Array(TermId, TermId),
@@ -196,24 +197,6 @@ impl LendKind {
             LendKind::Mut => "mut",
         }
     }
-}
-
-/// The parts of a `Join`: a record in memory is its fields in memory
-/// (`lang.md` 2.10), and this reads that fact the other way round.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct JoinData {
-    /// The type of the record the cell holds.
-    pub record: TermId,
-    /// The address of the cell.
-    pub ptr: TermId,
-    /// The state the permission was in when its fields were taken apart.
-    pub state: TermId,
-    /// One permission for each field that occupies a cell, in field order.
-    pub perms: Range<TermId>,
-    /// The number of the field each of those permissions stands for. Which
-    /// fields occupy a cell is read from the size judgment (`lang.md` 3.3),
-    /// which evaluation cannot ask for, so the term carries the answer.
-    pub cells: Range<u32>,
 }
 
 /// A hole the checker decided: what it proves, and the evidence for it.

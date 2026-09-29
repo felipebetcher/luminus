@@ -277,6 +277,7 @@ fn mentions(cx: &Cx, term: TermId) -> Result<(Vec<GlobalId>, bool), CoreError> {
             | Term::Read(_)
             | Term::Write(..)
             | Term::Val(_)
+            | Term::Place(_)
             | Term::List(..)
             | Term::Repeat(..)
             | Term::Const(..) => todo.extend(store.flat_parts(node).unwrap_or_default()),
@@ -330,11 +331,6 @@ fn mentions(cx: &Cx, term: TermId) -> Result<(Vec<GlobalId>, bool), CoreError> {
                 opaque = opaque || data.unfold == Unfold::Opaque;
                 telescope(data.telescope, &mut todo)?;
                 todo.extend([data.result, data.body]);
-            }
-            Term::Join(id) => {
-                let data = store.join_data(id).ok_or(CoreError::BadId)?;
-                todo.extend([data.record, data.ptr, data.state]);
-                todo.extend(store.terms(data.perms));
             }
         }
     }
@@ -521,6 +517,7 @@ impl Walk<'_> {
             | Term::Read(_)
             | Term::Write(..)
             | Term::Val(_)
+            | Term::Place(_)
             | Term::List(..)
             | Term::Repeat(..) => Ok(Info {
                 reaches: true,
@@ -561,8 +558,7 @@ impl Walk<'_> {
             | Term::Nat(_)
             | Term::U64(_)
             | Term::Str(_)
-            | Term::Decided(_)
-            | Term::Join(_) => Ok(Info::leaf(true)),
+            | Term::Decided(_) => Ok(Info::leaf(true)),
             Term::Lam(telescope, body) => {
                 let inner = self.function(telescope, None, body, next)?;
                 Ok(Info {

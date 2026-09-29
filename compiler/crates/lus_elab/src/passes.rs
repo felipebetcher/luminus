@@ -402,6 +402,7 @@ fn children(store: &TermStore, term: &Term, todo: &mut Vec<TermId>) {
         | Term::Read(_)
         | Term::Write(..)
         | Term::Val(_)
+        | Term::Place(_)
         | Term::List(..)
         | Term::Repeat(..)
         | Term::Const(..) => {
@@ -454,12 +455,6 @@ fn children(store: &TermStore, term: &Term, todo: &mut Vec<TermId>) {
         Term::Decided(id) => {
             if let Some(data) = store.decided(id) {
                 todo.push(data.goal);
-            }
-        }
-        Term::Join(id) => {
-            if let Some(data) = store.join_data(id) {
-                todo.extend([data.record, data.ptr, data.state]);
-                terms(data.perms, todo);
             }
         }
     }
@@ -839,17 +834,6 @@ fn in_scope(
             under(scope, &parts, &[])
         }
         Term::Proj(base, _, _) => under(scope, &[base], &[]),
-        // A permission over a record is the permissions over its fields
-        // (`lang.md` 2.10), and all of them stand in the scope the `Join`
-        // stands in: it binds nothing.
-        Term::Join(id) => match store.join_data(id) {
-            Some(data) => {
-                let mut parts = vec![data.record, data.ptr, data.state];
-                parts.extend_from_slice(store.terms(data.perms));
-                under(scope, &parts, &[])
-            }
-            None => false,
-        },
         Term::Let(id) => match store.let_data(id) {
             Some(data) => {
                 under(scope, &[data.ty, data.value], &[])

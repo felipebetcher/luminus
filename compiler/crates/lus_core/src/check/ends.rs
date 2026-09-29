@@ -113,7 +113,7 @@ pub fn term_may_not_end_at(
             }
             in_place(store, info, place, next)
         }
-        Term::Lend(_, place) | Term::Read(place) | Term::Val(place) => {
+        Term::Lend(_, place) | Term::Read(place) | Term::Val(place) | Term::Place(place) => {
             in_place(store, info, place, next)
         }
         Term::Write(place, value) => {
@@ -183,9 +183,6 @@ pub fn term_may_not_end_at(
             in_terms(store, info, fields, next)
         }
         Term::Proj(base, _, _) => term_may_not_end_at(store, info, base, next),
-        // Memory is cells and their twins (`lang.md` 2.10): a permission put
-        // together from its fields is no term the checker takes.
-        Term::Join(_) => Err(CoreError::Malformed),
         Term::Match(id) => {
             let data = store.match_data(id).ok_or(CoreError::BadId)?;
             for part in [data.scrutinee, data.motive] {
@@ -297,7 +294,8 @@ pub fn runtime_may_not_end_at(
         | Term::Array(..)
         | Term::Ref(..)
         | Term::Mut(..)
-        | Term::Val(_) => Ok(None),
+        | Term::Val(_)
+        | Term::Place(_) => Ok(None),
         Term::Lam(_, body) => runtime_may_not_end_at(store, signature, info, body, next),
         Term::App(fun, args) => {
             if let Some(origin) = runtime_may_not_end_at(store, signature, info, fun, next)? {
@@ -336,7 +334,6 @@ pub fn runtime_may_not_end_at(
             Ok(None)
         }
         Term::Proj(base, _, _) => runtime_may_not_end_at(store, signature, info, base, next),
-        Term::Join(_) => Err(CoreError::Malformed),
         Term::Match(id) => {
             let data = store.match_data(id).ok_or(CoreError::BadId)?;
             if let Some(origin) =

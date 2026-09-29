@@ -41,9 +41,6 @@ define_id! {
     MatchId,
     /// A local function that may call itself.
     FixId,
-    /// The parts of a permission over a record in a cell, put together again
-    /// from the permissions over its fields (`lang.md` 2.10).
-    JoinId,
     /// The parts of a hole the checker decided (`lang.md` section 3).
     DecidedId,
     /// The evidence a decided hole rests on. It is filled in later; until

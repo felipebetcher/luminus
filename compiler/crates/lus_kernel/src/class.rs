@@ -372,8 +372,7 @@ impl Walk<'_, '_> {
             | ValueKind::Ctor(..)
             | ValueKind::Nat(_)
             | ValueKind::U64(_)
-            | ValueKind::Str(_)
-            | ValueKind::Join(_) => Err(self.refuse(Why::Malformed)),
+            | ValueKind::Str(_) => Err(self.refuse(Why::Malformed)),
         }
     }
 

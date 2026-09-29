@@ -1005,6 +1005,7 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.prelude", "cong", Builtin::Global(id)) => builtins.cong = Some(id),
         ("std.prelude", "cast", Builtin::Global(id)) => builtins.cast = Some(id),
         ("std.prelude", "Not", Builtin::Global(id)) => builtins.not = Some(id),
+        ("std.prelude", "Empty", Builtin::Type(id)) => builtins.empty = Some(id),
         ("std.prelude", "Lex", Builtin::Type(id)) => builtins.lex = Some(id),
         ("std.prelude", "NoSize", Builtin::Global(id)) => builtins.no_size = Some(id),
         // What the fuel the checker makes is built from (`lang.md` 2.8 and
@@ -1056,9 +1057,6 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.prelude", "replicate", Builtin::Global(id)) => builtins.replicate = Some(id),
         ("std.prelude", "set_nth", Builtin::Global(id)) => builtins.set_nth = Some(id),
         ("std.prelude", "length", Builtin::Global(id)) => builtins.length = Some(id),
-        ("std.memory", "CellPerm", Builtin::Global(id)) => builtins.cell_perm = Some(id),
-        ("std.memory", "CellState", Builtin::Type(id)) => builtins.cell_state = Some(id),
-        ("std.memory", "ArrayPerm", Builtin::Global(id)) => builtins.array_perm = Some(id),
         // The decision a split on an index is a `match` on, and the lemmas
         // the steps of the contents are (`lang.md` 3.1).
         ("std.prelude", "eq_nat", Builtin::Global(id)) => builtins.eq_nat = Some(id),

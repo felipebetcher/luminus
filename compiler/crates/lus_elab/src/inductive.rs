@@ -653,7 +653,7 @@ fn builtins(ctx: &mut Ctx, type_con: TypeConId, ctors: &[CtorInfo]) {
     let known = *ctx.cx().signature().builtins();
     let of_nat = known.nat == Some(type_con);
     let of_acc = known.acc_type == Some(type_con);
-    let of_cell = known.cell == Some(type_con) || known.cell_state == Some(type_con);
+    let of_cell = known.cell == Some(type_con);
     let of_list = known.list == Some(type_con);
     if !of_nat && !of_acc && !of_cell && !of_list {
         return;

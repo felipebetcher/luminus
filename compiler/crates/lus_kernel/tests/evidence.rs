@@ -63,12 +63,14 @@ fn arith() -> Arith {
     let refutation = fx.b.pi(&[proof], empty);
     let not_value = fx.b.lam(&[p], refutation);
     let not = fx.define("Not", not_ty, not_value, true);
+    let fx_empty = fx.empty;
     let builtins = fx.b.signature.builtins_mut();
     builtins.add = Some(add);
     builtins.sub = Some(sub);
     builtins.half = Some(half);
     builtins.nat_of_u64 = Some(nat_of_u64);
     builtins.not = Some(not);
+    builtins.empty = Some(fx_empty);
     Arith {
         fx,
         add,

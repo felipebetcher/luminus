@@ -377,15 +377,6 @@ impl Walker<'_, '_> {
                 let goal = store.decided(*id).ok_or(malformed)?.goal;
                 Ok(self.occurs_term(&Env::new(), 0, goal)? || self.occurs_spine(spine)?)
             }
-            ValueKind::Join(joined) => {
-                let parts = [&joined.record, &joined.ptr, &joined.state];
-                for part in parts {
-                    if self.occurs_value(part)? {
-                        return Ok(true);
-                    }
-                }
-                self.occurs_values(&joined.perms)
-            }
         }
     }
 

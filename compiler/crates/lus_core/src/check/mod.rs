@@ -9,7 +9,6 @@ pub mod closed;
 pub mod count;
 pub mod ends;
 pub mod erased;
-pub mod memory;
 pub mod nosize;
 pub mod positivity;
 pub mod recursion;

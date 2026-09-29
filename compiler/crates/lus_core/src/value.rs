@@ -67,26 +67,25 @@ pub enum Value {
     U64(u64),
     /// A string literal, by the id the store interned it under.
     Str(StrId),
-    /// The permission over a record in a cell, from the permissions over its
-    /// fields (`lang.md` 2.10). It is behind an `Rc`, so a clone of it is one
-    /// step whatever the record holds.
-    Join(Rc<Joined>),
     /// The array type `[T; n]`: the element type and the length.
     Array(Rc<(Value, Value)>),
     /// The type `ref T` or `mut T`: the type of the cell and the cell
     /// (`lang.md` 4.6).
     Lent(LendKind, Rc<(Value, PlaceValue)>),
+    /// A concrete place, where a term of the prelude's `Place` is expected.
+    Place(Rc<PlaceValue>),
 }
 
 /// A place whose parts are evaluated: what a `Place` of the store names under
 /// one environment.
 #[derive(Clone, Debug)]
 pub enum PlaceValue {
-    /// A local or a parameter: the position of its binder in the environment
-    /// it was read in, and the value the environment holds there. The twin
-    /// map finds a twin by the position; conversion and quoting read the
-    /// value.
-    Cell(Lvl, Value),
+    /// A local or a parameter, by the position of its binder in the
+    /// environment it was read in. A cell is its binder and never the value
+    /// the binder holds: `y = x` makes two cells that hold one value, so the
+    /// twin map, conversion and quoting all read the position (`lang.md`
+    /// 4.6).
+    Cell(Lvl),
     /// A variable of type `Place`, by its value.
     Abstract(Value),
     /// The cell a pointer in that place points to.
@@ -104,7 +103,7 @@ impl PlaceValue {
     /// index nothing decides finds no twin and the content stays stuck.
     pub fn same_cell(&self, other: &PlaceValue) -> bool {
         match (self, other) {
-            (PlaceValue::Cell(one, _), PlaceValue::Cell(two, _)) => one == two,
+            (PlaceValue::Cell(one), PlaceValue::Cell(two)) => one == two,
             (PlaceValue::Abstract(one), PlaceValue::Abstract(two)) => same_index(one, two),
             (PlaceValue::Val(one), PlaceValue::Val(two)) => one.same_cell(two),
             (PlaceValue::Proj(one, first, _), PlaceValue::Proj(two, second, _)) => {
@@ -119,16 +118,37 @@ impl PlaceValue {
 }
 
 impl PlaceValue {
-    /// Every value the place holds, from its binder outwards: the value of
-    /// its cell or its abstract place, then each index. A walk that looks for
-    /// a variable or a meta reads these.
+    /// True when `other` lies strictly under this place: it is reached from
+    /// it through `Val`, `Proj` or `Index`, however many steps.
+    pub fn is_under(&self, other: &PlaceValue) -> bool {
+        let mut current = other;
+        loop {
+            current = match current {
+                PlaceValue::Val(inner)
+                | PlaceValue::Proj(inner, ..)
+                | PlaceValue::Index(inner, _) => inner,
+                PlaceValue::Cell(_) | PlaceValue::Abstract(_) => return false,
+            };
+            if self.same_cell(current) {
+                return true;
+            }
+        }
+    }
+
+    /// Every value the place holds, from its binder outwards: the variable
+    /// of its cell or the value of its abstract place, then each index. A walk
+    /// that looks for a variable or a meta reads these.
     pub fn values(&self) -> Vec<Value> {
         let mut found = Vec::new();
         let mut current = self;
         let mut indices = Vec::new();
         loop {
             match current {
-                PlaceValue::Cell(_, value) | PlaceValue::Abstract(value) => {
+                PlaceValue::Cell(level) => {
+                    found.push(Value::var(*level));
+                    break;
+                }
+                PlaceValue::Abstract(value) => {
                     found.push(value.clone());
                     break;
                 }
@@ -188,34 +208,6 @@ pub enum MemoryHead {
     Write(PlaceValue, Value),
     /// `ref place` or `mut place`.
     Lend(LendKind, PlaceValue),
-}
-
-/// The parts of a permission over a record in a cell (`lang.md` 2.10).
-///
-/// A permission occupies nothing at runtime, so this value only ever stands
-/// in an erased position, and nothing of it reaches the backend.
-#[derive(Clone, Debug)]
-pub struct Joined {
-    /// The type of the record the cell holds.
-    pub record: Value,
-    /// The address of the cell.
-    pub ptr: Value,
-    /// The state the permission was in when its fields were taken apart.
-    pub state: Value,
-    /// The permission over each field that occupies a cell, by the number of
-    /// that field, in field order.
-    pub perms: Vec<(u32, Value)>,
-}
-
-impl Joined {
-    /// The permission over the field of that number, when the record holds a
-    /// cell for it.
-    pub fn perm(&self, field: u32) -> Option<&Value> {
-        self.perms
-            .iter()
-            .find(|(number, _)| *number == field)
-            .map(|(_, value)| value)
-    }
 }
 
 impl Value {
@@ -351,12 +343,22 @@ impl Env {
     /// bound to, or `None` when no binder of the environment is its twin.
     /// Every operation on a cell binds a new twin after it, so the innermost
     /// one is the content now (`lang.md` 2.10).
+    ///
+    /// A newer twin of a place the cell lies under ends the search with
+    /// `None`: writing a pointer, or an element of an array, changes what the
+    /// cells under it are, so a twin bound before that write says nothing
+    /// about them now.
     pub fn twin(&self, place: &PlaceValue) -> Option<&Value> {
         let mut current = self;
         loop {
             let node = current.0.as_deref()?;
-            if node.twin_of.as_ref().is_some_and(|of| of.same_cell(place)) {
-                return Some(&node.value);
+            if let Some(of) = node.twin_of.as_ref() {
+                if of.same_cell(place) {
+                    return Some(&node.value);
+                }
+                if of.is_under(place) {
+                    return None;
+                }
             }
             current = &node.rest;
         }

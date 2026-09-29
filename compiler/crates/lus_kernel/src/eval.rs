@@ -17,7 +17,7 @@ use lus_core::term::{Binder, FixKind, Term, Unfold, Written};
 use num_bigint::BigUint;
 
 use crate::level::Level;
-use crate::value::{Closure, Elim, Env, FIRST_PLACEHOLDER, Joined, Spine, Telescope};
+use crate::value::{Closure, Elim, Env, FIRST_PLACEHOLDER, Spine, Telescope};
 use crate::value::{Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
@@ -201,6 +201,7 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
         | Term::Read(_)
         | Term::Write(..)
         | Term::Val(_)
+        | Term::Place(_)
         | Term::List(..)
         | Term::Repeat(..) => return Err(kernel.refuse(at, Why::NotBuilt)),
         // A `const` is its value form: typing checked that the term computes
@@ -277,26 +278,6 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
         Term::U64(number) => Value::new(ValueKind::U64(number)),
         Term::Str(id) => Value::new(ValueKind::Str(id)),
         Term::Decided(id) => Value::new(ValueKind::Decided(id, Vec::new())),
-        Term::Join(id) => {
-            let Some(data) = store.join_data(id) else {
-                return Err(kernel.refuse(at, Why::Malformed));
-            };
-            let record = eval(kernel, env, data.record)?;
-            let ptr = eval(kernel, env, data.ptr)?;
-            let state = eval(kernel, env, data.state)?;
-            let mut perms = Vec::with_capacity(data.perms.len() as usize);
-            for &perm in store.terms(data.perms) {
-                perms.push(eval(kernel, env, perm)?);
-            }
-            let cells = store.numbers(data.cells).to_vec();
-            Value::new(ValueKind::Join(std::rc::Rc::new(Joined {
-                record,
-                ptr,
-                state,
-                perms,
-                cells,
-            })))
-        }
     };
     Ok(value)
 }
@@ -424,8 +405,7 @@ pub fn is_stateless_loop(kernel: &Kernel, id: FixId) -> bool {
 }
 
 /// The field `field` of `value`: of a tuple, of a constructor applied to its
-/// fields, or the permission over that field of a `Join`. On a stuck head the
-/// projection waits in its spine.
+/// fields. On a stuck head the projection waits in its spine.
 pub fn project(
     kernel: &mut Kernel,
     value: &Value,
@@ -440,11 +420,6 @@ pub fn project(
             }
             _ => None,
         },
-        ValueKind::Join(joined) => joined
-            .cells
-            .iter()
-            .position(|&cell| cell == field)
-            .and_then(|at| joined.perms.get(at).cloned()),
         _ => {
             return match push_elim(value, Elim::Proj(field)) {
                 Some(value) => Ok(value),
@@ -719,13 +694,6 @@ fn subst_kind(
             subst_spine(kernel, work, spine)?,
         ),
         ValueKind::Decided(id, spine) => ValueKind::Decided(*id, subst_spine(kernel, work, spine)?),
-        ValueKind::Join(joined) => ValueKind::Join(std::rc::Rc::new(Joined {
-            record: subst_value(kernel, work, &joined.record)?,
-            ptr: subst_value(kernel, work, &joined.ptr)?,
-            state: subst_value(kernel, work, &joined.state)?,
-            perms: subst_values(kernel, work, &joined.perms)?,
-            cells: joined.cells.clone(),
-        })),
     };
     Ok(Value::new(kind))
 }

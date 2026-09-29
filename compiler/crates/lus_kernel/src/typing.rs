@@ -8,13 +8,12 @@
 //!
 //! Typing does say what each position is, erased or runtime, and the context
 //! carries it down the walk: a type, the argument of an erased binder, the
-//! motive of a `match`, the goal of a hole and the parts of a `Join` that
-//! name the cell are erased (`lang.md` 1.3).
+//! motive of a `match` and the goal of a hole are erased (`lang.md` 1.3).
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use lus_core::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, JoinId, LetId, Lvl, MatchId};
+use lus_core::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, Lvl, MatchId};
 use lus_core::ids::{Origin, TelescopeId, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, FixKind, PiClass, Range, SortClass, Term, Unfold, Written};
@@ -37,8 +36,7 @@ pub struct Local {
 
 /// Whether a position is erased or runtime (`lang.md` 1.3). A type, the
 /// argument of an erased binder, the motive of a `match`, the goal of a hole
-/// and the parts of a `Join` that name the cell are erased; the rest is as
-/// the position around it is.
+/// are erased; the rest is as the position around it is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Position {
     /// What runs.
@@ -246,6 +244,7 @@ fn type_of_term(
         | Term::Read(_)
         | Term::Write(..)
         | Term::Val(_)
+        | Term::Place(_)
         | Term::List(..)
         | Term::Repeat(..) => Err(kernel.refuse(at, Why::NotBuilt)),
         Term::Const(written, form) => const_type(kernel, cx, written, form, at),
@@ -309,7 +308,6 @@ fn type_of_term(
             None => Err(kernel.refuse(at, Why::Malformed)),
         },
         Term::Decided(id) => decided_type(kernel, id, at),
-        Term::Join(id) => join_type(kernel, cx, id, at),
     }
 }
 
@@ -1198,26 +1196,6 @@ fn proj_type(
                 vec![Elim::App(vec![field_ty])],
             )))
         }
-        ValueKind::Global(id, spine) if Some(*id) == builtins.cell_perm => {
-            let [Elim::App(args)] = spine.as_slice() else {
-                return Err(kernel.refuse(at, Why::Malformed));
-            };
-            let [record, ptr, state, part] = args.as_slice() else {
-                return Err(kernel.refuse(at, Why::Malformed));
-            };
-            let field_ty = memory_field(kernel, cx, record, field, at)?;
-            let field_ptr = eval::project(kernel, ptr, field, at)?;
-            let field_state = field_state(kernel, state, &field_ty, field, at)?;
-            Ok(Value::new(ValueKind::Global(
-                *id,
-                vec![Elim::App(vec![
-                    field_ty,
-                    field_ptr,
-                    field_state,
-                    part.clone(),
-                ])],
-            )))
-        }
         _ => Err(kernel.refuse(at, Why::Malformed)),
     }
 }
@@ -1288,50 +1266,6 @@ fn memory_field(
     Ok(ty)
 }
 
-/// The state of one field of a cell whose state is `state`: `uninit` when the
-/// cell is, and `init` of what the field holds when the cell holds a record
-/// taken apart (`lang.md` 2.10). A state in no such form is `Why::Malformed`.
-fn field_state(
-    kernel: &mut Kernel,
-    state: &Value,
-    field_ty: &Value,
-    field: u32,
-    at: Origin,
-) -> Result<Value, Refusal> {
-    let builtins = *kernel.signature.builtins();
-    let state = whnf(kernel, state)?;
-    let ValueKind::Ctor(id, args) = state.kind() else {
-        return Err(kernel.refuse(at, Why::Malformed));
-    };
-    if Some(*id) == builtins.uninit {
-        return Ok(Value::new(ValueKind::Ctor(*id, vec![field_ty.clone()])));
-    }
-    if Some(*id) != builtins.init {
-        return Err(kernel.refuse(at, Why::Malformed));
-    }
-    let [_, stored] = args.as_slice() else {
-        return Err(kernel.refuse(at, Why::Malformed));
-    };
-    let stored = whnf(kernel, stored)?;
-    let held = match stored.kind() {
-        ValueKind::Tuple(values) => values.get(field as usize).cloned(),
-        ValueKind::Ctor(ctor, values) => match eval::ctor_shape(kernel, *ctor) {
-            Some((params, fields)) if values.len() == params + fields => {
-                values.get(params + field as usize).cloned()
-            }
-            _ => None,
-        },
-        _ => None,
-    };
-    match held {
-        Some(held) => Ok(Value::new(ValueKind::Ctor(
-            *id,
-            vec![field_ty.clone(), held],
-        ))),
-        None => Err(kernel.refuse(at, Why::Malformed)),
-    }
-}
-
 /// True when `term`, read under `depth` binders of its own, mentions one of
 /// the `count` variables just outside them. A term the store does not hold
 /// counts as mentioning them.
@@ -1378,6 +1312,7 @@ fn mentions_term(
         | Term::Read(_)
         | Term::Write(..)
         | Term::Val(_)
+        | Term::Place(_)
         | Term::List(..)
         | Term::Repeat(..) => {
             return Err(kernel.refuse_at(term, Why::NotBuilt));
@@ -1465,15 +1400,6 @@ fn mentions_term(
                         || mentions(kernel, data.body, count, deeper(len).saturating_add(1))?
                 }
             },
-        },
-        Term::Join(id) => match store.join_data(id) {
-            None => true,
-            Some(data) => {
-                mentions(kernel, data.record, count, depth)?
-                    || mentions(kernel, data.ptr, count, depth)?
-                    || mentions(kernel, data.state, count, depth)?
-                    || any(kernel, store.terms(data.perms), count, depth)?
-            }
         },
     };
     Ok(found)
@@ -1578,75 +1504,6 @@ fn decided_goal(kernel: &mut Kernel, id: DecidedId, at: Origin) -> Result<Value,
     };
     is_type(kernel, &Context::new().erased(), data.goal)?;
     eval(kernel, &Env::new(), data.goal)
-}
-
-/// A `Join`: the record is a type of a record, the address a `Ptr` of it, the
-/// state a `CellState` of it, and each permission one over its field, of one
-/// part for all. Its type is the permission over the record. Whether the
-/// cells are the right ones is checked by `size.rs`.
-fn join_type(kernel: &mut Kernel, cx: &Context, id: JoinId, at: Origin) -> Result<Value, Refusal> {
-    let store = kernel.store;
-    let builtins = *kernel.signature.builtins();
-    let Some(data) = store.join_data(id) else {
-        return Err(kernel.refuse(at, Why::Malformed));
-    };
-    let (Some(ptr), Some(cell_perm), Some(cell_state)) =
-        (builtins.ptr, builtins.cell_perm, builtins.cell_state)
-    else {
-        return Err(kernel.refuse(at, Why::Malformed));
-    };
-    let named = cx.erased();
-    is_type(kernel, &named, data.record)?;
-    let record = eval(kernel, cx.env(), data.record)?;
-    if size::cells(kernel, cx, &record, at)? != store.numbers(data.cells) {
-        return Err(kernel.refuse(at, Why::Cells));
-    }
-    let ptr_ty = Value::new(ValueKind::Global(
-        ptr,
-        vec![Elim::App(vec![record.clone()])],
-    ));
-    check(kernel, &named, data.ptr, &ptr_ty)?;
-    let address = eval(kernel, cx.env(), data.ptr)?;
-    let state_ty = Value::new(ValueKind::TypeCon(cell_state, vec![record.clone()]));
-    check(kernel, &named, data.state, &state_ty)?;
-
-    let perms = store.terms(data.perms);
-    let cells = store.numbers(data.cells);
-    if perms.len() != cells.len() {
-        return Err(kernel.refuse(at, Why::Malformed));
-    }
-    let mut part: Option<Value> = None;
-    for (&perm, &cell) in perms.iter().zip(cells) {
-        let perm_ty = type_of(kernel, cx, perm)?;
-        let perm_ty = whnf(kernel, &perm_ty)?;
-        let parts = match perm_ty.kind() {
-            ValueKind::Global(head, spine) if *head == cell_perm => match spine.as_slice() {
-                [Elim::App(args)] => match args.as_slice() {
-                    [ty, place, _, part] => Some((ty.clone(), place.clone(), part.clone())),
-                    _ => None,
-                },
-                _ => None,
-            },
-            _ => None,
-        };
-        let Some((field_ty, field_ptr, field_part)) = parts else {
-            return Err(kernel.refuse_at(perm, Why::Mismatch));
-        };
-        let wanted_ty = memory_field(kernel, cx, &record, cell, at)?;
-        let wanted_ptr = eval::project(kernel, &address, cell, at)?;
-        let depth = cx.depth();
-        kernel.cache.place = place(kernel, perm);
-        let mut fits = crate::conv::conv(kernel, depth, &field_ty, &wanted_ty)?
-            && crate::conv::conv(kernel, depth, &field_ptr, &wanted_ptr)?;
-        if let Some(part) = &part {
-            fits = fits && crate::conv::conv(kernel, depth, &field_part, part)?;
-        }
-        if !fits {
-            return Err(kernel.refuse_at(perm, Why::Mismatch));
-        }
-        part.get_or_insert(field_part);
-    }
-    size::type_of_join(kernel, cx, id, at)
 }
 
 // ---- the signature ----------------------------------------------------------

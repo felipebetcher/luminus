@@ -106,6 +106,10 @@ pub enum ClassFormula {
     /// `*` when the argument at this parameter is the region `static`, and
     /// `1` otherwise: the class of `Ptr` (`lang.md` 2.10).
     ByRegion(u32),
+    /// `*` when the argument at this parameter, a length, is the closed number
+    /// `0`, and the class of the inner formula otherwise: the class of `[T; n]`
+    /// (`lang.md` 2.10), which holds nothing when `n` is `0`.
+    NonEmpty(u32, Box<ClassFormula>),
 }
 
 /// Whether a type of class `class` is a member of a sort of class `sort`
@@ -276,15 +280,19 @@ fn fields_class(cx: &Cx, id: TypeConId, fixpoint: &mut Fixpoint) -> Result<Sym, 
 
 /// A class that may still wait on the arguments of the former being
 /// computed: the largest of `base`, of the classes of the arguments at
-/// `params`, of `Runs` of those at `runs`, and of `ByRegion` of those at
-/// `regions`. It is kept in a normal form, so that two equal classes compare
-/// equal and the fixed point sees when nothing moves.
+/// `params`, of `Runs` of those at `runs`, of `ByRegion` of those at
+/// `regions`, and of `NonEmpty` of the class in `arrays` at each length. It is
+/// kept in a normal form, so that two equal classes compare equal and the
+/// fixed point sees when nothing moves.
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Sym {
     base: Class4,
     params: BTreeSet<u32>,
     runs: BTreeSet<u32>,
     regions: BTreeSet<u32>,
+    /// The class of the elements of an array whose length is the parameter at
+    /// the key: `*` when that length is `0`, this class otherwise.
+    arrays: BTreeMap<u32, Sym>,
 }
 
 impl Sym {
@@ -298,7 +306,16 @@ impl Sym {
             params: BTreeSet::new(),
             runs: BTreeSet::new(),
             regions: BTreeSet::new(),
+            arrays: BTreeMap::new(),
         }
+    }
+
+    /// The class of `[T; n]` where `n` is the parameter at `length` and `elem`
+    /// is the class of `T`.
+    fn array(length: u32, elem: Sym) -> Sym {
+        let mut sym = Sym::zero();
+        sym.arrays.insert(length, elem);
+        sym
     }
 
     fn param(index: u32) -> Sym {
@@ -318,6 +335,15 @@ impl Sym {
         self.params.extend(other.params);
         self.runs.extend(other.runs);
         self.regions.extend(other.regions);
+        // Two arrays of one length are `*` at zero and the larger of their
+        // classes elsewhere.
+        for (length, elem) in other.arrays {
+            let joined = match self.arrays.remove(&length) {
+                Some(mine) => mine.join(elem),
+                None => elem,
+            };
+            self.arrays.insert(length, joined);
+        }
         self.normal()
     }
 
@@ -328,8 +354,8 @@ impl Sym {
         if self == Sym::zero() {
             return self;
         }
-        if self.base != Class4::Zero || !self.regions.is_empty() {
-            // `ByRegion` is never `0`.
+        if self.base != Class4::Zero || !self.regions.is_empty() || !self.arrays.is_empty() {
+            // `ByRegion` is never `0`, and an array is `*` at length `0`.
             return Sym::constant(Class4::Many);
         }
         let mut runs = self.runs;
@@ -339,6 +365,7 @@ impl Sym {
             params: BTreeSet::new(),
             runs,
             regions: BTreeSet::new(),
+            arrays: BTreeMap::new(),
         }
     }
 
@@ -378,6 +405,11 @@ impl Sym {
             self.regions
                 .iter()
                 .map(|&index| ClassFormula::ByRegion(index)),
+        );
+        parts.extend(
+            self.arrays
+                .iter()
+                .map(|(&length, elem)| ClassFormula::NonEmpty(length, Box::new(elem.formula()))),
         );
         if parts.len() > 1 {
             return ClassFormula::Max(parts);
@@ -466,11 +498,22 @@ impl<'a, 'f> Walk<'a, 'f> {
             | Value::Nat(_)
             | Value::U64(_)
             | Value::Str(_)
-            | Value::Join(_) => Ok(Sym::constant(Class4::One)),
+            | Value::Place(_) => Ok(Sym::constant(Class4::One)),
             // `[T; n]` is the class of `T`, and `*` when it holds nothing.
+            // Inside the computation of a former, a length that is one of its
+            // parameters is not known: the class waits on it, as it does on
+            // the class of `T`.
             Value::Array(parts) => {
                 let (elem, len) = &*parts;
-                match force_at(self.cx, len.clone(), next)? {
+                let len = force_at(self.cx, len.clone(), next)?;
+                if let Value::Rigid(Head::Var(level), spine) = &len
+                    && spine.is_empty()
+                    && let Some(index) = self.param_of(*level)
+                {
+                    let elem = self.class(elem.clone(), next)?;
+                    return Ok(Sym::array(index, elem));
+                }
+                match len {
                     Value::Nat(len) if len == BigUint::from(0u32) => {
                         Ok(Sym::constant(Class4::Many))
                     }
@@ -594,6 +637,25 @@ impl<'a, 'f> Walk<'a, 'f> {
                 Ok(found)
             }
             ClassFormula::Runs(inner) => Ok(self.instance(inner, args, next)?.runs()),
+            ClassFormula::NonEmpty(param, inner) => {
+                let Some(length) = args.get(*param as usize) else {
+                    return Ok(Sym::constant(Class4::One));
+                };
+                let length = force_at(self.cx, length.clone(), next)?;
+                if let Value::Rigid(Head::Var(level), spine) = &length
+                    && spine.is_empty()
+                    && let Some(index) = self.param_of(*level)
+                {
+                    let elem = self.instance(inner, args, next)?;
+                    return Ok(Sym::array(index, elem));
+                }
+                match length {
+                    Value::Nat(length) if length == BigUint::from(0u32) => {
+                        Ok(Sym::constant(Class4::Many))
+                    }
+                    _ => self.instance(inner, args, next),
+                }
+            }
             ClassFormula::ByRegion(param) => {
                 let Some(region) = args.get(*param as usize) else {
                     return Ok(Sym::constant(Class4::One));

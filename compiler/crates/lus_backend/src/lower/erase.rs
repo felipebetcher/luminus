@@ -797,7 +797,7 @@ pub fn runtime_position_check(cx: &Cx, scope: &Scope, term: TermId) -> Result<()
         | Term::TypeCon(_)
         | Term::TupleTy(..)
         | Term::Decided(_)
-        | Term::Join(_) => Err(internal(
+        | Term::Place(_) => Err(internal(
             origin,
             "a term with no runtime form in a runtime position",
         )),

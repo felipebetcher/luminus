@@ -48,7 +48,7 @@ use std::fmt;
 
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, apply_at, close_body, eval_at, force_at, force_at_with};
-use crate::eval::{OpenBinder, open_telescope};
+use crate::eval::{OpenBinder, bind_fields, ctor_binders, open_telescope};
 use crate::ids::{CtorId, FixId, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin, TelescopeId};
 use crate::level::LevelGraph;
 use crate::nat::{self, BigUint};
@@ -763,55 +763,6 @@ impl Conversion<'_> {
             {
                 self.list(at, (left, right), (left_args, right_args), Step::Argument)
             }
-            // Two permissions over one cell are the same permission when the
-            // permissions over the fields are (`lang.md` 2.10), and when they
-            // stand over the same cell: the record and the state the cell was
-            // opened in are part of the type, since a field with no cell keeps
-            // what the state holds for it, so two `Join`s that differ there
-            // are permissions over different records.
-            (Value::Join(left_join), Value::Join(right_join)) => {
-                if left_join.perms.len() != right_join.perms.len()
-                    || left_join
-                        .perms
-                        .iter()
-                        .zip(&right_join.perms)
-                        .any(|((had, _), (found, _))| had != found)
-                {
-                    return Ok(self.different(left, right));
-                }
-                let mut places = Places::default();
-                // The record and the state stand where `CellPerm(T, ptr,
-                // state, part)` writes them; the address is what the
-                // permission stands on.
-                let over = [
-                    (
-                        Step::Argument(0),
-                        left_join.record.clone(),
-                        right_join.record.clone(),
-                    ),
-                    (
-                        Step::Scrutinee,
-                        left_join.ptr.clone(),
-                        right_join.ptr.clone(),
-                    ),
-                    (
-                        Step::Argument(2),
-                        left_join.state.clone(),
-                        right_join.state.clone(),
-                    ),
-                ];
-                for (step, mine, theirs) in over {
-                    let answer = self.step(step, |run| run.values(at, &mine, &theirs))?;
-                    if let Some(settled) = places.add(answer) {
-                        return Ok(settled);
-                    }
-                }
-                let held: Vec<Value> = left_join.perms.iter().map(|(_, it)| it.clone()).collect();
-                let theirs: Vec<Value> =
-                    right_join.perms.iter().map(|(_, it)| it.clone()).collect();
-                let fields = self.list(at, (left, right), (&held, &theirs), Step::Field)?;
-                Ok(places.add(fields).unwrap_or_else(|| places.done()))
-            }
             (Value::Nat(left_number), Value::Nat(right_number)) => {
                 Ok(self.answer(left_number == right_number, left, right))
             }
@@ -854,6 +805,11 @@ impl Conversion<'_> {
                     run.places(at, (left, right), &left_parts.1, &right_parts.1)
                 })?;
                 Ok(places.add(cell).unwrap_or_else(|| places.done()))
+            }
+            // A concrete place is the cell it names, compared by structure
+            // like the place of a lend type.
+            (Value::Place(mine), Value::Place(theirs)) => {
+                self.places(at, (left, right), mine, theirs)
             }
             _ => Ok(self.different(left, right)),
         }
@@ -941,8 +897,12 @@ impl Conversion<'_> {
     ) -> Result<Conv, CoreError> {
         let at = at.deeper()?;
         match (left, right) {
-            (PlaceValue::Cell(_, mine), PlaceValue::Cell(_, theirs))
-            | (PlaceValue::Abstract(mine), PlaceValue::Abstract(theirs)) => {
+            // A cell is its binder: two cells that hold one value are two
+            // cells (`lang.md` 4.6).
+            (PlaceValue::Cell(mine), PlaceValue::Cell(theirs)) => {
+                Ok(self.answer(mine == theirs, here.0, here.1))
+            }
+            (PlaceValue::Abstract(mine), PlaceValue::Abstract(theirs)) => {
                 self.values(at, mine, theirs)
             }
             (PlaceValue::Val(mine), PlaceValue::Val(theirs)) => self.places(at, here, mine, theirs),
@@ -1221,15 +1181,32 @@ impl Conversion<'_> {
             }
             let bound = fields.saturating_add(hypotheses);
             let fresh = fresh_values(at.depth, bound);
+            let (own, proofs) = fresh.split_at((fields as usize).min(fresh.len()));
+            // A field the constructor declares as a twin is a twin here too,
+            // so the two bodies read the content of a cell as evaluation does.
+            let left_env = bind_fields(
+                self.cx,
+                left.1,
+                ctor_binders(self.cx, left_branch.ctor),
+                own,
+                at.rec,
+            )?;
+            let right_env = bind_fields(
+                self.cx,
+                right.1,
+                ctor_binders(self.cx, right_branch.ctor),
+                own,
+                at.rec,
+            )?;
             let left_body = eval_at(
                 self.cx,
-                &left.1.extend(fresh.iter().cloned()),
+                &left_env.extend(proofs.iter().cloned()),
                 left_branch.body,
                 at.rec,
             )?;
             let right_body = eval_at(
                 self.cx,
-                &right.1.extend(fresh.iter().cloned()),
+                &right_env.extend(proofs.iter().cloned()),
                 right_branch.body,
                 at.rec,
             )?;

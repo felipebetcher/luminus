@@ -88,9 +88,6 @@ pub enum ValueKind {
     /// A decided hole, with the eliminations waiting on it. Its goal is
     /// closed, so it needs no environment.
     Decided(DecidedId, Spine),
-    /// A permission over a record in a cell, put together from the
-    /// permissions over its fields (`lang.md` 2.10).
-    Join(Rc<Joined>),
 }
 
 /// The eliminations waiting on a stuck head, first one first.
@@ -172,21 +169,6 @@ impl Telescope {
             implicit_first: false,
         }
     }
-}
-
-/// The parts of a `Join` as values.
-#[derive(Debug)]
-pub struct Joined {
-    /// The type of the record the cell holds.
-    pub record: Value,
-    /// The address of the cell.
-    pub ptr: Value,
-    /// The state of the cell.
-    pub state: Value,
-    /// One permission for each field that occupies a cell, in field order.
-    pub perms: Vec<Value>,
-    /// The number of the field each permission stands for.
-    pub cells: Vec<u32>,
 }
 
 /// An environment: the value of each variable in scope, the last bound first.

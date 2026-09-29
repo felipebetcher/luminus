@@ -33,7 +33,7 @@ use crate::class::{self, Class4, class_of};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, close_body, eval_at, eval_place, force_at, open_telescope};
-use crate::eval::{place_value, project_at};
+use crate::eval::{global_value, place_value, project_at};
 use crate::ids::{Class, CtorId, GlobalId, Ix, Lvl, Origin, PlaceId, TelescopeId};
 use crate::ids::{TermId, TypeConId};
 use crate::index_unify::{Indices, unify_indices_at};
@@ -253,6 +253,14 @@ pub fn type_of_at(
         }
         Term::Write(place, value) => write_type(cx, levels, locals, place, value, next),
         Term::Val(pointer) => content_type(cx, levels, locals, pointer, next),
+        // A concrete place is a term of the prelude's `Place`, and it has to
+        // name a cell in scope. A variable of type `Place` is no cell, and is
+        // written as the variable (`lang.md` 4.6).
+        Term::Place(place) => {
+            held_type(cx, levels, locals, place, next)?.ok_or(CoreError::Malformed)?;
+            let place_type = cx.signature().builtins().place.ok_or(CoreError::BadId)?;
+            global_value(cx, place_type)
+        }
         Term::List(elem, items) => {
             let elem = type_value(cx, levels, locals, elem, next)?;
             for item in cx.store().terms(items).to_vec() {
@@ -338,9 +346,6 @@ pub fn type_of_at(
             let (_, ty) = field_type_at(cx, &value, &base_type, field, next)?;
             Ok(ty)
         }
-        // Memory is cells and their twins (`lang.md` 2.10): a permission put
-        // together from its fields is no term the checker takes.
-        Term::Join(_) => Err(CoreError::Malformed),
         Term::Match(id) => {
             let data = cx.store().match_data(id).ok_or(CoreError::BadId)?;
             let scrutinee_ty = type_of_at(cx, levels, locals, data.scrutinee, next)?;

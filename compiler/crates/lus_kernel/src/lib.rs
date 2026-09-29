@@ -77,9 +77,6 @@ pub enum Why {
     /// does not owe what it says, or a `NoSize` goal whose type has a size
     /// (3.3).
     Evidence,
-    /// The `cells` of a `Join` are not the fields that occupy a cell
-    /// (`lang.md` 2.10, 3.3).
-    Cells,
     /// The universe levels form a cycle through a strict step (`lang.md` 1.4).
     Universe,
     /// A type former is mentioned where it is not strictly positive, or a
@@ -148,7 +145,6 @@ impl fmt::Display for Why {
             Why::Coverage(_) => "the branches of a match are not exactly the constructors that fit",
             Why::Unproved => "a decided hole carries no evidence",
             Why::Evidence => "the evidence of a decided hole does not prove its goal",
-            Why::Cells => "the cells of a join are not the fields that occupy a cell",
             Why::Universe => "the universe levels form a cycle",
             Why::Positivity { .. } => "a type is mentioned where it is not strictly positive",
             Why::Recursion => "a recursive call or a loop call breaks the rules of recursion",
@@ -546,7 +542,6 @@ mod tests {
             Why::Coverage(CtorId::new(0)),
             Why::Unproved,
             Why::Evidence,
-            Why::Cells,
             Why::Universe,
             Why::Positivity {
                 ctor: CtorId::new(0),
@@ -577,7 +572,6 @@ mod tests {
                 | Why::Coverage(_)
                 | Why::Unproved
                 | Why::Evidence
-                | Why::Cells
                 | Why::Universe
                 | Why::Positivity { .. }
                 | Why::Recursion
@@ -592,7 +586,7 @@ mod tests {
                 | Why::Const => 1,
             };
         }
-        assert_eq!(counted, 24);
+        assert_eq!(counted, 23);
         all
     }
 

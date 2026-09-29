@@ -2261,3 +2261,64 @@ fn the_match_on_a_value_that_holds_a_twin_has_the_type_of_its_motive() {
     let found = ok(type_of(&mut cx, &mut levels, &mut locals, term));
     assert!(matches!(found, Value::TypeCon(..)));
 }
+
+// ---- concrete places ----------------------------------------------------------
+
+/// Under [a, x, p] where `a: Place`, `x: u64` and `p: Ptr(u64, heap, whole,
+/// a)`: the context to type place terms in, and the terms `build` made.
+fn place_scope(
+    build: impl FnOnce(&mut Memory) -> Vec<TermId>,
+) -> (Cx, LevelGraph, Locals, Vec<TermId>) {
+    let mut m = Memory::new();
+    let alloc = m.b.var(1);
+    let ptr = m.ptr_of(m.u64_ty, m.heap, alloc);
+    let terms = build(&mut m);
+    let levels = m.b.level_graph();
+    let cx = m.b.take_cx();
+    let mut locals = Locals::new();
+    let place_ty = ok(eval(&cx, &locals.env().clone(), m.place_ty));
+    locals.push_bound(place_ty);
+    let u64_ty = ok(eval(&cx, &locals.env().clone(), m.u64_ty));
+    locals.push_bound(u64_ty);
+    let ptr_ty = ok(eval(&cx, &locals.env().clone(), ptr));
+    locals.push_bound(ptr_ty);
+    (cx, levels, locals, terms)
+}
+
+#[test]
+fn a_concrete_place_that_names_a_cell_in_scope_is_a_term_of_place() {
+    let (mut cx, mut levels, mut locals, terms) = place_scope(|m| {
+        let x = m.b.cell(1);
+        let p = m.b.cell(0);
+        let pointee = m.b.val_place(p);
+        vec![m.b.place_term(x), m.b.place_term(pointee)]
+    });
+    for term in terms {
+        let found = ok(type_of(&mut cx, &mut levels, &mut locals, term));
+        let place = cx.signature().builtins().place;
+        assert!(
+            matches!(found, Value::Rigid(Head::Global(id), _) if Some(id) == place),
+            "a place is a term of `Place`"
+        );
+    }
+}
+
+#[test]
+fn a_concrete_place_that_names_no_cell_is_refused() {
+    // `x` holds no pointer, so it has no `val`; a variable of type `Place`
+    // is no cell; and a variable past the scope is not in it.
+    let (mut cx, mut levels, mut locals, terms) = place_scope(|m| {
+        let x = m.b.cell(1);
+        let no_pointee = m.b.val_place(x);
+        let a = m.b.abstract_place(2);
+        let far = m.b.cell(9);
+        vec![
+            m.b.place_term(no_pointee),
+            m.b.place_term(a),
+            m.b.place_term(far),
+        ]
+    });
+    for term in terms {
+        assert!(type_of(&mut cx, &mut levels, &mut locals, term).is_err());
+    }
+}

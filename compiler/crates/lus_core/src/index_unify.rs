@@ -401,24 +401,10 @@ pub(crate) fn occurs(
             let fresh = fresh_variables(cx, &closure, depth)?;
             in_closure(cx, level, depth, &closure, &fresh, next)
         }
-        // A permission over a record is no constructor: nothing reads a field
-        // back out of it, so an occurrence in it is an occurrence elsewhere.
-        Value::Join(joined) => {
-            let parts = [
-                joined.record.clone(),
-                joined.ptr.clone(),
-                joined.state.clone(),
-            ];
-            let mut answer = in_values(cx, level, depth, &parts, false, next)?;
-            for (_, perm) in &joined.perms {
-                answer = answer.and(occurs(cx, level, depth, perm, false, next)?);
-            }
-            Ok(answer)
-        }
         Value::Sort(..) | Value::Nat(_) | Value::U64(_) | Value::Str(_) => Ok(Occurs::Absent),
         // Not built for the memory terms yet: an occurrence there is taken
         // to be an occurrence elsewhere, which only keeps an index unsolved.
-        Value::Array(_) | Value::Lent(..) | Value::Rigid(Head::Memory(_), _) => {
+        Value::Array(_) | Value::Lent(..) | Value::Place(_) | Value::Rigid(Head::Memory(_), _) => {
             Ok(Occurs::Elsewhere)
         }
     }

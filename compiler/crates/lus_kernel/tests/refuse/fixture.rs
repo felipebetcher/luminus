@@ -19,7 +19,7 @@ use lus_core::signature::GlobalKind;
 use lus_core::store::Evidence;
 use lus_core::term::Written;
 use lus_core::term::{
-    Binder, DecidedData, FixKind, JoinData, LetData, MatchData, Range, SortClass, Term, Unfold,
+    Binder, DecidedData, FixKind, LetData, MatchData, Range, SortClass, Term, Unfold,
 };
 use lus_core::testing::Builder;
 use lus_kernel::class::erased_by_type;
@@ -69,12 +69,6 @@ pub struct Fx {
     pub u64: GlobalId,
     /// `Ptr`, a declared former in the backend's table.
     pub ptr: GlobalId,
-    /// `uninit` of `CellState(T)`.
-    pub uninit: CtorId,
-    /// `whole` of `Fraction`.
-    pub whole: CtorId,
-    /// `CellPerm(T, ptr, state, part)`, a declared `1 Type`.
-    pub cell_perm: GlobalId,
     /// `Acc(T, less, x)`, the fuel of a `decreases` (`lang.md` 2.8).
     pub acc_type: TypeConId,
     /// `acc(below)`, its one constructor.
@@ -277,14 +271,14 @@ impl Fx {
         order.push(ptr);
         erased.push(false);
 
-        // CellState = type (T: Type) { uninit; init(value: T); };
+        // Cell = type (T: Type) { Uninit; Init(value: T); };
         let sort = b.sort();
         let t = b.erased("T", sort);
-        let cell_state = b.declare_type("CellState", &[t], &[]);
-        let uninit = b.declare_ctor(cell_state, "uninit", &[], &[]);
+        let cell = b.declare_type("Cell", &[t], &[]);
+        let uninit = b.declare_ctor(cell, "Uninit", &[], &[]);
         let t_in_value = b.var(0);
         let value = b.erased("value", t_in_value);
-        let init = b.declare_ctor(cell_state, "init", &[value], &[]);
+        let init = b.declare_ctor(cell, "Init", &[value], &[]);
 
         // Acc = type Acc(T: Type, less: function (small: T, big: T) -> 0 Type,
         //     x: T) {
@@ -323,30 +317,6 @@ impl Fx {
         let below = b.erased("below", below_ty);
         let acc = b.declare_ctor(acc_type, "acc", &[below], &[]);
 
-        // Fraction = type { whole; };
-        let fraction = b.declare_type("Fraction", &[], &[]);
-        let whole = b.declare_ctor(fraction, "whole", &[], &[]);
-
-        // extern CellPerm: function (T: Type, ptr: Ptr(T), state: CellState(T),
-        //     part: Fraction) -> 1 Type;
-        let sort = b.sort();
-        let t = b.erased("T", sort);
-        let ptr_head = b.global(ptr);
-        let t_in_ptr = b.var(0);
-        let ptr_of_t = b.app(ptr_head, &[t_in_ptr]);
-        let ptr_binder = b.erased("ptr", ptr_of_t);
-        let state_head = b.type_con(cell_state);
-        let t_in_state = b.var(1);
-        let state_of_t = b.app(state_head, &[t_in_state]);
-        let state = b.erased("state", state_of_t);
-        let fraction_ty = b.type_con(fraction);
-        let part = b.erased("part", fraction_ty);
-        let sort = b.sort_of(SortClass::One);
-        let cell_perm_ty = b.pi(&[t, ptr_binder, state, part], sort);
-        let cell_perm = b.declare("CellPerm", cell_perm_ty);
-        order.push(cell_perm);
-        erased.push(false);
-
         let builtins = b.signature.builtins_mut();
         builtins.nat = Some(nat);
         builtins.zero = Some(zero);
@@ -358,10 +328,8 @@ impl Fx {
         builtins.no_size = Some(no_size);
         builtins.u64_type = Some(u64);
         builtins.ptr = Some(ptr);
-        builtins.cell_state = Some(cell_state);
         builtins.uninit = Some(uninit);
         builtins.init = Some(init);
-        builtins.cell_perm = Some(cell_perm);
         builtins.acc_type = Some(acc_type);
         builtins.acc = Some(acc);
         builtins.unit = Some(unit_ty);
@@ -384,9 +352,6 @@ impl Fx {
             token,
             u64,
             ptr,
-            uninit,
-            whole,
-            cell_perm,
             acc_type,
             acc,
             order,
@@ -526,17 +491,6 @@ impl Fx {
         self.call(self.ptr, &[t])
     }
 
-    /// `uninit`, as the state of a cell that holds a `t`.
-    pub fn uninit_of(&mut self, t: TermId) -> TermId {
-        self.ctor_app(self.uninit, &[t])
-    }
-
-    /// `CellPerm(t, ptr, state, whole)`.
-    pub fn whole_perm(&mut self, t: TermId, ptr: TermId, state: TermId) -> TermId {
-        let whole = self.b.ctor(self.whole);
-        self.call(self.cell_perm, &[t, ptr, state, whole])
-    }
-
     /// A binder with nothing written at the head of its type: it has the
     /// class of its type.
     pub fn many(&mut self, name: &str, ty: TermId) -> Binder {
@@ -610,28 +564,6 @@ impl Fx {
             certificate,
         });
         self.b.add(Term::Decided(id))
-    }
-
-    /// The permission over a record in a cell, put together from the
-    /// permissions over its fields.
-    pub fn join(
-        &mut self,
-        record: TermId,
-        ptr: TermId,
-        state: TermId,
-        perms: &[TermId],
-        cells: &[u32],
-    ) -> TermId {
-        let perms = self.b.store.add_terms(perms);
-        let cells = self.b.store.add_numbers(cells);
-        let id = self.b.store.add_join(JoinData {
-            record,
-            ptr,
-            state,
-            perms,
-            cells,
-        });
-        self.b.add(Term::Join(id))
     }
 
     // ---- the answers of the checker ----------------------------------------
@@ -837,6 +769,7 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
         | Term::Read(_)
         | Term::Write(..)
         | Term::Val(_)
+        | Term::Place(_)
         | Term::List(..)
         | Term::Repeat(..)
         | Term::Const(..) => panic!("no fixture shifts a memory term or a const yet"),
@@ -916,16 +849,6 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
             data.result = shift_from(b, data.result, by, cutoff + len);
             data.body = shift_from(b, data.body, by, cutoff + len + 1);
             Term::Fix(b.store.add_fix(data))
-        }
-        Term::Join(id) => {
-            let Some(mut data) = b.store.join_data(id) else {
-                panic!("the store does not hold that join");
-            };
-            data.record = shift_from(b, data.record, by, cutoff);
-            data.ptr = shift_from(b, data.ptr, by, cutoff);
-            data.state = shift_from(b, data.state, by, cutoff);
-            data.perms = shift_list(b, data.perms, by, cutoff);
-            Term::Join(b.store.add_join(data))
         }
     };
     b.add_at(made, origin)

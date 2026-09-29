@@ -15,7 +15,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::ids::{CtorId, DecidedId, FixId, GlobalId, JoinId, Lvl, Mark, MatchId, MetaId, Name};
+use crate::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, Mark, MatchId, MetaId, Name};
 use crate::ids::{Ix, PlaceId, TelescopeId, TermId};
 use crate::meta::MetaStore;
 use crate::nat::{self, BigUint};
@@ -23,7 +23,7 @@ use crate::signature::Signature;
 use crate::store::TermStore;
 use crate::term::Written;
 use crate::term::{BranchData, FixKind, LendKind, MatchData, Place, Range, Role, Term, Unfold};
-use crate::value::{Args, Closure, Elim, Env, Head, Joined, Lazy, MemoryHead, PlaceValue, Spine};
+use crate::value::{Args, Closure, Elim, Env, Head, Lazy, MemoryHead, PlaceValue, Spine};
 use crate::value::{UnfoldHead, Value};
 
 /// A variable that a `match` gave a definition.
@@ -332,13 +332,13 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
         // A decided hole has nothing to compute: it is a rigid head with no
         // spine, and a `match` on it is stuck.
         Term::Decided(id) => Ok(Value::Rigid(Head::Decided(id), Spine::new())),
-        Term::Join(id) => join_value(cx, env, id, next),
         Term::Array(elem, len) => Ok(Value::Array(Rc::new((
             eval_at(cx, env, elem, next)?,
             eval_at(cx, env, len, next)?,
         )))),
         Term::Ref(ty, place) => lent_value(cx, env, LendKind::Ref, ty, place, next),
         Term::Mut(ty, place) => lent_value(cx, env, LendKind::Mut, ty, place, next),
+        Term::Place(place) => Ok(Value::Place(Rc::new(eval_place(cx, env, place, next)?))),
         Term::Val(pointer) => {
             let pointer = Rc::new(eval_place(cx, env, pointer, next)?);
             let place = PlaceValue::Val(Rc::clone(&pointer));
@@ -433,9 +433,10 @@ pub fn eval_place(cx: &Cx, env: &Env, id: PlaceId, depth: u32) -> Result<PlaceVa
     place_value(cx, env, place, depth)
 }
 
-/// A place with its variables and its indices evaluated. A cell keeps the
-/// position of its binder, which the twin map compares, and the value
-/// there, which conversion compares.
+/// A place with its variables and its indices evaluated. A cell is the
+/// position of its binder and nothing else: the value the binder holds is
+/// not part of the cell (`lang.md` 4.6). An abstract place whose variable
+/// stands for a concrete place is that place.
 pub fn place_value(cx: &Cx, env: &Env, place: Place, depth: u32) -> Result<PlaceValue, CoreError> {
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
@@ -443,12 +444,14 @@ pub fn place_value(cx: &Cx, env: &Env, place: Place, depth: u32) -> Result<Place
     let next = depth.saturating_add(1);
     Ok(match place {
         Place::Cell(ix) => {
-            let value = env.lookup(ix).cloned().ok_or(CoreError::BadId)?;
-            PlaceValue::Cell(slot(env, ix), value)
+            // The index must reach a binder of the environment.
+            env.lookup(ix).ok_or(CoreError::BadId)?;
+            PlaceValue::Cell(slot(env, ix))
         }
-        Place::Abstract(ix) => {
-            PlaceValue::Abstract(env.lookup(ix).cloned().ok_or(CoreError::BadId)?)
-        }
+        Place::Abstract(ix) => match env.lookup(ix).ok_or(CoreError::BadId)? {
+            Value::Place(concrete) => PlaceValue::clone(concrete),
+            value => PlaceValue::Abstract(value.clone()),
+        },
         Place::Val(inner) => PlaceValue::Val(Rc::new(eval_place(cx, env, inner, next)?)),
         Place::Proj(inner, field, name) => {
             PlaceValue::Proj(Rc::new(eval_place(cx, env, inner, next)?), field, name)
@@ -522,6 +525,10 @@ fn full_content(
     })
 }
 
+/// How many `Cons` cells an erased read walks before it gives up and stays
+/// stuck.
+const MAX_WALK: u32 = 1 << 20;
+
 /// The item at `index` of a `List` value, walking its `Cons` cells, or `None`
 /// when the list is not known that far.
 fn nth_item(cx: &Cx, list: Value, index: &BigUint, depth: u32) -> Result<Option<Value>, CoreError> {
@@ -530,13 +537,16 @@ fn nth_item(cx: &Cx, list: Value, index: &BigUint, depth: u32) -> Result<Option<
     let one = BigUint::from(1u32);
     let mut current = list;
     let mut left = index.clone();
-    let mut step = depth;
+    let mut walked: u32 = 0;
     loop {
-        if step >= MAX_DEPTH {
-            return Err(CoreError::TooDeep);
+        // The walk is a loop and not a recursion, so its length is no depth:
+        // a read far into a list is a value. A list that is not known within
+        // the budget is stuck, which is what a read of it is in a proof.
+        if walked >= MAX_WALK {
+            return Ok(None);
         }
-        step = step.saturating_add(1);
-        let forced = force_at(cx, current, step)?;
+        walked = walked.saturating_add(1);
+        let forced = force_at(cx, current, depth)?;
         let Value::Ctor(id, args) = &forced else {
             return Ok(None);
         };
@@ -583,27 +593,6 @@ fn eval_list(cx: &Cx, env: &Env, terms: Vec<TermId>, depth: u32) -> Result<Args,
         values.push(eval_at(cx, env, term, depth)?);
     }
     Ok(Args::from(values))
-}
-
-/// A permission over a record in a cell: every part evaluated, with the
-/// number of the field each permission stands for (`lang.md` 2.10).
-fn join_value(cx: &Cx, env: &Env, id: JoinId, depth: u32) -> Result<Value, CoreError> {
-    let data = cx.store.join_data(id).ok_or(CoreError::BadId)?;
-    let terms = cx.store.terms(data.perms).to_vec();
-    let cells = cx.store.numbers(data.cells).to_vec();
-    if terms.len() != cells.len() {
-        return Err(CoreError::Malformed);
-    }
-    let mut perms = Vec::with_capacity(terms.len());
-    for (term, number) in terms.into_iter().zip(cells) {
-        perms.push((number, eval_at(cx, env, term, depth)?));
-    }
-    Ok(Value::Join(Rc::new(Joined {
-        record: eval_at(cx, env, data.record, depth)?,
-        ptr: eval_at(cx, env, data.ptr, depth)?,
-        state: eval_at(cx, env, data.state, depth)?,
-        perms,
-    })))
 }
 
 /// A shared run of no values.
@@ -1292,9 +1281,6 @@ pub fn project_at(
     }
     match value {
         Value::Tuple(_, fields) => at(&fields, field as usize),
-        // A field of a permission over a record is the permission over that
-        // field, which the `Join` holds (`lang.md` 2.10).
-        Value::Join(joined) => joined.perm(field).cloned().ok_or(CoreError::Malformed),
         Value::Ctor(id, args) => {
             // The parameters of the type come before the fields.
             let (params, _) = ctor_arity(cx, id)?;
@@ -1373,7 +1359,8 @@ pub fn match_value(
                 return Err(CoreError::Malformed);
             }
             let bound: Vec<Value> = args.iter().skip(params).cloned().collect();
-            take_branch(cx, &data, Some(ctor), bound, &env, next)
+            let binders = cx.signature.ctor(ctor).map(|decl| decl.fields);
+            take_branch(cx, &data, Some(ctor), bound, binders, &env, next)
         }
         // A closed number is `zero` or `succ` of the number before it.
         Value::Nat(value) => {
@@ -1383,7 +1370,7 @@ pub fn match_value(
                 Some(before) => (builtins.succ, vec![Value::Nat(before)]),
             };
             match ctor {
-                Some(ctor) => take_branch(cx, &data, Some(ctor), fields, &env, next),
+                Some(ctor) => take_branch(cx, &data, Some(ctor), fields, None, &env, next),
                 // With no `zero` and `succ` nothing says which branch of a
                 // number is which, but a catch-all takes them all.
                 None => match data.default {
@@ -1393,7 +1380,10 @@ pub fn match_value(
             }
         }
         // A tuple has one branch, which binds every field.
-        Value::Tuple(_, fields) => take_branch(cx, &data, None, fields.to_vec(), &env, next),
+        Value::Tuple(ty, fields) => {
+            let binders = tuple_binders(cx, &ty, next);
+            take_branch(cx, &data, None, fields.to_vec(), binders, &env, next)
+        }
         Value::Rigid(head, mut spine) => {
             spine.push(Elim::Match(id, env));
             Ok(Value::Rigid(head, spine))
@@ -1424,6 +1414,7 @@ fn take_branch(
     data: &MatchData,
     ctor: Option<CtorId>,
     fields: Vec<Value>,
+    binders: Option<TelescopeId>,
     env: &Env,
     depth: u32,
 ) -> Result<Value, CoreError> {
@@ -1432,7 +1423,7 @@ fn take_branch(
         // The body stands under the fields and then the hypotheses of its
         // branch (`lang.md` 2.6).
         Some(branch) => {
-            let env = env.extend(fields);
+            let env = bind_fields(cx, env, binders, &fields, depth)?;
             let env = branch_proofs(cx, &env, branch.hypotheses, depth)?;
             eval_at(cx, &env, branch.body, depth)
         }
@@ -1444,6 +1435,74 @@ fn take_branch(
             None => Err(CoreError::Malformed),
         },
     }
+}
+
+/// The binders a tuple's fields were declared with, read off the type the
+/// tuple carries. A type that does not evaluate to a tuple type says nothing
+/// of twins, and the fields are then plain values.
+fn tuple_binders(cx: &Cx, ty: &Lazy<Value>, depth: u32) -> Option<TelescopeId> {
+    let ty = ty.get(cx, depth).ok()?;
+    match force_at(cx, ty, depth).ok()? {
+        Value::TupleTy(closure, _) => Some(closure.telescope),
+        _ => None,
+    }
+}
+
+/// The binders a branch of this constructor binds its fields with, or none
+/// for the branch of a tuple, whose type a stuck `match` does not have.
+pub(crate) fn ctor_binders(cx: &Cx, ctor: Option<CtorId>) -> Option<TelescopeId> {
+    cx.signature.ctor(ctor?).map(|decl| decl.fields)
+}
+
+/// `env` with the fields of a branch pushed, each a twin of its place when its
+/// binder in the declaration is one, so that a field bound by a pattern is
+/// what it is bound as by a call (`lang.md` 2.10). A place is read under the
+/// fields before its own; one that reaches past them names a variable of the
+/// declaration's scope, which the branch does not have, and its field is
+/// then a plain value.
+pub(crate) fn bind_fields(
+    cx: &Cx,
+    env: &Env,
+    binders: Option<TelescopeId>,
+    fields: &[Value],
+    depth: u32,
+) -> Result<Env, CoreError> {
+    let declared = match binders {
+        Some(telescope) => cx.store.telescope(telescope).ok_or(CoreError::BadId)?,
+        None => &[],
+    };
+    if declared.iter().all(|binder| binder.twin_of.is_none()) {
+        return Ok(env.extend(fields.iter().cloned()));
+    }
+    let mut inner = env.clone();
+    for (position, value) in fields.iter().enumerate() {
+        let twin_of = declared
+            .get(position)
+            .and_then(|binder| binder.twin_of)
+            .filter(|place| place_reaches_within(cx, *place, position));
+        inner = bind(cx, &inner, value.clone(), twin_of, depth)?;
+    }
+    Ok(inner)
+}
+
+/// True when the variable at the root of the place is one of the last
+/// `within` binders.
+fn place_reaches_within(cx: &Cx, place: Place, within: usize) -> bool {
+    let mut current = place;
+    // A place is a finite path in the store; the bound stops a malformed one
+    // that loops back on itself.
+    for _ in 0..MAX_DEPTH {
+        match current {
+            Place::Cell(ix) | Place::Abstract(ix) => return (ix.0 as usize) < within,
+            Place::Val(inner) | Place::Proj(inner, ..) | Place::Index(inner, _) => {
+                match cx.store.place(inner) {
+                    Some(next) => current = next,
+                    None => return false,
+                }
+            }
+        }
+    }
+    false
 }
 
 /// `env`, the environment of a `match` with the fields of the branch taken

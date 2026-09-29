@@ -799,6 +799,7 @@ fn collect_metas(cx: &Cx, term: TermId, rec: u32, found: &mut Vec<MetaId>) {
         | Term::Read(_)
         | Term::Write(..)
         | Term::Val(_)
+        | Term::Place(_)
         | Term::List(..)
         | Term::Repeat(..)
         | Term::Const(..) => {
@@ -839,16 +840,6 @@ fn collect_metas(cx: &Cx, term: TermId, rec: u32, found: &mut Vec<MetaId>) {
             collect_in_terms(cx, cx.store().terms(fields), next, found);
         }
         Term::Proj(base, _, _) => collect_metas(cx, base, next, found),
-        // Every part of a permission over a record is part of the term, so an
-        // unknown left in one of them is one the equation still waits on.
-        Term::Join(id) => {
-            if let Some(data) = cx.store().join_data(id) {
-                for part in [data.record, data.ptr, data.state] {
-                    collect_metas(cx, part, next, found);
-                }
-                collect_in_terms(cx, cx.store().terms(data.perms), next, found);
-            }
-        }
         // The goal of a decided hole is part of the term it stands for, so an
         // unknown left in the goal is one the equation still waits on.
         Term::Decided(id) => {
