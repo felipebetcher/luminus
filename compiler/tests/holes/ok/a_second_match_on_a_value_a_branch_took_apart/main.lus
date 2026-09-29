@@ -1,0 +1,24 @@
+// In the branch of the first `match`, `v` is `.VCons(h, t)` in the whole
+// context (lang.md 2.6). The second `match` on `v` takes apart that value and
+// binds new names for its fields: `v` is still `.VCons(h, t)` there, and the
+// hypothesis of the branch equates it with `.VCons(g, u)`. The hole reads the
+// length of `v` before any `match` takes it apart (lang.md 3.1).
+
+Vect = type (n: Nat) {
+    VNil: Self(.Zero),
+    VCons(k: Nat, head: Nat, tail: Self(k)): Self(.Succ(k)),
+};
+
+again = function (n: Nat, v: Vect(.Succ(n))) -> Nat {
+    long: Lt(n, .Succ(n)) = _;
+    match v {
+        .VCons(h, t) {
+            match v {
+                .VCons(g, u) {
+                    same: Eq(v, .VCons(h, t)) = .Refl;
+                    g
+                }
+            }
+        }
+    }
+};

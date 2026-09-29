@@ -392,12 +392,16 @@ fn ctor_branch(
         let ty = eval(kernel, &env.extend(before), binder.ty)?;
         let ty = eval::substitute(kernel, &ty, &map)?;
         let lvl = Lvl(depth.0.saturating_add(count(at_field)));
+        let solved = map.contains_key(&lvl);
         let local = Local {
             ty,
             definition: map.get(&lvl).cloned(),
         };
         // A pattern on a closed value binds closed names (`lang.md` 2.15).
         inner = inner.push_as(local, Closedness::As(data.scrutinee, depth));
+        if solved {
+            inner = inner.with_refined([lvl]);
+        }
     }
     let owed: Vec<Owed> = if stuck {
         // A hypothesis equates two values of one type, so the list stops
@@ -617,9 +621,10 @@ fn learned(kernel: &mut Kernel, body: TermId, depth: Lvl, map: &BTreeMap<Lvl, Va
 }
 
 /// Adds to `map` the definition of the scrutinee as `taken`, when the
-/// scrutinee is a local of the context: a variable, or the binding with no
-/// name that a scrutinee which is not a name becomes (`lang.md` 2.6). Each
-/// branch refines it to the constructor it takes.
+/// scrutinee is a local of the context that no enclosing branch defined: a
+/// variable, or a binding, such as the one with no name that a scrutinee
+/// which is not a name becomes (`lang.md` 2.6). Each branch refines it to the
+/// constructor it takes.
 fn define_scrutinee(
     kernel: &mut Kernel,
     cx: &Context,
@@ -632,6 +637,14 @@ fn define_scrutinee(
         Some(Term::Var(ix)) => Lvl::of_index(cx.depth(), ix),
         _ => None,
     };
+    // A local an enclosing branch defined stands for that value in the whole
+    // context, so a second `match` on it defines nothing: the hypothesis of
+    // the branch speaks of the value it had (`lang.md` 2.6). Defining it
+    // again would make it one value in the terms read after and another in
+    // the types read before.
+    if named.is_some_and(|lvl| cx.refined(lvl)) {
+        return Ok(());
+    }
     let bare = match scrutinee.kind() {
         ValueKind::Var(lvl, spine) if spine.is_empty() => Some(*lvl),
         _ => None,
@@ -673,7 +686,12 @@ fn refine(
         };
         refined = refined.push(Local { ty, definition });
     }
-    Ok(refined.closedness_of(cx))
+    // What an enclosing branch defined stays defined, and what this one
+    // defines joins it.
+    let defined = (0..depth.0)
+        .map(Lvl)
+        .filter(|lvl| cx.refined(*lvl) || map.contains_key(lvl));
+    Ok(refined.closedness_of(cx).with_refined(defined))
 }
 
 // ---- the unification ------------------------------------------------------------

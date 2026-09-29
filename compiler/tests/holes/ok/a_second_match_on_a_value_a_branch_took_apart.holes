@@ -1,0 +1,3 @@
+hole compiler/tests/holes/ok/a_second_match_on_a_value_a_branch_took_apart/main.lus:13:29
+  goal Lt(n, Succ(n))
+  decided

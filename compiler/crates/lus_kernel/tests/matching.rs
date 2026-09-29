@@ -479,6 +479,81 @@ fn a_scrutinee_that_is_a_variable_is_its_constructor_in_the_branch() {
     refused(&fx, global, Why::Mismatch);
 }
 
+/// `function (* x: Nat) -> Eq(Nat, x, x) { match x as s return Eq(Nat, s, s)
+/// { zero => refl(Nat, zero), succ(p) => match x return Eq(Nat, x, succ(p)) {
+/// zero => refl(Nat, x), succ(q) => refl(Nat, x) } } }`. The outer branch
+/// defines `x` as `succ(p)`, and the inner `match` takes apart that value:
+/// `x` stays `succ(p)` in both of its branches (`lang.md` 2.6), so each
+/// `refl(Nat, x)` has the type the motive asks for. With `wrong` the inner
+/// `succ(q)` branch gives `refl(Nat, q)`, of type `Eq(Nat, q, q)`.
+fn matched_twice(wrong: bool) -> (Fx, GlobalId) {
+    let mut fx = Fx::new();
+    let Some(eq) = fx.b.signature.builtins().eq else {
+        panic!("the fixture has Eq");
+    };
+    let Some(refl) =
+        fx.b.signature
+            .type_con(eq)
+            .and_then(|decl| decl.ctors.first().copied())
+    else {
+        panic!("Eq has refl");
+    };
+    let nat = fx.nat_ty();
+    let x = fx.many("x", nat);
+    let x_in_result = fx.var(0);
+    let result = fx.type_app(eq, &[nat, x_in_result, x_in_result]);
+    let ty = fx.b.pi(&[x], result);
+    // The inner motive stands under [x, p, s]: `Eq(Nat, x, succ(p))`.
+    let x_in_inner = fx.var(2);
+    let p_in_inner = fx.var(1);
+    let succ_p = fx.succ_of(p_in_inner);
+    let inner_motive = fx.type_app(eq, &[nat, x_in_inner, succ_p]);
+    // Under [x, p].
+    let x_at_zero = fx.var(1);
+    let zero_body = fx.ctor_app(refl, &[nat, x_at_zero]);
+    // Under [x, p, q].
+    let succ_body = if wrong {
+        let q = fx.var(0);
+        fx.ctor_app(refl, &[nat, q])
+    } else {
+        let x_at_succ = fx.var(2);
+        fx.ctor_app(refl, &[nat, x_at_succ])
+    };
+    let succ_body = fx.here(succ_body);
+    let x_inner = fx.var(1);
+    let inner = fx.b.match_on(
+        x_inner,
+        fx.nat,
+        inner_motive,
+        &[(fx.zero, zero_body), (fx.succ, succ_body)],
+    );
+    let inner = fx.with_eq(inner, nat);
+    // The outer motive stands under [x, s].
+    let s = fx.var(0);
+    let outer_motive = fx.type_app(eq, &[nat, s, s]);
+    let zero = fx.ctor(fx.zero);
+    let outer_zero = fx.ctor_app(refl, &[nat, zero]);
+    let x_outer = fx.var(0);
+    let outer = fx.b.match_on(
+        x_outer,
+        fx.nat,
+        outer_motive,
+        &[(fx.zero, outer_zero), (fx.succ, inner)],
+    );
+    let outer = fx.with_eq(outer, nat);
+    let value = fx.b.lam(&[x], outer);
+    let global = fx.define("matched_twice", ty, value, true);
+    (fx, global)
+}
+
+#[test]
+fn a_second_match_on_a_variable_a_branch_defined_keeps_its_definition() {
+    let (fx, global) = matched_twice(false);
+    accepted(&fx, global);
+    let (fx, global) = matched_twice(true);
+    refused(&fx, global, Why::Mismatch);
+}
+
 // ---- tuples ---------------------------------------------------------------------
 
 /// `function (* pair: tuple (* a: Nat, * b: Nat)) -> Nat { match pair { (a,

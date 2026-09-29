@@ -1,0 +1,51 @@
+// The branch `.VCons` solves `n` as `.Succ(k)`, and that equality is applied
+// to the whole context (lang.md 2.6). A second `match` on `n` then takes
+// apart that value: `n` stays `.Succ(k)` in both of its branches, and each
+// branch has the hypothesis `Eq(n, .C(fields))` about it.
+//
+// So in the `.Zero` branch the index `half(n)` is `half(.Succ(k))`, which is
+// stuck: the two index equations of `.Both` are the hypotheses of the branch.
+// In the `.Succ` branch `v` still has the type `Vect(n)`. The hole reads `n`
+// before any `match` refines it (lang.md 3.1).
+
+Vect = type (n: Nat) {
+    VNil: Self(.Zero),
+    VCons(k: Nat, head: Nat, tail: Self(k)): Self(.Succ(k)),
+};
+
+Two = type (a: Nat, b: Nat) {
+    Both: Self(.Zero, .Zero),
+};
+
+stuck = function (n: Nat, v: Vect(n), mk: function (i: Nat) -> Two(half(i), half(i))) -> Nat {
+    match v {
+        .VNil { 0 }
+        .VCons(x, t) {
+            match n {
+                .Zero {
+                    w: Two(half(n), half(n)) = mk(n);
+                    match w {
+                        .Both { 0 }
+                    }
+                }
+                .Succ(m) { m }
+            }
+        }
+    }
+};
+
+kept = function (n: Nat, v: Vect(n)) -> Nat {
+    below: Lt(n, add(n, 1)) = _;
+    match v {
+        .VNil { 0 }
+        .VCons(x, t) {
+            match n {
+                .Zero { 0 }
+                .Succ(m) {
+                    w: Vect(n) = v;
+                    m
+                }
+            }
+        }
+    }
+};

@@ -79,6 +79,9 @@ pub struct Context {
     /// How each local stands to the rule of closed terms, the first bound
     /// first.
     closedness: Vec<Closedness>,
+    /// Whether a branch of an enclosing `match` gave each local its
+    /// definition, the first bound first.
+    refined: Vec<bool>,
 }
 
 impl Context {
@@ -97,11 +100,14 @@ impl Context {
         locals.push(Rc::new(local));
         let mut closedness = self.closedness.clone();
         closedness.push(Closedness::ByType);
+        let mut refined = self.refined.clone();
+        refined.push(false);
         Context {
             locals,
             env: self.env.push(value),
             position: self.position,
             closedness,
+            refined,
         }
     }
 
@@ -132,6 +138,26 @@ impl Context {
         for (at, closedness) in cx.closedness.iter_mut().enumerate() {
             if let Some(&found) = other.closedness.get(at) {
                 *closedness = found;
+            }
+        }
+        cx
+    }
+
+    /// True when a branch of an enclosing `match` gave the local at `lvl` its
+    /// definition. From there on the local stands for that value in the whole
+    /// context, and is no variable a later branch defines again (`lang.md`
+    /// 2.6).
+    pub fn refined(&self, lvl: Lvl) -> bool {
+        self.refined.get(lvl.0 as usize).copied().unwrap_or(false)
+    }
+
+    /// This context, with the locals at `levels` marked as defined by a
+    /// branch, as [`Context::refined`] reads them.
+    pub(crate) fn with_refined(&self, levels: impl IntoIterator<Item = Lvl>) -> Self {
+        let mut cx = self.clone();
+        for lvl in levels {
+            if let Some(slot) = cx.refined.get_mut(lvl.0 as usize) {
+                *slot = true;
             }
         }
         cx

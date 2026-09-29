@@ -1,0 +1,3 @@
+hole compiler/tests/holes/ok/a_match_on_a_name_a_branch_already_solved/main.lus:38:31
+  goal Lt(n, add(n, 1))
+  decided
