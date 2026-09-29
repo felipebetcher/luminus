@@ -1783,7 +1783,7 @@ impl Inline<'_> {
         };
         let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
         let made = match node {
-            // The memory terms of `lang.md` 2.10 and `const` are not built here yet.
+            // The memory terms of `lang.md` 2.10 are not built here yet.
             Term::Array(..)
             | Term::Ref(..)
             | Term::Mut(..)
@@ -1793,8 +1793,16 @@ impl Inline<'_> {
             | Term::Val(_)
             | Term::Place(_)
             | Term::List(..)
-            | Term::Repeat(..)
-            | Term::Const(..) => return Err(ElabError::Core(CoreError::Malformed)),
+            | Term::Repeat(..) => return Err(ElabError::Core(CoreError::Malformed)),
+            Term::Const(written, value) => {
+                let (Some(written), Some(value)) = (
+                    self.term(ctx, written, depth, mode, next)?,
+                    self.term(ctx, value, depth, mode, next)?,
+                ) else {
+                    return Ok(None);
+                };
+                Term::Const(written, value)
+            }
             Term::Var(ix) => return Ok(Some(self.var(ctx, ix, depth, mode, origin)?)),
             Term::Global(_)
             | Term::TypeCon(_)

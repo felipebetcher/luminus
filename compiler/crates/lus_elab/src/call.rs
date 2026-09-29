@@ -513,7 +513,10 @@ pub fn match_entries(
     }
     drain_casts(ctx, waiting)?;
     // The argument of a key has to be closed, which is known once the holes
-    // of the definition are decided (`lang.md` 2.15).
+    // of the definition are decided (`lang.md` 2.15). Where the argument
+    // runs, its node is kept apart, so that the core can hold the argument
+    // with its value form once the checker has computed it.
+    let runs_here = ctx.position() == Position::Runtime;
     for (at, binder) in list.iter().enumerate() {
         if !binder.key {
             continue;
@@ -526,11 +529,24 @@ pub fn match_entries(
         };
         let loc = ctx.loc(origin);
         let name = ctx.text_of(binder.name);
+        let mut node = None;
+        if runs_here
+            && let Some(Some(term)) = terms.get(at).copied()
+            && !is_written_value_form(ctx, term)
+        {
+            let at_term = ctx.cx().store().origin(term).unwrap_or(origin);
+            let held = ctx.add(Term::Const(term, term), at_term);
+            if let Some(slot) = terms.get_mut(at) {
+                *slot = Some(held);
+            }
+            node = Some(held);
+        }
         ctx.note_key(crate::ctx::KeySite {
             scope: ctx.scope(),
             loc,
             name,
             value,
+            node,
             ty,
         });
     }
@@ -548,6 +564,24 @@ pub fn match_entries(
         return Err(ElabError::Core(CoreError::Arity));
     }
     Ok(Matched { terms, values })
+}
+
+/// True when a term is a value form as the core writes it: a literal, a
+/// string, a lambda, a constructor or the name of a top-level definition
+/// (`lang.md` 2.15). A key is given it as it stands.
+fn is_written_value_form(ctx: &Ctx, term: TermId) -> bool {
+    matches!(
+        ctx.cx().store().term(term),
+        Some(
+            Term::U64(_)
+                | Term::Nat(_)
+                | Term::Str(_)
+                | Term::Lam(..)
+                | Term::Ctor(_)
+                | Term::Global(_)
+                | Term::TypeCon(_)
+        )
+    )
 }
 
 /// What the entries of a call give: the entry of each binder, the entries

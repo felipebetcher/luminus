@@ -622,7 +622,9 @@ pub fn global_type(ctx: &mut Ctx, global: GlobalId) -> Elab<Value> {
 
 /// `const e`: `e` is elaborated as any expression, and the checker runs it
 /// once the holes of the definition are decided (`lang.md` 2.15). An unknown
-/// stands for the value meanwhile, and the value form solves it.
+/// stands for the value meanwhile, and the value form solves it. The node
+/// this returns is written as `Const(e, v)` when the term is run, and as
+/// `e` when it is stuck only at keys.
 ///
 /// What adds nothing is LUS2018 (`lang.md` 2.15): `const` inside `const`, and
 /// `const` on a value form as it is written. A `const` on a term of class `0`
@@ -652,7 +654,7 @@ fn constant(
     ctx.set_inside_const(was);
     let (term, ty) = made?;
     let origin = ctx.origin_of_expr(expr);
-    let (stands_for, value) = ctx.fresh_term_meta(&ty, origin)?;
+    let (node, value) = ctx.fresh_term_meta(&ty, origin)?;
     let loc = ctx.expr_loc(expr);
     let inner_origin = ctx.origin_of_expr(inner);
     ctx.note_const(crate::ctx::ConstSite {
@@ -661,9 +663,10 @@ fn constant(
         inner: inner_origin,
         term,
         stands_for: value,
+        node,
         ty: ty.clone(),
     });
-    Ok((stands_for, ty))
+    Ok((node, ty))
 }
 
 /// True when an expression is a value form as it is written (`lang.md`

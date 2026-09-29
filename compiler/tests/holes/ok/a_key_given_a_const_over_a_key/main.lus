@@ -1,0 +1,32 @@
+// A key given a `const` that only a key of the caller stops: the argument
+// stays as it is written, and each instance computes it (lang.md 2.15).
+
+scan = function (x: u64, m: const u64) -> u64 {
+    match x < m {
+        .Yes { x }
+        .No { m }
+    }
+};
+
+half = function (a: u64) -> u64 { half_u64(x = a).h };
+
+by_a_binding = function (x: u64, n: const u64) -> u64 {
+    h = const { n / 2 };
+    scan(x, m = h)
+};
+
+by_a_call = function (x: u64, n: const u64) -> u64 {
+    scan(x, m = const half(a = n))
+};
+
+halved_ten = function (x: u64) -> u64 { by_a_binding(x, n = 10) };
+
+halved_twenty = function (x: u64) -> u64 { by_a_call(x, n = 20) };
+
+// The hole is the sum, which the test before it decides.
+bumped = function (x: u64, n: const u64) -> u64 {
+    match x < 10 {
+        .Yes { scan(x = x + 1, m = const half(a = n)) }
+        .No { x }
+    }
+};

@@ -1,0 +1,5 @@
+hole compiler/tests/holes/ok/a_key_given_a_const_over_a_key/main.lus:29:25
+  goal Lt(add(nat(x), 1), pow2_64)
+  hypothesis the `proof` that `.Yes` leaves out at line 29: Lt(nat(x), 10)
+  hypothesis the hypothesis of the branch `.Yes` at line 29: Eq(lt_u64(a = x, b = 10), Yes)
+  decided

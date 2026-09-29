@@ -713,7 +713,7 @@ fn app_type(
             if !is_closed(kernel, cx, arg)? {
                 return Err(kernel.refuse_at(arg, Why::Key));
             }
-            if !is_value_form(kernel, cx, arg, Forms::Key)? {
+            if !is_value_form(kernel, cx, arg, Forms::Key)? && !is_over_keys(kernel, cx, arg)? {
                 return Err(kernel.refuse_at(arg, Why::Const));
             }
         }
@@ -910,6 +910,13 @@ pub fn is_closed(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool
             }
             continue;
         }
+        // A decided hole is applied to the variables of its scope by
+        // construction, and what it proves is closed on its own.
+        if let Term::App(head, _) = node
+            && matches!(store.term(head), Some(Term::Decided(_)))
+        {
+            continue;
+        }
         let Some(parts) = ending::parts(store, signature, node) else {
             return Ok(false);
         };
@@ -920,6 +927,54 @@ pub fn is_closed(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool
         }
     }
     Ok(true)
+}
+
+/// True when a closed term mentions a key of the context, through the
+/// bindings it reads. The checker could not compute it, since a key has no
+/// value in the code that names it, so each instance computes it, and one it
+/// cannot is refused there (`lang.md` 2.15). A closed term with no key in it
+/// is computed where it is written or it is refused.
+fn is_over_keys(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool, Refusal> {
+    let store = kernel.store;
+    let signature = kernel.signature;
+    let mut todo: Vec<(TermId, Lvl, u32)> = vec![(term, cx.depth(), 0)];
+    let mut read: std::collections::BTreeSet<Lvl> = std::collections::BTreeSet::new();
+    while let Some((at, depth, under)) = todo.pop() {
+        let Some(node) = store.term(at) else {
+            return Ok(false);
+        };
+        if let Term::Var(ix) = node {
+            let Some(outer) = ix.0.checked_sub(under) else {
+                continue;
+            };
+            let Some(lvl) = Lvl::of_index(depth, Ix(outer)) else {
+                return Err(kernel.refuse_at(at, Why::Malformed));
+            };
+            if !read.insert(lvl) {
+                continue;
+            }
+            match cx.closedness(lvl) {
+                Closedness::Key => return Ok(true),
+                Closedness::As(value, below) => todo.push((value, below, 0)),
+                Closedness::Closed | Closedness::ByType => {}
+            }
+            continue;
+        }
+        if let Term::App(head, _) = node
+            && matches!(store.term(head), Some(Term::Decided(_)))
+        {
+            continue;
+        }
+        let Some(parts) = ending::parts(store, signature, node) else {
+            return Ok(false);
+        };
+        for part in parts {
+            if part.edge != ending::Edge::Closed {
+                todo.push((part.term, depth, under.saturating_add(part.under)));
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// A `const` (`lang.md` 2.15): the term, typed in an erased position since it

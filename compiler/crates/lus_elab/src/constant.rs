@@ -69,17 +69,43 @@ fn settle_one(ctx: &mut Ctx, table: &mut Table, site: &ConstSite) -> Elab<Option
             let written = strict::write_back(ctx.cx_mut(), depth, &value).map_err(stop_error)?;
             let value = ctx.eval(written)?;
             ctx.unify(origin, &site.stands_for, &value)?;
+            // The core keeps the term and its value form: the value form
+            // runs, and the term is what the kernel checks it against.
+            let node = ctx.cx().store().origin(site.node).unwrap_or(origin);
+            put(ctx, site.node, Term::Const(term, written), node)?;
             Ok(None)
         }
         Err(Stop::Stuck(Stuck::Var(level))) if known_per_instance(ctx, level)? => {
             // A key has a value at each instance and none here: the term
-            // stays, and each instance knows it (`lang.md` 2.15).
+            // stays as it is written, and each instance computes it
+            // (`lang.md` 2.15). The unknown is solved with the term's own
+            // value for the types that name it.
             let value = ctx.eval(term)?;
             ctx.unify(origin, &site.stands_for, &value)?;
+            put_as(ctx, site.node, term)?;
             Ok(Some(site.inner))
         }
         Err(stop) => Err(stopped(ctx, site.loc, stop, None)),
     }
+}
+
+/// Writes a node into the core under an id that is already in the terms that
+/// hold it.
+fn put(ctx: &mut Ctx, node: TermId, term: Term, origin: Origin) -> Elab<()> {
+    if ctx.cx_mut().store_mut().overwrite(node, term, origin) {
+        Ok(())
+    } else {
+        Err(ElabError::Core(lus_core::error::CoreError::BadId))
+    }
+}
+
+/// Writes the node of `term` under an id that stands where it goes.
+fn put_as(ctx: &mut Ctx, node: TermId, term: TermId) -> Elab<()> {
+    let store = ctx.cx().store();
+    let (Some(found), Some(origin)) = (store.term(term), store.origin(term)) else {
+        return Err(ElabError::Core(lus_core::error::CoreError::BadId));
+    };
+    put(ctx, node, found, origin)
 }
 
 /// Runs a term of the scope strictly to its value form (`lang.md` 2.15).
@@ -490,10 +516,90 @@ fn check_key(ctx: &mut Ctx, table: &mut Table, site: &KeySite) -> Elab<()> {
         return Err(not_closed(ctx, site, level));
     }
     match run(ctx, table, written) {
-        Ok(_) => Ok(()),
-        Err(Stop::Stuck(Stuck::Var(level))) if known_per_instance(ctx, level)? => Ok(()),
+        Ok(value) => {
+            let Some(node) = site.node else {
+                return Ok(());
+            };
+            let depth = ctx.depth();
+            let term = held_term(ctx, node)?;
+            if is_key_form(ctx, term)? {
+                return put_as(ctx, node, term);
+            }
+            let form = strict::write_back(ctx.cx_mut(), depth, &value).map_err(stop_error)?;
+            let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
+            put(ctx, node, Term::Const(term, form), origin)
+        }
+        Err(Stop::Stuck(Stuck::Var(level))) if known_per_instance(ctx, level)? => {
+            // The argument stays as it is written: each instance computes
+            // it once its keys have values (`lang.md` 2.15).
+            match site.node {
+                Some(node) => {
+                    let term = held_term(ctx, node)?;
+                    put_as(ctx, node, term)
+                }
+                None => Ok(()),
+            }
+        }
         Err(stop) => Err(stopped(ctx, site.loc, stop, Some(&site.name))),
     }
+}
+
+/// The term of an argument a key was given, as the node that holds it says.
+fn held_term(ctx: &mut Ctx, node: TermId) -> Elab<TermId> {
+    let Some(Term::Const(term, _)) = ctx.cx().store().term(node) else {
+        return Err(ElabError::Core(lus_core::error::CoreError::Malformed));
+    };
+    let depth = ctx.depth();
+    Ok(zonk(ctx.cx_mut(), depth, term)?)
+}
+
+/// True when a key can be given the term as it is written, with no `const`
+/// around it: a value form, a constructor or a tuple of such, or a key of
+/// the definition (`lang.md` 2.15).
+fn is_key_form(ctx: &mut Ctx, term: TermId) -> Elab<bool> {
+    let depth = ctx.depth();
+    let mut todo = vec![term];
+    while let Some(at) = todo.pop() {
+        let Some(node) = ctx.cx().store().term(at) else {
+            return Ok(false);
+        };
+        match node {
+            Term::U64(_)
+            | Term::Nat(_)
+            | Term::Str(_)
+            | Term::Lam(..)
+            | Term::Global(_)
+            | Term::Ctor(_)
+            | Term::TypeCon(_)
+            | Term::Sort(..)
+            | Term::Pi(..)
+            | Term::TupleTy(..)
+            | Term::Const(..) => {}
+            Term::Var(ix) => {
+                let Some(level) = Lvl::of_index(depth, ix) else {
+                    return Ok(false);
+                };
+                let Some(local) = local_at(ctx, level).cloned() else {
+                    return Ok(false);
+                };
+                if !local.key {
+                    return Ok(false);
+                }
+            }
+            Term::App(head, args) => {
+                if !matches!(
+                    ctx.cx().store().term(head),
+                    Some(Term::Ctor(_) | Term::TypeCon(_))
+                ) {
+                    return Ok(false);
+                }
+                todo.extend(ctx.cx().store().terms(args).iter().copied());
+            }
+            Term::Tuple(_, fields) => todo.extend(ctx.cx().store().terms(fields).iter().copied()),
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
 }
 
 /// LUS2030: a key given a term that mentions a runtime variable.

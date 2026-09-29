@@ -127,6 +127,21 @@ impl TermStore {
         id
     }
 
+    /// Puts a new node and a new origin under an id that is already handed
+    /// out, so that every term that holds the id reads the new one. False,
+    /// with nothing changed, when the store does not hold the id.
+    pub fn overwrite(&mut self, id: TermId, term: Term, origin: Origin) -> bool {
+        let at = id.index() as usize;
+        match (self.terms.get_mut(at), self.origins.get_mut(at)) {
+            (Some(node), Some(from)) => {
+                *node = term;
+                *from = origin;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The node under `id`, or `None` when the store does not hold it.
     pub fn term(&self, id: TermId) -> Option<Term> {
         self.terms.get(id.index() as usize).copied()

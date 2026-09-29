@@ -1,0 +1,17 @@
+// A `const` in runtime code is the term and its value form in the core, and
+// the value form is what runs (lang.md 2.15).
+
+clamp = function (x: u64) -> u64 {
+    limit = const { 4000 + 96 };
+    match x < limit {
+        .Yes { x }
+        .No { limit }
+    }
+};
+
+wide = function (x: u64) -> u64 {
+    match x < const { 8 + 8 } {
+        .Yes { x }
+        .No { const { 8 + 8 } }
+    }
+};

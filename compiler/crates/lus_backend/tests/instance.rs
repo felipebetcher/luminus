@@ -1256,20 +1256,103 @@ halved_ten = function (x: u64) -> u64 { halved(x, n = 10) };
 ";
 
 #[test]
-#[ignore = "waits for a `const` over a key in the checker (lang.md 2.15)"]
 fn a_const_over_a_key_is_computed_at_the_instance() {
     let (program, funcs) = lowered_roots(HALVED, &["halved_ten"]);
     assert_eq!(
         (gives(&program, funcs[0], 3), gives(&program, funcs[0], 30)),
         (3, 5)
     );
-    // `n / 2` at `n = 10` is the immediate 5, and nothing halves.
-    let ops = ops_of(&program, "main_dhalved");
+    // `n / 2` at `n = 10` is the immediate 5, and nothing halves. The
+    // prefix names the instance and not `halved_ten`, which calls it.
+    let ops = ops_of(&program, "main_dhalved_d1");
     assert!(
         ops.iter().any(|op| matches!(op, Op::ConstI64(5))),
         "{}",
         print_program(&program)
     );
+    assert!(
+        !ops.iter()
+            .any(|op| matches!(op, Op::ShiftRight { .. } | Op::Call { .. })),
+        "{}",
+        print_program(&program)
+    );
+}
+
+#[test]
+fn a_const_in_runtime_code_runs_as_its_value_form() {
+    let text = "
+clamp = function (x: u64) -> u64 {
+    limit = const { 4000 + 96 };
+    match x < limit {
+        .Yes { x }
+        .No { limit }
+    }
+};
+";
+    let (program, funcs) = lowered_roots(text, &["clamp"]);
+    assert_eq!(
+        (
+            gives(&program, funcs[0], 3),
+            gives(&program, funcs[0], 5000)
+        ),
+        (3, 4096)
+    );
+    let ops = ops_of(&program, "main_dclamp");
+    assert!(
+        ops.iter().any(|op| matches!(op, Op::ConstI64(4096))),
+        "{}",
+        print_program(&program)
+    );
+}
+
+/// A key given a `const` that only a key of the caller stops, by a binding
+/// and by a call.
+const HALVED_ON: &str = "
+scan = function (x: u64, m: const u64) -> u64 {
+    match x < m {
+        .Yes { x }
+        .No { m }
+    }
+};
+
+half = function (a: u64) -> u64 { half_u64(x = a).h };
+
+by_a_binding = function (x: u64, n: const u64) -> u64 {
+    h = const { n / 2 };
+    scan(x, m = h)
+};
+
+by_a_call = function (x: u64, n: const u64) -> u64 {
+    scan(x, m = const half(a = n))
+};
+
+halved_ten = function (x: u64) -> u64 { by_a_binding(x, n = 10) };
+
+halved_twenty = function (x: u64) -> u64 { by_a_call(x, n = 20) };
+";
+
+#[test]
+fn a_key_given_a_const_over_a_key_is_computed_at_the_instance() {
+    let (program, funcs) = lowered_roots(HALVED_ON, &["halved_ten", "halved_twenty"]);
+    assert_eq!(
+        (gives(&program, funcs[0], 3), gives(&program, funcs[0], 30)),
+        (3, 5)
+    );
+    assert_eq!(
+        (gives(&program, funcs[1], 3), gives(&program, funcs[1], 30)),
+        (3, 10)
+    );
+    // Each instance of `scan` holds the immediate its caller computed, and
+    // nothing halves.
+    let ops = ops_of(&program, "main_dscan");
+    for immediate in [5, 10] {
+        assert!(
+            ops.iter()
+                .any(|op| matches!(op, Op::ConstI64(found) if *found == immediate)),
+            "{}",
+            print_program(&program)
+        );
+    }
     assert!(
         !ops.iter()
             .any(|op| matches!(op, Op::ShiftRight { .. } | Op::Call { .. })),

@@ -1297,6 +1297,9 @@ impl<'a> Lowering<'a> {
             Term::Proj(base, field, _) => self.proj(w, base, field, origin, tail, rec),
             Term::Match(id) => self.lower_match(w, id, origin, tail, rec),
             Term::Fix(id) => self.fix(w, term, id, None, tail, rec),
+            // The checker computed the term: its value form is what runs
+            // (`lang.md` 2.15).
+            Term::Const(_, value) => self.lower(w, value, tail, rec),
             _ => Err(internal(
                 origin,
                 "a term with no runtime form in a runtime position",

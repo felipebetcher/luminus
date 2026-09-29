@@ -233,6 +233,10 @@ pub struct ConstSite {
     /// The unknown that stands for the value, applied to the binders in
     /// scope.
     pub stands_for: Value,
+    /// The node of the core that stands for the value until the checker has
+    /// run the term: it is then written as `Const(e, v)`, or as `e` when the
+    /// term is stuck at a key.
+    pub node: TermId,
     /// The type of `e`.
     pub ty: Value,
 }
@@ -249,6 +253,11 @@ pub struct KeySite {
     pub name: String,
     /// The value given, as an unknown the call solved.
     pub value: Value,
+    /// The node of the core that stands where the argument goes: `Const(e,
+    /// e)` until the checker has run the argument, and then `Const(e, v)`,
+    /// or `e` alone when `e` is a key form or stuck at a key. `None` where
+    /// the argument is erased or is a value form as written.
+    pub node: Option<TermId>,
     /// The type of the key at the call.
     pub ty: Value,
 }
