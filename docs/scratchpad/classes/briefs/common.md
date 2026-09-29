@@ -66,7 +66,11 @@ brief says `git merge --ff-only main`, merge that branch instead.
     section when it lands. Never both.
 14. If you launch an agent for anything, launch it on the model you run
     on and give it these rules.
-15. Your budget is about 350k tokens. If you see you will not finish inside
+15. Your budget is about 350k tokens, and it is a hard limit: the WP is
+    sized for about 250k. Keep output short: cargo with `-q`, test runs
+    piped through `tail -30` or a `grep` for `FAILED|panicked|error`,
+    files read by ranges. Past two thirds of the budget, finish the item
+    you are on and stop as below. If you see you will not finish inside
     it, stop at a point where the tree compiles and tests pass, stage, and
     report what is done and what is left, so that a fresh agent continues.
 

@@ -45,7 +45,9 @@ respelled, a lowering from a table); Opus for soundness, design and
 diagnosis (a hole that accepts a wrong program, the elaborator's side of
 places and lends, the corpus). A kernel twin runs on the other model than
 the elaborator WP it twins, and a reviewer on the other model than the
-implementer it reviews. An agent that launches one uses its own model. At
+implementer it reviews. An agent that launches one uses its own model. A WP is sized for about 250k tokens, so that
+its overrun stays under the 350k to 400k limit; one larger than that is
+split before it is briefed. At
 most three agents run at once (4 cores); a worktree and its `target/` are
 removed as soon as its diff is taken. The commits of the third session go
 on the branch `claude/happy-babbage-ke0hq7`, not `main`; the owner merges
