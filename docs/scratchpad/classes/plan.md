@@ -498,7 +498,7 @@ in the milestone files; no two WPs of a wave own one file.
 | 5 | C2: E4 K6; C4: B3; C3: MC1a MD1 | recursion with its kernel twin; `main`, keys and constants in the backend; the core's memory terms; C4 in `lus_decide` |
 | 6 | C3: MC1b; C4: MB1 | the core's memory checks; the backend's layouts |
 | 6b | C5: PS1 | the grammar as a superset, beside E4b, K5c, K6b, MC1c, E5d |
-| 6c | C5: PS2 | the swap: one implementer |
+| 6c | C5: PS2a, then PS2b | the new spellings read beside the old; then the swap, one implementer |
 | 6d | C5: PF1 PF2 | fixtures respelled |
 | 6e | C5: MC2 | the core's places; waves 7 to 11 read `c5.md` 3 with `c3.md` |
 | 7 | C3: ME1a MK1a | places, literals, twins and allocation; the kernel's memory terms |
