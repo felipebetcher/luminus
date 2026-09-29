@@ -1485,6 +1485,38 @@ fn a_twin_argument_of_a_call_is_left_out() {
 }
 
 #[test]
+fn a_twin_argument_of_a_call_stays_left_out_when_the_implicits_are_shown() {
+    // The same call as above with every hidden argument asked for: the twin
+    // is not one the program wrote, so it stays hidden. `q` is written where
+    // its allocation is a variable, and the twin argument is not.
+    let mut m = Memory::new();
+    let alloc = m.b.var(0);
+    let ptr_ty = m.ptr_of(m.u64_ty, m.heap, alloc);
+    let q = m.b.binder(Mark::Many, "q", ptr_ty);
+    let cell_ty = m.cell_of(m.u64_ty);
+    let q_place = m.b.cell(0);
+    let q_in = m.b.twin("q_in", cell_ty, Place::Val(q_place));
+    let x = m.b.binder(Mark::Many, "x", m.u64_ty);
+    let f_ty = m.b.pi(&[q, q_in, x], m.u64_ty);
+    let f = m.b.declare("f", f_ty);
+    let head = m.b.global(f);
+    let address = m.b.var(0);
+    let three = m.b.u64_lit(3);
+    let full = m.init_of(m.u64_ty, three);
+    let five = m.b.u64_lit(5);
+    let call = m.b.app(head, &[address, full, five]);
+    let every = PrintOptions {
+        implicits: true,
+        ..PrintOptions::default()
+    };
+    assert_eq!(print_memory(&mut m, &["a", "q"], call, every), "f(q, 5)");
+    // The binder of the twin is hidden in the type of `f` too.
+    let f_ty = m.b.pi(&[q, q_in, x], m.u64_ty);
+    let shown = print_memory(&mut m, &["a"], f_ty, every);
+    assert!(!shown.contains("q_in"), "{shown}");
+}
+
+#[test]
 fn the_twin_of_a_lend_is_written_as_the_lend() {
     // function (r: ref u64, 0 r_in: Cell(u64)) -> replicate(1, r_in), where
     // the source names the content a lend lends by the lend itself.

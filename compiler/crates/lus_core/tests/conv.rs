@@ -9,13 +9,13 @@ use std::path::PathBuf;
 use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, NoSolving, Step, convert};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, apply, eval, force};
-use lus_core::ids::{CtorId, FixId, GlobalId, Lvl, Mark, MetaId, Name, Origin, TermId};
+use lus_core::ids::{CtorId, FixId, GlobalId, Lvl, Mark, MetaId, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
 use lus_core::nat::BigUint;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, FixKind, LendKind, SortClass, Term, Unfold, Written};
+use lus_core::term::{Binder, FixKind, LendKind, Place, SortClass, Term, Unfold, Written};
 use lus_core::testing::{Arm, Memory, Prelude};
 use lus_core::value::{Args, Elim, Env, Head, Spine, UnfoldHead, Value};
 
@@ -2117,6 +2117,62 @@ fn arrays_lists_repeats_and_consts_convert_by_what_they_stand_for() {
         answers,
         vec!["equal", "different", "equal", "different", "equal", "equal"]
     );
+}
+
+/// `Box = type { Box(p: u64, 0 p_in: Cell(u64)) }` with `p_in` the twin of
+/// `p.val`.
+fn declare_box(m: &mut Memory) -> (TypeConId, CtorId) {
+    let boxed = m.b.declare_type("Box", &[], &[]);
+    let p = m.b.binder(Mark::Many, "p", m.u64_ty);
+    let cell_ty = m.cell_of(m.u64_ty);
+    let pointer = m.b.cell(0);
+    let p_in = m.b.twin("p_in", cell_ty, Place::Val(pointer));
+    let ctor = m.b.declare_ctor(boxed, "Box", &[p, p_in], &[]);
+    (boxed, ctor)
+}
+
+/// `match s { .Box(p, p_in) { body } }` under the one variable `s`.
+fn box_match(m: &mut Memory, (boxed, ctor): (TypeConId, CtorId), body: TermId) -> TermId {
+    let scrutinee = m.b.var(0);
+    let motive = m.cell_of(m.u64_ty);
+    m.b.match_on(scrutinee, boxed, motive, &[(ctor, body)])
+}
+
+#[test]
+fn stuck_matches_convert_when_their_branches_read_a_twin_field_alike() {
+    // Under [s, p, p_in] the branch reads `p.val`, which is the twin `p_in`.
+    // Another match reads the twin by its name; a third holds another value.
+    let mut m = Memory::new();
+    let ty = declare_box(&mut m);
+    let pointer = m.b.cell(1);
+    let through_the_pointer = m.b.val(pointer);
+    let one = box_match(&mut m, ty, through_the_pointer);
+    let pointer = m.b.cell(1);
+    let through_the_pointer = m.b.val(pointer);
+    let again = box_match(&mut m, ty, through_the_pointer);
+    let twin = m.b.var(0);
+    let by_its_name = box_match(&mut m, ty, twin);
+    let zero = m.b.u64_lit(0);
+    let other = m.init_of(m.u64_ty, zero);
+    let another = box_match(&mut m, ty, other);
+    let answers = compare_memory(m, 1, &[(one, again), (one, by_its_name), (one, another)]);
+    assert_eq!(answers, vec!["equal", "equal", "different"]);
+}
+
+#[test]
+fn stuck_matches_do_not_convert_when_their_branches_read_a_twin_field_differently() {
+    // The two branches read the content of two cells: the twin field of the
+    // pointer `p`, and a cell the branch does not bind.
+    let mut m = Memory::new();
+    let ty = declare_box(&mut m);
+    let pointer = m.b.cell(1);
+    let through_the_pointer = m.b.val(pointer);
+    let one = box_match(&mut m, ty, through_the_pointer);
+    let scrutinee = m.b.cell(2);
+    let elsewhere = m.b.val(scrutinee);
+    let other = box_match(&mut m, ty, elsewhere);
+    let answers = compare_memory(m, 1, &[(one, other)]);
+    assert_eq!(answers, vec!["different"]);
 }
 
 // ---- the equations of the machine externs in conversion --------------------

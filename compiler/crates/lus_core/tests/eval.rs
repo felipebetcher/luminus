@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use lus_core::class::{Class4, ClassFormula, Locals, class_of, formula};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, apply, eval, force};
-use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Origin, PlaceId, TermId, TypeConId};
 use lus_core::meta::MetaMode;
 use lus_core::nat::BigUint;
 use lus_core::quote::{QuoteMode, quote};
@@ -1982,6 +1982,91 @@ fn an_older_twin_of_a_place_the_newer_one_does_not_cover_is_kept() {
         content,
     );
     assert!(matches!(inside_init(&m, &value), Some(Value::U64(1))));
+}
+
+/// The cell `p[i]`, where `p` is the cell at index `p_ix` and `i` the
+/// variable at index `i_ix`: the array is what the pointer `p` points to.
+fn element_at(m: &mut Memory, p_ix: u32, i_ix: u32) -> PlaceId {
+    let p = m.b.cell(p_ix);
+    let array = m.b.val_place(p);
+    let index = m.b.var(i_ix);
+    m.b.index_place(array, index)
+}
+
+#[test]
+fn a_newer_twin_of_an_array_hides_the_older_twin_of_a_cell_at_a_variable_index() {
+    // In the scope [p, i]: the cell the pointer in `p[i]` points to is
+    // `.Init(7)`, then the array itself is written. `i` is unknown, so the
+    // twin of `p[i]` cannot be told from what the new array holds there.
+    let mut m = Memory::new();
+    let seven = m.b.u64_lit(7);
+    let holds_seven = m.init_of(m.u64_ty, seven);
+    let older = element_at(&mut m, 1, 0);
+    // The second twin is placed under [p, i, twin].
+    let p_again = m.b.cell(2);
+    let cell_ty = m.cell_of(m.u64_ty);
+    let cells = m.list_ctors(cell_ty, &[]);
+    let array_ty = m.list_of(cell_ty);
+    // At the read the scope is [p, i, twin, twin].
+    let element = element_at(&mut m, 3, 2);
+    let pointee = m.b.val_place(element);
+    let query = m.b.read(pointee);
+    let outer = m.b.twin_let(Place::Val(p_again), array_ty, cells, query);
+    let term = m.b.twin_let(Place::Val(older), cell_ty, holds_seven, outer);
+    let cx = memory_cx(&mut m);
+    let value = forced(&cx, 2, term);
+    assert!(matches!(stuck_memory(&value), Some(MemoryHead::Read(_))));
+}
+
+#[test]
+fn the_twin_of_a_cell_at_a_variable_index_is_read_when_nothing_hides_it() {
+    // The same twin with no write of the array after it: a read at the same
+    // variable finds it.
+    let mut m = Memory::new();
+    let seven = m.b.u64_lit(7);
+    let holds_seven = m.init_of(m.u64_ty, seven);
+    let older = element_at(&mut m, 1, 0);
+    let element = element_at(&mut m, 2, 1);
+    let pointee = m.b.val_place(element);
+    let query = m.b.read(pointee);
+    let cell_ty = m.cell_of(m.u64_ty);
+    let term = m.b.twin_let(Place::Val(older), cell_ty, holds_seven, query);
+    let cx = memory_cx(&mut m);
+    assert!(matches!(forced(&cx, 2, term), Value::U64(7)));
+}
+
+/// A read at the variable at index `query` of the scope `[p, i, j, k]` and the
+/// two twins bound there: the cell that `p[i]` points to holds 7, and then the
+/// cell that `p[j]` points to holds 8.
+fn read_beside_two_indices(query: u32) -> Value {
+    let mut m = Memory::new();
+    let cell_ty = m.cell_of(m.u64_ty);
+    let seven = m.b.u64_lit(7);
+    let holds_seven = m.init_of(m.u64_ty, seven);
+    let eight = m.b.u64_lit(8);
+    let holds_eight = m.init_of(m.u64_ty, eight);
+    // A twin is placed under the scope at its binder: [p, i, j, k] for the
+    // first and one variable more for the second.
+    let at_i = element_at(&mut m, 3, 2);
+    let at_j = element_at(&mut m, 4, 2);
+    // At the read the scope is [p, i, j, k, twin, twin].
+    let element = element_at(&mut m, 5, query);
+    let pointee = m.b.val_place(element);
+    let read = m.b.read(pointee);
+    let inner = m.b.twin_let(Place::Val(at_j), cell_ty, holds_eight, read);
+    let term = m.b.twin_let(Place::Val(at_i), cell_ty, holds_seven, inner);
+    let cx = memory_cx(&mut m);
+    forced(&cx, 4, term)
+}
+
+#[test]
+fn the_twin_of_a_cell_at_a_variable_index_is_kept_beside_the_twin_of_another_index() {
+    // `i`, `j` and `k` are three variables. A read at `i` and a read at `j`
+    // each find their own twin; a read at `k` finds neither.
+    assert!(matches!(read_beside_two_indices(4), Value::U64(7)));
+    assert!(matches!(read_beside_two_indices(3), Value::U64(8)));
+    let at_k = read_beside_two_indices(2);
+    assert!(matches!(stuck_memory(&at_k), Some(MemoryHead::Read(_))));
 }
 
 #[test]
