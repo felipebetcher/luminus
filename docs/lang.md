@@ -1305,8 +1305,10 @@ function.
 
 `{ x = e; rest }` binds `x` for the rest of the block. The binding is
 transparent: the checker may unfold it. It is not recursive, and it only
-creates: when `x` is already a name in scope, `x = e;` is the error "`x`
-already exists: write `mut x = e`" (LUS2032). There is no shadowing.
+creates: when `x` is already a local or a parameter in scope, `x = e;` is
+the error "`x` already exists: write `mut x = e`" (LUS2032). There is no
+shadowing of a local. A local may take the name of a top-level definition,
+which it hides for the rest of the block (section 2.9).
 Evaluation order is textual order. This is the only sequencing construct:
 `puts(host, text = "a"); puts(host, text = "b");` prints `a` first.
 
