@@ -26,18 +26,18 @@ never = function (x: u64, below_zero: Lt(nat(x), 0)) -> u64 {
     match below_zero { }
 };
 
-run = function (host: ref Host, n: u64) {
+run = function (host: Ref Host, n: u64) {
     first = pick(a = n, b = n, same = .Refl);
     second: u64 = match first < 0 {
         .Yes(proof = impossible) { never(x = first, below_zero = impossible) }
         .No(refutation = fine) { first }
     };
     match second == 5 {
-        .Yes(proof = five) { puts(ref host, text = "five"); }
-        .No(refutation = other) { puts(ref host, text = "not five"); }
+        .Yes(proof = five) { puts(host, text = "five"); }
+        .No(refutation = other) { puts(host, text = "not five"); }
     };
 };
 
-main = function (host: ref Host) {
-    run(ref host, n = 5);
+main = function (host: Ref Host) {
+    run(host, n = 5);
 };

@@ -13,20 +13,20 @@
 
 (Host, puts, abort) = std.effects;
 
-start = function (host: ref Host, n: u64) -> u64 {
-    puts(ref host, text = "start");
+start = function (host: Ref Host, n: u64) -> u64 {
+    puts(host, text = "start");
     n
 };
 
-main = function (host: ref Host) {
-    found = start(ref host, n = 3);
+main = function (host: Ref Host) {
+    found = start(host, n = 3);
     .Yes(proof = small) = found < 5 else {
-        .No { puts(ref host, text = "large"); }
+        .No { puts(host, text = "large"); }
     };
     limit = found + 7;
     match limit == 10 {
-        .Yes { puts(ref host, text = "three"); }
-        .No { puts(ref host, text = "other"); }
+        .Yes { puts(host, text = "three"); }
+        .No { puts(host, text = "other"); }
     };
-    match abort(ref host, status = 0) { };
+    match abort(host, status = 0) { };
 };

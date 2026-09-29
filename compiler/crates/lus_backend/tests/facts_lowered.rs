@@ -513,19 +513,19 @@ apply = function (f: function (x: u64) -> u64, x: u64) -> u64 {
     f(x)
 };
 
-main = function (host: ref Host) {
+main = function (host: Ref Host) {
     offset: u64 = 3;
     shifted = apply(f = function (x) { offset }, x = 4);
     counted = function (n: u64) -> u64 {
         n
     };
     match shifted == 3 {
-        .Yes { puts(ref host, text = "three"); }
-        .No { puts(ref host, text = "not three"); }
+        .Yes { puts(host, text = "three"); }
+        .No { puts(host, text = "not three"); }
     };
     match counted(n = 1) == 1 {
-        .Yes { puts(ref host, text = "one"); }
-        .No { puts(ref host, text = "not one"); }
+        .Yes { puts(host, text = "one"); }
+        .No { puts(host, text = "not one"); }
     }
 };
 "#;

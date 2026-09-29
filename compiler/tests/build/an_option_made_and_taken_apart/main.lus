@@ -12,19 +12,19 @@
 
 (Host, puts) = std.effects;
 
-run = function (host: ref Host, a: u64, b: u64) {
+run = function (host: Ref Host, a: u64, b: u64) {
     match add_u64_checked(a, b) {
         .Ok(value = (sum = sum)) {
-            puts(ref host, text = "some");
+            puts(host, text = "some");
             match sum == 5 {
-                .Yes { puts(ref host, text = "five"); }
-                .No { puts(ref host, text = "not five"); }
+                .Yes { puts(host, text = "five"); }
+                .No { puts(host, text = "not five"); }
             };
         }
-        .Error { puts(ref host, text = "none"); }
+        .Error { puts(host, text = "none"); }
     };
 };
 
-main = function (host: ref Host) {
-    run(ref host, a = 2, b = 3);
+main = function (host: Ref Host) {
+    run(host, a = 2, b = 3);
 };

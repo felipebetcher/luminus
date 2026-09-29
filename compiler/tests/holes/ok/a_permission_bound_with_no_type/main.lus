@@ -18,8 +18,8 @@
 // The items followed by empty cells, when one more item is stored in the first
 // of them.
 shape_snoc = function (T: Type, items: List(T), item: T, spare: Nat) -> Eq(
-    append(cells(items), .Cons(.Init(item), replicate(spare, .Uninit))),
-    append(cells(snoc(items, item)), replicate(spare, .Uninit)),
+    append(contents(items), .Cons(.Init(item), replicate(spare, .Uninit))),
+    append(contents(snoc(items, item)), replicate(spare, .Uninit)),
 ) {
     match items {
         .Nil { .Refl }
@@ -33,10 +33,10 @@ pub Vec = type (T: 1 Type, items: List(T)) {
     Vec(
         len: u64,
         cap: u64,
-        buf: Ptr([T; nat(cap)]),
+        buf: Ptr(Array(T, nat(cap))),
         len_ok: Eq(nat(len), length(items)),
         cap_ok: Le(nat(len), nat(cap)),
-        buf_ok: Eq(buf.val, append(items, [.Uninit; sub(nat(cap), nat(len))])),
+        buf_ok: Eq(buf.deref, append(items, [.Uninit; sub(nat(cap), nat(len))])),
     ),
 };
 
@@ -50,9 +50,9 @@ pub fill = function (
     .Vec(len, cap, buf, len_ok = len_ok, cap_ok = cap_ok, buf_ok = buf_ok) = vector;
     (left = filled, right = spare, cut = filled_cut, rest = spare_rest) = split(buf, at = len);
     (left = slot, right = after, cut = slot_cut, rest = after_rest) = split(buf = spare, at = 1);
-    slot[0] = item;
+    mut slot[0] = item;
     (p = tail, mended = tail_mended) = join(left = slot, right = after);
-    // content : Eq(joined.val, append(filled.val, tail.val))
+    // content : Eq(joined.deref, append(filled.deref, tail.deref))
     (p = joined, mended = content) = join(left = filled, right = tail);
     (q = block, same = block_same) = whole(p = joined);
     len1 = len + 1;

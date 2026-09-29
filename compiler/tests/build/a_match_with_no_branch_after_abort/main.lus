@@ -10,7 +10,7 @@
 
 (Host, puts, abort) = std.effects;
 
-main = function (host: ref Host) {
-    puts(ref host, text = "before");
-    match abort(ref host, status = 1) { };
+main = function (host: Ref Host) {
+    puts(host, text = "before");
+    match abort(host, status = 1) { };
 };

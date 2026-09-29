@@ -18,22 +18,22 @@
 (alloc_array, free_array) = std.memory;
 (Host, puts, open_heap, close_heap) = std.effects;
 
-main = function (host: ref Host) {
-    heap = open_heap(ref host);
+main = function (host: Ref Host) {
+    heap = open_heap(host);
     .Some(value = (p = buf, fresh = fresh)) = alloc_array(state = mut heap, count = 3, T = u64) else {
         .None {
-            puts(ref host, text = "out of memory");
-            close_heap(ref host, heap);
+            puts(host, text = "out of memory");
+            close_heap(host, heap);
         }
     };
-    buf[0] = 10;
-    buf[1] = 20;
-    buf[2] = 30;
+    mut buf[0] = 10;
+    mut buf[1] = 20;
+    mut buf[2] = 30;
     total = buf[0] + buf[1] + buf[2];
     free_array(state = mut heap, ptr = buf);
     match total == 60 {
-        .Yes { puts(ref host, text = "sixty"); }
-        .No { puts(ref host, text = "not sixty"); }
+        .Yes { puts(host, text = "sixty"); }
+        .No { puts(host, text = "not sixty"); }
     };
-    close_heap(ref host, heap);
+    close_heap(host, heap);
 };

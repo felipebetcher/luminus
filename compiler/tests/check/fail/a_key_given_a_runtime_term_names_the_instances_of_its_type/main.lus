@@ -10,6 +10,6 @@ one: Box(u64) = .B(v = 1);
 
 tag: Box(Two) = .B(v = .A);
 
-take = function (x: u64, k: const Box(u64)) -> u64 { x };
+take = function (x: u64, k: Const Box(u64)) -> u64 { x };
 
 wrap = function (x: u64) -> u64 { take(x, k = .B(v = x)) };   //~ ERROR LUS2030

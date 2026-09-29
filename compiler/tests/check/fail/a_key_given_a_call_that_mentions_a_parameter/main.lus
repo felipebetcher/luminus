@@ -4,6 +4,6 @@
 
 pick = function (a: u64, b: u64) -> u64 { a };
 
-scan = function (input: u64, n: const u64) -> u64 { input };
+scan = function (input: u64, n: Const u64) -> u64 { input };
 
 picks = function (x: u64) -> u64 { scan(input = x, n = pick(a = 8, b = x)) };   //~ ERROR LUS2030

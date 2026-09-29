@@ -13,7 +13,7 @@ pub probe = function (
     lower: u64,
     upper: u64,
     key: T,
-    ord: const Ord(T),
+    ord: Const Ord(T),
 ) -> Option(u64) {
     .Yes = lower < upper else {
         .No { .None }

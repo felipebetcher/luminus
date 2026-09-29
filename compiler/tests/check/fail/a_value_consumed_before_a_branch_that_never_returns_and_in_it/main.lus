@@ -11,9 +11,9 @@ Heap = std.memory.Heap;
 
 extern spend: function (heap: Heap) -> u64;
 
-bad = function (host: ref Host, heap: Heap, a: u64, b: u64) {
-    close_heap(ref host, heap);
+bad = function (host: Ref Host, heap: Heap, a: u64, b: u64) {
+    close_heap(host, heap);
     .Yes = a < b else {
-        .No { match abort(ref host, status = spend(heap)) { } }   //~ ERROR LUS4001
+        .No { match abort(host, status = spend(heap)) { } }   //~ ERROR LUS4001
     };
 };

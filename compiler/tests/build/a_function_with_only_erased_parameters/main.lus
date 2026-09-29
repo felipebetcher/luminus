@@ -15,26 +15,26 @@
 
 (Host, puts) = std.effects;
 
-answer = function (host: ref Host, n: Nat) -> u64 {
+answer = function (host: Ref Host, n: Nat) -> u64 {
     42
 };
 
-spin = function (host: ref Host, n: Nat) -> u64 {
+spin = function (host: Ref Host, n: Nat) -> u64 {
     loop (turns: u64 = 0) unbounded {
         self(turns)
     }
 };
 
 // `spin` gives a value, and this is where it goes.
-say = function (host: ref Host, number: u64) {
-    puts(ref host, text = "spun");
+say = function (host: Ref Host, number: u64) {
+    puts(host, text = "spun");
 };
 
-main = function (host: ref Host) {
-    puts(ref host, text = "before");
-    value = answer(ref host, n = 7);
+main = function (host: Ref Host) {
+    puts(host, text = "before");
+    value = answer(host, n = 7);
     match value == 42 {
-        .Yes { puts(ref host, text = "forty two"); }
-        .No { say(ref host, number = spin(ref host, n = 0)); }
+        .Yes { puts(host, text = "forty two"); }
+        .No { say(host, number = spin(host, n = 0)); }
     };
 };

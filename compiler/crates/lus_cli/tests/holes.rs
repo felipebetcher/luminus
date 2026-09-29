@@ -55,11 +55,6 @@ const LATER: &[&str] = &[
     // waits for places, literals and allocation, and for lends (lang.md 2.10)
     "an_axiom_whose_parameter_has_a_size",
     "an_axiom_whose_result_has_a_size",
-    // waits for its program respelled
-    "a_const_over_a_key",
-    "a_key_given_a_const_over_a_key",
-    "a_search_step_with_an_order_given_as_a_key",
-    "const_scan",
 ];
 
 #[test]

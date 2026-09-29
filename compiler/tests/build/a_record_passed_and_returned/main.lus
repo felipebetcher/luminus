@@ -19,24 +19,24 @@ Triple = type {
 };
 
 with_second = function (record: Triple, second: u64) -> Triple {
-    record.second = second;
+    mut record.second = second;
     record
 };
 
-run = function (host: ref Host, first: u64, second: u64, third: u64) {
+run = function (host: Ref Host, first: u64, second: u64, third: u64) {
     record = with_second(record = .Triple(first, second, third), second = 20);
     .Yes = record.first == first else {
-        .No { puts(ref host, text = "first is wrong"); }
+        .No { puts(host, text = "first is wrong"); }
     };
     .Yes = record.second == 20 else {
-        .No { puts(ref host, text = "second is wrong"); }
+        .No { puts(host, text = "second is wrong"); }
     };
     .Yes = record.third == third else {
-        .No { puts(ref host, text = "third is wrong"); }
+        .No { puts(host, text = "third is wrong"); }
     };
-    puts(ref host, text = "changed");
+    puts(host, text = "changed");
 };
 
-main = function (host: ref Host) {
-    run(ref host, first = 1, second = 2, third = 3);
+main = function (host: Ref Host) {
+    run(host, first = 1, second = 2, third = 3);
 };

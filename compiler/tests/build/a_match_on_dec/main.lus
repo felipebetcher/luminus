@@ -11,14 +11,14 @@
 
 (Host, puts) = std.effects;
 
-say = function (host: ref Host, a: u64, b: u64) {
+say = function (host: Ref Host, a: u64, b: u64) {
     match a < b {
-        .Yes { puts(ref host, text = "less"); }
-        .No { puts(ref host, text = "not less"); }
+        .Yes { puts(host, text = "less"); }
+        .No { puts(host, text = "not less"); }
     };
 };
 
-main = function (host: ref Host) {
-    say(ref host, a = 3, b = 5);
-    say(ref host, a = 5, b = 3);
+main = function (host: Ref Host) {
+    say(host, a = 3, b = 5);
+    say(host, a = 5, b = 3);
 };

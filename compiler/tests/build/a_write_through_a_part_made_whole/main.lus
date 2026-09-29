@@ -15,31 +15,31 @@
 (Region, Whole, Ptr, alloc_array, free_array, split, join, whole) = std.memory;
 (Host, puts, open_heap, close_heap) = std.effects;
 
-overwrite = function (id: Region, w: Whole, piece: Ptr([u64; 1], id, w))
-    -> (p: Ptr([u64; 1], id, w), wrote: Eq(p.val, [2])) {
-    piece[0] = 2;
+overwrite = function (id: Region, w: Whole, piece: Ptr(Array(u64, 1), id, w))
+    -> (p: Ptr(Array(u64, 1), id, w), wrote: Eq(p.deref, [2])) {
+    mut piece[0] = 2;
     (p = piece)
 };
 
-main = function (host: ref Host) {
-    heap = open_heap(ref host);
+main = function (host: Ref Host) {
+    heap = open_heap(host);
     .Some(value = (p = buf, fresh = fresh)) = alloc_array(state = mut heap, count = 2, T = u64) else {
         .None {
-            puts(ref host, text = "out of memory");
-            close_heap(ref host, heap);
+            puts(host, text = "out of memory");
+            close_heap(host, heap);
         }
     };
-    buf[0] = 1;
-    buf[1] = 1;
+    mut buf[0] = 1;
+    mut buf[1] = 1;
     (left, right, cut = cut, rest = rest) = split(buf, at = 1);
-    (p = right, wrote = wrote) = overwrite(piece = right);
-    (p = joined, mended = mended) = join(left, right);
+    (p = written, wrote = wrote) = overwrite(piece = right);
+    (p = joined, mended = mended) = join(left, right = written);
     (q = block, same = same) = whole(p = joined);
     got = block[1];
     free_array(state = mut heap, ptr = block);
     match got == 2 {
-        .Yes { puts(ref host, text = "two"); }
-        .No { puts(ref host, text = "not two"); }
+        .Yes { puts(host, text = "two"); }
+        .No { puts(host, text = "not two"); }
     };
-    close_heap(ref host, heap);
+    close_heap(host, heap);
 };

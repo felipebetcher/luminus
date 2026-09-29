@@ -8,13 +8,13 @@
 Heap = std.memory.Heap;
 (Host, open_heap, close_heap, abort) = std.effects;
 
-bad = function (host: ref Host, a: u64, b: u64) {
-    heap = open_heap(ref host);
-    close_heap(ref host, heap);
+bad = function (host: Ref Host, a: u64, b: u64) {
+    heap = open_heap(host);
+    close_heap(host, heap);
     .Yes = a < b else {
         .No {
-            close_heap(ref host, heap);   //~ ERROR LUS4001
-            match abort(ref host, status = 1) { }
+            close_heap(host, heap);   //~ ERROR LUS4001
+            match abort(host, status = 1) { }
         }
     };
 };

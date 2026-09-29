@@ -77,12 +77,6 @@ const LATER: &[&str] = &[
     "an_owned_name_that_is_not_used",
     "an_owned_tuple_field_that_no_path_reaches",
     "an_underscore_catch_all_on_an_owned_scrutinee",
-    // waits for its program respelled
-    "a_key_given_a_binding_of_a_call_that_runs",
-    "a_key_given_a_call_that_mentions_a_parameter",
-    "a_key_given_a_deep_term_that_mentions_a_parameter",
-    "a_key_given_a_runtime_term_names_the_instances_of_its_type",
-    "a_key_given_a_token_made_by_an_extern",
 ];
 
 #[test]

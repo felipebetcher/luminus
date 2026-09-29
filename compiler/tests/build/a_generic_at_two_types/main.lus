@@ -16,18 +16,18 @@ identity = function (T: Type, value: T) -> T {
     value
 };
 
-show = function (host: ref Host, number: u64, maybe: Option(u64)) {
+show = function (host: Ref Host, number: u64, maybe: Option(u64)) {
     same = identity(value = number, T = u64);
     match same == 42 {
-        .Yes { puts(ref host, text = "forty two"); }
-        .No { puts(ref host, text = "not forty two"); }
+        .Yes { puts(host, text = "forty two"); }
+        .No { puts(host, text = "not forty two"); }
     };
     match identity(value = maybe, T = Option(u64)) {
-        .None { puts(ref host, text = "null"); }
-        .Some { puts(ref host, text = "not null"); }
+        .None { puts(host, text = "null"); }
+        .Some { puts(host, text = "not null"); }
     };
 };
 
-main = function (host: ref Host) {
-    show(ref host, number = 42, maybe = .None);
+main = function (host: Ref Host) {
+    show(host, number = 42, maybe = .None);
 };

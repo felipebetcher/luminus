@@ -24,15 +24,15 @@ five = function (box: Sized(5)) -> u64 {
     box.value
 };
 
-make = function (host: ref Host, a: u64, b: u64, two: Eq(nat(a), 2), three: Eq(nat(b), 3)) {
+make = function (host: Ref Host, a: u64, b: u64, two: Eq(nat(a), 2), three: Eq(nat(b), 3)) {
     sum = a + b;
     box: Sized(nat(sum)) = .Sized(value = sum, value_ok = .Refl);
     match five(box) == 5 {
-        .Yes { puts(ref host, text = "five"); }
-        .No { puts(ref host, text = "not five"); }
+        .Yes { puts(host, text = "five"); }
+        .No { puts(host, text = "not five"); }
     };
 };
 
-main = function (host: ref Host) {
-    make(ref host, a = 2, b = 3);
+main = function (host: Ref Host) {
+    make(host, a = 2, b = 3);
 };

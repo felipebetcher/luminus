@@ -26,7 +26,7 @@ seed = const crc_step(crc = 255);
 
 limit = const { 4000 + 96 };
 
-scan = function (input: u64, n: const u64) -> u64 {
+scan = function (input: u64, n: Const u64) -> u64 {
     step = const crc_step(crc = 255);
     next = crc_step(crc = input);
     match next < step {

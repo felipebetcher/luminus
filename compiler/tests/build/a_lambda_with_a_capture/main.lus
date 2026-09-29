@@ -19,7 +19,7 @@ apply = function (value: u64, offset: u64, f: function (x: u64, offset: u64) -> 
     f(x = value, offset)
 };
 
-run = function (host: ref Host, value: u64, offset: u64) {
+run = function (host: Ref Host, value: u64, offset: u64) {
     result = apply(value, offset, f = function (x, offset) {
         match add_u64_checked(a = x, b = offset) {
             .Ok(value = (sum = total)) { total }
@@ -27,11 +27,11 @@ run = function (host: ref Host, value: u64, offset: u64) {
         }
     });
     match result == 12 {
-        .Yes { puts(ref host, text = "twelve"); }
-        .No { puts(ref host, text = "not twelve"); }
+        .Yes { puts(host, text = "twelve"); }
+        .No { puts(host, text = "not twelve"); }
     };
 };
 
-main = function (host: ref Host) {
-    run(ref host, value = 5, offset = 7);
+main = function (host: Ref Host) {
+    run(host, value = 5, offset = 7);
 };

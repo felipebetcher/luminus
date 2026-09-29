@@ -21,19 +21,19 @@ halve_it = function (x: u64) -> u64 {
     x / 2
 };
 
-run = function (host: ref Host, x: u64) {
+run = function (host: Ref Host, x: u64) {
     named: Step = .Step(apply = halve_it);
     match named.apply(x) == 10 {
-        .Yes { puts(ref host, text = "ten"); }
-        .No { puts(ref host, text = "not ten"); }
+        .Yes { puts(host, text = "ten"); }
+        .No { puts(host, text = "not ten"); }
     };
     quarter: Step = .Step(apply = function (x) { x / 2 / 2 });
     match quarter.apply(x) == 5 {
-        .Yes { puts(ref host, text = "five"); }
-        .No { puts(ref host, text = "not five"); }
+        .Yes { puts(host, text = "five"); }
+        .No { puts(host, text = "not five"); }
     };
 };
 
-main = function (host: ref Host) {
-    run(ref host, x = 20);
+main = function (host: Ref Host) {
+    run(host, x = 20);
 };

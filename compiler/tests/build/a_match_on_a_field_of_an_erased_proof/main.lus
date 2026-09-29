@@ -22,15 +22,15 @@ pick = function (m: Nat, n: Nat, x: u64, pr: Both(m, n)) -> u64 {
     }
 };
 
-run = function (host: ref Host, x: u64) {
+run = function (host: Ref Host, x: u64) {
     pr: Both(.Zero, .Zero) = .Both(.Refl, .LeRefl);
     picked = pick(x, pr = pr);
     match picked == x {
-        .Yes { puts(ref host, text = "picked"); }
-        .No { puts(ref host, text = "not picked"); }
+        .Yes { puts(host, text = "picked"); }
+        .No { puts(host, text = "not picked"); }
     };
 };
 
-main = function (host: ref Host) {
-    run(ref host, x = 7);
+main = function (host: Ref Host) {
+    run(host, x = 7);
 };

@@ -21,16 +21,16 @@ call0 = function (h: function () -> u64, e: Eq(h(), 5)) -> u64 {
     h()
 };
 
-say = function (host: ref Host, total: u64) {
+say = function (host: Ref Host, total: u64) {
     match total == 14 {
-        .Yes(proof = same) { puts(ref host, text = "fourteen"); }
-        .No(refutation = other) { puts(ref host, text = "not fourteen"); }
+        .Yes(proof = same) { puts(host, text = "fourteen"); }
+        .No(refutation = other) { puts(host, text = "not fourteen"); }
     };
 };
 
-main = function (host: ref Host) {
+main = function (host: Ref Host) {
     g: function () -> u64 = function () { 2 };
     five = const call0(h = function () { 5 });
     total = const { seven() + g() + five };
-    say(ref host, total);
+    say(host, total);
 };

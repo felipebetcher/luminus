@@ -12,11 +12,11 @@
 
 (Host, puts, abort) = std.effects;
 
-apply = function (f: function (host: ref Host), host: ref Host) {
-    f(ref host);
+apply = function (f: function (host: Ref Host), host: Ref Host) {
+    f(host);
 };
 
-main = function (host: ref Host) {
-    puts(ref host, text = "before");
-    apply(f = function (host) { match abort(ref host, status = 3) { }; }, ref host);
+main = function (host: Ref Host) {
+    puts(host, text = "before");
+    apply(f = function (host) { match abort(host, status = 3) { }; }, host);
 };

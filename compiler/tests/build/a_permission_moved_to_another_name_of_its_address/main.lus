@@ -13,26 +13,26 @@
 (alloc, free) = std.memory;
 (Host, puts, open_heap, close_heap) = std.effects;
 
-through = function (cell: mut u64) {
-    other: mut u64 = cell;
-    other = 5;
+through = function (cell: Mut u64) {
+    other: Mut u64 = cell;
+    mut other.deref = 5;
 };
 
-main = function (host: ref Host) {
-    heap = open_heap(ref host);
+main = function (host: Ref Host) {
+    heap = open_heap(host);
     .Some(value = (p, empty = empty)) = alloc(state = mut heap, X = u64) else {
         .None {
-            puts(ref host, text = "out of memory");
-            close_heap(ref host, heap);
+            puts(host, text = "out of memory");
+            close_heap(host, heap);
         }
     };
-    p.val = 1;
-    through(cell = mut p.val);
-    got = p.val;
+    mut p.deref = 1;
+    through(cell = mut p.deref);
+    got = p.deref;
     free(state = mut heap, ptr = p);
     match got == 5 {
-        .Yes { puts(ref host, text = "five"); }
-        .No { puts(ref host, text = "not five"); }
+        .Yes { puts(host, text = "five"); }
+        .No { puts(host, text = "not five"); }
     };
-    close_heap(ref host, heap);
+    close_heap(host, heap);
 };

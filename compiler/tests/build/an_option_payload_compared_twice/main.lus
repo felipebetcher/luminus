@@ -18,23 +18,23 @@ pick = function (n: u64) -> Option(u64) {
     }
 };
 
-run = function (host: ref Host, n: u64) {
+run = function (host: Ref Host, n: u64) {
     made = pick(n);
     match made {
         .Some(value) {
             match value == 3 {
-                .Yes { puts(ref host, text = "three"); }
-                .No { puts(ref host, text = "not three"); }
+                .Yes { puts(host, text = "three"); }
+                .No { puts(host, text = "not three"); }
             };
             match value == 4 {
-                .Yes { puts(ref host, text = "four"); }
-                .No { puts(ref host, text = "not four"); }
+                .Yes { puts(host, text = "four"); }
+                .No { puts(host, text = "not four"); }
             };
         }
-        .None { puts(ref host, text = "none"); }
+        .None { puts(host, text = "none"); }
     };
 };
 
-main = function (host: ref Host) {
-    run(ref host, n = 3);
+main = function (host: Ref Host) {
+    run(host, n = 3);
 };

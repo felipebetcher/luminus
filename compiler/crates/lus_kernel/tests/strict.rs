@@ -52,7 +52,7 @@ struct Fx {
     puts: GlobalId,
     /// `extern lemma: function (x: u64) -> Lt(nat(x), nat(x));`, a proof.
     lemma: GlobalId,
-    /// `extern scan: function (input: u64, n: const u64) -> u64;`.
+    /// `extern scan: function (input: u64, n: Const u64) -> u64;`.
     scan: GlobalId,
     /// `Not` of the prelude, an extern here.
     not: GlobalId,
@@ -385,7 +385,7 @@ impl Fx {
         let ty = self.b.pi(&[x], fact);
         self.lemma = self.b.declare("lemma", ty);
 
-        // scan(input: u64, n: const u64) -> u64
+        // scan(input: u64, n: Const u64) -> u64
         let word = self.word();
         let input = self.b.binder(Mark::Many, "input", word);
         let word = self.word();
@@ -412,7 +412,7 @@ impl Fx {
         binders
     }
 
-    /// A binder `name: const ty`.
+    /// A binder `name: Const ty`.
     fn key(&mut self, name: &str, ty: TermId) -> Binder {
         let mut binder = self.b.binder(Mark::Many, name, ty);
         binder.key = true;
@@ -1080,7 +1080,7 @@ fn a_meta_is_refused() {
 
 // ---- keys ---------------------------------------------------------------------------
 
-/// `function (x: u64, k: const u64, 0 g: u64) -> u64 { body }`, where `body`
+/// `function (x: u64, k: Const u64, 0 g: u64) -> u64 { body }`, where `body`
 /// is made under those three binders.
 fn with_params(fx: &mut Fx, body: impl FnOnce(&mut Fx) -> TermId) -> TermId {
     let word = fx.word();
@@ -1845,7 +1845,7 @@ fn a_pattern_on_a_closed_constructor_binds_closed_names() {
 
 #[test]
 fn a_refined_context_keeps_what_is_closed() {
-    // function (x: u64, k: const u64, 0 g: u64, 0 p: Eq(u64, g, 3)) -> u64 {
+    // function (x: u64, k: Const u64, 0 g: u64, 0 p: Eq(u64, g, 3)) -> u64 {
     //     match p { refl => scan(x, k) }
     // }
     // The branch defines `g` to `3`, and the context read again under that

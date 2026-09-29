@@ -16,7 +16,7 @@
 
 (Host, puts) = std.effects;
 
-run = function (host: ref Host, start: u64) {
+run = function (host: Ref Host, start: u64) {
     f = function (n: u64, fuel: Acc(Lt, nat(n))) -> u64 {
         .Yes(proof = positive) = 0 < n else {
             .No { n }
@@ -24,11 +24,11 @@ run = function (host: ref Host, start: u64) {
         self(n = n - 1, fuel = fuel.below(_))
     };
     match f(n = start, fuel = wf_nat()) == 0 {
-        .Yes { puts(ref host, text = "zero"); }
-        .No { puts(ref host, text = "not zero"); }
+        .Yes { puts(host, text = "zero"); }
+        .No { puts(host, text = "not zero"); }
     };
 };
 
-main = function (host: ref Host) {
-    run(ref host, start = 10000000);
+main = function (host: Ref Host) {
+    run(host, start = 10000000);
 };

@@ -11,13 +11,13 @@
 
 (Host, puts) = std.effects;
 
-try_add = function (host: ref Host, a: u64, b: u64) {
+try_add = function (host: Ref Host, a: u64, b: u64) {
     match add_u64_checked(a, b) {
-        .Ok { puts(ref host, text = "some"); }
-        .Error { puts(ref host, text = "none"); }
+        .Ok { puts(host, text = "some"); }
+        .Error { puts(host, text = "none"); }
     };
 };
 
-main = function (host: ref Host) {
-    try_add(ref host, a = 18446744073709551615, b = 1);
+main = function (host: Ref Host) {
+    try_add(host, a = 18446744073709551615, b = 1);
 };

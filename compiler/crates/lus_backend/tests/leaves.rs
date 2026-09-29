@@ -26,15 +26,14 @@ use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, top};
 
 /// The modules of the library, every one of them.
-const LIBRARY: [&str; 8] = [
+const LIBRARY: [&str; 7] = [
     "prelude.lus",
     "machine.lus",
     "effects.lus",
     "memory.lus",
-    "pool.lus",
+    "ord.lus",
     "chain.lus",
     "vec.lus",
-    "rc.lus",
 ];
 
 /// The types the tests ask about, named. `Slot` is a type stuck on the `Nat`
@@ -47,106 +46,110 @@ const LIBRARY: [&str; 8] = [
 /// tuples; `Handle` is an
 /// `extern` type the backend does not know.
 const TYPES: &str = "\
-import memory (Ptr);
-import effects (World, Str);
-import vec (Vec);
+(Ptr, Region, heap) = std.memory;
+(Host, Str) = std.effects;
+vec = std.vec;
 
-pub Words = Vec(u64, nil);
+pub Words = vec.Vec(u64, .Nil);
 pub OptionU64 = Option(u64);
 pub OptionU64Again = Option(u64);
-pub OptionWorld = Option(World);
+pub OptionHost = Option(Host);
 pub OptionOption = Option(Option(u64));
-pub DecU64 = Dec(u64);
+pub DecSame = Dec(Eq(nat(1), nat(1)));
 pub ListU64 = List(u64);
-pub Pair = tuple (* a: u64, * b: Ptr(u64));
+pub Pair = (a: u64, b: Ptr(u64));
 
-pub Point = type Point {
-    point(* x: u64, * y: u64);
+pub Link = type (id: Region = heap) {
+    Link(item: u64, next: Option(Ptr(Self(id), id))),
 };
 
-pub Segment = type Segment {
-    segment(* from: Point, * to: Point, * tag: u64);
+pub Point = type {
+    Point(x: u64, y: u64),
+};
+
+pub Segment = type {
+    Segment(from: Point, to: Point, tag: u64),
 };
 
 pub Slot = function (n: Nat) -> Type {
     match n {
-        zero => u64,
-        succ(k) => Ptr(u64),
-    };
+        .Zero { u64 }
+        .Succ(k) { Ptr(u64) }
+    }
 };
 
-pub Holder = type Holder {
-    holder(n: Nat, * value: Slot(n));
+pub Holder = type {
+    Holder(n: Nat, value: Slot(n)),
 };
 
-pub Any = type Any {
-    any(T: Type, 1 value: T);
+pub Any = type {
+    Any(T: Type, value: 1 T),
 };
 
-pub Checked = type Checked {
-    checked(* n: u64, * zero: Dec(Eq(u64, n, 0)));
+pub Checked = type {
+    Checked(n: u64, zero: Dec(Eq(n, 0))),
 };
 
-pub Box = type Box(T: Type) {
-    box(* value: T);
+pub Box = type (T: Type) {
+    Box(value: T),
 };
 
 pub BoxBox = Box(Box(u64));
 
-pub WithFamily = type WithFamily {
-    with_family(* F: function (* x: u64) -> Type, * n: u64);
+pub WithFamily = type {
+    WithFamily(F: function (x: u64) -> Type, n: u64),
 };
 
-pub Rec = type Rec {
-    rec(* n: u64, * inner: Option(Dec(Eq(u64, n, 0))));
+pub Rec = type {
+    Rec(n: u64, inner: Option(Dec(Eq(n, 0)))),
 };
 
 pub OptionRec = Option(Rec);
 
-pub DecOne = Dec(Eq(u64, 1, 2));
-pub DecTwo = Dec(Eq(u64, 3, 4));
+pub DecOne = Dec(Eq(nat(1), nat(2)));
+pub DecTwo = Dec(Eq(nat(3), nat(4)));
 
-pub Tagged = type Tagged {
-    tagged(T: Type, * n: u64);
+pub Tagged = type {
+    Tagged(T: Type, n: u64),
 };
 
-pub AnyPtr = type AnyPtr {
-    anyptr(T: Type, * p: Ptr(T));
+pub AnyPtr = type {
+    AnyPtr(T: Type, p: Ptr(T)),
 };
 
-pub AnyFn = type AnyFn {
-    anyfn(T: Type, * f: function (* x: T) -> T);
+pub AnyFn = type {
+    AnyFn(T: Type, f: function (x: T) -> T),
 };
 
-pub Twice = type Twice(T: Type) {
-    twice(* first: T, * second: T);
+pub Twice = type (T: Type) {
+    Twice(first: T, second: T),
 };
 
-pub Nest = type Nest(T: Type) {
-    nest(* value: T, * next: Option(Nest(Twice(T))));
+pub Nest = type (T: Type) {
+    Nest(value: T, next: Option(Self(Twice(T)))),
 };
 
 pub NestU64 = Nest(u64);
 
-pub Down = function Down(k: Nat) -> Type {
+pub Down = function (k: Nat) -> Type {
     match k {
-        zero => u64,
-        succ(j) => Box(Down(j)),
-    };
+        .Zero { u64 }
+        .Succ(j) { Box(self(j)) }
+    }
 };
 
 pub Down70 = Down(70);
 
-pub Deep = function Deep(k: Nat) -> Type {
+pub Deep = function (k: Nat) -> Type {
     match k {
-        zero => u64,
-        succ(j) => tuple (* inner: Deep(j)),
-    };
+        .Zero { u64 }
+        .Succ(j) { (inner: self(j)) }
+    }
 };
 
 pub Deep300 = Deep(300);
 
-pub extern Handle: Type;
+pub extern Handle: * Type;
 ";
 
 /// The disk with one file that is not on it, beside the library, so the
@@ -392,13 +395,13 @@ fn ctors(def: &VariantDef) -> Vec<(String, Vec<Ty>)> {
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn a_machine_word_a_string_and_an_address_are_one_leaf_each() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
         let word = lib.rigid("u64");
         let text = lib.rigid("Str");
-        let node = lib.plain("Node");
+        let node = lib.plain("Link");
         let ptr = lib.global("Ptr");
         let to_node = Value::Rigid(Head::Global(ptr), vec![Elim::App(Args::from(vec![node]))]);
         assert_eq!(lib.leaves(&mut table, &word), Ok(vec![Ty::I64]));
@@ -413,7 +416,7 @@ fn a_machine_word_a_string_and_an_address_are_one_leaf_each() {
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn a_function_type_is_one_code_address() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -423,11 +426,11 @@ fn a_function_type_is_one_code_address() {
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn a_type_with_no_size_has_no_leaf_and_no_layout() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
-        for ty in [lib.rigid("World"), lib.plain("Unit"), lib.plain("Empty")] {
+        for ty in [lib.rigid("Host"), lib.plain("Unit"), lib.plain("Empty")] {
             assert_eq!(lib.leaves(&mut table, &ty), Ok(Vec::new()));
             assert_eq!(
                 lib.lay(&mut table, &ty),
@@ -438,24 +441,24 @@ fn a_type_with_no_size_has_no_leaf_and_no_layout() {
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn dec_is_a_variant_of_two_constructors_with_no_fields() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
-        let dec = lib.alias("DecU64");
+        let dec = lib.alias("DecSame");
         let leaf = one(lib.leaves(&mut table, &dec));
         let def = variant(&table, leaf);
         assert_eq!(def.name, "Dec");
         assert_eq!(
             ctors(&def),
-            vec![("yes".to_string(), vec![]), ("no".to_string(), vec![])]
+            vec![("Yes".to_string(), vec![]), ("No".to_string(), vec![])]
         );
         assert_eq!(lib.lay(&mut table, &dec), Ok(Lay::Leaf(leaf)));
     });
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn an_option_of_a_word_holds_the_word_in_some() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -466,30 +469,30 @@ fn an_option_of_a_word_holds_the_word_in_some() {
         assert_eq!(
             ctors(&def),
             vec![
-                ("none".to_string(), vec![]),
-                ("some".to_string(), vec![Ty::I64]),
+                ("None".to_string(), vec![]),
+                ("Some".to_string(), vec![Ty::I64]),
             ]
         );
     });
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn an_option_of_a_type_with_no_size_is_still_a_variant() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
-        let option = lib.alias("OptionWorld");
+        let option = lib.alias("OptionHost");
         let leaf = one(lib.leaves(&mut table, &option));
         let def = variant(&table, leaf);
         assert_eq!(
             ctors(&def),
-            vec![("none".to_string(), vec![]), ("some".to_string(), vec![])]
+            vec![("None".to_string(), vec![]), ("Some".to_string(), vec![])]
         );
     });
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn an_option_of_an_option_holds_the_inner_variant() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -502,8 +505,8 @@ fn an_option_of_an_option_holds_the_inner_variant() {
         assert_eq!(
             ctors(&def),
             vec![
-                ("none".to_string(), vec![]),
-                ("some".to_string(), vec![inner_leaf]),
+                ("None".to_string(), vec![]),
+                ("Some".to_string(), vec![inner_leaf]),
             ]
         );
         assert_eq!(table.builder().program().variants.len(), 2);
@@ -512,7 +515,7 @@ fn an_option_of_an_option_holds_the_inner_variant() {
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn one_type_asked_twice_is_one_variant() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -529,24 +532,20 @@ fn one_type_asked_twice_is_one_variant() {
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn a_vec_is_its_address_its_length_and_its_capacity() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
         let words = lib.alias("Words");
-        // base, len and cap exist; len_ok and cap_ok are erased; block and
-        // perm are marked `1` but are of axiom types, with no size.
+        // len, cap and buf exist; the three facts are erased.
         assert_eq!(
             lib.leaves(&mut table, &words),
-            Ok(vec![Ty::Ptr, Ty::I64, Ty::I64])
+            Ok(vec![Ty::I64, Ty::I64, Ty::Ptr])
         );
-        let found: Vec<Option<u32>> = (0..8)
+        let found: Vec<Option<u32>> = (0..6)
             .map(|field| lib.index(&mut table, &words, field))
             .collect();
-        assert_eq!(
-            found,
-            vec![Some(0), Some(1), Some(2), None, None, None, None, None]
-        );
+        assert_eq!(found, vec![Some(0), Some(1), Some(2), None, None, None]);
         let Ok(Lay::Struct(id)) = lib.lay(&mut table, &words) else {
             panic!("a Vec is a struct in memory");
         };
@@ -559,13 +558,13 @@ fn a_vec_is_its_address_its_length_and_its_capacity() {
         assert_eq!(layout.name, "Vec");
         assert_eq!(
             layout.fields,
-            vec![Lay::Leaf(Ty::Ptr), Lay::Leaf(Ty::I64), Lay::Leaf(Ty::I64)]
+            vec![Lay::Leaf(Ty::I64), Lay::Leaf(Ty::I64), Lay::Leaf(Ty::Ptr)]
         );
     });
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn a_tuple_is_its_fields_in_order() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -586,11 +585,11 @@ fn a_tuple_is_its_fields_in_order() {
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn a_node_holds_the_address_of_a_node() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
-        let node = lib.plain("Node");
+        let node = lib.plain("Link");
         assert_eq!(lib.leaves(&mut table, &node), Ok(vec![Ty::I64, Ty::Ptr]));
         let Ok(Lay::Struct(id)) = lib.lay(&mut table, &node) else {
             panic!("a node is a struct in memory");
@@ -601,7 +600,7 @@ fn a_node_holds_the_address_of_a_node() {
             .layout(id)
             .cloned()
             .expect("the struct");
-        assert_eq!(layout.name, "Node");
+        assert_eq!(layout.name, "Link");
         assert_eq!(layout.fields, vec![Lay::Leaf(Ty::I64), Lay::Leaf(Ty::Ptr)]);
         // The same question again makes no second struct.
         assert_eq!(lib.lay(&mut table, &node), Ok(Lay::Struct(id)));
@@ -610,7 +609,7 @@ fn a_node_holds_the_address_of_a_node() {
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn a_record_of_records_is_laid_out_nested() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -633,7 +632,7 @@ fn a_record_of_records_is_laid_out_nested() {
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn a_field_whose_type_mentions_an_earlier_field_has_its_leaves() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -646,7 +645,7 @@ fn a_field_whose_type_mentions_an_earlier_field_has_its_leaves() {
         assert_eq!(def.name, "Dec");
         assert_eq!(
             ctors(&def),
-            vec![("yes".to_string(), vec![]), ("no".to_string(), vec![])]
+            vec![("Yes".to_string(), vec![]), ("No".to_string(), vec![])]
         );
         // Asked again, the answer is the same and no second variant is made.
         assert_eq!(lib.leaves(&mut table, &checked), Ok(leaves));
@@ -656,7 +655,7 @@ fn a_field_whose_type_mentions_an_earlier_field_has_its_leaves() {
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn a_number_and_a_list_hold_themselves() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -686,7 +685,7 @@ fn a_number_and_a_list_hold_themselves() {
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn a_type_stuck_on_an_erased_value_has_no_layout() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -711,7 +710,7 @@ fn a_type_stuck_on_an_erased_value_has_no_layout() {
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn a_type_that_a_field_binds_has_no_layout() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -727,7 +726,7 @@ fn a_type_that_a_field_binds_has_no_layout() {
 /// binder and result of every `extern`: none gives an internal error, and
 /// the ones with no layout are `Nat` and `List`, which hold themselves.
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn every_type_and_every_extern_of_the_library_is_laid_out() {
     with_library("", |lib| {
         let mut table = Leaves::new();
@@ -824,7 +823,7 @@ fn every_type_and_every_extern_of_the_library_is_laid_out() {
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn a_box_of_a_box_of_a_word_is_one_word() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -835,7 +834,7 @@ fn a_box_of_a_box_of_a_word_is_one_word() {
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn a_field_of_a_family_type_is_erased() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -848,7 +847,7 @@ fn a_field_of_a_family_type_is_erased() {
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn a_type_field_no_runtime_field_mentions_changes_nothing() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -866,7 +865,7 @@ fn a_type_field_no_runtime_field_mentions_changes_nothing() {
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn an_option_of_a_record_that_holds_an_open_option_is_laid_out() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -877,7 +876,7 @@ fn an_option_of_a_record_that_holds_an_open_option_is_laid_out() {
         let [(none, no_leaves), (some, held)] = &ctors(&def)[..] else {
             panic!("not two constructors: {def:?}");
         };
-        assert_eq!((none.as_str(), some.as_str()), ("none", "some"));
+        assert_eq!((none.as_str(), some.as_str()), ("None", "Some"));
         assert!(no_leaves.is_empty());
         let [Ty::I64, inner] = held[..] else {
             panic!("not a word and a variant: {held:?}");
@@ -894,7 +893,7 @@ fn an_option_of_a_record_that_holds_an_open_option_is_laid_out() {
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn two_decisions_of_different_propositions_are_one_variant() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -909,7 +908,7 @@ fn two_decisions_of_different_propositions_are_one_variant() {
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn the_result_of_half_u64_is_keyed_and_laid_out() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -937,7 +936,7 @@ fn the_result_of_half_u64_is_keyed_and_laid_out() {
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn a_type_that_holds_itself_at_a_larger_type_has_no_layout() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -952,7 +951,7 @@ fn a_type_that_holds_itself_at_a_larger_type_has_no_layout() {
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn a_type_that_shrinks_to_an_end_is_laid_out() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();
@@ -967,7 +966,7 @@ fn a_type_that_shrinks_to_an_end_is_laid_out() {
 }
 
 #[test]
-#[ignore = "waits for places, lends and arrays in the elaborator (lang.md 2.10), and for its program respelled"]
+#[ignore = "waits for lends and arrays in the elaborator (lang.md 2.10)"]
 fn an_extern_type_the_backend_does_not_know_has_no_layout() {
     with_library(TYPES, |lib| {
         let mut table = Leaves::new();

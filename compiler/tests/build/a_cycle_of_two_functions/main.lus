@@ -17,22 +17,22 @@
 
 (Host, puts) = std.effects;
 
-odd: function (host: ref Host, n: u64, fuel: Acc(Lt, nat(n)));
+odd: function (host: Ref Host, n: u64, fuel: Acc(Lt, nat(n)));
 
-even = function (host: ref Host, n: u64, fuel: Acc(Lt, nat(n))) {
+even = function (host: Ref Host, n: u64, fuel: Acc(Lt, nat(n))) {
     .Yes(proof = positive) = 0 < n else {
-        .No { puts(ref host, text = "even"); }
+        .No { puts(host, text = "even"); }
     };
-    odd(ref host, n = n - 1, fuel = fuel.below(_));
+    odd(host, n = n - 1, fuel = fuel.below(_));
 };
 
-odd = function (host: ref Host, n: u64, fuel: Acc(Lt, nat(n))) {
+odd = function (host: Ref Host, n: u64, fuel: Acc(Lt, nat(n))) {
     .Yes(proof = positive) = 0 < n else {
-        .No { puts(ref host, text = "odd"); }
+        .No { puts(host, text = "odd"); }
     };
-    even(ref host, n = n - 1, fuel = fuel.below(_));
+    even(host, n = n - 1, fuel = fuel.below(_));
 };
 
-main = function (host: ref Host) {
-    even(ref host, n = 1000000, fuel = wf_nat());
+main = function (host: Ref Host) {
+    even(host, n = 1000000, fuel = wf_nat());
 };

@@ -28,16 +28,16 @@ apply = function (
     f(h = state, y = value)
 };
 
-run = function (host: ref Host, value: u64) {
+run = function (host: Ref Host, value: u64) {
     named: Step = .Step(apply = halve_it);
     .Step(apply = h) = named;
     result = apply(f = function (h, y) { h(x = y) / 2 }, state = h, value);
     match result == 10 {
-        .Yes { puts(ref host, text = "ten"); }
-        .No { puts(ref host, text = "not ten"); }
+        .Yes { puts(host, text = "ten"); }
+        .No { puts(host, text = "not ten"); }
     };
 };
 
-main = function (host: ref Host) {
-    run(ref host, value = 40);
+main = function (host: Ref Host) {
+    run(host, value = 40);
 };

@@ -1013,7 +1013,7 @@ fn an_instance_and_a_global_of_a_like_name_do_not_meet() {
 const OWN_HOST: &str = "
 extern Host: 1 Type;
 
-main = function (host: ref Host) {
+main = function (host: Ref Host) {
 };
 ";
 
@@ -1047,14 +1047,14 @@ limit: u64 = 4096;
 
 origin: (x: u64, y: u64) = (x = 5, y = 7);
 
-pick = function (x: u64, mode: const Mode) -> u64 {
+pick = function (x: u64, mode: Const Mode) -> u64 {
     match mode {
         .Low { x / 2 }
         .High { x }
     }
 };
 
-below = function (x: u64, n: const u64) -> u64 {
+below = function (x: u64, n: Const u64) -> u64 {
     match x < n {
         .Yes { x }
         .No { n }
@@ -1169,7 +1169,6 @@ fn ops_of<'p>(program: &'p Program, prefix: &str) -> Vec<&'p Op> {
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn keys_and_constants_run_as_their_values() {
     let (program, funcs) = lowered_roots(KEYS, KEY_ROOTS);
     let run = |root: &str, x: u64| {
@@ -1185,7 +1184,6 @@ fn keys_and_constants_run_as_their_values() {
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_definition_has_one_instance_for_each_value_of_its_keys() {
     let (program, _) = lowered_roots(KEYS, KEY_ROOTS);
     let named = |prefix: &str| {
@@ -1207,7 +1205,6 @@ fn a_definition_has_one_instance_for_each_value_of_its_keys() {
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_key_stands_as_its_value_and_a_match_on_it_is_the_branch_taken() {
     let (program, _) = lowered_roots(KEYS, KEY_ROOTS);
     // `pick` matches on its key: no instance has a switch, and one halves.
@@ -1247,7 +1244,7 @@ fn a_key_stands_as_its_value_and_a_match_on_it_is_the_branch_taken() {
 /// A `const` over a key, which the checker leaves as written and each
 /// instance computes (`lang.md` 2.15).
 const HALVED: &str = "
-halved = function (x: u64, n: const u64) -> u64 {
+halved = function (x: u64, n: Const u64) -> u64 {
     k = const { n / 2 };
     match x < k {
         .Yes { x }
@@ -1259,7 +1256,6 @@ halved_ten = function (x: u64) -> u64 { halved(x, n = 10) };
 ";
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_const_over_a_key_is_computed_at_the_instance() {
     let (program, funcs) = lowered_roots(HALVED, &["halved_ten"]);
     assert_eq!(
@@ -1312,7 +1308,7 @@ clamp = function (x: u64) -> u64 {
 /// A key given a `const` that only a key of the caller stops, by a binding
 /// and by a call.
 const HALVED_ON: &str = "
-scan = function (x: u64, m: const u64) -> u64 {
+scan = function (x: u64, m: Const u64) -> u64 {
     match x < m {
         .Yes { x }
         .No { m }
@@ -1321,12 +1317,12 @@ scan = function (x: u64, m: const u64) -> u64 {
 
 half = function (a: u64) -> u64 { half_u64(x = a).h };
 
-by_a_binding = function (x: u64, n: const u64) -> u64 {
+by_a_binding = function (x: u64, n: Const u64) -> u64 {
     h = const { n / 2 };
     scan(x, m = h)
 };
 
-by_a_call = function (x: u64, n: const u64) -> u64 {
+by_a_call = function (x: u64, n: Const u64) -> u64 {
     scan(x, m = const half(a = n))
 };
 
@@ -1336,7 +1332,6 @@ halved_twenty = function (x: u64) -> u64 { by_a_call(x, n = 20) };
 ";
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_key_given_a_const_over_a_key_is_computed_at_the_instance() {
     let (program, funcs) = lowered_roots(HALVED_ON, &["halved_ten", "halved_twenty"]);
     assert_eq!(
@@ -1367,7 +1362,6 @@ fn a_key_given_a_const_over_a_key_is_computed_at_the_instance() {
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_call_through_a_key_is_a_direct_call() {
     let (program, _) = lowered_roots(KEYS, KEY_ROOTS);
     // `max` calls `ord.lt`, which `of_u64` names `lt_u64`: an instruction,
@@ -1387,7 +1381,6 @@ fn a_call_through_a_key_is_a_direct_call() {
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn a_top_level_constant_is_its_value_form_and_never_a_call() {
     let (program, _) = lowered_roots(KEYS, KEY_ROOTS);
     // No function is made for `limit` or `origin`: a mention is operands.

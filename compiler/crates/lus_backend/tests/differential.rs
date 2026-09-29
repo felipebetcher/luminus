@@ -639,7 +639,7 @@ impl Gen {
         if self.rng.chance(40) {
             let fields = shape.fields();
             let field = fields.get(self.rng.index(fields.len())).copied();
-            // A rebind may change the type of the path (`lang.md` 2.10), so
+            // A write may change the type of the path (`lang.md` 2.10), so
             // a literal there has no type to take: the value is a variable.
             let value = self
                 .any_num(&scope)
@@ -647,7 +647,7 @@ impl Gen {
             self.push(
                 &mut body,
                 &scope,
-                &format!("{record}.{} = {value};", field.unwrap_or("a")),
+                &format!("mut {record}.{} = {value};", field.unwrap_or("a")),
             );
             self.push(&mut body, &scope, &record);
         } else {
@@ -930,20 +930,20 @@ apply = function (value: u64, f: function (x: u64) -> u64) -> u64 {
 /// The `main` of every program: one of the four words, by the size and the
 /// parity of `answer(START)`, where `START` is a literal of the program.
 const MAIN: &str = "\
-main = function (host: ref Host) {
+main = function (host: Ref Host) {
     value = answer(start = START);
     half = value / 2;
     match value < 1000 {
         .Yes {
             match half + half == value {
-                .Yes { puts(ref host, text = \"small even\"); }
-                .No { puts(ref host, text = \"small odd\"); }
+                .Yes { puts(host, text = \"small even\"); }
+                .No { puts(host, text = \"small odd\"); }
             }
         }
         .No {
             match half + half == value {
-                .Yes { puts(ref host, text = \"large even\"); }
-                .No { puts(ref host, text = \"large odd\"); }
+                .Yes { puts(host, text = \"large even\"); }
+                .No { puts(host, text = \"large odd\"); }
             }
         }
     };
@@ -1636,7 +1636,6 @@ fn load_diagnostics(text: &str) -> Vec<String> {
 }
 
 #[test]
-#[ignore = "waits for its program respelled"]
 fn every_generated_program_parses() {
     let seed = number_from_env("LUS_SEED").unwrap_or(SEED);
     let count = number_from_env("LUS_COUNT").unwrap_or(COUNT);
@@ -1759,8 +1758,8 @@ fn refusals(text: &str) -> Vec<u16> {
 
 /// A `main` that prints one word, for the programs below that need one.
 const PLAIN_MAIN: &str = "
-main = function (host: ref Host) {
-    puts(ref host, text = \"done\");
+main = function (host: Ref Host) {
+    puts(host, text = \"done\");
 };
 ";
 
@@ -1900,14 +1899,14 @@ spin = function (n: Nat) -> u64 {
     }
 };
 
-say = function (host: ref Host, number: u64) {
-    puts(ref host, text = \"spun\");
+say = function (host: Ref Host, number: u64) {
+    puts(host, text = \"spun\");
 };
 
-main = function (host: ref Host) {
+main = function (host: Ref Host) {
     match 1 < 2 {
-        .Yes { puts(ref host, text = \"done\"); }
-        .No { say(ref host, number = spin(n = 0)); }
+        .Yes { puts(host, text = \"done\"); }
+        .No { say(host, number = spin(n = 0)); }
     };
 };
 ",

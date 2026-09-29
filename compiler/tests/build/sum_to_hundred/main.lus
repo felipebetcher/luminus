@@ -19,7 +19,7 @@
 
 (Host, puts) = std.effects;
 
-run = function (host: ref Host, last: u64, fits: Eq(nat(last), 101)) {
+run = function (host: Ref Host, last: u64, fits: Eq(nat(last), 101)) {
     total: u64 = loop (
         i: u64 = 1,
         total: u64 = 0,
@@ -31,11 +31,11 @@ run = function (host: ref Host, last: u64, fits: Eq(nat(last), 101)) {
         self(i = i + 1, total = total + i)
     };
     match total == 5050 {
-        .Yes { puts(ref host, text = "5050"); }
-        .No { puts(ref host, text = "not 5050"); }
+        .Yes { puts(host, text = "5050"); }
+        .No { puts(host, text = "not 5050"); }
     };
 };
 
-main = function (host: ref Host) {
-    run(ref host, last = 101);
+main = function (host: Ref Host) {
+    run(host, last = 101);
 };
