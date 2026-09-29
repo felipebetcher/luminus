@@ -161,6 +161,11 @@ impl Mem {
 /// found at the function and not at a term inside it.
 trait RefusedIn {
     fn refused_in(&self, why: Why);
+
+    /// The terms are typed, and the rule of lends is the only one broken: a
+    /// lend of a parameter held by value leaves the frame that holds the
+    /// parameter (`lang.md` 4.6, "Alive").
+    fn left_the_frame(&self);
 }
 
 impl RefusedIn for Case {
@@ -173,6 +178,20 @@ impl RefusedIn for Case {
                     .any(|refusal| refusal.global == self.global && refusal.why == why),
                 "the kernel should refuse with {why:?}, and said {refusals:?}"
             ),
+        }
+    }
+
+    fn left_the_frame(&self) {
+        match self.fx.run(&self.info) {
+            Ok(()) => panic!("the kernel said yes, and should refuse with LendScope"),
+            Err(refusals) => {
+                assert!(
+                    !refusals.is_empty()
+                        && refusals.iter().all(|refusal| refusal.global == self.global
+                            && refusal.why == Why::LendScope),
+                    "the kernel should refuse with LendScope alone, and said {refusals:?}"
+                )
+            }
         }
     }
 }
@@ -346,7 +365,7 @@ fn a_value_that_points_to_nothing_has_no_cell_behind_it() {
 
 /// `f = function (x: u64, y: u64) -> Ref(u64, <promised>) { ref x }`: the
 /// lend has the type that names its cell, so a result that names another is
-/// a mismatch.
+/// a mismatch. The one that names it is typed, and leaves the frame of `x`.
 fn lend_of_a_local(broken: bool) -> Case {
     let mut m = Mem::new();
     let word = m.word();
@@ -370,8 +389,8 @@ fn a_lend_of_another_cell_than_the_type_promises_is_refused() {
 }
 
 #[test]
-fn a_lend_has_the_type_that_names_its_cell() {
-    lend_of_a_local(false).accepted();
+fn a_lend_has_the_type_that_names_its_cell_and_a_parameter_held_by_value_dies_with_the_frame() {
+    lend_of_a_local(false).left_the_frame();
 }
 
 /// `f = function (c: 0 Place) -> Ref(u64, c) { ref c }`: an identity names no
@@ -395,7 +414,8 @@ fn a_lend_of_an_identity_of_a_cell_is_refused() {
     lend_of_an_identity().refused(Why::Cell);
 }
 
-/// `f = function (x: u64) -> Mut(u64, x) { mut x }`.
+/// `f = function (x: u64) -> Mut(u64, x) { mut x }`: typed, and the writer
+/// leaves the frame of `x`.
 #[test]
 fn a_writer_is_a_lend_of_the_kind_mut() {
     let mut m = Mem::new();
@@ -407,7 +427,7 @@ fn a_writer_is_a_lend_of_the_kind_mut() {
     let lent = m.fx.b.cell(0);
     let body = m.fx.b.lend(LendKind::Mut, lent);
     let f = m.func("f", &[x], result, body, false);
-    m.case(f).accepted();
+    m.case(f).left_the_frame();
     // A reader is not the writer that the type promises.
     let mut m = Mem::new();
     let word = m.word();
@@ -458,7 +478,8 @@ fn a_lend_of_what_a_lend_points_to_is_not_a_lend_of_another_cell() {
 }
 
 /// `f = function (c: 0 Place, r: Ref(u64, c)) -> Ref(Ref(u64, c), r) { ref r }`:
-/// a variable that holds a lend is a cell like any other.
+/// a variable that holds a lend is a cell like any other, and `r` itself is
+/// held by value in the frame, which the reader of it leaves.
 #[test]
 fn a_variable_that_holds_a_lend_is_a_cell_to_lend() {
     let mut m = Mem::new();
@@ -477,7 +498,7 @@ fn a_variable_that_holds_a_lend_is_a_cell_to_lend() {
     let lent = m.fx.b.cell(0);
     let body = m.fx.b.lend(LendKind::Ref, lent);
     let f = m.func("f", &[c, r], result, body, false);
-    m.case(f).accepted();
+    m.case(f).left_the_frame();
 }
 
 // ---- Read --------------------------------------------------------------------------------

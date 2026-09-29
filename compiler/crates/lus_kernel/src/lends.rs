@@ -26,7 +26,9 @@ use lus_core::term::{BranchData, FixKind, LendKind, PiClass, Place, Range, Term,
 
 use crate::eval::{binder_type, binders, enter, eval, eval_place, fresh, leave, whnf};
 use crate::typing::{Closedness, Context, Local, binding_scale, type_of};
-use crate::value::{Closure, Elim, Env, PlaceValue, Telescope, Value, ValueKind, same_index};
+use crate::value::{
+    Closure, Elim, Env, MemoryHead, PlaceValue, Telescope, Value, ValueKind, same_index,
+};
 use crate::{Kernel, Refusal, Why, cells, class, conv};
 
 /// Checks the rule of lends in the body of the global `id`. A definition that
@@ -76,14 +78,25 @@ struct Live {
 }
 
 /// The locals in scope for the walk: the context typing reads, what the type
-/// of each cites, and the loops the walk is inside, each by the level of its
-/// name and the level its state starts at.
+/// of each cites, the level the block of each starts at, the cell of the
+/// scrutinee each field a branch binds stands for, and the loops the walk is
+/// inside, each by the level of its name and the level its state starts at.
 #[derive(Clone, Default)]
 struct Scope {
     cx: Context,
     cites: Vec<Cites>,
     written: Vec<Written>,
+    starts: Vec<Lvl>,
+    aliases: Vec<Option<PlaceValue>>,
     loops: Vec<(Lvl, Lvl)>,
+}
+
+/// What a new local of a scope carries besides its context entry.
+struct Entry {
+    cites: Vec<Cite>,
+    written: Written,
+    start: Lvl,
+    alias: Option<PlaceValue>,
 }
 
 impl Scope {
@@ -102,17 +115,40 @@ impl Scope {
         }
     }
 
-    fn with(&self, cx: Context, cites: Vec<Cite>, written: Written) -> Scope {
+    fn with(&self, cx: Context, entry: Entry) -> Scope {
         let mut list = self.cites.clone();
-        list.push(Rc::new(cites));
+        list.push(Rc::new(entry.cites));
         let mut marks = self.written.clone();
-        marks.push(written);
+        marks.push(entry.written);
+        let mut starts = self.starts.clone();
+        starts.push(entry.start);
+        let mut aliases = self.aliases.clone();
+        aliases.push(entry.alias);
         Scope {
             cx,
             cites: list,
             written: marks,
+            starts,
+            aliases,
             loops: self.loops.clone(),
         }
+    }
+
+    /// The level the block of the local `lvl` starts at.
+    fn start_of(&self, lvl: Lvl) -> Lvl {
+        self.starts.get(lvl.0 as usize).copied().unwrap_or(lvl)
+    }
+
+    /// The place with the field a branch bound at its root read as the cell of
+    /// the scrutinee it stands for, so that the two overlap.
+    fn resolve(&self, place: &PlaceValue) -> PlaceValue {
+        let (root, steps) = flatten(place);
+        if let Root::Local(lvl) = root
+            && let Some(Some(alias)) = self.aliases.get(lvl.0 as usize)
+        {
+            return rebuild(self.resolve(alias), &steps);
+        }
+        place.clone()
     }
 }
 
@@ -159,6 +195,27 @@ fn flatten(place: &PlaceValue) -> (Root, Vec<Step>) {
     };
     steps.reverse();
     (root, steps)
+}
+
+/// The content of a cell, as the type of a later field reads an earlier one.
+fn in_memory(cell: &PlaceValue) -> Value {
+    Value::new(ValueKind::Memory(
+        MemoryHead::Read(cell.clone()),
+        Vec::new(),
+    ))
+}
+
+/// The place reached from `root` by `steps`.
+fn rebuild(root: PlaceValue, steps: &[Step]) -> PlaceValue {
+    let mut place = root;
+    for step in steps {
+        place = match step {
+            Step::Proj(field) => PlaceValue::Proj(Rc::new(place), *field),
+            Step::Index(index) => PlaceValue::Index(Rc::new(place), index.clone()),
+            Step::Val => PlaceValue::Val(Rc::new(place)),
+        };
+    }
+    place
 }
 
 /// Every variable of a level below `depth` that a value mentions, and every
@@ -267,7 +324,9 @@ impl Collector<'_> {
         }
     }
 
-    /// A lend of `place`: the cell, and what the root of the cell cites.
+    /// A lend of `place`: the cell, and what the root of the cell cites. A
+    /// place that a stuck `match` stands for cites every place its branches
+    /// name, since it is one of them when it runs.
     fn cell(
         &mut self,
         kernel: &mut Kernel,
@@ -275,17 +334,112 @@ impl Collector<'_> {
         writer: bool,
         budget: &mut u32,
     ) -> Result<(), Refusal> {
+        if *budget == 0 {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
+        }
+        *budget -= 1;
         self.out.push(Cite {
             place: place.clone(),
             writer,
         });
-        if let (Root::Local(lvl), _) = flatten(place) {
-            self.level(lvl);
+        match flatten(place) {
+            (Root::Local(lvl), _) => self.level(lvl),
+            (Root::Named(stuck), steps) => {
+                for branch in self.branch_places(kernel, &stuck)? {
+                    self.cell(kernel, &rebuild(branch, &steps), writer, budget)?;
+                }
+            }
+            (Root::Static, _) => {}
         }
         for part in place.values() {
             self.value(kernel, &part, budget)?;
         }
         Ok(())
+    }
+
+    /// The places the branches of the `match` a place waits on name, each
+    /// branch read with a variable for each of its binders. A variable of
+    /// those names no cell of the scope, so a place rooted at one is left
+    /// out.
+    fn branch_places(
+        &mut self,
+        kernel: &mut Kernel,
+        stuck: &Value,
+    ) -> Result<Vec<PlaceValue>, Refusal> {
+        let stuck = whnf(kernel, stuck)?;
+        let (head, spine) = match stuck.kind() {
+            ValueKind::Var(lvl, spine) => (Some(*lvl), spine),
+            ValueKind::Global(_, spine)
+            | ValueKind::Decided(_, spine)
+            | ValueKind::Fix(_, _, spine) => (None, spine),
+            _ => return Ok(Vec::new()),
+        };
+        let Some(Elim::Match(id, env)) = spine.last() else {
+            return Ok(Vec::new());
+        };
+        let store = kernel.store;
+        let Some(data) = store.match_data(*id) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let phantom = Lvl(self.depth.saturating_add(1 << 21));
+        let mut bodies = Vec::new();
+        for branch in store.branches(data.branches) {
+            let fields = match branch.ctor {
+                Some(ctor) => match crate::eval::ctor_shape(kernel, ctor) {
+                    Some((_, fields)) => fields,
+                    None => return Err(kernel.refuse(Origin::CHECKER, Why::Malformed)),
+                },
+                None => self.tuple_fields(kernel, head, spine.len())?,
+            };
+            let count = fields.saturating_add(store.telescope_len(branch.hypotheses) as usize);
+            let vars = fresh(phantom, count);
+            bodies.push(eval(kernel, &env.extend(&vars), branch.body)?);
+        }
+        if let Some(default) = data.default {
+            bodies.push(eval(kernel, env, default)?);
+        }
+        let mut out = Vec::new();
+        for body in bodies {
+            let body = whnf(kernel, &body)?;
+            let place = match body.kind() {
+                ValueKind::Place(place) => place.clone(),
+                _ => PlaceValue::Term(body.clone()),
+            };
+            let phantom_root = match flatten(&place).0 {
+                Root::Local(lvl) => lvl.0 >= self.depth,
+                Root::Named(value) => {
+                    matches!(value.kind(), ValueKind::Var(lvl, _) if lvl.0 >= self.depth)
+                }
+                Root::Static => false,
+            };
+            if !phantom_root {
+                out.push(place);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The number of fields of the tuple a stuck `match` takes apart: a
+    /// variable of the scope, read off its type.
+    fn tuple_fields(
+        &mut self,
+        kernel: &mut Kernel,
+        head: Option<Lvl>,
+        spine: usize,
+    ) -> Result<usize, Refusal> {
+        let ty = match head {
+            Some(lvl) if spine == 1 => self.scope.cx.at_level(lvl).map(|local| local.ty.clone()),
+            _ => None,
+        };
+        let Some(ty) = ty else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
+        };
+        match whnf(kernel, &ty)?.kind() {
+            ValueKind::TupleTy(telescope, _) => {
+                Ok(binders(kernel, telescope, Origin::CHECKER)?.len())
+            }
+            _ => Err(kernel.refuse(Origin::CHECKER, Why::Malformed)),
+        }
     }
 }
 
@@ -413,8 +567,8 @@ impl<'k, 'a> Walk<'k, 'a> {
         one: &PlaceValue,
         other: &PlaceValue,
     ) -> Result<bool, Refusal> {
-        let (root_one, steps_one) = flatten(one);
-        let (root_other, steps_other) = flatten(other);
+        let (root_one, steps_one) = flatten(&scope.resolve(one));
+        let (root_other, steps_other) = flatten(&scope.resolve(other));
         let same_root = match (&root_one, &root_other) {
             (Root::Local(a), Root::Local(b)) => a == b,
             (Root::Named(a), Root::Named(b)) => same_index(a, b),
@@ -603,8 +757,10 @@ impl<'k, 'a> Walk<'k, 'a> {
 
     /// The accesses of using the variable `lvl` under `fields`, whole or in
     /// part, as its type says: a read for a copyable value and a move for an
-    /// owned one. Moving a pointer hands over the allocation it points to,
-    /// which the callee may free.
+    /// owned one. Moving a value hands over the allocation behind every
+    /// pointer it holds, which the callee may free. A `match` that takes the
+    /// value apart hands them to the fields it binds instead (`frees` off).
+    #[allow(clippy::too_many_arguments)]
     fn use_path(
         &mut self,
         scope: &Scope,
@@ -612,6 +768,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         check: bool,
         (lvl, fields): (Lvl, &[u32]),
         ty: &Value,
+        frees: bool,
         at: Origin,
     ) -> Result<(), Refusal> {
         let class = self.used_class(scope, (lvl, fields), ty)?;
@@ -638,16 +795,38 @@ impl<'k, 'a> Walk<'k, 'a> {
                 at,
             },
         )?;
-        if kind == Kind::Move && self.is_pointer(ty)? {
-            let behind = PlaceValue::Val(Rc::new(place));
-            self.touch(
+        if kind == Kind::Move && frees {
+            self.free_behind(scope, live, check, place, ty, Some(lvl), at)?;
+        }
+        Ok(())
+    }
+
+    /// The frees of moving the value of type `ty` in `place`: the cell behind
+    /// each pointer among its runtime fields, at any depth.
+    #[allow(clippy::too_many_arguments)]
+    fn free_behind(
+        &mut self,
+        scope: &Scope,
+        live: &Live,
+        check: bool,
+        place: PlaceValue,
+        ty: &Value,
+        via: Option<Lvl>,
+        at: Origin,
+    ) -> Result<(), Refusal> {
+        if !check {
+            return Ok(());
+        }
+        let mut freed = Vec::new();
+        self.freed(scope, place, ty, &mut Vec::new(), &mut freed, at)?;
+        for behind in freed {
+            self.access(
                 scope,
                 live,
-                check,
-                Access {
+                &Access {
                     place: behind,
                     kind: Kind::Free,
-                    via: Some(lvl),
+                    via,
                     at,
                 },
             )?;
@@ -655,12 +834,76 @@ impl<'k, 'a> Walk<'k, 'a> {
         Ok(())
     }
 
-    fn is_pointer(&mut self, ty: &Value) -> Result<bool, Refusal> {
+    /// The cells behind the pointers a value of type `ty` in `place` holds:
+    /// the cell a pointer points to, and those of the fields of a record, of
+    /// every constructor of a type, and of any element of an array. A type
+    /// that holds itself by value has no size and so no cell to name a field
+    /// of (`lang.md` 3.3), so it is not opened twice on one path.
+    fn freed(
+        &mut self,
+        scope: &Scope,
+        place: PlaceValue,
+        ty: &Value,
+        path: &mut Vec<lus_core::ids::TypeConId>,
+        out: &mut Vec<PlaceValue>,
+        at: Origin,
+    ) -> Result<(), Refusal> {
         let normal = whnf(self.kernel, ty)?;
-        Ok(match normal.kind() {
-            ValueKind::Global(id, _) => Some(*id) == self.kernel.signature.builtins().ptr,
-            _ => false,
-        })
+        let store = self.kernel.store;
+        let signature = self.kernel.signature;
+        match normal.kind() {
+            ValueKind::Global(id, _) if Some(*id) == signature.builtins().ptr => {
+                out.push(PlaceValue::Val(Rc::new(place)));
+            }
+            ValueKind::Array(elem, _) => {
+                // A variable no local names is decided apart from no index, so
+                // the element it stands for is any of them.
+                let any = Value::var(Lvl(scope.depth().0.saturating_add(1 << 22)));
+                let element = PlaceValue::Index(Rc::new(place), any);
+                self.freed(scope, element, elem, path, out, at)?;
+            }
+            ValueKind::TupleTy(telescope, _) => {
+                let list = binders(self.kernel, telescope, at)?;
+                let mut earlier = Vec::with_capacity(list.len());
+                for (binder, number) in list.iter().zip(0u32..) {
+                    let field_ty = binder_type(self.kernel, telescope, binder, &earlier)?;
+                    let cell = PlaceValue::Proj(Rc::new(place.clone()), number);
+                    earlier.push(in_memory(&cell));
+                    if binder.written != Written::Ghost {
+                        self.freed(scope, cell, &field_ty, path, out, at)?;
+                    }
+                }
+            }
+            ValueKind::TypeCon(id, args) => {
+                if path.contains(id) {
+                    return Ok(());
+                }
+                let Some(decl) = signature.type_con(*id) else {
+                    return Err(self.refuse(at, Why::Malformed));
+                };
+                let count = store.telescope_len(decl.params) as usize;
+                let params: Vec<Value> = args.iter().take(count).cloned().collect();
+                path.push(*id);
+                for &ctor in &decl.ctors {
+                    let Some(fields) = signature.ctor(ctor).and_then(|c| store.telescope(c.fields))
+                    else {
+                        return Err(self.refuse(at, Why::Malformed));
+                    };
+                    let mut values = params.clone();
+                    for (binder, number) in fields.iter().zip(0u32..) {
+                        let field_ty = eval(self.kernel, &Env::new().extend(&values), binder.ty)?;
+                        let cell = PlaceValue::Proj(Rc::new(place.clone()), number);
+                        values.push(in_memory(&cell));
+                        if binder.written != Written::Ghost {
+                            self.freed(scope, cell, &field_ty, path, out, at)?;
+                        }
+                    }
+                }
+                path.pop();
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     // ---- the walk --------------------------------------------------------------
@@ -705,7 +948,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             // The parts of a tail that is a block are walked under their own
             // scopes, and the value a block gives is looked at where its last
             // term stands.
-            Term::Let(id) => return self.go_let(scope, id, after, tail, check, at),
+            Term::Let(id) => return self.go_let(scope, id, after, tail, check, at, None),
             Term::Match(id) => return self.go_match(scope, id, after, tail, check, at),
             // A type, a place, the content of a cell, a constant and a
             // proof are erased or hold no cell (`lang.md` 1.3, 2.15).
@@ -737,7 +980,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                 if self.used_class(scope, (lvl, &[]), &ty)? != Class::Zero {
                     out.insert(lvl);
                 }
-                self.use_path(scope, after, check, (lvl, &[]), &ty, at)?;
+                self.use_path(scope, after, check, (lvl, &[]), &ty, true, at)?;
             }
             Term::Proj(..) => match self.path(scope, term, at)? {
                 Path::Var(lvl, fields) => {
@@ -745,7 +988,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                     if self.used_class(scope, (lvl, &fields), &ty)? != Class::Zero {
                         out.insert(lvl);
                     }
-                    self.use_path(scope, after, check, (lvl, &fields), &ty, at)?;
+                    self.use_path(scope, after, check, (lvl, &fields), &ty, true, at)?;
                 }
                 Path::Global => {}
                 Path::Other => {
@@ -771,12 +1014,17 @@ impl<'k, 'a> Walk<'k, 'a> {
                         after,
                         check,
                         Access {
-                            place,
+                            place: place.clone(),
                             kind,
                             via: head,
                             at,
                         },
                     )?;
+                    // An owned value read out of memory is moved out of it,
+                    // with the allocations behind its pointers.
+                    if kind == Kind::Move {
+                        self.free_behind(scope, after, check, place, &ty, head, at)?;
+                    }
                 }
             }
             Term::Write(cell, value) => {
@@ -787,6 +1035,9 @@ impl<'k, 'a> Walk<'k, 'a> {
                 before.vars.extend(head);
                 out.extend(head);
                 out.extend(self.go(scope, value, &before, scope.depth(), check)?);
+                if check {
+                    self.stored(scope, &place, value, at)?;
+                }
                 self.touch(
                     scope,
                     after,
@@ -887,8 +1138,48 @@ impl<'k, 'a> Walk<'k, 'a> {
         Ok(())
     }
 
+    /// Refuses a write of a value that cites a local cell dead before the
+    /// cell written: the value stays there after the block of the local
+    /// ends (`lang.md` 4.6, "Alive"). A local of an inner block than the one
+    /// of a local cell written dies first. A cell behind a pointer, a cell a
+    /// lend names and static data outlive every local.
+    fn stored(
+        &mut self,
+        scope: &Scope,
+        cell: &PlaceValue,
+        value: TermId,
+        at: Origin,
+    ) -> Result<(), Refusal> {
+        let written = match flatten(cell) {
+            (Root::Local(lvl), steps) if steps.iter().all(|step| !matches!(step, Step::Val)) => {
+                Some(lvl)
+            }
+            _ => None,
+        };
+        for cite in self.cites_of_term(scope, value)? {
+            let (Root::Local(lent), steps) = flatten(&cite.place) else {
+                continue;
+            };
+            if steps.iter().any(|step| matches!(step, Step::Val)) || lent >= scope.depth() {
+                continue;
+            }
+            let dies_first = match written {
+                Some(lvl) => scope.start_of(lent) > lvl,
+                None => true,
+            };
+            if dies_first {
+                return Err(self.refuse(at, Why::LendScope));
+            }
+        }
+        Ok(())
+    }
+
     // ---- a binding ---------------------------------------------------------------
 
+    /// A binding and the rest of its block. A binding that follows another in
+    /// the same block is given the level that block starts at as `start`; the
+    /// first one starts a block.
+    #[allow(clippy::too_many_arguments)]
     fn go_let(
         &mut self,
         scope: &Scope,
@@ -897,6 +1188,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         tail: Lvl,
         check: bool,
         at: Origin,
+        start: Option<Lvl>,
     ) -> Result<BTreeSet<Lvl>, Refusal> {
         let store = self.kernel.store;
         let Some(data) = store.let_data(id) else {
@@ -920,12 +1212,28 @@ impl<'k, 'a> Walk<'k, 'a> {
         )?;
         // The binding cites what its declared type cites and what its value
         // does: a type that leaves the cell to the value is fixed by it.
-        let mut cited = self.cites_of_type(scope, &ty)?;
+        let mut cites = self.cites_of_type(scope, &ty)?;
         if runs != Class::Zero {
-            cited.extend(self.cites_of_term(scope, data.value)?);
+            cites.extend(self.cites_of_term(scope, data.value)?);
         }
-        let inner = scope.with(cx, cited, data.written);
-        let mut later = self.go(&inner, data.body, after, tail, check)?;
+        let start = start.unwrap_or(lvl);
+        let entry = Entry {
+            cites,
+            written: data.written,
+            start,
+            alias: None,
+        };
+        let inner = scope.with(cx, entry);
+        let mut later = match store.term(data.body) {
+            Some(Term::Let(next)) => {
+                let body_at = self.origin(data.body);
+                enter(self.kernel, body_at)?;
+                let done = self.go_let(&inner, next, after, tail, check, body_at, Some(start));
+                leave(self.kernel);
+                done?
+            }
+            _ => self.go(&inner, data.body, after, tail, check)?,
+        };
         later.remove(&lvl);
         if runs == Class::Zero {
             return Ok(later);
@@ -955,9 +1263,21 @@ impl<'k, 'a> Walk<'k, 'a> {
         let ty = type_of(self.kernel, &scope.cx, data.scrutinee)?;
         let ty = whnf(self.kernel, &ty)?;
         let depth = scope.depth();
+        let scrutinee_at = self.origin(data.scrutinee);
+        let path = self.path(scope, data.scrutinee, scrutinee_at)?;
+        let cell = match &path {
+            Path::Var(lvl, fields) => {
+                let mut place = PlaceValue::Cell(*lvl);
+                for &field in fields {
+                    place = PlaceValue::Proj(Rc::new(place), field);
+                }
+                Some(place)
+            }
+            Path::Global | Path::Other => None,
+        };
         let mut later = after.vars.clone();
         for branch in store.branches(data.branches).to_vec() {
-            let inner = self.open_branch(scope, &ty, &branch, at)?;
+            let inner = self.open_branch(scope, &ty, &branch, cell.as_ref(), at)?;
             let mentioned = self.go(&inner, branch.body, after, tail, check)?;
             later.extend(mentioned.into_iter().filter(|lvl| *lvl < depth));
         }
@@ -965,18 +1285,26 @@ impl<'k, 'a> Walk<'k, 'a> {
             later.extend(self.go(scope, default, after, tail, check)?);
         }
         // Taking the scrutinee apart comes first, and uses it up when it is
-        // owned (`lang.md` 2.6).
-        let scrutinee_at = self.origin(data.scrutinee);
+        // owned (`lang.md` 2.6). What its pointers point to goes on with the
+        // fields, and is freed when they are.
         let live = Live {
             vars: later.clone(),
             held: after.held.clone(),
         };
-        match self.path(scope, data.scrutinee, scrutinee_at)? {
+        match path {
             Path::Var(lvl, fields) => {
                 if self.used_class(scope, (lvl, &fields), &ty)? != Class::Zero {
                     later.insert(lvl);
                 }
-                self.use_path(scope, &live, check, (lvl, &fields), &ty, scrutinee_at)?;
+                self.use_path(
+                    scope,
+                    &live,
+                    check,
+                    (lvl, &fields),
+                    &ty,
+                    false,
+                    scrutinee_at,
+                )?;
             }
             Path::Global => {}
             Path::Other => {
@@ -987,14 +1315,18 @@ impl<'k, 'a> Walk<'k, 'a> {
     }
 
     /// The scope of a branch: the fields of its constructor, or of the tuple,
-    /// at the type of the scrutinee, then its hypotheses.
+    /// at the type of the scrutinee, then its hypotheses. The branch is a
+    /// block of its own. When the scrutinee is the cell `cell`, each field
+    /// stands for that cell's field of the same number.
     fn open_branch(
         &mut self,
         scope: &Scope,
         ty: &Value,
         branch: &BranchData,
+        cell: Option<&PlaceValue>,
         at: Origin,
     ) -> Result<Scope, Refusal> {
+        let start = scope.depth();
         let store = self.kernel.store;
         let signature = self.kernel.signature;
         let telescope = match (ty.kind(), branch.ctor) {
@@ -1014,36 +1346,50 @@ impl<'k, 'a> Walk<'k, 'a> {
         let list = binders(self.kernel, &telescope, at)?;
         let mut inner = scope.clone();
         let mut vars = Vec::with_capacity(list.len());
-        for binder in &list {
+        for (binder, number) in list.iter().zip(0u32..) {
             let field = binder_type(self.kernel, &telescope, binder, &vars)?;
             vars.push(Value::var(inner.depth()));
-            inner = self.push_plain(&inner, field)?;
+            let alias = cell.map(|cell| PlaceValue::Proj(Rc::new(cell.clone()), number));
+            inner = self.push_plain(&inner, field, start, alias)?;
         }
         let Some(hypotheses) = store.telescope(branch.hypotheses) else {
             return Err(self.refuse(at, Why::Malformed));
         };
         for binder in hypotheses.iter().copied() {
             let held = eval(self.kernel, inner.cx.env(), binder.ty)?;
-            inner = self.push_plain(&inner, held)?;
+            inner = self.push_plain(&inner, held, start, None)?;
         }
         Ok(inner)
     }
 
-    /// One more local with no value and no twin.
-    fn push_plain(&mut self, scope: &Scope, ty: Value) -> Result<Scope, Refusal> {
-        let cited = self.cites_of_type(scope, &ty)?;
+    /// One more local with no value and no twin, in the block that starts at
+    /// `start`.
+    fn push_plain(
+        &mut self,
+        scope: &Scope,
+        ty: Value,
+        start: Lvl,
+        alias: Option<PlaceValue>,
+    ) -> Result<Scope, Refusal> {
+        let cites = self.cites_of_type(scope, &ty)?;
         let cx = scope.cx.push(Local {
             ty,
             definition: None,
         });
-        Ok(scope.with(cx, cited, Written::None))
+        let entry = Entry {
+            cites,
+            written: Written::None,
+            start,
+            alias,
+        };
+        Ok(scope.with(cx, entry))
     }
 
     // ---- functions and loops --------------------------------------------------------------
 
     /// The scope under the binders of a telescope, each a local of its own
-    /// type. A local function or a loop calls itself by a name that stands
-    /// after them.
+    /// type, in a block of their own. A local function or a loop calls itself
+    /// by a name that stands after them.
     fn open_state(
         &mut self,
         scope: &Scope,
@@ -1054,6 +1400,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             return Err(self.refuse(at, Why::Malformed));
         };
         let list = list.to_vec();
+        let start = scope.depth();
         let mut inner = scope.clone();
         for binder in list {
             let ty = eval(self.kernel, inner.cx.env(), binder.ty)?;
@@ -1064,7 +1411,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             } else {
                 Closedness::ByType
             };
-            let cited = self.cites_of_type(&inner, &ty)?;
+            let cites = self.cites_of_type(&inner, &ty)?;
             let local = Local {
                 ty,
                 definition: None,
@@ -1077,7 +1424,13 @@ impl<'k, 'a> Walk<'k, 'a> {
                 binder.twin_of,
                 at,
             )?;
-            inner = inner.with(cx, cited, binder.written);
+            let entry = Entry {
+                cites,
+                written: binder.written,
+                start,
+                alias: None,
+            };
+            inner = inner.with(cx, entry);
         }
         Ok(inner)
     }
@@ -1103,18 +1456,26 @@ impl<'k, 'a> Walk<'k, 'a> {
             },
             PiClass::Computed,
         ));
+        let start = scope.start_of(outer.depth());
         let cx = scope.cx.push(Local {
             ty,
             definition: None,
         });
-        Ok(scope.with(cx, Vec::new(), Written::None))
+        let entry = Entry {
+            cites: Vec::new(),
+            written: Written::None,
+            start,
+            alias: None,
+        };
+        Ok(scope.with(cx, entry))
     }
 
     /// A function, or a local function that may call itself: its body is
     /// walked apart, since a function captures no lend, with what it is given
-    /// as its own and nothing alive after it (`lang.md` 2.5, 4.6). The
-    /// parameters are the caller's or the callee's own by their types, so a
-    /// lend of one that a result names is not a lend of a local.
+    /// as its own and nothing alive after it (`lang.md` 2.5, 4.6). A
+    /// parameter held by value is a local of the frame and dies at the return,
+    /// so a lend of it in the result is refused; a parameter of a lend type
+    /// names the caller's cell, which is not the frame's.
     fn function(
         &mut self,
         scope: &Scope,
@@ -1124,11 +1485,11 @@ impl<'k, 'a> Walk<'k, 'a> {
         check: bool,
     ) -> Result<(), Refusal> {
         let at = self.origin(body);
+        let base = scope.depth();
         let mut inner = self.open_state(scope, telescope, at)?;
         if let Some(id) = fix {
             inner = self.push_self(&inner, scope, id, at)?;
         }
-        let base = inner.depth();
         self.go(&inner, body, &Live::default(), base, check)
             .map(|_| ())
     }
@@ -1213,8 +1574,9 @@ impl<'k, 'a> Walk<'k, 'a> {
             _ => None,
         };
         // The head runs with the arguments made: a variable that holds a
-        // function is read, and a global is nothing.
-        if let Some(Term::Var(_)) = store.term(fun) {
+        // function is read, a function written where it is applied is walked
+        // as any function is, and a global is nothing.
+        if !matches!(store.term(fun), Some(Term::Global(_) | Term::Ctor(_))) {
             let mut around = after.clone();
             for (&arg, &class) in args.iter().zip(&classes) {
                 if class != Class::Zero {
