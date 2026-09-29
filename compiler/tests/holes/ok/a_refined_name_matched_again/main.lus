@@ -1,0 +1,21 @@
+// The branch `.VCons` refines `n` to `.Succ(k)`. The inner `match n` does
+// not define its fields again (lang.md 2.6): `m` stays free, and the
+// hypothesis of the branch ties `.Succ(k)` to `.Succ(m)`, which decides the
+// hole.
+
+Vect = type (n: Nat) {
+    VNil: Self(.Zero),
+    VCons(k: Nat, head: Nat, tail: Self(k)): Self(.Succ(k)),
+};
+
+same = function (n: Nat, v: Vect(n)) -> Vect(n) {
+    match v {
+        .VNil { .VNil }
+        .VCons(x, t) {
+            match n {
+                .Zero { absurd() }
+                .Succ(m) { v }
+            }
+        }
+    }
+};

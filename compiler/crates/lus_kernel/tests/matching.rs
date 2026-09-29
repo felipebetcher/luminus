@@ -1105,3 +1105,70 @@ fn a_match_that_computes_gives_its_hypothesis_refl() {
         other => panic!("the match gives {other:?}"),
     }
 }
+
+// ---- a scrutinee that is a bound tuple ------------------------------------------
+
+/// `function (a: Nat, b: Nat) -> Eq(Nat, a, a) { t: tuple(a: Nat, b: Nat) =
+/// (a, b); match t { (x, y) => refl(Nat, x) } }`. The binding `t` is its
+/// value (`lang.md` 2.7), so `x` is `a` and `y` is `b`. With `wrong` the
+/// result is `Eq(Nat, b, b)`, which `x` does not give.
+fn bound_pair(wrong: bool) -> (Fx, GlobalId) {
+    let mut fx = Fx::new();
+    let Some(eq) = fx.b.signature.builtins().eq else {
+        panic!("the fixture has Eq");
+    };
+    let Some(refl) =
+        fx.b.signature
+            .type_con(eq)
+            .and_then(|decl| decl.ctors.first().copied())
+    else {
+        panic!("Eq has refl");
+    };
+    let nat = fx.nat_ty();
+    let a = fx.many("a", nat);
+    let b = fx.many("b", nat);
+    // The result stands under [a, b].
+    let wanted = fx.var(if wrong { 0 } else { 1 });
+    let result = fx.type_app(eq, &[nat, wanted, wanted]);
+    let ty = fx.b.pi(&[a, b], result);
+    let first = fx.many("a", nat);
+    let second = fx.many("b", nat);
+    let pair_ty = fx.b.tuple_ty(&[first, second]);
+    // The motive stands under [a, b, t, s].
+    let wanted = fx.var(if wrong { 2 } else { 3 });
+    let motive = fx.type_app(eq, &[nat, wanted, wanted]);
+    // The body stands under [a, b, t, x, y].
+    let x = fx.var(1);
+    let body = fx.ctor_app(refl, &[nat, x]);
+    let body = fx.here(body);
+    let scrutinee = fx.var(0);
+    let matched = fx.b.match_full(
+        scrutinee,
+        None,
+        "t",
+        motive,
+        &[Arm {
+            ctor: None,
+            names: &["x", "y"],
+            body,
+        }],
+        None,
+    );
+    let matched = fx.with_eq(matched, pair_ty);
+    // The tuple stands under [a, b].
+    let a_in_value = fx.var(1);
+    let b_in_value = fx.var(0);
+    let value = fx.b.tuple(pair_ty, &[a_in_value, b_in_value]);
+    let whole = fx.b.let_in("t", pair_ty, value, matched);
+    let lam = fx.b.lam(&[a, b], whole);
+    let global = fx.define("bound_pair", ty, lam, true);
+    (fx, global)
+}
+
+#[test]
+fn a_bound_tuple_matched_ties_its_names_to_its_fields() {
+    let (fx, global) = bound_pair(false);
+    accepted(&fx, global);
+    let (fx, global) = bound_pair(true);
+    refused(&fx, global, Why::Mismatch);
+}

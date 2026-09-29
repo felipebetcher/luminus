@@ -1,0 +1,10 @@
+hole compiler/tests/holes/ok/a_refined_name_matched_again/main.lus:16:25
+  goal Empty
+  hypothesis the hypothesis of the branch `.VCons(x, t)` at line 14: Eq(VCons(x, t), VCons(x, t))
+  hypothesis the hypothesis of the branch `.Zero` at line 16: Eq(Succ(v.k), 0)
+  decided
+hole compiler/tests/holes/ok/a_refined_name_matched_again/main.lus:17:28
+  goal Eq(Succ(v.k), Succ(m))
+  hypothesis the hypothesis of the branch `.VCons(x, t)` at line 14: Eq(VCons(x, t), VCons(x, t))
+  hypothesis the hypothesis of the branch `.Succ(m)` at line 17: Eq(Succ(v.k), Succ(m))
+  decided

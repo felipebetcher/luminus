@@ -365,13 +365,14 @@ fn ctor_branch(
         ctor_args,
         at,
     )?;
-    // A scrutinee that already is a constructor application, as a binding of
-    // one is (`lang.md` 2.7), is not defined again: the branch takes its
-    // fields to be the arguments of that value. Where the pattern is another
-    // constructor the branch cannot run, and the scrutinee is defined as
-    // below.
+    // A scrutinee that is a binding of a constructor application
+    // (`lang.md` 2.7) is not defined again: the branch takes its fields to be
+    // the arguments of that value. A name an enclosing branch refined
+    // reduces to a constructor too, but there the fields stay free
+    // (`lang.md` 2.6). Where the pattern is another constructor the branch
+    // cannot run, and the scrutinee is defined as below.
     let mut known = false;
-    if !stuck {
+    if !stuck && is_binding(kernel, cx, data) {
         let limit = Lvl(depth.0.saturating_add(count(field_binders.len())));
         let solvable = |lvl: Lvl| lvl >= depth && lvl < limit;
         let value = whnf(kernel, scrutinee)?;
@@ -601,9 +602,27 @@ fn tuple_match(
     }
     let depth = cx.depth();
     let fields = fresh(depth, list.len());
-    let tuple = Value::new(ValueKind::Tuple(fields.clone()));
+    let mut tuple = Value::new(ValueKind::Tuple(fields.clone()));
     let mut map = BTreeMap::new();
-    define_scrutinee(kernel, cx, data, scrutinee, &tuple, &mut map)?;
+    // A binding of a tuple (`lang.md` 2.7) is not defined again: each name
+    // is the field of that value it stands at.
+    let mut known = false;
+    if is_binding(kernel, cx, data) {
+        let value = whnf(kernel, scrutinee)?;
+        if let ValueKind::Tuple(elements) = value.kind()
+            && elements.len() == list.len()
+        {
+            known = true;
+            for (at_field, element) in elements.iter().enumerate() {
+                let lvl = Lvl(depth.0.saturating_add(count(at_field)));
+                bind(kernel, &mut map, lvl, element.clone())?;
+            }
+            tuple = eval::substitute(kernel, &tuple, &map)?;
+        }
+    }
+    if !known {
+        define_scrutinee(kernel, cx, data, scrutinee, &tuple, &mut map)?;
+    }
     learned(kernel, branch.body, depth, &map);
     let outer = refine(kernel, cx, &map)?;
     let expected = eval(kernel, &outer.env().push(tuple.clone()), data.motive)?;
@@ -618,14 +637,35 @@ fn tuple_match(
         let before = fields.get(..at_field).unwrap_or(&[]);
         let ty = eval::binder_type(kernel, telescope, binder, before)?;
         let ty = eval::substitute(kernel, &ty, &map)?;
+        let lvl = Lvl(depth.0.saturating_add(count(at_field)));
         let local = Local {
             ty,
-            definition: None,
+            definition: map.get(&lvl).filter(|_| known).cloned(),
         };
         inner = inner.push_as(local, Closedness::As(data.scrutinee, depth));
+        if known {
+            inner = inner.with_refined([lvl]);
+        }
     }
     let inner = hypotheses(kernel, &inner, branch.hypotheses, owed, at)?;
     typing::check(kernel, &inner, branch.body, &expected)
+}
+
+/// True when the scrutinee is a local that a binding gave its value, and no
+/// branch refined: the one `match` where the fields of a pattern are the
+/// parts of that value (`lang.md` 2.7). A name a branch refined has a value
+/// too, and there the fields stay free (`lang.md` 2.6).
+fn is_binding(kernel: &Kernel, cx: &Context, data: &MatchData) -> bool {
+    let Some(Term::Var(ix)) = kernel.store.term(data.scrutinee) else {
+        return false;
+    };
+    let Some(lvl) = Lvl::of_index(cx.depth(), ix) else {
+        return false;
+    };
+    !cx.refined(lvl)
+        && cx
+            .at_level(lvl)
+            .is_some_and(|local| local.definition.is_some())
 }
 
 /// Keeps what a branch defines, for the rules of recursion: a variable made
