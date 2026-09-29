@@ -500,8 +500,9 @@ in the milestone files; no two WPs of a wave own one file.
 | 6b | C5: PS1 | the grammar as a superset, beside E4b, K5c, K6b, MC1c, E5d |
 | 6c | C5: PS2a, then PS2b | the new spellings read beside the old; then the swap, one implementer |
 | 6d | C5: PF1 PF2 | fixtures respelled |
-| 6e | C5: MC2 | the core's places; waves 7 to 11 read `c5.md` 3 with `c3.md` |
-| 7 | C3: ME1a MK1a | places, literals, twins and allocation; the kernel's memory terms |
+| 6e | C5: MC2, PF1, PF2 | the core's places; the fixtures respelled |
+| 7a | C3: ME1a1 MK1a | places, paths, twins and writes in the elaborator (`briefs/me1a1.md`); the kernel's memory terms (`briefs/mk1a.md`) |
+| 7b | C3: ME1a2 | lends and allocation in the elaborator (`briefs/me1a2.md`); waves 8 to 11 read `c5.md` 3 with `c3.md` |
 | 8 | C3: ME1b MK1b | the content discipline and lend typing; the kernel's discipline |
 | 9 | C3: ML1 MK2; C4: MB2a MB2b | the lends pass and its twin; paths and lends lowered; the externs table and the facts |
 | 10 | C3: L1a; C4: B3b | the library ladder, file by file; the build of a whole program |
