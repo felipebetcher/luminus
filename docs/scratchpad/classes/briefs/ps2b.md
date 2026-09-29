@@ -31,7 +31,11 @@ section 7.
    as a type, a path pattern write); `x = e;` with `x` in scope is
    LUS2032, "`x` already exists: write `mut x = e`" (`lang.md` 2.7); a
    write in a branch that the block reads after the `match` is LUS9001 "a
-   write in a branch that reaches the block is not built yet".
+   write in a branch that reaches the block is not built yet". A tuple
+   value or pattern of one field is written by name whatever the class
+   of the field (`places.md` P17): `(x = n)` with `n: Nat` is accepted
+   (LUS2020 today, since an erased callee takes its arguments by
+   position).
 3. P18: `Cell`, `cells`, `cell_at`, `cell_at_*` are `Content`,
    `contents`, `content_at`, `content_at_*` in every crate, `Builtins`
    included; "cell" in names and comments of the code names the place
