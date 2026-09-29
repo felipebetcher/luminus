@@ -178,6 +178,9 @@ pub struct Builtins {
     /// `.Init`, the constructor of a full cell, of `Cell`. A value where a
     /// `Cell` is expected is its `.Init`.
     pub init: Option<CtorId>,
+    /// `Array` of the prelude, the `extern` former of the type of `n` values of
+    /// a `T` (`lang.md` 2.10).
+    pub array: Option<GlobalId>,
     /// `List` of the prelude, what `[a, b]` is in an erased position.
     pub list: Option<TypeConId>,
     /// Its `Nil` constructor.
@@ -306,6 +309,9 @@ pub struct Signature {
     /// The top-level definitions written `0 T`: ghost constants, erased
     /// whatever the class of `T`, with no place in code (`lang.md` 1.2).
     ghosts: BTreeSet<GlobalId>,
+    /// The functions whose result is `Const U`: they run in the checker at
+    /// every call (`lang.md` 2.15).
+    checker_runs: BTreeSet<GlobalId>,
 }
 
 impl Signature {
@@ -381,6 +387,23 @@ impl Signature {
     /// True when the global is a definition written `0 T`, a ghost constant.
     pub fn is_ghost(&self, id: GlobalId) -> bool {
         self.ghosts.contains(&id)
+    }
+
+    /// Marks a function as one the checker runs, because its result is
+    /// written `Const U` (`lang.md` 2.15). The elaborator says so as it
+    /// declares the global, so a rewind to before the declaration takes it
+    /// back with the global.
+    pub fn set_runs_in_checker(&mut self, id: GlobalId) -> Result<(), CoreError> {
+        if self.globals.get(id.index() as usize).is_none() {
+            return Err(CoreError::BadId);
+        }
+        self.checker_runs.insert(id);
+        Ok(())
+    }
+
+    /// True when the global is a function whose result is `Const U`.
+    pub fn runs_in_checker(&self, id: GlobalId) -> bool {
+        self.checker_runs.contains(&id)
     }
 
     /// How many globals the signature holds.
@@ -579,6 +602,8 @@ impl Signature {
         }
         self.globals.truncate(mark.globals);
         self.ghosts
+            .retain(|id| (id.index() as usize) < mark.globals);
+        self.checker_runs
             .retain(|id| (id.index() as usize) < mark.globals);
         self.type_cons.truncate(mark.type_cons);
         self.ctors.truncate(mark.ctors);
@@ -943,5 +968,41 @@ mod tests {
         signature.builtins_mut().nat = Some(nat);
         assert_eq!(signature.builtins().nat, Some(nat));
         assert!(signature.builtins().succ.is_none());
+    }
+
+    #[test]
+    fn a_function_the_checker_runs_is_marked_and_a_rewind_takes_the_mark_back() {
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let ty = a_term(&mut store);
+        let declare = |signature: &mut Signature| {
+            signature.add_global(GlobalDecl {
+                name: Name(1),
+                ty,
+                body: None,
+                unfold: Unfold::Transparent,
+                kind: GlobalKind::Extern,
+            })
+        };
+        let plain = declare(&mut signature);
+        let mark = signature.mark();
+        let runs = declare(&mut signature);
+        assert_eq!(signature.set_runs_in_checker(runs), Ok(()));
+        assert!(signature.runs_in_checker(runs));
+        assert!(!signature.runs_in_checker(plain));
+        signature.rewind(mark);
+        // The next global takes the same number and starts unmarked.
+        let again = declare(&mut signature);
+        assert_eq!(again, runs);
+        assert!(!signature.runs_in_checker(again));
+    }
+
+    #[test]
+    fn marking_a_global_that_is_not_there_is_an_error_and_not_a_panic() {
+        let mut signature = Signature::new();
+        assert_eq!(
+            signature.set_runs_in_checker(GlobalId::new(3)),
+            Err(CoreError::BadId)
+        );
     }
 }

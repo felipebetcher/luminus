@@ -315,7 +315,15 @@ fn binders_and_result(
     }
     let of_result = ctx.fresh_level();
     let result = match written_result {
-        Some(written) => check(ctx, written, &Value::Sort(of_result, SortClass::Any))?,
+        // `Const U` at the head of a result says the function runs in the
+        // checker; the type of what it gives is `U` (`lang.md` 2.15).
+        Some(written) => {
+            let written = match ctx.expr(written) {
+                Expr::ConstType(inner) => inner,
+                _ => written,
+            };
+            check(ctx, written, &Value::Sort(of_result, SortClass::Any))?
+        }
         // A function with no `->` has no value: its result is `Unit`
         // (`lang.md` 2.5).
         None => unit_type(ctx, expr)?,
@@ -384,15 +392,47 @@ pub fn read_prefix(ast: &Ast, ty: ExprId) -> Prefix {
     }
     match *ast.expr(prefix.ty) {
         // A lend is elaborated whole: its prefixes are the lend's.
-        Expr::Ref(_) => prefix.lend = Some((false, prefix.ty)),
-        Expr::Mut { .. } => prefix.lend = Some((true, prefix.ty)),
-        Expr::Const(inner) => {
+        Expr::Ref(_) | Expr::RefType(_) => prefix.lend = Some((false, prefix.ty)),
+        Expr::Mut { .. } | Expr::MutType { .. } => prefix.lend = Some((true, prefix.ty)),
+        // `Const T` at the head is a key, as `const T` is (`lang.md` 2.15).
+        Expr::Const(inner) | Expr::ConstType(inner) => {
             prefix.key = Some(prefix.ty);
             prefix.ty = inner;
         }
         _ => {}
     }
     prefix
+}
+
+/// Whether an expression is written as a cell and not as a type: a path
+/// with an index or a `.deref` step in it (`lang.md` 2.10).
+pub fn is_place_form(ast: &Ast, expr: ExprId) -> bool {
+    let mut at = expr;
+    // A path is as deep as the parser allows, which is far less than this.
+    for _ in 0..MAX_WALK {
+        match *ast.expr(at) {
+            Expr::Deref(_) | Expr::Index { .. } => return true,
+            Expr::Path { base, .. } => at = base,
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// Whether a written type is a function whose result is `Const U`, which
+/// runs in the checker at every call (`lang.md` 2.15). A class written before
+/// `function` is looked through.
+pub fn result_is_const(ast: &Ast, written: ExprId) -> bool {
+    let mut at = written;
+    while let Expr::Marked { inner, .. } = *ast.expr(at) {
+        at = inner;
+    }
+    let Expr::Function(id) = *ast.expr(at) else {
+        return false;
+    };
+    ast.function(id)
+        .and_then(|data| data.result)
+        .is_some_and(|result| matches!(ast.expr(result), Expr::ConstType(_)))
 }
 
 /// Whether a mark stands on a form whose class it declares: `c Type`,
@@ -565,6 +605,17 @@ fn before_the_type(ctx: &mut Ctx, prefix: &Prefix) -> Elab<()> {
     let Some(ast) = ctx.ast() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
+    // A `Const` on a lend is a reader whose address the checker knows, which
+    // is not built (`lang.md` 2.15).
+    if let Some(key) = prefix.key
+        && let Expr::ConstType(_) = ast.expr(key)
+        && let Expr::RefType(_) | Expr::MutType { .. } = ast.expr(prefix.ty)
+    {
+        return Err(ElabError::not_built_yet(
+            ctx.expr_loc(key),
+            "`Const` as a type",
+        ));
+    }
     if let Some((true, lend)) = prefix.lend
         && let Expr::Mut { inner, .. } = *ast.expr(lend)
         && let Expr::Const(_) = ast.expr(inner)

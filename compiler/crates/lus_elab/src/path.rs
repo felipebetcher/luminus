@@ -18,6 +18,7 @@ use lus_core::term::{LetData, Term, Written};
 use lus_core::value::{Args, Closure, Env, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
+use lus_diag::span::Span;
 use lus_syntax::ast::{Expr, ExprId, Ident};
 
 use crate::closest::closest;
@@ -86,6 +87,48 @@ pub fn check_path(
         return Ok(made);
     }
     read_path(ctx, expr, base, field, Read::Value(Some(expected)))
+}
+
+/// One step of a written path: a field, or `.deref`.
+#[derive(Clone, Copy)]
+pub enum Selector {
+    /// `.name`.
+    Field(Ident),
+    /// `.deref`, with the place of its text.
+    Deref(Span),
+}
+
+/// The width of the word `deref`, which the span of a step is cut to.
+const DEREF_WIDTH: u32 = 5;
+
+/// The place of the word `deref` at the end of the expression `base.deref`.
+pub fn deref_span(whole: Span) -> Span {
+    Span::new(
+        whole.end.saturating_sub(DEREF_WIDTH).max(whole.start),
+        whole.end,
+    )
+}
+
+/// `base.deref`. Memory has no rule in the checker yet, so no type has a
+/// cell to point to and the step is read as a field of that name, which no
+/// type has (`lang.md` 2.10).
+pub fn infer_deref(ctx: &mut Ctx, expr: ExprId, base: ExprId) -> Elab<(TermId, Value)> {
+    let (base_term, base_ty) = path_base(ctx, base)?;
+    let base_value = ctx.eval(base_term)?;
+    let span = deref_span(ctx.ast().map_or(Span::empty(0), |ast| ast.expr_span(expr)));
+    select(ctx, &base_ty, &base_value, Selector::Deref(span)).map(|found| (base_term, found.ty))
+}
+
+/// The field a step names, or LUS2011 when the type has none of that name.
+pub(crate) fn select(ctx: &mut Ctx, base_ty: &Value, base: &Value, step: Selector) -> Elab<Field> {
+    match step {
+        Selector::Field(field) => field_by_name(ctx, base_ty, base, field),
+        Selector::Deref(span) => {
+            let forced = ctx.force(base_ty)?;
+            let names = field_names(ctx, &forced);
+            Err(no_such_field_named(ctx, "deref", span, base_ty, &names))
+        }
+    }
 }
 
 /// One step of a path, at the depth its caller reads it.
@@ -365,7 +408,19 @@ pub(crate) fn no_such_field(
     fields: &[String],
 ) -> ElabError {
     let text = ctx.text(field.sym).to_string();
-    let loc = ctx.loc_of_span(field.span);
+    no_such_field_named(ctx, &text, field.span, ty, fields)
+}
+
+/// The same for a field given by its text and the place it is written at.
+fn no_such_field_named(
+    ctx: &mut Ctx,
+    text: &str,
+    span: Span,
+    ty: &Value,
+    fields: &[String],
+) -> ElabError {
+    let text = text.to_string();
+    let loc = ctx.loc_of_span(span);
     let names = ctx.names();
     let shown = ctx.show(ty, &names);
     let mut diagnostic = Diagnostic::new(

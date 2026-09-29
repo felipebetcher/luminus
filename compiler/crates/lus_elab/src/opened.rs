@@ -30,7 +30,7 @@ use lus_syntax::ast::{Ident, Pat, PatId, Range, Step, StmtId};
 use crate::closest::closest;
 use crate::ctx::{Ctx, Opened, OpenedField, Position};
 use crate::error::{Elab, ElabError};
-use crate::path::{self, Field, MAX_PATH};
+use crate::path::{self, Field, MAX_PATH, Selector};
 
 /// What a tuple value answers when its place asks for no tuple type. It is
 /// the reason `expr.rs` gives for any tuple (`lang.md` 2.13).
@@ -49,13 +49,39 @@ pub fn rebind(
 ) -> Elab<TermId> {
     let origin = ctx.origin_of_stmt(stmt);
     let place = place_of(ctx, pat, origin)?;
+    rebind_at(ctx, origin, &place, value, value_ty, body)
+}
+
+/// `mut v.f = e;`: the same rebind, with the path written as a target. The
+/// steps are the fields of `v` from the outside in.
+pub fn rebind_target(
+    ctx: &mut Ctx,
+    stmt: StmtId,
+    target: (Ident, &[Selector]),
+    value: (TermId, &Value),
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    let origin = ctx.origin_of_stmt(stmt);
+    let place = place_along(ctx, target.0, target.1, origin)?;
+    rebind_at(ctx, origin, &place, value.0, value.1, body)
+}
+
+/// The binding of a rebind, around the rest of the block.
+fn rebind_at(
+    ctx: &mut Ctx,
+    origin: Origin,
+    place: &Place,
+    value: TermId,
+    value_ty: &Value,
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
     let ty = ctx.quote(value_ty)?;
     let made = ctx.eval(value)?;
     let name = ctx.no_name();
     // The value of a rebind is a binding of the block, as `x = e;` is: it has
     // no name of the source, and only the opened record reaches it.
     let level = ctx.push_defined(None, name, value_ty.clone(), made);
-    open_with(ctx, &place, level);
+    open_with(ctx, place, level);
     let body = body(ctx)?;
     let id = ctx.cx_mut().store_mut().add_let(LetData {
         name,
@@ -301,6 +327,12 @@ fn place_of(ctx: &mut Ctx, pat: PatId, origin: Origin) -> Elab<Place> {
         let loc = ctx.loc(origin);
         return Err(ElabError::not_implemented(loc, "a write through an index"));
     };
+    let written: Vec<Selector> = written.into_iter().map(Selector::Field).collect();
+    place_along(ctx, base, &written, origin)
+}
+
+/// The path of a rebind written as a head and its steps.
+fn place_along(ctx: &mut Ctx, base: Ident, written: &[Selector], origin: Origin) -> Elab<Place> {
     let (mut term, mut value, mut ty) = head_of(ctx, base, origin)?;
     let mut place = Place {
         root: root_of(ctx, term)?,
@@ -311,7 +343,7 @@ fn place_of(ctx: &mut Ctx, pat: PatId, origin: Origin) -> Elab<Place> {
         return Err(ElabError::Core(CoreError::Malformed));
     };
     for name in before {
-        let field = path::field_by_name(ctx, &ty, &value, *name)?;
+        let field = path::select(ctx, &ty, &value, *name)?;
         place
             .steps
             .push((field.number, width_of(ctx, &ty, &value)?));
@@ -336,7 +368,7 @@ fn place_of(ctx: &mut Ctx, pat: PatId, origin: Origin) -> Elab<Place> {
             }
         }
     }
-    let field = path::field_by_name(ctx, &ty, &value, *last)?;
+    let field = path::select(ctx, &ty, &value, *last)?;
     place
         .steps
         .push((field.number, width_of(ctx, &ty, &value)?));

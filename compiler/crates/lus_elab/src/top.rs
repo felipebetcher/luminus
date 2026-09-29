@@ -664,6 +664,7 @@ fn declare(ctx: &mut Ctx, item: ItemRef, name: Name, ty: ExprId, kind: GlobalKin
         bare_type(ctx, ty)?;
     }
     let loc = ctx.expr_loc(ty);
+    let ty_written = ty;
     let ty = a_type(ctx, ty)?;
     // A type holds no `const` that runs, but one written there is still
     // refused or computed as it would be anywhere.
@@ -683,7 +684,21 @@ fn declare(ctx: &mut Ctx, item: ItemRef, name: Name, ty: ExprId, kind: GlobalKin
         Some(global) => global,
         None => ctx.declare_item(item, name, ty, kind),
     };
+    mark_checker_function(ctx, global, ty_written)?;
     note_builtin(ctx, Builtin::Global(global));
+    Ok(())
+}
+
+/// A function whose result is written `Const U` runs in the checker at every
+/// call (`lang.md` 2.15): its global says so, and a call of it is refused
+/// until the checker's memory is built.
+fn mark_checker_function(ctx: &mut Ctx, global: GlobalId, written: ExprId) -> Elab<()> {
+    let runs = ctx
+        .ast()
+        .is_some_and(|ast| function::result_is_const(ast, written));
+    if runs {
+        ctx.cx_mut().signature_mut().set_runs_in_checker(global)?;
+    }
     Ok(())
 }
 
@@ -759,6 +774,9 @@ fn define(
     if roles::class_here(ctx, &ty)? == Class4::One {
         let loc = ctx.definition_loc();
         return Err(value_of_class_one(ctx, &ty, loc));
+    }
+    for written in declared.into_iter().chain([value]) {
+        mark_checker_function(ctx, global, written)?;
     }
     note_builtin(ctx, Builtin::Global(global));
     Ok(())
@@ -1042,6 +1060,9 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.memory", "heap", Builtin::Global(id)) => builtins.heap = Some(id),
         ("std.memory", "stack", Builtin::Global(id)) => builtins.stack = Some(id),
         ("std.memory", "array_len", Builtin::Global(id)) => builtins.array_len = Some(id),
+        // The type of an array, which the checker knows as it knows `Ptr`
+        // (`lang.md` 2.10).
+        ("std.prelude", "Array", Builtin::Global(id)) => builtins.array = Some(id),
         // The content of a cell and of an array (`lang.md` 2.10).
         ("std.prelude", "Cell", Builtin::Type(id)) => builtins.cell = Some(id),
         ("std.prelude", "cells", Builtin::Global(id)) => builtins.cells = Some(id),

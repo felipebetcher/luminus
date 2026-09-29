@@ -363,15 +363,13 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
             Err(ElabError::not_implemented(ctx.expr_loc(expr), "a lend"))
         }
         Expr::Const(inner) => constant(ctx, expr, inner, None),
-        Expr::RefType(_) | Expr::MutType { .. } => Err(ElabError::not_implemented(
-            ctx.expr_loc(expr),
-            "a lend type",
-        )),
-        Expr::ConstType(_) => Err(ElabError::not_implemented(
+        Expr::RefType(inner) => lend_type(ctx, expr, inner, false),
+        Expr::MutType { inner, .. } => lend_type(ctx, expr, inner, true),
+        Expr::ConstType(_) => Err(ElabError::not_built_yet(
             ctx.expr_loc(expr),
             "`Const` as a type",
         )),
-        Expr::Deref(_) => Err(ElabError::not_implemented(ctx.expr_loc(expr), "`.deref`")),
+        Expr::Deref(base) => path::infer_deref(ctx, expr, base),
         Expr::Index { .. } => Err(ElabError::not_implemented(ctx.expr_loc(expr), "an index")),
         Expr::List(_) | Expr::Repeat { .. } => Err(ElabError::not_implemented(
             ctx.expr_loc(expr),
@@ -402,6 +400,33 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
             "an expression the parser could not read",
         )),
     }
+}
+
+/// `Ref e` and `Mut e`. A type as the operand is a lend on any cell of that
+/// content, which is the lend `ref T` and `mut T` write, and the checker has
+/// no rule for a lend yet. A cell as the operand, and a reader of static
+/// data, are not built either (`lang.md` 2.10 and 2.15).
+fn lend_type(ctx: &mut Ctx, expr: ExprId, operand: ExprId, writes: bool) -> Elab<(TermId, Value)> {
+    if !writes && let Expr::ConstType(_) = ctx.expr(operand) {
+        return Err(ElabError::not_built_yet(
+            ctx.expr_loc(expr),
+            "a reader of static data",
+        ));
+    }
+    let names_a_cell = ctx
+        .ast()
+        .is_some_and(|ast| crate::function::is_place_form(ast, operand));
+    let cell = "a lend type that names a cell";
+    if names_a_cell {
+        return Err(ElabError::not_built_yet(ctx.expr_loc(expr), cell));
+    }
+    // The operand is a type when its own type is a sort, and a cell
+    // otherwise.
+    let (_, ty) = infer(ctx, operand)?;
+    if !matches!(ctx.force(&ty)?, Value::Sort(..)) {
+        return Err(ElabError::not_built_yet(ctx.expr_loc(expr), cell));
+    }
+    Err(ElabError::not_implemented(ctx.expr_loc(expr), "a lend"))
 }
 
 /// A number, which has no type of its own: `Nat`, or the `u64` of

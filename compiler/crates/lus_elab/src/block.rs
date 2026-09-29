@@ -21,7 +21,7 @@ use lus_core::term::{LetData, Term, Written};
 use lus_core::value::Value;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
-use lus_diag::span::Loc;
+use lus_diag::span::{Loc, Span};
 use lus_syntax::ast::{BinOp, Expr, ExprId, Ident, Pat, Range, Stmt, StmtId};
 
 use crate::ctx::{Ctx, Position};
@@ -32,6 +32,7 @@ use crate::holes::decides_a_hole;
 use crate::hypotheses::Anonymous;
 use crate::opened;
 use crate::operator;
+use crate::path::Selector;
 use crate::pattern;
 
 /// `{ stmts tail }` against the type its place asks for. The expected type
@@ -83,6 +84,7 @@ fn statements(
         let mut body = |ctx: &mut Ctx| tail_value(ctx, tail, expected);
         return hoist::point(ctx, &[tail], None, Some(expected), &mut body);
     };
+    written_local(ctx, stmt)?;
     let roots = roots_of(ctx, stmt);
     let names = operator_binding(ctx, stmt);
     let mut body = |ctx: &mut Ctx| one_statement(ctx, block, stmt, rest, tail, expected);
@@ -266,17 +268,27 @@ fn binding_of_no_value(ctx: &mut Ctx, value: ExprId, ty: &Value) -> Elab<()> {
 /// statement more than the operator, and `<` and `==` give a `Dec`, whose
 /// binding may take the value apart. Those keep the statement of their own.
 fn operator_binding(ctx: &Ctx, stmt: StmtId) -> Option<(ExprId, Ident)> {
-    let Stmt::Let {
-        pat,
-        ty: None,
-        value,
-        exits: None,
-    } = ctx.stmt(stmt)
-    else {
-        return None;
-    };
-    let Pat::Name(name) = ctx.pat(pat) else {
-        return None;
+    let (name, value) = match ctx.stmt(stmt) {
+        Stmt::Let {
+            pat,
+            ty: None,
+            value,
+            exits: None,
+        } => {
+            let Pat::Name(name) = ctx.pat(pat) else {
+                return None;
+            };
+            (name, value)
+        }
+        // `mut x = a + b;` gives `x` a new value as `x = a + b;` binds it
+        // (`lang.md` 2.7).
+        Stmt::Write { target, value } => {
+            let Expr::Name(name) = ctx.expr(target) else {
+                return None;
+            };
+            (name, value)
+        }
+        _ => return None,
     };
     let Expr::Binary { op, .. } = ctx.expr(value) else {
         return None;
@@ -292,7 +304,7 @@ fn operator_binding(ctx: &Ctx, stmt: StmtId) -> Option<(ExprId, Ident)> {
 /// operator is LUS2016.
 fn roots_of(ctx: &Ctx, stmt: StmtId) -> Vec<ExprId> {
     match ctx.stmt(stmt) {
-        Stmt::Let { value, .. } | Stmt::Expr(value) => vec![value],
+        Stmt::Let { value, .. } | Stmt::Write { value, .. } | Stmt::Expr(value) => vec![value],
         _ => Vec::new(),
     }
 }
@@ -392,9 +404,45 @@ fn one_statement(
                 statements(ctx, block, rest, tail, expected)
             })
         }
-        Stmt::Write { .. } => {
+        // `mut path = e;` is read as `path = e;` is: the local takes the new
+        // value from here on, and a field of a record opens it (`lang.md`
+        // 2.7 and 2.10).
+        Stmt::Write { target, value } => {
+            // The operator's own binding gave the name its new value.
+            if operator_binding(ctx, stmt).is_some() {
+                return statements(ctx, block, rest, tail, expected);
+            }
             let loc = ctx.loc(origin);
-            Err(ElabError::not_built_yet(loc, "a write through `mut`"))
+            let (base, steps) = match write_target(ctx, target) {
+                Target::Path(base, steps) => (base, steps),
+                Target::Indexed => {
+                    return Err(ElabError::not_implemented(loc, "a write through an index"));
+                }
+                Target::Other => {
+                    return Err(ElabError::not_built_yet(loc, "a write to this place"));
+                }
+            };
+            let (scrutinee, scrutinee_ty) = infer(ctx, value)?;
+            binding_of_no_value(ctx, value, &scrutinee_ty)?;
+            if !steps.is_empty() {
+                let mut body = |ctx: &mut Ctx| statements(ctx, block, rest, tail, expected);
+                let written = (scrutinee, &scrutinee_ty);
+                return opened::rebind_target(ctx, stmt, (base, &steps), written, &mut body);
+            }
+            let text = ctx.name(base.sym);
+            let ty = ctx.quote(&scrutinee_ty)?;
+            let made = ctx.eval(scrutinee)?;
+            ctx.push_defined(Some(base.sym), text, scrutinee_ty, made);
+            let body = statements(ctx, block, rest, tail, expected)?;
+            Ok(binding_term(
+                ctx,
+                text,
+                ty,
+                Written::None,
+                scrutinee,
+                body,
+                origin,
+            ))
         }
         // The parser leaves nothing else in a block, and a file it could not
         // read is not checked.
@@ -406,6 +454,69 @@ fn one_statement(
             ))
         }
     }
+}
+
+/// The head and the steps of the path a write names.
+enum Target {
+    /// A local and the fields, from the outside in.
+    Path(Ident, Vec<Selector>),
+    /// A path with an index in it, which writes a cell of an array.
+    Indexed,
+    /// Anything else, which the parser does not give.
+    Other,
+}
+
+/// Reads the target of a write: a name followed by field, index and `.deref`
+/// steps.
+fn write_target(ctx: &Ctx, target: ExprId) -> Target {
+    let mut steps = Vec::new();
+    let mut at = target;
+    // A path is as deep as the parser allows, which is far less than this.
+    for _ in 0..crate::path::MAX_PATH {
+        match ctx.expr(at) {
+            Expr::Name(base) => {
+                steps.reverse();
+                return Target::Path(base, steps);
+            }
+            Expr::Path { base, field } => {
+                steps.push(Selector::Field(field));
+                at = base;
+            }
+            Expr::Deref(base) => {
+                let whole = ctx.ast().map_or(Span::empty(0), |ast| ast.expr_span(at));
+                steps.push(Selector::Deref(crate::path::deref_span(whole)));
+                at = base;
+            }
+            Expr::Index { .. } => return Target::Indexed,
+            _ => return Target::Other,
+        }
+    }
+    Target::Other
+}
+
+/// The name a write gives a new value must be a local that is in scope
+/// already: `mut x = e;` writes and never creates (`lang.md` 2.7). Any other
+/// name is what a read of it would say.
+fn written_local(ctx: &mut Ctx, stmt: StmtId) -> Elab<()> {
+    let Stmt::Write { target, .. } = ctx.stmt(stmt) else {
+        return Ok(());
+    };
+    let Expr::Name(name) = ctx.expr(target) else {
+        return Ok(());
+    };
+    let local = ctx
+        .lookup_local(name.sym)
+        .and_then(|at| ctx.local(at))
+        .is_some_and(|local| local.kind.binds());
+    if local {
+        return Ok(());
+    }
+    infer(ctx, target)?;
+    let loc = ctx.expr_loc(target);
+    Err(ElabError::not_built_yet(
+        loc,
+        "a write to what is not a local",
+    ))
 }
 
 /// A statement `e;`: its value is bound with no name around the rest of the

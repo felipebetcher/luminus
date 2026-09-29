@@ -116,6 +116,16 @@ fn call(
     let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
         return Err(not_a_function(ctx, callee, &fun_ty));
     };
+    // A function whose result is `Const U` runs in the checker, which has no
+    // memory yet (`lang.md` 2.15).
+    if let Some(Term::Global(global)) = ctx.cx().store().term(fun)
+        && ctx.cx().signature().runs_in_checker(global)
+    {
+        return Err(ElabError::not_built_yet(
+            ctx.expr_loc(expr),
+            "a function with a `Const` result",
+        ));
+    }
     let written = ctx.args(args);
     let binders = Binders::of(&closure);
     let call = Call {
@@ -155,7 +165,10 @@ fn call(
     };
     static_pointer(ctx, fun, &matched, origin);
     let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
-    let mut term = ctx.add(Term::App(fun, range), origin);
+    let mut term = match array_parts(ctx, fun, &matched) {
+        Some((elem, len)) => ctx.add(Term::Array(elem, len), origin),
+        None => ctx.add(Term::App(fun, range), origin),
+    };
     let result = match expected {
         Some(expected) => {
             if differs.get() != Owed::Nothing {
@@ -1114,6 +1127,22 @@ fn note_class_checks(
         });
     }
     Ok(())
+}
+
+/// The element type and the length of `Array(T, n)`: the prelude's former is
+/// the checker's own term, as `Ptr` is its own type (`lang.md` 2.10). The head
+/// is read through what it stands for, so `Array = prelude.Array;` is `Array`.
+fn array_parts(ctx: &mut Ctx, fun: TermId, matched: &Matched) -> Option<(TermId, TermId)> {
+    let array = ctx.cx().signature().builtins().array?;
+    let head = ctx.eval(fun).and_then(|head| ctx.force(&head)).ok()?;
+    match head {
+        Value::Rigid(Head::Global(id), ref spine) if id == array && spine.is_empty() => {}
+        _ => return None,
+    }
+    match matched.terms.as_slice() {
+        [elem, len] => Some((*elem, *len)),
+        _ => None,
+    }
 }
 
 /// `Ptr(T, static)` needs `T` of class `*`: a static cell is shared by every

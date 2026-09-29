@@ -31,30 +31,38 @@ fn a_lend_is_not_elaborated_yet() {
 }
 
 #[test]
-fn a_lend_type_a_constant_type_and_a_deref_are_not_elaborated_yet() {
+fn a_lend_type_of_a_type_is_the_lend_a_parameter_takes() {
     assert_eq!(
         owed("pub f = function (x: Ref Nat) -> Nat { .zero };\n"),
-        one("LUS9001", "a lend type")
+        one("LUS9001", "a lend")
     );
     assert_eq!(
         owed("pub f = function (x: Mut Nat -> Nat) -> Nat { .zero };\n"),
-        one("LUS9001", "a lend type")
-    );
-    assert_eq!(
-        owed("pub f = function (x: Const Nat) -> Nat { .zero };\n"),
-        one("LUS9001", "`Const` as a type")
-    );
-    assert_eq!(
-        owed("pub f = function (x: Nat) -> Nat { x.deref };\n"),
-        one("LUS9001", "`.deref`")
+        one("LUS9001", "a lend")
     );
 }
 
 #[test]
-fn a_write_is_not_elaborated_yet() {
+fn a_constant_type_away_from_the_head_of_a_binder_is_not_elaborated_yet() {
     assert_eq!(
-        owed("pub f = function (x: Nat) -> Nat { mut x = .zero; x };\n"),
-        one("LUS9001", "a write through `mut`")
+        owed("pub Fixed = Const Nat;\n"),
+        one("LUS9001", "`Const` as a type")
+    );
+}
+
+#[test]
+fn a_deref_is_a_field_that_no_type_has_yet() {
+    assert_eq!(
+        owed("pub f = function (x: Nat) -> Nat { x.deref };\n"),
+        one("LUS2011", "")
+    );
+}
+
+#[test]
+fn a_write_to_a_local_is_read_as_a_binding_of_the_name() {
+    assert_eq!(
+        owed("pub f = function (x: Nat) -> Nat { mut x = x; x };\n"),
+        Vec::new()
     );
 }
 
