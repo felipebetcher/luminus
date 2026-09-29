@@ -221,6 +221,15 @@ fn children_of(value: &Value, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) 
             out.extend(values.iter().cloned());
         }
         ValueKind::Sort(..) | ValueKind::Nat(_) | ValueKind::U64(_) | ValueKind::Str(_) => {}
+        ValueKind::Array(..)
+        | ValueKind::Ref(..)
+        | ValueKind::Mut(..)
+        | ValueKind::Lent(..)
+        | ValueKind::Place(_) => out.extend(value.memory_parts()),
+        ValueKind::Memory(_, elims) => {
+            out.extend(value.memory_parts());
+            spine(elims, envs, out);
+        }
     }
 }
 

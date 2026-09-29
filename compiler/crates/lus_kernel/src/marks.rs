@@ -23,9 +23,9 @@
 use std::collections::BTreeMap;
 
 use lus_core::ids::{
-    Class, CtorId, FixId, GlobalId, Ix, Lvl, MatchId, Origin, TelescopeId, TermId,
+    Class, CtorId, FixId, GlobalId, Ix, Lvl, MatchId, Origin, PlaceId, TelescopeId, TermId,
 };
-use lus_core::term::{Binder, FixKind, PiClass, Range, Term};
+use lus_core::term::{Binder, FixKind, PiClass, Place, Range, Term};
 
 use crate::class::{self, open_binders};
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
@@ -164,6 +164,11 @@ struct Uses {
     most: Count,
     unused_at: Origin,
     most_at: Origin,
+    /// Where a path names the variable at runtime without using it up: a
+    /// read, a write or a lend of a cell it heads (`lang.md` 2.10, 4.6). It
+    /// adds to no count, but a variable that is erased or captured may not be
+    /// named.
+    touched: Option<Origin>,
 }
 
 impl Uses {
@@ -174,6 +179,15 @@ impl Uses {
             most: Count::Zero,
             unused_at: at,
             most_at: Origin::CHECKER,
+            touched: None,
+        }
+    }
+
+    /// A mention at `at` that uses nothing up.
+    fn mention(at: Origin) -> Uses {
+        Uses {
+            touched: Some(at),
+            ..Uses::none(Origin::CHECKER)
         }
     }
 
@@ -184,6 +198,7 @@ impl Uses {
             most: count,
             unused_at: Origin::CHECKER,
             most_at: at,
+            touched: None,
         }
     }
 
@@ -199,6 +214,7 @@ impl Uses {
             most: self.most.plus(other.most),
             unused_at: known(self.unused_at, other.unused_at),
             most_at,
+            touched: self.touched.or(other.touched),
         }
     }
 
@@ -207,6 +223,11 @@ impl Uses {
         Uses {
             least: self.least.times(class),
             most: self.most.times(class),
+            touched: if class == Class::Zero {
+                None
+            } else {
+                self.touched
+            },
             ..self
         }
     }
@@ -228,6 +249,7 @@ impl Uses {
             most,
             unused_at,
             most_at,
+            touched: self.touched.or(other.touched),
         }
     }
 }
@@ -368,6 +390,10 @@ fn misfit(tree: &Tree, limit: Limit, returns: bool) -> Option<Origin> {
             if too_many {
                 return Some(uses.most_at);
             }
+            // A mention at runtime is a use of what is erased.
+            if limit == Limit::Zero && uses.touched.is_some() {
+                return uses.touched;
+            }
             (returns && limit == Limit::One && uses.least == Count::Zero).then_some(uses.unused_at)
         }
         Tree::Node(children) => children
@@ -379,7 +405,9 @@ fn misfit(tree: &Tree, limit: Limit, returns: bool) -> Option<Origin> {
 /// The place of the first use a leaf of the tree has, when it has one.
 fn first_use(tree: &Tree) -> Option<Origin> {
     match tree {
-        Tree::Leaf(uses) => (uses.most != Count::Zero).then_some(uses.most_at),
+        Tree::Leaf(uses) => (uses.most != Count::Zero)
+            .then_some(uses.most_at)
+            .or(uses.touched),
         Tree::Node(children) => children.iter().find_map(|child| first_use(&child.tree)),
     }
 }
@@ -855,17 +883,30 @@ impl<'k, 'a> Walk<'k, 'a> {
             return Err(self.refuse(at, Why::Malformed));
         };
         match node {
-            // The memory terms of `lang.md` 2.10 are not checked here yet.
-            Term::Array(..)
-            | Term::Ref(..)
-            | Term::Mut(..)
-            | Term::Lend(..)
-            | Term::Read(_)
-            | Term::Write(..)
-            | Term::Val(_)
-            | Term::Place(_)
-            | Term::List(..)
-            | Term::Repeat(..) => Err(self.refuse(at, Why::NotBuilt)),
+            // A type, a place and the content of a cell are erased
+            // (`lang.md` 1.3, 2.10).
+            Term::Array(..) | Term::Ref(..) | Term::Mut(..) | Term::Place(_) | Term::Val(_) => {
+                Ok(Flow::empty())
+            }
+            // A lend, a read and a write name the variable that heads the
+            // cell without using it up: a `1` pointer is still freed once
+            // after a read through it, and a writer is used through its
+            // paths any number of times (`lang.md` 2.10, 4.6). A write uses
+            // its value. Which cell holds what is the content's rule.
+            Term::Lend(_, cell) | Term::Read(cell) => Ok(self.name_cell(scope, cell, at)),
+            Term::Write(cell, value) => {
+                let named = self.name_cell(scope, cell, at);
+                let written = self.count(scope, value, scale)?;
+                Ok(named.then(written))
+            }
+            Term::List(_, items) => {
+                let mut flow = Flow::empty();
+                for &item in store.terms(items) {
+                    flow = flow.then(self.count(scope, item, scale)?);
+                }
+                Ok(flow)
+            }
+            Term::Repeat(_, item, _) => self.count(scope, item, scale),
             // The checker computes the term of a `const` and it never runs:
             // it counts `0`, and what runs is the value form (`lang.md`
             // 2.15).
@@ -934,7 +975,8 @@ impl<'k, 'a> Walk<'k, 'a> {
                 let mut body = self.count(&inner, data.body, scale)?;
                 // An owned binding that nothing uses is refused at the
                 // binding (`lang.md` 1.2).
-                self.check_binder(&mut body, lvl, Limit::of(class), at)?;
+                let limit = self.limit_of(&inner, lvl, class)?;
+                self.check_binder(&mut body, lvl, limit, at)?;
                 let value = self.count(scope, data.value, times(scale, runs))?;
                 Ok(value.then(body))
             }
@@ -1163,7 +1205,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             let (returns, never) = flow.take(lvl);
             recursive = returns.as_ref().is_some_and(used) || never.as_ref().is_some_and(used);
         }
-        self.check_binders(&mut flow, base, &classes, at)?;
+        self.check_binders(&mut flow, &inner, base, &classes, at)?;
         self.check_captures(scope, &flow)?;
         let mut flow = flow.captured();
         if recursive {
@@ -1215,7 +1257,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         inner = inner.push(ty, None, Bound::Loop);
         let mut flow = self.count(&inner, data.body, Class::One)?;
         flow.take(itself);
-        self.check_binders(&mut flow, base, &classes, at)?;
+        self.check_binders(&mut flow, &inner, base, &classes, at)?;
         let mut out = flow.captured().times(Class::Many).times(scale);
         let state = Telescope::of_term(scope.typing.env().clone(), data.telescope);
         let first_classes = self.telescope_classes(scope, &state, firsts, at)?;
@@ -1343,7 +1385,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             let base = scope.depth();
             let inner = self.open_hypotheses(&inner, branch.hypotheses, &mut classes)?;
             let mut flow = self.count(&inner, branch.body, scale)?;
-            self.check_binders(&mut flow, base, &classes, at)?;
+            self.check_binders(&mut flow, &inner, base, &classes, at)?;
             if takes_apart && let Root::Path(lvl, path) = &root {
                 let taken = self.use_path(scope, *lvl, path, Count::at(scale), scrutinee_at)?;
                 flow = Flow::of(taken).then(flow);
@@ -1417,6 +1459,7 @@ impl<'k, 'a> Walk<'k, 'a> {
     fn check_binders(
         &mut self,
         flow: &mut Flow,
+        scope: &Scope,
         base: Lvl,
         classes: &[Class],
         place: Origin,
@@ -1424,9 +1467,28 @@ impl<'k, 'a> Walk<'k, 'a> {
         for (number, class) in classes.iter().enumerate().rev() {
             let offset = u32::try_from(number).unwrap_or(u32::MAX);
             let lvl = Lvl(base.0.saturating_add(offset));
-            self.check_binder(flow, lvl, Limit::of(*class), place)?;
+            let limit = self.limit_of(scope, lvl, *class)?;
+            self.check_binder(flow, lvl, limit, place)?;
         }
         Ok(())
+    }
+
+    /// What the uses of the binder at `lvl` must add up to: as its class
+    /// says, and at most once for a writer, which lends its cell back when it
+    /// ends and so may die unused (`lang.md` 4.6).
+    fn limit_of(&mut self, scope: &Scope, lvl: Lvl, class: Class) -> Result<Limit, Refusal> {
+        if class != Class::One {
+            return Ok(Limit::of(class));
+        }
+        let Some(local) = scope.typing.at_level(lvl) else {
+            return Ok(Limit::of(class));
+        };
+        let ty = whnf(self.kernel, &local.ty.clone())?;
+        Ok(if matches!(ty.kind(), ValueKind::Mut(..)) {
+            Limit::AtMostOne
+        } else {
+            Limit::of(class)
+        })
     }
 
     /// Checks one binder against its uses (`lang.md` 1.1) and takes it out
@@ -1474,6 +1536,53 @@ impl<'k, 'a> Walk<'k, 'a> {
                 _ => return Ok(Root::Other),
             }
         }
+    }
+
+    /// The variable that heads a place, when a local does: the cell of a
+    /// local, or a cell reached from one.
+    fn head(&self, scope: &Scope, cell: PlaceId) -> Option<Lvl> {
+        match self.kernel.store.place(cell)? {
+            Place::Cell(ix) => scope.level(ix),
+            Place::Val(inner) | Place::Proj(inner, ..) | Place::Index(inner, _) => {
+                self.head(scope, inner)
+            }
+            Place::Abstract(_) | Place::Term(_) | Place::Static => None,
+        }
+    }
+
+    /// The uses of a runtime mention of a cell: the variable that heads it
+    /// is named and not used up.
+    fn name_cell(&self, scope: &Scope, cell: PlaceId, at: Origin) -> Flow {
+        match self.head(scope, cell) {
+            Some(lvl) => {
+                let mut counts = Counts::new();
+                counts.insert(lvl, Tree::Leaf(Uses::mention(at)));
+                Flow::of(counts)
+            }
+            None => Flow::empty(),
+        }
+    }
+
+    /// True when a place mentions one of the `count` variables past the first
+    /// `depth`, in its head or in an index.
+    fn place_mentions(&mut self, cell: PlaceId, count: u32, depth: u32) -> Result<bool, Refusal> {
+        let Some(node) = self.kernel.store.place(cell) else {
+            return Ok(true);
+        };
+        enter(self.kernel, Origin::CHECKER)?;
+        let found = match node {
+            Place::Cell(ix) | Place::Abstract(ix) => ix.0 >= depth && ix.0 - depth < count,
+            Place::Val(inner) | Place::Proj(inner, ..) => {
+                self.place_mentions(inner, count, depth)?
+            }
+            Place::Index(inner, index) => {
+                self.place_mentions(inner, count, depth)? || self.mentions(index, count, depth)?
+            }
+            Place::Term(term) => self.mentions(term, count, depth)?,
+            Place::Static => false,
+        };
+        leave(self.kernel);
+        Ok(found)
     }
 
     /// One use of the path `lvl.path`, counted `count` times, at `at`.
@@ -1700,18 +1809,29 @@ impl<'k, 'a> Walk<'k, 'a> {
         };
         let deeper = |by: u32| depth.saturating_add(by);
         let found = match node {
-            // The memory terms of `lang.md` 2.10 are not checked here yet.
-            Term::Array(..)
-            | Term::Ref(..)
-            | Term::Mut(..)
-            | Term::Lend(..)
-            | Term::Read(_)
-            | Term::Write(..)
-            | Term::Val(_)
-            | Term::Place(_)
-            | Term::List(..)
-            | Term::Repeat(..) => {
-                return Err(self.kernel.refuse_at(term, Why::NotBuilt));
+            Term::Array(elem, len) => {
+                self.mentions(elem, count, depth)? || self.mentions(len, count, depth)?
+            }
+            Term::Ref(ty, cell) | Term::Mut(ty, cell) => {
+                self.mentions(ty, count, depth)? || self.place_mentions(cell, count, depth)?
+            }
+            Term::Lend(_, cell) | Term::Read(cell) | Term::Val(cell) | Term::Place(cell) => {
+                self.place_mentions(cell, count, depth)?
+            }
+            Term::Write(cell, value) => {
+                self.place_mentions(cell, count, depth)? || self.mentions(value, count, depth)?
+            }
+            Term::List(elem, items) => {
+                let mut found = self.mentions(elem, count, depth)?;
+                for &item in store.terms(items) {
+                    found = found || self.mentions(item, count, depth)?;
+                }
+                found
+            }
+            Term::Repeat(elem, item, times) => {
+                self.mentions(elem, count, depth)?
+                    || self.mentions(item, count, depth)?
+                    || self.mentions(times, count, depth)?
             }
             Term::Const(written, form) => {
                 self.mentions(written, count, depth)? || self.mentions(form, count, depth)?

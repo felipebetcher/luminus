@@ -20,7 +20,7 @@ use lus_core::term::Unfold;
 use num_bigint::BigUint;
 
 use crate::eval::{self, begin, binder_type, binders, end, enter, fresh, leave, open, whnf};
-use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
+use crate::value::{Closure, Elim, Env, MemoryHead, PlaceValue, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
 /// True when `left` and `right`, under `depth` variables, are convertible.
@@ -221,8 +221,8 @@ fn structural(
                 return Ok(found);
             }
             let inner = deeper(depth, vars.len());
-            let body = open(kernel, c, &vars, Origin::CHECKER)?;
-            let other_body = open(kernel, d, &vars, Origin::CHECKER)?;
+            let body = eval::open_call(kernel, one, c, &vars, Origin::CHECKER)?;
+            let other_body = eval::open_call(kernel, other, d, &vars, Origin::CHECKER)?;
             compare(kernel, inner, &body, &other_body, mode)
         }
         (V::Lam(telescope, closure), _) => eta(kernel, depth, telescope, closure, right, mode),
@@ -239,8 +239,8 @@ fn structural(
                 return Ok(found);
             }
             let inner = deeper(depth, vars.len());
-            let result = open(kernel, c, &vars, Origin::CHECKER)?;
-            let other_result = open(kernel, d, &vars, Origin::CHECKER)?;
+            let result = eval::open_call(kernel, one, c, &vars, Origin::CHECKER)?;
+            let other_result = eval::open_call(kernel, other, d, &vars, Origin::CHECKER)?;
             compare(kernel, inner, &result, &other_result, mode)
         }
         // A class written in front of a tuple type is part of the type, as the
@@ -299,8 +299,88 @@ fn structural(
             }
             spines(kernel, depth, s, t, mode)
         }
+        (V::Array(one, n), V::Array(other, m)) => {
+            let elems = compare(kernel, depth, one, other, mode)?;
+            if elems != Answer::Equal {
+                return Ok(elems);
+            }
+            compare(kernel, depth, n, m, mode)
+        }
+        // The type a lend names and the cell it names are both part of it: a
+        // reader of one cell is no reader of another (`lang.md` 4.6).
+        (V::Ref(one, p), V::Ref(other, q)) | (V::Mut(one, p), V::Mut(other, q)) => {
+            let types = compare(kernel, depth, one, other, mode)?;
+            if types != Answer::Equal {
+                return Ok(types);
+            }
+            cells(kernel, depth, p, q, mode)
+        }
+        (V::Lent(one, p), V::Lent(other, q)) if one == other => cells(kernel, depth, p, q, mode),
+        (V::Place(p), V::Place(q)) => cells(kernel, depth, p, q, mode),
+        (V::Memory(one, s), V::Memory(other, t)) => {
+            let heads = heads(kernel, depth, one, other, mode)?;
+            if heads != Answer::Equal {
+                return Ok(heads);
+            }
+            spines(kernel, depth, s, t, mode)
+        }
         // A tuple against anything but a tuple is not equal: there is no eta
         // for tuples (`lang.md` 2.10).
+        _ => Ok(Answer::Different),
+    }
+}
+
+/// Two places: the same cell, part by part. A place is compared by the cell
+/// it names and never by the value that cell holds.
+fn cells(
+    kernel: &mut Kernel,
+    depth: Lvl,
+    one: &PlaceValue,
+    other: &PlaceValue,
+    mode: Mode,
+) -> Result<Answer, Refusal> {
+    match (one, other) {
+        (PlaceValue::Cell(a), PlaceValue::Cell(b)) => Ok(Answer::of(a == b)),
+        (PlaceValue::Abstract(a), PlaceValue::Abstract(b))
+        | (PlaceValue::Term(a), PlaceValue::Term(b)) => compare(kernel, depth, a, b, mode),
+        (PlaceValue::Val(a), PlaceValue::Val(b)) => cells(kernel, depth, a, b, mode),
+        (PlaceValue::Proj(a, first), PlaceValue::Proj(b, second)) => {
+            if first != second {
+                return Ok(Answer::Different);
+            }
+            cells(kernel, depth, a, b, mode)
+        }
+        (PlaceValue::Index(a, first), PlaceValue::Index(b, second)) => {
+            let inner = cells(kernel, depth, a, b, mode)?;
+            if inner != Answer::Equal {
+                return Ok(inner);
+            }
+            compare(kernel, depth, first, second, mode)
+        }
+        (PlaceValue::Static, PlaceValue::Static) => Ok(Answer::Equal),
+        _ => Ok(Answer::Different),
+    }
+}
+
+/// Two stuck operations on cells: the same operation on the same cell.
+fn heads(
+    kernel: &mut Kernel,
+    depth: Lvl,
+    one: &MemoryHead,
+    other: &MemoryHead,
+    mode: Mode,
+) -> Result<Answer, Refusal> {
+    match (one, other) {
+        (MemoryHead::Val(p), MemoryHead::Val(q)) | (MemoryHead::Read(p), MemoryHead::Read(q)) => {
+            cells(kernel, depth, p, q, mode)
+        }
+        (MemoryHead::Write(p, a), MemoryHead::Write(q, b)) => {
+            let at = cells(kernel, depth, p, q, mode)?;
+            if at != Answer::Equal {
+                return Ok(at);
+            }
+            compare(kernel, depth, a, b, mode)
+        }
         _ => Ok(Answer::Different),
     }
 }

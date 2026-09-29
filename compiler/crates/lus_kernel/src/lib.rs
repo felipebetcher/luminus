@@ -11,6 +11,7 @@
 #![forbid(unsafe_code)]
 
 pub mod arith;
+pub mod cells;
 pub mod class;
 pub mod conv;
 pub mod ending;
@@ -129,6 +130,15 @@ pub enum Why {
     /// closed term that is neither a value form nor such a `const`
     /// (`lang.md` 2.15).
     Const,
+    /// A place names no cell where one is needed, a read or a write goes to
+    /// a place that only names an allocation, or a twin keyed by an index is
+    /// made where nothing decides that index apart from the index of another
+    /// twin of the same array (`lang.md` 2.10, 3.1).
+    Cell,
+    /// A write, or a twin, gives a cell a type of another layout than the one
+    /// it has: the same type once the erased indices are removed, with the
+    /// lengths of arrays decided equal (`lang.md` 4.6).
+    Layout,
 }
 
 impl fmt::Display for Why {
@@ -159,6 +169,8 @@ impl fmt::Display for Why {
             Why::Capture => "a function mentions a runtime variable from outside it",
             Why::Key => "a key is given a term that is not closed",
             Why::Const => "a constant is not a value form its term computes to",
+            Why::Cell => "a place names no cell, or a twin of a cell cannot be told apart",
+            Why::Layout => "a cell is given a type of another layout",
         };
         out.write_str(text)
     }
@@ -562,6 +574,8 @@ mod tests {
             Why::Capture,
             Why::Key,
             Why::Const,
+            Why::Cell,
+            Why::Layout,
         ];
         let mut counted = 0;
         for why in &all {
@@ -588,10 +602,12 @@ mod tests {
                 | Why::Class
                 | Why::Capture
                 | Why::Key
-                | Why::Const => 1,
+                | Why::Const
+                | Why::Cell
+                | Why::Layout => 1,
             };
         }
-        assert_eq!(counted, 23);
+        assert_eq!(counted, 25);
         all
     }
 

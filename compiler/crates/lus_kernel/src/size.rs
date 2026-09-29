@@ -48,6 +48,16 @@ pub fn is_erased(
     Ok(class::counting(kernel, cx, binder.written, ty)? == Class::Zero)
 }
 
+/// True when the type is `Str`, the bytes of a string.
+fn is_str(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
+    let normal = whnf(kernel, ty)?;
+    Ok(matches!(
+        normal.kind(),
+        ValueKind::Global(id, spine)
+            if Some(*id) == kernel.signature.builtins().str_type && spine.is_empty()
+    ))
+}
+
 /// A type former being looked at, with the parameters that make `Self`: the
 /// ones of type `Type` or of a family type. The others are `None`, since a
 /// size cannot depend on an erased value (`lang.md` 3.3).
@@ -117,6 +127,20 @@ fn judge_type(
             Some(none)
         }
         ValueKind::TypeCon(id, args) => type_con(kernel, cx, *id, args, known, assumed)?,
+        // `n` values of `T` side by side have no size when `T` has none
+        // (`lang.md` 2.10, 3.3).
+        ValueKind::Array(elem, _) => Some(judge(kernel, cx, elem, known, assumed)?),
+        // A lend is one word, the address, and none for a `T` with no size:
+        // a lend of a token is nothing. `Str` has no size of its own, but its
+        // bytes lie behind a lend, so a lend of one is a word (`lang.md`
+        // 3.3).
+        ValueKind::Ref(held, _) | ValueKind::Mut(held, _) => {
+            if is_str(kernel, held)? {
+                Some(false)
+            } else {
+                Some(judge(kernel, cx, held, known, assumed)?)
+            }
+        }
         _ => None,
     };
     if by_rules == Some(true) {

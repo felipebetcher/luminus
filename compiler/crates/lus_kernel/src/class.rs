@@ -367,6 +367,22 @@ impl Walk<'_, '_> {
             // A local function that does not unfold, or a hole, standing as a
             // type: stuck, and a stuck type is owned (`lang.md` 1.3, rule 2).
             ValueKind::Fix(..) | ValueKind::Decided(..) => Ok(Class4::One),
+            // An array has the class of its element, and no element at all
+            // is copyable (`lang.md` 2.10).
+            ValueKind::Array(elem, len) => {
+                let len = whnf(self.kernel, len)?;
+                if matches!(len.kind(), ValueKind::Nat(zero) if *zero == num_bigint::BigUint::ZERO)
+                {
+                    return Ok(Class4::Many);
+                }
+                self.class_of(cx, elem)
+            }
+            // A reader is copied and a writer is unique (`lang.md` 4.6).
+            ValueKind::Ref(..) => Ok(Class4::Many),
+            ValueKind::Mut(..) => Ok(Class4::One),
+            ValueKind::Lent(..) | ValueKind::Place(_) | ValueKind::Memory(..) => {
+                Err(self.refuse(Why::Malformed))
+            }
             ValueKind::Lam(..)
             | ValueKind::Tuple(_)
             | ValueKind::Ctor(..)
@@ -717,6 +733,16 @@ impl Walk<'_, '_> {
                     });
                 }
                 Ok(simplify(Formula::Max(parts)))
+            }
+            // An array is as its element is at every instance, but for the
+            // empty one.
+            ValueKind::Array(elem, len) => {
+                let len = whnf(self.kernel, len)?;
+                if matches!(len.kind(), ValueKind::Nat(zero) if *zero == num_bigint::BigUint::ZERO)
+                {
+                    return Ok(Formula::Constant(Class4::Many));
+                }
+                self.formula_of(cx, elem, params)
             }
             ValueKind::Global(id, spine) if Some(*id) == builtins.ptr => {
                 if let [Elim::App(args)] = spine.as_slice()
