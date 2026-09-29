@@ -1,0 +1,17 @@
+// A binding is its value (lang.md 2.7), so a second `match` on it takes
+// apart the value the first one took apart: in the branch `.Succ(p)` the
+// binding is `Succ(x)`, and `q` in the inner branch is `x` (lang.md 2.6).
+
+g = function (x: Nat) -> Nat {
+    fact: Le(x, x) = _;
+    s = Nat.Succ(x);
+    match s {
+        .Zero { 0 }
+        .Succ(p) {
+            match s {
+                .Zero { 1 }
+                .Succ(q) { q }
+            }
+        }
+    }
+};

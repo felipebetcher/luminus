@@ -1,0 +1,3 @@
+hole compiler/tests/holes/ok/a_binding_matched_twice/main.lus:6:22
+  goal Le(x, x)
+  decided

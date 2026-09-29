@@ -359,17 +359,39 @@ fn ctor_branch(
     }
     let mut ctor_args = params_now.clone();
     ctor_args.extend(fields.iter().cloned());
-    let taken = eval::apply(
+    let mut taken = eval::apply(
         kernel,
         &Value::new(ValueKind::Ctor(ctor, Vec::new())),
         ctor_args,
         at,
     )?;
+    // A scrutinee that already is a constructor application, as a binding of
+    // one is (`lang.md` 2.7), is not defined again: the branch takes its
+    // fields to be the arguments of that value. Where the pattern is another
+    // constructor the branch cannot run, and the scrutinee is defined as
+    // below.
+    let mut known = false;
+    if !stuck {
+        let limit = Lvl(depth.0.saturating_add(count(field_binders.len())));
+        let solvable = |lvl: Lvl| lvl >= depth && lvl < limit;
+        let value = whnf(kernel, scrutinee)?;
+        let value = eval::substitute(kernel, &value, &map)?;
+        if let Unified::Solved(found) =
+            unify(kernel, limit, vec![(value, taken.clone())], &solvable)?
+            && found.open.is_empty()
+        {
+            known = true;
+            for (lvl, value) in found.bindings {
+                bind(kernel, &mut map, lvl, value)?;
+            }
+            taken = eval::substitute(kernel, &taken, &map)?;
+        }
+    }
     // The scrutinee is this constructor for the extent of the branch, when it
     // is a variable of the context: a binding teaches the checker that `v` is
     // its constructor applied to its fields (`lang.md` 2.10). Not where an
     // equation stayed open: the two have types with different indices.
-    if !stuck {
+    if !stuck && !known {
         define_scrutinee(kernel, cx, data, scrutinee, &taken, &mut map)?;
     }
     learned(kernel, branch.body, depth, &map);

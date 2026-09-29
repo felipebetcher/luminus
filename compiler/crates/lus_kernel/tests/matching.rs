@@ -680,6 +680,90 @@ fn a_scrutinee_bound_by_a_let_is_its_constructor_in_the_branch() {
     accepted(&fx, global);
 }
 
+/// `function (* x: Nat) -> Eq(Nat, succ(x), succ(x)) { let s = succ(x); match
+/// s { zero => refl(Nat, zero), succ(p) => match s { zero => refl(Nat, zero),
+/// succ(q) => { let w: Eq(Nat, q, x) = refl(Nat, x); refl(Nat, succ(q)) } } }
+/// }`. The binding is `succ(x)`, so each branch of the `succ` pattern takes
+/// the field to be `x` and defines nothing again (`lang.md` 2.6, 2.7): the
+/// inner branch has `q` as `x`. With `wrong` the annotation of `w` is
+/// `Eq(Nat, q, succ(x))`, which `refl(Nat, x)` does not have.
+fn binding_matched_twice(wrong: bool) -> (Fx, GlobalId) {
+    let mut fx = Fx::new();
+    let Some(eq) = fx.b.signature.builtins().eq else {
+        panic!("the fixture has Eq");
+    };
+    let Some(refl) =
+        fx.b.signature
+            .type_con(eq)
+            .and_then(|decl| decl.ctors.first().copied())
+    else {
+        panic!("Eq has refl");
+    };
+    let nat = fx.nat_ty();
+    let x = fx.many("x", nat);
+    let x_in_result = fx.var(0);
+    let succ_x = fx.succ_of(x_in_result);
+    let result = fx.type_app(eq, &[nat, succ_x, succ_x]);
+    let ty = fx.b.pi(&[x], result);
+    let zero = fx.ctor(fx.zero);
+    // The inner branches stand under [x, s, p] and [x, s, p, q].
+    let inner_zero = fx.ctor_app(refl, &[nat, zero]);
+    let x_in_let = fx.var(3);
+    let q_in_type = fx.var(0);
+    let x_in_type = fx.var(3);
+    let claimed = if wrong {
+        fx.succ_of(x_in_type)
+    } else {
+        x_in_type
+    };
+    let annotation = fx.type_app(eq, &[nat, q_in_type, claimed]);
+    let proof = fx.ctor_app(refl, &[nat, x_in_let]);
+    let proof = fx.here(proof);
+    // The body of the binding stands under [x, s, p, q, w].
+    let q = fx.var(1);
+    let succ_q = fx.succ_of(q);
+    let refl_q = fx.ctor_app(refl, &[nat, succ_q]);
+    let inner_succ = fx.b.let_in("w", annotation, proof, refl_q);
+    // The inner motive stands under [x, s, p, t].
+    let t = fx.var(0);
+    let inner_motive = fx.type_app(eq, &[nat, t, t]);
+    let s_inner = fx.var(1);
+    let inner = fx.b.match_on(
+        s_inner,
+        fx.nat,
+        inner_motive,
+        &[(fx.zero, inner_zero), (fx.succ, inner_succ)],
+    );
+    let inner = fx.with_eq(inner, nat);
+    // The outer motive stands under [x, s, t].
+    let t = fx.var(0);
+    let outer_motive = fx.type_app(eq, &[nat, t, t]);
+    let outer_zero = fx.ctor_app(refl, &[nat, zero]);
+    let s_outer = fx.var(0);
+    let outer = fx.b.match_on(
+        s_outer,
+        fx.nat,
+        outer_motive,
+        &[(fx.zero, outer_zero), (fx.succ, inner)],
+    );
+    let outer = fx.with_eq(outer, nat);
+    // The binding stands under [x].
+    let x_in_value = fx.var(0);
+    let value = fx.succ_of(x_in_value);
+    let body = fx.b.let_in("s", nat, value, outer);
+    let lam = fx.b.lam(&[x], body);
+    let global = fx.define("binding_matched_twice", ty, lam, true);
+    (fx, global)
+}
+
+#[test]
+fn a_binding_matched_twice_is_its_value_in_both_matches() {
+    let (fx, global) = binding_matched_twice(false);
+    accepted(&fx, global);
+    let (fx, global) = binding_matched_twice(true);
+    refused(&fx, global, Why::Mismatch);
+}
+
 // ---- the unification stops at the first open equation -------------------------
 
 /// `f: function (x: Nat) -> Nat`, an axiom, and `U = type U(i: Nat, j: Nat) {
