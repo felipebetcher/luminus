@@ -347,6 +347,10 @@ fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Res
     let ended = ending::check_ending(kernel, cycles, id);
     kernel.cache.clear();
     ended?;
+    ending::check_declared(kernel, id)?;
+    if let Some(type_con) = bound_type_con(kernel, id) {
+        ending::check_former_ending(kernel, type_con)?;
+    }
     marks::check_marks(kernel, id)
 }
 
@@ -422,7 +426,8 @@ fn check_former(kernel: &mut Kernel, global: GlobalId, type_con: TypeConId) -> R
     kernel.cache.clear();
     let checked = positivity::check_positivity(kernel, type_con);
     kernel.cache.clear();
-    checked
+    checked?;
+    ending::check_former_ending(kernel, type_con)
 }
 
 /// What the type and the body of a global mention: the globals, and the type

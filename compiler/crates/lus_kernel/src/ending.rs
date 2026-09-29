@@ -14,7 +14,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use lus_core::ids::{GlobalId, Ix, Lvl, Origin, TermId};
+use lus_core::ids::{GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
 use lus_core::signature::Signature;
 use lus_core::store::TermStore;
 use lus_core::term::{FixKind, Term, Unfold};
@@ -193,6 +193,31 @@ pub(crate) fn parts(store: &TermStore, signature: &Signature, term: Term) -> Opt
                 under,
                 edge: Edge::Closed,
             }));
+        }
+    }
+    Some(out)
+}
+
+/// The parts of a term as `parts` gives them, and the default of every binder
+/// of a telescope it holds, each under the binders before its own. A default
+/// is a term the call runs in place of an argument left out, so it stands
+/// where a term of the body does (`lang.md` 2.3).
+fn parts_and_defaults(store: &TermStore, signature: &Signature, term: Term) -> Option<Vec<Part>> {
+    let mut out = parts(store, signature, term)?;
+    let telescope = match term {
+        Term::Pi(id, ..) | Term::Lam(id, _) | Term::TupleTy(id, _) => Some(id),
+        Term::Fix(id) => Some(store.fix_data(id)?.telescope),
+        _ => None,
+    };
+    if let Some(id) = telescope {
+        for (at, binder) in store.telescope(id)?.iter().enumerate() {
+            if let Some(default) = binder.default {
+                out.push(Part {
+                    term: default,
+                    under: u32::try_from(at).ok()?,
+                    edge: Edge::Other,
+                });
+            }
         }
     }
     Some(out)
@@ -418,6 +443,56 @@ pub fn check_ending(kernel: &mut Kernel, cycles: &Cycles, id: GlobalId) -> Resul
         check_recursion(kernel, cycles, id, body)?;
     }
     check_entry(kernel, cycles, id, facts)
+}
+
+/// The rules of recursion on what a global declares besides its body: the
+/// type it is given, the same rules as a body's for every loop and function in
+/// it or in a default of a binder of it (`lang.md` 2.8, 2.14). The type is
+/// checked as written, so a loop that never ends in it is refused where it
+/// stands. It names the global `kernel.global`.
+pub fn check_declared(kernel: &Kernel, id: GlobalId) -> Result<(), Refusal> {
+    let decl = kernel
+        .signature
+        .global(id)
+        .ok_or_else(|| kernel.refuse(Origin::CHECKER, Why::Malformed))?;
+    let mut rules = declaration_rules(kernel, decl.ty);
+    rules.walk_under(decl.ty, 0)
+}
+
+/// The rules of recursion on a type former: the types and defaults of its
+/// parameters and indices, the fields of each constructor under the
+/// parameters, and the indices of its result. It names the global
+/// `kernel.global`.
+pub fn check_former_ending(kernel: &Kernel, type_con: TypeConId) -> Result<(), Refusal> {
+    let malformed = || kernel.refuse(Origin::CHECKER, Why::Malformed);
+    let decl = kernel.signature.type_con(type_con).ok_or_else(malformed)?;
+    let mut rules = declaration_rules(kernel, TermId::new(0));
+    let params = rules.walk_telescope(decl.params, 0)?;
+    rules.walk_telescope(decl.indices, params)?;
+    for ctor in &decl.ctors {
+        let ctor = kernel.signature.ctor(*ctor).ok_or_else(malformed)?;
+        let fields = rules.walk_telescope(ctor.fields, params)?;
+        for index in kernel.store.terms(ctor.result_indices) {
+            rules.walk_under(*index, fields)?;
+        }
+    }
+    Ok(())
+}
+
+/// A walk for a declaration: no cycle, since a type is no call of the
+/// definitions around it, and no function whose binders are the global's.
+fn declaration_rules<'a>(kernel: &'a Kernel<'a>, top: TermId) -> Rules<'a> {
+    Rules {
+        store: kernel.store,
+        signature: kernel.signature,
+        refinements: &kernel.refinements,
+        global: kernel.global,
+        cycle: &[],
+        scope: Vec::new(),
+        fixes: Vec::new(),
+        depth: 0,
+        top,
+    }
 }
 
 /// A mention of the global `id` where typing stands, at `at`. In an erased
@@ -702,6 +777,7 @@ impl Rules<'_> {
         let base = self.scope.len();
         for binder in binders {
             self.walk(binder.ty, None)?;
+            self.walk_default(binder)?;
             self.scope.push(Bound::Plain);
         }
         self.scope.truncate(base);
@@ -782,6 +858,47 @@ impl Rules<'_> {
         Ok(())
     }
 
+    /// The default of a binder, walked where the binder's type is: under the
+    /// binders before it, which the scope holds.
+    fn walk_default(&mut self, binder: &lus_core::term::Binder) -> Result<(), Refusal> {
+        match binder.default {
+            Some(default) => self.walk(default, None),
+            None => Ok(()),
+        }
+    }
+
+    /// A term that stands under `under` binders, none of them a key or a
+    /// self name: a type, a default or an index of a declaration.
+    fn walk_under(&mut self, term: TermId, under: u32) -> Result<(), Refusal> {
+        let base = self.scope.len();
+        self.scope.extend((0..under).map(|_| Bound::Plain));
+        let walked = self.walk(term, None);
+        self.scope.truncate(base);
+        walked
+    }
+
+    /// The types and defaults of a telescope that stands under `under`
+    /// binders. It gives how many binders stand after it.
+    fn walk_telescope(
+        &mut self,
+        telescope: lus_core::ids::TelescopeId,
+        under: u32,
+    ) -> Result<u32, Refusal> {
+        let binders = self
+            .store
+            .telescope(telescope)
+            .ok_or_else(|| self.refuse(self.top, Why::Malformed))?;
+        let mut at = under;
+        for binder in binders {
+            self.walk_under(binder.ty, at)?;
+            if let Some(default) = binder.default {
+                self.walk_under(default, at)?;
+            }
+            at = at.saturating_add(1);
+        }
+        Ok(at)
+    }
+
     fn walk(&mut self, term: TermId, tail: Option<usize>) -> Result<(), Refusal> {
         self.depth = self.depth.saturating_add(1);
         if self.depth > DEPTH {
@@ -845,7 +962,8 @@ impl Rules<'_> {
             // recursion (2.8).
             Term::Decided(_) => Ok(()),
             _ => {
-                let parts = parts(self.store, self.signature, node).ok_or(malformed)?;
+                let parts =
+                    parts_and_defaults(self.store, self.signature, node).ok_or(malformed)?;
                 self.walk_parts(&parts, tail)
             }
         }
@@ -896,6 +1014,7 @@ impl Rules<'_> {
         let base = self.scope.len();
         for binder in binders {
             self.walk(binder.ty, None)?;
+            self.walk_default(binder)?;
             self.scope.push(Bound::Plain);
         }
         self.walk(data.result, None)?;
@@ -1272,7 +1391,8 @@ impl<'w> Pieces<'w> {
             // `Rules` reads it.
             Term::Decided(_) => Ok(()),
             _ => {
-                let parts = parts(self.store, self.signature, node).ok_or(malformed)?;
+                let parts =
+                    parts_and_defaults(self.store, self.signature, node).ok_or(malformed)?;
                 let base = self.kinds.len();
                 let mut saved = None;
                 for part in &parts {

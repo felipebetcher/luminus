@@ -4,9 +4,9 @@
 use lus_core::check::CheckInfo;
 use lus_core::ids::{GlobalId, Mark, Origin, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{FixKind, Term, Unfold};
+use lus_core::term::{Binder, FixKind, Term, Unfold};
 use lus_core::testing::{Arm, Prelude};
-use lus_kernel::ending::{Cycles, check_ending};
+use lus_kernel::ending::{Cycles, check_declared, check_ending, check_former_ending};
 use lus_kernel::{Kernel, Refusal, Why};
 
 /// The table entries a test gives: which globals may not end, which are
@@ -1255,4 +1255,354 @@ fn the_cycles_are_found_in_the_order_given() {
     // `add` recurses through its local function, not through its global.
     assert_eq!(cycles.as_ref().map(|c| c.is_recursive(p.add)), Some(false));
     assert_eq!(cycles.as_ref().map(|c| c.is_recursive(odd)), Some(true));
+}
+
+// ---- defaults and declared types --------------------------------------------
+
+/// The check of what `id` declares besides its body: its type.
+fn declared(p: &Prelude, id: GlobalId) -> Result<(), Refusal> {
+    let info = CheckInfo::default();
+    let mut kernel = Kernel::new(&p.b.store, &p.b.signature, &info);
+    kernel.global = id;
+    check_declared(&kernel, id)
+}
+
+/// The check of a type former's telescopes and constructors, named after
+/// `id`.
+fn former(p: &Prelude, id: GlobalId, type_con: TypeConId) -> Result<(), Refusal> {
+    let info = CheckInfo::default();
+    let mut kernel = Kernel::new(&p.b.store, &p.b.signature, &info);
+    kernel.global = id;
+    check_former_ending(&kernel, type_con)
+}
+
+/// `loop spin (i: Nat) { spin(i) }` started at `zero`: a loop that never
+/// ends, its call standing at `at`.
+fn never_ending(p: &mut Prelude, at: Origin) -> TermId {
+    let head = p.b.var(0);
+    let i = p.b.var(1);
+    let range = p.b.store.add_terms(&[i]);
+    let call = p.b.add_at(Term::App(head, range), at);
+    let state = p.b.binder(Mark::Many, "i", p.nat_ty);
+    let fix = p.b.fix_of_kind(
+        "spin",
+        FixKind::Loop,
+        &[state],
+        p.nat_ty,
+        call,
+        Unfold::Transparent,
+    );
+    let start = p.b.ctor(p.zero);
+    p.b.app(fix, &[start])
+}
+
+/// `function count (n: Nat) -> Nat { match n { zero => zero, succ(m) =>
+/// count(m) } }` applied to `zero`: a recursion on a piece of its parameter.
+fn counting(p: &mut Prelude) -> TermId {
+    let scrutinee = p.b.var(1);
+    let zero = p.b.ctor(p.zero);
+    let head = p.b.var(1);
+    let m = p.b.var(0);
+    let call = p.b.app(head, &[m]);
+    let body = p.b.match_on(
+        scrutinee,
+        p.nat,
+        p.nat_ty,
+        &[(p.zero, zero), (p.succ, call)],
+    );
+    let n = p.b.binder(Mark::Many, "n", p.nat_ty);
+    let fix = p.b.fix_of_kind(
+        "count",
+        FixKind::Function,
+        &[n],
+        p.nat_ty,
+        body,
+        Unfold::Transparent,
+    );
+    let start = p.b.ctor(p.zero);
+    p.b.app(fix, &[start])
+}
+
+/// An `unbounded` loop: it owes no decrease.
+fn unbounded(p: &mut Prelude) -> TermId {
+    let head = p.b.var(0);
+    let i = p.b.var(1);
+    let call = p.b.app(head, &[i]);
+    let state = p.b.binder(Mark::Many, "i", p.nat_ty);
+    let fix = p.b.fix_of_kind(
+        "spin",
+        FixKind::Loop,
+        &[state],
+        p.nat_ty,
+        call,
+        Unfold::Opaque,
+    );
+    let start = p.b.ctor(p.zero);
+    p.b.app(fix, &[start])
+}
+
+/// A binder of type `Nat` named `k` whose default is `default`.
+fn defaulted(p: &mut Prelude, default: TermId) -> Binder {
+    p.b.binder(Mark::Many, "k", p.nat_ty)
+        .with_default(Some(default))
+}
+
+/// A global with no body and the type `function (x: Nat, k) -> Nat`, `k` the
+/// binder given.
+fn extern_with(p: &mut Prelude, k: Binder) -> GlobalId {
+    let x = p.b.binder(Mark::Many, "x", p.nat_ty);
+    let ty = p.b.pi(&[x, k], p.nat_ty);
+    p.b.declare_global("g", ty, None, Unfold::Transparent, GlobalKind::Extern)
+}
+
+#[test]
+fn a_loop_that_never_ends_in_a_default_of_a_declared_type_is_refused() {
+    let mut p = Prelude::new(false);
+    let spin = never_ending(&mut p, Origin(21));
+    let k = defaulted(&mut p, spin);
+    let g = extern_with(&mut p, k);
+    let refused = declared(&p, g);
+    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(origin(refused), Some(Origin(21)));
+}
+
+#[test]
+fn a_structural_loop_in_a_default_of_a_declared_type_passes() {
+    let mut p = Prelude::new(false);
+    let count = counting(&mut p);
+    let k = defaulted(&mut p, count);
+    let g = extern_with(&mut p, k);
+    assert_eq!(declared(&p, g), Ok(()));
+}
+
+#[test]
+fn an_unbounded_loop_in_a_default_owes_no_decrease() {
+    let mut p = Prelude::new(false);
+    let spin = unbounded(&mut p);
+    let k = defaulted(&mut p, spin);
+    let g = extern_with(&mut p, k);
+    assert_eq!(declared(&p, g), Ok(()));
+}
+
+#[test]
+fn a_loop_that_never_ends_in_the_written_type_of_an_extern_is_refused() {
+    let mut p = Prelude::new(false);
+    let spin = never_ending(&mut p, Origin(22));
+    let k = p.b.erased("p", spin);
+    let g = extern_with(&mut p, k);
+    let refused = declared(&p, g);
+    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(origin(refused), Some(Origin(22)));
+}
+
+#[test]
+fn a_structural_loop_in_the_written_type_of_an_extern_passes() {
+    let mut p = Prelude::new(false);
+    let count = counting(&mut p);
+    let k = p.b.erased("p", count);
+    let g = extern_with(&mut p, k);
+    assert_eq!(declared(&p, g), Ok(()));
+}
+
+#[test]
+fn a_loop_that_never_ends_in_the_result_of_a_declared_type_is_refused() {
+    let mut p = Prelude::new(false);
+    let spin = never_ending(&mut p, Origin(23));
+    let x = p.b.binder(Mark::Many, "x", p.nat_ty);
+    let ty = p.b.pi(&[x], spin);
+    let g =
+        p.b.declare_global("g", ty, None, Unfold::Transparent, GlobalKind::Extern);
+    assert_eq!(why(declared(&p, g)), Some(Why::Recursion));
+}
+
+#[test]
+fn the_type_of_a_forward_declaration_is_checked_before_its_body_comes() {
+    for (broken, expected) in [(true, Some(Why::Recursion)), (false, None)] {
+        let mut p = Prelude::new(false);
+        let result = if broken {
+            never_ending(&mut p, Origin(24))
+        } else {
+            counting(&mut p)
+        };
+        let x = p.b.binder(Mark::Many, "x", p.nat_ty);
+        let ty = p.b.pi(&[x], result);
+        let g =
+            p.b.declare_global("g", ty, None, Unfold::Transparent, GlobalKind::Def);
+        assert_eq!(why(declared(&p, g)), expected);
+    }
+}
+
+#[test]
+fn a_loop_that_never_ends_in_a_default_of_the_body_is_refused() {
+    // `function (x: Nat, k: Nat = spin) -> Nat { x }`
+    let mut p = Prelude::new(false);
+    let spin = never_ending(&mut p, Origin(25));
+    let k = defaulted(&mut p, spin);
+    let x = p.b.binder(Mark::Many, "x", p.nat_ty);
+    let ty = p.b.pi(&[x, k], p.nat_ty);
+    let body_x = p.b.var(1);
+    let body = p.b.lam(&[x, k], body_x);
+    let g = p.b.define("g", ty, body);
+    let refused = check(&p, &Table::default(), &[g], g);
+    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(origin(refused), Some(Origin(25)));
+}
+
+#[test]
+fn a_loop_that_never_ends_in_the_default_of_a_local_function_is_refused() {
+    let mut p = Prelude::new(false);
+    let spin = never_ending(&mut p, Origin(26));
+    let k = defaulted(&mut p, spin);
+    let result = p.nat_ty;
+    let x = p.b.var(0);
+    let inner = p.b.fix_of_kind(
+        "inner",
+        FixKind::Function,
+        &[k],
+        result,
+        x,
+        Unfold::Transparent,
+    );
+    let n = p.b.binder(Mark::Many, "n", p.nat_ty);
+    let ty = p.b.pi(&[n], p.nat_ty);
+    let body = p.b.lam(&[n], inner);
+    let g = p.b.define("g", ty, body);
+    assert_eq!(
+        why(check(&p, &Table::default(), &[g], g)),
+        Some(Why::Recursion)
+    );
+}
+
+/// `function count (n: Nat) -> Nat { match n { zero => zero, succ(m) =>
+/// function (k: Nat = count(arg)) { k } } }` as a global, `arg` a variable
+/// of `[n, count, m]`.
+fn default_calls_self(p: &mut Prelude, arg: u32) -> GlobalId {
+    let scrutinee = p.b.var(1);
+    let zero = p.b.ctor(p.zero);
+    let head = p.b.var(1);
+    let value = p.b.var(arg);
+    let call = p.b.app(head, &[value]);
+    let k = defaulted(p, call);
+    let k_use = p.b.var(0);
+    let lam = p.b.lam(&[k], k_use);
+    let body =
+        p.b.match_on(scrutinee, p.nat, p.nat_ty, &[(p.zero, zero), (p.succ, lam)]);
+    let n = p.b.binder(Mark::Many, "n", p.nat_ty);
+    let fix = p.b.fix_of_kind(
+        "count",
+        FixKind::Function,
+        &[n],
+        p.nat_ty,
+        body,
+        Unfold::Transparent,
+    );
+    let ty = p.b.pi(&[n], p.nat_ty);
+    p.b.define("counted", ty, fix)
+}
+
+#[test]
+fn a_self_call_in_a_default_owes_the_same_decrease_as_one_in_the_body() {
+    let mut p = Prelude::new(false);
+    let broken = default_calls_self(&mut p, 2);
+    assert_eq!(
+        why(check(&p, &Table::default(), &[broken], broken)),
+        Some(Why::Recursion)
+    );
+    let mut p = Prelude::new(false);
+    let sound = default_calls_self(&mut p, 0);
+    assert_eq!(check(&p, &Table::default(), &[sound], sound), Ok(()));
+}
+
+/// A type former `T` with the parameter and the index given and one
+/// constructor with the field given, and a global named for it.
+fn former_with(
+    p: &mut Prelude,
+    param: Binder,
+    index: Binder,
+    field: Binder,
+) -> (GlobalId, TypeConId) {
+    let t = p.b.declare_type("T", &[param], &[index]);
+    p.b.declare_ctor(t, "mk", &[field], &[]);
+    let ty = p.b.sort();
+    let g = p.b.define("T", ty, ty);
+    (g, t)
+}
+
+/// A binder `f: LOOP` for a loop that never ends, and one for a structural
+/// loop.
+fn loop_binders(p: &mut Prelude) -> (Binder, Binder) {
+    let spin = never_ending(p, Origin(31));
+    let count = counting(p);
+    (
+        p.b.binder(Mark::Many, "f", spin),
+        p.b.binder(Mark::Many, "f", count),
+    )
+}
+
+#[test]
+fn a_loop_that_never_ends_in_a_field_of_a_constructor_is_refused() {
+    let mut p = Prelude::new(false);
+    let (broken, sound) = loop_binders(&mut p);
+    let plain = p.b.binder(Mark::Many, "a", p.nat_ty);
+    let (g, t) = former_with(&mut p, plain, plain, broken);
+    let refused = former(&p, g, t);
+    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(origin(refused), Some(Origin(31)));
+    let (g, t) = former_with(&mut p, plain, plain, sound);
+    assert_eq!(former(&p, g, t), Ok(()));
+}
+
+#[test]
+fn a_loop_that_never_ends_in_a_parameter_or_an_index_of_a_type_is_refused() {
+    let mut p = Prelude::new(false);
+    let (broken, sound) = loop_binders(&mut p);
+    let plain = p.b.binder(Mark::Many, "a", p.nat_ty);
+    let (g, t) = former_with(&mut p, broken, plain, plain);
+    assert_eq!(why(former(&p, g, t)), Some(Why::Recursion));
+    let (g, t) = former_with(&mut p, plain, broken, plain);
+    assert_eq!(why(former(&p, g, t)), Some(Why::Recursion));
+    let (g, t) = former_with(&mut p, sound, sound, plain);
+    assert_eq!(former(&p, g, t), Ok(()));
+}
+
+#[test]
+fn a_loop_that_never_ends_in_the_default_of_a_field_is_refused() {
+    let mut p = Prelude::new(false);
+    let spin = never_ending(&mut p, Origin(32));
+    let count = counting(&mut p);
+    let plain = p.b.binder(Mark::Many, "a", p.nat_ty);
+    let broken = defaulted(&mut p, spin);
+    let sound = defaulted(&mut p, count);
+    let (g, t) = former_with(&mut p, plain, plain, broken);
+    let refused = former(&p, g, t);
+    assert_eq!(why(refused), Some(Why::Recursion));
+    assert_eq!(origin(refused), Some(Origin(32)));
+    let (g, t) = former_with(&mut p, plain, plain, sound);
+    assert_eq!(former(&p, g, t), Ok(()));
+}
+
+#[test]
+fn a_field_stands_under_the_parameters_of_its_type() {
+    // The loop in the field starts at the parameter `a`, variable 0 there, so
+    // a walk that left the parameters out of scope would call it malformed.
+    let mut p = Prelude::new(false);
+    let head = p.b.var(0);
+    let i = p.b.var(1);
+    let call = p.b.app(head, &[i]);
+    let state = p.b.binder(Mark::Many, "i", p.nat_ty);
+    let fix = p.b.fix_of_kind(
+        "spin",
+        FixKind::Loop,
+        &[state],
+        p.nat_ty,
+        call,
+        Unfold::Opaque,
+    );
+    let param = p.b.binder(Mark::Many, "a", p.nat_ty);
+    let start = p.b.var(0);
+    let seeded = p.b.app(fix, &[start]);
+    let field = p.b.binder(Mark::Many, "f", seeded);
+    let plain = p.b.binder(Mark::Many, "b", p.nat_ty);
+    let (g, t) = former_with(&mut p, param, plain, field);
+    assert_eq!(former(&p, g, t), Ok(()));
 }

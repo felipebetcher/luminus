@@ -734,3 +734,174 @@ fn a_mention_of_what_may_not_end_in_an_erased_argument_is_refused() {
 fn a_mention_of_what_may_not_end_in_a_runtime_argument_passes() {
     erased_mention(false).0.accepted();
 }
+
+// ---- a loop in a default or in a declared type ---------------------------------
+
+/// A term of type `Nat` that holds a loop, the call of it at `HERE` when it
+/// never ends: `loop l(* i: Nat = zero) -> Nat { l(i) }` against `function
+/// l(* n: Nat) -> Nat { match n { zero => zero, succ(p) => l(p) } }`, both
+/// started at `zero`.
+fn nat_loop(fx: &mut Fx, broken: bool) -> lus_core::ids::TermId {
+    let nat = fx.nat_ty();
+    let state = fx.many("i", nat);
+    let zero = fx.ctor(fx.zero);
+    if broken {
+        let itself = fx.var(0);
+        let i = fx.var(1);
+        let call = fx.b.app(itself, &[i]);
+        let call = fx.here(call);
+        let fix = fx.loop_fix("l", &[state], nat, call, Unfold::Transparent);
+        return fx.b.app(fix, &[zero]);
+    }
+    let zero_body = fx.ctor(fx.zero);
+    // The `succ` branch stands under [n, l, p].
+    let itself = fx.var(1);
+    let piece = fx.var(0);
+    let call = fx.b.app(itself, &[piece]);
+    let scrutinee = fx.var(1);
+    let motive = fx.nat_ty();
+    let body = fx.b.match_on(
+        scrutinee,
+        fx.nat,
+        motive,
+        &[(fx.zero, zero_body), (fx.succ, call)],
+    );
+    let body = fx.with_eq(body, nat);
+    let fix = fx.b.fix_of_kind(
+        "l",
+        FixKind::Function,
+        &[state],
+        nat,
+        body,
+        Unfold::Transparent,
+    );
+    fx.b.app(fix, &[zero])
+}
+
+/// `Eq(Nat, zero, loop)`, a type that holds the loop.
+fn equal_to_loop(fx: &mut Fx, broken: bool) -> lus_core::ids::TermId {
+    let nat = fx.nat_ty();
+    let zero = fx.ctor(fx.zero);
+    let looped = nat_loop(fx, broken);
+    fx.eq_of(nat, zero, looped)
+}
+
+/// `f = function (* x: Nat, 0 k: Nat = loop) -> Nat { x }`.
+fn in_a_default(broken: bool) -> Case {
+    let mut fx = Fx::new();
+    let nat = fx.nat_ty();
+    let x = fx.many("x", nat);
+    let looped = nat_loop(&mut fx, broken);
+    let k = fx.erased("k", nat).with_default(Some(looped));
+    let ty = fx.b.pi(&[x, k], nat);
+    let x_use = fx.var(1);
+    let body = fx.b.lam(&[x, k], x_use);
+    let f = fx.define("f", ty, body, false);
+    let info = fx.info();
+    fx.case(info, f)
+}
+
+#[test]
+fn a_loop_that_never_ends_in_a_default_is_refused() {
+    in_a_default(true).refused(Why::Recursion);
+}
+
+#[test]
+fn a_structural_loop_in_a_default_passes() {
+    in_a_default(false).accepted();
+}
+
+/// `extern g: function (* x: Nat, 0 p: Eq(Nat, zero, loop)) -> Nat;`, or a
+/// forward declaration of the same type whose definition comes after it.
+fn in_a_declared_type(broken: bool, forward: bool) -> Case {
+    let mut fx = Fx::new();
+    let nat = fx.nat_ty();
+    let x = fx.many("x", nat);
+    let equal = equal_to_loop(&mut fx, broken);
+    let p = fx.erased("p", equal);
+    let ty = fx.b.pi(&[x, p], nat);
+    let kind = if forward {
+        GlobalKind::Def
+    } else {
+        GlobalKind::Extern
+    };
+    let g = fx.declare("g", ty, None, kind, false);
+    if forward {
+        let x_use = fx.var(1);
+        let body = fx.b.lam(&[x, p], x_use);
+        let _ = fx.b.signature.set_global_body(g, body);
+    }
+    let info = fx.info();
+    fx.case(info, g)
+}
+
+#[test]
+fn a_loop_that_never_ends_in_the_type_of_an_extern_is_refused() {
+    in_a_declared_type(true, false).refused(Why::Recursion);
+}
+
+#[test]
+fn a_structural_loop_in_the_type_of_an_extern_passes() {
+    in_a_declared_type(false, false).accepted();
+}
+
+#[test]
+fn a_loop_that_never_ends_in_the_type_of_a_forward_declaration_is_refused() {
+    in_a_declared_type(true, true).refused(Why::Recursion);
+}
+
+#[test]
+fn a_structural_loop_in_the_type_of_a_forward_declaration_passes() {
+    in_a_declared_type(false, true).accepted();
+}
+
+/// `pub f: function (* x: Nat, 0 p: Eq(Nat, zero, loop)) -> Nat = function
+/// (* x: Nat, 0 p: Eq(Nat, zero, loop)) -> Nat { x };`: the loop is in the
+/// written type of a definition that has a body.
+fn in_the_written_type(broken: bool) -> Case {
+    let mut fx = Fx::new();
+    let nat = fx.nat_ty();
+    let x = fx.many("x", nat);
+    let equal = equal_to_loop(&mut fx, broken);
+    let p = fx.erased("p", equal);
+    let ty = fx.b.pi(&[x, p], nat);
+    let x_use = fx.var(1);
+    let body = fx.b.lam(&[x, p], x_use);
+    let f = fx.define("f", ty, body, false);
+    let info = fx.info();
+    fx.case(info, f)
+}
+
+#[test]
+fn a_loop_that_never_ends_in_the_written_type_of_a_definition_is_refused() {
+    in_the_written_type(true).refused(Why::Recursion);
+}
+
+#[test]
+fn a_structural_loop_in_the_written_type_of_a_definition_passes() {
+    in_the_written_type(false).accepted();
+}
+
+/// `T = type T { mk(0 f: Eq(Nat, zero, loop)); };`
+fn in_a_field(broken: bool) -> Case {
+    let mut fx = Fx::new();
+    let t = fx.b.declare_type("T", &[], &[]);
+    let equal = equal_to_loop(&mut fx, broken);
+    let f = fx.erased("f", equal);
+    fx.b.declare_ctor(t, "mk", &[f], &[]);
+    let sort = fx.sort();
+    let body = fx.b.type_con(t);
+    let global = fx.define("T", sort, body, true);
+    let info = fx.info();
+    fx.case(info, global)
+}
+
+#[test]
+fn a_loop_that_never_ends_in_a_field_of_a_constructor_is_refused() {
+    in_a_field(true).refused(Why::Recursion);
+}
+
+#[test]
+fn a_structural_loop_in_a_field_of_a_constructor_passes() {
+    in_a_field(false).accepted();
+}
