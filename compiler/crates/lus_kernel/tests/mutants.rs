@@ -72,9 +72,20 @@ enum Mutation {
     /// alive (`lang.md` 4.6). No program of the corpus lends a cell yet, so
     /// the mutant is made by hand from a program that does.
     WriteUnderLend,
+    /// The twin bound after an operation on a cell kept as a plain erased
+    /// binding: the cell keeps the twin it had before the operation
+    /// (`lang.md` 2.10).
+    DropTwinRebind,
+    /// A twin of a linear content bound to `.Uninit`: the content would be
+    /// lost unseen (`lang.md` 2.10). The corpus holds no twin of a linear
+    /// content, so the mutant is made by hand.
+    TwinToUninit,
+    /// A twin bound to `.Uninit` in place of what it holds. For a copyable
+    /// content that is the forget, which the rules allow (`lang.md` 2.10).
+    ForgetMany,
 }
 
-const ALL: [Mutation; 19] = [
+const ALL: [Mutation; 22] = [
     Mutation::DropBranch,
     Mutation::OneToZero,
     Mutation::LetToZero,
@@ -94,6 +105,9 @@ const ALL: [Mutation; 19] = [
     Mutation::TransparentToOpaque,
     Mutation::EquationReversed,
     Mutation::WriteUnderLend,
+    Mutation::DropTwinRebind,
+    Mutation::TwinToUninit,
+    Mutation::ForgetMany,
 ];
 
 impl Mutation {
@@ -108,7 +122,9 @@ impl Mutation {
             | Mutation::MayNotEndFalse
             | Mutation::DropHypothesisOfBranch
             | Mutation::IndexEquationsForSolved
-            | Mutation::WriteUnderLend => Class::MustRefuse,
+            | Mutation::WriteUnderLend
+            | Mutation::DropTwinRebind
+            | Mutation::TwinToUninit => Class::MustRefuse,
             Mutation::SwapArgs
             | Mutation::OtherBranchBody
             | Mutation::OtherCertificate
@@ -117,7 +133,8 @@ impl Mutation {
             | Mutation::OtherVar
             | Mutation::MarkUp
             | Mutation::TransparentToOpaque
-            | Mutation::EquationReversed => Class::MayAccept,
+            | Mutation::EquationReversed
+            | Mutation::ForgetMany => Class::MayAccept,
         }
     }
 
@@ -142,6 +159,9 @@ impl Mutation {
             Mutation::TransparentToOpaque => "a transparent loop opaque",
             Mutation::EquationReversed => "a branch's equation reversed",
             Mutation::WriteUnderLend => "a write under a live reader",
+            Mutation::DropTwinRebind => "a twin not bound again after its operation",
+            Mutation::TwinToUninit => "a twin of a linear content bound to `.Uninit`",
+            Mutation::ForgetMany => "a twin bound to `.Uninit`",
         }
     }
 }
@@ -204,6 +224,10 @@ enum Make {
     IndexEquations(usize),
     NatSucc,
     Var(Ix),
+    /// The binding of a twin kept, with no cell named.
+    DropTwin,
+    /// The binding of a twin given `.Uninit` of its content type.
+    ToUninit(CtorId, TermId),
 }
 
 /// One mutant: its kind and its edit.
@@ -541,6 +565,15 @@ impl Finder<'_> {
     fn here(&mut self, term: TermId, node: Term, path: &Path, scope: &[Option<TermId>]) {
         let store = &self.program.store;
         let info = &self.program.info;
+        if let Term::Let(id) = node
+            && let Some(data) = store.let_data(id)
+            && data.twin_of.is_some()
+        {
+            self.node(Mutation::DropTwinRebind, path, term, Make::DropTwin);
+            if let Some(make) = to_uninit(&self.program.signature, store, data.ty) {
+                self.node(Mutation::ForgetMany, path, term, make);
+            }
+        }
         match node {
             Term::Var(ix) => {
                 let depth = scope.len();
@@ -1288,9 +1321,37 @@ fn made(store: &mut TermStore, info: &mut CheckInfo, at: TermId, make: Make) -> 
             Term::Nat(store.add_nat(next))
         }
         (Term::Var(_), Make::Var(ix)) => Term::Var(ix),
+        (Term::Let(id), Make::DropTwin) => {
+            let data = store.let_data(id).unwrap_or_else(|| panic!("no let"));
+            Term::Let(store.add_let(lus_core::term::LetData {
+                twin_of: None,
+                ..data
+            }))
+        }
+        (Term::Let(id), Make::ToUninit(uninit, elem)) => {
+            let data = store.let_data(id).unwrap_or_else(|| panic!("no let"));
+            let range = store.add_terms(&[elem]);
+            let head = store.add(Term::Ctor(uninit), origin);
+            let value = store.add(Term::App(head, range), origin);
+            Term::Let(store.add_let(lus_core::term::LetData { value, ..data }))
+        }
         (node, make) => panic!("{make:?} does not apply to {node:?}"),
     };
     store.add(term, origin)
+}
+
+/// `.Uninit` for a twin of type `Content(T)`, when the prelude has it.
+fn to_uninit(signature: &Signature, store: &TermStore, ty: TermId) -> Option<Make> {
+    let builtins = signature.builtins();
+    let (content, uninit) = (builtins.content?, builtins.uninit?);
+    let Term::App(head, args) = store.term(ty)? else {
+        return None;
+    };
+    if store.term(head)? != Term::TypeCon(content) {
+        return None;
+    }
+    let elem = *store.terms(args).first()?;
+    Some(Make::ToUninit(uninit, elem))
 }
 
 /// The signature with the body of one global replaced.

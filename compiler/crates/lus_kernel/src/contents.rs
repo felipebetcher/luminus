@@ -1,0 +1,1660 @@
+//! The content discipline (`lang.md` 2.10): what the twin of a cell holds
+//! after each operation on it, and what a read and a write ask of it.
+//!
+//! Every operation on a cell binds the twin again, by an erased binding
+//! right after the statement that runs it. The kernel checks that binding
+//! against the operation: a write leaves `.Init(e)`, the array with that cell
+//! replaced, or the record with that field replaced; a read of a linear
+//! content leaves `.Uninit`; a block, a `match` or a loop leaves the twin its
+//! tuple carries out of it. A twin bound to anything else is refused, and so
+//! is an operation whose twin is not bound again before the next statement
+//! runs. A read needs the content full, a write to a linear cell needs it
+//! empty, and a write to a field needs the record full. What stands in an
+//! erased position reads and moves nothing.
+//!
+//! A cell dies at the `}` of its block with its content `.Uninit` or of
+//! class `*`, and only a copyable content is let go with no operation. A
+//! `Ptr(T, stack)` never leaves its frame (`lang.md` 4.2): it is not
+//! returned, stored, made a loop state or passed to a tail call.
+
+use lus_core::ids::{Class, FixId, GlobalId, LetId, Lvl, MatchId, Origin, PlaceId, TermId};
+use lus_core::term::{BranchData, FixKind, Place, Term, Written};
+
+use crate::class::{self, Class4};
+use crate::conv::conv;
+use crate::eval::{binder_type, binders, enter, eval, eval_place, eval_place_node, leave, whnf};
+use crate::typing::{Closedness, Context, Local, binding_scale, type_of};
+use crate::value::{Closure, Elim, Env, MemoryHead, PlaceValue, Telescope, Value, ValueKind};
+use crate::{Kernel, Refusal, Why, cells};
+
+/// Checks the content discipline in the body of the global `id`. A
+/// definition that is erased runs nothing and changes no cell.
+pub fn check_contents(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
+    kernel.global = id;
+    kernel.cache.clear();
+    let checked = check_body(kernel, id);
+    kernel.cache.clear();
+    checked
+}
+
+fn check_body(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
+    let Some(decl) = kernel.signature.global(id).copied() else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let Some(body) = decl.body else {
+        return Ok(());
+    };
+    if kernel.info.erased.get(id.index() as usize) == Some(&true) || kernel.signature.is_ghost(id) {
+        return Ok(());
+    }
+    let mut walk = Walk {
+        kernel,
+        statements: Vec::new(),
+    };
+    let at = walk.origin(body);
+    let ty = eval(walk.kernel, &Env::new(), decl.ty)?;
+    walk.returns_no_stack(&ty, at)?;
+    walk.go(&Context::new(), body)?;
+    Ok(())
+}
+
+/// An operation a statement runs on a cell, and the twin it prescribes after
+/// it.
+#[derive(Clone, Debug)]
+enum Op {
+    /// A write of that value into the cell.
+    Write(PlaceValue, Value),
+    /// A read that moves the content out: the content is linear.
+    Move(PlaceValue),
+}
+
+/// An operation run by a statement, and whether its twin must be bound
+/// again. A cell no twin in scope covers may be given its first twin after
+/// the operation, and need not be.
+#[derive(Clone, Debug)]
+struct Owed {
+    op: Op,
+    required: bool,
+}
+
+impl Op {
+    /// The place of the twin this operation binds again: the cell itself, the
+    /// array a cell of it lies in, or the record a field of it lies in.
+    fn key(&self) -> PlaceValue {
+        match self {
+            Op::Write(place, _) | Op::Move(place) => match place {
+                PlaceValue::Index(array, _) => (**array).clone(),
+                PlaceValue::Proj(record, _) if matches!(self, Op::Write(..)) => (**record).clone(),
+                _ => place.clone(),
+            },
+        }
+    }
+}
+
+/// The places a term ends at, each with the context there: the value of a
+/// block after its last statement, or of each branch of a `match`.
+type Tails = Vec<(Context, TermId)>;
+
+/// A statement whose value hands twins out through a tuple: the context
+/// before it, its value, and the level of its binder.
+struct Statement {
+    cx: Context,
+    value: TermId,
+    level: Lvl,
+}
+
+struct Walk<'k, 'a> {
+    kernel: &'k mut Kernel<'a>,
+    statements: Vec<Statement>,
+}
+
+impl Walk<'_, '_> {
+    fn origin(&self, term: TermId) -> Origin {
+        self.kernel.store.origin(term).unwrap_or(Origin::CHECKER)
+    }
+
+    fn refuse(&self, at: Origin, why: Why) -> Refusal {
+        self.kernel.refuse(at, why)
+    }
+
+    /// Walks a term with no statement before it whose twins are owed, and
+    /// gives the places it ends at.
+    fn go(&mut self, cx: &Context, term: TermId) -> Result<Tails, Refusal> {
+        let at = self.origin(term);
+        enter(self.kernel, at)?;
+        let done = self.go_term(cx, term, &mut Vec::new());
+        leave(self.kernel);
+        done
+    }
+
+    fn go_term(
+        &mut self,
+        cx: &Context,
+        term: TermId,
+        owed: &mut Vec<Owed>,
+    ) -> Result<Tails, Refusal> {
+        let store = self.kernel.store;
+        let at = self.origin(term);
+        let Some(node) = store.term(term) else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        match node {
+            Term::Let(id) => return self.go_let(cx, id, owed, at),
+            _ => self.no_owed(owed, at)?,
+        }
+        let here = vec![(cx.clone(), term)];
+        match node {
+            Term::Lam(telescope, body) => {
+                let (inner, cells) = self.open(cx, telescope, at)?;
+                let tails = self.go(&inner, body)?;
+                self.at_the_end(&cells, &tails, None)?;
+                self.tail_calls(&tails, None)?;
+                Ok(here)
+            }
+            Term::Fix(id) => {
+                self.go_fix(cx, id, at)?;
+                Ok(here)
+            }
+            Term::Match(id) => self.go_match(cx, id, at),
+            Term::App(head, args) => {
+                self.go(cx, head)?;
+                let args = store.terms(args).to_vec();
+                for (arg, runs) in args.iter().zip(self.args_run(cx, head, &args, at)?) {
+                    if runs {
+                        self.go(cx, *arg)?;
+                    }
+                }
+                Ok(here)
+            }
+            Term::Tuple(ty, fields) => {
+                let fields = store.terms(fields).to_vec();
+                for (field, runs) in fields.iter().zip(self.fields_run(cx, ty, &fields, at)?) {
+                    if runs {
+                        self.go(cx, *field)?;
+                    }
+                }
+                Ok(here)
+            }
+            Term::List(_, fields) => {
+                for field in store.terms(fields).to_vec() {
+                    self.go(cx, field)?;
+                }
+                Ok(here)
+            }
+            Term::Proj(inner, field, _) => {
+                if self.field_runs(cx, term, inner, field)? {
+                    self.go(cx, inner)?;
+                }
+                Ok(here)
+            }
+            Term::Write(_, value) | Term::Repeat(_, value, _) => {
+                self.go(cx, value)?;
+                Ok(here)
+            }
+            _ => Ok(here),
+        }
+    }
+
+    /// An operation whose twin was not bound again before the next statement
+    /// runs, or before the block ends, left its cell with a twin that says
+    /// what it held before (`lang.md` 2.10).
+    fn no_owed(&self, owed: &[Owed], at: Origin) -> Result<(), Refusal> {
+        if owed.iter().all(|owed| !owed.required) {
+            Ok(())
+        } else {
+            Err(self.refuse(at, Why::Twin))
+        }
+    }
+
+    fn go_let(
+        &mut self,
+        cx: &Context,
+        id: LetId,
+        owed: &mut Vec<Owed>,
+        at: Origin,
+    ) -> Result<Tails, Refusal> {
+        let store = self.kernel.store;
+        let Some(data) = store.let_data(id) else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        let ty = eval(self.kernel, cx.env(), data.ty)?;
+        let runs = binding_scale(self.kernel, cx, data.written, &ty, data.value)?;
+        if let Some(place) = data.twin_of {
+            self.check_twin(cx, place, &ty, data.value, owed, at)?;
+        } else if runs != Class::Zero {
+            self.no_owed(owed, at)?;
+            // The statement's own blocks, branches and loops come first, then
+            // what it runs on cells at its surface, in order.
+            self.go(cx, data.value)?;
+            let mut ops = Vec::new();
+            self.operations(cx, data.value, &mut ops)?;
+            *owed = ops;
+            if hands_out(store, data.value) {
+                self.statements.push(Statement {
+                    cx: cx.clone(),
+                    value: data.value,
+                    level: cx.depth(),
+                });
+            }
+        }
+        // A binding of class `0` does not run: its value stands in an erased
+        // position, where a cell is its content and nothing is read or moved
+        // (`lang.md` 1.3, 2.10).
+        let value = eval(self.kernel, cx.env(), data.value)?;
+        let local = Local {
+            ty,
+            definition: Some(value),
+        };
+        let inner = cells::push_binder(
+            self.kernel,
+            cx,
+            local,
+            Closedness::As(data.value, cx.depth()),
+            data.twin_of,
+            at,
+        )?;
+        let body_at = self.origin(data.body);
+        enter(self.kernel, body_at)?;
+        let done = self.go_term(&inner, data.body, owed);
+        leave(self.kernel);
+        let level = cx.depth();
+        self.statements.retain(|statement| statement.level < level);
+        let tails = done?;
+        // The cell of a binding that runs dies at the `}` of its block.
+        if runs != Class::Zero && data.twin_of.is_none() {
+            self.at_the_end(&[level], &tails, None)?;
+        }
+        Ok(tails)
+    }
+
+    // ---- what a statement runs ---------------------------------------------------
+
+    /// The operations on cells a statement runs at its surface, in the order
+    /// they run, each checked against the content it finds. What its blocks,
+    /// branches and loops run is theirs.
+    fn operations(
+        &mut self,
+        cx: &Context,
+        term: TermId,
+        ops: &mut Vec<Owed>,
+    ) -> Result<(), Refusal> {
+        let store = self.kernel.store;
+        let at = self.origin(term);
+        let Some(node) = store.term(term) else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        match node {
+            Term::App(head, args) => {
+                self.operations(cx, head, ops)?;
+                let args = store.terms(args).to_vec();
+                for (arg, runs) in args.iter().zip(self.args_run(cx, head, &args, at)?) {
+                    if runs {
+                        self.operations(cx, *arg, ops)?;
+                    }
+                }
+            }
+            Term::Tuple(ty, fields) => {
+                let fields = store.terms(fields).to_vec();
+                for (field, runs) in fields.iter().zip(self.fields_run(cx, ty, &fields, at)?) {
+                    if runs {
+                        self.operations(cx, *field, ops)?;
+                    }
+                }
+            }
+            Term::List(_, fields) => {
+                for field in store.terms(fields).to_vec() {
+                    self.operations(cx, field, ops)?;
+                }
+            }
+            Term::Proj(inner, field, _) => {
+                if self.field_runs(cx, term, inner, field)? {
+                    self.operations(cx, inner, ops)?;
+                }
+            }
+            Term::Repeat(_, value, _) => self.operations(cx, value, ops)?,
+            Term::Match(id) => {
+                if let Some(data) = store.match_data(id) {
+                    self.operations(cx, data.scrutinee, ops)?;
+                }
+            }
+            Term::Read(cell) => self.read(cx, cell, ops, at)?,
+            Term::Write(cell, value) => {
+                self.operations(cx, value, ops)?;
+                self.write(cx, cell, value, ops, at)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    // ---- what runs ------------------------------------------------------------------
+
+    /// Whether each argument of a call runs: a binder of class `0` takes an
+    /// erased argument, which reads no cell and moves nothing (`lang.md` 1.3,
+    /// rule 2). The arguments of a type former are erased.
+    fn args_run(
+        &mut self,
+        cx: &Context,
+        head: TermId,
+        args: &[TermId],
+        at: Origin,
+    ) -> Result<Vec<bool>, Refusal> {
+        let store = self.kernel.store;
+        match store.term(head) {
+            Some(Term::TypeCon(_) | Term::Decided(_)) => return Ok(vec![false; args.len()]),
+            Some(Term::Ctor(id)) => return self.ctor_args_run(cx, id, args, at),
+            _ => {}
+        }
+        let ty = type_of(self.kernel, cx, head)?;
+        let ty = whnf(self.kernel, &ty)?;
+        let ValueKind::Pi(telescope, _, _) = ty.kind() else {
+            return Ok(vec![true; args.len()]);
+        };
+        self.binders_run(cx, telescope, args, at)
+    }
+
+    /// Whether each field of a tuple runs, by the binders of its type.
+    fn fields_run(
+        &mut self,
+        cx: &Context,
+        ty: TermId,
+        fields: &[TermId],
+        at: Origin,
+    ) -> Result<Vec<bool>, Refusal> {
+        let ty = eval(self.kernel, cx.env(), ty)?;
+        let ty = whnf(self.kernel, &ty)?;
+        let ValueKind::TupleTy(telescope, _) = ty.kind() else {
+            return Ok(vec![true; fields.len()]);
+        };
+        self.binders_run(cx, telescope, fields, at)
+    }
+
+    /// Whether each value given for the binders of a telescope runs: each
+    /// binder's type is taken under the values before it.
+    fn binders_run(
+        &mut self,
+        cx: &Context,
+        telescope: &Telescope,
+        given: &[TermId],
+        at: Origin,
+    ) -> Result<Vec<bool>, Refusal> {
+        let list = binders(self.kernel, telescope, at)?;
+        if list.len() != given.len() {
+            return Ok(vec![true; given.len()]);
+        }
+        let mut values = Vec::with_capacity(given.len());
+        let mut runs = Vec::with_capacity(given.len());
+        for (binder, &value) in list.iter().zip(given) {
+            let ty = binder_type(self.kernel, telescope, binder, &values)?;
+            runs.push(class::counting(self.kernel, cx, binder.written, &ty)? != Class::Zero);
+            values.push(eval(self.kernel, cx.env(), value)?);
+        }
+        Ok(runs)
+    }
+
+    /// Whether each argument of a constructor runs: the parameters of its
+    /// type are erased, and each field counts at its binder (`lang.md` 2.4).
+    fn ctor_args_run(
+        &mut self,
+        cx: &Context,
+        id: lus_core::ids::CtorId,
+        args: &[TermId],
+        at: Origin,
+    ) -> Result<Vec<bool>, Refusal> {
+        let store = self.kernel.store;
+        let signature = self.kernel.signature;
+        let found = signature.ctor(id).and_then(|decl| {
+            let owner = signature.type_con(decl.type_con)?;
+            let params = store.telescope(owner.params)?.len();
+            let fields = store.telescope(decl.fields)?.to_vec();
+            Some((params, fields))
+        });
+        let Some((params, fields)) = found else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        if args.len() != params + fields.len() {
+            return Ok(vec![true; args.len()]);
+        }
+        let mut runs = vec![false; params];
+        let mut values = Vec::with_capacity(args.len());
+        for &arg in args.iter().take(params) {
+            values.push(eval(self.kernel, cx.env(), arg)?);
+        }
+        for (binder, &arg) in fields.iter().zip(args.iter().skip(params)) {
+            let ty = eval(self.kernel, &Env::new().extend(&values), binder.ty)?;
+            let running = class::counting(self.kernel, cx, binder.written, &ty)? != Class::Zero;
+            if running {
+                // A `Ptr(T, stack)` stored in a field would leave its frame
+                // with the record (`lang.md` 4.2).
+                self.stays(cx, &ty, at)?;
+            }
+            runs.push(running);
+            values.push(eval(self.kernel, cx.env(), arg)?);
+        }
+        Ok(runs)
+    }
+
+    /// Whether a projection runs: a field of class `0` has no bits, so the
+    /// projection reads nothing of the value it is taken of (`lang.md` 1.3).
+    fn field_runs(
+        &mut self,
+        cx: &Context,
+        term: TermId,
+        inner: TermId,
+        field: u32,
+    ) -> Result<bool, Refusal> {
+        let ty = type_of(self.kernel, cx, term)?;
+        if class::class_of(self.kernel, cx, &ty)? == Class4::Zero {
+            return Ok(false);
+        }
+        let whole = type_of(self.kernel, cx, inner)?;
+        let whole = whnf(self.kernel, &whole)?;
+        let store = self.kernel.store;
+        let signature = self.kernel.signature;
+        let written = match whole.kind() {
+            ValueKind::TupleTy(telescope, _) => {
+                let at = self.origin(term);
+                binders(self.kernel, telescope, at)?
+                    .get(field as usize)
+                    .map(|binder| binder.written)
+            }
+            ValueKind::TypeCon(type_con, _) => signature
+                .type_con(*type_con)
+                .and_then(|decl| match decl.ctors.as_slice() {
+                    [only] => signature.ctor(*only),
+                    _ => None,
+                })
+                .and_then(|decl| store.telescope(decl.fields))
+                .and_then(|list| list.get(field as usize).map(|binder| binder.written)),
+            _ => None,
+        };
+        Ok(written != Some(Written::Ghost))
+    }
+
+    /// A runtime read needs the content full; a read of a linear content
+    /// moves it out (`lang.md` 2.10), and the twin after it may say so.
+    fn read(
+        &mut self,
+        cx: &Context,
+        cell: PlaceId,
+        ops: &mut Vec<Owed>,
+        at: Origin,
+    ) -> Result<(), Refusal> {
+        let place = self.place(cx, cell, at)?;
+        // A cell with no twin holds a value no fact knows, full: a
+        // parameter's cell and every cell reachable from it, or a local
+        // bound to its value.
+        if let Some(content) = self.content(cx, &place, ops)?
+            && self.full_value(cx, &content)?.is_none()
+        {
+            return Err(self.refuse(at, Why::Content));
+        }
+        let held = cells::read_type(self.kernel, cx, cell, at)?;
+        if !matches!(
+            class::class_of(self.kernel, cx, &held)?,
+            Class4::Many | Class4::Zero
+        ) {
+            owe(cx, ops, Op::Move(place));
+        }
+        Ok(())
+    }
+
+    /// A write to a linear cell needs it empty, and a write to a field needs
+    /// the record full (`lang.md` 2.10).
+    fn write(
+        &mut self,
+        cx: &Context,
+        cell: PlaceId,
+        value: TermId,
+        ops: &mut Vec<Owed>,
+        at: Origin,
+    ) -> Result<(), Refusal> {
+        let place = self.place(cx, cell, at)?;
+        if through_pointer(&place) {
+            // A `Ptr(T, stack)` stored in memory would outlive its frame.
+            let ty = type_of(self.kernel, cx, value)?;
+            self.stays(cx, &ty, at)?;
+        }
+        let written = eval(self.kernel, cx.env(), value)?;
+        if let PlaceValue::Proj(record, _) = &place
+            && let Some(content) = self.content(cx, record, ops)?
+            && self.full_value(cx, &content)?.is_none()
+        {
+            return Err(self.refuse(at, Why::Content));
+        }
+        if !matches!(place, PlaceValue::Proj(..))
+            && let Some(content) = self.content(cx, &place, ops)?
+        {
+            let held = cells::read_type(self.kernel, cx, cell, at)?;
+            let linear = !matches!(
+                class::class_of(self.kernel, cx, &held)?,
+                Class4::Many | Class4::Zero
+            );
+            if linear && !self.is_empty(cx, &content)? {
+                return Err(self.refuse(at, Why::Content));
+            }
+        }
+        owe(cx, ops, Op::Write(place, written));
+        Ok(())
+    }
+
+    fn place(&mut self, cx: &Context, cell: PlaceId, at: Origin) -> Result<PlaceValue, Refusal> {
+        let place = eval_place(self.kernel, cx.env(), cell, at)?;
+        Ok(cx.env().resolve(&place))
+    }
+
+    /// The content of the cell at `place` now, when it has a twin: the twin,
+    /// or the cell of the array's twin. An operation of the same statement on
+    /// the cell before this one leaves a content the kernel does not follow,
+    /// so it is refused by the twin check after the statement instead.
+    fn content(
+        &mut self,
+        cx: &Context,
+        place: &PlaceValue,
+        ops: &[Owed],
+    ) -> Result<Option<Value>, Refusal> {
+        if ops
+            .iter()
+            .any(|owed| owed.op.key().same_cell(place) || place.is_under(&owed.op.key()))
+        {
+            return Ok(None);
+        }
+        if let Some(twin) = cx.env().twin(place) {
+            return Ok(Some(twin));
+        }
+        let PlaceValue::Index(array, index) = place else {
+            return Ok(None);
+        };
+        let Some(twin) = cx.env().twin(array) else {
+            return Ok(None);
+        };
+        let Some(content_at) = self.kernel.signature.builtins().content_at else {
+            return Ok(None);
+        };
+        let Some(elem) = self.twin_elem(cx, &twin)? else {
+            return Ok(None);
+        };
+        // The index is a `u64` or a `Nat`; the cell is the one either form
+        // of it names that a fact or the content decides full.
+        for number in numbers_of(self.kernel.signature.builtins().nat_of_u64, index) {
+            let cell = global(content_at, vec![elem.clone(), twin.clone(), number]);
+            if self.full_value(cx, &cell)?.is_some() {
+                return Ok(Some(cell));
+            }
+        }
+        Ok(Some(global(content_at, vec![elem, twin, index.clone()])))
+    }
+
+    /// `T` of the twin of an array, read off its type `List(Content(T))`.
+    fn twin_elem(&mut self, cx: &Context, twin: &Value) -> Result<Option<Value>, Refusal> {
+        let ty = match twin.kind() {
+            ValueKind::Var(lvl, spine) if spine.is_empty() => {
+                cx.at_level(*lvl).map(|local| local.ty.clone())
+            }
+            _ => None,
+        };
+        let ty = match ty {
+            Some(ty) => ty,
+            None => return Ok(None),
+        };
+        let builtins = *self.kernel.signature.builtins();
+        let ty = whnf(self.kernel, &ty)?;
+        let ValueKind::TypeCon(list, args) = ty.kind() else {
+            return Ok(None);
+        };
+        if Some(*list) != builtins.list {
+            return Ok(None);
+        }
+        let Some(content) = args.first() else {
+            return Ok(None);
+        };
+        let content = whnf(self.kernel, content)?;
+        match content.kind() {
+            ValueKind::TypeCon(id, args) if Some(*id) == builtins.content => {
+                Ok(args.first().cloned())
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// The value inside a full content: the content itself when it computes
+    /// to `.Init(v)`, else a fact in scope that states it (`lang.md` 3.2).
+    fn full_value(&mut self, cx: &Context, content: &Value) -> Result<Option<Value>, Refusal> {
+        let init = self.kernel.signature.builtins().init;
+        let found = whnf(self.kernel, content)?;
+        if let ValueKind::Ctor(id, args) = found.kind()
+            && Some(*id) == init
+        {
+            return Ok(args.get(1).cloned());
+        }
+        for stated in self.stated(cx, content)? {
+            let stated = whnf(self.kernel, &stated)?;
+            if let ValueKind::Ctor(id, args) = stated.kind()
+                && Some(*id) == init
+            {
+                return Ok(args.get(1).cloned());
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether a content is empty: `.Uninit`, or stated so by a fact.
+    fn is_empty(&mut self, cx: &Context, content: &Value) -> Result<bool, Refusal> {
+        let uninit = self.kernel.signature.builtins().uninit;
+        let mut candidates = vec![content.clone()];
+        candidates.extend(self.stated(cx, content)?);
+        for candidate in candidates {
+            let found = whnf(self.kernel, &candidate)?;
+            if matches!(found.kind(), ValueKind::Ctor(id, _) if Some(*id) == uninit) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// What the facts in scope equate a value to: each side of an `Eq` local
+    /// whose other side converts with it.
+    fn stated(&mut self, cx: &Context, value: &Value) -> Result<Vec<Value>, Refusal> {
+        let Some(eq) = self.kernel.signature.builtins().eq else {
+            return Ok(Vec::new());
+        };
+        let depth = cx.depth();
+        let types: Vec<Value> = cx.locals().map(|local| local.ty.clone()).collect();
+        let mut found = Vec::new();
+        for ty in types {
+            let ty = whnf(self.kernel, &ty)?;
+            let ValueKind::TypeCon(id, args) = ty.kind() else {
+                continue;
+            };
+            if *id != eq {
+                continue;
+            }
+            let (Some(left), Some(right)) = (args.get(1), args.get(2)) else {
+                continue;
+            };
+            if conv(self.kernel, depth, left, value)? {
+                found.push(right.clone());
+            } else if conv(self.kernel, depth, right, value)? {
+                found.push(left.clone());
+            }
+        }
+        Ok(found)
+    }
+
+    // ---- the twin after an operation ---------------------------------------------
+
+    /// A twin bound again after a statement holds what an operation of it
+    /// prescribes, what a block, a `match` or a loop hands out, what it held
+    /// (a binding under a new key), or `.Uninit` for a copyable content (the
+    /// forget). Anything else is refused (`lang.md` 2.10).
+    fn check_twin(
+        &mut self,
+        cx: &Context,
+        place: Place,
+        ty: &Value,
+        value: TermId,
+        owed: &mut Vec<Owed>,
+        at: Origin,
+    ) -> Result<(), Refusal> {
+        let key = eval_place_node(self.kernel, cx.env(), place, at)?;
+        let key = cx.env().resolve(&key);
+        let actual = eval(self.kernel, cx.env(), value)?;
+        let depth = cx.depth();
+        if let Some(number) = owed.iter().position(|owed| owed.op.key().same_cell(&key)) {
+            let op = owed.remove(number).op;
+            for expected in self.prescribed(cx, &op, &key, ty, at)? {
+                if conv(self.kernel, depth, &expected, &actual)? {
+                    return Ok(());
+                }
+            }
+            // The operation ran, and then its copyable content was let go.
+            if self.forgets(cx, ty, &actual)? {
+                return Ok(());
+            }
+            return Err(self.refuse(at, Why::Twin));
+        }
+        if let Some(now) = cx.env().twin(&key)
+            && conv(self.kernel, depth, &now, &actual)?
+        {
+            return Ok(());
+        }
+        if self.made_full(cx, &key, ty, &actual)? {
+            return Ok(());
+        }
+        if self.handed_out(cx, &key, value, at)? {
+            return Ok(());
+        }
+        if self.forgets(cx, ty, &actual)? {
+            return Ok(());
+        }
+        Err(self.refuse(at, Why::Twin))
+    }
+
+    /// The twin an operation prescribes for the cell at `key`: one value, or
+    /// one for each form of an index, a `u64` read as `nat(i)` or a `Nat`.
+    fn prescribed(
+        &mut self,
+        cx: &Context,
+        op: &Op,
+        key: &PlaceValue,
+        ty: &Value,
+        at: Origin,
+    ) -> Result<Vec<Value>, Refusal> {
+        let builtins = *self.kernel.signature.builtins();
+        let (Some(init), Some(uninit)) = (builtins.init, builtins.uninit) else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        let old = cx.env().twin(key);
+        let numbers = |index: &Value| numbers_of(builtins.nat_of_u64, index);
+        let (place, content) = match op {
+            Op::Write(place, written) => (place, Some(written.clone())),
+            Op::Move(place) => (place, None),
+        };
+        match place {
+            PlaceValue::Index(_, index) => {
+                let Some(update) = builtins.update else {
+                    return Err(self.refuse(at, Why::Malformed));
+                };
+                let (Some(old), Some(elem)) = (old.clone(), self.list_elem(ty)?) else {
+                    return Err(self.refuse(at, Why::Twin));
+                };
+                let cell = match content {
+                    Some(written) => ctor(init, vec![elem.clone(), written]),
+                    None => ctor(uninit, vec![elem.clone()]),
+                };
+                let mut forms = Vec::new();
+                for number in numbers(index) {
+                    forms.push(whnf(self.kernel, &number)?);
+                }
+                let old = whnf(self.kernel, &old)?;
+                Ok(forms
+                    .into_iter()
+                    .map(|number| {
+                        global(
+                            update,
+                            vec![elem.clone(), old.clone(), number, cell.clone()],
+                        )
+                    })
+                    .collect())
+            }
+            PlaceValue::Proj(_, field) if content.is_some() => {
+                let Some(written) = content else {
+                    return Err(self.refuse(at, Why::Twin));
+                };
+                let Some(elem) = self.content_elem(ty)? else {
+                    return Err(self.refuse(at, Why::Twin));
+                };
+                // The record before the write, as a fact states it or as an
+                // erased read of the cell finds it: the elaborator reads the
+                // fields it keeps off the cell (`lang.md` 2.10, "A record in
+                // memory").
+                let mut records = Vec::new();
+                if let Some(old) = &old
+                    && let Some(record) = self.full_value(cx, old)?
+                {
+                    records.push(record);
+                }
+                records.push(self.erased_read(cx, key)?);
+                // A record whose shape is not known prescribes nothing; the
+                // twin is then refused unless the other one converts.
+                let mut all = Vec::new();
+                for record in records {
+                    if let Ok(replaced) = self.replaced(&elem, &record, *field, written.clone(), at)
+                    {
+                        all.push(ctor(init, vec![elem.clone(), replaced]));
+                    }
+                }
+                Ok(all)
+            }
+            _ => match (content, self.content_elem(ty)?, self.list_elem(ty)?) {
+                (Some(written), Some(elem), _) => Ok(vec![ctor(init, vec![elem, written])]),
+                (None, Some(elem), _) => Ok(vec![ctor(uninit, vec![elem])]),
+                (Some(written), None, Some(elem)) => match builtins.contents {
+                    Some(contents) => Ok(vec![global(contents, vec![elem, written])]),
+                    None => Err(self.refuse(at, Why::Malformed)),
+                },
+                _ => Err(self.refuse(at, Why::Twin)),
+            },
+        }
+    }
+
+    /// A record with field `field` replaced by `written`: the constructor
+    /// or the tuple it computes to, or its type's one constructor applied to
+    /// the fields read off it.
+    fn replaced(
+        &mut self,
+        elem: &Value,
+        record: &Value,
+        field: u32,
+        written: Value,
+        at: Origin,
+    ) -> Result<Value, Refusal> {
+        let record = whnf(self.kernel, record)?;
+        match record.kind() {
+            ValueKind::Ctor(id, args) => {
+                let Some((params, _)) = crate::eval::ctor_shape(self.kernel, *id) else {
+                    return Err(self.refuse(at, Why::Twin));
+                };
+                let mut args = args.clone();
+                match args.get_mut(params + field as usize) {
+                    Some(slot) => *slot = written,
+                    None => return Err(self.refuse(at, Why::Twin)),
+                }
+                Ok(ctor(*id, args))
+            }
+            ValueKind::Tuple(fields) => {
+                let mut fields = fields.clone();
+                match fields.get_mut(field as usize) {
+                    Some(slot) => *slot = written,
+                    None => return Err(self.refuse(at, Why::Twin)),
+                }
+                Ok(Value::new(ValueKind::Tuple(fields)))
+            }
+            _ => self.eta_replaced(elem, &record, field, written, at),
+        }
+    }
+
+    /// What an erased read of the cell at `place` is now: the value in its
+    /// twin when the twin computes full, else a read that waits on the twin
+    /// in scope (`lang.md` 2.10: in an erased position a cell is its
+    /// content).
+    fn erased_read(&mut self, cx: &Context, place: &PlaceValue) -> Result<Value, Refusal> {
+        let init = self.kernel.signature.builtins().init;
+        if let Some(twin) = cx.env().twin(place) {
+            let twin = whnf(self.kernel, &twin)?;
+            if let ValueKind::Ctor(id, args) = twin.kind()
+                && Some(*id) == init
+                && let [_, held] = args.as_slice()
+            {
+                return Ok(held.clone());
+            }
+        }
+        let head = match cx.env().waited_on(place) {
+            Some(lvl) => MemoryHead::ReadAt(place.clone(), Value::var(lvl)),
+            None => MemoryHead::Read(place.clone()),
+        };
+        Ok(Value::new(ValueKind::Memory(head, Vec::new())))
+    }
+
+    /// The first twin of a local array holds the contents of the list it was
+    /// bound to: every cell full of its item (`lang.md` 2.10).
+    fn made_full(
+        &mut self,
+        cx: &Context,
+        key: &PlaceValue,
+        ty: &Value,
+        actual: &Value,
+    ) -> Result<bool, Refusal> {
+        let PlaceValue::Cell(lvl) = key else {
+            return Ok(false);
+        };
+        if cx.env().waited_on(key).is_some() {
+            return Ok(false);
+        }
+        let Some(items) = cx.at_level(*lvl).and_then(|local| local.definition.clone()) else {
+            return Ok(false);
+        };
+        let (Some(elem), Some(contents)) = (
+            self.list_elem(ty)?,
+            self.kernel.signature.builtins().contents,
+        ) else {
+            return Ok(false);
+        };
+        let expected = global(contents, vec![elem, items]);
+        conv(self.kernel, cx.depth(), &expected, actual)
+    }
+
+    /// A record that is no constructor yet, with one field replaced: the one
+    /// constructor of its type, each other field read off the record.
+    fn eta_replaced(
+        &mut self,
+        ty: &Value,
+        record: &Value,
+        field: u32,
+        written: Value,
+        at: Origin,
+    ) -> Result<Value, Refusal> {
+        let ty = whnf(self.kernel, ty)?;
+        match ty.kind() {
+            ValueKind::TypeCon(type_con, args) => {
+                let signature = self.kernel.signature;
+                let Some(decl) = signature.type_con(*type_con) else {
+                    return Err(self.refuse(at, Why::Malformed));
+                };
+                let [only] = decl.ctors.as_slice() else {
+                    return Err(self.refuse(at, Why::Twin));
+                };
+                let Some((params, fields)) = crate::eval::ctor_shape(self.kernel, *only) else {
+                    return Err(self.refuse(at, Why::Twin));
+                };
+                let mut all: Vec<Value> = args.iter().take(params).cloned().collect();
+                for number in 0..fields {
+                    let number = u32::try_from(number).map_err(|_| self.refuse(at, Why::Limit))?;
+                    if number == field {
+                        all.push(written.clone());
+                    } else {
+                        all.push(crate::eval::project(self.kernel, record, number, at)?);
+                    }
+                }
+                Ok(ctor(*only, all))
+            }
+            ValueKind::TupleTy(telescope, _) => {
+                let count = binders(self.kernel, telescope, at)?.len();
+                let mut all = Vec::with_capacity(count);
+                for number in 0..count {
+                    let number = u32::try_from(number).map_err(|_| self.refuse(at, Why::Limit))?;
+                    if number == field {
+                        all.push(written.clone());
+                    } else {
+                        all.push(crate::eval::project(self.kernel, record, number, at)?);
+                    }
+                }
+                Ok(Value::new(ValueKind::Tuple(all)))
+            }
+            _ => Err(self.refuse(at, Why::Twin)),
+        }
+    }
+
+    /// `T` when a type is `Content(T)`.
+    fn content_elem(&mut self, ty: &Value) -> Result<Option<Value>, Refusal> {
+        let content = self.kernel.signature.builtins().content;
+        let ty = whnf(self.kernel, ty)?;
+        match ty.kind() {
+            ValueKind::TypeCon(id, args) if Some(*id) == content => Ok(args.first().cloned()),
+            _ => Ok(None),
+        }
+    }
+
+    /// `T` when a type is `List(Content(T))`.
+    fn list_elem(&mut self, ty: &Value) -> Result<Option<Value>, Refusal> {
+        let list = self.kernel.signature.builtins().list;
+        let ty = whnf(self.kernel, ty)?;
+        match ty.kind() {
+            ValueKind::TypeCon(id, args) if Some(*id) == list => match args.first() {
+                Some(inner) => self.content_elem(inner),
+                None => Ok(None),
+            },
+            _ => Ok(None),
+        }
+    }
+
+    /// The forget: a copyable content may be let go, so its twin may be
+    /// bound to `.Uninit`, or an array's to every cell `.Uninit` (`lang.md`
+    /// 2.10).
+    fn forgets(&mut self, cx: &Context, ty: &Value, actual: &Value) -> Result<bool, Refusal> {
+        let uninit = self.kernel.signature.builtins().uninit;
+        let (elem, many) = match (self.content_elem(ty)?, self.list_elem(ty)?) {
+            (Some(elem), _) => (elem, false),
+            (None, Some(elem)) => (elem, true),
+            _ => return Ok(false),
+        };
+        if class::class_of(self.kernel, cx, &elem)? != Class4::Many {
+            return Ok(false);
+        }
+        if many {
+            return self.empty_list(actual);
+        }
+        let found = whnf(self.kernel, actual)?;
+        Ok(matches!(found.kind(), ValueKind::Ctor(id, _) if Some(*id) == uninit))
+    }
+
+    /// Whether a list of contents is every cell `.Uninit`: by its
+    /// constructors, or as `replicate(n, .Uninit)`, which `[.Uninit; n]` is.
+    fn empty_list(&mut self, list: &Value) -> Result<bool, Refusal> {
+        let builtins = *self.kernel.signature.builtins();
+        let mut at = whnf(self.kernel, list)?;
+        for _ in 0..1_000_000u32 {
+            let item = match at.kind() {
+                ValueKind::Ctor(id, _) if Some(*id) == builtins.nil => return Ok(true),
+                ValueKind::Ctor(id, args) if Some(*id) == builtins.cons => {
+                    let (Some(head), Some(tail)) = (args.get(1), args.get(2)) else {
+                        return Ok(false);
+                    };
+                    let head = whnf(self.kernel, head)?;
+                    if !matches!(head.kind(), ValueKind::Ctor(id, _) if Some(*id) == builtins.uninit)
+                    {
+                        return Ok(false);
+                    }
+                    at = whnf(self.kernel, tail)?;
+                    continue;
+                }
+                ValueKind::Global(id, spine) if Some(*id) == builtins.replicate => {
+                    match spine.as_slice() {
+                        [Elim::App(args)] => args.last().cloned(),
+                        _ => None,
+                    }
+                }
+                _ => return Ok(false),
+            };
+            let Some(item) = item else {
+                return Ok(false);
+            };
+            let item = whnf(self.kernel, &item)?;
+            return Ok(
+                matches!(item.kind(), ValueKind::Ctor(id, _) if Some(*id) == builtins.uninit),
+            );
+        }
+        Ok(false)
+    }
+
+    /// A twin bound to field `k` of the tuple a statement's block, `match` or
+    /// loop hands out: at each place the value leaves by, field `k` is the
+    /// twin of the cell there (`lang.md` 2.7, 2.10).
+    fn handed_out(
+        &mut self,
+        cx: &Context,
+        key: &PlaceValue,
+        value: TermId,
+        at: Origin,
+    ) -> Result<bool, Refusal> {
+        let store = self.kernel.store;
+        let Some(Term::Proj(tuple, field, _)) = store.term(value) else {
+            return Ok(false);
+        };
+        let Some(Term::Var(ix)) = store.term(tuple) else {
+            return Ok(false);
+        };
+        let Some(level) = cx.depth().0.checked_sub(ix.0 + 1).map(Lvl) else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        let Some(number) = self.statements.iter().position(|s| s.level == level) else {
+            return Ok(false);
+        };
+        let (outer, term) = match self.statements.get(number) {
+            Some(statement) => (statement.cx.clone(), statement.value),
+            None => return Ok(false),
+        };
+        let mut exits = Vec::new();
+        self.exits(&outer, term, None, &mut exits)?;
+        if exits.is_empty() {
+            return Ok(false);
+        }
+        for (inner, fields) in exits {
+            let Some(&given) = fields.get(field as usize) else {
+                return Ok(false);
+            };
+            let given = eval(self.kernel, inner.env(), given)?;
+            let Some(twin) = inner.env().twin(key) else {
+                return Ok(false);
+            };
+            if !conv(self.kernel, inner.depth(), &given, &twin)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Every place a value leaves by, with the fields of the tuple it leaves
+    /// with, under the context there. A loop leaves by each exit of its
+    /// body; a call of the loop's own name is the next turn, not an exit.
+    fn exits(
+        &mut self,
+        cx: &Context,
+        term: TermId,
+        itself: Option<Lvl>,
+        found: &mut Vec<(Context, Vec<TermId>)>,
+    ) -> Result<(), Refusal> {
+        let store = self.kernel.store;
+        let at = self.origin(term);
+        enter(self.kernel, at)?;
+        let done = (|| -> Result<(), Refusal> {
+            let Some(node) = store.term(term) else {
+                return Err(self.refuse(at, Why::Malformed));
+            };
+            match node {
+                Term::Let(id) => {
+                    let Some(data) = store.let_data(id) else {
+                        return Err(self.refuse(at, Why::Malformed));
+                    };
+                    let ty = eval(self.kernel, cx.env(), data.ty)?;
+                    let value = eval(self.kernel, cx.env(), data.value)?;
+                    let local = Local {
+                        ty,
+                        definition: Some(value),
+                    };
+                    let inner = cells::push_binder(
+                        self.kernel,
+                        cx,
+                        local,
+                        Closedness::As(data.value, cx.depth()),
+                        data.twin_of,
+                        at,
+                    )?;
+                    self.exits(&inner, data.body, itself, found)
+                }
+                Term::Match(id) => {
+                    let Some(data) = store.match_data(id) else {
+                        return Err(self.refuse(at, Why::Malformed));
+                    };
+                    let ty = type_of(self.kernel, cx, data.scrutinee)?;
+                    let ty = whnf(self.kernel, &ty)?;
+                    for branch in store.branches(data.branches).to_vec() {
+                        let inner = self.open_branch(cx, &ty, &branch, at)?;
+                        self.exits(&inner, branch.body, itself, found)?;
+                    }
+                    if let Some(default) = data.default {
+                        self.exits(cx, default, itself, found)?;
+                    }
+                    Ok(())
+                }
+                Term::Tuple(_, fields) => {
+                    found.push((cx.clone(), store.terms(fields).to_vec()));
+                    Ok(())
+                }
+                Term::App(head, _) => match (store.term(head), itself) {
+                    (Some(Term::Var(ix)), Some(lvl))
+                        if cx.depth().0.checked_sub(ix.0 + 1) == Some(lvl.0) =>
+                    {
+                        Ok(())
+                    }
+                    (Some(Term::Fix(id)), _) => self.loop_exits(cx, id, found, at),
+                    _ => Err(self.refuse(at, Why::Twin)),
+                },
+                Term::Fix(id) => self.loop_exits(cx, id, found, at),
+                _ => Err(self.refuse(at, Why::Twin)),
+            }
+        })();
+        leave(self.kernel);
+        done
+    }
+
+    fn loop_exits(
+        &mut self,
+        cx: &Context,
+        id: FixId,
+        found: &mut Vec<(Context, Vec<TermId>)>,
+        at: Origin,
+    ) -> Result<(), Refusal> {
+        let Some(data) = self.kernel.store.fix_data(id) else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        let (opened, _) = self.open(cx, data.telescope, at)?;
+        let inner = self.push_self(&opened, cx, id, at)?;
+        self.exits(&inner, data.body, Some(opened.depth()), found)
+    }
+
+    // ---- the end of a cell ------------------------------------------------------------
+
+    /// The cells at `cells` die at the `}` of their block, which each tail
+    /// ends: the content of each must be `.Uninit` or of class `*` then
+    /// (`lang.md` 2.10). A tail that uses the cell at runtime hands its
+    /// content on, and a call of a loop's own name at `itself` hands the
+    /// state to the next turn.
+    fn at_the_end(
+        &mut self,
+        cells: &[Lvl],
+        tails: &Tails,
+        itself: Option<Lvl>,
+    ) -> Result<(), Refusal> {
+        for (cx, tail) in tails {
+            if let Some(lvl) = itself
+                && self.calls(cx, *tail, lvl)
+            {
+                continue;
+            }
+            for &cell in cells {
+                let Some((twin, content)) = cx.env().twin_at(&PlaceValue::Cell(cell)) else {
+                    // No twin: the cell holds the value it was bound to, and
+                    // the count of its uses is the rule of marks.
+                    continue;
+                };
+                if self.uses(cx, *tail, cell)? {
+                    continue;
+                }
+                let Some(ty) = cx.at_level(twin).map(|local| local.ty.clone()) else {
+                    return Err(self.refuse(self.origin(*tail), Why::Malformed));
+                };
+                if !self.may_die(cx, &ty, &content)? {
+                    return Err(self.refuse(self.origin(*tail), Why::Dies));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a content of type `ty` may die: its type is copyable, or it
+    /// is empty, every cell of it when it is an array's.
+    fn may_die(&mut self, cx: &Context, ty: &Value, content: &Value) -> Result<bool, Refusal> {
+        let (elem, many) = match (self.content_elem(ty)?, self.list_elem(ty)?) {
+            (Some(elem), _) => (elem, false),
+            (None, Some(elem)) => (elem, true),
+            _ => return Ok(true),
+        };
+        if matches!(
+            class::class_of(self.kernel, cx, &elem)?,
+            Class4::Many | Class4::Zero
+        ) {
+            return Ok(true);
+        }
+        if !many {
+            return self.is_empty(cx, content);
+        }
+        let mut candidates = vec![content.clone()];
+        candidates.extend(self.stated(cx, content)?);
+        for candidate in candidates {
+            if self.empty_list(&candidate)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether a term is a call of the variable at `lvl`.
+    fn calls(&self, cx: &Context, term: TermId, lvl: Lvl) -> bool {
+        let store = self.kernel.store;
+        let Some(Term::App(head, _)) = store.term(term) else {
+            return false;
+        };
+        let Some(Term::Var(ix)) = store.term(head) else {
+            return false;
+        };
+        cx.depth().0.checked_sub(ix.0 + 1) == Some(lvl.0)
+    }
+
+    /// Whether a term uses the variable at `lvl`, or a place of it, where it
+    /// runs. A function or a loop in it is taken to use it.
+    fn uses(&mut self, cx: &Context, term: TermId, lvl: Lvl) -> Result<bool, Refusal> {
+        let store = self.kernel.store;
+        let at = self.origin(term);
+        let Some(node) = store.term(term) else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        match node {
+            Term::Var(ix) => Ok(cx.depth().0.checked_sub(ix.0 + 1) == Some(lvl.0)),
+            Term::Read(cell) => {
+                let place = self.place(cx, cell, at)?;
+                Ok(root(&place) == Some(lvl))
+            }
+            Term::Write(cell, value) => {
+                let place = self.place(cx, cell, at)?;
+                Ok(root(&place) == Some(lvl) || self.uses(cx, value, lvl)?)
+            }
+            Term::App(head, args) => {
+                if self.uses(cx, head, lvl)? {
+                    return Ok(true);
+                }
+                let args = store.terms(args).to_vec();
+                for (arg, runs) in args.iter().zip(self.args_run(cx, head, &args, at)?) {
+                    if runs && self.uses(cx, *arg, lvl)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            Term::Tuple(ty, fields) => {
+                let fields = store.terms(fields).to_vec();
+                for (field, runs) in fields.iter().zip(self.fields_run(cx, ty, &fields, at)?) {
+                    if runs && self.uses(cx, *field, lvl)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            Term::List(_, fields) => {
+                for field in store.terms(fields).to_vec() {
+                    if self.uses(cx, field, lvl)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            Term::Proj(inner, field, _) => {
+                Ok(self.field_runs(cx, term, inner, field)? && self.uses(cx, inner, lvl)?)
+            }
+            Term::Repeat(_, value, _) => self.uses(cx, value, lvl),
+            Term::Lam(..) | Term::Fix(_) | Term::Let(_) | Term::Match(_) => Ok(true),
+            _ => Ok(false),
+        }
+    }
+
+    // ---- the frame ---------------------------------------------------------------------
+
+    /// Whether a value of type `ty` holds a `Ptr(T, stack)` where it runs:
+    /// the pointer itself, a cell or a field that holds one, or a runtime
+    /// field of a tuple that does (`lang.md` 4.2).
+    fn holds_stack(&mut self, cx: &Context, ty: &Value, fuel: u32) -> Result<bool, Refusal> {
+        let builtins = *self.kernel.signature.builtins();
+        let (Some(ptr), Some(stack)) = (builtins.ptr, builtins.stack) else {
+            return Ok(false);
+        };
+        let Some(fuel) = fuel.checked_sub(1) else {
+            return Ok(false);
+        };
+        let ty = whnf(self.kernel, ty)?;
+        match ty.kind() {
+            ValueKind::Global(id, spine) if *id == ptr => {
+                let [Elim::App(args)] = spine.as_slice() else {
+                    return Ok(false);
+                };
+                if let Some(region) = args.get(1) {
+                    let region = whnf(self.kernel, region)?;
+                    if matches!(region.kind(), ValueKind::Global(id, spine) if *id == stack && spine.is_empty())
+                    {
+                        return Ok(true);
+                    }
+                }
+                match args.first() {
+                    Some(held) => self.holds_stack(cx, held, fuel),
+                    None => Ok(false),
+                }
+            }
+            ValueKind::TypeCon(_, args) => {
+                if class::class_of(self.kernel, cx, &ty)? == Class4::Zero {
+                    return Ok(false);
+                }
+                for arg in args.clone() {
+                    if self.holds_stack(cx, &arg, fuel)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            ValueKind::TupleTy(telescope, _) => {
+                let at = Origin::CHECKER;
+                let list = binders(self.kernel, telescope, at)?;
+                let mut inner = cx.clone();
+                let mut vars = Vec::with_capacity(list.len());
+                for binder in &list {
+                    let field = binder_type(self.kernel, telescope, binder, &vars)?;
+                    if binder.written != Written::Ghost && self.holds_stack(&inner, &field, fuel)? {
+                        return Ok(true);
+                    }
+                    vars.push(Value::var(inner.depth()));
+                    inner = inner.push(Local {
+                        ty: field,
+                        definition: None,
+                    });
+                }
+                Ok(false)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// A `Ptr(T, stack)` never leaves its frame: a value of type `ty` that
+    /// goes where it would is refused (`lang.md` 4.2).
+    fn stays(&mut self, cx: &Context, ty: &Value, at: Origin) -> Result<(), Refusal> {
+        if self.holds_stack(cx, ty, FUEL)? {
+            Err(self.refuse(at, Why::Frame))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// A function returns no `Ptr(T, stack)`: its frame ends when it
+    /// returns.
+    fn returns_no_stack(&mut self, ty: &Value, at: Origin) -> Result<(), Refusal> {
+        let ty = whnf(self.kernel, ty)?;
+        let ValueKind::Pi(telescope, result, _) = ty.kind() else {
+            return Ok(());
+        };
+        let list = binders(self.kernel, telescope, at)?;
+        let mut cx = Context::new();
+        let mut vars = Vec::with_capacity(list.len());
+        for binder in &list {
+            let field = binder_type(self.kernel, telescope, binder, &vars)?;
+            vars.push(Value::var(cx.depth()));
+            cx = cx.push(Local {
+                ty: field,
+                definition: None,
+            });
+        }
+        let result = crate::eval::open_call(self.kernel, telescope, result, &vars, at)?;
+        self.stays(&cx, &result, at)
+    }
+
+    /// A tail call reuses the frame, so it passes no `Ptr(T, stack)`: a
+    /// call of the definition itself, or of the local function at `itself`,
+    /// at the end of its body (`lang.md` 4.2, 5).
+    fn tail_calls(&mut self, tails: &Tails, itself: Option<Lvl>) -> Result<(), Refusal> {
+        let store = self.kernel.store;
+        for (cx, tail) in tails {
+            let Some(Term::App(head, args)) = store.term(*tail) else {
+                continue;
+            };
+            let recursive = match store.term(head) {
+                Some(Term::Global(id)) => id == self.kernel.global,
+                Some(Term::Var(ix)) => {
+                    itself.is_some() && cx.depth().0.checked_sub(ix.0 + 1) == itself.map(|l| l.0)
+                }
+                _ => false,
+            };
+            if !recursive {
+                continue;
+            }
+            let at = self.origin(*tail);
+            let args = store.terms(args).to_vec();
+            for (arg, runs) in args.iter().zip(self.args_run(cx, head, &args, at)?) {
+                if runs {
+                    let ty = type_of(self.kernel, cx, *arg)?;
+                    self.stays(cx, &ty, at)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // ---- binders --------------------------------------------------------------------
+
+    /// The binders of a function or of a loop's state, each a twin when it
+    /// says so: a parameter's twin holds what its signature states.
+    fn open(
+        &mut self,
+        cx: &Context,
+        telescope: lus_core::ids::TelescopeId,
+        at: Origin,
+    ) -> Result<(Context, Vec<Lvl>), Refusal> {
+        let store = self.kernel.store;
+        let Some(list) = store.telescope(telescope) else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        let mut inner = cx.clone();
+        let mut cells = Vec::new();
+        for binder in list.iter().copied() {
+            if !binder.key && binder.written != Written::Ghost && binder.twin_of.is_none() {
+                cells.push(inner.depth());
+            }
+            let ty = eval(self.kernel, inner.env(), binder.ty)?;
+            let closedness = if binder.key {
+                Closedness::Key
+            } else if binder.written == Written::Ghost {
+                Closedness::Closed
+            } else {
+                Closedness::ByType
+            };
+            let local = Local {
+                ty,
+                definition: None,
+            };
+            inner = cells::push_binder(self.kernel, &inner, local, closedness, binder.twin_of, at)?;
+        }
+        Ok((inner, cells))
+    }
+
+    fn push_self(
+        &mut self,
+        scope: &Context,
+        outer: &Context,
+        id: FixId,
+        at: Origin,
+    ) -> Result<Context, Refusal> {
+        let Some(data) = self.kernel.store.fix_data(id) else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        let env: Env = outer.env().clone();
+        let ty = Value::new(ValueKind::Pi(
+            Telescope::of_term(env.clone(), data.telescope),
+            Closure::Term {
+                env,
+                term: data.result,
+            },
+            lus_core::term::PiClass::Computed,
+        ));
+        Ok(scope.push(Local {
+            ty,
+            definition: None,
+        }))
+    }
+
+    /// A loop or a local function: its body sees its state or its parameters
+    /// and its own name. A loop's state carries each twin it changes, so a
+    /// call of its name hands the next turn the twins as they are there.
+    fn go_fix(&mut self, cx: &Context, id: FixId, at: Origin) -> Result<(), Refusal> {
+        let Some(data) = self.kernel.store.fix_data(id) else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        let (opened, cells) = self.open(cx, data.telescope, at)?;
+        if data.kind == FixKind::Loop {
+            // A loop's state is carried from turn to turn and never holds a
+            // `Ptr(T, stack)` (`lang.md` 4.2).
+            for &cell in &cells {
+                if let Some(ty) = opened.at_level(cell).map(|local| local.ty.clone()) {
+                    self.stays(&opened, &ty, at)?;
+                }
+            }
+        }
+        let itself = opened.depth();
+        let inner = self.push_self(&opened, cx, id, at)?;
+        let tails = self.go(&inner, data.body)?;
+        // A call of its own name hands the state on; any other end is the
+        // `}` of the state's cells.
+        self.at_the_end(&cells, &tails, Some(itself))?;
+        self.tail_calls(&tails, Some(itself))
+    }
+
+    fn go_match(&mut self, cx: &Context, id: MatchId, at: Origin) -> Result<Tails, Refusal> {
+        let store = self.kernel.store;
+        let Some(data) = store.match_data(id) else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        self.go(cx, data.scrutinee)?;
+        let ty = type_of(self.kernel, cx, data.scrutinee)?;
+        let ty = whnf(self.kernel, &ty)?;
+        let mut tails = Vec::new();
+        for branch in store.branches(data.branches).to_vec() {
+            let inner = self.open_branch(cx, &ty, &branch, at)?;
+            tails.extend(self.go(&inner, branch.body)?);
+        }
+        if let Some(default) = data.default {
+            tails.extend(self.go(cx, default)?);
+        }
+        Ok(tails)
+    }
+
+    /// The fields a branch binds, then its hypotheses.
+    fn open_branch(
+        &mut self,
+        cx: &Context,
+        ty: &Value,
+        branch: &BranchData,
+        at: Origin,
+    ) -> Result<Context, Refusal> {
+        let store = self.kernel.store;
+        let signature = self.kernel.signature;
+        let telescope = match (ty.kind(), branch.ctor) {
+            (ValueKind::TypeCon(type_con, args), Some(ctor)) => {
+                let (Some(owner), Some(decl)) =
+                    (signature.type_con(*type_con), signature.ctor(ctor))
+                else {
+                    return Err(self.refuse(at, Why::Malformed));
+                };
+                let count = store.telescope_len(owner.params) as usize;
+                let params: Vec<Value> = args.iter().take(count).cloned().collect();
+                Telescope::of_term(Env::new().extend(&params), decl.fields)
+            }
+            (ValueKind::TupleTy(telescope, _), None) => telescope.clone(),
+            _ => return Err(self.refuse(at, Why::Malformed)),
+        };
+        let list = binders(self.kernel, &telescope, at)?;
+        let mut inner = cx.clone();
+        let mut vars = Vec::with_capacity(list.len());
+        for binder in &list {
+            let field = binder_type(self.kernel, &telescope, binder, &vars)?;
+            vars.push(Value::var(inner.depth()));
+            inner = inner.push(Local {
+                ty: field,
+                definition: None,
+            });
+        }
+        let Some(hypotheses) = store.telescope(branch.hypotheses) else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        for binder in hypotheses.iter().copied() {
+            let held = eval(self.kernel, inner.env(), binder.ty)?;
+            inner = inner.push(Local {
+                ty: held,
+                definition: None,
+            });
+        }
+        Ok(inner)
+    }
+}
+
+/// Notes an operation. When its cell has a twin in scope the twin is stale
+/// after it and must be bound again. A cell no twin covers has a content no
+/// fact knows; it may be given its first twin after the operation, the one
+/// the operation prescribes.
+fn owe(cx: &Context, ops: &mut Vec<Owed>, op: Op) {
+    let required = cx.env().waited_on(&op.key()).is_some();
+    ops.push(Owed { op, required });
+}
+
+/// How deep [`Walk::holds_stack`] looks into a type.
+const FUEL: u32 = 64;
+
+/// Whether a place goes through a `.deref`: its cell is in memory that a
+/// pointer or a lend reaches, not a local of this frame.
+fn through_pointer(place: &PlaceValue) -> bool {
+    let mut at = place;
+    loop {
+        at = match at {
+            PlaceValue::Val(_) => return true,
+            PlaceValue::Proj(inner, _) | PlaceValue::Index(inner, _) => inner,
+            _ => return false,
+        };
+    }
+}
+
+/// The variable a place starts at, when it starts at one.
+fn root(place: &PlaceValue) -> Option<Lvl> {
+    let mut at = place;
+    loop {
+        at = match at {
+            PlaceValue::Cell(lvl) => return Some(*lvl),
+            PlaceValue::Val(inner) | PlaceValue::Proj(inner, _) | PlaceValue::Index(inner, _) => {
+                inner
+            }
+            _ => return None,
+        };
+    }
+}
+
+/// Whether a statement's value hands changes out through a tuple: a block,
+/// a `match` or a loop.
+fn hands_out(store: &lus_core::store::TermStore, value: TermId) -> bool {
+    match store.term(value) {
+        Some(Term::Let(_) | Term::Match(_) | Term::Fix(_)) => true,
+        Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::Fix(_))),
+        _ => false,
+    }
+}
+
+/// The forms of an index a content may be keyed by: `nat(i)` of a `u64`, or
+/// the index itself.
+fn numbers_of(nat_of_u64: Option<GlobalId>, index: &Value) -> Vec<Value> {
+    let mut all = vec![index.clone()];
+    if let Some(nat) = nat_of_u64 {
+        all.insert(0, global(nat, vec![index.clone()]));
+    }
+    all
+}
+
+/// A global applied to its arguments, as a value.
+fn global(id: GlobalId, args: Vec<Value>) -> Value {
+    Value::new(ValueKind::Global(id, vec![Elim::App(args)]))
+}
+
+/// A constructor applied to the parameters of its type and its fields.
+fn ctor(id: lus_core::ids::CtorId, args: Vec<Value>) -> Value {
+    Value::new(ValueKind::Ctor(id, args))
+}

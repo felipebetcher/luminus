@@ -13,6 +13,7 @@
 pub mod arith;
 pub mod cells;
 pub mod class;
+pub mod contents;
 pub mod conv;
 pub mod ending;
 pub mod eval;
@@ -171,6 +172,19 @@ pub enum Why {
     /// The cell a `Mut` parameter lends is freed or stored by the body: it is
     /// the caller's (`lang.md` 4.6, "The body").
     LendCaller,
+    /// A twin is bound to what no operation beside it prescribes, or an
+    /// operation on a cell is not followed by the twin it prescribes
+    /// (`lang.md` 2.10).
+    Twin,
+    /// A cell is read while its content is not decided full, written while
+    /// a linear content is not decided empty, or a field of it is written
+    /// while the record is not decided full (`lang.md` 2.10).
+    Content,
+    /// A cell dies at its `}` holding a linear content (`lang.md` 2.10).
+    Dies,
+    /// A `Ptr(T, stack)` leaves its frame: stored, returned, made a loop
+    /// state or passed to a tail call (`lang.md` 4.2).
+    Frame,
 }
 
 impl fmt::Display for Why {
@@ -212,6 +226,12 @@ impl fmt::Display for Why {
             Why::LendReader => "a cell is written or moved out of through a reader",
             Why::LendUnique => "a writer is used whole more than once",
             Why::LendCaller => "the caller's cell of a writer parameter is freed or stored",
+            Why::Twin => "a twin holds what no operation on its cell prescribes",
+            Why::Content => {
+                "a cell is read empty, written full, or a field of it written while empty"
+            }
+            Why::Dies => "a cell dies holding a linear content",
+            Why::Frame => "a stack address leaves its frame",
         };
         out.write_str(text)
     }
@@ -405,7 +425,8 @@ fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Res
         ending::check_former_ending(kernel, type_con)?;
     }
     marks::check_marks(kernel, id)?;
-    lends::check_lends(kernel, id)
+    lends::check_lends(kernel, id)?;
+    contents::check_contents(kernel, id)
 }
 
 /// Checks every type former that no global is bound to, in id order, as a
@@ -627,6 +648,10 @@ mod tests {
             Why::LendReader,
             Why::LendUnique,
             Why::LendCaller,
+            Why::Twin,
+            Why::Content,
+            Why::Dies,
+            Why::Frame,
         ];
         let mut counted = 0;
         for why in &all {
@@ -664,10 +689,14 @@ mod tests {
                 | Why::LendScope
                 | Why::LendReader
                 | Why::LendUnique
-                | Why::LendCaller => 1,
+                | Why::LendCaller
+                | Why::Twin
+                | Why::Content
+                | Why::Dies
+                | Why::Frame => 1,
             };
         }
-        assert_eq!(counted, 34);
+        assert_eq!(counted, 38);
         all
     }
 

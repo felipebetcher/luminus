@@ -1,0 +1,673 @@
+//! The content discipline (`lang.md` 2.10): the twin an operation leaves,
+//! what a read and a write ask of a content, what a cell may hold when it
+//! dies, and where a `Ptr(T, stack)` may go (`lang.md` 4.2).
+//!
+//! Each case is built twice, once with the rule broken and once kept.
+
+use lus_core::ids::{GlobalId, TermId};
+use lus_core::signature::GlobalKind;
+use lus_core::term::{Binder, SortClass, Written};
+use lus_kernel::Why;
+
+use crate::cells::{Mem, RefusedIn, deref_key};
+use crate::fixture::Case;
+
+/// `.Init(value)` at `Content(elem)`.
+fn init_of(m: &mut Mem, elem: TermId, value: TermId) -> TermId {
+    let Some(init) = m.fx.b.signature.builtins().init else {
+        panic!("the fixture has .Init");
+    };
+    m.fx.ctor_app(init, &[elem, value])
+}
+
+/// `name: 0 Eq(Content(elem), twin, content)`, a fact on the twin at `ix`.
+fn fact(m: &mut Mem, name: &str, ix: u32, elem: TermId, content: TermId) -> Binder {
+    let ty = m.content_of(elem);
+    let twin = m.fx.var(ix);
+    let eq = m.fx.eq_of(ty, twin, content);
+    m.fx.erased(name, eq)
+}
+
+/// An extern `name: function (x: <0 or nothing> Ptr(u64)) -> Unit`.
+fn taking_a_pointer(m: &mut Mem, name: &str, erased: bool) -> GlobalId {
+    let word = m.word();
+    let held = m.fx.ptr_of(word);
+    let x = if erased {
+        m.fx.erased("x", held)
+    } else {
+        m.fx.many("x", held)
+    };
+    let unit = m.unit();
+    let ty = m.fx.b.pi(&[x], unit);
+    m.fx.declare(name, ty, None, GlobalKind::Extern, false)
+}
+
+// ---- the twin after a write ------------------------------------------------------------
+
+/// `f = function (p: Ptr(u64)) -> Ptr(u64) { mut p.deref = 5; twin p.deref =
+/// .Init(<5 or 6>); p }`: the first twin of a cell no twin covered before.
+fn first_twin_after_a_write(held: u64) -> Case {
+    let mut m = Mem::new();
+    let word = m.word();
+    let ty = m.fx.ptr_of(word);
+    let p = m.fx.many("p", ty);
+    // Under `[p, _w, twin]`.
+    let back = m.fx.var(2);
+    // Under `[p, _w]`.
+    let key = deref_key(&mut m, 1);
+    let word = m.word();
+    let content = m.content_of(word);
+    let (word, number) = (m.word(), m.fx.u64_lit(held));
+    let full = init_of(&mut m, word, number);
+    let body = m.fx.b.twin_let(key, content, full, back);
+    let body = m.fx.here(body);
+    // Under `[p]`.
+    let pointer = m.fx.b.cell(0);
+    let pointee = m.fx.b.val_place(pointer);
+    let five = m.fx.u64_lit(5);
+    let write = m.fx.b.write(pointee, five);
+    let unit = m.unit();
+    let body = m.fx.binding("_w", Written::None, unit, write, body);
+    let word = m.word();
+    let result = m.fx.ptr_of(word);
+    let f = m.func("f", &[p], result, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_twin_after_a_write_that_holds_another_value_is_refused() {
+    first_twin_after_a_write(6).refused(Why::Twin);
+}
+
+#[test]
+fn a_first_twin_after_a_write_holds_the_value_written() {
+    first_twin_after_a_write(5).accepted();
+}
+
+/// `f = function (p: Ptr(u64), t: 0 Content(u64)) -> Ptr(u64)` with `t` the
+/// twin of `p.deref`: `mut p.deref = 5;`, then, when `rebound`, the twin
+/// bound to `.Init(5)`, then `p`.
+fn write_under_a_twin(rebound: bool) -> Case {
+    let mut m = Mem::new();
+    let word = m.word();
+    let ty = m.fx.ptr_of(word);
+    let p = m.fx.many("p", ty);
+    let word = m.word();
+    let content = m.content_of(word);
+    let key = deref_key(&mut m, 0);
+    let t = m.fx.b.twin("t", content, key);
+    let body = if rebound {
+        // Under `[p, t, _w, twin]`.
+        let back = m.fx.var(3);
+        // Under `[p, t, _w]`.
+        let key = deref_key(&mut m, 2);
+        let word = m.word();
+        let content = m.content_of(word);
+        let (word, five) = (m.word(), m.fx.u64_lit(5));
+        let full = init_of(&mut m, word, five);
+        m.fx.b.twin_let(key, content, full, back)
+    } else {
+        // Under `[p, t, _w]`.
+        let back = m.fx.var(2);
+        m.fx.here(back)
+    };
+    // Under `[p, t]`.
+    let pointer = m.fx.b.cell(1);
+    let pointee = m.fx.b.val_place(pointer);
+    let five = m.fx.u64_lit(5);
+    let write = m.fx.b.write(pointee, five);
+    let unit = m.unit();
+    let body = m.fx.binding("_w", Written::None, unit, write, body);
+    let word = m.word();
+    let result = m.fx.ptr_of(word);
+    let f = m.func("f", &[p, t], result, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_write_under_a_twin_not_followed_by_a_new_twin_is_refused() {
+    write_under_a_twin(false).refused(Why::Twin);
+}
+
+#[test]
+fn a_write_under_a_twin_followed_by_its_new_twin_passes() {
+    write_under_a_twin(true).accepted();
+}
+
+// ---- a read needs the content full --------------------------------------------------------
+
+/// `f = function (p: Ptr(u64), t: 0 Content(u64)[, full: 0 Eq(t,
+/// .Init(0))]) -> Ptr(u64) { a = read p.deref; p }` with `t` the twin of
+/// `p.deref`.
+fn read_under_a_twin(with_fact: bool) -> Case {
+    let mut m = Mem::new();
+    let word = m.word();
+    let ty = m.fx.ptr_of(word);
+    let p = m.fx.many("p", ty);
+    let word = m.word();
+    let content = m.content_of(word);
+    let key = deref_key(&mut m, 0);
+    let t = m.fx.b.twin("t", content, key);
+    let mut params = vec![p, t];
+    if with_fact {
+        let (word, zero) = (m.word(), m.fx.u64_lit(0));
+        let full = init_of(&mut m, word, zero);
+        let word = m.word();
+        params.push(fact(&mut m, "full", 0, word, full));
+    }
+    let depth = u32::try_from(params.len()).unwrap_or(0);
+    // Under the parameters and `a`.
+    let back = m.fx.var(depth);
+    // Under the parameters.
+    let pointer = m.fx.b.cell(depth - 1);
+    let pointee = m.fx.b.val_place(pointer);
+    let read = m.fx.b.read(pointee);
+    let read = m.fx.here(read);
+    let word = m.word();
+    let body = m.fx.binding("a", Written::None, word, read, back);
+    let word = m.word();
+    let result = m.fx.ptr_of(word);
+    let f = m.func("f", &params, result, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_read_of_a_content_not_decided_full_is_refused() {
+    read_under_a_twin(false).refused(Why::Content);
+}
+
+#[test]
+fn a_read_of_a_content_a_fact_decides_full_passes() {
+    read_under_a_twin(true).accepted();
+}
+
+// ---- a write to a linear cell needs it empty --------------------------------------------
+
+/// `f = function (p: Ptr(Ptr(u64)), q: Ptr(u64), old: 0 Ptr(u64), t: 0
+/// Content(Ptr(u64)), held: 0 Eq(t, <.Init(old) or .Uninit>)) ->
+/// Ptr(Ptr(u64)) { mut p.deref = q; twin p.deref = .Init(q); p }` with `t`
+/// the twin of `p.deref`.
+fn write_over(full: bool) -> Case {
+    let mut m = Mem::new();
+    let pointer_ty = |m: &mut Mem| {
+        let word = m.word();
+        m.fx.ptr_of(word)
+    };
+    let inner = pointer_ty(&mut m);
+    let ty = m.fx.ptr_of(inner);
+    let p = m.fx.many("p", ty);
+    let ty = pointer_ty(&mut m);
+    let q = m.fx.many("q", ty);
+    let ty = pointer_ty(&mut m);
+    let old = m.fx.erased("old", ty);
+    let elem = pointer_ty(&mut m);
+    let content = m.content_of(elem);
+    let key = deref_key(&mut m, 2);
+    let t = m.fx.b.twin("t", content, key);
+    let stated = if full {
+        let (elem, old) = (pointer_ty(&mut m), m.fx.var(1));
+        init_of(&mut m, elem, old)
+    } else {
+        let elem = pointer_ty(&mut m);
+        m.uninit_of(elem)
+    };
+    let elem = pointer_ty(&mut m);
+    let held = fact(&mut m, "held", 0, elem, stated);
+    // Under `[p, q, old, t, held, _w, twin]`.
+    let back = m.fx.var(6);
+    // Under `[p, q, old, t, held, _w]`.
+    let key = deref_key(&mut m, 5);
+    let elem = pointer_ty(&mut m);
+    let content = m.content_of(elem);
+    let (elem, q_here) = (pointer_ty(&mut m), m.fx.var(4));
+    let written = init_of(&mut m, elem, q_here);
+    let body = m.fx.b.twin_let(key, content, written, back);
+    // Under `[p, q, old, t, held]`.
+    let pointer = m.fx.b.cell(4);
+    let pointee = m.fx.b.val_place(pointer);
+    let q_here = m.fx.var(3);
+    let write = m.fx.b.write(pointee, q_here);
+    let write = m.fx.here(write);
+    let unit = m.unit();
+    let body = m.fx.binding("_w", Written::None, unit, write, body);
+    let inner = pointer_ty(&mut m);
+    let result = m.fx.ptr_of(inner);
+    let f = m.func("f", &[p, q, old, t, held], result, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_write_over_a_full_linear_content_is_refused() {
+    write_over(true).refused(Why::Content);
+}
+
+#[test]
+fn a_write_into_an_empty_linear_cell_passes() {
+    write_over(false).accepted();
+}
+
+// ---- a read in an erased position ---------------------------------------------------------
+
+/// `f = function (p: Ptr(Ptr(u64)), old: 0 Ptr(u64), t: 0 Content(Ptr(u64)),
+/// full: 0 Eq(t, .Init(old))) -> Ptr(Ptr(u64)) { _u = look(x = read
+/// p.deref); p }` with `t` the twin of `p.deref`, and `look` taking `x`
+/// erased or at runtime. No twin is bound after the call.
+fn read_as_an_argument(erased: bool) -> Case {
+    let mut m = Mem::new();
+    let look = taking_a_pointer(&mut m, "look", erased);
+    let pointer_ty = |m: &mut Mem| {
+        let word = m.word();
+        m.fx.ptr_of(word)
+    };
+    let inner = pointer_ty(&mut m);
+    let ty = m.fx.ptr_of(inner);
+    let p = m.fx.many("p", ty);
+    let ty = pointer_ty(&mut m);
+    let old = m.fx.erased("old", ty);
+    let elem = pointer_ty(&mut m);
+    let content = m.content_of(elem);
+    let key = deref_key(&mut m, 1);
+    let t = m.fx.b.twin("t", content, key);
+    let (elem, old_here) = (pointer_ty(&mut m), m.fx.var(1));
+    let stated = init_of(&mut m, elem, old_here);
+    let elem = pointer_ty(&mut m);
+    let full = fact(&mut m, "full", 0, elem, stated);
+    // Under `[p, old, t, full, _u]`.
+    let back = m.fx.var(4);
+    let back = m.fx.here(back);
+    // Under `[p, old, t, full]`.
+    let pointer = m.fx.b.cell(3);
+    let pointee = m.fx.b.val_place(pointer);
+    let read = m.fx.b.read(pointee);
+    let call = m.fx.call(look, &[read]);
+    let unit = m.unit();
+    let body = m.fx.binding("_u", Written::None, unit, call, back);
+    let inner = pointer_ty(&mut m);
+    let result = m.fx.ptr_of(inner);
+    let f = m.func("f", &[p, old, t, full], result, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_runtime_read_of_a_linear_content_owes_the_empty_twin_after_it() {
+    read_as_an_argument(false).refused(Why::Twin);
+}
+
+#[test]
+fn a_read_in_an_erased_position_moves_nothing() {
+    read_as_an_argument(true).accepted();
+}
+
+// ---- the forget ---------------------------------------------------------------------------
+
+/// `f = function (p: Ptr(E), old: 0 E, t: 0 Content(E), full: 0 Eq(t,
+/// .Init(old))) -> Ptr(E) { twin p.deref = .Uninit; p }` with `E` a `u64`
+/// or a `Ptr(u64)`: the content let go with no operation.
+fn forget(linear: bool) -> Case {
+    let mut m = Mem::new();
+    let elem = |m: &mut Mem| {
+        let word = m.word();
+        if linear { m.fx.ptr_of(word) } else { word }
+    };
+    let inner = elem(&mut m);
+    let ty = m.fx.ptr_of(inner);
+    let p = m.fx.many("p", ty);
+    let ty = elem(&mut m);
+    let old = m.fx.erased("old", ty);
+    let inner = elem(&mut m);
+    let content = m.content_of(inner);
+    let key = deref_key(&mut m, 1);
+    let t = m.fx.b.twin("t", content, key);
+    let (inner, old_here) = (elem(&mut m), m.fx.var(1));
+    let stated = init_of(&mut m, inner, old_here);
+    let inner = elem(&mut m);
+    let full = fact(&mut m, "full", 0, inner, stated);
+    // Under `[p, old, t, full, twin]`.
+    let back = m.fx.var(4);
+    // Under `[p, old, t, full]`.
+    let key = deref_key(&mut m, 3);
+    let inner = elem(&mut m);
+    let content = m.content_of(inner);
+    let inner = elem(&mut m);
+    let empty = m.uninit_of(inner);
+    let body = m.fx.b.twin_let(key, content, empty, back);
+    let body = m.fx.here(body);
+    let inner = elem(&mut m);
+    let result = m.fx.ptr_of(inner);
+    let f = m.func("f", &[p, old, t, full], result, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_forget_of_a_linear_content_is_refused() {
+    forget(true).refused(Why::Twin);
+}
+
+#[test]
+fn a_forget_of_a_copyable_content_passes() {
+    forget(false).accepted();
+}
+
+// ---- a cell dies empty or copyable --------------------------------------------------------
+
+/// `f = function (q: E, r: E) -> Unit { x: E = q; a = read x; twin x =
+/// .Uninit; _u = drop(a); mut x = r; twin x = .Init(r); () }` with `E` a
+/// `Ptr(u64)` or a `u64`: the cell of `x` holds `r` at its `}`.
+fn local_at_its_end(linear: bool) -> Case {
+    let mut m = Mem::new();
+    let elem = move |m: &mut Mem| {
+        let word = m.word();
+        if linear { m.fx.ptr_of(word) } else { word }
+    };
+    let ty = elem(&mut m);
+    let x = m.fx.many("x", ty);
+    let unit = m.unit();
+    let drop_ty = m.fx.b.pi(&[x], unit);
+    let drop =
+        m.fx.declare("drop", drop_ty, None, GlobalKind::Extern, false);
+    let ty = elem(&mut m);
+    let q = m.fx.many("q", ty);
+    let ty = elem(&mut m);
+    let r = m.fx.many("r", ty);
+    let x_key = |m: &mut Mem, ix: u32| {
+        let cell = m.fx.b.cell(ix);
+        match m.fx.b.store.place(cell) {
+            Some(place) => place,
+            None => panic!("the place is in the store"),
+        }
+    };
+    // Under `[q, r, x, a, twin, _u, _w, twin]`: `()`.
+    let unit_value = m.unit_value();
+    let body = m.fx.here(unit_value);
+    // Under `[q, r, x, a, twin, _u, _w]`: the twin of `x` is `.Init(r)`.
+    let key = x_key(&mut m, 4);
+    let ty = elem(&mut m);
+    let content = m.content_of(ty);
+    let (ty, r_here) = (elem(&mut m), m.fx.var(5));
+    let full = init_of(&mut m, ty, r_here);
+    let body = m.fx.b.twin_let(key, content, full, body);
+    // Under `[q, r, x, a, twin, _u]`: `mut x = r`.
+    let x_here = m.fx.b.cell(3);
+    let r_here = m.fx.var(4);
+    let write = m.fx.b.write(x_here, r_here);
+    let unit = m.unit();
+    let body = m.fx.binding("_w", Written::None, unit, write, body);
+    // Under `[q, r, x, a, twin]`: `_u = drop(a)`.
+    let a_here = m.fx.var(1);
+    let call = m.fx.call(drop, &[a_here]);
+    let unit = m.unit();
+    let body = m.fx.binding("_u", Written::None, unit, call, body);
+    // Under `[q, r, x, a]`: the twin of `x` is `.Uninit`, moved out or let go.
+    let key = x_key(&mut m, 1);
+    let ty = elem(&mut m);
+    let content = m.content_of(ty);
+    let ty = elem(&mut m);
+    let empty = m.uninit_of(ty);
+    let body = m.fx.b.twin_let(key, content, empty, body);
+    // Under `[q, r, x]`: `a = read x`.
+    let x_here = m.fx.b.cell(0);
+    let read = m.fx.b.read(x_here);
+    let ty = elem(&mut m);
+    let body = m.fx.binding("a", Written::None, ty, read, body);
+    // Under `[q, r]`: `x = q`.
+    let q_here = m.fx.var(1);
+    let ty = elem(&mut m);
+    let body = m.fx.binding("x", Written::None, ty, q_here, body);
+    let unit = m.unit();
+    let f = m.func("f", &[q, r], unit, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_cell_that_dies_holding_a_linear_content_is_refused() {
+    local_at_its_end(true).refused(Why::Dies);
+}
+
+#[test]
+fn a_cell_that_dies_holding_a_copyable_content_passes() {
+    local_at_its_end(false).accepted();
+}
+
+// ---- a stack address stays in its frame ---------------------------------------------------
+
+/// `Region`, `heap`, `stack` and `Ptr(T, id)`, declared as `memory.lus` does.
+struct Regions {
+    ptr: GlobalId,
+    heap: GlobalId,
+    stack: GlobalId,
+}
+
+fn regions(m: &mut Mem) -> Regions {
+    let zero = m.fx.b.sort_of(SortClass::Zero);
+    let region = m.fx.b.declare("Region", zero);
+    let region_ty = m.fx.b.global(region);
+    let heap = m.fx.b.declare("heap", region_ty);
+    let region_ty = m.fx.b.global(region);
+    let stack = m.fx.b.declare("stack", region_ty);
+    let one = m.fx.b.sort_of(SortClass::One);
+    let t = m.fx.erased("T", one);
+    let region_ty = m.fx.b.global(region);
+    let id = m.fx.many("id", region_ty);
+    let one = m.fx.b.sort_of(SortClass::One);
+    let ptr_ty = m.fx.b.pi(&[t, id], one);
+    let ptr = m.fx.b.declare_global(
+        "Ptr",
+        ptr_ty,
+        None,
+        lus_core::term::Unfold::Transparent,
+        GlobalKind::Extern,
+    );
+    let builtins = m.fx.b.signature.builtins_mut();
+    builtins.ptr = Some(ptr);
+    builtins.heap = Some(heap);
+    builtins.stack = Some(stack);
+    Regions { ptr, heap, stack }
+}
+
+/// `Ptr(held, region)`.
+fn pointer(m: &mut Mem, regions: &Regions, held: TermId, region: GlobalId) -> TermId {
+    let head = m.fx.b.global(regions.ptr);
+    let region = m.fx.b.global(region);
+    m.fx.b.app(head, &[held, region])
+}
+
+/// `f = function (p: Ptr(u64, R)) -> Ptr(u64, R) { p }`, with `R` the stack
+/// or the heap.
+fn returned(on_the_stack: bool) -> Case {
+    let mut m = Mem::new();
+    let regions = regions(&mut m);
+    let region = if on_the_stack {
+        regions.stack
+    } else {
+        regions.heap
+    };
+    let word = m.word();
+    let ty = pointer(&mut m, &regions, word, region);
+    let p = m.fx.many("p", ty);
+    let body = m.fx.var(0);
+    let word = m.word();
+    let result = pointer(&mut m, &regions, word, region);
+    let f = m.func("f", &[p], result, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_stack_address_returned_is_refused() {
+    returned(true).refused_in(Why::Frame);
+}
+
+#[test]
+fn a_heap_address_returned_passes() {
+    returned(false).accepted();
+}
+
+/// `f = function (p: Ptr(Ptr(u64, R), heap), s: Ptr(u64, R)) -> Unit { mut
+/// p.deref = s; release(p) }`, with `R` the stack or the heap.
+fn stored(on_the_stack: bool) -> Case {
+    let mut m = Mem::new();
+    let regions = regions(&mut m);
+    let region = if on_the_stack {
+        regions.stack
+    } else {
+        regions.heap
+    };
+    let outer = |m: &mut Mem| {
+        let word = m.word();
+        let inner = pointer(m, &regions, word, region);
+        pointer(m, &regions, inner, regions.heap)
+    };
+    let ty = outer(&mut m);
+    let p = m.fx.many("p", ty);
+    let unit = m.unit();
+    let release_ty = m.fx.b.pi(&[p], unit);
+    let release =
+        m.fx.declare("release", release_ty, None, GlobalKind::Extern, false);
+    let ty = outer(&mut m);
+    let p = m.fx.many("p", ty);
+    let word = m.word();
+    let ty = pointer(&mut m, &regions, word, region);
+    let s = m.fx.many("s", ty);
+    // Under `[p, s, _w]`.
+    let p_here = m.fx.var(2);
+    let back = m.fx.call(release, &[p_here]);
+    // Under `[p, s]`.
+    let pointer_at = m.fx.b.cell(1);
+    let pointee = m.fx.b.val_place(pointer_at);
+    let s_here = m.fx.var(0);
+    let write = m.fx.b.write(pointee, s_here);
+    let write = m.fx.here(write);
+    let unit = m.unit();
+    let body = m.fx.binding("_w", Written::None, unit, write, back);
+    let unit = m.unit();
+    let f = m.func("f", &[p, s], unit, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_stack_address_stored_in_memory_is_refused() {
+    stored(true).refused(Why::Frame);
+}
+
+#[test]
+fn a_heap_address_stored_in_memory_passes() {
+    stored(false).accepted();
+}
+
+/// `f = function (p: Ptr(u64, R)) -> Unit { release(loop (s: Ptr(u64, R) =
+/// p) { s }) }`, with `R` the stack or the heap.
+fn loop_state(on_the_stack: bool) -> Case {
+    let mut m = Mem::new();
+    let regions = regions(&mut m);
+    let region = if on_the_stack {
+        regions.stack
+    } else {
+        regions.heap
+    };
+    let word = m.word();
+    let ty = pointer(&mut m, &regions, word, region);
+    let x = m.fx.many("x", ty);
+    let unit = m.unit();
+    let release_ty = m.fx.b.pi(&[x], unit);
+    let release =
+        m.fx.declare("release", release_ty, None, GlobalKind::Extern, false);
+    let word = m.word();
+    let ty = pointer(&mut m, &regions, word, region);
+    let p = m.fx.many("p", ty);
+    let word = m.word();
+    let ty = pointer(&mut m, &regions, word, region);
+    let s = m.fx.many("s", ty);
+    // Under `[p, s, self]`: the state leaves the loop.
+    let body = m.fx.var(1);
+    let word = m.word();
+    let result = pointer(&mut m, &regions, word, region);
+    let looped = m.fx.loop_fix(
+        "loop",
+        &[s],
+        result,
+        body,
+        lus_core::term::Unfold::Transparent,
+    );
+    let looped = m.fx.here(looped);
+    let p_here = m.fx.var(0);
+    let run = m.fx.b.app(looped, &[p_here]);
+    let body = m.fx.call(release, &[run]);
+    let unit = m.unit();
+    let f = m.func("f", &[p], unit, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_stack_address_as_the_state_of_a_loop_is_refused() {
+    loop_state(true).refused_in(Why::Frame);
+}
+
+#[test]
+fn a_heap_address_as_the_state_of_a_loop_passes() {
+    loop_state(false).accepted();
+}
+
+// ---- a write to a field ---------------------------------------------------------------------
+
+/// `f = function (p: Ptr(R), old: 0 R, t: 0 Content(R), full: 0 Eq(t,
+/// .Init(old))) -> Ptr(R) { mut p.a = 5; twin p.deref = .Init((<5 or 6>,
+/// old.b)); p }` with `R = (a: u64, b: u64)` and `t` the twin of `p.deref`.
+fn field_write(held: u64) -> Case {
+    let mut m = Mem::new();
+    let record = |m: &mut Mem| {
+        let word = m.word();
+        let a = m.fx.many("a", word);
+        let word = m.word();
+        let b = m.fx.many("b", word);
+        m.fx.b.tuple_ty(&[a, b])
+    };
+    let inner = record(&mut m);
+    let ty = m.fx.ptr_of(inner);
+    let p = m.fx.many("p", ty);
+    let ty = record(&mut m);
+    let old = m.fx.erased("old", ty);
+    let inner = record(&mut m);
+    let content = m.content_of(inner);
+    let key = deref_key(&mut m, 1);
+    let t = m.fx.b.twin("t", content, key);
+    let (inner, old_here) = (record(&mut m), m.fx.var(1));
+    let stated = init_of(&mut m, inner, old_here);
+    let inner = record(&mut m);
+    let full = fact(&mut m, "full", 0, inner, stated);
+    // Under `[p, old, t, full, _w, twin]`.
+    let back = m.fx.var(5);
+    // Under `[p, old, t, full, _w]`.
+    let key = deref_key(&mut m, 4);
+    let inner = record(&mut m);
+    let content = m.content_of(inner);
+    let old_here = m.fx.var(3);
+    let old_b = m.fx.b.proj(old_here, 1, "b");
+    let number = m.fx.u64_lit(held);
+    let ty = record(&mut m);
+    let replaced = m.fx.b.tuple(ty, &[number, old_b]);
+    let inner = record(&mut m);
+    let written = init_of(&mut m, inner, replaced);
+    let body = m.fx.b.twin_let(key, content, written, back);
+    let body = m.fx.here(body);
+    // Under `[p, old, t, full]`: `mut p.a = 5`.
+    let pointer_at = m.fx.b.cell(3);
+    let pointee = m.fx.b.val_place(pointer_at);
+    let field = m.fx.b.proj_place(pointee, 0, "a");
+    let five = m.fx.u64_lit(5);
+    let write = m.fx.b.write(field, five);
+    let unit = m.unit();
+    let body = m.fx.binding("_w", Written::None, unit, write, body);
+    let inner = record(&mut m);
+    let result = m.fx.ptr_of(inner);
+    let f = m.func("f", &[p, old, t, full], result, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_twin_after_a_field_write_that_holds_another_value_is_refused() {
+    field_write(6).refused(Why::Twin);
+}
+
+#[test]
+fn a_twin_after_a_field_write_holds_the_record_with_the_field_replaced() {
+    field_write(5).accepted();
+}

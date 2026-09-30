@@ -15,18 +15,18 @@ use lus_core::testing::Arm;
 
 /// The fixture with the declarations of the prelude and `memory.lus` that the
 /// memory terms are read against.
-struct Mem {
-    fx: Fx,
-    uninit: lus_core::ids::CtorId,
-    content: TypeConId,
-    list: TypeConId,
-    not: GlobalId,
-    nat_of: GlobalId,
-    unit_ty: TypeConId,
+pub(crate) struct Mem {
+    pub(crate) fx: Fx,
+    pub(crate) uninit: lus_core::ids::CtorId,
+    pub(crate) content: TypeConId,
+    pub(crate) list: TypeConId,
+    pub(crate) not: GlobalId,
+    pub(crate) nat_of: GlobalId,
+    pub(crate) unit_ty: TypeConId,
 }
 
 impl Mem {
-    fn new() -> Mem {
+    pub(crate) fn new() -> Mem {
         let mut fx = Fx::new();
         let zero = fx.b.sort_of(SortClass::Zero);
         let place = fx.declare("Place", zero, None, GlobalKind::Extern, false);
@@ -101,19 +101,19 @@ impl Mem {
         }
     }
 
-    fn word(&mut self) -> TermId {
+    pub(crate) fn word(&mut self) -> TermId {
         self.fx.u64_ty()
     }
 
-    fn nat(&mut self) -> TermId {
+    pub(crate) fn nat(&mut self) -> TermId {
         self.fx.nat_ty()
     }
 
-    fn unit(&mut self) -> TermId {
+    pub(crate) fn unit(&mut self) -> TermId {
         self.fx.b.type_con(self.unit_ty)
     }
 
-    fn place_ty(&mut self) -> TermId {
+    pub(crate) fn place_ty(&mut self) -> TermId {
         let place = self.fx.b.signature.builtins().place;
         match place {
             Some(place) => self.fx.b.global(place),
@@ -122,44 +122,44 @@ impl Mem {
     }
 
     /// `Content(elem)`.
-    fn content_of(&mut self, elem: TermId) -> TermId {
+    pub(crate) fn content_of(&mut self, elem: TermId) -> TermId {
         self.fx.type_app(self.content, &[elem])
     }
 
     /// `.Uninit` at `Content(elem)`.
-    fn uninit_of(&mut self, elem: TermId) -> TermId {
+    pub(crate) fn uninit_of(&mut self, elem: TermId) -> TermId {
         self.fx.ctor_app(self.uninit, &[elem])
     }
 
     /// `List(elem)`.
-    fn list_of(&mut self, elem: TermId) -> TermId {
+    pub(crate) fn list_of(&mut self, elem: TermId) -> TermId {
         self.fx.type_app(self.list, &[elem])
     }
 
     /// `nat(word)`: the `u64` `word` read as a `Nat`.
-    fn count(&mut self, word: TermId) -> TermId {
+    pub(crate) fn count(&mut self, word: TermId) -> TermId {
         self.fx.call(self.nat_of, &[word])
     }
 
     /// `Lt(nat(word), len)`: the bound of an index that runs.
-    fn below(&mut self, word: TermId, len: TermId) -> TermId {
+    pub(crate) fn below(&mut self, word: TermId, len: TermId) -> TermId {
         let counted = self.count(word);
         self.fx.lt_of(counted, len)
     }
 
     /// `Not(fact)`.
-    fn not_of(&mut self, fact: TermId) -> TermId {
+    pub(crate) fn not_of(&mut self, fact: TermId) -> TermId {
         self.fx.call(self.not, &[fact])
     }
 
     /// The `unit` value of `Unit`.
-    fn unit_value(&mut self) -> TermId {
+    pub(crate) fn unit_value(&mut self) -> TermId {
         self.fx.ctor(self.fx.unit)
     }
 
     /// The name `name = function (params) -> result { body }`, run or erased
     /// as `erased` says.
-    fn func(
+    pub(crate) fn func(
         &mut self,
         name: &str,
         params: &[Binder],
@@ -173,7 +173,7 @@ impl Mem {
     }
 
     /// The case, with the answers of a checker that is right about it.
-    fn case(self, global: GlobalId) -> Case {
+    pub(crate) fn case(self, global: GlobalId) -> Case {
         let info = self.fx.info();
         self.fx.case(info, global)
     }
@@ -182,7 +182,7 @@ impl Mem {
 /// A refusal in the case's global for `why`, wherever the kernel stands: a
 /// mismatch of the type of a function, or a binder that is never used, is
 /// found at the function and not at a term inside it.
-trait RefusedIn {
+pub(crate) trait RefusedIn {
     fn refused_in(&self, why: Why);
 
     /// The terms are typed, and the rule of lends is the only one broken: a
@@ -1679,21 +1679,27 @@ fn a_write_of_one_word_into_a_cell_of_one_word_and_an_erased_field_passes() {
 
 // ---- twins under an index ------------------------------------------------------------------
 
-/// `f = function (buf: 0 Ptr(Array(Ptr(u64), 4)), contents: 0
-/// List(Content(Ptr(u64))), i: 0 u64, j: 0 u64, ib: 0 Lt(nat(i), 4), jb: 0
-/// Lt(nat(j), 4)[, apart: 0 Not(Eq(Nat, nat(i), nat(j)))]) -> Unit`, whose body makes a twin of
-/// `buf.deref[i].deref` and one of `buf.deref[j]`, in that order or the
-/// other. `contents` is the twin of `buf.deref`.
+/// `f = function (buf: 0 Ptr(Array(P, 4)), contents: 0 List(Content(P)), i:
+/// 0 u64, j: 0 u64, ib: 0 Lt(nat(i), 4), jb: 0 Lt(nat(j), 4)[, apart: 0
+/// Not(Eq(Nat, nat(i), nat(j)))]) -> Unit` with `P = (a: u64, b: u64)`,
+/// whose body makes a twin of `buf.deref[i].a` and one of `buf.deref[j]`, in
+/// that order or the other. `contents` is the twin of `buf.deref`. Both
+/// twins forget a copyable content, so each is `.Uninit`.
 fn twin_under_an_index(deep_first: bool, with_proof: bool) -> Case {
     let mut m = Mem::new();
-    let word = m.word();
-    let element = m.fx.ptr_of(word);
+    let pair = |m: &mut Mem| {
+        let word = m.word();
+        let a = m.fx.many("a", word);
+        let word = m.word();
+        let b = m.fx.many("b", word);
+        m.fx.b.tuple_ty(&[a, b])
+    };
+    let element = pair(&mut m);
     let len = m.fx.lit(4);
     let array = m.fx.b.array(element, len);
     let held = m.fx.ptr_of(array);
     let buf = m.fx.erased("buf", held);
-    let word = m.word();
-    let element = m.fx.ptr_of(word);
+    let element = pair(&mut m);
     let one_cell = m.content_of(element);
     let list_ty = m.list_of(one_cell);
     let pointer = m.fx.b.cell(0);
@@ -1722,7 +1728,7 @@ fn twin_under_an_index(deep_first: bool, with_proof: bool) -> Case {
         params.push(m.fx.erased("apart", apart));
     }
     let depth = u32::try_from(params.len()).unwrap_or(0);
-    // `buf.deref[i].deref` when `deep`, else `buf.deref[j]`, read under
+    // `buf.deref[i].a` when `deep`, else `buf.deref[j]`, read under
     // `under` binders.
     let key_of = |m: &mut Mem, deep: bool, under: u32| {
         let buf_here = m.fx.b.cell(under - 1);
@@ -1733,18 +1739,20 @@ fn twin_under_an_index(deep_first: bool, with_proof: bool) -> Case {
             m.fx.var(under - 4)
         };
         let cell = m.fx.b.index_place(array_here, at);
-        let cell = if deep { m.fx.b.val_place(cell) } else { cell };
+        let cell = if deep {
+            m.fx.b.proj_place(cell, 0, "a")
+        } else {
+            cell
+        };
         match m.fx.b.store.place(cell) {
             Some(cell) => cell,
             None => panic!("the place is in the store"),
         }
     };
     let content_for = |m: &mut Mem, deep: bool| {
-        let word = m.word();
-        let element = if deep { word } else { m.fx.ptr_of(word) };
+        let element = if deep { m.word() } else { pair(m) };
         let ty = m.content_of(element);
-        let word = m.word();
-        let element = if deep { word } else { m.fx.ptr_of(word) };
+        let element = if deep { m.word() } else { pair(m) };
         (ty, m.uninit_of(element))
     };
     let key_first = key_of(&mut m, deep_first, depth);
@@ -1814,7 +1822,7 @@ fn a_twin_of_a_pointee_passes() {
 // ---- the time of a read ------------------------------------------------------------------
 
 /// `refl(ty, v)`: the proof of `Eq(ty, v, v)`.
-fn refl_of(m: &mut Mem, ty: TermId, v: TermId) -> TermId {
+pub(crate) fn refl_of(m: &mut Mem, ty: TermId, v: TermId) -> TermId {
     let Some(eq) = m.fx.b.signature.builtins().eq else {
         panic!("the world has Eq");
     };
@@ -1830,7 +1838,7 @@ fn refl_of(m: &mut Mem, ty: TermId, v: TermId) -> TermId {
 }
 
 /// The place `ix.deref`, as a twin keys it.
-fn deref_key(m: &mut Mem, ix: u32) -> Place {
+pub(crate) fn deref_key(m: &mut Mem, ix: u32) -> Place {
     let pointer = m.fx.b.cell(ix);
     let key = m.fx.b.val_place(pointer);
     match m.fx.b.store.place(key) {
@@ -1846,7 +1854,23 @@ fn unknown_content(m: &mut Mem) -> GlobalId {
     m.fx.declare("unk", content, None, GlobalKind::Extern, false)
 }
 
-/// `f = function (p: Ptr(u64), t1: 0 Content(u64)) -> Ptr(u64)` with `t1`
+/// `full: 0 Eq(Content(u64), t1, .Init(0))` with `t1` the variable `ix`:
+/// the fact that the twin holds a word, so a read of its cell is lawful.
+fn full_twin(m: &mut Mem, ix: u32) -> Binder {
+    let Some(init) = m.fx.b.signature.builtins().init else {
+        panic!("the world has .Init");
+    };
+    let word = m.word();
+    let content = m.content_of(word);
+    let twin = m.fx.var(ix);
+    let (word, zero) = (m.word(), m.fx.u64_lit(0));
+    let held = m.fx.ctor_app(init, &[word, zero]);
+    let fact = m.fx.eq_of(content, twin, held);
+    m.fx.erased("full", fact)
+}
+
+/// `f = function (p: Ptr(u64), t1: 0 Content(u64), full: 0 Eq(t1,
+/// .Init(0))) -> Ptr(u64)` with `t1`
 /// the twin of `p.deref`: `a = read p.deref`, then, when `written`, a new
 /// twin of `p.deref` bound to a content nothing is known of, then
 /// `b = read p.deref` and `z: 0 Eq(u64, a, b) = refl(a)`.
@@ -1860,11 +1884,12 @@ fn two_reads(written: bool) -> Case {
     let content = m.content_of(word);
     let key = deref_key(&mut m, 0);
     let t1 = m.fx.b.twin("t1", content, key);
+    let full = full_twin(&mut m, 0);
     // What is bound between `a` and `b`: the new twin when written.
     let after = u32::from(written);
-    // Under `[p, t1, a, (t2), b, z]`.
-    let back = m.fx.var(after + 4);
-    // Under `[p, t1, a, (t2), b]`.
+    // Under `[p, t1, full, a, (t2), b, z]`.
+    let back = m.fx.var(after + 5);
+    // Under `[p, t1, full, a, (t2), b]`.
     let word = m.word();
     let (a, b) = (m.fx.var(after + 1), m.fx.var(0));
     let z_ty = m.fx.eq_of(word, a, b);
@@ -1873,24 +1898,24 @@ fn two_reads(written: bool) -> Case {
     let proof = refl_of(&mut m, word, a);
     let proof = m.fx.here(proof);
     let body = m.fx.binding("z", Written::Ghost, z_ty, proof, back);
-    // Under `[p, t1, a, (t2)]`.
-    let pointer = m.fx.b.cell(after + 2);
+    // Under `[p, t1, full, a, (t2)]`.
+    let pointer = m.fx.b.cell(after + 3);
     let place = m.fx.b.val_place(pointer);
     let read = m.fx.b.read(place);
     let read = m.fx.here(read);
     let word = m.word();
     let mut body = m.fx.binding("b", Written::None, word, read, body);
     if written {
-        // Under `[p, t1, a]`.
-        let key = deref_key(&mut m, 2);
+        // Under `[p, t1, full, a]`.
+        let key = deref_key(&mut m, 3);
         let word = m.word();
         let content = m.content_of(word);
         let unknown = m.fx.b.global(unk);
         body = m.fx.b.twin_let(key, content, unknown, body);
         body = m.fx.here(body);
     }
-    // Under `[p, t1]`.
-    let pointer = m.fx.b.cell(1);
+    // Under `[p, t1, full]`.
+    let pointer = m.fx.b.cell(2);
     let place = m.fx.b.val_place(pointer);
     let read = m.fx.b.read(place);
     let read = m.fx.here(read);
@@ -1898,7 +1923,7 @@ fn two_reads(written: bool) -> Case {
     let body = m.fx.binding("a", Written::None, word, read, body);
     let word = m.word();
     let result = m.fx.ptr_of(word);
-    let f = m.func("f", &[p, t1], result, body, false);
+    let f = m.func("f", &[p, t1, full], result, body, false);
     m.case(f)
 }
 
@@ -1913,7 +1938,8 @@ fn two_reads_of_a_cell_under_one_twin_are_one_value() {
 }
 
 /// `f = function (p: Ptr(u64), t1: 0 Content(u64), h: 0 Eq(u64, read
-/// p.deref, 0)) -> Ptr(u64)` with `t1` the twin of `p.deref`: when
+/// p.deref, 0), full: 0 Eq(t1, .Init(0))) -> Ptr(u64)` with `t1` the twin
+/// of `p.deref`: when
 /// `written`, a new twin of `p.deref` bound to a content nothing is known
 /// of, then `b = read p.deref` and `z: 0 Eq(u64, b, 0) = h`.
 fn fact_of_a_read(written: bool) -> Case {
@@ -1934,26 +1960,27 @@ fn fact_of_a_read(written: bool) -> Case {
     let zero = m.fx.u64_lit(0);
     let h_ty = m.fx.eq_of(word, read, zero);
     let h = m.fx.erased("h", h_ty);
+    let full = full_twin(&mut m, 1);
     let after = u32::from(written);
-    // Under `[p, t1, h, (t2), b, z]`.
-    let back = m.fx.var(after + 4);
-    // Under `[p, t1, h, (t2), b]`.
+    // Under `[p, t1, h, full, (t2), b, z]`.
+    let back = m.fx.var(after + 5);
+    // Under `[p, t1, h, full, (t2), b]`.
     let word = m.word();
     let (b, zero) = (m.fx.var(0), m.fx.u64_lit(0));
     let z_ty = m.fx.eq_of(word, b, zero);
-    let proof = m.fx.var(after + 1);
+    let proof = m.fx.var(after + 2);
     let proof = m.fx.here(proof);
     let body = m.fx.binding("z", Written::Ghost, z_ty, proof, back);
-    // Under `[p, t1, h, (t2)]`.
-    let pointer = m.fx.b.cell(after + 2);
+    // Under `[p, t1, h, full, (t2)]`.
+    let pointer = m.fx.b.cell(after + 3);
     let place = m.fx.b.val_place(pointer);
     let read = m.fx.b.read(place);
     let read = m.fx.here(read);
     let word = m.word();
     let mut body = m.fx.binding("b", Written::None, word, read, body);
     if written {
-        // Under `[p, t1, h]`.
-        let key = deref_key(&mut m, 2);
+        // Under `[p, t1, h, full]`.
+        let key = deref_key(&mut m, 3);
         let word = m.word();
         let content = m.content_of(word);
         let unknown = m.fx.b.global(unk);
@@ -1962,7 +1989,7 @@ fn fact_of_a_read(written: bool) -> Case {
     }
     let word = m.word();
     let result = m.fx.ptr_of(word);
-    let f = m.func("f", &[p, t1, h], result, body, false);
+    let f = m.func("f", &[p, t1, h, full], result, body, false);
     m.case(f)
 }
 
@@ -2153,8 +2180,9 @@ fn a_write_of_a_word_over_a_field_of_class_zero_is_refused() {
 // ---- a pointer into static memory -------------------------------------------------------
 
 /// `f = function (p: Ptr(u64, <static or heap>)) -> Ptr(u64, ..)`, with a
-/// `Ptr` that names its region: a twin of `p.deref` bound to `.Init(5)`,
-/// `a = read p.deref` and `z: 0 Eq(u64, a, 5) = refl(5)`.
+/// `Ptr` that names its region: `write p.deref = 5`, the twin of `p.deref`
+/// bound to `.Init(5)` after it, `a = read p.deref` and `z: 0 Eq(u64, a, 5)
+/// = refl(5)`.
 fn twin_through_a_pointer(is_static: bool) -> Case {
     let mut m = Mem::new();
     let Some(init) = m.fx.b.signature.builtins().init else {
@@ -2193,9 +2221,9 @@ fn twin_through_a_pointer(is_static: bool) -> Case {
     };
     let held = pointer_ty(&mut m);
     let p = m.fx.many("p", held);
-    // Under `[p, t, a, z]`.
-    let back = m.fx.var(3);
-    // Under `[p, t, a]`.
+    // Under `[p, _w, t, a, z]`.
+    let back = m.fx.var(4);
+    // Under `[p, _w, t, a]`.
     let word = m.word();
     let (a, five) = (m.fx.var(0), m.fx.u64_lit(5));
     let z_ty = m.fx.eq_of(word, a, five);
@@ -2204,15 +2232,15 @@ fn twin_through_a_pointer(is_static: bool) -> Case {
     let proof = refl_of(&mut m, word, five);
     let proof = m.fx.here(proof);
     let body = m.fx.binding("z", Written::Ghost, z_ty, proof, back);
-    // Under `[p, t]`.
-    let pointer = m.fx.b.cell(1);
+    // Under `[p, _w, t]`.
+    let pointer = m.fx.b.cell(2);
     let place = m.fx.b.val_place(pointer);
     let read = m.fx.b.read(place);
     let read = m.fx.here(read);
     let word = m.word();
     let body = m.fx.binding("a", Written::None, word, read, body);
-    // Under `[p]`.
-    let key = deref_key(&mut m, 0);
+    // Under `[p, _w]`.
+    let key = deref_key(&mut m, 1);
     let word = m.word();
     let content = m.content_of(word);
     let word = m.word();
@@ -2220,6 +2248,14 @@ fn twin_through_a_pointer(is_static: bool) -> Case {
     let full = m.fx.ctor_app(init, &[word, five]);
     let body = m.fx.b.twin_let(key, content, full, body);
     let body = m.fx.here(body);
+    // Under `[p]`: the write the twin follows.
+    let pointer = m.fx.b.cell(0);
+    let pointee = m.fx.b.val_place(pointer);
+    let five = m.fx.u64_lit(5);
+    let write = m.fx.b.write(pointee, five);
+    let write = m.fx.here(write);
+    let unit = m.unit();
+    let body = m.fx.binding("_w", Written::None, unit, write, body);
     let result = pointer_ty(&mut m);
     let f = m.func("f", &[p], result, body, false);
     m.case(f)
