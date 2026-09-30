@@ -38,7 +38,7 @@ be cut from an older commit).
    this machine (4 cores, 15 GB): run every cargo command with
    `export CARGO_BUILD_JOBS=2` in the same shell command. Keep output
    short: cargo with `-q`, test runs through `tail` or `grep`, files read
-   by ranges. Your budget is about 250k tokens, a hard limit.
+   by ranges.
 6. Do not report what `plan.md` section 7 already lists as owed, unless
    you find it is worse than the row says.
 7. If you launch an agent to build, write or fix, launch it on the

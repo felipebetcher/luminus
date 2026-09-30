@@ -68,13 +68,11 @@ brief says `git merge --ff-only main`, merge that branch instead.
     model Opus and give it these rules; the model Sonnet is for
     reviewers and for helpers that search or explore. Tell any agent you
     launch this rule too.
-15. Your budget is about 350k tokens, and it is a hard limit: the WP is
-    sized for about 250k. Keep output short: cargo with `-q`, test runs
-    piped through `tail -30` or a `grep` for `FAILED|panicked|error`,
-    files read by ranges. Past two thirds of the budget, finish the item
-    you are on and stop as below. If you see you will not finish inside
-    it, stop at a point where the tree compiles and tests pass, stage, and
-    report what is done and what is left, so that a fresh agent continues.
+15. Keep output short: cargo with `-q`, test runs piped through
+    `tail -30` or a `grep` for `FAILED|panicked|error`, files read by
+    ranges. Finish the WP. If you cannot, stop at a point where the tree
+    compiles and tests pass, stage, and report what is done and what is
+    left, so that a fresh agent continues.
 
 Your report is your final message. It must end with the absolute path of
 your worktree and the output of `git status --short` in it.

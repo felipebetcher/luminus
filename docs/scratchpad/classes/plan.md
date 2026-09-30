@@ -58,6 +58,17 @@ orchestrator takes a finished worktree onto `main` with
 `briefs/take.sh <worktree>`, runs `compiler/check.sh`, commits, and
 pushes after every commit.
 
+**Execution from the owner's decision of session 3 (after 52 lanes):**
+WPs are sized by the orchestrator at about 350k tokens, an estimate
+only; no brief and no launch prompt names a budget. Reviews are few:
+one Sonnet review at the end of a larger phase (lends in the
+elaborator; the content discipline; the backend's memory; the library),
+not one per WP. Fixes are grouped after such a phase, not made WP by WP.
+The core is fixed first; the kernel follows in one parity round per
+phase, not a mirror WP per finding. The critical path goes first
+(lends in the elaborator, ME1a2), and what blocks nothing waits
+(LUS4011, known false refusals).
+
 Every implementer also gets these rules, word for word:
 
 11. The names of the language and the code in this round: a "class" is
