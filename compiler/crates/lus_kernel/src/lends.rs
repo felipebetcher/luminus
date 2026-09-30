@@ -24,6 +24,7 @@ use std::rc::Rc;
 use lus_core::ids::{Class, FixId, GlobalId, Ix, Lvl, MatchId, Origin, PlaceId, TermId, TypeConId};
 use lus_core::term::{BranchData, FixKind, LendKind, PiClass, Place, Range, Term, Written};
 
+use crate::conv::conv;
 use crate::eval::{binder_type, binders, enter, eval, eval_place, fresh, leave, whnf};
 use crate::typing::{Closedness, Context, Local, binding_scale, type_of};
 use crate::value::{
@@ -54,6 +55,7 @@ fn check_body(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
     let mut walk = Walk {
         kernel,
         wholes: BTreeMap::new(),
+        callers: Vec::new(),
     };
     walk.go(&Scope::default(), body, &Live::default(), Lvl(0), true)
         .map(|_| ())
@@ -254,9 +256,9 @@ struct Collector<'s> {
     scope: &'s Scope,
     depth: u32,
     out: Vec<Cite>,
-    /// The type formers whose fields are being read, so that a type that
-    /// holds itself is opened once on a path.
-    opened: Vec<TypeConId>,
+    /// The type formers whose fields are being read, each with its
+    /// arguments, so that a type that holds itself is opened once on a path.
+    opened: Vec<(TypeConId, Vec<Value>)>,
     /// The levels that stand for the parameters and fields of a type former
     /// being read, which name no local of the scope.
     hidden: Vec<(u32, u32)>,
@@ -423,7 +425,12 @@ impl Collector<'_> {
         at: Option<&PlaceValue>,
         budget: &mut u32,
     ) -> Result<(), Refusal> {
-        if self.opened.contains(&id) {
+        // The same type former at the same arguments holds itself, and it
+        // cites what its opening further out cites. At other arguments it is
+        // another type, whose fields may hold other lends (`lang.md` 2.10, "A
+        // type that holds a lend").
+        let depth = Lvl(self.depth);
+        if met_again(kernel, depth, &self.opened, id, args)? {
             return Ok(());
         }
         let store = kernel.store;
@@ -434,7 +441,7 @@ impl Collector<'_> {
         let count = store.telescope_len(decl.params) as usize;
         let params: Vec<Value> = args.iter().take(count).cloned().collect();
         let env = self.scope.cx.env().clone();
-        self.opened.push(id);
+        self.opened.push((id, args.to_vec()));
         for &ctor in &decl.ctors {
             let Some(list) = signature.ctor(ctor).and_then(|c| store.telescope(c.fields)) else {
                 return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
@@ -694,6 +701,41 @@ fn placed(mut refusal: Refusal, at: Origin) -> Refusal {
     refusal
 }
 
+/// True when the type former `id` at `args` is already open on the path
+/// `opened`: the same former at arguments that convert. The arguments are
+/// compared under a depth past every variable the walk makes up, and the
+/// equalities of universe levels the comparison finds are dropped, since
+/// they only ask whether the two are one type and bind nothing.
+fn met_again(
+    kernel: &mut Kernel,
+    depth: Lvl,
+    opened: &[(TypeConId, Vec<Value>)],
+    id: TypeConId,
+    args: &[Value],
+) -> Result<bool, Refusal> {
+    let depth = Lvl(depth.0.saturating_add(1 << 24));
+    for (known, known_args) in opened {
+        if *known != id || known_args.len() != args.len() {
+            continue;
+        }
+        let mark = kernel.cache.levels.len();
+        kernel.cache.conv_nesting = kernel.cache.conv_nesting.saturating_add(1);
+        let mut same = Ok(true);
+        for (one, other) in known_args.iter().zip(args) {
+            same = conv(kernel, depth, one, other);
+            if !matches!(same, Ok(true)) {
+                break;
+            }
+        }
+        kernel.cache.conv_nesting = kernel.cache.conv_nesting.saturating_sub(1);
+        kernel.cache.levels.truncate(mark);
+        if same? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// True when a cell is a local of the block that starts at level `base`: it
 /// is rooted at a variable of that level or a later one, and no pointer is
 /// followed on the way, since what a pointer points to lives in the heap.
@@ -739,6 +781,10 @@ struct Walk<'k, 'a> {
     /// How many times each writer in scope is used whole on the path the
     /// walk has come along, which is the rest of the body.
     wholes: BTreeMap<Lvl, u32>,
+    /// The cells the `Mut` parameters of the function the walk stands in
+    /// lend: they are the caller's, so the body neither frees nor stores
+    /// them (`lang.md` 4.6, "The body").
+    callers: Vec<PlaceValue>,
 }
 
 impl<'k, 'a> Walk<'k, 'a> {
@@ -1209,6 +1255,13 @@ impl<'k, 'a> Walk<'k, 'a> {
         let mut freed = Vec::new();
         self.freed(scope, place, ty, &mut Vec::new(), &mut freed, at)?;
         for behind in freed {
+            // A move gives the allocation away, to be freed or stored, and
+            // the cell of a `Mut` parameter stays the caller's.
+            for caller in self.callers.clone() {
+                if self.overlap(scope, &caller, &behind)? {
+                    return Err(self.refuse(at, Why::LendCaller));
+                }
+            }
             self.access(
                 scope,
                 live,
@@ -1228,13 +1281,14 @@ impl<'k, 'a> Walk<'k, 'a> {
     /// those of the fields of a record, of every constructor of a type, and
     /// of any element of an array. A type
     /// that holds itself by value has no size and so no cell to name a field
-    /// of (`lang.md` 3.3), so it is not opened twice on one path.
+    /// of (`lang.md` 3.3), so it is not opened twice at the same arguments on
+    /// one path.
     fn freed(
         &mut self,
         scope: &Scope,
         place: PlaceValue,
         ty: &Value,
-        path: &mut Vec<lus_core::ids::TypeConId>,
+        path: &mut Vec<(TypeConId, Vec<Value>)>,
         out: &mut Vec<PlaceValue>,
         at: Origin,
     ) -> Result<(), Refusal> {
@@ -1273,7 +1327,9 @@ impl<'k, 'a> Walk<'k, 'a> {
                 }
             }
             ValueKind::TypeCon(id, args) => {
-                if path.contains(id) {
+                // At other arguments the type former is another type, whose
+                // fields may hold other pointers.
+                if met_again(self.kernel, scope.depth(), path, *id, args)? {
                     return Ok(());
                 }
                 let Some(decl) = signature.type_con(*id) else {
@@ -1281,7 +1337,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                 };
                 let count = store.telescope_len(decl.params) as usize;
                 let params: Vec<Value> = args.iter().take(count).cloned().collect();
-                path.push(*id);
+                path.push((*id, args.to_vec()));
                 for &ctor in &decl.ctors {
                     let Some(fields) = signature.ctor(ctor).and_then(|c| store.telescope(c.fields))
                     else {
@@ -1926,10 +1982,23 @@ impl<'k, 'a> Walk<'k, 'a> {
         if let Some(id) = fix {
             inner = self.push_self(&inner, scope, id, at)?;
         }
-        // The body of a function runs on a path of its own.
+        let mut callers = Vec::new();
+        for number in base.0..inner.depth().0 {
+            let Some(local) = inner.cx.at_level(Lvl(number)) else {
+                return Err(self.refuse(at, Why::Malformed));
+            };
+            let ty = local.ty.clone();
+            if let ValueKind::Mut(_, place) = whnf(self.kernel, &ty)?.kind() {
+                callers.push(place.clone());
+            }
+        }
+        // The body of a function runs on a path of its own, and a function
+        // captures no lend, so only its own parameters are the caller's.
         let outer = std::mem::take(&mut self.wholes);
+        let outer_callers = std::mem::replace(&mut self.callers, callers);
         let done = self.go(&inner, body, &Live::default(), base, check);
         self.wholes = outer;
+        self.callers = outer_callers;
         done.map(|_| ())
     }
 

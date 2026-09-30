@@ -2477,3 +2477,271 @@ fn a_read_through_a_writer_while_a_writer_lent_on_from_it_lives_is_refused() {
 fn a_chain_of_writers_lent_on_used_in_turn_passes() {
     writer_lent_on_twice(false).accepted();
 }
+
+/// `Wrap = type (T: <sort>) { Wrap(v: T) }`, with the class of its sort.
+fn wrap(m: &mut Lw, class: SortClass) -> TypeConId {
+    let sort = m.fx.b.sort_of(class);
+    let t = m.fx.erased("T", sort);
+    let written = match class {
+        SortClass::One => Class::One,
+        _ => Class::Many,
+    };
+    let wrap = m.fx.b.declare_type_of("Wrap", &[t], &[], Some(written));
+    let held = m.fx.var(0);
+    let v = m.fx.many("v", held);
+    let _ = m.fx.b.declare_ctor(wrap, "Wrap", &[v], &[]);
+    wrap
+}
+
+/// `f = function (c: 0 Place, d: 0 Place, w: Mut(u64, c), s: Wrap^depth(Ref(u64,
+/// <c or d>))) -> Wrap^depth(Ref(u64, <c or d>)) { _ = write w.deref = 1; s }`:
+/// the reader inside the wraps is alive at the write.
+fn write_under_wrapped_reader(depth: u32, same: bool) -> Case {
+    let mut m = Lw::new();
+    let wrap = wrap(&mut m, SortClass::Many);
+    // The type of `s`, with `lent` the de Bruijn index of the place it reads.
+    let wrapped = |m: &mut Lw, lent: u32| {
+        let word = m.word();
+        let place = m.fx.b.abstract_place(lent);
+        let mut ty = m.fx.b.ref_ty(word, place);
+        for _ in 0..depth {
+            ty = m.fx.type_app(wrap, &[ty]);
+        }
+        ty
+    };
+    let place = m.place_ty();
+    let c = m.fx.erased("c", place);
+    let place = m.place_ty();
+    let d = m.fx.erased("d", place);
+    let (word, at_c) = (m.word(), m.fx.b.abstract_place(1));
+    let writer = m.fx.b.mut_ty(word, at_c);
+    let w = m.fx.many("w", writer);
+    let read = if same { 2 } else { 1 };
+    let held = wrapped(&mut m, read);
+    let s = m.fx.many("s", held);
+    let mut blk = Blk::new(&["c", "d", "w", "s"]);
+    let one = m.fx.u64_lit(1);
+    blk.at_fault(true);
+    m.write_to(&mut blk, Cell::Deref("w"), one);
+    blk.at_fault(false);
+    let tail = blk.var(&mut m, "s");
+    let body = blk.finish(&mut m, tail);
+    let result = wrapped(&mut m, read + 1);
+    let f = m.func("f", &[c, d, w, s], result, body);
+    m.case(f)
+}
+
+#[test]
+fn a_write_under_a_reader_held_bare_is_refused() {
+    write_under_wrapped_reader(0, true).refused(Why::LendWrite);
+}
+
+#[test]
+fn a_write_beside_a_reader_of_another_cell_held_bare_passes() {
+    write_under_wrapped_reader(0, false).accepted();
+}
+
+#[test]
+fn a_write_under_a_reader_held_in_a_type_former_is_refused() {
+    write_under_wrapped_reader(1, true).refused(Why::LendWrite);
+}
+
+#[test]
+fn a_write_beside_a_reader_of_another_cell_in_a_type_former_passes() {
+    write_under_wrapped_reader(1, false).accepted();
+}
+
+#[test]
+fn a_write_under_a_reader_in_a_type_former_nested_in_itself_is_refused() {
+    write_under_wrapped_reader(2, true).refused(Why::LendWrite);
+}
+
+#[test]
+fn a_write_beside_a_reader_of_another_cell_nested_in_itself_passes() {
+    write_under_wrapped_reader(2, false).accepted();
+}
+
+/// `Chain = 1 type (T: * Type) { End; Link(v: T, next: Ptr(Chain(T))) }`: a
+/// type that holds itself behind a pointer.
+fn chain(m: &mut Lw) -> TypeConId {
+    let sort = m.fx.b.sort_of(SortClass::Many);
+    let t = m.fx.erased("T", sort);
+    let chain = m.fx.b.declare_type_of("Chain", &[t], &[], Some(Class::One));
+    let _ = m.fx.b.declare_ctor(chain, "End", &[], &[]);
+    let held = m.fx.var(0);
+    let v = m.fx.many("v", held);
+    let elem = m.fx.var(1);
+    let itself = m.fx.type_app(chain, &[elem]);
+    let next_ty = m.fx.ptr_of(itself);
+    let next = m.fx.many("next", next_ty);
+    let _ = m.fx.b.declare_ctor(chain, "Link", &[v, next], &[]);
+    chain
+}
+
+/// `f = function (c: 0 Place, d: 0 Place, w: Mut(u64, c), s: Chain(Ref(u64,
+/// <c or d>))) -> Chain(Ref(u64, <c or d>)) { _ = write w.deref = 1; s }`.
+fn write_under_chained_reader(same: bool) -> Case {
+    let mut m = Lw::new();
+    let chain = chain(&mut m);
+    let chained = |m: &mut Lw, lent: u32| {
+        let word = m.word();
+        let place = m.fx.b.abstract_place(lent);
+        let reader = m.fx.b.ref_ty(word, place);
+        m.fx.type_app(chain, &[reader])
+    };
+    let place = m.place_ty();
+    let c = m.fx.erased("c", place);
+    let place = m.place_ty();
+    let d = m.fx.erased("d", place);
+    let (word, at_c) = (m.word(), m.fx.b.abstract_place(1));
+    let writer = m.fx.b.mut_ty(word, at_c);
+    let w = m.fx.many("w", writer);
+    let read = if same { 2 } else { 1 };
+    let held = chained(&mut m, read);
+    let s = m.fx.many("s", held);
+    let mut blk = Blk::new(&["c", "d", "w", "s"]);
+    let one = m.fx.u64_lit(1);
+    blk.at_fault(true);
+    m.write_to(&mut blk, Cell::Deref("w"), one);
+    blk.at_fault(false);
+    let tail = blk.var(&mut m, "s");
+    let body = blk.finish(&mut m, tail);
+    let result = chained(&mut m, read + 1);
+    let f = m.func("f", &[c, d, w, s], result, body);
+    m.case(f)
+}
+
+#[test]
+fn a_write_under_a_reader_in_a_type_that_holds_itself_is_refused() {
+    write_under_chained_reader(true).refused(Why::LendWrite);
+}
+
+#[test]
+fn a_write_beside_a_reader_in_a_type_that_holds_itself_passes() {
+    write_under_chained_reader(false).accepted();
+}
+
+/// `f = function (s: Wrap^depth(Ptr(u64)), r: Ref(u64, s.v^depth.deref)) -> u64
+/// { _ = consume(s); <r.deref or 0> }`: the move of `s` gives away the
+/// allocation `r` reads, however deep the pointer is held.
+fn free_under_wrapped_reader(depth: u32, read_after: bool) -> Case {
+    let mut m = Lw::new();
+    let wrap = wrap(&mut m, SortClass::One);
+    let wrapped = |m: &mut Lw| {
+        let word = m.word();
+        let mut ty = m.fx.ptr_of(word);
+        for _ in 0..depth {
+            ty = m.fx.type_app(wrap, &[ty]);
+        }
+        ty
+    };
+    let taken = wrapped(&mut m);
+    let arg = m.fx.many("b", taken);
+    let unit = m.unit();
+    let consume = m.extern_fn("consume", &[arg], unit);
+    let held = wrapped(&mut m);
+    let s = m.fx.many("s", held);
+    let mut place = m.fx.b.cell(0);
+    for _ in 0..depth {
+        place = m.fx.b.proj_place(place, 0, "v");
+    }
+    let place = m.fx.b.val_place(place);
+    let word = m.word();
+    let reader = m.fx.b.ref_ty(word, place);
+    let r = m.fx.many("r", reader);
+    let mut blk = Blk::new(&["s", "r"]);
+    blk.at_fault(true);
+    let given = blk.var(&mut m, "s");
+    let given = m.fx.here(given);
+    let call = m.fx.call(consume, &[given]);
+    blk.at_fault(false);
+    let unit = m.unit();
+    blk.bind("_", Written::None, unit, call);
+    let tail = if read_after {
+        let word = m.word();
+        m.read_into(&mut blk, "x", word, Cell::Deref("r"));
+        blk.var(&mut m, "x")
+    } else {
+        m.fx.u64_lit(0)
+    };
+    let body = blk.finish(&mut m, tail);
+    let result = m.word();
+    let f = m.func("f", &[s, r], result, body);
+    m.case(f)
+}
+
+#[test]
+fn giving_away_a_pointer_in_a_type_former_nested_in_itself_under_a_reader_is_refused() {
+    free_under_wrapped_reader(2, true).refused(Why::LendFree);
+}
+
+#[test]
+fn giving_away_a_pointer_in_a_type_former_under_a_dead_reader_passes() {
+    free_under_wrapped_reader(2, false).accepted();
+}
+
+#[test]
+fn giving_away_a_pointer_held_bare_under_a_reader_is_refused() {
+    free_under_wrapped_reader(0, true).refused(Why::LendFree);
+}
+
+/// `f = function (c: 0 Place, p: Ptr(u64), w: Mut(u64, <p.deref or c>)) ->
+/// <Unit or Ptr(u64)> { <consume(p) or p> }`: the move of `p` frees or stores
+/// its allocation, which is the caller's when `w` lends it, even with `w`
+/// never used again.
+fn callers_cell_given_away(same: bool, returned: bool) -> Case {
+    let mut m = Lw::new();
+    let word = m.word();
+    let taken = m.fx.ptr_of(word);
+    let arg = m.fx.many("b", taken);
+    let unit = m.unit();
+    let consume = m.extern_fn("consume", &[arg], unit);
+    let place = m.place_ty();
+    let c = m.fx.erased("c", place);
+    let word = m.word();
+    let ptr = m.fx.ptr_of(word);
+    let p = m.fx.many("p", ptr);
+    let lent = if same {
+        let base = m.fx.b.cell(0);
+        m.fx.b.val_place(base)
+    } else {
+        m.fx.b.abstract_place(1)
+    };
+    let word = m.word();
+    let writer = m.fx.b.mut_ty(word, lent);
+    let w = m.fx.many("w", writer);
+    let mut blk = Blk::new(&["c", "p", "w"]);
+    blk.at_fault(true);
+    let given = blk.var(&mut m, "p");
+    let given = m.fx.here(given);
+    let (tail, result) = if returned {
+        let word = m.word();
+        (given, m.fx.ptr_of(word))
+    } else {
+        (m.fx.call(consume, &[given]), m.unit())
+    };
+    blk.at_fault(false);
+    let body = blk.finish(&mut m, tail);
+    let f = m.func("f", &[c, p, w], result, body);
+    m.case(f)
+}
+
+#[test]
+fn freeing_the_cell_of_a_writer_parameter_is_refused() {
+    callers_cell_given_away(true, false).refused(Why::LendCaller);
+}
+
+#[test]
+fn freeing_another_cell_than_that_of_a_writer_parameter_passes() {
+    callers_cell_given_away(false, false).accepted();
+}
+
+#[test]
+fn storing_the_cell_of_a_writer_parameter_is_refused() {
+    callers_cell_given_away(true, true).refused(Why::LendCaller);
+}
+
+#[test]
+fn storing_another_cell_than_that_of_a_writer_parameter_passes() {
+    callers_cell_given_away(false, true).accepted();
+}

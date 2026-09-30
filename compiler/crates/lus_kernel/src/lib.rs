@@ -168,6 +168,9 @@ pub enum Why {
     /// A writer is used whole, stored, returned or passed on, more than once
     /// on a path (`lang.md` 4.6, "The types").
     LendUnique,
+    /// The cell a `Mut` parameter lends is freed or stored by the body: it is
+    /// the caller's (`lang.md` 4.6, "The body").
+    LendCaller,
 }
 
 impl fmt::Display for Why {
@@ -208,6 +211,7 @@ impl fmt::Display for Why {
             Why::LendScope => "a lend of a local outlives it",
             Why::LendReader => "a cell is written or moved out of through a reader",
             Why::LendUnique => "a writer is used whole more than once",
+            Why::LendCaller => "the caller's cell of a writer parameter is freed or stored",
         };
         out.write_str(text)
     }
@@ -622,6 +626,7 @@ mod tests {
             Why::LendScope,
             Why::LendReader,
             Why::LendUnique,
+            Why::LendCaller,
         ];
         let mut counted = 0;
         for why in &all {
@@ -658,10 +663,11 @@ mod tests {
                 | Why::LendAlias
                 | Why::LendScope
                 | Why::LendReader
-                | Why::LendUnique => 1,
+                | Why::LendUnique
+                | Why::LendCaller => 1,
             };
         }
-        assert_eq!(counted, 33);
+        assert_eq!(counted, 34);
         all
     }
 
