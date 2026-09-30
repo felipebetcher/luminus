@@ -2519,3 +2519,417 @@ fn a_stuck_type_whose_branches_are_read_passes() {
     let body = local_type_with_branch(&mut m, true);
     assert_eq!(outcome(m, body).map(|errors| found(&errors)), Ok(vec![]));
 }
+
+// ---- a tail call of a definition ---------------------------------------------------
+
+/// The type `(c: 0 Place, r: Ref(u64, c), x: u64) -> u64`.
+fn walker_ty(m: &mut Memory) -> TermId {
+    let c = m.b.erased("c", m.place_ty);
+    let place = m.b.abstract_place(0);
+    let ty = reader(m, place);
+    let r = runtime(m, "r", ty);
+    let x = runtime(m, "x", m.u64_ty);
+    m.b.pi(&[c, r, x], m.u64_ty)
+}
+
+/// A definition of type `walker_ty` whose body is set later.
+fn walker(m: &mut Memory, name: &str) -> GlobalId {
+    let ty = walker_ty(m);
+    m.b.declare_global(
+        name,
+        ty,
+        None,
+        Unfold::Transparent,
+        lus_core::signature::GlobalKind::Def,
+    )
+}
+
+/// `callee(<y or c>, <ref y or r>, n)`, with `y`, `c` and `n` at the indices
+/// given and `r` just under `c`; the lend or the reader stands at line 30.
+fn call_walker(
+    m: &mut Memory,
+    callee: GlobalId,
+    local: bool,
+    (y_ix, c_ix, n_ix): (u32, u32, u32),
+) -> TermId {
+    let (place, lent) = if local {
+        let y = m.b.cell(y_ix);
+        let place = m.b.place_term(y);
+        let y = m.b.cell(y_ix);
+        (place, lend(m, LendKind::Ref, y, 30))
+    } else {
+        let place = var(m, c_ix);
+        (place, at(m, Term::Var(Ix(c_ix - 1)), 30))
+    };
+    let n = var(m, n_ix);
+    let head = m.b.global(callee);
+    at_app(m, head, &[place, lent, n], 40)
+}
+
+/// `function (c: 0 Place, r: Ref(u64, c), x: u64) { y = x; inner }`, `inner`
+/// under `c, r, x, y`, set as the body of `id`.
+fn walker_body(m: &mut Memory, id: GlobalId, inner: TermId) -> TermId {
+    walker_body_of(m, Some(id), inner)
+}
+
+/// As `walker_body`, the body of `id` when there is one.
+fn walker_body_of(m: &mut Memory, id: Option<GlobalId>, inner: TermId) -> TermId {
+    let c = m.b.erased("c", m.place_ty);
+    let place = m.b.abstract_place(0);
+    let ty = reader(m, place);
+    let r = runtime(m, "r", ty);
+    let x = runtime(m, "x", m.u64_ty);
+    let x_now = var(m, 0);
+    let u64_ty = m.u64_ty;
+    let body = let_in(m, "y", u64_ty, x_now, inner);
+    let body = m.b.lam(&[c, r, x], body);
+    if let Some(id) = id
+        && let Err(error) = m.b.signature.set_global_body(id, body)
+    {
+        panic!("the fixture sets a body: {error}");
+    }
+    body
+}
+
+/// `f = function (c: 0 Place, r: Ref(u64, c), x: u64) -> u64 { y = x;
+/// f(<y or c>, <ref y or r>, x) }`: a tail call of the definition itself
+/// reuses its frame, where `y` lives (`lang.md` 5).
+fn lend_to_itself(m: &mut Memory, local: bool) -> TermId {
+    let f = walker(m, "f");
+    let call = call_walker(m, f, local, (0, 3, 1));
+    walker_body(m, f, call)
+}
+
+#[test]
+fn a_lend_of_a_local_passed_to_a_tail_call_of_the_definition_itself_is_refused() {
+    let mut m = fixture();
+    let body = lend_to_itself(&mut m, true);
+    assert_eq!(found(&errors(m, body)), vec![(4013, 30)]);
+}
+
+#[test]
+fn a_lend_the_caller_holds_passed_to_a_tail_call_of_the_definition_itself_passes() {
+    let mut m = fixture();
+    let body = lend_to_itself(&mut m, false);
+    assert_eq!(found(&errors(m, body)), vec![]);
+}
+
+/// `f = function (..) { y = x; g(y, ref y, x) }` with `g = function (..) {
+/// y = x; <f(c, r, x) or x> }`: `g` is in the cycle of `f` when its body
+/// calls `f`.
+fn lend_to_another(m: &mut Memory, cycle: bool) -> TermId {
+    let f = walker(m, "f");
+    let g = walker(m, "g");
+    let inner = if cycle {
+        call_walker(m, f, false, (0, 3, 1))
+    } else {
+        var(m, 1)
+    };
+    let _ = walker_body(m, g, inner);
+    let call = call_walker(m, g, true, (0, 3, 1));
+    walker_body(m, f, call)
+}
+
+#[test]
+fn a_lend_of_a_local_passed_to_a_tail_call_of_a_definition_of_the_cycle_is_refused() {
+    let mut m = fixture();
+    let body = lend_to_another(&mut m, true);
+    assert_eq!(found(&errors(m, body)), vec![(4013, 30)]);
+}
+
+#[test]
+fn a_lend_of_a_local_passed_to_a_tail_call_of_a_definition_out_of_the_cycle_passes() {
+    let mut m = fixture();
+    let body = lend_to_another(&mut m, false);
+    assert_eq!(found(&errors(m, body)), vec![]);
+}
+
+#[test]
+fn a_lend_of_a_local_passed_to_a_tail_call_from_a_body_that_is_no_definition_passes() {
+    let mut m = fixture();
+    // The same call, in a body that is not the body of `f`: a body that is
+    // no definition's has no cycle.
+    let f = walker(&mut m, "f");
+    let call = call_walker(&mut m, f, true, (0, 3, 1));
+    let body = walker_body_of(&mut m, None, call);
+    assert_eq!(found(&errors(m, body)), vec![]);
+}
+
+/// `f = function (..) { y = x; <z = >loop (n: u64 = x) { f(y, ref y, n) }<;
+/// z> }`: the body of a loop in tail position is in tail position of the
+/// definition (`lang.md` 2.14).
+fn lend_from_a_loop(m: &mut Memory, in_tail: bool) -> TermId {
+    let f = walker(m, "f");
+    // Under c, r, x, y, n, again.
+    let call = call_walker(m, f, true, (2, 5, 1));
+    let n = runtime(m, "n", m.u64_ty);
+    let u64_ty = m.u64_ty;
+    let looped = m.b.fix_of_kind(
+        "again",
+        FixKind::Loop,
+        &[n],
+        u64_ty,
+        call,
+        Unfold::Transparent,
+    );
+    let x_now = var(m, 1);
+    let run = m.b.app(looped, &[x_now]);
+    let inner = if in_tail {
+        run
+    } else {
+        let z = var(m, 0);
+        let u64_ty = m.u64_ty;
+        let_in(m, "z", u64_ty, run, z)
+    };
+    walker_body(m, f, inner)
+}
+
+#[test]
+fn a_lend_of_a_local_passed_from_a_loop_in_tail_position_to_the_definition_is_refused() {
+    let mut m = fixture();
+    let body = lend_from_a_loop(&mut m, true);
+    assert_eq!(found(&errors(m, body)), vec![(4013, 30)]);
+}
+
+#[test]
+fn a_lend_of_a_local_passed_from_a_loop_not_in_tail_position_to_the_definition_passes() {
+    let mut m = fixture();
+    let body = lend_from_a_loop(&mut m, false);
+    assert_eq!(found(&errors(m, body)), vec![]);
+}
+
+// ---- the cell behind a pointer -------------------------------------------------------
+
+/// `function (a: 0 Place, b: 0 Place, s: Box(a)) { r = ref s.p.deref; w =
+/// mut <a or b>; y = r.deref; y }`: the cell behind `s.p` is the allocation
+/// its type names, whatever path reaches it.
+fn lend_beside_a_pointee(m: &mut Memory, same: bool) -> TermId {
+    let (boxt, _) = boxed(m);
+    let place_ty = m.place_ty;
+    let a = m.b.erased("a", place_ty);
+    let b = m.b.erased("b", place_ty);
+    let head = m.b.type_con(boxt);
+    let av = m.b.var(1);
+    let s_ty = m.b.app(head, &[av]);
+    let s = runtime(m, "s", s_ty);
+    // Under a, b, s, r, w.
+    let back = var(m, 0);
+    let read = deref(m, 1, 40);
+    let u64_ty = m.u64_ty;
+    let rest = let_in(m, "y", u64_ty, read, back);
+    // Under a, b, s, r.
+    let other = if same { 3 } else { 2 };
+    let target = m.b.abstract_place(other);
+    let made = lend(m, LendKind::Mut, target, 20);
+    let target = m.b.abstract_place(other);
+    let wty = writer(m, target);
+    let rest = let_in(m, "w", wty, made, rest);
+    let pointee = box_pointee(m, 0);
+    let made = lend(m, LendKind::Ref, pointee, 11);
+    let pointee = box_pointee(m, 0);
+    let rty = reader(m, pointee);
+    let body = let_in(m, "r", rty, made, rest);
+    m.b.lam(&[a, b, s], body)
+}
+
+#[test]
+fn a_mut_of_the_allocation_a_live_reader_of_a_pointee_reads_is_refused() {
+    let mut m = fixture();
+    let body = lend_beside_a_pointee(&mut m, true);
+    assert_eq!(found(&errors(m, body)), vec![(4012, 20)]);
+}
+
+#[test]
+fn a_mut_of_another_place_beside_a_live_reader_of_a_pointee_passes() {
+    let mut m = fixture();
+    let body = lend_beside_a_pointee(&mut m, false);
+    assert_eq!(found(&errors(m, body)), vec![]);
+}
+
+/// `function (a: 0 Place, s: Box(a)) { ref <s.p.deref or s.p> }`: what the
+/// pointer points to is in the heap and outlives the frame; the pointer is
+/// a field of a local.
+fn reader_of_a_box_returned(behind: bool) -> Vec<(u16, u32)> {
+    let mut m = fixture();
+    let (boxt, _) = boxed(&mut m);
+    let place_ty = m.place_ty;
+    let a = m.b.erased("a", place_ty);
+    let head = m.b.type_con(boxt);
+    let av = m.b.var(0);
+    let s_ty = m.b.app(head, &[av]);
+    let s = runtime(&mut m, "s", s_ty);
+    let place = if behind {
+        box_pointee(&mut m, 0)
+    } else {
+        let s_cell = m.b.cell(0);
+        m.b.proj_place(s_cell, 0, "p")
+    };
+    let made = lend(&mut m, LendKind::Ref, place, 10);
+    let body = m.b.lam(&[a, s], made);
+    found(&errors(m, body))
+}
+
+#[test]
+fn a_reader_of_what_a_parameter_points_to_that_is_returned_passes() {
+    assert_eq!(reader_of_a_box_returned(true), vec![]);
+}
+
+#[test]
+fn a_reader_of_a_pointer_a_parameter_holds_that_is_returned_is_refused() {
+    assert_eq!(reader_of_a_box_returned(false), vec![(4013, 10)]);
+}
+
+/// `function (a: 0 Place, p: Ptr(u64, heap, whole, a), x: u64) { b = x;
+/// <write p.deref = ref b; or write b = ref b> 0 }`, with `a` given as a
+/// place and not a variable, so that the allocation is not known: a cell
+/// behind a pointer is in the heap, and a lend stored there leaves the
+/// frame.
+fn lend_stored_behind_a_pointer(behind: bool) -> Vec<(u16, u32)> {
+    let mut m = fixture();
+    let a = m.b.erased("a", m.place_ty);
+    let alloc = m.b.abstract_place(0);
+    let alloc = m.b.place_term(alloc);
+    let ptr = m.ptr_of(m.u64_ty, m.heap, alloc);
+    let p = runtime(&mut m, "p", ptr);
+    let u64_ty = m.u64_ty;
+    let x = runtime(&mut m, "x", u64_ty);
+    // Under a, p, x, b.
+    let zero = m.b.u64_lit(0);
+    let b = m.b.cell(0);
+    let value = lend(&mut m, LendKind::Ref, b, 20);
+    let target = if behind {
+        let p_cell = m.b.cell(2);
+        m.b.val_place(p_cell)
+    } else {
+        m.b.cell(0)
+    };
+    let body = write_then(&mut m, target, value, 30, zero);
+    let x_now = var(&mut m, 0);
+    let u64_ty = m.u64_ty;
+    let body = let_in(&mut m, "b", u64_ty, x_now, body);
+    let body = m.b.lam(&[a, p, x], body);
+    found(&errors(m, body))
+}
+
+#[test]
+fn a_lend_of_a_local_stored_behind_a_pointer_is_refused() {
+    assert_eq!(lend_stored_behind_a_pointer(true), vec![(4013, 30)]);
+}
+
+#[test]
+fn a_lend_of_a_local_stored_in_a_local_passes() {
+    assert_eq!(lend_stored_behind_a_pointer(false), vec![]);
+}
+
+// ---- a place given to a type that does not unfold --------------------------------------
+
+/// `Opaque = extern function (c: 0 Place) -> Type`, `mk = extern function
+/// (c: 0 Place) -> Opaque(c)` and `keep = extern function (c: 0 Place, v:
+/// Opaque(c)) -> u64`.
+fn opaque(m: &mut Memory) -> (GlobalId, GlobalId, GlobalId) {
+    let c = m.b.erased("c", m.place_ty);
+    let sort = m.b.sort();
+    let ty = m.b.pi(&[c], sort);
+    let opaque = m.b.declare("Opaque", ty);
+    let c = m.b.erased("c", m.place_ty);
+    let head = m.b.global(opaque);
+    let cv = m.b.var(0);
+    let made = m.b.app(head, &[cv]);
+    let ty = m.b.pi(&[c], made);
+    let mk = m.b.declare("mk", ty);
+    let c = m.b.erased("c", m.place_ty);
+    let head = m.b.global(opaque);
+    let cv = m.b.var(0);
+    let v_ty = m.b.app(head, &[cv]);
+    let v = runtime(m, "v", v_ty);
+    let ty = m.b.pi(&[c, v], m.u64_ty);
+    let keep = m.b.declare("keep", ty);
+    (opaque, mk, keep)
+}
+
+/// `function (x: u64) { b = x; y = x; v: Opaque(b) = mk(b); z = read <b or
+/// y>; keep(b, v) }`: nothing says how `Opaque` lends the place it is
+/// given, so `v` may write it.
+fn read_beside_an_opaque_value(same: bool) -> Vec<(u16, u32)> {
+    let mut m = fixture();
+    let (opaque, mk, keep) = opaque(&mut m);
+    // Under x, b, y, v, z.
+    let b = m.b.cell(3);
+    let place = m.b.place_term(b);
+    let v = var(&mut m, 1);
+    let head = m.b.global(keep);
+    let last = m.b.app(head, &[place, v]);
+    // Under x, b, y, v.
+    let read_ix = if same { 2 } else { 1 };
+    let cell = m.b.cell(read_ix);
+    let read = at(&mut m, Term::Read(cell), 30);
+    let u64_ty = m.u64_ty;
+    let rest = let_in(&mut m, "z", u64_ty, read, last);
+    // Under x, b, y.
+    let b = m.b.cell(1);
+    let place = m.b.place_term(b);
+    let head = m.b.global(opaque);
+    let v_ty = m.b.app(head, &[place]);
+    let b = m.b.cell(1);
+    let place = m.b.place_term(b);
+    let head = m.b.global(mk);
+    let made = m.b.app(head, &[place]);
+    let rest = let_in(&mut m, "v", v_ty, made, rest);
+    let x_now = var(&mut m, 1);
+    let u64_ty = m.u64_ty;
+    let rest = let_in(&mut m, "y", u64_ty, x_now, rest);
+    let x_now = var(&mut m, 0);
+    let u64_ty = m.u64_ty;
+    let body = let_in(&mut m, "b", u64_ty, x_now, rest);
+    let body = over_x(&mut m, body);
+    found(&errors(m, body))
+}
+
+#[test]
+fn a_read_of_a_place_a_live_opaque_value_is_given_is_refused() {
+    assert_eq!(read_beside_an_opaque_value(true), vec![(4012, 30)]);
+}
+
+#[test]
+fn a_read_of_another_place_beside_a_live_opaque_value_passes() {
+    assert_eq!(read_beside_an_opaque_value(false), vec![]);
+}
+
+/// `function (c: 0 Place, d: 0 Place, r: Ref(u64, c), v: Opaque(<c or d>))
+/// { y = r.deref; keep(<c or d>, v) }`: a variable of type `Place` given
+/// to `Opaque` is cited as a writer too.
+fn read_through_beside_an_opaque_value(same: bool) -> Vec<(u16, u32)> {
+    let mut m = fixture();
+    let (opaque, _, keep) = opaque(&mut m);
+    let c = m.b.erased("c", m.place_ty);
+    let d = m.b.erased("d", m.place_ty);
+    let place = m.b.abstract_place(1);
+    let ty = reader(&mut m, place);
+    let r = runtime(&mut m, "r", ty);
+    // Under c, d, r.
+    let given = if same { 2 } else { 1 };
+    let head = m.b.global(opaque);
+    let gv = m.b.var(given);
+    let v_ty = m.b.app(head, &[gv]);
+    let v = runtime(&mut m, "v", v_ty);
+    // Under c, d, r, v, y.
+    let head = m.b.global(keep);
+    let gv = m.b.var(given + 2);
+    let vv = m.b.var(1);
+    let last = m.b.app(head, &[gv, vv]);
+    let read = deref(&mut m, 1, 30);
+    let u64_ty = m.u64_ty;
+    let body = let_in(&mut m, "y", u64_ty, read, last);
+    let body = m.b.lam(&[c, d, r, v], body);
+    found(&errors(m, body))
+}
+
+#[test]
+fn a_read_through_a_reader_of_a_place_variable_a_live_opaque_value_is_given_is_refused() {
+    assert_eq!(read_through_beside_an_opaque_value(true), vec![(4012, 30)]);
+}
+
+#[test]
+fn a_read_through_a_reader_beside_an_opaque_value_of_another_place_passes() {
+    assert_eq!(read_through_beside_an_opaque_value(false), vec![]);
+}
