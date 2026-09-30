@@ -73,8 +73,3 @@ ML1).
 for these parts, `lus_elab/tests/elab_lends_types.rs`,
 `compiler/tests/holes/ok/cells_*` for the cases you add. Nothing else.
 
-## Budget
-
-About 300k tokens. If you will not finish, stop where `check.sh` passes,
-in the order lend values, lend types, steps through a lend, a `mut`
-parameter, the string literal, allocation, `Host`.
