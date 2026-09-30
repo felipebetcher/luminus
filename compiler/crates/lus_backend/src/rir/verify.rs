@@ -30,7 +30,8 @@
 //! | `callsymbol` | one argument for each parameter of the symbol, of the kind its `CType` says |
 //!
 //! Every `CArg` against every `CType`: a `Leaf` against a `Leaf` is a value of
-//! that type, against an `Int` a value of `i64`, which the emitter truncates,
+//! that type, against a `ConstPtr` a value of `ptr`, against an `Int` a value
+//! of `i64`, which the emitter truncates,
 //! and against a `Struct` it is wrong; a `Struct` against a `Struct` names the
 //! very layout of the parameter and holds exactly the leaves of that layout, in
 //! order, and against a `Leaf` or an `Int` it is wrong.
@@ -566,7 +567,7 @@ fn check_ctype(
 ) {
     let at = Place::program();
     match ctype {
-        CType::Int => {}
+        CType::Int | CType::ConstPtr => {}
         CType::Leaf(ty) => check_ty(program, ty, at, errors),
         CType::Struct(id) => {
             if program.layout(id).is_none() {
@@ -596,7 +597,7 @@ enum Held {
 /// constructor (lang.md 5), so a `Code` in any constructor reaches C.
 fn holds_code(program: &Program, ctype: CType) -> bool {
     let mut stack = match ctype {
-        CType::Int => return false,
+        CType::Int | CType::ConstPtr => return false,
         CType::Leaf(ty) => vec![Held::Leaf(ty)],
         CType::Struct(id) => vec![Held::Struct(id)],
     };
@@ -1367,15 +1368,15 @@ fn check_call_symbol(
     }
     for (index, (arg, param)) in args.iter().zip(&symbol.params).enumerate() {
         let number = as_index(index);
-        match (arg, param) {
+        match (arg, param.crossing()) {
             (CArg::Leaf(value), CType::Leaf(ty)) => {
-                body.read(*value, Some(Want::Is(*ty)), site, errors);
+                body.read(*value, Some(Want::Is(ty)), site, errors);
             }
             (CArg::Leaf(value), CType::Int) => {
                 // C's `int` takes one `i64`, which the emitter truncates.
                 body.read(*value, Some(Want::Is(Ty::I64)), site, errors);
             }
-            (CArg::Struct(layout, leaves), CType::Struct(wanted)) if layout == wanted => {
+            (CArg::Struct(layout, leaves), CType::Struct(wanted)) if *layout == wanted => {
                 match body.program.layout_leaves(*layout) {
                     Err(LeavesError::Cycle(id)) => {
                         report(errors, at, RirErrorKind::LayoutHoldsItself(id));

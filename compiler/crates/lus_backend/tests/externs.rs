@@ -151,6 +151,7 @@ impl Core {
         m.b.declare_ctor(unit, "unit", &[], &[]);
         let unit = m.b.type_con(unit);
         terms.push(("Unit", unit));
+        terms.push(("Place", m.place_ty));
 
         let levels = m.b.level_graph();
         let mut cx = m.b.take_cx();
@@ -707,6 +708,229 @@ fn resize_is_realloc_of_the_checked_product_and_gives_the_block_back_on_failure(
     assert_eq!(made, vec![0, 0, 1]);
 }
 
+/// The address of element `index` of the array of `u64` at `base`.
+fn element(function: &mut FunctionBuilder<'_>, base: ValueId, index: u64) -> ValueId {
+    let index = constant(function, index);
+    function
+        .op(Op::ElemAddr {
+            base,
+            of: Lay::Leaf(Ty::I64),
+            index,
+            in_bounds: true,
+        })
+        .expect("an element")[0]
+}
+
+fn store(function: &mut FunctionBuilder<'_>, to: ValueId, value: u64) {
+    let value = constant(function, value);
+    function
+        .op(Op::Store {
+            to,
+            value,
+            volatile: false,
+        })
+        .expect("a store");
+}
+
+fn load(function: &mut FunctionBuilder<'_>, from: ValueId) -> ValueId {
+    function
+        .op(Op::Load {
+            from,
+            ty: Ty::I64,
+            volatile: false,
+        })
+        .expect("a load")[0]
+}
+
+/// A switch on a `Result(Ptr(u64), Ptr(u64))`: the block of `.Ok` with its
+/// address, and the block of `.Error` with its own.
+fn on_result(
+    function: &mut FunctionBuilder<'_>,
+    got: &Lowered,
+    numbers: &BTreeMap<String, u32>,
+) -> ((BlockId, ValueId), (BlockId, ValueId)) {
+    let (ok, kept) = function.block(&[Ty::Ptr]).expect("a block");
+    let (error, same) = function.block(&[Ty::Ptr]).expect("a block");
+    function.at(got.block).expect("back");
+    function
+        .end(End::Switch {
+            on: got.leaves[0],
+            arms: vec![(numbers["Ok"], ok), (numbers["Error"], error)],
+        })
+        .expect("the switch");
+    ((ok, kept[0]), (error, same[0]))
+}
+
+/// `alloc_array`, `resize_array` and `free_array` of `u64`, planned.
+fn array_plans(case: &mut Case) -> (Plan, Plan, Plan) {
+    let alloc = case.plan(
+        "memory.alloc_array",
+        &[case.of_type("u64"), case.erased(), case.runtime("u64")],
+        "Option(Ptr(u64))",
+    );
+    let resize = case.plan(
+        "memory.resize_array",
+        &[
+            case.of_type("u64"),
+            case.erased(),
+            case.erased(),
+            case.runtime("Ptr(u64)"),
+            case.runtime("u64"),
+            case.erased(),
+        ],
+        "Result(Ptr(u64), Ptr(u64))",
+    );
+    let free = case.plan(
+        "memory.free_array",
+        &[
+            case.of_type("u64"),
+            case.erased(),
+            case.erased(),
+            case.runtime("Ptr(u64)"),
+            case.erased(),
+        ],
+        "Unit",
+    );
+    (alloc, resize, free)
+}
+
+#[test]
+fn resize_runs_keeps_the_prefix_and_to_zero_bytes_is_malloc_of_zero() {
+    // buf = alloc_array(u64, 2); buf[0] = 11; buf[1] = 22;
+    // grown = resize_array(buf, 4): its cells 0 and 1 kept, cell 3 written 5;
+    // none = resize_array(grown, 0): `malloc(0)`, then `free(grown)`
+    // (`lang.md` 4.2 and 5); free_array(none); exit(22 + 5).
+    let mut case = Case::new(Core::new());
+    let (alloc, resize, free) = array_plans(&mut case);
+    let exit = exit_plan(&mut case);
+    let (_, options) = case.variant("Option(Ptr(u64))");
+    let (_, results) = case.variant("Result(Ptr(u64), Ptr(u64))");
+    let (main, mut function, entry) = case.main();
+    let two = constant(&mut function, 2);
+    let (has, buf) = allocated(
+        &mut function,
+        entry,
+        &alloc,
+        &[vec![], vec![], vec![two]],
+        &exit,
+        &options,
+    );
+    let first = element(&mut function, buf, 0);
+    store(&mut function, first, 11);
+    let second = element(&mut function, buf, 1);
+    store(&mut function, second, 22);
+    let four = constant(&mut function, 4);
+    let got = emit(
+        &resize,
+        &mut function,
+        has,
+        &[vec![], vec![], vec![], vec![buf], vec![four], vec![]],
+    );
+    let ((grown, wide), (lost, _)) = on_result(&mut function, &got, &results);
+    function.at(lost).expect("the failure");
+    let status = constant(&mut function, 2);
+    exit_with(&exit, &mut function, lost, status);
+    function.at(grown).expect("the grown block");
+    let kept = element(&mut function, wide, 1);
+    let kept = load(&mut function, kept);
+    let last = element(&mut function, wide, 3);
+    store(&mut function, last, 5);
+    let last = load(&mut function, last);
+    let zero = constant(&mut function, 0);
+    let got = emit(
+        &resize,
+        &mut function,
+        grown,
+        &[vec![], vec![], vec![], vec![wide], vec![zero], vec![]],
+    );
+    let ((emptied, none), (lost, _)) = on_result(&mut function, &got, &results);
+    function.at(lost).expect("the failure");
+    let status = constant(&mut function, 3);
+    exit_with(&exit, &mut function, lost, status);
+    function.at(emptied).expect("the empty block");
+    emit(
+        &free,
+        &mut function,
+        emptied,
+        &[vec![], vec![], vec![], vec![none], vec![]],
+    );
+    let sum = function
+        .op(Op::Add {
+            a: kept,
+            b: last,
+            no_wrap: true,
+        })
+        .expect("a sum")[0];
+    exit_with(&exit, &mut function, emptied, sum);
+    function.finish().expect("main is whole");
+    let program = case.finish(main);
+    // The interpreter frees what `realloc` moved from and what `free` took,
+    // so a block used after either, or freed twice, stops the run.
+    assert_eq!(run_it(&program).exit, 27);
+    let ops = ops(&program);
+    let calls = |name: &str| {
+        ops.iter()
+            .filter(|op| {
+                matches!(op, Op::CallSymbol { symbol, .. }
+                if program.symbols[symbol.index() as usize].name == name)
+            })
+            .count()
+    };
+    // Each resize is a `realloc` for a size that is not zero and a
+    // `malloc(0)` then a `free` for one that is: the size is tested first,
+    // so no `realloc` is asked for zero bytes.
+    assert_eq!(calls("realloc"), 2);
+    assert_eq!(calls("malloc"), 3);
+    assert_eq!(calls("free"), 3);
+}
+
+#[test]
+fn resize_past_what_a_word_counts_gives_the_same_block_with_its_content() {
+    // buf = alloc_array(u64, 1); buf[0] = 9;
+    // resize_array(buf, u64::MAX) overflows: `.Error(buf)`, and buf[0] is 9.
+    let mut case = Case::new(Core::new());
+    let (alloc, resize, free) = array_plans(&mut case);
+    let exit = exit_plan(&mut case);
+    let (_, options) = case.variant("Option(Ptr(u64))");
+    let (_, results) = case.variant("Result(Ptr(u64), Ptr(u64))");
+    let (main, mut function, entry) = case.main();
+    let one = constant(&mut function, 1);
+    let (has, buf) = allocated(
+        &mut function,
+        entry,
+        &alloc,
+        &[vec![], vec![], vec![one]],
+        &exit,
+        &options,
+    );
+    let first = element(&mut function, buf, 0);
+    store(&mut function, first, 9);
+    let many = constant(&mut function, u64::MAX);
+    let got = emit(
+        &resize,
+        &mut function,
+        has,
+        &[vec![], vec![], vec![], vec![buf], vec![many], vec![]],
+    );
+    let ((grown, _), (same, back)) = on_result(&mut function, &got, &results);
+    function.at(grown).expect("the success");
+    let status = constant(&mut function, 2);
+    exit_with(&exit, &mut function, grown, status);
+    function.at(same).expect("the error block");
+    let first = element(&mut function, back, 0);
+    let value = load(&mut function, first);
+    emit(
+        &free,
+        &mut function,
+        same,
+        &[vec![], vec![], vec![], vec![back], vec![]],
+    );
+    exit_with(&exit, &mut function, same, value);
+    function.finish().expect("main is whole");
+    let program = case.finish(main);
+    assert_eq!(run_it(&program).exit, 9);
+}
+
 #[test]
 fn split_moves_the_left_and_addresses_the_right_and_join_and_whole_are_moves() {
     let mut case = Case::new(Core::new());
@@ -850,7 +1074,11 @@ fn alloca_is_an_array_on_the_stack_and_move_array_is_memmove_of_the_product() {
     let ops = ops(&program);
     assert!(ops.iter().any(|op| matches!(op, Op::Alloca { .. })));
     let memmove = &program.symbols[symbol_named(&program, "memmove")];
-    assert_eq!(memmove.params.len(), 3);
+    // `memmove(void *, const void *, size_t)`.
+    assert_eq!(
+        memmove.params,
+        vec![CType::Leaf(Ty::Ptr), CType::ConstPtr, CType::Leaf(Ty::I64)]
+    );
 }
 
 #[test]
@@ -876,10 +1104,59 @@ fn puts_writes_a_string_and_the_host_is_no_leaf() {
     assert_eq!(outcome.output, b"hello\n");
     assert_eq!(outcome.exit, 3);
     let puts = &program.symbols[symbol_named(&program, "puts")];
-    assert_eq!(puts.params, vec![CType::Leaf(Ty::Ptr)]);
+    // `puts(const char *)`: C reads the text and never writes it.
+    assert_eq!(puts.params, vec![CType::ConstPtr]);
     assert_eq!(puts.result, Some(CType::Int));
     let exit = &program.symbols[symbol_named(&program, "exit")];
     assert_eq!(exit.params, vec![CType::Int]);
+}
+
+#[test]
+fn the_hidden_place_before_a_lend_parameter_is_not_counted() {
+    // `puts(host: Ref Host, text: Ref Str)` is, in the core, four binders:
+    // a hidden `c: 0 Place` before each lend written with a type
+    // (`lang.md` 4.6). The table reads the two the library writes.
+    let mut case = Case::new(Core::new());
+    let hidden = case.core.ty("Place");
+    let place = || arg(Presence::Erased, hidden.clone(), None);
+    let args = [
+        place(),
+        arg(Presence::Leaves, case.core.ty("Ref(Host)"), None),
+        place(),
+        case.runtime("Ref(Str)"),
+    ];
+    let puts = case.plan("effects.puts", &args, "Unit");
+    let exit = case.plan(
+        "effects.exit",
+        &[
+            place(),
+            arg(Presence::Leaves, case.core.ty("Ref(Host)"), None),
+            case.runtime("u64"),
+        ],
+        "Unit",
+    );
+    let bytes = case.table.builder_mut().string(b"hidden");
+    let (main, mut function, entry) = case.main();
+    let address = function.op(Op::ConstString(bytes)).expect("a string")[0];
+    // One list of leaves for each binder, the hidden ones counted.
+    assert!(matches!(
+        puts.emit(&mut function, entry, &[vec![], vec![address]]),
+        Err(LowerError::Internal { .. })
+    ));
+    emit(
+        &puts,
+        &mut function,
+        entry,
+        &[vec![], vec![], vec![], vec![address]],
+    );
+    let four = constant(&mut function, 4);
+    let done = emit(&exit, &mut function, entry, &[vec![], vec![], vec![four]]);
+    assert!(done.ended);
+    function.finish().expect("main is whole");
+    let program = case.finish(main);
+    let outcome = run_it(&program);
+    assert_eq!(outcome.output, b"hidden\n");
+    assert_eq!(outcome.exit, 4);
 }
 
 #[test]
@@ -918,8 +1195,9 @@ fn a_program_extern_crosses_a_lend_and_a_pointer_as_addresses_and_a_token_as_not
     function.finish().expect("main is whole");
     let program = case.finish(main);
     let symbol = &program.symbols[symbol_named(&program, "store")];
+    // A reader is `const u64 *`, a writer and a `Ptr` are `u64 *`.
     let [
-        CType::Leaf(Ty::Ptr),
+        CType::ConstPtr,
         CType::Leaf(Ty::Ptr),
         CType::Leaf(Ty::Ptr),
         CType::Struct(pair),
@@ -946,10 +1224,13 @@ fn one_c_name_with_two_prototypes_is_refused_and_const_counts() {
     case.try_plan(reads, &reader, &result).expect("the first");
     // `const u64 *` and `u64 *` are two prototypes (`lang.md` 5).
     let other = case.try_plan(writes, &writer, &result);
-    assert!(
-        matches!(other, Err(LowerError::SymbolHasTwoTypes { .. })),
-        "{other:?}"
-    );
+    let Err(LowerError::SymbolHasTwoTypes { first, second, .. }) = &other else {
+        panic!("{other:?}");
+    };
+    // The error carries the two prototypes apart, so its message does too.
+    assert_eq!(first.0, vec![CType::ConstPtr]);
+    assert_eq!(second.0, vec![CType::Leaf(Ty::Ptr)]);
+    assert_ne!(first, second);
     assert_eq!(other.err().map(|error| error.code()), Some(6006));
     // The same one again is the same symbol.
     case.try_plan(reads, &reader, &result).expect("the same");

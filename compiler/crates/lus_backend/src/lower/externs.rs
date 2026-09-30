@@ -36,12 +36,17 @@
 //! extern, erased ones included, and at `emit` one list of leaves for each,
 //! empty for an argument that is `Erased` or `Empty`, or a lend of a token.
 //! A `Type` argument is given as a value, since `T` in `alloc(T, ..)`
-//! decides how many bytes are asked for.
+//! decides how many bytes are asked for. A binder of type `Place` is the
+//! hidden cell the elaborator puts before a lend parameter written with a
+//! type, `host: Ref Host` (`lang.md` 4.6). It is erased, and the table does
+//! not count it: the positions of a row are those of the binders the library
+//! writes.
 //!
 //! **Memory** (`lang.md` 2.10 and 5). `alloc` and `alloc_array` are
 //! `malloc` of the size, checked against overflow for an array, and a test
 //! of the address against null; `resize_array` is `realloc`, and on failure
-//! the same pointer comes back in the `Result`; `free`, `free_array` and
+//! the same pointer comes back in the `Result`; an allocation of zero bytes,
+//! a resize to zero included, is `malloc(0)`; `free`, `free_array` and
 //! `free_libc` are `free`. `split` is a move of the address for `left` and
 //! an `ElemAddr` for `right`; `join` and `whole` are moves; `move_array` is
 //! `memmove` of the count times the size; `alloca` is an array on the
@@ -74,7 +79,7 @@ use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::term::LendKind;
-use lus_core::value::Value;
+use lus_core::value::{Head, Value};
 
 use super::LowerError;
 use super::erase::Presence;
@@ -106,7 +111,8 @@ pub enum Row {
     /// `alloc_array(T, state, count)`: `malloc` of the checked product.
     AllocArray,
     /// `resize_array(T, n, state, buf, count, _)`: `realloc` of the checked
-    /// product, and on failure `buf` again.
+    /// product, or `malloc(0)` and `free(buf)` for zero bytes, and on
+    /// failure `buf` again.
     Resize,
     /// `free(X, state, ptr, _)`: `free`.
     Free,
@@ -276,10 +282,6 @@ pub struct Externs {
     rows: BTreeMap<GlobalId, Row>,
     /// Every C symbol declared, by its name.
     symbols: BTreeMap<String, SymbolId>,
-    /// For each C symbol, which of its parameters is a `const` pointer: C
-    /// tells `const T *` from `T *` in a prototype, and the runtime IR does
-    /// not.
-    readers: BTreeMap<String, Vec<bool>>,
     /// The result of a checked operation: constructor 0 holds the value,
     /// constructor 1 is the overflow.
     checked: Option<VariantId>,
@@ -300,30 +302,21 @@ enum Fixed {
 }
 
 impl Fixed {
-    /// The name, the C types, and which parameter is a `const` pointer:
-    /// `malloc(size_t) -> void *`, `realloc(void *, size_t) -> void *`,
-    /// `free(void *)`, `memmove(void *, const void *, size_t) -> void *`,
+    /// The name and the C types: `malloc(size_t) -> void *`,
+    /// `realloc(void *, size_t) -> void *`, `free(void *)`,
+    /// `memmove(void *, const void *, size_t) -> void *`,
     /// `puts(const char *) -> int`, `exit(int)`.
-    fn signature(self) -> (&'static str, Vec<CType>, Option<CType>, Vec<bool>) {
+    fn signature(self) -> (&'static str, Vec<CType>, Option<CType>) {
         let word = CType::Leaf(Ty::I64);
         let address = CType::Leaf(Ty::Ptr);
+        let reader = CType::ConstPtr;
         match self {
-            Fixed::Malloc => ("malloc", vec![word], Some(address), vec![false]),
-            Fixed::Realloc => (
-                "realloc",
-                vec![address, word],
-                Some(address),
-                vec![false, false],
-            ),
-            Fixed::Free => ("free", vec![address], None, vec![false]),
-            Fixed::Memmove => (
-                "memmove",
-                vec![address, address, word],
-                Some(address),
-                vec![false, true, false],
-            ),
-            Fixed::Puts => ("puts", vec![address], Some(CType::Int), vec![true]),
-            Fixed::Exit => ("exit", vec![CType::Int], None, vec![false]),
+            Fixed::Malloc => ("malloc", vec![word], Some(address)),
+            Fixed::Realloc => ("realloc", vec![address, word], Some(address)),
+            Fixed::Free => ("free", vec![address], None),
+            Fixed::Memmove => ("memmove", vec![address, reader, word], Some(address)),
+            Fixed::Puts => ("puts", vec![reader], Some(CType::Int)),
+            Fixed::Exit => ("exit", vec![CType::Int], None),
         }
     }
 }
@@ -380,6 +373,28 @@ impl Externs {
         leaves: &mut Leaves,
         call: &ExternCall<'_>,
     ) -> Result<Plan, LowerError> {
+        let total = call.args.len();
+        let place = cx.signature().builtins().place;
+        let mut kept = Vec::with_capacity(call.args.len());
+        for (index, arg) in call.args.iter().enumerate() {
+            let forced = force(cx, arg.ty.clone()).map_err(|_| LowerError::Internal {
+                origin: call.origin,
+                what: "an argument of an extern whose type is no type",
+            })?;
+            let hidden = matches!(&forced, Value::Rigid(Head::Global(id), elims)
+                if Some(*id) == place && elims.is_empty());
+            if !hidden {
+                kept.push(index);
+            }
+        }
+        let written: Vec<ExternArg> = kept
+            .iter()
+            .filter_map(|index| call.args.get(*index).cloned())
+            .collect();
+        let call = &ExternCall {
+            args: &written,
+            ..*call
+        };
         let mut ask = Ask {
             cx,
             levels,
@@ -401,7 +416,8 @@ impl Externs {
         Ok(Plan {
             kind,
             origin: call.origin,
-            args: call.args.len(),
+            args: total,
+            kept,
         })
     }
 
@@ -455,7 +471,9 @@ impl Externs {
                 buf: 3,
                 count: 4,
                 lay: ask.element_lay()?,
+                malloc: self.fixed(ask, Fixed::Malloc)?,
                 realloc: self.fixed(ask, Fixed::Realloc)?,
+                free: self.fixed(ask, Fixed::Free)?,
                 test: self.test(ask)?,
                 checked: self.checked(ask)?,
                 answer: ask.result()?,
@@ -516,7 +534,6 @@ impl Externs {
         let name = (ask.names)(name);
         let mut params = Vec::new();
         let mut ctypes = Vec::new();
-        let mut readers = Vec::new();
         for (index, arg) in ask.call.args.iter().enumerate() {
             if !arg.presence.exists() {
                 continue;
@@ -525,30 +542,28 @@ impl Externs {
                 continue;
             };
             ctypes.push(ctype);
-            readers.push(ask.reader(&arg.ty)?);
             params.push((index, ctype));
         }
         let result = ask.ctype(ask.call.result)?;
-        let symbol = self.declare(ask, &name, ctypes, result, readers)?;
+        let symbol = self.declare(ask, &name, ctypes, result)?;
         Ok(Kind::Symbol { symbol, params })
     }
 
     /// The symbol of one of the fixed C functions, declared the first time.
     fn fixed(&mut self, ask: &mut Ask<'_, '_>, which: Fixed) -> Result<SymbolId, LowerError> {
-        let (name, params, result, readers) = which.signature();
-        self.declare(ask, name, params, result, readers)
+        let (name, params, result) = which.signature();
+        self.declare(ask, name, params, result)
     }
 
     /// Declares a C symbol once for the program. A second declaration with
-    /// other C types, or with a `const` pointer where the first had none, is
-    /// refused: C has one prototype for a name.
+    /// other C types is refused, even when they differ by a `const` alone:
+    /// C has one prototype for a name.
     fn declare(
         &mut self,
         ask: &mut Ask<'_, '_>,
         name: &str,
         params: Vec<CType>,
         result: Option<CType>,
-        readers: Vec<bool>,
     ) -> Result<SymbolId, LowerError> {
         if let Some(id) = self.symbols.get(name).copied() {
             let same = ask
@@ -556,8 +571,7 @@ impl Externs {
                 .builder()
                 .program()
                 .symbol(id)
-                .is_some_and(|symbol| symbol.params == params && symbol.result == result)
-                && self.readers.get(name) == Some(&readers);
+                .is_some_and(|symbol| symbol.params == params && symbol.result == result);
             if same {
                 return Ok(id);
             }
@@ -585,7 +599,6 @@ impl Externs {
             .symbol(name, params, result)
             .map_err(|error| ask.built(&error))?;
         self.symbols.insert(name.to_string(), id);
-        self.readers.insert(name.to_string(), readers);
         Ok(id)
     }
 
@@ -807,11 +820,15 @@ impl Ask<'_, '_> {
             return Ok(None);
         }
         // A lend is an address whatever it lends, even an array whose length
-        // runs, or `Str`.
+        // runs, or `Str`; C reads through a reader and writes through a
+        // writer (`lang.md` 5).
         let forced =
             force(self.cx, ty.clone()).map_err(|_| self.internal("a type that is no type"))?;
-        if let Value::Lent(..) = forced {
-            return Ok(Some(CType::Leaf(Ty::Ptr)));
+        if let Value::Lent(kind, _) = forced {
+            return Ok(Some(match kind {
+                LendKind::Ref => CType::ConstPtr,
+                LendKind::Mut => CType::Leaf(Ty::Ptr),
+            }));
         }
         Ok(Some(match self.lay_of(ty)? {
             Lay::Leaf(leaf) => CType::Leaf(leaf),
@@ -820,14 +837,6 @@ impl Ask<'_, '_> {
                 return Err(self.internal("C passes no array by value"));
             }
         }))
-    }
-
-    /// Whether a parameter of this type is a `const` pointer in C: a `Ref T`
-    /// is `const T *` (`lang.md` 5).
-    fn reader(&mut self, ty: &Value) -> Result<bool, LowerError> {
-        let forced =
-            force(self.cx, ty.clone()).map_err(|_| self.internal("a type that is no type"))?;
-        Ok(matches!(forced, Value::Lent(LendKind::Ref, _)))
     }
 }
 
@@ -864,7 +873,11 @@ struct Resize {
     count: usize,
     /// What one cell holds, or `None` when it has no size.
     lay: Option<Lay>,
+    /// `malloc`, for a new size of zero bytes.
+    malloc: SymbolId,
     realloc: SymbolId,
+    /// `free`, for the old block once a block of zero bytes replaced it.
+    free: SymbolId,
     test: VariantId,
     checked: VariantId,
     /// The `Result`: `Ok` with the new address, `Error` with the old one.
@@ -878,10 +891,14 @@ pub struct Plan {
     origin: Origin,
     /// How many arguments the call has, binders of every mark counted.
     args: usize,
+    /// The arguments the library writes, by their number among all of
+    /// them: every one but the hidden `Place` binders.
+    kept: Vec<usize>,
 }
 
 /// The shapes of the plans. A field that names an argument holds its number
-/// among the binders of the extern.
+/// among the binders the library writes, the hidden `Place` binders left
+/// out.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Kind {
     Less {
@@ -969,9 +986,14 @@ impl Plan {
         if args.len() != self.args {
             return Err(self.internal("a call of an extern with the wrong number of arguments"));
         }
+        let written: Vec<Vec<ValueId>> = self
+            .kept
+            .iter()
+            .filter_map(|index| args.get(*index).cloned())
+            .collect();
         let mut out = Emit {
             function,
-            args,
+            args: &written,
             origin: self.origin,
         };
         let value = |leaves: Vec<ValueId>| Lowered {
@@ -1109,7 +1131,7 @@ impl Plan {
                     let leaves = out.arg(*index)?;
                     crossing.push(match ctype {
                         CType::Struct(id) => CArg::Struct(*id, leaves.to_vec()),
-                        CType::Leaf(_) | CType::Int => match leaves {
+                        CType::Leaf(_) | CType::ConstPtr | CType::Int => match leaves {
                             [one] => CArg::Leaf(*one),
                             _ => {
                                 return Err(out.internal(
@@ -1334,15 +1356,22 @@ impl Emit<'_, '_, '_> {
 
     /// `resize_array`: the size in bytes of the new count, checked against
     /// overflow, then `realloc`. A null answer or an overflow leaves the
-    /// block where it was, and the `Result` gives it back as the error. A
-    /// size of zero keeps the block as it is: `realloc` of zero bytes may
-    /// free it, and the checker still counts it as held.
+    /// block where it was, and the `Result` gives it back as the error.
+    ///
+    /// A size of zero bytes is an allocation of size zero, which calls
+    /// `malloc(0)` and takes a null as a failure (`lang.md` 4.2 and 5).
+    /// `realloc` of zero bytes is not asked for: C leaves to the library
+    /// whether it frees the block, and a null from it would say nothing of
+    /// the block. So the new block is `malloc(0)`, and the old one is freed
+    /// only once that gave an address.
     fn resize(&mut self, at: BlockId, plan: &Resize) -> Result<Lowered, LowerError> {
         let Resize {
             buf,
             count,
             lay,
+            malloc,
             realloc,
+            free,
             test,
             checked,
             answer,
@@ -1350,7 +1379,8 @@ impl Emit<'_, '_, '_> {
         let (buf, count) = (self.one(buf)?, self.one(count)?);
         let (fits, bytes) = self.block_of_one(Ty::I64)?;
         let (call, _) = self.block(&[])?;
-        let (kept, _) = self.block(&[])?;
+        let (empty, _) = self.block(&[])?;
+        let (freed, _) = self.block(&[])?;
         let (got, _) = self.block(&[])?;
         let (failed, _) = self.block(&[])?;
         let (join, result) = self.block(&[Ty::Variant(answer.variant)])?;
@@ -1358,15 +1388,36 @@ impl Emit<'_, '_, '_> {
         self.checked_bytes(lay, count, checked, fits, failed)?;
         self.at(fits)?;
         let zero = self.value(Op::ConstI64(0))?;
-        let empty = self.value(Op::Equal {
+        let nothing = self.value(Op::Equal {
             a: bytes,
             b: zero,
             dec: test,
         })?;
         self.end(End::Switch {
-            on: empty,
-            arms: vec![(0, kept), (1, call)],
+            on: nothing,
+            arms: vec![(0, empty), (1, call)],
         })?;
+        self.at(empty)?;
+        let fresh = self.value(Op::CallSymbol {
+            symbol: malloc,
+            args: vec![CArg::Leaf(zero)],
+        })?;
+        let null = self.value(Op::ConstNull)?;
+        let lost = self.value(Op::Equal {
+            a: fresh,
+            b: null,
+            dec: test,
+        })?;
+        self.end(End::Switch {
+            on: lost,
+            arms: vec![(0, failed), (1, freed)],
+        })?;
+        self.at(freed)?;
+        self.op(Op::CallSymbol {
+            symbol: free,
+            args: vec![CArg::Leaf(buf)],
+        })?;
+        self.make(answer.variant, answer.held, vec![fresh], join)?;
         self.at(call)?;
         let address = self.value(Op::CallSymbol {
             symbol: realloc,
@@ -1382,8 +1433,6 @@ impl Emit<'_, '_, '_> {
             on: equal,
             arms: vec![(0, failed), (1, got)],
         })?;
-        self.at(kept)?;
-        self.make(answer.variant, answer.held, vec![buf], join)?;
         self.at(got)?;
         self.make(answer.variant, answer.held, vec![address], join)?;
         self.at(failed)?;

@@ -243,7 +243,7 @@ pub fn crossing(program: &Program, layouts: &Layouts, ctype: CType) -> Result<Cr
     match ctype {
         // C's `int` is four bytes and crosses in one register.
         CType::Int => Ok(direct(4)),
-        CType::Leaf(Ty::I64 | Ty::Ptr | Ty::Code) => Ok(direct(8)),
+        CType::Leaf(Ty::I64 | Ty::Ptr | Ty::Code) | CType::ConstPtr => Ok(direct(8)),
         CType::Leaf(Ty::Variant(id)) => {
             let def = program
                 .variant(id)
@@ -543,6 +543,7 @@ fn scalar_parts(
     let mut found: Vec<(u64, Word)> = Vec::new();
     let mut stack = match ctype {
         CType::Int => return Ok(Vec::new()),
+        CType::ConstPtr => vec![Scalar::Leaf(Ty::Ptr, 0)],
         CType::Leaf(ty) => vec![Scalar::Leaf(ty, 0)],
         CType::Struct(id) => vec![Scalar::Struct(id, 0)],
     };

@@ -454,6 +454,7 @@ fn volatile_text(volatile: bool) -> &'static str {
 fn ctype_text(program: &Program, ctype: CType) -> String {
     match ctype {
         CType::Leaf(ty) => ty_text(program, ty),
+        CType::ConstPtr => "const ptr".to_string(),
         CType::Int => "int".to_string(),
         CType::Struct(id) => layout_text(program, id),
     }

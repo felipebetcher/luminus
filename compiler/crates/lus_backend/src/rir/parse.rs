@@ -22,7 +22,8 @@
 //! lay      ::= ty | NAME                              a leaf, or a struct layout
 //!            | "[" lay ";" NUM "]"                    an array, nested at most
 //!                                                     `MOST_ARRAY_DEPTH` deep
-//! cty      ::= ty | "int" | NAME                      a leaf, C's `int`, or a
+//! cty      ::= ty | "int" | "const" "ptr" | NAME      a leaf, C's `int`, a
+//!                                                     `const` pointer, or a
 //!                                                     struct by value
 //!
 //! function ::= head block+ "}"
@@ -594,6 +595,8 @@ enum RawTy {
     Scalar(Ty),
     /// C's `int`, which only a `symbol` line may name.
     Int,
+    /// C's `const T *`, which only a `symbol` line may name.
+    ConstPtr,
     Named(String),
     /// An array: what it holds under every bracket, and the count of each
     /// bracket from the outside in.
@@ -938,9 +941,9 @@ fn read_layout(line: &mut Line) -> Result<RawLayout, TextError> {
 /// `symbol NAME(cty, cty) -> cty`
 fn read_symbol(line: &mut Line) -> Result<RawSymbol, TextError> {
     let name = line.named()?;
-    let params = line.list("(", ")", read_ty)?;
+    let params = line.list("(", ")", read_cty)?;
     let result = match line.eat_punct("->") {
-        true => Some(read_ty(line)?),
+        true => Some(read_cty(line)?),
         false => None,
     };
     line.nothing_more("a symbol")?;
@@ -966,6 +969,21 @@ fn read_main(line: &mut Line) -> Result<Named, TextError> {
     let name = line.named()?;
     line.nothing_more("`main = name`")?;
     Ok(name)
+}
+
+/// A C type as a symbol line writes it: a type, or `const ptr`.
+fn read_cty(line: &mut Line) -> Result<RawTyAt, TextError> {
+    let pos = line.pos();
+    if !line.eat_word("const") {
+        return read_ty(line);
+    }
+    if !line.eat_word("ptr") {
+        return Err(error(pos, "`const` stands before `ptr` alone"));
+    }
+    Ok(RawTyAt {
+        ty: RawTy::ConstPtr,
+        pos,
+    })
 }
 
 /// A type or a layout, as written. The brackets of an array are counted and
@@ -1498,7 +1516,7 @@ fn declare(raw: &RawProgram, names: &mut Names, errors: &mut Errors) {
 /// Says that a variant or a layout is not named after a type of the grammar.
 /// Such a name would never be read back, since the type wins everywhere.
 fn not_a_type_word(name: &Named, errors: &mut Errors) {
-    if matches!(name.name.as_str(), "i64" | "ptr" | "code" | "int") {
+    if matches!(name.name.as_str(), "i64" | "ptr" | "code" | "int" | "const") {
         errors.at(
             name.pos,
             format!(
@@ -1552,6 +1570,13 @@ fn resolve_ty(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Ty> {
             errors.at(at.pos, "`int` is a C type, and only a symbol may name it");
             None
         }
+        RawTy::ConstPtr => {
+            errors.at(
+                at.pos,
+                "`const ptr` is a C type, and only a symbol may name it",
+            );
+            None
+        }
         RawTy::Named(name) => match names.variants.get(name) {
             Some(id) => Some(Ty::Variant(*id)),
             None => {
@@ -1580,6 +1605,13 @@ fn resolve_lay(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Lay> 
         RawTy::Scalar(ty) => Some(Lay::Leaf(*ty)),
         RawTy::Int => {
             errors.at(at.pos, "`int` is a C type, and only a symbol may name it");
+            None
+        }
+        RawTy::ConstPtr => {
+            errors.at(
+                at.pos,
+                "`const ptr` is a C type, and only a symbol may name it",
+            );
             None
         }
         RawTy::Named(name) => {
@@ -1624,6 +1656,7 @@ fn resolve_ctype(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<CTy
         }
         RawTy::Scalar(ty) => Some(CType::Leaf(*ty)),
         RawTy::Int => Some(CType::Int),
+        RawTy::ConstPtr => Some(CType::ConstPtr),
         RawTy::Named(name) => {
             if let Some(id) = names.layouts.get(name) {
                 return Some(CType::Struct(*id));
@@ -2460,6 +2493,25 @@ mod tests {
         let (line, column, message) = one_error(text);
         assert_eq!((line, column), (3, 24));
         assert!(message.contains("struct layout"), "{message}");
+    }
+
+    #[test]
+    fn a_const_pointer_is_a_type_of_a_symbol_alone_and_prints_back() {
+        let text = "symbol memmove(ptr, const ptr, i64) -> ptr\n";
+        let program = parse_program(text).expect("the symbol reads");
+        assert_eq!(
+            program.symbol(SymbolId::new(0)).map(|s| s.params.clone()),
+            Some(vec![
+                CType::Leaf(Ty::Ptr),
+                CType::ConstPtr,
+                CType::Leaf(Ty::I64)
+            ])
+        );
+        assert_eq!(crate::rir::print::print_program(&program), text);
+        let text = "function f(v0: const ptr) -> () {\nb0(v0: ptr):\n    return\n}\n";
+        assert!(!errors_of(text).is_empty());
+        let (_, _, message) = one_error("symbol f(const i64)\n");
+        assert!(message.contains("`const`"), "{message}");
     }
 
     #[test]

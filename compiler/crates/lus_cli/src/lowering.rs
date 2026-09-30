@@ -308,6 +308,7 @@ fn c_signature((params, result): &(Vec<CType>, Option<CType>)) -> String {
 fn c_type(ctype: CType) -> String {
     match ctype {
         CType::Int => "int".to_string(),
+        CType::ConstPtr => "const ptr".to_string(),
         CType::Struct(id) => format!("struct ?{}", id.index()),
         CType::Leaf(Ty::I64) => "i64".to_string(),
         CType::Leaf(Ty::Ptr) => "ptr".to_string(),
@@ -516,6 +517,9 @@ pub flip = function (b: Bit) -> Bit {
     fn a_c_signature_is_written_as_the_text_form_writes_a_symbol() {
         let first = (vec![CType::Leaf(Ty::Ptr)], Some(CType::Int));
         assert_eq!(c_signature(&first), "(ptr) -> int");
+        let reader = (vec![CType::ConstPtr], Some(CType::Int));
+        assert_eq!(c_signature(&reader), "(const ptr) -> int");
+        assert_ne!(c_signature(&reader), c_signature(&first));
         let second = (
             vec![
                 CType::Leaf(Ty::I64),

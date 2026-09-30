@@ -384,6 +384,101 @@ b0():
     assert!(matches!(failure(&text), InterpError::UseAfterFree { .. }));
 }
 
+/// A program over `malloc`, `realloc` and `free` alone, `body` its `start`.
+fn reallocating(body: &str) -> String {
+    format!(
+        "symbol malloc(i64) -> ptr\nsymbol realloc(ptr, i64) -> ptr\nsymbol free(ptr)\nsymbol exit(int)\n{body}\nmain = start\n"
+    )
+}
+
+#[test]
+fn realloc_moves_the_block_keeps_what_both_sizes_hold_and_frees_the_old_one() {
+    // Two words 11 and 22, grown to four: the words stay, and the old block
+    // is dead. `realloc` of null is `malloc`.
+    let body = "
+function start() -> () {
+b0():
+    v0 = const 16
+    v1 = callsymbol malloc(v0)
+    v2 = const 11
+    store v1, v2
+    v3 = const 1
+    v4 = elemaddr v1, i64, v3
+    v5 = const 22
+    store v4, v5
+    v6 = const 32
+    v7 = callsymbol realloc(v1, v6)
+    v8 = const 3
+    v9 = elemaddr v7, i64, v8
+    store v9, v3
+    v10 = load v7 : i64
+    v11 = elemaddr v7, i64, v3
+    v12 = load v11 : i64
+    v13 = add v10, v12
+    v14 = null
+    v15 = callsymbol realloc(v14, v0)
+    callsymbol free(v15)
+    callsymbol free(v7)
+    callsymbol exit(v13)
+    unreachable
+}
+";
+    let found = outcome(&reallocating(body));
+    assert_eq!(found.exit, 33);
+    // The old address is dead once `realloc` moved it.
+    let stale = "
+function start() -> () {
+b0():
+    v0 = const 8
+    v1 = callsymbol malloc(v0)
+    v2 = const 16
+    v3 = callsymbol realloc(v1, v2)
+    v4 = load v1 : i64
+    return
+}
+";
+    assert!(matches!(
+        failure(&reallocating(stale)),
+        InterpError::UseAfterFree { .. }
+    ));
+}
+
+#[test]
+fn realloc_of_a_dead_block_or_to_zero_bytes_is_an_error() {
+    let freed = "
+function start() -> () {
+b0():
+    v0 = const 8
+    v1 = callsymbol malloc(v0)
+    callsymbol free(v1)
+    v2 = callsymbol realloc(v1, v0)
+    return
+}
+";
+    assert!(matches!(
+        failure(&reallocating(freed)),
+        InterpError::DoubleFree { .. }
+    ));
+    // C leaves to the library whether `realloc` to zero bytes frees the
+    // block, so a program that asks for it is refused.
+    let zero = "
+function start() -> () {
+b0():
+    v0 = const 8
+    v1 = callsymbol malloc(v0)
+    v2 = const 0
+    v3 = callsymbol realloc(v1, v2)
+    return
+}
+";
+    let error = failure(&reallocating(zero));
+    assert!(
+        matches!(error, InterpError::ReallocToZero { .. }),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("zero bytes"), "{error}");
+}
+
 #[test]
 fn a_second_free_is_a_double_free() {
     let text = with_digit(

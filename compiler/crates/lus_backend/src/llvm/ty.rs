@@ -170,6 +170,7 @@ pub fn ctype_text(program: &Program, ctype: CType) -> Result<&'static str, EmitE
             VariantKind::Fields => aggregate("variant with fields"),
         },
         CType::Leaf(ty) => ty_text(program, ty),
+        CType::ConstPtr => Ok(ADDRESS),
         CType::Int => Ok("i32"),
         CType::Struct(_) => aggregate("struct"),
     }
@@ -200,7 +201,7 @@ pub fn no_code_across_c(program: &Program, symbol: &Symbol) -> Result<(), EmitEr
     let holds_code = |ctype: CType| -> Result<bool, EmitError> {
         match ctype {
             CType::Leaf(ty) => Ok(ty == Ty::Code),
-            CType::Int => Ok(false),
+            CType::Int | CType::ConstPtr => Ok(false),
             CType::Struct(id) => {
                 let leaves = program.layout_leaves(id).map_err(|error| {
                     EmitError::Broken(format!(

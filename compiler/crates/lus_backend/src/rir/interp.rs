@@ -12,8 +12,11 @@
 //!
 //! The first page is never handed out, so null and every field of null is an
 //! error. `malloc` bumps and `free` marks its block dead without ever giving
-//! it back, so a use after free is always seen. A string constant is its bytes
-//! and a final 0, in a block that may not be written.
+//! it back, so a use after free is always seen. `realloc` always moves: it
+//! takes a fresh block, copies what both sizes hold, and marks the old one
+//! dead, so a program that keeps using the old address is caught too. A
+//! string constant is its bytes and a final 0, in a block that may not be
+//! written.
 //!
 //! By default the facts a proof gave are trusted: `nowrap` and `inbounds`
 //! change nothing. Under [`Strict::Yes`] each one is checked where it is used,
@@ -150,6 +153,12 @@ pub enum InterpError {
         /// The address.
         address: u64,
     },
+    /// A `realloc` of a live block to zero bytes. C leaves to the library
+    /// whether that frees the block, so a program never asks for it.
+    ReallocToZero {
+        /// The address of the block.
+        address: u64,
+    },
     /// A variant read from memory whose tag names no constructor.
     BadTag {
         /// What it is called.
@@ -265,6 +274,12 @@ impl fmt::Display for InterpError {
             }
             InterpError::DoubleFree { address } => {
                 write!(out, "a second `free` of the block at {address:#x}")
+            }
+            InterpError::ReallocToZero { address } => {
+                write!(
+                    out,
+                    "a `realloc` of the block at {address:#x} to zero bytes, which C leaves to the library"
+                )
             }
             InterpError::BadTag { variant, tag } => {
                 write!(
@@ -550,6 +565,33 @@ impl Memory {
         }
     }
 
+    /// `realloc`: a null address is `malloc`; otherwise the block has to be
+    /// live and start at the address. The new block is always fresh, holds
+    /// the bytes both sizes share, and the old one dies with it. When memory
+    /// is full the answer is null and the old block stays as it was, as C
+    /// says.
+    fn realloc(&mut self, address: u64, size: u64) -> Result<u64, InterpError> {
+        if address == 0 {
+            return Ok(self.alloc(size, Kind::Live).unwrap_or(0));
+        }
+        let old = match self.blocks.get(&address) {
+            Some(region) if region.kind == Kind::Live => region.size,
+            Some(region) if region.kind == Kind::Freed => {
+                return Err(InterpError::DoubleFree { address });
+            }
+            _ => return Err(InterpError::InvalidFree { address }),
+        };
+        if size == 0 {
+            return Err(InterpError::ReallocToZero { address });
+        }
+        let Some(fresh) = self.alloc(size, Kind::Live) else {
+            return Ok(0);
+        };
+        self.copy(fresh, address, old.min(size))?;
+        self.free(address)?;
+        Ok(fresh)
+    }
+
     /// `memmove`: both ranges are checked, and they may overlap.
     fn copy(&mut self, to: u64, from: u64, size: u64) -> Result<(), InterpError> {
         if size == 0 {
@@ -601,6 +643,7 @@ enum Flow {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Known {
     Malloc,
+    Realloc,
     Free,
     Memmove,
     Puts,
@@ -623,6 +666,7 @@ impl Known {
     fn of(name: &str) -> Option<Known> {
         Some(match name {
             "malloc" => Known::Malloc,
+            "realloc" => Known::Realloc,
             "free" => Known::Free,
             "memmove" => Known::Memmove,
             "puts" => Known::Puts,
@@ -637,6 +681,7 @@ impl Known {
     fn signature(self) -> (&'static [Param], Option<CType>) {
         match self {
             Known::Malloc => (&[Param::Word], Some(CType::Leaf(Ty::Ptr))),
+            Known::Realloc => (&[Param::Address, Param::Word], Some(CType::Leaf(Ty::Ptr))),
             Known::Free => (&[Param::Address], None),
             Known::Memmove => (
                 &[Param::Address, Param::Address, Param::Word],
@@ -1157,7 +1202,7 @@ impl<'a> Machine<'a> {
                 let fits = symbol.params.len() == params.len()
                     && symbol.params.iter().zip(params).all(|(ctype, param)| {
                         matches!(
-                            (param, ctype),
+                            (param, ctype.crossing()),
                             (Param::Word, CType::Leaf(Ty::I64))
                                 | (Param::Address, CType::Leaf(Ty::Ptr))
                                 | (Param::Int, CType::Int | CType::Leaf(Ty::I64))
@@ -1245,6 +1290,7 @@ impl<'a> Machine<'a> {
         };
         Ok(Answer::Value(match known {
             Known::Malloc => Value::Ptr(self.memory.alloc(arg(0)?, Kind::Live).unwrap_or(0)),
+            Known::Realloc => Value::Ptr(self.memory.realloc(arg(0)?, arg(1)?)?),
             Known::Free => {
                 self.memory.free(arg(0)?)?;
                 Value::I64(0)

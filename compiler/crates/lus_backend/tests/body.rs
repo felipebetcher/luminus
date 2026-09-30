@@ -498,9 +498,8 @@ impl Hand<'_> {
     }
 
     /// `main = function (1 world: World) -> World { body }`, the body under
-    /// `world`: the root the program is lowered from. A lend has no form in
-    /// the core yet, so no core term here has the type of `main`
-    /// (`lang.md` 4.2), and the program is lowered from its root.
+    /// `world`: the root the program is lowered from. It is not the type of
+    /// `main` (`lang.md` 4.2), so the program is lowered from its root.
     fn main(&mut self, body: TermId) -> GlobalId {
         let world = self.world();
         let world_result = self.world();
@@ -1223,9 +1222,8 @@ impl Bare {
     }
 
     /// `main = function (1 world: World) -> World { body }`, the body under
-    /// `world`: the root the program is lowered from. A lend has no form in
-    /// the core yet, so no core term here has the type of `main`
-    /// (`lang.md` 4.2), and the program is lowered from its root.
+    /// `world`: the root the program is lowered from. It is not the type of
+    /// `main` (`lang.md` 4.2), so the program is lowered from its root.
     fn main(&mut self, body: TermId) -> GlobalId {
         let world = self.world();
         let binder = self.b.written(Written::Once, "world", world);
@@ -2055,6 +2053,7 @@ struct Mem {
     m: Memory,
     names: BTreeMap<GlobalId, String>,
     unit: TypeConId,
+    unit_value: CtorId,
     nat: GlobalId,
     lt: GlobalId,
 }
@@ -2064,7 +2063,7 @@ impl Mem {
         let mut m = Memory::new();
         let many = Some(Class::Many);
         let unit = m.b.declare_type_of("Unit", &[], &[], many);
-        m.b.declare_ctor(unit, "unit", &[], &[]);
+        let unit_value = m.b.declare_ctor(unit, "unit", &[], &[]);
         let word = m.u64_ty;
         let x = m.b.written(Written::None, "x", word);
         let nat_ty = m.nat_ty;
@@ -2087,6 +2086,7 @@ impl Mem {
             m,
             names: BTreeMap::new(),
             unit,
+            unit_value,
             nat,
             lt,
         }
@@ -2094,6 +2094,11 @@ impl Mem {
 
     fn word(&mut self) -> TermId {
         self.m.u64_ty
+    }
+
+    /// `.unit`, the one value of `Unit`.
+    fn unit_ctor(&self) -> CtorId {
+        self.unit_value
     }
 
     fn unit(&mut self) -> TermId {
@@ -2444,6 +2449,348 @@ fn a_call_with_a_mut_argument_passes_the_address_and_reads_nothing_back() {
                 .any(|op| matches!(op, Op::Call { args, .. } if args.len() == 1))
         );
     });
+}
+
+#[test]
+fn a_loop_state_that_is_lent_lives_in_a_slot_stored_at_the_head_of_each_turn() {
+    // Bit = type { yes; no };
+    // f = function (x: u64) -> u64 {
+    //     loop go(y: u64 = x, again: Bit = .yes) {
+    //         r: Ref(u64, y) = ref y;
+    //         match again { .yes { go(5, .no) } .no { r.deref } } } }
+    // The second turn reads 5 through the lend: the slot of `y` holds the
+    // value of the turn, not the one it started with (`lang.md` 5).
+    with_big_stack(|| {
+        let mut mem = Mem::new();
+        let bit = mem.m.b.declare_type_of("Bit", &[], &[], Some(Class::Many));
+        let yes = mem.m.b.declare_ctor(bit, "yes", &[], &[]);
+        let no = mem.m.b.declare_ctor(bit, "no", &[], &[]);
+        // Under [x, y, again, go, r].
+        let r = mem.m.b.cell(0);
+        let through = mem.m.b.val_place(r);
+        let read = mem.m.b.read(through);
+        let go = mem.m.b.var(1);
+        let five = mem.m.b.u64_lit(5);
+        let stop = mem.m.b.ctor(no);
+        let again = mem.m.b.app(go, &[five, stop]);
+        let scrutinee = mem.m.b.var(2);
+        let motive = mem.word();
+        let body = mem
+            .m
+            .b
+            .match_on(scrutinee, bit, motive, &[(yes, again), (no, read)]);
+        // `r`, under [x, y, again, go].
+        let word = mem.word();
+        let y = mem.m.b.cell(2);
+        let ty = mem.m.b.ref_ty(word, y);
+        let y = mem.m.b.cell(2);
+        let lend = mem.m.b.lend(LendKind::Ref, y);
+        let body = mem.m.b.let_in("r", ty, lend, body);
+        let word = mem.word();
+        let y = mem.m.b.written(Written::None, "y", word);
+        let flag = mem.m.b.type_con(bit);
+        let again = mem.m.b.written(Written::None, "again", flag);
+        let result = mem.word();
+        let fix = mem.m.b.fix_of_kind(
+            "go",
+            FixKind::Loop,
+            &[y, again],
+            result,
+            body,
+            Unfold::Opaque,
+        );
+        let x = mem.m.b.var(0);
+        let start = mem.m.b.ctor(yes);
+        let body = mem.m.b.app(fix, &[x, start]);
+        let root = mem.of_word("f", body);
+        let program = lowered(mem.lower(&[root]));
+        for facts in [true, false] {
+            let emitted = emit(&program, Target::Arm64Apple, EmitOptions { facts });
+            assert!(emitted.is_ok(), "{emitted:?}");
+        }
+        assert_eq!(call_root(&program, "hand_df", &[7]), vec![5]);
+        let f = function(&program, "hand_df");
+        // One slot for `y`, which the head of the loop fills at each turn:
+        // one store, reached by both the entry and the jump back.
+        assert_eq!(count_ops(f, |op| matches!(op, Op::Slot(_))), 1);
+        assert_eq!(count_ops(f, |op| matches!(op, Op::Store { .. })), 1);
+        assert_eq!(count_ops(f, |op| matches!(op, Op::Load { .. })), 1);
+        assert!(
+            f.blocks
+                .iter()
+                .any(|block| matches!(block.end, End::Jump { .. }))
+        );
+    });
+}
+
+#[test]
+fn consume_and_return_on_a_path_passes_what_a_name_passes_and_writes_the_path() {
+    // Pair = type { mk(a: u64, b: u64) }; Wrap = type { wrap(p: Pair, n: u64) };
+    // swap = function (q: Pair) -> Pair { match q { .mk(a, b) { .mk(b, a) } } }
+    // f = function (x: u64) -> u64 {
+    //     z: Wrap = .wrap(.mk(x, 7), 0); mut z.p = swap(z.p); z.p.a }
+    // `swap` takes and gives back the leaves of a `Pair`, the same whether
+    // its argument is a name or the path `z.p` (`lang.md` 5).
+    with_big_stack(|| {
+        let mut mem = Mem::new();
+        let pair = mem.m.b.declare_type("Pair", &[], &[]);
+        let word = mem.word();
+        let a = mem.m.b.written(Written::None, "a", word);
+        let word = mem.word();
+        let b = mem.m.b.written(Written::None, "b", word);
+        let mk = mem.m.b.declare_ctor(pair, "mk", &[a, b], &[]);
+        let wrap_ty = mem.m.b.declare_type("Wrap", &[], &[]);
+        let held = mem.m.b.type_con(pair);
+        let p = mem.m.b.written(Written::None, "p", held);
+        let word = mem.word();
+        let n = mem.m.b.written(Written::None, "n", word);
+        let wrap = mem.m.b.declare_ctor(wrap_ty, "wrap", &[p, n], &[]);
+
+        // swap, its body under [q, a, b].
+        let head = mem.m.b.ctor(mk);
+        let second = mem.m.b.var(0);
+        let first = mem.m.b.var(1);
+        let swapped = mem.m.b.app(head, &[second, first]);
+        let scrutinee = mem.m.b.var(0);
+        let motive = mem.m.b.type_con(pair);
+        let arms = [Arm {
+            ctor: Some(mk),
+            names: &["a", "b"],
+            body: swapped,
+        }];
+        let body = mem
+            .m
+            .b
+            .match_full(scrutinee, Some(pair), "q", motive, &arms, None);
+        let held = mem.m.b.type_con(pair);
+        let q = mem.m.b.written(Written::None, "q", held);
+        let result = mem.m.b.type_con(pair);
+        let ty = mem.m.b.pi(&[q], result);
+        let held = mem.m.b.type_con(pair);
+        let q = mem.m.b.written(Written::None, "q", held);
+        let lam = mem.m.b.lam(&[q], body);
+        let swap = mem.define("swap", ty, lam);
+
+        // f: under [x, z, _] the read, under [x, z] the write.
+        let z = mem.m.b.cell(1);
+        let zp = mem.m.b.proj_place(z, 0, "p");
+        let zpa = mem.m.b.proj_place(zp, 0, "a");
+        let read = mem.m.b.read(zpa);
+        let z = mem.m.b.cell(0);
+        let zp = mem.m.b.proj_place(z, 0, "p");
+        let taken = mem.m.b.read(zp);
+        let head = mem.m.b.global(swap);
+        let call = mem.m.b.app(head, &[taken]);
+        let z = mem.m.b.cell(0);
+        let zp = mem.m.b.proj_place(z, 0, "p");
+        let write = mem.m.b.write(zp, call);
+        let body = mem.then(write, read);
+        let head = mem.m.b.ctor(mk);
+        let x = mem.m.b.var(0);
+        let seven = mem.m.b.u64_lit(7);
+        let inner = mem.m.b.app(head, &[x, seven]);
+        let head = mem.m.b.ctor(wrap);
+        let zero = mem.m.b.u64_lit(0);
+        let value = mem.m.b.app(head, &[inner, zero]);
+        let ty = mem.m.b.type_con(wrap_ty);
+        let body = mem.m.b.let_in("z", ty, value, body);
+        let root = mem.of_word("f", body);
+        let program = lowered(mem.lower(&[root]));
+        assert_eq!(call_root(&program, "hand_df", &[3]), vec![7]);
+        let swap = function(&program, "hand_dswap");
+        assert_eq!(param_types(swap), vec![Ty::I64, Ty::I64]);
+        assert_eq!(swap.results, vec![Ty::I64, Ty::I64]);
+        let f = function(&program, "hand_df");
+        assert_eq!(count_ops(f, |op| matches!(op, Op::Slot(_))), 1);
+        // The path is read leaf by leaf into the call and written back leaf
+        // by leaf from its result.
+        assert!(
+            ops_of(f)
+                .iter()
+                .any(|op| matches!(op, Op::Call { args, .. } if args.len() == 2))
+        );
+    });
+}
+
+/// A reader over a cell of its own, as the core writes a parameter
+/// `name: Ref T`: the hidden `c: 0 Place`, then `name: Ref(T, c)`
+/// (`lang.md` 4.6). `ty` is made under `c`.
+fn hidden_reader(mem: &mut Mem, name: &str, ty: impl Fn(&mut Mem) -> TermId) -> [Binder; 2] {
+    let place = mem.m.place_ty;
+    let cell = mem.m.b.implicit(Mark::Erased, "c", place);
+    let held = ty(mem);
+    let at = mem.m.b.abstract_place(0);
+    let lent = mem.m.b.ref_ty(held, at);
+    let reader = mem.m.b.written(Written::None, name, lent);
+    [cell, reader]
+}
+
+impl Mem {
+    /// Declares `Host`, the root capability, a token.
+    fn host(&mut self) -> GlobalId {
+        let one = self.m.b.sort_of(SortClass::One);
+        let host = self.m.b.declare("Host", one);
+        self.m.b.signature.builtins_mut().host = Some(host);
+        host
+    }
+
+    /// `effects.puts: function (host: Ref Host, text: Ref Str)`, with the
+    /// hidden place before each reader.
+    fn puts(&mut self, host: GlobalId) -> GlobalId {
+        let [c, reader] = hidden_reader(self, "host", |mem| mem.m.b.global(host));
+        let str_type = self.m.str_type;
+        let [d, text] = hidden_reader(self, "text", |mem| mem.m.b.global(str_type));
+        let unit = self.unit();
+        let ty = self.m.b.pi(&[c, reader, d, text], unit);
+        let id = self
+            .m
+            .b
+            .declare_global("puts", ty, None, Unfold::Opaque, GlobalKind::Extern);
+        self.names.insert(id, "effects.puts".to_string());
+        id
+    }
+
+    /// `main = function (host: Ref Host) { body }`, the body under
+    /// [c, host].
+    fn main(&mut self, host: GlobalId, body: TermId) -> GlobalId {
+        let own = hidden_reader(self, "host", |mem| mem.m.b.global(host));
+        let unit = self.unit();
+        let ty = self.m.b.pi(&own, unit);
+        let own = hidden_reader(self, "host", |mem| mem.m.b.global(host));
+        let lam = self.m.b.lam(&own, body);
+        self.define("main", ty, lam)
+    }
+
+    fn lower_main(mut self, main: GlobalId) -> Result<Program, Vec<LowerError>> {
+        let mut levels = self.m.b.level_graph();
+        let mut cx = self.m.b.take_cx();
+        let b = &self.m.b;
+        let names = |name: Name| b.text(name);
+        let qualified = self.names.clone();
+        let global_name = move |id: GlobalId| qualified.get(&id).cloned().unwrap_or_default();
+        lower(
+            &mut cx,
+            &mut levels,
+            &CheckInfo::default(),
+            &names,
+            &global_name,
+            main,
+            Target::Arm64Apple,
+        )
+    }
+}
+
+/// `puts(host, text)` under [c, host], `text` a string literal.
+fn puts_call(mem: &mut Mem, puts: GlobalId, text: &str) -> TermId {
+    let head = mem.m.b.global(puts);
+    let c = mem.m.b.var(1);
+    let host = mem.m.b.var(0);
+    let fixed = mem.m.b.place(Place::Static);
+    let d = mem.m.b.place_term(fixed);
+    let text = mem.m.b.str_lit(text);
+    mem.m.b.app(head, &[c, host, d, text])
+}
+
+#[test]
+fn main_lends_the_host_and_is_the_c_main_of_a_program_that_runs() {
+    // main = function (host: Ref Host) { puts(host, text = "hello"); }
+    // In the core `host` has a hidden place before it; neither has a leaf,
+    // so `main` takes nothing, and the program runs from it (`lang.md` 4.2
+    // and 5).
+    with_big_stack(|| {
+        let mut mem = Mem::new();
+        let host = mem.host();
+        let puts = mem.puts(host);
+        let call = puts_call(&mut mem, puts, "hello");
+        let unit = mem.unit();
+        let unit_value = mem.m.b.ctor(mem.unit_ctor());
+        let body = mem.m.b.let_in("_", unit, call, unit_value);
+        let main = mem.main(host, body);
+        let program = lowered(mem.lower_main(main));
+        let entry = program.main.expect("the program has a main");
+        let f = program
+            .function(entry)
+            .expect("main is a function of the program");
+        assert!(f.blocks[0].params.is_empty());
+        assert!(f.results.is_empty());
+        let puts = &program.symbols[0];
+        assert_eq!(puts.name, "puts");
+        assert_eq!(puts.params, vec![lus_backend::rir::CType::ConstPtr]);
+        let outcome = run(&program, Target::Arm64Apple, Steps::DEFAULT)
+            .unwrap_or_else(|error| panic!("the interpreter stopped: {error}"));
+        assert_eq!(outcome.output, b"hello\n");
+        assert_eq!(outcome.exit, 0);
+        for facts in [true, false] {
+            let emitted = emit(&program, Target::X8664Linux, EmitOptions { facts })
+                .unwrap_or_else(|error| panic!("the program is emitted: {error:?}"));
+            assert!(emitted.contains("define noundef i32 @main()"), "{emitted}");
+        }
+    });
+}
+
+/// Builds the type and the value of a `main` over `Host`.
+type Shape = fn(&mut Mem, GlobalId) -> (TermId, TermId);
+
+#[test]
+fn a_main_that_does_not_lend_the_host_over_a_cell_of_its_own_is_refused() {
+    // `function (host: Ref Const Host)`, a reader of static data;
+    // `function (c: 0 Place, host: Mut(Host, c))`; and
+    // `function (c: 0 Place, host: Ref(Host, c)) -> u64`: none is the type
+    // of `main` (LUS6005).
+    let shapes: [Shape; 3] = [
+        |mem, host| {
+            let token = mem.m.b.global(host);
+            let fixed = mem.m.b.place(Place::Static);
+            let lent = mem.m.b.ref_ty(token, fixed);
+            let binder = mem.m.b.written(Written::None, "host", lent);
+            let unit = mem.unit();
+            let ty = mem.m.b.pi(&[binder], unit);
+            let token = mem.m.b.global(host);
+            let fixed = mem.m.b.place(Place::Static);
+            let lent = mem.m.b.ref_ty(token, fixed);
+            let binder = mem.m.b.written(Written::None, "host", lent);
+            let unit_value = mem.m.b.ctor(mem.unit_ctor());
+            (ty, mem.m.b.lam(&[binder], unit_value))
+        },
+        |mem, host| {
+            let binders = |mem: &mut Mem| {
+                let place = mem.m.place_ty;
+                let cell = mem.m.b.implicit(Mark::Erased, "c", place);
+                let token = mem.m.b.global(host);
+                let at = mem.m.b.abstract_place(0);
+                let lent = mem.m.b.mut_ty(token, at);
+                let writer = mem.m.b.written(Written::None, "host", lent);
+                [cell, writer]
+            };
+            let own = binders(mem);
+            let unit = mem.unit();
+            let ty = mem.m.b.pi(&own, unit);
+            let own = binders(mem);
+            let unit_value = mem.m.b.ctor(mem.unit_ctor());
+            (ty, mem.m.b.lam(&own, unit_value))
+        },
+        |mem, host| {
+            let own = hidden_reader(mem, "host", |mem| mem.m.b.global(host));
+            let word = mem.word();
+            let ty = mem.m.b.pi(&own, word);
+            let own = hidden_reader(mem, "host", |mem| mem.m.b.global(host));
+            let zero = mem.m.b.u64_lit(0);
+            (ty, mem.m.b.lam(&own, zero))
+        },
+    ];
+    for shape in shapes {
+        with_big_stack(move || {
+            let mut mem = Mem::new();
+            let host = mem.host();
+            let (ty, lam) = shape(&mut mem, host);
+            let main = mem.define("main", ty, lam);
+            let Err(errors) = mem.lower_main(main) else {
+                panic!("the lowering gave a program");
+            };
+            let codes: Vec<u16> = errors.iter().map(LowerError::code).collect();
+            assert_eq!(codes, vec![6005], "{errors:?}");
+        });
+    }
 }
 
 /// `name = function (a: 0 Place, p: Ptr(T, region, whole, a)) -> result { body }`.

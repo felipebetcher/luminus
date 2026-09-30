@@ -46,8 +46,8 @@ use lus_core::level::LevelGraph;
 use lus_core::print::print_term;
 use lus_core::signature::GlobalKind;
 use lus_core::store::TermStore;
-use lus_core::term::{Term, Written};
-use lus_core::value::{Env, Head, Value};
+use lus_core::term::{LendKind, Term, Written};
+use lus_core::value::{Env, Head, PlaceValue, Value};
 
 use super::erase::{Scope, core_error, global_exists, internal, is_type_or_family, origin_of};
 use super::names::rewrite;
@@ -434,15 +434,17 @@ fn type_args(instance: &Instance) -> Vec<Option<TypeKey>> {
         .collect()
 }
 
-/// Checks that `main` is a definition of type `function (host: ref Host)`,
+/// Checks that `main` is a definition of type `function (host: Ref Host)`,
 /// with no value (`lang.md` 4.2 and 5), or gives LUS6005.
 ///
 /// `Host` is the declared type the elaborator records in the builtins as
 /// the root capability; a `Host` a program declares itself is another type.
-/// The one binder is explicit and carries no mark, and the result is the
-/// `Unit` of a function with no value. The types are compared by
-/// conversion, so an alias of one is the same type. The error writes the
-/// type `main` has through `names`.
+/// In the core the lend written with a type is over a cell of its own: a
+/// hidden erased binder `c: Place` stands before `host`, whose type is
+/// `Ref(Host, c)` (`lang.md` 4.6). `host` is explicit and carries no mark,
+/// and the result is the `Unit` of a function with no value. The types are
+/// compared by conversion, so an alias of one is the same type. The error
+/// writes the type `main` has through `names`.
 pub fn main_of(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -464,10 +466,12 @@ pub fn main_of(
         return Err(wrong);
     }
     let builtins = cx.signature().builtins();
-    let (Some(host), Some(unit)) = (builtins.host, builtins.unit) else {
+    let (Some(host), Some(unit), Some(place)) = (builtins.host, builtins.unit, builtins.place)
+    else {
         return Err(wrong);
     };
-    if has_main_type(cx, levels, decl.ty, host, unit).map_err(|error| core_error(origin, error))? {
+    let known = Known { host, unit, place };
+    if has_main_type(cx, levels, decl.ty, known).map_err(|error| core_error(origin, error))? {
         Ok(())
     } else {
         Err(wrong)
@@ -476,52 +480,75 @@ pub fn main_of(
 
 // ---- main ----------------------------------------------------------------------
 
-/// Whether a closed type is `function (host: ref Host)`: one explicit binder
-/// with no mark whose type lends `Host`, and `Unit` as the result.
+/// The declarations the type of `main` is made of.
+#[derive(Clone, Copy)]
+struct Known {
+    host: GlobalId,
+    unit: TypeConId,
+    place: GlobalId,
+}
+
+/// Whether a closed type is `function (host: Ref Host)`: a hidden erased
+/// binder of type `Place`, then one explicit binder with no mark whose type
+/// lends `Host` over that place, and `Unit` as the result.
 fn has_main_type(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     ty: TermId,
-    host: GlobalId,
-    unit: TypeConId,
+    known: Known,
 ) -> Result<bool, CoreError> {
     let Value::Pi(closure, _) = force(cx, eval(cx, &Env::empty(), ty)?)? else {
         return Ok(false);
     };
-    let param = Value::var(Lvl(0));
     let binders = cx
         .store()
         .telescope(closure.telescope)
         .ok_or(CoreError::BadId)?;
-    let [binder] = binders else {
+    let [cell, binder] = binders else {
         return Ok(false);
     };
+    if cell.written != Written::Ghost || cell.key {
+        return Ok(false);
+    }
     if binder.written != Written::None || binder.implicit || binder.key {
         return Ok(false);
     }
-    let open = open_telescope(cx, &closure, std::slice::from_ref(&param), 0)?;
-    let Some(param_ty) = open.first().map(|binder| binder.ty.clone()) else {
+    let params = [Value::var(Lvl(0)), Value::var(Lvl(1))];
+    let open = open_telescope(cx, &closure, &params, 0)?;
+    let [cell_ty, param_ty] = open.as_slice() else {
         return Ok(false);
     };
-    let result = close_body(cx, &closure, &[param], 0)?;
-    let unit = Value::TypeCon(unit, Rc::from(Vec::new()));
-    if !same(cx, levels, Lvl(1), &result, &unit)? {
+    let (cell_ty, param_ty) = (cell_ty.ty.clone(), param_ty.ty.clone());
+    let place = Value::Rigid(Head::Global(known.place), Vec::new());
+    if !same(cx, levels, Lvl(0), &cell_ty, &place)? {
         return Ok(false);
     }
-    let host = Value::Rigid(Head::Global(host), Vec::new());
-    lends_host(cx, levels, &param_ty, &host)
+    let result = close_body(cx, &closure, &params, 0)?;
+    let unit = Value::TypeCon(known.unit, Rc::from(Vec::new()));
+    if !same(cx, levels, Lvl(2), &result, &unit)? {
+        return Ok(false);
+    }
+    let host = Value::Rigid(Head::Global(known.host), Vec::new());
+    lends_host(cx, levels, &param_ty, &host, &params[0])
 }
 
-/// Whether a type is `ref Host`. A lend has no form in the core yet
-/// (`lang.md` 4.6), so no type is one, and every `main` is refused until
-/// the checker gives a lend its type.
+/// Whether a type is `Ref(Host, c)`: a reader of `Host` over the cell `c`,
+/// the hidden binder before it.
 fn lends_host(
-    _cx: &mut Cx,
-    _levels: &mut LevelGraph,
-    _ty: &Value,
-    _host: &Value,
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    ty: &Value,
+    host: &Value,
+    cell: &Value,
 ) -> Result<bool, CoreError> {
-    Ok(false)
+    let Value::Lent(LendKind::Ref, lent) = force(cx, ty.clone())? else {
+        return Ok(false);
+    };
+    let (held, at) = &*lent;
+    let PlaceValue::Abstract(at) = at else {
+        return Ok(false);
+    };
+    Ok(same(cx, levels, Lvl(2), held, host)? && same(cx, levels, Lvl(2), at, cell)?)
 }
 
 /// Whether two values are one by conversion, with nothing solved.

@@ -164,17 +164,31 @@ pub struct Symbol {
     pub result: Option<CType>,
 }
 
-/// A type that crosses the C boundary: one leaf, a struct by value, or C's
-/// `int`.
+/// A type that crosses the C boundary: one leaf, a `const` pointer, a struct
+/// by value, or C's `int`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum CType {
     /// One scalar or variant.
     Leaf(Ty),
+    /// A pointer C reads through and never writes, `const T *`: the C
+    /// prototype of a `Ref T` (`lang.md` 5). It crosses as a `ptr` leaf.
+    ConstPtr,
     /// A struct by value, built from its leaves in order.
     Struct(LayoutId),
     /// C's `int`: an `i64` argument is truncated to it, and a result of it is
     /// sign extended to `i64`.
     Int,
+}
+
+impl CType {
+    /// The C type as it crosses: a `const` pointer is a `ptr` leaf, since
+    /// `const` changes the prototype and not the bits.
+    pub fn crossing(self) -> CType {
+        match self {
+            CType::ConstPtr => CType::Leaf(Ty::Ptr),
+            other => other,
+        }
+    }
 }
 
 /// What a proof gave about a function and its parameters. Everything is off
@@ -686,6 +700,7 @@ impl Program {
     pub fn ctype_leaves(&self, ctype: CType) -> Option<Vec<Ty>> {
         match ctype {
             CType::Leaf(ty) => Some(vec![ty]),
+            CType::ConstPtr => Some(vec![Ty::Ptr]),
             CType::Int => Some(vec![Ty::I64]),
             CType::Struct(id) => self.layout_leaves(id).ok(),
         }

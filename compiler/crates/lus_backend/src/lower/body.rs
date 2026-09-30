@@ -156,10 +156,8 @@ pub fn lower_program(
     let printer = lowering.printer();
     let mut main_number = None;
     if let Some(main) = main {
-        let instance = Instance {
-            global: main,
-            args: vec![InstanceArg::Plain],
-        };
+        // `main` fixes nothing: its hidden place and `host` are plain.
+        let instance = lowering.root_instance(main).map_err(|error| vec![error])?;
         let number = lowering
             .instances
             .enter(lowering.cx, printer, instance, origin)

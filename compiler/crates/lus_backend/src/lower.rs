@@ -26,7 +26,7 @@ pub mod types;
 
 /// Lowers the program that `main` stands at the root of, for `target`.
 ///
-/// It checks that `main` is `function (host: ref Host)`, with no value,
+/// It checks that `main` is `function (host: Ref Host)`, with no value,
 /// lowers every closed instance that a runtime position reaches from it once, and
 /// gives every error it finds rather than stop at the first: one for each
 /// instance that cannot be lowered. `names` gives the text of a name and
@@ -150,7 +150,7 @@ pub enum LowerError {
         /// The C types the call gives it.
         second: (Vec<CType>, Option<CType>),
     },
-    /// LUS6005: `main` is not `function (host: ref Host)`, with no value.
+    /// LUS6005: `main` is not `function (host: Ref Host)`, with no value.
     WrongMain {
         /// Where `main` is defined.
         origin: Origin,
