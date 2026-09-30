@@ -1083,12 +1083,27 @@ struct Body {
 }
 
 /// The terms in tail position of a body: its last term, through the body of
-/// each binding and each branch of a `match` (`lang.md` 5).
+/// each binding, each branch of a `match`, and the body of a loop that is
+/// itself in tail position, whose own tail calls end the function
+/// (`lang.md` 2.14, 5).
 fn tail_terms(store: &lus_core::store::TermStore, body: TermId) -> BTreeSet<TermId> {
     let mut out = BTreeSet::new();
+    let mut seen = BTreeSet::new();
     let mut todo = vec![body];
     while let Some(term) = todo.pop() {
+        if !seen.insert(term) {
+            continue;
+        }
         match store.term(term) {
+            Some(Term::App(head, _)) => {
+                if let Some(Term::Fix(id)) = store.term(head)
+                    && let Some(data) = store.fix_data(id)
+                    && data.kind == FixKind::Loop
+                {
+                    todo.push(data.body);
+                }
+                out.insert(term);
+            }
             Some(Term::Let(id)) => {
                 if let Some(data) = store.let_data(id) {
                     todo.push(data.body);
@@ -1197,8 +1212,10 @@ impl<'k, 'a> Walk<'k, 'a> {
         one: &PlaceValue,
         other: &PlaceValue,
     ) -> Result<bool, Refusal> {
-        let (root_one, steps_one) = flatten(&scope.resolve(one));
-        let (root_other, steps_other) = flatten(&scope.resolve(other));
+        let one = self.rooted(scope, &scope.resolve(one))?;
+        let other = self.rooted(scope, &scope.resolve(other))?;
+        let (root_one, steps_one) = flatten(&one);
+        let (root_other, steps_other) = flatten(&other);
         let same_root = match (&root_one, &root_other) {
             (Root::Local(a), Root::Local(b)) => a == b,
             (Root::Named(a), Root::Named(b)) => same_index(a, b),
@@ -1230,6 +1247,39 @@ impl<'k, 'a> Walk<'k, 'a> {
             steps_other.get(common..)
         };
         Ok(rest.is_none_or(|rest| rest.iter().all(|step| !matches!(step, Step::Val))))
+    }
+
+    /// The place with each cell behind a `Ptr` whose type names its
+    /// allocation read as that allocation, whatever path reaches the
+    /// pointer, so that a lend of the allocation and a path through the
+    /// pointer name one cell (`lang.md` 2.10, 4.6).
+    fn rooted(&mut self, scope: &Scope, place: &PlaceValue) -> Result<PlaceValue, Refusal> {
+        enter(self.kernel, Origin::CHECKER)?;
+        let done = self.rooted_step(scope, place);
+        leave(self.kernel);
+        done
+    }
+
+    fn rooted_step(&mut self, scope: &Scope, place: &PlaceValue) -> Result<PlaceValue, Refusal> {
+        Ok(match place {
+            PlaceValue::Val(inner) => {
+                // A path whose types cannot be followed names the cell by
+                // the path, as a pointer that names no allocation does.
+                if let Ok(Some(allocation)) =
+                    cells::allocation_at(self.kernel, &scope.cx, inner, Origin::CHECKER)
+                {
+                    return Ok(allocation);
+                }
+                PlaceValue::Val(Rc::new(self.rooted(scope, inner)?))
+            }
+            PlaceValue::Proj(inner, field) => {
+                PlaceValue::Proj(Rc::new(self.rooted(scope, inner)?), *field)
+            }
+            PlaceValue::Index(inner, index) => {
+                PlaceValue::Index(Rc::new(self.rooted(scope, inner)?), index.clone())
+            }
+            other => other.clone(),
+        })
     }
 
     /// True when two indices of an array place, each a `u64`, are decided

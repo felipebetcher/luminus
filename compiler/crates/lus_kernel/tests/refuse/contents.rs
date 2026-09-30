@@ -6,7 +6,7 @@
 
 use lus_core::ids::{GlobalId, TermId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, SortClass, Written};
+use lus_core::term::{Binder, LendKind, SortClass, Written};
 use lus_kernel::Why;
 
 use crate::cells::{Mem, RefusedIn, deref_key};
@@ -750,4 +750,271 @@ fn a_twin_after_a_field_write_that_holds_another_value_is_refused() {
 #[test]
 fn a_twin_after_a_field_write_holds_the_record_with_the_field_replaced() {
     field_write(5).accepted();
+}
+
+// ---- the twin after a call with a writer ------------------------------------------------------
+
+/// What a writer lends: a `u64`, or a token, a `1` type with no size.
+#[derive(Clone, Copy, PartialEq)]
+enum Lent {
+    Word,
+    Token,
+}
+
+/// The type a writer lends, as a term: `u64`, or the token `Heap` of the
+/// world, declared the first time it is asked for.
+fn lent_ty(m: &mut Mem, lent: Lent, token: &mut Option<GlobalId>) -> TermId {
+    match lent {
+        Lent::Word => m.word(),
+        Lent::Token => {
+            let heap = match *token {
+                Some(heap) => heap,
+                None => {
+                    let one = m.fx.b.sort_of(SortClass::One);
+                    let heap = m.fx.declare("Heap", one, None, GlobalKind::Extern, false);
+                    *token = Some(heap);
+                    heap
+                }
+            };
+            m.fx.b.global(heap)
+        }
+    }
+}
+
+/// The binders `c: 0 Place, m: Mut(T, c), m_in: 0 Content(T)` with `m_in`
+/// the twin of `m.deref`, and the result `(m_out: 0 Content(T), r: u64)`
+/// with `m_out` the out twin of `m.deref` (`lang.md` 4.6).
+fn writer_signature(
+    m: &mut Mem,
+    lent: Lent,
+    token: &mut Option<GlobalId>,
+    names: [&str; 3],
+) -> (Vec<Binder>, TermId) {
+    let place = m.place_ty();
+    let c = m.fx.erased(names[0], place);
+    let held = lent_ty(m, lent, token);
+    let named = m.fx.b.abstract_place(0);
+    let writer = m.fx.b.mut_ty(held, named);
+    let w = m.fx.many(names[1], writer);
+    let held = lent_ty(m, lent, token);
+    let content = m.content_of(held);
+    let key = deref_key(m, 0);
+    let t = m.fx.b.twin(names[2], content, key);
+    let result = out_tuple(m, lent, token, Some(1));
+    (vec![c, w, t], result)
+}
+
+/// `(m_out: 0 Content(T), r: u64)`, with `m_out` the out twin of the
+/// writer at `writer` when one is given.
+fn out_tuple(m: &mut Mem, lent: Lent, token: &mut Option<GlobalId>, writer: Option<u32>) -> TermId {
+    let held = lent_ty(m, lent, token);
+    let content = m.content_of(held);
+    let out = match writer {
+        Some(ix) => {
+            let key = deref_key(m, ix);
+            m.fx.b.twin("m_out", content, key)
+        }
+        None => m.fx.erased("m_out", content),
+    };
+    let word = m.word();
+    let r = m.fx.many("r", word);
+    m.fx.b.tuple_ty(&[out, r])
+}
+
+/// How the caller of a writer binds the twin of the cell it lent, and
+/// what it hands back as its own out twin.
+#[derive(Clone, Copy, PartialEq)]
+enum After {
+    /// The twin is the callee's out twin, and it is handed back.
+    Kept,
+    /// The twin is bound to what it held before the call.
+    Stale,
+    /// No twin is bound after the call.
+    Unbound,
+    /// The twin is the callee's out twin, and the one it held on entry is
+    /// handed back.
+    HandsBackStale,
+}
+
+/// `g = extern function (c: 0 Place, m: Mut(T, c), m_in) -> (m_out, r:
+/// u64)` and `f = function (c: 0 Place, w: Mut(T, c), t) -> (w_out, r: u64)
+/// { res = g(c, w, t); twin w.deref = <res.m_out>; (<twin>, res.r) }`: the
+/// writer passed on, and the twin after the call as `after` says.
+fn writer_passed_on(lent: Lent, after: After) -> Case {
+    let mut m = Mem::new();
+    let mut token = None;
+    let (params, result) = writer_signature(&mut m, lent, &mut token, ["c", "m", "m_in"]);
+    let ty = m.fx.b.pi(&params, result);
+    let g = m.fx.declare("g", ty, None, GlobalKind::Extern, false);
+
+    let (params, result) = writer_signature(&mut m, lent, &mut token, ["c", "w", "t"]);
+    // Under `[c, w, t, res, twin]`, or `[c, w, t, res]` with no twin.
+    let depth = if after == After::Unbound { 4 } else { 5 };
+    let handed = match after {
+        After::Kept | After::Stale => m.fx.var(0),
+        After::HandsBackStale => m.fx.var(2),
+        After::Unbound => {
+            let res = m.fx.var(0);
+            m.fx.b.proj(res, 0, "m_out")
+        }
+    };
+    let res = m.fx.var(depth - 4);
+    let r = m.fx.b.proj(res, 1, "r");
+    let tuple_ty = out_tuple(&mut m, lent, &mut token, None);
+    let tail = m.fx.b.tuple(tuple_ty, &[handed, r]);
+    let body = if after == After::Unbound {
+        tail
+    } else {
+        // Under `[c, w, t, res]`.
+        let value = if after == After::Stale {
+            m.fx.var(1)
+        } else {
+            let res = m.fx.var(0);
+            m.fx.b.proj(res, 0, "m_out")
+        };
+        let key = deref_key(&mut m, 2);
+        let held = lent_ty(&mut m, lent, &mut token);
+        let content = m.content_of(held);
+        m.fx.b.twin_let(key, content, value, tail)
+    };
+    // Under `[c, w, t]`.
+    let args = [m.fx.var(2), m.fx.var(1), m.fx.var(0)];
+    let call = m.fx.call(g, &args);
+    let res_ty = out_tuple(&mut m, lent, &mut token, None);
+    let body = m.fx.binding("res", Written::None, res_ty, call, body);
+    let f = m.func("f", &params, result, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_twin_after_a_call_with_a_writer_that_is_not_the_out_twin_is_refused() {
+    writer_passed_on(Lent::Word, After::Stale).refused_in(Why::Twin);
+}
+
+#[test]
+fn a_call_with_a_writer_not_followed_by_a_new_twin_is_refused() {
+    writer_passed_on(Lent::Word, After::Unbound).refused_in(Why::Twin);
+}
+
+#[test]
+fn an_out_twin_that_is_not_the_last_twin_of_the_cell_is_refused() {
+    writer_passed_on(Lent::Word, After::HandsBackStale).refused_in(Why::Twin);
+}
+
+#[test]
+fn a_twin_after_a_call_with_a_writer_is_the_callee_s_out_twin() {
+    writer_passed_on(Lent::Word, After::Kept).accepted();
+}
+
+#[test]
+fn a_twin_of_a_lent_token_after_a_call_that_is_not_the_out_twin_is_refused() {
+    writer_passed_on(Lent::Token, After::Stale).refused_in(Why::Twin);
+}
+
+#[test]
+fn an_out_twin_of_a_lent_token_that_is_not_the_last_twin_is_refused() {
+    writer_passed_on(Lent::Token, After::HandsBackStale).refused_in(Why::Twin);
+}
+
+#[test]
+fn a_lent_token_has_a_twin_checked_as_any() {
+    writer_passed_on(Lent::Token, After::Kept).accepted();
+}
+
+/// `g` as in [`writer_passed_on`], and `f = function (p: Ptr(u64), t: 0
+/// Content(u64)) -> Ptr(u64) { res = g(p.deref, mut p.deref, t); twin
+/// p.deref = <res.m_out or t>; p }` with `t` the twin of `p.deref`: a lend
+/// of a cell of the caller.
+fn writer_of_a_pointee(kept: bool) -> Case {
+    let mut m = Mem::new();
+    let mut token = None;
+    let (params, result) = writer_signature(&mut m, Lent::Word, &mut token, ["c", "m", "m_in"]);
+    let ty = m.fx.b.pi(&params, result);
+    let g = m.fx.declare("g", ty, None, GlobalKind::Extern, false);
+
+    let word = m.word();
+    let ty = m.fx.ptr_of(word);
+    let p = m.fx.many("p", ty);
+    let word = m.word();
+    let content = m.content_of(word);
+    let key = deref_key(&mut m, 0);
+    let t = m.fx.b.twin("t", content, key);
+    // Under `[p, t, res, twin]`.
+    let tail = m.fx.var(3);
+    // Under `[p, t, res]`.
+    let value = if kept {
+        let res = m.fx.var(0);
+        m.fx.b.proj(res, 0, "m_out")
+    } else {
+        m.fx.var(1)
+    };
+    let key = deref_key(&mut m, 2);
+    let word = m.word();
+    let content = m.content_of(word);
+    let body = m.fx.b.twin_let(key, content, value, tail);
+    // Under `[p, t]`.
+    let pointer = m.fx.b.cell(1);
+    let pointee = m.fx.b.val_place(pointer);
+    let named = m.fx.b.place_term(pointee);
+    let pointer = m.fx.b.cell(1);
+    let pointee = m.fx.b.val_place(pointer);
+    let lent = m.fx.b.lend(LendKind::Mut, pointee);
+    let twin = m.fx.var(0);
+    let call = m.fx.call(g, &[named, lent, twin]);
+    let res_ty = out_tuple(&mut m, Lent::Word, &mut token, None);
+    let body = m.fx.binding("res", Written::None, res_ty, call, body);
+    let word = m.word();
+    let result = m.fx.ptr_of(word);
+    let f = m.func("f", &[p, t], result, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_twin_of_a_lent_pointee_that_is_not_the_out_twin_is_refused() {
+    writer_of_a_pointee(false).refused_in(Why::Twin);
+}
+
+#[test]
+fn a_twin_of_a_lent_pointee_after_the_call_is_the_out_twin() {
+    writer_of_a_pointee(true).accepted();
+}
+
+/// `f = function (c: 0 Place, m: Mut(u64, c), m_in) -> (m_out, r: u64) {
+/// mut m.deref = 5; twin m.deref = .Init(5); (<twin or m_in>, 0) }`: a
+/// writer that writes, and hands back its last twin or its first.
+fn writer_that_writes(kept: bool) -> Case {
+    let mut m = Mem::new();
+    let mut token = None;
+    let (params, result) = writer_signature(&mut m, Lent::Word, &mut token, ["c", "m", "m_in"]);
+    // Under `[c, m, m_in, _w, twin]`.
+    let handed = if kept { m.fx.var(0) } else { m.fx.var(2) };
+    let zero = m.fx.u64_lit(0);
+    let tuple_ty = out_tuple(&mut m, Lent::Word, &mut token, None);
+    let tail = m.fx.b.tuple(tuple_ty, &[handed, zero]);
+    // Under `[c, m, m_in, _w]`.
+    let key = deref_key(&mut m, 2);
+    let word = m.word();
+    let content = m.content_of(word);
+    let (word, five) = (m.word(), m.fx.u64_lit(5));
+    let full = init_of(&mut m, word, five);
+    let body = m.fx.b.twin_let(key, content, full, tail);
+    // Under `[c, m, m_in]`.
+    let writer = m.fx.b.cell(1);
+    let pointee = m.fx.b.val_place(writer);
+    let five = m.fx.u64_lit(5);
+    let write = m.fx.b.write(pointee, five);
+    let unit = m.unit();
+    let body = m.fx.binding("_w", Written::None, unit, write, body);
+    let f = m.func("f", &params, result, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_writer_that_hands_back_the_content_it_found_after_a_write_is_refused() {
+    writer_that_writes(false).refused_in(Why::Twin);
+}
+
+#[test]
+fn a_writer_hands_back_the_last_twin_of_its_cell() {
+    writer_that_writes(true).accepted();
 }

@@ -54,6 +54,13 @@ impl Program {
 /// Elaborates `text` after the head, over the library's prelude and machine,
 /// from files written to a directory of its own.
 fn elaborated(name: &str, text: &str) -> Program {
+    elaborated_as(name, text, true)
+}
+
+/// Elaborates `text` as [`elaborated`] does. When `passes` is false, the
+/// errors of the passes are not asked to be none: the kernel is then the
+/// only judge of what the passes would refuse.
+fn elaborated_as(name: &str, text: &str, passes: bool) -> Program {
     let repo = lus_testkit::repo_root();
     let dir =
         std::env::temp_dir().join(format!("lus_kernel_contents_{}_{name}", std::process::id()));
@@ -73,12 +80,13 @@ fn elaborated(name: &str, text: &str) -> Program {
         let mut session = load(&DiskFiles, &roots, &inputs);
         collect(&mut session);
         let mut run = lus_elab::elaborate(&session);
-        let passes = lus_elab::passes::run(&mut run);
+        let found = lus_elab::passes::run(&mut run);
+        let found = if passes { found } else { Vec::new() };
         let errors: Vec<String> = session
             .diagnostics()
             .iter()
             .chain(run.diagnostics().iter())
-            .chain(passes.iter())
+            .chain(found.iter())
             .map(|diag| format!("{}: {}", diag.code, diag.message))
             .collect();
         assert!(errors.is_empty(), "{errors:?}");
@@ -319,4 +327,117 @@ fn a_twin_of_a_copyable_content_bound_to_uninit_is_the_forget() {
     });
     // The forget is allowed, and then the read finds the cell empty.
     refused_with(program.check(&store), f, Why::Content);
+}
+
+// ---- a local array read and written, judged by the kernel alone -------------
+
+// The broken programs below the passes refuse; the kernel is asked on its
+// own, as it would be of a program that reached it without them.
+
+const READ_AFTER_A_MOVE: &str = "\
+pub f = function (h: Held, g: Held) -> (a: Held, rest: Array(Held, 2)) {
+ buf: Array(Held, 2) = [h, g];
+ a = buf[0];
+ (a, rest = buf)
+};
+";
+
+const WRITE_AFTER_A_MOVE: &str = "\
+pub f = function (h: Held, g: Held, k: Held) -> (a: Held, rest: Array(Held, 2)) {
+ buf: Array(Held, 2) = [h, g];
+ a = buf[0];
+ mut buf[0] = k;
+ (a, rest = buf)
+};
+";
+
+const WRITE_OVER_A_FULL_CELL: &str = "\
+pub f = function (h: Held, g: Held, k: Held) -> Array(Held, 2) {
+ buf: Array(Held, 2) = [h, g];
+ mut buf[0] = k;
+ buf
+};
+";
+
+const WRITE_OVER_A_COPYABLE_CELL: &str = "\
+pub f = function (x: u64) -> Array(u64, 2) {
+ buf: Array(u64, 2) = [x, x];
+ mut buf[0] = 4;
+ mut buf[0] = 5;
+ buf
+};
+";
+
+const A_WHOLE_ARRAY_MOVED: &str = "\
+pub f = function (h: Held, g: Held) -> Array(Held, 2) {
+ buf: Array(Held, 2) = [h, g];
+ out: Array(Held, 2) = buf;
+ out
+};
+";
+
+#[test]
+fn a_read_of_a_whole_array_after_a_cell_of_it_moved_out_is_refused() {
+    let program = elaborated_as("read_after_move", READ_AFTER_A_MOVE, false);
+    let f = program.function();
+    refused_with(program.check(&program.store), f, Why::Content);
+}
+
+#[test]
+fn a_read_of_a_whole_array_whose_moved_cell_was_written_again_passes() {
+    let program = elaborated("write_after_move", WRITE_AFTER_A_MOVE);
+    assert_eq!(program.check(&program.store), Ok(()));
+}
+
+#[test]
+fn a_write_over_a_full_linear_cell_of_an_array_is_refused() {
+    let program = elaborated_as("write_over_full", WRITE_OVER_A_FULL_CELL, false);
+    let f = program.function();
+    refused_with(program.check(&program.store), f, Why::Content);
+}
+
+#[test]
+fn a_write_over_a_full_copyable_cell_of_an_array_passes() {
+    let program = elaborated("write_over_copyable", WRITE_OVER_A_COPYABLE_CELL);
+    assert_eq!(program.check(&program.store), Ok(()));
+}
+
+const READ_AFTER_A_WHOLE_MOVE: &str = "\
+pub f = function (h: Held, g: Held) -> (a: Held, rest: Array(Held, 2)) {
+ buf: Array(Held, 2) = [h, g];
+ out: Array(Held, 2) = buf;
+ x = buf[0];
+ (a = x, rest = out)
+};
+";
+
+#[test]
+fn a_cell_read_after_its_array_moved_out_whole_is_refused() {
+    let program = elaborated_as("read_after_whole", READ_AFTER_A_WHOLE_MOVE, false);
+    let f = program.function();
+    refused_with(program.check(&program.store), f, Why::Twin);
+}
+
+const READ_AT_AN_INDEX_WRITTEN: &str = "\
+pub f = function (i: u64, small: Lt(nat(i), 3), v: u64) -> u64 {
+ buf: Array(u64, 3) = [0; 3];
+ mut buf[0] = 1;
+ mut buf[2] = v;
+ first = buf[0];
+ mut buf[i] = first;
+ again = buf[i];
+ again
+};
+";
+
+#[test]
+fn a_read_of_a_cell_written_at_an_index_finds_what_was_written() {
+    let program = elaborated("read_at_index", READ_AT_AN_INDEX_WRITTEN);
+    assert_eq!(program.check(&program.store), Ok(()));
+}
+
+#[test]
+fn a_whole_array_read_by_its_name_while_full_passes() {
+    let program = elaborated("whole_moved", A_WHOLE_ARRAY_MOVED);
+    assert_eq!(program.check(&program.store), Ok(()));
 }

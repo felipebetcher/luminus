@@ -3406,6 +3406,84 @@ fn moving_a_record_whose_pointer_names_an_allocation_after_its_reader_passes() {
     box_moved(false).accepted();
 }
 
+/// `View(a: 0 Place)` of class `*` with one field `p: Ptr(u64, 0, 0, a)`,
+/// with a pointer that names its allocation and is copied freely.
+fn view_of_an_allocation(m: &mut Lw) -> TypeConId {
+    let sort = m.fx.sort();
+    let t = m.fx.erased("T", sort);
+    let nat = m.nat();
+    let id = m.fx.erased("id", nat);
+    let nat = m.nat();
+    let whole = m.fx.erased("whole", nat);
+    let place = m.place_ty();
+    let a = m.fx.erased("a", place);
+    let many = m.fx.b.sort_of(SortClass::Many);
+    let ty = m.fx.b.pi(&[t, id, whole, a], many);
+    let ptr = m.fx.declare("Ptr", ty, None, GlobalKind::Extern, false);
+    m.fx.b.signature.builtins_mut().ptr = Some(ptr);
+    let place = m.place_ty();
+    let a = m.fx.erased("a", place);
+    let view = m.fx.b.declare_type_of("View", &[a], &[], Some(Class::Many));
+    let a_here = m.fx.var(0);
+    let pointer = pointer_into(m, ptr, a_here);
+    let p = m.fx.many("p", pointer);
+    m.fx.b.declare_ctor(view, "View", &[p], &[]);
+    view
+}
+
+/// `f = function (a: 0 Place, b: 0 Place, s: View(a), w: Mut(u64, <a or
+/// b>)) -> u64 { r = ref s.p.deref; _ = write w.deref = 1; v = read r.deref;
+/// v }`: the cell behind `s.p` is the allocation `a` its type names,
+/// whatever path reaches the pointer, so a writer of `a` writes what `r`
+/// reads.
+fn write_beside_a_pointee(same: bool) -> Case {
+    let mut m = Lw::new();
+    let boxed = view_of_an_allocation(&mut m);
+    let place = m.place_ty();
+    let a = m.fx.erased("a", place);
+    let place = m.place_ty();
+    let b = m.fx.erased("b", place);
+    let a_here = m.fx.var(1);
+    let ty = m.fx.type_app(boxed, &[a_here]);
+    let s = m.fx.many("s", ty);
+    let (word, lent) = (m.word(), m.fx.b.abstract_place(if same { 2 } else { 1 }));
+    let writer = m.fx.b.mut_ty(word, lent);
+    let w = m.fx.many("w", writer);
+    let mut blk = Blk::new(&["a", "b", "s", "w"]);
+    let pointee = |m: &mut Lw, blk: &Blk| {
+        let s_cell = m.fx.b.cell(blk.ix("s"));
+        let field = m.fx.b.proj_place(s_cell, 0, "p");
+        m.fx.b.val_place(field)
+    };
+    let named = pointee(&mut m, &blk);
+    let word = m.word();
+    let ty = m.fx.b.ref_ty(word, named);
+    let named = pointee(&mut m, &blk);
+    let value = m.fx.b.lend(LendKind::Ref, named);
+    blk.bind("r", Written::None, ty, value);
+    let one = m.fx.u64_lit(1);
+    blk.at_fault(true);
+    m.write_to(&mut blk, Cell::Deref("w"), one);
+    blk.at_fault(false);
+    let word = m.word();
+    m.read_into(&mut blk, "v", word, Cell::Deref("r"));
+    let tail = blk.var(&mut m, "v");
+    let body = blk.finish(&mut m, tail);
+    let result = m.word();
+    let f = m.func("f", &[a, b, s, w], result, body);
+    m.case(f)
+}
+
+#[test]
+fn a_write_of_the_allocation_a_live_reader_of_a_pointee_reads_is_refused() {
+    write_beside_a_pointee(true).refused(Why::LendWrite);
+}
+
+#[test]
+fn a_write_of_another_place_beside_a_live_reader_of_a_pointee_passes() {
+    write_beside_a_pointee(false).accepted();
+}
+
 /// `G = function (n: Nat, a: 0 Place) -> 1 Type { match n { zero => Ptr(u64,
 /// 0, 0, a), succ(k) => G(k, a) } }`, a type that recurses on its first
 /// argument and holds a pointer into `a`.
@@ -3564,6 +3642,81 @@ fn a_lend_of_a_local_passed_to_a_tail_call_of_the_function_itself_is_refused() {
 #[test]
 fn a_lend_the_caller_holds_passed_to_a_tail_call_of_the_function_itself_passes() {
     lend_to_a_tail_call(false).accepted();
+}
+
+/// `f = function (c: 0 Place, r: Ref(u64, c), n: Count) -> u64 { y = read
+/// r.deref; loop (i: u64 = 0) { match n { stop => y, more(k) => f(<y or c>,
+/// <ref y or r>, k) } } }`: the loop ends the body, so a call in tail
+/// position of its body is a tail call of the function too (`lang.md` 2.14).
+fn lend_to_a_tail_call_in_a_loop(local: bool) -> Case {
+    let mut m = Lw::new();
+    let count = crate::fixture::count(&mut m.fx);
+    let params = |m: &mut Lw| {
+        let place = m.place_ty();
+        let c = m.fx.erased("c", place);
+        let (word, at_c) = (m.word(), m.fx.b.abstract_place(0));
+        let reader = m.fx.b.ref_ty(word, at_c);
+        let r = m.fx.many("r", reader);
+        let ty = m.fx.b.type_con(count.ty);
+        let n = m.fx.many("n", ty);
+        [c, r, n]
+    };
+    let binders = params(&mut m);
+    let word = m.word();
+    let ty = m.fx.b.pi(&binders, word);
+    let f = m.fx.declare("f", ty, None, GlobalKind::Def, false);
+    let mut blk = Blk::new(&["c", "r", "n"]);
+    let word = m.word();
+    m.read_into(&mut blk, "y", word, Cell::Deref("r"));
+    // `stop` under `[c, r, n, y, i, loop, same]`, `more` under `[c, r, n,
+    // y, i, loop, k, same]`.
+    let kept = m.fx.var(3);
+    let (named, lent) = if local {
+        let y = m.fx.b.cell(4);
+        let named = m.fx.b.place_term(y);
+        let y = m.fx.b.cell(4);
+        let lent = m.fx.b.lend(LendKind::Ref, y);
+        (named, m.fx.here(lent))
+    } else {
+        (m.fx.var(7), m.fx.var(6))
+    };
+    let k = m.fx.var(1);
+    let again = m.fx.call(f, &[named, lent, k]);
+    // Under `[c, r, n, y, i, loop]`.
+    let scrutinee = m.fx.var(3);
+    let word = m.word();
+    let matched = m.fx.b.match_on(
+        scrutinee,
+        count.ty,
+        word,
+        &[(count.stop, kept), (count.more, again)],
+    );
+    let matched = crate::fixture::count_hypotheses(&mut m.fx, &count, matched, 3);
+    let word = m.word();
+    let i = m.fx.many("i", word);
+    let word = m.word();
+    let looped =
+        m.fx.loop_fix("loop", &[i], word, matched, Unfold::Transparent);
+    // Under `[c, r, n, y]`.
+    let first = m.fx.u64_lit(0);
+    let run = m.fx.b.app(looped, &[first]);
+    let body = blk.finish(&mut m, run);
+    let binders = params(&mut m);
+    let value = m.fx.b.lam(&binders, body);
+    if let Err(error) = m.fx.b.signature.set_global_body(f, value) {
+        panic!("the core said: {error}");
+    }
+    m.case(f)
+}
+
+#[test]
+fn a_lend_of_a_local_passed_to_a_tail_call_in_a_loop_that_ends_the_body_is_refused() {
+    lend_to_a_tail_call_in_a_loop(true).refused(Why::LendScope);
+}
+
+#[test]
+fn a_lend_the_caller_holds_passed_to_a_tail_call_in_a_loop_passes() {
+    lend_to_a_tail_call_in_a_loop(false).accepted();
 }
 
 // ---- a type that holds itself at new arguments ----------------------------------------

@@ -56,11 +56,22 @@ fn check_body(kernel: &mut Kernel, id: GlobalId, cycle: &[GlobalId]) -> Result<(
         kernel,
         statements: Vec::new(),
         cycle: cycle.to_vec(),
+        statement: None,
+        body_result: None,
+        waiting: Vec::new(),
     };
+    if let Some(Term::Pi(_, result, _)) = walk.kernel.store.term(decl.ty) {
+        walk.body_result = Some((body, result));
+    }
     let at = walk.origin(body);
     let ty = eval(walk.kernel, &Env::new(), decl.ty)?;
     walk.returns_no_stack(&ty, at)?;
     walk.go(&Context::new(), body)?;
+    // A cell moved out whole whose `}` did not follow: its twin says it is
+    // still full where it is read next.
+    if !walk.waiting.is_empty() {
+        return Err(walk.refuse(at, Why::Twin));
+    }
     Ok(())
 }
 
@@ -72,6 +83,11 @@ enum Op {
     Write(PlaceValue, Value),
     /// A read that moves the content out: the content is linear.
     Move(PlaceValue),
+    /// A call that is given a writer of the cell. What the callee leaves
+    /// there is its out twin: field `field` of the result of the statement
+    /// bound at `level`, when the call is that statement's whole value and
+    /// its type has an out twin for the writer (`lang.md` 4.6).
+    Out(PlaceValue, Option<(Lvl, u32)>),
 }
 
 /// An operation run by a statement, and whether its twin must be bound
@@ -88,6 +104,7 @@ impl Op {
     /// array a cell of it lies in, or the record a field of it lies in.
     fn key(&self) -> PlaceValue {
         match self {
+            Op::Out(place, _) => place.clone(),
             Op::Write(place, _) | Op::Move(place) => match place {
                 PlaceValue::Index(array, _) => (**array).clone(),
                 PlaceValue::Proj(record, _) if matches!(self, Op::Write(..)) => (**record).clone(),
@@ -116,6 +133,17 @@ struct Walk<'k, 'a> {
     /// in: a call of one of them in tail position is a jump that reuses the
     /// frame (`lang.md` 5).
     cycle: Vec<GlobalId>,
+    /// The value of the statement whose operations are being read, and the
+    /// level its binder takes: a call that is that whole value hands its
+    /// out twins to the twins bound after it.
+    statement: Option<(TermId, Lvl)>,
+    /// The body of the global checked, when it is a function, and the
+    /// result type its type gives it: its exits hand back its out twins.
+    body_result: Option<(TermId, TermId)>,
+    /// The local cells moved out whole by the statement before the value a
+    /// block ends with, each with that value: the `}` that ends the cell
+    /// there takes them (`lang.md` 2.10).
+    waiting: Vec<(TermId, Lvl)>,
 }
 
 impl Walk<'_, '_> {
@@ -128,11 +156,23 @@ impl Walk<'_, '_> {
     }
 
     /// Walks a term with no statement before it whose twins are owed, and
-    /// gives the places it ends at.
+    /// gives the places it ends at. The term is the value a block or a
+    /// function ends with, so what it runs on cells at its surface is
+    /// checked here: no statement after it reads it.
     fn go(&mut self, cx: &Context, term: TermId) -> Result<Tails, Refusal> {
+        self.go_at(cx, term, true)
+    }
+
+    /// Walks a part of a term whose operations the caller checks: only its
+    /// blocks, branches, loops and functions are walked.
+    fn go_part(&mut self, cx: &Context, term: TermId) -> Result<Tails, Refusal> {
+        self.go_at(cx, term, false)
+    }
+
+    fn go_at(&mut self, cx: &Context, term: TermId, surface: bool) -> Result<Tails, Refusal> {
         let at = self.origin(term);
         enter(self.kernel, at)?;
-        let done = self.go_term(cx, term, &mut Vec::new());
+        let done = self.go_term(cx, term, &mut Vec::new(), surface);
         leave(self.kernel);
         done
     }
@@ -142,6 +182,7 @@ impl Walk<'_, '_> {
         cx: &Context,
         term: TermId,
         owed: &mut Vec<Owed>,
+        surface: bool,
     ) -> Result<Tails, Refusal> {
         let store = self.kernel.store;
         let at = self.origin(term);
@@ -150,7 +191,15 @@ impl Walk<'_, '_> {
         };
         match node {
             Term::Let(id) => return self.go_let(cx, id, owed, at),
-            _ => self.no_owed(owed, at)?,
+            _ => self.no_owed_at_end(cx, owed, term, at)?,
+        }
+        if surface && !matches!(node, Term::Lam(..) | Term::Fix(_)) {
+            // The value a block ends with reads and writes cells as a
+            // statement does; what it leaves is handed out, not bound again.
+            let before = self.statement.take();
+            let checked = self.operations(cx, term, &mut Vec::new());
+            self.statement = before;
+            checked?;
         }
         let here = vec![(cx.clone(), term)];
         match node {
@@ -159,6 +208,11 @@ impl Walk<'_, '_> {
                 let tails = self.go(&inner, body)?;
                 self.at_the_end(&cells, &tails, None)?;
                 self.tail_calls(&tails, None)?;
+                if let Some((lam, result)) = self.body_result
+                    && lam == term
+                {
+                    self.writers_out(cx, &inner, result, &tails, at)?;
+                }
                 Ok(here)
             }
             Term::Fix(id) => {
@@ -167,11 +221,11 @@ impl Walk<'_, '_> {
             }
             Term::Match(id) => self.go_match(cx, id, at),
             Term::App(head, args) => {
-                self.go(cx, head)?;
+                self.go_part(cx, head)?;
                 let args = store.terms(args).to_vec();
                 for (arg, runs) in args.iter().zip(self.args_run(cx, head, &args, at)?) {
                     if runs {
-                        self.go(cx, *arg)?;
+                        self.go_part(cx, *arg)?;
                     }
                 }
                 Ok(here)
@@ -180,25 +234,25 @@ impl Walk<'_, '_> {
                 let fields = store.terms(fields).to_vec();
                 for (field, runs) in fields.iter().zip(self.fields_run(cx, ty, &fields, at)?) {
                     if runs {
-                        self.go(cx, *field)?;
+                        self.go_part(cx, *field)?;
                     }
                 }
                 Ok(here)
             }
             Term::List(_, fields) => {
                 for field in store.terms(fields).to_vec() {
-                    self.go(cx, field)?;
+                    self.go_part(cx, field)?;
                 }
                 Ok(here)
             }
             Term::Proj(inner, field, _) => {
                 if self.field_runs(cx, term, inner, field)? {
-                    self.go(cx, inner)?;
+                    self.go_part(cx, inner)?;
                 }
                 Ok(here)
             }
             Term::Write(_, value) | Term::Repeat(_, value, _) => {
-                self.go(cx, value)?;
+                self.go_part(cx, value)?;
                 Ok(here)
             }
             _ => Ok(here),
@@ -214,6 +268,34 @@ impl Walk<'_, '_> {
         } else {
             Err(self.refuse(at, Why::Twin))
         }
+    }
+
+    /// What the statement before the value a block ends with owes. A whole
+    /// cell it moved out may wait for the `}` that ends the cell: it dies
+    /// empty there (`lang.md` 2.10). Any other debt is refused as
+    /// [`Walk::no_owed`] refuses it.
+    fn no_owed_at_end(
+        &mut self,
+        cx: &Context,
+        owed: &[Owed],
+        tail: TermId,
+        at: Origin,
+    ) -> Result<(), Refusal> {
+        let mut waiting = Vec::new();
+        for owed in owed.iter().filter(|owed| owed.required) {
+            match &owed.op {
+                Op::Move(PlaceValue::Cell(lvl)) => waiting.push((tail, *lvl)),
+                _ => return Err(self.refuse(at, Why::Twin)),
+            }
+        }
+        for &(_, lvl) in &waiting {
+            // The value it ends with finds the cell moved out.
+            if self.uses(cx, tail, lvl)? {
+                return Err(self.refuse(at, Why::Twin));
+            }
+        }
+        self.waiting.extend(waiting);
+        Ok(())
     }
 
     fn go_let(
@@ -235,9 +317,12 @@ impl Walk<'_, '_> {
             self.no_owed(owed, at)?;
             // The statement's own blocks, branches and loops come first, then
             // what it runs on cells at its surface, in order.
-            self.go(cx, data.value)?;
+            self.go_part(cx, data.value)?;
             let mut ops = Vec::new();
-            self.operations(cx, data.value, &mut ops)?;
+            let before = self.statement.replace((data.value, cx.depth()));
+            let found = self.operations(cx, data.value, &mut ops);
+            self.statement = before;
+            found?;
             *owed = ops;
             if hands_out(store, data.value) {
                 self.statements.push(Statement {
@@ -265,7 +350,7 @@ impl Walk<'_, '_> {
         )?;
         let body_at = self.origin(data.body);
         enter(self.kernel, body_at)?;
-        let done = self.go_term(&inner, data.body, owed);
+        let done = self.go_term(&inner, data.body, owed, true);
         leave(self.kernel);
         let level = cx.depth();
         self.statements.retain(|statement| statement.level < level);
@@ -300,6 +385,27 @@ impl Walk<'_, '_> {
                 for (arg, runs) in args.iter().zip(self.args_run(cx, head, &args, at)?) {
                     if runs {
                         self.operations(cx, *arg, ops)?;
+                    }
+                }
+                // Each writer the call is given changes its cell: the twin
+                // bound after the statement is the callee's out twin.
+                let whole = self.statement.filter(|(value, _)| *value == term);
+                for (place, field) in self.writers(cx, head, &args, at)? {
+                    let given = match (whole, field) {
+                        (Some((_, level)), Some(field)) => Some((level, field)),
+                        _ => None,
+                    };
+                    owe(cx, ops, Op::Out(place, given));
+                }
+            }
+            Term::Var(ix) => {
+                // A variable whose cell has a twin is read out of its cell,
+                // as a read of the whole cell is.
+                if let Some(lvl) = cx.depth().0.checked_sub(ix.0 + 1).map(Lvl) {
+                    let place = PlaceValue::Cell(lvl);
+                    if cx.env().twin(&place).is_some() {
+                        let held = type_of(self.kernel, cx, term)?;
+                        self.read_at(cx, place, &held, ops, at)?;
                     }
                 }
             }
@@ -481,6 +587,151 @@ impl Walk<'_, '_> {
         Ok(written != Some(Written::Ghost))
     }
 
+    /// The writers a call is given where they run: for each, the cell its
+    /// type names in the caller, and the field of the call's result that is
+    /// its out twin when the callee's type has one (`lang.md` 4.6).
+    fn writers(
+        &mut self,
+        cx: &Context,
+        head: TermId,
+        args: &[TermId],
+        at: Origin,
+    ) -> Result<Vec<(PlaceValue, Option<u32>)>, Refusal> {
+        let store = self.kernel.store;
+        if matches!(
+            store.term(head),
+            Some(Term::TypeCon(_) | Term::Decided(_) | Term::Ctor(_))
+        ) {
+            return Ok(Vec::new());
+        }
+        let ty = type_of(self.kernel, cx, head)?;
+        let ty = whnf(self.kernel, &ty)?;
+        let ValueKind::Pi(telescope, result, _) = ty.kind() else {
+            return Ok(Vec::new());
+        };
+        let (telescope, result) = (telescope.clone(), result.clone());
+        let list = binders(self.kernel, &telescope, at)?;
+        if list.len() != args.len() {
+            return Ok(Vec::new());
+        }
+        let outs = match &result {
+            Closure::Term { term, .. } => out_fields(store, *term, list.len()),
+            Closure::Value { .. } => Vec::new(),
+        };
+        let mut values = Vec::with_capacity(args.len());
+        let mut found = Vec::new();
+        for (number, (binder, &arg)) in list.iter().zip(args).enumerate() {
+            let ty = binder_type(self.kernel, &telescope, binder, &values)?;
+            let runs = class::counting(self.kernel, cx, binder.written, &ty)? != Class::Zero;
+            let ty = whnf(self.kernel, &ty)?;
+            if runs && let ValueKind::Mut(_, named) = ty.kind() {
+                let place = cx.env().resolve(named);
+                let field = outs
+                    .iter()
+                    .find(|(param, _)| *param == number)
+                    .map(|(_, field)| *field);
+                found.push((place, field));
+            }
+            values.push(eval(self.kernel, cx.env(), arg)?);
+        }
+        Ok(found)
+    }
+
+    /// Each out twin of a function's result is what the body's last twin of
+    /// the writer's cell holds at every exit: the field of the tuple the
+    /// exit gives, or the out twin of a call the exit passes the writer on
+    /// to (`lang.md` 4.6). `outer` is the context of the function, `opened`
+    /// the context under its parameters.
+    fn writers_out(
+        &mut self,
+        outer: &Context,
+        opened: &Context,
+        result: TermId,
+        tails: &Tails,
+        at: Origin,
+    ) -> Result<(), Refusal> {
+        let first = outer.depth().0;
+        let count = opened.depth().0.saturating_sub(first) as usize;
+        for (param, field) in out_fields(self.kernel.store, result, count) {
+            let Some(number) = u32::try_from(param).ok().and_then(|p| first.checked_add(p)) else {
+                return Err(self.refuse(at, Why::Limit));
+            };
+            let Some(ty) = opened.at_level(Lvl(number)).map(|local| local.ty.clone()) else {
+                return Err(self.refuse(at, Why::Malformed));
+            };
+            let ty = whnf(self.kernel, &ty)?;
+            // An out twin stands on a writer; any other the typing refuses.
+            let ValueKind::Mut(_, named) = ty.kind() else {
+                continue;
+            };
+            let key = opened.env().resolve(named);
+            for (cx, tail) in tails {
+                self.hands_back(cx, *tail, &key, field)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the exit `tail` hands back, as field `field` of its value,
+    /// what the cell at `key` holds there.
+    fn hands_back(
+        &mut self,
+        cx: &Context,
+        tail: TermId,
+        key: &PlaceValue,
+        field: u32,
+    ) -> Result<(), Refusal> {
+        let store = self.kernel.store;
+        let at = self.origin(tail);
+        if hands_out(store, tail) {
+            // A loop that ends the body: each of its exits gives the tuple.
+            let mut exits = Vec::new();
+            self.exits(cx, tail, None, &mut exits)?;
+            for (inner, fields) in exits {
+                let Some(&given) = fields.get(field as usize) else {
+                    return Err(self.refuse(at, Why::Twin));
+                };
+                let given = eval(self.kernel, inner.env(), given)?;
+                let Some(twin) = inner.env().twin(key) else {
+                    return Err(self.refuse(at, Why::Twin));
+                };
+                if !conv(self.kernel, inner.depth(), &given, &twin)? {
+                    return Err(self.refuse(at, Why::Twin));
+                }
+            }
+            return Ok(());
+        }
+        let value = eval(self.kernel, cx.env(), tail)?;
+        let given = crate::eval::project(self.kernel, &value, field, at)?;
+        if let Some(Term::App(head, args)) = store.term(tail) {
+            let args = store.terms(args).to_vec();
+            for (place, out) in self.writers(cx, head, &args, at)? {
+                if !place.same_cell(key) {
+                    continue;
+                }
+                // The writer is passed on: what the callee leaves is what
+                // this function leaves.
+                let Some(out) = out else {
+                    return Err(self.refuse(at, Why::Twin));
+                };
+                let left = crate::eval::project(self.kernel, &value, out, at)?;
+                return if conv(self.kernel, cx.depth(), &given, &left)? {
+                    Ok(())
+                } else {
+                    Err(self.refuse(at, Why::Twin))
+                };
+            }
+        }
+        let Some(twin) = cx.env().twin(key) else {
+            return Err(self.refuse(at, Why::Twin));
+        };
+        if conv(self.kernel, cx.depth(), &given, &twin)? {
+            Ok(())
+        } else {
+            Err(self.refuse(at, Why::Twin))
+        }
+    }
+
     /// A runtime read needs the content full; a read of a linear content
     /// moves it out (`lang.md` 2.10), and the twin after it may say so.
     fn read(
@@ -491,22 +742,118 @@ impl Walk<'_, '_> {
         at: Origin,
     ) -> Result<(), Refusal> {
         let place = self.place(cx, cell, at)?;
+        let held = cells::read_type(self.kernel, cx, cell, at)?;
+        self.read_at(cx, place, &held, ops, at)
+    }
+
+    /// A runtime read of the cell at `place`, which holds a `held`.
+    fn read_at(
+        &mut self,
+        cx: &Context,
+        place: PlaceValue,
+        held: &Value,
+        ops: &mut Vec<Owed>,
+        at: Origin,
+    ) -> Result<(), Refusal> {
         // A cell with no twin holds a value no fact knows, full: a
         // parameter's cell and every cell reachable from it, or a local
         // bound to its value.
         if let Some(content) = self.content(cx, &place, ops)?
-            && self.full_value(cx, &content)?.is_none()
+            && !self.is_full(cx, &place, &content)?
         {
             return Err(self.refuse(at, Why::Content));
         }
-        let held = cells::read_type(self.kernel, cx, cell, at)?;
         if !matches!(
-            class::class_of(self.kernel, cx, &held)?,
+            class::class_of(self.kernel, cx, held)?,
             Class4::Many | Class4::Zero
         ) {
             owe(cx, ops, Op::Move(place));
         }
         Ok(())
+    }
+
+    /// Whether the content of the cell at `place` is full: `.Init(v)` for
+    /// one cell, and every cell `.Init` for the twin of a whole array, by
+    /// the content or by a fact in scope (`lang.md` 2.10).
+    fn is_full(
+        &mut self,
+        cx: &Context,
+        place: &PlaceValue,
+        content: &Value,
+    ) -> Result<bool, Refusal> {
+        let whole = match cx.env().twin_at(place) {
+            Some((level, _)) => match cx.at_level(level).map(|local| local.ty.clone()) {
+                Some(ty) => self.list_elem(&ty)?.is_some(),
+                None => false,
+            },
+            None => false,
+        };
+        if !whole {
+            return Ok(self.full_value(cx, content)?.is_some());
+        }
+        let mut candidates = vec![content.clone()];
+        candidates.extend(self.stated(cx, content)?);
+        for candidate in candidates {
+            if self.full_list(&candidate)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether a list of contents is every cell `.Init`: the contents of a
+    /// list of values, the same full cell repeated, a list whose cells are
+    /// each `.Init`, or a full list with one cell replaced by a full one.
+    fn full_list(&mut self, list: &Value) -> Result<bool, Refusal> {
+        let builtins = *self.kernel.signature.builtins();
+        let init = builtins.init;
+        let mut at = whnf(self.kernel, list)?;
+        for _ in 0..1_000_000u32 {
+            let next = match at.kind() {
+                ValueKind::Ctor(id, _) if Some(*id) == builtins.nil => return Ok(true),
+                ValueKind::Ctor(id, args) if Some(*id) == builtins.cons => {
+                    let (Some(head), Some(tail)) = (args.get(1), args.get(2)) else {
+                        return Ok(false);
+                    };
+                    let head = whnf(self.kernel, head)?;
+                    if !matches!(head.kind(), ValueKind::Ctor(id, _) if Some(*id) == init) {
+                        return Ok(false);
+                    }
+                    tail.clone()
+                }
+                ValueKind::Global(id, spine) => {
+                    let [Elim::App(args)] = spine.as_slice() else {
+                        return Ok(false);
+                    };
+                    if Some(*id) == builtins.contents {
+                        return Ok(true);
+                    }
+                    if Some(*id) == builtins.replicate {
+                        let Some(item) = args.last() else {
+                            return Ok(false);
+                        };
+                        let item = whnf(self.kernel, item)?;
+                        return Ok(
+                            matches!(item.kind(), ValueKind::Ctor(id, _) if Some(*id) == init),
+                        );
+                    }
+                    if Some(*id) != builtins.update {
+                        return Ok(false);
+                    }
+                    let [_, old, _, cell] = args.as_slice() else {
+                        return Ok(false);
+                    };
+                    let cell = whnf(self.kernel, cell)?;
+                    if !matches!(cell.kind(), ValueKind::Ctor(id, _) if Some(*id) == init) {
+                        return Ok(false);
+                    }
+                    old.clone()
+                }
+                _ => return Ok(false),
+            };
+            at = whnf(self.kernel, &next)?;
+        }
+        Ok(false)
     }
 
     /// A write to a linear cell needs it empty, and a write to a field needs
@@ -575,37 +922,110 @@ impl Walk<'_, '_> {
         let PlaceValue::Index(array, index) = place else {
             return Ok(None);
         };
-        let Some(twin) = cx.env().twin(array) else {
+        let Some((level, twin)) = cx.env().twin_at(array) else {
             return Ok(None);
         };
         let Some(content_at) = self.kernel.signature.builtins().content_at else {
             return Ok(None);
         };
-        let Some(elem) = self.twin_elem(cx, &twin)? else {
+        let Some(elem) = self.twin_elem(cx, level)? else {
             return Ok(None);
         };
         // The index is a `u64` or a `Nat`; the cell is the one either form
         // of it names that a fact or the content decides full.
-        for number in numbers_of(self.kernel.signature.builtins().nat_of_u64, index) {
+        // A form that is not a `Nat` does not compute, and is passed over.
+        let forms = numbers_of(self.kernel.signature.builtins().nat_of_u64, index);
+        let (twin, found) = self.peeled(cx, twin, &forms)?;
+        if let Some(cell) = found {
+            return Ok(Some(cell));
+        }
+        for number in forms.iter().cloned() {
             let cell = global(content_at, vec![elem.clone(), twin.clone(), number]);
-            if self.full_value(cx, &cell)?.is_some() {
+            if let Ok(Some(_)) = self.full_value(cx, &cell) {
                 return Ok(Some(cell));
             }
         }
-        Ok(Some(global(content_at, vec![elem, twin, index.clone()])))
+        let first = forms.into_iter().next().unwrap_or_else(|| index.clone());
+        Ok(Some(global(content_at, vec![elem, twin, first])))
     }
 
-    /// `T` of the twin of an array, read off its type `List(Content(T))`.
-    fn twin_elem(&mut self, cx: &Context, twin: &Value) -> Result<Option<Value>, Refusal> {
-        let ty = match twin.kind() {
-            ValueKind::Var(lvl, spine) if spine.is_empty() => {
-                cx.at_level(*lvl).map(|local| local.ty.clone())
+    /// The content of an array with the writes to other cells taken off: an
+    /// `update` of the cell at one of `forms` gives that cell's content, and
+    /// one at an index decided apart from it is passed over (`lang.md`
+    /// 2.10, 3.1). What is left when neither is decided is given back.
+    fn peeled(
+        &mut self,
+        cx: &Context,
+        twin: Value,
+        forms: &[Value],
+    ) -> Result<(Value, Option<Value>), Refusal> {
+        let Some(update) = self.kernel.signature.builtins().update else {
+            return Ok((twin, None));
+        };
+        let depth = cx.depth();
+        let mut list = twin;
+        for _ in 0..10_000u32 {
+            let written = match update_of(update, &list) {
+                Some(parts) => Some(parts),
+                None => update_of(update, &whnf(self.kernel, &list)?),
+            };
+            let Some((old, at, cell)) = written else {
+                break;
+            };
+            let mut same = false;
+            for number in forms {
+                if conv(self.kernel, depth, &at, number)? {
+                    same = true;
+                    break;
+                }
             }
+            if same {
+                return Ok((list, Some(cell)));
+            }
+            let mut apart = false;
+            for number in forms {
+                if self.nats_apart(cx, &at, number)? {
+                    apart = true;
+                    break;
+                }
+            }
+            if !apart {
+                break;
+            }
+            list = old;
+        }
+        Ok((list, None))
+    }
+
+    /// Whether two numbers that index an array are decided apart: two
+    /// closed numbers that differ, or `nat` of two words a fact in scope
+    /// decides apart (`lang.md` 3.1).
+    fn nats_apart(&mut self, cx: &Context, one: &Value, other: &Value) -> Result<bool, Refusal> {
+        let nat = self.kernel.signature.builtins().nat_of_u64;
+        let first = whnf(self.kernel, one)?;
+        let second = whnf(self.kernel, other)?;
+        if let (ValueKind::Nat(a), ValueKind::Nat(b)) = (first.kind(), second.kind()) {
+            return Ok(a != b);
+        }
+        let word = |value: &Value| match value.kind() {
+            ValueKind::Global(id, spine) if Some(*id) == nat => match spine.as_slice() {
+                [Elim::App(args)] => args.first().cloned(),
+                _ => None,
+            },
             _ => None,
         };
-        let ty = match ty {
-            Some(ty) => ty,
-            None => return Ok(None),
+        match (word(one), word(other)) {
+            (Some(a), Some(b)) => cells::words_apart(self.kernel, cx, &a, &b),
+            _ => Ok(false),
+        }
+    }
+
+    /// `T` of the twin of an array bound at `level`, read off its type
+    /// `List(Content(T))`. The twin's value is what it was bound to, so its
+    /// type is the binder's, not one read off the value.
+    fn twin_elem(&mut self, cx: &Context, level: Lvl) -> Result<Option<Value>, Refusal> {
+        let Some(ty) = cx.at_level(level).map(|local| local.ty.clone()) else {
+            return Ok(None);
         };
         let builtins = *self.kernel.signature.builtins();
         let ty = whnf(self.kernel, &ty)?;
@@ -712,13 +1132,25 @@ impl Walk<'_, '_> {
         let depth = cx.depth();
         if let Some(number) = owed.iter().position(|owed| owed.op.key().same_cell(&key)) {
             let op = owed.remove(number).op;
+            // A whole array moved out leaves every cell `.Uninit`.
+            if let Op::Move(moved) = &op
+                && !matches!(moved, PlaceValue::Index(..))
+                && self.list_elem(ty)?.is_some()
+            {
+                if self.empty_list(&actual)? {
+                    return Ok(());
+                }
+                return Err(self.refuse(at, Why::Twin));
+            }
             for expected in self.prescribed(cx, &op, &key, ty, at)? {
                 if conv(self.kernel, depth, &expected, &actual)? {
                     return Ok(());
                 }
             }
             // The operation ran, and then its copyable content was let go.
-            if self.forgets(cx, ty, &actual)? {
+            // After a call with a writer the twin is the callee's out twin
+            // and nothing else.
+            if !matches!(op, Op::Out(..)) && self.forgets(cx, ty, &actual)? {
                 return Ok(());
             }
             return Err(self.refuse(at, Why::Twin));
@@ -759,6 +1191,21 @@ impl Walk<'_, '_> {
         let (place, content) = match op {
             Op::Write(place, written) => (place, Some(written.clone())),
             Op::Move(place) => (place, None),
+            // The cell holds what the callee's out twin says, and nothing
+            // else: a call whose out twin cannot be named prescribes none.
+            Op::Out(_, given) => {
+                let Some((level, field)) = *given else {
+                    return Ok(Vec::new());
+                };
+                let result = match cx
+                    .at_level(level)
+                    .and_then(|local| local.definition.clone())
+                {
+                    Some(value) => value,
+                    None => Value::var(level),
+                };
+                return Ok(vec![crate::eval::project(self.kernel, &result, field, at)?]);
+            }
         };
         match place {
             PlaceValue::Index(_, index) => {
@@ -1203,6 +1650,16 @@ impl Walk<'_, '_> {
                 continue;
             }
             for &cell in cells {
+                // Moved out whole by the statement before this value: the
+                // cell dies empty here.
+                if let Some(number) = self
+                    .waiting
+                    .iter()
+                    .position(|&(end, lvl)| end == *tail && lvl == cell)
+                {
+                    self.waiting.remove(number);
+                    continue;
+                }
                 let Some((twin, content)) = cx.env().twin_at(&PlaceValue::Cell(cell)) else {
                     // No twin: the cell holds the value it was bound to, and
                     // the count of its uses is the rule of marks.
@@ -1529,7 +1986,11 @@ impl Walk<'_, '_> {
         // A call of its own name hands the state on; any other end is the
         // `}` of the state's cells.
         self.at_the_end(&cells, &tails, Some(itself))?;
-        self.tail_calls(&tails, Some(itself))
+        self.tail_calls(&tails, Some(itself))?;
+        if data.kind != FixKind::Loop {
+            self.writers_out(cx, &opened, data.result, &tails, at)?;
+        }
+        Ok(())
     }
 
     fn go_match(&mut self, cx: &Context, id: MatchId, at: Origin) -> Result<Tails, Refusal> {
@@ -1537,7 +1998,7 @@ impl Walk<'_, '_> {
         let Some(data) = store.match_data(id) else {
             return Err(self.refuse(at, Why::Malformed));
         };
-        self.go(cx, data.scrutinee)?;
+        self.go_part(cx, data.scrutinee)?;
         let ty = type_of(self.kernel, cx, data.scrutinee)?;
         let ty = whnf(self.kernel, &ty)?;
         let mut tails = Vec::new();
@@ -1649,6 +2110,40 @@ fn hands_out(store: &lus_core::store::TermStore, value: TermId) -> bool {
     }
 }
 
+/// The out twins of a result type: for each field of the result tuple that
+/// is the twin of the whole cell a parameter lends, the parameter's number
+/// and the field's. `count` is the number of parameters the result stands
+/// under; a field's place counts back past the fields before it
+/// (`lang.md` 4.6).
+fn out_fields(
+    store: &lus_core::store::TermStore,
+    result: TermId,
+    count: usize,
+) -> Vec<(usize, u32)> {
+    let Some(Term::TupleTy(fields, _)) = store.term(result) else {
+        return Vec::new();
+    };
+    let Some(list) = store.telescope(fields) else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for (at, binder) in list.iter().enumerate() {
+        let Some(Place::Val(inner)) = binder.twin_of else {
+            continue;
+        };
+        let Some(Place::Cell(ix)) = store.place(inner) else {
+            continue;
+        };
+        let param = (ix.0 as usize)
+            .checked_sub(at)
+            .and_then(|back| count.checked_sub(back.saturating_add(1)));
+        if let (Some(param), Ok(field)) = (param, u32::try_from(at)) {
+            found.push((param, field));
+        }
+    }
+    found
+}
+
 /// The forms of an index a content may be keyed by: `nat(i)` of a `u64`, or
 /// the index itself.
 fn numbers_of(nat_of_u64: Option<GlobalId>, index: &Value) -> Vec<Value> {
@@ -1657,6 +2152,24 @@ fn numbers_of(nat_of_u64: Option<GlobalId>, index: &Value) -> Vec<Value> {
         all.insert(0, global(nat, vec![index.clone()]));
     }
     all
+}
+
+/// The list, the index and the cell of `update(T, list, index, cell)`,
+/// when the value is that call.
+fn update_of(update: GlobalId, value: &Value) -> Option<(Value, Value, Value)> {
+    let ValueKind::Global(id, spine) = value.kind() else {
+        return None;
+    };
+    if *id != update {
+        return None;
+    }
+    match spine.as_slice() {
+        [Elim::App(args)] => match args.as_slice() {
+            [_, list, at, cell] => Some((list.clone(), at.clone(), cell.clone())),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// A global applied to its arguments, as a value.

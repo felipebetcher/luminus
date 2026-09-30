@@ -726,6 +726,43 @@ fn walk_key_step(
     Ok(Some((follow(kernel, cx, key, declared, at)?, through)))
 }
 
+/// The allocation the pointer held in the cell at `key` names, when its type
+/// names it by a variable or a place: the cell behind the pointer is that
+/// allocation, whatever path reaches the pointer (`lang.md` 2.10, 4.6).
+/// `None` when the type of the cell is not known from its path, or names no
+/// allocation.
+pub(crate) fn allocation_at(
+    kernel: &mut Kernel,
+    cx: &Context,
+    key: &PlaceValue,
+    at: Origin,
+) -> Result<Option<PlaceValue>, Refusal> {
+    let Some((ty, _)) = walk_key(kernel, cx, key, at)? else {
+        return Ok(None);
+    };
+    let Some(ptr) = kernel.signature.builtins().ptr else {
+        return Ok(None);
+    };
+    let ty = whnf(kernel, &ty)?;
+    let ValueKind::Global(id, spine) = ty.kind() else {
+        return Ok(None);
+    };
+    let (true, [Elim::App(args)]) = (*id == ptr, spine.as_slice()) else {
+        return Ok(None);
+    };
+    let Some(allocation) = args.get(3) else {
+        return Ok(None);
+    };
+    let allocation = whnf(kernel, allocation)?;
+    Ok(match allocation.kind() {
+        ValueKind::Place(named) => Some(cx.env().resolve(named)),
+        ValueKind::Var(_, spine) if spine.is_empty() => {
+            Some(PlaceValue::Abstract(allocation.clone()))
+        }
+        _ => None,
+    })
+}
+
 /// True when `ty` is `Ptr(T, static)`: a pointer into static memory or a
 /// device register (`lang.md` 2.10).
 fn into_static(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
