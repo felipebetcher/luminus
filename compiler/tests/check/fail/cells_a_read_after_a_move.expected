@@ -1,0 +1,9 @@
+error[LUS4005]: a read of a cell that is not full
+  --> compiler/tests/check/fail/cells_a_read_after_a_move/main.lus:17:16
+   |
+17 |     (a, rest = buf)   //~ ERROR LUS4005
+   |                ^^^
+   = cell: buf
+note: a read needs the content full: a `1` content moves out and leaves the cell `.Uninit`
+  --> compiler/tests/check/fail/cells_a_read_after_a_move/main.lus:17:16
+1 error

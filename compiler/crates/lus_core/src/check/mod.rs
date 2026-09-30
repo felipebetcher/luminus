@@ -1,11 +1,12 @@
 //! The passes over the core: typing of terms, positivity, recursion,
-//! what may not end, usage, erased definitions, lends.
+//! what may not end, usage, erased definitions, lends, contents.
 //!
 //! A pass reads core terms and nothing else, and never changes one. What it
 //! infers goes into [`CheckInfo`]. What it refuses is a [`CheckError`], which
 //! is data: `lus_elab` knows spans and names and makes the diagnostic.
 
 pub mod closed;
+pub mod contents;
 pub mod count;
 pub mod ends;
 pub mod erased;
@@ -51,6 +52,11 @@ pub enum CheckCode {
     RuntimeMatchOnErased,
     /// LUS4004: a lambda or a local function captures a runtime variable.
     CapturesARuntimeVariable,
+    /// LUS4005: a read of a cell that is not full, a write over a full `1`,
+    /// or a write to a field of a record that is not full.
+    CellNotFull,
+    /// LUS4006: a cell dies, or is forgotten, holding a `1` content.
+    CellCannotDie,
     /// LUS4009: two lends of one cell in one call beside a `mut`.
     LendDoesNotMatch,
     /// LUS4010: a reader is written, moved out of, or lent by `mut`.
@@ -79,6 +85,8 @@ impl CheckCode {
             CheckCode::ErasedDefinitionAtRuntime => 4002,
             CheckCode::RuntimeMatchOnErased => 4003,
             CheckCode::CapturesARuntimeVariable => 4004,
+            CheckCode::CellNotFull => 4005,
+            CheckCode::CellCannotDie => 4006,
             CheckCode::LendDoesNotMatch => 4009,
             CheckCode::ReaderWritten => 4010,
             CheckCode::CellUsedWhileLent => 4012,

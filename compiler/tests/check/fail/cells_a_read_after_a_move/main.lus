@@ -1,0 +1,25 @@
+// A read of a `1` content moves it out and leaves the cell `.Uninit`
+// (lang.md 2.10). In `part` the first cell of `buf` is moved out, so the
+// array is not full when it is read whole after: the error "a read of a
+// cell that is not full". `whole` reads it full, and `swap` writes a new
+// `Held` into the cell it emptied first: both pass.
+
+pub Held = 1 type { pub Held(item: u64) };
+
+pub whole = function (h: Held, g: Held) -> Array(Held, 2) {
+    buf: Array(Held, 2) = [h, g];
+    buf
+};
+
+pub part = function (h: Held, g: Held) -> (a: Held, rest: Array(Held, 2)) {
+    buf: Array(Held, 2) = [h, g];
+    a = buf[0];
+    (a, rest = buf)   //~ ERROR LUS4005
+};
+
+pub swap = function (h: Held, g: Held, k: Held) -> (a: Held, rest: Array(Held, 2)) {
+    buf: Array(Held, 2) = [h, g];
+    a = buf[0];
+    mut buf[0] = k;
+    (a, rest = buf)
+};

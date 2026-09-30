@@ -1,0 +1,26 @@
+// A write needs the content `.Uninit` or of class `*`: a write over a full
+// `1` would drop what is there (lang.md 2.10). In `over` the first cell of
+// `buf` still holds `h` when `k` is written into it. `moved` takes `h` out
+// first, and `copied` writes over a `u64`, which is `*`: both pass.
+
+pub Held = 1 type { pub Held(item: u64) };
+
+pub over = function (h: Held, g: Held, k: Held) -> Array(Held, 2) {
+    buf: Array(Held, 2) = [h, g];
+    mut buf[0] = k;   //~ ERROR LUS4005
+    buf
+};
+
+pub moved = function (h: Held, g: Held, k: Held) -> (a: Held, rest: Array(Held, 2)) {
+    buf: Array(Held, 2) = [h, g];
+    a = buf[0];
+    mut buf[0] = k;
+    (a, rest = buf)
+};
+
+pub copied = function (x: u64) -> Array(u64, 2) {
+    buf: Array(u64, 2) = [x, x];
+    mut buf[0] = 4;
+    mut buf[0] = 5;
+    buf
+};
