@@ -215,7 +215,7 @@ fn front_of(ctx: &Ctx, stmt: StmtId) -> Option<(ExprId, Front)> {
         Stmt::Expr(value) => (value, Front::Inferred),
         _ => return None,
     };
-    matches!(ctx.expr(value), Expr::Block { .. }).then_some((value, front))
+    matches!(ctx.expr(value), Expr::Block { .. } | Expr::Loop(_)).then_some((value, front))
 }
 
 /// Elaborates a block in front of what `body` makes, which stands where the
@@ -226,20 +226,51 @@ fn front_of(ctx: &Ctx, stmt: StmtId) -> Option<(ExprId, Front)> {
 /// changes none, it is elaborated where it stands.
 fn block_in_front(
     ctx: &mut Ctx,
+    (block, whole): (ExprId, &Value),
+    front: Front,
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    // The operators in the start values of a loop are bound in front of the
+    // statement before the loop is (`lang.md` 2.12), and the statement's own
+    // point finds them bound.
+    if matches!(ctx.expr(block), Expr::Loop(_)) {
+        let mut front = Some(front);
+        let mut inner = |ctx: &mut Ctx| {
+            let front = front
+                .take()
+                .ok_or(ElabError::Core(lus_core::error::CoreError::BadId))?;
+            in_front(ctx, block, front, body)
+        };
+        return hoist::point(ctx, &[block], None, Some(whole), &mut inner);
+    }
+    in_front(ctx, block, front, body)
+}
+
+/// The block or the loop in front of its statement, once the operators of
+/// a loop are bound.
+fn in_front(
+    ctx: &mut Ctx,
     block: ExprId,
     front: Front,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
-    let Expr::Block { stmts, tail } = ctx.expr(block) else {
-        return body(ctx);
+    let shape = match ctx.expr(block) {
+        Expr::Block { stmts, tail } => Some((stmts, tail)),
+        Expr::Loop(_) => None,
+        _ => return body(ctx),
     };
-    let list = ctx.stmt_list(stmts);
-    // A binding with exits gives the block a value in each of its branches
-    // too, so its changes leave as they did.
-    let exits = list
-        .iter()
-        .any(|stmt| matches!(ctx.stmt(*stmt), Stmt::Let { exits: Some(_), .. }));
-    if list.is_empty() || exits || ctx.position() == Position::Erased {
+    if let Some((stmts, _)) = shape {
+        let list = ctx.stmt_list(stmts);
+        // A binding with exits gives the block a value in each of its
+        // branches too, so its changes leave as they did.
+        let exits = list
+            .iter()
+            .any(|stmt| matches!(ctx.stmt(*stmt), Stmt::Let { exits: Some(_), .. }));
+        if list.is_empty() || exits {
+            return body(ctx);
+        }
+    }
+    if ctx.position() == Position::Erased {
         return body(ctx);
     }
     let checkpoint = ctx.checkpoint();
@@ -266,7 +297,10 @@ fn block_in_front(
         made: None,
     };
     ctx.tuple_frames().push(frame);
-    let made = check_block(ctx, block, stmts, tail, &expected);
+    let made = match shape {
+        Some((stmts, tail)) => check_block(ctx, block, stmts, tail, &expected),
+        None => check(ctx, block, &expected),
+    };
     let frame = ctx.tuple_frames().pop();
     let term = made?;
     let Some(Tupled { ty, fields }) = frame.and_then(|frame| frame.made) else {
@@ -287,7 +321,12 @@ fn block_in_front(
     };
     let value = ctx.eval(term)?;
     let locals = ctx.locals_len();
-    let tuple = ctx.push_defined(None, crate::twins::HIDDEN, ty, value);
+    // What a loop leaves is opaque: after it, a local or a cell it changed
+    // has no fact (`lang.md` 2.14 "Writes").
+    let tuple = match ctx.expr(block) {
+        Expr::Loop(_) => ctx.push_bound(None, crate::twins::HIDDEN, ty, None),
+        _ => ctx.push_defined(None, crate::twins::HIDDEN, ty, value),
+    };
     ctx.set_block_value(block, Some((tuple, expected)));
     let mut rebinds = Vec::with_capacity(fields.len());
     for (at, mut rebind) in fields.into_iter().enumerate() {
@@ -314,9 +353,9 @@ fn block_in_front(
     Ok(ctx.add(Term::Let(id), origin))
 }
 
-/// The use of a block that was elaborated in front of its statement: the
-/// first field of its hidden tuple, and its type.
-fn in_front_value(ctx: &mut Ctx, block: ExprId) -> Elab<Option<(TermId, Value)>> {
+/// The use of a block or a loop that was elaborated in front of its
+/// statement: the first field of its hidden tuple, and its type.
+pub fn in_front_value(ctx: &mut Ctx, block: ExprId) -> Elab<Option<(TermId, Value)>> {
     let Some((level, ty)) = ctx.block_value(block) else {
         return Ok(None);
     };
@@ -427,6 +466,28 @@ fn tupled(ctx: &mut Ctx, block: ExprId, value: TermId, expected: &Value) -> Elab
         frame.made = Some(Tupled { ty, fields });
     }
     Ok(tuple)
+}
+
+/// Gives the frame of a loop in front of its statement the tuple the loop
+/// leaves: its type, and what each field after the value is the new
+/// content of. False when the loop is not in front of its statement.
+pub fn front_made(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    ty: Value,
+    fields: Vec<crate::twins::Rebind>,
+) -> bool {
+    match ctx
+        .tuple_frames()
+        .last_mut()
+        .filter(|frame| frame.block == expr && frame.made.is_none())
+    {
+        Some(frame) => {
+            frame.made = Some(Tupled { ty, fields });
+            true
+        }
+        None => false,
+    }
 }
 
 /// Whether a change a block leaves is one its tuple carries.
@@ -730,6 +791,10 @@ fn statements(
     }
     let Some((&stmt, rest)) = stmts.split_first() else {
         let Some(tail) = tail else {
+            let mut unit = |ctx: &mut Ctx, expected: &Value| no_value(ctx, block, expected);
+            if let Some(made) = crate::loops::exit_no_value(ctx, block, &mut unit)? {
+                return Ok(made);
+            }
             let made = no_value(ctx, block, expected)?;
             return tupled(ctx, block, made, expected);
         };
@@ -744,7 +809,7 @@ fn statements(
         let mut whole =
             |ctx: &mut Ctx| crate::places::bounds_before(ctx, &[tail], origin, &mut body);
         let front = Front::Expected(expected.clone());
-        return block_in_front(ctx, tail, front, &mut whole);
+        return block_in_front(ctx, (tail, expected), front, &mut whole);
     };
     written_local(ctx, stmt)?;
     created_local(ctx, stmt)?;
@@ -765,7 +830,7 @@ fn statements(
     let mut body = |ctx: &mut Ctx| hoist::point(ctx, &roots, names, Some(expected), &mut inner);
     let mut whole = |ctx: &mut Ctx| crate::places::bounds_before(ctx, &runs, origin, &mut body);
     match front_of(ctx, stmt) {
-        Some((value, front)) => block_in_front(ctx, value, front, &mut whole),
+        Some((value, front)) => block_in_front(ctx, (value, expected), front, &mut whole),
         None => whole(ctx),
     }
 }

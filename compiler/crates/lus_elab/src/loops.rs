@@ -20,6 +20,7 @@
 //! environment of the `Fix`'s own binders and written out there, which is
 //! what [`open_binders`] does.
 
+use crate::places::PlacePath;
 use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, LevelId, Lvl, Mark, Name, Origin, TermId};
 use lus_core::signature::GlobalKind;
@@ -30,12 +31,12 @@ use lus_core::term::{
 use lus_core::value::{Env, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_diag::span::Loc;
-use lus_syntax::ast::{Arg, Expr, ExprId, FunctionId};
+use lus_syntax::ast::{Arg, Expr, ExprId, FunctionId, NodeId, Stmt};
 use lus_syntax::ast::{LoopData, LoopId, LoopState, Range};
 use lus_syntax::intern::Symbol;
 
 use crate::call::{self, Binders, Call, Matched};
-use crate::ctx::{Ctx, LocalKind, Position, SelfLoopData};
+use crate::ctx::{Ctx, LocalKind, Position, SelfLoopData, Stale, StaleKind, StaleWhat};
 use crate::error::{Elab, ElabError};
 use crate::expr::{check, infer, value_of_bare_name};
 use crate::function;
@@ -56,6 +57,9 @@ struct Declared {
     /// binders before it. Loop state carries no mark, so it is `0` until the
     /// usage pass infers it (`lang.md` 1.2).
     binder: Binder,
+    /// The cell whose twin a hidden state carries, which the body knows as
+    /// the content of that cell (`lang.md` 2.10 and 2.14).
+    twin: Option<PlacePath>,
 }
 
 /// Everything the `Fix` of a `loop` or of a fuelled `function` is built from,
@@ -85,17 +89,33 @@ struct Plan {
     unbounded: bool,
     /// The body.
     body: ExprId,
+    /// For a loop with hidden states: the result alone under the binders,
+    /// the hidden states, and the expressions in tail position of the body
+    /// that leave the loop (`lang.md` 2.14).
+    exit: Option<(TermId, Vec<Carried>, Vec<ExprId>)>,
 }
 
 /// A `loop` whose type nothing says.
 pub fn infer_loop(ctx: &mut Ctx, expr: ExprId, id: LoopId) -> Elab<(TermId, Value)> {
-    elaborate_loop(ctx, expr, id, None)
+    if let Some(found) = crate::block::in_front_value(ctx, expr)? {
+        return Ok(found);
+    }
+    let (term, ty, _) = elaborate_loop(ctx, expr, id, None)?;
+    Ok((term, ty))
 }
 
 /// A `loop` against the type its place asks for.
 pub fn check_loop(ctx: &mut Ctx, expr: ExprId, id: LoopId, expected: &Value) -> Elab<TermId> {
-    let (term, found) = elaborate_loop(ctx, expr, id, Some(expected))?;
     let origin = ctx.origin_of_expr(expr);
+    if let Some((term, found)) = crate::block::in_front_value(ctx, expr)? {
+        return crate::expr::check_against(ctx, term, &found, expected, origin);
+    }
+    let (term, found, fronted) = elaborate_loop(ctx, expr, id, Some(expected))?;
+    // In front of its statement, the loop gives the tuple of its value, of
+    // the type asked for, and of its hidden states.
+    if fronted {
+        return Ok(term);
+    }
     // A `loop` is a value like any other, so a result type that is the same
     // former at arguments that differ takes a cast of `lang.md` 3.4.
     crate::expr::check_against(ctx, term, &found, expected, origin)
@@ -108,7 +128,7 @@ fn elaborate_loop(
     expr: ExprId,
     id: LoopId,
     expected: Option<&Value>,
-) -> Elab<(TermId, Value)> {
+) -> Elab<(TermId, Value, bool)> {
     let Some(data) = ctx.ast().and_then(|ast| ast.loop_data(id)).copied() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -120,12 +140,26 @@ fn elaborate_loop(
     made
 }
 
-fn loop_term(
+/// One elaboration of a loop, with the hidden states it carries.
+struct Pass {
+    /// The loop's term.
+    term: TermId,
+    /// Its type: the result, or the tuple of the result and of the hidden
+    /// states.
+    ty: Value,
+    /// The result alone, when the type is that tuple.
+    value_ty: Option<Value>,
+    /// The changes the body left to cells and locals from outside it.
+    changes: Vec<crate::twins::Rebind>,
+}
+
+fn loop_pass(
     ctx: &mut Ctx,
     expr: ExprId,
     data: &LoopData,
     expected: Option<&Value>,
-) -> Elab<(TermId, Value)> {
+    carried: &[Carried],
+) -> Elab<Pass> {
     let origin = ctx.origin_of_expr(expr);
     let loc = ctx.expr_loc(expr);
     let outer = ctx.locals_len();
@@ -197,7 +231,7 @@ fn loop_term(
         // ones before it.
         let let_ty = ctx.quote(&at_firsts)?;
         starts.push(Start {
-            sym: state.name.sym,
+            sym: Some(state.name.sym),
             name,
             ty: at_firsts,
             ty_term: let_ty,
@@ -216,6 +250,49 @@ fn loop_term(
         declared.push(Declared {
             sym: Some(state.name.sym),
             binder,
+            twin: None,
+        });
+    }
+
+    // The locals and twins from outside that the body changes are hidden
+    // states after the written ones: each turn sees its own, with no fact
+    // from the turns before (`lang.md` 2.14 "Writes").
+    for one in carried {
+        ctx.truncate_locals(outer);
+        open_binders(ctx, &base, &declared)?;
+        let ty = ctx.quote(&one.ty);
+        ctx.truncate_locals(outer);
+        let ty = ty?;
+        push_starts(ctx, &starts);
+        let first = carried_now(ctx, one, origin)?;
+        let ty_term = ctx.quote(&one.ty)?;
+        let value = ctx.eval(first)?;
+        starts.push(Start {
+            sym: None,
+            name: one.name,
+            ty: one.ty.clone(),
+            ty_term,
+            value: value.clone(),
+        });
+        firsts.push(first);
+        first_values.push(value);
+        let zero = match one.sym {
+            Some(_) => crate::roles::class_here(ctx, &one.ty)? == Class4::Zero,
+            None => true,
+        };
+        let written = match one.sym {
+            Some(_) => Written::None,
+            None => Written::Ghost,
+        };
+        let mut binder = Binder::new(one.name, ty, written, zero);
+        binder.role = match zero {
+            true => Role::Implicit,
+            false => Role::Named,
+        };
+        declared.push(Declared {
+            sym: one.sym,
+            binder,
+            twin: one.place.clone(),
         });
     }
 
@@ -234,6 +311,16 @@ fn loop_term(
             let (_, ty) = ctx.fresh_type_meta(origin)?;
             open_binders(ctx, &base, &declared)?;
             ctx.quote(&ty)?
+        }
+    };
+    // With hidden states, the `Fix` gives the tuple of the result and of
+    // each of them as the exit leaves it.
+    let (result, exit) = match carried.is_empty() {
+        true => (result, None),
+        false => {
+            let tuple = carried_tuple(ctx, result, carried, origin)?;
+            let leaves = exit_leaves(ctx, data.body);
+            (tuple, Some((result, carried.to_vec(), leaves)))
         }
     };
 
@@ -273,12 +360,17 @@ fn loop_term(
         search,
         unbounded: data.unbounded,
         body: data.body,
+        exit,
     };
     // The `Fix` stands under the variables the start values make, and is
     // entered with them, in order (`lang.md` 2.14).
     let levels = push_starts(ctx, &starts);
     let at_fix = ctx.env().clone();
-    let made = assemble(ctx, &plan, &base)?;
+    let mark = ctx.changes_mark().0;
+    let made = assemble(ctx, &plan, &base);
+    // What the body leaves pending is what it changed from outside it.
+    let changes = ctx.take_rebinds(mark);
+    let made = made?;
     let mut entry = Vec::with_capacity(starts.len());
     for level in levels {
         let Some(ix) = level.to_index(ctx.depth()) else {
@@ -292,6 +384,13 @@ fn loop_term(
         at_levels: true,
     };
     let (mut term, ty) = applied_fix(ctx, &plan, &base, &at_fix, &made, &entered)?;
+    let value_ty = match &plan.exit {
+        Some((value_ty, _, _)) => {
+            let under_firsts = base.extend(first_values.iter().cloned());
+            Some(ctx.eval_in(&under_firsts, *value_ty)?)
+        }
+        None => None,
+    };
     ctx.truncate_locals(outer);
     for (start, first) in starts.iter().zip(firsts.iter()).rev() {
         let id = ctx.cx_mut().store_mut().add_let(LetData {
@@ -304,7 +403,464 @@ fn loop_term(
         });
         term = ctx.add(Term::Let(id), origin);
     }
-    Ok((term, ty))
+    Ok(Pass {
+        term,
+        ty,
+        value_ty,
+        changes,
+    })
+}
+
+/// The loop, with a hidden state for each local and twin from outside it
+/// that its body changes (`lang.md` 2.14 "Writes"). The body is elaborated
+/// once to find them, and again with them. A loop that is the whole value
+/// of a statement gives the tuple of its value and of those, which the
+/// statement binds; anywhere else it gives its value, and a read of what it
+/// changed after it is refused.
+fn loop_term(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    data: &LoopData,
+    expected: Option<&Value>,
+) -> Elab<(TermId, Value, bool)> {
+    let depth = ctx.depth();
+    let checkpoint = ctx.checkpoint();
+    let marks = ctx.changes_mark();
+    let first = loop_pass(ctx, expr, data, expected, &[])?;
+    let written = written_names(ctx, data);
+    let carried = carried_changes(ctx, depth, &written, &first.changes)?;
+    if carried.is_empty() {
+        for rebind in first.changes {
+            ctx.note_rebind(rebind);
+        }
+        return Ok((first.term, first.ty, false));
+    }
+    ctx.rewind(checkpoint);
+    ctx.changes_back(marks);
+    let made = loop_pass(ctx, expr, data, expected, &carried)?;
+    let value_ty = made.value_ty.ok_or(CoreError::BadId)?;
+    for rebind in made.changes {
+        if !is_carried(ctx, &carried, &rebind) {
+            ctx.note_rebind(rebind);
+        }
+    }
+    let fields = carried
+        .iter()
+        .map(|one| crate::twins::Rebind {
+            name: one.name,
+            ty: one.ty.clone(),
+            value: one.ty.clone(),
+            place: one.place.clone(),
+            branch: None,
+            local: one.sym,
+            from: None,
+        })
+        .collect();
+    if crate::block::front_made(ctx, expr, made.ty.clone(), fields) {
+        return Ok((made.term, made.ty, true));
+    }
+    // Inside an expression, the statement cannot bind what the loop left
+    // before the rest of it runs: what it changed is not read after it.
+    // A write in a branch of the body leaves no change behind, so each
+    // hidden state stands for one.
+    let at = ctx.expr_loc(expr);
+    for one in &carried {
+        let (root, what) = match (one.sym, &one.place) {
+            (Some(sym), _) => {
+                let level = ctx
+                    .lookup_local(sym)
+                    .and_then(|at| ctx.local(at))
+                    .map(|local| local.level);
+                let Some(level) = level else {
+                    continue;
+                };
+                (Some(sym), StaleWhat::Local(level))
+            }
+            (None, Some(path)) => {
+                let key = ctx.resolved_place(crate::twins::place_value(path));
+                (crate::twins::root_of(ctx, path.head), StaleWhat::Cell(key))
+            }
+            (None, None) => continue,
+        };
+        ctx.note_stale(Stale {
+            what,
+            kind: StaleKind::Statement,
+            why: LOOP_INSIDE,
+        });
+        ctx.note_rebind(crate::twins::Rebind {
+            name: one.name,
+            ty: one.ty.clone(),
+            value: one.ty.clone(),
+            place: one.place.clone(),
+            branch: Some(crate::twins::Branched {
+                at,
+                root,
+                why: LOOP_INSIDE,
+            }),
+            local: one.sym,
+            from: None,
+        });
+    }
+    // The value is read from the tuple through a hidden local, as a field
+    // is read from any value (`lang.md` 2.4).
+    let origin = ctx.origin_of_expr(expr);
+    let ty = ctx.quote(&made.ty)?;
+    let var = ctx.add(Term::Var(lus_core::ids::Ix(0)), origin);
+    let name = ctx.no_name();
+    let read = ctx.add(Term::Proj(var, 0, name), origin);
+    let id = ctx.cx_mut().store_mut().add_let(LetData {
+        name: crate::twins::HIDDEN,
+        ty,
+        written: Written::None,
+        twin_of: None,
+        value: made.term,
+        body: read,
+    });
+    Ok((ctx.add(Term::Let(id), origin), value_ty, false))
+}
+
+/// What a read after a loop inside an expression that changed what it
+/// reads says is not built.
+const LOOP_INSIDE: &str =
+    "a loop inside an expression that changes a local or a cell the block reads after";
+
+/// A local or a twin from outside a loop that its body changes, which the
+/// loop carries as a hidden state (`lang.md` 2.14 "Writes").
+#[derive(Clone, Debug)]
+pub struct Carried {
+    /// The local, by its name.
+    sym: Option<Symbol>,
+    /// The cell whose twin it is.
+    place: Option<PlacePath>,
+    /// The name its binder prints with.
+    name: Name,
+    /// Its type where the loop stands.
+    ty: Value,
+}
+
+/// A loop being elaborated whose exits give its hidden states beside its
+/// value (`lang.md` 2.14).
+#[derive(Clone)]
+pub struct ExitFrame {
+    /// The level of the loop's name.
+    self_level: Lvl,
+    /// The expressions in tail position of the body that leave the loop.
+    leaves: Vec<ExprId>,
+    /// The type of the value, under the states.
+    result: Value,
+    /// The type of the tuple, under the states.
+    tuple: Value,
+    /// The hidden states, in order.
+    carried: Vec<Carried>,
+}
+
+/// The changes a body left that its loop carries: an outer local it wrote,
+/// and the twin of an outer cell that has one where the loop starts. A cell
+/// with no twin there is full by what its parameter says, and a write keeps
+/// it full.
+fn carried_changes(
+    ctx: &mut Ctx,
+    depth: Lvl,
+    written: &[Symbol],
+    changes: &[crate::twins::Rebind],
+) -> Elab<Vec<Carried>> {
+    let mut carried: Vec<Carried> = Vec::new();
+    let named = written.iter().map(|&sym| crate::twins::Rebind {
+        name: crate::twins::HIDDEN,
+        ty: Value::var(depth),
+        value: Value::var(depth),
+        place: None,
+        branch: None,
+        local: Some(sym),
+        from: None,
+    });
+    let named: Vec<crate::twins::Rebind> = named.collect();
+    for rebind in named.iter().chain(changes) {
+        if is_carried(ctx, &carried, rebind) {
+            continue;
+        }
+        match (&rebind.place, rebind.local) {
+            (Some(path), _) => {
+                if path.head >= depth || crate::twins::twin_now(ctx, path).is_none() {
+                    continue;
+                }
+                if ctx.quote(&rebind.ty).is_err() || path.place(ctx).is_err() {
+                    continue;
+                }
+                carried.push(Carried {
+                    sym: None,
+                    place: Some(path.clone()),
+                    name: crate::twins::HIDDEN,
+                    ty: rebind.ty.clone(),
+                });
+            }
+            (None, Some(sym)) => {
+                let Some(local) = ctx.lookup_local(sym).and_then(|at| ctx.local(at)) else {
+                    continue;
+                };
+                if !local.kind.binds() || local.level >= depth {
+                    continue;
+                }
+                let ty = local.ty.clone();
+                carried.push(Carried {
+                    sym: Some(sym),
+                    place: None,
+                    name: ctx.name(sym),
+                    ty,
+                });
+            }
+            (None, None) => {}
+        }
+    }
+    Ok(carried)
+}
+
+/// The names a loop body writes whole, `mut x = e;` (`lang.md` 2.7): a
+/// write in a branch leaves no change to find after it. A state of the loop
+/// hides the local of its name, and a lambda or a function changes no local
+/// from outside it (`lang.md` 2.5).
+fn written_names(ctx: &Ctx, data: &LoopData) -> Vec<Symbol> {
+    let Some(ast) = ctx.ast() else {
+        return Vec::new();
+    };
+    let states: Vec<Symbol> = ast
+        .loop_states(data.states)
+        .iter()
+        .map(|state| state.name.sym)
+        .collect();
+    let mut found = Vec::new();
+    let mut todo = vec![NodeId::Expr(data.body)];
+    while let Some(node) = todo.pop() {
+        match node {
+            NodeId::Stmt(stmt) => {
+                if let Stmt::Write { target, .. } = *ast.stmt(stmt)
+                    && let Expr::Name(name) = *ast.expr(target)
+                    && !found.contains(&name.sym)
+                    && !states.contains(&name.sym)
+                {
+                    found.push(name.sym);
+                }
+            }
+            NodeId::Expr(expr) => {
+                if matches!(ast.expr(expr), Expr::Lambda { .. } | Expr::Function(_)) {
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        todo.extend(ast.children(node));
+    }
+    found
+}
+
+/// Whether a change is one of the hidden states.
+fn is_carried(ctx: &Ctx, carried: &[Carried], rebind: &crate::twins::Rebind) -> bool {
+    carried.iter().any(|one| match (&one.place, &rebind.place) {
+        (Some(one), Some(other)) => {
+            let one = ctx.resolved_place(crate::twins::place_value(one));
+            let other = ctx.resolved_place(crate::twins::place_value(other));
+            one.same_cell(&other)
+        }
+        (None, None) => one.sym.is_some() && one.sym == rebind.local,
+        _ => false,
+    })
+}
+
+/// A hidden state as it stands here: the local of its name, or the twin of
+/// its cell (`lang.md` 2.10).
+fn carried_now(ctx: &mut Ctx, one: &Carried, origin: Origin) -> Elab<TermId> {
+    match (one.sym, &one.place) {
+        (Some(sym), _) => {
+            let at = ctx.lookup_local(sym).ok_or(CoreError::BadId)?;
+            Ok(ctx.local_use(at, origin)?.0)
+        }
+        (None, Some(path)) => {
+            // A twin the statement being elaborated rebinds is newer than
+            // the one in scope.
+            let pending = ctx.take_rebinds(0);
+            let key = ctx.resolved_place(crate::twins::place_value(path));
+            let newer = pending
+                .iter()
+                .rev()
+                .find(|rebind| {
+                    rebind.branch.is_none()
+                        && rebind.place.as_ref().is_some_and(|other| {
+                            let other = ctx.resolved_place(crate::twins::place_value(other));
+                            key.same_cell(&other)
+                        })
+                })
+                .map(|rebind| rebind.value.clone());
+            for rebind in pending {
+                ctx.note_rebind(rebind);
+            }
+            let Some(now) = newer.or_else(|| crate::twins::twin_now(ctx, path)) else {
+                return Err(ElabError::not_built_yet(
+                    ctx.loc(origin),
+                    "a loop exit where a cell it carries has no twin",
+                ));
+            };
+            ctx.quote(&now)
+        }
+        (None, None) => Err(ElabError::Core(CoreError::BadId)),
+    }
+}
+
+/// The tuple type of a loop with hidden states: its result, then each
+/// state, the twins as erased fields. Written under the state binders.
+fn carried_tuple(
+    ctx: &mut Ctx,
+    value_ty: TermId,
+    carried: &[Carried],
+    origin: Origin,
+) -> Elab<TermId> {
+    let locals = ctx.locals_len();
+    let first = ctx.eval(value_ty)?;
+    let mut binders = vec![Binder::new(ctx.no_name(), value_ty, Written::None, false)];
+    ctx.push_bound(None, crate::twins::HIDDEN, first, None);
+    let mut made = Ok(());
+    for one in carried {
+        match ctx.quote(&one.ty) {
+            Ok(ty) => {
+                let written = match one.sym {
+                    Some(_) => Written::None,
+                    None => Written::Ghost,
+                };
+                binders.push(Binder::new(one.name, ty, written, false));
+                ctx.push_bound(None, one.name, one.ty.clone(), None);
+            }
+            Err(error) => {
+                made = Err(error);
+                break;
+            }
+        }
+    }
+    ctx.truncate_locals(locals);
+    made?;
+    let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
+    Ok(ctx.add(Term::TupleTy(telescope, None), origin))
+}
+
+/// The expressions in tail position of a loop body that leave the loop
+/// (`lang.md` 2.14 "Tail position"): through a block, the branches of a
+/// `match`, the `else` of a binding with exits, and a loop in tail
+/// position. A block with no value is one itself.
+fn exit_leaves(ctx: &Ctx, body: ExprId) -> Vec<ExprId> {
+    let mut leaves = Vec::new();
+    let mut todo = vec![body];
+    while let Some(expr) = todo.pop() {
+        match ctx.expr(expr) {
+            Expr::Block { stmts, tail } => {
+                for stmt in ctx.stmt_list(stmts) {
+                    if let Stmt::Let {
+                        exits: Some(exits), ..
+                    } = ctx.stmt(stmt)
+                    {
+                        let bodies = ctx.ast().map_or(Vec::new(), |ast| {
+                            ast.branches(exits).iter().map(|one| one.body).collect()
+                        });
+                        todo.extend(bodies);
+                    }
+                }
+                match tail {
+                    Some(tail) => todo.push(tail),
+                    None => leaves.push(expr),
+                }
+            }
+            Expr::Match { branches, .. } => {
+                let bodies = ctx.ast().map_or(Vec::new(), |ast| {
+                    ast.branches(branches).iter().map(|one| one.body).collect()
+                });
+                todo.extend(bodies);
+            }
+            Expr::Loop(id) => {
+                if let Some(data) = ctx.ast().and_then(|ast| ast.loop_data(id)) {
+                    todo.push(data.body);
+                }
+            }
+            _ => leaves.push(expr),
+        }
+    }
+    leaves
+}
+
+/// A value in tail position of a loop with hidden states leaves the loop
+/// beside them: the tuple of that value and of each as it stands there
+/// (`lang.md` 2.14). A call of a loop's name is a turn, not an exit, and a
+/// block is left to its own statements.
+pub fn exit_leaf(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<TermId>> {
+    if matches!(ctx.expr(expr), Expr::Block { .. }) || calls_a_loop(ctx, expr) {
+        return Ok(None);
+    }
+    let Some(frame) = exit_frame_of(ctx, expr) else {
+        return Ok(None);
+    };
+    let popped = ctx.exit_frames().pop();
+    let made = check(ctx, expr, &frame.result);
+    if let Some(popped) = popped {
+        ctx.exit_frames().push(popped);
+    }
+    let value = made?;
+    let origin = ctx.origin_of_expr(expr);
+    exit_tuple(ctx, &frame, value, origin).map(Some)
+}
+
+/// A block with no value in tail position of a loop with hidden states: its
+/// `Unit` leaves the loop beside them, as they stand after its statements.
+pub fn exit_no_value(
+    ctx: &mut Ctx,
+    block: ExprId,
+    no_value: &mut dyn FnMut(&mut Ctx, &Value) -> Elab<TermId>,
+) -> Elab<Option<TermId>> {
+    let Some(frame) = exit_frame_of(ctx, block) else {
+        return Ok(None);
+    };
+    let value = no_value(ctx, &frame.result)?;
+    let origin = ctx.origin_of_expr(block);
+    exit_tuple(ctx, &frame, value, origin).map(Some)
+}
+
+/// The innermost loop with hidden states, when the expression leaves it.
+fn exit_frame_of(ctx: &mut Ctx, expr: ExprId) -> Option<ExitFrame> {
+    ctx.exit_frames()
+        .last()
+        .filter(|frame| frame.leaves.contains(&expr))
+        .cloned()
+}
+
+/// The tuple an exit leaves a loop with.
+fn exit_tuple(ctx: &mut Ctx, frame: &ExitFrame, value: TermId, origin: Origin) -> Elab<TermId> {
+    let mut terms = Vec::with_capacity(frame.carried.len() + 1);
+    terms.push(value);
+    for one in &frame.carried {
+        terms.push(carried_now(ctx, one, origin)?);
+    }
+    let ty = ctx.quote(&frame.tuple)?;
+    let range = ctx.cx_mut().store_mut().add_terms(&terms);
+    Ok(ctx.add(Term::Tuple(ty, range), origin))
+}
+
+/// Whether the expression calls the name of a loop: `self` or a label.
+fn calls_a_loop(ctx: &Ctx, expr: ExprId) -> bool {
+    let Expr::Call { head, .. } = ctx.expr(expr) else {
+        return false;
+    };
+    let found = match ctx.expr(head) {
+        Expr::Name(written) => ctx.lookup_local(written.sym),
+        Expr::SelfFn => ctx.lookup_self(),
+        _ => None,
+    };
+    found
+        .and_then(|at| ctx.local(at))
+        .is_some_and(|local| matches!(local.kind, LocalKind::SelfLoop(_)))
+}
+
+/// The hidden states of the loop whose name is at that level.
+fn hidden_of(ctx: &mut Ctx, level: Lvl) -> Option<Vec<Carried>> {
+    ctx.exit_frames()
+        .iter()
+        .rev()
+        .find(|frame| frame.self_level == level)
+        .map(|frame| frame.carried.clone())
 }
 
 /// The type of a start value with the states before it as variables and not
@@ -327,8 +883,8 @@ fn type_under_states(ctx: &mut Ctx, first: TermId) -> Option<TermId> {
 /// The variable one start value makes: the states after it see it in their
 /// start values, and the `Fix` is entered with it (`lang.md` 2.14).
 struct Start {
-    /// The name of the state.
-    sym: Symbol,
+    /// The name of the state, when the source wrote one.
+    sym: Option<Symbol>,
     /// The same, for printing.
     name: Name,
     /// Its type, under the start values before it.
@@ -344,14 +900,7 @@ struct Start {
 fn push_starts(ctx: &mut Ctx, starts: &[Start]) -> Vec<Lvl> {
     starts
         .iter()
-        .map(|start| {
-            ctx.push_defined(
-                Some(start.sym),
-                start.name,
-                start.ty.clone(),
-                start.value.clone(),
-            )
-        })
+        .map(|start| ctx.push_defined(start.sym, start.name, start.ty.clone(), start.value.clone()))
         .collect()
 }
 
@@ -414,6 +963,7 @@ pub fn function_with_fuel_named(
         declared.push(Declared {
             sym: local.sym,
             binder: *binder,
+            twin: None,
         });
     }
 
@@ -445,6 +995,7 @@ pub fn function_with_fuel_named(
         search: Some(search),
         unbounded: false,
         body,
+        exit: None,
     };
 
     // The declared function takes the declared binders and hands them to the
@@ -550,9 +1101,26 @@ pub fn call_of_self(
         .to_vec();
 
     let written = ctx.args(args);
-    let matched = state_arguments(ctx, &closure.env, &state, &written, loop_data.kind, origin)?;
+    // The hidden states follow the written ones, and a call gives each the
+    // value it has where the call stands (`lang.md` 2.14 "Writes").
+    let hidden = hidden_of(ctx, local.level).unwrap_or_default();
+    let shown = state.len().saturating_sub(hidden.len());
+    let written_state = state.get(..shown).unwrap_or(&state);
+    let matched = state_arguments(
+        ctx,
+        &closure.env,
+        written_state,
+        &written,
+        loop_data.kind,
+        origin,
+    )?;
     let mut terms = matched.terms;
     let mut values = matched.values;
+    for one in &hidden {
+        let term = carried_now(ctx, one, origin)?;
+        values.push(ctx.eval(term)?);
+        terms.push(term);
+    }
 
     // The fuel of the next turn: `below(y, p)`, where the type of the fuel
     // binder at the new arguments says what `y` is.
@@ -654,9 +1222,21 @@ fn open_binders(
             }
             None => None,
         };
-        let level = ctx.push_bound(one.sym, binder.name, ty, Some(binder.mark_shim()));
+        let (level, twin_of) = match &one.twin {
+            Some(path) => {
+                let id = path.place(ctx)?;
+                let place = ctx.cx().store().place(id).ok_or(CoreError::BadId)?;
+                (ctx.push_twin(binder.name, ty, None, place)?, Some(place))
+            }
+            None => (
+                ctx.push_bound(one.sym, binder.name, ty, Some(binder.mark_shim())),
+                binder.twin_of,
+            ),
+        };
         values.push(Value::var(level));
-        binders.push(binder.with_ty(written).with_default(default));
+        let mut binder = binder.with_ty(written).with_default(default);
+        binder.twin_of = twin_of;
+        binders.push(binder);
     }
     Ok((binders, values))
 }
@@ -728,10 +1308,28 @@ fn fix_term(ctx: &mut Ctx, plan: &Plan, base: &Env, at_fix: &Env) -> Elab<Made> 
             fuel: fuel.as_ref().map(|(_, _, written)| *written),
         },
     );
-    let body = match &fuel {
-        Some((level, ty, _)) => open_fuel(ctx, plan, *level, ty, &result_ty)?,
-        None => check(ctx, plan.body, &result_ty)?,
+    let framed = match &plan.exit {
+        Some((value_ty, carried, leaves)) => {
+            let result = ctx.eval_in(&under_state, *value_ty)?;
+            ctx.exit_frames().push(ExitFrame {
+                self_level,
+                leaves: leaves.clone(),
+                result,
+                tuple: result_ty.clone(),
+                carried: carried.clone(),
+            });
+            true
+        }
+        None => false,
     };
+    let body = match &fuel {
+        Some((level, ty, _)) => open_fuel(ctx, plan, *level, ty, &result_ty),
+        None => check(ctx, plan.body, &result_ty),
+    };
+    if framed {
+        ctx.exit_frames().pop();
+    }
+    let body = body?;
     let id = ctx.cx_mut().store_mut().add_fix(FixData {
         name: plan.name,
         kind: plan.kind,

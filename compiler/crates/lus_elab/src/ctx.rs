@@ -612,6 +612,9 @@ pub struct Ctx<'s> {
     /// The blocks being elaborated whose changes leave them in a tuple
     /// beside their value, innermost last.
     tuple_frames: Vec<crate::block::TupleFrame>,
+    /// The loops being elaborated that carry changes to locals and twins
+    /// from outside them as hidden states, innermost last.
+    exit_frames: Vec<crate::loops::ExitFrame>,
     /// Each opened record with the number of locals there were when it was
     /// opened, so that `truncate_locals` drops the ones a scope made.
     opened: Vec<(usize, Opened)>,
@@ -672,6 +675,7 @@ impl<'s> Ctx<'s> {
             operators: BTreeMap::new(),
             block_values: BTreeMap::new(),
             tuple_frames: Vec::new(),
+            exit_frames: Vec::new(),
             opened: Vec::new(),
             rebinds: Vec::new(),
             stale: Vec::new(),
@@ -1425,6 +1429,11 @@ impl<'s> Ctx<'s> {
     /// The frames of the blocks whose changes leave in a tuple.
     pub fn tuple_frames(&mut self) -> &mut Vec<crate::block::TupleFrame> {
         &mut self.tuple_frames
+    }
+
+    /// The frames of the loops whose exits carry their hidden states.
+    pub fn exit_frames(&mut self) -> &mut Vec<crate::loops::ExitFrame> {
+        &mut self.exit_frames
     }
 
     /// The innermost local of that name, so that a rebind hides the one before

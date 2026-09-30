@@ -834,3 +834,137 @@ fn a_twin_that_names_a_local_of_a_block_is_read_after_it() {
     );
     assert_ne!(messages(&out), Vec::new());
 }
+
+// ---- what a loop body changes from outside it ---------------------------------
+
+/// A loop over `i` below `k` whose body is `body` before `self`, with
+/// `before` in front of it and `after` behind it.
+fn looped(params: &str, result: &str, before: &str, body: &str, after: &str) -> Out {
+    with_memory(&format!(
+        "pub extern take2: function (a: u64, b: u64) -> u64;\n\
+         pub f = function ({params}) -> {result} {{\n\
+         {before}\n\
+         loop (i: u64 = 0) {{\n\
+         .Yes(proof = ok) = i < k else {{ .No {{ }} }};\n\
+         {body}\n\
+         self(i = i + 1)\n\
+         }};\n\
+         {after}\n\
+         }};\n"
+    ))
+}
+
+/// The codes of the errors of a run.
+fn codes(out: &Out) -> Vec<String> {
+    messages(out).into_iter().map(|(code, _)| code).collect()
+}
+
+#[test]
+fn a_loop_body_sees_an_outer_local_it_writes_with_no_fact() {
+    let out = looped(
+        "k: u64, s: u64",
+        "u64",
+        "x: u64 = 0;",
+        "z: Eq(x, 0) = .Refl;\nmut x = s;",
+        "x",
+    );
+    assert_eq!(codes(&out), vec!["LUS2001"]);
+}
+
+#[test]
+fn a_local_a_loop_writes_is_what_the_loop_left_after_it() {
+    let out = looped(
+        "k: u64",
+        "u64",
+        "x: u64 = 0;",
+        "mut x = i;",
+        "take2(a = x, b = x)",
+    );
+    assert_eq!(messages(&out), Vec::new());
+}
+
+#[test]
+fn a_local_a_loop_writes_has_no_fact_after_it() {
+    let out = looped(
+        "k: u64, s: u64",
+        "u64",
+        "x: u64 = 0;",
+        "mut x = s;",
+        "z: Eq(x, 0) = .Refl;\nx",
+    );
+    assert_eq!(codes(&out), vec!["LUS2001"]);
+}
+
+#[test]
+fn a_loop_body_sees_a_twin_it_changes_with_no_fact() {
+    let out = looped(
+        "q: Ptr(u64), k: u64",
+        "Ptr(u64)",
+        "mut q.deref = 3;",
+        "z: Eq(q.deref, .Init(3)) = .Refl;\nmut q.deref = 5;",
+        "q",
+    );
+    assert_eq!(codes(&out), vec!["LUS2001"]);
+}
+
+#[test]
+fn a_twin_a_loop_changes_has_no_fact_after_it_until_a_write() {
+    let out = looped(
+        "q: Ptr(u64), k: u64",
+        "Ptr(u64)",
+        "mut q.deref = 3;",
+        "mut q.deref = 5;",
+        "z: Eq(q.deref, .Init(5)) = .Refl;\nq",
+    );
+    assert_eq!(codes(&out), vec!["LUS2001"]);
+    let out = looped(
+        "q: Ptr(u64), k: u64",
+        "Ptr(u64)",
+        "mut q.deref = 3;",
+        "mut q.deref = 5;",
+        "mut q.deref = 6;\nz: Eq(q.deref, .Init(6)) = .Refl;\nq",
+    );
+    assert_eq!(messages(&out), Vec::new());
+}
+
+#[test]
+fn a_loop_body_that_writes_in_a_branch_carries_the_local() {
+    let body = |branch: &str| {
+        with_memory(&format!(
+            "pub f = function (k: u64, s: u64, ne: Not(Eq(0, s))) -> u64 {{\n\
+             x: u64 = 0;\n\
+             loop (i: u64 = 0) {{\n\
+             .Yes(proof = ok) = i < k else {{ .No {{ x }} }};\n\
+             match x == s {{\n\
+             .Yes(proof = e) {{ {branch} }}\n\
+             .No(refutation = r) {{ mut x = s; self(i = i + 1) }}\n\
+             }}\n\
+             }}\n\
+             }};\n"
+        ))
+    };
+    assert_eq!(codes(&body("match ne(e) { }")), vec!["LUS2001"]);
+    assert_eq!(messages(&body("self(i = i + 1)")), Vec::new());
+}
+
+#[test]
+fn a_loop_inside_an_expression_hides_what_it_changes_after_it() {
+    let inside = |after: &str| {
+        with_memory(&format!(
+            "pub extern take2: function (a: u64, b: u64) -> u64;\n\
+             pub f = function (k: u64) -> u64 {{\n\
+             x: u64 = 0;\n\
+             y = take2(a = loop (i: u64 = 0) {{\n\
+             .Yes(proof = ok) = i < k else {{ .No {{ i }} }};\n\
+             mut x = i;\n\
+             self(i = i + 1)\n\
+             }}, b = 1);\n\
+             {after}\n\
+             }};\n"
+        ))
+    };
+    assert_eq!(messages(&inside("y")), Vec::new());
+    let out = inside("x");
+    assert_eq!(codes(&out), vec!["LUS9001"]);
+    assert!(messages(&out)[0].1.contains("a loop inside an expression"));
+}
