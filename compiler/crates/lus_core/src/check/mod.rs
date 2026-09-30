@@ -75,6 +75,9 @@ pub enum CheckCode {
     NotStrictlyPositive,
     /// LUS6001: a `0 function` written to run handles a value with a size.
     HandlesAValueWithASize,
+    /// LUS9001: this compiler cannot check this yet. The error says what is
+    /// not built.
+    NotBuiltYet,
 }
 
 impl CheckCode {
@@ -96,6 +99,7 @@ impl CheckCode {
             CheckCode::MayNotEndInErasedPosition => 5003,
             CheckCode::NotStrictlyPositive => 5004,
             CheckCode::HandlesAValueWithASize => 6001,
+            CheckCode::NotBuiltYet => 9001,
         }
     }
 }
@@ -184,6 +188,7 @@ mod tests {
         assert_eq!(CheckCode::CapturesARuntimeVariable.number(), 4004);
         assert_eq!(CheckCode::NotStrictlyPositive.number(), 5004);
         assert_eq!(CheckCode::HandlesAValueWithASize.number(), 6001);
+        assert_eq!(CheckCode::NotBuiltYet.number(), 9001);
     }
 
     #[test]

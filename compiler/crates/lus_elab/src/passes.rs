@@ -726,6 +726,7 @@ fn code_of(code: CheckCode) -> Code {
         CheckCode::MayNotEndInErasedPosition => codes::MAY_NOT_END_IN_ERASED_POSITION,
         CheckCode::NotStrictlyPositive => codes::TYPE_NOT_STRICTLY_POSITIVE,
         CheckCode::HandlesAValueWithASize => codes::ZERO_FUNCTION_HANDLES_A_VALUE_WITH_A_SIZE,
+        CheckCode::NotBuiltYet => codes::NOT_BUILT_YET,
     }
 }
 

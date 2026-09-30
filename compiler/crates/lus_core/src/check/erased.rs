@@ -25,7 +25,7 @@
 
 use super::ends::global_may_not_end;
 use super::nosize::{SizeReason, is_hypothesis};
-use super::usage::{UsageError, check_body};
+use super::usage::{UsageError, check_body, check_definition};
 use super::{CheckCode, CheckError, CheckInfo, Datum};
 use crate::class::{self, Class4, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
@@ -190,7 +190,7 @@ pub fn check_group(
             let Some(body) = member.body.filter(|_| !erased_global(info, member.id)) else {
                 continue;
             };
-            let errors = check_body(cx, levels, info, body)?;
+            let errors = check_definition(cx, levels, info, group, body)?;
             // No error: it runs. Only errors of an erased kind, in a
             // definition whose result is of a class not known: it is erased
             // and they are dropped (`lang.md` 1.2).

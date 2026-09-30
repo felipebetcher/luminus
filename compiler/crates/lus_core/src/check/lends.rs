@@ -23,11 +23,14 @@
 //! turn and dies after it. A lend of a local that leaves its frame, returned,
 //! written into a cell that is not the frame's, passed back to the loop by a
 //! call of its name, or passed to a tail call of the definition, of one of
-//! its cycle or of a local function, which reuses the frame, is LUS4013.
+//! its cycle or of a local function, which reuses the frame, is LUS4013. So
+//! is a `Ptr(T, stack)` passed to such a jump (`lang.md` 4.2). The cycle is
+//! the caller's to give: it knows the definitions of the module.
 
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
+use super::contents::{STACK, STACK_FUEL, holds_stack};
 use super::typing::{
     Locals, callee_binders_at, class_above, class_at, decided_apart, enter_branch_at,
     field_type_at, leave_branch, type_of_at,
@@ -65,12 +68,16 @@ const CALLERS: &str = "the cell of a `Mut` parameter is the caller's: it is not 
 /// before its arguments are read as a stuck type's.
 const NEW_ARGUMENTS: usize = 4;
 
-/// Checks the lends of the body of one definition, under no binder. The
-/// errors come in the order of the walk. Every body is walked: a call that
-/// consumes a `Ptr` frees a cell as much as a write does.
+/// Checks the lends of the body of one definition, under no binder. `cycle`
+/// is the definition and the others of its cycle of forward declarations,
+/// whose tail calls reuse the frame (`lang.md` 5); it is empty for a body
+/// that is no definition's. The errors come in the order of the walk. Every
+/// body is walked: a call that consumes a `Ptr` frees a cell as much as a
+/// write does.
 pub fn check_body(
     cx: &mut Cx,
     levels: &mut LevelGraph,
+    cycle: &[GlobalId],
     body: TermId,
 ) -> Result<Vec<CheckError>, CoreError> {
     let mut walk = Walk {
@@ -99,10 +106,7 @@ pub fn check_body(
         inline: false,
         errors: Vec::new(),
         standing: Origin::CHECKER,
-        body,
-        own: None,
-        mentions: BTreeMap::new(),
-        cycle: BTreeMap::new(),
+        cycle,
     };
     walk.term(body, true, 0)?;
     Ok(walk.errors)
@@ -309,15 +313,9 @@ struct Walk<'a> {
     inline: bool,
     errors: Vec<CheckError>,
     standing: Origin,
-    /// The body checked, by which the definition it is the body of is found.
-    body: TermId,
-    /// The definition whose body is checked, once looked for.
-    own: Option<Option<GlobalId>>,
-    /// The definitions each definition's body mentions, once read.
-    mentions: BTreeMap<GlobalId, Rc<Vec<GlobalId>>>,
-    /// Whether each definition called in a tail position is in the cycle of
-    /// the definition checked, once decided.
-    cycle: BTreeMap<GlobalId, bool>,
+    /// The definition whose body is checked and the others of its cycle:
+    /// a tail call of one of them reuses the frame.
+    cycle: &'a [GlobalId],
 }
 
 impl Walk<'_> {
@@ -737,6 +735,7 @@ impl Walk<'_> {
             for arg in runtime {
                 let at = self.origin_of(arg);
                 self.leaves_from(arg, at, into, start, rec)?;
+                self.stack_stays(arg, at, into, rec)?;
             }
         } else if tail {
             self.leaves(term, origin, "a result", rec)?;
@@ -772,8 +771,10 @@ impl Walk<'_> {
                 }
                 Ok(None)
             }
+            // The definition checked and the others of its cycle of forward
+            // declarations (`lang.md` 5).
             Term::Global(id) if self.frame().own => {
-                Ok(self.in_cycle(id)?.then_some((0, "a tail call")))
+                Ok(self.cycle.contains(&id).then_some((0, "a tail call")))
             }
             _ => Ok(None),
         }
@@ -869,66 +870,6 @@ impl Walk<'_> {
             self.leaves(term, origin, "a result", rec)?;
         }
         Ok(())
-    }
-
-    // ---- the cycle ---------------------------------------------------------
-
-    /// Whether `callee` is the definition checked or one of its cycle of
-    /// forward declarations: its body mentions the definition checked, at
-    /// any depth of mentions (`lang.md` 5). A body that is no definition's
-    /// has no cycle.
-    fn in_cycle(&mut self, callee: GlobalId) -> Result<bool, CoreError> {
-        if let Some(known) = self.cycle.get(&callee) {
-            return Ok(*known);
-        }
-        let own = match self.own {
-            Some(own) => own,
-            None => {
-                let count = self.cx.signature().global_count();
-                let found = (0..count).map(GlobalId::new).find(|id| {
-                    self.cx
-                        .signature()
-                        .global(*id)
-                        .is_some_and(|decl| decl.body == Some(self.body))
-                });
-                self.own = Some(found);
-                found
-            }
-        };
-        let Some(own) = own else {
-            return Ok(false);
-        };
-        let mut seen = vec![callee];
-        let mut todo = vec![callee];
-        let mut found = false;
-        while let Some(at) = todo.pop() {
-            if at == own {
-                found = true;
-                break;
-            }
-            for next in self.mentions_of(at)?.iter() {
-                if !seen.contains(next) {
-                    seen.push(*next);
-                    todo.push(*next);
-                }
-            }
-        }
-        self.cycle.insert(callee, found);
-        Ok(found)
-    }
-
-    /// The definitions the body of a definition mentions.
-    fn mentions_of(&mut self, id: GlobalId) -> Result<Rc<Vec<GlobalId>>, CoreError> {
-        if let Some(known) = self.mentions.get(&id) {
-            return Ok(known.clone());
-        }
-        let body = self.cx.signature().global(id).and_then(|decl| decl.body);
-        let found = Rc::new(match body {
-            Some(body) => global_mentions(self.cx, body)?,
-            None => Vec::new(),
-        });
-        self.mentions.insert(id, found.clone());
-        Ok(found)
     }
 
     // ---- places and paths --------------------------------------------------
@@ -1053,7 +994,7 @@ impl Walk<'_> {
             }
             other => {
                 let mut cells = match self.allocation(&other, rec)? {
-                    Some(level) => vec![Cell::at(Root::Abstract(level))],
+                    Some(cells) => cells,
                     None => outer
                         .into_iter()
                         .map(|cell| cell.then(Step::Deref))
@@ -1069,8 +1010,10 @@ impl Walk<'_> {
         }
     }
 
-    /// The allocation a `Ptr` type names, when it is a variable.
-    fn allocation(&mut self, ty: &Value, rec: u32) -> Result<Option<Lvl>, CoreError> {
+    /// The cells of the allocation a `Ptr` type names, when it names one: a
+    /// variable of type `Place`, a field of one, or a place value, which
+    /// names the cells that place names.
+    fn allocation(&mut self, ty: &Value, rec: u32) -> Result<Option<Vec<Cell>>, CoreError> {
         let Some(args) = self.ptr_args(ty, rec)? else {
             return Ok(None);
         };
@@ -1078,7 +1021,17 @@ impl Walk<'_> {
             return Ok(None);
         };
         Ok(match force_at(self.cx, alloc.clone(), rec)? {
-            Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Some(level),
+            Value::Rigid(Head::Var(level), spine) => {
+                let mut cell = Cell::at(Root::Abstract(level));
+                for elim in &spine {
+                    match elim {
+                        Elim::Proj(field, name) => cell = cell.then(Step::Field(*field, *name)),
+                        _ => return Ok(None),
+                    }
+                }
+                Some(vec![cell])
+            }
+            Value::Place(place) => Some(self.value_cells(&place, rec)?),
             _ => None,
         })
     }
@@ -2325,12 +2278,8 @@ impl Walk<'_> {
             Class::One => {
                 let one = std::slice::from_ref(&cell);
                 self.rule(one, Access::Write, "moved", origin, &holder, rec)?;
-                let mut freed = Vec::new();
-                self.allocations(&ty, &mut freed, rec)?;
-                let cells: Vec<Cell> = freed
-                    .into_iter()
-                    .map(|level| Cell::at(Root::Abstract(level)))
-                    .collect();
+                let mut cells = Vec::new();
+                self.allocations(&ty, &mut cells, rec)?;
                 self.rule(&cells, Access::Free, "freed", origin, &holder, rec)?;
                 self.callers(&cells, origin, "it cannot be freed or stored", rec)?;
             }
@@ -2350,14 +2299,14 @@ impl Walk<'_> {
 
     /// Every allocation behind a `Ptr` among the runtime fields of a type, at
     /// any depth, pointees of pointees included.
-    fn allocations(&mut self, ty: &Value, out: &mut Vec<Lvl>, rec: u32) -> Result<(), CoreError> {
+    fn allocations(&mut self, ty: &Value, out: &mut Vec<Cell>, rec: u32) -> Result<(), CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
         let next = rec.saturating_add(1);
         if let Some(args) = self.ptr_args(ty, next)? {
-            if let Some(level) = self.allocation(ty, next)? {
-                out.push(level);
+            if let Some(cells) = self.allocation(ty, next)? {
+                out.extend(cells);
             }
             if let Some(pointee) = args.first() {
                 self.allocations(pointee, out, next)?;
@@ -2391,7 +2340,7 @@ impl Walk<'_> {
         &mut self,
         id: crate::ids::TypeConId,
         args: &[Value],
-        out: &mut Vec<Lvl>,
+        out: &mut Vec<Cell>,
         rec: u32,
     ) -> Result<(), CoreError> {
         let Some(decl) = self.cx.signature().type_con(id).cloned() else {
@@ -2419,9 +2368,11 @@ impl Walk<'_> {
             }
             for one in cited {
                 if let Root::Abstract(level) = one.cell.root
-                    && !out.contains(&level)
+                    && !out
+                        .iter()
+                        .any(|had| had.steps.is_empty() && had.root == Root::Abstract(level))
                 {
-                    out.push(level);
+                    out.push(Cell::at(Root::Abstract(level)));
                 }
             }
             return Ok(());
@@ -2664,6 +2615,26 @@ impl Walk<'_> {
         self.leaves_from(term, origin, into, start, rec)
     }
 
+    /// LUS4013 when an argument of a jump that reuses the frame holds a
+    /// `Ptr(T, stack)`: the cell dies at the `}` of the block that made it,
+    /// which the jump leaves (`lang.md` 4.2).
+    fn stack_stays(
+        &mut self,
+        arg: TermId,
+        origin: Origin,
+        into: &'static str,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        let ty = type_of_at(self.cx, self.levels, &mut self.locals, arg, rec)?;
+        if holds_stack(self.cx, self.locals.depth(), &ty, STACK_FUEL, rec)? {
+            let error = CheckError::new(origin, CheckCode::LeavesItsFrame)
+                .with("goes into", Datum::Text(into))
+                .note(STACK);
+            self.errors.push(error);
+        }
+        Ok(())
+    }
+
     /// As `leaves`, for a frame whose locals start at `start`. A cell behind
     /// a `Ptr` is in the heap, and outlives every local (`lang.md` 4.6).
     fn leaves_from(
@@ -2679,10 +2650,6 @@ impl Walk<'_> {
         if self.path_cell(term, rec)?.is_none() {
             let mut stored = Vec::new();
             self.allocations(&ty, &mut stored, rec)?;
-            let stored: Vec<Cell> = stored
-                .into_iter()
-                .map(|level| Cell::at(Root::Abstract(level)))
-                .collect();
             self.callers(&stored, origin, "it cannot be stored", rec)?;
         }
         if self.locals.len() <= start as usize {
@@ -2719,91 +2686,4 @@ fn spine_args(spine: &[Elim]) -> Vec<Value> {
 /// Whether a value is stuck on a `match` that waits on it.
 fn is_stuck(value: &Value) -> bool {
     matches!(value, Value::Rigid(_, spine) if spine.iter().any(|elim| matches!(elim, Elim::Match(..))))
-}
-
-/// Every definition a term mentions, in a type or at runtime, as the cycles
-/// of forward declarations are found. The walk keeps its own stack, so a deep
-/// term is no deep recursion.
-fn global_mentions(cx: &Cx, term: TermId) -> Result<Vec<GlobalId>, CoreError> {
-    let store = cx.store();
-    let mut found = Vec::new();
-    let mut seen = std::collections::BTreeSet::new();
-    let mut todo = vec![term];
-    let telescope = |id, todo: &mut Vec<TermId>| -> Result<(), CoreError> {
-        for binder in store.telescope(id).ok_or(CoreError::BadId)? {
-            todo.push(binder.ty);
-            todo.extend(binder.default);
-        }
-        Ok(())
-    };
-    while let Some(term) = todo.pop() {
-        if !seen.insert(term) {
-            continue;
-        }
-        let node = store.term(term).ok_or(CoreError::BadId)?;
-        match node {
-            // A memory term or a `const` binds nothing: what it mentions is
-            // what its parts mention.
-            Term::Array(..)
-            | Term::Ref(..)
-            | Term::Mut(..)
-            | Term::Lend(..)
-            | Term::Read(_)
-            | Term::Write(..)
-            | Term::Val(_)
-            | Term::Place(_)
-            | Term::List(..)
-            | Term::Repeat(..)
-            | Term::Const(..) => todo.extend(store.flat_parts(node).unwrap_or_default()),
-            Term::Global(id) => {
-                if !found.contains(&id) {
-                    found.push(id);
-                }
-            }
-            Term::Var(_)
-            | Term::TypeCon(_)
-            | Term::Ctor(_)
-            | Term::Meta(_)
-            | Term::Sort(..)
-            | Term::Nat(_)
-            | Term::U64(_)
-            | Term::Str(_) => {}
-            Term::Decided(id) => {
-                todo.push(store.decided(id).ok_or(CoreError::BadId)?.goal);
-            }
-            Term::Pi(tele, body, _) | Term::Lam(tele, body) => {
-                telescope(tele, &mut todo)?;
-                todo.push(body);
-            }
-            Term::App(fun, args) => {
-                todo.push(fun);
-                todo.extend_from_slice(store.terms(args));
-            }
-            Term::Let(id) => {
-                let data = store.let_data(id).ok_or(CoreError::BadId)?;
-                todo.extend([data.ty, data.value, data.body]);
-            }
-            Term::TupleTy(tele, _) => telescope(tele, &mut todo)?,
-            Term::Tuple(ty, fields) => {
-                todo.push(ty);
-                todo.extend_from_slice(store.terms(fields));
-            }
-            Term::Proj(base, ..) => todo.push(base),
-            Term::Match(id) => {
-                let data = store.match_data(id).ok_or(CoreError::BadId)?;
-                todo.extend([data.scrutinee, data.motive]);
-                for branch in store.branches(data.branches) {
-                    telescope(branch.hypotheses, &mut todo)?;
-                    todo.push(branch.body);
-                }
-                todo.extend(data.default);
-            }
-            Term::Fix(id) => {
-                let data = store.fix_data(id).ok_or(CoreError::BadId)?;
-                telescope(data.telescope, &mut todo)?;
-                todo.extend([data.result, data.body]);
-            }
-        }
-    }
-    Ok(found)
 }

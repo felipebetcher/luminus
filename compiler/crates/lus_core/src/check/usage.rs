@@ -129,13 +129,27 @@ pub fn check_body(
     info: &mut CheckInfo,
     body: TermId,
 ) -> Result<Vec<UsageError>, CoreError> {
+    check_definition(cx, levels, info, &[], body)
+}
+
+/// Counts the body of a definition, as [`check_body`] does. `cycle` is the
+/// definition and the others of its cycle of forward declarations, which
+/// the rule of lends reads: a tail call of one of them reuses the frame
+/// (`lang.md` 5). A body that is no definition's has an empty cycle.
+pub fn check_definition(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    info: &mut CheckInfo,
+    cycle: &[GlobalId],
+    body: TermId,
+) -> Result<Vec<UsageError>, CoreError> {
     let mut walk = Walk::new(cx, levels, info);
     walk.count(body, Class::Many, 0)?;
     let mut errors = walk.errors;
     // The rule of lends reads the uses as counted, so it runs on a body whose
     // count holds (`lang.md` 4.6).
     if errors.is_empty() {
-        for error in super::lends::check_body(cx, levels, body)? {
+        for error in super::lends::check_body(cx, levels, cycle, body)? {
             errors.push(UsageError { error, kind: None });
         }
     }

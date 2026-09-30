@@ -155,7 +155,18 @@ fn found(s: Setup, body: TermId, full: &Full<'_>) -> Vec<(u16, u32)> {
     }
 }
 
-/// The body is a term that cannot be: a twin no operation prescribes.
+/// The codes of the errors, under a decision that finds nothing full. A
+/// twin no operation prescribes is a content the pass does not follow: it
+/// says so, as what is not built, and goes on.
+fn codes(s: Setup, body: TermId) -> Vec<u16> {
+    match run(s, None, body, &*nothing()) {
+        Ok(errors) => errors.iter().map(|error| error.code.number()).collect(),
+        Err(error) => panic!("the core said: {error}"),
+    }
+}
+
+/// The body is a term that cannot be: an operation whose twin is not bound
+/// again before the next statement.
 fn malformed(s: Setup, body: TermId) {
     assert_eq!(
         run(s, None, body, &*nothing()).err(),
@@ -433,7 +444,7 @@ fn a_field_write_into_an_empty_record_is_refused() {
 }
 
 #[test]
-fn a_twin_the_write_does_not_prescribe_is_malformed() {
+fn a_twin_the_write_does_not_prescribe_is_not_built() {
     let mut s = setup();
     let params = {
         let (elem, region) = (s.m.u64_ty, s.m.heap);
@@ -446,7 +457,7 @@ fn a_twin_the_write_does_not_prescribe_is_malformed() {
     let left = s.m.init_of(u64_ty, six);
     let body = written(&mut s, 0, u64_ty, value, left, tail, 12);
     let body = s.m.b.lam(&params, body);
-    malformed(s, body);
+    assert_eq!(codes(s, body), vec![9001]);
 }
 
 #[test]
@@ -531,7 +542,7 @@ fn a_twin_handed_out_of_a_block_passes() {
 }
 
 #[test]
-fn a_twin_after_a_block_that_is_not_what_it_left_is_malformed() {
+fn a_twin_after_a_block_that_is_not_what_it_left_is_not_built() {
     let mut s = setup();
     let params = {
         let (elem, region) = (s.m.u64_ty, s.m.heap);
@@ -542,7 +553,7 @@ fn a_twin_after_a_block_that_is_not_what_it_left_is_malformed() {
     let left = s.m.init_of(u64_ty, six);
     let body = block_then(&mut s, left);
     let body = s.m.b.lam(&params, body);
-    malformed(s, body);
+    assert_eq!(codes(s, body), vec![9001]);
 }
 
 // ---- where cells die -------------------------------------------------------------
@@ -670,4 +681,181 @@ fn a_heap_address_in_a_result_passes() {
         Err(error) => panic!("the core said: {error}"),
     };
     assert!(errors.is_empty());
+}
+
+// ---- a match whose branches leave different contents ------------------------------
+
+/// `Bool` with `.T` and `.F`, of class `*`.
+fn bool_type(s: &mut Setup) -> (TypeConId, CtorId, CtorId) {
+    let bool_id = s.m.b.declare_type_of("Bool", &[], &[], Some(Class::Many));
+    let t = s.m.b.declare_ctor(bool_id, "T", &[], &[]);
+    let f = s.m.b.declare_ctor(bool_id, "F", &[], &[]);
+    (bool_id, t, f)
+}
+
+/// The type a block hands out: `(value: Unit, content: 0 Content(u64))`.
+fn handed_ty(s: &mut Setup) -> TermId {
+    let unit = s.unit_ty;
+    let u64_ty = s.m.u64_ty;
+    let cell_ty = s.m.cell_of(u64_ty);
+    let value = s.m.b.written(Written::None, "value", unit);
+    let content = s.m.b.written(Written::Ghost, "content", cell_ty);
+    s.m.b.tuple_ty(&[value, content])
+}
+
+/// A branch under `a`, `p` and `b`: `write p.deref = n;` with its twin, then
+/// the tuple that hands `.Init(n)` out.
+fn writes_in_branch(s: &mut Setup, n: u64) -> TermId {
+    let u64_ty = s.m.u64_ty;
+    let ty = handed_ty(s);
+    let unit_value = s.m.b.ctor(s.unit_value);
+    let lit = s.m.b.u64_lit(n);
+    let full = s.m.init_of(u64_ty, lit);
+    let handed = s.m.b.tuple(ty, &[unit_value, full]);
+    let value = s.m.b.u64_lit(n);
+    let lit = s.m.b.u64_lit(n);
+    let left = s.m.init_of(u64_ty, lit);
+    written(s, 1, u64_ty, value, left, handed, 12)
+}
+
+/// A branch under `a`, `p` and `b` that lets the content of `p.deref` go,
+/// which a content of class `*` may, and hands `.Uninit` out.
+fn forgets_in_branch(s: &mut Setup) -> TermId {
+    let u64_ty = s.m.u64_ty;
+    let ty = handed_ty(s);
+    let unit_value = s.m.b.ctor(s.unit_value);
+    let empty = s.m.uninit_of(u64_ty);
+    let handed = s.m.b.tuple(ty, &[unit_value, empty]);
+    let place = pointee(s, 1);
+    let empty = s.m.uninit_of(u64_ty);
+    twin_cell(s, place, u64_ty, empty, handed)
+}
+
+/// `function (a: 0 Place, p: Ptr(u64, heap, whole, a), b: Bool) { v = match
+/// b { .T => { write p.deref = 5; .. }, .F => <write 6 or let it go> };
+/// y = p.deref; y }`, the twin of `p.deref` bound to what `v` hands out.
+fn read_after_branches(forget: bool) -> Vec<(u16, u32)> {
+    let mut s = setup();
+    let (bool_id, t, f) = bool_type(&mut s);
+    let mut params = {
+        let (elem, region) = (s.m.u64_ty, s.m.heap);
+        pointer_params(&mut s, elem, region)
+    };
+    let bool_ty = s.m.b.type_con(bool_id);
+    params.push(s.m.b.written(Written::None, "b", bool_ty));
+    // Under a, p, b, v, the twin and y.
+    let tail = s.m.b.var(0);
+    // Under a, p, b, v and the twin.
+    let from = s.m.b.cell(3);
+    let from = s.m.b.val_place(from);
+    let read = at(&mut s, Term::Read(from), 20);
+    let u64_ty = s.m.u64_ty;
+    let rest = let_in(&mut s, "y", u64_ty, read, tail);
+    // Under a, p, b and v.
+    let v = s.m.b.var(0);
+    let left = s.m.b.proj(v, 1, "content");
+    let place = pointee(&mut s, 2);
+    let after = twin_cell(&mut s, place, u64_ty, left, rest);
+    // Under a, p and b.
+    let first = writes_in_branch(&mut s, 5);
+    let second = if forget {
+        forgets_in_branch(&mut s)
+    } else {
+        writes_in_branch(&mut s, 6)
+    };
+    let scrutinee = s.m.b.var(0);
+    let motive = handed_ty(&mut s);
+    let matched =
+        s.m.b
+            .match_on(scrutinee, bool_id, motive, &[(t, first), (f, second)]);
+    let ty = handed_ty(&mut s);
+    let body = let_in(&mut s, "v", ty, matched, after);
+    let body = s.m.b.lam(&params, body);
+    found(s, body, &*nothing())
+}
+
+#[test]
+fn a_read_after_branches_that_each_left_the_cell_full_passes() {
+    assert_eq!(read_after_branches(false), vec![]);
+}
+
+#[test]
+fn a_read_after_a_branch_that_left_the_cell_empty_is_refused() {
+    assert_eq!(read_after_branches(true), vec![(4005, 20)]);
+}
+
+// ---- a call that never returns --------------------------------------------------
+
+/// `Empty`, with no constructor, and `abort = extern function (status: u64)
+/// -> Empty`.
+fn aborts(s: &mut Setup) -> (GlobalId, TermId) {
+    let empty = s.m.b.declare_type_of("Empty", &[], &[], Some(Class::Many));
+    s.m.b.signature.builtins_mut().empty = Some(empty);
+    let empty_ty = s.m.b.type_con(empty);
+    let status = s.m.b.written(Written::None, "status", s.m.u64_ty);
+    let ty = s.m.b.pi(&[status], empty_ty);
+    (s.m.b.declare("abort", ty), empty_ty)
+}
+
+/// `abort(1)`.
+fn abort_call(s: &mut Setup, stop: GlobalId) -> TermId {
+    let head = s.m.b.global(stop);
+    let one = s.m.b.u64_lit(1);
+    s.m.b.app(head, &[one])
+}
+
+/// `function (h: Heap) { buf = [h]; <abort(1) or 0> }`: a local array full
+/// of a `1` content at the end of the body.
+fn array_then(abort: bool) -> Vec<(u16, u32)> {
+    let mut s = setup();
+    let (stop, _) = aborts(&mut s);
+    let h = s.m.b.written(Written::None, "h", s.m.heap_ty);
+    let last = if abort {
+        abort_call(&mut s, stop)
+    } else {
+        s.m.b.u64_lit(0)
+    };
+    let tail = on_line(&mut s, last, 15);
+    let body = local_array(&mut s, tail);
+    let body = s.m.b.lam(&[h], body);
+    found(s, body, &*nothing())
+}
+
+#[test]
+fn a_cell_full_of_a_linear_content_at_a_normal_end_is_refused() {
+    assert_eq!(array_then(false), vec![(4006, 15)]);
+}
+
+#[test]
+fn a_cell_full_of_a_linear_content_before_a_call_that_never_returns_passes() {
+    assert_eq!(array_then(true), vec![]);
+}
+
+/// `function (h: Heap) { buf = [h]; <_ = abort(1); or _ = 0;> 0 }`: what
+/// stands after a statement that never returns never runs.
+fn array_then_statement(abort: bool) -> Vec<(u16, u32)> {
+    let mut s = setup();
+    let (stop, empty_ty) = aborts(&mut s);
+    let h = s.m.b.written(Written::None, "h", s.m.heap_ty);
+    let zero = s.m.b.u64_lit(0);
+    let tail = on_line(&mut s, zero, 16);
+    let (value, ty) = if abort {
+        (abort_call(&mut s, stop), empty_ty)
+    } else {
+        (s.m.b.u64_lit(0), s.m.u64_ty)
+    };
+    let rest = let_in(&mut s, "_", ty, value, tail);
+    let body = local_array(&mut s, rest);
+    let body = s.m.b.lam(&[h], body);
+    found(s, body, &*nothing())
+}
+
+#[test]
+fn a_cell_full_of_a_linear_content_after_a_statement_that_returns_is_refused() {
+    assert_eq!(array_then_statement(false), vec![(4006, 16)]);
+}
+
+#[test]
+fn a_cell_full_of_a_linear_content_after_a_statement_that_never_returns_passes() {
+    assert_eq!(array_then_statement(true), vec![]);
 }

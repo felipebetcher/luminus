@@ -99,10 +99,17 @@ fn runtime(m: &mut Memory, name: &str, ty: TermId) -> Binder {
     m.b.written(Written::None, name, ty)
 }
 
-fn errors(mut m: Memory, body: TermId) -> Vec<CheckError> {
+/// The errors of a body that is no definition's.
+fn errors(m: Memory, body: TermId) -> Vec<CheckError> {
+    errors_in(m, &[], body)
+}
+
+/// The errors of the body of a definition, with the definition and the
+/// others of its cycle.
+fn errors_in(mut m: Memory, cycle: &[GlobalId], body: TermId) -> Vec<CheckError> {
     let mut levels = m.b.level_graph();
     let mut cx = m.b.take_cx();
-    match check_body(&mut cx, &mut levels, body) {
+    match check_body(&mut cx, &mut levels, cycle, body) {
         Ok(errors) => errors,
         Err(error) => panic!("the core said: {error}"),
     }
@@ -2503,7 +2510,7 @@ fn local_type_with_branch(m: &mut Memory, readable: bool) -> TermId {
 fn outcome(mut m: Memory, body: TermId) -> Result<Vec<CheckError>, String> {
     let mut levels = m.b.level_graph();
     let mut cx = m.b.take_cx();
-    check_body(&mut cx, &mut levels, body).map_err(|error| error.to_string())
+    check_body(&mut cx, &mut levels, &[], body).map_err(|error| error.to_string())
 }
 
 #[test]
@@ -2594,30 +2601,30 @@ fn walker_body_of(m: &mut Memory, id: Option<GlobalId>, inner: TermId) -> TermId
 /// `f = function (c: 0 Place, r: Ref(u64, c), x: u64) -> u64 { y = x;
 /// f(<y or c>, <ref y or r>, x) }`: a tail call of the definition itself
 /// reuses its frame, where `y` lives (`lang.md` 5).
-fn lend_to_itself(m: &mut Memory, local: bool) -> TermId {
+fn lend_to_itself(m: &mut Memory, local: bool) -> (TermId, Vec<GlobalId>) {
     let f = walker(m, "f");
     let call = call_walker(m, f, local, (0, 3, 1));
-    walker_body(m, f, call)
+    (walker_body(m, f, call), vec![f])
 }
 
 #[test]
 fn a_lend_of_a_local_passed_to_a_tail_call_of_the_definition_itself_is_refused() {
     let mut m = fixture();
-    let body = lend_to_itself(&mut m, true);
-    assert_eq!(found(&errors(m, body)), vec![(4013, 30)]);
+    let (body, cycle) = lend_to_itself(&mut m, true);
+    assert_eq!(found(&errors_in(m, &cycle, body)), vec![(4013, 30)]);
 }
 
 #[test]
 fn a_lend_the_caller_holds_passed_to_a_tail_call_of_the_definition_itself_passes() {
     let mut m = fixture();
-    let body = lend_to_itself(&mut m, false);
-    assert_eq!(found(&errors(m, body)), vec![]);
+    let (body, cycle) = lend_to_itself(&mut m, false);
+    assert_eq!(found(&errors_in(m, &cycle, body)), vec![]);
 }
 
 /// `f = function (..) { y = x; g(y, ref y, x) }` with `g = function (..) {
 /// y = x; <f(c, r, x) or x> }`: `g` is in the cycle of `f` when its body
-/// calls `f`.
-fn lend_to_another(m: &mut Memory, cycle: bool) -> TermId {
+/// calls `f`, and the cycle is the one the caller of the pass finds.
+fn lend_to_another(m: &mut Memory, cycle: bool) -> (TermId, Vec<GlobalId>) {
     let f = walker(m, "f");
     let g = walker(m, "g");
     let inner = if cycle {
@@ -2627,21 +2634,22 @@ fn lend_to_another(m: &mut Memory, cycle: bool) -> TermId {
     };
     let _ = walker_body(m, g, inner);
     let call = call_walker(m, g, true, (0, 3, 1));
-    walker_body(m, f, call)
+    let found = if cycle { vec![f, g] } else { vec![f] };
+    (walker_body(m, f, call), found)
 }
 
 #[test]
 fn a_lend_of_a_local_passed_to_a_tail_call_of_a_definition_of_the_cycle_is_refused() {
     let mut m = fixture();
-    let body = lend_to_another(&mut m, true);
-    assert_eq!(found(&errors(m, body)), vec![(4013, 30)]);
+    let (body, cycle) = lend_to_another(&mut m, true);
+    assert_eq!(found(&errors_in(m, &cycle, body)), vec![(4013, 30)]);
 }
 
 #[test]
 fn a_lend_of_a_local_passed_to_a_tail_call_of_a_definition_out_of_the_cycle_passes() {
     let mut m = fixture();
-    let body = lend_to_another(&mut m, false);
-    assert_eq!(found(&errors(m, body)), vec![]);
+    let (body, cycle) = lend_to_another(&mut m, false);
+    assert_eq!(found(&errors_in(m, &cycle, body)), vec![]);
 }
 
 #[test]
@@ -2658,7 +2666,7 @@ fn a_lend_of_a_local_passed_to_a_tail_call_from_a_body_that_is_no_definition_pas
 /// `f = function (..) { y = x; <z = >loop (n: u64 = x) { f(y, ref y, n) }<;
 /// z> }`: the body of a loop in tail position is in tail position of the
 /// definition (`lang.md` 2.14).
-fn lend_from_a_loop(m: &mut Memory, in_tail: bool) -> TermId {
+fn lend_from_a_loop(m: &mut Memory, in_tail: bool) -> (TermId, Vec<GlobalId>) {
     let f = walker(m, "f");
     // Under c, r, x, y, n, again.
     let call = call_walker(m, f, true, (2, 5, 1));
@@ -2681,21 +2689,21 @@ fn lend_from_a_loop(m: &mut Memory, in_tail: bool) -> TermId {
         let u64_ty = m.u64_ty;
         let_in(m, "z", u64_ty, run, z)
     };
-    walker_body(m, f, inner)
+    (walker_body(m, f, inner), vec![f])
 }
 
 #[test]
 fn a_lend_of_a_local_passed_from_a_loop_in_tail_position_to_the_definition_is_refused() {
     let mut m = fixture();
-    let body = lend_from_a_loop(&mut m, true);
-    assert_eq!(found(&errors(m, body)), vec![(4013, 30)]);
+    let (body, cycle) = lend_from_a_loop(&mut m, true);
+    assert_eq!(found(&errors_in(m, &cycle, body)), vec![(4013, 30)]);
 }
 
 #[test]
 fn a_lend_of_a_local_passed_from_a_loop_not_in_tail_position_to_the_definition_passes() {
     let mut m = fixture();
-    let body = lend_from_a_loop(&mut m, false);
-    assert_eq!(found(&errors(m, body)), vec![]);
+    let (body, cycle) = lend_from_a_loop(&mut m, false);
+    assert_eq!(found(&errors_in(m, &cycle, body)), vec![]);
 }
 
 // ---- the cell behind a pointer -------------------------------------------------------
@@ -2932,4 +2940,108 @@ fn a_read_through_a_reader_of_a_place_variable_a_live_opaque_value_is_given_is_r
 #[test]
 fn a_read_through_a_reader_beside_an_opaque_value_of_another_place_passes() {
     assert_eq!(read_through_beside_an_opaque_value(false), vec![]);
+}
+
+// ---- a stack address passed to a tail call ----------------------------------------------
+
+/// `f = function (a: 0 Place, q: Ptr(u64, <stack or heap>, whole, a), x:
+/// u64) -> u64 { f(a, q, x) }`: a tail call of the definition itself
+/// reuses its frame, where the cell a `Ptr(T, stack)` points to dies
+/// (`lang.md` 4.2).
+fn stack_to_itself(stack: bool) -> Vec<(u16, u32)> {
+    let mut m = fixture();
+    let region = if stack {
+        let region_ty = m.region_ty;
+        let id = m.b.declare("stack", region_ty);
+        m.b.signature.builtins_mut().stack = Some(id);
+        id
+    } else {
+        m.heap
+    };
+    let params = |m: &mut Memory| {
+        let a = m.b.erased("a", m.place_ty);
+        let alloc = m.b.var(0);
+        let ptr = m.ptr_of(m.u64_ty, region, alloc);
+        let q = runtime(m, "q", ptr);
+        let x = runtime(m, "x", m.u64_ty);
+        vec![a, q, x]
+    };
+    let binders = params(&mut m);
+    let ty = m.b.pi(&binders, m.u64_ty);
+    let f = m.b.declare_global(
+        "f",
+        ty,
+        None,
+        Unfold::Transparent,
+        lus_core::signature::GlobalKind::Def,
+    );
+    let a = var(&mut m, 2);
+    let q = at(&mut m, Term::Var(Ix(1)), 30);
+    let x = var(&mut m, 0);
+    let head = m.b.global(f);
+    let call = at_app(&mut m, head, &[a, q, x], 40);
+    let binders = params(&mut m);
+    let body = m.b.lam(&binders, call);
+    if let Err(error) = m.b.signature.set_global_body(f, body) {
+        panic!("the fixture sets a body: {error}");
+    }
+    found(&errors_in(m, &[f], body))
+}
+
+#[test]
+fn a_stack_address_passed_to_a_tail_call_of_the_definition_is_refused() {
+    assert_eq!(stack_to_itself(true), vec![(4013, 30)]);
+}
+
+#[test]
+fn a_heap_address_passed_to_a_tail_call_of_the_definition_passes() {
+    assert_eq!(stack_to_itself(false), vec![]);
+}
+
+// ---- an allocation given as a place ------------------------------------------------------
+
+/// `function (a: 0 Place, b: 0 Place, p: Ptr(u64, heap, whole, place a)) {
+/// r = ref p.deref; w = mut <a or b>; y = r.deref; y }`: the allocation of
+/// `p` is given as a place value, and names the cell that place names.
+fn lend_beside_a_placed_allocation(same: bool) -> Vec<(u16, u32)> {
+    let mut m = fixture();
+    let place_ty = m.place_ty;
+    let a = m.b.erased("a", place_ty);
+    let b = m.b.erased("b", place_ty);
+    let alloc = m.b.abstract_place(1);
+    let alloc = m.b.place_term(alloc);
+    let ptr = m.ptr_of(m.u64_ty, m.heap, alloc);
+    let p = runtime(&mut m, "p", ptr);
+    // Under a, b, p, r, w.
+    let back = var(&mut m, 0);
+    let read = deref(&mut m, 1, 40);
+    let u64_ty = m.u64_ty;
+    let rest = let_in(&mut m, "y", u64_ty, read, back);
+    // Under a, b, p, r.
+    let other = if same { 3 } else { 2 };
+    let target = m.b.abstract_place(other);
+    let made = lend(&mut m, LendKind::Mut, target, 20);
+    let target = m.b.abstract_place(other);
+    let wty = writer(&mut m, target);
+    let rest = let_in(&mut m, "w", wty, made, rest);
+    // Under a, b, p.
+    let p_cell = m.b.cell(0);
+    let pointee = m.b.val_place(p_cell);
+    let made = lend(&mut m, LendKind::Ref, pointee, 11);
+    let p_cell = m.b.cell(0);
+    let pointee = m.b.val_place(p_cell);
+    let rty = reader(&mut m, pointee);
+    let body = let_in(&mut m, "r", rty, made, rest);
+    let body = m.b.lam(&[a, b, p], body);
+    found(&errors(m, body))
+}
+
+#[test]
+fn a_mut_of_an_allocation_given_as_a_place_beside_a_reader_of_its_pointee_is_refused() {
+    assert_eq!(lend_beside_a_placed_allocation(true), vec![(4012, 20)]);
+}
+
+#[test]
+fn a_mut_of_another_place_beside_a_reader_of_a_pointee_placed_elsewhere_passes() {
+    assert_eq!(lend_beside_a_placed_allocation(false), vec![]);
 }

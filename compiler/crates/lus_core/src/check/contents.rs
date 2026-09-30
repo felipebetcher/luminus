@@ -12,8 +12,15 @@
 //! array's first twin is the list of its full cells, a twin keyed at a new
 //! local that holds a moved pointer is the twin of what it points to, and a
 //! content of class `*` may be forgotten. A twin bound to anything else is a
-//! term the elaborator cannot make, and so is an operation whose twin is not
-//! bound again before the next statement runs.
+//! content this pass does not follow, LUS9001. An operation whose twin is not
+//! bound again before the next statement runs is a term the elaborator
+//! cannot make.
+//!
+//! After a statement of many exits, a `match` whose branches leave different
+//! contents, the twin is stuck on the value the statement gives. Whether the
+//! cell is full is then decided at each exit: when every exit left it full,
+//! or every one left it empty, so is it after. A term of type `Empty` never
+//! gives a value, so it is no exit, and what stands after it never runs.
 //!
 //! A read that runs needs the content full, decided by 3.2 over the facts in
 //! scope: the content computes to `.Init`, a hypothesis in scope states it,
@@ -74,11 +81,16 @@ const CANNOT_DIE: &str = "a cell dies at `}` or at `free` with its content `.Uni
      class `*`";
 
 /// What LUS4013 says of a stack address (`lang.md` 4.2).
-const STACK: &str = "a `Ptr(T, stack)` dies at the `}` of the block that made it: it is not \
+pub(super) const STACK: &str = "a `Ptr(T, stack)` dies at the `}` of the block that made it: it is not \
      returned, stored, made a loop state or passed to a tail call";
 
+/// What LUS9001 says of a content bound after a statement that no
+/// operation of the statement leaves.
+const NOT_FOLLOWED: &str = "the content a statement leaves in a cell, in a form this checker \
+     does not follow";
+
 /// How deep the search for a `Ptr(T, stack)` goes into one type.
-const STACK_FUEL: u32 = 16;
+pub(super) const STACK_FUEL: u32 = 16;
 
 /// How many moved pointers the search for the cell a pointer points to
 /// follows.
@@ -133,6 +145,7 @@ pub fn check_body(
         made: BTreeMap::new(),
         entry: BTreeSet::new(),
         frames: Vec::new(),
+        settled: Vec::new(),
         global,
         errors: Vec::new(),
         standing: Origin::CHECKER,
@@ -301,6 +314,11 @@ struct Walk<'c, 'f> {
     /// The levels of the twins of a function's parameters, as on entry.
     entry: BTreeSet<u32>,
     frames: Vec<Frame>,
+    /// The twins bound after a statement of many exits whose every exit
+    /// left the cell full, or every one left it empty: the level of the
+    /// twin, the content it holds, and that fill. The content is stuck on
+    /// what the statement gives, so only the exits could decide it.
+    settled: Vec<(Lvl, Value, Fill)>,
     global: Option<GlobalId>,
     errors: Vec<CheckError>,
     standing: Origin,
@@ -324,6 +342,7 @@ impl Walk<'_, '_> {
         let floor = u32::try_from(len).unwrap_or(u32::MAX);
         self.twins.retain(|twin| twin.level.0 < floor);
         self.entry.retain(|level| *level < floor);
+        self.settled.retain(|(level, ..)| level.0 < floor);
     }
 
     fn eval(&self, term: TermId, rec: u32) -> Result<Value, CoreError> {
@@ -529,8 +548,23 @@ impl Walk<'_, '_> {
                 self.stack_args(fun, &args, origin, "a tail call", rec)?;
             }
         }
+        // Control never gets past a term of type `Empty`, so no cell dies
+        // there (`lang.md` 2.6).
+        if self.never_returns(term, rec)? {
+            return Ok(Vec::new());
+        }
         self.dies(&exit, floor, origin, rec)?;
         Ok(vec![exit])
+    }
+
+    /// Whether a term that runs never gives a value: its type is `Empty`,
+    /// which has none, as a call of `abort` is.
+    fn never_returns(&mut self, term: TermId, rec: u32) -> Result<bool, CoreError> {
+        let Some(empty) = self.cx.signature().builtins().empty else {
+            return Ok(false);
+        };
+        let ty = type_of_at(self.cx, self.levels, &mut self.locals, term, rec)?;
+        Ok(matches!(self.force(&ty, rec)?, Value::TypeCon(id, _) if id == empty))
     }
 
     /// The scope as it stands, with the operations that wait for their twin.
@@ -562,10 +596,20 @@ impl Walk<'_, '_> {
         } else {
             let mut ops = Vec::new();
             self.runs(data.value, &mut ops, rec)?;
-            let tail = self.eval(data.value, rec)?;
-            vec![self.here(tail, ops)]
+            if self.never_returns(data.value, rec)? {
+                Vec::new()
+            } else {
+                let tail = self.eval(data.value, rec)?;
+                vec![self.here(tail, ops)]
+            }
         };
         self.standing = before;
+        // A statement with no exit never gets to the rest of the block: a
+        // call of type `Empty`, a `match` with no branch, a loop that never
+        // leaves. What stands after it never runs (`lang.md` 2.6).
+        if exits.is_empty() {
+            return Ok(Vec::new());
+        }
         let value = self.eval(data.value, rec)?;
         let here = self.locals.len();
         self.push_defined(ty, value, None, data.name, rec)?;
@@ -627,15 +671,35 @@ impl Walk<'_, '_> {
             let key = self.key_of(Some(place), rec)?.ok_or(CoreError::Malformed)?;
             let ty = self.eval(data.ty, rec)?;
             let value = self.eval(data.value, rec)?;
+            // After a statement of many exits the twin is stuck on the value
+            // the statement gives, so whether the cell is full is decided at
+            // each exit, where its content is known.
+            let many = group.is_some() && exits.len() > 1;
+            let mut fills = Vec::with_capacity(exits.len());
             for (exit, env) in exits.iter().zip(envs.iter_mut()) {
                 let actual = match &group {
                     Some(_) => eval_at(self.cx, env, data.value, rec)?,
                     None => value.clone(),
                 };
-                self.prescribed(exit, group.as_ref(), &key, &ty, &actual, rec)?;
+                let at = Prescribed {
+                    exit,
+                    group: group.as_ref(),
+                    key: &key,
+                    ty: &ty,
+                };
+                fills.extend(self.prescribed(&at, &actual, many, rec)?);
                 *env = env.push_twin(actual, key.clone());
             }
-            self.push_defined(ty, value, Some(place), data.name, rec)?;
+            let level = self.depth();
+            self.push_defined(ty, value.clone(), Some(place), data.name, rec)?;
+            if many
+                && fills.len() == exits.len()
+                && let Some(&first) = fills.first()
+                && first != Fill::Unknown
+                && fills.iter().all(|fill| *fill == first)
+            {
+                self.settled.push((level, value, first));
+            }
             rebound.push(key);
             current = data.body;
         }
@@ -668,32 +732,33 @@ impl Walk<'_, '_> {
 
     /// Checks one twin bound after a statement against one exit of it: the
     /// content the operations of the exit prescribe, or the one the exit
-    /// hands out, or a forget.
+    /// hands out, or a forget. With `fill`, the answer is also whether the
+    /// cell is full at that exit, when the twin is one of those.
     fn prescribed(
         &mut self,
-        exit: &Exit,
-        group: Option<&Group>,
-        key: &PlaceValue,
-        ty: &Value,
+        at: &Prescribed<'_>,
         actual: &Value,
+        fill: bool,
         rec: u32,
-    ) -> Result<(), CoreError> {
+    ) -> Result<Option<Fill>, CoreError> {
+        let exit = at.exit;
         let depth = Lvl(exit.locals.depth().0.max(self.depth().0).saturating_add(1));
         let mut locals = exit.locals.clone();
         // A twin keyed at the local the statement binds: the local array's
         // first twin, or the cell a moved pointer points to.
-        let key = match group {
-            Some(group) => match self.rekey(&locals, key, group.level, &exit.tail, rec)? {
+        let key = match at.group {
+            Some(group) => match self.rekey(&locals, at.key, group.level, &exit.tail, rec)? {
                 Rekey::Same(key) => key,
                 Rekey::First => {
-                    let expected = self.full_content(ty, &exit.tail, rec)?;
+                    let expected = self.full_content(at.ty, &exit.tail, rec)?;
                     if self.same(depth, actual, &expected, rec)? {
-                        return Ok(());
+                        return Ok(fill.then_some(Fill::Full));
                     }
-                    return Err(CoreError::Malformed);
+                    self.not_followed();
+                    return Ok(None);
                 }
             },
-            None => key.clone(),
+            None => at.key.clone(),
         };
         let now = self.known(&locals, &exit.ops, &key, rec)?;
         let matched = match &now {
@@ -709,18 +774,26 @@ impl Walk<'_, '_> {
             }
         };
         if matched {
-            return Ok(());
+            if !fill {
+                return Ok(None);
+            }
+            // A cell no twin spoke of is full, whatever its stuck content.
+            let found = match now {
+                Now::Untouched => Fill::Full,
+                _ => self.decide(&mut locals, actual, rec)?,
+            };
+            return Ok(Some(found));
         }
         // A forget: the content is let go with no operation, which only a
         // content of class `*` may be, or one that is empty already.
         if self.is_forget(actual, rec)? {
-            let fill = self.decide_now(&mut locals, &now, rec)?;
-            if fill == Fill::Empty {
-                return Ok(());
+            let held = self.decide_now(&mut locals, &now, rec)?;
+            if held == Fill::Empty {
+                return Ok(fill.then_some(Fill::Empty));
             }
             let class = match &now {
                 Now::Is(_, held) => class_at(self.cx, &locals, Written::None, held)?,
-                _ => self.twin_class(&locals, ty)?,
+                _ => self.twin_class(&locals, at.ty)?,
             };
             if class != Class::Many {
                 let error = CheckError::new(self.standing, CheckCode::CellCannotDie)
@@ -728,9 +801,20 @@ impl Walk<'_, '_> {
                     .note(CANNOT_DIE);
                 self.errors.push(error);
             }
-            return Ok(());
+            return Ok(fill.then_some(Fill::Empty));
         }
-        Err(CoreError::Malformed)
+        self.not_followed();
+        Ok(None)
+    }
+
+    /// LUS9001 for a twin bound after a statement to a content that no
+    /// operation of the statement leaves. No rule of `lang.md` 2.10 refuses
+    /// the program for it: the content is in a form this pass does not
+    /// follow.
+    fn not_followed(&mut self) {
+        let error = CheckError::new(self.standing, CheckCode::NotBuiltYet)
+            .with("what", Datum::Text(NOT_FOLLOWED));
+        self.errors.push(error);
     }
 
     /// The key of a twin bound after a statement, read at the exit: a key
@@ -1658,6 +1742,9 @@ impl Walk<'_, '_> {
         if let Some(fill) = self.shape_of(content, rec)? {
             return Ok(fill);
         }
+        if let Some(fill) = self.settled_fill(locals.depth(), content, rec)? {
+            return Ok(fill);
+        }
         if let Some(eq) = builtins.eq {
             let depth = locals.depth();
             for at in 0..depth.0 {
@@ -1802,6 +1889,27 @@ impl Walk<'_, '_> {
                 Some(Fill::Full) => return Ok(Some(Fill::Full)),
                 Some(Fill::Empty) => return Ok(Some(Fill::Empty)),
                 _ => {}
+            }
+            if let Some(fill) = self.settled_fill(depth, form, rec)? {
+                return Ok(Some(fill));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether a content is one a statement of many exits left full at every
+    /// exit, or empty at every exit. Each exit decided it where the content
+    /// was known; after the statement it is stuck on the value the
+    /// statement gives, and is the same stuck value here.
+    fn settled_fill(
+        &mut self,
+        depth: Lvl,
+        content: &Value,
+        rec: u32,
+    ) -> Result<Option<Fill>, CoreError> {
+        for (level, settled, fill) in self.settled.clone() {
+            if level.0 < depth.0 && self.same(depth, content, &settled, rec)? {
+                return Ok(Some(fill));
             }
         }
         Ok(None)
@@ -2404,67 +2512,81 @@ impl Walk<'_, '_> {
         self.errors.push(error);
     }
 
-    /// Whether a type is `Ptr(T, stack)`.
     fn is_stack_ptr(&self, ty: &Value, rec: u32) -> Result<bool, CoreError> {
-        let builtins = self.cx.signature().builtins();
-        let (Some(ptr), Some(stack)) = (builtins.ptr, builtins.stack) else {
-            return Ok(false);
-        };
-        let Some(args) = global_args(&self.force(ty, rec)?, ptr) else {
-            return Ok(false);
-        };
-        let Some(region) = args.get(1) else {
-            return Ok(false);
-        };
-        Ok(global_args(&self.force(region, rec)?, stack).is_some())
+        is_stack_ptr(self.cx, ty, rec)
     }
 
-    /// Whether a value of the type may hold a `Ptr(T, stack)`: the pointer
-    /// itself, or a type that takes one as an argument, an array of them, a
-    /// tuple with one. A type argument that no field holds at runtime counts
-    /// too: too strict, never unsound.
     fn holds_stack(&self, ty: &Value, fuel: u32, rec: u32) -> Result<bool, CoreError> {
-        if fuel == 0 {
-            return Ok(false);
-        }
-        let fuel = fuel - 1;
-        if self.is_stack_ptr(ty, rec)? {
-            return Ok(true);
-        }
-        let ptr = self.cx.signature().builtins().ptr;
-        match self.force(ty, rec)? {
-            Value::TypeCon(_, args) => {
-                for arg in args.iter() {
-                    if self.holds_stack(arg, fuel, rec)? {
-                        return Ok(true);
-                    }
+        holds_stack(self.cx, self.depth(), ty, fuel, rec)
+    }
+}
+
+/// Whether a type is `Ptr(T, stack)`.
+pub(super) fn is_stack_ptr(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+    let builtins = cx.signature().builtins();
+    let (Some(ptr), Some(stack)) = (builtins.ptr, builtins.stack) else {
+        return Ok(false);
+    };
+    let Some(args) = global_args(&force_at(cx, ty.clone(), rec)?, ptr) else {
+        return Ok(false);
+    };
+    let Some(region) = args.get(1) else {
+        return Ok(false);
+    };
+    Ok(global_args(&force_at(cx, region.clone(), rec)?, stack).is_some())
+}
+
+/// Whether a value of the type, read under `depth` binders, may hold a
+/// `Ptr(T, stack)`: the pointer itself, or a type that takes one as an
+/// argument, an array of them, a tuple with one. A type argument that no
+/// field holds at runtime counts too: too strict, never unsound.
+pub(super) fn holds_stack(
+    cx: &Cx,
+    depth: Lvl,
+    ty: &Value,
+    fuel: u32,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    if fuel == 0 {
+        return Ok(false);
+    }
+    let fuel = fuel - 1;
+    if is_stack_ptr(cx, ty, rec)? {
+        return Ok(true);
+    }
+    let ptr = cx.signature().builtins().ptr;
+    match force_at(cx, ty.clone(), rec)? {
+        Value::TypeCon(_, args) => {
+            for arg in args.iter() {
+                if holds_stack(cx, depth, arg, fuel, rec)? {
+                    return Ok(true);
                 }
-                Ok(false)
             }
-            Value::Array(parts) => self.holds_stack(&parts.0, fuel, rec),
-            Value::TupleTy(closure, _) => {
-                let count = self.cx.store().telescope_len(closure.telescope);
-                let base = self.depth().0.saturating_add(64);
-                let vars: Vec<Value> = (0..count)
-                    .map(|at| Value::var(Lvl(base.saturating_add(at))))
-                    .collect();
-                for binder in open_telescope(self.cx, &closure, &vars, rec)? {
-                    if binder.written != Written::Ghost
-                        && self.holds_stack(&binder.ty, fuel, rec)?
-                    {
-                        return Ok(true);
-                    }
+            Ok(false)
+        }
+        Value::Array(parts) => holds_stack(cx, depth, &parts.0, fuel, rec),
+        Value::TupleTy(closure, _) => {
+            let count = cx.store().telescope_len(closure.telescope);
+            let base = depth.0.saturating_add(64);
+            let vars: Vec<Value> = (0..count)
+                .map(|at| Value::var(Lvl(base.saturating_add(at))))
+                .collect();
+            for binder in open_telescope(cx, &closure, &vars, rec)? {
+                if binder.written != Written::Ghost
+                    && holds_stack(cx, depth, &binder.ty, fuel, rec)?
+                {
+                    return Ok(true);
                 }
-                Ok(false)
             }
-            other => match ptr.and_then(|ptr| global_args(&other, ptr)) {
-                Some(args) => match args.first() {
-                    Some(item) => self.holds_stack(item, fuel, rec),
-                    None => Ok(false),
-                },
+            Ok(false)
+        }
+        other => match ptr.and_then(|ptr| global_args(&other, ptr)) {
+            Some(args) => match args.first() {
+                Some(item) => holds_stack(cx, depth, item, fuel, rec),
                 None => Ok(false),
             },
-        }
+            None => Ok(false),
+        },
     }
 }
 
@@ -2475,6 +2597,15 @@ struct Group {
     env_before: Env,
     start: usize,
     level: Lvl,
+}
+
+/// One twin bound after a statement, read at one exit of it: the exit, the
+/// statement, the key the twin names and the type of the twin.
+struct Prescribed<'a> {
+    exit: &'a Exit,
+    group: Option<&'a Group>,
+    key: &'a PlaceValue,
+    ty: &'a Value,
 }
 
 /// A key read at an exit.
