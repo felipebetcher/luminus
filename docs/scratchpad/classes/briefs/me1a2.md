@@ -7,7 +7,7 @@ are. What a lend forbids while it lives is ML1's pass; the content
 discipline at calls is ME1b's. Read `c3.md` sections 1.1, 1.2 and 1.5,
 `c5.md` 3.1 and 3.2, `places.md` P3 to P9 and P12, `lang.md` 2.3 (a
 `mut` parameter's name in the result), 2.10, 4.2 and 4.6, the rows
-ME1a1, MC2 and MK1a of `plan.md` section 7, and ME1a1's code before you
+ME1a1 to ME1a1j, MC2, MK1a, ML1 to ML1e and MB2 of `plan.md` section 7, and ME1a1's code before you
 add to it.
 
 ## Start
@@ -57,6 +57,20 @@ add to it.
 - **`Host`** through `Builtins.host`; a lend of a token has no twin;
   `main = function (host: Ref Host)` is checked by the backend.
 
+## First, three bugs left by the places work (row ME1a1j)
+
+1. `lus_core/src/check/closed.rs`, the `Term::Let` arm of `visit`:
+   a twin rebind is pushed as a plain define, so `match c` on `c =
+   q.deref == 3` after a write is Malformed (LUS9003). Replace
+   `self.locals.push_defined(ty, value)` with
+   `self.locals.push_defined_twin(self.cx, ty, value, data.twin_of, next)?`
+   (tried: it passes, and the refused variant gives LUS2014), with a test.
+2. A result type that states a pointee, `-> (p: Ptr(Node), w: Eq(p.deref,
+   .Init(v)))`, is LUS9003 "an id that this store does not hold".
+3. A stated-content fact passed to a callee, `f(p, v, full = full)`, is
+   LUS2001: the callee's twin is not solved to the caller's before the
+   argument is checked (`call.rs`).
+
 ## Tests
 
 `lus_elab/tests/elab_lends_types.rs`: one test per item, accept and
@@ -71,5 +85,7 @@ ML1).
 
 `lus_elab/src/{places,twins,lends}.rs`, `lus_elab/src/{expr,block,call,matching,pattern,function,top,path}.rs`
 for these parts, `lus_elab/tests/elab_lends_types.rs`,
-`compiler/tests/holes/ok/cells_*` for the cases you add. Nothing else.
+`compiler/tests/holes/ok/cells_*` for the cases you add,
+`lus_core/src/check/closed.rs` for the first bug, and any `LATER`
+or `WAITS` entry a case you make pass leaves (say which). Nothing else.
 
