@@ -25,12 +25,12 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use super::typing::{
-    Locals, callee_binders_at, class_above, class_at, enter_branch_at, leave_branch, type_of_at,
+    Locals, callee_binders_at, class_above, class_at, decided_apart, enter_branch_at, leave_branch,
+    type_of_at,
 };
 use super::{CheckCode, CheckError, Datum};
-use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, apply, eval_at, force_at, global_value, open_telescope, place_value};
+use crate::eval::{Cx, Unfolding, eval_at, force_at, force_at_with, open_telescope, place_value};
 use crate::ids::{Class, Ix, Lvl, Name, Origin, PlaceId, TermId};
 use crate::level::LevelGraph;
 use crate::term::{FixData, FixKind, LendKind, Place, Range, Term, Written};
@@ -55,9 +55,6 @@ const INLINE: &str = "a field may lend a cell an earlier field holds only behind
 /// What LUS4010 says of the cell of a `Mut` parameter (`lang.md` 4.6, "The
 /// body").
 const CALLERS: &str = "the cell of a `Mut` parameter is the caller's: it is not freed or stored";
-
-/// How many stuck `match`es of a type are unfolded one inside the other.
-const UNFOLD: u32 = 8;
 
 /// Checks the lends of the body of one definition, under no binder. The
 /// errors come in the order of the walk. Every body is walked: a call that
@@ -86,7 +83,6 @@ pub fn check_body(
         fresh_types: BTreeMap::new(),
         opened: Vec::new(),
         inline: false,
-        unfolding: 0,
         errors: Vec::new(),
         standing: Origin::CHECKER,
     };
@@ -258,8 +254,6 @@ struct Walk<'a> {
     /// Whether a field read since the last reset lends a cell an earlier
     /// field holds inline.
     inline: bool,
-    /// How many stuck `match`es of a type are being unfolded.
-    unfolding: u32,
     errors: Vec<CheckError>,
     standing: Origin,
 }
@@ -1050,6 +1044,11 @@ impl Walk<'_> {
                     self.cite(cell, kind == LendKind::Mut, out, next)?;
                 }
             }
+            // A type stuck on a `match` is not unfolded: a type function that
+            // recurses on a variable would unfold without end.
+            stuck @ Value::Rigid(_, _) if is_stuck(&stuck) => {
+                self.stuck_cites(&stuck, out, seen, next)?;
+            }
             Value::Rigid(head, spine) => {
                 if let Head::Var(level) = head {
                     self.var_cites(level, out, seen, next)?;
@@ -1064,38 +1063,19 @@ impl Walk<'_> {
                     None
                 };
                 for elim in spine.iter() {
-                    match elim {
-                        Elim::App(args) => {
-                            for (number, arg) in args.iter().enumerate() {
-                                // A `Ptr`'s allocation names no lend.
-                                if is_ptr && number == 3 {
-                                    continue;
-                                }
-                                let cell = if is_ptr && number == 0 {
-                                    behind.as_ref()
-                                } else {
-                                    None
-                                };
-                                self.cites_into(arg, cell, out, seen, next)?;
+                    if let Elim::App(args) = elim {
+                        for (number, arg) in args.iter().enumerate() {
+                            // A `Ptr`'s allocation names no lend.
+                            if is_ptr && number == 3 {
+                                continue;
                             }
+                            let cell = if is_ptr && number == 0 {
+                                behind.as_ref()
+                            } else {
+                                None
+                            };
+                            self.cites_into(arg, cell, out, seen, next)?;
                         }
-                        // A type stuck on a `match` cites what every branch
-                        // cites.
-                        // A type function that recurses on a stuck variable
-                        // would unfold without end, and names no place past
-                        // a few steps: the unfolding stops there.
-                        Elim::Match(id, env) if self.unfolding < UNFOLD => {
-                            self.unfolding = self.unfolding.saturating_add(1);
-                            let found = self.branch_values(*id, env, next).and_then(|branches| {
-                                for branch in branches {
-                                    self.cites_into(&branch, None, out, seen, next)?;
-                                }
-                                Ok(())
-                            });
-                            self.unfolding = self.unfolding.saturating_sub(1);
-                            found?;
-                        }
-                        _ => {}
                     }
                 }
             }
@@ -1311,9 +1291,11 @@ impl Walk<'_> {
             };
             let number = level.saturating_sub(record.base) as usize;
             if let Some(arg) = record.params.get(number) {
+                // A parameter a cell is rooted at is a `Place`, so a
+                // variable given for it is one too.
                 let cells = match force_at(self.cx, arg.clone(), rec)? {
                     Value::Rigid(Head::Var(var), spine) if spine.is_empty() => {
-                        vec![Cell::at(Root::Local(var))]
+                        vec![Cell::at(Root::Abstract(var))]
                     }
                     Value::Place(place) => self.value_cells(&place, rec)?,
                     Value::Lent(_, lent) => self.value_cells(&lent.1, rec)?,
@@ -1362,6 +1344,183 @@ impl Walk<'_> {
             self.cites_into(&ty, Some(&at), out, seen, rec)?;
         }
         Ok(())
+    }
+
+    /// What a type stuck on a `match` cites, read without unfolding it: a
+    /// type function that recurses on a variable would unfold without end.
+    /// It cites every place the values in it name, as a writer since nothing
+    /// says how the type uses it, every lend written in a branch of it, and
+    /// every cell the types of the variables in it cite (`lang.md` 4.6). A
+    /// call in it is read as its arguments, and never opened.
+    fn stuck_cites(
+        &mut self,
+        value: &Value,
+        out: &mut Vec<Cited>,
+        seen: &mut Vec<Lvl>,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let ptr = self.cx.signature().builtins().ptr;
+        match force_at_with(self.cx, value.clone(), next, Unfolding::No)? {
+            Value::Lent(kind, lent) => {
+                for cell in self.value_cells(&lent.1, next)? {
+                    if let Root::Local(level) = cell.root {
+                        self.var_cites(level, out, seen, next)?;
+                    }
+                    self.cite(cell, kind == LendKind::Mut, out, next)?;
+                }
+                self.stuck_cites(&lent.0, out, seen, next)?;
+            }
+            Value::Place(place) => {
+                for cell in self.value_cells(&place, next)? {
+                    if let Root::Local(level) = cell.root {
+                        self.var_cites(level, out, seen, next)?;
+                    }
+                    self.cite(cell, true, out, next)?;
+                }
+            }
+            Value::Rigid(head, spine) => {
+                let is_ptr = matches!(head, Head::Global(id) if Some(id) == ptr);
+                match head {
+                    Head::Var(level) => {
+                        self.var_cites(level, out, seen, next)?;
+                        if self.names_a_place(level, next)? {
+                            let cell = Cell::at(Root::Abstract(level));
+                            self.cite(cell, true, out, next)?;
+                        }
+                    }
+                    Head::Fix(_, env) => self.env_cites(&env, out, seen, next)?,
+                    Head::Memory(waits) => {
+                        for one in waits.values() {
+                            self.stuck_cites(&one, out, seen, next)?;
+                        }
+                    }
+                    Head::Global(_) | Head::Decided(_) => {}
+                }
+                self.spine_cites(&spine, is_ptr, out, seen, next)?;
+            }
+            Value::Unfold(head, spine, _) => {
+                let is_ptr = matches!(head, UnfoldHead::Global(id) if Some(id) == ptr);
+                if let UnfoldHead::Fix(_, env) = &head {
+                    self.env_cites(env, out, seen, next)?;
+                }
+                self.spine_cites(&spine, is_ptr, out, seen, next)?;
+            }
+            Value::Flex(_, spine) => self.spine_cites(&spine, false, out, seen, next)?,
+            Value::TypeCon(_, args) | Value::Ctor(_, args) | Value::Tuple(_, args) => {
+                for arg in args.iter() {
+                    self.stuck_cites(arg, out, seen, next)?;
+                }
+            }
+            Value::Array(parts) => {
+                self.stuck_cites(&parts.0, out, seen, next)?;
+                self.stuck_cites(&parts.1, out, seen, next)?;
+            }
+            Value::TupleTy(closure, _) => {
+                // The fields name nothing a caller holds: they stand as
+                // variables nothing is known of.
+                let count = self.cx.store().telescope_len(closure.telescope);
+                let fresh: Vec<Value> = (0..count).map(|_| Value::var(Lvl(u32::MAX))).collect();
+                for binder in open_telescope(self.cx, &closure, &fresh, next)? {
+                    self.stuck_cites(&binder.ty, out, seen, next)?;
+                }
+            }
+            // A function type cites no cell: a lambda captures no lend.
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// What the eliminations waiting on a stuck value cite: every argument,
+    /// and every branch of a `match`, each as it stands.
+    fn spine_cites(
+        &mut self,
+        spine: &[Elim],
+        is_ptr: bool,
+        out: &mut Vec<Cited>,
+        seen: &mut Vec<Lvl>,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        for elim in spine {
+            match elim {
+                Elim::App(args) => {
+                    for (number, arg) in args.iter().enumerate() {
+                        // A `Ptr`'s allocation names no lend.
+                        if is_ptr && number == 3 {
+                            continue;
+                        }
+                        self.stuck_cites(arg, out, seen, rec)?;
+                    }
+                }
+                Elim::Match(id, env) => {
+                    for branch in self.branch_values(*id, env, rec)? {
+                        self.stuck_cites(&branch, out, seen, rec)?;
+                    }
+                }
+                Elim::Proj(..) => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// What the values a local recursive function was made under cite.
+    fn env_cites(
+        &mut self,
+        env: &crate::value::Env,
+        out: &mut Vec<Cited>,
+        seen: &mut Vec<Lvl>,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        for k in 0..env.len() {
+            if let Some(one) = env.at_level(Lvl(k)).cloned() {
+                self.stuck_cites(&one, out, seen, rec)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a variable is a `Place`: a local of that type, a field of a
+    /// record being read of that type, or a parameter of one given a place.
+    fn names_a_place(&mut self, level: Lvl, rec: u32) -> Result<bool, CoreError> {
+        let Some(place) = self.cx.signature().builtins().place else {
+            return Ok(false);
+        };
+        let mut level = level;
+        let mut below = self.records.len();
+        for _ in rec..MAX_DEPTH {
+            let ty = match self.record_of(level.0, below) {
+                Some(index) => {
+                    let Some(record) = self.records.get(index) else {
+                        return Ok(false);
+                    };
+                    let number = level.0.saturating_sub(record.base) as usize;
+                    match record.params.get(number).cloned() {
+                        Some(arg) => match force_at(self.cx, arg, rec)? {
+                            Value::Place(_) => return Ok(true),
+                            Value::Rigid(Head::Var(var), spine) if spine.is_empty() => {
+                                level = var;
+                                below = index;
+                                continue;
+                            }
+                            _ => return Ok(false),
+                        },
+                        None => self.fresh_types.get(&level.0).cloned(),
+                    }
+                }
+                None => self.locals.ty(level).cloned(),
+            };
+            let Some(ty) = ty else {
+                return Ok(false);
+            };
+            return Ok(matches!(
+                force_at(self.cx, ty, rec)?,
+                Value::Rigid(Head::Global(id), spine) if id == place && spine.is_empty()
+            ));
+        }
+        Err(CoreError::TooDeep)
     }
 
     // ---- alive -------------------------------------------------------------
@@ -1677,69 +1836,10 @@ impl Walk<'_> {
         Ok(true)
     }
 
-    /// Two indices are apart when both are closed numbers that differ, or
-    /// when a local in scope proves `Not(Eq(nat(i), nat(j)))` in either
-    /// order (`lang.md` 2.10).
+    /// Two indices are apart as the typing of places decides it (`lang.md`
+    /// 2.10).
     fn apart(&mut self, one: &Value, other: &Value, rec: u32) -> Result<bool, CoreError> {
-        let a = force_at(self.cx, one.clone(), rec)?;
-        let b = force_at(self.cx, other.clone(), rec)?;
-        match (&a, &b) {
-            (Value::U64(x), Value::U64(y)) => return Ok(x != y),
-            (Value::Nat(x), Value::Nat(y)) => return Ok(x != y),
-            _ => {}
-        }
-        let builtins = *self.cx.signature().builtins();
-        let (Some(nat), Some(eq), Some(not)) = (builtins.nat, builtins.eq, builtins.not) else {
-            return Ok(false);
-        };
-        let forms = |value: &Value| -> Result<Vec<Value>, CoreError> {
-            let mut found = vec![value.clone()];
-            if let Some(of_u64) = builtins.nat_of_u64 {
-                let fun = global_value(self.cx, of_u64)?;
-                found.push(apply(self.cx, fun, Rc::from(vec![value.clone()]))?);
-            }
-            Ok(found)
-        };
-        let firsts = forms(&a)?;
-        let seconds = forms(&b)?;
-        let depth = self.locals.depth();
-        let facts: Vec<Value> = (0..self.locals.len())
-            .filter_map(|at| {
-                self.locals
-                    .ty(Lvl(u32::try_from(at).unwrap_or(u32::MAX)))
-                    .cloned()
-            })
-            .collect();
-        for left in &firsts {
-            for right in &seconds {
-                for (x, y) in [(left, right), (right, left)] {
-                    let nat_ty = Value::TypeCon(nat, Rc::from(Vec::new()));
-                    let equal = Value::TypeCon(eq, Rc::from(vec![nat_ty, x.clone(), y.clone()]));
-                    let fun = global_value(self.cx, not)?;
-                    let wanted = apply(self.cx, fun, Rc::from(vec![equal]))?;
-                    for fact in &facts {
-                        let at = ConvAt {
-                            depth,
-                            mode: ConvMode::Full,
-                            origin: Origin::CHECKER,
-                        };
-                        let conv = convert_at(
-                            self.cx,
-                            self.levels,
-                            at,
-                            fact,
-                            &wanted,
-                            &mut NoSolving,
-                            rec,
-                        )?;
-                        if conv.is_equal() {
-                            return Ok(true);
-                        }
-                    }
-                }
-            }
-        }
-        Ok(false)
+        decided_apart(self.cx, self.levels, &self.locals, one, other, rec)
     }
 
     // ---- events ------------------------------------------------------------
@@ -2040,4 +2140,9 @@ fn spine_args(spine: &[Elim]) -> Vec<Value> {
         })
         .flatten()
         .collect()
+}
+
+/// Whether a value is stuck on a `match` that waits on it.
+fn is_stuck(value: &Value) -> bool {
+    matches!(value, Value::Rigid(_, spine) if spine.iter().any(|elim| matches!(elim, Elim::Match(..))))
 }

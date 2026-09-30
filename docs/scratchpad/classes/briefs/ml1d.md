@@ -26,3 +26,11 @@ test. Acceptance: `compiler/check.sh` passes; `lus check` on `std` and
 ## Budget
 
 About 200k tokens, a hard limit.
+
+## Also, after the review's items
+
+From the row ML1c: a local recursive type function (a `Fix` in a type)
+that names an outer local's cell directly cites that cell (read the
+places its body names, not only its environment's values); `term_place`
+cites a stuck `match` of places by its branches without unfolding, as a
+stuck type does.

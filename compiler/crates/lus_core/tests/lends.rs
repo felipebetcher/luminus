@@ -1481,3 +1481,204 @@ fn a_lend_in_an_argument_of_a_type_former_locks_nothing() {
     let body = over_x(&mut m, body);
     assert_eq!(found(&errors(m, body)), vec![]);
 }
+
+// ---- a type stuck on a variable ---------------------------------------------------------
+
+/// `function (x: u64, flag: Flag) { b1 = x; b2 = x; r: T = ref b1; write
+/// b2 = 5; z: T = r; 0 }`, where `T` is ten `match flag` one inside the
+/// other, the innermost `.Yes` giving `Ref(u64, b2)`, or `Ref(u64, b1)`
+/// when `deep` does not hold, and every other branch `Unit`.
+fn deep_stuck(m: &mut Memory, deep: bool) -> TermId {
+    let flag = m.b.declare_type_of("Flag", &[], &[], Some(Class::Many));
+    let yes = m.b.declare_ctor(flag, "Yes", &[], &[]);
+    let no = m.b.declare_ctor(flag, "No", &[], &[]);
+    let u64_ty = m.u64_ty;
+    // The type, under x, flag, b1, b2, and `shift` binders more.
+    let stuck = |m: &mut Memory, shift: u32| -> TermId {
+        let named = m.b.cell(shift + if deep { 0 } else { 1 });
+        let mut ty = reader(m, named);
+        for _ in 0..10 {
+            let sort = m.b.sort();
+            let scrutinee = var(m, shift + 2);
+            let other = unit(m);
+            ty =
+                m.b.match_on(scrutinee, flag, sort, &[(yes, ty), (no, other)]);
+        }
+        ty
+    };
+    // Under x, flag, b1, b2, r, _; the write under r.
+    let zero = m.b.u64_lit(0);
+    let r = var(m, 1);
+    let z_ty = stuck(m, 2);
+    let tail = let_in(m, "z", z_ty, r, zero);
+    let five = m.b.u64_lit(5);
+    let b2_cell = m.b.cell(1);
+    let rest = write_then(m, b2_cell, five, 30, tail);
+    // Under x, flag, b1, b2.
+    let b1_cell = m.b.cell(1);
+    let made = lend(m, LendKind::Ref, b1_cell, 20);
+    let r_ty = stuck(m, 0);
+    let rest = let_in(m, "r", r_ty, made, rest);
+    let x = var(m, 2);
+    let rest = let_in(m, "b2", u64_ty, x, rest);
+    let x = var(m, 1);
+    let rest = let_in(m, "b1", u64_ty, x, rest);
+    let x = runtime(m, "x", u64_ty);
+    let flag_ty = m.b.type_con(flag);
+    let flag_b = runtime(m, "flag", flag_ty);
+    m.b.lam(&[x, flag_b], rest)
+}
+
+#[test]
+fn a_place_named_deep_in_a_stuck_type_is_cited() {
+    let mut m = fixture();
+    let body = deep_stuck(&mut m, true);
+    assert_eq!(found(&errors(m, body)), vec![(4012, 30)]);
+}
+
+#[test]
+fn a_stuck_type_cites_no_place_it_does_not_name() {
+    let mut m = fixture();
+    let body = deep_stuck(&mut m, false);
+    assert_eq!(found(&errors(m, body)), vec![]);
+}
+
+/// `Deep: (n: Nat, c: 0 Place) -> Type`, `match n { .Zero => Mut(u64, c)
+/// .Succ(k) => Deep(k, c) }`, which recurses on its variable.
+fn deep_fn(m: &mut Memory) -> GlobalId {
+    let builtins = *m.b.signature.builtins();
+    let (Some(nat), Some(zero), Some(succ)) = (builtins.nat, builtins.zero, builtins.succ) else {
+        panic!("the fixture declares `Nat`");
+    };
+    let nat_ty = m.b.type_con(nat);
+    let n = runtime(m, "n", nat_ty);
+    let c = m.b.erased("c", m.place_ty);
+    let sort = m.b.sort();
+    let fn_ty = m.b.pi(&[n, c], sort);
+    let id = m.b.declare_global(
+        "Deep",
+        fn_ty,
+        None,
+        Unfold::Transparent,
+        lus_core::signature::GlobalKind::Def,
+    );
+    // Under n, c; the `.Succ` branch under k too.
+    let place = m.b.abstract_place(0);
+    let zero_branch = writer(m, place);
+    let head = m.b.global(id);
+    let k = var(m, 0);
+    let c_now = var(m, 1);
+    let succ_branch = m.b.app(head, &[k, c_now]);
+    let scrutinee = var(m, 1);
+    let sort = m.b.sort();
+    let body = m.b.match_on(
+        scrutinee,
+        nat,
+        sort,
+        &[(zero, zero_branch), (succ, succ_branch)],
+    );
+    let n = runtime(m, "n", nat_ty);
+    let c = m.b.erased("c", m.place_ty);
+    let body = m.b.lam(&[n, c], body);
+    if let Err(error) = m.b.signature.set_global_body(id, body) {
+        panic!("the core said: {error}");
+    }
+    id
+}
+
+/// `function (x: u64, n: Nat) { b1 = x; b2 = x; r: Deep(n, b1) = x; write
+/// b = 5; z: Deep(n, b1) = r; 0 }`, where `b` is `b1` when `named` holds
+/// and `b2` when it does not.
+fn recursive_stuck(m: &mut Memory, named: bool) -> TermId {
+    let deep = deep_fn(m);
+    let u64_ty = m.u64_ty;
+    let deep_of = |m: &mut Memory, n: u32, b1: u32| -> TermId {
+        let head = m.b.global(deep);
+        let n = var(m, n);
+        let cell = m.b.cell(b1);
+        let place = m.b.place_term(cell);
+        m.b.app(head, &[n, place])
+    };
+    // Under x, n, b1, b2, r, _; the write under r.
+    let zero = m.b.u64_lit(0);
+    let r = var(m, 1);
+    let z_ty = deep_of(m, 4, 3);
+    let tail = let_in(m, "z", z_ty, r, zero);
+    let five = m.b.u64_lit(5);
+    let cell = m.b.cell(if named { 2 } else { 1 });
+    let rest = write_then(m, cell, five, 30, tail);
+    // Under x, n, b1, b2.
+    let x = var(m, 3);
+    let r_ty = deep_of(m, 2, 1);
+    let rest = let_in(m, "r", r_ty, x, rest);
+    let x = var(m, 2);
+    let rest = let_in(m, "b2", u64_ty, x, rest);
+    let x = var(m, 1);
+    let rest = let_in(m, "b1", u64_ty, x, rest);
+    let x = runtime(m, "x", u64_ty);
+    let nat_ty = match m.b.signature.builtins().nat {
+        Some(nat) => m.b.type_con(nat),
+        None => panic!("the fixture declares `Nat`"),
+    };
+    let n = runtime(m, "n", nat_ty);
+    m.b.lam(&[x, n], rest)
+}
+
+#[test]
+fn a_type_that_recurses_on_a_variable_cites_the_place_it_is_given() {
+    let mut m = fixture();
+    let body = recursive_stuck(&mut m, true);
+    assert_eq!(found(&errors(m, body)), vec![(4012, 30)]);
+}
+
+#[test]
+fn a_type_that_recurses_on_a_variable_cites_no_other_place() {
+    let mut m = fixture();
+    let body = recursive_stuck(&mut m, false);
+    assert_eq!(found(&errors(m, body)), vec![]);
+}
+
+// ---- a parameter lent on from another ------------------------------------------------
+
+/// `function (c: 0 Place, w: Mut(u64, c), s: Mut(u64, w.deref)) { body }`,
+/// `body` under `c, w, s`.
+fn over_lent_on(m: &mut Memory, body: TermId) -> TermId {
+    let c = m.b.erased("c", m.place_ty);
+    let place = m.b.abstract_place(0);
+    let ty = writer(m, place);
+    let w = runtime(m, "w", ty);
+    let w_cell = m.b.cell(0);
+    let pointee = m.b.val_place(w_cell);
+    let ty = writer(m, pointee);
+    let s = runtime(m, "s", ty);
+    m.b.lam(&[c, w, s], body)
+}
+
+#[test]
+fn a_write_through_a_parameter_lent_on_while_the_other_lives_passes() {
+    let mut m = fixture();
+    // write s.deref = 5; w
+    let back = var(&mut m, 1);
+    let s_cell = m.b.cell(0);
+    let pointee = m.b.val_place(s_cell);
+    let five = m.b.u64_lit(5);
+    let body = write_then(&mut m, pointee, five, 30, back);
+    let body = over_lent_on(&mut m, body);
+    assert_eq!(found(&errors(m, body)), vec![]);
+}
+
+#[test]
+fn a_write_through_a_parameter_while_one_lent_on_from_it_lives_is_refused() {
+    let mut m = fixture();
+    // write w.deref = 5; y = s.deref; y
+    let back = var(&mut m, 0);
+    let read = deref(&mut m, 1, 40);
+    let u64_ty = m.u64_ty;
+    let rest = let_in(&mut m, "y", u64_ty, read, back);
+    let w_cell = m.b.cell(1);
+    let pointee = m.b.val_place(w_cell);
+    let five = m.b.u64_lit(5);
+    let body = write_then(&mut m, pointee, five, 30, rest);
+    let body = over_lent_on(&mut m, body);
+    assert_eq!(found(&errors(m, body)), vec![(4012, 30)]);
+}

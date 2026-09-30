@@ -1105,7 +1105,7 @@ pub fn twin_key_apart(
 /// True when two indices are decided apart: two closed numbers that differ,
 /// or a local whose type is `Not(Eq(Nat, i, j))` either way round, each
 /// index as a `Nat` or as `nat` of a `u64`.
-fn decided_apart(
+pub(crate) fn decided_apart(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     locals: &Locals,
