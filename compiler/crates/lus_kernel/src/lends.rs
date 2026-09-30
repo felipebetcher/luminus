@@ -334,8 +334,24 @@ impl Collector<'_> {
             if is_stuck(&unfolded) {
                 return self.stuck(kernel, value, budget);
             }
-            return self.value(kernel, &unfolded, at, budget);
+            // A machine operation on a variable, `nat(n)`, is its own normal
+            // form: it is read as it stands, not unfolded again.
+            if !reducible(kernel, &unfolded) {
+                return self.value(kernel, &unfolded, at, budget);
+            }
+            return self.shape(kernel, &unfolded, at, budget);
         }
+        self.shape(kernel, value, at, budget)
+    }
+
+    /// What a value cites, read by its head as it stands.
+    fn shape(
+        &mut self,
+        kernel: &mut Kernel,
+        value: &Value,
+        at: Option<&PlaceValue>,
+        budget: &mut u32,
+    ) -> Result<(), Refusal> {
         if is_stuck(value)
             || matches!(value.kind(), ValueKind::Fix(_, _, spine) if !spine.is_empty())
         {

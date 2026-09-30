@@ -665,8 +665,24 @@ pub(crate) fn push_binder(
     if let Some((_, true)) = walk_key(kernel, cx, &key, at)? {
         return Err(kernel.refuse(at, Why::Cell));
     }
-    twin_layout(kernel, cx, &held, &local.ty, at)?;
     check_twin_key(kernel, cx, &key, at)?;
+    // A binder that holds the value of a full cell, a state a loop carries
+    // a full content by, stands for `.Init` of its value (`lang.md` 2.14).
+    let value = Value::var(cx.depth());
+    if local.definition.is_none()
+        && let Some(content) = crate::eval::held_content(kernel, &local.ty, &value)?
+    {
+        let ty = whnf(kernel, &local.ty)?;
+        let kept = whnf(kernel, &held)?;
+        if matches!(kept.kind(), ValueKind::Array(..)) {
+            return Err(kernel.refuse(at, Why::Mismatch));
+        }
+        if !same_layout(kernel, cx, &kept, &ty)? {
+            return Err(kernel.refuse(at, Why::Layout));
+        }
+        return Ok(cx.push_twin_holding(local, key, closedness, content));
+    }
+    twin_layout(kernel, cx, &held, &local.ty, at)?;
     Ok(cx.push_twin_as(local, key, closedness))
 }
 
@@ -1239,6 +1255,17 @@ fn ends_in_sort(kernel: &Kernel, ty: TermId) -> bool {
         }
     }
     false
+}
+
+/// True when two numbers that index an array are decided equal: they
+/// convert, or a proof of `Eq(Nat, n, m)` is in scope (`lang.md` 3.1).
+pub(crate) fn nats_equal(
+    kernel: &mut Kernel,
+    cx: &Context,
+    n: &Value,
+    m: &Value,
+) -> Result<bool, Refusal> {
+    length_decided(kernel, cx, n, m)
 }
 
 /// True when two array lengths are decided equal: they convert, or a proof of

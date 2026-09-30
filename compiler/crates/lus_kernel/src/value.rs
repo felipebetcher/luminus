@@ -252,6 +252,10 @@ struct EnvCell {
     /// The local whose cell this variable's cell is, when the variable is a
     /// field of a tuple being built and the field is that local.
     cell_of: Option<Lvl>,
+    /// The content of the cell this twin stands for, when it is not the
+    /// variable itself: a twin that holds the value of a full cell, not
+    /// its content, stands for `.Init` of that value.
+    content: Option<Value>,
 }
 
 impl Env {
@@ -291,6 +295,24 @@ impl Env {
             twin_of,
             lends,
             cell_of: None,
+            content: None,
+        })))
+    }
+
+    /// This environment with one more variable, bound last, that is the twin
+    /// of `place` and holds the value of the full cell: the content of the
+    /// cell is `content`, `.Init` of the variable (`lang.md` 2.14).
+    pub fn push_twin_holding(&self, value: Value, place: PlaceValue, content: Value) -> Self {
+        let place = self.resolve(&place);
+        let len = self.len().saturating_add(1);
+        Env(Some(Rc::new(EnvCell {
+            value,
+            rest: self.clone(),
+            len,
+            twin_of: Some(Rc::new(place)),
+            lends: None,
+            cell_of: None,
+            content: Some(content),
         })))
     }
 
@@ -306,6 +328,7 @@ impl Env {
             twin_of: None,
             lends: None,
             cell_of: Some(local),
+            content: None,
         })))
     }
 
@@ -409,7 +432,8 @@ impl Env {
         while let Some(cell) = at {
             if let Some(of) = &cell.twin_of {
                 if of.same_cell(&place) {
-                    return Some((Lvl(cell.len.saturating_sub(1)), cell.value.clone()));
+                    let content = cell.content.as_ref().unwrap_or(&cell.value);
+                    return Some((Lvl(cell.len.saturating_sub(1)), content.clone()));
                 }
                 if place.is_under(of) || of.is_under(&place) || of.names_any_cell() {
                     return None;

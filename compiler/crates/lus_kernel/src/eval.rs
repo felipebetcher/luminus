@@ -746,10 +746,60 @@ pub fn extend_twins(
     }
     let mut inner = env.clone();
     for (at_binder, value) in values.iter().enumerate() {
-        let twin_of = list.get(at_binder).and_then(|binder| binder.twin_of);
-        inner = bind(kernel, &inner, value.clone(), twin_of, at)?;
+        inner = match list.get(at_binder) {
+            Some(binder) => bind_binder(kernel, &inner, value.clone(), binder, at)?,
+            None => inner.push(value.clone()),
+        };
     }
     Ok(inner)
+}
+
+/// The environment with `value` bound last for `binder`, as [`bind`] binds
+/// it. A twin binder whose type is not a content, `Content(T)` or
+/// `List(Content(T))`, holds the value of a full cell: the cell's content is
+/// `.Init` of it (`lang.md` 2.14).
+pub fn bind_binder(
+    kernel: &mut Kernel,
+    env: &Env,
+    value: Value,
+    binder: &Binder,
+    at: Origin,
+) -> Result<Env, Refusal> {
+    let Some(place) = binder.twin_of else {
+        return Ok(env.push(value));
+    };
+    let ty = eval(kernel, env, binder.ty)?;
+    match held_content(kernel, &ty, &value)? {
+        Some(content) => {
+            let place = eval_place_node(kernel, env, place, at)?;
+            Ok(env.push_twin_holding(value, place, content))
+        }
+        None => bind(kernel, env, value, Some(place), at),
+    }
+}
+
+/// `.Init(value)` when a twin of type `ty` holds the value of a full cell
+/// and not its content: `ty` is neither `Content(T)` nor
+/// `List(Content(T))`. `None` for a twin of a content.
+pub fn held_content(
+    kernel: &mut Kernel,
+    ty: &Value,
+    value: &Value,
+) -> Result<Option<Value>, Refusal> {
+    let builtins = *kernel.signature.builtins();
+    let ty = whnf(kernel, ty)?;
+    if let ValueKind::TypeCon(id, _) = ty.kind()
+        && (Some(*id) == builtins.content || Some(*id) == builtins.list)
+    {
+        return Ok(None);
+    }
+    let Some(init) = builtins.init else {
+        return Ok(None);
+    };
+    Ok(Some(Value::new(ValueKind::Ctor(
+        init,
+        vec![ty, value.clone()],
+    ))))
 }
 
 /// The environment the binders of `telescope` after the first
@@ -766,12 +816,16 @@ pub fn telescope_env(
     let list = binders(kernel, telescope, Origin::CHECKER)?;
     let mut env = telescope.env.clone();
     for (at_binder, value) in earlier.iter().enumerate() {
-        let twin_of = list.get(at_binder).and_then(|binder| binder.twin_of);
-        env = match (twin_of, value.kind()) {
-            (None, ValueKind::Var(lvl, spine)) if spine.is_empty() => {
+        let binder = list.get(at_binder);
+        let twin_of = binder.and_then(|binder| binder.twin_of);
+        env = match (twin_of, value.kind(), binder) {
+            (None, ValueKind::Var(lvl, spine), _) if spine.is_empty() => {
                 env.push_cell_of(value.clone(), *lvl)
             }
-            _ => bind(kernel, &env, value.clone(), twin_of, Origin::CHECKER)?,
+            (_, _, Some(binder)) => {
+                bind_binder(kernel, &env, value.clone(), binder, Origin::CHECKER)?
+            }
+            _ => env.push(value.clone()),
         };
     }
     Ok(env)

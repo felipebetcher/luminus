@@ -301,14 +301,22 @@ fn a_read_in_an_erased_position_moves_nothing() {
 // ---- the forget ---------------------------------------------------------------------------
 
 /// `f = function (p: Ptr(E), old: 0 E, t: 0 Content(E), full: 0 Eq(t,
-/// .Init(old))) -> Ptr(E) { twin p.deref = .Uninit; p }` with `E` a `u64`
-/// or a `Ptr(u64)`: the content let go with no operation.
+/// .Init(old))) -> Unit { twin p.deref = .Uninit; release(p) }` with `E` a
+/// `u64` or a `Ptr(u64)`: the content let go with no operation, and the
+/// empty cell given to a function that takes it as it is.
 fn forget(linear: bool) -> Case {
     let mut m = Mem::new();
     let elem = |m: &mut Mem| {
         let word = m.word();
         if linear { m.fx.ptr_of(word) } else { word }
     };
+    let inner = elem(&mut m);
+    let ty = m.fx.ptr_of(inner);
+    let x = m.fx.many("x", ty);
+    let unit = m.unit();
+    let release_ty = m.fx.b.pi(&[x], unit);
+    let release =
+        m.fx.declare("release", release_ty, None, GlobalKind::Extern, false);
     let inner = elem(&mut m);
     let ty = m.fx.ptr_of(inner);
     let p = m.fx.many("p", ty);
@@ -323,7 +331,8 @@ fn forget(linear: bool) -> Case {
     let inner = elem(&mut m);
     let full = fact(&mut m, "full", 0, inner, stated);
     // Under `[p, old, t, full, twin]`.
-    let back = m.fx.var(4);
+    let p_here = m.fx.var(4);
+    let back = m.fx.call(release, &[p_here]);
     // Under `[p, old, t, full]`.
     let key = deref_key(&mut m, 3);
     let inner = elem(&mut m);
@@ -332,8 +341,7 @@ fn forget(linear: bool) -> Case {
     let empty = m.uninit_of(inner);
     let body = m.fx.b.twin_let(key, content, empty, back);
     let body = m.fx.here(body);
-    let inner = elem(&mut m);
-    let result = m.fx.ptr_of(inner);
+    let result = m.unit();
     let f = m.func("f", &[p, old, t, full], result, body, false);
     m.case(f)
 }
@@ -1017,4 +1025,172 @@ fn a_writer_that_hands_back_the_content_it_found_after_a_write_is_refused() {
 #[test]
 fn a_writer_hands_back_the_last_twin_of_its_cell() {
     writer_that_writes(true).accepted();
+}
+
+// ---- the twins a call gives -------------------------------------------------------------
+
+/// `g = extern function (q: Ptr(u64), t: 0 Content(u64)) -> Unit` with `t`
+/// the twin of `q.deref`, and `f = function (p: Ptr(u64)) -> Unit { mut
+/// p.deref = 5; g(p, .Init(<5 or 6>)) }`: the twin given is the content the
+/// caller's cell holds, or another.
+fn twin_given(given: u64) -> Case {
+    let mut m = Mem::new();
+    let word = m.word();
+    let ty = m.fx.ptr_of(word);
+    let q = m.fx.many("q", ty);
+    let word = m.word();
+    let content = m.content_of(word);
+    let key = deref_key(&mut m, 0);
+    let t = m.fx.b.twin("t", content, key);
+    let unit = m.unit();
+    let g_ty = m.fx.b.pi(&[q, t], unit);
+    let g = m.fx.declare("g", g_ty, None, GlobalKind::Extern, false);
+    let word = m.word();
+    let ty = m.fx.ptr_of(word);
+    let p = m.fx.many("p", ty);
+    // Under `[p, _w, twin]`.
+    let p_here = m.fx.var(2);
+    let (word, number) = (m.word(), m.fx.u64_lit(given));
+    let claimed = init_of(&mut m, word, number);
+    let call = m.fx.call(g, &[p_here, claimed]);
+    let call = m.fx.here(call);
+    // Under `[p, _w]`.
+    let key = deref_key(&mut m, 1);
+    let word = m.word();
+    let content = m.content_of(word);
+    let (word, five) = (m.word(), m.fx.u64_lit(5));
+    let full = init_of(&mut m, word, five);
+    let body = m.fx.b.twin_let(key, content, full, call);
+    // Under `[p]`.
+    let pointer = m.fx.b.cell(0);
+    let pointee = m.fx.b.val_place(pointer);
+    let five = m.fx.u64_lit(5);
+    let write = m.fx.b.write(pointee, five);
+    let unit = m.unit();
+    let body = m.fx.binding("_w", Written::None, unit, write, body);
+    let unit = m.unit();
+    let f = m.func("f", &[p], unit, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_twin_given_to_a_call_that_is_not_the_caller_s_content_is_refused() {
+    twin_given(6).refused(Why::Twin);
+}
+
+#[test]
+fn a_twin_given_to_a_call_is_the_content_of_the_caller_s_cell() {
+    twin_given(5).accepted();
+}
+
+// ---- a loop that carries a full cell by its value ---------------------------------------
+
+/// How a loop state carries the cell `p.deref`: by its value, `v: 0 u64`,
+/// or by its content, `t: 0 Content(u64)`.
+#[derive(Clone, Copy, PartialEq)]
+enum Carried {
+    Value,
+    Content,
+}
+
+/// `f = function (p: Ptr(u64)) -> Ptr(u64) { mut p.deref = 5; x: u64 =
+/// loop (s: 0 <u64 or Content(u64)> = <start>) { read p.deref }; p }` with
+/// `s` the twin of `p.deref`: a state of type `u64` stands for `.Init(s)`,
+/// so the cell is full by its shape at every turn (`lang.md` 2.14).
+fn carried_by(carried: Carried, start: u64) -> Case {
+    let mut m = Mem::new();
+    let word = m.word();
+    let ty = m.fx.ptr_of(word);
+    let p = m.fx.many("p", ty);
+    // The state, under `[p, _w, twin]`.
+    let key = deref_key(&mut m, 2);
+    let word = m.word();
+    let state_ty = match carried {
+        Carried::Value => word,
+        Carried::Content => m.content_of(word),
+    };
+    let state = Binder {
+        twin_of: Some(key),
+        ..m.fx.erased("s", state_ty)
+    };
+    // What the loop gives: the value read, and the content it leaves.
+    let result = |m: &mut Mem| {
+        let word = m.word();
+        let x = m.fx.many("x", word);
+        let word = m.word();
+        let content = m.content_of(word);
+        let c = m.fx.erased("c", content);
+        m.fx.b.tuple_ty(&[x, c])
+    };
+    // The body, under `[p, _w, twin, s, self]`.
+    let pointer = m.fx.b.cell(4);
+    let pointee = m.fx.b.val_place(pointer);
+    let read = m.fx.b.read(pointee);
+    let read = m.fx.here(read);
+    let pointer = m.fx.b.cell(4);
+    let left = m.fx.b.val(pointer);
+    let ty = result(&mut m);
+    let leaves = m.fx.b.tuple(ty, &[read, left]);
+    let ty = result(&mut m);
+    let looped = m.fx.loop_fix(
+        "loop",
+        &[state],
+        ty,
+        leaves,
+        lus_core::term::Unfold::Transparent,
+    );
+    let number = m.fx.u64_lit(start);
+    let given = match carried {
+        Carried::Value => number,
+        Carried::Content => {
+            let word = m.word();
+            init_of(&mut m, word, number)
+        }
+    };
+    let run = m.fx.b.app(looped, &[given]);
+    let run = m.fx.here(run);
+    // Under `[p, _w, twin, r, twin]`.
+    let back = m.fx.var(4);
+    // Under `[p, _w, twin, r]`: the loop hands out the content it leaves.
+    let key = deref_key(&mut m, 3);
+    let word = m.word();
+    let content = m.content_of(word);
+    let r = m.fx.var(0);
+    let handed = m.fx.b.proj(r, 1, "c");
+    let body = m.fx.b.twin_let(key, content, handed, back);
+    let ty = result(&mut m);
+    let body = m.fx.binding("r", Written::None, ty, run, body);
+    // Under `[p, _w]`.
+    let key = deref_key(&mut m, 1);
+    let word = m.word();
+    let content = m.content_of(word);
+    let (word, five) = (m.word(), m.fx.u64_lit(5));
+    let full = init_of(&mut m, word, five);
+    let body = m.fx.b.twin_let(key, content, full, body);
+    // Under `[p]`.
+    let pointer = m.fx.b.cell(0);
+    let pointee = m.fx.b.val_place(pointer);
+    let five = m.fx.u64_lit(5);
+    let write = m.fx.b.write(pointee, five);
+    let unit = m.unit();
+    let body = m.fx.binding("_w", Written::None, unit, write, body);
+    let word = m.word();
+    let result = m.fx.ptr_of(word);
+    let f = m.func("f", &[p], result, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_loop_that_carries_a_full_cell_by_its_value_reads_it() {
+    carried_by(Carried::Value, 5).accepted();
+}
+
+#[test]
+fn a_loop_that_carries_a_full_cell_by_another_value_than_it_holds_is_refused() {
+    carried_by(Carried::Value, 6).refused(Why::Twin);
+}
+
+#[test]
+fn a_loop_that_carries_a_content_no_fact_decides_full_cannot_read_it() {
+    carried_by(Carried::Content, 5).refused(Why::Content);
 }

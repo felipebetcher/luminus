@@ -90,17 +90,40 @@ impl Context {
 
     /// This context with one more local, bound last.
     pub fn push(&self, local: Local) -> Self {
-        self.push_noted(local, None)
+        self.push_noted(local, None, None)
     }
 
     /// This context with one more local, bound last, that is the twin of
     /// `place`: the content of that cell from here on (`lang.md` 2.10).
     pub fn push_twin(&self, local: Local, place: PlaceValue) -> Self {
         let place = self.env.resolve(&place);
-        self.push_noted(local, Some(Rc::new(place)))
+        self.push_noted(local, Some(Rc::new(place)), None)
     }
 
-    fn push_noted(&self, local: Local, twin_of: Option<Rc<PlaceValue>>) -> Self {
+    /// This context with one more local, bound last, that is the twin of
+    /// `place` and holds the value of the full cell: the content is
+    /// `.Init` of the local, given as `content` (`lang.md` 2.14).
+    pub fn push_twin_holding(
+        &self,
+        local: Local,
+        place: PlaceValue,
+        closedness: Closedness,
+        content: Value,
+    ) -> Self {
+        let place = self.env.resolve(&place);
+        let mut cx = self.push_noted(local, Some(Rc::new(place)), Some(content));
+        if let Some(last) = cx.closedness.last_mut() {
+            *last = closedness;
+        }
+        cx
+    }
+
+    fn push_noted(
+        &self,
+        local: Local,
+        twin_of: Option<Rc<PlaceValue>>,
+        content: Option<Value>,
+    ) -> Self {
         let value = match &local.definition {
             Some(value) => value.clone(),
             None => Value::var(self.depth()),
@@ -119,7 +142,12 @@ impl Context {
         refined.push(false);
         Context {
             locals,
-            env: self.env.push_noted(value, twin_of, lends),
+            env: match (twin_of, content) {
+                (Some(place), Some(content)) => {
+                    self.env.push_twin_holding(value, (*place).clone(), content)
+                }
+                (twin_of, _) => self.env.push_noted(value, twin_of, lends),
+            },
             position: self.position,
             closedness,
             refined,
@@ -1273,7 +1301,7 @@ fn tuple_type(
         };
         env = match local {
             Some(local) => env.push_cell_of(value, local),
-            None => eval::bind(kernel, &env, value, binder.twin_of, at)?,
+            None => eval::bind_binder(kernel, &env, value, binder, at)?,
         };
     }
     Ok(tuple_ty)
