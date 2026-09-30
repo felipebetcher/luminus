@@ -425,8 +425,8 @@ fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Res
         ending::check_former_ending(kernel, type_con)?;
     }
     marks::check_marks(kernel, id)?;
-    lends::check_lends(kernel, id)?;
-    contents::check_contents(kernel, id)
+    lends::check_lends(kernel, id, cycles.cycle(id))?;
+    contents::check_contents(kernel, id, cycles.cycle(id))
 }
 
 /// Checks every type former that no global is bound to, in id order, as a
@@ -518,13 +518,42 @@ pub struct Mentions {
 /// What the type and the body of the global `id` mention. A term the store
 /// does not hold mentions nothing.
 pub fn mentions(store: &TermStore, signature: &Signature, id: GlobalId) -> Mentions {
+    let Some(decl) = signature.global(id) else {
+        return Mentions::default();
+    };
+    let terms: Vec<TermId> = [Some(decl.ty), decl.body].into_iter().flatten().collect();
+    mentions_of(store, signature, terms)
+}
+
+/// What the type former `id` mentions: in the types of its parameters and
+/// indices, and in the types of the fields and the indices of each of its
+/// constructors. A telescope the store does not hold mentions nothing.
+pub fn former_mentions(store: &TermStore, signature: &Signature, id: TypeConId) -> Mentions {
+    let Some(decl) = signature.type_con(id) else {
+        return Mentions::default();
+    };
+    let mut terms = Vec::new();
+    let mut telescopes = vec![decl.params, decl.indices];
+    for ctor in &decl.ctors {
+        if let Some(ctor) = signature.ctor(*ctor) {
+            telescopes.push(ctor.fields);
+            terms.extend(store.terms(ctor.result_indices).iter().copied());
+        }
+    }
+    for telescope in telescopes {
+        if let Some(binders) = store.telescope(telescope) {
+            terms.extend(binders.iter().map(|binder| binder.ty));
+        }
+    }
+    mentions_of(store, signature, terms)
+}
+
+/// What the terms `terms` mention, each part of each of them.
+fn mentions_of(store: &TermStore, signature: &Signature, terms: Vec<TermId>) -> Mentions {
     use lus_core::term::Term;
     let mut found = Mentions::default();
-    let Some(decl) = signature.global(id) else {
-        return found;
-    };
     let mut seen: BTreeSet<TermId> = BTreeSet::new();
-    let mut todo: Vec<TermId> = [Some(decl.ty), decl.body].into_iter().flatten().collect();
+    let mut todo = terms;
     while let Some(at) = todo.pop() {
         if !seen.insert(at) {
             continue;

@@ -10,7 +10,7 @@ use lus_core::term::{Binder, SortClass, Written};
 use lus_kernel::Why;
 
 use crate::cells::{Mem, RefusedIn, deref_key};
-use crate::fixture::Case;
+use crate::fixture::{Case, Count, count, count_hypotheses};
 
 /// `.Init(value)` at `Content(elem)`.
 fn init_of(m: &mut Mem, elem: TermId, value: TermId) -> TermId {
@@ -604,6 +604,86 @@ fn a_stack_address_as_the_state_of_a_loop_is_refused() {
 #[test]
 fn a_heap_address_as_the_state_of_a_loop_passes() {
     loop_state(false).accepted();
+}
+
+/// `match n { stop => release(p), more(k) => other(p, k) }` under `[p, n]`,
+/// each branch with its hypothesis: the call of `other` is in tail position.
+fn release_or_pass(
+    m: &mut Mem,
+    count: &Count,
+    (release, other): (GlobalId, GlobalId),
+    mark: bool,
+) -> TermId {
+    // `stop` under `[p, n, same]`, `more` under `[p, n, k, same]`.
+    let p_here = m.fx.var(2);
+    let released = m.fx.call(release, &[p_here]);
+    let (p_here, k) = (m.fx.var(3), m.fx.var(1));
+    let passed = m.fx.call(other, &[p_here, k]);
+    let passed = if mark { m.fx.here(passed) } else { passed };
+    let scrutinee = m.fx.var(0);
+    let unit = m.unit();
+    let matched = m.fx.b.match_on(
+        scrutinee,
+        count.ty,
+        unit,
+        &[(count.stop, released), (count.more, passed)],
+    );
+    count_hypotheses(&mut m.fx, count, matched, 0)
+}
+
+/// `f = function (p: Ptr(u64, R), n: Count) -> Unit { match n { stop =>
+/// release(p), more(k) => g(p, k) } }` and `g` the same with `f`: a cycle
+/// of two definitions, each passing `p` to the other in a tail call, with
+/// `R` the stack or the heap.
+fn passed_around_a_cycle(on_the_stack: bool) -> Case {
+    let mut m = Mem::new();
+    let regions = regions(&mut m);
+    let count = count(&mut m.fx);
+    let region = if on_the_stack {
+        regions.stack
+    } else {
+        regions.heap
+    };
+    let params = |m: &mut Mem| {
+        let word = m.word();
+        let ty = pointer(m, &regions, word, region);
+        let p = m.fx.many("p", ty);
+        let ty = m.fx.b.type_con(count.ty);
+        let n = m.fx.many("n", ty);
+        [p, n]
+    };
+    let word = m.word();
+    let ty = pointer(&mut m, &regions, word, region);
+    let x = m.fx.many("x", ty);
+    let unit = m.unit();
+    let release_ty = m.fx.b.pi(&[x], unit);
+    let release =
+        m.fx.declare("release", release_ty, None, GlobalKind::Extern, false);
+    let binders = params(&mut m);
+    let unit = m.unit();
+    let f_ty = m.fx.b.pi(&binders, unit);
+    let f = m.fx.declare("f", f_ty, None, GlobalKind::Def, false);
+    let body = release_or_pass(&mut m, &count, (release, f), false);
+    let binders = params(&mut m);
+    let unit = m.unit();
+    let g = m.func("g", &binders, unit, body, false);
+    let body = release_or_pass(&mut m, &count, (release, g), true);
+    let binders = params(&mut m);
+    let value = m.fx.b.lam(&binders, body);
+    if let Err(error) = m.fx.b.signature.set_global_body(f, value) {
+        panic!("the core said: {error}");
+    }
+    m.case(f)
+}
+
+#[test]
+fn a_stack_address_passed_to_a_tail_call_of_the_same_cycle_is_refused() {
+    passed_around_a_cycle(true).refused(Why::Frame);
+}
+
+#[test]
+fn a_heap_address_passed_to_a_tail_call_of_the_same_cycle_passes() {
+    passed_around_a_cycle(false).accepted();
 }
 
 // ---- a write to a field ---------------------------------------------------------------------

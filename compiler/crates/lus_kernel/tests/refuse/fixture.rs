@@ -675,6 +675,40 @@ impl Case {
     }
 }
 
+// ---- a count that runs -----------------------------------------------------
+
+/// `Count = * type { stop; more(rest: Count) }`, a count that runs.
+pub struct Count {
+    pub ty: lus_core::ids::TypeConId,
+    pub stop: lus_core::ids::CtorId,
+    pub more: lus_core::ids::CtorId,
+}
+
+pub fn count(fx: &mut Fx) -> Count {
+    let ty =
+        fx.b.declare_type_of("Count", &[], &[], Some(lus_core::ids::Class::Many));
+    let stop = fx.b.declare_ctor(ty, "stop", &[], &[]);
+    let head = fx.b.type_con(ty);
+    let rest = fx.many("rest", head);
+    let more = fx.b.declare_ctor(ty, "more", &[rest], &[]);
+    Count { ty, stop, more }
+}
+
+/// The hypotheses of a `match` on the `Count` at index `at` where it
+/// stands: `Eq(Count, n, stop)` for the first branch and `Eq(Count, n,
+/// more(k))` for the second.
+pub fn count_hypotheses(fx: &mut Fx, count: &Count, matched: TermId, at: u32) -> TermId {
+    let (ty, n_here, taken) = (fx.b.type_con(count.ty), fx.var(at), fx.ctor(count.stop));
+    let own = fx.eq_of(ty, n_here, taken);
+    let own = fx.erased("same", own);
+    let matched = fx.b.with_hypotheses(matched, 0, &[own]);
+    let (ty, n_here, k) = (fx.b.type_con(count.ty), fx.var(at + 1), fx.var(0));
+    let taken = fx.ctor_app(count.more, &[k]);
+    let own = fx.eq_of(ty, n_here, taken);
+    let own = fx.erased("same", own);
+    fx.b.with_hypotheses(matched, 1, &[own])
+}
+
 // ---- the hypothesis of a branch --------------------------------------------
 
 /// The same `match` with every branch given its hypothesis, the `Eq` between

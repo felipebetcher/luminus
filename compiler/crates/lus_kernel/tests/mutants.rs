@@ -9,7 +9,7 @@
 //! accepted and convertible with the original, or accepted and different.
 //! The table is printed with `--nocapture`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use lus_core::check::CheckInfo;
@@ -205,8 +205,8 @@ enum Edit {
         at: TermId,
         make: Make,
     },
-    /// Only the answers of the checker change.
-    Info(Box<dyn Fn(&mut CheckInfo)>),
+    /// Only the answers of the checker change, about what the node names.
+    Info(Node, Box<dyn Fn(&mut CheckInfo)>),
 }
 
 /// How the new node of a `Node` edit is made from the old one.
@@ -248,6 +248,65 @@ struct Program {
     globals: Vec<GlobalId>,
     targets: Vec<GlobalId>,
     formers: Vec<TypeConId>,
+    /// Who mentions each global and each type former.
+    readers: BTreeMap<Node, Vec<Node>>,
+}
+
+/// A global or a type former, as the check of a global reads it.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Node {
+    Global(GlobalId),
+    Former(TypeConId),
+}
+
+/// Who mentions each global and each type former of a program, in its type,
+/// its body, or the telescopes of a type former and its constructors.
+fn readers_of(store: &TermStore, signature: &Signature) -> BTreeMap<Node, Vec<Node>> {
+    let mut readers: BTreeMap<Node, Vec<Node>> = BTreeMap::new();
+    let mut note = |reader: Node, found: lus_kernel::Mentions| {
+        let read = found
+            .globals
+            .into_iter()
+            .map(Node::Global)
+            .chain(found.formers.into_iter().map(Node::Former));
+        for node in read {
+            readers.entry(node).or_default().push(reader);
+        }
+    };
+    for index in 0..signature.global_count() {
+        let id = GlobalId::new(index);
+        note(Node::Global(id), lus_kernel::mentions(store, signature, id));
+    }
+    for index in 0..signature.type_con_count() {
+        let id = TypeConId::new(index);
+        note(
+            Node::Former(id),
+            lus_kernel::former_mentions(store, signature, id),
+        );
+    }
+    readers
+}
+
+impl Program {
+    /// The globals of the program whose check may read `node`: itself, and
+    /// those that reach it through what they mention, in the order of
+    /// `globals`.
+    fn checked_with(&self, node: Node) -> Vec<GlobalId> {
+        let mut reached = BTreeSet::from([node]);
+        let mut todo = vec![node];
+        while let Some(at) = todo.pop() {
+            for reader in self.readers.get(&at).into_iter().flatten() {
+                if reached.insert(*reader) {
+                    todo.push(*reader);
+                }
+            }
+        }
+        self.globals
+            .iter()
+            .copied()
+            .filter(|id| reached.contains(&Node::Global(*id)))
+            .collect()
+    }
 }
 
 fn load_program(paths: &[PathBuf], seen: &mut BTreeSet<String>) -> Program {
@@ -304,6 +363,7 @@ fn load_program(paths: &[PathBuf], seen: &mut BTreeSet<String>) -> Program {
         }
     }
     targets.retain(|id| globals.contains(id));
+    let readers = readers_of(&store, &signature);
     Program {
         store,
         signature,
@@ -311,6 +371,7 @@ fn load_program(paths: &[PathBuf], seen: &mut BTreeSet<String>) -> Program {
         globals,
         targets,
         formers,
+        readers,
     }
 }
 
@@ -541,7 +602,7 @@ impl Finder<'_> {
     fn info(&mut self, mutation: Mutation, change: impl Fn(&mut CheckInfo) + 'static) {
         self.out.push(Mutant {
             mutation,
-            edit: Edit::Info(Box::new(change)),
+            edit: Edit::Info(Node::Global(self.global), Box::new(change)),
         });
     }
 
@@ -788,7 +849,10 @@ fn mutants(program: &Program) -> Vec<Mutant> {
         if program.info.may_not_end.get(index) == Some(&true) && has_opaque(store, body) {
             out.push(Mutant {
                 mutation: Mutation::MayNotEndFalse,
-                edit: Edit::Info(Box::new(move |info| info.may_not_end[index] = false)),
+                edit: Edit::Info(
+                    Node::Global(global),
+                    Box::new(move |info| info.may_not_end[index] = false),
+                ),
             });
         }
     }
@@ -797,9 +861,12 @@ fn mutants(program: &Program) -> Vec<Mutant> {
             let index = type_con.index() as usize;
             out.push(Mutant {
                 mutation: Mutation::DropPositive,
-                edit: Edit::Info(Box::new(move |info| {
-                    info.positive_params[index][param] = false;
-                })),
+                edit: Edit::Info(
+                    Node::Former(type_con),
+                    Box::new(move |info| {
+                        info.positive_params[index][param] = false;
+                    }),
+                ),
             });
         }
     }
@@ -1392,17 +1459,40 @@ enum Verdict {
     Different,
 }
 
+/// Whether the kernel refuses a mutant whose change is to `node`. Only the
+/// globals whose check may read the node are checked first: the others are
+/// checked as they were, and were accepted. A universe cycle may still close
+/// through the constraints of a global that does not read the change, so a
+/// mutant that must be refused is only called accepted once the whole
+/// program is; one that may be accepted is counted on the first answer.
+fn refused(
+    program: &Program,
+    (store, signature, info): (&TermStore, &Signature, &CheckInfo),
+    node: Node,
+    mutation: Mutation,
+) -> bool {
+    let some = program.checked_with(node);
+    if lus_kernel::check(store, signature, info, &some).is_err() {
+        return true;
+    }
+    mutation.class() == Class::MustRefuse
+        && some.len() < program.globals.len()
+        && lus_kernel::check(store, signature, info, &program.globals).is_err()
+}
+
 /// Asks the kernel about one mutant, made on `store`, a copy of the
 /// program's store that every mutant of the program adds its nodes to. The
 /// nodes of one mutant are never reached from another's.
 fn judge(program: &Program, store: &mut TermStore, mutant: &Mutant) -> Verdict {
     let mut info = program.info.clone();
     match &mutant.edit {
-        Edit::Info(change) => {
+        Edit::Info(node, change) => {
             change(&mut info);
-            match lus_kernel::check(store, &program.signature, &info, &program.globals) {
-                Ok(()) => Verdict::Convertible,
-                Err(_) => Verdict::Refused,
+            let asked = (&*store, &program.signature, &info);
+            if refused(program, asked, *node, mutant.mutation) {
+                Verdict::Refused
+            } else {
+                Verdict::Convertible
             }
         }
         Edit::Node {
@@ -1420,7 +1510,8 @@ fn judge(program: &Program, store: &mut TermStore, mutant: &Mutant) -> Verdict {
                 panic!("the global has no body");
             };
             let signature = with_body(&program.signature, *global, part);
-            if lus_kernel::check(store, &signature, &info, &program.globals).is_err() {
+            let asked = (&*store, &signature, &info);
+            if refused(program, asked, Node::Global(*global), mutant.mutation) {
                 return Verdict::Refused;
             }
             let mut kernel = Kernel::new(store, &signature, &info);
@@ -1467,7 +1558,7 @@ fn every_mutant_that_breaks_a_rule_is_refused() {
                             let origin = program.store.origin(*at);
                             format!("{global:?} at {origin:?}")
                         }
-                        Edit::Info(_) => "a table".to_string(),
+                        Edit::Info(..) => "a table".to_string(),
                     };
                     failures.push(format!(
                         "{}: {} in {paths:?}, {place}",
@@ -1519,6 +1610,7 @@ fn hypothesis_mutants(fx: &fixture::Fx, global: GlobalId) -> Vec<(Mutation, Verd
         globals,
         targets: vec![global],
         formers: Vec::new(),
+        readers: readers_of(&fx.b.store, &fx.b.signature),
     };
     SIGNATURE.with(|slot| *slot.borrow_mut() = Some(program.signature.clone()));
     let mut store = program.store.clone();

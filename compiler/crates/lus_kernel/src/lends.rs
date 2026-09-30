@@ -25,24 +25,36 @@ use lus_core::ids::{Class, FixId, GlobalId, Ix, Lvl, MatchId, Origin, PlaceId, T
 use lus_core::term::{BranchData, FixKind, LendKind, PiClass, Place, Range, Term, Written};
 
 use crate::conv::conv;
-use crate::eval::{binder_type, binders, enter, eval, eval_place, fresh, leave, whnf};
+use crate::eval::{
+    binder_type, binders, enter, eval, eval_place, extend_twins, fresh, leave, reducible, whnf,
+};
 use crate::typing::{Closedness, Context, Local, binding_scale, type_of};
 use crate::value::{
     Closure, Elim, Env, MemoryHead, PlaceValue, Telescope, Value, ValueKind, same_index,
 };
 use crate::{Kernel, Refusal, Why, cells, class};
 
-/// Checks the rule of lends in the body of the global `id`. A definition that
-/// is erased runs nothing and lends nothing.
-pub fn check_lends(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
+/// The argument of a `Ptr` that names its allocation, when it has one: past
+/// the pointee, the identity and the wholeness. It names an allocation, not
+/// a lend, so it cites nothing; a move of the pointer gives it away.
+const ALLOCATION: usize = 3;
+
+/// How many times one type former is opened inside itself at new arguments
+/// before its arguments are read as a stuck type's.
+const NEW_ARGUMENTS: usize = 4;
+
+/// Checks the rule of lends in the body of the global `id`, one of the
+/// globals of `cycle`, the cycle of forward declarations it is in. A
+/// definition that is erased runs nothing and lends nothing.
+pub fn check_lends(kernel: &mut Kernel, id: GlobalId, cycle: &[GlobalId]) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();
-    let checked = check_body(kernel, id);
+    let checked = check_body(kernel, id, cycle);
     kernel.cache.clear();
     checked
 }
 
-fn check_body(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
+fn check_body(kernel: &mut Kernel, id: GlobalId, cycle: &[GlobalId]) -> Result<(), Refusal> {
     let Some(decl) = kernel.signature.global(id).copied() else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
@@ -56,6 +68,13 @@ fn check_body(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
         kernel,
         wholes: BTreeMap::new(),
         callers: Vec::new(),
+        cycle: cycle.to_vec(),
+        body: Body {
+            tails: BTreeSet::new(),
+            base: Lvl(0),
+            global: false,
+            itself: None,
+        },
     };
     walk.go(&Scope::default(), body, &Live::default(), Lvl(0), true)
         .map(|_| ())
@@ -262,6 +281,12 @@ struct Collector<'s> {
     /// The levels that stand for the parameters and fields of a type former
     /// being read, which name no local of the scope.
     hidden: Vec<(u32, u32)>,
+    /// The local functions whose body is being read as a stuck type's, so
+    /// that a call of itself in it is read as its arguments.
+    fixes: Vec<FixId>,
+    /// Whether a stuck type is read for the allocations a move of a value
+    /// of it gives away, not for the cells it cites.
+    freeing: bool,
 }
 
 /// The variables a field's type is read under: the parameters of its type
@@ -282,6 +307,8 @@ impl Collector<'_> {
             out: Vec::new(),
             opened: Vec::new(),
             hidden: Vec::new(),
+            fixes: Vec::new(),
+            freeing: false,
         }
     }
 
@@ -299,6 +326,21 @@ impl Collector<'_> {
             return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
         }
         *budget -= 1;
+        // A call that unfolds is read unfolded, unless it only unfolds to a
+        // `match` stuck on a variable: a type function that recurses on a
+        // variable would unfold without end, so it is read as it stands.
+        if reducible(kernel, value) {
+            let unfolded = whnf(kernel, value)?;
+            if is_stuck(&unfolded) {
+                return self.stuck(kernel, value, budget);
+            }
+            return self.value(kernel, &unfolded, at, budget);
+        }
+        if is_stuck(value)
+            || matches!(value.kind(), ValueKind::Fix(_, _, spine) if !spine.is_empty())
+        {
+            return self.stuck(kernel, value, budget);
+        }
         match value.kind() {
             ValueKind::Ref(held, place) | ValueKind::Mut(held, place) => {
                 let writer = matches!(value.kind(), ValueKind::Mut(..));
@@ -361,6 +403,200 @@ impl Collector<'_> {
             | ValueKind::Memory(..) => {}
         }
         Ok(())
+    }
+
+    /// What a type stuck on a `match` cites, read as it stands and never
+    /// unfolded: every place a value in it names, as a writer since nothing
+    /// says how the type uses it, every lend written in it or in a branch of
+    /// a `match` in it, and every cell the types of the variables in it
+    /// cite. A call in it is read as its arguments, and the body of a local
+    /// function once, its parameters left unknown (`lang.md` 4.6, "Alive").
+    fn stuck(
+        &mut self,
+        kernel: &mut Kernel,
+        value: &Value,
+        budget: &mut u32,
+    ) -> Result<(), Refusal> {
+        if *budget == 0 {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
+        }
+        *budget -= 1;
+        match value.kind() {
+            // What a move gives away is an allocation, never a lent cell.
+            ValueKind::Ref(held, _) | ValueKind::Mut(held, _) if self.freeing => {
+                self.stuck(kernel, held, budget)?;
+            }
+            ValueKind::Lent(..) if self.freeing => {}
+            ValueKind::Place(place) if self.freeing => self.out.push(Cite {
+                place: place.clone(),
+                writer: true,
+            }),
+            ValueKind::Ref(held, place) | ValueKind::Mut(held, place) => {
+                let writer = matches!(value.kind(), ValueKind::Mut(..));
+                self.cell(kernel, place, writer, budget)?;
+                self.stuck(kernel, held, budget)?;
+            }
+            ValueKind::Lent(_, place) | ValueKind::Place(place) => {
+                self.cell(kernel, place, true, budget)?;
+            }
+            ValueKind::Var(lvl, spine) => {
+                if !self.freeing {
+                    self.level(*lvl);
+                }
+                if self.names_a_place(kernel, *lvl)? {
+                    let place = PlaceValue::Abstract(Value::var(*lvl));
+                    if self.freeing {
+                        self.out.push(Cite {
+                            place,
+                            writer: true,
+                        });
+                    } else {
+                        self.cell(kernel, &place, true, budget)?;
+                    }
+                }
+                self.stuck_spine(kernel, Some(*lvl), spine, false, budget)?;
+            }
+            ValueKind::Global(id, spine) => {
+                // A pointer's allocation names no lend, and is what a move of
+                // the pointer gives away.
+                let pointer = Some(*id) == kernel.signature.builtins().ptr && !self.freeing;
+                self.stuck_spine(kernel, None, spine, pointer, budget)?;
+            }
+            ValueKind::Decided(_, spine) => {
+                self.stuck_spine(kernel, None, spine, false, budget)?;
+            }
+            ValueKind::Fix(id, env, spine) => {
+                self.fix_body(kernel, *id, env, budget)?;
+                self.stuck_spine(kernel, None, spine, false, budget)?;
+            }
+            ValueKind::Memory(head, spine) => {
+                let place = match head {
+                    MemoryHead::Val(place)
+                    | MemoryHead::Read(place)
+                    | MemoryHead::ValAt(place, _)
+                    | MemoryHead::ReadAt(place, _)
+                    | MemoryHead::Write(place, _) => place,
+                };
+                for part in place.values() {
+                    self.stuck(kernel, &part, budget)?;
+                }
+                self.stuck_spine(kernel, None, spine, false, budget)?;
+            }
+            ValueKind::TypeCon(_, args) | ValueKind::Ctor(_, args) | ValueKind::Tuple(args) => {
+                for arg in args {
+                    self.stuck(kernel, arg, budget)?;
+                }
+            }
+            ValueKind::Array(elem, len) => {
+                self.stuck(kernel, elem, budget)?;
+                self.stuck(kernel, len, budget)?;
+            }
+            ValueKind::TupleTy(telescope, _) => {
+                let list = binders(kernel, telescope, Origin::CHECKER)?;
+                let vars = fresh(Lvl(self.depth.saturating_add(1 << 21)), list.len());
+                for (number, binder) in list.iter().enumerate() {
+                    let earlier = vars.get(..number).unwrap_or(&[]);
+                    let ty = binder_type(kernel, telescope, binder, earlier)?;
+                    self.stuck(kernel, &ty, budget)?;
+                }
+            }
+            // A function type cites no cell: a lambda captures no lend.
+            ValueKind::Pi(..)
+            | ValueKind::Lam(..)
+            | ValueKind::Sort(..)
+            | ValueKind::Nat(_)
+            | ValueKind::U64(_)
+            | ValueKind::Str(_) => {}
+        }
+        Ok(())
+    }
+
+    /// What the eliminations waiting on a stuck value cite: every argument
+    /// but a pointer's allocation, and the value of every branch of a
+    /// `match`, each read as it stands.
+    fn stuck_spine(
+        &mut self,
+        kernel: &mut Kernel,
+        head: Option<Lvl>,
+        spine: &[Elim],
+        pointer: bool,
+        budget: &mut u32,
+    ) -> Result<(), Refusal> {
+        for (number, elim) in spine.iter().enumerate() {
+            match elim {
+                Elim::App(args) => {
+                    for (at, arg) in args.iter().enumerate() {
+                        if pointer && at == ALLOCATION {
+                            continue;
+                        }
+                        self.stuck(kernel, arg, budget)?;
+                    }
+                }
+                Elim::Match(id, env) => {
+                    let head = if number == 0 { head } else { None };
+                    let waited = number.saturating_add(1);
+                    for body in self.branch_values(kernel, head, waited, *id, env)? {
+                        self.stuck(kernel, &body, budget)?;
+                    }
+                }
+                Elim::Proj(_) => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// The body of a local function read once, its parameters left unknown
+    /// and a call of itself read as its arguments: a place of a local around
+    /// it that it names is cited, not only the values it is given.
+    fn fix_body(
+        &mut self,
+        kernel: &mut Kernel,
+        id: FixId,
+        env: &Env,
+        budget: &mut u32,
+    ) -> Result<(), Refusal> {
+        if self.fixes.contains(&id) {
+            return Ok(());
+        }
+        let store = kernel.store;
+        let Some(data) = store.fix_data(id) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let Some(list) = store.telescope(data.telescope) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let list = list.to_vec();
+        let vars = fresh(Lvl(self.depth.saturating_add(1 << 21)), list.len());
+        let inner = extend_twins(kernel, env, &list, &vars, Origin::CHECKER)?;
+        let itself = Value::new(ValueKind::Fix(id, env.clone(), Vec::new()));
+        self.fixes.push(id);
+        let done = eval(kernel, &inner.push(itself), data.body)
+            .and_then(|body| self.stuck(kernel, &body, budget));
+        self.fixes.pop();
+        done
+    }
+
+    /// Whether the local at `lvl` is of type `Place`: such a variable stands
+    /// for a cell of the caller's or an allocation.
+    fn names_a_place(&mut self, kernel: &mut Kernel, lvl: Lvl) -> Result<bool, Refusal> {
+        let Some(place) = kernel.signature.builtins().place else {
+            return Ok(false);
+        };
+        let hidden = self
+            .hidden
+            .iter()
+            .any(|(from, to)| (*from..*to).contains(&lvl.0));
+        if lvl.0 >= self.depth || hidden {
+            return Ok(false);
+        }
+        let Some(local) = self.scope.cx.at_level(lvl) else {
+            return Ok(false);
+        };
+        let ty = local.ty.clone();
+        Ok(matches!(
+            whnf(kernel, &ty)?.kind(),
+            ValueKind::Global(id, spine) if *id == place && spine.is_empty()
+        ))
     }
 
     fn spine(
@@ -431,6 +667,15 @@ impl Collector<'_> {
         // type that holds a lend").
         let depth = Lvl(self.depth);
         if met_again(kernel, depth, &self.opened, id, args)? {
+            return Ok(());
+        }
+        // A type that holds itself at ever new arguments would be opened
+        // without end: past a few openings, its arguments are read as a
+        // stuck type's.
+        if self.opened.iter().filter(|(other, _)| *other == id).count() >= NEW_ARGUMENTS {
+            for arg in args {
+                self.stuck(kernel, arg, budget)?;
+            }
             return Ok(());
         }
         let store = kernel.store;
@@ -619,27 +864,7 @@ impl Collector<'_> {
         let Some(Elim::Match(id, env)) = spine.last() else {
             return Ok(Vec::new());
         };
-        let store = kernel.store;
-        let Some(data) = store.match_data(*id) else {
-            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
-        };
-        let phantom = Lvl(self.depth.saturating_add(1 << 21));
-        let mut bodies = Vec::new();
-        for branch in store.branches(data.branches) {
-            let fields = match branch.ctor {
-                Some(ctor) => match crate::eval::ctor_shape(kernel, ctor) {
-                    Some((_, fields)) => fields,
-                    None => return Err(kernel.refuse(Origin::CHECKER, Why::Malformed)),
-                },
-                None => self.tuple_fields(kernel, head, spine.len())?,
-            };
-            let count = fields.saturating_add(store.telescope_len(branch.hypotheses) as usize);
-            let vars = fresh(phantom, count);
-            bodies.push(eval(kernel, &env.extend(&vars), branch.body)?);
-        }
-        if let Some(default) = data.default {
-            bodies.push(eval(kernel, env, default)?);
-        }
+        let bodies = self.branch_values(kernel, head, spine.len(), *id, env)?;
         let mut out = Vec::new();
         for body in bodies {
             let body = whnf(kernel, &body)?;
@@ -659,6 +884,43 @@ impl Collector<'_> {
             }
         }
         Ok(out)
+    }
+
+    /// The value of each branch of the `match` `id` waiting under `env`,
+    /// each read with a variable for each of its binders, which names no
+    /// cell of the scope. `head` is the variable the `match` waits on, when
+    /// it is the last of `spine` eliminations on it, so that a tuple's fields
+    /// are counted off the variable's type.
+    fn branch_values(
+        &mut self,
+        kernel: &mut Kernel,
+        head: Option<Lvl>,
+        spine: usize,
+        id: MatchId,
+        env: &Env,
+    ) -> Result<Vec<Value>, Refusal> {
+        let store = kernel.store;
+        let Some(data) = store.match_data(id) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let phantom = Lvl(self.depth.saturating_add(1 << 21));
+        let mut bodies = Vec::new();
+        for branch in store.branches(data.branches) {
+            let fields = match branch.ctor {
+                Some(ctor) => match crate::eval::ctor_shape(kernel, ctor) {
+                    Some((_, fields)) => fields,
+                    None => return Err(kernel.refuse(Origin::CHECKER, Why::Malformed)),
+                },
+                None => self.tuple_fields(kernel, head, spine)?,
+            };
+            let count = fields.saturating_add(store.telescope_len(branch.hypotheses) as usize);
+            let vars = fresh(phantom, count);
+            bodies.push(eval(kernel, &env.extend(&vars), branch.body)?);
+        }
+        if let Some(default) = data.default {
+            bodies.push(eval(kernel, env, default)?);
+        }
+        Ok(bodies)
     }
 
     /// The number of fields of the tuple a stuck `match` takes apart: a
@@ -682,6 +944,18 @@ impl Collector<'_> {
             }
             _ => Err(kernel.refuse(Origin::CHECKER, Why::Malformed)),
         }
+    }
+}
+
+/// Whether a value is stuck on a `match` that waits on it.
+fn is_stuck(value: &Value) -> bool {
+    match value.kind() {
+        ValueKind::Var(_, spine)
+        | ValueKind::Global(_, spine)
+        | ValueKind::Decided(_, spine)
+        | ValueKind::Fix(_, _, spine)
+        | ValueKind::Memory(_, spine) => spine.iter().any(|elim| matches!(elim, Elim::Match(..))),
+        _ => false,
     }
 }
 
@@ -785,6 +1059,58 @@ struct Walk<'k, 'a> {
     /// lend: they are the caller's, so the body neither frees nor stores
     /// them (`lang.md` 4.6, "The body").
     callers: Vec<PlaceValue>,
+    /// The globals of the cycle of forward declarations the global checked is
+    /// in, itself included.
+    cycle: Vec<GlobalId>,
+    /// The body of the function the walk stands in.
+    body: Body,
+}
+
+/// The body of a function, for its tail calls: a call in tail position of
+/// the global itself, of another global of its cycle, or of the local
+/// function itself, is a jump that reuses the frame (`lang.md` 5).
+#[derive(Clone)]
+struct Body {
+    /// The terms in tail position.
+    tails: BTreeSet<TermId>,
+    /// The level the locals of the frame start at.
+    base: Lvl,
+    /// Whether the body is the global's own, so that a call of a global of
+    /// its cycle is a jump.
+    global: bool,
+    /// The level of the name a local function calls itself by.
+    itself: Option<Lvl>,
+}
+
+/// The terms in tail position of a body: its last term, through the body of
+/// each binding and each branch of a `match` (`lang.md` 5).
+fn tail_terms(store: &lus_core::store::TermStore, body: TermId) -> BTreeSet<TermId> {
+    let mut out = BTreeSet::new();
+    let mut todo = vec![body];
+    while let Some(term) = todo.pop() {
+        match store.term(term) {
+            Some(Term::Let(id)) => {
+                if let Some(data) = store.let_data(id) {
+                    todo.push(data.body);
+                }
+            }
+            Some(Term::Match(id)) => {
+                if let Some(data) = store.match_data(id) {
+                    todo.extend(
+                        store
+                            .branches(data.branches)
+                            .iter()
+                            .map(|branch| branch.body),
+                    );
+                    todo.extend(data.default);
+                }
+            }
+            _ => {
+                out.insert(term);
+            }
+        }
+    }
+    out
 }
 
 impl<'k, 'a> Walk<'k, 'a> {
@@ -1015,36 +1341,7 @@ impl<'k, 'a> Walk<'k, 'a> {
     ) -> Result<Vec<Lvl>, Refusal> {
         let store = self.kernel.store;
         match store.term(value) {
-            Some(Term::Lend(_, cell)) => {
-                // The first content followed from the root of the place: the
-                // lend the place goes through, when it holds one.
-                let mut current = cell;
-                let mut first = None;
-                loop {
-                    match store.place(current) {
-                        Some(Place::Val(inner)) => {
-                            first = Some(inner);
-                            current = inner;
-                        }
-                        Some(Place::Proj(inner, ..) | Place::Index(inner, _)) => current = inner,
-                        _ => break,
-                    }
-                }
-                let Some(inner) = first else {
-                    return Ok(Vec::new());
-                };
-                let cells::Held::Cell(ty) = cells::check_place(self.kernel, &scope.cx, inner, at)?
-                else {
-                    return Ok(Vec::new());
-                };
-                if !matches!(
-                    whnf(self.kernel, &ty)?.kind(),
-                    ValueKind::Ref(..) | ValueKind::Mut(..)
-                ) {
-                    return Ok(Vec::new());
-                }
-                Ok(scope.through(self.head(scope, inner)))
-            }
+            Some(Term::Lend(_, cell)) => self.lent_through(scope, cell, at),
             Some(Term::Var(ix)) => {
                 let Some(lvl) = scope.level(ix) else {
                     return Err(self.refuse(at, Why::Malformed));
@@ -1064,6 +1361,43 @@ impl<'k, 'a> Walk<'k, 'a> {
             }
             _ => Ok(Vec::new()),
         }
+    }
+
+    /// The lend variables a lend of `cell` goes through: the local that holds
+    /// the first lend followed from the root of the place, and what that one
+    /// was lent on from in turn.
+    fn lent_through(
+        &mut self,
+        scope: &Scope,
+        cell: PlaceId,
+        at: Origin,
+    ) -> Result<Vec<Lvl>, Refusal> {
+        let store = self.kernel.store;
+        let mut current = cell;
+        let mut first = None;
+        loop {
+            match store.place(current) {
+                Some(Place::Val(inner)) => {
+                    first = Some(inner);
+                    current = inner;
+                }
+                Some(Place::Proj(inner, ..) | Place::Index(inner, _)) => current = inner,
+                _ => break,
+            }
+        }
+        let Some(inner) = first else {
+            return Ok(Vec::new());
+        };
+        let cells::Held::Cell(ty) = cells::check_place(self.kernel, &scope.cx, inner, at)? else {
+            return Ok(Vec::new());
+        };
+        if !matches!(
+            whnf(self.kernel, &ty)?.kind(),
+            ValueKind::Ref(..) | ValueKind::Mut(..)
+        ) {
+            return Ok(Vec::new());
+        }
+        Ok(scope.through(self.head(scope, inner)))
     }
 
     /// Counts a use of the writer `lvl` whole: stored, returned or passed
@@ -1301,10 +1635,19 @@ impl<'k, 'a> Walk<'k, 'a> {
             ValueKind::Global(id, spine) if Some(*id) == signature.builtins().ptr => {
                 let behind = PlaceValue::Val(Rc::new(place));
                 out.push(behind.clone());
-                if let [Elim::App(args)] = spine.as_slice()
-                    && let Some(held) = args.first()
-                {
-                    self.freed(scope, behind, held, path, out, at)?;
+                if let [Elim::App(args)] = spine.as_slice() {
+                    // A pointer that names its allocation gives that
+                    // allocation away too, under the name a lend of it has.
+                    if let Some(allocation) = args.get(ALLOCATION) {
+                        let allocation = whnf(self.kernel, allocation)?;
+                        out.push(match allocation.kind() {
+                            ValueKind::Place(named) => scope.cx.env().resolve(named),
+                            _ => PlaceValue::Abstract(allocation.clone()),
+                        });
+                    }
+                    if let Some(held) = args.first() {
+                        self.freed(scope, behind, held, path, out, at)?;
+                    }
                 }
             }
             ValueKind::Array(elem, _) => {
@@ -1332,6 +1675,20 @@ impl<'k, 'a> Walk<'k, 'a> {
                 if met_again(self.kernel, scope.depth(), path, *id, args)? {
                     return Ok(());
                 }
+                // Past a few openings at ever new arguments, every allocation
+                // the arguments may name is given away, as for a stuck type.
+                if path.iter().filter(|(other, _)| other == id).count() >= NEW_ARGUMENTS {
+                    let mut collector = Collector::new(scope);
+                    collector.freeing = true;
+                    let mut budget = 100_000;
+                    for arg in args {
+                        collector
+                            .stuck(self.kernel, arg, &mut budget)
+                            .map_err(|refusal| placed(refusal, at))?;
+                    }
+                    out.extend(collector.out.into_iter().map(|cite| cite.place));
+                    return Ok(());
+                }
                 let Some(decl) = signature.type_con(*id) else {
                     return Err(self.refuse(at, Why::Malformed));
                 };
@@ -1354,6 +1711,17 @@ impl<'k, 'a> Walk<'k, 'a> {
                     }
                 }
                 path.pop();
+            }
+            // A type stuck on a variable is read as it stands: a move of a
+            // value of it gives away every allocation it may name.
+            _ if is_stuck(&normal) => {
+                let mut collector = Collector::new(scope);
+                collector.freeing = true;
+                let mut budget = 100_000;
+                collector
+                    .stuck(self.kernel, ty, &mut budget)
+                    .map_err(|refusal| placed(refusal, at))?;
+                out.extend(collector.out.into_iter().map(|cite| cite.place));
             }
             _ => {}
         }
@@ -1582,7 +1950,8 @@ impl<'k, 'a> Walk<'k, 'a> {
                 out.extend(self.go_args(scope, &fields, &classes, after, (None, true), check)?);
             }
             Term::App(fun, args) => {
-                out.extend(self.go_app(scope, fun, args, after, check, at)?);
+                let jump = self.jump(scope, term, fun);
+                out.extend(self.go_app(scope, (fun, args), after, (check, jump), at)?);
             }
         }
         if check && scope.depth() > tail {
@@ -1902,6 +2271,15 @@ impl<'k, 'a> Walk<'k, 'a> {
             };
             let cell = PlaceValue::Cell(inner.depth());
             let cites = self.cites_of_type(&inner, &ty, Some(&cell), at)?;
+            // A parameter that lends the cell an earlier lend parameter lends
+            // is lent on from it, as a local made so is (`lang.md` 4.6,
+            // "Passing a lend on").
+            let lent_from = match self.kernel.store.term(binder.ty) {
+                Some(Term::Ref(_, lent) | Term::Mut(_, lent)) => {
+                    self.lent_through(&inner, lent, at)?
+                }
+                _ => Vec::new(),
+            };
             let local = Local {
                 ty,
                 definition: None,
@@ -1919,7 +2297,7 @@ impl<'k, 'a> Walk<'k, 'a> {
                 written: binder.written,
                 start,
                 alias: None,
-                lent_from: Vec::new(),
+                lent_from,
             };
             inner = inner.with(cx, entry);
         }
@@ -1993,12 +2371,21 @@ impl<'k, 'a> Walk<'k, 'a> {
             }
         }
         // The body of a function runs on a path of its own, and a function
-        // captures no lend, so only its own parameters are the caller's.
+        // captures no lend, so only its own parameters are the caller's. The
+        // body of the global is the function no other term is around.
+        let frame = Body {
+            tails: tail_terms(self.kernel.store, body),
+            base,
+            global: fix.is_none() && base == Lvl(0),
+            itself: fix.map(|_| Lvl(inner.depth().0.saturating_sub(1))),
+        };
         let outer = std::mem::take(&mut self.wholes);
         let outer_callers = std::mem::replace(&mut self.callers, callers);
+        let outer_body = std::mem::replace(&mut self.body, frame);
         let done = self.go(&inner, body, &Live::default(), base, check);
         self.wholes = outer;
         self.callers = outer_callers;
+        self.body = outer_body;
         done.map(|_| ())
     }
 
@@ -2042,13 +2429,32 @@ impl<'k, 'a> Walk<'k, 'a> {
 
     // ---- calls -------------------------------------------------------------------------------
 
+    /// The level the locals of the frame start at when `term`, a call of
+    /// `fun`, is a tail call that reuses the frame: in tail position of the
+    /// body of the function the walk stands in, of the global itself or of
+    /// one of its cycle, or of the local function itself (`lang.md` 5).
+    fn jump(&self, scope: &Scope, term: TermId, fun: TermId) -> Option<Lvl> {
+        if !self.body.tails.contains(&term) {
+            return None;
+        }
+        let recursive = match self.kernel.store.term(fun) {
+            Some(Term::Global(id)) => {
+                self.body.global && (id == self.kernel.global || self.cycle.contains(&id))
+            }
+            Some(Term::Var(ix)) => {
+                self.body.itself.is_some() && scope.level(ix) == self.body.itself
+            }
+            _ => false,
+        };
+        recursive.then_some(self.body.base)
+    }
+
     fn go_app(
         &mut self,
         scope: &Scope,
-        fun: TermId,
-        args: Range<TermId>,
+        (fun, args): (TermId, Range<TermId>),
         after: &Live,
-        check: bool,
+        (check, jump): (bool, Option<Lvl>),
         at: Origin,
     ) -> Result<BTreeSet<Lvl>, Refusal> {
         let store = self.kernel.store;
@@ -2074,14 +2480,17 @@ impl<'k, 'a> Walk<'k, 'a> {
             return Err(self.refuse(at, Why::Arity));
         }
         // A call of the name of an enclosing loop is the tail call that ends
-        // the turn: its arguments are the state of the next one.
+        // the turn: its arguments are the state of the next one. A tail call
+        // that reuses the frame passes no lend of a local of it either
+        // (`lang.md` 4.6, "Alive").
         let turn = match store.term(fun) {
             Some(Term::Var(ix)) => scope
                 .level(ix)
                 .and_then(|lvl| scope.loops.iter().find(|(itself, _)| *itself == lvl))
                 .map(|(_, base)| *base),
             _ => None,
-        };
+        }
+        .or(jump);
         // The head runs with the arguments made: a variable that holds a
         // function is read, a function written where it is applied is walked
         // as any function is, and a global is nothing.

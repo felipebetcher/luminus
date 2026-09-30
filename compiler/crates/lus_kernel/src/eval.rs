@@ -394,6 +394,44 @@ fn type_con_arity(kernel: &Kernel, id: TypeConId) -> Option<usize> {
     Some(params + indices)
 }
 
+/// The stuck value `value` with `rest` waiting after its spine, as `apply`,
+/// `project` and `take_apart` would leave it one by one; `None` when the
+/// value is not stuck, or is a loop with no state that a call of nothing
+/// gives back as it is.
+fn push_all(kernel: &Kernel, value: &Value, rest: &[Elim]) -> Option<Value> {
+    let grow = |spine: &Spine| {
+        let mut spine = spine.clone();
+        spine.extend(rest.iter().cloned());
+        spine
+    };
+    let kind = match value.kind() {
+        ValueKind::Var(lvl, spine) => ValueKind::Var(*lvl, grow(spine)),
+        ValueKind::Global(id, spine) => ValueKind::Global(*id, grow(spine)),
+        ValueKind::Fix(id, env, spine) => {
+            if spine.is_empty() && is_stateless_loop(kernel, *id) {
+                return None;
+            }
+            ValueKind::Fix(*id, env.clone(), grow(spine))
+        }
+        ValueKind::Decided(id, spine) => ValueKind::Decided(*id, grow(spine)),
+        ValueKind::Memory(head, spine) => ValueKind::Memory(head.clone(), grow(spine)),
+        _ => return None,
+    };
+    Some(Value::new(kind))
+}
+
+/// How many eliminations wait on the head of a stuck value.
+fn spine_len(value: &Value) -> usize {
+    match value.kind() {
+        ValueKind::Var(_, spine)
+        | ValueKind::Global(_, spine)
+        | ValueKind::Fix(_, _, spine)
+        | ValueKind::Decided(_, spine)
+        | ValueKind::Memory(_, spine) => spine.len(),
+        _ => 0,
+    }
+}
+
 /// A value with one more elimination waiting on its head, when its head is
 /// stuck; `None` when the value is not stuck.
 fn push_elim(value: &Value, elim: Elim) -> Option<Value> {
@@ -594,7 +632,12 @@ pub fn replay(
     at: Origin,
 ) -> Result<Value, Refusal> {
     let mut value = value;
-    for elim in spine {
+    for (number, elim) in spine.iter().enumerate() {
+        // On a stuck head every elimination waits in its spine, so the rest
+        // is added at once and the spine is copied once.
+        if let Some(stuck) = push_all(kernel, &value, spine.get(number..).unwrap_or(&[])) {
+            return Ok(stuck);
+        }
         value = match elim {
             Elim::App(args) => apply(kernel, &value, args.clone(), at)?,
             Elim::Proj(field) => project(kernel, &value, *field, at)?,
@@ -1208,6 +1251,12 @@ fn unfold_head(kernel: &mut Kernel, value: Value) -> Result<Value, Refusal> {
             },
             _ => return Ok(value),
         };
+        // A body that gives its own call back under one more elimination
+        // unfolds without end, and each turn copies a longer spine: the
+        // spine is held to the depth of a term.
+        if spine_len(&next) > MAX_DEPTH as usize {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
+        }
         value = next;
     }
 }
@@ -1967,6 +2016,35 @@ mod tests {
         assert_eq!(refused.map(|refusal| refusal.why), Some(Why::Limit));
         // From there on every step refuses, whoever asked for the variables.
         let refused = whnf(&mut kernel, &Value::new(ValueKind::U64(1))).err();
+        assert_eq!(refused.map(|refusal| refusal.why), Some(Why::Limit));
+    }
+
+    #[test]
+    fn a_call_that_unfolds_to_itself_under_a_longer_spine_refuses() {
+        use lus_core::check::CheckInfo;
+        use lus_core::signature::GlobalKind;
+        use lus_core::term::{Unfold, Written};
+        use lus_core::testing::Builder;
+        // `g = function (u: Nat) -> Nat { g(u).0 }`: each unfolding gives the
+        // call back with one more projection waiting on it.
+        let mut b = Builder::new();
+        let sort = b.sort();
+        let u = b.written(Written::None, "u", sort);
+        let ty = b.pi(&[u], sort);
+        let g = b.declare_global("g", ty, None, Unfold::Transparent, GlobalKind::Def);
+        let head = b.global(g);
+        let arg = b.var(0);
+        let call = b.app(head, &[arg]);
+        let body = b.proj(call, 0, "first");
+        let body = b.lam(&[u], body);
+        assert!(b.signature.set_global_body(g, body).is_ok());
+        let info = CheckInfo::default();
+        let mut kernel = Kernel::new(&b.store, &b.signature, &info);
+        let called = Value::new(ValueKind::Global(
+            g,
+            vec![Elim::App(vec![Value::new(ValueKind::U64(1))])],
+        ));
+        let refused = whnf(&mut kernel, &called).err();
         assert_eq!(refused.map(|refusal| refusal.why), Some(Why::Limit));
     }
 

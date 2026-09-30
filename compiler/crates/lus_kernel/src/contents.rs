@@ -27,17 +27,22 @@ use crate::typing::{Closedness, Context, Local, binding_scale, type_of};
 use crate::value::{Closure, Elim, Env, MemoryHead, PlaceValue, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, cells};
 
-/// Checks the content discipline in the body of the global `id`. A
+/// Checks the content discipline in the body of the global `id`, one of the
+/// globals of `cycle`, the cycle of forward declarations it is in. A
 /// definition that is erased runs nothing and changes no cell.
-pub fn check_contents(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
+pub fn check_contents(
+    kernel: &mut Kernel,
+    id: GlobalId,
+    cycle: &[GlobalId],
+) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();
-    let checked = check_body(kernel, id);
+    let checked = check_body(kernel, id, cycle);
     kernel.cache.clear();
     checked
 }
 
-fn check_body(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
+fn check_body(kernel: &mut Kernel, id: GlobalId, cycle: &[GlobalId]) -> Result<(), Refusal> {
     let Some(decl) = kernel.signature.global(id).copied() else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
@@ -50,6 +55,7 @@ fn check_body(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
     let mut walk = Walk {
         kernel,
         statements: Vec::new(),
+        cycle: cycle.to_vec(),
     };
     let at = walk.origin(body);
     let ty = eval(walk.kernel, &Env::new(), decl.ty)?;
@@ -106,6 +112,10 @@ struct Statement {
 struct Walk<'k, 'a> {
     kernel: &'k mut Kernel<'a>,
     statements: Vec<Statement>,
+    /// The globals of the cycle of forward declarations the global checked is
+    /// in: a call of one of them in tail position is a jump that reuses the
+    /// frame (`lang.md` 5).
+    cycle: Vec<GlobalId>,
 }
 
 impl Walk<'_, '_> {
@@ -1404,8 +1414,8 @@ impl Walk<'_, '_> {
     }
 
     /// A tail call reuses the frame, so it passes no `Ptr(T, stack)`: a
-    /// call of the definition itself, or of the local function at `itself`,
-    /// at the end of its body (`lang.md` 4.2, 5).
+    /// call of the definition itself or of another of its cycle, or of the
+    /// local function at `itself`, at the end of its body (`lang.md` 4.2, 5).
     fn tail_calls(&mut self, tails: &Tails, itself: Option<Lvl>) -> Result<(), Refusal> {
         let store = self.kernel.store;
         for (cx, tail) in tails {
@@ -1413,7 +1423,7 @@ impl Walk<'_, '_> {
                 continue;
             };
             let recursive = match store.term(head) {
-                Some(Term::Global(id)) => id == self.kernel.global,
+                Some(Term::Global(id)) => id == self.kernel.global || self.cycle.contains(&id),
                 Some(Term::Var(ix)) => {
                     itself.is_some() && cx.depth().0.checked_sub(ix.0 + 1) == itself.map(|l| l.0)
                 }
