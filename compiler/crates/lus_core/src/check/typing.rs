@@ -414,9 +414,15 @@ pub fn type_of_at(
             let id = cx.signature().builtins().u64_type.ok_or(CoreError::BadId)?;
             global_type(cx, id, next)
         }
+        // A string literal is a reader of static data, `Ref Const Str`
+        // (`lang.md` 2.11 and 4.6).
         Term::Str(_) => {
             let id = cx.signature().builtins().str_type.ok_or(CoreError::BadId)?;
-            global_type(cx, id, next)
+            let text = global_type(cx, id, next)?;
+            Ok(Value::Lent(
+                LendKind::Ref,
+                Rc::new((text, PlaceValue::Static)),
+            ))
         }
         // A decided hole has the type it says it proves. The goal is closed,
         // so it is read in no environment (`lang.md` 3).

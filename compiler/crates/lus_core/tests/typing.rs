@@ -637,7 +637,8 @@ fn a_literal_has_the_type_the_checker_knows_by_name() {
     let mut run = Run::of(p);
     assert_eq!(run.type_text(three), "Nat");
     assert_eq!(run.type_text(word), "u64");
-    assert_eq!(run.type_text(text), "Str");
+    // A string literal is a reader of static data (`lang.md` 2.11).
+    assert_eq!(run.type_text(text), "Ref Const Str");
 }
 
 #[test]

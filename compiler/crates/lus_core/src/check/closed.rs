@@ -594,7 +594,10 @@ impl Walk<'_> {
                 // A name bound to a value that mentions a runtime variable is
                 // one too (`lang.md` 2.7 and 2.15), and one bound to a value
                 // nothing could compute has no value the checker knows.
-                self.locals.push_defined(ty, value);
+                // A twin is keyed at its place, so a read of that place under
+                // the binding sees the content it was rebound to (`lang.md` 2.10).
+                self.locals
+                    .push_defined_twin(self.cx, ty, value, data.twin_of, next)?;
                 self.push_flags(
                     !value_info.closed() && class != Class::Zero,
                     value_info.ghostly,

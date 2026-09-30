@@ -144,10 +144,15 @@ impl Rename {
                     },
                 ))
             }
-            Value::Place(place) => {
-                let place = self.place(cx, depth, place, next)?;
-                Ok(add(cx, Term::Place(place)))
-            }
+            // A variable of type `Place` is no cell: it is renamed as the
+            // variable it is (`lang.md` 4.6).
+            Value::Place(place) => match &**place {
+                PlaceValue::Abstract(value) => self.value(cx, depth, value, next),
+                _ => {
+                    let place = self.place(cx, depth, place, next)?;
+                    Ok(add(cx, Term::Place(place)))
+                }
+            },
             // A stuck operation on a cell is rigid: it is its place, whose
             // variables are renamed like any other (`lang.md` 2.10).
             Value::Rigid(Head::Memory(stuck), spine) => {

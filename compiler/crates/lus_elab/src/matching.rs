@@ -173,6 +173,14 @@ pub(crate) fn run(
     expected: Option<&Value>,
     rest: Rest<'_, '_>,
 ) -> Elab<(TermId, Value)> {
+    // A pattern goes through a lend as a field step does (`lang.md` 2.10, "A
+    // pattern on a lend"), which is not built.
+    if let Value::Lent(..) = ctx.force(&subject.ty)? {
+        return Err(ElabError::not_built_yet(
+            ctx.loc(subject.origin),
+            "a pattern on a lend",
+        ));
+    }
     // A nested pattern is part of the one its field stands in, which was
     // looked at whole.
     if !subject.from_field {
@@ -2726,7 +2734,13 @@ fn open_fields(
             BoundAs::Variable(sym, name) => (sym, name),
             BoundAs::Nested(_) => (None, ctx.no_name()),
         };
-        let level = ctx.push_bound(sym, name, ty.clone(), Some(binder.mark_shim()));
+        // A twin field is bound as the twin of the cell of the field before
+        // it, so that a read of that cell and a fact about it see it
+        // (`lang.md` 2.10).
+        let level = match binder.twin_of {
+            Some(place) => ctx.push_twin(name, ty.clone(), None, place)?,
+            None => ctx.push_bound(sym, name, ty.clone(), Some(binder.mark_shim())),
+        };
         // A field matched with `_` or left out is still a fact a hole reads
         // (`lang.md` 3.1), named by where the pattern is.
         if let BoundAs::Variable(None, _) = &bound {
@@ -2739,7 +2753,13 @@ fn open_fields(
             });
         }
         let value = Value::var(level);
-        env = env.push(value.clone());
+        env = match binder.twin_of {
+            Some(place) => {
+                let place = lus_core::eval::place_value(ctx.cx(), &env, place, 0)?;
+                env.push_twin(value.clone(), place)
+            }
+            None => env.push(value.clone()),
+        };
         values.push(value);
         names.push(name);
         if found.is_none() {

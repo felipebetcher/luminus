@@ -154,10 +154,15 @@ pub fn quote_at(
                 },
             ))
         }
-        Value::Place(place) => {
-            let place = quote_place(cx, depth, place, mode, next)?;
-            Ok(add(cx, Term::Place(place)))
-        }
+        // A variable of type `Place` is no cell: it is written as itself
+        // (`lang.md` 4.6).
+        Value::Place(place) => match &**place {
+            PlaceValue::Abstract(value) => quote_at(cx, depth, value, mode, next),
+            _ => {
+                let place = quote_place(cx, depth, place, mode, next)?;
+                Ok(add(cx, Term::Place(place)))
+            }
+        },
     }
 }
 
@@ -212,8 +217,8 @@ pub fn quote_place(
 
 /// The parts of a place value, as a place of the store. A cell is its binder,
 /// so it is written back as that variable, whatever the binder holds. An
-/// abstract place names a variable too: one that stands for anything else
-/// has no place to be written back as, and is malformed.
+/// abstract place names a variable too: one that stands for anything else,
+/// an unknown most often, is written back as the place that term gives.
 fn quote_place_parts(
     cx: &mut Cx,
     depth: Lvl,
@@ -231,7 +236,10 @@ fn quote_place_parts(
             Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
                 Place::Abstract(level.to_index(depth).ok_or(CoreError::BadId)?)
             }
-            _ => return Err(CoreError::Malformed),
+            // A variable of type `Place` that stands for an unknown, or for
+            // a term that is not a variable, is the place that term gives:
+            // it reads the same once the unknown is solved (`lang.md` 4.6).
+            other => Place::Term(quote_at(cx, depth, other, mode, next)?),
         },
         PlaceValue::Term(value) => Place::Term(quote_at(cx, depth, value, mode, next)?),
         PlaceValue::Static => Place::Static,
@@ -334,7 +342,10 @@ fn quote_telescope(
         // A place is read under the binders before its own, as the type is,
         // and written back against the new ones.
         let twin_of = match &binder.twin {
-            Some(place) => Some(quote_place_parts(cx, level, place, mode, rec)?),
+            Some(place) => {
+                let place = cells_at_levels(&closure.env, depth, place, rec)?;
+                Some(quote_place_parts(cx, level, &place, mode, rec)?)
+            }
             None => None,
         };
         out.push(Binder {
@@ -351,6 +362,51 @@ fn quote_telescope(
     }
     let id = cx.store_mut().add_telescope(&out);
     Ok((id, fresh, level))
+}
+
+/// A place a binder of a closure's telescope names, with each cell moved from
+/// its position in the closure's environment to the level of the context it
+/// is quoted at. A cell is the position of its binder in the environment it
+/// was read in (`lang.md` 4.6): a binder of the telescope is at the level of
+/// its fresh variable, and a cell of the environment is the variable it
+/// holds, when it holds one. The closure's environment need not be as long
+/// as the context: a result type read before the locals of a body is quoted
+/// among them.
+fn cells_at_levels(
+    env: &Env,
+    depth: Lvl,
+    place: &PlaceValue,
+    rec: u32,
+) -> Result<PlaceValue, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    let base = env.len();
+    Ok(match place {
+        PlaceValue::Cell(slot) if slot.0 >= base => {
+            PlaceValue::Cell(Lvl(depth.0.saturating_add(slot.0 - base)))
+        }
+        PlaceValue::Cell(slot) => match env.at_level(*slot) {
+            Some(Value::Rigid(Head::Var(level), spine)) if spine.is_empty() && *level < depth => {
+                PlaceValue::Cell(*level)
+            }
+            _ => place.clone(),
+        },
+        PlaceValue::Val(inner) => {
+            PlaceValue::Val(std::rc::Rc::new(cells_at_levels(env, depth, inner, next)?))
+        }
+        PlaceValue::Proj(inner, field, name) => PlaceValue::Proj(
+            std::rc::Rc::new(cells_at_levels(env, depth, inner, next)?),
+            *field,
+            *name,
+        ),
+        PlaceValue::Index(inner, index) => PlaceValue::Index(
+            std::rc::Rc::new(cells_at_levels(env, depth, inner, next)?),
+            index.clone(),
+        ),
+        PlaceValue::Abstract(_) | PlaceValue::Term(_) | PlaceValue::Static => place.clone(),
+    })
 }
 
 /// A local function, built again over a fresh variable for each of its binders

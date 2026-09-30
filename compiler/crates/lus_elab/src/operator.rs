@@ -85,7 +85,9 @@ pub fn string(ctx: &mut Ctx, expr: ExprId, expected: Option<&Value>) -> Elab<(Te
     // body gives and not a stuck global.
     let named = ctx.add(Term::Global(global), origin);
     let ty = ctx.eval(named)?;
-    Ok((term, ty))
+    // A string literal is a reader of static data, `Ref Const Str`
+    // (`lang.md` 2.11 and 4.6).
+    Ok((term, crate::lends::string_type(ty)))
 }
 
 /// LUS2016: an operator in a place that no binding stands in front of.

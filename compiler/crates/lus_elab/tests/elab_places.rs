@@ -46,6 +46,9 @@ fn messages(out: &Out) -> Vec<(String, String)> {
         .collect()
 }
 
+/// What a lend is refused as where the prelude has no `Place`.
+const NO_PLACE: &str = "a lend in a library with no `Place`";
+
 /// The definitions of a dump, without the roles the header of a function
 /// writes, so that two spellings of one program compare.
 fn defined(out: &Out) -> String {
@@ -56,11 +59,12 @@ fn defined(out: &Out) -> String {
 
 #[test]
 fn a_reader_of_a_type_at_the_head_of_a_binder_is_the_lend_ref_writes() {
+    // A prelude with no `Place` has no type for the cell a lend names.
     let new = files(&[(
         "main.lus",
         "pub f = function (x: Ref Nat) -> Nat { .zero };\n",
     )]);
-    assert_eq!(owed(&new), one("LUS9001", "a lend"));
+    assert_eq!(owed(&new), one("LUS9001", NO_PLACE));
 }
 
 #[test]
@@ -69,12 +73,12 @@ fn a_writer_of_a_type_is_the_lend_mut_writes_with_its_result() {
         "main.lus",
         "pub f = function (x: Mut Nat -> Nat) -> Nat { .zero };\n",
     )]);
-    assert_eq!(owed(&new), one("LUS9001", "a lend"));
+    assert_eq!(owed(&new), one("LUS9001", NO_PLACE));
     let plain = files(&[(
         "main.lus",
         "pub f = function (x: Mut Nat) -> Nat { .zero };\n",
     )]);
-    assert_eq!(owed(&plain), one("LUS9001", "a lend"));
+    assert_eq!(owed(&plain), one("LUS9001", NO_PLACE));
 }
 
 #[test]
@@ -93,8 +97,8 @@ fn a_mark_on_a_lend_is_read_before_the_lend() {
 }
 
 #[test]
-fn a_lend_whose_operand_is_a_cell_is_not_built_yet() {
-    let cell = "a lend type that names a cell";
+fn a_lend_whose_operand_is_a_cell_needs_a_prelude_with_places() {
+    let cell = NO_PLACE;
     for binder in [
         // A value: its type is not a sort.
         "p: Pair, q: Ref p.first",
@@ -114,13 +118,13 @@ fn a_lend_whose_operand_is_a_cell_is_not_built_yet() {
 #[test]
 fn a_lend_of_a_type_a_parameter_names_is_the_lend_of_a_type() {
     let out = with_records("pub f = function (T: Type, x: Ref T) -> Nat { .zero };\n");
-    assert_eq!(owed(&out), one("LUS9001", "a lend"));
+    assert_eq!(owed(&out), one("LUS9001", NO_PLACE));
 }
 
 #[test]
-fn a_reader_of_static_data_is_not_built_yet() {
+fn a_reader_of_static_data_needs_a_prelude_with_places() {
     let out = with_records("pub f = function (x: Ref Const Nat) -> Nat { .zero };\n");
-    assert_eq!(owed(&out), one("LUS9001", "a reader of static data"));
+    assert_eq!(owed(&out), one("LUS9001", NO_PLACE));
 }
 
 // ---- Const ------------------------------------------------------------------
@@ -197,7 +201,6 @@ fn a_constant_of_a_lend_or_away_from_a_binder_is_not_built_yet() {
         "pub f = function (x: Const Ref Nat) -> Nat { .zero };\n",
         "pub f = function (x: Const Mut Nat) -> Nat { .zero };\n",
         "pub f = function (x: Const Const Nat) -> Nat { .zero };\n",
-        "pub f = function (x: Mut Const Nat) -> Nat { .zero };\n",
         "pub f = function (x: Nat) -> Nat { y: Const Nat = x; y };\n",
     ] {
         assert_eq!(

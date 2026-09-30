@@ -9,7 +9,7 @@ use lus_core::ids::Origin;
 use lus_core::ids::TermId;
 use lus_core::ids::{Class, GlobalId};
 use lus_core::nat::BigUint;
-use lus_core::term::{PiClass, SortClass, Term};
+use lus_core::term::{LendKind, PiClass, SortClass, Term};
 use lus_core::value::{Env, Head, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -306,6 +306,9 @@ pub fn check_against(
     expected: &Value,
     origin: Origin,
 ) -> Elab<TermId> {
+    // A lend type asked for whose cell is still to be found takes the cell of
+    // the lend given (`lang.md` 4.6).
+    let expected = &crate::lends::settled_expected(ctx, found, expected, origin)?;
     match crate::twins::coercion(ctx, found, expected)? {
         Coercion::Itself => {}
         Coercion::Init(elem) => {
@@ -557,15 +560,12 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
         // that type; anywhere else it stands inside a larger type, since the
         // head of a binder's type reads its own (`lang.md` 1.2 and 4.6).
         Expr::Marked { mark, inner } => marked(ctx, expr, mark, inner),
-        // The forms of lends, keys and arrays have no rule in the checker
-        // yet, so each one says which part of it is missing (`lang.md` 2.10,
-        // 2.15 and 4.6).
-        Expr::Ref(_) | Expr::Mut { .. } => {
-            Err(ElabError::not_implemented(ctx.expr_loc(expr), "a lend"))
-        }
+        // A lend of a cell, and the type of one (`lang.md` 4.6).
+        Expr::Ref(inner) => crate::lends::infer_lend(ctx, expr, LendKind::Ref, inner),
+        Expr::Mut { inner } => crate::lends::infer_lend(ctx, expr, LendKind::Mut, inner),
         Expr::Const(inner) => constant(ctx, expr, inner, None),
-        Expr::RefType(inner) => lend_type(ctx, expr, inner, false),
-        Expr::MutType { inner, .. } => lend_type(ctx, expr, inner, true),
+        Expr::RefType(inner) => crate::lends::lend_type(ctx, expr, inner, LendKind::Ref, None),
+        Expr::MutType { inner, to } => crate::lends::lend_type(ctx, expr, inner, LendKind::Mut, to),
         Expr::ConstType(_) => Err(ElabError::not_built_yet(
             ctx.expr_loc(expr),
             "`Const` as a type",
@@ -607,32 +607,6 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
             "an expression the parser could not read",
         )),
     }
-}
-
-/// `Ref e` and `Mut e`. A type as the operand is a lend on any cell of that
-/// content, and the checker has no rule for a lend yet. A cell as the operand, and a reader of static
-/// data, are not built either (`lang.md` 2.10 and 2.15).
-fn lend_type(ctx: &mut Ctx, expr: ExprId, operand: ExprId, writes: bool) -> Elab<(TermId, Value)> {
-    if !writes && let Expr::ConstType(_) = ctx.expr(operand) {
-        return Err(ElabError::not_built_yet(
-            ctx.expr_loc(expr),
-            "a reader of static data",
-        ));
-    }
-    let names_a_cell = ctx
-        .ast()
-        .is_some_and(|ast| crate::function::is_place_form(ast, operand));
-    let cell = "a lend type that names a cell";
-    if names_a_cell {
-        return Err(ElabError::not_built_yet(ctx.expr_loc(expr), cell));
-    }
-    // The operand is a type when its own type is a sort, and a cell
-    // otherwise.
-    let (_, ty) = infer(ctx, operand)?;
-    if !matches!(ctx.force(&ty)?, Value::Sort(..)) {
-        return Err(ElabError::not_built_yet(ctx.expr_loc(expr), cell));
-    }
-    Err(ElabError::not_implemented(ctx.expr_loc(expr), "a lend"))
 }
 
 /// A number, which has no type of its own: `Nat`, or the `u64` of

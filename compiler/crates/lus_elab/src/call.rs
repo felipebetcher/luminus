@@ -41,6 +41,28 @@ pub struct Binders {
 }
 
 impl Binders {
+    /// The environment under the first binders, given these values: a twin
+    /// among them is known as the content of its cell, so that a later
+    /// binder's statement about that cell reads it (`lang.md` 2.10). A value
+    /// that unification solved to a place is that place, so a lend type that
+    /// names it names the cell (`lang.md` 4.6).
+    pub fn under(&self, ctx: &Ctx, values: &[Value]) -> Elab<Env> {
+        let mut forced = Vec::with_capacity(values.len());
+        for value in values {
+            forced.push(match ctx.force(value)? {
+                place @ Value::Place(_) => place,
+                _ => value.clone(),
+            });
+        }
+        Ok(lus_core::eval::bind_telescope(
+            ctx.cx(),
+            &self.env,
+            self.telescope,
+            &forced,
+            0,
+        )?)
+    }
+
     /// The binders of a function type or of a tuple type.
     pub fn of(closure: &Closure) -> Binders {
         Binders {
@@ -417,7 +439,7 @@ pub fn match_entries(
     let mut terms: Vec<Option<TermId>> = Vec::with_capacity(list.len());
     let mut metas: Vec<Value> = Vec::with_capacity(list.len());
     for (at, binder) in list.iter().enumerate() {
-        let env = binders.env.extend(values.iter().cloned());
+        let env = binders.under(ctx, &values)?;
         let ty = ctx.eval_in(&env, binder.ty)?;
         let left_out = plan.given.get(at).copied().flatten().is_none();
         let asked = left_out
@@ -429,7 +451,15 @@ pub fn match_entries(
             true => ctx.set_position(Position::Erased),
             false => position_of(ctx, *binder, &ty)?,
         };
-        let made = ctx.fresh_meta(&ty, origin);
+        // A cell is found where the call stands, a binding among the locals
+        // it may name, and so is a lend of it (`lang.md` 4.6).
+        let names_cells =
+            crate::lends::is_place_type(ctx, &ty)? || matches!(ctx.force(&ty)?, Value::Lent(..));
+        let made = if names_cells {
+            ctx.fresh_term_meta(&ty, origin)
+        } else {
+            ctx.fresh_meta(&ty, origin)
+        };
         ctx.set_position(was);
         let (term, value) = made?;
         if asked && let Value::Flex(meta, _) = &value {
@@ -446,6 +476,9 @@ pub fn match_entries(
         between(ctx, &values)?;
     }
 
+    // What each argument given is, as it was checked: the cell an argument
+    // hands over is read off it, not off the unknown that stood for it.
+    let mut known = metas.clone();
     // Hold back an argument that would have to guess its type,
     // with the binder it goes to.
     let mut later: Vec<(usize, Written)> = Vec::new();
@@ -475,7 +508,13 @@ pub fn match_entries(
             later.push((at, written));
             continue;
         }
-        given(ctx, binders, &metas, at, written.expr, &mut terms, binder)?;
+        let value = given(ctx, binders, &metas, at, written.expr, &mut terms, binder)?;
+        if let Some(slot) = known.get_mut(at) {
+            *slot = value;
+        }
+        // The twin of the cell this argument hands over is known now, so an
+        // argument after it that states that cell's content reads it.
+        crate::twins::fill_twins(ctx, &list, &known, origin)?;
     }
 
     // Then the ones that waited, in the order they were written, against the
@@ -485,12 +524,18 @@ pub fn match_entries(
         let Some(binder) = list.get(at).copied() else {
             return Err(ElabError::Core(CoreError::BadId));
         };
-        given(ctx, binders, &metas, at, written.expr, &mut terms, binder)?;
+        let value = given(ctx, binders, &metas, at, written.expr, &mut terms, binder)?;
+        if let Some(slot) = known.get_mut(at) {
+            *slot = value;
+        }
+        // The twin of the cell this argument hands over is known now, so an
+        // argument after it that states that cell's content reads it.
+        crate::twins::fill_twins(ctx, &list, &known, origin)?;
     }
 
     // The twin of a cell the call hands over is the caller's twin of that
     // cell (`lang.md` 2.10).
-    crate::twins::fill_twins(ctx, &list, &metas, origin)?;
+    crate::twins::fill_twins(ctx, &list, &known, origin)?;
 
     // A default the call left out is put in once the other entries are
     // known, and checked against its binder's type at this call.
@@ -945,8 +990,7 @@ fn default_here(
     default: TermId,
     origin: Origin,
 ) -> Elab<Value> {
-    let before = metas.get(..at).unwrap_or_default().to_vec();
-    let env = binders.env.extend(before);
+    let env = binders.under(ctx, metas.get(..at).unwrap_or_default())?;
     let value = ctx.eval_in(&env, default)?;
     let Some(binder) = list.get(at).copied() else {
         return Err(ElabError::Core(CoreError::BadId));
@@ -997,8 +1041,8 @@ fn type_of_default(
     default: TermId,
 ) -> Elab<Option<Value>> {
     if !binders.env.is_empty() {
-        let before = metas.get(..at).unwrap_or_default().to_vec();
-        let value = ctx.eval_in(&binders.env.extend(before), default)?;
+        let env = binders.under(ctx, metas.get(..at).unwrap_or_default())?;
+        let value = ctx.eval_in(&env, default)?;
         let Ok(term) = ctx.quote(&value) else {
             return Ok(None);
         };
@@ -1252,8 +1296,7 @@ fn binder_type(
     at: usize,
     binder: Binder,
 ) -> Elab<Value> {
-    let before = metas.get(..at).unwrap_or_default().iter().cloned();
-    let env = binders.env.extend(before);
+    let env = binders.under(ctx, metas.get(..at).unwrap_or_default())?;
     ctx.eval_in(&env, binder.ty)
 }
 
@@ -1268,12 +1311,23 @@ fn given(
     arg: ExprId,
     terms: &mut [Option<TermId>],
     binder: Binder,
-) -> Elab<()> {
+) -> Elab<Value> {
     let ty = binder_type(ctx, binders, metas, at, binder)?;
     let was = position_of(ctx, binder, &ty)?;
-    let term = check(ctx, arg, &ty)?;
+    // A writer the caller holds, given bare where a lend is asked for, is
+    // lent on and stays the caller's (`lang.md` 4.6).
+    let term = match crate::lends::lent_on(ctx, arg, &ty)? {
+        Some((term, found)) => {
+            let origin = ctx.origin_of_expr(arg);
+            crate::expr::check_against(ctx, term, &found, &ty, origin)?
+        }
+        None => check(ctx, arg, &ty)?,
+    };
     let value = ctx.eval(term)?;
     ctx.set_position(was);
+    if ctx.position() == Position::Runtime {
+        crate::lends::writes_a_content(ctx, &ty, arg)?;
+    }
     if let Some(meta) = metas.get(at) {
         // The elaborator never solves a meta itself: the argument
         // and what stood for it are one equation like any other, and the ones
@@ -1284,7 +1338,7 @@ fn given(
     if let Some(slot) = terms.get_mut(at) {
         *slot = Some(term);
     }
-    Ok(())
+    Ok(value)
 }
 
 /// An erased binder takes its argument in an erased position (`lang.md` 2.3):

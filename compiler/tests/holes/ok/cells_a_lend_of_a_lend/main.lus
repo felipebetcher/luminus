@@ -1,0 +1,18 @@
+// A variable that holds a lend is a cell like any other: `ref r` lends it,
+// and `.deref` goes through each lend in turn to the cell it names
+// (lang.md 4.6). A reader parameter takes a lend of any cell whose content is
+// its type, and a reader the caller holds is passed on bare.
+
+pub Pair = type { pub Pair(first: u64, second: u64) };
+
+pub first_of = function (pair: Ref Pair) -> u64 { pair.first };
+
+pub twice = function (x: u64, pair: Pair) -> u64 {
+    r = ref x;
+    rr = ref r;
+    y = rr.deref.deref;
+    p = ref pair;
+    a = first_of(pair = p);
+    b = first_of(pair = ref pair);
+    y
+};

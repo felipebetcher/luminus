@@ -319,13 +319,62 @@ fn binders_and_result(
     let mut writes = false;
     let mut pending = None;
     let mut hidden = Vec::new();
+    let mut params: Vec<Lvl> = Vec::with_capacity(list.len());
     for binder in list {
-        let mut made = elab_binder_waiting(ctx, binder, Some(level))?;
+        // Each lend type of the parameter whose operand is a type is a cell
+        // of its own, a hidden `Place` binder in front of the parameter that
+        // the call finds by unification (`lang.md` 4.6).
+        let lends = crate::lends::type_operands(ctx, binder.ty)?;
+        for lend in &lends {
+            let place_ty = crate::lends::place_type(ctx)?;
+            let term = ctx.quote(&place_ty)?;
+            let at = ctx.push_bound(
+                None,
+                crate::twins::HIDDEN,
+                place_ty.clone(),
+                Some(Mark::Erased),
+            );
+            ctx.set_operator(*lend, at);
+            hidden.push(binders.len());
+            locals.push(SignatureLocal {
+                sym: None,
+                name: crate::twins::HIDDEN,
+                ty: place_ty.clone(),
+                mark: Mark::Erased,
+                twin_of: None,
+                stated: None,
+            });
+            binders.push(Binder {
+                name: crate::twins::HIDDEN,
+                ty: term,
+                written: Written::Ghost,
+                implicit: true,
+                role: Role::Implicit,
+                key: false,
+                default: None,
+                twin_of: None,
+            });
+            entries.push(Entry {
+                class: lus_core::class::Class4::Zero,
+                default_at: None,
+                ty: place_ty,
+            });
+        }
+        let made = elab_binder_waiting(ctx, binder, Some(level));
+        if !lends.is_empty() {
+            let mut table = ctx.swap_operators(std::collections::BTreeMap::new());
+            for lend in &lends {
+                table.remove(lend);
+            }
+            ctx.swap_operators(table);
+        }
+        let mut made = made?;
         pending = pending.or(made.pending.take());
         writes = writes || made.writes;
         let name = made.binder.name;
         let mark = made.mark();
         let param = ctx.push_bound(Some(binder.name.sym), name, made.value.clone(), Some(mark));
+        params.push(param);
         let depths = crate::twins::stated_depths(ctx, binder.name.sym, list);
         let stated: std::rc::Rc<[u32]> = std::rc::Rc::from(depths);
         ctx.set_stated(param, stated.clone());
@@ -360,7 +409,18 @@ fn binders_and_result(
             });
         }
     }
+    // What a writer leaves in its cell is not built: a writer that changes
+    // the type of its cell, and a result that states what a writer's cell
+    // is left with, wait for it (`lang.md` 2.3, 4.6).
+    crate::lends::no_exit_content(ctx, list, &params, written_result)?;
     let of_result = ctx.fresh_level();
+    // A result names the cell it lends: nothing of it is read off a body
+    // (`lang.md` 4.6).
+    if let Some(written) = written_result
+        && let Some(lend) = crate::lends::type_operands(ctx, written)?.first()
+    {
+        return Err(crate::lends::names_no_cell(ctx, *lend));
+    }
     let result = match written_result {
         // `Const U` at the head of a result says the function runs in the
         // checker; the type of what it gives is `U` (`lang.md` 2.15).

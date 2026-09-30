@@ -14,7 +14,7 @@
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
 use lus_core::ids::{Lvl, Name, Origin, PlaceId, TermId};
-use lus_core::term::{Place, Term};
+use lus_core::term::{LendKind, Place, Term};
 use lus_core::value::{Args, Elim, Head, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -142,6 +142,9 @@ pub struct CellPath {
     pub ty: Value,
     /// Where the path is written.
     pub origin: Origin,
+    /// The name of the reader the path goes through, when it goes through
+    /// one: its cell is read and never written (`lang.md` 4.6).
+    pub reader: Option<String>,
 }
 
 /// What a type is to a step of a path.
@@ -150,8 +153,8 @@ enum Holder {
     Pointer(Value),
     /// `Array(T, n)`, `n` cells of `T`.
     Array(Value, Value),
-    /// A lend, `Ref` or `Mut`.
-    Lend,
+    /// A lend, `Ref` or `Mut`, of a cell that holds a `T`.
+    Lend(LendKind, Value),
     /// Anything else.
     Other,
 }
@@ -161,7 +164,7 @@ fn holder(ctx: &mut Ctx, ty: &Value) -> Elab<Holder> {
     let ptr = ctx.cx().signature().builtins().ptr;
     Ok(match ctx.force(ty)? {
         Value::Array(parts) => Holder::Array(parts.0.clone(), parts.1.clone()),
-        Value::Lent(..) => Holder::Lend,
+        Value::Lent(kind, parts) => Holder::Lend(kind, parts.0.clone()),
         Value::Rigid(Head::Global(id), spine) if Some(id) == ptr => match spine.as_slice() {
             [Elim::App(args)] => match args.first() {
                 Some(pointee) => Holder::Pointer(pointee.clone()),
@@ -230,6 +233,7 @@ fn resolve_at(ctx: &mut Ctx, expr: ExprId, depth: u32) -> Elab<Option<CellPath>>
                 path: PlacePath::of(local.level),
                 ty: local.ty.clone(),
                 origin,
+                reader: None,
             }))
         }
         Expr::Path { base, field } => {
@@ -237,7 +241,7 @@ fn resolve_at(ctx: &mut Ctx, expr: ExprId, depth: u32) -> Elab<Option<CellPath>>
             // the pointer by itself (`lang.md` 2.10).
             if let Expr::Deref(inner) = ctx.expr(base)
                 && let Some(found) = resolve_at(ctx, inner, next)?
-                && let Holder::Pointer(_) = holder(ctx, &found.ty)?
+                && let Holder::Pointer(_) | Holder::Lend(..) = holder(ctx, &found.ty)?
             {
                 return Err(deref_before_a_step(ctx, inner, base, field.sym));
             }
@@ -251,6 +255,7 @@ fn resolve_at(ctx: &mut Ctx, expr: ExprId, depth: u32) -> Elab<Option<CellPath>>
                 path: found.path.with(Step::Proj(chosen.number, chosen.name)),
                 ty: chosen.ty,
                 origin,
+                reader: found.reader,
             }))
         }
         Expr::Index { base, index } => {
@@ -269,6 +274,7 @@ fn resolve_at(ctx: &mut Ctx, expr: ExprId, depth: u32) -> Elab<Option<CellPath>>
                 path: found.path.with(Step::Index(index_value, number)),
                 ty: elem,
                 origin,
+                reader: found.reader,
             }))
         }
         Expr::Deref(base) => {
@@ -280,8 +286,17 @@ fn resolve_at(ctx: &mut Ctx, expr: ExprId, depth: u32) -> Elab<Option<CellPath>>
                     path: found.path.with(Step::Val),
                     ty: pointee,
                     origin,
+                    reader: found.reader,
                 })),
-                Holder::Lend => Err(lend_not_built(ctx, expr)),
+                // The cell a lend points to is the place its type names; the
+                // step is written as `Val` of the lend's own cell, and the
+                // core reads it through the lend (`lang.md` 4.6).
+                Holder::Lend(kind, content) => Ok(Some(CellPath {
+                    reader: reader_of(ctx, kind, base, found.reader),
+                    path: found.path.with(Step::Val),
+                    ty: content,
+                    origin,
+                })),
                 _ => Err(points_to_nothing(ctx, base, expr, &found.ty)),
             }
         }
@@ -299,9 +314,17 @@ fn through(ctx: &mut Ctx, mut found: CellPath, at: ExprId) -> Elab<CellPath> {
                     path: found.path.with(Step::Val),
                     ty: pointee,
                     origin: found.origin,
+                    reader: found.reader,
                 };
             }
-            Holder::Lend => return Err(lend_not_built(ctx, at)),
+            Holder::Lend(kind, content) => {
+                found = CellPath {
+                    reader: reader_of(ctx, kind, at, found.reader),
+                    path: found.path.with(Step::Val),
+                    ty: content,
+                    origin: found.origin,
+                };
+            }
             _ => return Ok(found),
         }
     }
@@ -650,9 +673,27 @@ fn indices(ast: &Ast, expr: ExprId, found: &mut Vec<ExprId>) {
     }
 }
 
-/// LUS9001: a step through a lend.
-fn lend_not_built(ctx: &Ctx, at: ExprId) -> ElabError {
-    ElabError::not_built_yet(ctx.expr_loc(at), "a lend")
+/// The reader a step goes through, when it goes through one: the first
+/// one met stays, so that the error of a write names it.
+fn reader_of(ctx: &Ctx, kind: LendKind, at: ExprId, before: Option<String>) -> Option<String> {
+    match (before, kind) {
+        (Some(found), _) => Some(found),
+        (None, LendKind::Ref) => Some(root_text(ctx, at)),
+        (None, LendKind::Mut) => None,
+    }
+}
+
+/// The text of the variable a path starts at.
+fn root_text(ctx: &Ctx, expr: ExprId) -> String {
+    let mut at = expr;
+    for _ in 0..MAX_PATH {
+        match ctx.expr(at) {
+            Expr::Name(name) => return ctx.text(name.sym).to_string(),
+            Expr::Path { base, .. } | Expr::Deref(base) | Expr::Index { base, .. } => at = base,
+            _ => break,
+        }
+    }
+    text_of(ctx, expr)
 }
 
 /// The span of the word `deref` of `base.deref`.
@@ -1068,7 +1109,7 @@ fn parent_type(ctx: &mut Ctx, path: &PlacePath) -> Elab<Value> {
     for step in &path.steps {
         ty = match step {
             Step::Val => match holder(ctx, &ty)? {
-                Holder::Pointer(pointee) => pointee,
+                Holder::Pointer(pointee) | Holder::Lend(_, pointee) => pointee,
                 _ => return Err(ElabError::Core(CoreError::Malformed)),
             },
             Step::Index(..) => match holder(ctx, &ty)? {

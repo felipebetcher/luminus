@@ -31,6 +31,7 @@ pub mod hypotheses;
 pub mod inductive;
 pub mod items;
 pub mod lambda;
+pub mod lends;
 pub mod lookup;
 pub mod loops;
 pub mod matching;

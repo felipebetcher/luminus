@@ -342,8 +342,13 @@ fn type_of_term(
             Some(machine) => Ok(Value::new(ValueKind::Global(machine, Vec::new()))),
             None => Err(kernel.refuse(at, Why::Malformed)),
         },
+        // A string literal is a reader of static data, `Ref Const Str`
+        // (`lang.md` 2.11 and 4.6).
         Term::Str(_) => match kernel.signature.builtins().str_type {
-            Some(text) => Ok(Value::new(ValueKind::Global(text, Vec::new()))),
+            Some(text) => Ok(Value::new(ValueKind::Ref(
+                Value::new(ValueKind::Global(text, Vec::new())),
+                PlaceValue::Static,
+            ))),
             None => Err(kernel.refuse(at, Why::Malformed)),
         },
         Term::Decided(id) => decided_type(kernel, id, at),

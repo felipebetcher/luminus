@@ -23,10 +23,11 @@ fn one(code: &str, by: &str) -> Vec<(String, String)> {
 }
 
 #[test]
-fn a_lend_is_not_elaborated_yet() {
+fn a_lend_is_no_value_of_its_content() {
+    // `ref x` is a reader of the cell of `x`, never a `Nat` (`lang.md` 4.6).
     assert_eq!(
         owed("pub f = function (x: Nat) -> Nat { ref x };\n"),
-        one("LUS9001", "a lend")
+        one("LUS2001", "")
     );
 }
 
@@ -34,11 +35,11 @@ fn a_lend_is_not_elaborated_yet() {
 fn a_lend_type_of_a_type_is_the_lend_a_parameter_takes() {
     assert_eq!(
         owed("pub f = function (x: Ref Nat) -> Nat { .zero };\n"),
-        one("LUS9001", "a lend")
+        one("LUS9001", "a lend in a library with no `Place`")
     );
     assert_eq!(
         owed("pub f = function (x: Mut Nat -> Nat) -> Nat { .zero };\n"),
-        one("LUS9001", "a lend")
+        one("LUS9001", "a lend in a library with no `Place`")
     );
 }
 
@@ -256,8 +257,8 @@ fn star_on_a_type_that_is_not_type_is_a_prefix_that_does_not_fit() {
 
 #[test]
 fn a_not_implemented_error_says_what_it_is_once() {
-    let out = main("pub f = function (x: Nat) -> Nat { ref x };\n");
-    assert_eq!(out.messages(), vec!["a lend"]);
+    let out = main("pub f = function (x: Ref Nat) -> Nat { .zero };\n");
+    assert_eq!(out.messages(), vec!["a lend in a library with no `Place`"]);
 }
 
 /// The errors of a run whose prelude declares `Unit` as a `type`, so that a

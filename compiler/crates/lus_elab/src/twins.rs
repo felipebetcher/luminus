@@ -301,6 +301,9 @@ pub fn array_content(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Value>> {
 /// pointee but the one of `Ptr(T, static)`, whose content is never known
 /// (`lang.md` 2.10).
 pub fn pointee_twin(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Twinned>> {
+    if let Value::Lent(_, parts) = ctx.force(ty)? {
+        return crate::lends::lent_twin(ctx, &parts.0, &parts.1);
+    }
     let Some(args) = crate::places::ptr_args(ctx, ty)? else {
         return Ok(None);
     };
@@ -474,6 +477,33 @@ pub fn parameter_twins(ctx: &mut Ctx, ty: &Value, stated: &[u32]) -> Elab<Vec<Hi
     });
     deeper_twins(ctx, &twinned, place, stated, &mut made)?;
     Ok(made)
+}
+
+/// The hidden twin that follows a `Ptr` field of a tuple type or of a
+/// constructor, pushed, when a later field states the content of its
+/// pointee (`lang.md` 2.10). It has no value of its own: the value that
+/// fills the field gives it, and a pattern binds it with the field. The
+/// field is the last local of the context.
+pub fn field_twin(ctx: &mut Ctx, ty: &Value, stated: &[u32]) -> Elab<Option<Hidden>> {
+    let builtins = ctx.cx().signature().builtins();
+    if builtins.content.is_none() || builtins.list.is_none() {
+        return Ok(None);
+    }
+    if !stated.contains(&1) && !stated.contains(&EVERY_DEPTH) {
+        return Ok(None);
+    }
+    let Some(twinned) = pointee_twin(ctx, ty)? else {
+        return Ok(None);
+    };
+    let cell = ctx.cx_mut().store_mut().add_place(Place::Cell(Ix(0)));
+    let place = Place::Val(cell);
+    let twin_ty = twinned.twin_type(ctx)?;
+    let twin_term = ctx.quote(&twin_ty)?;
+    ctx.push_twin(HIDDEN, twin_ty.clone(), None, place)?;
+    Ok(Some(Hidden {
+        binder: hidden_binder(twin_term, Some(place)),
+        ty: twin_ty,
+    }))
 }
 
 /// The twins of the cells a pointee points to in turn, one per depth a fact
@@ -883,9 +913,9 @@ pub fn fill_twins(ctx: &mut Ctx, list: &[Binder], metas: &[Value], origin: Origi
         let Some(meta) = metas.get(at) else {
             continue;
         };
-        if !matches!(ctx.force(meta)?, Value::Flex(..)) {
-            continue;
-        }
+        // A twin another argument fixed already is still the caller's: a
+        // fact about another cell given by name first does not make it one
+        // (`lang.md` 2.10).
         // The twin of a pointee at some depth under a parameter: `.deref`
         // taken that many times.
         let mut through = 0u32;
@@ -912,14 +942,7 @@ pub fn fill_twins(ctx: &mut Ctx, list: &[Binder], metas: &[Value], origin: Origi
         let Some(arg) = metas.get(owner).cloned() else {
             continue;
         };
-        let Some(level) = variable_of(ctx, &arg)? else {
-            continue;
-        };
-        let mut path = PlacePath::of(level);
-        for _ in 0..through {
-            path = path.with(Step::Val);
-        }
-        let Some(twin) = twin_now(ctx, &path) else {
+        let Some(twin) = caller_content(ctx, &arg, through)? else {
             continue;
         };
         ctx.unify(origin, meta, &twin)?;
@@ -935,14 +958,63 @@ pub fn fill_twins(ctx: &mut Ctx, list: &[Binder], metas: &[Value], origin: Origi
         let Some((inside, hypothesis)) = full_of(ctx, &twin, init_id)? else {
             continue;
         };
-        ctx.unify(origin, &vals, &inside)?;
+        if matches!(ctx.force(&vals)?, Value::Flex(..)) {
+            ctx.unify(origin, &vals, &inside)?;
+        }
         // The caller's own hypothesis that the twin is full proves the
-        // callee's.
-        if let (Some(level), Some(proof)) = (hypothesis, metas.get(at.saturating_add(2))) {
+        // callee's, unless another argument gave that proof already.
+        if let (Some(level), Some(proof)) = (hypothesis, metas.get(at.saturating_add(2)))
+            && matches!(ctx.force(proof)?, Value::Flex(..))
+        {
             ctx.unify(origin, proof, &Value::var(level))?;
         }
     }
     Ok(())
+}
+
+/// What the cell an argument hands over holds in the caller, `through`
+/// steps of `.deref` under it: the twin the caller has of that cell. An
+/// argument that is a variable is its own cell; one that is a lend is the
+/// cell it lends, and a local lent that has no twin holds its own value,
+/// full (`lang.md` 2.10 and 4.6).
+fn caller_content(ctx: &mut Ctx, arg: &Value, through: u32) -> Elab<Option<Value>> {
+    use lus_core::value::MemoryHead;
+    let (mut place, lent) = match ctx.force(arg)? {
+        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
+            (PlaceValue::Cell(level), false)
+        }
+        Value::Rigid(Head::Memory(operation), spine) if spine.is_empty() => match &*operation {
+            MemoryHead::Lend(_, place) => (place.clone(), true),
+            _ => return Ok(None),
+        },
+        _ => return Ok(None),
+    };
+    // A lend is the cell it lends already: the first `.deref` is that cell.
+    let steps = if lent {
+        through.saturating_sub(1)
+    } else {
+        through
+    };
+    for _ in 0..steps {
+        place = PlaceValue::Val(Rc::new(place));
+    }
+    if let Some(twin) = ctx.env().twin(&place) {
+        return Ok(Some(twin.clone()));
+    }
+    // A variable that holds a lend is read through to the cell it lends,
+    // the one its type names (`lang.md` 4.6).
+    let place = crate::lends::through_lends(ctx, &place)?;
+    if let Some(twin) = ctx.env().twin(&place) {
+        return Ok(Some(twin.clone()));
+    }
+    if let PlaceValue::Cell(level) = place
+        && let Some(local) = ctx.locals().iter().find(|local| local.level == level)
+        && local.kind.binds()
+    {
+        let ty = local.ty.clone();
+        return Ok(Some(init(ctx, ty, Value::var(level))?));
+    }
+    Ok(None)
 }
 
 /// The value a twin is full of: `v` of `.Init(v)`, or, for a twin that is a
@@ -975,7 +1047,9 @@ fn full_of(
         .locals()
         .iter()
         .rev()
-        .filter(|local| local.kind.binds())
+        // A binding of a hypothesis is a name for another one, which a
+        // solution cannot name: the hypothesis itself is taken.
+        .filter(|local| matches!(local.kind, crate::ctx::LocalKind::Bound))
         .map(|local| (local.level, local.ty.clone()))
         .collect();
     for (at, ty) in types {
