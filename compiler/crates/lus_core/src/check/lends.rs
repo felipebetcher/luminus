@@ -29,6 +29,7 @@ use super::typing::{
     type_of_at,
 };
 use super::{CheckCode, CheckError, Datum};
+use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, eval_at, force_at, force_at_with, open_telescope, place_value};
 use crate::ids::{Class, Ix, Lvl, Name, Origin, PlaceId, TermId};
@@ -56,6 +57,10 @@ const INLINE: &str = "a field may lend a cell an earlier field holds only behind
 /// body").
 const CALLERS: &str = "the cell of a `Mut` parameter is the caller's: it is not freed or stored";
 
+/// How many times one type former is opened inside itself at new arguments
+/// before its arguments are read as a stuck type's.
+const NEW_ARGUMENTS: usize = 4;
+
 /// Checks the lends of the body of one definition, under no binder. The
 /// errors come in the order of the walk. Every body is walked: a call that
 /// consumes a `Ptr` frees a cell as much as a write does.
@@ -70,7 +75,9 @@ pub fn check_body(
         locals: Locals::new(),
         names: Vec::new(),
         aliases: BTreeMap::new(),
+        lent_on: BTreeMap::new(),
         rest: Vec::new(),
+        temps: Vec::new(),
         frames: vec![Frame {
             start: 0,
             self_level: None,
@@ -82,6 +89,7 @@ pub fn check_body(
         records: Vec::new(),
         fresh_types: BTreeMap::new(),
         opened: Vec::new(),
+        fixes: Vec::new(),
         inline: false,
         errors: Vec::new(),
         standing: Origin::CHECKER,
@@ -201,6 +209,24 @@ struct Later {
     floor: u32,
 }
 
+/// What a run of terms evaluated in order makes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Made {
+    /// A call: the terms are its arguments.
+    Call,
+    /// A tuple or an array: the terms are its fields.
+    Value,
+}
+
+/// The value of an argument or a field already evaluated, alive until the
+/// call or the value is made, and what its type cites.
+#[derive(Clone, Debug)]
+struct Temp {
+    cited: Vec<Cited>,
+    made: Made,
+    origin: Origin,
+}
+
 /// A record whose field types are being read: the levels from `base` stand
 /// for the parameters of its type, then for its fields, and `at` is its
 /// cell when it is known.
@@ -232,8 +258,16 @@ struct Walk<'a> {
     names: Vec<Name>,
     /// A field a branch binds from a path is that path's field.
     aliases: BTreeMap<u32, Cell>,
+    /// The lend variables a local bound to a lend was lent on through, by
+    /// its level. They are kept from the lend as written, since its type,
+    /// once evaluated, may name the cell past them (`lang.md` 4.6, "Passing
+    /// a lend on").
+    lent_on: BTreeMap<u32, Vec<Lvl>>,
     /// The rest of the path, innermost last.
     rest: Vec<Later>,
+    /// The arguments and fields evaluated whose call or value is not made
+    /// yet, innermost last.
+    temps: Vec<Temp>,
     /// The parameters of the functions the walk stands in, by level.
     params: Vec<Lvl>,
     /// The bodies the walk stands in, innermost last.
@@ -248,9 +282,11 @@ struct Walk<'a> {
     records: Vec<Record>,
     /// The type of each variable that stands for a field of a record.
     fresh_types: BTreeMap<u32, Value>,
-    /// The type formers whose fields are being read, so that a recursive
-    /// type is read once.
-    opened: Vec<crate::ids::TypeConId>,
+    /// The type formers whose fields are being read, with their arguments,
+    /// so that a type that holds itself is read once.
+    opened: Vec<(crate::ids::TypeConId, Vec<Value>)>,
+    /// The local recursive functions whose bodies are being read.
+    fixes: Vec<crate::ids::FixId>,
     /// Whether a field read since the last reset lends a cell an earlier
     /// field holds inline.
     inline: bool,
@@ -299,6 +335,7 @@ impl Walk<'_> {
         self.names.truncate(len);
         let floor = u32::try_from(len).unwrap_or(u32::MAX);
         self.aliases.retain(|level, _| *level < floor);
+        self.lent_on.retain(|level, _| *level < floor);
         self.params.retain(|level| level.0 < floor);
     }
 
@@ -340,13 +377,14 @@ impl Walk<'_> {
             Term::App(fun, args) => return self.app(term, fun, args, tail, rec),
             Term::Tuple(_, fields) | Term::List(_, fields) => {
                 let fields = self.cx.store().terms(fields).to_vec();
-                self.in_order(&fields, rec)?;
+                self.in_order(&fields, Made::Value, rec)?;
             }
             Term::Repeat(_, item, _) | Term::Const(_, item) => self.term(item, false, rec)?,
             Term::Let(id) => return self.binding(id, tail, rec),
             Term::Match(id) => return self.match_on(id, tail, rec),
             Term::Lam(telescope, body) => {
                 let saved = std::mem::take(&mut self.rest);
+                let temps = std::mem::take(&mut self.temps);
                 let here = self.locals.len();
                 self.open(telescope, rec)?;
                 self.frames.push(Frame {
@@ -358,6 +396,7 @@ impl Walk<'_> {
                 self.frames.pop();
                 self.shrink(here);
                 self.rest = saved;
+                self.temps = temps;
                 walked?;
                 return Ok(());
             }
@@ -374,10 +413,12 @@ impl Walk<'_> {
     }
 
     /// Walks terms that run one after the other: while one runs, the ones
-    /// after it are on the rest of the path.
-    fn in_order(&mut self, terms: &[TermId], rec: u32) -> Result<(), CoreError> {
+    /// after it are on the rest of the path, and the ones before it are
+    /// temporaries alive until the call or the value is made (`lang.md` 4.6).
+    fn in_order(&mut self, terms: &[TermId], made: Made, rec: u32) -> Result<(), CoreError> {
         let depth = self.depth();
         let mark = self.rest.len();
+        let held = self.temps.len();
         for later in terms.iter().rev() {
             self.rest.push(Later {
                 term: *later,
@@ -385,11 +426,37 @@ impl Walk<'_> {
                 floor: depth,
             });
         }
+        let mut walked = Ok(());
         for term in terms {
             self.rest.pop();
-            self.term(*term, false, rec)?;
+            walked = self
+                .term(*term, false, rec)
+                .and_then(|()| self.hold(*term, made, rec));
+            if walked.is_err() {
+                break;
+            }
         }
         self.rest.truncate(mark);
+        self.temps.truncate(held);
+        walked
+    }
+
+    /// Keeps the value of a term just evaluated as a temporary, when its
+    /// type cites a cell.
+    fn hold(&mut self, term: TermId, made: Made, rec: u32) -> Result<(), CoreError> {
+        let ty = type_of_at(self.cx, self.levels, &mut self.locals, term, rec)?;
+        if class_at(self.cx, &self.locals, Written::None, &ty)? == Class::Zero {
+            return Ok(());
+        }
+        let cited = self.cites(&ty, None, rec)?;
+        if !cited.is_empty() {
+            let origin = self.origin_of(term);
+            self.temps.push(Temp {
+                cited,
+                made,
+                origin,
+            });
+        }
         Ok(())
     }
 
@@ -420,12 +487,24 @@ impl Walk<'_> {
         let Some(ty) = self.locals.ty(level).cloned() else {
             return Ok(());
         };
-        self.inline = false;
         let at = self.local_cell(level);
-        self.cites(&ty, Some(&at), rec)?;
+        self.lends_into_itself(&ty, &at, origin, rec)
+    }
+
+    /// LUS4013 when a value of type `ty` stands at `at`, no cell of the
+    /// heap, and a field of it lends a cell an earlier field holds inline.
+    fn lends_into_itself(
+        &mut self,
+        ty: &Value,
+        at: &Cell,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        self.inline = false;
+        self.cites(ty, Some(at), rec)?;
         if std::mem::take(&mut self.inline) {
             let error = CheckError::new(origin, CheckCode::LeavesItsFrame)
-                .with("cell", self.cell_datum(&at))
+                .with("cell", self.cell_datum(at))
                 .with("lent into", Datum::Text("a field of the same record"))
                 .note(INLINE);
             self.errors.push(error);
@@ -450,11 +529,27 @@ impl Walk<'_> {
             walked?;
         }
         let value = eval_at(self.cx, &env, data.value, rec)?;
+        let through = match self.cx.store().term(data.value) {
+            Some(Term::Lend(_, place)) if class != Class::Zero => {
+                let mut through: Vec<Lvl> = Vec::new();
+                for cell in self.place_cells(place, rec)? {
+                    through.extend(cell.through);
+                }
+                through
+            }
+            _ => Vec::new(),
+        };
         let here = self.locals.len();
         self.locals
             .push_defined_twin(self.cx, ty, value, data.twin_of, rec)?;
         self.names.push(data.name);
-        if class != Class::Zero {
+        if !through.is_empty() {
+            let level = self.depth().saturating_sub(1);
+            self.lent_on.insert(level, through);
+        }
+        // A read has been checked where it reads, whole, out of its cell.
+        let read = matches!(self.cx.store().term(data.value), Some(Term::Read(_)));
+        if class != Class::Zero && !read {
             let level = Lvl(self.depth().saturating_sub(1));
             let origin = self.origin_of(data.value);
             self.inside_itself(level, origin, rec)?;
@@ -511,7 +606,7 @@ impl Walk<'_> {
             let here = self.locals.len();
             let entered =
                 enter_branch_at(self.cx, self.levels, &mut self.locals, data, branch, rec)?;
-            let names = self.cx.store().names(branch.names).to_vec();
+            let names = self.branch_names(branch);
             let mut at = 0usize;
             while self.names.len() < self.locals.len() {
                 let name = names.get(at).copied().unwrap_or(Name(0));
@@ -552,7 +647,7 @@ impl Walk<'_> {
         let origin = self.origin_of(term);
         match head {
             Term::Lam(telescope, body) => {
-                self.in_order(&args, rec)?;
+                self.in_order(&args, Made::Call, rec)?;
                 let env = self.locals.env().clone();
                 let binders = self
                     .cx
@@ -588,7 +683,7 @@ impl Walk<'_> {
             Term::Fix(id) => {
                 let data = self.cx.store().fix_data(id).ok_or(CoreError::BadId)?;
                 if data.kind == FixKind::Loop {
-                    self.in_order(&args, rec)?;
+                    self.in_order(&args, Made::Call, rec)?;
                     return self.fix(&data, tail, term, rec);
                 }
             }
@@ -596,7 +691,7 @@ impl Walk<'_> {
         }
         // The runtime arguments, in order; an erased one runs nothing.
         let runtime = self.runtime_args(fun, &args, rec)?;
-        self.in_order(&runtime, rec)?;
+        self.in_order(&runtime, Made::Call, rec)?;
         self.one_call(&runtime, rec)?;
         let frame = self.frame();
         let calls_itself = match head {
@@ -662,7 +757,10 @@ impl Walk<'_> {
         let saved = if inline {
             None
         } else {
-            Some(std::mem::take(&mut self.rest))
+            Some((
+                std::mem::take(&mut self.rest),
+                std::mem::take(&mut self.temps),
+            ))
         };
         let here = self.locals.len();
         let env = self.locals.env().clone();
@@ -697,8 +795,9 @@ impl Walk<'_> {
         }
         self.frames.pop();
         self.shrink(here);
-        if let Some(saved) = saved {
-            self.rest = saved;
+        if let Some((rest, temps)) = saved {
+            self.rest = rest;
+            self.temps = temps;
         }
         walked?;
         if inline && tail {
@@ -813,7 +912,12 @@ impl Walk<'_> {
                     LendKind::Mut => None,
                 };
                 for cell in &outer {
-                    through.extend(cell.holders());
+                    for holder in cell.holders() {
+                        through.push(holder);
+                        if let Some(before) = self.lent_on.get(&holder.0) {
+                            through.extend(before.iter().copied());
+                        }
+                    }
                 }
                 for cell in &mut cells {
                     cell.via_reader = cell.via_reader.or(before).or(reader);
@@ -926,19 +1030,17 @@ impl Walk<'_> {
     }
 
     /// The cells a place given by a term names: the place it evaluates to, or
-    /// every place a stuck `match` of places may give.
+    /// every place a stuck `match` of places may give, read by its branches
+    /// without unfolding, as a stuck type is: a function of places that
+    /// recurses on a variable would unfold without end.
     fn term_place(&mut self, value: &Value, rec: u32) -> Result<Vec<Cell>, CoreError> {
         match force_at(self.cx, value.clone(), rec)? {
             Value::Place(inner) => self.value_cells(&inner, rec),
-            Value::Rigid(_, spine) => {
-                let Some(Elim::Match(id, env)) = spine.last().cloned() else {
-                    return Ok(Vec::new());
-                };
-                let mut cells = Vec::new();
-                for branch in self.branch_values(id, &env, rec)? {
-                    cells.extend(self.term_place(&branch, rec.saturating_add(1))?);
-                }
-                Ok(cells)
+            stuck @ Value::Rigid(_, _) if is_stuck(&stuck) => {
+                let mut out = Vec::new();
+                let mut seen = Vec::new();
+                self.stuck_cites(&stuck, &mut out, &mut seen, rec)?;
+                Ok(out.into_iter().map(|one| one.cell).collect())
             }
             _ => Ok(Vec::new()),
         }
@@ -985,6 +1087,24 @@ impl Walk<'_> {
             values.push(value);
         }
         Ok(values)
+    }
+
+    /// The names of the binders a branch brings in scope: the names its
+    /// pattern gives, and past them the declared names of the constructor's
+    /// fields, then the hypotheses.
+    fn branch_names(&self, branch: crate::term::BranchData) -> Vec<Name> {
+        let store = self.cx.store();
+        let mut names = store.names(branch.names).to_vec();
+        if let Some(ctor) = branch.ctor
+            && let Some(decl) = self.cx.signature().ctor(ctor)
+            && let Some(fields) = store.telescope(decl.fields)
+        {
+            names.extend(fields.iter().skip(names.len()).map(|field| field.name));
+        }
+        if let Some(hypotheses) = store.telescope(branch.hypotheses) {
+            names.extend(hypotheses.iter().map(|binder| binder.name));
+        }
+        names
     }
 
     /// How many binders stand over the body of a branch: its fields and its
@@ -1050,8 +1170,15 @@ impl Walk<'_> {
                 self.stuck_cites(&stuck, out, seen, next)?;
             }
             Value::Rigid(head, spine) => {
-                if let Head::Var(level) = head {
-                    self.var_cites(level, out, seen, next)?;
+                match &head {
+                    Head::Var(level) => self.var_cites(*level, out, seen, next)?,
+                    // A local function that never unfolds is read as a
+                    // stuck one is.
+                    Head::Fix(id, env) => {
+                        self.env_cites(env, out, seen, next)?;
+                        self.fix_cites(*id, env, out, seen, next)?;
+                    }
+                    _ => {}
                 }
                 let is_ptr = matches!(head, Head::Global(id) if Some(id) == ptr);
                 // What a pointer points to stands in the cell behind it.
@@ -1152,14 +1279,30 @@ impl Walk<'_> {
         seen: &mut Vec<Lvl>,
         rec: u32,
     ) -> Result<(), CoreError> {
-        if self.opened.contains(&id) {
-            return Ok(());
-        }
         let Some(decl) = self.cx.signature().type_con(id).cloned() else {
             return Err(CoreError::BadId);
         };
         let count = self.cx.store().telescope_len(decl.params) as usize;
-        let params: Vec<Value> = args.iter().take(count).cloned().collect();
+        let mut params: Vec<Value> = Vec::with_capacity(count);
+        for arg in args.iter().take(count) {
+            params.push(force_at(self.cx, arg.clone(), rec)?);
+        }
+        // A type met again with the same arguments is the type that holds
+        // itself: it cites what its first opening cites. Met with other
+        // arguments, it is another type, and its fields are read again.
+        if self.opened_before(id, &params, rec)? {
+            return Ok(());
+        }
+        // A type that holds itself at ever new arguments would be opened
+        // without end: past a few openings, it cites every place its
+        // arguments name, as a writer, as a stuck type does.
+        let times = self.opened.iter().filter(|(other, _)| *other == id).count();
+        if times >= NEW_ARGUMENTS {
+            for param in &params {
+                self.stuck_cites(param, out, seen, rec)?;
+            }
+            return Ok(());
+        }
         // The fields stand past every variable in scope, so that a level
         // names one of them and nothing else.
         let base = self.top();
@@ -1167,7 +1310,7 @@ impl Walk<'_> {
             .extend((0..base).map(|_| Value::var(Lvl(u32::MAX))))
             .extend(params.iter().cloned());
         let first = base.saturating_add(u32::try_from(count).unwrap_or(u32::MAX));
-        self.opened.push(id);
+        self.opened.push((id, params.clone()));
         let mut done = Ok(());
         for ctor in &decl.ctors {
             let Some(fields) = self.cx.signature().ctor(*ctor).map(|decl| decl.fields) else {
@@ -1206,6 +1349,39 @@ impl Walk<'_> {
         }
         self.opened.pop();
         done
+    }
+
+    /// Whether the type former `id` is being read already at the same
+    /// arguments.
+    fn opened_before(
+        &mut self,
+        id: crate::ids::TypeConId,
+        params: &[Value],
+        rec: u32,
+    ) -> Result<bool, CoreError> {
+        let depth = Lvl(self.top());
+        let at = ConvAt {
+            depth,
+            mode: ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        for (other, before) in self.opened.clone() {
+            if other != id || before.len() != params.len() {
+                continue;
+            }
+            let mut same = true;
+            for (one, two) in params.iter().zip(&before) {
+                let answer = convert_at(self.cx, self.levels, at, one, two, &mut NoSolving, rec)?;
+                if !answer.is_equal() {
+                    same = false;
+                    break;
+                }
+            }
+            if same {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The runtime fields of a record, each field standing as the level just
@@ -1392,7 +1568,10 @@ impl Walk<'_> {
                             self.cite(cell, true, out, next)?;
                         }
                     }
-                    Head::Fix(_, env) => self.env_cites(&env, out, seen, next)?,
+                    Head::Fix(id, env) => {
+                        self.env_cites(&env, out, seen, next)?;
+                        self.fix_cites(id, &env, out, seen, next)?;
+                    }
                     Head::Memory(waits) => {
                         for one in waits.values() {
                             self.stuck_cites(&one, out, seen, next)?;
@@ -1404,8 +1583,9 @@ impl Walk<'_> {
             }
             Value::Unfold(head, spine, _) => {
                 let is_ptr = matches!(head, UnfoldHead::Global(id) if Some(id) == ptr);
-                if let UnfoldHead::Fix(_, env) = &head {
+                if let UnfoldHead::Fix(id, env) = &head {
                     self.env_cites(env, out, seen, next)?;
+                    self.fix_cites(*id, env, out, seen, next)?;
                 }
                 self.spine_cites(&spine, is_ptr, out, seen, next)?;
             }
@@ -1480,6 +1660,35 @@ impl Walk<'_> {
             }
         }
         Ok(())
+    }
+
+    /// What the body of a local recursive function cites, read once, its
+    /// parameters left unknown: a place it names of a local around it is
+    /// cited, not only the values it was made under (`lang.md` 4.6).
+    fn fix_cites(
+        &mut self,
+        id: crate::ids::FixId,
+        env: &crate::value::Env,
+        out: &mut Vec<Cited>,
+        seen: &mut Vec<Lvl>,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        if self.fixes.contains(&id) {
+            return Ok(());
+        }
+        let data = self.cx.store().fix_data(id).ok_or(CoreError::BadId)?;
+        let count = self.cx.store().telescope_len(data.telescope);
+        // The function stands for itself as a head that never unfolds, so a
+        // call of itself in the body is read as its arguments.
+        let itself = Value::Rigid(Head::Fix(id, env.clone()), Vec::new());
+        let body_env = env
+            .extend((0..count).map(|_| Value::var(Lvl(u32::MAX))))
+            .extend([itself]);
+        self.fixes.push(id);
+        let done = eval_at(self.cx, &body_env, data.body, rec)
+            .and_then(|body| self.stuck_cites(&body, out, seen, rec));
+        self.fixes.pop();
+        done
     }
 
     /// Whether a variable is a `Place`: a local of that type, a field of a
@@ -1802,6 +2011,54 @@ impl Walk<'_> {
             self.errors.push(error);
             return Ok(());
         }
+        self.temporaries(cells, access, done, origin, rec)
+    }
+
+    /// The rule against the arguments and fields evaluated before this
+    /// point whose call or value is not made yet. In a call, it is two lends
+    /// of one cell in one call (LUS4009).
+    fn temporaries(
+        &mut self,
+        cells: &[Cell],
+        access: Access,
+        done: &'static str,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        for temp in self.temps.clone().iter().rev() {
+            let mut hit = None;
+            for one in &temp.cited {
+                if access == Access::Read && !one.writer {
+                    continue;
+                }
+                for cell in cells {
+                    if self.overlap(&one.cell, cell, rec)? {
+                        hit = Some(cell.clone());
+                        break;
+                    }
+                }
+                if hit.is_some() {
+                    break;
+                }
+            }
+            let Some(cell) = hit else {
+                continue;
+            };
+            let error = match temp.made {
+                Made::Call => CheckError::new(origin, CheckCode::LendDoesNotMatch)
+                    .with("cell", self.cell_datum(&cell))
+                    .with("done", Datum::Text(done))
+                    .at(temp.origin, "an earlier argument lends it")
+                    .note(BESIDE_A_WRITER),
+                Made::Value => CheckError::new(origin, CheckCode::CellUsedWhileLent)
+                    .with("cell", self.cell_datum(&cell))
+                    .with("done", Datum::Text(done))
+                    .with("lent to", Datum::Text("an earlier field of the same value"))
+                    .at(temp.origin, "that field"),
+            };
+            self.errors.push(error);
+            return Ok(());
+        }
         Ok(())
     }
 
@@ -1938,6 +2195,14 @@ impl Walk<'_> {
         let cells = self.place_cells(place, rec)?;
         let ty = type_of_at(self.cx, self.levels, &mut self.locals, term, rec)?;
         let class = class_at(self.cx, &self.locals, Written::None, &ty)?;
+        // The value read whole leaves its cell: it stands in no cell of the
+        // heap, whatever it is bound to or passed to (`lang.md` 4.6, "A lend
+        // into the same value").
+        if let Some(cell) = cells.first().filter(|_| class != Class::Zero) {
+            let mut at = cell.clone();
+            at.in_heap = false;
+            self.lends_into_itself(&ty, &at, origin, rec)?;
+        }
         if class == Class::One {
             self.through_reader(&cells, origin, "cannot be moved out of");
             self.rule(&cells, Access::Write, "moved", origin, &[], rec)
@@ -2077,7 +2342,12 @@ impl Walk<'_> {
                     }
                 }
             }
-            if clash {
+            // The rule may have seen it already, against a temporary.
+            let told = self
+                .errors
+                .iter()
+                .any(|error| error.code == CheckCode::LendDoesNotMatch && error.origin == origin);
+            if clash && !told {
                 let cell = cells.first().map(|cell| self.cell_datum(cell));
                 let mut error = CheckError::new(origin, CheckCode::LendDoesNotMatch);
                 if let Some(cell) = cell {

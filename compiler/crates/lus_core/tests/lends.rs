@@ -1682,3 +1682,644 @@ fn a_write_through_a_parameter_while_one_lent_on_from_it_lives_is_refused() {
     let body = over_lent_on(&mut m, body);
     assert_eq!(found(&errors(m, body)), vec![(4012, 30)]);
 }
+
+// ---- a type former nested in itself --------------------------------------------------
+
+/// `Wrap(T: Type) { Wrap(v: T) }`.
+fn wrap_type(m: &mut Memory) -> lus_core::ids::TypeConId {
+    let sort = m.b.sort();
+    let t = m.b.erased("T", sort);
+    let wrap = m.b.declare_type_of("Wrap", &[t], &[], Some(Class::Many));
+    let t = m.b.var(0);
+    let v = runtime(m, "v", t);
+    let _ = m.b.declare_ctor(wrap, "Wrap", &[v], &[]);
+    wrap
+}
+
+/// `function (c: 0 Place, d: 0 Place, w: Mut(u64, c), s: Wrap(Wrap(Ref(u64,
+/// e)))) { write w.deref = 5; s }`, where `e` is `c` when `same` holds and
+/// `d` when it does not.
+fn wrapped_twice(m: &mut Memory, same: bool) -> TermId {
+    let wrap = wrap_type(m);
+    let c = m.b.erased("c", m.place_ty);
+    let d = m.b.erased("d", m.place_ty);
+    let place = m.b.abstract_place(1);
+    let ty = writer(m, place);
+    let w = runtime(m, "w", ty);
+    let place = m.b.abstract_place(if same { 2 } else { 1 });
+    let mut ty = reader(m, place);
+    for _ in 0..2 {
+        let head = m.b.type_con(wrap);
+        ty = m.b.app(head, &[ty]);
+    }
+    let s = runtime(m, "s", ty);
+    let back = var(m, 1);
+    let w_cell = m.b.cell(1);
+    let pointee = m.b.val_place(w_cell);
+    let five = m.b.u64_lit(5);
+    let body = write_then(m, pointee, five, 30, back);
+    m.b.lam(&[c, d, w, s], body)
+}
+
+#[test]
+fn a_lend_in_a_type_former_nested_in_itself_is_cited() {
+    let mut m = fixture();
+    let body = wrapped_twice(&mut m, true);
+    assert_eq!(found(&errors(m, body)), vec![(4012, 30)]);
+}
+
+#[test]
+fn a_type_former_nested_in_itself_cites_no_other_cell() {
+    let mut m = fixture();
+    let body = wrapped_twice(&mut m, false);
+    assert_eq!(found(&errors(m, body)), vec![]);
+}
+
+/// `function (c: 0 Place, w: Mut(u64, c), s: Nest(Ref(u64, c))) { write
+/// w.deref = 5; s }`, where `Nest(T) { Nest(v: T, next: Nest(Wrap(T))) }`
+/// holds itself at a new argument each time.
+#[test]
+fn a_type_that_holds_itself_at_new_arguments_is_read_to_an_end() {
+    let mut m = fixture();
+    let wrap = wrap_type(&mut m);
+    let sort = m.b.sort();
+    let t = m.b.erased("T", sort);
+    let nest = m.b.declare_type_of("Nest", &[t], &[], Some(Class::Many));
+    let t = m.b.var(0);
+    let v = runtime(&mut m, "v", t);
+    let head = m.b.type_con(wrap);
+    let t = m.b.var(1);
+    let wrapped = m.b.app(head, &[t]);
+    let head = m.b.type_con(nest);
+    let next_ty = m.b.app(head, &[wrapped]);
+    let next = runtime(&mut m, "next", next_ty);
+    let _ = m.b.declare_ctor(nest, "Nest", &[v, next], &[]);
+    let c = m.b.erased("c", m.place_ty);
+    let place = m.b.abstract_place(0);
+    let ty = writer(&mut m, place);
+    let w = runtime(&mut m, "w", ty);
+    let place = m.b.abstract_place(1);
+    let ty = reader(&mut m, place);
+    let head = m.b.type_con(nest);
+    let ty = m.b.app(head, &[ty]);
+    let s = runtime(&mut m, "s", ty);
+    let back = var(&mut m, 1);
+    let w_cell = m.b.cell(1);
+    let pointee = m.b.val_place(w_cell);
+    let five = m.b.u64_lit(5);
+    let body = write_then(&mut m, pointee, five, 30, back);
+    let body = m.b.lam(&[c, w, s], body);
+    assert_eq!(found(&errors(m, body)), vec![(4012, 30)]);
+}
+
+// ---- an argument or a field already evaluated ----------------------------------------
+
+/// `g: (c: 0 Place, w: Mut(u64, c), q: Ptr(u64, heap, c)) -> Unit`, and
+/// `function (a: 0 Place, b: 0 Place, p: Ptr(u64, heap, a), q: Ptr(u64, heap,
+/// b)) { _ = g(a, mut p.deref, r); 0 }`, where `r` is `p` when `same` holds
+/// and `q` when it does not.
+fn lend_then_move(m: &mut Memory, same: bool) -> TermId {
+    let unit_ty = unit(m);
+    let c = m.b.erased("c", m.place_ty);
+    let place = m.b.abstract_place(0);
+    let ty = writer(m, place);
+    let w = runtime(m, "w", ty);
+    let alloc = m.b.var(1);
+    let ptr = m.ptr_of(m.u64_ty, m.heap, alloc);
+    let q = runtime(m, "q", ptr);
+    let g_ty = m.b.pi(&[c, w, q], unit_ty);
+    let g = m.b.declare("g", g_ty);
+    let a = m.b.erased("a", m.place_ty);
+    let b = m.b.erased("b", m.place_ty);
+    let alloc = m.b.var(1);
+    let ptr = m.ptr_of(m.u64_ty, m.heap, alloc);
+    let p = runtime(m, "p", ptr);
+    let alloc = m.b.var(1);
+    let ptr = m.ptr_of(m.u64_ty, m.heap, alloc);
+    let q = runtime(m, "q", ptr);
+    // Under a, b, p, q.
+    let head = m.b.global(g);
+    let a_now = var(m, 3);
+    let p_cell = m.b.cell(1);
+    let pointee = m.b.val_place(p_cell);
+    let lent = lend(m, LendKind::Mut, pointee, 31);
+    let moved = at(m, Term::Var(Ix(if same { 1 } else { 0 })), 32);
+    let call = at_app(m, head, &[a_now, lent, moved], 30);
+    let zero = m.b.u64_lit(0);
+    let unit_ty = unit(m);
+    let body = let_in(m, "_", unit_ty, call, zero);
+    m.b.lam(&[a, b, p, q], body)
+}
+
+#[test]
+fn a_pointer_moved_after_a_lend_of_its_cell_in_one_call_is_refused() {
+    let mut m = fixture();
+    let body = lend_then_move(&mut m, true);
+    assert_eq!(found(&errors(m, body)), vec![(4009, 32)]);
+}
+
+#[test]
+fn another_pointer_moved_after_a_lend_in_one_call_passes() {
+    let mut m = fixture();
+    let body = lend_then_move(&mut m, false);
+    assert_eq!(found(&errors(m, body)), vec![]);
+}
+
+/// `h: (c: 0 Place, w: Mut(u64, c), n: u64) -> Unit`, and `function (x: u64)
+/// { b = x; o = x; _ = h(b, mut b, { write e = 5; 0 }); 0 }`, where `e` is
+/// `b` when `same` holds and `o` when it does not.
+fn write_in_a_later_argument(m: &mut Memory, same: bool) -> TermId {
+    let unit_ty = unit(m);
+    let c = m.b.erased("c", m.place_ty);
+    let place = m.b.abstract_place(0);
+    let ty = writer(m, place);
+    let w = runtime(m, "w", ty);
+    let n = runtime(m, "n", m.u64_ty);
+    let h_ty = m.b.pi(&[c, w, n], unit_ty);
+    let h = m.b.declare("h", h_ty);
+    // Under x, b, o.
+    let head = m.b.global(h);
+    let b_cell = m.b.cell(1);
+    let place = m.b.place_term(b_cell);
+    let b_cell = m.b.cell(1);
+    let lent = lend(m, LendKind::Mut, b_cell, 31);
+    let zero = m.b.u64_lit(0);
+    // The write runs under x, b, o.
+    let target = m.b.cell(if same { 1 } else { 0 });
+    let five = m.b.u64_lit(5);
+    let later = write_then(m, target, five, 32, zero);
+    let call = at_app(m, head, &[place, lent, later], 30);
+    let zero = m.b.u64_lit(0);
+    let unit_ty = unit(m);
+    let rest = let_in(m, "_", unit_ty, call, zero);
+    let x = var(m, 1);
+    let u64_ty = m.u64_ty;
+    let rest = let_in(m, "o", u64_ty, x, rest);
+    let x = var(m, 0);
+    let rest = let_in(m, "b", u64_ty, x, rest);
+    over_x(m, rest)
+}
+
+#[test]
+fn a_write_in_a_later_argument_of_a_cell_an_earlier_one_lends_is_refused() {
+    let mut m = fixture();
+    let body = write_in_a_later_argument(&mut m, true);
+    assert_eq!(found(&errors(m, body)), vec![(4009, 32)]);
+}
+
+#[test]
+fn a_write_in_a_later_argument_of_another_cell_passes() {
+    let mut m = fixture();
+    let body = write_in_a_later_argument(&mut m, false);
+    assert_eq!(found(&errors(m, body)), vec![]);
+}
+
+/// `function (x: u64) { b = x; o = x; t = (mut b, { write e = 5; 0 }); 0 }`,
+/// where `e` is `b` when `same` holds and `o` when it does not.
+fn write_in_a_later_field(m: &mut Memory, same: bool) -> TermId {
+    // The type of the tuple, under x, b, o.
+    let b_cell = m.b.cell(1);
+    let first_ty = writer(m, b_cell);
+    let first = runtime(m, "first", first_ty);
+    let second = runtime(m, "second", m.u64_ty);
+    let ty = m.b.tuple_ty(&[first, second]);
+    let b_cell = m.b.cell(1);
+    let lent = lend(m, LendKind::Mut, b_cell, 31);
+    let zero = m.b.u64_lit(0);
+    let target = m.b.cell(if same { 1 } else { 0 });
+    let five = m.b.u64_lit(5);
+    let later = write_then(m, target, five, 32, zero);
+    let pair = m.b.tuple(ty, &[lent, later]);
+    let zero = m.b.u64_lit(0);
+    let rest = let_in(m, "t", ty, pair, zero);
+    let x = var(m, 1);
+    let u64_ty = m.u64_ty;
+    let rest = let_in(m, "o", u64_ty, x, rest);
+    let x = var(m, 0);
+    let rest = let_in(m, "b", u64_ty, x, rest);
+    over_x(m, rest)
+}
+
+#[test]
+fn a_write_in_a_later_field_of_a_cell_an_earlier_one_lends_is_refused() {
+    let mut m = fixture();
+    let body = write_in_a_later_field(&mut m, true);
+    assert_eq!(found(&errors(m, body)), vec![(4012, 32)]);
+}
+
+#[test]
+fn a_write_in_a_later_field_of_another_cell_passes() {
+    let mut m = fixture();
+    let body = write_in_a_later_field(&mut m, false);
+    assert_eq!(found(&errors(m, body)), vec![]);
+}
+
+// ---- a chain of lends lent on ----------------------------------------------------------
+
+/// `function (c: 0 Place, w: Mut(u64, c)) { s = mut w.deref; t = mut
+/// s.deref; write t.deref = 3; u = s.deref; v = w.deref; v }`, or with the
+/// read through `s` before the write through `t` when `broken` holds: a
+/// chain of lends lent on, each one used again once the next is dead.
+fn writer_lent_on_twice(m: &mut Memory, broken: bool) -> TermId {
+    let u64_ty = m.u64_ty;
+    // Under c, w, s, t, then `u` and `_` in the order they run, then `v`.
+    let back = var(m, 0);
+    let read_w = deref(m, 4, 50);
+    let tail = let_in(m, "v", u64_ty, read_w, back);
+    let three = m.b.u64_lit(3);
+    let rest = if broken {
+        let t_cell = m.b.cell(1);
+        let pointee = m.b.val_place(t_cell);
+        let rest = write_then(m, pointee, three, 40, tail);
+        let read = deref(m, 1, 30);
+        let_in(m, "u", u64_ty, read, rest)
+    } else {
+        let read = deref(m, 2, 40);
+        let rest = let_in(m, "u", u64_ty, read, tail);
+        let t_cell = m.b.cell(0);
+        let pointee = m.b.val_place(t_cell);
+        write_then(m, pointee, three, 30, rest)
+    };
+    // Under c, w, s.
+    let s_cell = m.b.cell(0);
+    let pointee = m.b.val_place(s_cell);
+    let t_ty = writer(m, pointee);
+    let s_cell = m.b.cell(0);
+    let pointee = m.b.val_place(s_cell);
+    let made = lend(m, LendKind::Mut, pointee, 20);
+    let rest = let_in(m, "t", t_ty, made, rest);
+    // Under c, w.
+    let w_cell = m.b.cell(0);
+    let pointee = m.b.val_place(w_cell);
+    let s_ty = writer(m, pointee);
+    let w_cell = m.b.cell(0);
+    let pointee = m.b.val_place(w_cell);
+    let made = lend(m, LendKind::Mut, pointee, 10);
+    let rest = let_in(m, "s", s_ty, made, rest);
+    over_writer(m, rest)
+}
+
+#[test]
+fn a_chain_of_writers_lent_on_used_in_turn_passes() {
+    let mut m = fixture();
+    let body = writer_lent_on_twice(&mut m, false);
+    assert_eq!(found(&errors(m, body)), vec![]);
+}
+
+#[test]
+fn a_read_through_a_writer_while_a_writer_lent_on_from_it_lives_is_refused() {
+    let mut m = fixture();
+    let body = writer_lent_on_twice(&mut m, true);
+    assert_eq!(found(&errors(m, body)), vec![(4012, 30)]);
+}
+
+// ---- a whole read of a record that lends into itself ----------------------------------
+
+/// `(f: u64, r: Ref(u64, e))`, standing under a place `a`: `e` is the field
+/// `f` when `inline` holds, and `a` when it does not.
+fn lending_record(m: &mut Memory, inline: bool) -> TermId {
+    let first = runtime(m, "f", m.u64_ty);
+    let place = if inline {
+        m.b.cell(0)
+    } else {
+        m.b.abstract_place(1)
+    };
+    let r_ty = reader(m, place);
+    let second = runtime(m, "r", r_ty);
+    m.b.tuple_ty(&[first, second])
+}
+
+/// `function (a: 0 Place, q: Ptr(record, heap, a)) { match q.deref { _ => 0
+/// } }`, the record lending into itself when `inline` holds.
+fn record_read_as_scrutinee(m: &mut Memory, inline: bool) -> TermId {
+    let a = m.b.erased("a", m.place_ty);
+    let record = lending_record(m, inline);
+    let alloc = m.b.var(0);
+    let ptr = m.ptr_of(record, m.heap, alloc);
+    let q = runtime(m, "q", ptr);
+    let read = deref(m, 0, 30);
+    let zero = m.b.u64_lit(0);
+    let u64_ty = m.u64_ty;
+    let body = m.b.match_full(read, None, "s", u64_ty, &[], Some(zero));
+    m.b.lam(&[a, q], body)
+}
+
+#[test]
+fn a_record_that_lends_into_itself_read_whole_as_a_scrutinee_is_refused() {
+    let mut m = fixture();
+    let body = record_read_as_scrutinee(&mut m, true);
+    assert_eq!(found(&errors(m, body)), vec![(4013, 30)]);
+}
+
+#[test]
+fn a_record_that_lends_a_cell_around_it_read_whole_as_a_scrutinee_passes() {
+    let mut m = fixture();
+    let body = record_read_as_scrutinee(&mut m, false);
+    assert_eq!(found(&errors(m, body)), vec![]);
+}
+
+#[test]
+fn a_record_that_lends_into_itself_read_whole_as_an_argument_is_refused() {
+    let mut m = fixture();
+    // keep: (t: (f: u64, r: Ref(u64, f))) -> Unit
+    let unit_ty = unit(&mut m);
+    let record = lending_record(&mut m, true);
+    let t = runtime(&mut m, "t", record);
+    let keep_ty = m.b.pi(&[t], unit_ty);
+    let keep = m.b.declare("keep", keep_ty);
+    // function (a: 0 Place, q: Ptr(record, heap, a)) { keep(q.deref) }
+    let a = m.b.erased("a", m.place_ty);
+    let record = lending_record(&mut m, true);
+    let alloc = m.b.var(0);
+    let ptr = m.ptr_of(record, m.heap, alloc);
+    let q = runtime(&mut m, "q", ptr);
+    let read = deref(&mut m, 0, 30);
+    let head = m.b.global(keep);
+    let call = at_app(&mut m, head, &[read], 30);
+    let body = m.b.lam(&[a, q], call);
+    assert_eq!(found(&errors(m, body)), vec![(4013, 30)]);
+}
+
+// ---- the name of a field a branch binds -------------------------------------------------
+
+/// `Holder(c: 0 Place) { Holder(r: Ref(u64, c)) }`, and `function (c: 0
+/// Place, s: Holder(c)) { match s { .Holder(names) => { write r.deref = 1;
+/// 0 } } }`.
+fn write_through_a_branch_field(m: &mut Memory, names: &[&str]) -> TermId {
+    let c = m.b.erased("c", m.place_ty);
+    let holder = m.b.declare_type_of("Holder", &[c], &[], Some(Class::Many));
+    let place = m.b.abstract_place(0);
+    let r_ty = reader(m, place);
+    let r = runtime(m, "r", r_ty);
+    let ctor = m.b.declare_ctor(holder, "Holder", &[r], &[]);
+    let c = m.b.erased("c", m.place_ty);
+    let head = m.b.type_con(holder);
+    let c_now = m.b.var(0);
+    let s_ty = m.b.app(head, &[c_now]);
+    let s = runtime(m, "s", s_ty);
+    let zero = m.b.u64_lit(0);
+    let r_cell = m.b.cell(0);
+    let pointee = m.b.val_place(r_cell);
+    let one = m.b.u64_lit(1);
+    let branch = write_then(m, pointee, one, 30, zero);
+    let scrutinee = var(m, 0);
+    let u64_ty = m.u64_ty;
+    let arm = lus_core::testing::Arm {
+        ctor: Some(ctor),
+        names,
+        body: branch,
+    };
+    let body =
+        m.b.match_full(scrutinee, Some(holder), "s", u64_ty, &[arm], None);
+    m.b.lam(&[c, s], body)
+}
+
+fn reader_named(errors: &[CheckError]) -> Vec<Option<lus_core::ids::Name>> {
+    errors
+        .iter()
+        .map(|error| {
+            error.data.iter().find_map(|(at, datum)| match datum {
+                lus_core::check::Datum::Name(name) if *at == "reader" => Some(*name),
+                _ => None,
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn a_write_through_a_branch_field_names_the_field_it_declares() {
+    let mut m = fixture();
+    let body = write_through_a_branch_field(&mut m, &[]);
+    let r = m.b.name("r");
+    let errors = errors(m, body);
+    assert_eq!(found(&errors), vec![(4010, 30)]);
+    assert_eq!(reader_named(&errors), vec![Some(r)]);
+}
+
+#[test]
+fn a_write_through_a_branch_field_names_the_field_as_the_pattern_does() {
+    let mut m = fixture();
+    let body = write_through_a_branch_field(&mut m, &["mine"]);
+    let mine = m.b.name("mine");
+    let errors = errors(m, body);
+    assert_eq!(found(&errors), vec![(4010, 30)]);
+    assert_eq!(reader_named(&errors), vec![Some(mine)]);
+}
+
+/// `Own(T: Type) { Own(v: T) }`, of class `1`.
+fn own_type(m: &mut Memory) -> lus_core::ids::TypeConId {
+    let sort = m.b.sort();
+    let t = m.b.erased("T", sort);
+    let own = m.b.declare_type_of("Own", &[t], &[], Some(Class::One));
+    let t = m.b.var(0);
+    let v = runtime(m, "v", t);
+    let _ = m.b.declare_ctor(own, "Own", &[v], &[]);
+    own
+}
+
+/// `function (a: 0 Place, b: 0 Place, s: Own(Own(Ptr(u64, heap, a))), r:
+/// Ref(u64, e)) { z = s; r.deref }`, where `e` is `a`, the cell behind
+/// `s.v.v`, when `same` holds and `b` when it does not.
+fn moved_while_read(m: &mut Memory, same: bool) -> TermId {
+    let own = own_type(m);
+    let owned = |m: &mut Memory, alloc: u32| -> TermId {
+        let alloc = m.b.var(alloc);
+        let mut ty = m.ptr_of(m.u64_ty, m.heap, alloc);
+        for _ in 0..2 {
+            let head = m.b.type_con(own);
+            ty = m.b.app(head, &[ty]);
+        }
+        ty
+    };
+    let a = m.b.erased("a", m.place_ty);
+    let b = m.b.erased("b", m.place_ty);
+    let s_ty = owned(m, 1);
+    let s = runtime(m, "s", s_ty);
+    let place = m.b.abstract_place(if same { 2 } else { 1 });
+    let r_ty = reader(m, place);
+    let r = runtime(m, "r", r_ty);
+    // Under a, b, s, r, then z.
+    let back = deref(m, 1, 40);
+    let moved = at(m, Term::Var(Ix(1)), 30);
+    let z_ty = owned(m, 3);
+    let body = let_in(m, "z", z_ty, moved, back);
+    m.b.lam(&[a, b, s, r], body)
+}
+
+#[test]
+fn a_move_frees_a_pointer_in_a_type_former_nested_in_itself() {
+    let mut m = fixture();
+    let body = moved_while_read(&mut m, true);
+    assert_eq!(found(&errors(m, body)), vec![(4012, 30)]);
+}
+
+#[test]
+fn a_move_of_a_pointer_nested_in_a_type_former_frees_no_other_cell() {
+    let mut m = fixture();
+    let body = moved_while_read(&mut m, false);
+    assert_eq!(found(&errors(m, body)), vec![]);
+}
+
+// ---- a place or a type computed by recursion --------------------------------------------
+
+fn nat_parts(
+    m: &mut Memory,
+) -> (
+    lus_core::ids::TypeConId,
+    lus_core::ids::CtorId,
+    lus_core::ids::CtorId,
+) {
+    let builtins = *m.b.signature.builtins();
+    let (Some(nat), Some(zero), Some(succ)) = (builtins.nat, builtins.zero, builtins.succ) else {
+        panic!("the fixture declares `Nat`");
+    };
+    (nat, zero, succ)
+}
+
+/// `At: (n: Nat, c: 0 Place) -> Place`, `match n { .Zero => c .Succ(k) =>
+/// At(k, c) }`, a place computed by recursion on a variable.
+fn place_fn(m: &mut Memory) -> GlobalId {
+    let (nat, zero, succ) = nat_parts(m);
+    let nat_ty = m.b.type_con(nat);
+    let n = runtime(m, "n", nat_ty);
+    let c = m.b.erased("c", m.place_ty);
+    let fn_ty = m.b.pi(&[n, c], m.place_ty);
+    let id = m.b.declare_global(
+        "At",
+        fn_ty,
+        None,
+        Unfold::Transparent,
+        lus_core::signature::GlobalKind::Def,
+    );
+    let zero_branch = var(m, 0);
+    let head = m.b.global(id);
+    let k = var(m, 0);
+    let c_now = var(m, 1);
+    let succ_branch = m.b.app(head, &[k, c_now]);
+    let scrutinee = var(m, 1);
+    let body = m.b.match_on(
+        scrutinee,
+        nat,
+        m.place_ty,
+        &[(zero, zero_branch), (succ, succ_branch)],
+    );
+    let n = runtime(m, "n", nat_ty);
+    let c = m.b.erased("c", m.place_ty);
+    let body = m.b.lam(&[n, c], body);
+    if let Err(error) = m.b.signature.set_global_body(id, body) {
+        panic!("the core said: {error}");
+    }
+    id
+}
+
+/// `function (x: u64, n: Nat) { b1 = x; b2 = x; r: Ref(u64, At(n, b1)) = ref
+/// b1; write b = 5; r.deref }`, where `b` is `b1` when `named` holds and `b2`
+/// when it does not.
+fn place_by_recursion(m: &mut Memory, named: bool) -> TermId {
+    let at_fn = place_fn(m);
+    let u64_ty = m.u64_ty;
+    // Under x, n, b1, b2, r, _.
+    let back = deref(m, 1, 40);
+    let five = m.b.u64_lit(5);
+    let cell = m.b.cell(if named { 2 } else { 1 });
+    let rest = write_then(m, cell, five, 30, back);
+    // Under x, n, b1, b2.
+    let head = m.b.global(at_fn);
+    let n = var(m, 2);
+    let b1 = m.b.cell(1);
+    let b1 = m.b.place_term(b1);
+    let computed = m.b.app(head, &[n, b1]);
+    let place = m.b.place(lus_core::term::Place::Term(computed));
+    let r_ty = reader(m, place);
+    let b1 = m.b.cell(1);
+    let made = lend(m, LendKind::Ref, b1, 20);
+    let rest = let_in(m, "r", r_ty, made, rest);
+    let x = var(m, 2);
+    let rest = let_in(m, "b2", u64_ty, x, rest);
+    let x = var(m, 1);
+    let rest = let_in(m, "b1", u64_ty, x, rest);
+    let x = runtime(m, "x", u64_ty);
+    let (nat, _, _) = nat_parts(m);
+    let nat_ty = m.b.type_con(nat);
+    let n = runtime(m, "n", nat_ty);
+    m.b.lam(&[x, n], rest)
+}
+
+#[test]
+fn a_place_computed_by_recursion_on_a_variable_cites_the_place_it_is_given() {
+    let mut m = fixture();
+    let body = place_by_recursion(&mut m, true);
+    assert_eq!(found(&errors(m, body)), vec![(4012, 30)]);
+}
+
+#[test]
+fn a_place_computed_by_recursion_on_a_variable_cites_no_other_place() {
+    let mut m = fixture();
+    let body = place_by_recursion(&mut m, false);
+    assert_eq!(found(&errors(m, body)), vec![]);
+}
+
+/// `F(k: Nat) -> Type`, local and never unfolded, standing under `outer`
+/// binders of which `b1` is the index `b1`: `match k { .Zero => Mut(u64, b1)
+/// .Succ(j) => F(j) }`, applied to the variable `n`.
+fn local_type_fn(m: &mut Memory, b1: u32, n: u32) -> TermId {
+    let (nat, zero, succ) = nat_parts(m);
+    // The body stands under k and F.
+    let cell = m.b.cell(b1 + 2);
+    let zero_branch = writer(m, cell);
+    let itself = var(m, 1);
+    let j = var(m, 0);
+    let succ_branch = m.b.app(itself, &[j]);
+    let k = var(m, 1);
+    let sort = m.b.sort();
+    let body =
+        m.b.match_on(k, nat, sort, &[(zero, zero_branch), (succ, succ_branch)]);
+    let nat_ty = m.b.type_con(nat);
+    let k = runtime(m, "k", nat_ty);
+    let sort = m.b.sort();
+    let local = m.b.fix("F", &[k], sort, body, Unfold::Opaque);
+    let n = var(m, n);
+    m.b.app(local, &[n])
+}
+
+/// `function (x: u64, n: Nat) { b1 = x; b2 = x; r: F(n) = x; write b = 5; z:
+/// F(n) = r; 0 }`, where `b` is `b1` when `named` holds and `b2` when it does
+/// not.
+fn local_recursive_type(m: &mut Memory, named: bool) -> TermId {
+    let u64_ty = m.u64_ty;
+    // Under x, n, b1, b2, r, _.
+    let zero = m.b.u64_lit(0);
+    let r = var(m, 1);
+    let z_ty = local_type_fn(m, 3, 4);
+    let tail = let_in(m, "z", z_ty, r, zero);
+    let five = m.b.u64_lit(5);
+    let cell = m.b.cell(if named { 2 } else { 1 });
+    let rest = write_then(m, cell, five, 30, tail);
+    // Under x, n, b1, b2.
+    let x = var(m, 3);
+    let r_ty = local_type_fn(m, 1, 2);
+    let rest = let_in(m, "r", r_ty, x, rest);
+    let x = var(m, 2);
+    let rest = let_in(m, "b2", u64_ty, x, rest);
+    let x = var(m, 1);
+    let rest = let_in(m, "b1", u64_ty, x, rest);
+    let x = runtime(m, "x", u64_ty);
+    let (nat, _, _) = nat_parts(m);
+    let nat_ty = m.b.type_con(nat);
+    let n = runtime(m, "n", nat_ty);
+    m.b.lam(&[x, n], rest)
+}
+
+#[test]
+fn a_local_type_function_that_names_a_cell_around_it_cites_it() {
+    let mut m = fixture();
+    let body = local_recursive_type(&mut m, true);
+    assert_eq!(found(&errors(m, body)), vec![(4012, 30)]);
+}
+
+#[test]
+fn a_local_type_function_cites_no_cell_it_does_not_name() {
+    let mut m = fixture();
+    let body = local_recursive_type(&mut m, false);
+    assert_eq!(found(&errors(m, body)), vec![]);
+}
