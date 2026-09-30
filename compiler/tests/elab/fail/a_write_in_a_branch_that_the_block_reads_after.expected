@@ -1,7 +1,15 @@
-error[LUS9001]: this compiler cannot check this yet: a write in a branch that reaches the block
- --> compiler/tests/elab/fail/a_write_in_a_branch_that_the_block_reads_after/main.lus:8:21
-  |
-8 |         .Zero { mut k = m; }   //~ ERROR LUS9001
-  |                     ^
-  = what: a write in a branch that reaches the block
+error[LUS2001]: type mismatch: expected `Eq((match m { Zero with (_'2: 0 Eq(m, 0)) => (Unit, m), Succ(p) with (_'2: 0 Eq(m, Succ(p))) => (Unit, n), })._, n)`, found `Eq((match m { Zero with (_'2: 0 Eq(m, 0)) => (Unit, m), Succ(p) with (_'2: 0 Eq(m, Succ(p))) => (Unit, n), })._, (match m { Zero with (_'2: 0 Eq(m, 0)) => (Unit, m), Succ(p) with (_'2: 0 Eq(m, Succ(p))) => (Unit, n), })._)`
+  --> compiler/tests/elab/fail/a_write_in_a_branch_that_the_block_reads_after/main.lus:11:22
+   |
+11 |     same: Eq(k, n) = .Refl;   //~ ERROR LUS2001
+   |                      ^^^^^
+   = expected: Eq((match m { Zero with (_'2: 0 Eq(m, 0)) => (Unit, m), Succ(p) with (_'2: 0 Eq(m, Succ(p))) => (Unit, n), })._, n)
+   = found: Eq((match m { Zero with (_'2: 0 Eq(m, 0)) => (Unit, m), Succ(p) with (_'2: 0 Eq(m, Succ(p))) => (Unit, n), })._, (match m { Zero with (_'2: 0 Eq(m, 0)) => (Unit, m), Succ(p) with (_'2: 0 Eq(m, Succ(p))) => (Unit, n), })._)
+   = difference: at = argument 2, the scrutinee, expected = n, found = m
+note: the equation section 3.4 could not prove: `Eq((match m { .Zero { (Unit, m) } .Succ(p) { (Unit, n) } })._, n)`
+  --> compiler/tests/elab/fail/a_write_in_a_branch_that_the_block_reads_after/main.lus:11:22
+note: this hole has to prove `Eq((match m { .Zero { (Unit, m) } .Succ(p) { (Unit, n) } })._, n)`, and these numbers break it
+  --> compiler/tests/elab/fail/a_write_in_a_branch_that_the_block_reads_after/main.lus:11:22
+note: counterexample: (match m { .Zero { (Unit, m) } .Succ(p) { (Unit, n) } })._ = 0, n = 1
+  --> compiler/tests/elab/fail/a_write_in_a_branch_that_the_block_reads_after/main.lus:11:22
 1 error

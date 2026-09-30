@@ -394,27 +394,44 @@ fn a_write_inside_a_block_is_the_twin_after_it() {
     assert_eq!(codes_of(&wrong), vec!["LUS2001".to_string()]);
 }
 
+/// A `match` over `c` whose `None` branch moves the content of `q` out, with
+/// `after` behind it.
+fn moved_in_a_branch(after: &str) -> Out {
+    with_memory(&format!(
+        "pub extern consume: function (h: Held) -> u64;\n\
+         pub f = function (q: Ptr(Held), c: Option(u64)) -> Ptr(Held) {{\n\
+         a = match c {{\n\
+         .None {{ consume(h = q.deref) }}\n\
+         .Some(value = v) {{ v }}\n\
+         }};\n\
+         {after}\n\
+         q\n\
+         }};\n"
+    ))
+}
+
 #[test]
-fn a_move_in_a_branch_that_reaches_the_block_is_not_built_yet() {
+fn a_move_in_a_branch_leaves_the_match_in_its_tuple() {
+    assert_eq!(messages(&moved_in_a_branch("")), Vec::new());
+    // After the `match`, the twin is what each branch left: neither one.
+    let out = moved_in_a_branch("z: Eq(q.deref, .Uninit) = .Refl;");
+    assert_eq!(codes_of(&out), vec!["LUS2001".to_string()]);
+}
+
+#[test]
+fn a_move_in_every_branch_leaves_the_one_content_they_agree_on() {
     let out = with_memory(
         "pub extern consume: function (h: Held) -> u64;\n\
          pub f = function (q: Ptr(Held), c: Option(u64)) -> Ptr(Held) {\n\
          a = match c {\n\
          .None { consume(h = q.deref) }\n\
-         .Some(value = v) { v }\n\
+         .Some(value = v) { consume(h = q.deref) }\n\
          };\n\
+         z: Eq(q.deref, .Uninit) = .Refl;\n\
          q\n\
          };\n",
     );
-    let found = messages(&out);
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].0, "LUS9001");
-    assert!(
-        found[0]
-            .1
-            .contains("a change in a branch that reaches the block"),
-        "{found:?}"
-    );
+    assert_eq!(messages(&out), Vec::new());
 }
 
 #[test]
@@ -429,10 +446,11 @@ fn a_move_in_a_branch_inside_a_block_reaches_the_outer_block() {
          };\n\
          b\n\
          };\n\
+         z: Eq(q.deref, .Uninit) = .Refl;\n\
          q\n\
          };\n",
     );
-    assert_eq!(codes_of(&out), vec!["LUS9001".to_string()]);
+    assert_eq!(codes_of(&out), vec!["LUS2001".to_string()]);
 }
 
 #[test]
@@ -967,4 +985,139 @@ fn a_loop_inside_an_expression_hides_what_it_changes_after_it() {
     let out = inside("x");
     assert_eq!(codes(&out), vec!["LUS9001"]);
     assert!(messages(&out)[0].1.contains("a loop inside an expression"));
+}
+
+#[test]
+fn a_loop_body_sees_a_record_whose_field_it_writes_with_no_fact() {
+    let out = looped(
+        "k: u64, s: u64",
+        "u64",
+        "r: Node = .Node(item = 0, next = 0);",
+        "z: Eq(r.item, 0) = .Refl;\nmut r.item = s;",
+        "r.item",
+    );
+    assert_eq!(codes(&out), vec!["LUS2001"]);
+}
+
+#[test]
+fn a_record_whose_field_a_loop_writes_is_what_the_loop_left_after_it() {
+    let out = looped(
+        "k: u64",
+        "u64",
+        "r: Node = .Node(item = 0, next = 0);",
+        "mut r.item = i;",
+        "take2(a = r.item, b = r.next)",
+    );
+    assert_eq!(messages(&out), Vec::new());
+    let out = looped(
+        "k: u64, s: u64",
+        "u64",
+        "r: Node = .Node(item = 0, next = 0);",
+        "mut r.item = s;",
+        "z: Eq(r.item, s) = .Refl;\nr.item",
+    );
+    assert_eq!(codes(&out), vec!["LUS2001"]);
+}
+
+/// An inner loop in tail position of an outer one that writes `x` and jumps
+/// to the outer one, with `check` at the head of the outer body.
+fn jumps_out(check: &str) -> Out {
+    with_memory(&format!(
+        "pub f = function (k: u64) -> u64 {{\n\
+         x: u64 = 0;\n\
+         loop outer (i: u64 = 0) {{\n\
+         .Yes(proof = ok) = i < k else {{ .No {{ x }} }};\n\
+         {check}\n\
+         loop (j: u64 = 0) {{\n\
+         .Yes(proof = ok2) = j < k else {{ .No {{ outer(i = i + 1) }} }};\n\
+         mut x = j;\n\
+         self(j = j + 1)\n\
+         }}\n\
+         }}\n\
+         }};\n"
+    ))
+}
+
+#[test]
+fn an_inner_loop_that_jumps_out_leaves_its_states_to_the_outer_one() {
+    assert_eq!(messages(&jumps_out("")), Vec::new());
+    assert_eq!(codes(&jumps_out("z: Eq(x, 0) = .Refl;")), vec!["LUS2001"]);
+}
+
+// ---- what the branches of a `match` change from outside it -------------------
+
+/// A `match` on `k == 0` whose branches are `yes` and `no`, with `after`
+/// behind it.
+fn branched(params: &str, result: &str, before: &str, (yes, no): (&str, &str), after: &str) -> Out {
+    with_memory(&format!(
+        "pub extern take2: function (a: u64, b: u64) -> u64;\n\
+         pub f = function ({params}) -> {result} {{\n\
+         {before}\n\
+         match k == 0 {{\n\
+         .Yes {{ {yes} }}\n\
+         .No {{ {no} }}\n\
+         }};\n\
+         {after}\n\
+         }};\n"
+    ))
+}
+
+#[test]
+fn a_local_a_branch_writes_is_what_each_branch_left_after_the_match() {
+    let out = branched(
+        "k: u64, s: u64",
+        "u64",
+        "x: u64 = 0;",
+        ("mut x = s;", ""),
+        "take2(a = x, b = x)",
+    );
+    assert_eq!(messages(&out), Vec::new());
+    let out = branched(
+        "k: u64, s: u64",
+        "u64",
+        "x: u64 = 0;",
+        ("mut x = s;", ""),
+        "z: Eq(x, 0) = .Refl;\nx",
+    );
+    assert_eq!(codes(&out), vec!["LUS2001"]);
+}
+
+#[test]
+fn a_nested_block_in_a_branch_leaves_its_change_to_the_match() {
+    let out = branched(
+        "k: u64, s: u64",
+        "u64",
+        "x: u64 = 0;",
+        ("{ mut x = take2(a = s, b = s); }", "mut x = k;"),
+        "x",
+    );
+    assert_eq!(messages(&out), Vec::new());
+}
+
+#[test]
+fn a_record_whose_fields_the_branches_write_is_what_they_left() {
+    let out = branched(
+        "k: u64",
+        "u64",
+        "r: Node = .Node(item = 0, next = 0);",
+        ("mut r.item = k;", "mut r.next = k;"),
+        "take2(a = r.item, b = r.next)",
+    );
+    assert_eq!(messages(&out), Vec::new());
+}
+
+#[test]
+fn a_twin_a_branch_changes_is_the_match_of_what_each_left() {
+    let with = |yes: &str| {
+        branched(
+            "q: Ptr(u64), k: u64",
+            "Ptr(u64)",
+            "mut q.deref = 3;",
+            (yes, ""),
+            "z: Eq(q.deref, .Init(3)) = .Refl;\nq",
+        )
+    };
+    assert_eq!(codes(&with("mut q.deref = 5;")), vec!["LUS2001"]);
+    // Every branch leaves the same content, which holds after the `match`.
+    assert_eq!(messages(&with("mut q.deref = 3;")), Vec::new());
 }

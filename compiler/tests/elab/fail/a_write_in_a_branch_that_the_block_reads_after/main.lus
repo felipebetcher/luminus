@@ -1,12 +1,13 @@
 // A write inside a branch reaches the block after the `match` (lang.md 2.7).
-// The checker does not yet join what each branch leaves, so a local written in
-// a branch and read after the `match` is not built yet.
+// After it, the local is what each branch left it, so the value one branch
+// did not change is no fact there.
 
 bad = function (n: Nat, m: Nat) -> Nat {
     k = n;
     match m {
-        .Zero { mut k = m; }   //~ ERROR LUS9001
+        .Zero { mut k = m; }
         .Succ(p) { }
     };
+    same: Eq(k, n) = .Refl;   //~ ERROR LUS2001
     k
 };

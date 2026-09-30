@@ -98,6 +98,11 @@ pub fn check_match(
     branches: Range<Branch>,
     expected: &Value,
 ) -> Elab<TermId> {
+    // In front of its statement, the `match` was elaborated already.
+    if let Some((term, found)) = crate::block::in_front_value(ctx, expr)? {
+        let origin = ctx.origin_of_expr(expr);
+        return crate::expr::check_against(ctx, term, &found, expected, origin);
+    }
     let (term, _) = elaborate_match(ctx, expr, scrutinee, branches, Some(expected))?;
     Ok(term)
 }
@@ -110,6 +115,9 @@ pub fn infer_match(
     scrutinee: ExprId,
     branches: Range<Branch>,
 ) -> Elab<(TermId, Value)> {
+    if let Some(found) = crate::block::in_front_value(ctx, expr)? {
+        return Ok(found);
+    }
     elaborate_match(ctx, expr, scrutinee, branches, None)
 }
 
@@ -2261,7 +2269,15 @@ fn body_of(
     for stale in before {
         ctx.note_stale(stale);
     }
-    let made = branch_body(ctx, shape, case, expected, rest);
+    let made = match crate::block::enter_branch(ctx, case.body, expected) {
+        Ok(Some(value)) => {
+            let made = branch_body(ctx, shape, case, &value, rest);
+            crate::block::leave_branch(ctx);
+            made
+        }
+        Ok(None) => branch_body(ctx, shape, case, expected, rest),
+        Err(error) => Err(error),
+    };
     let changed = ctx.take_rebinds(0);
     let mut own = ctx.take_stale(StaleKind::Statement);
     let own_new = own.split_off(count.min(own.len()));

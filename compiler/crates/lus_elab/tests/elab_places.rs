@@ -537,18 +537,15 @@ fn a_write_in_a_branch_that_nothing_reads_after_is_read() {
 }
 
 #[test]
-fn a_write_in_a_block_of_a_branch_that_the_block_reads_after_is_not_built_yet() {
+fn a_write_in_a_block_of_a_branch_that_the_block_reads_after_leaves_the_match() {
     let out = with_records(
         "pub f = function (n: Nat, q: Pair) -> Nat {\n\
          k = n;\n\
-         match q { .Pair(first = a, second = b) { { mut k = a; } } };\n\
+         r = match q { .Pair(first = a, second = b) { j = { mut k = a; b }; j } };\n\
          k\n\
          };\n",
     );
-    assert_eq!(
-        owed(&out),
-        one("LUS9001", "a write in a branch that reaches the block")
-    );
+    assert_eq!(owed(&out), Vec::new());
 }
 
 #[test]

@@ -618,6 +618,10 @@ pub struct Ctx<'s> {
     /// Each opened record with the number of locals there were when it was
     /// opened, so that `truncate_locals` drops the ones a scope made.
     opened: Vec<(usize, Opened)>,
+    /// The local at the root of every record a rebind opened, in order and
+    /// never dropped: a loop reads which locals from outside it its body
+    /// rebinds a field of (`lang.md` 2.14 "Writes").
+    opened_roots: Vec<Lvl>,
     /// The twins the reads of the statement being elaborated rebind, bound
     /// after it by the block (`lang.md` 2.10).
     rebinds: Vec<crate::twins::Rebind>,
@@ -677,6 +681,7 @@ impl<'s> Ctx<'s> {
             tuple_frames: Vec::new(),
             exit_frames: Vec::new(),
             opened: Vec::new(),
+            opened_roots: Vec::new(),
             rebinds: Vec::new(),
             stale: Vec::new(),
             types: BTreeMap::new(),
@@ -1371,7 +1376,26 @@ impl<'s> Ctx<'s> {
     /// record goes away with the scope it was opened in.
     pub fn open_record(&mut self, opened: Opened) {
         let here = self.locals.len();
+        self.opened_roots.push(opened.local);
         self.opened.push((here, opened));
+    }
+
+    /// How many records a rebind opened so far, as a mark for
+    /// [`Ctx::opened_roots_since`].
+    pub fn opened_roots_mark(&self) -> usize {
+        self.opened_roots.len()
+    }
+
+    /// The locals at the root of the records a rebind opened since the mark,
+    /// each once, in order.
+    pub fn opened_roots_since(&self, mark: usize) -> Vec<Lvl> {
+        let mut found: Vec<Lvl> = Vec::new();
+        for level in self.opened_roots.get(mark..).unwrap_or_default() {
+            if !found.contains(level) {
+                found.push(*level);
+            }
+        }
+        found
     }
 
     /// What is known about a local whose fields were rebound, the innermost
