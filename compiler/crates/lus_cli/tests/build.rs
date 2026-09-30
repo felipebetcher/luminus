@@ -37,6 +37,13 @@ const WAITS: &[(&str, &str)] = &[];
 const LATER: &[&str] = &[
     // waits for lends (lang.md 2.10)
     "a_lambda_with_a_capture",
+    "a_block_split_in_two_and_joined",
+    "a_local_array_indexed_where_the_index_runs",
+    "a_local_lent_to_a_function_that_writes_it",
+    "a_vec_of_u64_grown_cleared_and_freed",
+    "an_array_filled_by_c_through_a_mut",
+    "an_array_on_the_stack",
+    "an_option_of_a_pointer_is_one_word",
     // waits for lends (lang.md 4.6): `main` takes `Ref Host`
     "a_cast_over_an_index",
     "a_cycle_of_two_functions",
@@ -57,11 +64,11 @@ const LATER: &[&str] = &[
     "an_option_payload_compared_twice",
     "an_overflow_that_is_checked",
     "sum_to_hundred",
-    // waits for lends and paths in the backend
+    // waits for lends (lang.md 2.10)
     "a_permission_moved_to_another_name_of_its_address",
     "a_vec_filled_and_summed",
     "a_write_through_a_part_made_whole",
-    // waits for the externs table of the backend
+    // waits for lends (lang.md 2.10)
     "binary_search",
     "hello",
 ];
@@ -451,7 +458,7 @@ fn hello_and_binary_search_are_among_the_programs() {
 }
 
 #[test]
-#[ignore = "waits for the externs table of the backend"]
+#[ignore = "waits for lends (lang.md 2.10)"]
 fn run_passes_the_output_and_the_status_of_the_program_on() {
     require_clang();
     let std = std_arg();
@@ -501,7 +508,7 @@ fn the_two_roots_name_no_module_twice_and_no_module_main() {
 }
 
 #[test]
-#[ignore = "waits for the externs table of the backend"]
+#[ignore = "waits for lends (lang.md 2.10)"]
 fn the_examples_that_define_main_run() {
     require_clang();
     let repo = repo_root();

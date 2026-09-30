@@ -1,0 +1,25 @@
+// A local lent to a function that writes it.
+//
+// `count` is a local u64. `mut count` lends its cell to `set`, which writes
+// 42 through the lend; after the call the local holds what `set` left there
+// (lang.md 4.6). A local that is lent lives in a stack slot from its
+// binding, and the lend is the address of the slot; `set` takes one address
+// and gives nothing back, and `main` reads the slot after the call
+// (lang.md 5).
+//
+// It prints `forty-two` and exits with 0.
+
+(Host, puts) = std.effects;
+
+set = function (cell: Mut u64) {
+    mut cell.deref = 42;
+};
+
+main = function (host: Ref Host) {
+    count: u64 = 1;
+    set(cell = mut count);
+    match count == 42 {
+        .Yes { puts(host, text = "forty-two"); }
+        .No { puts(host, text = "not forty-two"); }
+    };
+};

@@ -119,11 +119,19 @@ pub(crate) fn diagnostic(
     let at = |origin: Origin| place(run, origin, main);
     match error {
         LowerError::NoLayout { origin, ty, why } => {
-            let made = Diagnostic::new(code, at(*origin), no_layout_message(run, global_name, why))
-                .with_data("type", Data::str(term(run, *ty)));
+            let ty = term(run, *ty);
+            let made = Diagnostic::new(
+                code,
+                at(*origin),
+                no_layout_message(run, global_name, &ty, why),
+            )
+            .with_data("type", Data::str(ty.clone()));
             match why {
                 NoLayout::StuckOnErased(value) => {
                     made.with_data("stuck_on", Data::str(term(run, *value)))
+                }
+                NoLayout::LengthRuns(length) => {
+                    made.with_data("length", Data::str(term(run, *length)))
                 }
                 _ => made,
             }
@@ -191,6 +199,11 @@ pub(crate) fn diagnostic(
             format!("this compiler cannot check this yet: {what}"),
         )
         .with_data("what", Data::str(*what)),
+        LowerError::NoConstantData { origin } => Diagnostic::new(
+            code,
+            at(*origin),
+            "`ref const` of this content has no emitter yet: only a string literal is emitted",
+        ),
         LowerError::TooDeep { origin } => Diagnostic::new(
             code,
             at(*origin),
@@ -226,6 +239,7 @@ fn term(run: &Elaboration, term: TermId) -> String {
 fn no_layout_message(
     run: &Elaboration,
     global_name: &dyn Fn(GlobalId) -> String,
+    ty: &str,
     why: &NoLayout,
 ) -> String {
     match why {
@@ -253,6 +267,30 @@ fn no_layout_message(
         NoLayout::NoSize => {
             "the type has no size, so a value of it occupies no place in memory".to_string()
         }
+        NoLayout::LengthRuns(length) => format!(
+            "`{ty}` has no layout here: `{}` runs; allocate it",
+            term(run, what_runs(run, *length))
+        ),
+        NoLayout::BareStr => {
+            "`Str` has no size of its own: hold it behind a `Ref` or a `Ptr`".to_string()
+        }
+    }
+}
+
+/// What runs in the length of an array: the `u64` inside `nat(count)`, or the
+/// length itself when it is written another way (`lang.md` 2.10).
+fn what_runs(run: &Elaboration, length: TermId) -> TermId {
+    let cx = run.ctx().cx();
+    let store = cx.store();
+    let nat = cx.signature().builtins().nat_of_u64;
+    match store.term(length) {
+        Some(lus_core::term::Term::App(head, args)) => {
+            match (store.term(head), store.terms(args)) {
+                (Some(lus_core::term::Term::Global(id)), [count]) if Some(id) == nat => *count,
+                _ => length,
+            }
+        }
+        _ => length,
     }
 }
 
@@ -416,6 +454,61 @@ pub flip = function (b: Bit) -> Bit {
         };
         let made = kernel_refusal(&session, &run, &names, &refusal);
         assert_eq!(made.data.get(1), Some(&("constructor", Data::str("off"))));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_length_that_runs_a_bare_string_and_ref_const_say_what_to_do() {
+        let dir = written("no-layout", BIT);
+        let session = session_in(&dir);
+        let mut run = lus_elab::elaborate(&session);
+        let passes = lus_elab::passes::run(&mut run);
+        assert!(run.diagnostics().is_empty() && passes.is_empty());
+        let names = crate::build::qualified_names(&session, &run);
+        let flip = global_named(&run, "flip");
+        let ty = run
+            .ctx()
+            .cx()
+            .signature()
+            .global(flip)
+            .map(|decl| decl.ty)
+            .unwrap_or_else(|| panic!("no type of `flip`"));
+        let main = run.ctx().definition_loc();
+        let length = LowerError::NoLayout {
+            origin: Origin::CHECKER,
+            ty,
+            why: NoLayout::LengthRuns(ty),
+        };
+        let made = diagnostic(&run, main, &names, &length);
+        assert_eq!(made.code.0, 6002);
+        assert!(
+            made.message.ends_with("runs; allocate it"),
+            "{}",
+            made.message
+        );
+        assert!(made.data.iter().any(|(key, _)| *key == "length"));
+        let bare = LowerError::NoLayout {
+            origin: Origin::CHECKER,
+            ty,
+            why: NoLayout::BareStr,
+        };
+        let made = diagnostic(&run, main, &names, &bare);
+        assert_eq!(made.code.0, 6002);
+        assert!(
+            made.message.contains("behind a `Ref` or a `Ptr`"),
+            "{}",
+            made.message
+        );
+        let constant = LowerError::NoConstantData {
+            origin: Origin::CHECKER,
+        };
+        let made = diagnostic(&run, main, &names, &constant);
+        assert_eq!(made.code.0, 9004);
+        assert!(
+            made.message.contains("only a string literal"),
+            "{}",
+            made.message
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

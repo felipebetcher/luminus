@@ -82,7 +82,7 @@ use super::erase::{
     runtime_position_check,
 };
 use super::externs::{ExternArg, ExternCall, Externs, Plan, Row};
-use super::facts::{FactsOf, facts_of, total};
+use super::facts::{FactsOf, LeafFact, Sized, facts_of, total};
 use super::instance::{Instances, Printer, main_of};
 use super::leaves::{LeafError, Leaves};
 use super::names::rewrite;
@@ -91,7 +91,12 @@ use super::{Instance, InstanceArg, LowerError};
 use crate::rir::build::FunctionBuilder;
 use crate::rir::{
     BlockId, End, FuncId, FunctionFacts, Lay, LayoutId, Op, Program, StringId, Ty, ValueId,
+    VariantId,
 };
+
+mod memory;
+
+use memory::{Fill, LeafPaths, PlacePlan, SlotPlan};
 
 /// Lowers every instance that a runtime position reaches from `main`, and
 /// from each of `roots`, each once, into one program. Every instance that
@@ -102,7 +107,8 @@ use crate::rir::{
 /// program's entry. A root is lowered at the one instance that fixes
 /// nothing, so a root has no `Type` binder and no key. `names` gives the
 /// text of a name and `global_name` the qualified name of a global,
-/// `module.name`, which name the functions of the program.
+/// `module.name`, which name the functions of the program. Beside the
+/// program come the `dereferenceable` facts that wait for the target.
 pub fn lower_program(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -111,7 +117,7 @@ pub fn lower_program(
     global_name: &dyn Fn(GlobalId) -> String,
     main: Option<GlobalId>,
     roots: &[GlobalId],
-) -> Result<Program, Vec<LowerError>> {
+) -> Result<(Program, Vec<Sized>), Vec<LowerError>> {
     if let Some(main) = main {
         main_of(cx, levels, info, names, main).map_err(|error| vec![error])?;
     }
@@ -143,6 +149,8 @@ pub fn lower_program(
         consts: BTreeSet::new(),
         ending: closed::Table::new(),
         closed_lambdas: BTreeMap::new(),
+        count_test: None,
+        sized: Vec::new(),
     };
     let origin = first.map_or(Origin::CHECKER, |first| lowering.origin_of_global(first));
     let printer = lowering.printer();
@@ -205,8 +213,10 @@ pub fn lower_program(
             .set_main(func)
             .map_err(|_| vec![internal(origin, "the runtime IR refused main")])?;
     }
+    let sized = std::mem::take(&mut lowering.sized);
     builder
         .finish()
+        .map(|program| (program, sized))
         .map_err(|_| vec![internal(origin, "a function of the program has no body")])
 }
 
@@ -221,6 +231,9 @@ struct Declared {
     params: Vec<Vec<Ty>>,
     /// What each binder of the signature is at runtime.
     presences: Vec<Presence>,
+    /// What each leaf of each binder is as an address, in the order of
+    /// `params`.
+    kinds: Vec<Vec<LeafFact>>,
     results: Vec<Ty>,
     /// The recursion cycle the function belongs to (`lang.md` 5).
     cycle: Option<u32>,
@@ -316,6 +329,15 @@ enum Fact {
         states: Vec<Vec<Ty>>,
         join: Option<Vec<Ty>>,
     },
+    /// Whether a binder lives in a slot, and the slot.
+    Slot(Option<SlotPlan>),
+    /// A place read, written or lent, or `None` when what it holds has no
+    /// leaf.
+    Place(Option<PlacePlan>),
+    /// How a value written whole into memory is written.
+    Fill(Fill),
+    /// How many times `[e; n]` repeats its element, as a value.
+    Times(u64),
 }
 
 /// Where the value of a term goes.
@@ -390,6 +412,9 @@ struct Walk<'b> {
     block: Option<BlockId>,
     /// The leaves of each level that has them, in the emission pass.
     env: Vec<Option<Vec<ValueId>>>,
+    /// The levels that live in a slot: in the emission pass the address of
+    /// the slot and where each leaf sits in it, in the planning pass nothing.
+    slots: BTreeMap<u32, Option<(ValueId, LeafPaths)>>,
     exits: Vec<Exit>,
     selves: Vec<(Lvl, SelfCall)>,
     /// The first level of the function's own scope: a variable below it is
@@ -411,6 +436,7 @@ impl<'b> Walk<'b> {
             live: true,
             block: None,
             env: Vec::new(),
+            slots: BTreeMap::new(),
             exits: vec![Exit::Return],
             selves: Vec::new(),
             base,
@@ -435,8 +461,10 @@ impl<'b> Walk<'b> {
         Ok(fact)
     }
 
-    /// The leaves bound to a level, in the emission pass.
+    /// The leaves bound to a level, in the emission pass. A level bound so
+    /// is in registers until a slot is given it.
     fn bind(&mut self, level: Lvl, leaves: Option<Vec<ValueId>>) {
+        self.slots.remove(&level.0);
         let at = level.0 as usize;
         if self.env.len() <= at {
             self.env.resize(at.saturating_add(1), None);
@@ -674,6 +702,12 @@ struct Lowering<'a> {
     /// value of a top-level definition: one function for each, whoever
     /// mentions it.
     closed_lambdas: BTreeMap<TermId, Closed>,
+    /// The variant a count is compared with in a loop of stores, once it is
+    /// declared.
+    count_test: Option<VariantId>,
+    /// The `dereferenceable` facts of every function, which wait for the
+    /// target.
+    sized: Vec<Sized>,
 }
 
 impl<'a> Lowering<'a> {
@@ -770,16 +804,25 @@ impl<'a> Lowering<'a> {
             declared.results.clone(),
             declared.cycle,
         );
+        self.param_slots(&mut plan, &declared.presences, body, None, origin)?;
         self.lower(&mut plan, body, Tail::To(0), 0)?;
         let tape = std::mem::take(&mut plan.tape);
         drop(plan);
 
         self.scope = scope;
-        let facts = facts_of(&FactsOf {
+        let (facts, sized) = facts_of(&FactsOf {
             info: self.info,
             global: instance.global,
             params: &declared.params,
+            kinds: &declared.kinds,
         });
+        self.sized
+            .extend(sized.into_iter().map(|(param, lay, owned)| Sized {
+                func: declared.func,
+                param,
+                lay,
+                owned,
+            }));
         let function = leaves
             .builder_mut()
             .function(declared.func)
@@ -800,6 +843,7 @@ impl<'a> Lowering<'a> {
                 .map_err(|_| internal(origin, "the runtime IR refused the facts of a function"))?;
         }
         let mut rest = values.as_slice();
+        let mut bound = Vec::with_capacity(declared.params.len());
         for (place, (tys, presence)) in declared
             .params
             .iter()
@@ -807,8 +851,11 @@ impl<'a> Lowering<'a> {
             .enumerate()
         {
             let level = Lvl(count(place).saturating_add(1));
-            emit.bind(level, split(&mut rest, tys.len(), *presence, origin)?);
+            let leaves = split(&mut rest, tys.len(), *presence, origin)?;
+            emit.bind(level, leaves.clone());
+            bound.push(leaves);
         }
+        self.param_slots(&mut emit, &declared.presences, body, Some(bound), origin)?;
         if let (Some(cycle), Out::Emit(function)) = (declared.cycle, &mut emit.out) {
             function.set_cycle(cycle);
         }
@@ -930,7 +977,9 @@ impl<'a> Lowering<'a> {
                 address,
             });
         }
-        let planned = self.lower(&mut plan, body, Tail::To(0), rec);
+        let planned = self
+            .binder_slots(&mut plan, &at_levels(depth, &presences), body, None, origin)
+            .and_then(|()| self.lower(&mut plan, body, Tail::To(0), rec));
         let tape = std::mem::take(&mut plan.tape);
         drop(plan);
         self.local_selves.truncate(selves);
@@ -963,10 +1012,13 @@ impl<'a> Lowering<'a> {
         }
         let mut rest = values.as_slice();
         self.bind_binders(&binders, &names, origin);
+        let mut bound = Vec::with_capacity(binders.len());
         for (place, (_, _, presence)) in binders.iter().enumerate() {
             let level = Lvl(depth.0.saturating_add(count(place)));
             let size = own.get(place).map_or(0, Vec::len);
-            emit.bind(level, split(&mut rest, size, *presence, origin)?);
+            let leaves = split(&mut rest, size, *presence, origin)?;
+            emit.bind(level, leaves.clone());
+            bound.push(leaves);
         }
         if let Some((ty, _, call)) = &own_self {
             let level = self.bind_self(ty, origin);
@@ -976,7 +1028,15 @@ impl<'a> Lowering<'a> {
                 address,
             });
         }
-        let emitted = self.lower(&mut emit, body, Tail::To(0), rec);
+        let emitted = self
+            .binder_slots(
+                &mut emit,
+                &at_levels(depth, &presences),
+                body,
+                Some(bound),
+                origin,
+            )
+            .and_then(|()| self.lower(&mut emit, body, Tail::To(0), rec));
         self.local_selves.truncate(selves);
         self.scope.truncate(len);
         self.cx.truncate_defs(defs);
@@ -991,6 +1051,60 @@ impl<'a> Lowering<'a> {
         let level = self.scope.bind(ty.clone(), Mark::Many, Presence::Leaves);
         self.origins.insert(level.0, origin);
         level
+    }
+
+    /// Gives a slot to each binder of a function that needs one, in both
+    /// passes, the binders at the levels after `first`: the body is lowered
+    /// at the depth of the scope as it is now. `bound` holds the leaves of
+    /// each binder in the emission pass.
+    fn param_slots(
+        &mut self,
+        w: &mut Walk<'_>,
+        presences: &[Presence],
+        body: TermId,
+        bound: Option<Vec<Option<Vec<ValueId>>>>,
+        origin: Origin,
+    ) -> Result<(), LowerError> {
+        let levels: Vec<(Lvl, Presence)> = presences
+            .iter()
+            .enumerate()
+            .map(|(place, presence)| (Lvl(count(place).saturating_add(1)), *presence))
+            .collect();
+        self.binder_slots(w, &levels, body, bound, origin)
+    }
+
+    /// Gives a slot to each of these binders that needs one, in both passes.
+    /// The body is lowered at the depth of the scope as it is now.
+    fn binder_slots(
+        &mut self,
+        w: &mut Walk<'_>,
+        levels: &[(Lvl, Presence)],
+        body: TermId,
+        bound: Option<Vec<Option<Vec<ValueId>>>>,
+        origin: Origin,
+    ) -> Result<(), LowerError> {
+        let depth = self.scope.depth();
+        for (place, (level, presence)) in levels.iter().enumerate() {
+            let level = *level;
+            let ty = self
+                .scope
+                .locals()
+                .ty(level)
+                .cloned()
+                .ok_or_else(|| internal(origin, "a binder past its scope"))?;
+            let ix = depth
+                .0
+                .checked_sub(level.0)
+                .and_then(|above| above.checked_sub(1))
+                .ok_or_else(|| internal(origin, "a binder past its scope"))?;
+            let slot = self.plan_slot(w, &ty, *presence, body, ix, origin)?;
+            let leaves = bound
+                .as_ref()
+                .and_then(|bound| bound.get(place).cloned())
+                .flatten();
+            self.open_slot(w, level, slot, leaves, origin)?;
+        }
+        Ok(())
     }
 
     /// Brings the binders of a lambda or a local function into scope, with
@@ -1076,10 +1190,12 @@ impl<'a> Lowering<'a> {
         let presences = scope.binder_presences();
         let depth = scope.depth();
         let mut params = Vec::with_capacity(presences.len());
+        let mut kinds = Vec::with_capacity(presences.len());
         for (place, presence) in presences.iter().enumerate() {
             let level = Lvl(count(place).saturating_add(1));
             if *presence != Presence::Leaves {
                 params.push(Vec::new());
+                kinds.push(Vec::new());
                 continue;
             }
             let ty = scope
@@ -1088,6 +1204,11 @@ impl<'a> Lowering<'a> {
                 .cloned()
                 .ok_or_else(|| internal(origin, "a binder past its scope"))?;
             params.push(self.leaves_raw(leaves, depth, &ty, origin)?);
+            kinds.push(
+                leaves
+                    .leaf_facts(self.cx, self.levels, self.names, depth, &ty)
+                    .map_err(|error| self.leaf_error(error, origin, depth, &ty))?,
+            );
         }
         let results = self.leaves_raw(leaves, depth, &result, origin)?;
         let name = self.instances.name(self.global_name, instance);
@@ -1104,6 +1225,7 @@ impl<'a> Lowering<'a> {
             func,
             params,
             presences,
+            kinds,
             results,
             cycle,
         })
@@ -1299,7 +1421,14 @@ impl<'a> Lowering<'a> {
             Term::Fix(id) => self.fix(w, term, id, None, tail, rec),
             // The checker computed the term: its value form is what runs
             // (`lang.md` 2.15).
-            Term::Const(_, value) => self.lower(w, value, tail, rec),
+            Term::Const(_, value) => {
+                self.check_constant(w, term, value, origin)?;
+                self.lower(w, value, tail, rec)
+            }
+            Term::Read(place) => self.read(w, place, origin, tail, rec),
+            Term::Write(place, value) => self.write(w, place, value, origin, tail, rec),
+            Term::Lend(_, place) => self.lend(w, place, origin, tail, rec),
+            Term::List(..) | Term::Repeat(..) => self.array_value(w, term, origin, tail, rec),
             _ => Err(internal(
                 origin,
                 "a term with no runtime form in a runtime position",
@@ -1496,6 +1625,9 @@ impl<'a> Lowering<'a> {
                 ));
             }
             return Ok(Vec::new());
+        }
+        if let Some(leaves) = self.read_slot(w, level, origin)? {
+            return Ok(leaves);
         }
         match w.env.get(level.0 as usize) {
             Some(Some(leaves)) => Ok(leaves.clone()),
@@ -2546,13 +2678,26 @@ impl<'a> Lowering<'a> {
                 _ => return Err(disagree(origin)),
             }
         };
-        let leaves = match presence {
-            Presence::Erased => None,
-            Presence::Empty => {
+        // A local that is lent, written into or indexed at an index that runs
+        // lives in a slot from here (`lang.md` 5).
+        let slot = self.plan_slot(w, &ty, presence, data.body, 0, origin)?;
+        let literal = matches!(
+            self.cx.store().term(data.value),
+            Some(Term::List(..) | Term::Repeat(..))
+        );
+        let mut filled = None;
+        let leaves = match (presence, &slot) {
+            (Presence::Erased, _) => None,
+            (Presence::Empty, _) => {
                 self.lower(w, data.value, Tail::No, rec)?;
                 Some(Vec::new())
             }
-            Presence::Leaves => Some(self.lower(w, data.value, Tail::No, rec)?),
+            // An array literal is written into the slot where it lives.
+            (Presence::Leaves, Some(plan)) if literal => {
+                filled = self.fill_slot(w, plan, data.value, origin, rec)?;
+                Some(Vec::new())
+            }
+            (Presence::Leaves, _) => Some(self.lower(w, data.value, Tail::No, rec)?),
         };
         if !w.live {
             return Ok(Vec::new());
@@ -2562,7 +2707,23 @@ impl<'a> Lowering<'a> {
         let level = self.scope.define(ty, value, presence);
         self.origins.insert(level.0, origin);
         self.binder_names.insert(level.0, data.name);
-        w.bind(level, leaves);
+        match slot {
+            None => w.bind(level, leaves),
+            Some(plan) if literal => {
+                w.bind(level, None);
+                let address = if w.planning() {
+                    None
+                } else {
+                    Some(filled.ok_or_else(|| disagree(origin))?)
+                };
+                w.slots
+                    .insert(level.0, address.map(|address| (address, plan.paths)));
+            }
+            Some(plan) => {
+                w.bind(level, leaves.clone());
+                self.open_slot(w, level, Some(plan), leaves, origin)?;
+            }
+        }
         let body = self.lower(w, data.body, tail, rec);
         self.scope.truncate(len);
         body
@@ -2858,6 +3019,7 @@ impl<'a> Lowering<'a> {
         for (level, _) in fields {
             self.origins.insert(level.0, origin);
         }
+        let mut bound = None;
         if !w.planning() {
             let leaves = leaves.unwrap_or_default();
             let total: usize = sizes.iter().map(Vec::len).sum();
@@ -2868,11 +3030,25 @@ impl<'a> Lowering<'a> {
                 ));
             }
             let mut rest = leaves.as_slice();
+            let mut each = Vec::with_capacity(fields.len());
             for ((level, _), tys) in fields.iter().zip(sizes.iter()) {
                 let presence = self.scope.presence(*level).unwrap_or(Presence::Erased);
-                w.bind(*level, split(&mut rest, tys.len(), presence, origin)?);
+                let leaves = split(&mut rest, tys.len(), presence, origin)?;
+                w.bind(*level, leaves.clone());
+                each.push(leaves);
             }
+            bound = Some(each);
         }
+        let levels: Vec<(Lvl, Presence)> = fields
+            .iter()
+            .map(|(level, _)| {
+                (
+                    *level,
+                    self.scope.presence(*level).unwrap_or(Presence::Erased),
+                )
+            })
+            .collect();
+        self.binder_slots(w, &levels, body, bound, origin)?;
         self.lower(w, body, tail, rec)
     }
 
@@ -3267,16 +3443,22 @@ impl<'a> Lowering<'a> {
         let len = self.scope.len();
         let names = self.telescope_names(data.telescope, origin)?;
         let mut rest = values.as_slice();
+        let mut levels = Vec::with_capacity(binders.len());
+        let mut bound = Vec::with_capacity(binders.len());
         for (place, ((ty, mark, presence), tys)) in binders.iter().zip(states.iter()).enumerate() {
             let level = self.scope.bind(ty.clone(), *mark, *presence);
             self.origins.insert(level.0, origin);
             if let Some(name) = names.get(place) {
                 self.binder_names.insert(level.0, *name);
             }
+            levels.push((level, *presence));
             if !w.planning() {
-                w.bind(level, split(&mut rest, tys.len(), *presence, origin)?);
+                let leaves = split(&mut rest, tys.len(), *presence, origin)?;
+                w.bind(level, leaves.clone());
+                bound.push(leaves);
             }
         }
+        let bound = (!w.planning()).then_some(bound);
         let self_ty = self.fix_type(id, origin)?;
         let level = self.scope.bind(self_ty, Mark::Many, Presence::Erased);
         self.binder_names.insert(level.0, data.name);
@@ -3288,7 +3470,11 @@ impl<'a> Lowering<'a> {
                 sizes,
             },
         ));
-        let body = self.lower(w, data.body, Tail::To(exit), rec);
+        // A state that is lent, written into or indexed where the index runs
+        // is put in its slot at the head of each turn.
+        let body = self
+            .binder_slots(w, &levels, data.body, bound, origin)
+            .and_then(|()| self.lower(w, data.body, Tail::To(exit), rec));
         w.selves.pop();
         self.scope.truncate(len);
         body?;
@@ -3635,6 +3821,15 @@ fn disagree(origin: Origin) -> LowerError {
 
 fn internal(origin: Origin, what: &'static str) -> LowerError {
     LowerError::Internal { origin, what }
+}
+
+/// Binders of these presences at the levels from `first` on.
+fn at_levels(first: Lvl, presences: &[Presence]) -> Vec<(Lvl, Presence)> {
+    presences
+        .iter()
+        .enumerate()
+        .map(|(place, presence)| (Lvl(first.0.saturating_add(count(place))), *presence))
+        .collect()
 }
 
 /// A length as a `u32`. A term never has more of anything than that.

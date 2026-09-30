@@ -11,8 +11,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use lus_backend::layout::Target;
+use lus_backend::llvm::{EmitOptions, emit};
 use lus_backend::lower::{LowerError, lower, lower_roots};
-use lus_backend::rir::interp::{InterpError, Steps, Strict, run, run_function};
+use lus_backend::rir::interp::{InterpError, Steps, Strict, Value as RunValue, run, run_function};
 use lus_backend::rir::print::print_program;
 use lus_backend::rir::verify::verify;
 use lus_backend::rir::{End, FuncId, Function, Lay, Op, Program, Ty};
@@ -24,8 +25,9 @@ use lus_core::signature::{GlobalDecl, GlobalKind};
 use lus_core::term::{
     Binder, BranchData, DecidedData, FixData, FixKind, LetData, MatchData, Range, Term, Unfold,
 };
+use lus_core::term::{LendKind, Place};
 use lus_core::term::{PiClass, SortClass, Written};
-use lus_core::testing::Builder;
+use lus_core::testing::{Arm, Builder, Memory};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, passes, top};
 use lus_testkit::{repo_root, with_big_stack};
@@ -2039,5 +2041,745 @@ fn a_generic_match_on_a_binder_its_instance_erases_is_refused_there() {
         assert_eq!(*definition, count);
         assert_eq!((argument.as_str(), binder.as_str()), ("Proof", "T"));
         assert_eq!(errors[0].code(), 6008);
+    });
+}
+
+// ---- memory, on core terms --------------------------------------------------------
+//
+// These programs are written in the core over the declarations of `memory.lus`
+// that the memory terms read (`lus_core::testing::Memory`), with `Unit`, `nat`
+// and `Lt` beside them. Each root is lowered alone and run by the interpreter.
+
+/// The memory fixture, with what a read, a write and an index are typed by.
+struct Mem {
+    m: Memory,
+    names: BTreeMap<GlobalId, String>,
+    unit: TypeConId,
+    nat: GlobalId,
+    lt: GlobalId,
+}
+
+impl Mem {
+    fn new() -> Mem {
+        let mut m = Memory::new();
+        let many = Some(Class::Many);
+        let unit = m.b.declare_type_of("Unit", &[], &[], many);
+        m.b.declare_ctor(unit, "unit", &[], &[]);
+        let word = m.u64_ty;
+        let x = m.b.written(Written::None, "x", word);
+        let nat_ty = m.nat_ty;
+        let ty = m.b.pi(&[x], nat_ty);
+        let nat =
+            m.b.declare_global("nat", ty, None, Unfold::Opaque, GlobalKind::Extern);
+        let nat_ty = m.nat_ty;
+        let a = m.b.written(Written::None, "a", nat_ty);
+        let nat_ty = m.nat_ty;
+        let b = m.b.written(Written::None, "b", nat_ty);
+        let zero = m.b.sort_of(SortClass::Zero);
+        let ty = m.b.pi(&[a, b], zero);
+        let lt =
+            m.b.declare_global("Lt", ty, None, Unfold::Opaque, GlobalKind::Extern);
+        let builtins = m.b.signature.builtins_mut();
+        builtins.unit = Some(unit);
+        builtins.nat_of_u64 = Some(nat);
+        builtins.lt = Some(lt);
+        Mem {
+            m,
+            names: BTreeMap::new(),
+            unit,
+            nat,
+            lt,
+        }
+    }
+
+    fn word(&mut self) -> TermId {
+        self.m.u64_ty
+    }
+
+    fn unit(&mut self) -> TermId {
+        self.m.b.type_con(self.unit)
+    }
+
+    fn define(&mut self, name: &str, ty: TermId, body: TermId) -> GlobalId {
+        let id = self.m.b.define(name, ty, body);
+        self.names.insert(id, format!("hand.{name}"));
+        id
+    }
+
+    /// `Array(u64, n)`.
+    fn words(&mut self, n: u64) -> TermId {
+        let word = self.word();
+        let n = self.m.b.nat_lit(n);
+        self.m.b.array(word, n)
+    }
+
+    /// `_: Unit = e; body`: a statement.
+    fn then(&mut self, e: TermId, body: TermId) -> TermId {
+        let unit = self.unit();
+        self.m.b.let_in("_", unit, e, body)
+    }
+
+    /// `Read(Index(Cell(ix), k))` with a closed index.
+    fn read_at(&mut self, ix: u32, k: u64) -> TermId {
+        let cell = self.m.b.cell(ix);
+        let k = self.m.b.u64_lit(k);
+        let at = self.m.b.index_place(cell, k);
+        self.m.b.read(at)
+    }
+
+    /// `Write(Index(Cell(ix), k), value)` with a closed index.
+    fn write_at(&mut self, ix: u32, k: u64, value: TermId) -> TermId {
+        let cell = self.m.b.cell(ix);
+        let k = self.m.b.u64_lit(k);
+        let at = self.m.b.index_place(cell, k);
+        self.m.b.write(at, value)
+    }
+
+    /// `name = function (x: u64) -> u64 { body }`.
+    fn of_word(&mut self, name: &str, body: TermId) -> GlobalId {
+        let word = self.word();
+        let x = self.m.b.written(Written::None, "x", word);
+        let word = self.word();
+        let ty = self.m.b.pi(&[x], word);
+        let word = self.word();
+        let x = self.m.b.written(Written::None, "x", word);
+        let lam = self.m.b.lam(&[x], body);
+        self.define(name, ty, lam)
+    }
+
+    fn lower(mut self, roots: &[GlobalId]) -> Result<Program, Vec<LowerError>> {
+        let mut levels = self.m.b.level_graph();
+        let mut cx = self.m.b.take_cx();
+        let b = &self.m.b;
+        let names = |name: Name| b.text(name);
+        let qualified = self.names.clone();
+        let global_name = move |id: GlobalId| qualified.get(&id).cloned().unwrap_or_default();
+        lower_roots(
+            &mut cx,
+            &mut levels,
+            &CheckInfo::default(),
+            &names,
+            &global_name,
+            roots,
+            Target::Arm64Apple,
+        )
+    }
+}
+
+/// What a root gives for these arguments, run by the interpreter.
+fn call_root(program: &Program, name: &str, args: &[u64]) -> Vec<u64> {
+    let root = function_index(program, name);
+    let args: Vec<RunValue> = args.iter().map(|arg| RunValue::I64(*arg)).collect();
+    let (results, _) = run_function(
+        program,
+        Target::Arm64Apple,
+        FuncId::new(root),
+        &args,
+        Steps::DEFAULT,
+        Strict::No,
+    )
+    .unwrap_or_else(|error| panic!("the interpreter stopped: {error}"));
+    results
+        .iter()
+        .map(|value| match value {
+            RunValue::I64(bits) => *bits,
+            other => panic!("not a word: {other:?}"),
+        })
+        .collect()
+}
+
+fn count_ops(function: &Function, wanted: impl Fn(&Op) -> bool) -> usize {
+    ops_of(function).iter().filter(|op| wanted(op)).count()
+}
+
+#[test]
+fn a_local_array_written_into_lives_in_a_slot_filled_by_a_loop() {
+    // f = function (x: u64) -> u64 {
+    //     buf: Array(u64, 3) = [x; 3]; mut buf[1] = 5; buf[k] }
+    // for k = 1 and k = 2 (`lang.md` 2.10 and 5).
+    with_big_stack(|| {
+        let mut mem = Mem::new();
+        let mut roots = Vec::new();
+        for (name, k) in [("one", 1), ("two", 2)] {
+            let read = mem.read_at(1, k);
+            let five = mem.m.b.u64_lit(5);
+            let write = mem.write_at(0, 1, five);
+            let body = mem.then(write, read);
+            let word = mem.word();
+            let x = mem.m.b.var(0);
+            let three = mem.m.b.nat_lit(3);
+            let filled = mem.m.b.repeat(word, x, three);
+            let ty = mem.words(3);
+            let body = mem.m.b.let_in("buf", ty, filled, body);
+            roots.push(mem.of_word(name, body));
+        }
+        let program = lowered(mem.lower(&roots));
+        for facts in [true, false] {
+            let emitted = emit(&program, Target::Arm64Apple, EmitOptions { facts });
+            assert!(emitted.is_ok(), "{emitted:?}");
+        }
+        assert_eq!(call_root(&program, "hand_done", &[7]), vec![5]);
+        assert_eq!(call_root(&program, "hand_dtwo", &[7]), vec![7]);
+        let one = function(&program, "hand_done");
+        assert_eq!(
+            count_ops(one, |op| matches!(
+                op,
+                Op::Slot(Lay::Array { count: 3, .. })
+            )),
+            1
+        );
+        // `[x; 3]` is a loop of stores: a header block the loop jumps back
+        // to, and one store in it; the write is one more.
+        assert_eq!(count_ops(one, |op| matches!(op, Op::Store { .. })), 2);
+        assert!(one.blocks.len() >= 4, "{:?}", one.blocks.len());
+        assert!(ops_of(one).iter().all(|op| !matches!(
+            op,
+            Op::ElemAddr {
+                in_bounds: false,
+                ..
+            }
+        )));
+    });
+}
+
+#[test]
+fn a_list_literal_in_a_slot_is_stored_element_by_element() {
+    // f = function (x: u64) -> u64 { buf: Array(u64, 2) = [x, 7]; mut buf[0] = 9; buf[k] }
+    with_big_stack(|| {
+        let mut mem = Mem::new();
+        let mut roots = Vec::new();
+        for (name, k) in [("first", 0), ("second", 1)] {
+            let read = mem.read_at(1, k);
+            let nine = mem.m.b.u64_lit(9);
+            let write = mem.write_at(0, 0, nine);
+            let body = mem.then(write, read);
+            let word = mem.word();
+            let x = mem.m.b.var(0);
+            let seven = mem.m.b.u64_lit(7);
+            let items = mem.m.b.list(word, &[x, seven]);
+            let ty = mem.words(2);
+            let body = mem.m.b.let_in("buf", ty, items, body);
+            roots.push(mem.of_word(name, body));
+        }
+        let program = lowered(mem.lower(&roots));
+        assert_eq!(call_root(&program, "hand_dfirst", &[3]), vec![9]);
+        assert_eq!(call_root(&program, "hand_dsecond", &[3]), vec![7]);
+        let first = function(&program, "hand_dfirst");
+        assert_eq!(count_ops(first, |op| matches!(op, Op::Store { .. })), 3);
+    });
+}
+
+#[test]
+fn an_array_read_only_at_closed_indices_stays_in_registers() {
+    // f = function (x: u64) -> u64 { pair: Array(u64, 2) = [x; 2]; pair[1] }
+    with_big_stack(|| {
+        let mut mem = Mem::new();
+        let read = mem.read_at(0, 1);
+        let word = mem.word();
+        let x = mem.m.b.var(0);
+        let two = mem.m.b.nat_lit(2);
+        let filled = mem.m.b.repeat(word, x, two);
+        let ty = mem.words(2);
+        let body = mem.m.b.let_in("pair", ty, filled, read);
+        let root = mem.of_word("f", body);
+        let program = lowered(mem.lower(&[root]));
+        assert_eq!(call_root(&program, "hand_df", &[11]), vec![11]);
+        let f = function(&program, "hand_df");
+        assert!(
+            ops_of(f)
+                .iter()
+                .all(|op| !matches!(op, Op::Slot(_) | Op::Load { .. } | Op::Store { .. }))
+        );
+    });
+}
+
+#[test]
+fn an_index_that_runs_puts_the_array_in_a_slot() {
+    // f = function (i: u64, ok: 0 Lt(nat(i), 3)) -> u64 {
+    //     buf: Array(u64, 3) = [10, 20, 30]; buf[i] }
+    with_big_stack(|| {
+        let mut mem = Mem::new();
+        let binders = |mem: &mut Mem| {
+            let word = mem.word();
+            let i = mem.m.b.written(Written::None, "i", word);
+            let head = mem.m.b.global(mem.nat);
+            let iv = mem.m.b.var(0);
+            let of = mem.m.b.app(head, &[iv]);
+            let three = mem.m.b.nat_lit(3);
+            let lt = mem.m.b.global(mem.lt);
+            let fact = mem.m.b.app(lt, &[of, three]);
+            let ok = mem.m.b.written(Written::Ghost, "ok", fact);
+            vec![i, ok]
+        };
+        let own = binders(&mut mem);
+        let word = mem.word();
+        let ty = mem.m.b.pi(&own, word);
+        let own = binders(&mut mem);
+        let cell = mem.m.b.cell(0);
+        let i = mem.m.b.var(2);
+        let at = mem.m.b.index_place(cell, i);
+        let read = mem.m.b.read(at);
+        let word = mem.word();
+        let items: Vec<TermId> = [10, 20, 30].iter().map(|n| mem.m.b.u64_lit(*n)).collect();
+        let items = mem.m.b.list(word, &items);
+        let array = mem.words(3);
+        let body = mem.m.b.let_in("buf", array, items, read);
+        let lam = mem.m.b.lam(&own, body);
+        let root = mem.define("f", ty, lam);
+        let program = lowered(mem.lower(&[root]));
+        for (i, got) in [(0, 10), (1, 20), (2, 30)] {
+            assert_eq!(call_root(&program, "hand_df", &[i]), vec![got]);
+        }
+        let f = function(&program, "hand_df");
+        assert!(ops_of(f).iter().any(|op| matches!(op, Op::Slot(_))));
+        assert!(ops_of(f).iter().any(|op| matches!(
+            op,
+            Op::ElemAddr {
+                in_bounds: true,
+                ..
+            }
+        )));
+    });
+}
+
+#[test]
+fn a_lend_of_a_local_is_its_slot_and_a_lend_of_a_lend_gives_the_holder_a_slot() {
+    // f = function (x: u64) -> u64 {
+    //     y = x; r: Ref(u64, y) = ref y; rr: Ref(Ref(u64, y), r) = ref r;
+    //     rr.deref.deref }
+    with_big_stack(|| {
+        let mut mem = Mem::new();
+        // Under [x, y, r, rr].
+        let rr = mem.m.b.cell(0);
+        let r = mem.m.b.val_place(rr);
+        let y = mem.m.b.val_place(r);
+        let body = mem.m.b.read(y);
+        // `rr`'s type and value, under [x, y, r].
+        let word = mem.word();
+        let y_cell = mem.m.b.cell(1);
+        let inner = mem.m.b.ref_ty(word, y_cell);
+        let r_cell = mem.m.b.cell(0);
+        let outer = mem.m.b.ref_ty(inner, r_cell);
+        let r_cell = mem.m.b.cell(0);
+        let lend = mem.m.b.lend(LendKind::Ref, r_cell);
+        let body = mem.m.b.let_in("rr", outer, lend, body);
+        // `r`'s, under [x, y].
+        let word = mem.word();
+        let y_cell = mem.m.b.cell(0);
+        let ty = mem.m.b.ref_ty(word, y_cell);
+        let y_cell = mem.m.b.cell(0);
+        let lend = mem.m.b.lend(LendKind::Ref, y_cell);
+        let body = mem.m.b.let_in("r", ty, lend, body);
+        let word = mem.word();
+        let x = mem.m.b.var(0);
+        let body = mem.m.b.let_in("y", word, x, body);
+        let root = mem.of_word("f", body);
+        let program = lowered(mem.lower(&[root]));
+        assert_eq!(call_root(&program, "hand_df", &[42]), vec![42]);
+        let f = function(&program, "hand_df");
+        // `y` and `r` are lent, so each has a slot; `rr` is not.
+        assert_eq!(count_ops(f, |op| matches!(op, Op::Slot(_))), 2);
+        assert_eq!(
+            count_ops(f, |op| matches!(
+                op,
+                Op::Load {
+                    volatile: false,
+                    ..
+                }
+            )),
+            2
+        );
+    });
+}
+
+#[test]
+fn a_call_with_a_mut_argument_passes_the_address_and_reads_nothing_back() {
+    // set = function (c: 0 Place, m: Mut(u64, c)) { m.deref = 42 }
+    // f = function (x: u64) -> u64 { y = x; set(y, mut y); y }
+    with_big_stack(|| {
+        let mut mem = Mem::new();
+        let binders = |mem: &mut Mem| {
+            let place = mem.m.place_ty;
+            let c = mem.m.b.written(Written::Ghost, "c", place);
+            let word = mem.word();
+            let at = mem.m.b.abstract_place(0);
+            let lent = mem.m.b.mut_ty(word, at);
+            let m = mem.m.b.written(Written::None, "m", lent);
+            vec![c, m]
+        };
+        let own = binders(&mut mem);
+        let unit = mem.unit();
+        let ty = mem.m.b.pi(&own, unit);
+        let own = binders(&mut mem);
+        let m = mem.m.b.cell(0);
+        let at = mem.m.b.val_place(m);
+        let answer = mem.m.b.u64_lit(42);
+        let write = mem.m.b.write(at, answer);
+        let lam = mem.m.b.lam(&own, write);
+        let set = mem.define("set", ty, lam);
+
+        // Under [x, y], and the read under the statement too.
+        let y = mem.m.b.cell(1);
+        let read = mem.m.b.read(y);
+        let head = mem.m.b.global(set);
+        let y = mem.m.b.cell(0);
+        let place = mem.m.b.place_term(y);
+        let y = mem.m.b.cell(0);
+        let lend = mem.m.b.lend(LendKind::Mut, y);
+        let call = mem.m.b.app(head, &[place, lend]);
+        let body = mem.then(call, read);
+        let word = mem.word();
+        let x = mem.m.b.var(0);
+        let body = mem.m.b.let_in("y", word, x, body);
+        let root = mem.of_word("f", body);
+        let program = lowered(mem.lower(&[set, root]));
+        assert_eq!(call_root(&program, "hand_df", &[1]), vec![42]);
+        let set = function(&program, "hand_dset");
+        assert_eq!(param_types(set), vec![Ty::Ptr]);
+        assert!(set.results.is_empty());
+        let f = function(&program, "hand_df");
+        assert!(
+            ops_of(f)
+                .iter()
+                .any(|op| matches!(op, Op::Call { args, .. } if args.len() == 1))
+        );
+    });
+}
+
+/// `name = function (a: 0 Place, p: Ptr(T, region, whole, a)) -> result { body }`.
+fn over_a_pointer(
+    mem: &mut Mem,
+    name: &str,
+    elem: TermId,
+    region: GlobalId,
+    result: TermId,
+    body: TermId,
+) -> GlobalId {
+    let binders = |mem: &mut Mem| {
+        let place = mem.m.place_ty;
+        let a = mem.m.b.written(Written::Ghost, "a", place);
+        let alloc = mem.m.b.var(0);
+        let ptr = mem.m.ptr_of(elem, region, alloc);
+        let p = mem.m.b.written(Written::None, "p", ptr);
+        vec![a, p]
+    };
+    let own = binders(mem);
+    let ty = mem.m.b.pi(&own, result);
+    let own = binders(mem);
+    let lam = mem.m.b.lam(&own, body);
+    mem.define(name, ty, lam)
+}
+
+#[test]
+fn a_read_and_a_write_through_a_static_pointer_are_volatile_and_a_heap_one_not() {
+    // get = function (a: 0 Place, p: Ptr(u64, region, whole, a)) -> u64 {
+    //     p.deref = 3; p.deref }
+    with_big_stack(|| {
+        let mut mem = Mem::new();
+        let mut roots = Vec::new();
+        for (name, region) in [("device", mem.m.static_region), ("cell", mem.m.heap)] {
+            let p = mem.m.b.cell(1);
+            let at = mem.m.b.val_place(p);
+            let read = mem.m.b.read(at);
+            let p = mem.m.b.cell(0);
+            let at = mem.m.b.val_place(p);
+            let three = mem.m.b.u64_lit(3);
+            let write = mem.m.b.write(at, three);
+            let body = mem.then(write, read);
+            let word = mem.word();
+            let result = mem.word();
+            roots.push(over_a_pointer(&mut mem, name, word, region, result, body));
+        }
+        let program = lowered(mem.lower(&roots));
+        let device = function(&program, "hand_ddevice");
+        assert_eq!(param_types(device), vec![Ty::Ptr]);
+        assert!(
+            ops_of(device)
+                .iter()
+                .any(|op| matches!(op, Op::Load { volatile: true, .. }))
+        );
+        assert!(
+            ops_of(device)
+                .iter()
+                .any(|op| matches!(op, Op::Store { volatile: true, .. }))
+        );
+        let cell = function(&program, "hand_dcell");
+        assert!(ops_of(cell).iter().all(|op| !matches!(
+            op,
+            Op::Load { volatile: true, .. } | Op::Store { volatile: true, .. }
+        )));
+        assert!(ops_of(cell).iter().all(|op| !matches!(op, Op::Slot(_))));
+    });
+}
+
+#[test]
+fn a_field_through_a_pointer_is_a_field_address_and_one_load() {
+    // Pair = type { mk(a: u64, b: u64) };
+    // second = function (a: 0 Place, p: Ptr(Pair, heap, whole, a)) -> u64 { p.deref.b }
+    with_big_stack(|| {
+        let mut mem = Mem::new();
+        let pair = mem.m.b.declare_type("Pair", &[], &[]);
+        let word = mem.word();
+        let a = mem.m.b.written(Written::None, "a", word);
+        let word = mem.word();
+        let b = mem.m.b.written(Written::None, "b", word);
+        mem.m.b.declare_ctor(pair, "mk", &[a, b], &[]);
+        let p = mem.m.b.cell(0);
+        let at = mem.m.b.val_place(p);
+        let field = mem.m.b.proj_place(at, 1, "b");
+        let body = mem.m.b.read(field);
+        let elem = mem.m.b.type_con(pair);
+        let result = mem.word();
+        let heap = mem.m.heap;
+        let root = over_a_pointer(&mut mem, "second", elem, heap, result, body);
+        let program = lowered(mem.lower(&[root]));
+        let second = function(&program, "hand_dsecond");
+        let ops = ops_of(second);
+        assert!(
+            ops.iter()
+                .any(|op| matches!(op, Op::FieldAddr { field: 1, .. })),
+            "{ops:?}"
+        );
+        assert_eq!(count_ops(second, |op| matches!(op, Op::Load { .. })), 1);
+    });
+}
+
+#[test]
+fn a_lend_of_static_data_that_is_no_string_has_no_emitter() {
+    // f = function (x: u64) -> u64 { r: Ref(u64, static) = ref <static>; x }
+    with_big_stack(|| {
+        let mut mem = Mem::new();
+        let x = mem.m.b.var(1);
+        let word = mem.word();
+        let fixed = mem.m.b.place(Place::Static);
+        let ty = mem.m.b.ref_ty(word, fixed);
+        let fixed = mem.m.b.place(Place::Static);
+        let lend = mem.m.b.lend(LendKind::Ref, fixed);
+        let body = mem.m.b.let_in("r", ty, lend, x);
+        let root = mem.of_word("f", body);
+        let Err(errors) = mem.lower(&[root]) else {
+            panic!("the lowering gave a program");
+        };
+        let codes: Vec<u16> = errors.iter().map(LowerError::code).collect();
+        assert_eq!(codes, vec![9004], "{errors:?}");
+    });
+}
+
+#[test]
+fn a_string_literal_is_the_address_of_its_bytes() {
+    // f = function (x: u64) -> u64 { text = "hi"; x }: a `Ref Const Str`
+    // is one address (`lang.md` 5).
+    with_big_stack(|| {
+        let mut mem = Mem::new();
+        let x = mem.m.b.var(1);
+        let str_ty = mem.m.b.global(mem.m.str_type);
+        let fixed = mem.m.b.place(Place::Static);
+        let ty = mem.m.b.ref_ty(str_ty, fixed);
+        let text = mem.m.b.str_lit("hi");
+        let body = mem.m.b.let_in("text", ty, text, x);
+        let root = mem.of_word("f", body);
+        let program = lowered(mem.lower(&[root]));
+        let f = function(&program, "hand_df");
+        assert!(ops_of(f).iter().any(|op| matches!(op, Op::ConstString(_))));
+    });
+}
+
+#[test]
+fn a_repeat_of_empty_cells_stores_nothing() {
+    // f = function (x: u64) -> u64 {
+    //     buf: Array(u64, 2) = [.Uninit; 2]; mut buf[0] = x; mut buf[1] = 4; buf[0] }
+    with_big_stack(|| {
+        let mut mem = Mem::new();
+        let read = mem.read_at(2, 0);
+        let four = mem.m.b.u64_lit(4);
+        let second = mem.write_at(1, 1, four);
+        let body = mem.then(second, read);
+        let x = mem.m.b.var(1);
+        let first = mem.write_at(0, 0, x);
+        let body = mem.then(first, body);
+        let word = mem.word();
+        let uninit = mem.m.b.ctor(mem.m.uninit);
+        let word_again = mem.word();
+        let uninit = mem.m.b.app(uninit, &[word_again]);
+        let two = mem.m.b.nat_lit(2);
+        let empty = mem.m.b.repeat(word, uninit, two);
+        let ty = mem.words(2);
+        let body = mem.m.b.let_in("buf", ty, empty, body);
+        let root = mem.of_word("f", body);
+        let program = lowered(mem.lower(&[root]));
+        assert_eq!(call_root(&program, "hand_df", &[8]), vec![8]);
+        let f = function(&program, "hand_df");
+        assert_eq!(count_ops(f, |op| matches!(op, Op::Store { .. })), 2);
+    });
+}
+
+#[test]
+fn a_repeat_written_through_a_mut_of_a_length_that_runs_is_a_loop_to_that_count() {
+    // fill = function (c: 0 Place, n: u64, p: Mut(Array(u64, nat(n)), c), v: u64) {
+    //     p.deref = [v; nat(n)] }
+    // f = function (x: u64) -> u64 {
+    //     buf: Array(u64, 3) = [0; 3]; fill(buf, 3, mut buf, x); buf[2] }
+    with_big_stack(|| {
+        let mut mem = Mem::new();
+        let binders = |mem: &mut Mem| {
+            let place = mem.m.place_ty;
+            let c = mem.m.b.written(Written::Ghost, "c", place);
+            let word = mem.word();
+            let n = mem.m.b.written(Written::None, "n", word);
+            let head = mem.m.b.global(mem.nat);
+            let nv = mem.m.b.var(0);
+            let length = mem.m.b.app(head, &[nv]);
+            let word = mem.word();
+            let array = mem.m.b.array(word, length);
+            let at = mem.m.b.abstract_place(1);
+            let lent = mem.m.b.mut_ty(array, at);
+            let p = mem.m.b.written(Written::None, "p", lent);
+            let word = mem.word();
+            let v = mem.m.b.written(Written::None, "v", word);
+            vec![c, n, p, v]
+        };
+        let own = binders(&mut mem);
+        let unit = mem.unit();
+        let ty = mem.m.b.pi(&own, unit);
+        let own = binders(&mut mem);
+        let p = mem.m.b.cell(1);
+        let at = mem.m.b.val_place(p);
+        let head = mem.m.b.global(mem.nat);
+        let nv = mem.m.b.var(2);
+        let length = mem.m.b.app(head, &[nv]);
+        let word = mem.word();
+        let v = mem.m.b.var(0);
+        let items = mem.m.b.repeat(word, v, length);
+        let write = mem.m.b.write(at, items);
+        let lam = mem.m.b.lam(&own, write);
+        let fill = mem.define("fill", ty, lam);
+
+        // Under [x, buf], and the read under the statement too.
+        let read = mem.read_at(1, 2);
+        let head = mem.m.b.global(fill);
+        let buf = mem.m.b.cell(0);
+        let place = mem.m.b.place_term(buf);
+        let three = mem.m.b.u64_lit(3);
+        let buf = mem.m.b.cell(0);
+        let lend = mem.m.b.lend(LendKind::Mut, buf);
+        let x = mem.m.b.var(1);
+        let call = mem.m.b.app(head, &[place, three, lend, x]);
+        let body = mem.then(call, read);
+        let word = mem.word();
+        let zero = mem.m.b.u64_lit(0);
+        let three = mem.m.b.nat_lit(3);
+        let zeros = mem.m.b.repeat(word, zero, three);
+        let ty = mem.words(3);
+        let body = mem.m.b.let_in("buf", ty, zeros, body);
+        let root = mem.of_word("f", body);
+        let program = lowered(mem.lower(&[root]));
+        for facts in [true, false] {
+            let emitted = emit(&program, Target::X8664Linux, EmitOptions { facts });
+            assert!(emitted.is_ok(), "{emitted:?}");
+        }
+        assert_eq!(call_root(&program, "hand_df", &[6]), vec![6]);
+        let fill = function(&program, "hand_dfill");
+        assert_eq!(param_types(fill), vec![Ty::I64, Ty::Ptr, Ty::I64]);
+        assert_eq!(count_ops(fill, |op| matches!(op, Op::Store { .. })), 1);
+        assert!(ops_of(fill).iter().any(|op| matches!(
+            op,
+            Op::ElemAddr {
+                in_bounds: true,
+                ..
+            }
+        )));
+    });
+}
+
+#[test]
+fn a_parameter_indexed_where_the_index_runs_gets_a_slot() {
+    // pick = function (buf: Array(u64, 2), i: u64, ok: 0 Lt(nat(i), 2)) -> u64 { buf[i] }
+    with_big_stack(|| {
+        let mut mem = Mem::new();
+        let binders = |mem: &mut Mem| {
+            let array = mem.words(2);
+            let buf = mem.m.b.written(Written::None, "buf", array);
+            let word = mem.word();
+            let i = mem.m.b.written(Written::None, "i", word);
+            let head = mem.m.b.global(mem.nat);
+            let iv = mem.m.b.var(0);
+            let of = mem.m.b.app(head, &[iv]);
+            let two = mem.m.b.nat_lit(2);
+            let lt = mem.m.b.global(mem.lt);
+            let fact = mem.m.b.app(lt, &[of, two]);
+            let ok = mem.m.b.written(Written::Ghost, "ok", fact);
+            vec![buf, i, ok]
+        };
+        let own = binders(&mut mem);
+        let word = mem.word();
+        let ty = mem.m.b.pi(&own, word);
+        let own = binders(&mut mem);
+        let cell = mem.m.b.cell(2);
+        let i = mem.m.b.var(1);
+        let at = mem.m.b.index_place(cell, i);
+        let read = mem.m.b.read(at);
+        let lam = mem.m.b.lam(&own, read);
+        let pick = mem.define("pick", ty, lam);
+        let program = lowered(mem.lower(&[pick]));
+        let pick = function(&program, "hand_dpick");
+        assert_eq!(param_types(pick), vec![Ty::I64, Ty::I64, Ty::I64]);
+        assert_eq!(count_ops(pick, |op| matches!(op, Op::Slot(_))), 1);
+        assert_eq!(call_root(&program, "hand_dpick", &[4, 9, 1]), vec![9]);
+        assert_eq!(call_root(&program, "hand_dpick", &[4, 9, 0]), vec![4]);
+    });
+}
+
+#[test]
+fn a_field_of_a_branch_indexed_where_the_index_runs_gets_a_slot() {
+    // pick = function (i: u64, ok: 0 Lt(nat(i), 2), pair: (a: Array(u64, 2), n: u64)) -> u64 {
+    //     match pair { (a, n) { a[i] } } }
+    with_big_stack(|| {
+        let mut mem = Mem::new();
+        let binders = |mem: &mut Mem| {
+            let word = mem.word();
+            let i = mem.m.b.written(Written::None, "i", word);
+            let head = mem.m.b.global(mem.nat);
+            let iv = mem.m.b.var(0);
+            let of = mem.m.b.app(head, &[iv]);
+            let two = mem.m.b.nat_lit(2);
+            let lt = mem.m.b.global(mem.lt);
+            let fact = mem.m.b.app(lt, &[of, two]);
+            let ok = mem.m.b.written(Written::Ghost, "ok", fact);
+            let array = mem.words(2);
+            let a = mem.m.b.written(Written::None, "a", array);
+            let word = mem.word();
+            let n = mem.m.b.written(Written::None, "n", word);
+            let record = mem.m.b.tuple_ty(&[a, n]);
+            let pair = mem.m.b.written(Written::None, "pair", record);
+            vec![i, ok, pair]
+        };
+        let own = binders(&mut mem);
+        let word = mem.word();
+        let ty = mem.m.b.pi(&own, word);
+        let own = binders(&mut mem);
+        // Under [i, ok, pair, a, n].
+        let a = mem.m.b.cell(1);
+        let i = mem.m.b.var(4);
+        let at = mem.m.b.index_place(a, i);
+        let read = mem.m.b.read(at);
+        let scrutinee = mem.m.b.var(0);
+        let motive = mem.word();
+        let arms = [Arm {
+            ctor: None,
+            names: &["a", "n"],
+            body: read,
+        }];
+        let found = mem
+            .m
+            .b
+            .match_full(scrutinee, None, "pair", motive, &arms, None);
+        let lam = mem.m.b.lam(&own, found);
+        let pick = mem.define("pick", ty, lam);
+        let program = lowered(mem.lower(&[pick]));
+        let pick = function(&program, "hand_dpick");
+        assert_eq!(param_types(pick), vec![Ty::I64; 4]);
+        assert_eq!(count_ops(pick, |op| matches!(op, Op::Slot(_))), 1);
+        assert_eq!(call_root(&program, "hand_dpick", &[1, 4, 9, 5]), vec![9]);
+        assert_eq!(call_root(&program, "hand_dpick", &[0, 4, 9, 5]), vec![4]);
     });
 }

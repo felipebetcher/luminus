@@ -60,6 +60,7 @@ use lus_core::term::Binder;
 use lus_core::value::{Elim, Env, Head, Value};
 
 use super::erase::{Field, Presence, is_type_or_family, open_fields};
+use super::facts::LeafFact;
 use super::names::rewrite;
 use super::types::{TypeKeys, free_levels};
 use super::{NoLayout, TypeKey};
@@ -256,8 +257,8 @@ impl Leaves {
 
     /// What a place in memory of a type under `depth` variables holds: its
     /// one leaf, an array, or the struct of a record of more leaves, with
-    /// nested records nested. A type with no size has none, and neither has
-    /// `Str` bare: the answer is `NoLayout::NoSize`.
+    /// nested records nested. A type with no size has none, which is
+    /// `NoLayout::NoSize`, and neither has `Str` bare, `NoLayout::BareStr`.
     pub fn lay_of(
         &mut self,
         cx: &mut Cx,
@@ -318,6 +319,112 @@ impl Leaves {
         Ok(table.get(field as usize).copied().flatten())
     }
 
+    /// What each leaf of a type under `depth` variables is as an address
+    /// (`lang.md` 2.10 and 4.6): an owned `Ptr` or a lend with the layout of
+    /// the cell behind it when that is closed, and nothing for every other
+    /// leaf. There is one entry for each of [`Leaves::leaves_of`]. A leaf
+    /// inside a variant is nothing: which constructor holds it is known only
+    /// at runtime.
+    pub fn leaf_facts(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        names: &dyn Fn(Name) -> String,
+        depth: Lvl,
+        ty: &Value,
+    ) -> Result<Vec<LeafFact>, LeafError> {
+        let mut ask = Ask { cx, levels, names };
+        self.stack.clear();
+        let leaves = self.leaves_at(&mut ask, depth, ty)?;
+        let found = self.facts_at(&mut ask, depth, ty, 0)?;
+        // Anything else is a shape the two walks read differently, and no
+        // fact is always sound.
+        if found.len() != leaves.len() {
+            return Ok(vec![LeafFact::None; leaves.len()]);
+        }
+        Ok(found)
+    }
+
+    fn facts_at(
+        &mut self,
+        ask: &mut Ask<'_>,
+        depth: Lvl,
+        ty: &Value,
+        rec: usize,
+    ) -> Result<Vec<LeafFact>, LeafError> {
+        if rec >= MAX_NESTING {
+            return Err(LeafError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let forced = force(ask.cx, ty.clone())?;
+        let leaves = self.leaves_at(ask, depth, &forced)?;
+        if leaves.is_empty() {
+            return Ok(Vec::new());
+        }
+        let builtins = *ask.cx.signature().builtins();
+        match &forced {
+            Value::Rigid(Head::Global(id), spine) if builtins.ptr == Some(*id) => {
+                let pointee = match spine.as_slice() {
+                    [Elim::App(args)] => args.first().cloned(),
+                    _ => None,
+                };
+                let lay = match pointee {
+                    Some(pointee) => self.cell_lay(ask, depth, &pointee)?,
+                    None => None,
+                };
+                Ok(vec![LeafFact::Owned(lay)])
+            }
+            Value::Lent(_, parts) => {
+                let lay = self.cell_lay(ask, depth, &parts.0)?;
+                Ok(vec![LeafFact::Lent(lay)])
+            }
+            Value::Array(parts) => {
+                let one = self.facts_at(ask, depth, &parts.0, next)?;
+                if one.is_empty() {
+                    return Ok(vec![LeafFact::None; leaves.len()]);
+                }
+                let times = leaves.len() / one.len();
+                let mut out = Vec::with_capacity(leaves.len());
+                for _ in 0..times {
+                    out.extend(one.iter().cloned());
+                }
+                Ok(out)
+            }
+            Value::TupleTy(..) | Value::TypeCon(..) => match self.shape(ask, depth, &forced)? {
+                Shape::Record { fields, .. } => {
+                    let under = above(&fields, depth);
+                    let mut out = Vec::with_capacity(leaves.len());
+                    for field in fields.iter().filter(|field| field.presence.exists()) {
+                        out.extend(self.facts_at(ask, under, &field.ty, next)?);
+                    }
+                    Ok(out)
+                }
+                _ => Ok(vec![LeafFact::None; leaves.len()]),
+            },
+            _ => Ok(vec![LeafFact::None; leaves.len()]),
+        }
+    }
+
+    /// The layout of the cell a `Ptr` or a lend points to, when it has a
+    /// closed one: `Str`, an array whose length runs, and a type of no size
+    /// have none, and the address says nothing of its bytes.
+    fn cell_lay(
+        &mut self,
+        ask: &mut Ask<'_>,
+        depth: Lvl,
+        ty: &Value,
+    ) -> Result<Option<Lay>, LeafError> {
+        // The cell is laid out on its own: a record may point to itself.
+        let saved = std::mem::take(&mut self.stack);
+        let found = self.lay_at(ask, depth, ty);
+        self.stack = saved;
+        match found {
+            Ok(lay) => Ok(Some(lay)),
+            Err(LeafError::NoLayout(_) | LeafError::TooDeep) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     // ---- leaves ------------------------------------------------------------
 
     /// The leaves of a type under `depth` variables.
@@ -334,7 +441,7 @@ impl Leaves {
         // `Str` has no size of its own and is held behind a lend or a `Ptr`
         // (`lang.md` 5): bare, it is no runtime value at all.
         if is_bare_str(ask, &forced) {
-            return Err(NoLayout::NoSize.into());
+            return Err(NoLayout::BareStr.into());
         }
         if no_size(ask.cx, ask.levels, depth, &forced, &[], &[])?.is_yes() {
             return Ok(Vec::new());
@@ -501,9 +608,10 @@ impl Leaves {
             return Err(LeafError::TooDeep);
         }
         let forced = force(ask.cx, ty.clone())?;
-        if is_bare_str(ask, &forced)
-            || no_size(ask.cx, ask.levels, depth, &forced, &[], &[])?.is_yes()
-        {
+        if is_bare_str(ask, &forced) {
+            return Err(NoLayout::BareStr.into());
+        }
+        if no_size(ask.cx, ask.levels, depth, &forced, &[], &[])?.is_yes() {
             return Err(NoLayout::NoSize.into());
         }
         if let Some(why) = stuck(ask, depth, &forced)? {
@@ -994,7 +1102,7 @@ fn count_of(ask: &mut Ask<'_>, depth: Lvl, length: &Value) -> Result<u64, LeafEr
             }
             _ => {
                 let term = quote(ask.cx, depth, length, QuoteMode::Folded)?;
-                return Err(NoLayout::StuckOnErased(term).into());
+                return Err(NoLayout::LengthRuns(term).into());
             }
         }
     }

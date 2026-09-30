@@ -34,23 +34,37 @@
 //!
 //! **Arguments.** A call gives one [`ExternArg`] for each binder of the
 //! extern, erased ones included, and at `emit` one list of leaves for each,
-//! empty for an argument that is `Erased` or `Empty`. A `Type` argument is
-//! given as a value, since `T` in `read(T, ..)` decides what is loaded.
+//! empty for an argument that is `Erased` or `Empty`, or a lend of a token.
+//! A `Type` argument is given as a value, since `T` in `alloc(T, ..)`
+//! decides how many bytes are asked for.
 //!
-//! **Variants.** A decision (`Dec`) and an `Option` are the variants that the
-//! table of leaves makes for the result type at this call, so a value of the
-//! result is the same variant everywhere in the program. The overflow of
-//! `add_checked` and `mul_checked`, and the test of `malloc`'s address
-//! against null, need variants of their own shape (constructor 0 is the sum
-//! or the equality), which `Option` of the prelude does not have: its first
-//! constructor is `none`. The table declares those two once per program and
-//! turns their answer into the program's `Option` with a switch.
+//! **Memory** (`lang.md` 2.10 and 5). `alloc` and `alloc_array` are
+//! `malloc` of the size, checked against overflow for an array, and a test
+//! of the address against null; `resize_array` is `realloc`, and on failure
+//! the same pointer comes back in the `Result`; `free`, `free_array` and
+//! `free_libc` are `free`. `split` is a move of the address for `left` and
+//! an `ElemAddr` for `right`; `join` and `whole` are moves; `move_array` is
+//! `memmove` of the count times the size; `alloca` is an array on the
+//! stack. The heap and the host are tokens, and a lend of a token is no
+//! leaf.
+//!
+//! **Variants.** A decision (`Dec`), an `Option` and a `Result` are the
+//! variants that the table of leaves makes for the result type at this call,
+//! so a value of the result is the same variant everywhere in the program.
+//! The overflow of `add_checked` and `mul_checked`, and the test of an
+//! address against null, need variants of their own shape (constructor 0 is
+//! the sum or the equality). The table declares those two once per program
+//! and turns their answer into the program's variant with a switch.
+//!
+//! **C prototypes.** An extern that is no row is a C symbol whose prototype
+//! reads `const T *` for a `Ref T`, `T *` for a `Mut T` and a `Ptr(T, ..)`,
+//! and nothing for an erased binder or a lend of a token (`lang.md` 5). C
+//! has one prototype for a name, so two of one symbol are refused.
 //!
 //! **Facts.** `add_u64`, `sub_u64` and `succ_u64` carry `no_wrap`: the erased
-//! argument of each is a proof that the result fits (`lang.md` 2.12). `at`
-//! carries no `in_bounds`, since its type holds no bound; the fact is left to
-//! a later step that reads the permission. The product of `move_array` is
-//! not marked either.
+//! argument of each is a proof that the result fits (`lang.md` 2.12). The
+//! address of `right` in `split` is in bounds, since `at` is at most the
+//! length. The product of `move_array` is not marked.
 
 use std::collections::BTreeMap;
 
@@ -59,20 +73,14 @@ use lus_core::ids::{GlobalId, Lvl, Name, Origin};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
+use lus_core::term::LendKind;
 use lus_core::value::Value;
 
 use super::LowerError;
 use super::erase::Presence;
 use super::leaves::{LeafError, Leaves};
 use crate::rir::build::{BuildError, Builder, FunctionBuilder, is_name};
-use crate::rir::{
-    BlockId, CArg, CType, CtorDef, End, Lay, LayoutId, Op, SymbolId, Ty, ValueId, VariantId,
-};
-
-/// How deep structs may nest in a record that is loaded or stored. The table
-/// of leaves refuses a type that holds itself, so this only keeps the walk
-/// bounded whatever the program holds.
-const MAX_STRUCT_DEPTH: usize = 256;
+use crate::rir::{BlockId, CArg, CType, CtorDef, End, Lay, Op, SymbolId, Ty, ValueId, VariantId};
 
 /// One extern of the table: an instruction of `lang.md` 5, or one of the
 /// symbols of the library that the backend declares itself.
@@ -82,8 +90,6 @@ pub enum Row {
     LtU64,
     /// `eq_u64(a, b)`: `Equal`.
     EqU64,
-    /// `eq_ptr(T, a, b)`: `Equal` on two addresses.
-    EqPtr,
     /// `add_u64(a, b, _)`: `Add` with `no_wrap`.
     AddU64,
     /// `succ_u64(x, _)`: `Add` of 1 with `no_wrap`.
@@ -92,58 +98,60 @@ pub enum Row {
     SubU64,
     /// `half_u64(x)`: a shift right by one.
     HalfU64,
-    /// `add_u64_checked(a, b)`: `AddChecked`, then the program's `Option`.
+    /// `add_u64_checked(a, b)`: `AddChecked`, then the program's `Result`.
     AddU64Checked,
-    /// `null(T)`: the null address.
-    Null,
-    /// `cast_ptr(A, B, p)`: the address itself.
-    CastPtr,
-    /// `at(T, base, i)`: `ElemAddr`.
-    At,
-    /// `read(T, ptr, ..)`: a load of each leaf.
-    Read,
-    /// `write(T, ptr, _, value)`: a store of each leaf.
-    Write,
-    /// `take_cell(T, ptr, ..)`: as `read`.
-    TakeCell,
-    /// `alloc_cell(T, heap)`: `malloc` of the size of `T`.
-    AllocCell,
-    /// `alloc_array(T, heap, count)`: `malloc` of the checked product.
+    /// `alloc(X, state)`: `malloc` of the size of `X`, and the test of the
+    /// address against null.
+    Alloc,
+    /// `alloc_array(T, state, count)`: `malloc` of the checked product.
     AllocArray,
-    /// `free_cell(..)`: `free`.
-    FreeCell,
-    /// `free_array(..)`: `free`.
+    /// `resize_array(T, n, state, buf, count, _)`: `realloc` of the checked
+    /// product, and on failure `buf` again.
+    Resize,
+    /// `free(X, state, ptr, _)`: `free`.
+    Free,
+    /// `free_array(T, n, state, ptr, _)`: `free`.
     FreeArray,
-    /// `move_array(..)`: `memmove` of the product.
+    /// `free_libc(X, ptr, _)`: `free`.
+    FreeLibc,
+    /// `split(T, n, id, w, buf, at, _)`: `buf` for `left`, and the address of
+    /// element `at` for `right`.
+    Split,
+    /// `join(T, m, n, id, k, o, left, right)`: `left`.
+    Join,
+    /// `whole(T, k, id, p)`: `p`.
+    Whole,
+    /// `move_array(T, n, count, ..)`: `memmove` of the product.
     MoveArray,
-    /// `puts(world, text)`: the C symbol `puts`.
+    /// `alloca(T, count)`: an array on the stack.
+    Alloca,
+    /// `puts(host, text)`: the C symbol `puts`.
     Puts,
-    /// `exit(world, status)`: the C symbol `exit`, and the block ends.
+    /// `exit(host, status)`: the C symbol `exit`, and the block ends.
     Exit,
 }
 
 impl Row {
     /// Every row, in order.
-    pub const ALL: [Row; 21] = [
+    pub const ALL: [Row; 20] = [
         Row::LtU64,
         Row::EqU64,
-        Row::EqPtr,
         Row::AddU64,
         Row::SuccU64,
         Row::SubU64,
         Row::HalfU64,
         Row::AddU64Checked,
-        Row::Null,
-        Row::CastPtr,
-        Row::At,
-        Row::Read,
-        Row::Write,
-        Row::TakeCell,
-        Row::AllocCell,
+        Row::Alloc,
         Row::AllocArray,
-        Row::FreeCell,
+        Row::Resize,
+        Row::Free,
         Row::FreeArray,
+        Row::FreeLibc,
+        Row::Split,
+        Row::Join,
+        Row::Whole,
         Row::MoveArray,
+        Row::Alloca,
         Row::Puts,
         Row::Exit,
     ];
@@ -153,23 +161,22 @@ impl Row {
         match self {
             Row::LtU64 => "machine.lt_u64",
             Row::EqU64 => "machine.eq_u64",
-            Row::EqPtr => "memory.eq_ptr",
             Row::AddU64 => "machine.add_u64",
             Row::SuccU64 => "machine.succ_u64",
             Row::SubU64 => "machine.sub_u64",
             Row::HalfU64 => "machine.half_u64",
             Row::AddU64Checked => "machine.add_u64_checked",
-            Row::Null => "memory.null",
-            Row::CastPtr => "memory.cast_ptr",
-            Row::At => "memory.at",
-            Row::Read => "memory.read",
-            Row::Write => "memory.write",
-            Row::TakeCell => "memory.take_cell",
-            Row::AllocCell => "memory.alloc_cell",
+            Row::Alloc => "memory.alloc",
             Row::AllocArray => "memory.alloc_array",
-            Row::FreeCell => "memory.free_cell",
+            Row::Resize => "memory.resize_array",
+            Row::Free => "memory.free",
             Row::FreeArray => "memory.free_array",
+            Row::FreeLibc => "memory.free_libc",
+            Row::Split => "memory.split",
+            Row::Join => "memory.join",
+            Row::Whole => "memory.whole",
             Row::MoveArray => "memory.move_array",
+            Row::Alloca => "memory.alloca",
             Row::Puts => "effects.puts",
             Row::Exit => "effects.exit",
         }
@@ -178,19 +185,22 @@ impl Row {
     /// How many binders the extern has, erased ones included.
     pub fn arity(self) -> usize {
         match self {
-            Row::HalfU64 | Row::Null => 1,
+            Row::HalfU64 => 1,
             Row::LtU64
             | Row::EqU64
             | Row::SuccU64
             | Row::AddU64Checked
-            | Row::AllocCell
+            | Row::Alloc
+            | Row::Alloca
             | Row::Puts
             | Row::Exit => 2,
-            Row::EqPtr | Row::AddU64 | Row::SubU64 | Row::CastPtr | Row::At | Row::AllocArray => 3,
-            Row::Write | Row::TakeCell => 4,
-            Row::FreeCell => 5,
-            Row::Read | Row::FreeArray => 6,
-            Row::MoveArray => 8,
+            Row::AddU64 | Row::SubU64 | Row::AllocArray | Row::FreeLibc => 3,
+            Row::Free | Row::Whole => 4,
+            Row::FreeArray => 5,
+            Row::Resize => 6,
+            Row::Split => 7,
+            Row::Join => 8,
+            Row::MoveArray => 9,
         }
     }
 
@@ -224,7 +234,7 @@ pub struct ExternArg {
     pub presence: Presence,
     /// The binder's type at this call, evaluated under the instance.
     pub ty: Value,
-    /// The argument itself, when it is a type: `T` of `read(T, ..)`. The table
+    /// The argument itself, when it is a type: `T` of `alloc(T, ..)`. The table
     /// reads nothing else of it, so `None` is fine for any other argument.
     pub value: Option<Value>,
 }
@@ -266,10 +276,14 @@ pub struct Externs {
     rows: BTreeMap<GlobalId, Row>,
     /// Every C symbol declared, by its name.
     symbols: BTreeMap<String, SymbolId>,
+    /// For each C symbol, which of its parameters is a `const` pointer: C
+    /// tells `const T *` from `T *` in a prototype, and the runtime IR does
+    /// not.
+    readers: BTreeMap<String, Vec<bool>>,
     /// The result of a checked operation: constructor 0 holds the value,
     /// constructor 1 is the overflow.
     checked: Option<VariantId>,
-    /// The result of the test of an address against null: constructor 0
+    /// The result of the test of two words or two addresses: constructor 0
     /// when they are equal.
     test: Option<VariantId>,
 }
@@ -278,6 +292,7 @@ pub struct Externs {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Fixed {
     Malloc,
+    Realloc,
     Free,
     Memmove,
     Puts,
@@ -285,18 +300,30 @@ enum Fixed {
 }
 
 impl Fixed {
-    /// The name and the C types: `malloc(size_t) -> void *`, `free(void *)`,
-    /// `memmove(void *, const void *, size_t) -> void *`, `puts(const char *)
-    /// -> int`, `exit(int)`.
-    fn signature(self) -> (&'static str, Vec<CType>, Option<CType>) {
+    /// The name, the C types, and which parameter is a `const` pointer:
+    /// `malloc(size_t) -> void *`, `realloc(void *, size_t) -> void *`,
+    /// `free(void *)`, `memmove(void *, const void *, size_t) -> void *`,
+    /// `puts(const char *) -> int`, `exit(int)`.
+    fn signature(self) -> (&'static str, Vec<CType>, Option<CType>, Vec<bool>) {
         let word = CType::Leaf(Ty::I64);
         let address = CType::Leaf(Ty::Ptr);
         match self {
-            Fixed::Malloc => ("malloc", vec![word], Some(address)),
-            Fixed::Free => ("free", vec![address], None),
-            Fixed::Memmove => ("memmove", vec![address, address, word], Some(address)),
-            Fixed::Puts => ("puts", vec![address], Some(CType::Int)),
-            Fixed::Exit => ("exit", vec![CType::Int], None),
+            Fixed::Malloc => ("malloc", vec![word], Some(address), vec![false]),
+            Fixed::Realloc => (
+                "realloc",
+                vec![address, word],
+                Some(address),
+                vec![false, false],
+            ),
+            Fixed::Free => ("free", vec![address], None, vec![false]),
+            Fixed::Memmove => (
+                "memmove",
+                vec![address, address, word],
+                Some(address),
+                vec![false, true, false],
+            ),
+            Fixed::Puts => ("puts", vec![address], Some(CType::Int), vec![true]),
+            Fixed::Exit => ("exit", vec![CType::Int], None, vec![false]),
         }
     }
 }
@@ -391,44 +418,23 @@ impl Externs {
                 b: 1,
                 dec: ask.decision()?,
             },
-            Row::EqPtr => Kind::Equal {
-                a: 1,
-                b: 2,
-                dec: ask.decision()?,
-            },
             Row::AddU64 => Kind::Add { a: 0, b: 1 },
             Row::SuccU64 => Kind::Succ { x: 0 },
             Row::SubU64 => Kind::Sub { a: 0, b: 1 },
             Row::HalfU64 => Kind::Half { x: 0 },
             Row::AddU64Checked => {
-                let option = ask.option(Ty::I64)?;
+                let answer = ask.answer(Ty::I64)?;
                 let checked = self.checked(ask)?;
                 Kind::AddChecked {
                     a: 0,
                     b: 1,
                     checked,
-                    option,
+                    answer,
                 }
             }
-            Row::Null => Kind::Null,
-            Row::CastPtr => Kind::Same { from: 2 },
-            Row::At => Kind::At {
-                base: 1,
-                index: 2,
-                of: ask.element_lay()?,
-            },
-            Row::Read | Row::TakeCell => Kind::Load {
-                ptr: 1,
-                place: ask.place()?,
-            },
-            Row::Write => Kind::Store {
-                ptr: 1,
-                value: 3,
-                place: ask.place()?,
-            },
-            Row::AllocCell | Row::AllocArray => {
+            Row::Alloc | Row::AllocArray => {
                 let count = (row == Row::AllocArray).then_some(2);
-                let option = ask.option(Ty::Ptr)?;
+                let answer = ask.answer(Ty::Ptr)?;
                 let lay = ask.element_lay()?;
                 let malloc = self.fixed(ask, Fixed::Malloc)?;
                 let test = self.test(ask)?;
@@ -442,19 +448,43 @@ impl Externs {
                     malloc,
                     test,
                     checked,
-                    option,
+                    answer,
                 })
             }
-            Row::FreeCell | Row::FreeArray => Kind::Free {
-                ptr: 2,
+            Row::Resize => Kind::Resize(Resize {
+                buf: 3,
+                count: 4,
+                lay: ask.element_lay()?,
+                realloc: self.fixed(ask, Fixed::Realloc)?,
+                test: self.test(ask)?,
+                checked: self.checked(ask)?,
+                answer: ask.result()?,
+            }),
+            Row::Free | Row::FreeArray | Row::FreeLibc => Kind::Free {
+                ptr: match row {
+                    Row::Free => 2,
+                    Row::FreeArray => 3,
+                    _ => 1,
+                },
                 free: self.fixed(ask, Fixed::Free)?,
             },
+            Row::Split => Kind::Split {
+                buf: 4,
+                at: 5,
+                of: ask.element_lay()?,
+            },
+            Row::Join => Kind::Same { from: 6 },
+            Row::Whole => Kind::Same { from: 3 },
             Row::MoveArray => Kind::MoveArray {
-                src: 2,
-                dst: 3,
-                count: 6,
+                src: 5,
+                dst: 6,
+                count: 2,
                 lay: ask.element_lay()?,
                 memmove: self.fixed(ask, Fixed::Memmove)?,
+            },
+            Row::Alloca => Kind::Alloca {
+                count: 1,
+                of: ask.element_lay()?,
             },
             Row::Puts => Kind::Puts {
                 text: 1,
@@ -469,7 +499,8 @@ impl Externs {
 
     /// The plan of an extern that is not in the table: a C symbol named as
     /// the extern is declared, taking one C type for each argument that
-    /// exists and giving back the C type of the result (`lang.md` 5).
+    /// holds a leaf and giving back the C type of the result (`lang.md` 5).
+    /// An erased argument and a lend of a token cross as nothing.
     fn plan_symbol(&mut self, ask: &mut Ask<'_, '_>) -> Result<Kind, LowerError> {
         let (name, kind) = ask
             .cx
@@ -485,35 +516,39 @@ impl Externs {
         let name = (ask.names)(name);
         let mut params = Vec::new();
         let mut ctypes = Vec::new();
+        let mut readers = Vec::new();
         for (index, arg) in ask.call.args.iter().enumerate() {
             if !arg.presence.exists() {
                 continue;
             }
-            let ctype = ask
-                .ctype(&arg.ty)?
-                .ok_or_else(|| ask.internal("an argument that exists has a type of no size"))?;
+            let Some(ctype) = ask.ctype(&arg.ty)? else {
+                continue;
+            };
             ctypes.push(ctype);
+            readers.push(ask.reader(&arg.ty)?);
             params.push((index, ctype));
         }
         let result = ask.ctype(ask.call.result)?;
-        let symbol = self.declare(ask, &name, ctypes, result)?;
+        let symbol = self.declare(ask, &name, ctypes, result, readers)?;
         Ok(Kind::Symbol { symbol, params })
     }
 
     /// The symbol of one of the fixed C functions, declared the first time.
     fn fixed(&mut self, ask: &mut Ask<'_, '_>, which: Fixed) -> Result<SymbolId, LowerError> {
-        let (name, params, result) = which.signature();
-        self.declare(ask, name, params, result)
+        let (name, params, result, readers) = which.signature();
+        self.declare(ask, name, params, result, readers)
     }
 
     /// Declares a C symbol once for the program. A second declaration with
-    /// other C types is refused: C has one prototype for a name.
+    /// other C types, or with a `const` pointer where the first had none, is
+    /// refused: C has one prototype for a name.
     fn declare(
         &mut self,
         ask: &mut Ask<'_, '_>,
         name: &str,
         params: Vec<CType>,
         result: Option<CType>,
+        readers: Vec<bool>,
     ) -> Result<SymbolId, LowerError> {
         if let Some(id) = self.symbols.get(name).copied() {
             let same = ask
@@ -521,7 +556,8 @@ impl Externs {
                 .builder()
                 .program()
                 .symbol(id)
-                .is_some_and(|symbol| symbol.params == params && symbol.result == result);
+                .is_some_and(|symbol| symbol.params == params && symbol.result == result)
+                && self.readers.get(name) == Some(&readers);
             if same {
                 return Ok(id);
             }
@@ -549,6 +585,7 @@ impl Externs {
             .symbol(name, params, result)
             .map_err(|error| ask.built(&error))?;
         self.symbols.insert(name.to_string(), id);
+        self.readers.insert(name.to_string(), readers);
         Ok(id)
     }
 
@@ -572,7 +609,7 @@ impl Externs {
         Ok(id)
     }
 
-    /// The variant the test of an address against null gives back.
+    /// The variant the test of two words or two addresses gives back.
     fn test(&mut self, ask: &mut Ask<'_, '_>) -> Result<VariantId, LowerError> {
         if let Some(id) = self.test {
             return Ok(id);
@@ -701,41 +738,6 @@ impl Ask<'_, '_> {
         self.lay_of(&element).map(Some)
     }
 
-    /// Where each leaf of a `T` sits in a place of `T`.
-    fn place(&mut self) -> Result<Place, LowerError> {
-        match self.element_lay()? {
-            None => Ok(Place::Nothing),
-            Some(Lay::Leaf(ty)) => Ok(Place::Leaf(ty)),
-            Some(Lay::Struct(id)) => self.struct_place(id, 0),
-            Some(Lay::Array { .. }) => Err(self.internal("a cell of array type has no place")),
-        }
-    }
-
-    /// The fields of a struct of the program, nested structs nested.
-    fn struct_place(&self, id: LayoutId, depth: usize) -> Result<Place, LowerError> {
-        if depth >= MAX_STRUCT_DEPTH {
-            return Err(self.internal("a record is nested too deep to load or store"));
-        }
-        let fields = self
-            .leaves
-            .builder()
-            .program()
-            .layout(id)
-            .map(|def| def.fields.clone())
-            .ok_or_else(|| self.internal("a struct the program does not have"))?;
-        let mut places = Vec::with_capacity(fields.len());
-        for field in fields {
-            places.push(match field {
-                Lay::Leaf(ty) => Place::Leaf(ty),
-                Lay::Struct(inner) => self.struct_place(inner, depth.saturating_add(1))?,
-                Lay::Array { .. } => {
-                    return Err(self.internal("a field of array type has no place"));
-                }
-            });
-        }
-        Ok(Place::Struct(id, places))
-    }
-
     /// The decision variant of the call's result: a `Dec` is one leaf.
     fn decision(&mut self) -> Result<VariantId, LowerError> {
         let result = self.call.result.clone();
@@ -745,37 +747,71 @@ impl Ask<'_, '_> {
         }
     }
 
-    /// The `Option` of the call's result, whose `some` holds one leaf of type
-    /// `held`, with the numbers of its two constructors.
-    fn option(&mut self, held: Ty) -> Result<OptionOf, LowerError> {
+    /// The variant of the call's result that holds one leaf of type `held`
+    /// in one constructor and nothing in the other: the `some` of an
+    /// `Option`, the `Ok` of a `Result` whose error is a proof.
+    fn answer(&mut self, held: Ty) -> Result<Answer, LowerError> {
+        let (id, ctors) = self.result_ctors()?;
+        let find = |fields: &[Ty]| {
+            ctors
+                .iter()
+                .position(|found| found.as_slice() == fields)
+                .and_then(|place| u32::try_from(place).ok())
+        };
+        match (ctors.len(), find(&[held]), find(&[])) {
+            (2, Some(held), Some(empty)) => Ok(Answer {
+                variant: id,
+                held,
+                empty,
+            }),
+            _ => Err(self.internal("the result of an extern is not the variant it declares")),
+        }
+    }
+
+    /// The `Result` of the call's result, whose two constructors each hold
+    /// one address: `Ok` first and `Error` second, as the prelude declares
+    /// them.
+    fn result(&mut self) -> Result<Answer, LowerError> {
+        let (id, ctors) = self.result_ctors()?;
+        match ctors.as_slice() {
+            [ok, error] if ok.as_slice() == [Ty::Ptr] && error.as_slice() == [Ty::Ptr] => {
+                Ok(Answer {
+                    variant: id,
+                    held: 0,
+                    empty: 1,
+                })
+            }
+            _ => Err(self.internal("the result of an extern is not the variant it declares")),
+        }
+    }
+
+    /// The variant of the call's result and the leaves of each constructor.
+    fn result_ctors(&mut self) -> Result<(VariantId, Vec<Vec<Ty>>), LowerError> {
         let result = self.call.result.clone();
         let [Ty::Variant(id)] = self.leaves_of(&result)?[..] else {
-            return Err(self.internal("the result of an extern is not the Option it declares"));
+            return Err(self.internal("the result of an extern is not the variant it declares"));
         };
         let program = self.leaves.builder().program();
         let def = program
             .variant(id)
             .ok_or_else(|| self.internal("a variant the program does not have"))?;
-        let find = |fields: &[Ty]| {
-            def.ctors
-                .iter()
-                .position(|ctor| ctor.fields == fields)
-                .and_then(|place| u32::try_from(place).ok())
-        };
-        match (def.ctors.len(), find(&[held]), find(&[])) {
-            (2, Some(some), Some(none)) => Ok(OptionOf {
-                variant: id,
-                some,
-                none,
-            }),
-            _ => Err(self.internal("the result of an extern is not the Option it declares")),
-        }
+        Ok((
+            id,
+            def.ctors.iter().map(|ctor| ctor.fields.clone()).collect(),
+        ))
     }
 
-    /// The C type of a value of a type, or `None` when it has no size.
+    /// The C type of a value of a type, or `None` when it has no leaf.
     fn ctype(&mut self, ty: &Value) -> Result<Option<CType>, LowerError> {
         if self.leaves_of(ty)?.is_empty() {
             return Ok(None);
+        }
+        // A lend is an address whatever it lends, even an array whose length
+        // runs, or `Str`.
+        let forced =
+            force(self.cx, ty.clone()).map_err(|_| self.internal("a type that is no type"))?;
+        if let Value::Lent(..) = forced {
+            return Ok(Some(CType::Leaf(Ty::Ptr)));
         }
         Ok(Some(match self.lay_of(ty)? {
             Lay::Leaf(leaf) => CType::Leaf(leaf),
@@ -785,39 +821,26 @@ impl Ask<'_, '_> {
             }
         }))
     }
-}
 
-/// The `Option` a call gives back, with its two constructors.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct OptionOf {
-    variant: VariantId,
-    some: u32,
-    none: u32,
-}
-
-/// Where the leaves of a value sit in a place in memory.
-#[derive(Clone, PartialEq, Eq, Debug)]
-enum Place {
-    /// The type has no size: the place holds no byte.
-    Nothing,
-    /// One leaf, at the address itself.
-    Leaf(Ty),
-    /// A struct: each field in order, at its `FieldAddr`.
-    Struct(LayoutId, Vec<Place>),
-}
-
-impl Place {
-    /// How many leaves the place holds.
-    fn count(&self) -> usize {
-        match self {
-            Place::Nothing => 0,
-            Place::Leaf(_) => 1,
-            Place::Struct(_, fields) => fields.iter().map(Place::count).sum(),
-        }
+    /// Whether a parameter of this type is a `const` pointer in C: a `Ref T`
+    /// is `const T *` (`lang.md` 5).
+    fn reader(&mut self, ty: &Value) -> Result<bool, LowerError> {
+        let forced =
+            force(self.cx, ty.clone()).map_err(|_| self.internal("a type that is no type"))?;
+        Ok(matches!(forced, Value::Lent(LendKind::Ref, _)))
     }
 }
 
-/// The plan of `alloc_cell` and `alloc_array`.
+/// A variant of two constructors, one that holds the value and one that
+/// holds nothing or the fallback, with the numbers of both.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Answer {
+    variant: VariantId,
+    held: u32,
+    empty: u32,
+}
+
+/// The plan of `alloc` and `alloc_array`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Alloc {
     /// What one cell holds, or `None` when it has no size.
@@ -829,7 +852,23 @@ struct Alloc {
     test: VariantId,
     /// The variant of the checked product, for an array.
     checked: Option<VariantId>,
-    option: OptionOf,
+    answer: Answer,
+}
+
+/// The plan of `resize_array`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Resize {
+    /// The argument that is the block to resize.
+    buf: usize,
+    /// The argument that counts the cells it is to hold.
+    count: usize,
+    /// What one cell holds, or `None` when it has no size.
+    lay: Option<Lay>,
+    realloc: SymbolId,
+    test: VariantId,
+    checked: VariantId,
+    /// The `Result`: `Ok` with the new address, `Error` with the old one.
+    answer: Answer,
 }
 
 /// What a call of an extern lowers to, decided with every id it needs.
@@ -873,30 +912,22 @@ enum Kind {
         a: usize,
         b: usize,
         checked: VariantId,
-        option: OptionOf,
+        answer: Answer,
     },
-    Null,
+    /// The address given, moved.
     Same {
         from: usize,
     },
-    At {
-        base: usize,
-        index: usize,
-        of: Option<Lay>,
-    },
-    Load {
-        ptr: usize,
-        place: Place,
-    },
-    Store {
-        ptr: usize,
-        value: usize,
-        place: Place,
-    },
     Alloc(Alloc),
+    Resize(Resize),
     Free {
         ptr: usize,
         free: SymbolId,
+    },
+    Split {
+        buf: usize,
+        at: usize,
+        of: Option<Lay>,
     },
     MoveArray {
         src: usize,
@@ -904,6 +935,10 @@ enum Kind {
         count: usize,
         lay: Option<Lay>,
         memmove: SymbolId,
+    },
+    Alloca {
+        count: usize,
+        of: Option<Lay>,
     },
     Puts {
         text: usize,
@@ -986,45 +1021,11 @@ impl Plan {
                 a,
                 b,
                 checked,
-                option,
-            } => out.add_checked(at, *a, *b, *checked, *option)?,
-            Kind::Null => value(out.op(Op::ConstNull)?),
+                answer,
+            } => out.add_checked(at, *a, *b, *checked, *answer)?,
             Kind::Same { from } => value(vec![out.one(*from)?]),
-            Kind::At { base, index, of } => {
-                let (base, index) = (out.one(*base)?, out.one(*index)?);
-                match of {
-                    // A place of no size takes no byte, so every element of
-                    // the array is at its base.
-                    None => value(vec![base]),
-                    Some(of) => value(out.op(Op::ElemAddr {
-                        base,
-                        of: of.clone(),
-                        index,
-                        in_bounds: false,
-                    })?),
-                }
-            }
-            Kind::Load { ptr, place } => {
-                let ptr = out.one(*ptr)?;
-                let mut got = Vec::with_capacity(place.count());
-                out.load(ptr, place, &mut got)?;
-                value(got)
-            }
-            Kind::Store {
-                ptr,
-                value: stored,
-                place,
-            } => {
-                let ptr = out.one(*ptr)?;
-                let leaves = out.arg(*stored)?.to_vec();
-                if leaves.len() != place.count() {
-                    return Err(out.internal("the value written has other leaves than its type"));
-                }
-                let mut rest = leaves.as_slice();
-                out.store(ptr, place, &mut rest)?;
-                value(Vec::new())
-            }
             Kind::Alloc(alloc) => out.alloc(at, alloc)?,
+            Kind::Resize(resize) => out.resize(at, resize)?,
             Kind::Free { ptr, free } => {
                 let ptr = out.one(*ptr)?;
                 out.op(Op::CallSymbol {
@@ -1032,6 +1033,21 @@ impl Plan {
                     args: vec![CArg::Leaf(ptr)],
                 })?;
                 value(Vec::new())
+            }
+            Kind::Split { buf, at: index, of } => {
+                let (base, index) = (out.one(*buf)?, out.one(*index)?);
+                let right = match of {
+                    // A place of no size takes no byte, so every element of
+                    // the array is at its base.
+                    None => base,
+                    Some(of) => out.value(Op::ElemAddr {
+                        base,
+                        of: of.clone(),
+                        index,
+                        in_bounds: true,
+                    })?,
+                };
+                value(vec![base, right])
             }
             Kind::MoveArray {
                 src,
@@ -1055,6 +1071,16 @@ impl Plan {
                     })?;
                 }
                 value(Vec::new())
+            }
+            Kind::Alloca { count, of } => {
+                let count = out.one(*count)?;
+                // Cells of no size take no byte: an array of none is an
+                // address all the same.
+                let (of, count) = match of {
+                    Some(of) => (of.clone(), count),
+                    None => (Lay::Leaf(Ty::I64), out.value(Op::ConstI64(0))?),
+                };
+                value(out.op(Op::Alloca { of, count })?)
             }
             Kind::Puts { text, puts } => {
                 let text = out.one(*text)?;
@@ -1162,6 +1188,15 @@ impl Emit<'_, '_, '_> {
             .map_err(|error| self.built(error))
     }
 
+    /// A block that takes one parameter, and that parameter.
+    fn block_of_one(&mut self, ty: Ty) -> Result<(BlockId, ValueId), LowerError> {
+        let (block, params) = self.block(&[ty])?;
+        match params.as_slice() {
+            [one] => Ok((block, *one)),
+            _ => Err(self.internal("a block has other parameters than it was given")),
+        }
+    }
+
     fn at(&mut self, block: BlockId) -> Result<(), LowerError> {
         self.function.at(block).map_err(|error| self.built(error))
     }
@@ -1170,80 +1205,15 @@ impl Emit<'_, '_, '_> {
         self.function.end(end).map_err(|error| self.built(error))
     }
 
-    /// Loads each leaf of a place, in order.
-    fn load(
-        &mut self,
-        address: ValueId,
-        place: &Place,
-        got: &mut Vec<ValueId>,
-    ) -> Result<(), LowerError> {
-        match place {
-            Place::Nothing => Ok(()),
-            Place::Leaf(ty) => {
-                got.push(self.value(Op::Load {
-                    from: address,
-                    ty: *ty,
-                    volatile: false,
-                })?);
-                Ok(())
-            }
-            Place::Struct(of, fields) => {
-                for (number, field) in fields.iter().enumerate() {
-                    let at = self.field(address, *of, number)?;
-                    self.load(at, field, got)?;
-                }
-                Ok(())
-            }
-        }
-    }
-
-    /// Stores the leaves of a value into a place, in order.
-    fn store(
-        &mut self,
-        address: ValueId,
-        place: &Place,
-        rest: &mut &[ValueId],
-    ) -> Result<(), LowerError> {
-        match place {
-            Place::Nothing => Ok(()),
-            Place::Leaf(_) => {
-                let Some((first, others)) = rest.split_first() else {
-                    return Err(self.internal("the value written is short of a leaf"));
-                };
-                *rest = others;
-                self.op(Op::Store {
-                    to: address,
-                    value: *first,
-                    volatile: false,
-                })?;
-                Ok(())
-            }
-            Place::Struct(of, fields) => {
-                for (number, field) in fields.iter().enumerate() {
-                    let at = self.field(address, *of, number)?;
-                    self.store(at, field, rest)?;
-                }
-                Ok(())
-            }
-        }
-    }
-
-    /// The address of a field of a struct.
-    fn field(&mut self, base: ValueId, of: LayoutId, number: usize) -> Result<ValueId, LowerError> {
-        let field =
-            u32::try_from(number).map_err(|_| self.internal("a struct has too many fields"))?;
-        self.value(Op::FieldAddr { base, of, field })
-    }
-
     /// `add_u64_checked`: the checked sum, then a switch that makes the
-    /// program's `Option` of it, and a block where both meet.
+    /// program's `Result` of it, and a block where both meet.
     fn add_checked(
         &mut self,
         at: BlockId,
         a: usize,
         b: usize,
         checked: VariantId,
-        option: OptionOf,
+        answer: Answer,
     ) -> Result<Lowered, LowerError> {
         let (a, b) = (self.one(a)?, self.one(b)?);
         let sum = self.value(Op::AddChecked {
@@ -1253,16 +1223,16 @@ impl Emit<'_, '_, '_> {
         })?;
         let (fits, held) = self.block(&[Ty::I64])?;
         let (over, _) = self.block(&[])?;
-        let (join, result) = self.block(&[Ty::Variant(option.variant)])?;
+        let (join, result) = self.block(&[Ty::Variant(answer.variant)])?;
         self.at(at)?;
         self.end(End::Switch {
             on: sum,
             arms: vec![(0, fits), (1, over)],
         })?;
         self.at(fits)?;
-        self.make(option.variant, option.some, held, join)?;
+        self.make(answer.variant, answer.held, held, join)?;
         self.at(over)?;
-        self.make(option.variant, option.none, Vec::new(), join)?;
+        self.make(answer.variant, answer.empty, Vec::new(), join)?;
         self.at(join)?;
         Ok(Lowered {
             leaves: result,
@@ -1271,10 +1241,36 @@ impl Emit<'_, '_, '_> {
         })
     }
 
-    /// `alloc_cell` and `alloc_array`: the size in bytes, checked against
+    /// The size in bytes of `count` cells of `lay`, checked against
+    /// overflow: a switch to `fits`, whose parameter is the product, or to
+    /// `over`. The open block ends.
+    fn checked_bytes(
+        &mut self,
+        lay: Option<Lay>,
+        count: ValueId,
+        checked: VariantId,
+        fits: BlockId,
+        over: BlockId,
+    ) -> Result<(), LowerError> {
+        let size = match lay {
+            Some(lay) => self.value(Op::SizeOf(lay))?,
+            None => self.value(Op::ConstI64(0))?,
+        };
+        let product = self.value(Op::MulChecked {
+            a: size,
+            b: count,
+            option: checked,
+        })?;
+        self.end(End::Switch {
+            on: product,
+            arms: vec![(0, fits), (1, over)],
+        })
+    }
+
+    /// `alloc` and `alloc_array`: the size in bytes, checked against
     /// overflow for an array, then `malloc`, then the test of its address
-    /// against null. Null and an overflow are `none`; any other address is
-    /// `some`.
+    /// against null. Null and an overflow are the empty constructor; any
+    /// other address is the one that holds it.
     fn alloc(&mut self, at: BlockId, plan: &Alloc) -> Result<Lowered, LowerError> {
         let Alloc {
             lay,
@@ -1282,51 +1278,33 @@ impl Emit<'_, '_, '_> {
             malloc,
             test,
             checked,
-            option,
+            answer,
         } = plan.clone();
-        let size = match lay {
-            Some(lay) => self.value(Op::SizeOf(lay))?,
-            None => self.value(Op::ConstI64(0))?,
-        };
-        let product = match (count, checked) {
+        let (none, _) = self.block(&[])?;
+        let (some, _) = self.block(&[])?;
+        let (join, result) = self.block(&[Ty::Variant(answer.variant)])?;
+        // The block that calls `malloc`: the block of the call for a cell,
+        // and the arm where the product fits for an array.
+        let (call, bytes) = match (count, checked) {
             (Some(count), Some(checked)) => {
                 let count = self.one(count)?;
-                Some(self.value(Op::MulChecked {
-                    a: size,
-                    b: count,
-                    option: checked,
-                })?)
+                let (call, bytes) = self.block_of_one(Ty::I64)?;
+                self.at(at)?;
+                self.checked_bytes(lay, count, checked, call, none)?;
+                (call, bytes)
             }
-            (None, _) => None,
+            (None, _) => {
+                self.at(at)?;
+                let size = match lay {
+                    Some(lay) => self.value(Op::SizeOf(lay))?,
+                    None => self.value(Op::ConstI64(0))?,
+                };
+                (at, size)
+            }
             (Some(_), None) => {
                 return Err(self.internal("an array allocation with no checked product"));
             }
         };
-        // The block that calls `malloc`: the block of the call for a cell,
-        // and the arm where the product fits for an array.
-        let (call, bytes) = match product {
-            Some(_) => {
-                let (block, params) = self.block(&[Ty::I64])?;
-                let bytes = match params.as_slice() {
-                    [bytes] => *bytes,
-                    _ => {
-                        return Err(self.internal("a block has other parameters than it was given"));
-                    }
-                };
-                (block, bytes)
-            }
-            None => (at, size),
-        };
-        let (none, _) = self.block(&[])?;
-        let (some, _) = self.block(&[])?;
-        let (join, result) = self.block(&[Ty::Variant(option.variant)])?;
-        if let Some(product) = product {
-            self.at(at)?;
-            self.end(End::Switch {
-                on: product,
-                arms: vec![(0, call), (1, none)],
-            })?;
-        }
         self.at(call)?;
         let address = self.value(Op::CallSymbol {
             symbol: malloc,
@@ -1343,9 +1321,73 @@ impl Emit<'_, '_, '_> {
             arms: vec![(0, none), (1, some)],
         })?;
         self.at(none)?;
-        self.make(option.variant, option.none, Vec::new(), join)?;
+        self.make(answer.variant, answer.empty, Vec::new(), join)?;
         self.at(some)?;
-        self.make(option.variant, option.some, vec![address], join)?;
+        self.make(answer.variant, answer.held, vec![address], join)?;
+        self.at(join)?;
+        Ok(Lowered {
+            leaves: result,
+            block: join,
+            ended: false,
+        })
+    }
+
+    /// `resize_array`: the size in bytes of the new count, checked against
+    /// overflow, then `realloc`. A null answer or an overflow leaves the
+    /// block where it was, and the `Result` gives it back as the error. A
+    /// size of zero keeps the block as it is: `realloc` of zero bytes may
+    /// free it, and the checker still counts it as held.
+    fn resize(&mut self, at: BlockId, plan: &Resize) -> Result<Lowered, LowerError> {
+        let Resize {
+            buf,
+            count,
+            lay,
+            realloc,
+            test,
+            checked,
+            answer,
+        } = plan.clone();
+        let (buf, count) = (self.one(buf)?, self.one(count)?);
+        let (fits, bytes) = self.block_of_one(Ty::I64)?;
+        let (call, _) = self.block(&[])?;
+        let (kept, _) = self.block(&[])?;
+        let (got, _) = self.block(&[])?;
+        let (failed, _) = self.block(&[])?;
+        let (join, result) = self.block(&[Ty::Variant(answer.variant)])?;
+        self.at(at)?;
+        self.checked_bytes(lay, count, checked, fits, failed)?;
+        self.at(fits)?;
+        let zero = self.value(Op::ConstI64(0))?;
+        let empty = self.value(Op::Equal {
+            a: bytes,
+            b: zero,
+            dec: test,
+        })?;
+        self.end(End::Switch {
+            on: empty,
+            arms: vec![(0, kept), (1, call)],
+        })?;
+        self.at(call)?;
+        let address = self.value(Op::CallSymbol {
+            symbol: realloc,
+            args: vec![CArg::Leaf(buf), CArg::Leaf(bytes)],
+        })?;
+        let null = self.value(Op::ConstNull)?;
+        let equal = self.value(Op::Equal {
+            a: address,
+            b: null,
+            dec: test,
+        })?;
+        self.end(End::Switch {
+            on: equal,
+            arms: vec![(0, failed), (1, got)],
+        })?;
+        self.at(kept)?;
+        self.make(answer.variant, answer.held, vec![buf], join)?;
+        self.at(got)?;
+        self.make(answer.variant, answer.held, vec![address], join)?;
+        self.at(failed)?;
+        self.make(answer.variant, answer.empty, vec![buf], join)?;
         self.at(join)?;
         Ok(Lowered {
             leaves: result,

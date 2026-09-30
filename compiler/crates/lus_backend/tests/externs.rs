@@ -1,9 +1,12 @@
 //! The table of externs (`lang.md` 5): each extern of the library that the
 //! backend knows is written in place, and every other one is a C symbol.
 //!
-//! Each test elaborates `std/` with a source of its own beside it, plans the
-//! calls it makes with the types of the real library, writes them into a
-//! `main` by hand, verifies the program and runs it through the interpreter.
+//! Each test declares, in the core, the externs it calls under the qualified
+//! names of the library, plans the calls with the types a call would give,
+//! writes them into a `main` by hand, verifies the program and runs it
+//! through the interpreter.
+
+use std::collections::BTreeMap;
 
 use lus_backend::layout::Target;
 use lus_backend::lower::LowerError;
@@ -13,324 +16,287 @@ use lus_backend::lower::leaves::Leaves;
 use lus_backend::rir::build::FunctionBuilder;
 use lus_backend::rir::interp::{Outcome, Steps, run};
 use lus_backend::rir::verify::verify;
-use lus_backend::rir::{
-    BlockId, CArg, CType, End, FuncId, Lay, Op, Program, Ty, ValueId, VariantId,
-};
-use lus_core::eval::{Cx, close_body, eval, force};
-use lus_core::ids::{GlobalId, Lvl, Mark, Name, Origin, TypeConId};
+use lus_backend::rir::{BlockId, CArg, CType, End, FuncId, Lay, Op, Program, Ty, ValueId};
+use lus_core::eval::{Cx, eval};
+use lus_core::ids::{Class, GlobalId, Lvl, Name, Origin, TermId};
 use lus_core::level::LevelGraph;
-use lus_core::quote::{QuoteMode, quote};
-use lus_core::signature::{GlobalDecl, GlobalKind};
-use lus_core::term::Unfold;
-use lus_core::value::{Args, Env, Head, Value};
-use lus_elab::files::{DiskFiles, Files, ReadError};
-use lus_elab::{collect, load, top};
+use lus_core::signature::GlobalKind;
+use lus_core::term::{Place, Unfold, Written};
+use lus_core::testing::Memory;
+use lus_core::value::{Env, Value};
 
-/// The modules of the library, every one of them.
-const LIBRARY: [&str; 8] = [
-    "prelude.lus",
-    "machine.lus",
-    "effects.lus",
-    "memory.lus",
-    "pool.lus",
-    "chain.lus",
-    "vec.lus",
-    "rc.lus",
+/// The core the tests plan against: the declarations of `memory.lus`, the
+/// variants the externs give back, and the externs themselves under their
+/// qualified names.
+struct Core {
+    /// The builder, which keeps the text of every name.
+    m: Memory,
+    cx: Cx,
+    levels: LevelGraph,
+    qualified: BTreeMap<GlobalId, String>,
+    types: BTreeMap<&'static str, Value>,
+}
+
+/// The externs of the library the tests call, and a type of no interest for
+/// each: the table reads only its name.
+const LIBRARY: [&str; 20] = [
+    "machine.lt_u64",
+    "machine.eq_u64",
+    "machine.add_u64",
+    "machine.succ_u64",
+    "machine.sub_u64",
+    "machine.half_u64",
+    "machine.add_u64_checked",
+    "memory.alloc",
+    "memory.alloc_array",
+    "memory.resize_array",
+    "memory.free",
+    "memory.free_array",
+    "memory.free_libc",
+    "memory.split",
+    "memory.join",
+    "memory.whole",
+    "memory.move_array",
+    "memory.alloca",
+    "effects.puts",
+    "effects.exit",
 ];
 
-/// The name of the module of the source of the tests.
-const MODULE: &str = "externs_of_a_test";
-
-/// A record of two leaves, and externs the program declares itself: two of
-/// them have the names of externs of the library.
-const SOURCE: &str = "\
-import effects (World, Str);
-
-pub Point = type Point {
-    point(* x: u64, * y: u64);
-};
-
-pub extern putchar: function (1 world: World, * c: u64) -> World;
-pub extern read: function (* p: Point, * n: u64) -> Point;
-pub extern puts: function (* text: Str) -> u64;
-";
-
-/// The disk with one file that is not on it, beside the library.
-struct WithSource {
-    path: String,
-    text: String,
-}
-
-impl Files for WithSource {
-    fn read(&self, path: &str) -> Result<String, ReadError> {
-        if path == self.path {
-            return Ok(self.text.clone());
+impl Core {
+    /// Every declaration, and the types the tests give by name: `u64`,
+    /// `Str`, `Host`, `Ptr(u64)`, `Ref(u64)`, `Mut(u64)`, `Ref(Str)`,
+    /// `Ref(Host)`, `Option(Ptr(u64))`, `Result(u64, Proof)`,
+    /// `Result(Ptr(u64), Ptr(u64))`, `Bit` and `Pair`.
+    fn new() -> Core {
+        let mut m = Memory::new();
+        let mut qualified = BTreeMap::new();
+        for name in LIBRARY {
+            let short = name.rsplit('.').next().unwrap_or(name);
+            let word = m.u64_ty;
+            let id =
+                m.b.declare_global(short, word, None, Unfold::Opaque, GlobalKind::Extern);
+            qualified.insert(id, name.to_string());
         }
-        DiskFiles.read(path)
-    }
+        // The operators are found through the builtins.
+        let one = m.b.sort_of(lus_core::term::SortClass::One);
+        let host = m.b.declare("Host", one);
+        let sort = m.b.sort();
+        let t = m.b.written(Written::None, "T", sort);
+        let option = m.b.declare_type("Option", &[t], &[]);
+        m.b.declare_ctor(option, "None", &[], &[]);
+        let tv = m.b.var(0);
+        let value = m.b.written(Written::None, "value", tv);
+        m.b.declare_ctor(option, "Some", &[value], &[]);
+        let sort = m.b.sort();
+        let t = m.b.written(Written::None, "T", sort);
+        let sort = m.b.sort();
+        let e = m.b.written(Written::None, "E", sort);
+        let result = m.b.declare_type("Result", &[t, e], &[]);
+        let tv = m.b.var(1);
+        let value = m.b.written(Written::None, "value", tv);
+        m.b.declare_ctor(result, "Ok", &[value], &[]);
+        let ev = m.b.var(0);
+        let reason = m.b.written(Written::None, "reason", ev);
+        m.b.declare_ctor(result, "Error", &[reason], &[]);
+        let proof = m.b.declare_type_of("Proof", &[], &[], Some(Class::Zero));
+        m.b.declare_ctor(proof, "Mk", &[], &[]);
+        let bit = m.b.declare_type_of("Bit", &[], &[], Some(Class::Many));
+        m.b.declare_ctor(bit, "yes", &[], &[]);
+        m.b.declare_ctor(bit, "no", &[], &[]);
+        let pair = m.b.declare_type("Pair", &[], &[]);
+        let word = m.u64_ty;
+        let x = m.b.written(Written::None, "x", word);
+        let word = m.u64_ty;
+        let y = m.b.written(Written::None, "y", word);
+        m.b.declare_ctor(pair, "pair", &[x, y], &[]);
 
-    fn identity(&self, path: &str) -> Option<String> {
-        if path == self.path {
-            return Some(self.path.clone());
+        let mut terms: Vec<(&'static str, TermId)> = Vec::new();
+        let word = m.u64_ty;
+        terms.push(("u64", word));
+        let text = m.b.global(m.str_type);
+        terms.push(("Str", text));
+        let token = m.b.global(host);
+        terms.push(("Host", token));
+        // Every address of a test points into the allocation `whole`.
+        let alloc = m.b.global(m.whole);
+        let ptr = m.ptr_of(word, m.heap, alloc);
+        terms.push(("Ptr(u64)", ptr));
+        let fixed = m.b.place(Place::Static);
+        let reader = m.b.ref_ty(word, fixed);
+        terms.push(("Ref(u64)", reader));
+        let fixed = m.b.place(Place::Static);
+        let writer = m.b.mut_ty(word, fixed);
+        terms.push(("Mut(u64)", writer));
+        let fixed = m.b.place(Place::Static);
+        let string = m.b.ref_ty(text, fixed);
+        terms.push(("Ref(Str)", string));
+        let fixed = m.b.place(Place::Static);
+        let lent_token = m.b.ref_ty(token, fixed);
+        terms.push(("Ref(Host)", lent_token));
+        let head = m.b.type_con(option);
+        let maybe = m.b.app(head, &[ptr]);
+        terms.push(("Option(Ptr(u64))", maybe));
+        let head = m.b.type_con(result);
+        let why = m.b.type_con(proof);
+        let sum = m.b.app(head, &[word, why]);
+        terms.push(("Result(u64, Proof)", sum));
+        let head = m.b.type_con(result);
+        let resized = m.b.app(head, &[ptr, ptr]);
+        terms.push(("Result(Ptr(u64), Ptr(u64))", resized));
+        let bit = m.b.type_con(bit);
+        terms.push(("Bit", bit));
+        let pair = m.b.type_con(pair);
+        terms.push(("Pair", pair));
+        let unit = m.b.declare_type_of("Unit", &[], &[], Some(Class::Many));
+        m.b.declare_ctor(unit, "unit", &[], &[]);
+        let unit = m.b.type_con(unit);
+        terms.push(("Unit", unit));
+
+        let levels = m.b.level_graph();
+        let mut cx = m.b.take_cx();
+        let mut types = BTreeMap::new();
+        for (name, term) in terms {
+            let value = eval(&cx, &Env::empty(), term).expect("a type evaluates");
+            types.insert(name, value);
         }
-        DiskFiles.identity(path)
-    }
-
-    fn list(&self, dir: &str) -> Option<Vec<String>> {
-        let mut found = DiskFiles.list(dir)?;
-        if let Some(name) = self.path.strip_prefix(&format!("{dir}/")) {
-            found.push(name.to_string());
-            found.sort();
-        }
-        Some(found)
-    }
-}
-
-/// The core of the run, with the text of every name and the qualified name
-/// of every global the elaborator declared.
-struct Lib<'a> {
-    cx: &'a mut Cx,
-    levels: &'a mut LevelGraph,
-    texts: Vec<String>,
-    qualified: Vec<String>,
-}
-
-impl Lib<'_> {
-    fn name(&self, name: Name) -> String {
-        self.texts
-            .get(name.0 as usize)
-            .cloned()
-            .unwrap_or_else(|| "_".to_string())
-    }
-
-    /// The global of a qualified name.
-    fn global(&self, qualified: &str) -> GlobalId {
-        let found: Vec<GlobalId> = self
-            .qualified
-            .iter()
-            .enumerate()
-            .filter(|(_, name)| *name == qualified)
-            .map(|(index, _)| GlobalId::new(index as u32))
-            .collect();
-        assert_eq!(found.len(), 1, "globals named {qualified}");
-        found[0]
-    }
-
-    /// The one type former of that name.
-    fn former(&self, text: &str) -> TypeConId {
-        let signature = self.cx.signature();
-        let found: Vec<TypeConId> = (0..signature.type_con_count())
-            .map(TypeConId::new)
-            .filter(|id| {
-                signature
-                    .type_con(*id)
-                    .is_some_and(|decl| self.name(decl.name) == text)
-            })
-            .collect();
-        assert_eq!(found.len(), 1, "type formers named {text}");
-        found[0]
-    }
-
-    fn u64(&self) -> Value {
-        Value::Rigid(Head::Global(self.global("machine.u64")), Vec::new())
-    }
-
-    fn point(&self) -> Value {
-        Value::TypeCon(self.former("Point"), Args::from(Vec::new()))
-    }
-
-    /// A new `axiom` of a closed type: a value nothing is known of, which is
-    /// all an erased argument or a runtime one needs to give the types of the
-    /// binders after it.
-    fn stand_in(&mut self, ty: &Value) -> Value {
-        let term = quote(self.cx, Lvl(0), ty, QuoteMode::Folded).expect("a closed type");
-        let id = self.cx.signature_mut().add_global(GlobalDecl {
-            name: Name(0),
-            ty: term,
-            body: None,
-            unfold: Unfold::Opaque,
-            kind: GlobalKind::Extern,
-        });
-        Value::Rigid(Head::Global(id), Vec::new())
-    }
-}
-
-/// Runs a test over the library with the source of the tests beside it.
-fn with_library(work: impl FnOnce(&mut Lib) + Send) {
-    lus_testkit::with_big_stack(|| {
-        let root = lus_testkit::repo_root();
-        let library = root.join("std").to_string_lossy().to_string();
-        let path = format!("{library}/{MODULE}.lus");
-        let files = WithSource {
-            path: path.clone(),
-            text: SOURCE.to_string(),
+        // `lt_u64`, `eq_u64`, `add_u64`, `sub_u64` and `half_u64` are the
+        // operators of the checker, which the builtins name.
+        let named = |qualified: &BTreeMap<GlobalId, String>, name: &str| {
+            qualified
+                .iter()
+                .find(|(_, found)| *found == name)
+                .map(|(id, _)| *id)
         };
-        let mut inputs: Vec<String> = LIBRARY
-            .iter()
-            .map(|name| format!("{library}/{name}"))
-            .collect();
-        inputs.push(path);
-        let mut session = load(&files, &[("std".to_string(), library)], &inputs);
-        collect(&mut session);
-        assert!(
-            session.diagnostics().is_empty(),
-            "{:?}",
-            session.diagnostics()
-        );
-        let mut run = top::elaborate(&session);
-        let shown: Vec<String> = run
-            .diagnostics()
-            .iter()
-            .map(|diag| format!("{} {}", diag.code, diag.message))
-            .collect();
-        assert!(shown.is_empty(), "{shown:#?}");
-        let texts = run.ctx().name_texts().to_vec();
-        let count = run.ctx().cx().signature().global_count() as usize;
-        let mut qualified = vec![String::new(); count];
-        for declared in run.declared() {
-            let module = session.name_of(declared.module);
-            for index in declared.globals.0..declared.globals.1 {
-                let bare = run
-                    .ctx()
-                    .cx()
-                    .signature()
-                    .global(GlobalId::new(index))
-                    .map(|decl| texts[decl.name.0 as usize].clone())
-                    .unwrap_or_default();
-                qualified[index as usize] = format!("{module}.{bare}");
-            }
-        }
-        let (cx, levels) = run.ctx_mut().core_mut();
-        let mut lib = Lib {
+        let builtins = cx.signature_mut().builtins_mut();
+        builtins.lt_u64 = named(&qualified, "machine.lt_u64");
+        builtins.eq_u64 = named(&qualified, "machine.eq_u64");
+        builtins.add_u64 = named(&qualified, "machine.add_u64");
+        builtins.sub_u64 = named(&qualified, "machine.sub_u64");
+        builtins.half_u64 = named(&qualified, "machine.half_u64");
+        Core {
+            m,
             cx,
             levels,
-            texts,
             qualified,
-        };
-        work(&mut lib);
-    });
+            types,
+        }
+    }
+
+    fn ty(&self, name: &str) -> Value {
+        self.types
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| panic!("no type {name}"))
+    }
+
+    fn global(&self, qualified: &str) -> GlobalId {
+        self.qualified
+            .iter()
+            .find(|(_, name)| *name == qualified)
+            .map(|(id, _)| *id)
+            .unwrap_or_else(|| panic!("no extern {qualified}"))
+    }
+
+    /// Declares an extern of the program, not of the library.
+    fn declare(&mut self, name: &str) -> GlobalId {
+        let name_id = self.m.b.name(name);
+        let ty = self
+            .cx
+            .store_mut()
+            .add(lus_core::term::Term::U64(0), Origin::CHECKER);
+        let id = self
+            .cx
+            .signature_mut()
+            .add_global(lus_core::signature::GlobalDecl {
+                name: name_id,
+                ty,
+                body: None,
+                unfold: Unfold::Opaque,
+                kind: GlobalKind::Extern,
+            });
+        self.qualified.insert(id, format!("program.{name}"));
+        id
+    }
+}
+
+/// One argument of a planned call: its presence, its type, and, for a
+/// `Type` binder, the type given.
+fn arg(presence: Presence, ty: Value, value: Option<Value>) -> ExternArg {
+    ExternArg {
+        presence,
+        ty,
+        value,
+    }
 }
 
 /// The table of leaves, the table of externs, and the core they read.
-struct Case<'l, 'a> {
-    lib: &'l mut Lib<'a>,
+struct Case {
+    core: Core,
     table: Leaves,
     externs: Externs,
 }
 
-impl<'l, 'a> Case<'l, 'a> {
-    fn new(lib: &'l mut Lib<'a>) -> Self {
-        let qualified = lib.qualified.clone();
-        let global_name = move |id: GlobalId| {
-            qualified
-                .get(id.index() as usize)
-                .cloned()
-                .unwrap_or_default()
-        };
-        let externs = Externs::new(lib.cx, &global_name);
+impl Case {
+    fn new(core: Core) -> Case {
+        let qualified = core.qualified.clone();
+        let global_name = move |id: GlobalId| qualified.get(&id).cloned().unwrap_or_default();
+        let externs = Externs::new(&core.cx, &global_name);
         Case {
-            lib,
+            core,
             table: Leaves::new(),
             externs,
         }
     }
 
-    /// Plans a call of an extern, given by its qualified name, at the types
-    /// given for its `Type` binders in order. Every other argument is a
-    /// stand-in, since only the types matter here.
-    fn try_plan(&mut self, qualified: &str, types: &[Value]) -> Result<Plan, LowerError> {
-        let id = self.lib.global(qualified);
-        let ty = self.lib.cx.signature().global(id).expect("a global").ty;
-        let pi = eval(self.lib.cx, &Env::empty(), ty).expect("the type evaluates");
-        let Value::Pi(closure, _) = force(self.lib.cx, pi).expect("the type forces") else {
-            panic!("{qualified} is no function");
-        };
-        let binders = self
-            .lib
-            .cx
-            .store()
-            .telescope(closure.telescope)
-            .expect("a telescope")
-            .to_vec();
-        let mut given = types.iter();
-        let mut env = closure.env.clone();
-        let mut values = Vec::new();
-        let mut args = Vec::new();
-        for binder in binders {
-            let ty = eval(self.lib.cx, &env, binder.ty).expect("a binder's type");
-            let ty = force(self.lib.cx, ty).expect("a binder's type forces");
-            let (value, presence) = if let Value::Sort(..) = ty {
-                let value = given.next().expect("a type for each `Type` binder").clone();
-                (value, Presence::Erased)
-            } else {
-                let value = self.lib.stand_in(&ty);
-                let presence = if binder.mark_shim() == Mark::Erased {
-                    Presence::Erased
-                } else if self.leaves(&ty).is_empty() {
-                    Presence::Empty
-                } else {
-                    Presence::Leaves
-                };
-                (value, presence)
-            };
-            args.push(ExternArg {
-                presence,
-                ty,
-                value: Some(value.clone()),
-            });
-            env = env.push(value.clone());
-            values.push(value);
-        }
-        let result = close_body(self.lib.cx, &closure, &values, 0).expect("the result type");
+    fn try_plan(
+        &mut self,
+        id: GlobalId,
+        args: &[ExternArg],
+        result: &Value,
+    ) -> Result<Plan, LowerError> {
         let call = ExternCall {
             extern_id: id,
             origin: Origin(1),
             depth: Lvl(0),
-            args: &args,
-            result: &result,
+            args,
+            result,
         };
-        let texts = self.lib.texts.clone();
-        let names = move |name: Name| {
-            texts
-                .get(name.0 as usize)
-                .cloned()
-                .unwrap_or_else(|| "_".to_string())
-        };
-        self.externs
-            .plan(self.lib.cx, self.lib.levels, &names, &mut self.table, &call)
+        let b = &self.core.m.b;
+        let names = |name: Name| b.text(name);
+        self.externs.plan(
+            &mut self.core.cx,
+            &mut self.core.levels,
+            &names,
+            &mut self.table,
+            &call,
+        )
     }
 
-    fn plan(&mut self, qualified: &str, types: &[Value]) -> Plan {
-        self.try_plan(qualified, types)
+    /// Plans a call of an extern of the library.
+    fn plan(&mut self, qualified: &str, args: &[ExternArg], result: &str) -> Plan {
+        let id = self.core.global(qualified);
+        let result = self.core.ty(result);
+        self.try_plan(id, args, &result)
             .unwrap_or_else(|error| panic!("{qualified} is planned: {error:?}"))
     }
 
-    fn leaves(&mut self, ty: &Value) -> Vec<Ty> {
-        let texts = self.lib.texts.clone();
-        let names = move |name: Name| {
-            texts
-                .get(name.0 as usize)
-                .cloned()
-                .unwrap_or_else(|| "_".to_string())
-        };
-        self.table
-            .leaves_of(self.lib.cx, self.lib.levels, &names, Lvl(0), ty)
-            .expect("the type has leaves")
+    /// An argument that holds nothing at runtime.
+    fn erased(&self) -> ExternArg {
+        arg(Presence::Erased, self.core.ty("u64"), None)
     }
 
-    /// The `Option` variant of the program whose `some` holds `held`, and
-    /// the numbers of `some` and `none`.
-    fn option(&self, held: Ty) -> (VariantId, u32, u32) {
-        let program = self.table.builder().program();
-        for (index, def) in program.variants.iter().enumerate() {
-            let number = |name: &str| def.ctors.iter().position(|ctor| ctor.name == name);
-            if let (Some(some), Some(none)) = (number("some"), number("none"))
-                && def.ctors[some].fields == [held]
-            {
-                return (VariantId::new(index as u32), some as u32, none as u32);
-            }
-        }
-        panic!("no Option holds {held:?}");
+    /// A `Type` argument.
+    fn of_type(&self, name: &str) -> ExternArg {
+        arg(
+            Presence::Erased,
+            self.core.ty("u64"),
+            Some(self.core.ty(name)),
+        )
+    }
+
+    /// A runtime argument of that type.
+    fn runtime(&self, name: &str) -> ExternArg {
+        arg(Presence::Leaves, self.core.ty(name), None)
     }
 
     /// Declares `main` and gives the builder of its body, with the entry
@@ -356,6 +322,40 @@ impl<'l, 'a> Case<'l, 'a> {
         }
         program
     }
+
+    /// The variant a type is, and the number of each constructor by name.
+    fn variant(&mut self, name: &str) -> (lus_backend::rir::VariantId, BTreeMap<String, u32>) {
+        let ty = self.core.ty(name);
+        let b = &self.core.m.b;
+        let names = |name: Name| b.text(name);
+        let leaves = self
+            .table
+            .leaves_of(
+                &mut self.core.cx,
+                &mut self.core.levels,
+                &names,
+                Lvl(0),
+                &ty,
+            )
+            .expect("the type has leaves");
+        let [Ty::Variant(id)] = leaves[..] else {
+            panic!("{name} is no variant");
+        };
+        let def = self
+            .table
+            .builder()
+            .program()
+            .variant(id)
+            .expect("the variant")
+            .clone();
+        let numbers = def
+            .ctors
+            .iter()
+            .enumerate()
+            .map(|(number, ctor)| (ctor.name.clone(), number as u32))
+            .collect();
+        (id, numbers)
+    }
 }
 
 fn run_it(program: &Program) -> Outcome {
@@ -376,30 +376,6 @@ fn emit(
         .unwrap_or_else(|error| panic!("the call is written: {error:?}"))
 }
 
-/// Calls `exit` with a status, which ends the block.
-fn exit_with(exit: &Plan, function: &mut FunctionBuilder<'_>, at: BlockId, status: ValueId) {
-    let done = emit(exit, function, at, &[vec![], vec![status]]);
-    assert!(done.ended);
-    assert!(done.leaves.is_empty());
-}
-
-/// A switch on a decision that exits with 1 when it holds and 0 when not.
-fn exit_on(exit: &Plan, function: &mut FunctionBuilder<'_>, at: BlockId, decision: ValueId) {
-    let (yes, _) = function.block(&[]).expect("a block");
-    let one = constant(function, 1);
-    exit_with(exit, function, yes, one);
-    let (no, _) = function.block(&[]).expect("a block");
-    let zero = constant(function, 0);
-    exit_with(exit, function, no, zero);
-    function.at(at).expect("back");
-    function
-        .end(End::Switch {
-            on: decision,
-            arms: vec![(0, yes), (1, no)],
-        })
-        .expect("the switch");
-}
-
 /// Every instruction of `main`.
 fn ops(program: &Program) -> Vec<Op> {
     program.functions[0]
@@ -417,663 +393,589 @@ fn symbol_named(program: &Program, name: &str) -> usize {
         .unwrap_or_else(|| panic!("no symbol {name}"))
 }
 
-#[test]
-#[ignore = "waits for the externs table of the backend"]
-fn every_row_is_found_once_and_a_program_extern_is_none() {
-    with_library(|lib| {
-        let case = Case::new(lib);
-        for row in Row::ALL {
-            let id = case.lib.global(row.qualified_name());
-            assert_eq!(case.externs.row(id), Some(row), "{row:?}");
-        }
-        for name in ["putchar", "read", "puts"] {
-            let id = case.lib.global(&format!("{MODULE}.{name}"));
-            assert_eq!(case.externs.row(id), None, "{name}");
-        }
-        let axiom = case.lib.global("machine.nat");
-        assert_eq!(case.externs.row(axiom), None);
-    });
+/// `exit(host, status)`, planned.
+fn exit_plan(case: &mut Case) -> Plan {
+    let host = arg(Presence::Leaves, case.core.ty("Ref(Host)"), None);
+    let status = case.runtime("u64");
+    case.plan("effects.exit", &[host, status], "Unit")
 }
 
-/// `lt_u64` or `eq_u64` on two constants, and a switch that exits with 1 or 0.
-fn compare(qualified: &str, a: u64, b: u64) -> (i32, Program) {
-    let mut found = (-1, Program::default());
-    let qualified = qualified.to_string();
-    with_library(|lib| {
-        let mut case = Case::new(lib);
-        let compare = case.plan(&qualified, &[]);
-        let exit = case.plan("effects.exit", &[]);
-        let (main, mut function, entry) = case.main();
-        let (a, b) = (constant(&mut function, a), constant(&mut function, b));
-        let got = emit(&compare, &mut function, entry, &[vec![a], vec![b]]);
-        assert!(!got.ended);
-        assert_eq!(got.block, entry);
-        exit_on(&exit, &mut function, entry, got.leaves[0]);
-        function.finish().expect("main is whole");
-        let program = case.finish(main);
-        found = (run_it(&program).exit, program);
-    });
-    found
+/// Ends a block with `exit(status)`.
+fn exit_with(exit: &Plan, function: &mut FunctionBuilder<'_>, at: BlockId, status: ValueId) {
+    let done = emit(exit, function, at, &[vec![], vec![status]]);
+    assert!(done.ended);
+    assert!(done.leaves.is_empty());
 }
 
 #[test]
-#[ignore = "waits for the externs table of the backend"]
-fn lt_u64_is_one_less_and_its_dec_switches() {
-    let (status, program) = compare("machine.lt_u64", 3, 5);
-    assert_eq!(status, 1);
-    assert!(ops(&program).iter().any(|op| matches!(op, Op::Less { .. })));
-    // The variant is the program's `Dec`, whose first constructor is `yes`.
-    let dec = program
-        .variants
-        .iter()
-        .find(|def| def.ctors.iter().any(|ctor| ctor.name == "yes"))
-        .expect("a Dec");
-    assert_eq!(dec.ctors[0].name, "yes");
-    assert_eq!(compare("machine.lt_u64", 5, 3).0, 0);
-    assert_eq!(compare("machine.lt_u64", 4, 4).0, 0);
+fn every_row_is_found_by_its_name_and_a_program_extern_is_none() {
+    let mut core = Core::new();
+    let own = core.declare("puts");
+    let case = Case::new(core);
+    for row in Row::ALL {
+        let id = case.core.global(row.qualified_name());
+        assert_eq!(case.externs.row(id), Some(row), "{}", row.qualified_name());
+    }
+    assert_eq!(case.externs.row(own), None);
+    // The rows of reads, writes, casts and cells are gone: a place is read
+    // and written by the lowering of the body (`lang.md` 2.10).
+    let names: Vec<&str> = Row::ALL.iter().map(|row| row.qualified_name()).collect();
+    for gone in ["memory.read", "memory.write", "memory.at", "memory.null"] {
+        assert!(!names.contains(&gone), "{gone}");
+    }
 }
 
 #[test]
-#[ignore = "waits for the externs table of the backend"]
-fn eq_u64_is_one_equal() {
-    let (status, program) = compare("machine.eq_u64", 9, 9);
-    assert_eq!(status, 1);
-    assert!(
-        ops(&program)
-            .iter()
-            .any(|op| matches!(op, Op::Equal { .. }))
-    );
-    assert_eq!(compare("machine.eq_u64", 9, 8).0, 0);
-}
-
-#[test]
-#[ignore = "waits for the externs table of the backend"]
 fn the_operators_are_one_instruction_each_and_do_not_wrap() {
-    with_library(|lib| {
-        let mut case = Case::new(lib);
-        let add = case.plan("machine.add_u64", &[]);
-        let sub = case.plan("machine.sub_u64", &[]);
-        let half = case.plan("machine.half_u64", &[]);
-        let succ = case.plan("machine.succ_u64", &[]);
-        let exit = case.plan("effects.exit", &[]);
-        let (main, mut function, entry) = case.main();
-        let (twenty, two) = (constant(&mut function, 20), constant(&mut function, 22));
-        let sum = emit(
-            &add,
-            &mut function,
-            entry,
-            &[vec![twenty], vec![two], vec![]],
-        );
-        assert_eq!(sum.leaves.len(), 1);
-        let two = constant(&mut function, 2);
-        let diff = emit(&sub, &mut function, entry, &[sum.leaves, vec![two], vec![]]);
-        let halved = emit(&half, &mut function, entry, &[diff.leaves]);
-        let next = emit(&succ, &mut function, entry, &[halved.leaves, vec![]]);
-        exit_with(&exit, &mut function, entry, next.leaves[0]);
-        function.finish().expect("main is whole");
-        let program = case.finish(main);
-        // ((20 + 22) - 2) / 2 + 1
-        assert_eq!(run_it(&program).exit, 21);
-        let ops = ops(&program);
-        let adds: Vec<bool> = ops
-            .iter()
-            .filter_map(|op| match op {
-                Op::Add { no_wrap, .. } => Some(*no_wrap),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(adds, vec![true, true]);
-        assert!(ops.contains(&Op::ConstI64(1)));
-        assert!(
-            ops.iter()
-                .any(|op| matches!(op, Op::Sub { no_wrap: true, .. }))
-        );
-        assert!(
-            ops.iter()
-                .any(|op| matches!(op, Op::ShiftRight { by: 1, .. }))
-        );
-    });
+    let mut case = Case::new(Core::new());
+    let word = || arg(Presence::Leaves, Value::U64(0), None);
+    let proof = || arg(Presence::Erased, Value::U64(0), None);
+    let add = case.plan("machine.add_u64", &[word(), word(), proof()], "u64");
+    let sub = case.plan("machine.sub_u64", &[word(), word(), proof()], "u64");
+    let succ = case.plan("machine.succ_u64", &[word(), proof()], "u64");
+    let half = case.plan("machine.half_u64", &[word()], "u64");
+    let less = case.plan("machine.lt_u64", &[word(), word()], "Bit");
+    let exit = exit_plan(&mut case);
+    let (main, mut function, entry) = case.main();
+    let (a, b) = (constant(&mut function, 40), constant(&mut function, 4));
+    let sum = emit(&add, &mut function, entry, &[vec![a], vec![b], vec![]]);
+    let diff = emit(
+        &sub,
+        &mut function,
+        entry,
+        &[sum.leaves.clone(), vec![b], vec![]],
+    );
+    let next = emit(&succ, &mut function, entry, &[diff.leaves.clone(), vec![]]);
+    let halved = emit(
+        &half,
+        &mut function,
+        entry,
+        std::slice::from_ref(&next.leaves),
+    );
+    let small = emit(&less, &mut function, entry, &[vec![b], vec![a]]);
+    assert_eq!(small.leaves.len(), 1);
+    exit_with(&exit, &mut function, entry, halved.leaves[0]);
+    function.finish().expect("main is whole");
+    let program = case.finish(main);
+    // (40 + 4 - 4 + 1) / 2 is 20.
+    assert_eq!(run_it(&program).exit, 20);
+    let ops = ops(&program);
+    assert!(
+        ops.iter()
+            .any(|op| matches!(op, Op::Add { no_wrap: true, .. }))
+    );
+    assert!(
+        ops.iter()
+            .any(|op| matches!(op, Op::Sub { no_wrap: true, .. }))
+    );
+    assert!(
+        ops.iter()
+            .any(|op| matches!(op, Op::ShiftRight { by: 1, .. }))
+    );
+    assert!(ops.iter().any(|op| matches!(op, Op::Less { .. })));
 }
 
-/// `add_u64_checked` of two constants, exiting with the sum or with 7 on an
-/// overflow.
-fn checked_sum(a: u64, b: u64) -> (i32, Program) {
-    let mut found = (-1, Program::default());
-    with_library(|lib| {
-        let mut case = Case::new(lib);
-        let checked = case.plan("machine.add_u64_checked", &[]);
-        let exit = case.plan("effects.exit", &[]);
-        let (option, some, none) = case.option(Ty::I64);
+#[test]
+fn add_u64_checked_builds_the_programs_result() {
+    for (a, b, status) in [(2, 3, 5), (u64::MAX, 1, 99)] {
+        let mut case = Case::new(Core::new());
+        let checked = case.plan(
+            "machine.add_u64_checked",
+            &[case.runtime("u64"), case.runtime("u64")],
+            "Result(u64, Proof)",
+        );
+        let exit = exit_plan(&mut case);
+        let (result, numbers) = case.variant("Result(u64, Proof)");
         let (main, mut function, entry) = case.main();
-        let (a, b) = (constant(&mut function, a), constant(&mut function, b));
-        let got = emit(&checked, &mut function, entry, &[vec![a], vec![b]]);
-        assert_ne!(got.block, entry);
-        assert_eq!(got.leaves.len(), 1);
-        let (fits, sum) = function.block(&[Ty::I64]).expect("a block");
-        exit_with(&exit, &mut function, fits, sum[0]);
-        let (over, _) = function.block(&[]).expect("a block");
-        let seven = constant(&mut function, 7);
-        exit_with(&exit, &mut function, over, seven);
-        function.at(got.block).expect("the join");
+        let (x, y) = (constant(&mut function, a), constant(&mut function, b));
+        let got = emit(&checked, &mut function, entry, &[vec![x], vec![y]]);
+        let (ok, held) = function.block(&[Ty::I64]).expect("a block");
+        exit_with(&exit, &mut function, ok, held[0]);
+        let (error, _) = function.block(&[]).expect("a block");
+        let over = constant(&mut function, 99);
+        exit_with(&exit, &mut function, error, over);
+        function.at(got.block).expect("back");
         function
             .end(End::Switch {
                 on: got.leaves[0],
-                arms: vec![(some, fits), (none, over)],
+                arms: vec![(numbers["Ok"], ok), (numbers["Error"], error)],
             })
             .expect("the switch");
         function.finish().expect("main is whole");
         let program = case.finish(main);
-        // The prelude's `Option` starts with `none`, so the sum is made into
-        // it from the checked variant, whose first constructor holds it.
-        let def = program.variant(option).expect("the Option");
-        assert_eq!(def.ctors[none as usize].name, "none");
-        assert_eq!(none, 0);
-        found = (run_it(&program).exit, program);
-    });
-    found
+        assert_eq!(run_it(&program).exit, status);
+        assert!(ops(&program).iter().any(|op| matches!(
+            op,
+            Op::Make { variant, .. } if *variant == result
+        )));
+    }
 }
 
-#[test]
-#[ignore = "waits for the externs table of the backend"]
-fn add_u64_checked_gives_none_on_an_overflow() {
-    let (status, program) = checked_sum(u64::MAX, 1);
-    assert_eq!(status, 7);
-    assert!(
-        ops(&program)
-            .iter()
-            .any(|op| matches!(op, Op::AddChecked { .. }))
-    );
-    assert_eq!(checked_sum(40, 2).0, 42);
-    assert_eq!(checked_sum(u64::MAX - 1, 1).0, 255);
-}
-
-/// Opens the `some` of an allocation into a block that takes the address,
-/// and exits with 9 on `none`. Gives the block and the address.
-fn unwrap_some(
-    case_option: (VariantId, u32, u32),
-    exit: &Plan,
+/// `alloc(u64, heap)` or `alloc_array(u64, heap, count)`, then a switch on
+/// the `Option`: `None` exits with 1, and `Some` gives the block and the
+/// address.
+fn allocated(
     function: &mut FunctionBuilder<'_>,
-    got: &Lowered,
+    at: BlockId,
+    plan: &Plan,
+    args: &[Vec<ValueId>],
+    exit: &Plan,
+    numbers: &BTreeMap<String, u32>,
 ) -> (BlockId, ValueId) {
-    let (_, some, none) = case_option;
-    let (has, address) = function.block(&[Ty::Ptr]).expect("a block");
-    let (failed, _) = function.block(&[]).expect("a block");
-    let nine = constant(function, 9);
-    exit_with(exit, function, failed, nine);
-    function.at(got.block).expect("the join");
+    let got = emit(plan, function, at, args);
+    let (some, fields) = function.block(&[Ty::Ptr]).expect("a block");
+    let (none, _) = function.block(&[]).expect("a block");
+    let one = constant(function, 1);
+    exit_with(exit, function, none, one);
+    function.at(got.block).expect("back");
     function
         .end(End::Switch {
             on: got.leaves[0],
-            arms: vec![(some, has), (none, failed)],
+            arms: vec![(numbers["None"], none), (numbers["Some"], some)],
         })
         .expect("the switch");
-    function.at(has).expect("the some");
-    (has, address[0])
+    function.at(some).expect("the address");
+    (some, fields[0])
 }
 
 #[test]
-#[ignore = "waits for the externs table of the backend"]
-fn a_cell_of_u64_is_allocated_written_read_taken_and_freed() {
-    with_library(|lib| {
-        let mut case = Case::new(lib);
-        let word = case.lib.u64();
-        let alloc = case.plan("memory.alloc_cell", std::slice::from_ref(&word));
-        let write = case.plan("memory.write", std::slice::from_ref(&word));
-        let read = case.plan("memory.read", std::slice::from_ref(&word));
-        let take = case.plan("memory.take_cell", std::slice::from_ref(&word));
-        let free = case.plan("memory.free_cell", std::slice::from_ref(&word));
-        let exit = case.plan("effects.exit", &[]);
-        let option = case.option(Ty::Ptr);
-        let (main, mut function, entry) = case.main();
-        let got = emit(&alloc, &mut function, entry, &[vec![], vec![]]);
-        let (has, cell) = unwrap_some(option, &exit, &mut function, &got);
-        let value = constant(&mut function, 42);
-        let written = emit(
-            &write,
-            &mut function,
-            has,
-            &[vec![], vec![cell], vec![], vec![value]],
-        );
-        assert!(written.leaves.is_empty());
-        let copy = emit(
-            &read,
-            &mut function,
-            has,
-            &[vec![], vec![cell], vec![], vec![], vec![], vec![]],
-        );
-        let taken = emit(
-            &take,
-            &mut function,
-            has,
-            &[vec![], vec![cell], vec![], vec![]],
-        );
-        assert_eq!((copy.leaves.len(), taken.leaves.len()), (1, 1));
-        let freed = emit(
-            &free,
-            &mut function,
-            has,
-            &[vec![], vec![], vec![cell], vec![], vec![]],
-        );
-        assert!(freed.leaves.is_empty());
-        let both = function
-            .op(Op::Add {
-                a: copy.leaves[0],
-                b: taken.leaves[0],
-                no_wrap: false,
-            })
-            .expect("a sum")[0];
-        exit_with(&exit, &mut function, has, both);
-        function.finish().expect("main is whole");
-        let program = case.finish(main);
-        assert_eq!(run_it(&program).exit, 84);
-        let ops = ops(&program);
-        let malloc = symbol_named(&program, "malloc");
-        let free = symbol_named(&program, "free");
-        assert_eq!(program.symbols[malloc].params, vec![CType::Leaf(Ty::I64)]);
-        assert_eq!(program.symbols[malloc].result, Some(CType::Leaf(Ty::Ptr)));
-        assert_eq!(program.symbols[free].params, vec![CType::Leaf(Ty::Ptr)]);
-        assert!(ops.contains(&Op::SizeOf(Lay::Leaf(Ty::I64))));
-        assert!(ops.iter().any(|op| matches!(op, Op::Equal { .. })));
-        assert!(ops.contains(&Op::ConstNull));
-        let loads = ops
-            .iter()
-            .filter(|op| matches!(op, Op::Load { .. }))
-            .count();
-        let stores = ops
-            .iter()
-            .filter(|op| matches!(op, Op::Store { .. }))
-            .count();
-        assert_eq!((loads, stores), (2, 1));
-    });
+fn a_cell_is_malloc_of_its_size_tested_against_null_and_freed() {
+    let mut case = Case::new(Core::new());
+    let alloc = case.plan(
+        "memory.alloc",
+        &[case.of_type("u64"), case.erased()],
+        "Option(Ptr(u64))",
+    );
+    let free = case.plan(
+        "memory.free",
+        &[
+            case.of_type("u64"),
+            case.erased(),
+            case.runtime("Ptr(u64)"),
+            case.erased(),
+        ],
+        "Unit",
+    );
+    let exit = exit_plan(&mut case);
+    let (_, numbers) = case.variant("Option(Ptr(u64))");
+    let (main, mut function, entry) = case.main();
+    let (has, cell) = allocated(
+        &mut function,
+        entry,
+        &alloc,
+        &[vec![], vec![]],
+        &exit,
+        &numbers,
+    );
+    let value = constant(&mut function, 42);
+    function
+        .op(Op::Store {
+            to: cell,
+            value,
+            volatile: false,
+        })
+        .expect("a store");
+    let read = function
+        .op(Op::Load {
+            from: cell,
+            ty: Ty::I64,
+            volatile: false,
+        })
+        .expect("a load")[0];
+    let freed = emit(
+        &free,
+        &mut function,
+        has,
+        &[vec![], vec![], vec![cell], vec![]],
+    );
+    assert!(freed.leaves.is_empty());
+    exit_with(&exit, &mut function, has, read);
+    function.finish().expect("main is whole");
+    let program = case.finish(main);
+    assert_eq!(run_it(&program).exit, 42);
+    let malloc = &program.symbols[symbol_named(&program, "malloc")];
+    assert_eq!(malloc.params, vec![CType::Leaf(Ty::I64)]);
+    assert_eq!(malloc.result, Some(CType::Leaf(Ty::Ptr)));
+    let free = &program.symbols[symbol_named(&program, "free")];
+    assert_eq!(free.params, vec![CType::Leaf(Ty::Ptr)]);
+    let ops = ops(&program);
+    assert!(ops.contains(&Op::SizeOf(Lay::Leaf(Ty::I64))));
+    assert!(ops.contains(&Op::ConstNull));
 }
 
 #[test]
-#[ignore = "waits for the externs table of the backend"]
-fn an_array_of_three_u64_is_filled_moved_summed_and_freed() {
-    with_library(|lib| {
-        let mut case = Case::new(lib);
-        let word = case.lib.u64();
-        let types = std::slice::from_ref(&word);
-        let alloc = case.plan("memory.alloc_array", types);
-        let at = case.plan("memory.at", types);
-        let write = case.plan("memory.write", types);
-        let read = case.plan("memory.read", types);
-        let moved = case.plan("memory.move_array", types);
-        let free = case.plan("memory.free_array", types);
-        let exit = case.plan("effects.exit", &[]);
-        let option = case.option(Ty::Ptr);
-        let (main, mut function, entry) = case.main();
-        let three = constant(&mut function, 3);
-        let first = emit(&alloc, &mut function, entry, &[vec![], vec![], vec![three]]);
-        let (block, source) = unwrap_some(option, &exit, &mut function, &first);
-        for (index, value) in [(0, 10), (1, 20), (2, 30)] {
-            let index = constant(&mut function, index);
-            let place = emit(
-                &at,
-                &mut function,
-                block,
-                &[vec![], vec![source], vec![index]],
-            );
-            let value = constant(&mut function, value);
-            emit(
-                &write,
-                &mut function,
-                block,
-                &[vec![], place.leaves, vec![], vec![value]],
-            );
-        }
-        let second = emit(&alloc, &mut function, block, &[vec![], vec![], vec![three]]);
-        let (block, target) = unwrap_some(option, &exit, &mut function, &second);
-        let none = emit(
-            &moved,
-            &mut function,
-            block,
+fn an_array_is_malloc_of_the_checked_product_and_too_large_a_count_is_none() {
+    for (count, status) in [(3, 7), (u64::MAX, 1)] {
+        let mut case = Case::new(Core::new());
+        let alloc = case.plan(
+            "memory.alloc_array",
+            &[case.of_type("u64"), case.erased(), case.runtime("u64")],
+            "Option(Ptr(u64))",
+        );
+        let free = case.plan(
+            "memory.free_array",
             &[
-                vec![],
-                vec![],
-                vec![source],
-                vec![target],
-                vec![],
-                vec![],
-                vec![three],
-                vec![],
+                case.of_type("u64"),
+                case.erased(),
+                case.erased(),
+                case.runtime("Ptr(u64)"),
+                case.erased(),
             ],
+            "Unit",
         );
-        assert!(none.leaves.is_empty());
-        let mut sum = constant(&mut function, 0);
-        for index in 0..3 {
-            let index = constant(&mut function, index);
-            let place = emit(
-                &at,
-                &mut function,
-                block,
-                &[vec![], vec![target], vec![index]],
-            );
-            let got = emit(
-                &read,
-                &mut function,
-                block,
-                &[vec![], place.leaves, vec![], vec![], vec![], vec![]],
-            );
-            sum = function
-                .op(Op::Add {
-                    a: sum,
-                    b: got.leaves[0],
-                    no_wrap: false,
-                })
-                .expect("a sum")[0];
-        }
-        for base in [source, target] {
-            emit(
-                &free,
-                &mut function,
-                block,
-                &[vec![], vec![], vec![base], vec![], vec![], vec![]],
-            );
-        }
-        exit_with(&exit, &mut function, block, sum);
-        function.finish().expect("main is whole");
-        let program = case.finish(main);
-        assert_eq!(run_it(&program).exit, 60);
-        let ops = ops(&program);
-        assert!(ops.iter().any(|op| matches!(op, Op::MulChecked { .. })));
-        assert!(ops.iter().any(|op| matches!(
-            op,
-            Op::ElemAddr {
-                of: Lay::Leaf(Ty::I64),
-                in_bounds: false,
-                ..
-            }
-        )));
-        assert!(
-            ops.iter()
-                .any(|op| matches!(op, Op::Mul { no_wrap: false, .. }))
-        );
-        let memmove = symbol_named(&program, "memmove");
-        let call = ops
-            .iter()
-            .find_map(|op| match op {
-                Op::CallSymbol { symbol, args } if symbol.index() as usize == memmove => {
-                    Some(args.clone())
-                }
-                _ => None,
-            })
-            .expect("a call of memmove");
-        // C's memmove takes the destination first.
-        assert!(matches!(
-            call.as_slice(),
-            [CArg::Leaf(_), CArg::Leaf(_), CArg::Leaf(_)]
-        ));
-    });
-}
-
-#[test]
-#[ignore = "waits for the externs table of the backend"]
-fn an_array_too_large_to_count_in_bytes_is_none() {
-    with_library(|lib| {
-        let mut case = Case::new(lib);
-        let word = case.lib.u64();
-        let alloc = case.plan("memory.alloc_array", std::slice::from_ref(&word));
-        let exit = case.plan("effects.exit", &[]);
-        let option = case.option(Ty::Ptr);
+        let exit = exit_plan(&mut case);
+        let (_, numbers) = case.variant("Option(Ptr(u64))");
         let (main, mut function, entry) = case.main();
-        let huge = constant(&mut function, u64::MAX / 4);
-        let got = emit(&alloc, &mut function, entry, &[vec![], vec![], vec![huge]]);
-        let (block, _) = unwrap_some(option, &exit, &mut function, &got);
-        let one = constant(&mut function, 1);
-        exit_with(&exit, &mut function, block, one);
-        function.finish().expect("main is whole");
-        let program = case.finish(main);
-        assert_eq!(run_it(&program).exit, 9);
-    });
-}
-
-#[test]
-#[ignore = "waits for the externs table of the backend"]
-fn null_cast_ptr_and_eq_ptr_are_moves_and_one_equal() {
-    with_library(|lib| {
-        let mut case = Case::new(lib);
-        let (word, point) = (case.lib.u64(), case.lib.point());
-        let null = case.plan("memory.null", std::slice::from_ref(&word));
-        let cast = case.plan("memory.cast_ptr", &[word.clone(), point.clone()]);
-        let eq = case.plan("memory.eq_ptr", std::slice::from_ref(&point));
-        let exit = case.plan("effects.exit", &[]);
-        let (main, mut function, entry) = case.main();
-        let zero = emit(&null, &mut function, entry, &[vec![]]);
-        assert_eq!(zero.leaves.len(), 1);
-        let same = emit(
-            &cast,
+        let many = constant(&mut function, count);
+        let (has, block) = allocated(
             &mut function,
             entry,
-            &[vec![], vec![], zero.leaves.clone()],
+            &alloc,
+            &[vec![], vec![], vec![many]],
+            &exit,
+            &numbers,
         );
-        assert_eq!(same.leaves, zero.leaves);
-        let other = emit(&null, &mut function, entry, &[vec![]]);
-        let equal = emit(
-            &eq,
-            &mut function,
-            entry,
-            &[vec![], same.leaves, other.leaves],
-        );
-        exit_on(&exit, &mut function, entry, equal.leaves[0]);
-        function.finish().expect("main is whole");
-        let program = case.finish(main);
-        assert_eq!(run_it(&program).exit, 1);
-    });
-}
-
-#[test]
-#[ignore = "waits for the externs table of the backend"]
-fn a_record_of_two_leaves_is_two_stores_and_two_loads() {
-    with_library(|lib| {
-        let mut case = Case::new(lib);
-        let point = case.lib.point();
-        let types = std::slice::from_ref(&point);
-        let alloc = case.plan("memory.alloc_cell", types);
-        let write = case.plan("memory.write", types);
-        let read = case.plan("memory.read", types);
-        let free = case.plan("memory.free_cell", types);
-        let exit = case.plan("effects.exit", &[]);
-        let option = case.option(Ty::Ptr);
-        let (main, mut function, entry) = case.main();
-        let got = emit(&alloc, &mut function, entry, &[vec![], vec![]]);
-        let (has, cell) = unwrap_some(option, &exit, &mut function, &got);
-        let (x, y) = (constant(&mut function, 5), constant(&mut function, 37));
-        emit(
-            &write,
-            &mut function,
-            has,
-            &[vec![], vec![cell], vec![], vec![x, y]],
-        );
-        let copy = emit(
-            &read,
-            &mut function,
-            has,
-            &[vec![], vec![cell], vec![], vec![], vec![], vec![]],
-        );
-        assert_eq!(copy.leaves.len(), 2);
         emit(
             &free,
             &mut function,
             has,
-            &[vec![], vec![], vec![cell], vec![], vec![]],
+            &[vec![], vec![], vec![], vec![block], vec![]],
         );
-        let sum = function
-            .op(Op::Add {
-                a: copy.leaves[0],
-                b: copy.leaves[1],
-                no_wrap: false,
-            })
-            .expect("a sum")[0];
-        exit_with(&exit, &mut function, has, sum);
+        let seven = constant(&mut function, 7);
+        exit_with(&exit, &mut function, has, seven);
         function.finish().expect("main is whole");
         let program = case.finish(main);
-        assert_eq!(run_it(&program).exit, 42);
-        let ops = ops(&program);
-        let fields: Vec<u32> = ops
-            .iter()
-            .filter_map(|op| match op {
-                Op::FieldAddr { field, .. } => Some(*field),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(fields, vec![0, 1, 0, 1]);
-        let loads = ops
-            .iter()
-            .filter(|op| matches!(op, Op::Load { .. }))
-            .count();
-        let stores = ops
-            .iter()
-            .filter(|op| matches!(op, Op::Store { .. }))
-            .count();
-        assert_eq!((loads, stores), (2, 2));
+        assert_eq!(run_it(&program).exit, status);
         assert!(
-            ops.iter()
-                .any(|op| matches!(op, Op::SizeOf(Lay::Struct(_))))
+            ops(&program)
+                .iter()
+                .any(|op| matches!(op, Op::MulChecked { .. }))
         );
-    });
+    }
 }
 
 #[test]
-#[ignore = "waits for the externs table of the backend"]
-fn puts_writes_a_string_and_gives_no_leaf() {
-    with_library(|lib| {
-        let mut case = Case::new(lib);
-        let puts = case.plan("effects.puts", &[]);
-        let text = case.table.builder_mut().string(b"hello");
-        let (main, mut function, entry) = case.main();
-        let address = function.op(Op::ConstString(text)).expect("a string")[0];
-        let done = emit(&puts, &mut function, entry, &[vec![], vec![address]]);
-        assert!(done.leaves.is_empty());
-        assert!(!done.ended);
-        function.end(End::Return(Vec::new())).expect("the return");
-        function.finish().expect("main is whole");
-        let program = case.finish(main);
-        let outcome = run_it(&program);
-        assert_eq!(outcome.output, b"hello\n");
-        assert_eq!(outcome.exit, 0);
-        let puts = &program.symbols[symbol_named(&program, "puts")];
-        assert_eq!(puts.params, vec![CType::Leaf(Ty::Ptr)]);
-        assert_eq!(puts.result, Some(CType::Int));
-    });
+fn resize_is_realloc_of_the_checked_product_and_gives_the_block_back_on_failure() {
+    let mut case = Case::new(Core::new());
+    let resize = case.plan(
+        "memory.resize_array",
+        &[
+            case.of_type("u64"),
+            case.erased(),
+            case.erased(),
+            case.runtime("Ptr(u64)"),
+            case.runtime("u64"),
+            case.erased(),
+        ],
+        "Result(Ptr(u64), Ptr(u64))",
+    );
+    let (result, _) = case.variant("Result(Ptr(u64), Ptr(u64))");
+    let (main, mut function, entry) = case.main();
+    let block = function.op(Op::ConstNull).expect("an address")[0];
+    let count = constant(&mut function, 4);
+    let got = emit(
+        &resize,
+        &mut function,
+        entry,
+        &[vec![], vec![], vec![], vec![block], vec![count], vec![]],
+    );
+    assert_eq!(got.leaves.len(), 1);
+    function.at(got.block).expect("the join");
+    function.end(End::Return(Vec::new())).expect("the return");
+    function.finish().expect("main is whole");
+    let program = case.finish(main);
+    let realloc = &program.symbols[symbol_named(&program, "realloc")];
+    assert_eq!(
+        realloc.params,
+        vec![CType::Leaf(Ty::Ptr), CType::Leaf(Ty::I64)]
+    );
+    assert_eq!(realloc.result, Some(CType::Leaf(Ty::Ptr)));
+    let ops = ops(&program);
+    assert!(ops.iter().any(|op| matches!(op, Op::MulChecked { .. })));
+    // `Ok` of the new address and of the block kept, `Error` of the old one.
+    let made: Vec<u32> = ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::Make {
+                variant,
+                ctor,
+                fields,
+            } if *variant == result && fields.len() == 1 => Some(*ctor),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(made, vec![0, 0, 1]);
 }
 
 #[test]
-#[ignore = "waits for the externs table of the backend"]
-fn exit_ends_the_block_with_its_status() {
-    with_library(|lib| {
-        let mut case = Case::new(lib);
-        let exit = case.plan("effects.exit", &[]);
-        let (main, mut function, entry) = case.main();
-        let three = constant(&mut function, 3);
-        exit_with(&exit, &mut function, entry, three);
-        // Nothing may follow: the block has its end.
-        assert!(function.op(Op::ConstI64(0)).is_err());
-        function.finish().expect("main is whole");
-        let program = case.finish(main);
-        assert_eq!(run_it(&program).exit, 3);
-        assert_eq!(program.functions[0].blocks[0].end, End::Unreachable);
-        let exit = &program.symbols[symbol_named(&program, "exit")];
-        assert_eq!(exit.params, vec![CType::Int]);
-        assert_eq!(exit.result, None);
-    });
+fn split_moves_the_left_and_addresses_the_right_and_join_and_whole_are_moves() {
+    let mut case = Case::new(Core::new());
+    let split = case.plan(
+        "memory.split",
+        &[
+            case.of_type("u64"),
+            case.erased(),
+            case.erased(),
+            case.erased(),
+            case.runtime("Ptr(u64)"),
+            case.runtime("u64"),
+            case.erased(),
+        ],
+        "Pair",
+    );
+    let mut join_args = vec![case.of_type("u64")];
+    join_args.extend((0..5).map(|_| case.erased()));
+    join_args.push(case.runtime("Ptr(u64)"));
+    join_args.push(case.runtime("Ptr(u64)"));
+    let join = case.plan("memory.join", &join_args, "Ptr(u64)");
+    let whole = case.plan(
+        "memory.whole",
+        &[
+            case.of_type("u64"),
+            case.erased(),
+            case.erased(),
+            case.runtime("Ptr(u64)"),
+        ],
+        "Ptr(u64)",
+    );
+    let (main, mut function, entry) = case.main();
+    let base = function.op(Op::ConstNull).expect("an address")[0];
+    let at = constant(&mut function, 2);
+    let parts = emit(
+        &split,
+        &mut function,
+        entry,
+        &[vec![], vec![], vec![], vec![], vec![base], vec![at], vec![]],
+    );
+    let [left, right] = parts.leaves[..] else {
+        panic!("split gives two addresses: {:?}", parts.leaves);
+    };
+    assert_eq!(left, base);
+    let mut args: Vec<Vec<ValueId>> = vec![vec![]; 6];
+    args.push(vec![left]);
+    args.push(vec![right]);
+    let joined = emit(&join, &mut function, entry, &args);
+    assert_eq!(joined.leaves, vec![left]);
+    let again = emit(
+        &whole,
+        &mut function,
+        entry,
+        &[vec![], vec![], vec![], vec![left]],
+    );
+    assert_eq!(again.leaves, vec![left]);
+    function.end(End::Return(Vec::new())).expect("the return");
+    function.finish().expect("main is whole");
+    let program = case.finish(main);
+    let ops = ops(&program);
+    assert!(ops.iter().any(|op| matches!(
+        op,
+        Op::ElemAddr {
+            in_bounds: true,
+            of: Lay::Leaf(Ty::I64),
+            ..
+        }
+    )));
 }
 
 #[test]
-#[ignore = "waits for the externs table of the backend"]
-fn a_program_extern_is_a_symbol_with_the_c_types_of_its_leaves() {
-    with_library(|lib| {
-        let mut case = Case::new(lib);
-        let putchar = case.plan(&format!("{MODULE}.putchar"), &[]);
-        let (main, mut function, entry) = case.main();
-        let letter = constant(&mut function, u64::from(b'A'));
-        let done = emit(&putchar, &mut function, entry, &[vec![], vec![letter]]);
-        // The `World` of the result has no leaf, so the C function gives none.
-        assert!(done.leaves.is_empty());
-        function.end(End::Return(Vec::new())).expect("the return");
-        function.finish().expect("main is whole");
-        let program = case.finish(main);
-        let symbol = &program.symbols[symbol_named(&program, "putchar")];
-        assert_eq!(symbol.params, vec![CType::Leaf(Ty::I64)]);
-        assert_eq!(symbol.result, None);
-        assert_eq!(run_it(&program).output, b"A");
-    });
+fn alloca_is_an_array_on_the_stack_and_move_array_is_memmove_of_the_product() {
+    let mut case = Case::new(Core::new());
+    let alloca = case.plan(
+        "memory.alloca",
+        &[case.of_type("u64"), case.runtime("u64")],
+        "Ptr(u64)",
+    );
+    let move_args = [
+        case.of_type("u64"),
+        case.erased(),
+        case.runtime("u64"),
+        case.erased(),
+        case.erased(),
+        case.runtime("Mut(u64)"),
+        case.runtime("Mut(u64)"),
+        case.erased(),
+        case.erased(),
+    ];
+    let moved = case.plan("memory.move_array", &move_args, "Unit");
+    let exit = exit_plan(&mut case);
+    let (main, mut function, entry) = case.main();
+    let two = constant(&mut function, 2);
+    let src = emit(&alloca, &mut function, entry, &[vec![], vec![two]]).leaves[0];
+    let dst = emit(&alloca, &mut function, entry, &[vec![], vec![two]]).leaves[0];
+    let (five, six) = (constant(&mut function, 5), constant(&mut function, 6));
+    let zero = constant(&mut function, 0);
+    let one = constant(&mut function, 1);
+    for (index, value) in [(zero, five), (one, six)] {
+        let at = function
+            .op(Op::ElemAddr {
+                base: src,
+                of: Lay::Leaf(Ty::I64),
+                index,
+                in_bounds: true,
+            })
+            .expect("an address")[0];
+        function
+            .op(Op::Store {
+                to: at,
+                value,
+                volatile: false,
+            })
+            .expect("a store");
+    }
+    let mut args: Vec<Vec<ValueId>> = vec![vec![], vec![], vec![two], vec![], vec![]];
+    args.push(vec![src]);
+    args.push(vec![dst]);
+    args.push(vec![]);
+    args.push(vec![]);
+    emit(&moved, &mut function, entry, &args);
+    let at = function
+        .op(Op::ElemAddr {
+            base: dst,
+            of: Lay::Leaf(Ty::I64),
+            index: one,
+            in_bounds: true,
+        })
+        .expect("an address")[0];
+    let got = function
+        .op(Op::Load {
+            from: at,
+            ty: Ty::I64,
+            volatile: false,
+        })
+        .expect("a load")[0];
+    exit_with(&exit, &mut function, entry, got);
+    function.finish().expect("main is whole");
+    let program = case.finish(main);
+    assert_eq!(run_it(&program).exit, 6);
+    let ops = ops(&program);
+    assert!(ops.iter().any(|op| matches!(op, Op::Alloca { .. })));
+    let memmove = &program.symbols[symbol_named(&program, "memmove")];
+    assert_eq!(memmove.params.len(), 3);
 }
 
 #[test]
-#[ignore = "waits for the externs table of the backend"]
-fn an_extern_named_as_one_of_the_library_is_a_symbol_and_a_record_crosses_as_a_struct() {
-    with_library(|lib| {
-        let mut case = Case::new(lib);
-        let read = case.plan(&format!("{MODULE}.read"), &[]);
-        let (main, mut function, entry) = case.main();
-        let (x, y, n) = (
-            constant(&mut function, 1),
-            constant(&mut function, 2),
-            constant(&mut function, 3),
-        );
-        let got = emit(&read, &mut function, entry, &[vec![x, y], vec![n]]);
-        assert_eq!(got.leaves.len(), 2);
-        function.end(End::Return(Vec::new())).expect("the return");
-        function.finish().expect("main is whole");
-        let program = case.finish(main);
-        let index = symbol_named(&program, "read");
-        let symbol = &program.symbols[index];
-        let Some(CType::Struct(point)) = symbol.result else {
-            panic!("the result is not the struct of Point: {:?}", symbol.result);
-        };
-        assert_eq!(
-            symbol.params,
-            vec![CType::Struct(point), CType::Leaf(Ty::I64)]
-        );
-        assert_eq!(program.layouts[point.index() as usize].fields.len(), 2);
-        let ops = ops(&program);
-        assert!(ops.contains(&Op::CallSymbol {
-            symbol: lus_backend::rir::SymbolId::new(index as u32),
-            args: vec![CArg::Struct(point, vec![x, y]), CArg::Leaf(n)],
-        }));
-        // No load: `read` of another module is not the instruction.
-        assert!(!ops.iter().any(|op| matches!(op, Op::Load { .. })));
-    });
+fn puts_writes_a_string_and_the_host_is_no_leaf() {
+    let mut case = Case::new(Core::new());
+    let host = arg(Presence::Leaves, case.core.ty("Ref(Host)"), None);
+    let text = case.runtime("Ref(Str)");
+    let puts = case.plan("effects.puts", &[host, text], "Unit");
+    let exit = exit_plan(&mut case);
+    let bytes = case.table.builder_mut().string(b"hello");
+    let (main, mut function, entry) = case.main();
+    let address = function.op(Op::ConstString(bytes)).expect("a string")[0];
+    let done = emit(&puts, &mut function, entry, &[vec![], vec![address]]);
+    assert!(done.leaves.is_empty());
+    assert!(!done.ended);
+    let three = constant(&mut function, 3);
+    exit_with(&exit, &mut function, entry, three);
+    // Nothing may follow `exit`: the block has its end.
+    assert!(function.op(Op::ConstI64(0)).is_err());
+    function.finish().expect("main is whole");
+    let program = case.finish(main);
+    let outcome = run_it(&program);
+    assert_eq!(outcome.output, b"hello\n");
+    assert_eq!(outcome.exit, 3);
+    let puts = &program.symbols[symbol_named(&program, "puts")];
+    assert_eq!(puts.params, vec![CType::Leaf(Ty::Ptr)]);
+    assert_eq!(puts.result, Some(CType::Int));
+    let exit = &program.symbols[symbol_named(&program, "exit")];
+    assert_eq!(exit.params, vec![CType::Int]);
 }
 
 #[test]
-#[ignore = "waits for the externs table of the backend"]
-fn one_c_name_with_two_prototypes_is_refused() {
-    with_library(|lib| {
-        let mut case = Case::new(lib);
-        case.plan("effects.puts", &[]);
-        let other = case.try_plan(&format!("{MODULE}.puts"), &[]);
-        assert!(
-            matches!(other, Err(LowerError::SymbolHasTwoTypes { .. })),
-            "{other:?}"
-        );
-        assert_eq!(other.err().map(|error| error.code()), Some(6006));
-        // The same one again is the same symbol.
-        case.plan("effects.puts", &[]);
-        let count = case
-            .table
-            .builder()
-            .program()
-            .symbols
-            .iter()
-            .filter(|symbol| symbol.name == "puts")
-            .count();
-        assert_eq!(count, 1);
-    });
+fn a_program_extern_crosses_a_lend_and_a_pointer_as_addresses_and_a_token_as_nothing() {
+    let mut core = Core::new();
+    let own = core.declare("store");
+    let mut case = Case::new(core);
+    let args = [
+        arg(Presence::Leaves, case.core.ty("Ref(Host)"), None),
+        case.runtime("Ref(u64)"),
+        case.runtime("Mut(u64)"),
+        case.runtime("Ptr(u64)"),
+        case.runtime("Pair"),
+        case.erased(),
+    ];
+    let result = case.core.ty("u64");
+    let plan = case.try_plan(own, &args, &result).expect("a symbol");
+    let (main, mut function, entry) = case.main();
+    let null = function.op(Op::ConstNull).expect("an address")[0];
+    let (x, y) = (constant(&mut function, 1), constant(&mut function, 2));
+    let got = emit(
+        &plan,
+        &mut function,
+        entry,
+        &[
+            vec![],
+            vec![null],
+            vec![null],
+            vec![null],
+            vec![x, y],
+            vec![],
+        ],
+    );
+    assert_eq!(got.leaves.len(), 1);
+    function.end(End::Return(Vec::new())).expect("the return");
+    function.finish().expect("main is whole");
+    let program = case.finish(main);
+    let symbol = &program.symbols[symbol_named(&program, "store")];
+    let [
+        CType::Leaf(Ty::Ptr),
+        CType::Leaf(Ty::Ptr),
+        CType::Leaf(Ty::Ptr),
+        CType::Struct(pair),
+    ] = symbol.params[..]
+    else {
+        panic!("{:?}", symbol.params);
+    };
+    assert_eq!(symbol.result, Some(CType::Leaf(Ty::I64)));
+    assert!(ops(&program).iter().any(|op| matches!(
+        op,
+        Op::CallSymbol { args, .. } if args.last() == Some(&CArg::Struct(pair, vec![x, y]))
+    )));
 }
 
 #[test]
-#[ignore = "waits for the externs table of the backend"]
+fn one_c_name_with_two_prototypes_is_refused_and_const_counts() {
+    let mut core = Core::new();
+    let reads = core.declare("peek");
+    let writes = core.declare("peek");
+    let mut case = Case::new(core);
+    let result = case.core.ty("u64");
+    let reader = [case.runtime("Ref(u64)")];
+    let writer = [case.runtime("Mut(u64)")];
+    case.try_plan(reads, &reader, &result).expect("the first");
+    // `const u64 *` and `u64 *` are two prototypes (`lang.md` 5).
+    let other = case.try_plan(writes, &writer, &result);
+    assert!(
+        matches!(other, Err(LowerError::SymbolHasTwoTypes { .. })),
+        "{other:?}"
+    );
+    assert_eq!(other.err().map(|error| error.code()), Some(6006));
+    // The same one again is the same symbol.
+    case.try_plan(reads, &reader, &result).expect("the same");
+    let count = case
+        .table
+        .builder()
+        .program()
+        .symbols
+        .iter()
+        .filter(|symbol| symbol.name == "peek")
+        .count();
+    assert_eq!(count, 1);
+}
+
+#[test]
 fn a_call_with_the_wrong_leaves_is_an_error_and_no_panic() {
-    with_library(|lib| {
-        let mut case = Case::new(lib);
-        let add = case.plan("machine.add_u64", &[]);
-        let (_, mut function, entry) = case.main();
-        let one = constant(&mut function, 1);
-        let short = add.emit(&mut function, entry, &[vec![one], vec![one]]);
-        assert!(matches!(short, Err(LowerError::Internal { .. })));
-        let wide = add.emit(&mut function, entry, &[vec![one, one], vec![one], vec![]]);
-        assert!(matches!(wide, Err(LowerError::Internal { .. })));
-    });
+    let mut case = Case::new(Core::new());
+    let add = case.plan(
+        "machine.add_u64",
+        &[case.runtime("u64"), case.runtime("u64"), case.erased()],
+        "u64",
+    );
+    let (_, mut function, entry) = case.main();
+    let one = constant(&mut function, 1);
+    let short = add.emit(&mut function, entry, &[vec![one], vec![one]]);
+    assert!(matches!(short, Err(LowerError::Internal { .. })));
+    let wide = add.emit(&mut function, entry, &[vec![one, one], vec![one], vec![]]);
+    assert!(matches!(wide, Err(LowerError::Internal { .. })));
 }

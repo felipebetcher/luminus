@@ -1,5 +1,5 @@
 //! The facts of a function, read from the types of its instance alone: that
-//! it returns.
+//! it returns, and what each address it takes is.
 //!
 //! **`total`.** A definition ends unless it may not end (`lang.md` 2.8): it
 //! has an `unbounded` loop in it, or mentions a definition that may not end.
@@ -13,15 +13,35 @@
 //! function or a symbol that returns, and it calls nothing through a code
 //! address.
 //!
-//! **An address** gets no fact. Nothing in the types of a parameter says how
-//! many bytes are there to read, or that the address is not null, so every
-//! fact about an address is off, which is always sound. The runtime IR
-//! refuses a fact on a parameter that is not an address, and none is given.
+//! **An address** has what its own type says (`lang.md` 2.10 and 4.6). A
+//! `Ptr`, a `ref` and a `mut` are never null, wherever they sit among the
+//! leaves of a parameter. The cell of a `ref` or a `mut` is there for the
+//! whole call, so it is `dereferenceable` for the size of what it holds when
+//! that has a closed layout. The cell of an owned `Ptr` is there too, until
+//! something frees it: it is `dereferenceable` only in a function that may
+//! free nothing, which [`settle`] finds. The size is the target's, so it is
+//! settled with the layouts. `noalias` and `readonly` are never written: a
+//! `ref` may stand beside another `ref` of the same cell, and a reader may
+//! reach a cell another parameter writes through.
 
 use lus_core::check::CheckInfo;
 use lus_core::ids::GlobalId;
 
-use crate::rir::{End, Function, FunctionFacts, Op, ParamFacts, Program, Ty};
+use crate::layout::{Layouts, Target};
+use crate::rir::{End, FuncId, Function, FunctionFacts, Lay, Op, ParamFacts, Program, Ty};
+
+/// What the type of one leaf of a parameter says of it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum LeafFact {
+    /// No address, or one nothing is known of.
+    None,
+    /// An owned `Ptr`: never null, and a cell of this layout behind it when
+    /// what it points to has a closed one.
+    Owned(Option<Lay>),
+    /// A `ref` or a `mut`: never null, and a cell of this layout behind it
+    /// for the whole call when what it lends has a closed one.
+    Lent(Option<Lay>),
+}
 
 /// The instance whose facts are asked, as the lowering of its body has it.
 #[derive(Clone, Copy)]
@@ -33,6 +53,23 @@ pub struct FactsOf<'a> {
     /// The leaves of each binder of the signature, empty for one that has
     /// none, in order. Their concatenation is the parameters of the function.
     pub params: &'a [Vec<Ty>],
+    /// What each of those leaves is, in the same order.
+    pub kinds: &'a [Vec<LeafFact>],
+}
+
+/// A `dereferenceable` fact that waits for the layouts of the target: the
+/// function, the parameter, what its cell holds, and whether the cell is
+/// owned, so that a function that may free loses it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Sized {
+    /// The function.
+    pub func: FuncId,
+    /// The number of the parameter among the function's.
+    pub param: usize,
+    /// What the cell behind it holds.
+    pub lay: Lay,
+    /// The address is an owned `Ptr`, not a lend.
+    pub owned: bool,
 }
 
 /// Whether the checker says a definition ends (`lang.md` 2.8), which is
@@ -42,20 +79,49 @@ pub fn total(info: &CheckInfo, global: GlobalId) -> bool {
     info.may_not_end.get(global.index() as usize) == Some(&false)
 }
 
-/// The facts of the function of one instance: where `total` starts, and no
-/// fact on any parameter.
-pub fn facts_of(of: &FactsOf<'_>) -> FunctionFacts {
+/// The facts of the function of one instance: where `total` starts, and
+/// `nonnull` on each address its types give; with the sizes of the cells
+/// behind them that wait for the target, by the number of the parameter.
+pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay, bool)>) {
     let width: usize = of.params.iter().map(Vec::len).sum();
-    FunctionFacts {
-        total: total(of.info, of.global),
-        params: vec![ParamFacts::default(); width],
+    let mut params = vec![ParamFacts::default(); width];
+    let mut sized = Vec::new();
+    let mut at = 0usize;
+    for (tys, kinds) in of.params.iter().zip(of.kinds.iter()) {
+        // A binder whose kinds do not match its leaves gets no fact, which
+        // is always sound.
+        if tys.len() == kinds.len() {
+            for (place, (ty, kind)) in tys.iter().zip(kinds.iter()).enumerate() {
+                let index = at.saturating_add(place);
+                let (lay, owned) = match kind {
+                    LeafFact::None => continue,
+                    LeafFact::Owned(lay) => (lay, true),
+                    LeafFact::Lent(lay) => (lay, false),
+                };
+                if *ty != Ty::Ptr {
+                    continue;
+                }
+                if let Some(param) = params.get_mut(index) {
+                    param.nonnull = true;
+                }
+                if let Some(lay) = lay {
+                    sized.push((index, lay.clone(), owned));
+                }
+            }
+        }
+        at = at.saturating_add(tys.len());
     }
+    let facts = FunctionFacts {
+        total: total(of.info, of.global),
+        params,
+    };
+    (facts, sized)
 }
 
 // ---- the whole program -------------------------------------------------------
 
 /// The C symbols that return to their caller. `exit` does not.
-const RETURNS: [&str; 5] = ["puts", "putchar", "malloc", "free", "memmove"];
+const RETURNS: [&str; 6] = ["puts", "putchar", "malloc", "realloc", "free", "memmove"];
 
 /// The C symbols that free nothing. Any other may, since a symbol a program
 /// declares is C code the lowering cannot look into.
@@ -71,16 +137,18 @@ struct Calls {
     code: bool,
 }
 
-/// Settles the facts that depend on the functions a function calls, once
-/// every function of the program is built.
+/// Settles the facts that depend on the functions a function calls, and on
+/// the target, once every function of the program is built.
 ///
 /// `total` is kept only where it holds of every callee: the greatest set of
 /// functions that the checker says end, that call only functions of the set
 /// and symbols that return, and that call nothing through a code address.
-/// "May free" is the least set of functions that call `free`, call through a
-/// code address, or call a function of the set, and a function of it loses
-/// every `dereferenceable`: LLVM reads that fact for the whole call.
-pub fn settle(program: &mut Program) {
+/// "May free" is the least set of functions that call `free` or `realloc`,
+/// call through a code address, or call a function of the set. Each of
+/// `sized` becomes `dereferenceable` for the size of its cell on `target`,
+/// except an owned `Ptr` of a function that may free: LLVM reads that fact
+/// for the whole call.
+pub fn settle(program: &mut Program, sized: &[Sized], target: Target) {
     let calls: Vec<Calls> = program
         .functions
         .iter()
@@ -142,13 +210,31 @@ pub fn settle(program: &mut Program) {
             break;
         }
     }
+    // A program with no layout on the target is refused after this, so it
+    // needs no size.
+    let layouts = Layouts::new(program, target).ok();
+    for one in sized {
+        let index = one.func.index() as usize;
+        if one.owned && frees.get(index).copied().unwrap_or(true) {
+            continue;
+        }
+        let Some(size) = layouts
+            .as_ref()
+            .and_then(|layouts| layouts.of_lay(&one.lay))
+            .map(|found| found.size)
+        else {
+            continue;
+        };
+        if let Some(param) = program
+            .functions
+            .get_mut(index)
+            .and_then(|function| function.facts.params.get_mut(one.param))
+        {
+            param.dereferenceable = size;
+        }
+    }
     for (index, function) in program.functions.iter_mut().enumerate() {
         function.facts.total = total.get(index).copied().unwrap_or(false);
-        if frees.get(index).copied().unwrap_or(true) {
-            for param in &mut function.facts.params {
-                param.dereferenceable = 0;
-            }
-        }
         // Facts that say nothing come out empty, so a program has one form.
         if function
             .facts

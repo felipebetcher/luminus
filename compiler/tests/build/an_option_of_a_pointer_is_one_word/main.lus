@@ -1,0 +1,31 @@
+// An `Option` of a `Ptr` is one word.
+//
+// A `Ptr` is never null, so `Option(Ptr(T, id))` needs no tag: `.None` is the
+// zero and `.Some` the address itself (lang.md 2.10 and 5). `alloc` gives one
+// such word, the test of its tag is a compare with zero, and the address
+// taken out of `.Some` is the same word. The cell is written, read back and
+// freed.
+//
+// It prints `seven` and exits with 0, or `out of memory` when the allocation
+// fails.
+
+(alloc, free) = std.memory;
+(Host, puts, open_heap, close_heap) = std.effects;
+
+main = function (host: Ref Host) {
+    heap = open_heap(host);
+    .Some(value = (p, empty = empty)) = alloc(state = mut heap, X = u64) else {
+        .None {
+            puts(host, text = "out of memory");
+            close_heap(host, heap);
+        }
+    };
+    mut p.deref = 7;
+    got = p.deref;
+    free(state = mut heap, ptr = p);
+    match got == 7 {
+        .Yes { puts(host, text = "seven"); }
+        .No { puts(host, text = "not seven"); }
+    };
+    close_heap(host, heap);
+};

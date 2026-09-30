@@ -1246,9 +1246,9 @@ fn a_string_is_held_behind_a_lend_and_has_no_layout_bare() {
     assert_eq!(run.lay(&v[0]), Ok(Lay::Leaf(Ty::Ptr)));
     assert_eq!(
         run.leaves(&v[1]),
-        Err(LeafError::NoLayout(NoLayout::NoSize))
+        Err(LeafError::NoLayout(NoLayout::BareStr))
     );
-    assert_eq!(run.lay(&v[1]), Err(LeafError::NoLayout(NoLayout::NoSize)));
+    assert_eq!(run.lay(&v[1]), Err(LeafError::NoLayout(NoLayout::BareStr)));
 }
 
 #[test]
@@ -1310,17 +1310,17 @@ fn an_array_whose_length_runs_has_no_layout_at_a_local_or_in_a_record() {
     for value in &v {
         let leaves = run.leaves(value);
         assert!(
-            matches!(leaves, Err(LeafError::NoLayout(NoLayout::StuckOnErased(_)))),
+            matches!(leaves, Err(LeafError::NoLayout(NoLayout::LengthRuns(_)))),
             "{leaves:?}"
         );
         let lay = run.lay(value);
         assert!(
-            matches!(lay, Err(LeafError::NoLayout(NoLayout::StuckOnErased(_)))),
+            matches!(lay, Err(LeafError::NoLayout(NoLayout::LengthRuns(_)))),
             "{lay:?}"
         );
     }
     // The answer names the length as it was written.
-    let Err(LeafError::NoLayout(NoLayout::StuckOnErased(length))) = run.leaves(&v[0]) else {
+    let Err(LeafError::NoLayout(NoLayout::LengthRuns(length))) = run.leaves(&v[0]) else {
         panic!("the array has a layout");
     };
     let written = run.cells.m.b.print_in(&run.cx, length);

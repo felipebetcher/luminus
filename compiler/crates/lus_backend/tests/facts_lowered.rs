@@ -1,26 +1,28 @@
-//! The facts the lowering reads from the types of an instance: `total` from
-//! what the checker found may not end (`lang.md` 2.8) and from what each
-//! function calls, and on a runtime `Ptr` parameter what the permissions and
-//! blocks over it give (`lang.md` 4): not null from a binder at any mark,
-//! and how many bytes may be read when the function frees nothing and the
-//! binder is at `1` or `*`, since a binder at `0` may name what was freed
-//! (`lang.md` 1.3). `noalias` is never written: a permission follows the
-//! value of an address, and `eq_ptr` with `cast` gives it to another name of
-//! the same address. Nor is `readonly`: another permission may be over an
-//! address computed from the parameter, and write through it.
+//! The facts the lowering reads from the types of an instance (`lang.md`
+//! 2.10 and 4.6): `total` from what the checker found may not end
+//! (`lang.md` 2.8) and from what each function calls; on each address a
+//! parameter holds, at any depth of its record, `nonnull`; on a `ref` or a
+//! `mut`, `dereferenceable` for the size of its cell when that has a closed
+//! layout; on an owned `Ptr`, the same only in a function that may free
+//! nothing. `noalias` and `readonly` are never written: a `ref` may stand
+//! beside another `ref` of the same cell.
 //!
-//! Each program is checked as `lus check` does and lowered for one target.
-//! A function is reached from `main` as a value handed to `keep`, which
-//! calls nothing, so that a function over a permission `main` cannot make
-//! is still lowered.
+//! The programs of the library are checked as `lus check` does and lowered
+//! for one target; the rest are written in the core and lowered as roots.
 
 use std::path::Path;
 
 use lus_backend::layout::Target;
-use lus_backend::lower::{LowerError, lower};
+use std::collections::BTreeMap;
+
+use lus_backend::lower::{LowerError, lower, lower_roots};
 use lus_backend::rir::print::print_program;
 use lus_backend::rir::{Function, ParamFacts, Program, Ty};
-use lus_core::ids::{GlobalId, Name};
+use lus_core::check::CheckInfo;
+use lus_core::ids::{GlobalId, Name, TermId};
+use lus_core::signature::GlobalKind;
+use lus_core::term::{Binder, Place, SortClass, Unfold, Written};
+use lus_core::testing::Memory;
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, passes, top};
 use lus_testkit::{repo_root, with_big_stack};
@@ -185,314 +187,8 @@ const NONE: ParamFacts = ParamFacts {
     dereferenceable: 0,
 };
 
-/// One function for each row, each reached from `main` through `keep`.
-const ROWS: &str = r#"
-import memory (Ptr, CellPerm, ArrayPerm, Block, CellState, Fraction, read);
-import effects (World, puts);
-import vec (Vec, get);
-
-keep = function (F: Type, * f: F) -> u64 {
-    0;
-};
-
-cell_owned = function (* p: Ptr(u64), v: u64, 1 perm: CellPerm(u64, p, init(v), whole))
-    -> CellPerm(u64, p, init(v), whole) {
-    perm;
-};
-
-array_owned = function (* p: Ptr(u64), 1 perm: ArrayPerm(u64, p, replicate(3, uninit), whole))
-    -> ArrayPerm(u64, p, replicate(3, uninit), whole) {
-    perm;
-};
-
-frozen_read = function (* p: Ptr(u64), v: u64, 1 perm: CellPerm(u64, p, init(v), frozen))
-    -> tuple (* got: u64, 1 perm: CellPerm(u64, p, init(v), frozen)) {
-    (got, same, perm) = read(p, perm, copy_u64);
-    (got, perm);
-};
-
-any_part = function (part: Fraction, * p: Ptr(u64), v: u64, 1 perm: CellPerm(u64, p, init(v), part))
-    -> CellPerm(u64, p, init(v), part) {
-    perm;
-};
-
-two_addresses = function (
-    * p: Ptr(u64),
-    * q: Ptr(u64),
-    v: u64,
-    1 perm: CellPerm(u64, p, init(v), whole),
-) -> CellPerm(u64, p, init(v), whole) {
-    perm;
-};
-
-no_permission = function (* p: Ptr(u64)) -> Ptr(u64) {
-    p;
-};
-
-block_only = function (* p: Ptr(u64), 1 block: Block(u64, p, 2)) -> Block(u64, p, 2) {
-    block;
-};
-
-shared_block = function (
-    * p: Ptr(u64),
-    v: u64,
-    1 perm: CellPerm(u64, p, init(v), frozen),
-    1 block: Block(u64, p, 4),
-) -> tuple (1 perm: CellPerm(u64, p, init(v), frozen), 1 block: Block(u64, p, 4)) {
-    (perm, block);
-};
-
-pair_cell = function (
-    * p: Ptr(tuple (* first: u64, * second: u64)),
-    v: tuple (* first: u64, * second: u64),
-    1 perm: CellPerm(tuple (* first: u64, * second: u64), p, init(v), whole),
-) -> CellPerm(tuple (* first: u64, * second: u64), p, init(v), whole) {
-    perm;
-};
-
-erased_permission = function (* p: Ptr(u64), v: u64, perm: CellPerm(u64, p, init(v), whole)) -> u64 {
-    0;
-};
-
-erased_block = function (* p: Ptr(u64), block: Block(u64, p, 2)) -> u64 {
-    0;
-};
-
-large_erased_block = function (
-    * p: Ptr(u64),
-    v: u64,
-    block: Block(u64, p, 64),
-    1 perm: CellPerm(u64, p, init(v), whole),
-) -> CellPerm(u64, p, init(v), whole) {
-    perm;
-};
-
-erased_field = function (
-    1 r: tuple r (* base: Ptr(u64), v: u64, perm: CellPerm(u64, r.base, init(r.v), whole)),
-) -> tuple r (* base: Ptr(u64), v: u64, perm: CellPerm(u64, r.base, init(r.v), whole)) {
-    r;
-};
-
-owned_field = function (
-    1 r: tuple r (* base: Ptr(u64), v: u64, 1 perm: CellPerm(u64, r.base, init(r.v), whole)),
-) -> tuple r (* base: Ptr(u64), v: u64, 1 perm: CellPerm(u64, r.base, init(r.v), whole)) {
-    r;
-};
-
-path_of_a_record = function (
-    * r: tuple (* base: Ptr(u64), * n: u64),
-    v: u64,
-    1 perm: CellPerm(u64, r.base, init(v), whole),
-) -> CellPerm(u64, r.base, init(v), whole) {
-    perm;
-};
-
-probe = function (
-    items: List(u64),
-    1 vector: Vec(u64, items),
-    * index: u64,
-    in_bounds: Lt(nat(index), length(items)),
-) -> tuple (* got: u64, 1 vector: Vec(u64, items)) {
-    (got, same, vector) = get(vector, index, copy_u64, in_bounds: in_bounds);
-    (got, vector);
-};
-
-spin = function (1 world: World) -> World {
-    loop around(world) unbounded {
-        around(puts(world, "again"));
-    };
-};
-
-calls_spin = function (1 world: World) -> World {
-    spin(world);
-};
-
-main = function (1 world: World) -> World {
-    a = keep(cell_owned);
-    b = keep(array_owned);
-    c = keep(frozen_read);
-    d = keep(any_part);
-    e = keep(two_addresses);
-    f = keep(no_permission);
-    g = keep(block_only);
-    h = keep(shared_block);
-    i = keep(erased_permission);
-    j = keep(path_of_a_record);
-    k = keep(probe);
-    l = keep(calls_spin);
-    m = keep(pair_cell);
-    n = keep(erased_block);
-    o = keep(large_erased_block);
-    q = keep(erased_field);
-    r = keep(owned_field);
-    sum = a + b + c + d + e + f + g + h + i + j + k + l + m + n + o + q + r;
-    match sum == 0 {
-        yes(_) => puts(world, "zero"),
-        no(_) => puts(world, "not zero"),
-    };
-};
-"#;
-
 #[test]
-#[ignore = "waits for the externs table of the backend"]
-fn an_owned_whole_cell_is_nonnull_and_dereferenceable_and_nothing_more() {
-    let program = lowered(ROWS);
-    let cell = function(&program, "main_dcell__owned");
-    assert_eq!(params(cell), vec![facts(true, 8)]);
-}
-
-#[test]
-#[ignore = "waits for the externs table of the backend"]
-fn an_array_of_three_cells_is_twenty_four_bytes() {
-    let program = lowered(ROWS);
-    let array = function(&program, "main_darray__owned");
-    assert_eq!(params(array), vec![facts(true, 24)]);
-}
-
-#[test]
-#[ignore = "waits for the externs table of the backend"]
-fn a_frozen_permission_is_not_readonly() {
-    let program = lowered(ROWS);
-    let frozen = function(&program, "main_dfrozen__read");
-    assert_eq!(params(frozen), vec![facts(true, 8)]);
-    assert!(!print_program(&program).contains("readonly"));
-}
-
-#[test]
-#[ignore = "waits for the externs table of the backend"]
-fn a_permission_of_a_part_that_is_a_variable_may_write() {
-    let program = lowered(ROWS);
-    let any = function(&program, "main_dany__part");
-    assert_eq!(params(any), vec![facts(true, 8)]);
-}
-
-#[test]
-#[ignore = "waits for the externs table of the backend"]
-fn only_the_address_under_the_permission_has_facts() {
-    let program = lowered(ROWS);
-    let two = function(&program, "main_dtwo__addresses");
-    assert_eq!(params(two), vec![facts(true, 8), NONE]);
-}
-
-#[test]
-#[ignore = "waits for the externs table of the backend"]
-fn an_address_with_no_permission_has_no_fact() {
-    let program = lowered(ROWS);
-    let bare = function(&program, "main_dno__permission");
-    assert_eq!(params(bare), vec![NONE]);
-    assert!(bare.facts.params.is_empty());
-}
-
-#[test]
-#[ignore = "waits for the externs table of the backend"]
-fn a_block_alone_is_nonnull_and_dereferenceable_and_nothing_more() {
-    let program = lowered(ROWS);
-    let block = function(&program, "main_dblock__only");
-    assert_eq!(params(block), vec![facts(true, 16)]);
-}
-
-#[test]
-#[ignore = "waits for the externs table of the backend"]
-fn a_block_over_a_frozen_cell_the_largest_count_wins() {
-    let program = lowered(ROWS);
-    let shared = function(&program, "main_dshared__block");
-    assert_eq!(params(shared), vec![facts(true, 32)]);
-}
-
-#[test]
-#[ignore = "waits for the externs table of the backend"]
-fn a_cell_of_a_record_is_as_large_as_its_struct() {
-    let program = lowered(ROWS);
-    let pair = function(&program, "main_dpair__cell");
-    assert_eq!(params(pair), vec![facts(true, 16)]);
-}
-
-#[test]
-#[ignore = "waits for the externs table of the backend"]
-fn an_erased_permission_is_nonnull_and_not_dereferenceable() {
-    let program = lowered(ROWS);
-    let erased = function(&program, "main_derased__permission");
-    assert_eq!(params(erased), vec![facts(true, 0)]);
-}
-
-#[test]
-#[ignore = "waits for the externs table of the backend"]
-fn a_block_at_zero_is_nonnull_and_the_same_block_at_one_is_dereferenceable() {
-    let program = lowered(ROWS);
-    let erased = function(&program, "main_derased__block");
-    assert_eq!(params(erased), vec![facts(true, 0)]);
-    let owned = function(&program, "main_dblock__only");
-    assert_eq!(params(owned), vec![facts(true, 16)]);
-}
-
-#[test]
-#[ignore = "waits for the externs table of the backend"]
-fn a_live_binder_gives_its_count_and_one_at_zero_does_not() {
-    let program = lowered(ROWS);
-    let mixed = function(&program, "main_dlarge__erased__block");
-    assert_eq!(params(mixed), vec![facts(true, 8)]);
-}
-
-#[test]
-#[ignore = "waits for the externs table of the backend"]
-fn an_erased_field_of_a_record_at_one_is_nonnull_and_not_dereferenceable() {
-    let program = lowered(ROWS);
-    let erased = function(&program, "main_derased__field");
-    assert_eq!(params(erased), vec![facts(true, 0)]);
-    let owned = function(&program, "main_downed__field");
-    assert_eq!(params(owned), vec![facts(true, 8)]);
-}
-
-#[test]
-#[ignore = "waits for the externs table of the backend"]
-fn a_permission_over_a_field_of_a_record_parameter_gives_that_leaf_its_facts() {
-    let program = lowered(ROWS);
-    let path = function(&program, "main_dpath__of__a__record");
-    let tys: Vec<Ty> = path.params().iter().map(|(_, ty)| *ty).collect();
-    assert_eq!(tys, vec![Ty::Ptr, Ty::I64]);
-    assert_eq!(params(path), vec![facts(true, 8), NONE]);
-}
-
-#[test]
-#[ignore = "waits for the externs table of the backend"]
-fn the_base_of_a_vec_is_nonnull_and_nothing_more() {
-    let program = lowered(ROWS);
-    let get = program
-        .functions
-        .iter()
-        .find(|function| function.name.starts_with("vec_dget"))
-        .unwrap_or_else(|| panic!("no vec.get in\n{}", print_program(&program)));
-    let probe = function(&program, "main_dprobe");
-    for function in [get, probe] {
-        let tys: Vec<Ty> = function.params().iter().map(|(_, ty)| *ty).collect();
-        assert_eq!(tys, vec![Ty::Ptr, Ty::I64, Ty::I64, Ty::I64]);
-        assert_eq!(
-            params(function),
-            vec![facts(true, 0), NONE, NONE, NONE],
-            "{}",
-            function.name
-        );
-        assert!(function.facts.total, "{}", function.name);
-    }
-}
-
-#[test]
-#[ignore = "waits for the externs table of the backend"]
-fn what_may_not_end_is_not_total_and_the_rest_is() {
-    let program = lowered(ROWS);
-    let not_total = ["main_dspin", "main_dcalls__spin", "main_dmain"];
-    for function in &program.functions {
-        let wanted = !not_total.contains(&function.name.as_str());
-        assert_eq!(function.facts.total, wanted, "{}", function.name);
-    }
-    let text = print_program(&program);
-    assert!(text.contains("function main_dcell__owned(v0: ptr nonnull deref 8) -> () total {"));
-    assert!(text.contains("function main_dspin() -> () {"));
-    assert!(!text.contains("noalias"));
-}
-
-#[test]
-#[ignore = "waits for the externs table of the backend"]
+#[ignore = "waits for lends (lang.md 4.6)"]
 fn main_of_hello_is_total() {
     let program = match lower_text(None, "compiler/tests/build/hello/main.lus") {
         Ok(program) => program,
@@ -551,102 +247,260 @@ main = function (host: Ref Host) {
     }
 }
 
-/// Programs where what a function calls decides whether it returns and
-/// whether it may free.
-const CALLS: &str = r#"
-import memory (Ptr, CellPerm, Block, CellState, Heap, free_cell, clear_cell);
-import effects (World, puts, exit);
+// ---- facts on core terms ---------------------------------------------------------
+//
+// These functions are written in the core over the declarations of
+// `memory.lus` (`lus_core::testing::Memory`), and each is lowered as a root.
 
-apply = function (* f: function (1 world: World) -> World, 1 world: World) -> World {
-    f(world);
-};
+/// The memory fixture, with `Host`, `Unit` and a C function that may free.
+struct Mem {
+    m: Memory,
+    names: BTreeMap<GlobalId, String>,
+    host: GlobalId,
+    nat: GlobalId,
+    release: GlobalId,
+}
 
-calls_apply = function (1 world: World) -> World {
-    apply(function (world) { puts(world, "hi"); }, world);
-};
+impl Mem {
+    fn new() -> Mem {
+        let mut m = Memory::new();
+        let one = m.b.sort_of(SortClass::One);
+        let host = m.b.declare("Host", one);
+        let word = m.u64_ty;
+        let x = m.b.written(Written::None, "x", word);
+        let nat_ty = m.nat_ty;
+        let ty = m.b.pi(&[x], nat_ty);
+        let nat =
+            m.b.declare_global("nat", ty, None, Unfold::Opaque, GlobalKind::Extern);
+        m.b.signature.builtins_mut().nat_of_u64 = Some(nat);
+        // release: function (a: 0 Place, p: Ptr(u64, heap, whole, a)) -> u64,
+        // a C function the lowering cannot look into, so it may free.
+        let place = m.place_ty;
+        let a = m.b.written(Written::Ghost, "a", place);
+        let alloc = m.b.var(0);
+        let word = m.u64_ty;
+        let ptr = m.ptr_of(word, m.heap, alloc);
+        let p = m.b.written(Written::None, "p", ptr);
+        let word = m.u64_ty;
+        let ty = m.b.pi(&[a, p], word);
+        let release =
+            m.b.declare_global("release", ty, None, Unfold::Opaque, GlobalKind::Extern);
+        let mut names = BTreeMap::new();
+        names.insert(release, "hand.release".to_string());
+        Mem {
+            m,
+            names,
+            host,
+            nat,
+            release,
+        }
+    }
 
-stops = function (1 world: World) -> World {
-    exit(world, 2);
-};
+    /// `Ptr(elem, heap, whole, alloc)`.
+    fn ptr(&mut self, elem: TermId, alloc: TermId) -> TermId {
+        self.m.ptr_of(elem, self.m.heap, alloc)
+    }
 
-says = function (1 world: World) -> World {
-    puts(world, "said");
-};
+    /// `name = function (binders) -> u64 { body }`, the binders made twice by
+    /// `binders`, once for the type and once for the function.
+    fn define(
+        &mut self,
+        name: &str,
+        binders: impl Fn(&mut Mem) -> Vec<Binder>,
+        body: TermId,
+    ) -> GlobalId {
+        let own = binders(self);
+        let word = self.m.u64_ty;
+        let ty = self.m.b.pi(&own, word);
+        let own = binders(self);
+        let lam = self.m.b.lam(&own, body);
+        let id = self.m.b.define(name, ty, lam);
+        self.names.insert(id, format!("hand.{name}"));
+        id
+    }
 
-frees = function (
-    1 heap: Heap,
-    * p: Ptr(u64),
-    1 block: Block(u64, p, 1),
-    1 perm: CellPerm(u64, p, uninit, whole),
-) -> Heap {
-    free_cell(heap, p, block, perm);
-};
-
-calls_frees = function (
-    1 heap: Heap,
-    * p: Ptr(u64),
-    1 block: Block(u64, p, 1),
-    1 perm: CellPerm(u64, p, uninit, whole),
-) -> Heap {
-    frees(heap, p, block, perm);
-};
-
-keeps = function (* p: Ptr(u64), 1 block: Block(u64, p, 1), 1 perm: CellPerm(u64, p, uninit, whole))
-    -> tuple (1 block: Block(u64, p, 1), 1 perm: CellPerm(u64, p, uninit, whole)) {
-    (block, perm);
-};
-
-keep = function (F: Type, * f: F) -> u64 {
-    0;
-};
-
-main = function (1 world: World) -> World {
-    a = keep(calls_apply);
-    b = keep(stops);
-    c = keep(says);
-    d = keep(calls_frees);
-    e = keep(keeps);
-    sum = a + b + c + d + e;
-    match sum == 0 {
-        yes(_) => puts(world, "zero"),
-        no(_) => puts(world, "not zero"),
-    };
-};
-"#;
-
-#[test]
-#[ignore = "waits for the externs table of the backend"]
-fn a_call_through_a_code_address_or_of_what_does_not_return_is_not_total() {
-    let program = lowered(CALLS);
-    for (name, wanted) in [
-        ("main_dapply", false),
-        ("main_dcalls__apply", false),
-        ("main_dstops", false),
-        ("main_dsays", true),
-        ("main_dfrees", true),
-        ("main_dcalls__frees", true),
-        ("main_dkeeps", true),
-        ("main_dmain", true),
-    ] {
-        let found = program
-            .functions
-            .iter()
-            .find(|function| {
-                function.name == name || function.name.starts_with(&format!("{name}_d"))
-            })
-            .unwrap_or_else(|| panic!("no function {name} in\n{}", print_program(&program)));
-        assert_eq!(found.facts.total, wanted, "{}", found.name);
+    fn lower(mut self, roots: &[GlobalId]) -> Program {
+        let mut levels = self.m.b.level_graph();
+        let mut cx = self.m.b.take_cx();
+        let b = &self.m.b;
+        let names = |name: Name| b.text(name);
+        let qualified = self.names.clone();
+        let global_name = move |id: GlobalId| qualified.get(&id).cloned().unwrap_or_default();
+        match lower_roots(
+            &mut cx,
+            &mut levels,
+            &CheckInfo::default(),
+            &names,
+            &global_name,
+            roots,
+            Target::Arm64Apple,
+        ) {
+            Ok(program) => program,
+            Err(errors) => panic!("the lowering said: {errors:?}"),
+        }
     }
 }
 
+/// The binders `a: 0 Place, p: Ptr(elem, heap, whole, a)`, with `elem`
+/// made under `a`.
+fn over_a_pointer(mem: &mut Mem, elem: impl Fn(&mut Mem) -> TermId) -> Vec<Binder> {
+    let place = mem.m.place_ty;
+    let a = mem.m.b.written(Written::Ghost, "a", place);
+    let elem = elem(mem);
+    let alloc = mem.m.b.var(0);
+    let ptr = mem.ptr(elem, alloc);
+    let p = mem.m.b.written(Written::None, "p", ptr);
+    vec![a, p]
+}
+
+/// `Array(u64, n)` for a closed `n`.
+fn words(mem: &mut Mem, n: u64) -> TermId {
+    let word = mem.m.u64_ty;
+    let n = mem.m.b.nat_lit(n);
+    mem.m.b.array(word, n)
+}
+
 #[test]
-#[ignore = "waits for the externs table of the backend"]
-fn a_function_that_may_free_has_no_dereferenceable() {
-    let program = lowered(CALLS);
-    let frees = function(&program, "main_dfrees");
-    assert_eq!(params(frees), vec![facts(true, 0)]);
-    let calls = function(&program, "main_dcalls__frees");
-    assert_eq!(params(calls), vec![facts(true, 0)]);
-    let keeps = function(&program, "main_dkeeps");
-    assert_eq!(params(keeps), vec![facts(true, 8)]);
+fn an_owned_pointer_is_nonnull_and_dereferenceable_for_its_cell_and_nothing_more() {
+    // cell = function (a: 0 Place, p: Ptr(u64, heap, whole, a)) -> u64 { 0 }
+    // three = function (a: 0 Place, p: Ptr(Array(u64, 3), heap, whole, a)) -> u64 { 0 }
+    let mut mem = Mem::new();
+    let zero = mem.m.b.u64_lit(0);
+    let cell = mem.define("cell", |mem| over_a_pointer(mem, |mem| mem.m.u64_ty), zero);
+    let zero = mem.m.b.u64_lit(0);
+    let three = mem.define(
+        "three",
+        |mem| over_a_pointer(mem, |mem| words(mem, 3)),
+        zero,
+    );
+    let program = mem.lower(&[cell, three]);
+    assert_eq!(
+        params(function(&program, "hand_dcell")),
+        vec![facts(true, 8)]
+    );
+    assert_eq!(
+        params(function(&program, "hand_dthree")),
+        vec![facts(true, 24)]
+    );
+    let text = print_program(&program);
+    assert!(text.contains("ptr nonnull deref 8"), "{text}");
+    assert!(
+        !text.contains("noalias") && !text.contains("readonly"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_function_that_may_free_keeps_the_size_of_a_lend_and_drops_the_one_of_an_owned_pointer() {
+    // frees = function (c: 0 Place, r: Ref(u64, c), a: 0 Place,
+    //     p: Ptr(u64, heap, whole, a)) -> u64 { release(a, p) }
+    let mut mem = Mem::new();
+    let binders = |mem: &mut Mem| {
+        let place = mem.m.place_ty;
+        let c = mem.m.b.written(Written::Ghost, "c", place);
+        let word = mem.m.u64_ty;
+        let at = mem.m.b.abstract_place(0);
+        let lent = mem.m.b.ref_ty(word, at);
+        let r = mem.m.b.written(Written::None, "r", lent);
+        let mut rest = over_a_pointer(mem, |mem| mem.m.u64_ty);
+        let mut all = vec![c, r];
+        all.append(&mut rest);
+        all
+    };
+    let head = mem.m.b.global(mem.release);
+    let a = mem.m.b.var(1);
+    let p = mem.m.b.var(0);
+    let call = mem.m.b.app(head, &[a, p]);
+    let frees = mem.define("frees", binders, call);
+    let zero = mem.m.b.u64_lit(0);
+    let keeps = mem.define("keeps", binders, zero);
+    let program = mem.lower(&[frees, keeps]);
+    assert_eq!(
+        params(function(&program, "hand_dfrees")),
+        vec![facts(true, 8), facts(true, 0)]
+    );
+    assert_eq!(
+        params(function(&program, "hand_dkeeps")),
+        vec![facts(true, 8), facts(true, 8)]
+    );
+}
+
+#[test]
+fn a_string_and_an_array_whose_length_runs_are_nonnull_and_of_no_known_size() {
+    // text = function (r: Ref(Str, static)) -> u64 { 0 }
+    // open = function (n: u64, a: 0 Place, p: Ptr(Array(u64, nat(n)), heap, whole, a)) -> u64 { 0 }
+    let mut mem = Mem::new();
+    let zero = mem.m.b.u64_lit(0);
+    let text = mem.define(
+        "text",
+        |mem| {
+            let str_ty = mem.m.b.global(mem.m.str_type);
+            let fixed = mem.m.b.place(Place::Static);
+            let lent = mem.m.b.ref_ty(str_ty, fixed);
+            vec![mem.m.b.written(Written::None, "r", lent)]
+        },
+        zero,
+    );
+    let zero = mem.m.b.u64_lit(0);
+    let open = mem.define(
+        "open",
+        |mem| {
+            let word = mem.m.u64_ty;
+            let n = mem.m.b.written(Written::None, "n", word);
+            let mut rest = over_a_pointer(mem, |mem| {
+                let head = mem.m.b.global(mem.nat);
+                let count = mem.m.b.var(1);
+                let length = mem.m.b.app(head, &[count]);
+                let word = mem.m.u64_ty;
+                mem.m.b.array(word, length)
+            });
+            let mut all = vec![n];
+            all.append(&mut rest);
+            all
+        },
+        zero,
+    );
+    let program = mem.lower(&[text, open]);
+    assert_eq!(
+        params(function(&program, "hand_dtext")),
+        vec![facts(true, 0)]
+    );
+    assert_eq!(
+        params(function(&program, "hand_dopen")),
+        vec![NONE, facts(true, 0)]
+    );
+}
+
+#[test]
+fn a_pointer_in_a_field_of_a_record_gets_its_facts_and_a_lend_of_a_token_is_no_parameter() {
+    // fields = function (host: Ref(Host, static), a: 0 Place,
+    //     r: (base: Ptr(u64, heap, whole, a), n: u64)) -> u64 { 0 }
+    let mut mem = Mem::new();
+    let zero = mem.m.b.u64_lit(0);
+    let fields = mem.define(
+        "fields",
+        |mem| {
+            let token = mem.m.b.global(mem.host);
+            let fixed = mem.m.b.place(Place::Static);
+            let lent = mem.m.b.ref_ty(token, fixed);
+            let host = mem.m.b.written(Written::None, "host", lent);
+            let place = mem.m.place_ty;
+            let a = mem.m.b.written(Written::Ghost, "a", place);
+            let word = mem.m.u64_ty;
+            let alloc = mem.m.b.var(0);
+            let ptr = mem.ptr(word, alloc);
+            let base = mem.m.b.written(Written::None, "base", ptr);
+            let word = mem.m.u64_ty;
+            let n = mem.m.b.written(Written::None, "n", word);
+            let record = mem.m.b.tuple_ty(&[base, n]);
+            let r = mem.m.b.written(Written::None, "r", record);
+            vec![host, a, r]
+        },
+        zero,
+    );
+    let program = mem.lower(&[fields]);
+    let found = function(&program, "hand_dfields");
+    let tys: Vec<Ty> = found.params().iter().map(|(_, ty)| *ty).collect();
+    assert_eq!(tys, vec![Ty::Ptr, Ty::I64]);
+    assert_eq!(params(found), vec![facts(true, 8), NONE]);
 }

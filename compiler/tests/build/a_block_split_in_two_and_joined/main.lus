@@ -1,0 +1,38 @@
+// A block of four cells split in two halves, each written, then joined.
+//
+// `split` gives two pieces of the one allocation: `left` is the block's own
+// address and `right` the address of its third cell, one addition
+// (lang.md 2.10). Each piece is written as any `Ptr` is. `join` puts them
+// back in one piece and `whole` gives back the right to free it: both are
+// the address `left` already is, and emit nothing (lang.md 5). The four
+// cells are read back through the whole block and summed.
+//
+// 1 + 2 + 3 + 4 is 10. It prints `ten` and exits with 0, or `out of memory`
+// when the allocation fails.
+
+(alloc_array, free_array, split, join, whole) = std.memory;
+(Host, puts, open_heap, close_heap) = std.effects;
+
+main = function (host: Ref Host) {
+    heap = open_heap(host);
+    .Some(value = (p = buf, fresh = fresh)) = alloc_array(state = mut heap, count = 4, T = u64) else {
+        .None {
+            puts(host, text = "out of memory");
+            close_heap(host, heap);
+        }
+    };
+    (left, right, cut = cut, rest = rest) = split(buf, at = 2);
+    mut left[0] = 1;
+    mut left[1] = 2;
+    mut right[0] = 3;
+    mut right[1] = 4;
+    (p = joined, mended = mended) = join(left, right);
+    (q = block, same = same) = whole(p = joined);
+    total = block[0] + block[1] + block[2] + block[3];
+    free_array(state = mut heap, ptr = block);
+    match total == 10 {
+        .Yes { puts(host, text = "ten"); }
+        .No { puts(host, text = "not ten"); }
+    };
+    close_heap(host, heap);
+};

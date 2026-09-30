@@ -1,0 +1,26 @@
+// A local array read at an index that arrives at runtime.
+//
+// `buf` is a local array of three u64, written as `[e; n]` and then cell by
+// cell. `pick` reads it at `i`, an argument, and `small` says `i` is below 3
+// (lang.md 2.10). An array read at an index that runs lives in a stack slot
+// from its binding: `[0; 3]` is a loop of stores into the slot, each write
+// one store, and `buf[i]` one load at the offset of `i` cells, marked in
+// bounds since the checker proved the index (lang.md 5).
+//
+// It prints `twenty` and exits with 0.
+
+(Host, puts) = std.effects;
+
+pick = function (host: Ref Host, i: u64, small: Lt(nat(i), 3)) {
+    buf: Array(u64, 3) = [0; 3];
+    mut buf[1] = 20;
+    mut buf[2] = 30;
+    match buf[i] == 20 {
+        .Yes { puts(host, text = "twenty"); }
+        .No { puts(host, text = "not twenty"); }
+    };
+};
+
+main = function (host: Ref Host) {
+    pick(host, i = 1);
+};

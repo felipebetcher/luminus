@@ -42,8 +42,9 @@ pub fn lower(
     main: GlobalId,
     target: Target,
 ) -> Result<Program, Vec<LowerError>> {
-    let program = body::lower_program(cx, levels, info, names, global_name, Some(main), &[])?;
-    settled(program, target)
+    let (program, sized) =
+        body::lower_program(cx, levels, info, names, global_name, Some(main), &[])?;
+    settled(program, &sized, target)
 }
 
 /// Lowers what `roots` reach, for `target`, as `lower` does from `main`, into
@@ -62,16 +63,21 @@ pub fn lower_roots(
     roots: &[GlobalId],
     target: Target,
 ) -> Result<Program, Vec<LowerError>> {
-    let program = body::lower_program(cx, levels, info, names, global_name, None, roots)?;
-    settled(program, target)
+    let (program, sized) = body::lower_program(cx, levels, info, names, global_name, None, roots)?;
+    settled(program, &sized, target)
 }
 
 /// The facts of a whole program settled, then the program held against the
 /// verifier and the layouts of `target`.
-fn settled(mut program: Program, target: Target) -> Result<Program, Vec<LowerError>> {
+fn settled(
+    mut program: Program,
+    sized: &[facts::Sized],
+    target: Target,
+) -> Result<Program, Vec<LowerError>> {
     // Whether a function returns, and whether it may free, depend on every
-    // function it calls, so they are read once the program is whole.
-    facts::settle(&mut program);
+    // function it calls, so they are read once the program is whole; the
+    // size of a cell depends on the target.
+    facts::settle(&mut program, sized, target);
     // A checked program always lowers to a program the verifier accepts, so
     // one it refuses is a defect of the lowering.
     if verify(&program).is_err() {
@@ -167,6 +173,12 @@ pub enum LowerError {
         /// The type parameter that argument is given to.
         binder: String,
     },
+    /// LUS9004: `ref const e` of content that is not a string literal. Only
+    /// a string literal has an emitter of static data (`lang.md` 5).
+    NoConstantData {
+        /// The `ref const e`.
+        origin: Origin,
+    },
     /// LUS9001: the program needs something this compiler does not build
     /// yet.
     NotBuilt {
@@ -203,6 +215,7 @@ impl LowerError {
             LowerError::NotBuilt { .. } => 9001,
             LowerError::TooDeep { .. } => 9002,
             LowerError::Internal { .. } => 9003,
+            LowerError::NoConstantData { .. } => 9004,
         }
     }
 }
@@ -225,6 +238,13 @@ pub enum NoLayout {
     /// The type has no size (`lang.md` 3.3), so a value of it occupies no
     /// place in memory and there is nothing to lay out.
     NoSize,
+    /// An array whose length is not closed where it stands, the length given
+    /// here: at a local, a field or a tuple entry its bytes would be known
+    /// only at runtime (`lang.md` 2.10).
+    LengthRuns(TermId),
+    /// `Str` bare: it has no size of its own and is held behind a lend or a
+    /// `Ptr` (`lang.md` 5).
+    BareStr,
 }
 
 /// One closed instance of a definition: the global and a closed argument for
@@ -356,6 +376,8 @@ mod tests {
         };
         assert_eq!(not_built.code(), 9001);
         assert_eq!(internal.code(), 9003);
+        let constant = LowerError::NoConstantData { origin: Origin(1) };
+        assert_eq!(constant.code(), 9004);
     }
 
     #[test]
