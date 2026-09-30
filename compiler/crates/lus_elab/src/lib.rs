@@ -53,6 +53,7 @@ pub mod top;
 pub mod tuple;
 pub mod twins;
 pub mod unify;
+pub mod writers;
 
 pub use ctx::{Ctx, Local, LocalKind, Opened, OpenedField, Position, SelfFunction};
 pub use error::{Elab, ElabError, NotCheckedBecause};

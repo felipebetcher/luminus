@@ -414,6 +414,9 @@ struct Node {
     /// It sits behind an `Rc` so that a node that is no twin grows by one
     /// word only.
     twin_of: Option<Rc<PlaceValue>>,
+    /// The local this value is, when a telescope binder was given a bare
+    /// variable: a place of the binder names that local's cell.
+    cell_of: Option<Lvl>,
     /// How many values this cell and the ones under it hold.
     len: u32,
     rest: Env,
@@ -453,10 +456,52 @@ impl Env {
         self.push_with(value, Some(Rc::new(place)))
     }
 
+    /// The environment with one more value, a variable given to a binder
+    /// of a telescope: a place of that binder names the cell of the local at
+    /// `local` (`lang.md` 2.10 and 4.6).
+    pub fn push_cell_of(&self, value: Value, local: Lvl) -> Env {
+        Env(Some(Rc::new(Node {
+            value,
+            twin_of: None,
+            cell_of: Some(local),
+            len: self.len().saturating_add(1),
+            rest: self.clone(),
+        })))
+    }
+
+    /// The environment with every value of `values`, the first one
+    /// outermost, where a bare variable stands for that local's cell as well
+    /// as its value (`lang.md` 2.10 and 4.6).
+    pub fn extend_cells(&self, values: impl IntoIterator<Item = Value>) -> Env {
+        let mut env = self.clone();
+        for value in values {
+            env = match &value {
+                Value::Rigid(Head::Var(local), spine) if spine.is_empty() => {
+                    let local = *local;
+                    env.push_cell_of(value, local)
+                }
+                _ => env.push(value),
+            };
+        }
+        env
+    }
+
+    /// The local a binder at that position stands for as a cell, when it was
+    /// given a bare variable.
+    pub fn cell_of(&self, position: Lvl) -> Option<Lvl> {
+        let back = self.len().checked_sub(1)?.checked_sub(position.0)?;
+        let mut at = self.0.as_deref()?;
+        for _ in 0..back {
+            at = at.rest.0.as_deref()?;
+        }
+        at.cell_of
+    }
+
     fn push_with(&self, value: Value, twin_of: Option<Rc<PlaceValue>>) -> Env {
         Env(Some(Rc::new(Node {
             value,
             twin_of,
+            cell_of: None,
             len: self.len().saturating_add(1),
             rest: self.clone(),
         })))

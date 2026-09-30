@@ -37,6 +37,7 @@ pub fn infer_fix(ctx: &mut Ctx, expr: ExprId, id: FunctionId) -> Elab<(TermId, V
     // is read.
     ctx.truncate_locals(outer);
     let pi = ctx.eval(signature.pi)?;
+    let base = ctx.depth();
     open_signature(ctx, &signature);
     let name = match data.label {
         Some(label) => ctx.name(label.sym),
@@ -53,7 +54,9 @@ pub fn infer_fix(ctx: &mut Ctx, expr: ExprId, id: FunctionId) -> Elab<(TermId, V
         SelfFunction::Local,
     );
     let result_ty = signature.result_ty.clone();
+    let entered = crate::writers::enter(ctx, base, &signature.writers, &result_ty, body);
     let made = check(ctx, body, &result_ty);
+    crate::writers::leave(ctx, entered);
     ctx.truncate_locals(outer);
     let body = made?;
 

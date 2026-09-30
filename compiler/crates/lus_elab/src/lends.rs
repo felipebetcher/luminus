@@ -15,7 +15,7 @@
 use std::rc::Rc;
 
 use lus_core::error::CoreError;
-use lus_core::ids::{Lvl, Mark, Origin, TermId};
+use lus_core::ids::{Mark, Origin, TermId};
 use lus_core::term::{LendKind, Place, SortClass, Term};
 use lus_core::value::{Head, PlaceValue, Value};
 use lus_diag::codes;
@@ -45,29 +45,19 @@ fn no_cell(ctx: &Ctx, at: ExprId, message: String) -> ElabError {
 }
 
 /// What the cell of a lend of that content and place has as its twin:
-/// nothing for static data, whose content is never known, and nothing for a
-/// content with no size, a token, which is lent and holds nothing
-/// (`lang.md` 2.10 and 3.3). An array has one content per cell.
+/// nothing for static data, whose content is never known. Every other lend
+/// has one, a lend of a token and of a content whose size is not known too,
+/// so that a generic writer keeps its facts and an instance fits its generic
+/// type; a twin is erased and costs nothing (`lang.md` 2.10 and 4.6). An
+/// array has one content per cell.
 pub fn lent_twin(ctx: &mut Ctx, content: &Value, place: &PlaceValue) -> Elab<Option<Twinned>> {
     if matches!(place, PlaceValue::Static) {
-        return Ok(None);
-    }
-    if has_no_size(ctx, content)? {
         return Ok(None);
     }
     Ok(Some(match ctx.force(content)? {
         Value::Array(parts) => Twinned::Many(parts.0.clone()),
         _ => Twinned::One(content.clone()),
     }))
-}
-
-/// Whether a type is known to occupy nothing at runtime (`lang.md` 3.3). A
-/// type that is not known to have no size has one.
-pub fn has_no_size(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
-    let depth = ctx.depth();
-    let (cx, levels) = ctx.core_mut();
-    let answer = lus_core::check::nosize::no_size(cx, levels, depth, ty, &[], &[])?;
-    Ok(answer.is_yes())
 }
 
 // ---- lends as values ------------------------------------------------------
@@ -142,6 +132,7 @@ pub fn infer_lend(
     }
     let key = crate::twins::place_value(&found.path);
     ctx.read_of_cell(&key, found.origin, kind == LendKind::Mut)?;
+    ctx.note_lent(found.path.head);
     let place = found.path.place(ctx)?;
     let term = ctx.add(Term::Lend(kind, place), origin);
     let place = lus_core::eval::eval_place(ctx.cx(), ctx.env(), place, 0)?;
@@ -529,111 +520,4 @@ pub fn is_place_type(ctx: &Ctx, ty: &Value) -> Elab<bool> {
     Ok(
         matches!(ctx.force(ty)?, Value::Rigid(Head::Global(id), spine) if id == place && spine.is_empty()),
     )
-}
-
-// ---- what a writer leaves --------------------------------------------------
-
-/// The writers of a parameter list whose cell has a content, each with its
-/// written binder: the ones whose content the call changes.
-fn content_writers<'a>(
-    ctx: &mut Ctx,
-    list: &'a [lus_syntax::ast::Binder],
-    params: &[Lvl],
-) -> Elab<Vec<&'a lus_syntax::ast::Binder>> {
-    let mut found = Vec::new();
-    for (written, level) in list.iter().zip(params) {
-        let Some(ty) = ctx
-            .locals()
-            .iter()
-            .find(|local| local.level == *level)
-            .map(|local| local.ty.clone())
-        else {
-            continue;
-        };
-        let Value::Lent(LendKind::Mut, parts) = ctx.force(&ty)? else {
-            continue;
-        };
-        if lent_twin(ctx, &parts.0, &parts.1)?.is_some() {
-            found.push(written);
-        }
-    }
-    Ok(found)
-}
-
-/// The content a writer leaves in its cell, its out twin, is not built
-/// (`lang.md` 4.6): a writer whose `-> U` changes the type of its cell, and a
-/// result that names a writer, whose `.deref` there is that content, are
-/// refused until it is. A writer of a token leaves nothing.
-pub fn no_exit_content(
-    ctx: &mut Ctx,
-    list: &[lus_syntax::ast::Binder],
-    params: &[Lvl],
-    result: Option<ExprId>,
-) -> Elab<()> {
-    for written in content_writers(ctx, list, params)? {
-        let to = ctx.ast().and_then(|ast| {
-            let prefix = crate::function::read_prefix(ast, written.ty);
-            match prefix.lend.map(|(_, lend)| ast.expr(lend)) {
-                Some(Expr::MutType { to, .. }) => *to,
-                _ => None,
-            }
-        });
-        if let Some(to) = to {
-            return Err(ElabError::not_built_yet(
-                ctx.expr_loc(to),
-                WHAT_A_WRITER_LEAVES,
-            ));
-        }
-        if let (Some(result), Some(ast)) = (result, ctx.ast())
-            && let Some(at) = mention_of(ast, result, written.name.sym)
-        {
-            return Err(ElabError::not_built_yet(
-                ctx.expr_loc(at),
-                WHAT_A_WRITER_LEAVES,
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// What a writer leaves in its cell, as the refusals of it name it.
-pub const WHAT_A_WRITER_LEAVES: &str = "the content a writer leaves in its cell";
-
-/// Where a written type mentions a name, outside the types of their own in
-/// it.
-fn mention_of(ast: &Ast, expr: ExprId, sym: lus_syntax::intern::Symbol) -> Option<ExprId> {
-    let mut todo = vec![NodeId::Expr(expr)];
-    let mut left = 1usize << 20;
-    while let Some(node) = todo.pop() {
-        left = left.saturating_sub(1);
-        if left == 0 {
-            return None;
-        }
-        if let NodeId::Expr(at) = node {
-            match *ast.expr(at) {
-                Expr::Name(name) if name.sym == sym => return Some(at),
-                Expr::Function(_) | Expr::Lambda { .. } | Expr::TypeDef(_) => continue,
-                _ => {}
-            }
-        }
-        todo.extend(ast.children(node));
-    }
-    None
-}
-
-/// A call that lends a cell with a content to a writer: what the callee
-/// leaves in it is not built, so the call is refused rather than read as
-/// leaving the cell as it was (`lang.md` 4.6). A writer of a token changes
-/// no content.
-pub fn writes_a_content(ctx: &mut Ctx, ty: &Value, at: ExprId) -> Elab<()> {
-    let Value::Lent(LendKind::Mut, parts) = ctx.force(ty)? else {
-        return Ok(());
-    };
-    if lent_twin(ctx, &parts.0, &parts.1)?.is_some() {
-        return Err(ElabError::not_built_yet(
-            ctx.expr_loc(at),
-            WHAT_A_WRITER_LEAVES,
-        ));
-    }
-    Ok(())
 }

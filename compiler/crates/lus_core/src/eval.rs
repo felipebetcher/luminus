@@ -437,6 +437,32 @@ pub fn bind_telescope(
     Ok(inner)
 }
 
+/// The same, where a binder given a bare variable stands for that local's
+/// cell as well as its value: a later binder's place of it names the local,
+/// so a fact about `p.deref` in a constructor's field reads the twin of the
+/// local given as `p` (`lang.md` 2.10 and 4.6).
+pub fn bind_telescope_cells(
+    cx: &Cx,
+    env: &Env,
+    telescope: TelescopeId,
+    values: &[Value],
+    depth: u32,
+) -> Result<Env, CoreError> {
+    let binders = cx.store.telescope(telescope).ok_or(CoreError::BadId)?;
+    let places: Vec<Option<Place>> = binders.iter().map(|binder| binder.twin_of).collect();
+    let mut inner = env.clone();
+    for (index, value) in values.iter().enumerate() {
+        let twin_of = places.get(index).copied().flatten();
+        inner = match (twin_of, value) {
+            (None, Value::Rigid(Head::Var(local), spine)) if spine.is_empty() => {
+                inner.push_cell_of(value.clone(), *local)
+            }
+            _ => bind(cx, &inner, value.clone(), twin_of, depth)?,
+        };
+    }
+    Ok(inner)
+}
+
 /// The place under `id`, evaluated.
 pub fn eval_place(cx: &Cx, env: &Env, id: PlaceId, depth: u32) -> Result<PlaceValue, CoreError> {
     let place = cx.store.place(id).ok_or(CoreError::BadId)?;
@@ -456,13 +482,29 @@ pub fn place_value(cx: &Cx, env: &Env, place: Place, depth: u32) -> Result<Place
         Place::Cell(ix) => {
             // The index must reach a binder of the environment.
             env.lookup(ix).ok_or(CoreError::BadId)?;
-            PlaceValue::Cell(slot(env, ix))
+            let position = slot(env, ix);
+            PlaceValue::Cell(env.cell_of(position).unwrap_or(position))
         }
         Place::Abstract(ix) => match env.lookup(ix).ok_or(CoreError::BadId)? {
             Value::Place(concrete) => PlaceValue::clone(concrete),
             value => PlaceValue::Abstract(value.clone()),
         },
         Place::Val(inner) => {
+            // A binder that stands for a local's cell holds the local's
+            // value: a lend there names its cell.
+            if let Some(Place::Cell(ix)) = cx.store.place(inner)
+                && env.cell_of(slot(env, ix)).is_some()
+            {
+                let held = env.lookup(ix).cloned().ok_or(CoreError::BadId)?;
+                let cell = place_value(cx, env, Place::Cell(ix), next)?;
+                if let Value::Rigid(Head::Memory(operation), spine) = force_at(cx, held, next)?
+                    && spine.is_empty()
+                    && let MemoryHead::Lend(_, target) = &*operation
+                {
+                    return Ok(target.clone());
+                }
+                return Ok(PlaceValue::Val(Rc::new(cell)));
+            }
             let inner = eval_place(cx, env, inner, next)?;
             deref_place(cx, env, &inner, next)?
         }

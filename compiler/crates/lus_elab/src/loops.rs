@@ -852,7 +852,7 @@ pub(crate) fn carried_tuple(
 /// (`lang.md` 2.14 "Tail position"): through a block, the branches of a
 /// `match`, the `else` of a binding with exits, and a loop in tail
 /// position. A block with no value is one itself.
-fn exit_leaves(ctx: &Ctx, body: ExprId) -> Vec<ExprId> {
+pub(crate) fn exit_leaves(ctx: &Ctx, body: ExprId) -> Vec<ExprId> {
     let mut leaves = Vec::new();
     let mut todo = vec![body];
     while let Some(expr) = todo.pop() {
@@ -1104,7 +1104,7 @@ fn jumps_out(ctx: &Ctx, data: &LoopData, depth: Lvl) -> bool {
 
 /// The level of the name of the loop the expression calls: `self` or a
 /// label.
-fn called_loop(ctx: &Ctx, expr: ExprId) -> Option<Lvl> {
+pub(crate) fn called_loop(ctx: &Ctx, expr: ExprId) -> Option<Lvl> {
     let Expr::Call { head, .. } = ctx.expr(expr) else {
         return None;
     };

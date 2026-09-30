@@ -599,15 +599,7 @@ fn nested_in_front(
     if ctx.position() == Position::Erased {
         return body(ctx);
     }
-    let mut parts = Vec::new();
-    if let Some(ast) = ctx.ast() {
-        for root in roots {
-            if is_nested(ast, *root) {
-                continue;
-            }
-            parts_of(ctx, ast, *root, &mut parts);
-        }
-    }
+    let parts = statement_parts(ctx, roots);
     let nested: Vec<ExprId> = parts
         .iter()
         .filter_map(|part| match part {
@@ -617,7 +609,9 @@ fn nested_in_front(
             _ => None,
         })
         .collect();
-    if nested.is_empty() {
+    // A call that writes a cell is found where it is elaborated, and a part
+    // with no call holds none.
+    if nested.is_empty() && !parts.iter().any(|part| holds_a_call(ctx, *part)) {
         return body(ctx);
     }
     let checkpoint = ctx.checkpoint();
@@ -643,6 +637,8 @@ fn nested_in_front(
     }
     ctx.rewind(checkpoint);
     ctx.changes_back(marks);
+    // A call this run found to write a cell is a part of its own now.
+    let parts = statement_parts(ctx, roots);
     let mut before = Vec::new();
     for part in parts {
         let expr = match part {
@@ -652,6 +648,19 @@ fn nested_in_front(
             }
             Part::Nested(expr) => expr,
         };
+        if crate::writers::is_known(ctx, expr) {
+            if done.contains(&expr) {
+                before.push(expr);
+                continue;
+            }
+            let ty = types
+                .iter()
+                .find(|(found, _)| *found == expr)
+                .map(|(_, ty)| ty.clone());
+            let mut done = done.to_vec();
+            done.push(expr);
+            return bind_in_order(ctx, &before, (expr, ty.as_ref()), (roots, &done), body);
+        }
         let ty = types
             .iter()
             .find(|(found, _)| *found == expr)
@@ -666,9 +675,54 @@ fn nested_in_front(
         }
         let mut done = done.to_vec();
         done.push(expr);
-        return bind_in_order(ctx, &before, (expr, &ty), (roots, &done), body);
+        return bind_in_order(ctx, &before, (expr, Some(&ty)), (roots, &done), body);
     }
     Err(error)
+}
+
+/// The parts of the value of a statement, in the order they run. A root
+/// that is a block, a `match` or a loop is in front of its statement
+/// already.
+fn statement_parts(ctx: &mut Ctx, roots: &[ExprId]) -> Vec<Part> {
+    let mut parts = Vec::new();
+    if let Some(ast) = ctx.ast() {
+        for root in roots {
+            if is_nested(ast, *root) {
+                continue;
+            }
+            parts_of(ctx, ast, *root, &mut parts);
+        }
+    }
+    parts
+}
+
+/// Whether a part holds a call where its statement runs it: only a call
+/// may write a cell (`lang.md` 4.6).
+fn holds_a_call(ctx: &Ctx, part: Part) -> bool {
+    let (Part::Value(expr) | Part::Nested(expr)) = part;
+    let Some(ast) = ctx.ast() else {
+        return false;
+    };
+    let mut todo = vec![NodeId::Expr(expr)];
+    // The walk is bounded by the size of the tree the parser made.
+    let mut left = 1usize << 20;
+    while let Some(node) = todo.pop() {
+        left = left.saturating_sub(1);
+        if left == 0 {
+            return false;
+        }
+        if let NodeId::Expr(at) = node {
+            match *ast.expr(at) {
+                Expr::Lambda { .. } | Expr::Function(_) => continue,
+                Expr::Call { head, .. } if !matches!(ast.expr(head), Expr::Ctor(_)) => {
+                    return true;
+                }
+                _ => {}
+            }
+        }
+        todo.extend(ast.children(node));
+    }
+    false
 }
 
 /// Whether an error is the refusal of a read of what a block, a `match` or
@@ -681,6 +735,7 @@ fn is_a_stale_read(error: &ElabError) -> bool {
         STALE_IN_A_STATEMENT,
         crate::twins::IN_A_BRANCH,
         crate::loops::LOOP_INSIDE,
+        crate::writers::WRITER_IN_PLACE,
     ]
     .iter()
     .any(|why| diagnostic.message.ends_with(why))
@@ -752,12 +807,20 @@ fn settled_all(ctx: &mut Ctx, list: &[Value], depth: Lvl, rec: u32) -> Elab<Opti
 fn bind_in_order(
     ctx: &mut Ctx,
     before: &[ExprId],
-    (nested, ty): (ExprId, &Value),
+    (nested, ty): (ExprId, Option<&Value>),
     (roots, done): (&[ExprId], &[ExprId]),
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
     let Some((&first, rest)) = before.split_first() else {
         let mut after = |ctx: &mut Ctx| nested_in_front(ctx, roots, done, body);
+        // A call that writes a cell leaves its changes in its tuple, as a
+        // block does (`lang.md` 2.7).
+        if crate::writers::is_known(ctx, nested) {
+            return crate::writers::call_in_front(ctx, nested, ty, &mut after);
+        }
+        let Some(ty) = ty else {
+            return Err(ElabError::Core(lus_core::error::CoreError::BadId));
+        };
         return block_in_front(ctx, (nested, ty), Front::Expected(ty.clone()), &mut after);
     };
     if ctx.bound_part(first).is_some() {
@@ -806,9 +869,10 @@ fn is_nested(ast: &Ast, expr: ExprId) -> bool {
     }
 }
 
-/// Whether an expression holds one of [`is_nested`] where its statement
-/// runs it: not in a lambda or a function, which run elsewhere.
-fn holds_nested(ast: &Ast, expr: ExprId) -> bool {
+/// Whether an expression holds one of [`is_nested`], or a call known to
+/// write a cell, where its statement runs it: not in a lambda or a
+/// function, which run elsewhere.
+fn holds_nested(ctx: &Ctx, ast: &Ast, expr: ExprId) -> bool {
     let mut todo = vec![NodeId::Expr(expr)];
     // The walk is bounded by the size of the tree the parser made.
     let mut left = 1usize << 20;
@@ -818,7 +882,7 @@ fn holds_nested(ast: &Ast, expr: ExprId) -> bool {
             return false;
         }
         if let NodeId::Expr(at) = node {
-            if is_nested(ast, at) {
+            if is_nested(ast, at) || ctx.writer_is_known(at) {
                 return true;
             }
             if matches!(ast.expr(at), Expr::Lambda { .. } | Expr::Function(_)) {
@@ -842,7 +906,22 @@ fn parts_of(ctx: &Ctx, ast: &Ast, expr: ExprId, found: &mut Vec<Part>) {
     if ctx.operator(expr).is_some() {
         return;
     }
+    // A call that writes a cell runs its arguments, then is bound in front
+    // of its statement as a block is (`lang.md` 2.7).
+    if ctx.writer_is_known(expr) {
+        if let Expr::Call { args, .. } = *ast.expr(expr) {
+            for arg in ast.args(args) {
+                if holds_nested(ctx, ast, arg.value) {
+                    parts_of(ctx, ast, arg.value, found);
+                }
+            }
+        }
+        found.push(Part::Nested(expr));
+        return;
+    }
     match *ast.expr(expr) {
+        // A lend reads nothing: it names a cell.
+        Expr::Ref(_) | Expr::Mut { .. } => {}
         Expr::Number(_)
         | Expr::Str(_)
         | Expr::Ctor(_)
@@ -872,7 +951,7 @@ fn parts_of(ctx: &Ctx, ast: &Ast, expr: ExprId, found: &mut Vec<Part>) {
             stmts,
             tail: Some(tail),
         } if stmts.is_empty() => parts_of(ctx, ast, tail, found),
-        _ if !holds_nested(ast, expr) => found.push(Part::Value(expr)),
+        _ if !holds_nested(ctx, ast, expr) => found.push(Part::Value(expr)),
         Expr::Call { args, .. } => {
             for arg in ast.args(args) {
                 parts_of(ctx, ast, arg.value, found);
@@ -1363,6 +1442,9 @@ fn statements(
         let Some(tail) = tail else {
             let mut unit = |ctx: &mut Ctx, expected: &Value| no_value(ctx, block, expected);
             if let Some(made) = crate::loops::exit_no_value(ctx, block, &mut unit)? {
+                return Ok(made);
+            }
+            if let Some(made) = crate::writers::exit_no_value(ctx, block, &mut unit)? {
                 return Ok(made);
             }
             let made = no_value(ctx, block, expected)?;

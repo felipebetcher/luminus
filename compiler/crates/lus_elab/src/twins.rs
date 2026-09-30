@@ -452,7 +452,23 @@ pub fn parameter_twins(ctx: &mut Ctx, ty: &Value, stated: &[u32]) -> Elab<Vec<Hi
         deeper_twins(ctx, &twinned, place, stated, &mut made)?;
         return Ok(made);
     }
-    let (vals_ty, full) = match &twinned {
+    made.extend(full_fields(ctx, &twinned, &twin_ty, twin)?);
+    deeper_twins(ctx, &twinned, place, stated, &mut made)?;
+    Ok(made)
+}
+
+/// The hidden binders that say a twin is full, pushed as they are made: a
+/// value `v` and `Eq(twin, .Init(v))`, or values `vs` and
+/// `Eq(twin, contents(vs))` for an array (`lang.md` 2.10). The twin is the
+/// local at `twin`.
+pub fn full_fields(
+    ctx: &mut Ctx,
+    twinned: &Twinned,
+    twin_ty: &Value,
+    twin: Lvl,
+) -> Elab<Vec<Hidden>> {
+    let mut made = Vec::with_capacity(2);
+    let (vals_ty, full) = match twinned {
         Twinned::One(elem) => (elem.clone(), None),
         Twinned::Many(elem) => (list_type(ctx, elem.clone())?, Some(elem.clone())),
     };
@@ -462,20 +478,19 @@ pub fn parameter_twins(ctx: &mut Ctx, ty: &Value, stated: &[u32]) -> Elab<Vec<Hi
         binder: hidden_binder(vals_term, None),
         ty: vals_ty,
     });
-    let right = match (&twinned, full) {
+    let right = match (twinned, full) {
         (Twinned::Many(_), Some(elem)) => contents(ctx, elem, Value::var(vals))?,
         (Twinned::One(elem), _) | (Twinned::Many(elem), None) => {
             init(ctx, elem.clone(), Value::var(vals))?
         }
     };
-    let fact = eq(ctx, twin_ty, Value::var(twin), right)?;
+    let fact = eq(ctx, twin_ty.clone(), Value::var(twin), right)?;
     let fact_term = ctx.quote(&fact)?;
     ctx.push_bound(None, HIDDEN, fact.clone(), Some(Mark::Erased));
     made.push(Hidden {
         binder: hidden_binder(fact_term, None),
         ty: fact,
     });
-    deeper_twins(ctx, &twinned, place, stated, &mut made)?;
     Ok(made)
 }
 
@@ -556,7 +571,7 @@ fn deeper_twins(
 }
 
 /// An erased binder a call leaves out.
-fn hidden_binder(ty: TermId, twin_of: Option<Place>) -> Binder {
+pub(crate) fn hidden_binder(ty: TermId, twin_of: Option<Place>) -> Binder {
     Binder {
         name: HIDDEN,
         ty,
@@ -980,6 +995,18 @@ pub fn fill_twins(ctx: &mut Ctx, list: &[Binder], metas: &[Value], origin: Origi
 fn caller_content(ctx: &mut Ctx, arg: &Value, through: u32) -> Elab<Option<Value>> {
     use lus_core::value::MemoryHead;
     let (mut place, lent) = match ctx.force(arg)? {
+        // A string literal is a reader of static data, whose content is
+        // never known: its twin is full of what a read of it gives
+        // (`lang.md` 2.10 and 2.11).
+        Value::Str(_) if through == 1 => {
+            let Some(str_type) = ctx.cx().signature().builtins().str_type else {
+                return Ok(None);
+            };
+            let ty = Value::Rigid(Head::Global(str_type), Vec::new());
+            let read = MemoryHead::Read(PlaceValue::Static);
+            let value = Value::Rigid(Head::Memory(Rc::new(read)), Vec::new());
+            return Ok(Some(init(ctx, ty, value)?));
+        }
         Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
             (PlaceValue::Cell(level), false)
         }
@@ -1012,7 +1039,12 @@ fn caller_content(ctx: &mut Ctx, arg: &Value, through: u32) -> Elab<Option<Value
         && local.kind.binds()
     {
         let ty = local.ty.clone();
-        return Ok(Some(init(ctx, ty, Value::var(level))?));
+        // A binding holds its value: the environment reads the name as it.
+        let value = match &local.kind {
+            crate::ctx::LocalKind::Defined(value) => value.clone(),
+            _ => Value::var(level),
+        };
+        return Ok(Some(init(ctx, ty, value)?));
     }
     Ok(None)
 }
@@ -1086,12 +1118,23 @@ pub fn stated_depths(
     sym: lus_syntax::intern::Symbol,
     list: &[lus_syntax::ast::Binder],
 ) -> Vec<u32> {
+    let types: Vec<lus_syntax::ast::ExprId> = list.iter().map(|binder| binder.ty).collect();
+    stated_depths_in(ctx, sym, &types)
+}
+
+/// The same, over written types: a result states the content a writer
+/// leaves (`lang.md` 2.3).
+pub fn stated_depths_in(
+    ctx: &Ctx,
+    sym: lus_syntax::intern::Symbol,
+    types: &[lus_syntax::ast::ExprId],
+) -> Vec<u32> {
     use lus_syntax::ast::{Expr, NodeId};
     let mut found = Vec::new();
     let Some(ast) = ctx.ast() else {
         return found;
     };
-    let mut todo: Vec<NodeId> = list.iter().map(|binder| NodeId::Expr(binder.ty)).collect();
+    let mut todo: Vec<NodeId> = types.iter().map(|ty| NodeId::Expr(*ty)).collect();
     // The walk is bounded by the size of the tree the parser made.
     let mut left = 1usize << 20;
     while let Some(node) = todo.pop() {

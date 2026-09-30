@@ -76,6 +76,9 @@ pub struct FunctionSignature {
     pub outer: usize,
     /// The binders as locals, so that a caller can bring them back.
     pub locals: Vec<SignatureLocal>,
+    /// The writers whose out twins head the result, in order (`lang.md`
+    /// 2.3): the body leaves each at every exit.
+    pub writers: Vec<crate::writers::ExitWriter>,
 }
 
 /// What a walk over the text of a signature looks for: a binder of a
@@ -216,13 +219,16 @@ pub fn infer_function_of_class(
             SelfFunction::Definition(global),
         );
     }
+    let base = ctx.depth();
     open_signature(ctx, &signature);
     let result_ty = signature.result_ty.clone();
     // A function's body runs where it is called: nothing changed around it
     // is unbound in it, and nothing it changes is unbound after it.
     let saved = ctx.stale_now();
     ctx.set_stale(Vec::new());
+    let entered = crate::writers::enter(ctx, base, &signature.writers, &result_ty, body);
     let body = check(ctx, body, &result_ty);
+    crate::writers::leave(ctx, entered);
     ctx.set_stale(saved);
     // What the value of the body read leaves no statement after it to bind.
     ctx.take_rebinds(0);
@@ -258,7 +264,7 @@ pub fn signature_of_class(
     let was = ctx.set_position(Position::Erased);
     let made = binders_and_result(ctx, expr, &list, data.result, level, written);
     ctx.set_position(was);
-    let (mut binders, entries, locals, result, result_ty, class, pending, hidden) = made?;
+    let (mut binders, entries, locals, result, result_ty, class, pending, hidden, writers) = made?;
     let callee = match class {
         PiClass::Zero => Callee::Erased,
         PiClass::Runs => Callee::Runtime,
@@ -286,12 +292,14 @@ pub fn signature_of_class(
         level,
         outer,
         locals,
+        writers,
     })
 }
 
 /// What [`binders_and_result`] gives: the binders, what their roles are read
 /// from, the binders as locals, the result and its value, the class of the
-/// function type, and the first error of a default.
+/// function type, the first error of a default, the hidden binders and the
+/// writers.
 type Signed = (
     Vec<Binder>,
     Vec<Entry>,
@@ -301,6 +309,7 @@ type Signed = (
     PiClass,
     Option<ElabError>,
     Vec<usize>,
+    Vec<crate::writers::ExitWriter>,
 );
 
 /// The binders of a signature, each pushed as it is read, and the result.
@@ -313,6 +322,7 @@ fn binders_and_result(
     written: PiClass,
 ) -> Elab<Signed> {
     let origin = ctx.origin_of_expr(expr);
+    let first = ctx.depth();
     let mut binders = Vec::with_capacity(list.len());
     let mut entries = Vec::with_capacity(list.len());
     let mut locals = Vec::with_capacity(list.len());
@@ -409,10 +419,6 @@ fn binders_and_result(
             });
         }
     }
-    // What a writer leaves in its cell is not built: a writer that changes
-    // the type of its cell, and a result that states what a writer's cell
-    // is left with, wait for it (`lang.md` 2.3, 4.6).
-    crate::lends::no_exit_content(ctx, list, &params, written_result)?;
     let of_result = ctx.fresh_level();
     // A result names the cell it lends: nothing of it is read off a body
     // (`lang.md` 4.6).
@@ -421,19 +427,47 @@ fn binders_and_result(
     {
         return Err(crate::lends::names_no_cell(ctx, *lend));
     }
-    let result = match written_result {
-        // `Const U` at the head of a result says the function runs in the
-        // checker; the type of what it gives is `U` (`lang.md` 2.15).
-        Some(written) => {
-            let written = match ctx.expr(written) {
-                Expr::ConstType(inner) => inner,
-                _ => written,
-            };
-            check(ctx, written, &Value::Sort(of_result, SortClass::Any))?
+    // Each writer leaves a content in its cell: its out twin heads the
+    // result (`lang.md` 2.3 and 4.6).
+    let found = crate::writers::writers_of(ctx, list, &params)?;
+    let mut writers = Vec::with_capacity(found.len());
+    let with_twins = match found.is_empty() {
+        true => None,
+        false => {
+            let (result, exits) = crate::writers::result_with_out_twins(
+                ctx,
+                expr,
+                &found,
+                written_result,
+                of_result,
+            )?;
+            for (level, stated, many, sym) in exits {
+                writers.push(crate::writers::ExitWriter {
+                    position: level.0.saturating_sub(first.0) as usize,
+                    stated,
+                    many,
+                    sym,
+                });
+            }
+            Some(result)
         }
-        // A function with no `->` has no value: its result is `Unit`
-        // (`lang.md` 2.5).
-        None => unit_type(ctx, expr)?,
+    };
+    let result = match (with_twins, written_result) {
+        (Some(result), _) => result,
+        (None, written_result) => match written_result {
+            // `Const U` at the head of a result says the function runs in the
+            // checker; the type of what it gives is `U` (`lang.md` 2.15).
+            Some(written) => {
+                let written = match ctx.expr(written) {
+                    Expr::ConstType(inner) => inner,
+                    _ => written,
+                };
+                check(ctx, written, &Value::Sort(of_result, SortClass::Any))?
+            }
+            // A function with no `->` has no value: its result is `Unit`
+            // (`lang.md` 2.5).
+            None => unit_type(ctx, expr)?,
+        },
     };
     ctx.level_le(of_result, level, origin)?;
     let result_ty = ctx.eval(result)?;
@@ -444,7 +478,7 @@ fn binders_and_result(
         other => other,
     };
     Ok((
-        binders, entries, locals, result, result_ty, class, pending, hidden,
+        binders, entries, locals, result, result_ty, class, pending, hidden, writers,
     ))
 }
 

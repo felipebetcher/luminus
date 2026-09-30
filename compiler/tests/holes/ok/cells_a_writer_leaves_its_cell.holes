@@ -1,0 +1,3 @@
+hole compiler/tests/holes/ok/cells_a_writer_leaves_its_cell/main.lus:6:5
+  goal Eq(3, 3)
+  decided

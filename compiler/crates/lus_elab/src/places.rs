@@ -853,11 +853,32 @@ fn erased_content(ctx: &mut Ctx, found: &CellPath) -> Elab<(TermId, Value)> {
 /// pointee to `.Init(e)`, an array to `update(twin, nat(i), .Init(e))`, a
 /// record in memory to the record with the field replaced.
 pub fn write_cell(ctx: &mut Ctx, target: &CellPath, value: ExprId) -> Elab<TermId> {
-    let written = crate::expr::check(ctx, value, &target.ty)?;
+    // The cell of a writer takes the type it promised too: the type of a
+    // cell follows its writes, and the promise is what it ends with
+    // (`lang.md` 4.6).
+    let promised = crate::writers::promised(ctx, &target.path)?;
+    let checkpoint = ctx.checkpoint();
+    let marks = ctx.changes_mark();
+    let (first, second) = match promised {
+        Some(promised) => (promised, Some(target.ty.clone())),
+        None => (target.ty.clone(), None),
+    };
+    let (written, ty) = match crate::expr::check(ctx, value, &first) {
+        Ok(written) => (written, first),
+        Err(ElabError::Mismatch(mismatch)) => {
+            let Some(second) = second else {
+                return Err(ElabError::Mismatch(mismatch));
+            };
+            ctx.rewind(checkpoint);
+            ctx.changes_back(marks);
+            (crate::expr::check(ctx, value, &second)?, second)
+        }
+        Err(error) => return Err(error),
+    };
     let written_value = ctx.eval(written)?;
     let place = target.path.place(ctx)?;
     let term = ctx.add(Term::Write(place, written), target.origin);
-    rebind_written(ctx, &target.path, &target.ty, written_value, target.origin)?;
+    rebind_written(ctx, &target.path, &ty, written_value, target.origin)?;
     Ok(term)
 }
 

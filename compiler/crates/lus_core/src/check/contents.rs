@@ -587,7 +587,7 @@ impl Walk<'_, '_> {
         let env_before = self.locals.env().clone();
         let before = self.standing;
         self.standing = self.origin_of(data.value);
-        let exits = if class == Class::Zero {
+        let exits = if class == Class::Zero && !self.runs_anyway(data.value, rec)? {
             // An erased position runs nothing (`lang.md` 1.2).
             let tail = self.eval(data.value, rec)?;
             vec![self.here(tail, Vec::new())]
@@ -621,6 +621,20 @@ impl Walk<'_, '_> {
         let walked = self.rebinds(data.body, floor, Some(group), exits, rec);
         self.shrink(here);
         walked
+    }
+
+    /// Whether a value of an erased type runs all the same: a call of a
+    /// function that writes, whose result is only facts and what it leaves
+    /// in the cells it lends (`lang.md` 2.5).
+    fn runs_anyway(&mut self, term: TermId, rec: u32) -> Result<bool, CoreError> {
+        let Some(Term::App(fun, _)) = self.cx.store().term(term) else {
+            return Ok(false);
+        };
+        let ty = type_of_at(self.cx, self.levels, &mut self.locals, fun, rec)?;
+        Ok(matches!(
+            self.force(&ty, rec)?,
+            Value::Pi(_, crate::term::PiClass::Runs)
+        ))
     }
 
     fn is_block(&self, term: TermId) -> Result<bool, CoreError> {
@@ -1083,9 +1097,16 @@ impl Walk<'_, '_> {
             let Some(key) = &binder.twin else {
                 continue;
             };
+            // A key rooted at a parameter given a lend is the cell that lend
+            // names in the caller already (`lang.md` 4.6).
+            let through_lend = binders
+                .get(at)
+                .and_then(|written| written.twin_of)
+                .and_then(|place| self.lent_root(place, at, args));
             // A key rooted at an earlier parameter is the cell the argument
             // given for it names in the caller.
             let key = match root_level(key) {
+                _ if through_lend.is_some() => key.clone(),
                 Some(level) if level.0 >= outer => {
                     let position = (level.0 - outer) as usize;
                     let Some(arg) = args.get(position) else {
@@ -1116,6 +1137,21 @@ impl Walk<'_, '_> {
             }
         }
         Ok(())
+    }
+
+    /// The argument a written twin place of a telescope stands on through a
+    /// `Val`, when that argument is a lend: the place then names the cell the
+    /// lend names.
+    fn lent_root(&self, place: Place, at: usize, args: &[TermId]) -> Option<TermId> {
+        let Place::Val(inner) = place else {
+            return None;
+        };
+        let Some(Place::Cell(ix)) = self.cx.store().place(inner) else {
+            return None;
+        };
+        let position = at.checked_sub((ix.0 as usize).saturating_add(1))?;
+        let arg = *args.get(position)?;
+        matches!(self.cx.store().term(arg), Some(Term::Lend(..))).then_some(arg)
     }
 
     /// The cell an argument names in the caller: a variable's own cell, or
@@ -1253,6 +1289,96 @@ impl Walk<'_, '_> {
                 self.twin_arguments(&closure, args, &exit, rec)?;
             }
             _ => {}
+        }
+        if !is_ctor {
+            self.out_twins(term, &closure, args, ops, rec)?;
+        }
+        Ok(())
+    }
+
+    /// What a call leaves in the cells it lends to writers: each out twin
+    /// at the head of its result is the content of the cell its argument
+    /// lends, from here on (`lang.md` 2.3 and 4.6).
+    fn out_twins(
+        &mut self,
+        term: TermId,
+        closure: &Closure,
+        args: &[TermId],
+        ops: &mut Vec<Op>,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        let Some(Term::TupleTy(fields, _)) = self.cx.store().term(closure.body) else {
+            return Ok(());
+        };
+        let fields = self
+            .cx
+            .store()
+            .telescope(fields)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        if fields.first().and_then(|field| field.twin_of).is_none() {
+            return Ok(());
+        }
+        let params = self
+            .cx
+            .store()
+            .telescope(closure.telescope)
+            .ok_or(CoreError::BadId)?
+            .len();
+        let mut values = Vec::with_capacity(args.len());
+        for arg in args {
+            values.push(self.eval(*arg, rec)?);
+        }
+        let mut env =
+            crate::eval::bind_telescope(self.cx, &closure.env, closure.telescope, &values, rec)?;
+        let result = self.eval(term, rec)?;
+        let origin = self.origin_of(term);
+        let builtins = *self.cx.signature().builtins();
+        for (at, field) in fields.iter().enumerate() {
+            let at_u32 = u32::try_from(at).map_err(|_| CoreError::Malformed)?;
+            let content = crate::eval::project_at(self.cx, result.clone(), at_u32, Name(0), rec)?;
+            let lent = match field.twin_of {
+                Some(Place::Val(cell)) => match self.cx.store().place(cell) {
+                    Some(Place::Cell(ix)) => (ix.0 as usize)
+                        .checked_sub(at)
+                        .and_then(|back| params.checked_sub(back.saturating_add(1)))
+                        .and_then(|param| args.get(param).copied()),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(arg) = lent
+                && let Some(Term::Lend(_, place)) = self.cx.store().term(arg)
+            {
+                let key = eval_place(self.cx, self.locals.env(), place, rec)?;
+                let key = self.resolve(&self.locals, &key, rec)?;
+                let ty = eval_at(self.cx, &env, field.ty, rec)?;
+                // The type the cell holds: `U` of `Content(U)`, or of
+                // `List(Content(U))` for an array.
+                let held = match force_at(self.cx, ty, rec)? {
+                    Value::TypeCon(id, args) if Some(id) == builtins.list => match args.first() {
+                        Some(item) => match force_at(self.cx, item.clone(), rec)? {
+                            Value::TypeCon(_, inner) => inner.first().cloned(),
+                            _ => None,
+                        },
+                        None => None,
+                    },
+                    Value::TypeCon(id, args) if Some(id) == builtins.content => {
+                        args.first().cloned()
+                    }
+                    _ => None,
+                };
+                let Some(held) = held else {
+                    return Err(CoreError::Malformed);
+                };
+                ops.push(Op {
+                    key,
+                    left: Left::Content(content.clone()),
+                    ty: held,
+                    origin,
+                });
+            }
+            env = env.push(content);
         }
         Ok(())
     }

@@ -459,29 +459,132 @@ pub f = function (t: Mut Token) {
 }
 
 #[test]
-fn a_call_that_writes_a_content_waits_for_what_it_leaves() {
-    let message = refused(
-        "pub set = function (v: Mut u64) { mut v.deref = 3; };
+fn a_call_leaves_in_a_local_what_the_writer_wrote() {
+    accepted(
+        "pub set = function (v: Mut u64) -> Eq(v.deref, .Init(3)) {
+    mut v.deref = 3;
+    .Refl
+};
 pub f = function (x: u64) -> u64 {
     set(v = mut x);
-    0
+    x
 };
 ",
-        "LUS9001",
     );
-    assert!(message.contains("the content a writer leaves"), "{message}");
 }
 
 #[test]
-fn a_writer_that_changes_its_type_waits_for_what_it_leaves() {
-    refused("pub extern set: function (v: Mut u64 -> u64);\n", "LUS9001");
+fn a_result_that_names_a_writer_states_what_it_leaves() {
+    accepted("pub extern set: function (v: Mut u64) -> Eq(v.deref, .Init(3));\n");
 }
 
 #[test]
-fn a_result_that_names_a_writer_waits_for_what_it_leaves() {
+fn a_result_that_states_another_content_than_the_writer_leaves_is_an_error() {
     refused(
-        "pub extern set: function (v: Mut u64) -> Eq(v.deref, .Init(3));\n",
-        "LUS9001",
+        "pub set = function (v: Mut u64) -> Eq(v.deref, .Init(3)) {
+    mut v.deref = 4;
+    .Refl
+};
+",
+        "LUS2001",
+    );
+}
+
+#[test]
+fn a_writer_that_changes_its_type_leaves_what_it_promised() {
+    accepted(
+        "pub Box = type (n: Nat) { pub Box(v: u64) };
+pub put = function (n: Nat, b: Mut Box(n) -> Box(.Succ(n))) {
+    mut b.deref = .Box(v = 3);
+};
+pub f = function (x: Box(0)) -> Box(2) {
+    b = x;
+    put(mut b);
+    put(mut b);
+    b
+};
+",
+    );
+}
+
+#[test]
+fn a_writer_that_leaves_another_type_is_an_error() {
+    let message = refused(
+        "pub Box = type (n: Nat) { pub Box(v: u64) };
+pub keep = function (n: Nat, b: Mut Box(n) -> Box(.Succ(n))) { };
+",
+        "LUS4011",
+    );
+    assert!(message.contains("`b` leaves with"), "{message}");
+}
+
+#[test]
+fn a_writer_whose_content_is_moved_out_is_an_error() {
+    let message = refused(
+        "pub take = function (b: Mut Token) -> Token { b.deref };\n",
+        "LUS4011",
+    );
+    assert!(message.contains("`b`'s cell is not known"), "{message}");
+}
+
+#[test]
+fn a_writing_call_inside_an_expression_runs_before_its_statement() {
+    accepted(
+        "pub bump = function (v: Mut u64) -> (old: u64) {
+    old = v.deref;
+    mut v.deref = 3;
+    (old = old)
+};
+pub f = function (x: u64) -> u64 {
+    y: Option((old: u64)) = .Some(value = bump(v = mut x));
+    x
+};
+",
+    );
+}
+
+#[test]
+fn a_writer_passed_on_bare_leaves_what_the_callee_left() {
+    accepted(
+        "pub set = function (v: Mut u64) -> Eq(v.deref, .Init(3)) {
+    mut v.deref = 3;
+    .Refl
+};
+pub g = function (w: Mut u64) -> Eq(w.deref, .Init(3)) {
+    set(v = w)
+};
+",
+    );
+}
+
+#[test]
+fn a_writer_of_a_token_is_passed_to_an_instance_of_a_generic_type() {
+    // Every lend has a twin, a token's too, so an extern over a token fits
+    // the field over any state (`lang.md` 4.6).
+    accepted(
+        "pub Alloc = * type { pub Alloc(State: Type, touch: function (state: Mut State)) };
+pub extern touch_token: function (state: Mut Token);
+pub one: Alloc = .Alloc(touch = touch_token);
+",
+    );
+}
+
+#[test]
+fn a_generic_writer_keeps_its_facts() {
+    accepted(
+        "pub put = function (T: * Type, x: Mut T, v: T) -> Eq(x.deref, .Init(v)) {
+    mut x.deref = v;
+    .Refl
+};
+",
+    );
+}
+
+#[test]
+fn a_generic_writer_that_writes_nothing_states_no_new_content() {
+    refused(
+        "pub put = function (T: * Type, x: Mut T, v: T) -> Eq(x.deref, .Init(v)) { .Refl };\n",
+        "LUS2001",
     );
 }
 
@@ -514,4 +617,47 @@ fn a_frozen_reader_of_other_content_is_accepted_here() {
     accepted(
         "pub seven_of = function (x: u64) -> u64 { x };\npub seven: Ref Const u64 = ref const seven_of(x = 7);\n",
     );
+}
+
+// ---- a binder given a local names that local's cell ---------------------------
+
+#[test]
+fn a_constructor_field_states_the_content_of_the_local_given() {
+    accepted(
+        "Holds = 0 type (p: Ptr(u64), v: u64) {
+    Is(is: Eq(p.deref, .Init(v))): Self(p, v),
+};
+f = function (p: Ptr(u64), v: u64) -> (p: Ptr(u64), h: 0 Holds(p, v)) {
+    mut p.deref = v;
+    (p, h = .Is(_))
+};
+",
+    );
+}
+
+#[test]
+fn a_constructor_field_does_not_state_another_content() {
+    refused(
+        "Holds = 0 type (p: Ptr(u64), v: u64) {
+    Is(is: Eq(p.deref, .Init(v))): Self(p, v),
+};
+f = function (p: Ptr(u64), v: u64) -> (p: Ptr(u64), h: 0 Holds(p, v)) {
+    mut p.deref = 3;
+    (p, h = .Is(_))
+};
+",
+        "LUS3002",
+    );
+}
+
+// ---- messages ----------------------------------------------------------------------
+
+#[test]
+fn a_twin_is_written_as_its_cell() {
+    let message = refused(
+        "pub f = function (p: Ptr(u64)) -> Eq(p.deref, .Init(3)) { .Refl };\n",
+        "LUS2001",
+    );
+    assert!(message.contains("p.deref"), "{message}");
+    assert!(!message.contains("`_"), "{message}");
 }

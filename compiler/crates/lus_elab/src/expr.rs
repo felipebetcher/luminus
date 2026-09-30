@@ -43,6 +43,9 @@ pub fn check(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
     if let Some(term) = crate::loops::exit_leaf(ctx, expr)? {
         return Ok(term);
     }
+    if let Some(term) = crate::writers::exit_leaf(ctx, expr)? {
+        return Ok(term);
+    }
     if let Some((term, found)) = crate::block::bound_part_use(ctx, expr)? {
         let origin = ctx.origin_of_expr(expr);
         return check_against(ctx, term, &found, expected, origin);

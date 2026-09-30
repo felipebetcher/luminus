@@ -47,14 +47,8 @@ const WAITS: &[(&str, &str)] = &[];
 /// The cases of `ok/` and of `fail/` skipped until the compiler builds what
 /// they need, by the name of their folder, under what they wait for.
 const LATER: &[&str] = &[
-    // waits for places, literals and allocation, and for lends (lang.md 2.10):
-    // `std.memory` is refused
-    "no_size_of_an_axiom_type",
     // waits for lends (lang.md 2.10)
     "a_permission_bound_with_no_type",
-    // waits for places, literals and allocation, and for lends (lang.md 2.10)
-    "an_axiom_whose_parameter_has_a_size",
-    "an_axiom_whose_result_has_a_size",
 ];
 
 #[test]

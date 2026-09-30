@@ -1072,7 +1072,6 @@ fn a_mark_that_does_not_fit_its_type_is_an_error() {
 }
 
 #[test]
-#[ignore = "waits for lends that name their cell (lang.md 4.6)"]
 fn a_writer_of_a_constant_is_an_error() {
     // Nothing computed is a cell that runtime code writes (`lang.md` 2.15).
     assert_eq!(

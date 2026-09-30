@@ -257,6 +257,10 @@ pub struct Local {
     /// it whose content a fact of the parameter list states: a pointee at
     /// any other depth is full on entry (`lang.md` 2.10).
     pub stated: Option<Rc<[u32]>>,
+    /// True for a binding whose cell was lent: a type after it may name that
+    /// cell, so an unknown made after it takes it as an argument
+    /// (`lang.md` 4.6).
+    pub lent: bool,
     /// The environment as it was before this local. Leaving a scope puts it
     /// back, which costs one pointer copy.
     env_before: Env,
@@ -625,6 +629,9 @@ pub struct Ctx<'s> {
     /// The loops being elaborated that carry changes to locals and twins
     /// from outside them as hidden states, innermost last.
     exit_frames: Vec<crate::loops::ExitFrame>,
+    /// The bodies with writers being elaborated, and the calls that write a
+    /// cell (`lang.md` 2.3 and 4.6).
+    writers: crate::writers::State,
     /// Each opened record with the number of locals there were when it was
     /// opened, so that `truncate_locals` drops the ones a scope made.
     opened: Vec<(usize, Opened)>,
@@ -692,6 +699,7 @@ impl<'s> Ctx<'s> {
             wanted: BTreeMap::new(),
             tuple_frames: Vec::new(),
             exit_frames: Vec::new(),
+            writers: crate::writers::State::default(),
             opened: Vec::new(),
             opened_roots: Vec::new(),
             rebinds: Vec::new(),
@@ -1073,6 +1081,7 @@ impl<'s> Ctx<'s> {
             key: false,
             twin_of: None,
             stated: None,
+            lent: false,
             env_before: self.env.clone(),
         });
         level
@@ -1099,6 +1108,7 @@ impl<'s> Ctx<'s> {
             key: false,
             twin_of: None,
             stated: None,
+            lent: false,
             env_before: self.env.clone(),
         });
         level
@@ -1124,6 +1134,7 @@ impl<'s> Ctx<'s> {
             key: false,
             twin_of: None,
             stated: None,
+            lent: false,
             env_before: self.env.clone(),
         });
         level
@@ -1151,6 +1162,7 @@ impl<'s> Ctx<'s> {
             key: false,
             twin_of: None,
             stated: None,
+            lent: false,
             env_before: self.env.clone(),
         });
         level
@@ -1171,6 +1183,7 @@ impl<'s> Ctx<'s> {
             key: false,
             twin_of: None,
             stated: None,
+            lent: false,
             env_before: self.env.clone(),
         });
     }
@@ -1196,6 +1209,12 @@ impl<'s> Ctx<'s> {
     ) -> Elab<Lvl> {
         let env_before = self.env.clone();
         let place = lus_core::eval::place_value(&self.cx, &env_before, place, 0)?;
+        // A twin is written as the cell it is the content of, `p.deref`, and
+        // never `_` (`lang.md` 2.10).
+        let name = match (name, self.place_text(&place, 0)) {
+            (crate::twins::HIDDEN, Some(text)) => self.made_name(&text),
+            (name, _) => name,
+        };
         let level = match value.clone() {
             Some(value) => self.push_defined(None, name, ty, value),
             None => self.push_bound(None, name, ty, Some(Mark::Erased)),
@@ -1207,6 +1226,39 @@ impl<'s> Ctx<'s> {
         }
         self.env = env_before.push_twin(content, place);
         Ok(level)
+    }
+
+    /// A place as the source writes it, from the names of the locals: the
+    /// variable, then `.deref`, `.field` and `[_]` for each step. `None` for
+    /// a place no local names.
+    fn place_text(&self, place: &lus_core::value::PlaceValue, rec: u32) -> Option<String> {
+        use lus_core::value::PlaceValue;
+        if rec > 64 {
+            return None;
+        }
+        Some(match place {
+            PlaceValue::Cell(level) => {
+                let local = self
+                    .locals
+                    .iter()
+                    .rev()
+                    .find(|local| local.level == *level && local.kind.binds())?;
+                if local.name == crate::twins::HIDDEN {
+                    return None;
+                }
+                self.text_of(local.name)
+            }
+            PlaceValue::Val(inner) => format!("{}.deref", self.place_text(inner, rec + 1)?),
+            PlaceValue::Proj(inner, _, name) => {
+                format!(
+                    "{}.{}",
+                    self.place_text(inner, rec + 1)?,
+                    self.text_of(*name)
+                )
+            }
+            PlaceValue::Index(inner, _) => format!("{}[_]", self.place_text(inner, rec + 1)?),
+            _ => return None,
+        })
     }
 
     /// How many rebinds and stale entries are noted, to go back to.
@@ -1518,6 +1570,29 @@ impl<'s> Ctx<'s> {
     /// The frames of the loops whose exits carry their hidden states.
     pub fn exit_frames(&mut self) -> &mut Vec<crate::loops::ExitFrame> {
         &mut self.exit_frames
+    }
+
+    /// What the elaborator knows of writers: the bodies with writers being
+    /// elaborated and the calls that write a cell.
+    pub fn writers(&mut self) -> &mut crate::writers::State {
+        &mut self.writers
+    }
+
+    /// Notes that the cell of the local at that level is lent.
+    pub fn note_lent(&mut self, level: Lvl) {
+        if let Some(local) = self
+            .locals
+            .iter_mut()
+            .rev()
+            .find(|local| local.level == level && local.kind.binds())
+        {
+            local.lent = true;
+        }
+    }
+
+    /// Whether a call is known to write a cell (`lang.md` 4.6).
+    pub fn writer_is_known(&self, expr: ExprId) -> bool {
+        self.writers.is_known(expr)
     }
 
     /// The innermost local of that name, so that a rebind hides the one before
@@ -1918,7 +1993,7 @@ impl<'s> Ctx<'s> {
             // function is a rigid variable of the term too: a solution may
             // mention it (`apply(inner, k)` inside `inner`), so it is an
             // argument like any `Bound` local.
-            if with_defined && matches!(local.kind, LocalKind::Defined(_))
+            if (with_defined || local.lent) && matches!(local.kind, LocalKind::Defined(_))
                 || matches!(
                     local.kind,
                     LocalKind::Bound
@@ -1927,7 +2002,9 @@ impl<'s> Ctx<'s> {
                 )
             {
                 let place = Lvl(u32::try_from(levels.len()).unwrap_or(u32::MAX));
-                env = env.push(Value::var(place));
+                // A cell of the local is the cell of the variable it becomes
+                // (`lang.md` 4.6).
+                env = env.push_cell_of(Value::var(place), place);
                 levels.push(local.level);
             } else {
                 env = env.push(Value::var(OUT_OF_SCOPE));

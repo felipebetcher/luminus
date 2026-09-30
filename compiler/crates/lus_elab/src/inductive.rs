@@ -770,7 +770,21 @@ pub fn check_constructor(
     }
     let params: Vec<Value> = values.iter().take(count).cloned().collect();
     let indices: Vec<Value> = values.iter().skip(count).cloned().collect();
-    let env = Env::empty().extend(params.iter().cloned());
+    // A parameter given a local names that local's cell (`lang.md` 4.6).
+    let mut forced = Vec::with_capacity(params.len());
+    for param in &params {
+        // Only an unknown is looked through: forcing a call would take a
+        // step of it for good.
+        let seen = match param {
+            Value::Flex(..) => ctx.force(param)?,
+            other => other.clone(),
+        };
+        forced.push(match seen {
+            var @ Value::Rigid(lus_core::value::Head::Var(_), _) => var,
+            _ => param.clone(),
+        });
+    }
+    let env = Env::empty().extend_cells(forced);
     let binders = Binders {
         env: env.clone(),
         telescope: decl.fields,

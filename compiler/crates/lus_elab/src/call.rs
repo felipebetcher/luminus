@@ -49,12 +49,20 @@ impl Binders {
     pub fn under(&self, ctx: &Ctx, values: &[Value]) -> Elab<Env> {
         let mut forced = Vec::with_capacity(values.len());
         for value in values {
-            forced.push(match ctx.force(value)? {
+            let seen = match value {
+                Value::Flex(..) => ctx.force(value)?,
+                other => other.clone(),
+            };
+            forced.push(match seen {
                 place @ Value::Place(_) => place,
+                // A variable given to a binder names its cell there too.
+                Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
+                    Value::Rigid(Head::Var(level), spine)
+                }
                 _ => value.clone(),
             });
         }
-        Ok(lus_core::eval::bind_telescope(
+        Ok(lus_core::eval::bind_telescope_cells(
             ctx.cx(),
             &self.env,
             self.telescope,
@@ -79,6 +87,8 @@ pub struct Matched {
     pub terms: Vec<TermId>,
     /// The argument values, in the same order.
     pub values: Vec<Value>,
+    /// The expression each binder was given, when the call wrote one.
+    pub given: Vec<Option<ExprId>>,
 }
 
 /// `callee(args)` in `infer`.
@@ -133,10 +143,30 @@ fn call(
     if calls_a_loop(ctx, callee) {
         return loops::call_of_self(ctx, expr, callee, args, expected);
     }
+    // A call that writes a cell, bound in front of its statement, is the
+    // value field of the tuple it left there (`lang.md` 2.7).
+    if let Some((term, found)) = crate::writers::in_front_use(ctx, expr)? {
+        return match expected {
+            Some(expected) => {
+                let origin = ctx.origin_of_expr(expr);
+                let term = crate::expr::check_against(ctx, term, &found, expected, origin)?;
+                Ok((term, expected.clone()))
+            }
+            None => Ok((term, found)),
+        };
+    }
     let origin = ctx.origin_of_expr(expr);
     let (fun, fun_ty) = infer(ctx, callee)?;
     let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
         return Err(not_a_function(ctx, callee, &fun_ty));
+    };
+    // The result of a callee with writers is the tuple of what it leaves in
+    // their cells and of its value, so the type the place asks for is met
+    // by the value once the tuple is bound (`lang.md` 2.3).
+    let out = crate::writers::out_shape(ctx, &closure);
+    let expected = match out {
+        Some(_) => None,
+        None => expected,
     };
     // A function whose result is `Const U` runs in the checker, which has no
     // memory yet (`lang.md` 2.15).
@@ -187,6 +217,11 @@ fn call(
     };
     static_pointer(ctx, fun, &matched, origin);
     let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
+    if let Some(shape) = out {
+        let app = ctx.add(Term::App(fun, range), origin);
+        let tuple = ctx.close(&closure, &matched.values)?;
+        return crate::writers::at_call(ctx, expr, shape, app, tuple, &matched.given);
+    }
     let mut term = match array_parts(ctx, fun, &matched) {
         Some((elem, len)) => ctx.add(Term::Array(elem, len), origin),
         None => ctx.add(Term::App(fun, range), origin),
@@ -438,9 +473,12 @@ pub fn match_entries(
     let mut values: Vec<Value> = Vec::with_capacity(list.len());
     let mut terms: Vec<Option<TermId>> = Vec::with_capacity(list.len());
     let mut metas: Vec<Value> = Vec::with_capacity(list.len());
+    let mut first_types: Vec<Value> = Vec::with_capacity(list.len());
     for (at, binder) in list.iter().enumerate() {
         let env = binders.under(ctx, &values)?;
         let ty = ctx.eval_in(&env, binder.ty)?;
+        let ty = reread(ctx, ty)?;
+        first_types.push(ty.clone());
         let left_out = plan.given.get(at).copied().flatten().is_none();
         let asked = left_out
             && (binder.role == Role::Implicit || (binder.role == Role::Defaulted && call.inside));
@@ -551,6 +589,14 @@ pub fn match_entries(
             }
         }
     }
+    stale_holes(
+        ctx,
+        binders,
+        &list,
+        (&metas, &first_types, &plan.given),
+        origin,
+        call,
+    )?;
     // A slot the entries left open whose type is a goal form, now that the
     // other entries fixed what they fix, is decided by 3.1 to 3.3 as a hole
     // is (`lang.md` 2.3).
@@ -570,7 +616,7 @@ pub fn match_entries(
         if crate::holes::decides_a_hole(ctx.cx(), &ty, 0).is_none() {
             continue;
         }
-        let meta = meta.clone();
+        let meta = ctx.force(meta)?;
         ctx.hole_for_left_out(&meta, origin);
     }
     drain_casts(ctx, waiting)?;
@@ -625,7 +671,90 @@ pub fn match_entries(
     if terms.len() != list.len() {
         return Err(ElabError::Core(CoreError::Arity));
     }
-    Ok(Matched { terms, values })
+    Ok(Matched {
+        terms,
+        values,
+        given: given_at,
+    })
+}
+
+/// A hole, written `_` or left out, whose type was read before the other
+/// entries fixed a binder its type goes through to a cell: read now, that
+/// cell is the one of the local the binder was given, whose twin the caller
+/// has (`lang.md` 2.10 and 4.6). Such a hole stands for a new one of the
+/// type read now.
+fn stale_holes(
+    ctx: &mut Ctx,
+    binders: &Binders,
+    list: &[Binder],
+    (metas, firsts, given): (&[Value], &[Value], &[Option<Written>]),
+    origin: Origin,
+    call: &Call,
+) -> Elab<()> {
+    for (at, binder) in list.iter().enumerate() {
+        let written = given.get(at).copied().flatten();
+        let hole = match written {
+            Some(written) => matches!(ctx.expr(written.expr), Expr::Hole),
+            None => {
+                binder.role == Role::Implicit || (binder.role == Role::Defaulted && call.inside)
+            }
+        };
+        if !hole {
+            continue;
+        }
+        let Some(meta) = metas.get(at) else {
+            continue;
+        };
+        let Value::Flex(..) = ctx.force(meta)? else {
+            continue;
+        };
+        // Only a type that names the content of a cell can read another way.
+        let Some(first) = firsts.get(at).filter(|ty| names_a_content(ty, 0)).cloned() else {
+            continue;
+        };
+        let ty = binder_type(ctx, binders, metas, at, *binder)?;
+        if crate::holes::decides_a_hole(ctx.cx(), &ty, 0).is_none()
+            || converts_as_is(ctx, &first, &ty)?
+        {
+            continue;
+        }
+        let fresh = match written {
+            Some(written) => {
+                let here = ctx.origin_of_expr(written.expr);
+                ctx.hole(&ty, here)?.1
+            }
+            None => {
+                let was = ctx.set_position(Position::Erased);
+                let made = ctx.fresh_term_meta(&ty, origin);
+                ctx.set_position(was);
+                let fresh = made?.1;
+                if let Value::Flex(made, _) = &fresh {
+                    let slot = left_out_slot(ctx, binder, &ty, call.inside)?;
+                    ctx.note_left_out(*made, slot);
+                }
+                fresh
+            }
+        };
+        let depth = ctx.depth();
+        let stale = ctx.force(meta)?;
+        if !crate::unify::solve_older(ctx.cx_mut(), depth, &stale, &fresh)? {
+            ctx.unify(origin, meta, &fresh)?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether two types convert as they stand, with nothing solved.
+fn converts_as_is(ctx: &mut Ctx, one: &Value, other: &Value) -> Elab<bool> {
+    let at = lus_core::conv::ConvAt {
+        depth: ctx.depth(),
+        mode: lus_core::conv::ConvMode::Full,
+        origin: Origin::CHECKER,
+    };
+    let (cx, levels) = ctx.core_mut();
+    let equal =
+        lus_core::conv::convert(cx, levels, at, one, other, &mut lus_core::conv::NoSolving)?;
+    Ok(equal.is_equal())
 }
 
 /// True when a term is a value form as the core writes it: a literal, a
@@ -1290,14 +1419,59 @@ fn takes_its_type(ctx: &Ctx, expr: ExprId) -> bool {
 
 /// The type of one binder, under the values of the binders before it.
 fn binder_type(
-    ctx: &Ctx,
+    ctx: &mut Ctx,
     binders: &Binders,
     metas: &[Value],
     at: usize,
     binder: Binder,
 ) -> Elab<Value> {
     let env = binders.under(ctx, metas.get(..at).unwrap_or_default())?;
-    ctx.eval_in(&env, binder.ty)
+    let ty = ctx.eval_in(&env, binder.ty)?;
+    reread(ctx, ty)
+}
+
+/// A proposition read where the call stands: the content of a cell that a
+/// binder names through a local given to it is that local's twin here, and
+/// the binders' own environment has none (`lang.md` 2.10 and 4.6). Any other
+/// type is as it was read.
+fn reread(ctx: &mut Ctx, ty: Value) -> Elab<Value> {
+    if crate::holes::decides_a_hole(ctx.cx(), &ty, 0).is_none() {
+        return Ok(ty);
+    }
+    // A type that names no content of a cell reads the same, and keeps the
+    // form it was read in.
+    if !names_a_content(&ty, 0) {
+        return Ok(ty);
+    }
+    match ctx.quote(&ty) {
+        Ok(term) => ctx.eval(term),
+        Err(_) => Ok(ty),
+    }
+}
+
+/// Whether a value holds the content of a cell that no twin gave, as it
+/// stands: the arguments of formers, constructors and calls are looked at,
+/// and nothing is forced.
+fn names_a_content(value: &Value, rec: u32) -> bool {
+    use lus_core::value::{Elim, MemoryHead};
+    if rec > 64 {
+        return false;
+    }
+    let all = |list: &[Value]| list.iter().any(|one| names_a_content(one, rec + 1));
+    let spine = |spine: &[Elim]| {
+        spine.iter().any(|elim| match elim {
+            Elim::App(args) => all(args),
+            _ => false,
+        })
+    };
+    match value {
+        Value::Rigid(Head::Memory(operation), rest) => {
+            matches!(&**operation, MemoryHead::Val(_) | MemoryHead::ValAt(..)) || spine(rest)
+        }
+        Value::Rigid(_, rest) | Value::Flex(_, rest) | Value::Unfold(_, rest, _) => spine(rest),
+        Value::TypeCon(_, args) | Value::Ctor(_, args) => all(args),
+        _ => false,
+    }
 }
 
 /// One argument, by name or by position: it is checked against the type of
@@ -1325,9 +1499,7 @@ fn given(
     };
     let value = ctx.eval(term)?;
     ctx.set_position(was);
-    if ctx.position() == Position::Runtime {
-        crate::lends::writes_a_content(ctx, &ty, arg)?;
-    }
+
     if let Some(meta) = metas.get(at) {
         // The elaborator never solves a meta itself: the argument
         // and what stood for it are one equation like any other, and the ones
