@@ -2259,6 +2259,7 @@ fn body_of(
     rest: Rest<'_, '_>,
 ) -> Elab<TermId> {
     use crate::ctx::StaleKind;
+    let depth = ctx.depth();
     let aside = ctx.take_rebinds(0);
     // What the branches before this one changed is not on its path. What
     // the statement changed before the `match` stays unbound in it, and a
@@ -2300,6 +2301,10 @@ fn body_of(
         ctx.note_stale(stale);
     }
     for mut rebind in changed {
+        // A cell of the branch ends with it.
+        if rebind.place.as_ref().is_some_and(|path| path.head >= depth) {
+            continue;
+        }
         let root = match (&rebind.place, rebind.local) {
             (Some(path), _) => crate::twins::root_of(ctx, path.head),
             (None, Some(sym)) => Some(sym),

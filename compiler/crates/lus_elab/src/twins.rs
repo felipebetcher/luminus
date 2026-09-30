@@ -420,7 +420,7 @@ pub struct Hidden {
 /// hypothesis that the twin is full of it, `Eq(twin, .Init(v))` or
 /// `Eq(twin, contents(vs))` ("full on entry", `lang.md` 2.10). The parameter
 /// is the last local of the context.
-pub fn parameter_twins(ctx: &mut Ctx, ty: &Value, stated: bool) -> Elab<Vec<Hidden>> {
+pub fn parameter_twins(ctx: &mut Ctx, ty: &Value, stated: &[u32]) -> Elab<Vec<Hidden>> {
     // A library with no `Content` has no twin to give: its cells are never
     // read in an erased position.
     let builtins = ctx.cx().signature().builtins();
@@ -445,7 +445,8 @@ pub fn parameter_twins(ctx: &mut Ctx, ty: &Value, stated: bool) -> Elab<Vec<Hidd
         binder: hidden_binder(twin_term, Some(place)),
         ty: twin_ty.clone(),
     });
-    if stated {
+    if stated.contains(&1) || stated.contains(&EVERY_DEPTH) {
+        deeper_twins(ctx, &twinned, place, stated, &mut made)?;
         return Ok(made);
     }
     let (vals_ty, full) = match &twinned {
@@ -471,7 +472,57 @@ pub fn parameter_twins(ctx: &mut Ctx, ty: &Value, stated: bool) -> Elab<Vec<Hidd
         binder: hidden_binder(fact_term, None),
         ty: fact,
     });
+    deeper_twins(ctx, &twinned, place, stated, &mut made)?;
     Ok(made)
+}
+
+/// The twins of the cells a pointee points to in turn, one per depth a fact
+/// states (`lang.md` 2.10): `pp.deref.deref` stated makes the twin of that
+/// cell, with no fact but the ones written. A cell at a depth no fact
+/// states has no twin and is full on entry.
+fn deeper_twins(
+    ctx: &mut Ctx,
+    twinned: &Twinned,
+    place: Place,
+    stated: &[u32],
+    made: &mut Vec<Hidden>,
+) -> Elab<()> {
+    let (Twinned::One(mut pointee), Place::Val(_)) = (twinned.clone(), place) else {
+        return Ok(());
+    };
+    // The place of the pointee at each depth, under the parameter, which
+    // is `Ix(0)` just after it: the path is rebuilt as the binders grow.
+    let mut depth = 1u32;
+    while stated.iter().any(|at| *at > depth && *at != EVERY_DEPTH) {
+        depth += 1;
+        let Some(next) = pointee_twin(ctx, &pointee)? else {
+            return Ok(());
+        };
+        let back = u32::try_from(made.len()).map_err(|_| ElabError::Core(CoreError::Malformed))?;
+        let mut at = ctx.cx_mut().store_mut().add_place(Place::Cell(Ix(back)));
+        for _ in 0..depth {
+            at = ctx.cx_mut().store_mut().add_place(Place::Val(at));
+        }
+        let here = ctx
+            .cx()
+            .store()
+            .place(at)
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        if stated.contains(&depth) {
+            let twin_ty = next.twin_type(ctx)?;
+            let twin_term = ctx.quote(&twin_ty)?;
+            ctx.push_twin(HIDDEN, twin_ty.clone(), None, here)?;
+            made.push(Hidden {
+                binder: hidden_binder(twin_term, Some(here)),
+                ty: twin_ty,
+            });
+        }
+        let Twinned::One(inner) = next else {
+            return Ok(());
+        };
+        pointee = inner;
+    }
+    Ok(())
 }
 
 /// An erased binder a call leaves out.
@@ -673,6 +724,78 @@ fn decided_apart(ctx: &mut Ctx, one: &Value, other: &Value) -> Elab<bool> {
     Ok(false)
 }
 
+/// Whether cell `index` of an array's twin is full by the shape of the
+/// twin (`lang.md` 2.10): the cell was last written whole, `update(c, i,
+/// .Init(v))`, or the twin is `contents(vs)`, full in every cell, as a
+/// parameter's array is on entry. A write at an index decided apart is
+/// passed through; any other write leaves the cell not decided. The index
+/// was checked in bounds where the place was read.
+pub fn element_full(ctx: &mut Ctx, twin: &Value, index: &Value) -> Elab<bool> {
+    let builtins = *ctx.cx().signature().builtins();
+    let mut twin = twin.clone();
+    // One turn per write the twin records, and a hypothesis may name a
+    // twin by another: the bound only keeps a cycle of them finite.
+    for _ in 0..1024 {
+        match &twin {
+            Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _) => {
+                let args = match spine.as_slice() {
+                    [lus_core::value::Elim::App(args)] => args.clone(),
+                    _ => return Ok(false),
+                };
+                if Some(*id) == builtins.contents {
+                    return Ok(true);
+                }
+                let (true, [_, inner, at, value]) = (Some(*id) == builtins.update, args.as_ref())
+                else {
+                    return Ok(false);
+                };
+                if converts(ctx, at, index)? {
+                    let forced = ctx.force(value)?;
+                    return Ok(
+                        matches!(forced, Value::Ctor(ctor, _) if Some(ctor) == builtins.init),
+                    );
+                }
+                if !decided_apart(ctx, at, index)? {
+                    return Ok(false);
+                }
+                twin = inner.clone();
+            }
+            Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
+                match stated_as(ctx, *level)? {
+                    Some(found) => twin = found,
+                    None => return Ok(false),
+                }
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(false)
+}
+
+/// What a hypothesis in scope says a twin variable is: the right side of
+/// an `Eq` whose left side is that variable.
+fn stated_as(ctx: &mut Ctx, level: Lvl) -> Elab<Option<Value>> {
+    let Some(eq) = ctx.cx().signature().builtins().eq else {
+        return Ok(None);
+    };
+    let types: Vec<Value> = ctx.locals().iter().map(|local| local.ty.clone()).collect();
+    for ty in types.iter().rev() {
+        let Value::TypeCon(found, args) = ctx.force(ty)? else {
+            continue;
+        };
+        if found != eq {
+            continue;
+        }
+        if let [_, Value::Rigid(Head::Var(left), spine), right] = args.as_ref()
+            && *left == level
+            && spine.is_empty()
+        {
+            return Ok(Some(right.clone()));
+        }
+    }
+    Ok(None)
+}
+
 /// The number an index is, when it is closed.
 fn closed(ctx: &mut Ctx, value: &Value) -> Elab<Option<lus_core::nat::BigUint>> {
     Ok(match ctx.force(value)? {
@@ -763,13 +886,25 @@ pub fn fill_twins(ctx: &mut Ctx, list: &[Binder], metas: &[Value], origin: Origi
         if !matches!(ctx.force(meta)?, Value::Flex(..)) {
             continue;
         }
-        let (ix, through) = match place {
-            Place::Val(inner) => match ctx.cx().store().place(inner) {
-                Some(Place::Cell(ix)) => (ix, true),
-                _ => continue,
-            },
-            Place::Cell(ix) => (ix, false),
-            _ => continue,
+        // The twin of a pointee at some depth under a parameter: `.deref`
+        // taken that many times.
+        let mut through = 0u32;
+        let mut walked = place;
+        let ix = loop {
+            match walked {
+                Place::Val(inner) if through < crate::path::MAX_PATH => {
+                    through += 1;
+                    match ctx.cx().store().place(inner) {
+                        Some(next) => walked = next,
+                        None => break None,
+                    }
+                }
+                Place::Cell(ix) => break Some(ix),
+                _ => break None,
+            }
+        };
+        let Some(ix) = ix else {
+            continue;
         };
         let Some(owner) = at.checked_sub((ix.0 as usize).saturating_add(1)) else {
             continue;
@@ -780,11 +915,10 @@ pub fn fill_twins(ctx: &mut Ctx, list: &[Binder], metas: &[Value], origin: Origi
         let Some(level) = variable_of(ctx, &arg)? else {
             continue;
         };
-        let path = if through {
-            PlacePath::of(level).with(Step::Val)
-        } else {
-            PlacePath::of(level)
-        };
+        let mut path = PlacePath::of(level);
+        for _ in 0..through {
+            path = path.with(Step::Val);
+        }
         let Some(twin) = twin_now(ctx, &path) else {
             continue;
         };
@@ -865,16 +999,23 @@ fn full_of(
     Ok(None)
 }
 
-/// True when a binder type of the list states the content of the cell of
-/// the parameter `sym`: it writes `sym.deref` or `sym[i]` (`lang.md` 2.10).
-pub fn states_the_content(
+/// A depth of [`stated_depths`] that stands for every depth: a statement
+/// that goes through a field, whose depth in cells the text does not show.
+pub const EVERY_DEPTH: u32 = u32::MAX;
+
+/// The depths of `.deref` under the parameter `sym` whose content a binder
+/// type of the list states: `sym.deref` or `sym[i]` is depth 1,
+/// `sym.deref.deref` depth 2 (`lang.md` 2.10). A statement through a field
+/// gives [`EVERY_DEPTH`].
+pub fn stated_depths(
     ctx: &Ctx,
     sym: lus_syntax::intern::Symbol,
     list: &[lus_syntax::ast::Binder],
-) -> bool {
+) -> Vec<u32> {
     use lus_syntax::ast::{Expr, NodeId};
+    let mut found = Vec::new();
     let Some(ast) = ctx.ast() else {
-        return false;
+        return found;
     };
     let mut todo: Vec<NodeId> = list.iter().map(|binder| NodeId::Expr(binder.ty)).collect();
     // The walk is bounded by the size of the tree the parser made.
@@ -882,16 +1023,40 @@ pub fn states_the_content(
     while let Some(node) = todo.pop() {
         left = left.saturating_sub(1);
         if left == 0 {
-            return false;
-        }
-        if let NodeId::Expr(expr) = node
-            && let Expr::Deref(base) | Expr::Index { base, .. } = ast.expr(expr)
-            && let Expr::Name(name) = ast.expr(*base)
-            && name.sym == sym
-        {
-            return true;
+            found.push(EVERY_DEPTH);
+            return found;
         }
         todo.extend(ast.children(node));
+        let NodeId::Expr(expr) = node else {
+            continue;
+        };
+        if !matches!(ast.expr(expr), Expr::Deref(_) | Expr::Index { .. }) {
+            continue;
+        }
+        let mut depth = 0u32;
+        let mut field = false;
+        let mut at = expr;
+        for _ in 0..crate::path::MAX_PATH {
+            match ast.expr(at) {
+                Expr::Deref(base) | Expr::Index { base, .. } => {
+                    depth = depth.saturating_add(1);
+                    at = *base;
+                }
+                Expr::Path { base, .. } => {
+                    field = true;
+                    at = *base;
+                }
+                Expr::Name(name) => {
+                    if name.sym == sym {
+                        found.push(if field { EVERY_DEPTH } else { depth });
+                    }
+                    break;
+                }
+                _ => break,
+            }
+        }
     }
-    false
+    found.sort_unstable();
+    found.dedup();
+    found
 }

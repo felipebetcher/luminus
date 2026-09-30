@@ -54,6 +54,9 @@ pub struct SignatureLocal {
     pub mark: Mark,
     /// The cell whose content it is, for a hidden twin (`lang.md` 2.10).
     pub twin_of: Option<lus_core::term::Place>,
+    /// For a parameter, the depths of its pointee a fact states (`lang.md`
+    /// 2.10).
+    pub stated: Option<std::rc::Rc<[u32]>>,
 }
 
 /// A function type as elaboration produces it. The binders are in scope when this is
@@ -322,21 +325,24 @@ fn binders_and_result(
         writes = writes || made.writes;
         let name = made.binder.name;
         let mark = made.mark();
-        ctx.push_bound(Some(binder.name.sym), name, made.value.clone(), Some(mark));
+        let param = ctx.push_bound(Some(binder.name.sym), name, made.value.clone(), Some(mark));
+        let depths = crate::twins::stated_depths(ctx, binder.name.sym, list);
+        let stated: std::rc::Rc<[u32]> = std::rc::Rc::from(depths);
+        ctx.set_stated(param, stated.clone());
         locals.push(SignatureLocal {
             sym: Some(binder.name.sym),
             name,
             ty: made.value.clone(),
             mark,
             twin_of: None,
+            stated: Some(stated.clone()),
         });
         binders.push(made.binder);
         entries.push(made.entry);
         // A parameter of a cell type is followed by the twin of its content
         // and, unless a fact states that content, what makes it full on
         // entry (`lang.md` 2.10).
-        let stated = crate::twins::states_the_content(ctx, binder.name.sym, list);
-        for made in crate::twins::parameter_twins(ctx, &made.value, stated)? {
+        for made in crate::twins::parameter_twins(ctx, &made.value, &stated)? {
             hidden.push(binders.len());
             locals.push(SignatureLocal {
                 sym: None,
@@ -344,6 +350,7 @@ fn binders_and_result(
                 ty: made.ty.clone(),
                 mark: Mark::Erased,
                 twin_of: made.binder.twin_of,
+                stated: None,
             });
             binders.push(made.binder);
             entries.push(Entry {
@@ -401,6 +408,9 @@ pub fn open_signature(ctx: &mut Ctx, signature: &FunctionSignature) {
         };
         if keys.get(at).copied().unwrap_or(false) {
             ctx.set_key(level);
+        }
+        if let Some(stated) = &local.stated {
+            ctx.set_stated(level, stated.clone());
         }
     }
 }

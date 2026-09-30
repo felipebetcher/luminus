@@ -662,26 +662,49 @@ fn a_twin_under_an_index_not_decided_apart_ends_the_other() {
 
 // ---- a change inside an expression ------------------------------------------
 
-#[test]
-fn a_change_in_a_block_inside_a_call_is_not_read_later_in_the_statement() {
-    // The block runs before the later argument, and its change is bound
-    // only after the statement (`lang.md` 2.7).
-    let out = with_memory(
+/// A statement whose first argument is a block that writes `q.deref` and
+/// whose second reads it with `check`.
+fn later_argument(check: &str) -> Out {
+    with_memory(&format!(
         "pub extern take2: function (a: u64, b: u64) -> u64;\n\
-         pub f = function (q: Ptr(u64)) -> (q: Ptr(u64), r: u64) {\n\
+         pub f = function (q: Ptr(u64)) -> (q: Ptr(u64), r: u64) {{\n\
          mut q.deref = 3;\n\
-         r = take2(a = { mut q.deref = 5; 0 }, b = { wrong: Eq(q.deref, .Init(3)) = .Refl; 1 });\n\
+         r = take2(a = {{ mut q.deref = 5; 0 }}, b = {{ {check} 1 }});\n\
          (q, r)\n\
-         };\n",
+         }};\n"
+    ))
+}
+
+#[test]
+fn a_change_in_a_block_inside_a_call_is_read_later_in_the_statement() {
+    // The block runs before the later argument, which reads what it left
+    // (`lang.md` 2.7).
+    let right = later_argument("now: Eq(q.deref, .Init(5)) = .Refl;");
+    assert_eq!(messages(&right), Vec::new());
+    let wrong = later_argument("old: Eq(q.deref, .Init(3)) = .Refl;");
+    assert_eq!(codes(&wrong), vec!["LUS2001"]);
+}
+
+#[test]
+fn a_part_written_before_a_block_reads_what_was_there_before_it() {
+    let out = |check: &str| {
+        with_memory(&format!(
+            "pub extern take2: function (a: u64, b: u64) -> u64;\n\
+             pub f = function (q: Ptr(u64)) -> (q: Ptr(u64), r: u64) {{\n\
+             mut q.deref = 3;\n\
+             r = take2(a = q.deref, b = {{ mut q.deref = 5; 0 }});\n\
+             {check}\n\
+             (q, r)\n\
+             }};\n"
+        ))
+    };
+    assert_eq!(
+        messages(&out("z: Eq(r, take2(a = 3, b = 0)) = .Refl;")),
+        Vec::new()
     );
-    let found = messages(&out);
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].0, "LUS9001");
-    assert!(
-        found[0]
-            .1
-            .contains("a change inside an expression that a later part of the statement reads"),
-        "{found:?}"
+    assert_eq!(
+        codes(&out("z: Eq(r, take2(a = 5, b = 0)) = .Refl;")),
+        vec!["LUS2001"]
     );
 }
 
@@ -700,20 +723,25 @@ fn a_change_in_a_block_inside_a_call_is_read_after_the_statement() {
 }
 
 #[test]
-fn a_local_written_in_a_block_inside_a_call_is_not_read_later_in_the_statement() {
-    let out = with_memory(
-        "pub extern take2: function (a: u64, b: u64) -> u64;\n\
-         pub f = function (i: u64, nine: u64) -> u64 {\n\
-         a = take2(a = { mut i = nine; 0 }, b = i);\n\
-         a\n\
-         };\n",
+fn a_local_written_in_a_block_inside_a_call_is_read_later_in_the_statement() {
+    let out = |check: &str| {
+        with_memory(&format!(
+            "pub extern take2: function (a: u64, b: u64) -> u64;\n\
+             pub f = function (i: u64, nine: u64) -> u64 {{\n\
+             old = i;\n\
+             a = take2(a = {{ mut i = nine; 0 }}, b = i);\n\
+             {check}\n\
+             a\n\
+             }};\n"
+        ))
+    };
+    assert_eq!(
+        messages(&out("z: Eq(a, take2(a = 0, b = nine)) = .Refl;")),
+        Vec::new()
     );
-    let found = messages(&out);
-    assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].0, "LUS9001");
-    assert!(
-        found[0].1.contains("a later part of the statement reads"),
-        "{found:?}"
+    assert_eq!(
+        codes(&out("z: Eq(a, take2(a = 0, b = old)) = .Refl;")),
+        vec!["LUS2001"]
     );
 }
 
@@ -846,11 +874,11 @@ fn a_twin_that_names_a_local_of_a_block_is_read_after_it() {
         "pub extern consume: function (h: Held) -> u64;\n\
          pub f = function (p: Ptr(Held)) -> (p: Ptr(Held), n: u64) {\n\
          a: u64 = { y = p.deref; consume(h = y) };\n\
-         n = consume(h = p.deref);\n\
-         (p, n)\n\
+         w: Eq(p.deref, .Uninit) = .Refl;\n\
+         (p, n = a)\n\
          };\n",
     );
-    assert_ne!(messages(&out), Vec::new());
+    assert_eq!(messages(&out), Vec::new());
 }
 
 // ---- what a loop body changes from outside it ---------------------------------
@@ -966,7 +994,7 @@ fn a_loop_body_that_writes_in_a_branch_carries_the_local() {
 }
 
 #[test]
-fn a_loop_inside_an_expression_hides_what_it_changes_after_it() {
+fn a_loop_inside_an_expression_leaves_what_it_changes_after_it() {
     let inside = |after: &str| {
         with_memory(&format!(
             "pub extern take2: function (a: u64, b: u64) -> u64;\n\
@@ -982,9 +1010,10 @@ fn a_loop_inside_an_expression_hides_what_it_changes_after_it() {
         ))
     };
     assert_eq!(messages(&inside("y")), Vec::new());
-    let out = inside("x");
-    assert_eq!(codes(&out), vec!["LUS9001"]);
-    assert!(messages(&out)[0].1.contains("a loop inside an expression"));
+    // The loop is bound in front of its statement, and what it left is
+    // read after it, with no fact from its turns (`lang.md` 2.14).
+    assert_eq!(messages(&inside("x")), Vec::new());
+    assert_eq!(codes(&inside("z: Eq(x, 0) = .Refl;\ny")), vec!["LUS2001"]);
 }
 
 #[test]
@@ -1120,4 +1149,245 @@ fn a_twin_a_branch_changes_is_the_match_of_what_each_left() {
     assert_eq!(codes(&with("mut q.deref = 5;")), vec!["LUS2001"]);
     // Every branch leaves the same content, which holds after the `match`.
     assert_eq!(messages(&with("mut q.deref = 3;")), Vec::new());
+}
+
+// ---- how full a record cell is --------------------------------------------------
+
+/// A function over a pointer to a pointer whose facts are `facts`, which
+/// writes the field `item` of the record at the end.
+fn two_deep(facts: &str) -> Out {
+    with_memory(&format!(
+        "pub f = function (pp: Ptr(Ptr(Node)){facts}) -> Ptr(Ptr(Node)) {{\n\
+         mut pp.item = 3;\n\
+         pp\n\
+         }};\n"
+    ))
+}
+
+#[test]
+fn a_stated_content_behind_two_pointers_has_a_twin() {
+    // No fact: the record two pointers down is a parameter's, full on entry.
+    assert_eq!(messages(&two_deep("")), Vec::new());
+    // A stated `.Init` makes the twin of that cell, which is full.
+    assert_eq!(
+        messages(&two_deep(", v: Node, full: Eq(pp.deref.deref, .Init(v))")),
+        Vec::new()
+    );
+    // A stated `.Uninit` is no full record.
+    assert_eq!(
+        codes(&two_deep(", empty: Eq(pp.deref.deref, .Uninit)")),
+        vec!["LUS4005"]
+    );
+}
+
+#[test]
+fn a_pointer_written_over_leaves_its_pointee_not_decided_full() {
+    let out = with_memory(
+        "pub f = function (pp: Ptr(Ptr(Node)), q: Ptr(Node), empty: Eq(q.deref, .Uninit)) -> (pp: Ptr(Ptr(Node)), q: Ptr(Node)) {\n\
+         old = pp.deref;\n\
+         mut pp.deref = q;\n\
+         mut pp.item = 3;\n\
+         (pp, q = old)\n\
+         };\n",
+    );
+    let found = messages(&out);
+    assert_eq!(codes(&out), vec!["LUS4005"]);
+    assert!(found[0].1.contains("not decided full"), "{found:?}");
+}
+
+#[test]
+fn a_record_behind_a_field_of_a_pointee_is_full_unless_stated() {
+    let with = |facts: &str| {
+        with_memory(&format!(
+            "pub Pair = type {{ pub Pair(k: u64, q: Ptr(Node)) }};\n\
+             pub f = function (p: Ptr(Pair){facts}) -> Ptr(Pair) {{\n\
+             mut p.q.item = 3;\n\
+             p\n\
+             }};\n"
+        ))
+    };
+    assert_eq!(messages(&with("")), Vec::new());
+    assert_eq!(
+        codes(&with(", empty: Eq(p.q.deref, .Uninit)")),
+        vec!["LUS4005"]
+    );
+}
+
+#[test]
+fn a_field_of_class_one_moved_out_of_a_cell_is_not_built() {
+    let with = |body: &str| {
+        with_memory(&format!(
+            "pub Both = 1 type {{ pub Both(len: u64, buf: Held) }};\n\
+             pub extern consume: function (h: Held) -> u64;\n\
+             pub f = function (p: Ptr(Both)) -> (p: Ptr(Both), n: u64) {{\n\
+             {body}\n\
+             }};\n"
+        ))
+    };
+    let out = with("y = p.buf;\nn = consume(h = y);\n(p, n)");
+    let found = messages(&out);
+    assert_eq!(codes(&out), vec!["LUS9001"]);
+    assert!(
+        found[0].1.contains("a field moved out of a cell"),
+        "{found:?}"
+    );
+    // A field of class `*` is read, not moved.
+    assert_eq!(messages(&with("n = p.len;\n(p, n)")), Vec::new());
+}
+
+/// A function over a pointer to an array of two records, with `params`
+/// after it, whose body is `body`.
+fn array_of_records(params: &str, body: &str) -> Out {
+    with_memory(&format!(
+        "pub f = function (a: Ptr(Array(Node, 2)){params}) -> Ptr(Array(Node, 2)) {{\n\
+         {body}\n\
+         a\n\
+         }};\n"
+    ))
+}
+
+#[test]
+fn a_field_write_into_an_array_of_records_reads_the_cell_s_twin() {
+    let i = ", i: u64, ok: Lt(nat(i), 2)";
+    // A parameter's array is full on entry.
+    assert_eq!(
+        messages(&array_of_records(i, "mut a[i].item = 3;")),
+        Vec::new()
+    );
+    assert_eq!(
+        messages(&array_of_records(
+            "",
+            "mut a[0].item = 3;\nmut a[0].next = 4;\nmut a[1].next = 4;"
+        )),
+        Vec::new()
+    );
+    // A cell written whole is full.
+    assert_eq!(
+        messages(&array_of_records(
+            &format!("{i}, v: Node"),
+            "mut a[i] = v;\nmut a[i].item = 3;"
+        )),
+        Vec::new()
+    );
+    // A stated `.Uninit` array is full at no cell.
+    let out = array_of_records(", empty: Eq(a.deref, [.Uninit; 2])", "mut a[0].item = 3;");
+    assert_eq!(codes(&out), vec!["LUS4005"]);
+    // After a write at `i`, the cell at `j` may be that one: not decided.
+    let out = array_of_records(
+        &format!("{i}, j: u64, okj: Lt(nat(j), 2)"),
+        "mut a[i].item = 3;\nmut a[j].next = 4;",
+    );
+    assert_eq!(codes(&out), vec!["LUS4005"]);
+}
+
+// ---- a write checks its value against the target --------------------------------
+
+#[test]
+fn a_write_of_a_literal_takes_the_type_of_its_target() {
+    let with = |body: &str| {
+        with_memory(&format!(
+            "pub f = function (k: u64) -> u64 {{\n\
+             {body}\n\
+             }};\n"
+        ))
+    };
+    assert_eq!(messages(&with("x: u64 = 0;\nmut x = 1;\nx")), Vec::new());
+    assert_eq!(
+        messages(&with(
+            "r: Node = .Node(item = 0, next = 0);\nmut r.item = 5;\nr.item"
+        )),
+        Vec::new()
+    );
+    assert_eq!(
+        codes(&with("x: u64 = 0;\nmut x = .Refl;\nx")),
+        vec!["LUS2024"]
+    );
+}
+
+// ---- a `1` local in a loop that jumps out ------------------------------------
+
+/// An outer loop with the state `h: Held` and an inner loop that jumps to
+/// it, handing `h` on; `inner` is written in the inner body.
+fn jumps_with_one(inner: &str) -> Out {
+    with_memory(&format!(
+        "pub extern consume: function (h: Held) -> u64;\n\
+         pub f = function (k: u64, h: Held) -> u64 {{\n\
+         x: u64 = 0;\n\
+         loop outer (h, i: u64 = 0) {{\n\
+         .Yes(proof = ok) = i < k else {{ .No {{ consume(h) }} }};\n\
+         loop (j: u64 = 0) {{\n\
+         .Yes(proof = ok2) = j < k else {{ .No {{ outer(h, i = i + 1) }} }};\n\
+         {inner}\n\
+         self(j = j + 1)\n\
+         }}\n\
+         }}\n\
+         }};\n"
+    ))
+}
+
+#[test]
+fn a_one_local_used_in_an_inner_loop_that_jumps_out_is_used_once_a_turn() {
+    assert_eq!(messages(&jumps_with_one("")), Vec::new());
+    assert_eq!(messages(&jumps_with_one("mut x = j;")), Vec::new());
+    // Consumed on a turn that goes on, it is used twice.
+    assert_eq!(codes(&jumps_with_one("n = consume(h);")), vec!["LUS4001"]);
+}
+
+#[test]
+fn a_value_beside_what_a_block_leaves_runs_once() {
+    let with = |value: &str| {
+        with_memory(&format!(
+            "pub extern consume: function (h: Held) -> u64;\n\
+             pub f = function (k: u64, h: Held) -> u64 {{\n\
+             x: u64 = 0;\n\
+             y: u64 = {value};\n\
+             x\n\
+             }};\n"
+        ))
+    };
+    assert_eq!(messages(&with("{ mut x = 1; consume(h) }")), Vec::new());
+    assert_eq!(
+        messages(&with(
+            "match k == 0 { .Yes { mut x = 1; consume(h) } .No { consume(h) } }"
+        )),
+        Vec::new()
+    );
+    assert_eq!(codes(&with("{ mut x = 1; 0 }")), vec!["LUS4001"]);
+}
+
+// ---- a block, a `match` or a loop deeper in an expression --------------------
+
+#[test]
+fn a_match_inside_a_call_leaves_its_changes_to_the_later_arguments() {
+    let with = |check: &str| {
+        with_memory(&format!(
+            "pub extern take2: function (a: u64, b: u64) -> u64;\n\
+             pub f = function (k: u64) -> u64 {{\n\
+             x: u64 = 1;\n\
+             r = take2(a = match k == 0 {{ .Yes {{ mut x = 7; 0 }} .No {{ 1 }} }}, b = x);\n\
+             {check}\n\
+             r\n\
+             }};\n"
+        ))
+    };
+    assert_eq!(messages(&with("")), Vec::new());
+    assert_eq!(codes(&with("z: Eq(x, 1) = .Refl;")), vec!["LUS2001"]);
+}
+
+// ---- a fact about a loop state's pointee --------------------------------------
+
+#[test]
+fn a_fact_about_the_pointee_of_a_loop_state_is_a_mismatch() {
+    let out = with_memory(
+        "pub f = function (q: Ptr(u64), k: u64) -> Ptr(u64) {\n\
+         mut q.deref = 3;\n\
+         loop (i: u64 = 0, q) {\n\
+         .Yes(proof = ok) = i < k else { .No { q } };\n\
+         z: Eq(q.deref, .Init(3)) = .Refl;\n\
+         mut q.deref = 5;\n\
+         self(i = i + 1, q)\n\
+         }\n\
+         };\n",
+    );
+    assert_eq!(codes(&out), vec!["LUS2001"]);
 }

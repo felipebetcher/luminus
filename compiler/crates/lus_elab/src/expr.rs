@@ -43,6 +43,11 @@ pub fn check(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
     if let Some(term) = crate::loops::exit_leaf(ctx, expr)? {
         return Ok(term);
     }
+    if let Some((term, found)) = crate::block::bound_part_use(ctx, expr)? {
+        let origin = ctx.origin_of_expr(expr);
+        return check_against(ctx, term, &found, expected, origin);
+    }
+    ctx.note_expected(expr, expected);
     let term = check_form(ctx, expr, expected)?;
     if let Value::Sort(_, sort) = ctx.force(expected)?
         && sort != SortClass::Any
@@ -520,6 +525,9 @@ fn class_of_mark(mark: AstMark) -> Class {
 
 /// Elaborates an expression and works out its type.
 pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
+    if let Some(found) = crate::block::bound_part_use(ctx, expr)? {
+        return Ok(found);
+    }
     match ctx.expr(expr) {
         Expr::Type => sort_of_class(ctx, expr, SortClass::Any),
         Expr::Hole => {

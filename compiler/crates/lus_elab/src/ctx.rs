@@ -253,6 +253,10 @@ pub struct Local {
     pub key: bool,
     /// The cell this local is the twin of, when it is one (`lang.md` 2.10).
     pub twin_of: Option<lus_core::value::PlaceValue>,
+    /// For a parameter of the function around, the depths of `.deref` under
+    /// it whose content a fact of the parameter list states: a pointee at
+    /// any other depth is full on entry (`lang.md` 2.10).
+    pub stated: Option<Rc<[u32]>>,
     /// The environment as it was before this local. Leaving a scope puts it
     /// back, which costs one pointer copy.
     env_before: Env,
@@ -609,6 +613,12 @@ pub struct Ctx<'s> {
     /// Blocks elaborated in front of the statement that holds them, with the
     /// term and the type their use stands for.
     block_values: BTreeMap<ExprId, (Lvl, Value)>,
+    /// The parts of a statement bound in front of it, before a block deeper
+    /// in it that changes what they read: each is the local that holds it.
+    bound_parts: BTreeMap<ExprId, (Lvl, Value)>,
+    /// Blocks deeper in a statement whose type a caller waits to hear: the
+    /// type each was last checked against.
+    wanted: BTreeMap<ExprId, Option<Value>>,
     /// The blocks being elaborated whose changes leave them in a tuple
     /// beside their value, innermost last.
     tuple_frames: Vec<crate::block::TupleFrame>,
@@ -678,6 +688,8 @@ impl<'s> Ctx<'s> {
             left_out: BTreeMap::new(),
             operators: BTreeMap::new(),
             block_values: BTreeMap::new(),
+            bound_parts: BTreeMap::new(),
+            wanted: BTreeMap::new(),
             tuple_frames: Vec::new(),
             exit_frames: Vec::new(),
             opened: Vec::new(),
@@ -1060,6 +1072,7 @@ impl<'s> Ctx<'s> {
             anonymous: None,
             key: false,
             twin_of: None,
+            stated: None,
             env_before: self.env.clone(),
         });
         level
@@ -1085,6 +1098,7 @@ impl<'s> Ctx<'s> {
             anonymous: None,
             key: false,
             twin_of: None,
+            stated: None,
             env_before: self.env.clone(),
         });
         level
@@ -1109,6 +1123,7 @@ impl<'s> Ctx<'s> {
             anonymous: None,
             key: false,
             twin_of: None,
+            stated: None,
             env_before: self.env.clone(),
         });
         level
@@ -1135,6 +1150,7 @@ impl<'s> Ctx<'s> {
             anonymous: None,
             key: false,
             twin_of: None,
+            stated: None,
             env_before: self.env.clone(),
         });
         level
@@ -1154,6 +1170,7 @@ impl<'s> Ctx<'s> {
             anonymous: None,
             key: false,
             twin_of: None,
+            stated: None,
             env_before: self.env.clone(),
         });
     }
@@ -1448,6 +1465,49 @@ impl<'s> Ctx<'s> {
     /// What a block elaborated in front of its statement stands for.
     pub fn block_value(&self, expr: ExprId) -> Option<(Lvl, Value)> {
         self.block_values.get(&expr).cloned()
+    }
+
+    /// Says what local a part of a statement bound in front of it is.
+    pub fn set_bound_part(&mut self, expr: ExprId, made: Option<(Lvl, Value)>) {
+        match made {
+            Some(made) => self.bound_parts.insert(expr, made),
+            None => self.bound_parts.remove(&expr),
+        };
+    }
+
+    /// The local a part of a statement bound in front of it is.
+    pub fn bound_part(&self, expr: ExprId) -> Option<(Lvl, Value)> {
+        self.bound_parts.get(&expr).cloned()
+    }
+
+    /// Asks to hear the types these expressions are checked against, and
+    /// gives the table as it was.
+    pub fn want_types(&mut self, exprs: &[ExprId]) -> BTreeMap<ExprId, Option<Value>> {
+        let mut table = self.wanted.clone();
+        for expr in exprs {
+            table.insert(*expr, None);
+        }
+        std::mem::replace(&mut self.wanted, table)
+    }
+
+    /// Notes the type an expression is checked against, when it is asked.
+    pub fn note_expected(&mut self, expr: ExprId, expected: &Value) {
+        if let Some(slot) = self.wanted.get_mut(&expr) {
+            *slot = Some(expected.clone());
+        }
+    }
+
+    /// The types heard for these expressions, with the table put back.
+    pub fn heard_types(
+        &mut self,
+        exprs: &[ExprId],
+        before: BTreeMap<ExprId, Option<Value>>,
+    ) -> Vec<(ExprId, Value)> {
+        let table = std::mem::replace(&mut self.wanted, before);
+        exprs
+            .iter()
+            .filter_map(|expr| table.get(expr).cloned().flatten().map(|ty| (*expr, ty)))
+            .collect()
     }
 
     /// The frames of the blocks whose changes leave in a tuple.
@@ -1977,6 +2037,19 @@ impl<'s> Ctx<'s> {
     /// How many `const` the expression being elaborated stands inside.
     pub fn inside_const(&self) -> u32 {
         self.inside_const
+    }
+
+    /// Marks the local at that level as a parameter, with the depths of its
+    /// pointee whose content a fact states.
+    pub fn set_stated(&mut self, level: Lvl, depths: Rc<[u32]>) {
+        if let Some(local) = self
+            .locals
+            .iter_mut()
+            .rev()
+            .find(|local| local.level == level)
+        {
+            local.stated = Some(depths);
+        }
     }
 
     /// Marks the local at that level as a key.

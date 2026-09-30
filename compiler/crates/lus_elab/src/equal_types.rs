@@ -229,11 +229,13 @@ pub fn try_cast(
         Ok(steps) => steps,
         Err(stopped) => return Ok(stopped),
     };
+    let checkpoint = ctx.checkpoint();
     let mut made = term;
     // The mismatch the casts stand at, written down with the first equation,
     // so that one the checker cannot prove is the ordinary type mismatch again
     // with the equation as a note.
     let mut at = None;
+    let mut checkpoint = Some(checkpoint);
     for step in steps {
         let stands_at = match at {
             Some(stands_at) => stands_at,
@@ -243,7 +245,19 @@ pub fn try_cast(
             eq,
             Args::from(vec![step.ty.clone(), step.from.clone(), step.to.clone()]),
         );
-        let (proof, _) = ctx.hole_asked_by(&goal, origin, Some(AskedBy::Cast(stands_at)))?;
+        // An equation that names a cell with no twin here, such as the
+        // pointee of a `loop` state, cannot be stated over the locals in
+        // scope: there is no cast, and the mismatch stands (`lang.md` 3.4).
+        let (proof, _) = match ctx.hole_asked_by(&goal, origin, Some(AskedBy::Cast(stands_at))) {
+            Ok(made) => made,
+            Err(ElabError::Core(CoreError::BadId)) => {
+                if let Some(checkpoint) = checkpoint.take() {
+                    ctx.rewind(checkpoint);
+                }
+                return Ok(Cast::Nothing);
+            }
+            Err(error) => return Err(error),
+        };
         let ty_term = ctx.quote(&step.ty)?;
         let from_term = ctx.quote(&step.from)?;
         let to_term = ctx.quote(&step.to)?;

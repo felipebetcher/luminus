@@ -403,9 +403,10 @@ fn has_bound(ctx: &mut Ctx, number: &Value, len: &Value) -> Elab<bool> {
 /// reads, writes or lends `x[i]` stands under it. Each proof is a hole the
 /// checker decides, and an erased `Let`.
 ///
-/// An index is bound here when it is a name, a number or an operator bound
-/// in front of the statement, since only those are read the same before
-/// the statement and inside it. Any other is owed after the statement.
+/// An index that is a name, a number or an operator bound in front of the
+/// statement is read the same before the statement and inside it. Any
+/// other index runs first, bound to a hidden local in front of the
+/// statement, and the index is that local (`lang.md` 2.10 and 2.12).
 pub fn bounds_before(
     ctx: &mut Ctx,
     roots: &[ExprId],
@@ -767,6 +768,16 @@ fn runtime_read(ctx: &mut Ctx, found: &CellPath) -> Elab<(TermId, Value)> {
     let place = found.path.place(ctx)?;
     let term = ctx.add(Term::Read(place), found.origin);
     let class = crate::roles::class_here(ctx, &found.ty)?;
+    if class == lus_core::class::Class4::One
+        && matches!(found.path.steps.last(), Some(Step::Proj(..)))
+    {
+        // The record would be left with one field `.Uninit`, a content its
+        // twin has no form for (`lang.md` 2.10 "A pattern on a lend").
+        return Err(ElabError::not_built_yet(
+            ctx.loc(found.origin),
+            "a field moved out of a cell",
+        ));
+    }
     if class == lus_core::class::Class4::One {
         crate::twins::note_emptied(ctx, &found.path, &found.ty)?;
     }
@@ -873,12 +884,16 @@ fn rebind_written(
     };
     // The other fields of the record are read as they are here.
     ctx.read_of_cell(&crate::twins::place_value(&parent), origin, true)?;
-    if !record_is_full(ctx, &parent)? {
+    let what = match record_is_full(ctx, &parent)? {
+        Fullness::Full => None,
+        Fullness::Empty => Some("a write to a field of a record cell that is `.Uninit`"),
+        Fullness::Unknown => Some("a write to a field of a record cell not decided full"),
+    };
+    if let Some(what) = what {
         return Err(ElabError::of(Diagnostic::new(
             codes::CELL_NOT_FULL,
             ctx.loc(origin),
-            "a write to a field of a record cell that is `.Uninit`: write the record whole"
-                .to_string(),
+            format!("{what}: write the record whole"),
         )));
     }
     let record_ty = parent_type(ctx, &parent)?;
@@ -887,37 +902,127 @@ fn rebind_written(
     rebind_written(ctx, &parent, &record_ty, record, origin)
 }
 
+/// Whether the cell at a place, or the record cell whose field it is,
+/// still has the twin a parameter gave it on entry: one of `hidden`.
+fn as_on_entry(ctx: &Ctx, path: &PlacePath, hidden: &[Lvl]) -> bool {
+    let mut holder = path.clone();
+    loop {
+        if let Some(twin) = crate::twins::twin_now(ctx, &holder) {
+            return matches!(twin, Value::Rigid(Head::Var(level), spine)
+                if spine.is_empty() && hidden.contains(&level));
+        }
+        match holder.steps.last() {
+            Some(Step::Proj(..)) => {
+                holder.steps.pop();
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// What is known of a record cell a field write goes into.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Fullness {
+    /// Full: the other fields are there.
+    Full,
+    /// `.Uninit` for sure.
+    Empty,
+    /// Neither is decided.
+    Unknown,
+}
+
 /// Whether the record cell at a place is full, as 3.2 decides it on its
 /// twin with the facts in scope (`lang.md` 2.10): a write to one of its
-/// fields keeps the others, which have to be there. A cell with no twin in
-/// scope is a parameter's, full on entry, and a place that is itself a field
-/// is checked at the cell that holds it.
-fn record_is_full(ctx: &mut Ctx, parent: &PlacePath) -> Elab<bool> {
-    let twin = if parent.pointer().is_some() {
+/// fields keeps the others, which have to be there. A cell of an array is
+/// read off the array's twin at its index. A cell with no twin is full only
+/// as a parameter's pointee whose content no fact states. A place that is
+/// itself a field is checked at the cell that holds it.
+fn record_is_full(ctx: &mut Ctx, parent: &PlacePath) -> Elab<Fullness> {
+    let (twin, index) = if parent.pointer().is_some() {
         match crate::twins::twin_now(ctx, parent) {
             Some(twin) => (twin, None),
-            None => return Ok(true),
+            None => return full_on_entry(ctx, parent),
         }
     } else if let Some((array, index)) = parent.array() {
         match crate::twins::twin_now(ctx, &array) {
             Some(twin) => (twin, Some(index)),
-            None => return Ok(true),
+            None => return full_on_entry(ctx, &array),
         }
     } else {
-        return Ok(true);
+        return Ok(Fullness::Full);
     };
+    if let Some(index) = &index
+        && crate::twins::element_full(ctx, &twin, index)?
+    {
+        return Ok(Fullness::Full);
+    }
     let Some(names) = ContentNames::from_builtins(ctx.cx().signature().builtins()) else {
-        return Ok(false);
+        return Ok(Fullness::Unknown);
     };
     let facts = facts_in_scope(ctx)?;
     let mut locals = ctx.scope_locals();
     let (cx, levels) = ctx.core_mut();
     let mut scope = Scope::new(cx, &names, levels, &mut locals, &facts)?;
-    let found = match &twin {
+    let found = match (&twin, &index) {
         (twin, None) => full_cell(cx, &mut scope, twin)?,
         (twin, Some(index)) => full(cx, &mut scope, twin, index)?,
     };
-    Ok(found.is_some())
+    if found.is_some() {
+        return Ok(Fullness::Full);
+    }
+    let content = match (twin, index) {
+        (twin, None) => twin,
+        (twin, Some(index)) => {
+            let elem = parent_type(ctx, parent)?;
+            crate::twins::content_at(ctx, elem, twin, index)?
+        }
+    };
+    let uninit = ctx.cx().signature().builtins().uninit;
+    Ok(match ctx.force(&content)? {
+        Value::Ctor(ctor, _) if Some(ctor) == uninit => Fullness::Empty,
+        _ => Fullness::Unknown,
+    })
+}
+
+/// A cell with no twin in scope (`lang.md` 2.10): full when it is the
+/// pointee, at any depth, of a parameter, no fact states the content at
+/// that depth, and every pointer on the way still holds what it held on
+/// entry.
+fn full_on_entry(ctx: &mut Ctx, path: &PlacePath) -> Elab<Fullness> {
+    let Some(param) = ctx.locals().iter().find(|local| local.level == path.head) else {
+        return Ok(Fullness::Unknown);
+    };
+    let Some(stated) = param.stated.clone() else {
+        return Ok(Fullness::Unknown);
+    };
+    // The hidden binders the signature put after the parameter.
+    let hidden: Vec<Lvl> = ctx
+        .locals()
+        .iter()
+        .skip_while(|local| local.level != path.head)
+        .skip(1)
+        .take_while(|local| local.sym.is_none() && local.stated.is_none())
+        .filter(|local| local.twin_of.is_some())
+        .map(|local| local.level)
+        .collect();
+    let mut depth = 0u32;
+    let mut walked = PlacePath::of(path.head);
+    for step in &path.steps {
+        if let Step::Val = step {
+            depth += 1;
+            // The pointer this step goes through is the cell walked so
+            // far, or a field of it: the twin that holds it has to be the
+            // one it had on entry.
+            if depth > 1 && !as_on_entry(ctx, &walked, &hidden) {
+                return Ok(Fullness::Unknown);
+            }
+        }
+        walked = walked.with(step.clone());
+    }
+    if stated.contains(&depth) || stated.contains(&crate::twins::EVERY_DEPTH) {
+        return Ok(Fullness::Unknown);
+    }
+    Ok(Fullness::Full)
 }
 
 /// Every local whose type is an `Eq`, as its variable and that type: the

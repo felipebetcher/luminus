@@ -452,6 +452,18 @@ fn loop_term(
             written.push(sym);
         }
     }
+    // A loop that jumps to a loop outside it hands a `1` local from outside
+    // on from turn to turn until the jump uses it, so each turn has it once
+    // (`lang.md` 1.2 and 2.14).
+    let mut used = Vec::new();
+    if jumps_out(ctx, data, depth) {
+        for sym in used_ones(ctx, data, depth)? {
+            if !written.contains(&sym) {
+                written.push(sym);
+                used.push(sym);
+            }
+        }
+    }
     let carried = carried_changes(ctx, depth, &written, &first.changes)?;
     if carried.is_empty() {
         for rebind in first.changes {
@@ -484,6 +496,10 @@ fn loop_term(
     // loop it jumps to, which carries them too.
     let at = ctx.expr_loc(expr);
     for one in &carried {
+        // A local the body only uses is no change to leave behind.
+        if one.sym.is_some_and(|sym| used.contains(&sym)) {
+            continue;
+        }
         let (root, what) = match (one.sym, &one.place) {
             (Some(sym), _) => {
                 let level = ctx
@@ -543,7 +559,7 @@ fn loop_term(
 
 /// What a read after a loop inside an expression that changed what it
 /// reads says is not built.
-const LOOP_INSIDE: &str =
+pub(crate) const LOOP_INSIDE: &str =
     "a loop inside an expression that changes a local or a cell the block reads after";
 
 /// A local or a twin from outside a loop that its body changes, which the
@@ -693,6 +709,48 @@ fn written_names(ctx: &Ctx, data: &LoopData) -> Vec<Symbol> {
         todo.extend(ast.children(node));
     }
     found
+}
+
+/// The locals of class `1` from outside a loop that its body names: a
+/// state of the loop hides the local of its name, and a lambda or a
+/// function names no runtime local from outside it (`lang.md` 2.5).
+fn used_ones(ctx: &Ctx, data: &LoopData, depth: Lvl) -> Elab<Vec<Symbol>> {
+    let Some(ast) = ctx.ast() else {
+        return Ok(Vec::new());
+    };
+    let states: Vec<Symbol> = ast
+        .loop_states(data.states)
+        .iter()
+        .map(|state| state.name.sym)
+        .collect();
+    let mut named = Vec::new();
+    let mut todo = vec![NodeId::Expr(data.body)];
+    while let Some(node) = todo.pop() {
+        if let NodeId::Expr(expr) = node {
+            match ast.expr(expr) {
+                Expr::Lambda { .. } | Expr::Function(_) => continue,
+                Expr::Name(name) if !named.contains(&name.sym) && !states.contains(&name.sym) => {
+                    named.push(name.sym);
+                }
+                _ => {}
+            }
+        }
+        todo.extend(ast.children(node));
+    }
+    let mut found = Vec::new();
+    for sym in named {
+        let Some(local) = ctx.lookup_local(sym).and_then(|at| ctx.local(at)) else {
+            continue;
+        };
+        if !local.kind.binds() || local.level >= depth || local.mark == Some(Mark::Erased) {
+            continue;
+        }
+        let ty = local.ty.clone();
+        if crate::roles::class_here(ctx, &ty)? == Class4::One {
+            found.push(sym);
+        }
+    }
+    Ok(found)
 }
 
 /// Whether a change is one of the hidden states.
@@ -897,14 +955,63 @@ fn leaf_frames(ctx: &mut Ctx, expr: ExprId, callee: Option<Lvl>) -> Vec<ExitFram
 
 /// The tuple an exit leaves a loop with.
 fn exit_tuple(ctx: &mut Ctx, frame: &ExitFrame, value: TermId, origin: Origin) -> Elab<TermId> {
-    let mut terms = Vec::with_capacity(frame.carried.len() + 1);
-    terms.push(value);
+    let mut rest = Vec::with_capacity(frame.carried.len());
     for one in &frame.carried {
-        terms.push(carried_now(ctx, one, origin)?);
+        rest.push(carried_now(ctx, one, origin)?);
     }
     let ty = ctx.quote(&frame.tuple)?;
-    let range = ctx.cx_mut().store_mut().add_terms(&terms);
-    Ok(ctx.add(Term::Tuple(ty, range), origin))
+    value_first(ctx, (ty, &frame.result), value, &rest, origin)
+}
+
+/// The tuple of a value and of what a block, a branch or a loop left
+/// beside it. A value that runs is bound first to a hidden local and the
+/// tuple holds that local: a field of class `*` may be copied, and the
+/// value, which may use a `1` local, runs once (`lang.md` 1.2 and 2.7).
+pub(crate) fn value_first(
+    ctx: &mut Ctx,
+    (tuple_ty, value_ty): (TermId, &Value),
+    value: TermId,
+    rest: &[TermId],
+    origin: Origin,
+) -> Elab<TermId> {
+    if matches!(ctx.cx().store().term(value), Some(Term::Var(_))) {
+        let mut terms = Vec::with_capacity(rest.len() + 1);
+        terms.push(value);
+        terms.extend_from_slice(rest);
+        let range = ctx.cx_mut().store_mut().add_terms(&terms);
+        return Ok(ctx.add(Term::Tuple(tuple_ty, range), origin));
+    }
+    // The other fields and the type are read again under the local, which
+    // their values give by level.
+    let whole = ctx.eval(tuple_ty)?;
+    let mut values = Vec::with_capacity(rest.len());
+    for term in rest {
+        values.push(ctx.eval(*term)?);
+    }
+    let ty = ctx.quote(value_ty)?;
+    let locals = ctx.locals_len();
+    ctx.push_bound(None, crate::twins::HIDDEN, value_ty.clone(), None);
+    let made = (|| -> Elab<TermId> {
+        let mut terms = Vec::with_capacity(values.len() + 1);
+        terms.push(ctx.add(Term::Var(lus_core::ids::Ix(0)), origin));
+        for value in &values {
+            terms.push(ctx.quote(value)?);
+        }
+        let tuple_ty = ctx.quote(&whole)?;
+        let range = ctx.cx_mut().store_mut().add_terms(&terms);
+        Ok(ctx.add(Term::Tuple(tuple_ty, range), origin))
+    })();
+    ctx.truncate_locals(locals);
+    let body = made?;
+    let id = ctx.cx_mut().store_mut().add_let(LetData {
+        name: crate::twins::HIDDEN,
+        ty,
+        written: Written::None,
+        twin_of: None,
+        value,
+        body,
+    });
+    Ok(ctx.add(Term::Let(id), origin))
 }
 
 /// Whether an expression in tail position of this one leaves a loop: it
