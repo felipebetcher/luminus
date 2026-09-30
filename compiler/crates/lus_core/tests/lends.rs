@@ -2323,3 +2323,199 @@ fn a_local_type_function_cites_no_cell_it_does_not_name() {
     let body = local_recursive_type(&mut m, false);
     assert_eq!(found(&errors(m, body)), vec![]);
 }
+
+// ---- a move frees through a type's fields --------------------------------------------
+
+/// `drop_box: (a: 0 Place, q: Box(a)) -> Unit`.
+fn drop_box_fn(m: &mut Memory, boxt: lus_core::ids::TypeConId) -> GlobalId {
+    let unit_ty = unit(m);
+    let a = m.b.erased("a", m.place_ty);
+    let head = m.b.type_con(boxt);
+    let av = m.b.var(0);
+    let q_ty = m.b.app(head, &[av]);
+    let q = runtime(m, "q", q_ty);
+    let drop_ty = m.b.pi(&[a, q], unit_ty);
+    m.b.declare("drop_box", drop_ty)
+}
+
+/// `s.p.deref`, where `s` is the variable at `ix` of type `Box(a)`.
+fn box_pointee(m: &mut Memory, ix: u32) -> PlaceId {
+    let s_cell = m.b.cell(ix);
+    let field = m.b.proj_place(s_cell, 0, "p");
+    m.b.val_place(field)
+}
+
+/// `function (a: 0 Place, s: Box(a), r: Ref(u64, a)) { _ =
+/// drop_box(a, s); tail }`, `tail` under `a, s, r, _`.
+fn move_box_beside_reader(m: &mut Memory, tail: TermId) -> TermId {
+    let (boxt, _) = boxed(m);
+    move_beside_reader(m, boxt, tail)
+}
+
+/// As `move_box_beside_reader`, `s` of the type former `boxt` at `a`.
+fn move_beside_reader(m: &mut Memory, boxt: lus_core::ids::TypeConId, tail: TermId) -> TermId {
+    let drop = drop_box_fn(m, boxt);
+    let place_ty = m.place_ty;
+    let a = m.b.erased("a", place_ty);
+    let head = m.b.type_con(boxt);
+    let av = m.b.var(0);
+    let s_ty = m.b.app(head, &[av]);
+    let s = runtime(m, "s", s_ty);
+    let pointee = m.b.abstract_place(1);
+    let rty = reader(m, pointee);
+    let r = runtime(m, "r", rty);
+    let head = m.b.global(drop);
+    let alloc = var(m, 2);
+    let s_now = var(m, 1);
+    let call = at_app(m, head, &[alloc, s_now], 30);
+    let unit_ty = unit(m);
+    let body = let_in(m, "_", unit_ty, call, tail);
+    m.b.lam(&[a, s, r], body)
+}
+
+#[test]
+fn a_moved_value_frees_the_pointer_in_its_field_a_live_reader_cites() {
+    let mut m = fixture();
+    // The reader is returned after the move of `s` frees its cell.
+    let tail = var(&mut m, 1);
+    let body = move_box_beside_reader(&mut m, tail);
+    assert_eq!(found(&errors(m, body)), vec![(4012, 30)]);
+}
+
+#[test]
+fn a_moved_value_that_holds_a_pointer_passes_once_the_reader_is_dead() {
+    let mut m = fixture();
+    let tail = m.b.u64_lit(0);
+    let body = move_box_beside_reader(&mut m, tail);
+    assert_eq!(found(&errors(m, body)), vec![]);
+}
+
+/// `function (a: 0 Place, s: Box(a)) { r = ref s.p.deref; _ = drop_box(a,
+/// s); tail }`, `tail` under `a, s, r, _`.
+fn move_box_beside_local_reader(m: &mut Memory, tail: TermId) -> TermId {
+    let (boxt, _) = boxed(m);
+    let drop = drop_box_fn(m, boxt);
+    let place_ty = m.place_ty;
+    let a = m.b.erased("a", place_ty);
+    let head = m.b.type_con(boxt);
+    let av = m.b.var(0);
+    let s_ty = m.b.app(head, &[av]);
+    let s = runtime(m, "s", s_ty);
+    let head = m.b.global(drop);
+    let alloc = var(m, 2);
+    let s_now = var(m, 1);
+    let call = at_app(m, head, &[alloc, s_now], 30);
+    let unit_ty = unit(m);
+    let rest = let_in(m, "_", unit_ty, call, tail);
+    let pointee = box_pointee(m, 0);
+    let made = lend(m, LendKind::Ref, pointee, 20);
+    let pointee = box_pointee(m, 0);
+    let rty = reader(m, pointee);
+    let body = let_in(m, "r", rty, made, rest);
+    m.b.lam(&[a, s], body)
+}
+
+#[test]
+fn a_move_of_a_value_a_live_local_reader_lends_through_is_refused() {
+    let mut m = fixture();
+    let back = var(&mut m, 0);
+    let read = deref(&mut m, 1, 40);
+    let u64_ty = m.u64_ty;
+    let tail = let_in(&mut m, "y", u64_ty, read, back);
+    let body = move_box_beside_local_reader(&mut m, tail);
+    assert_eq!(found(&errors(m, body)), vec![(4012, 30)]);
+}
+
+#[test]
+fn a_move_of_a_value_a_dead_local_reader_lent_through_passes() {
+    let mut m = fixture();
+    let tail = m.b.u64_lit(0);
+    let body = move_box_beside_local_reader(&mut m, tail);
+    assert_eq!(found(&errors(m, body)), vec![]);
+}
+
+/// `Chain(a: 0 Place)` of class `1`, `End` or `Link(p: Ptr(u64, heap,
+/// whole, a), rest: Chain(a))`: a type that holds itself.
+fn chain(m: &mut Memory) -> lus_core::ids::TypeConId {
+    let place_ty = m.place_ty;
+    let a = m.b.erased("a", place_ty);
+    let chaint = m.b.declare_type_of("Chain", &[a], &[], Some(Class::One));
+    let _ = m.b.declare_ctor(chaint, "End", &[], &[]);
+    let alloc = m.b.var(0);
+    let ptr = m.ptr_of(m.u64_ty, m.heap, alloc);
+    let p = runtime(m, "p", ptr);
+    let head = m.b.type_con(chaint);
+    let av = m.b.var(1);
+    let rest_ty = m.b.app(head, &[av]);
+    let rest = runtime(m, "rest", rest_ty);
+    let _ = m.b.declare_ctor(chaint, "Link", &[p, rest], &[]);
+    chaint
+}
+
+#[test]
+fn a_moved_value_of_a_type_that_holds_itself_frees_its_pointers() {
+    let mut m = fixture();
+    let chaint = chain(&mut m);
+    let tail = var(&mut m, 1);
+    let body = move_beside_reader(&mut m, chaint, tail);
+    assert_eq!(found(&errors(m, body)), vec![(4012, 30)]);
+}
+
+#[test]
+fn a_moved_value_of_a_type_that_holds_itself_passes_once_the_reader_is_dead() {
+    let mut m = fixture();
+    let chaint = chain(&mut m);
+    let tail = m.b.u64_lit(0);
+    let body = move_beside_reader(&mut m, chaint, tail);
+    assert_eq!(found(&errors(m, body)), vec![]);
+}
+
+// ---- a branch that cannot be read ----------------------------------------------------
+
+/// `function (n: Nat, r: F(n)) { r }`, where `F(k: Nat) -> Type` is local
+/// and never unfolded: `match k { .Zero => zero .Succ(j) => F(j) }`, and
+/// `zero` is `Unit` when `readable` holds and a variable out of scope when
+/// it does not.
+fn local_type_with_branch(m: &mut Memory, readable: bool) -> TermId {
+    let (nat, zero, succ) = nat_parts(m);
+    // The body stands under n, k and F.
+    let zero_branch = if readable { unit(m) } else { var(m, 99) };
+    let itself = var(m, 1);
+    let j = var(m, 0);
+    let succ_branch = m.b.app(itself, &[j]);
+    let k = var(m, 1);
+    let sort = m.b.sort();
+    let body =
+        m.b.match_on(k, nat, sort, &[(zero, zero_branch), (succ, succ_branch)]);
+    let nat_ty = m.b.type_con(nat);
+    let k = runtime(m, "k", nat_ty);
+    let sort = m.b.sort();
+    let local = m.b.fix("F", &[k], sort, body, Unfold::Opaque);
+    let n = var(m, 0);
+    let r_ty = m.b.app(local, &[n]);
+    let r = runtime(m, "r", r_ty);
+    let nat_ty = m.b.type_con(nat);
+    let n = runtime(m, "n", nat_ty);
+    let back = var(m, 0);
+    m.b.lam(&[n, r], back)
+}
+
+fn outcome(mut m: Memory, body: TermId) -> Result<Vec<CheckError>, String> {
+    let mut levels = m.b.level_graph();
+    let mut cx = m.b.take_cx();
+    check_body(&mut cx, &mut levels, body).map_err(|error| error.to_string())
+}
+
+#[test]
+fn a_branch_of_a_stuck_type_that_cannot_be_read_is_an_error() {
+    let mut m = fixture();
+    let body = local_type_with_branch(&mut m, false);
+    assert!(outcome(m, body).is_err());
+}
+
+#[test]
+fn a_stuck_type_whose_branches_are_read_passes() {
+    let mut m = fixture();
+    let body = local_type_with_branch(&mut m, true);
+    assert_eq!(outcome(m, body).map(|errors| found(&errors)), Ok(vec![]));
+}

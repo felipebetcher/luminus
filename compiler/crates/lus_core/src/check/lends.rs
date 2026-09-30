@@ -1071,18 +1071,14 @@ impl Walk<'_> {
         for body in bodies {
             let fields = u32::try_from(self.fields_of(data, body)).unwrap_or(0);
             let env = env.extend((0..fields).map(|_| Value::var(Lvl(u32::MAX))));
+            // A branch that cannot be read is an error, not a branch that
+            // cites nothing: what it cites would be lost.
             let value = match self.cx.store().term(body) {
                 Some(Term::Place(place)) => {
                     let place = self.cx.store().place(place).ok_or(CoreError::BadId)?;
-                    match place_value(self.cx, &env, place, rec) {
-                        Ok(found) => Value::Place(Rc::new(found)),
-                        Err(_) => continue,
-                    }
+                    Value::Place(Rc::new(place_value(self.cx, &env, place, rec)?))
                 }
-                _ => match eval_at(self.cx, &env, body, rec) {
-                    Ok(value) => value,
-                    Err(_) => continue,
-                },
+                _ => eval_at(self.cx, &env, body, rec)?,
             };
             values.push(value);
         }
@@ -2164,11 +2160,10 @@ impl Walk<'_> {
             return Ok(());
         }
         match force_at(self.cx, ty.clone(), next)? {
-            Value::TypeCon(_, args) => {
-                for arg in args.iter() {
-                    self.allocations(arg, out, next)?;
-                }
-            }
+            // A value of a type former holds the runtime fields of its
+            // constructors, read under the arguments: an argument in a ghost
+            // position holds no allocation by itself (`lang.md` 2.10).
+            Value::TypeCon(id, args) => self.ctor_allocations(id, &args, out, next)?,
             Value::Array(parts) => self.allocations(&parts.0, out, next)?,
             Value::TupleTy(closure, _) => {
                 let count = self.cx.store().telescope_len(closure.telescope);
@@ -2182,6 +2177,92 @@ impl Walk<'_> {
             _ => {}
         }
         Ok(())
+    }
+
+    /// Every allocation behind a `Ptr` among the runtime fields of every
+    /// constructor of the type former `id` at `args`, the parameters as the
+    /// arguments, as `ctor_fields` reads what they cite.
+    fn ctor_allocations(
+        &mut self,
+        id: crate::ids::TypeConId,
+        args: &[Value],
+        out: &mut Vec<Lvl>,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        let Some(decl) = self.cx.signature().type_con(id).cloned() else {
+            return Err(CoreError::BadId);
+        };
+        let count = self.cx.store().telescope_len(decl.params) as usize;
+        let mut params: Vec<Value> = Vec::with_capacity(count);
+        for arg in args.iter().take(count) {
+            params.push(force_at(self.cx, arg.clone(), rec)?);
+        }
+        // A type met again with the same arguments holds what its first
+        // opening holds, and that opening frees it.
+        if self.opened_before(id, &params, rec)? {
+            return Ok(());
+        }
+        // A type that holds itself at ever new arguments would be opened
+        // without end: past a few openings, every place its arguments name
+        // may be an allocation it holds, so each is freed.
+        let times = self.opened.iter().filter(|(other, _)| *other == id).count();
+        if times >= NEW_ARGUMENTS {
+            let mut cited = Vec::new();
+            let mut seen = Vec::new();
+            for param in &params {
+                self.stuck_cites(param, &mut cited, &mut seen, rec)?;
+            }
+            for one in cited {
+                if let Root::Abstract(level) = one.cell.root
+                    && !out.contains(&level)
+                {
+                    out.push(level);
+                }
+            }
+            return Ok(());
+        }
+        let base = self.top();
+        let env = crate::value::Env::empty()
+            .extend((0..base).map(|_| Value::var(Lvl(u32::MAX))))
+            .extend(params.iter().cloned());
+        self.opened.push((id, params));
+        let mut done = Ok(());
+        for ctor in &decl.ctors {
+            let Some(fields) = self.cx.signature().ctor(*ctor).map(|decl| decl.fields) else {
+                done = Err(CoreError::BadId);
+                break;
+            };
+            let Some(body) = self
+                .cx
+                .store()
+                .telescope(fields)
+                .and_then(|list| list.first())
+                .map(|binder| binder.ty)
+            else {
+                continue;
+            };
+            let closure = crate::value::Closure {
+                env: env.clone(),
+                telescope: fields,
+                body,
+            };
+            // A field is known by nothing a pointer can name, as in a tuple.
+            let len = self.cx.store().telescope_len(fields);
+            let fresh: Vec<Value> = (0..len).map(|_| Value::var(Lvl(u32::MAX))).collect();
+            done = open_telescope(self.cx, &closure, &fresh, rec).and_then(|opened| {
+                for binder in opened {
+                    if binder.written != Written::Ghost {
+                        self.allocations(&binder.ty, out, rec)?;
+                    }
+                }
+                Ok(())
+            });
+            if done.is_err() {
+                break;
+            }
+        }
+        self.opened.pop();
+        done
     }
 
     /// A runtime read of a cell. A read of a `1` content moves it out.
