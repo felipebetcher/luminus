@@ -11,6 +11,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The trusted parts of the checker are listed.** "`extern` is the only trust boundary" is true of a program and silent about the checker. Five parts of it are believed, and a reader should not have to find that out. The equations of the machine externs are in both evaluators, the checker's and the kernel's, so they are believed as binary `Nat` is.
 
+**Memory is a library, not a part of the theory.** The checker reads off the types of the externs that a `Ptr` is used exactly once and that `free` asks for an `.Uninit` cell. It is the design of Verus, linear ghost permissions, and of ATS, views. The one fact about memory in the theory is that a record in a cell is its fields in cells (2.10).
+
 ## 1. Core theory
 
 ### 1.1 Multiplicities
@@ -29,11 +31,11 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **Marks are inferred nowhere.** The class comes from the type, so there is nothing to infer, and an owned binding with no use is the usage error at the binding.
 
-**A definition is erased or runs by the class of its result.** The result says it in one place, so an "only works erased" error in a definition that runs is reported where it stands. Rejected: the parameters deciding it, "a function with a `1` or `*` parameter is never inferred erased", when a parameter carries no mark. `0 function` says "erased" where the result is a bare `T`, as for `nth`.
+**A definition is erased or runs by the class of its result.** The result says it in one place, so an "only works erased" error in a definition that runs is reported where it stands. Rejected: the class inferred for every definition, where a function that returns a `u64` and calls a lemma at runtime turns erased without a word, then its caller, and so on up to `main`; the parameters deciding it, "a function with a `1` or `*` parameter is never inferred erased", when a parameter carries no mark. `0 function` says "erased" where the result is a bare `T`, as for `nth`.
 
 **A result of unknown class is tried in runtime mode, and three kinds of error mean "erased".** They are the errors that only erasing repairs. A definition only goes from runtime to erased, so a cycle ends.
 
-**A binding may be `0`, and a result may not.** A proof needs a ghost binding. A `0` on a result would be a second spelling of `0 function`.
+**A binding may be `0`; a result and a type inside a larger type may not.** A proof needs a ghost binding. A `0` on a result would be a second spelling of `0 function`, and `Option(0 Heap)` says nothing that `0 Option(Heap)` does not.
 
 ### 1.3 Rules
 
@@ -49,7 +51,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **Universe levels: one constraint graph, no cycle through `<`, no level polymorphism.** The oldest algorithm that works, typical ambiguity in Coq, fits in a page. Level polymorphism costs level variables in every signature of the core, for one definition at two levels that depend on each other, which no library here needs. Levels are erased, so a later change cannot reach a running program.
 
-**`X : c Type` is decided by the class of `X`, not by conversion.** The classes nest, `1 Type` holds every `*` type, and conversion is symmetric. So sorts convert by level alone.
+**`X : c Type` is decided by the class of `X`, not by conversion.** The classes nest: a copyable value can be used exactly once, so `1 Type` holds every `*` type. Conversion is symmetric. So sorts convert by level alone.
 
 ## 2. Syntax
 
@@ -71,7 +73,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 ### 2.2 Definitions
 
-**One word, `extern`, for a name with a type and no body.** The type says what exists at runtime: a `0 function` is not in the program, and a declared type has a size when the backend's table gives it one. Rejected: `axiom` beside `extern` for what only the checker sees, which the class says; `axiom` kept for types only, two words for one boundary; `def` as a third word; `0 def`, a mark on the keyword, which gives `0` a second meaning.
+**One word, `extern`, for a name with a type and no body.** The type says what exists at runtime: a `0 function` is not in the program, and a declared type has a size when the backend's table gives it one. Rejected: `axiom` beside `extern` for what only the checker sees, which the class says; a forward declaration with no definition, an assumption without the word; `axiom` kept for types only, two words for one boundary; `def` as a third word; `0 def`, a mark on the keyword, which gives `0` a second meaning.
 
 **No extern returns `Empty`; `abort` is a definition with an `unbounded` loop.** In an erased position every count is 0, so a proof could call such an extern on the shadow of a `Host`. A definition that may not end is never erased. A `match` with no branches agrees with any usage, so the owned values in scope stay where they are.
 
@@ -80,6 +82,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **No declared or top-level value of class `1`.** A top-level name is unrestricted, so it would be a fresh resource at each mention, made from nothing; declared, it is the same token from nothing, spelled `extern`. A function gives one call and one owner.
 
 **Recursion is `self` and `Self`, as in Rust; a name after `function`, `type` or `loop` is a label.** A definition that names itself, `add = function add(`, carries a name that says nothing. A label nothing mentions is an error, so the innermost thing has one spelling. Rejected: `outer = self;` to reach outward, which leans on transparency and has no place in a `type`.
+
+**A `0 function` is called in runtime code only when every runtime binder and its result have no size.** Then the call moves tokens and emits nothing, so "this is not an instruction" is checked and not a comment.
 
 **In the size check of a `0 function` every binder of a list counts, whatever its order.** A call gives every argument of a list at once. Otherwise a signature is reordered for the checker's sake.
 
@@ -137,7 +141,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **For `Self` inside another former, polarity is computed for a `type`, and a declared former is positive in its `Type` parameters only.** Coq and Agda compute polarity for nested inductives, and Agda lets a postulate declare it (`POLARITY`); a declaration here is already an assumption, and for `Ptr` it is true. `Self` in any other argument is refused: a shared handle whose content could be its own type could hold its own last share and strand its content.
 
-**Inside a constructor only the parameters of the type are names.** The name of an index could only mean a hidden field of each constructor, and the language has no hidden fields.
+**Inside a constructor only the parameters of the type are names.** The name of an index could only mean a hidden field of each constructor, and the language has no hidden fields. So a constructor of a type with an index writes its result type: with it omitted there would be nothing to put at the index.
 
 **Constructors are separated by `,`.** A constructor is an entry of a list, as in the enums of Rust and Zig. Rejected: `;`, which makes the body of a `type` read as a block.
 
@@ -221,7 +225,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A fuel found for a function is not part of its type.** A caller sees the declared parameters, and the found fuel belongs to an inner recursion. A written fuel is there to be read.
 
-**What may not end is never erased, as an expression too, and a mention counts like a call.** Each gap gives a closed proof of `Empty`: an `unbounded` loop in a binding that never runs, and `apply(spin)`.
+**What may not end is never erased, as an expression too, and a mention counts like a call.** Proofs are erased and never run, so `function bad() -> Empty` with a loop that never leaves would prove anything. Each gap gives the same closed proof of `Empty`: an `unbounded` loop in a binding that never runs, and `apply(spin)`.
 
 **A binding whose value may not end runs where it is written.** What it returns exists, and dropping an owned result would be the one silent leak in the language. `match abort(host, status = 1) { };` is one line.
 
@@ -278,6 +282,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **A piece says its offset and its allocation's length, and every `Ptr` carries its allocation's identity.** A `join` of pieces of two splits gives a content that memory does not hold, and a `1` value read out of garbage. Wholeness for free mints `.Whole` from two parts of a larger block, and `free` frees it while the rest is alive. With offsets `join` is a plain unification, and it asks for one identity, as the type of a lend names its cell, so pieces of two allocations never join. `join` is the word of Pulse, Steel, Verus and VeriFast. Rejected: `join` without offsets; the name `glue`, which has no precedent.
 
 **`split` is an instruction, and `join` and `whole` are functions that emit nothing.** `split` is an addition. `join` and `whole` return a `Ptr`, which has a size, so they cannot be `0 function`s (2.2): the backend's table lowers them to nothing, and 2.2 keeps no exception.
+
+**The externs of memory are stated once.** `split`, `join`, `whole`, `move_array`, the allocators, `alloca`, `free_libc` and `array_len` are the trust boundary of memory: the iterated separating conjunction of ATS's `array_v`.
 
 **`move_array` takes the count at runtime, and names the entry content of `src` with a ghost.** `memmove` needs the count, and `n` is erased. In a result `src.deref` is the exit content, `.Uninit`, so `Eq(dst.deref, src.deref)` would be false. Rejected: an exception to 2.3 for this one extern, which its reader could not see.
 
@@ -425,7 +431,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 ### 3.2 Decided equality
 
-**Equalities are decided by congruence closure and emit a term.** Chains of `trans`, `sym` and `cong` are the longest proofs of `vec.lus` without it, and language models do worst where every step is an explicit proof term: on the same tasks, 27% in Lean, 44% in Verus and 82% in Dafny (Bursuc et al., 2025). Verus has a solver and sits in the middle, so automation is not the whole story, but the routine steps are where it helps. The closure is decidable, complete for ground equations, and checked by the core. Rejected: a normalizer with `List` rules, a rule set that can be wrong.
+**Equalities are decided by congruence closure and emit a term.** Chains of `trans`, `sym` and `cong` are the longest proofs of `vec.lus` without it, and language models do worst where every step is an explicit proof term: on the same tasks, 27% in Lean, 44% in Verus and 82% in Dafny (Bursuc et al., 2025). Verus has a solver and sits in the middle, so automation is not the whole story, but the routine steps are where it helps. The closure is decidable, complete for ground equations, and checked by the core. Rejected: a normalizer with `List` rules, a rule set to choose, to keep confluent, and that can be wrong.
 
 **Congruence only at positions that nothing depends on.** Elsewhere `cong` needs an equality between values of two types: a second equality, its lemmas and uniqueness of identity proofs in the core, the price Lean pays. A lemma per function covers it, `nth_same`.
 
@@ -457,7 +463,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A private constructor is what keeps a resource one.** `Fd = 1 type { Fd(raw: u64) }` with a public constructor is made from any `u64`.
 
-**A `*` mark on a type with a `1` field is an error at the declaration.** At a construction site it is far from its cause.
+**A `*` mark on a type with a `1` field is an error at the declaration.** So a resource field cannot be made copyable by mistake. At a construction site the error is far from its cause.
 
 ### 4.2 Tokens and capabilities
 
@@ -535,7 +541,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 ### 4.7 Traits and instances
 
-**A trait is a record, an instance is a value of it, and the call says which.** Coq, Agda and Lean do the same and add the search, which is a function nobody wrote down, as `for` is (2.14). Without it there is no coherence rule and no orphan rule, two instances of `Ord(u64)` coexist, and nothing like `<T as Trait>::f` is needed. The price is one argument per constraint; found fields keep an instance short. Rejected: `T: Ord` for `T: Type, ord: Const Ord(T)`; instances found by a naming convention.
+**A trait is a record, an instance is a value of it, and the call says which.** Coq, Agda and Lean do the same and add the search, which is a function nobody wrote down, as `for` is (2.14). Without it there is no coherence rule and no orphan rule, two instances of `Ord(u64)` coexist, and nothing like `<T as Trait>::f` is needed. The price is one argument per constraint; found fields keep an instance short. Rejected: `T: Ord` for `T: Type, ord: Const Ord(T)`, which gives a proof parameter no name for the instance's relation, `Sorted(ord.less, items)`; instances found by a naming convention.
 
 **The instance is a key, so a call through it is direct.** A call through a field is indirect unless the optimizer sees the target. Rust promises the direct call by monomorphizing on the `impl`; here the signature does, by `Const`, and without it the instance is chosen at runtime. Rejected: a rule on the argument, "a named definition gives the callee an instance of its own", decided at the call site.
 
@@ -552,6 +558,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **`malloc` is in `memory.lus`.** `Region`, `Allocator`, `Ptr` and `malloc` depend on each other in that order.
 
 ## 5. Compilation
+
+**Erasure is sound by two known arguments, and both rest on the externs.** A function over an erased argument is constant in it, the non-interference theorem of Theocharis and Brady, which covers rules 1 to 4 of 1.3. Rule 5 is the singleton elimination of Coq's extraction: the one constructor that fits is the only value there can be, so the `match` has nothing to look at, and with none the code is unreachable. Both need the erased context to be consistent, so the types of the externs have to be true of the machine, all together (2.2).
 
 **A function value is a code address; a call through a key is direct.** The C trade: what you read is what runs, and the optimizer removes an indirection it can see. A key promises it where the writer asks (2.15, 4.7). Rejected: placement rules in the style of Futhark, more language than the gain is worth.
 
@@ -579,7 +587,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A tail call inside a recursion cycle is a jump.** The stack grows without bound only through recursion, and the cycles are known from `self`, labels and forward declarations. No keyword and no new error.
 
-**An owned parameter that is returned is updated in place.** `mut x = f(x)` is free for a record of any size, and a `Mut` parameter is the same passing with no return. Ownership gives the exclusivity that `inout` needs in Swift and Hylo.
+**An owned parameter that is returned is updated in place.** `mut x = f(x)` is free for a record of any size, and a `Mut` parameter is the same passing with no return. Cogent threads linear values the same way, copied them, and measured about twice the CPU load of C for it. Ownership gives the exclusivity that `inout` needs in Swift and Hylo.
 
 **A lend is one word.** The address, as for an owned value of more than two words that comes back; nothing for a token. A local that is lent gets an address, as in C.
 
