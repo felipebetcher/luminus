@@ -52,6 +52,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::check::typing::field_type_at;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, close_body, eval_at, force_at};
 use crate::ids::{Class, CtorId, GlobalId, Lvl, TypeConId};
@@ -1179,9 +1180,11 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// A value stuck on a variable, a global with no body, or a definition
     /// that does not unfold.
     fn stuck(&mut self, head: Head, spine: &Spine, rec: u32) -> Result<Sym, CoreError> {
-        // A projection or a `match` that does not reduce is `1`.
+        // A projection to a field whose type is a marked sort has the class
+        // that sort says; any other one, and a `match` that does not
+        // reduce, is `1`.
         if spine.iter().any(|elim| !matches!(elim, Elim::App(_))) {
-            return Ok(self.taken(Class4::One));
+            return self.projection(head, spine, rec);
         }
         match head {
             Head::Var(level) => {
@@ -1211,6 +1214,61 @@ impl<'a, 'f> Walk<'a, 'f> {
                 _ => Ok(self.taken(Class4::One)),
             },
         }
+    }
+
+    /// A value stuck under a projection (rule 2 of `lang.md` 1.3). The
+    /// type of the head is followed through each step of the spine: where
+    /// it ends in a marked sort, the type counts as the class that sort
+    /// says, as a type variable does, so `A.State` with `State: tracked
+    /// Type` a field of `A` counts as `tracked`. A field of bare `Type`, a
+    /// step whose type is not read and a `match` are `1`.
+    fn projection(&mut self, head: Head, spine: &Spine, rec: u32) -> Result<Sym, CoreError> {
+        // The sort of a field says what the class counts as, and not what
+        // it is.
+        if self.known {
+            return Ok(Sym::zero());
+        }
+        let ty = match &head {
+            Head::Var(level) => self.type_of(*level),
+            Head::Global(id) => {
+                let decl = self.cx.signature().global(*id).ok_or(CoreError::BadId)?;
+                Some(eval_at(self.cx, &Env::empty(), decl.ty, rec)?)
+            }
+            _ => None,
+        };
+        let Some(mut ty) = ty else {
+            return Ok(self.taken(Class4::One));
+        };
+        for (at, elim) in spine.iter().enumerate() {
+            ty = match elim {
+                Elim::App(args) => match force_at(self.cx, ty, rec)? {
+                    Value::Pi(closure, _) => close_body(self.cx, &closure, args, rec)?,
+                    _ => return Ok(self.taken(Class4::One)),
+                },
+                Elim::Proj(field, _) => {
+                    let before = spine.get(..at).unwrap_or_default().to_vec();
+                    let base = Value::Rigid(head.clone(), before);
+                    match field_type_at(self.cx, &base, &ty, *field, rec) {
+                        Ok((_, found)) => found,
+                        // The base is no record the core reads a field of.
+                        Err(CoreError::Malformed) => return Ok(self.taken(Class4::One)),
+                        Err(other) => return Err(other),
+                    }
+                }
+                Elim::Match(..) => return Ok(self.taken(Class4::One)),
+            };
+        }
+        let ended = force_at(self.cx, ty, rec)?;
+        if matches!(ended, Value::Flex(..)) {
+            self.taint();
+        }
+        Ok(match ended {
+            Value::Sort(_, SortClass::Zero) => Sym::zero(),
+            Value::Sort(_, SortClass::One) => Sym::constant(Class4::One),
+            Value::Sort(_, SortClass::Many) => Sym::constant(Class4::Many),
+            Value::Sort(_, SortClass::Tracked) => Sym::constant(Class4::Tracked),
+            _ => self.taken(Class4::One),
+        })
     }
 
     /// A parameter of the former being computed. Its sort may already say

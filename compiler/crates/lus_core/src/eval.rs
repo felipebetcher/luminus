@@ -1208,11 +1208,15 @@ pub fn code_given(cx: &Cx, id: GlobalId, args: &[Value], depth: u32) -> Result<C
 /// type under fresh variables: a binder in the program whose type is a
 /// function type that runs, or holds one (`lang.md` 2.5). A key is closed at
 /// every call already (`lang.md` 2.15), so it is not read. A global whose
-/// type is no function type has none.
+/// type is no function type has none, and neither has one whose type is of
+/// class `0`: a type former, an erased function and a tracked one hold
+/// every binder out of the program (`lang.md` 1.2), and a function value
+/// held so is closed.
 fn code_binders(cx: &Cx, id: GlobalId, depth: u32) -> Result<Vec<bool>, CoreError> {
     let decl = cx.signature.global(id).ok_or(CoreError::BadId)?;
     let ty = eval_at(cx, &Env::empty(), decl.ty, depth)?;
-    let Value::Pi(closure, _) = force_at(cx, ty, depth)? else {
+    let forced = force_at(cx, ty, depth)?;
+    let Value::Pi(closure, _) = &forced else {
         return Ok(Vec::new());
     };
     let binders = cx
@@ -1220,10 +1224,14 @@ fn code_binders(cx: &Cx, id: GlobalId, depth: u32) -> Result<Vec<bool>, CoreErro
         .telescope(closure.telescope)
         .ok_or(CoreError::BadId)?
         .to_vec();
+    let class = crate::class::class_of(cx, crate::class::Locals::closed(), &forced)?;
+    if class == crate::class::Class4::Zero {
+        return Ok(vec![false; binders.len()]);
+    }
     let vars: Vec<Value> = (0..binders.len())
         .map(|at| Value::var(Lvl(count(at))))
         .collect();
-    let opened = open_telescope(cx, &closure, &vars, depth)?;
+    let opened = open_telescope(cx, closure, &vars, depth)?;
     let mut types: Vec<Value> = Vec::with_capacity(opened.len());
     let mut found = Vec::with_capacity(opened.len());
     for (binder, open) in binders.iter().zip(opened) {
