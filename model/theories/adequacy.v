@@ -93,8 +93,47 @@ Proof.
   intros Hwp.
   assert (adequate NotStuck (start e) empty_memory (λ v _, φ v)) as Had.
   { apply (noprol_adequacy_no_time' (memΣ A)). intros Hn tid.
-    iApply (Hwp (memΣ A) (memG_of A (memΣ A) Hn) eq_refl tid). by rewrite /heap. }
+    iApply (Hwp (memΣ A) (memG_of A (memΣ A) Hn) eq_refl tid).
+    by rewrite /heap. }
   intros threads σ Hsteps. split.
   - intros e' He'. by eapply (adequate_not_stuck _ _ _ _ Had).
   - intros v rest ->. by eapply (adequate_result _ _ _ _ Had).
+Qed.
+
+(** * What is stuck *)
+
+(** Two of the steps the machine does not have, as lemmas: in a memory
+    with no cell, a load is stuck and a free is stuck. [safe] says that no
+    thread of a proved program is ever such a thread. *)
+Lemma load_no_cell_stuck (l : loc) 𝓥 :
+  stuck (Λ := nopro_lang) (!#l at 𝓥)%E empty_memory.
+Proof.
+  split; [done|]. apply prim_base_irreducible.
+  - intros κ e' σ' efs Hstep. inversion Hstep as
+      [????? BaseStep|????????????? ExprStep PStep]; simplify_eq.
+    + inversion BaseStep.
+    + inversion ExprStep; simplify_eq. inversion PStep as
+        [| |𝑚 ???? READ| | | | |]; simplify_eq.
+      destruct READ as [_ IN _]. by rewrite /elem_of /message_ElemOf in IN.
+  - apply ectxi_language_sub_redexes_are_values. intros Ki [e' ?] Hfill.
+    apply/fmap_is_Some. inversion Hfill as [Hfill']; subst; clear Hfill.
+    destruct Ki, e'=>//=; naive_solver.
+Qed.
+
+Lemma free_no_cell_stuck (l : loc) (n : Z) 𝓥 :
+  stuck (Λ := nopro_lang) (Free #n #l at 𝓥)%E empty_memory.
+Proof.
+  split; [done|]. apply prim_base_irreducible.
+  - intros κ e' σ' efs Hstep. inversion Hstep as
+      [????? BaseStep|????????????? ExprStep PStep]; simplify_eq.
+    + inversion BaseStep.
+    + inversion ExprStep; simplify_eq.
+      inversion PStep as [|????? DEALLOC| | | | | |]; simplify_eq.
+      destruct DEALLOC as [𝑚s ?? [LEN DMES _ _] _].
+      destruct 𝑚s as [|𝑚 𝑚s]; [simpl in LEN; lia|].
+      destruct (DMES O 𝑚 eq_refl) as (_ & _ & _ & _ & t' & [m Hm]).
+      done.
+  - apply ectxi_language_sub_redexes_are_values. intros Ki [e' ?] Hfill.
+    apply/fmap_is_Some. inversion Hfill as [Hfill']; subst; clear Hfill.
+    destruct Ki, e'=>//=; naive_solver.
 Qed.
