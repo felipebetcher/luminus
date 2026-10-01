@@ -400,5 +400,5 @@ End types.
 Global Arguments type : clear implicits.
 Global Arguments content {_} _.
 Global Arguments Uninit {_ _}.
-Global Arguments Init {_ _} _.
+Global Arguments Init {_ _} & _.
 Global Typeclasses Opaque access alloc heap.

@@ -36,6 +36,30 @@ Definition share_full : shareUR := Some (1%Qp, Some (Excl ())).
 Definition share (q : Qp) (b : bool) : shareUR :=
   Some (q, if b then Some (Excl ()) else None).
 
+(** A copy of [n] cells from [src] to [dst], lowest first: each is a load
+    and a store. *)
+Definition copy : val :=
+  rec: "copy" ["dst"; "src"; "n"] :=
+    if: "n" ≤ #0 then #☠
+    else "dst" <- !"src";;
+         "copy" ["dst" +ₗ #1; "src" +ₗ #1; "n" - #1].
+
+(** The allocator of a program. It may refuse: it picks any integer, and
+    zero is the refusal, which gives the word of zero. *)
+Definition alloc_cells : val :=
+  λ: ["n"], if: NdInt = #0 then #0 else new ["n"].
+
+(** The allocator asked for another length. It may refuse, and then the
+    block stays. Else it makes a new block, copies the cells that are kept,
+    and frees the old block. *)
+Definition resize : val :=
+  λ: ["at"; "old"; "new"; "keep"],
+    if: NdInt = #0 then #0
+    else let: "to" := new ["new"] in
+         copy ["to"; "at"; "keep"];;
+         delete ["old"; "at"];;
+         "to".
+
 Section cells.
   Context `{!memG Σ}.
   Local Abbreviation vProp := (vProp Σ).
@@ -216,39 +240,28 @@ Section cells.
     iApply (IH with "Hs"); [done|]. iIntros "Hs". iApply "Post". iFrame.
   Qed.
 
-  (** [n] cells copied from [src] to [dst], lowest first: each is a load
-      and a store. *)
-  Fixpoint copy_cells (dst src : loc) n : expr :=
-    match n with
-    | O => #☠
-    | S n => #dst <- !#src ;; copy_cells (dst >> 1) (src >> 1) n
-    end.
-
-  Lemma copy_cells_closed dst src n : Closed [] (copy_cells dst src n).
-  Proof.
-    revert dst src. induction n as [|n IH]; intros dst src; simpl.
-    - solve_closed.
-    - specialize (IH (dst >> 1) (src >> 1)). solve_closed.
-  Qed.
-
-  Lemma copy_cells_spec tid E dst src q ws ws' :
+  (** A copy of [n] cells asks any part of the source and the whole
+      destination. *)
+  Lemma copy_spec tid E dst src q ws ws' :
     ↑histN ⊆ E → length ws = length ws' →
-    cells src q ws -∗ cells dst 1 ws' -∗
-    WP copy_cells dst src (length ws) @ tid; E
-      {{ _, cells src q ws ∗ cells dst 1 ws }}.
+    {{{ cells src q ws ∗ cells dst 1 ws' }}}
+      copy [ #dst; #src; #(length ws) ] @ tid; E
+    {{{ RET #☠; cells src q ws ∗ cells dst 1 ws }}}.
   Proof.
     intros ?. revert dst src ws'.
-    induction ws as [|w ws IH]; intros dst src [|w' ws'] ?; simplify_eq/=.
-    { iIntros "$ $". by wp_value_head. }
-    iIntros "Hs Hd".
+    induction ws as [|w ws IH]; intros dst src [|w' ws'] ? Φ; simplify_eq/=.
+    { iIntros "H Post". wp_rec. wp_op. rewrite bool_decide_true; [|done].
+      wp_if. by iApply "Post". }
+    iIntros "[Hs Hd] Post". wp_rec. wp_op.
+    rewrite bool_decide_false; [|lia]. wp_if.
     iDestruct (cells_cons with "Hs") as "[Hs Hss]".
     iDestruct (cells_cons with "Hd") as "[Hd Hds]".
-    pose proof (copy_cells_closed (dst >> 1) (src >> 1) (length ws)).
     wp_bind (!_)%E. iApply (load_spec with "Hs"); [done|]. iIntros "!> Hs".
     wp_bind (_ <- _)%E. iApply (store_spec with "Hd"); [done|].
-    iIntros "!> Hd". wp_seq.
-    iApply (wp_wand with "[Hss Hds]"); [by iApply (IH with "Hss Hds")|].
-    iIntros (_) "[Hss Hds]". rewrite 2!cells_cons. iFrame.
+    iIntros "!> Hd". wp_seq. do 3 wp_op.
+    replace (S (length ws) - 1) with (Z.of_nat (length ws)) by lia.
+    iApply (IH with "[$Hss $Hds]"); [done|]. iIntros "!> [Hss Hds]".
+    iApply "Post". rewrite 2!cells_cons. iFrame.
   Qed.
 
   (** * The right to free *)
@@ -376,6 +389,22 @@ Section cells.
     iDestruct (block_whole with "Hb") as "Hf". rewrite cells_own.
     wp_apply (wp_delete with "[$Hl Hf]"); [done..| |by iApply "Post"].
     iDestruct "Hf" as "[$|%Hn]". iRight. iPureIntro. lia.
+  Qed.
+
+  (** The allocator gives the word of zero and nothing else, or a new
+      block. *)
+  Lemma alloc_cells_spec tid E n :
+    ↑histN ⊆ E →
+    {{{ True }}}
+      alloc_cells [ #n ] @ tid; E
+    {{{ w, RET w;
+        ⌜w = #0⌝ ∨ ∃ l, ⌜w = #l⌝ ∗ cells l 1 (replicate n #☠) ∗ block l n 1 }}}.
+  Proof.
+    iIntros (? Φ) "_ Post". wp_lam. wp_nd_int z. wp_op.
+    case_bool_decide; wp_if.
+    - iApply "Post". by iLeft.
+    - wp_apply (new_spec with "[//]"); [done|]. iIntros (l) "H".
+      iApply "Post". iRight. iExists l. by iFrame.
   Qed.
 End cells.
 

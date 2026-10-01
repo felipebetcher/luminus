@@ -9,3 +9,6 @@
 theories/ground.v
 theories/machine.v
 theories/types.v
+theories/access.v
+theories/instructions.v
+theories/heap.v
