@@ -18,21 +18,11 @@ the low-level side wins. A proof feature is welcome only if it erases to zero.
 
 ## Repository
 
-`README.md` is the map. In short:
-
-- `docs/lang.md` is the language reference. It is the source of truth, and it
-  states rules only.
-- `docs/rationale.md` is why each rule is what it is, under the same section
-  numbers as `lang.md`.
-- `docs/compiler.md` is what the compiler is: decisions, pipeline, checker,
-  backend.
-- `docs/scratchpad/<round>/` is the working notes of one round of work,
-  created with the round and deleted when it closes; git is the archive.
-  `docs/scratchpad/compiler/` is the round that builds the compiler: the
-  protocol for the agents, the milestones and the briefs.
-- `std/` is the standard library and `examples/` holds whole programs, all in
-  `.lus`.
-- `compiler/` is the compiler, a Cargo workspace.
+`README.md` is the map. `docs/lang.md` is the source of truth and states rules
+only. `docs/rationale.md` says why, under the same section numbers.
+`docs/compiler.md` says what the compiler is. `docs/scratchpad/<round>/` holds
+the notes of one round of work and is deleted when the round closes; git is
+the archive.
 
 ## Rules
 
@@ -48,11 +38,21 @@ the low-level side wins. A proof feature is welcome only if it erases to zero.
   today. `std/` and `examples/` are evidence, never the whole argument.
   Reason from every use the language will have, in every scenario, before
   reading a count off the library.
-- Write in English, in plain short sentences, like `lang.md`.
+- `lus_kernel` checks again what `lus_core` checked, and is worth that only
+  while the two are written apart. Fix the kernel from `lang.md`, not from
+  the pass of `lus_core` it mirrors.
+- Write in English, in plain short sentences. Write only what the code cannot
+  show.
 - Commits follow Conventional Commits: `docs(lang): ...`, `feat(std): ...`.
 - The code, its comments, its tests and fixtures, and every commit message
   never mention the plan: no `docs/scratchpad`, `compiler.md`, milestone,
   package, wave, round, review, orchestrator or agent. A comment says why in
   terms of the language and the code, and cites `lang.md` by section when a
-  rule of the language is the reason. Only the files under `docs/scratchpad/`
-  name those things.
+  rule of the language is the reason.
+
+## Working here
+
+- Decide what you can yourself; ask only what you cannot.
+- Delegate only to this repo's agents, `opus` and `sonnet`; each carries its
+  model and effort.
+- `compiler/check.sh` runs format, lints and every test.

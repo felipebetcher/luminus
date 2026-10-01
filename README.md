@@ -12,7 +12,7 @@ are erased before codegen. The target writer is a language model.
 | `docs/lang.md` | the language reference: the rules, the grammar, the errors. The source of truth |
 | `docs/rationale.md` | why each rule is what it is, under the same section numbers |
 | `docs/compiler.md` | what the compiler is: decisions, pipeline, checker, backend |
-| `docs/scratchpad/` | the working notes of a round of work, one folder per round, deleted when the round closes. `compiler/` is the round that builds the compiler |
+| `docs/scratchpad/` | the working notes of a round of work, one folder per round, deleted when the round closes |
 | `std/` | the standard library in `.lus`: `prelude` and `machine`, always in scope, then `memory`, `effects`, `ord`, `vec` and `chain`, a linked stack |
 | `examples/` | whole programs: `hello.lus`, and `binary_search.lus` next to the C program it is measured against |
 | `compiler/` | the compiler `lus`, a Cargo workspace; its tests in `compiler/tests/` |
