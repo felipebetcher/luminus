@@ -58,6 +58,10 @@ b0(v0: ptr, v1: i64):
     fence acquire
     v35 = threadcreate v0, worker, v0
     threadjoin v35
+    v36 = address v0
+    v37 = offset v0, v36
+    v38 = expose v37
+    v39 = fromexposed v38
     callsymbol take(Node{v2, v3})
     switch v16 { yes => b1, no => b2 }
 b1():
@@ -308,7 +312,7 @@ fn every_op_gives_the_instructions_the_text_names() {
     let function = program.functions.first().expect("there is a function");
     let entry = function.blocks.first().expect("there is an entry block");
     // Every instruction is here, the last a `callsymbol` of a struct.
-    assert_eq!(entry.insts.len(), 35);
+    assert_eq!(entry.insts.len(), 39);
     let last = entry.insts.last().expect("the block is not empty");
     assert!(matches!(
         last.op,

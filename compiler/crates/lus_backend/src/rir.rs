@@ -562,6 +562,31 @@ pub enum Op {
         /// The order.
         order: Order,
     },
+    /// The number of an address, an `i64`. It exposes nothing: it is no way
+    /// back to the address (`lang.md` 2.10).
+    Address {
+        /// The address.
+        of: ValueId,
+    },
+    /// The address `by` bytes from `base`, in the allocation of `base`. The
+    /// sum wraps, and nothing says the address is inside a cell.
+    Offset {
+        /// The address it starts from.
+        base: ValueId,
+        /// How many bytes further, an `i64`.
+        by: ValueId,
+    },
+    /// The number of an address, exposed: a number may be turned back into
+    /// this address from here on (`lang.md` 2.10).
+    Expose {
+        /// The address.
+        of: ValueId,
+    },
+    /// The address a number is, which an `Expose` gave.
+    FromExposed {
+        /// The number, an `i64`.
+        number: ValueId,
+    },
     /// Makes a thread that runs `entry` on `arg`: `pthread_create` of C
     /// (`lang.md` 4.2 and 5). `entry` takes one address and gives nothing
     /// back. The handle of the thread, one word, is written at `handle`
@@ -1057,6 +1082,8 @@ impl Program {
             Op::Load { ty, .. } => one(*ty),
             Op::Store { .. } => Some(Vec::new()),
             Op::AtomicLoad { .. } | Op::AtomicAdd { .. } | Op::AtomicSub { .. } => one(Ty::I64),
+            Op::Address { .. } | Op::Expose { .. } => one(Ty::I64),
+            Op::Offset { .. } | Op::FromExposed { .. } => one(Ty::Ptr),
             Op::AtomicStore { .. } | Op::Fence { .. } | Op::ThreadJoin { .. } => Some(Vec::new()),
             Op::ThreadCreate { entry, .. } => self.function(*entry).and(one(Ty::I64)),
             Op::AtomicExchange { dec, .. } => Some(vec![Ty::I64, Ty::Variant(*dec)]),

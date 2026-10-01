@@ -40,7 +40,7 @@ use crate::llvm::ty::{
     variant_def, variant_kind,
 };
 use crate::llvm::variant::{fields_of, make_operands, slots_of};
-use crate::llvm::{EmitError, EmitOptions};
+use crate::llvm::{Dialect, EmitError, EmitOptions};
 use crate::rir::build::is_name;
 use crate::rir::verify::{Dominators, successors};
 use crate::rir::{
@@ -68,11 +68,13 @@ pub struct Collected {
 pub fn function_text(
     program: &Program,
     layouts: &Layouts,
-    options: EmitOptions,
+    (options, dialect): (EmitOptions, Dialect),
     function: &Function,
     collected: &mut Collected,
 ) -> Result<String, EmitError> {
-    Func::new(program, layouts, options, function, collected)?.run()
+    let mut func = Func::new(program, layouts, options, function, collected)?;
+    func.dialect = dialect;
+    func.run()
 }
 
 /// The calling convention of a function: one recursion cycle shares one, and
@@ -219,6 +221,8 @@ struct Func<'a> {
     program: &'a Program,
     layouts: &'a Layouts,
     options: EmitOptions,
+    /// What the LLVM that reads the text has.
+    dialect: Dialect,
     function: &'a Function,
     /// The type of every value the function defines.
     types: BTreeMap<u32, Ty>,
@@ -333,6 +337,7 @@ impl<'a> Func<'a> {
             program,
             layouts,
             options,
+            dialect: Dialect::default(),
             function,
             types,
             constants,
@@ -683,6 +688,42 @@ impl<'a> Func<'a> {
             Op::Fence { order } => {
                 self.no_result(inst, "fence")?;
                 let _ = writeln!(out, "  fence {}", order_text(*order));
+                Ok(())
+            }
+            Op::Address { of } => {
+                let result = self.one_result(inst)?;
+                self.wants(*of, Ty::Ptr, "address")?;
+                let of = self.operand(*of)?;
+                // The same number either way; `ptrtoaddr` says that nothing
+                // is exposed, where LLVM has it.
+                let cast = match self.dialect.ptrtoaddr {
+                    true => "ptrtoaddr",
+                    false => "ptrtoint",
+                };
+                let _ = writeln!(out, "  %v{result} = {cast} ptr {of} to i64");
+                Ok(())
+            }
+            Op::Offset { base, by } => {
+                let result = self.one_result(inst)?;
+                self.wants(*base, Ty::Ptr, "offset")?;
+                self.wants(*by, Ty::I64, "offset")?;
+                let base = self.operand(*base)?;
+                let by = self.operand(*by)?;
+                let _ = writeln!(out, "  %v{result} = getelementptr i8, ptr {base}, i64 {by}");
+                Ok(())
+            }
+            Op::Expose { of } => {
+                let result = self.one_result(inst)?;
+                self.wants(*of, Ty::Ptr, "expose")?;
+                let of = self.operand(*of)?;
+                let _ = writeln!(out, "  %v{result} = ptrtoint ptr {of} to i64");
+                Ok(())
+            }
+            Op::FromExposed { number } => {
+                let result = self.one_result(inst)?;
+                self.wants(*number, Ty::I64, "fromexposed")?;
+                let number = self.operand(*number)?;
+                let _ = writeln!(out, "  %v{result} = inttoptr i64 {number} to ptr");
                 Ok(())
             }
             Op::ThreadCreate { handle, entry, arg } => {

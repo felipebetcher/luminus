@@ -28,6 +28,9 @@
 //! | `atomicexchange` | a `ptr` and two `i64`; any order when the value is the one expected, an order of a read when it is not; the same variant as `less` |
 //! | `atomicadd`, `atomicsub` | a `ptr` and an `i64`; any order |
 //! | `fence` | any order but `relaxed` |
+//! | `address`, `expose` | a `ptr` |
+//! | `offset` | a `ptr` base, an `i64` |
+//! | `fromexposed` | an `i64` |
 //! | `threadcreate` | two `ptr`; a function the program has, with no `cycle`, that takes one `ptr` and gives nothing back |
 //! | `threadjoin` | an `i64` |
 //! | `slot` | a layout the program has |
@@ -1469,6 +1472,16 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
             if !order.of_a_fence() {
                 report(errors, at, RirErrorKind::OrderNotAdmitted(*order));
             }
+        }
+        Op::Address { of } | Op::Expose { of } => {
+            body.read(*of, address, site, errors);
+        }
+        Op::Offset { base, by } => {
+            body.read(*base, address, site, errors);
+            body.read(*by, int, site, errors);
+        }
+        Op::FromExposed { number } => {
+            body.read(*number, int, site, errors);
         }
         Op::ThreadCreate { handle, entry, arg } => {
             body.read(*handle, address, site, errors);

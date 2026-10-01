@@ -35,6 +35,25 @@ pub struct EmitOptions {
     pub facts: bool,
 }
 
+/// What the LLVM that reads the text has beyond the oldest one this compiler
+/// writes for. Nothing is assumed of an LLVM whose version is not known.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Dialect {
+    /// `ptrtoaddr`, the number of an address that exposes nothing: LLVM 22
+    /// and later. Without it the number is `ptrtoint`, the same number
+    /// (`lang.md` 5).
+    pub ptrtoaddr: bool,
+}
+
+impl Dialect {
+    /// What LLVM of this major version has.
+    pub fn of_llvm(major: u32) -> Dialect {
+        Dialect {
+            ptrtoaddr: major >= 22,
+        }
+    }
+}
+
 /// Why a program has no LLVM IR.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum EmitError {
@@ -53,8 +72,20 @@ impl std::fmt::Display for EmitError {
     }
 }
 
-/// The LLVM IR of a whole program, as text, for one target.
+/// The LLVM IR of a whole program, as text, for one target, as the oldest
+/// LLVM this compiler writes for reads it.
 pub fn emit(program: &Program, target: Target, options: EmitOptions) -> Result<String, EmitError> {
+    emit_for(program, target, options, Dialect::default())
+}
+
+/// The LLVM IR of a whole program, as text, for one target and for the LLVM
+/// that has what `dialect` says.
+pub fn emit_for(
+    program: &Program,
+    target: Target,
+    options: EmitOptions,
+    dialect: Dialect,
+) -> Result<String, EmitError> {
     let layouts = Layouts::new(program, target).map_err(EmitError::Layout)?;
     let mut collected = Collected::default();
     let mut bodies = String::new();
@@ -70,7 +101,7 @@ pub fn emit(program: &Program, target: Target, options: EmitOptions) -> Result<S
         bodies.push_str(&function_text(
             program,
             &layouts,
-            options,
+            (options, dialect),
             function,
             &mut collected,
         )?);

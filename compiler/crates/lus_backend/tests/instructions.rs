@@ -1,7 +1,8 @@
 //! The instructions of the library that the backend has in its table
 //! (`lang.md` 5), on core terms made by hand with `lus_core::testing`: the
-//! atomic instructions of `atomic.lus` (`lang.md` 4.10), and `spawn` and
-//! `join` of `threads.lus` (`lang.md` 4.2).
+//! atomic instructions of `atomic.lus` (`lang.md` 4.10), `spawn` and `join`
+//! of `threads.lus` (`lang.md` 4.2), and the numbers of addresses of
+//! `memory.lus` (`lang.md` 2.10).
 //!
 //! The programs are written in the core with no library under them. `u64`,
 //! `Ref`, a token, a fact and `Dec` are declared here, and each extern of the
@@ -23,7 +24,7 @@ use std::time::Duration;
 
 use lus_backend::driver::{BuildJob, Clang, OptLevel, run as run_built};
 use lus_backend::layout::Target;
-use lus_backend::llvm::{EmitOptions, emit};
+use lus_backend::llvm::{Dialect, EmitOptions, emit, emit_for};
 use lus_backend::lower::{Entries, lower_entries};
 use lus_backend::rir::interp::{InterpError, Steps, Strict, run_with};
 use lus_backend::rir::parse::parse_program;
@@ -215,14 +216,21 @@ impl Hand {
 
     /// The same, of binders a test wrote one by one.
     fn declare_of(&mut self, qualified: &str, binders: &[Binder], result: TermId) -> GlobalId {
-        let ty = self.b.pi(binders, result);
-        let name = qualified.rsplit('.').next().unwrap_or(qualified);
-        let id = self.b.declare(name, ty);
-        self.names.insert(id, qualified.to_string());
+        let id = self.function_of(qualified, binders, result);
         self.b
             .signature
             .set_action(id)
             .expect("the global is declared");
+        id
+    }
+
+    /// Declares an extern of the library that takes and gives no token: a
+    /// function of its arguments, whose call is a term.
+    fn function_of(&mut self, qualified: &str, binders: &[Binder], result: TermId) -> GlobalId {
+        let ty = self.b.pi(binders, result);
+        let name = qualified.rsplit('.').next().unwrap_or(qualified);
+        let id = self.b.declare(name, ty);
+        self.names.insert(id, qualified.to_string());
         id
     }
 
@@ -1759,4 +1767,370 @@ fn the_interpreter_refuses_a_second_join_of_one_thread() {
     let program = parse_program(JOINED_TWICE).expect("the program reads");
     let found = run_with(&program, target(), Steps::DEFAULT, Strict::Yes);
     assert_eq!(found, Err(InterpError::NoThread { handle: 1 }));
+}
+
+// ---- the numbers of addresses -------------------------------------------------------------
+
+/// The functions of `memory.lus` that go between an address and its number
+/// (`lang.md` 2.10), `eq_ref`, and the two operators of `machine.lus` the
+/// tests compute a number with.
+struct Numbers {
+    address: GlobalId,
+    with_address: GlobalId,
+    expose: GlobalId,
+    /// `(number: u64, same, exposed, access)`.
+    exposed: TermId,
+    from_exposed: GlobalId,
+    /// `(back: Ref(u64), is)`, what `from_exposed` gives at `u64`.
+    back: TermId,
+    eq_ref: GlobalId,
+    add: GlobalId,
+    sub: GlobalId,
+    /// `(sum: u64, eq)`, what both give.
+    sum: TermId,
+}
+
+impl Numbers {
+    fn new(hand: &mut Hand) -> Numbers {
+        use Is::{Erased, Token, Word};
+        // `T: Type`, then `name: Ref(T)`.
+        let with_cell = |hand: &mut Hand, name: &str, erased: bool| {
+            let sort = hand.b.sort();
+            let param = hand.b.written(Written::None, "T", sort);
+            let under = hand.b.var(0);
+            let at = hand.ref_of(under);
+            let written = if erased {
+                Written::Ghost
+            } else {
+                Written::None
+            };
+            vec![param, hand.b.written(written, name, at)]
+        };
+        // pub extern address: function (T: Type, at: Ref(T)) -> u64;
+        let binders = with_cell(hand, "at", false);
+        let word = hand.word;
+        let address = hand.function_of("memory.address", &binders, word);
+
+        // pub extern with_address: function (T: Type, at: Ref(T), a: u64,
+        //     not_null: Not(Eq(nat(a), 0))) -> (to: Ref(T), same: Eq(address(to), a));
+        let mut binders = with_cell(hand, "at", false);
+        binders.push(hand.binder("a", Word));
+        binders.push(hand.binder("not_null", Erased));
+        // Under `T`, `at`, `a` and `not_null`.
+        let under = hand.b.var(3);
+        let to = hand.ref_of(under);
+        let to = hand.b.written(Written::None, "to", to);
+        let same = hand.binder("same", Erased);
+        let result = hand.b.tuple_ty(&[to, same]);
+        let with_address = hand.function_of("memory.with_address", &binders, result);
+        let cell = hand.ref_of(hand.word);
+
+        // pub extern expose: function (T: Type, at: Ref(T), content: Content(T),
+        //     part: Part, access: Access(at, content, part))
+        //     -> (number: u64, same: Eq(number, address(at)), exposed: Exposed(at), access);
+        let mut binders = with_cell(hand, "at", false);
+        binders.push(hand.binder("content", Erased));
+        binders.push(hand.binder("part", Erased));
+        binders.push(hand.binder("access", Token));
+        let exposed = hand.tuple_ty(&[
+            ("number", Word),
+            ("same", Erased),
+            ("exposed", Erased),
+            ("access", Token),
+        ]);
+        let expose = hand.declare_of("memory.expose", &binders, exposed);
+
+        // pub extern from_exposed: function (T: Type, a: u64, at: 0 Ref(T),
+        //     exposed: Exposed(at), same: Eq(nat(a), nat(address(at))))
+        //     -> (back: Ref(T), is: Eq(back, at));
+        let sort = hand.b.sort();
+        let mut binders = vec![hand.b.written(Written::None, "T", sort)];
+        binders.push(hand.binder("a", Word));
+        let under = hand.b.var(1);
+        let at = hand.ref_of(under);
+        binders.push(hand.b.written(Written::Ghost, "at", at));
+        binders.push(hand.binder("exposed", Erased));
+        binders.push(hand.binder("same", Erased));
+        // Under `T`, `a`, `at`, `exposed` and `same`.
+        let under = hand.b.var(4);
+        let back = hand.ref_of(under);
+        let back = hand.b.written(Written::None, "back", back);
+        let is = hand.binder("is", Erased);
+        let result = hand.b.tuple_ty(&[back, is]);
+        let from_exposed = hand.function_of("memory.from_exposed", &binders, result);
+        let back = hand.tuple_ty(&[("back", Is::Of(cell)), ("is", Erased)]);
+
+        // eq_ref: function (T: Type, a: Ref(T), b: Ref(T))
+        //     -> Dec(Eq(address(a), address(b)));
+        let mut binders = with_cell(hand, "a", false);
+        let under = hand.b.var(1);
+        let other = hand.ref_of(under);
+        binders.push(hand.b.written(Written::None, "b", other));
+        let dec = hand.dec_ty();
+        let eq_ref = hand.function_of("memory.eq_ref", &binders, dec);
+
+        // `a + b` and `a - b` of `machine.lus`, which the checker knows by
+        // name.
+        let sum = hand.tuple_ty(&[("sum", Word), ("eq", Erased)]);
+        let operands = hand.binders(&[("a", Word), ("b", Word), ("fits", Erased)]);
+        let add = hand.function_of("machine.add_u64", &operands, sum);
+        let sub = hand.function_of("machine.sub_u64", &operands, sum);
+        let builtins = hand.b.signature.builtins_mut();
+        builtins.add_u64 = Some(add);
+        builtins.sub_u64 = Some(sub);
+        Numbers {
+            address,
+            with_address,
+            expose,
+            exposed,
+            from_exposed,
+            back,
+            eq_ref,
+            add,
+            sub,
+            sum,
+        }
+    }
+}
+
+impl Hand {
+    /// `name = address(u64, at)`, of the address in scope under `at`.
+    fn number_of(&mut self, numbers: &Numbers, body: &mut Body, name: &str, at: &str) {
+        let args = [self.word, self.v(body, at)];
+        let call = self.call(numbers.address, &args);
+        self.bind(body, name, self.word, call);
+    }
+
+    /// `name = with_address(u64, at, a).to`, of the address and the number
+    /// in scope under those names.
+    fn at_number(&mut self, numbers: &Numbers, body: &mut Body, name: &str, at: &str, a: &str) {
+        let args = [self.word, self.v(body, at), self.v(body, a), self.erased()];
+        let call = self.call(numbers.with_address, &args);
+        let to = self.b.proj(call, 0, "to");
+        let cell = self.ref_of(self.word);
+        self.bind(body, name, cell, to);
+    }
+
+    /// `name = atomic.load(at, .Sequential).got`, of the address in scope
+    /// under `at`.
+    fn load_from(&mut self, atomic: &Atomic, body: &mut Body, name: &str, at: &str) {
+        let at = self.v(body, at);
+        let args = self.atomic_args(body, &[at], &["Sequential"], &[10, 11, 13], 14);
+        let call = self.call(atomic.load, &args);
+        let read = format!("{name}_read");
+        self.bind(body, &read, atomic.loaded, call);
+        let got = self.field(body, &read, 0);
+        self.bind(body, name, self.word, got);
+    }
+
+    /// The roots of the tests of the numbers of addresses.
+    fn number_roots(&mut self) -> Vec<GlobalId> {
+        let atomic = Atomic::new(self);
+        let numbers = Numbers::new(self);
+        let one = self.b.u64_lit(1);
+        // tagged = function (at: Ref(u64), held: Token) -> (tag: u64, got: u64) {
+        //     n = address(at);
+        //     marked = with_address(at, n + 1).to;    // a tag in the low bit
+        //     m = address(marked);
+        //     clean = with_address(marked, m - 1).to; // and taken out again
+        //     (tag = m - n, got = atomic.load(clean).got)
+        // }
+        let mut body = Body::default();
+        self.param(&mut body, "at", Is::Cell);
+        self.param(&mut body, "held", Is::Token);
+        self.number_of(&numbers, &mut body, "n", "at");
+        let args = [self.v(&body, "n"), one, self.erased()];
+        let call = self.call(numbers.add, &args);
+        self.bind(&mut body, "up", numbers.sum, call);
+        let sum = self.field(&body, "up", 0);
+        self.bind(&mut body, "odd", self.word, sum);
+        self.at_number(&numbers, &mut body, "marked", "at", "odd");
+        self.number_of(&numbers, &mut body, "m", "marked");
+        let args = [self.v(&body, "m"), one, self.erased()];
+        let call = self.call(numbers.sub, &args);
+        self.bind(&mut body, "down", numbers.sum, call);
+        let difference = self.field(&body, "down", 0);
+        self.bind(&mut body, "even", self.word, difference);
+        self.at_number(&numbers, &mut body, "clean", "marked", "even");
+        self.load_from(&atomic, &mut body, "got", "clean");
+        let args = [self.v(&body, "m"), self.v(&body, "n"), self.erased()];
+        let call = self.call(numbers.sub, &args);
+        self.bind(&mut body, "apart", numbers.sum, call);
+        let result = self.tuple_ty(&[("tag", Is::Word), ("got", Is::Word)]);
+        let values = [self.field(&body, "apart", 0), self.v(&body, "got")];
+        let value = self.b.tuple(result, &values);
+        let tagged = self.define("tagged", body, result, value);
+
+        // there = function (at: Ref(u64), held: Token) -> u64 {
+        //     seen = expose(at);
+        //     back = from_exposed(seen.number, at).back;
+        //     atomic.load(back).got
+        // }
+        let mut body = Body::default();
+        self.param(&mut body, "at", Is::Cell);
+        self.param(&mut body, "held", Is::Token);
+        let args = [
+            self.word,
+            self.v(&body, "at"),
+            self.erased(),
+            self.erased(),
+            self.v(&body, "held"),
+        ];
+        let call = self.call(numbers.expose, &args);
+        self.bind(&mut body, "seen", numbers.exposed, call);
+        let args = [
+            self.word,
+            self.field(&body, "seen", 0),
+            self.v(&body, "at"),
+            self.erased(),
+            self.erased(),
+        ];
+        let call = self.call(numbers.from_exposed, &args);
+        self.bind(&mut body, "found", numbers.back, call);
+        let cell = self.ref_of(self.word);
+        let back = self.field(&body, "found", 0);
+        self.bind(&mut body, "back", cell, back);
+        self.load_from(&atomic, &mut body, "got", "back");
+        let got = self.v(&body, "got");
+        let there = self.define("there", body, self.word, got);
+
+        // same = function (a: Ref(u64), b: Ref(u64)) -> u64 {
+        //     match eq_ref(a, b) { .Yes { 1 } .No { 0 } }
+        // }
+        let mut body = Body::default();
+        self.param(&mut body, "a", Is::Cell);
+        self.param(&mut body, "b", Is::Cell);
+        let args = [self.word, self.v(&body, "a"), self.v(&body, "b")];
+        let test = self.call(numbers.eq_ref, &args);
+        let none = self.b.u64_lit(0);
+        let (dec, yes, no, motive) = (self.dec, self.yes, self.no, self.word);
+        let value = self
+            .b
+            .match_on(test, dec, motive, &[(yes, one), (no, none)]);
+        let same = self.define("same", body, self.word, value);
+        vec![tagged, there, same]
+    }
+}
+
+/// `start` for the roots of the numbers of addresses: a cell that holds 40
+/// is read through an address that went through a tag, 1 and 40, and
+/// through one that went through its exposed number, 40; it is at its own
+/// address, 1, and not at another cell's, 0. The status is the sum, 82.
+const NUMBERS_START: &str = "symbol exit(int)
+
+function start() -> () {
+b0():
+    v0 = slot i64
+    v1 = slot i64
+    v2 = const 40
+    store v0, v2
+    v3, v4 = call hand_dtagged(v0)
+    v5 = call hand_dthere(v0)
+    v6 = call hand_dsame(v0, v0)
+    v7 = call hand_dsame(v0, v1)
+    v8 = add v3, v4
+    v9 = add v8, v5
+    v10 = add v9, v6
+    v11 = add v10, v7
+    callsymbol exit(v11)
+    unreachable
+}
+";
+
+/// The program of the numbers of addresses, with its `start`.
+fn numbers_program() -> Program {
+    let mut hand = Hand::new();
+    let roots = hand.number_roots();
+    let program = hand.lower(&roots);
+    with_start(&program, NUMBERS_START)
+}
+
+#[test]
+fn a_tag_in_the_low_bit_of_an_address_is_put_and_taken_out_interpreted_and_built() {
+    with_big_stack(|| {
+        let program = numbers_program();
+        assert_eq!(ran_both_ways(&program, "numbers"), "exit 82\n");
+    });
+}
+
+#[test]
+fn the_number_of_an_address_exposes_nothing_and_with_address_is_an_offset() {
+    with_big_stack(|| {
+        let program = numbers_program();
+        let tagged = function(&program, "tagged");
+        let at = tagged.params()[0].0;
+        let ops = ops_of(tagged);
+        // `n = address(at)`.
+        assert_eq!(ops[0], Op::Address { of: at });
+        let moves: Vec<&Op> = ops
+            .iter()
+            .filter(|op| matches!(op, Op::Offset { .. }))
+            .collect();
+        // `with_address` moves the address it is given, so what it gives is
+        // of the same allocation.
+        let [Op::Offset { base, .. }, Op::Offset { base: marked, .. }] = moves.as_slice() else {
+            panic!("{ops:?}");
+        };
+        assert_eq!(*base, at);
+        assert_ne!(*marked, at);
+        assert!(
+            !ops.iter()
+                .any(|op| matches!(op, Op::Expose { .. } | Op::FromExposed { .. })),
+            "{ops:?}"
+        );
+        // `expose` and `from_exposed` are the only two that go through a
+        // number: the erased address is not passed.
+        let there = function(&program, "there");
+        let at = there.params()[0].0;
+        let ops = ops_of(there);
+        let [
+            Op::Expose { of },
+            Op::FromExposed { number },
+            Op::AtomicLoad { from, .. },
+        ] = ops.as_slice()
+        else {
+            panic!("{ops:?}");
+        };
+        assert_eq!(*of, at);
+        assert_ne!(number, from);
+        // `==` on two addresses is one comparison.
+        let same = function(&program, "same");
+        let ops = ops_of(same);
+        assert!(
+            matches!(ops.first(), Some(Op::Equal { a, b, .. }) if a != b),
+            "{ops:?}"
+        );
+    });
+}
+
+#[test]
+fn address_is_ptrtoaddr_where_llvm_has_it_and_ptrtoint_where_it_has_not() {
+    with_big_stack(|| {
+        let program = numbers_program();
+        let tagged = |module: &str| llvm_lines(module, "hand_dtagged");
+        // The oldest LLVM this compiler writes for has no `ptrtoaddr`.
+        let module = llvm(&program, target());
+        let lines = tagged(&module);
+        assert_eq!(lines[1], "%v1 = ptrtoint ptr %v0 to i64");
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("= getelementptr i8, ptr %v0, i64 ")),
+            "{lines:?}"
+        );
+        let there = llvm_lines(&module, "hand_dthere");
+        assert_eq!(there[1], "%v1 = ptrtoint ptr %v0 to i64");
+        assert_eq!(there[2], "%v2 = inttoptr i64 %v1 to ptr");
+        // LLVM 22 has it, and only `address` is written with it: `expose`
+        // is the cast that exposes.
+        assert_eq!(Dialect::of_llvm(21), Dialect::default());
+        let newer = Dialect::of_llvm(22);
+        let module = match emit_for(&program, target(), EmitOptions { facts: true }, newer) {
+            Ok(module) => module,
+            Err(error) => panic!("the program has no LLVM IR: {error:?}"),
+        };
+        assert_eq!(tagged(&module)[1], "%v1 = ptrtoaddr ptr %v0 to i64");
+        let there = llvm_lines(&module, "hand_dthere");
+        assert_eq!(there[1], "%v1 = ptrtoint ptr %v0 to i64");
+    });
 }

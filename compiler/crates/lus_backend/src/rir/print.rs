@@ -391,6 +391,18 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
         Op::Fence { order } => {
             let _ = write!(out, "fence {}", order.text());
         }
+        Op::Address { of } => {
+            let _ = write!(out, "address {}", value_text(*of));
+        }
+        Op::Offset { base, by } => {
+            let _ = write!(out, "offset {}, {}", value_text(*base), value_text(*by));
+        }
+        Op::Expose { of } => {
+            let _ = write!(out, "expose {}", value_text(*of));
+        }
+        Op::FromExposed { number } => {
+            let _ = write!(out, "fromexposed {}", value_text(*number));
+        }
         Op::ThreadCreate { handle, entry, arg } => {
             let name = program
                 .function(*entry)

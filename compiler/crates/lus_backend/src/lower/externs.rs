@@ -87,6 +87,14 @@
 //! one word and `compare_exchange` the word that was there and the tag of
 //! its `Dec`.
 //!
+//! **The number of an address** (`lang.md` 2.10 and 5). `address` is the
+//! number of an address, which exposes nothing. `with_address` is the
+//! address of the same allocation at another number: the address it is
+//! given, moved by the difference of the two numbers in bytes. `expose` is
+//! the number, exposed, and `from_exposed` the address of a number: the
+//! erased address, its `Exposed` and the proofs are not passed. `eq_ref`
+//! compares the numbers of two addresses.
+//!
 //! **Threads** (`lang.md` 4.2 and 5). `spawn` and `join` of `threads.lus`
 //! are lowered per state and result, over `pthread_create` and
 //! `pthread_join`. A thread has one block from `malloc`: the word of its
@@ -209,6 +217,17 @@ pub enum Row {
     AtomicFetchSub,
     /// `fence(order, ..)` of `atomic.lus`: `Fence`.
     AtomicFence,
+    /// `address(T, at)` of `memory.lus`: `Address`.
+    Address,
+    /// `with_address(T, at, a, _)` of `memory.lus`: `Offset` by the
+    /// difference of `a` and the number of `at`.
+    WithAddress,
+    /// `expose(T, at, ..)` of `memory.lus`: `Expose`.
+    Expose,
+    /// `from_exposed(T, a, ..)` of `memory.lus`: `FromExposed`.
+    FromExposed,
+    /// `eq_ref(T, a, b)` of `memory.lus`: `Equal` on two addresses.
+    EqRef,
     /// `spawn(S, R, state, run)` of `threads.lus`: a block from `malloc`
     /// and `ThreadCreate`.
     ThreadSpawn,
@@ -219,7 +238,7 @@ pub enum Row {
 
 impl Row {
     /// Every row, in order.
-    pub const ALL: [Row; 38] = [
+    pub const ALL: [Row; 43] = [
         Row::LtU64,
         Row::EqU64,
         Row::AddU64,
@@ -256,6 +275,11 @@ impl Row {
         Row::AtomicFetchAdd,
         Row::AtomicFetchSub,
         Row::AtomicFence,
+        Row::Address,
+        Row::WithAddress,
+        Row::Expose,
+        Row::FromExposed,
+        Row::EqRef,
         Row::ThreadSpawn,
         Row::ThreadJoin,
     ];
@@ -299,6 +323,11 @@ impl Row {
             Row::AtomicFetchAdd => "atomic.fetch_add",
             Row::AtomicFetchSub => "atomic.fetch_sub",
             Row::AtomicFence => "atomic.fence",
+            Row::Address => "memory.address",
+            Row::WithAddress => "memory.with_address",
+            Row::Expose => "memory.expose",
+            Row::FromExposed => "memory.from_exposed",
+            Row::EqRef => "memory.eq_ref",
             Row::ThreadSpawn => "threads.spawn",
             Row::ThreadJoin => "threads.join",
         }
@@ -331,8 +360,10 @@ impl Row {
             Row::Split => 7,
             Row::Join | Row::MoveOutAt | Row::SetAt => 8,
             Row::MoveArray | Row::ReadAt | Row::WriteAt => 9,
-            Row::ThreadJoin => 2,
-            Row::ThreadSpawn => 4,
+            Row::ThreadJoin | Row::Address => 2,
+            Row::EqRef => 3,
+            Row::ThreadSpawn | Row::WithAddress => 4,
+            Row::Expose | Row::FromExposed => 5,
             Row::AtomicFence => 8,
             Row::AtomicLoad => 14,
             Row::AtomicStore => 18,
@@ -342,8 +373,9 @@ impl Row {
     }
 
     /// True for a row of the library the signature holds: the reads, the
-    /// writes, the addresses of cells, the atomic instructions and the
-    /// threads are of the library where an address is a `Ref`, and `split`, `join` and `whole`
+    /// writes, the addresses of cells and their numbers, the atomic
+    /// instructions and the threads are of the library where an address is
+    /// a `Ref`, and `split`, `join` and `whole`
     /// of the other.
     pub fn in_library(self, refs: bool) -> bool {
         match self {
@@ -363,6 +395,11 @@ impl Row {
             | Row::AtomicFetchAdd
             | Row::AtomicFetchSub
             | Row::AtomicFence
+            | Row::Address
+            | Row::WithAddress
+            | Row::Expose
+            | Row::FromExposed
+            | Row::EqRef
             | Row::ThreadSpawn
             | Row::ThreadJoin => refs,
             Row::Split | Row::Join | Row::Whole => !refs,
@@ -739,6 +776,15 @@ impl Externs {
             },
             Row::AtomicFence => Kind::Fence {
                 order: ask.order(0, Order::of_a_fence)?,
+            },
+            Row::Address => Kind::Address { at: 1 },
+            Row::WithAddress => Kind::WithAddress { at: 1, number: 2 },
+            Row::Expose => Kind::Expose { at: 1 },
+            Row::FromExposed => Kind::FromExposed { number: 1 },
+            Row::EqRef => Kind::Equal {
+                a: 1,
+                b: 2,
+                dec: ask.decision()?,
             },
             Row::ThreadSpawn => Kind::Spawn(self.plan_spawn(ask)?),
             Row::ThreadJoin => {
@@ -1675,6 +1721,20 @@ enum Kind {
     Fence {
         order: Order,
     },
+    Address {
+        at: usize,
+    },
+    /// The address in `at`, at the number in `number`.
+    WithAddress {
+        at: usize,
+        number: usize,
+    },
+    Expose {
+        at: usize,
+    },
+    FromExposed {
+        number: usize,
+    },
     Spawn(Spawn),
     /// `join`: the argument that is the handle, the head of the block when
     /// the result has a size, and where each leaf of the result sits.
@@ -1967,6 +2027,30 @@ impl Plan {
                 })?)
             }
             Kind::Fence { order } => value(out.op(Op::Fence { order: *order })?),
+            Kind::Address { at: from } => {
+                let of = out.one(*from)?;
+                value(out.op(Op::Address { of })?)
+            }
+            Kind::WithAddress { at: from, number } => {
+                let (base, number) = (out.one(*from)?, out.one(*number)?);
+                // The difference wraps where the new number is below the old
+                // one, and so does the sum that undoes it.
+                let old = out.value(Op::Address { of: base })?;
+                let by = out.value(Op::Sub {
+                    a: number,
+                    b: old,
+                    no_wrap: false,
+                })?;
+                value(out.op(Op::Offset { base, by })?)
+            }
+            Kind::Expose { at: from } => {
+                let of = out.one(*from)?;
+                value(out.op(Op::Expose { of })?)
+            }
+            Kind::FromExposed { number } => {
+                let number = out.one(*number)?;
+                value(out.op(Op::FromExposed { number })?)
+            }
             Kind::Spawn(spawn) => out.spawn(at, spawn)?,
             Kind::Join {
                 thread,

@@ -29,6 +29,10 @@
 //! interpreter that meets one has found a program the checker should have
 //! refused.
 //!
+//! An address is its number, so `address` and `expose` give the word of
+//! the address, and `fromexposed` the address of a word: which numbers were
+//! exposed is not kept.
+//!
 //! A thread runs to its end where it is made: `threadcreate` writes the
 //! handle, calls the entry on the stack of the thread that made it, and gives
 //! 0 once it returned. That is one of the schedules the machine may choose,
@@ -1311,6 +1315,12 @@ impl<'a> Machine<'a> {
                 Value::I64(found)
             }
             Op::Fence { .. } => return self.results(base, inst, Vec::new()),
+            Op::Address { of } | Op::Expose { of } => Value::I64(self.address(base, *of)?),
+            Op::Offset { base: from, by } => Value::Ptr(
+                self.address(base, *from)?
+                    .wrapping_add(self.word(base, *by)?),
+            ),
+            Op::FromExposed { number } => Value::Ptr(self.word(base, *number)?),
             Op::ThreadCreate { handle, entry, arg } => {
                 let at = self.address(base, *handle)?;
                 let arg = self.get(base, *arg)?.clone();

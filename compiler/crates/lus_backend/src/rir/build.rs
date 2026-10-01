@@ -734,6 +734,10 @@ impl FunctionBuilder<'_> {
             | Op::AtomicAdd { .. }
             | Op::AtomicSub { .. }
             | Op::Fence { .. }
+            | Op::Address { .. }
+            | Op::Offset { .. }
+            | Op::Expose { .. }
+            | Op::FromExposed { .. }
             | Op::ThreadJoin { .. } => Ok(()),
             Op::ThreadCreate { entry, .. } => self.check_func(*entry),
             Op::AtomicExchange { dec, .. } => self.check_variant(*dec),

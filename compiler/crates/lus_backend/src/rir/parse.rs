@@ -70,6 +70,10 @@
 //!                                                     it is not
 //!            | ("atomicadd" | "atomicsub") order VALUE "," VALUE
 //!            | "fence" order
+//!            | "address" VALUE                        the number of an address
+//!            | "offset" VALUE "," VALUE               an address and bytes
+//!            | "expose" VALUE                         the number, exposed
+//!            | "fromexposed" VALUE                    the address of a number
 //!            | "threadcreate" VALUE "," NAME "," VALUE   where the handle goes, the
 //!                                                     function the thread runs,
 //!                                                     and what it runs it on
@@ -818,6 +822,13 @@ enum RawOp {
         order: Order,
     },
     Fence(Order),
+    Address(Tagged),
+    Offset {
+        base: Tagged,
+        by: Tagged,
+    },
+    Expose(Tagged),
+    FromExposed(Tagged),
     ThreadCreate {
         handle: Tagged,
         entry: Named,
@@ -1472,6 +1483,17 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         "atomicadd" => read_atomic_arith(line, false),
         "atomicsub" => read_atomic_arith(line, true),
         "fence" => Ok(RawOp::Fence(read_order(line)?)),
+        "address" => Ok(RawOp::Address(line.tagged('v', "a value")?)),
+        "offset" => {
+            let base = line.tagged('v', "a value")?;
+            line.punct(",")?;
+            Ok(RawOp::Offset {
+                base,
+                by: line.tagged('v', "a value")?,
+            })
+        }
+        "expose" => Ok(RawOp::Expose(line.tagged('v', "a value")?)),
+        "fromexposed" => Ok(RawOp::FromExposed(line.tagged('v', "a value")?)),
         "threadcreate" => {
             let handle = line.tagged('v', "a value")?;
             line.punct(",")?;
@@ -2482,6 +2504,19 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
             }
         }
         RawOp::Fence(order) => Op::Fence { order: *order },
+        RawOp::Address(of) => Op::Address {
+            of: body.value(*of, errors)?,
+        },
+        RawOp::Offset { base, by } => Op::Offset {
+            base: body.value(*base, errors)?,
+            by: body.value(*by, errors)?,
+        },
+        RawOp::Expose(of) => Op::Expose {
+            of: body.value(*of, errors)?,
+        },
+        RawOp::FromExposed(number) => Op::FromExposed {
+            number: body.value(*number, errors)?,
+        },
         RawOp::ThreadCreate { handle, entry, arg } => Op::ThreadCreate {
             handle: body.value(*handle, errors)?,
             entry: find(&body.names.functions, entry, "function", errors)?,

@@ -1141,6 +1141,45 @@ fn an_atomic_instruction_is_on_an_address_and_machine_words() {
     );
 }
 
+#[test]
+fn the_number_of_an_address_is_a_word_and_an_offset_is_in_bytes() {
+    let wrong = |value: u32, want: Ty, got: Ty| {
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongType {
+                value: ValueId::new(value),
+                want: Want::Is(want),
+                got,
+            },
+        )
+    };
+    clean(&around(
+        "    v2 = address v1\n    v3 = offset v1, v2\n    v4 = expose v3\n    v5 = fromexposed v4\n",
+    ));
+    assert_eq!(
+        one_around("    v2 = address v0\n"),
+        wrong(0, Ty::Ptr, Ty::I64)
+    );
+    assert_eq!(
+        one_around("    v2 = expose v0\n"),
+        wrong(0, Ty::Ptr, Ty::I64)
+    );
+    assert_eq!(
+        one_around("    v2 = offset v0, v0\n"),
+        wrong(0, Ty::Ptr, Ty::I64)
+    );
+    assert_eq!(
+        one_around("    v2 = offset v1, v1\n"),
+        wrong(1, Ty::I64, Ty::Ptr)
+    );
+    assert_eq!(
+        one_around("    v2 = fromexposed v1\n"),
+        wrong(1, Ty::I64, Ty::Ptr)
+    );
+}
+
 /// A function of these instructions, with the functions a thread may and
 /// may not run.
 fn threads(insts: &str) -> String {
