@@ -272,9 +272,10 @@ codes! {
     /// A `const` whose evaluation passed the step limit of the checker.
     CONST_EVALUATION_CUT_SHORT = 9005, "the evaluation of a `const` was cut short";
     /// A goal on the content of an array that split on more undecided
-    /// equalities of indices than the checker takes, or a request for a
-    /// token whose address is stuck on more scrutinees than it takes.
-    CONTENT_SPLIT_TOO_OFTEN = 9006, "a goal or a request split more than eight times";
+    /// equalities of indices than the checker takes, a request for a token
+    /// whose address is stuck on more scrutinees than it takes, or a
+    /// request nested in more builds than it makes.
+    CONTENT_SPLIT_TOO_OFTEN = 9006, "a goal or a request taken apart or built more than eight times";
 }
 
 /// The numbers of the codes the language no longer has. Each keeps its row

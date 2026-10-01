@@ -1,0 +1,3 @@
+learn : tracked function (x: u64, token: Token) -> (token'1: Token, fact: Eq(u64, x, one))
+roles learn(x named, token found)
+learn = function (x: u64, token: Token) { { known(x): (token'1: Token, same: Eq(u64, x, one)) = known(token, x); (known(x).token, known(x).same); }; }

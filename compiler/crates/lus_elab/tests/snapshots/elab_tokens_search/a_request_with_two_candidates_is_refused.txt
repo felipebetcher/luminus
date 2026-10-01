@@ -1,0 +1,8 @@
+error[LUS4020]: several tokens answer a request: `first`, `second` are each a `tokens.Token`: write `token = ...` to say which one `token` takes
+ --> main.lus:4:5
+  |
+4 |     take();
+  |     ^^^^^^
+  = binder: token
+  = request: tokens.Token
+  = candidates: first, second

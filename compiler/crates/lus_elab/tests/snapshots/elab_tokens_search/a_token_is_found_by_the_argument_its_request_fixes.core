@@ -1,0 +1,3 @@
+claims : tracked function (a: Stake(Zero), b: Stake(Succ(Zero))) -> Unit
+roles claims(a found, b found)
+claims = function (a: Stake(Zero), b: Stake(Succ(Zero))) { { _: Unit = claim(Succ(Zero), b); { _'1: Unit = claim(Zero, a); Unit; }; }; }

@@ -46,6 +46,11 @@ pub enum ElabError {
     /// The definition mentions something that was not checked, so this one is
     /// not checked either and gives no error (`lang.md` section 8).
     NotChecked(NotCheckedBecause),
+    /// A request for a token that a field of a token in scope answers once
+    /// that token is taken apart (`lang.md` 4.6). The statement it stands in
+    /// is elaborated again under the pattern that opens the token; where no
+    /// statement stands around it, it is the error it carries.
+    Open(Box<crate::tokens::Opening>),
 }
 
 /// A cast of `lang.md` 3.4 whose equation did not hold: the mismatch the value
@@ -152,6 +157,7 @@ impl Ctx<'_> {
             ElabError::CastFailed(failure) => Some(self.cast_failed(failure)),
             ElabError::Core(error) => Some(core_error(error, at)),
             ElabError::NotChecked(_) => None,
+            ElabError::Open(opening) => Some(opening.otherwise.clone()),
         }
     }
 

@@ -64,7 +64,11 @@ pub fn check_block(
         kept.kind = StaleKind::Block(expr);
         ctx.note_stale(kept);
     }
+    // The requests for a token that this block makes are its own: the ones
+    // that wait around it belong to the statement that holds it.
+    let floor = ctx.set_request_floor(ctx.requests_len());
     let made = statements(ctx, expr, &list, tail, expected);
+    ctx.set_request_floor(floor);
     let left = ctx.take_rebinds(0);
     ctx.take_stale(StaleKind::Statement);
     ctx.take_stale(StaleKind::Block(expr));
@@ -1388,11 +1392,12 @@ pub fn infer_block(
     Ok((term, ty))
 }
 
-/// The statements of a block, in order. Each one is a hoist point: the
-/// operators under it are bound in front of it and of everything that follows
-/// it, so the point wraps the statement and the rest together.
+/// The statements of a block, in order.
 ///
-/// The tail is a hoist point of its own, after the last statement.
+/// A request of the first statement may need a token in scope taken apart
+/// (`lang.md` 4.6). That is a pattern binding in front of the statement, so
+/// the statement is elaborated again under it, from the scope as it stood
+/// before the first attempt.
 fn statements(
     ctx: &mut Ctx,
     block: ExprId,
@@ -1400,6 +1405,40 @@ fn statements(
     tail: Option<ExprId>,
     expected: &Value,
 ) -> Elab<TermId> {
+    if !crate::tokens::holds_any(ctx) {
+        return statements_in_scope(ctx, block, stmts, tail, expected);
+    }
+    let checkpoint = ctx.checkpoint();
+    let changes = ctx.changes_mark();
+    match statements_in_scope(ctx, block, stmts, tail, expected) {
+        Err(ElabError::Open(opening)) => {
+            ctx.rewind(checkpoint);
+            ctx.changes_back(changes);
+            crate::tokens::open(ctx, &opening, expected, &mut |ctx| {
+                statements(ctx, block, stmts, tail, expected)
+            })
+        }
+        other => other,
+    }
+}
+
+/// The statements of a block, in the scope as it stands. Each one is a
+/// hoist point: the operators under it are bound in front of it and of
+/// everything that follows it, so the point wraps the statement and the
+/// rest together.
+///
+/// The tail is a hoist point of its own, after the last statement.
+fn statements_in_scope(
+    ctx: &mut Ctx,
+    block: ExprId,
+    stmts: &[StmtId],
+    tail: Option<ExprId>,
+    expected: &Value,
+) -> Elab<TermId> {
+    // The statement before ends here: a token it asks that waited on an
+    // unknown is found now (`lang.md` 4.6).
+    let floor = ctx.request_floor();
+    crate::tokens::settle_statement(ctx, floor)?;
     // The twins the statement before rebinds, and the proofs it owes, are
     // bound right after it (`lang.md` 2.10), and what it changed is read
     // again from here.
@@ -1478,6 +1517,7 @@ fn statements(
                 return Ok(made);
             }
             let made = no_value(ctx, block, expected)?;
+            crate::tokens::settle_statement(ctx, floor)?;
             return tupled(ctx, block, made, expected);
         };
         let origin = ctx.origin_of_expr(tail);
@@ -1485,6 +1525,10 @@ fn statements(
             crate::places::bounds_before(ctx, &[tail], origin, &mut |ctx| {
                 nested_in_front(ctx, &[tail], &[], &mut |ctx| {
                     let made = tail_value(ctx, tail, expected)?;
+                    // The value of the block is an exit: what it asks is
+                    // found here (`lang.md` 2.5 and 4.6).
+                    let floor = ctx.request_floor();
+                    crate::tokens::settle_statement(ctx, floor)?;
                     tupled(ctx, block, made, expected)
                 })
             })
@@ -1567,6 +1611,11 @@ fn runs_of(ctx: &Ctx, stmt: StmtId) -> Vec<ExprId> {
 /// (`lang.md` 2.7).
 fn no_value(ctx: &mut Ctx, block: ExprId, expected: &Value) -> Elab<TermId> {
     let origin = ctx.origin_of_expr(block);
+    // A result with no field in the program has nothing to write: the body
+    // has no value, and the result is found at this exit (`lang.md` 2.5).
+    if let Some(found) = crate::tokens::found_result(ctx, origin, expected)? {
+        return Ok(found);
+    }
     let (unit, ctor) = unit_of(ctx, ctx.expr_loc(block))?;
     if asks_for_a_value(ctx, expected, unit)? {
         return Err(block_has_no_value(ctx, block, expected));
@@ -1869,7 +1918,8 @@ fn one_statement(
                 && is_fact(ctx, &scrutinee_ty)
             {
                 let value = (value, scrutinee, scrutinee_ty);
-                return fact_of_statement(ctx, value, origin, &mut |ctx| {
+                let name = ctx.no_name();
+                return fact_of_statement(ctx, value, (origin, name), &mut |ctx| {
                     statements(ctx, block, rest, tail, expected)
                 });
             }
@@ -1888,7 +1938,10 @@ fn one_statement(
             }
             let Some(bound) = name else {
                 // Any other pattern, and any `else`, is a `match` around the
-                // rest of the block.
+                // rest of the block. The value is a statement of its own
+                // before it, so what it asks is found first (`lang.md` 4.6).
+                let floor = ctx.request_floor();
+                crate::tokens::settle_statement(ctx, floor)?;
                 let mut body = |ctx: &mut Ctx| statements(ctx, block, rest, tail, expected);
                 return pattern::bind_pattern(
                     ctx,
@@ -1928,8 +1981,16 @@ fn one_statement(
         // A statement is never the value of its block: that is the tail
         // (`lang.md` 2.1).
         Stmt::Expr(value) => {
+            let asked = ctx.asked_tokens();
             let (term, ty) = infer(ctx, value)?;
-            fact_of_statement(ctx, (value, term, ty), origin, &mut |ctx| {
+            // What a call gives and nothing names stays in scope
+            // (`lang.md` 2.7). A result that holds a token is written as
+            // the call that gave it, which is how an error names the token.
+            let name = match crate::tokens::gives_tokens(ctx, &ty)? {
+                true => crate::tokens::name_of_call(ctx, value, term, asked),
+                false => ctx.no_name(),
+            };
+            fact_of_statement(ctx, (value, term, ty), (origin, name), &mut |ctx| {
                 statements(ctx, block, rest, tail, expected)
             })
         }
@@ -2178,13 +2239,12 @@ fn mentioned_after(ast: &Ast, name: Symbol, rest: &[StmtId], tail: Option<ExprId
 fn fact_of_statement(
     ctx: &mut Ctx,
     value: (ExprId, TermId, Value),
-    origin: Origin,
+    (origin, name): (Origin, Name),
     rest: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
     let (expr, term, ty) = value;
     let ty_term = ctx.quote(&ty)?;
     let made = ctx.eval(term)?;
-    let name = ctx.no_name();
     bring(ctx, None, name, ty, term, made)?;
     let at = ctx.expr_loc(expr);
     ctx.set_anonymous(Anonymous::Statement(at));

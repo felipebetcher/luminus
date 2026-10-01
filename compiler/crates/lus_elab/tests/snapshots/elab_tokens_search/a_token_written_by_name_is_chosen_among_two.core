@@ -1,0 +1,3 @@
+choose : tracked function (first: Token, second: Token) -> Unit
+roles choose(first found, second found)
+choose = function (first: Token, second: Token) { { _: Unit = take(first); { _'1: Unit = take(second); Unit; }; }; }

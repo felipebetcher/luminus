@@ -554,6 +554,9 @@ pub fn match_entries(
     // A cast of `lang.md` 3.4 that one of these arguments puts off is drained
     // at the end; the ones that waited before belong to what is outside this.
     let waiting = ctx.deferred_casts();
+    // The requests for a token that this call makes are asked where it ends
+    // (`lang.md` 4.6).
+    let asked_before = ctx.requests_len();
     let plan = read_entries(ctx, &list, args, origin, what, call)?;
 
     // Every binder takes a fresh metavariable. A binder the call leaves out
@@ -638,7 +641,16 @@ pub fn match_entries(
             later.push((at, written));
             continue;
         }
-        let value = given(ctx, binders, &metas, at, written.expr, &mut terms, binder)?;
+        let value = given_by(
+            ctx,
+            binders,
+            &metas,
+            at,
+            written.expr,
+            &mut terms,
+            binder,
+            call,
+        )?;
         if let Some(slot) = known.get_mut(at) {
             *slot = value;
         }
@@ -654,7 +666,16 @@ pub fn match_entries(
         let Some(binder) = list.get(at).copied() else {
             return Err(ElabError::Core(CoreError::BadId));
         };
-        let value = given(ctx, binders, &metas, at, written.expr, &mut terms, binder)?;
+        let value = given_by(
+            ctx,
+            binders,
+            &metas,
+            at,
+            written.expr,
+            &mut terms,
+            binder,
+            call,
+        )?;
         if let Some(slot) = known.get_mut(at) {
             *slot = value;
         }
@@ -689,6 +710,18 @@ pub fn match_entries(
         origin,
         call,
     )?;
+    // A token the call leaves out is asked of the tokens in scope, now that
+    // the other entries fixed what they fix (`lang.md` 2.3 and 4.6). What the
+    // token found fixes is known to the slots decided below.
+    requests(
+        ctx,
+        binders,
+        &list,
+        (&metas, &terms, &plan.given),
+        origin,
+        call,
+    )?;
+    crate::tokens::settle_call(ctx, asked_before)?;
     // A slot the entries left open whose type is a goal form, now that the
     // other entries fixed what they fix, is decided by 3.1 to 3.3 as a hole
     // is (`lang.md` 2.3).
@@ -768,6 +801,77 @@ pub fn match_entries(
     })
 }
 
+/// The requests of one call: each binder declared `tracked` that the call
+/// leaves out, with the type it asks where the call stands, and each
+/// implicit binder of a fact that the search reads (`lang.md` 4.6).
+fn requests(
+    ctx: &mut Ctx,
+    binders: &Binders,
+    list: &[Binder],
+    (metas, terms, given): (&[Value], &[Option<TermId>], &[Option<Written>]),
+    origin: Origin,
+    call: &Call,
+) -> Elab<()> {
+    let left_out = |at: usize| given.get(at).copied().flatten().is_none();
+    // A token is taken where the program runs or is tracked. A call that
+    // asks one in an erased position stands where nothing is counted, which
+    // is the error of that call (rule 6 of `lang.md` 1.3).
+    let counted = ctx.position() == Position::Runtime;
+    if !list
+        .iter()
+        .enumerate()
+        .any(|(at, binder)| left_out(at) && matches!(binder.role, Role::Found | Role::Implicit))
+    {
+        return Ok(());
+    }
+    // The unknowns of the binders this call leaves out: an argument of a
+    // request that is one of them is open, and the token found fixes it.
+    let mut own = Vec::new();
+    for (at, meta) in metas.iter().enumerate() {
+        if left_out(at)
+            && let Value::Flex(meta, _) = ctx.force(meta)?
+        {
+            own.push(meta);
+        }
+    }
+    let own: std::rc::Rc<[lus_core::ids::MetaId]> = own.into();
+    for (at, binder) in list.iter().enumerate() {
+        if !left_out(at) {
+            continue;
+        }
+        let (Some(stands_for), Some(Some(node))) = (metas.get(at), terms.get(at)) else {
+            continue;
+        };
+        if !matches!(ctx.force(stands_for)?, Value::Flex(..)) {
+            continue;
+        }
+        let ty = binder_type(ctx, binders, metas, at, *binder)?;
+        let fact = match binder.role {
+            Role::Found if counted => false,
+            Role::Implicit if ctx.reads_fact(&ty)? => true,
+            _ => continue,
+        };
+        if !fact {
+            ctx.count_asked_token();
+        }
+        ctx.push_request(crate::tokens::Request {
+            name: ctx.text_of(binder.name),
+            callee: call.name.clone(),
+            ty,
+            stands_for: stands_for.clone(),
+            node: *node,
+            origin,
+            limit: ctx.locals_len(),
+            depth: ctx.depth(),
+            builds: ctx.builds(),
+            within: ctx.building().map(str::to_string),
+            own: own.clone(),
+            fact,
+        });
+    }
+    Ok(())
+}
+
 /// Whether a binder a call leaves out is asked of the checker: an implicit
 /// one, a default left out inside its own definition, and a positional
 /// field beside the one entry of a tuple value (`lang.md` 2.3 and 2.13).
@@ -845,7 +949,7 @@ fn stale_holes(
 }
 
 /// Whether two types convert as they stand, with nothing solved.
-fn converts_as_is(ctx: &mut Ctx, one: &Value, other: &Value) -> Elab<bool> {
+pub(crate) fn converts_as_is(ctx: &mut Ctx, one: &Value, other: &Value) -> Elab<bool> {
     let at = lus_core::conv::ConvAt {
         depth: ctx.depth(),
         mode: lus_core::conv::ConvMode::Full,
@@ -1180,23 +1284,12 @@ fn read_entries(
                 let loc = ctx.loc(origin);
                 return Err(wrong_count(ctx, loc, list, found, what, "argument"));
             }
-            // A token left out is asked of the tokens in scope
-            // (`lang.md` 2.3 and 4.6).
-            Role::Found => return Err(token_left_out(ctx, origin, binder)),
-            Role::Implicit | Role::Defaulted => {}
+            // A token left out is asked of the tokens in scope where the
+            // call ends (`lang.md` 2.3 and 4.6).
+            Role::Found | Role::Implicit | Role::Defaulted => {}
         }
     }
     Ok(plan)
-}
-
-/// LUS9001 for a token a call leaves out: the search of `lang.md` 4.6
-/// answers it, and until it is built the call writes the token by name.
-fn token_left_out(ctx: &Ctx, origin: Origin, binder: &Binder) -> ElabError {
-    let name = ctx.text_of(binder.name);
-    ElabError::not_built_yet(
-        ctx.loc(origin),
-        &format!("the search for the token `{name}`, which is left out: write `{name} = ...`"),
-    )
 }
 
 /// The order of the entries (`lang.md` 2.3): the named or positional ones
@@ -1662,6 +1755,30 @@ fn names_a_content(value: &Value, rec: u32) -> bool {
         Value::TypeCon(_, args) | Value::Ctor(_, args) => all(args),
         _ => false,
     }
+}
+
+/// One argument, as [`given`] checks it. A token written by name for a
+/// binder that is found went to this callee, which LUS4018 says of it later
+/// (`lang.md` 4.6).
+#[allow(clippy::too_many_arguments)]
+fn given_by(
+    ctx: &mut Ctx,
+    binders: &Binders,
+    metas: &[Value],
+    at: usize,
+    arg: ExprId,
+    terms: &mut [Option<TermId>],
+    binder: Binder,
+    call: &Call,
+) -> Elab<Value> {
+    let used = ctx.token_uses_len();
+    let value = given(ctx, binders, metas, at, arg, terms, binder)?;
+    if binder.role == Role::Found
+        && let Some(name) = &call.name
+    {
+        ctx.token_uses_went_to(used, name);
+    }
+    Ok(value)
 }
 
 /// One argument, by name or by position: it is checked against the type of

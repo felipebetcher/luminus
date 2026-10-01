@@ -41,7 +41,7 @@ use lus_core::value::{Closure, Env, Head, Lazy, Value};
 use lus_core::zonk::has_unsolved_meta;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
-use lus_diag::span::Span;
+use lus_diag::span::{Loc, Span};
 use lus_syntax::ast::{Branch, Expr, ExprId, FieldPat, Ident, Pat, PatId, Range};
 
 use crate::closest::closest;
@@ -260,7 +260,15 @@ pub(crate) fn run(
     let from_field = subject.from_field;
     let outer = ctx.locals_len();
     let defs = ctx.cx().def_count();
+    // Each branch starts with the tokens the `match` found in scope, and
+    // what any of them used is used after it (`lang.md` 2.6).
+    if !from_field {
+        ctx.enter_branches();
+    }
     let made = walk(ctx, subject, cases, at, expected, rest);
+    if !from_field {
+        ctx.leave_branches();
+    }
     // Each branch pops its own, so this only says that nothing can leak past
     // an error path that a later branch may add.
     ctx.cx_mut().truncate_defs(defs);
@@ -1230,6 +1238,22 @@ fn probe(
     }
 }
 
+/// Whether a constructor fits the indices of a type, as rule 5 of
+/// `lang.md` 1.3 counts it: index unification says it fits, or stops at an
+/// equation no rule settles. An index that is still an unknown is an error.
+pub(crate) fn fits(
+    ctx: &mut Ctx,
+    ctor: CtorId,
+    params: &[Value],
+    indices: &[Value],
+    origin: Origin,
+) -> Elab<bool> {
+    Ok(matches!(
+        probe(ctx, ctor, params, indices, origin)?,
+        Fit::Yes
+    ))
+}
+
 /// What the probe found, with the two values already written out, since they
 /// mention fields that go out of scope as soon as the probe ends.
 enum Probed {
@@ -1588,6 +1612,7 @@ fn branch(
         let env = Env::empty().extend(params.iter().cloned());
         let path = shape.text.as_deref();
         let opened = open_fields(ctx, &binders, env, &pats, pat, (Shown::Ctor(ctor), path))?;
+        hold_fields(ctx, shape, &binders, &opened.values, pat)?;
         keep_left_out(ctx, shape, &opened.left)?;
         let answer = index_answer(
             ctx,
@@ -1653,6 +1678,190 @@ fn branch(
         hypotheses,
         body,
     })
+}
+
+/// Takes a token apart with the one constructor its type leaves, around
+/// what `body` makes (`lang.md` 4.6): a `match` with that one branch, which
+/// no pattern of the source writes. Every field is left out, so each stays
+/// in scope with no name, written as the path of the token and its own
+/// name. The indices are unified as in any branch, and the branch has its
+/// hypothesis (`lang.md` 2.6).
+///
+/// `subject` is the token: its term, which is a path, its type, and the
+/// text of the path. `expected` is the type of what `body` makes, which
+/// says nothing of the token.
+pub(crate) fn open_token(
+    ctx: &mut Ctx,
+    subject: (TermId, &Value, &str),
+    ctor: CtorId,
+    at: Origin,
+    expected: &Value,
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    let (scrutinee, ty, text) = subject;
+    let Value::TypeCon(type_con, applied) = ctx.force(ty)? else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let Some(decl) = ctx.cx().signature().type_con(type_con).cloned() else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let arity = ctx.cx().store().telescope_len(decl.params) as usize;
+    if applied.len() < arity {
+        return Err(ElabError::Core(CoreError::Malformed));
+    }
+    let params: Vec<Value> = applied.iter().take(arity).cloned().collect();
+    let indices: Vec<Value> = applied.iter().skip(arity).cloned().collect();
+    let value = ctx.eval(scrutinee)?;
+    let learns = match ctx.cx().store().term(scrutinee) {
+        Some(Term::Var(_)) => undefined_variable(ctx, &value),
+        _ => None,
+    };
+    let depth = ctx.depth();
+    let path = path_chain(ctx, scrutinee, depth, 0);
+    // The motive, under one binder: the token, which the type of the rest
+    // does not mention.
+    let motive_name = ctx.no_name();
+    let before_motive = ctx.locals_len();
+    ctx.push_bound(None, motive_name, ty.clone(), None);
+    let motive = ctx.quote(expected);
+    ctx.truncate_locals(before_motive);
+    let motive = motive?;
+
+    let here = ctx.locals_len();
+    let defs = ctx.cx().def_count();
+    let loc = ctx.loc(at);
+    let made: Elab<_> = (|ctx: &mut Ctx| {
+        let held = match &path {
+            Some((root, chain)) => {
+                let held = crate::tokens::held_at(ctx, *root, chain)?;
+                crate::tokens::taken_apart(ctx, *root, chain, loc);
+                held
+            }
+            None => None,
+        };
+        let binders = field_binders(ctx, ctor)?;
+        let mut env = Env::empty().extend(params.iter().cloned());
+        let mut values = Vec::with_capacity(binders.len());
+        let mut names = Vec::with_capacity(binders.len());
+        for binder in &binders {
+            let field_ty = ctx.eval_in(&env, binder.ty)?;
+            let field = ctx.text_of(binder.name);
+            let name = ctx.made_name(&format!("{text}.{field}"));
+            let level = ctx.push_bound(None, name, field_ty.clone(), Some(binder.mark_shim()));
+            ctx.set_anonymous(Anonymous::Pattern {
+                field: binder.name,
+                at: loc,
+                left_out: true,
+            });
+            let inner = match held {
+                Some(held) => crate::tokens::held_in(ctx, held, binder.written, &field_ty)?,
+                None => None,
+            };
+            ctx.set_held(
+                level,
+                inner == Some(crate::tokens::Held::Tracked),
+                inner == Some(crate::tokens::Held::Program),
+            );
+            let field_value = Value::var(level);
+            env = env.push(field_value.clone());
+            values.push(field_value);
+            names.push(name);
+        }
+        let answer = index_answer(ctx, ctor, &params, &values, &indices, at)?;
+        let mut whole = Vec::with_capacity(params.len().saturating_add(values.len()));
+        whole.extend(params.iter().cloned());
+        whole.extend(values.iter().cloned());
+        let applied = Value::Ctor(ctor, whole.into());
+        let owed = match answer {
+            Answer::Yes => {
+                if let Some(level) = learns
+                    && ctx.cx().def(level).is_none()
+                {
+                    ctx.cx_mut().push_def(level, applied.clone());
+                }
+                vec![Owed {
+                    ty: ty.clone(),
+                    left: value.clone(),
+                    right: applied,
+                }]
+            }
+            // The search opens a token only where this constructor fits.
+            Answer::No(..) => return Err(ElabError::Core(CoreError::Malformed)),
+            Answer::Open(_, _, kept) => kept
+                .into_iter()
+                .map(|equation| Owed {
+                    ty: equation.scrutinee_ty,
+                    left: equation.scrutinee,
+                    right: equation.ctor,
+                })
+                .collect(),
+        };
+        let hypotheses = hypotheses_at(ctx, &owed, loc)?;
+        let body = body(ctx)?;
+        Ok((names, hypotheses, body))
+    })(ctx);
+    ctx.cx_mut().truncate_defs(defs);
+    ctx.truncate_locals(here);
+    let (names, hypotheses, body) = made?;
+    let names = ctx.cx_mut().store_mut().add_names(&names);
+    let hypotheses = ctx.cx_mut().store_mut().add_telescope(&hypotheses);
+    let branches = ctx.cx_mut().store_mut().add_branches(&[BranchData {
+        ctor: Some(ctor),
+        names,
+        hypotheses,
+        body,
+    }]);
+    let id = ctx.cx_mut().store_mut().add_match(MatchData {
+        scrutinee,
+        type_con: Some(type_con),
+        motive_name,
+        motive,
+        branches,
+        default: None,
+    });
+    Ok(ctx.add(Term::Match(id), at))
+}
+
+/// A branch takes the scrutinee apart, which is the one use of it, and each
+/// field it binds is held as the scrutinee holds it (the table of
+/// `lang.md` 2.4): a field of a token that may be used once is a token, and
+/// a field of a value that is only mentioned is none.
+fn hold_fields(
+    ctx: &mut Ctx,
+    shape: &Shape<'_>,
+    binders: &[Binder],
+    values: &[Value],
+    pat: PatId,
+) -> Elab<()> {
+    if ctx.position() != crate::ctx::Position::Runtime {
+        return Ok(());
+    }
+    let Some((root, chain)) = path_chain(ctx, shape.scrutinee, Lvl(shape.env_match.len()), 0)
+    else {
+        return Ok(());
+    };
+    let held = crate::tokens::held_at(ctx, root, &chain)?;
+    let origin = ctx.origin_of_pat(pat);
+    let at = ctx.loc(origin);
+    crate::tokens::taken_apart(ctx, root, &chain, at);
+    for (binder, value) in binders.iter().zip(values) {
+        let Value::Rigid(Head::Var(level), _) = value else {
+            continue;
+        };
+        let Some(ty) = ctx.local_at(*level).map(|local| local.ty.clone()) else {
+            continue;
+        };
+        let inner = match held {
+            Some(held) => crate::tokens::held_in(ctx, held, binder.written, &ty)?,
+            None => None,
+        };
+        ctx.set_held(
+            *level,
+            inner == Some(crate::tokens::Held::Tracked),
+            inner == Some(crate::tokens::Held::Program),
+        );
+    }
+    Ok(())
 }
 
 /// The fields a pattern on a path leaves out stay in the value, and the path
@@ -1796,11 +2005,17 @@ struct Owed {
 /// of that value (`lang.md` 2.6), and for a scrutinee that is not a path it is
 /// the call itself, which is what a hole needs to read.
 fn push_hypotheses(ctx: &mut Ctx, owed: &[Owed], pat: PatId) -> Elab<Vec<Binder>> {
+    let origin = ctx.origin_of_pat(pat);
+    let at = ctx.loc(origin);
+    hypotheses_at(ctx, owed, at)
+}
+
+/// The same, for a branch that stands at a place of the source and has no
+/// pattern there.
+fn hypotheses_at(ctx: &mut Ctx, owed: &[Owed], at: Loc) -> Elab<Vec<Binder>> {
     let Some(eq) = ctx.cx().signature().builtins().eq else {
         return Ok(Vec::new());
     };
-    let origin = ctx.origin_of_pat(pat);
-    let at = ctx.loc(origin);
     let mut binders = Vec::with_capacity(owed.len());
     for one in owed {
         let args = vec![one.ty.clone(), one.left.clone(), one.right.clone()];
@@ -2327,6 +2542,7 @@ fn body_of(
     use crate::ctx::StaleKind;
     let depth = ctx.depth();
     let aside = ctx.take_rebinds(0);
+    let used = ctx.token_uses_len();
     // What the branches before this one changed is not on its path. What
     // the statement changed before the `match` stays unbound in it, and a
     // block puts those back first when it ends.
@@ -2345,6 +2561,8 @@ fn body_of(
         Ok(None) => branch_body(ctx, shape, case, expected, rest),
         Err(error) => Err(error),
     };
+    // The tokens this branch used are still there for the next one.
+    ctx.leave_branch_uses(used);
     let changed = ctx.take_rebinds(0);
     let mut own = ctx.take_stale(StaleKind::Statement);
     let own_new = own.split_off(count.min(own.len()));
@@ -2609,6 +2827,7 @@ fn tuple_branch(
             pat,
             (Shown::Tuple, shape.text.as_deref()),
         )?;
+        hold_fields(ctx, shape, binders, &opened.values, pat)?;
         keep_left_out(ctx, shape, &opened.left)?;
         let ty = shape.subject.ty.clone();
         let fields: Rc<[Value]> = opened.values.clone().into();

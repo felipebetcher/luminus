@@ -1,0 +1,3 @@
+once : function (x: u64) -> u64
+roles once(x named)
+once = function (x: u64) { { tokens.make(): (token: Token) = make(); { spend(x): u64 = spend(tokens.make().token, x); spend(x); }; }; }

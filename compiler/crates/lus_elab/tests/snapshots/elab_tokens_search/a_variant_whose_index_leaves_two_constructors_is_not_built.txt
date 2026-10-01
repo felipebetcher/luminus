@@ -1,0 +1,7 @@
+error[LUS4018]: there is no access here: no `tokens.Holds(full)` is in scope for `holds`
+ --> main.lus:4:5
+  |
+4 |     take_holds(full = full);
+  |     ^^^^^^^^^^^^^^^^^^^^^^^
+  = binder: holds
+  = request: tokens.Holds(full)

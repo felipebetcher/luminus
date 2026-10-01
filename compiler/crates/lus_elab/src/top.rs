@@ -1031,6 +1031,17 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         Builtin::Global(id) => Some(id),
         _ => None,
     };
+    // The facts of the library that speak of a token that is gone or
+    // shared, which the search reads (`lang.md` 4.6).
+    if let Some(id) = global
+        && module.starts_with("std.")
+        && matches!(
+            name.as_str(),
+            "Frozen" | "Invariant" | "Permanent" | "Exposed"
+        )
+    {
+        ctx.note_read_fact(id);
+    }
     let builtins = ctx.cx_mut().signature_mut().builtins_mut();
     match (module.as_str(), name.as_str(), what) {
         ("std.prelude", "Nat", Builtin::Type(id)) => builtins.nat = Some(id),

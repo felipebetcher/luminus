@@ -1,0 +1,3 @@
+found : function (token: Token) -> (token'1: Token)
+roles found(token found)
+found = function (token: Token) { { pass(): (token'1: Token) = pass(token); match pass() as _ return (token'1: Token) { (back) with (_: 0 Eq((token'1: Token), pass(), (back))) => (back), }; }; }

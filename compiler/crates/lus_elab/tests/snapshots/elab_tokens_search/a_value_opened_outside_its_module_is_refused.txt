@@ -1,0 +1,9 @@
+error[LUS4022]: a value that holds tokens is opened outside its module: the `tokens.Token` that `token` asks is inside `sealed`, a `Sealed`, which only `tokens.lus` opens
+ --> main.lus:4:5
+  |
+4 |     take();
+  |     ^^^^^^
+  = binder: token
+  = request: tokens.Token
+  = content: sealed
+  = module: tokens.lus

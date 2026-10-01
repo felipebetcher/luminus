@@ -1,0 +1,3 @@
+turn : tracked function (token: Token) -> (other: Other)
+roles turn(token found)
+turn = function (token: Token) { { with(step = function () { swap(); }): (other: Other) = with(token, function (token'1: Token) { { swap(): (other: Other) = swap(token'1); (swap().other); }; }); (with(step = function () { swap(); }).other); }; }

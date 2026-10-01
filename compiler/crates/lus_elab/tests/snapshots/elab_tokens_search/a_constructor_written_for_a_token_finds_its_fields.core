@@ -1,0 +1,3 @@
+fill : tracked function (full: 0 Bool, token: Token) -> Unit
+roles fill(full implicit, token found)
+fill = function (full: 0 Bool, token: Token) { { _: Unit = take_holds(True, Full(token)); Unit; }; }

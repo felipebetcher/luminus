@@ -1,0 +1,3 @@
+split : tracked function (pair: Pair) -> Unit
+roles split(pair found)
+split = function (pair: Pair) { { _: Unit = both(pair.token, pair.other); Unit; }; }

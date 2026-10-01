@@ -1,0 +1,8 @@
+error[LUS4001]: usage of `name` does not match its type: `keep(x).token` is a token that has no name, and it is used 0 times: a token is used once, by a call that finds it or in the result of the function
+ --> main.lus:4:5
+  |
+4 |     (got) = keep(x);
+  |     ^^^^^
+  = path: keep(x).token
+  = mark: tracked
+  = count: 0 times

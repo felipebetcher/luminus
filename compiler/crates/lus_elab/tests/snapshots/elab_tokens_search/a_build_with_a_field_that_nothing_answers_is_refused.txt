@@ -1,0 +1,7 @@
+error[LUS4018]: there is no access here: no `tokens.Other` is in scope for `other` of the `tokens.Pair` built for `pair`
+ --> main.lus:4:5
+  |
+4 |     take_pair();
+  |     ^^^^^^^^^^^
+  = binder: other
+  = request: tokens.Other

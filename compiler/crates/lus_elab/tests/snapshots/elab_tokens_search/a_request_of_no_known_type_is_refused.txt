@@ -1,0 +1,8 @@
+error[LUS2002]: cannot infer: cannot infer `held`; write `held = ...`
+ --> main.lus:4:5
+  |
+4 |     hold();
+  |     ^^^^^^
+  = type: ?0(token)
+  = binder: held
+  = write: held = ...

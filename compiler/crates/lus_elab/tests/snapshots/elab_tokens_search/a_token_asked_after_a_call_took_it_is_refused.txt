@@ -1,0 +1,8 @@
+error[LUS4018]: there is no access here: no `tokens.Token` is in scope for `token`: `token` went to `take` at line 4
+ --> main.lus:5:5
+  |
+5 |     take();
+  |     ^^^^^^
+  = binder: token
+  = request: tokens.Token
+  = went: `token` went to `take` at line 4

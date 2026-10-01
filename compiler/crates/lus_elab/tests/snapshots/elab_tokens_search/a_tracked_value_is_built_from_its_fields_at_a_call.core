@@ -1,0 +1,3 @@
+join : tracked function (token: Token, other: Other) -> Unit
+roles join(token found, other found)
+join = function (token: Token, other: Other) { { _: Unit = take_pair(Pair(token, other)); Unit; }; }
