@@ -3,7 +3,8 @@
 //! its certificate is run on the negation of the goal by the kernel's own
 //! checker of certificates; the goal `Empty` has no negation, and its
 //! certificate is run on the hypotheses alone. A `Lex` case owes what it
-//! says (2.8), and a `NoSize` goal holds by the judgment of 3.3.
+//! says (2.8), a `NoSize` goal holds by the judgment of 3.3, and a `Splits`
+//! goal by the judgment of 3.7.
 //!
 //! The checker of certificates reads both sorts of unknown (3.1). Over
 //! rationals it multiplies and adds exact fractions of its own, and never
@@ -22,7 +23,7 @@ use num_bigint::{BigInt, BigUint};
 use crate::eval::{self, binder_type, binders, enter, eval, fresh, leave, open, whnf};
 use crate::typing::{self, Context, Local};
 use crate::value::{Elim, Env, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, size};
+use crate::{Kernel, Refusal, Why, forms, size};
 
 /// Checks the evidence of the decided hole `id` against its goal, closed:
 /// none is `Why::Unproved`, and evidence that does not prove the goal is
@@ -257,7 +258,16 @@ fn prove_goal(
                 Err(refused)
             }
         }
-        Evidence::Splits => Err(kernel.refuse(scope.at, Why::NotBuilt)),
+        Evidence::Splits => {
+            let Some(of) = forms::splits_of(kernel, goal)? else {
+                return Err(refused);
+            };
+            if forms::splits(kernel, &scope.cx, &of, &scope.known)? {
+                Ok(())
+            } else {
+                Err(refused)
+            }
+        }
     }
 }
 

@@ -19,6 +19,7 @@ pub mod contents;
 pub mod conv;
 pub mod ending;
 pub mod eval;
+pub mod forms;
 pub mod lends;
 pub mod level;
 pub mod marks;
@@ -201,6 +202,26 @@ pub enum Why {
     /// A `Ptr(T, stack)` leaves its frame: stored, returned, made a loop
     /// state or passed to a tail call (`lang.md` 4.2).
     Frame,
+    /// The frame mark of the cell of a local stands where no end of that
+    /// cell takes it, the binder of the cell is used other than through its
+    /// fields, or an end takes what no binding of a cell gave (`lang.md`
+    /// 2.10).
+    FrameMark,
+    /// The cell of a local ends, or a record is mended to another content
+    /// than its shell has, with an access that is not whole (`lang.md`
+    /// 2.10).
+    Whole,
+    /// An access is cut by field that is to no record, or whose content is
+    /// neither `.Uninit` nor `.Init` (`lang.md` 2.10).
+    Cut,
+    /// A mend is given a content that is neither `.Uninit` nor `.Init`, or a
+    /// piece that is not what the cut of its content gives for that field:
+    /// another address, another part, another content, or another token
+    /// (`lang.md` 2.10).
+    Mend,
+    /// An access below part 1 is cut or mended whose content holds a token
+    /// with no part (`lang.md` 2.10, 3.7).
+    NoPart,
 }
 
 impl fmt::Display for Why {
@@ -248,6 +269,11 @@ impl fmt::Display for Why {
             }
             Why::Dies => "a cell dies holding a linear content",
             Why::Frame => "a stack address leaves its frame",
+            Why::FrameMark => "the frame mark of a cell is used other than by the end of that cell",
+            Why::Whole => "a cell ends or a record changes with an access that is not whole",
+            Why::Cut => "an access is cut that is to no record, or whose content is not known",
+            Why::Mend => "a mend is given a piece that the cut of its content does not give",
+            Why::NoPart => "a content that holds a token with no part is cut below part 1",
         };
         out.write_str(text)
     }
@@ -713,6 +739,11 @@ mod tests {
             Why::Content,
             Why::Dies,
             Why::Frame,
+            Why::FrameMark,
+            Why::Whole,
+            Why::Cut,
+            Why::Mend,
+            Why::NoPart,
         ];
         let mut counted = 0;
         for why in &all {
@@ -756,10 +787,15 @@ mod tests {
                 | Why::Twin
                 | Why::Content
                 | Why::Dies
-                | Why::Frame => 1,
+                | Why::Frame
+                | Why::FrameMark
+                | Why::Whole
+                | Why::Cut
+                | Why::Mend
+                | Why::NoPart => 1,
             };
         }
-        assert_eq!(counted, 40);
+        assert_eq!(counted, 45);
         all
     }
 

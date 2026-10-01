@@ -104,6 +104,20 @@ pub enum ValueKind {
     /// An operation on a cell that evaluation cannot run, with the
     /// eliminations waiting on it.
     Memory(MemoryHead, Spine),
+    /// A `Part` literal in lowest terms, neither number zero, so two
+    /// literals that are one fraction are one value (`lang.md` 2.11).
+    Part(BigUint, BigUint),
+    /// The type of the frame mark of the cell at that address (`lang.md`
+    /// 2.10): the right to end the cell of a local.
+    Frame(Value),
+    /// The address of the field of that number of the record at that
+    /// address (`lang.md` 2.10).
+    FieldAt(Value, u32),
+    /// The bytes of a string literal, a `Str`: what the literal is in an
+    /// erased position (`lang.md` 2.11).
+    Bytes(StrId),
+    /// The fact `Frozen` that holds of a string literal.
+    FrozenStr(StrId),
 }
 
 /// A place whose parts are evaluated: what a `Place` of the store names under
@@ -689,11 +703,13 @@ impl MemoryHead {
 
 impl Value {
     /// The values a memory value holds directly, apart from its spine: the
-    /// parts of an `Array`, a `Ref`, a `Mut`, a lend, a place, or a stuck
-    /// operation on a cell. Any other value has none.
+    /// parts of an `Array`, a `Ref`, a `Mut`, a lend, a place, a stuck
+    /// operation on a cell, the type of a frame mark, or the address of a
+    /// field. Any other value has none.
     pub fn memory_parts(&self) -> Vec<Value> {
         match self.kind() {
             ValueKind::Array(elem, len) => vec![elem.clone(), len.clone()],
+            ValueKind::Frame(at) | ValueKind::FieldAt(at, _) => vec![at.clone()],
             ValueKind::Ref(ty, cell) | ValueKind::Mut(ty, cell) => {
                 let mut all = vec![ty.clone()];
                 all.extend(cell.values());

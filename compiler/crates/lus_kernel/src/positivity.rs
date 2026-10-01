@@ -339,9 +339,13 @@ impl Walker<'_, '_> {
                 Ok(is_target || self.occurs_spine(spine)?)
             }
             ValueKind::Global(id, spine) => Ok(self.reaches(*id)? || self.occurs_spine(spine)?),
-            ValueKind::Sort(..) | ValueKind::Nat(_) | ValueKind::U64(_) | ValueKind::Str(_) => {
-                Ok(false)
-            }
+            ValueKind::Sort(..)
+            | ValueKind::Nat(_)
+            | ValueKind::U64(_)
+            | ValueKind::Str(_)
+            | ValueKind::Part(..)
+            | ValueKind::Bytes(_)
+            | ValueKind::FrozenStr(_) => Ok(false),
             ValueKind::Pi(telescope, closure, _) | ValueKind::Lam(telescope, closure) => {
                 let binders = binders(self.kernel, telescope, Origin::CHECKER)?;
                 if self.occurs_telescope(&telescope.env, &binders)? {
@@ -381,7 +385,9 @@ impl Walker<'_, '_> {
             | ValueKind::Ref(..)
             | ValueKind::Mut(..)
             | ValueKind::Lent(..)
-            | ValueKind::Place(_) => self.occurs_values(&value.memory_parts()),
+            | ValueKind::Place(_)
+            | ValueKind::Frame(_)
+            | ValueKind::FieldAt(..) => self.occurs_values(&value.memory_parts()),
             ValueKind::Memory(_, spine) => {
                 Ok(self.occurs_values(&value.memory_parts())? || self.occurs_spine(spine)?)
             }

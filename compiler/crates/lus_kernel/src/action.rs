@@ -1,6 +1,6 @@
 //! Actions (rule 6 of `lang.md` 1.3). A definition is an action when it runs
 //! or is tracked and takes or gives a value used once, or when its body calls
-//! an action. A call of one is no term: it never reduces, and what it gives
+//! an action or binds a local with an address (2.10). A call of one is no term: it never reduces, and what it gives
 //! is a new value that only its result type speaks of. The signature carries
 //! the table of actions, since evaluation reads it; the table is checked
 //! here, entry by entry, as the table of what may not end is.
@@ -17,12 +17,12 @@ use std::collections::BTreeSet;
 
 use lus_core::check::Kind;
 use lus_core::ids::{Class, GlobalId, Origin, TermId};
-use lus_core::term::{FixKind, Term};
+use lus_core::term::{FixKind, Form, Term};
 
 use crate::eval::{binder_type, binders, eval, whnf};
 use crate::typing::{self, Context};
 use crate::value::{Env, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, class, ending};
+use crate::{Kernel, Refusal, Why, class, ending, forms};
 
 /// Checks the entry of the global `id` in the table of actions
 /// (`Why::Actions`). The table is the least one closed under the rule: an
@@ -64,7 +64,7 @@ fn is_action(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Resu
         let outside = called
             .iter()
             .any(|callee| !cycle.contains(callee) && kernel.signature.is_action(*callee));
-        if outside || acts_by_type(kernel, member)? {
+        if outside || acts_by_type(kernel, member)? || binds_cell(kernel, member)? {
             actions.insert(member);
         }
         calls.push((member, called));
@@ -115,6 +115,38 @@ pub(crate) fn kind_of(kernel: &mut Kernel, id: GlobalId, ty: &Value) -> Result<K
         Some(kind) => kind,
         None => kernel.info.erased.get(entry).copied().unwrap_or_default(),
     })
+}
+
+/// True when the body of the global `id` binds a local with an address: the
+/// cell of a local stands in it (`lang.md` 2.10).
+fn binds_cell(kernel: &Kernel, id: GlobalId) -> Result<bool, Refusal> {
+    let store = kernel.store;
+    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
+        return Ok(false);
+    };
+    let mut seen: BTreeSet<TermId> = BTreeSet::new();
+    let mut todo = vec![body];
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let Some(term) = store.term(at) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        if matches!(forms::form_of(kernel, at), Some(Form::Cell(_))) {
+            return Ok(true);
+        }
+        let Some(parts) = ending::parts(store, kernel.signature, term) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        todo.extend(
+            parts
+                .iter()
+                .filter(|part| part.edge != ending::Edge::Closed)
+                .map(|part| part.term),
+        );
+    }
+    Ok(false)
 }
 
 /// The globals the body of `id` calls: each global that stands as the head
@@ -259,12 +291,17 @@ pub(crate) fn is_term(
     Ok(true)
 }
 
-/// True when `term` is a call that is no term.
+/// True when `term` is a call that is no term, or a built-in form of memory
+/// that makes or takes a token, which stands as such a call does (rule 6 of
+/// `lang.md` 1.3, 2.10).
 pub(crate) fn is_action_call(
     kernel: &mut Kernel,
     cx: &Context,
     term: TermId,
 ) -> Result<bool, Refusal> {
+    if forms::form_of(kernel, term).is_some_and(Form::acts) {
+        return Ok(true);
+    }
     if all_terms(kernel) {
         return Ok(false);
     }

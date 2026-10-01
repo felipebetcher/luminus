@@ -220,12 +220,20 @@ fn children_of(value: &Value, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) 
         ValueKind::Tuple(values) | ValueKind::TypeCon(_, values) | ValueKind::Ctor(_, values) => {
             out.extend(values.iter().cloned());
         }
-        ValueKind::Sort(..) | ValueKind::Nat(_) | ValueKind::U64(_) | ValueKind::Str(_) => {}
+        ValueKind::Sort(..)
+        | ValueKind::Nat(_)
+        | ValueKind::U64(_)
+        | ValueKind::Str(_)
+        | ValueKind::Part(..)
+        | ValueKind::Bytes(_)
+        | ValueKind::FrozenStr(_) => {}
         ValueKind::Array(..)
         | ValueKind::Ref(..)
         | ValueKind::Mut(..)
         | ValueKind::Lent(..)
-        | ValueKind::Place(_) => out.extend(value.memory_parts()),
+        | ValueKind::Place(_)
+        | ValueKind::Frame(_)
+        | ValueKind::FieldAt(..) => out.extend(value.memory_parts()),
         ValueKind::Memory(_, elims) => {
             out.extend(value.memory_parts());
             spine(elims, envs, out);

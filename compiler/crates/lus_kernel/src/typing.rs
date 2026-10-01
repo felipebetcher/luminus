@@ -19,12 +19,14 @@ use lus_core::check::Kind;
 use lus_core::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, Lvl, MatchId};
 use lus_core::ids::{Origin, PlaceId, TelescopeId, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, FixKind, LendKind, PiClass, Range, SortClass, Term, Unfold, Written};
+use lus_core::term::Written;
+use lus_core::term::{Binder, FixKind, Form, LendKind, PiClass, Range, SortClass, Term, Unfold};
 
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
 use crate::level::Level;
+use crate::strict;
 use crate::value::{Closure, Elim, Env, PlaceValue, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, action, arith, cells, class, ending, matching, size, strict};
+use crate::{Kernel, Refusal, Why, action, arith, cells, class, ending, forms, matching, size};
 
 /// One local in scope: its type, and its value when it is defined, as a
 /// `let` is or as a `match` defines the variables its unification bound
@@ -364,7 +366,7 @@ fn type_of_term(
         return Err(kernel.refuse(at, Why::Malformed));
     };
     match node {
-        Term::Form(_) => Err(kernel.refuse(at, Why::NotBuilt)),
+        Term::Form(_) => forms::type_of_form(kernel, cx, term, at),
         Term::Array(elem, len) => cells::array_type(kernel, cx, elem, len, at),
         Term::Ref(ty, cell) => cells::lend_type(kernel, cx, ty, cell, LendKind::Ref, at),
         Term::Mut(ty, cell) => cells::lend_type(kernel, cx, ty, cell, LendKind::Mut, at),
@@ -438,15 +440,22 @@ fn type_of_term(
             Some(machine) => Ok(Value::new(ValueKind::Global(machine, Vec::new()))),
             None => Err(kernel.refuse(at, Why::Malformed)),
         },
-        // A string literal is a reader of static data, `Ref Const Str`
-        // (`lang.md` 2.11 and 4.6).
-        Term::Str(_) => match kernel.signature.builtins().str_type {
-            Some(text) => Ok(Value::new(ValueKind::Ref(
-                Value::new(ValueKind::Global(text, Vec::new())),
-                PlaceValue::Static,
-            ))),
-            None => Err(kernel.refuse(at, Why::Malformed)),
-        },
+        // A string literal is the address of its bytes, a `Ref(Str)`
+        // (`lang.md` 2.11). Where the library declares no `Ref`, it is a
+        // reader of static data, `Ref Const Str` (4.6).
+        Term::Str(_) => {
+            let builtins = kernel.signature.builtins();
+            let Some(text) = builtins.str_type else {
+                return Err(kernel.refuse(at, Why::Malformed));
+            };
+            let text = Value::new(ValueKind::Global(text, Vec::new()));
+            Ok(match builtins.ref_type {
+                Some(reference) => {
+                    Value::new(ValueKind::Global(reference, vec![Elim::App(vec![text])]))
+                }
+                None => Value::new(ValueKind::Ref(text, PlaceValue::Static)),
+            })
+        }
         Term::Decided(id) => decided_type(kernel, id, at),
     }
 }
@@ -465,7 +474,24 @@ pub fn check(
     term: TermId,
     expected: &Value,
 ) -> Result<(), Refusal> {
+    check_in(kernel, cx, term, expected, false)
+}
+
+/// [`check`], where `binding` says that `term` is the value of a binding:
+/// the one place the cell of a local stands (`lang.md` 2.10).
+fn check_in(
+    kernel: &mut Kernel,
+    cx: &Context,
+    term: TermId,
+    expected: &Value,
+    binding: bool,
+) -> Result<(), Refusal> {
     if cells::array_value(kernel, cx, term, expected)? {
+        return Ok(());
+    }
+    // A built-in form that gives a tuple of tokens, or the address of a
+    // field, is read against the type its place states.
+    if forms::checked(kernel, cx, term, expected, binding)? {
         return Ok(());
     }
     let found = match written_function(kernel, term) {
@@ -1123,7 +1149,12 @@ fn let_type(kernel: &mut Kernel, cx: &Context, id: LetId, at: Origin) -> Result<
     }
     let class = binding_scale(kernel, cx, data.written, &ty, data.value)?;
     let value_cx = cx.under(class);
-    check(kernel, &value_cx, data.value, &ty)?;
+    check_in(kernel, &value_cx, data.value, &ty, true)?;
+    // The frame mark of a cell is taken by the end of that cell alone, in
+    // the body of the binding (`lang.md` 2.10).
+    if matches!(forms::form_of(kernel, data.value), Some(Form::Cell(_))) {
+        forms::frame_mark_ends(kernel, data.body)?;
+    }
     let value = action::value_of(kernel, &value_cx, data.value)?;
     let local = Local {
         ty,
@@ -1478,6 +1509,9 @@ pub fn is_value_form(
             | Term::Sort(..)
             | Term::Pi(..)
             | Term::TupleTy(..) => {}
+            // `m/n` where a `Part` is expected is one literal (`lang.md`
+            // 2.11).
+            Term::Form(id) if matches!(store.form(id), Some(Form::Part(..))) => {}
             // A local function is a code address; a loop runs.
             Term::Fix(id) => {
                 let function = store.fix_data(id).is_some_and(|data| {
@@ -1810,7 +1844,10 @@ fn mentions_term(
         Ok(Some(u32::try_from(list.len()).unwrap_or(u32::MAX)))
     };
     let found = match node {
-        Term::Form(_) => unreachable!("the kernel reads no built-in form of memory yet"),
+        Term::Form(_) => match store.flat_parts(node) {
+            Some(parts) => any(kernel, &parts, count, depth)?,
+            None => true,
+        },
         Term::Array(elem, len) => {
             mentions(kernel, elem, count, depth)? || mentions(kernel, len, count, depth)?
         }

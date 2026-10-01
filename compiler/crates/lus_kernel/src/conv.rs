@@ -316,6 +316,22 @@ fn structural(
             cells(kernel, depth, p, q, mode)
         }
         (V::Lent(one, p), V::Lent(other, q)) if one == other => cells(kernel, depth, p, q, mode),
+        // Two `Part` literals are equal when their fractions are, and both
+        // are in lowest terms (`lang.md` 2.11).
+        (V::Part(a, b), V::Part(c, d)) => Ok(Answer::of(a == c && b == d)),
+        (V::Frame(one), V::Frame(other)) => compare(kernel, depth, one, other, mode),
+        // The address of a field is that field of that record (`lang.md`
+        // 2.10).
+        (V::FieldAt(one, field), V::FieldAt(other, other_field)) => {
+            if field != other_field {
+                return Ok(Answer::Different);
+            }
+            compare(kernel, depth, one, other, mode)
+        }
+        // Equal literals share one id in the store.
+        (V::Bytes(one), V::Bytes(other)) | (V::FrozenStr(one), V::FrozenStr(other)) => {
+            Ok(Answer::of(one == other))
+        }
         (V::Place(p), V::Place(q)) => cells(kernel, depth, p, q, mode),
         (V::Memory(one, s), V::Memory(other, t)) => {
             let heads = heads(kernel, depth, one, other, mode)?;

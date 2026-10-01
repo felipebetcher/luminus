@@ -19,7 +19,7 @@ use lus_core::signature::GlobalKind;
 use lus_core::store::Evidence;
 use lus_core::term::Written;
 use lus_core::term::{
-    Binder, DecidedData, FixKind, LetData, MatchData, Range, SortClass, Term, Unfold,
+    Binder, DecidedData, FixKind, Form, LetData, MatchData, Range, SortClass, Term, Unfold,
 };
 use lus_core::testing::Builder;
 use lus_kernel::class::erased_by_type;
@@ -804,7 +804,29 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
     let origin = b.store.origin(term).unwrap_or(Origin::CHECKER);
     let made = match node {
         Term::Var(ix) if ix.0 >= cutoff => Term::Var(Ix(ix.0 + by)),
-        Term::Form(_) => unreachable!("the kernel reads no built-in form of memory yet"),
+        Term::Form(id) => {
+            let Some(form) = b.store.form(id) else {
+                panic!("the store does not hold that form");
+            };
+            let form = match form {
+                Form::Part(..) | Form::Bytes(_) | Form::Frozen(_) => return term,
+                Form::Cell(ty) => Form::Cell(shift_from(b, ty, by, cutoff)),
+                Form::Frame(at) => Form::Frame(shift_from(b, at, by, cutoff)),
+                Form::End(frame, access) => Form::End(
+                    shift_from(b, frame, by, cutoff),
+                    shift_from(b, access, by, cutoff),
+                ),
+                Form::Field(at, field, name) => {
+                    Form::Field(shift_from(b, at, by, cutoff), field, name)
+                }
+                Form::Cut(access) => Form::Cut(shift_from(b, access, by, cutoff)),
+                Form::Mend(content, parts) => {
+                    let content = shift_from(b, content, by, cutoff);
+                    Form::Mend(content, shift_list(b, parts, by, cutoff))
+                }
+            };
+            Term::Form(b.store.add_form(form))
+        }
         Term::Array(..)
         | Term::Ref(..)
         | Term::Mut(..)
