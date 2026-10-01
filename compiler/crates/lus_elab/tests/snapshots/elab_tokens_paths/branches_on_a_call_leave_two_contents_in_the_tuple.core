@@ -1,0 +1,3 @@
+set : function (x: u64, slot: Slot(Zero, Uninit(Nat))) -> u64
+roles set(x named, slot found)
+set = function (x: u64, slot: Slot(Zero, Uninit(Nat))) { { _: (_: Unit, content: 0 Content(Nat), slot'1: Slot(0, content)) = { tokens.decide(x): Bool = decide(x); match tokens.decide(x) as _ return (_'1: Unit, content: 0 Content(Nat), slot'1: Slot(0, content)) { False with (_: 0 Eq(Bool, decide(x), False)) => { _'1: Unit = Unit; (_'1, Uninit(Nat), slot); }, True with (_: 0 Eq(Bool, decide(x), True)) => { fill(value = .Zero): (slot'1: Slot(0, Init(Nat, 0))) = fill(0, Uninit(Nat), slot, Zero); { _'1: Unit = Unit; (_'1, Init(Nat, 0), fill(value = .Zero).slot); }; }, }; }; { _'1: Unit = _._; { _'2: Unit = drain(0, _.content, _.slot); x; }; }; }; }

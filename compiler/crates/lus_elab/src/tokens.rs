@@ -805,7 +805,13 @@ pub fn unused(ctx: &mut Ctx) -> Elab<Vec<Unused>> {
 
 /// A request that no call makes: a token of this type, asked where the
 /// elaboration stands.
-fn request_here(ctx: &mut Ctx, name: &str, ty: &Value, origin: Origin) -> Elab<Request> {
+fn request_here(
+    ctx: &mut Ctx,
+    name: &str,
+    ty: &Value,
+    open: &[MetaId],
+    origin: Origin,
+) -> Elab<Request> {
     let (node, stands_for) = ctx.fresh_meta(ty, origin)?;
     Ok(Request {
         name: name.to_string(),
@@ -818,7 +824,7 @@ fn request_here(ctx: &mut Ctx, name: &str, ty: &Value, origin: Origin) -> Elab<R
         depth: ctx.depth(),
         builds: ctx.builds(),
         within: None,
-        own: Rc::from([]),
+        own: Rc::from(open),
         fact: false,
     })
 }
@@ -833,9 +839,10 @@ pub enum Met {
 
 /// Asks a token where paths of control meet: at the end of a branch, at a
 /// `self` and at an exit of a loop. It is asked as a call asks a found
-/// binder, and nothing more will be known of it (`lang.md` 4.6).
-pub fn meet(ctx: &mut Ctx, name: &str, ty: &Value, origin: Origin) -> Elab<Met> {
-    let request = request_here(ctx, name, ty, origin)?;
+/// binder, and nothing more will be known of it (`lang.md` 4.6). `open` are
+/// the unknowns in its type that the token found fixes.
+pub fn meet(ctx: &mut Ctx, name: &str, ty: &Value, open: &[MetaId], origin: Origin) -> Elab<Met> {
+    let request = request_here(ctx, name, ty, open, origin)?;
     match ask(ctx, &request, Pass::Last) {
         Ok(Asked::Taken) => Ok(Met::Found(request.node)),
         Ok(Asked::Waits) => Ok(Met::Gone(Vec::new())),
@@ -864,7 +871,7 @@ pub fn meet(ctx: &mut Ctx, name: &str, ty: &Value, origin: Origin) -> Elab<Met> 
 /// Finds the token a state of a loop with no start value starts from, at
 /// the entry of the loop (`lang.md` 2.14).
 pub fn found(ctx: &mut Ctx, name: &str, ty: &Value, origin: Origin) -> Elab<TermId> {
-    let request = request_here(ctx, name, ty, origin)?;
+    let request = request_here(ctx, name, ty, &[], origin)?;
     match ask(ctx, &request, Pass::Last)? {
         Asked::Taken => Ok(request.node),
         Asked::Waits => Err(cannot_infer(ctx, &request)),

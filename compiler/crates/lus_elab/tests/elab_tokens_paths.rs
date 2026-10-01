@@ -24,6 +24,7 @@ const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub Unit = * type { pub Unit };\n\
      pub Bool = * type { pub False, pub True };\n\
      pub Empty = type { };\n\
+     pub Content = 0 type (T: Type) { pub Uninit, pub Init(value: T) };\n\
      pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n";
 
 /// The machine: `u64` and one value of it, and a number that runs, which a
@@ -42,6 +43,11 @@ const MACHINE: &str = "pub extern u64: * Type;\npub extern one: u64;\n\
 /// `stake` gives a `Stake(n)`, `claim` takes one, and `raise` takes one and
 /// gives the next. `Maybe` is a `tracked type` with two constructors, of
 /// which one holds a token, and `drop_maybe` takes one.
+///
+/// `Slot(id, content)` is a token whose type says what a cell holds, as an
+/// access does. `fill` takes one with any content and gives it back full,
+/// `drain` takes one with any content, `full_of_zero` one that holds zero
+/// and `not_full` one that holds nothing.
 const TOKENS: &str = "pub extern Token: tracked Type;\n\
      pub extern Stake: function (n: Nat) -> tracked Type;\n\
      pub extern make: tracked function () -> (token: Token);\n\
@@ -55,11 +61,17 @@ const TOKENS: &str = "pub extern Token: tracked Type;\n\
      pub extern claim: tracked function (n: 0 Nat, stake: Stake(n));\n\
      pub extern raise: tracked function (n: 0 Nat, stake: Stake(n)) -> (stake: Stake(.Succ(n)));\n\
      pub Maybe = tracked type { pub No, pub Yes(token: Token) };\n\
-     pub extern drop_maybe: tracked function (maybe: Maybe);\n";
+     pub extern drop_maybe: tracked function (maybe: Maybe);\n\
+     pub extern Slot: function (id: Nat, content: Content(Nat)) -> tracked Type;\n\
+     pub extern fill: tracked function (id: 0 Nat, was: 0 Content(Nat), slot: Slot(id, was), value: 0 Nat)\n\
+     \x20   -> (slot: Slot(id, .Init(value)));\n\
+     pub extern drain: tracked function (id: 0 Nat, was: 0 Content(Nat), slot: Slot(id, was));\n\
+     pub extern full_of_zero: tracked function (id: 0 Nat, slot: Slot(id, .Init(.Zero)));\n\
+     pub extern not_full: tracked function (id: 0 Nat, slot: Slot(id, .Uninit));\n";
 
 /// The names of the library a test writes bare.
 const NAMES: &str = "(Token, Stake, make, take, say, spend, keep, halt, decide, stake, claim, raise, \
-     Maybe, drop_maybe) = std.tokens;\n\
+     Maybe, drop_maybe, Slot, fill, drain, full_of_zero, not_full) = std.tokens;\n\
      (one, Count) = std.machine;\n";
 
 /// What one run left.
@@ -544,6 +556,73 @@ fn branches_rebind_a_local_and_leave_a_token() {
     );
 }
 
+/// One branch fills the slot and the other leaves it as it was: the
+/// content after the `match` is the `match` of the scrutinee over what each
+/// branch left (`lang.md` 2.6), which the type of the token says.
+#[test]
+fn branches_that_leave_two_contents_leave_the_token() {
+    let out = accepted(
+        "branches_that_leave_two_contents_leave_the_token",
+        "set = tracked function (flag: Bool, slot: Slot(.Zero, .Uninit)) {\n\
+         \x20   match flag {\n\
+         \x20       .True { fill(value = .Zero); }\n\
+         \x20       .False { }\n\
+         \x20   };\n\
+         \x20   drain();\n\
+         };\n",
+    );
+    assert!(
+        out.dump
+            .contains("slot'1: Slot(0, match flag as _'1 return Content(Nat) {"),
+        "{}",
+        out.dump
+    );
+}
+
+/// A scrutinee that is a call is no name a later `match` could take apart
+/// again: the content each branch left is a field of the tuple of the
+/// `match`, which the type of the token names.
+#[test]
+fn branches_on_a_call_leave_two_contents_in_the_tuple() {
+    let out = accepted(
+        "branches_on_a_call_leave_two_contents_in_the_tuple",
+        "set = function (x: u64, slot: Slot(.Zero, .Uninit)) -> u64 {\n\
+         \x20   match decide(x) {\n\
+         \x20       .True { fill(value = .Zero); }\n\
+         \x20       .False { }\n\
+         \x20   };\n\
+         \x20   drain();\n\
+         \x20   x\n\
+         };\n",
+    );
+    assert!(
+        out.dump
+            .contains("content: 0 Content(Nat), slot'1: Slot(0, content)"),
+        "{}",
+        out.dump
+    );
+}
+
+/// A later `match` on the same scrutinee reads the content back
+/// (`lang.md` 2.6): in each branch the slot holds what that branch of the
+/// first `match` left.
+#[test]
+fn a_later_match_reads_back_the_content_each_branch_left() {
+    accepted(
+        "a_later_match_reads_back_the_content_each_branch_left",
+        "back = tracked function (flag: Bool, slot: Slot(.Zero, .Uninit)) {\n\
+         \x20   match flag {\n\
+         \x20       .True { fill(value = .Zero); }\n\
+         \x20       .False { }\n\
+         \x20   };\n\
+         \x20   match flag {\n\
+         \x20       .True { full_of_zero(); }\n\
+         \x20       .False { not_full(); }\n\
+         \x20   };\n\
+         };\n",
+    );
+}
+
 // ---- what is refused ------------------------------------------------------------
 
 /// The first branch uses the token up and the second leaves it: the second
@@ -681,6 +760,28 @@ fn two_exits_that_take_different_tokens_are_refused() {
     );
     assert!(
         out.text.contains("every exit takes the same tokens"),
+        "{}",
+        out.text
+    );
+}
+
+/// A content that names a variable of its branch is no content of the
+/// scope after the `match` (LUS4023).
+#[test]
+fn a_content_that_names_its_branch_is_refused() {
+    let out = refused(
+        "a_content_that_names_its_branch_is_refused",
+        "LUS4023",
+        "bound = tracked function (n: Nat, slot: Slot(.Zero, .Uninit)) {\n\
+         \x20   match n {\n\
+         \x20       .Zero { }\n\
+         \x20       .Succ(rest) { fill(value = rest); }\n\
+         \x20   };\n\
+         \x20   drain();\n\
+         };\n",
+    );
+    assert!(
+        out.text.contains("give it in the value of the branch"),
         "{}",
         out.text
     );

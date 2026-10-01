@@ -532,6 +532,7 @@ fn loop_pass(
             text: token.text.clone(),
             ty: token.ty.clone(),
             path: Some((token.root, token.steps.clone())),
+            open: Vec::new(),
         })
         .collect();
     let mut entry = Vec::with_capacity(starts.len());
@@ -1191,18 +1192,36 @@ pub(crate) fn carried_tuple(
             }
         }
     }
-    // Then each token that leaves, as a field held `tracked`.
+    // Then each token that leaves, as a field held `tracked`, after the
+    // contents its type reads from the tuple, which are erased fields
+    // (`lang.md` 2.6).
     for one in tokens {
         if made.is_err() {
             break;
         }
-        match ctx
-            .quote(&one.ty)
-            .and_then(|ty| Ok((ty, one.written(ctx)?)))
-        {
+        let mut contents = Vec::with_capacity(one.open.len());
+        for open in &one.open {
+            match ctx.quote(&open.ty) {
+                Ok(ty) => {
+                    binders.push(Binder::new(open.name, ty, Written::Ghost, false));
+                    let level =
+                        ctx.push_bound(None, open.name, open.ty.clone(), Some(Mark::Erased));
+                    contents.push(Value::var(level));
+                }
+                Err(error) => {
+                    made = Err(error);
+                    break;
+                }
+            }
+        }
+        if made.is_err() {
+            break;
+        }
+        let field = one.with_contents(&contents);
+        match ctx.quote(&field).and_then(|ty| Ok((ty, one.written(ctx)?))) {
             Ok((ty, written)) => {
                 binders.push(Binder::new(one.name, ty, written, false));
-                ctx.push_bound(None, one.name, one.ty.clone(), None);
+                ctx.push_bound(None, one.name, field, None);
             }
             Err(error) => made = Err(error),
         }

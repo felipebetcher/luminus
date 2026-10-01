@@ -339,7 +339,10 @@ fn in_front(
         let bodies: Vec<ExprId> = ctx.ast().map_or(Vec::new(), |ast| {
             ast.branches(branches).iter().map(|one| one.body).collect()
         });
-        let (changed, found) = match_changes(ctx, block, &bodies, &expected)?;
+        let (changed, mut found) = match_changes(ctx, block, &bodies, &expected)?;
+        if let Some(found) = found.as_mut() {
+            crate::meets::contents_by_branch(ctx, block, found)?;
+        }
         let leaving = found
             .as_ref()
             .map_or(Vec::new(), |found| found.leaving.clone());
@@ -420,9 +423,11 @@ fn in_front(
     let locals = ctx.locals_len();
     // What a loop leaves is opaque: after it, a local or a cell it changed
     // has no fact (`lang.md` 2.14 "Writes").
+    // A `match` or a block that runs an action gives a new value, which
+    // only its type speaks of (rule 6 of `lang.md` 1.3).
     let tuple = match ctx.expr(block) {
         Expr::Loop(_) => ctx.push_bound(None, crate::twins::HIDDEN, ty, None),
-        _ => ctx.push_defined(None, crate::twins::HIDDEN, ty, value),
+        _ => bring(ctx, None, crate::twins::HIDDEN, ty, term, value)?,
     };
     ctx.set_block_value(block, Some((tuple, expected)));
     let mut rebinds = Vec::with_capacity(fields.len());
@@ -849,8 +854,8 @@ fn is_a_stale_read(error: &ElabError) -> bool {
 }
 
 /// A type as it stands once every unknown in it is solved, when it is made
-/// of type formers, constructors, numbers, globals and locals below
-/// `depth` only: such a value outlives the run that found it.
+/// of type formers, constructors, numbers, globals, and locals below `depth`
+/// and their fields only: such a value outlives the run that found it.
 pub(crate) fn settled(ctx: &mut Ctx, ty: &Value, depth: Lvl, rec: u32) -> Elab<Option<Value>> {
     use lus_core::value::{Elim, Head};
     if rec > 64 {
@@ -876,8 +881,13 @@ pub(crate) fn settled(ctx: &mut Ctx, ty: &Value, depth: Lvl, rec: u32) -> Elab<O
             }
             let mut made = Vec::with_capacity(spine.len());
             for elim in spine {
-                let Elim::App(list) = elim else {
-                    return Ok(None);
+                let list = match elim {
+                    Elim::App(list) => list,
+                    Elim::Proj(number, name) => {
+                        made.push(Elim::Proj(*number, *name));
+                        continue;
+                    }
+                    _ => return Ok(None),
                 };
                 match settled_all(ctx, list, depth, rec)? {
                     Some(list) => made.push(Elim::App(list.into())),
