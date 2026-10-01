@@ -1,11 +1,11 @@
 // trade.lus
 // A trade: whoever gives a `Give` gets a `Get`, once.
 //
-// Trade(Give, Get) is a token: it is used once, and it has no bytes. It is what
-// a function gives when it hands out a piece of something and has to take the
-// piece back to make the whole again: `lend` of vec.lus gives the access to one
-// element, and the Trade that takes that access back for the access to the
-// vector (lang.md 4.9).
+// Trade(Give, Get, bound) is a token: it is used once, and it has no bytes. It
+// is what a function gives when it hands out a piece of something and has to
+// take the piece back to make the whole again: `lend` of vec.lus gives the
+// access to one element, and the Trade that takes that access back for the
+// access to the vector (lang.md 4.9).
 //
 // A trade keeps what it needs to do its part: the kept part, tokens of some
 // type that its maker chose, and a tracked function that makes the `Get` from
@@ -14,6 +14,11 @@
 // part is no field of a record: Trade is declared, so that a trade stays at the
 // level of its `Give` and its `Get`, and may be the content of an invariant.
 //
+// `bound` is all the type says of the kept part: no Mask that it reaches has a
+// larger bound. So the depth of a Trade is what `Give` and `Get` reach, and
+// `bound` (lang.md 3.6). Trade(Give, Get) is the trade whose kept part reaches
+// no Mask: `bound` is 0 when it is not written.
+//
 // A Trade has no part. It is not split, and a content that holds one is not cut
 // below part 1 (lang.md 2.10).
 //
@@ -21,15 +26,20 @@
 // functions. What is assumed is that `make` and `use` together are a call of
 // `step`, which the checker checked where the trade was made.
 
-pub extern Trade: function (Give: tracked Type, Get: tracked Type) -> tracked Type;
+pub extern Trade: function (Give: tracked Type, Get: tracked Type, bound: Nat = 0)
+    -> tracked Type;
 
 // Makes a trade. The kept part is found among the tokens in scope, and goes
 // into the trade. `Kept` says which tokens those are: a tuple type of tokens
-// and facts is answered field by field (lang.md 4.6). `step` is written at the
-// call, a lambda: it captures erased variables only (lang.md 2.5), so all that
-// it uses of the tokens in scope is in the kept part. Its body is checked there
-// as the body of any tracked function is: it takes `kept` and `give`, and its
-// result is found where it ends.
+// and facts is answered field by field (lang.md 4.6). `shallow` says that the
+// depth of the kept part is at most `bound`, and the checker decides it by
+// looking at `Kept` (lang.md 3.6). A call that leaves `bound` out makes a
+// Trade(Give, Get).
+//
+// `step` is written at the call, a lambda. It lists no binder: `kept` and
+// `give` are tokens, in scope in its body with no name, and its result is found
+// where the body ends. It captures erased variables only (lang.md 2.5), so all
+// that it uses of the tokens in scope at the call is in the kept part.
 //
 //   trade.make(Give = ..., Get = ..., Kept = ..., step = function () { });
 //
@@ -37,19 +47,22 @@ pub extern Trade: function (Give: tracked Type, Get: tracked Type) -> tracked Ty
 pub extern make: tracked function (
     Give: tracked Type,
     Get: tracked Type,
+    bound: Nat = 0,
     Kept: tracked Type,
+    shallow: Lt(depth(Kept), .Succ(bound)),
     kept: Kept,
     step: tracked function (kept: Kept, give: Give) -> (get: Get),
-) -> (trade: Trade(Give, Get));
+) -> (trade: Trade(Give, Get, bound));
 
 // Uses a trade: it takes the trade and a `Give`, and gives the `Get`. A call
 // writes nothing when one trade is in scope: the trade is found, it fixes
-// `Give`, and the `Give` is found after it.
+// `Give`, `Get` and `bound`, and the `Give` is found after it.
 //
 //   trade.use();
 pub extern use: tracked function (
     Give: tracked Type,
     Get: tracked Type,
-    trade: Trade(Give, Get),
+    bound: Nat,
+    trade: Trade(Give, Get, bound),
     give: Give,
 ) -> (get: Get);
