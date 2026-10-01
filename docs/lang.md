@@ -26,7 +26,10 @@ Two layers, and only the first is the language:
 
 The `extern` declarations are the trust boundary of a program. Everything
 else in the source is checked. Each `extern` of memory and of concurrency in
-the library is a lemma proved in the model, in `model/`.
+the library is a lemma proved in the model, in `model/`, but for these, which
+have no lemma yet: the four moves of `Own` and `prophecy.new` (section 4.9),
+`take_mask` and `give_mask` (section 4.8), and an access at `.Sequential`
+(section 4.10).
 
 The checker is trusted too, and it is more than the rules of section 1. Its
 trusted parts are named here: closed `Nat` values computed in binary
@@ -100,9 +103,9 @@ position, and a position **runs**, **is tracked** or **is erased**:
   once.
 - It is erased where nothing is counted: inside a type, an argument for a
   binder held at `0`, the value of a binding written `0`, the body of an
-  erased function (section 1.2). The body of a lambda for a tracked function
-  type is no such position: it is tracked wherever the lambda stands
-  (section 2.5).
+  erased function (section 1.2), a lambda where an erased value is expected
+  (section 2.5). The body of a lambda for a tracked function type is no such
+  position: it is tracked wherever the lambda stands (section 2.5).
 
 A use in an erased position counts 0. A use in a position that runs or is
 tracked counts 1. A variable that flows into a binder held at `*` is counted
@@ -165,6 +168,16 @@ binder holds the value:
   is accepted and checked at each instance: there `T` has to be of class `*`
   or `1`.
 
+A mark on a type whose class is not known is read at each instance. Inside
+the generic body the type counts as `1` (rule 2 of 1.3), and the binder is
+held as its mark says. At an instance where the type is of class `0`, the
+binder holds a fact, and nothing is counted: `held: tracked match
+Writes(order) { .Yes { Q } .No { Unit } }` of `fence` owns a `Q` where the
+order releases, and holds a `Unit` where it does not (section 4.10). A binder
+whose type is `Unit` there is left out of the call, and a field of a result
+whose type is `Unit` there is not given: the checker builds the one value of
+`Unit` (section 2.3).
+
 A mark that changes nothing is an error: `tracked Heap`, `* u64`, `0 Nat`,
 and `tracked u64`, where the message says to write `0 u64`. So is a mark the
 type cannot have: `* Heap`, `1 Heap`. Both are LUS2018.
@@ -187,10 +200,11 @@ selects a set of types (rule 2 of 1.3), states the class of a `type`
 
 | Mark | On | Result |
 |---|---|---|
-| `0` | a type of class `*`, `1` or `tracked`, or of a class not known, at the head of a binder's type | the binder only mentions the value |
+| `0` | a type of class `*`, `1` or `tracked`, or of a class not known, at the head of a binder's type | the binder only mentions the value, at every instance |
 | `0` | a type of class `0` | error: it says nothing |
 | `0` | `const T` | error: a key is erased at the call already (section 2.15) |
-| `tracked` | a type of class `1`; a `0 type` whose fields may be used once; a type of a class not known | the binder owns the value out of the program |
+| `tracked` | a type of class `1`; a `0 type` whose fields may be used once | the binder owns the value out of the program |
+| `tracked` | a type of a class not known | the same, read at each instance: where the type is of class `0` there, the binder holds a fact |
 | `tracked` | a type of class `*` | error: write `0` |
 | `tracked` | a type of class `tracked`, any other type of class `0` | error: it says nothing |
 | `1` | a type of class `*` | a copyable value used once |
@@ -279,8 +293,16 @@ position that runs or is tracked is reported at the mention (LUS4002).
    - A projection that does not reduce, to a field whose type is a marked
      sort, has the class that sort says, as a type variable has: `A.State`
      with `State: tracked Type` counts as `tracked` (section 4.7).
-   - A call of a definition, a `match` or any other projection that does not
-     reduce counts as `1`. What is not known counts as `1`.
+   - A call of a definition that does not reduce has the class of the sort
+     that its definition declares, as an application of a variable has:
+     `TurnOf(at, id, rule, value, w)` with `-> tracked Type` counts as
+     `tracked` (section 4.10), and a call of a definition declared `-> Type`
+     counts as `1`.
+   - A `match` that does not reduce has the class that its branches share:
+     `match Writes(order) { .No { Releases(released, thread) } .Yes { Unit } }`
+     is `0`. Where its branches differ it counts as `1`.
+   - Any other projection that does not reduce counts as `1`. What is not
+     known counts as `1`.
    - The class of a type is **known** when these rules give it whatever its
      type variables stand for: `Ref(T)` is `*` and `Access(at, value)` is
      `tracked` at every `T`. Where a rule says "counts as", the class is not
@@ -316,6 +338,12 @@ position that runs or is tracked is reported at the mention (LUS4002).
    1 Type`, and a cell of a type that is not in the program is refused where
    it is asked. `P: tracked Type` says that a `P` has no bytes: the content
    of an invariant is one (section 4.8).
+
+   Where a sort is expected, a `match` is checked branch by branch: each
+   branch is checked against that sort. So is the body of a former that
+   declares its sort, `-> tracked Type { match rule(value) { ... } }`, and a
+   `match` written as the argument for a binder of a marked sort. A branch
+   whose class the sort does not hold is LUS2019.
 3. **Types are erased.** `Type` has class `0`, so every binder of type
    `Type` is erased. No type descriptors at runtime, no `match` on a `Type`.
    Generic code is compiled by monomorphization (section 5). A function may
@@ -406,7 +434,8 @@ the same at every use. Levels are erased with the types.
 A mark on `Type` does not change its level. Two sorts are compared by level
 alone, and whether `X` belongs to `c Type` is decided by the class of `X`
 (rule 2 of 1.3), not by conversion: `Option(u64)` has type `Type`, and it is
-a member of `* Type`.
+a member of `* Type`. A `match` that does not reduce belongs to `c Type` when
+each of its branches does.
 
 ## 2. Syntax
 
@@ -465,8 +494,10 @@ The grammar leaves these to rules:
 
 - **A mark.** `tracked` is always a mark. `0`, `1` and `*` are marks only at
   the start of a type: where an operand starts, a number `0` or `1`, or `*`,
-  is a mark when the next token is a name, `Type`, `type`, `function`, `(`,
-  `const` or `Self`. Otherwise `0` and `1` are numbers. `*` after an operand
+  is a mark when the next token is a name, `Type`, `type`, `function`,
+  `match`, `(`, `const` or `Self`. Otherwise `0` and `1` are numbers. So `0
+  match order { ... }` is a mark on a type that is a `match`, as `tracked
+  match order { ... }` is. `*` after an operand
   is the product (section 2.12), and anywhere else it is an error.
 - **Prefixes** stand in the order mark, `const`, each at most once. A prefix
   binds tighter than an operator and looser than a postfix: `0 Option(T)`
@@ -702,7 +733,20 @@ the `malloc` allocator.
 
 **What a declaration may not assume.** The assumed types have to be true
 together, because the checker believes them. One shape is always false: a
-declaration whose result is `Empty`. A function that never returns is
+declared value of type `Empty`. A declared function whose result is `Empty`
+says that its binders never hold together, as `Not` does. It is how two
+tokens that exclude each other are stated:
+
+```
+extern Red: function (name: Name) -> tracked Type;
+extern Green: function (name: Name) -> tracked Type;
+extern never_both: tracked function (name: Name, red: Red(name), green: Green(name)) -> Empty;
+```
+
+`match never_both() { }` ends a path where both are in scope (section 2.6).
+Such a declaration is false when its binders can hold together: `exit` gives
+the `Host` back, and does not give `Empty`, since a `Host` and a status do
+(section 4.2). A function that runs and never returns is not declared: it is
 written as a definition with an `unbounded` loop (`abort` in `effects.lus`),
 which the checker never erases (section 2.8).
 
@@ -772,7 +816,8 @@ the tokens in scope for it (section 4.6). A binder declared `0` is
 - An implicit binder is left out, or written `name = e`. A bare name never
   fills it, so `k = k` gives it the variable of its own name.
 - `name = _` and `_` are errors: "leave it out", or write the value.
-- A binder with a default is left out, or written by name.
+- A binder with a default is left out, or written by name. An implicit
+  binder may have one (below).
 - A tuple value of one written entry is `name = e`, or the bare `(name)`
   when the value is the variable of that name: `(got = vector.buf[index])`
   gives the one named field of `(got: T, same: Eq(got, ...), read)`, the
@@ -863,9 +908,17 @@ binder is answered by the search of section 4.6, and by nothing else. An
 implicit binder is found by unification with the other arguments, with the
 tokens the search found and with the expected type, then, when its type is a
 goal form, by the sections of 3, and when its type is a fact that the
-search reads, by the search (section 4.6). What is still open is the error
-"cannot infer `name`; write `name = ...`" (LUS2002). A named binder is never
-found.
+search reads, by the search (section 4.6). One that is still open and has a
+default takes it (below). What is still open is the error "cannot infer
+`name`; write `name = ...`" (LUS2002). A named binder is never found.
+
+A binder whose type is `Unit` at the call is built: the checker gives it
+`.Unit`, the one value of `Unit`. So a call leaves out a binder whose type
+reduces to `Unit` there, an implicit one and one that a mark holds `tracked`
+alike (section 1.2). A field of a result whose type is `Unit` there is not
+given: a pattern leaves it out, and nothing comes into scope. `objective` of
+`create` under `.Local` and `held` of `fence(.Acquire)` are such binders
+(sections 4.8 and 4.10).
 Unification finds a binder where it stands as an argument of a constructor,
 of a `type` or of a declared former in the type of another argument or in
 the expected type: `T` in `Ref(Vec(T = T))`, and `held` in the access that
@@ -886,13 +939,22 @@ inferred there, and not checked against the binder's type, which may mention
 binders that only a call fixes. At each call that leaves it out, once the
 other entries are known, `e` is put in and checked against the binder's type
 at that call; one that does not fit is an error at the call, which names the
-binder and its value (LUS2022). `Vec` declares `id: Region, A: Allocator(id)
-= memory.malloc` (section 4.7): `id` has no default, and is implicit, found
-from the type of `A`. `memory.malloc` is an `Allocator(heap)`, so
-`Vec(items)` takes `malloc` and `heap`, and a `Vec` of another allocator
-writes it, `Vec(items, mine)`, or with its identity too, `Vec(items, id = r,
-A = mine)`, with `id` by name since it is implicit. The same holds for
-constructor fields, tuple fields, lambda binders and loop states.
+binder and its value (LUS2022).
+
+`Vec` declares `id: Region, A: Allocator(id) = memory.malloc` (section 4.7):
+`id` has no default, and is implicit, found from the type of `A`.
+`memory.malloc` is an `Allocator(heap)`, so `Vec(items)` takes `malloc` and
+`heap`, and a `Vec` of another allocator writes it, `Vec(items, mine)`, or
+with its identity too, `Vec(items, id = r, A = mine)`, with `id` by name since
+it is implicit. The same holds for constructor fields, tuple fields, lambda
+binders and loop states.
+
+An implicit binder may have a default. Unification comes first: the default
+is what the call gets where nothing fixes the binder, and it is put in where
+"cannot infer" would be the error. `fence` declares `P: tracked Type = Unit`
+and `Q: tracked Type = Unit` (section 4.10): at `.Acquire` the `Pending` that
+is found fixes `P`, no type of the call mentions `Q`, and `Q` is `Unit`.
+`bound: Nat = 0` of `trade.make` is one too (section 4.9).
 
 A call from inside the definition's own body, through `self`, a label or a
 name of its cycle of forward declarations, that leaves out a binder with a
@@ -917,8 +979,11 @@ result names its content or is a tuple. In a body `_` is a hole (below).
 where it has positional binders, is the type of some value of it, a
 **some-type**: `Vec(T = u64)` is a `Vec` of `u64`, whatever its `items`. A
 bare former where a type is expected is the same: `Stack` is a `Stack` of
-any `items`. Only erased value parameters are left out. A parameter that is
-a type is written, a parameter with a default takes it, and an implicit
+any `items`. Only value parameters are left out. Every value parameter of a
+type former is erased there, whatever the class of its type: a former is an
+erased callee, and a type only mentions a value (rule 1 of 1.3). So each may
+be left out: with `Arc = type (T: * Type, value: T) { ... }`, `Arc(T = T)` is
+an `Arc` of some `value`. A parameter that is a type is written, a parameter with a default takes it, and an implicit
 parameter that those fix is found as in any call, and is not left out: in
 `Vec(T = u64)`, `A` is `memory.malloc` and `id` is `heap`, found from the
 type of `A`. A `Vec` of any `items` and of another allocator is `Vec(T =
@@ -1297,13 +1362,21 @@ value writes the names of the type the value has where it is called: in
 }`. A call through a function value that is not known is no term, unless
 the value is held at `0` (rule 6 of 1.3).
 
-A lambda captures erased variables only. A mention inside a lambda of a
+A lambda that runs captures erased variables only. A mention inside it of a
 variable of the enclosing scope held at `*`, `1` or `tracked` is an error
 (LUS4004). What a lambda needs of the program goes in as explicit state
 (section 4.5). So a lambda is a code address, as a named function is, and
-nothing stands behind a function value. A key is not a variable of the
-program (section 2.15), so a lambda may mention one: the definition is
-compiled once per value of its keys, and the lambda with it.
+nothing of the program stands behind a function value. A key is not a
+variable of the program (section 2.15), so a lambda may mention one: the
+definition is compiled once per value of its keys, and the lambda with it.
+
+A lambda where an erased value is expected is erased: an argument for a
+binder held at `0` whose type is an erased function type or a function type
+that runs, and a lambda that is a type or a family. It only mentions the
+variables of the enclosing scope, of any class, and LUS4004 is not for it.
+With `block: Ref(Block(T))` a parameter of a function that runs, `P =
+function (name) { Inside(block, id, name) }` is accepted there: `block` is
+mentioned, as it is in any type.
 
 A lambda for a tracked function type lists the binders that a call of that
 type would write (section 2.3). Nothing of the program is in a tracked
@@ -1315,6 +1388,29 @@ body counts them wherever the lambda stands. A function type that is
 tracked is of class `0`, so the lambda is an argument for a binder held at
 `0`, as `step` of `trade.make` is (section 4.9), and its body is tracked
 all the same: each token it binds reaches exactly 1 (section 1.1).
+
+**What no lambda captures.** A lambda captures no variable whose type is of
+class `0` and is not objective (section 3.8): an `In`, an `Acquires`, a
+`Releases`, or a type that holds one. A mention of such a variable of the
+enclosing scope inside a lambda is an error, in a lambda that runs, in one
+for a tracked function type and in an erased one. The lambda takes the fact
+as a binder, and its caller gives it. Where `Objective` is not decided for
+the type of the variable, a type variable of sort `0 Type` or an application
+of a variable, the capture needs the fact `Objective(P)` in scope. So what
+stands behind a function value is true at every view, and a function value
+is objective: it goes to another thread in a field, in the state of `spawn`
+or in a content, as it is.
+
+```
+// in scope: seen: In(v), and a token At(At(Inner, v), w)
+atomic.at_step(Q = Inner, step = function (held = stamped) {
+    atomic.at_elim(saw = seen, kept = stamped);    // error: `seen` is an `In`, a fact of the thread that holds it
+});
+```
+
+`step` of `at_step` runs under the view of its stamp, `w`, which need not be
+above `v` (section 4.10). With `seen` captured it would give `At(Inner, w)`:
+a token under a view that says nothing of the writes of `v`.
 
 A lambda binds no `self`. Inside a lambda `self` is the innermost enclosing
 `function` or `loop`: in `.Acc(function (lower) { self(n1, lower) })`, in
@@ -3770,16 +3866,17 @@ when it fails):
   tag. `Self` is the former at the same parameters of type `Type` or of a
   family type, whatever its value parameters and indices, since a size cannot
   depend on an erased value. `Box(u64)` inside `Box(Box(u64))` is not `Self`
-  and is read by the rules. `Unit` has no size. `Dec` and `Maybe` have one:
-  their tag;
+  and is read by the rules. A `1 type` with one constructor and no field has
+  no size. `Dec` and `Maybe` have one: their tag;
 - a function type that runs has a size: a code address;
 - a type variable whose sort is `Type`, `1 Type` or `* Type` is not known, and
   counts as having a size.
 
 Class and size are two questions. The class says whether a value is in the
 program and whether it is used once, and the size how many bytes it takes. A
-type that is not in the program has no size. A type in the program may have
-none: `Unit` is of class `*` and has none. `u64` is `*` and has eight bytes,
+type that is not in the program has no size: `Unit` is a `0 type`. A type in
+the program may have none: `Tok = 1 type { Tok }` is of class `1` and has
+none. `u64` is `*` and has eight bytes,
 and `stored: 0 u64` has none at that binder, since a binder held at `0` has no
 bits. `Byte` is `*` and has one byte (section 2.10).
 
@@ -3789,7 +3886,7 @@ when every one of them passes.
 
 `NoSize` is the judgment behind the rule that building, taking apart and
 passing a value with no size produces nothing (section 5). To pin a layout at
-the declaration, state it: `unit_flat: NoSize(Unit) = _;`.
+the declaration, state it: `tok_flat: NoSize(Tok) = _;`.
 
 ### 3.4 Equal types
 
@@ -3918,8 +4015,11 @@ by looking at `T`, as `NoSize` is:
 - a declared type of class `*`, `1` or `0` holds no token and splits. An
   `Array(T, n)` splits when `T` does;
 - a `type` and a tuple type split when the type of every field of every
-  constructor does, `Self` counting as one that does;
+  constructor does, `Self` counting as one that does. `Self` is the former at
+  all the same parameters, the value parameters included: any other
+  application of the former is read by the rules;
 - a function type holds no token and splits;
+- a `match` that does not reduce splits when each of its branches does;
 - a type variable `T: * Type` or `T: 0 Type` splits. On any other type
   variable `Splits(T)` is not decided, so a generic declaration takes the fact
   as a parameter, `splits: Splits(T)`, and a call decides it at its `T`.
@@ -3945,8 +4045,8 @@ as `depth(P)` is computed:
 - an `At(Q, v)` is objective, whatever `Q` is;
 - an `Invariant`, a `Permanent`, a `Stake`, an `Own`, an `Alloc`, a `Cell` and
   a `Wrote` are objective;
-- an `Access`, a `Frozen`, an `In`, a `Seen`, a `Turn` and a `Mask` are not:
-  each says what its thread has seen;
+- an `Access`, a `Frozen`, an `In`, a `Seen`, a `Turn`, a `Mask` and an
+  `Above` are not: each says what its thread has seen;
 - a `Pending`, a `Released`, an `Acquires` and a `Releases` are not: each is of
   one thread;
 - any other declared type of class `tracked` is not objective: a `Heap`, a
@@ -3957,7 +4057,8 @@ as `depth(P)` is computed:
   it;
 - a `type` and a tuple type are objective when the type of every field of
   every constructor is, `Self` counting as one that is;
-- a function type holds no token and is objective;
+- a function type holds no token and is objective: a lambda captures nothing
+  that is not objective (section 2.5);
 - a `match` that does not reduce is objective when each of its branches is, and
   a call of a definition that does not reduce when its body is;
 - a type variable `T: * Type` or `T: 1 Type` is objective. On any other type
@@ -4035,8 +4136,10 @@ The `Host` is found, and comes back with no name (section 2.7). `puts` reads
 the string through an access of any part, which it gives back. For a string
 literal the `Frozen` of the literal answers (section 4.6).
 
-`exit` ends the process. Its type says that it gives the `Host` back,
-because no declaration has the result `Empty` (section 2.2). `abort` is the
+`exit` ends the process. Its type says that it gives the `Host` back: a
+declared function whose result is `Empty` says that its binders never hold
+together, and a function that runs and never returns is a definition
+(section 2.2). `abort` is the
 definition that never returns:
 
 ```
@@ -4408,9 +4511,10 @@ with no name (section 2.7).
 
 ### 4.5 Lambdas
 
-A lambda captures erased variables only (section 2.5), so a function value
-is a code address, holds nothing, and may be called any number of times or
-none. What a function value needs of the program goes in as explicit state,
+A lambda that runs captures erased variables only, and no lambda captures a
+fact that is not objective (section 2.5). So a function value is a code
+address, holds nothing, is the same for every thread, and may be called any
+number of times or none. What a function value needs of the program goes in as explicit state,
 an argument that the function takes and gives back: a `fold` would pass the
 accumulator to its function with each item, and an `unwrap_or_else` would
 take `state: S` and `make: function (state: S) -> (state, value: T)` and
