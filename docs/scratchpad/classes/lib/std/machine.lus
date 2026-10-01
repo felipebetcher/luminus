@@ -26,6 +26,9 @@
 // Call the extern by name when the equation it returns has to be named.
 
 pub extern u64: * Type;
+
+// One byte as a number. bytes.lus goes between it and a byte of memory.
+pub extern u8: * Type;
 pub extern nat: function (x: u64) -> Nat;          // nat(literal) reduces to the literal
 
 // A u64 has 64 bits. pow2(64) is a closed number, the literal
