@@ -1,0 +1,10 @@
+// ghost.lus
+// Names for what stands for no memory.
+//
+// A Name tells one invariant from another, and one atomic cell from another
+// (lang.md 4.8, 4.10). It is erased, and nobody builds one: a new name comes
+// out of the function that makes the thing it names, `create` of invariant.lus
+// and `share` of atomic.lus, and only the result type of that call speaks of
+// it. So two things made by two calls never have the same name.
+
+pub extern Name: 0 Type;

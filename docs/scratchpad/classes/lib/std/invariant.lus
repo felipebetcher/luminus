@@ -1,0 +1,256 @@
+// invariant.lus
+// A content that several holders share, each of whom opens it for a moment.
+// prelude.lus and machine.lus are in scope.
+//
+// An invariant holds a content of some type P: tokens and facts, and no bytes.
+// The fact Invariant(name, P, kind, level) says so, and is copied to every
+// holder. A holder opens the invariant, has the content for a moment, and
+// closes it with a content of the type P again: what an invariant holds is
+// true each time it is closed (lang.md 4.8).
+//
+// Everything here is `extern`, and nothing here is in the program: types with
+// no bytes and tracked functions, which take tokens and give tokens and are no
+// code. What is assumed of invariants is in their types.
+//
+// What keeps an invariant from being opened twice is a mask. Mask(thread,
+// bound) is the right of a thread to open the invariants whose level is below
+// `bound`. `open` takes it and gives it back at the level of the invariant, so
+// the invariants of a thread open from the higher level to the lower, and two
+// of one level are never open together. `close` gives the mask back at the
+// bound it had.
+
+(Name) = std.ghost;
+(Ref, Part, part_sum) = std.memory;
+
+// ---- Threads ---------------------------------------------------------------
+// The identity of a thread. It is erased, and nobody builds one: `first` is
+// the thread that runs main, and `spawn` of threads.lus gives the function it
+// runs the identity of the new thread.
+
+pub extern ThreadId: 0 Type;
+pub extern first: ThreadId;
+
+// ---- The types -------------------------------------------------------------
+
+// Who opens an invariant, and for how long:
+//   .Atomic             any thread, around one atomic instruction
+//   .Local(thread)      that thread only, across any number of instructions
+//   .Sequential(cells)  any thread, around one access at .Sequential of one of
+//                       its cells (atomic.lus)
+pub Kind = 0 type {
+    pub Atomic,
+    pub Local(thread: ThreadId),
+    pub Sequential(cells: List(Ref(u64))),
+};
+
+// The invariant `name` holds a content of type P. A fact: any number of
+// holders know the invariant. The search finds it by its name (lang.md 4.6).
+pub extern Invariant: function (name: Name, P: tracked Type, kind: Kind, level: Nat) -> 0 Type;
+
+// The right to cancel the invariant, a token with a part. Any part of it opens
+// the invariant, and the whole one cancels it. A Stake left at the `}` of its
+// scope is a leak: it is cancelled, or it is made permanent.
+pub extern Stake: function (name: Name, part: Part) -> tracked Type;
+
+// The invariant lasts for ever. A fact, which opens it as a part of the Stake
+// does.
+pub extern Permanent: function (name: Name) -> 0 Type;
+
+// RootMask(thread) is where the masks of a thread come from: every invariant
+// of the thread, closed. A thread has one. That of the first thread is in
+// scope in main from its first statement, with no name, and main may leave it
+// (lang.md 4.2). The function a thread runs takes that of its thread and
+// gives it back.
+pub extern RootMask: function (thread: ThreadId) -> tracked Type;
+
+// The right of a thread to open the invariants whose level is below `bound`.
+// A thread holds one.
+pub extern Mask: function (thread: ThreadId, bound: Nat) -> tracked Type;
+
+// What is left of the RootMask of a thread while its Mask of `bound` is out:
+// the invariants of the thread at the levels from `bound` up, closed. It says
+// which Mask goes back into the RootMask.
+pub extern Above: function (thread: ThreadId, bound: Nat) -> tracked Type;
+
+// The token of an invariant that is open. It records the Mask that its `open`
+// took, so `close` gives that one back and no other.
+pub extern Opened: function (name: Name, kind: Kind, thread: ThreadId, bound: Nat)
+    -> tracked Type;
+
+// Mask, RootMask, Above and Opened are never stored: no field of a `type`, no
+// state given to `spawn`, no content of an invariant and no kept part of a
+// Trade has a type that mentions one. They are binders and results of
+// functions, and nothing else.
+
+// ---- Masks -----------------------------------------------------------------
+// A Mask of any bound comes from the RootMask of its thread, and goes back
+// into it. The RootMask is not in scope while its Mask is out, so a thread
+// holds one Mask. The Mask that goes back is the one that was taken, at the
+// bound it was taken at: the Above says which. A Mask that `open` lowered is
+// at another bound until its `close`, so the RootMask is whole again only
+// with every invariant closed.
+
+pub extern take_mask: tracked function (thread: ThreadId, bound: Nat, root: RootMask(thread))
+    -> (mask: Mask(thread, bound), above: Above(thread, bound));
+
+pub extern give_mask: tracked function (
+    thread: ThreadId,
+    bound: Nat,
+    mask: Mask(thread, bound),
+    above: Above(thread, bound),
+) -> (root: RootMask(thread));
+
+// ---- Stakes ----------------------------------------------------------------
+// By part, as an access is: a Stake is split into two of the same invariant
+// whose parts sum to its part, and two are joined into one. They are moves of
+// the checker, as `split_alloc` and `join_alloc` of memory.lus are: it writes
+// them where a request takes a part of a Stake, or asks more than one of the
+// parts in scope has (lang.md 4.6).
+
+pub extern split_stake: tracked function (
+    name: Name,
+    p: Part,
+    q: Part,
+    stake: Stake(name, part_sum(p, q)),
+) -> (left: Stake(name, p), right: Stake(name, q));
+
+pub extern join_stake: tracked function (
+    name: Name,
+    p: Part,
+    q: Part,
+    left: Stake(name, p),
+    right: Stake(name, q),
+) -> (stake: Stake(name, part_sum(p, q)));
+
+// ---- The five moves --------------------------------------------------------
+
+// What `create` and `close` owe of a content, by the kind of the invariant:
+// the fact `Q` where any thread opens it, and nothing where one thread does.
+// Where the kind is known the type is `Q`, which the checker decides, or Unit,
+// which a call writes as `objective = .Unit`.
+pub Owed = function (kind: Kind, Q: 0 Type) -> Type {
+    match kind {
+        .Atomic { Q }
+        .Local(_) { Unit }
+        .Sequential(_) { Q }
+    }
+};
+
+// Makes an invariant. The content is a family over the name, `P`, since a
+// content may speak of its own invariant: `fill` makes it with the whole Stake
+// of the new invariant in hand, and may keep parts of that Stake in it. What
+// `fill` does not put in the content it gives as `left`, of a family over the
+// name too: the Stake, or what is left of it.
+//
+// `fill` is written at the call, a lambda, and captures no token (lang.md
+// 2.5). What it makes the content from is the kept part, `kept`, of the type
+// `Kept`, which is found among the tokens in scope: a tuple type is answered
+// field by field. A call writes `P`, `Left`, `Kept`, `kind`, `level` and
+// `fill`:
+//
+//   (name = made, handle = shared) = invariant.create(
+//       P = function (name) { ... }, Left = function (name) { Stake(name, 1) },
+//       Kept = ..., kind = .Atomic, level = 1, fill = function () { },
+//   );
+//
+// The content goes into the part of the world that the mask owns: `create`
+// takes a Mask whose bound is above the level, and gives it back. `deep` says
+// that the level is above the depth of the content at every name, and the
+// checker decides it by looking at `P` (lang.md 3.6). `objective` says that a
+// content that any thread opens does not depend on what a thread has seen
+// (lang.md 3.8); where the kind is .Local nothing is owed, and the call writes
+// `objective = .Unit`.
+pub extern create: tracked function (
+    P: function (name: Name) -> tracked Type,
+    Left: function (name: Name) -> tracked Type,
+    Kept: tracked Type,
+    kind: Kind,
+    level: Nat,
+    thread: ThreadId,
+    bound: Nat,
+    deep: function (name: Name) -> Lt(depth(P(name)), level),
+    above: Lt(level, bound),
+    objective: 0 Owed(kind, function (name: Name) -> Objective(P(name))),
+    kept: Kept,
+    fill: tracked function (name: Name, stake: Stake(name, 1), kept: Kept)
+        -> (inside: P(name), left: Left(name)),
+    mask: Mask(thread, bound),
+) -> (name: Name, handle: Invariant(name, P(name), kind, level), left: Left(name), mask);
+
+// Opens an invariant. It takes the fact, any part of the Stake, which it gives
+// back, and a Mask whose bound is above the level. It gives the content, an
+// Opened and the Mask at the level. The content is the content, as it is:
+// there is no later.
+//
+// While the Opened of an .Atomic or of a .Sequential invariant is held, the
+// code admits calls of tracked functions and at most one atomic instruction,
+// and nothing else: no other call that runs, no `match` on a value in the
+// program, and no loop. An invariant of the kind .Local(thread) is opened
+// with the Mask of that thread and of no other, and stays open across any
+// number of instructions.
+pub extern open: tracked function (
+    name: Name,
+    P: tracked Type,
+    kind: Kind,
+    level: Nat,
+    thread: ThreadId,
+    bound: Nat,
+    handle: Invariant(name, P, kind, level),
+    above: Lt(level, bound),
+    stake: Stake(name, _),
+    mask: Mask(thread, bound),
+) -> (inside: P, opened: Opened(name, kind, thread, bound), stake, mask: Mask(thread, level));
+
+// The same, of an invariant that lasts for ever: the fact Permanent opens it,
+// and no Stake is taken. Where no Stake answers the request of `open`, the
+// checker writes this call (lang.md 4.8).
+pub extern open_permanent: tracked function (
+    name: Name,
+    P: tracked Type,
+    kind: Kind,
+    level: Nat,
+    thread: ThreadId,
+    bound: Nat,
+    handle: Invariant(name, P, kind, level),
+    above: Lt(level, bound),
+    permanent: Permanent(name),
+    mask: Mask(thread, bound),
+) -> (inside: P, opened: Opened(name, kind, thread, bound), mask: Mask(thread, level));
+
+// Closes an invariant. It takes the fact, which says what the content is, with
+// the Opened, a content of that type and the Mask at the level. It gives the
+// Mask at the bound that the Opened records. `objective` is that of `create`.
+pub extern close: tracked function (
+    name: Name,
+    P: tracked Type,
+    kind: Kind,
+    level: Nat,
+    thread: ThreadId,
+    bound: Nat,
+    handle: Invariant(name, P, kind, level),
+    objective: 0 Owed(kind, Objective(P)),
+    opened: Opened(name, kind, thread, bound),
+    inside: P,
+    mask: Mask(thread, level),
+) -> (mask: Mask(thread, bound));
+
+// Ends an invariant. It takes the fact, the whole Stake, and a Mask whose
+// bound is above the level, which it gives back. It gives the content, and
+// nobody opens the invariant again. An invariant that is open is not
+// cancelled: the Mask held while it is open is at its level, and not above.
+pub extern cancel: tracked function (
+    name: Name,
+    P: tracked Type,
+    kind: Kind,
+    level: Nat,
+    thread: ThreadId,
+    bound: Nat,
+    handle: Invariant(name, P, kind, level),
+    above: Lt(level, bound),
+    stake: Stake(name, 1),
+    mask: Mask(thread, bound),
+) -> (inside: P, mask);
+
+// Gives the whole Stake up for the fact, bare: nobody cancels the invariant
+// again. Only this makes an invariant last for ever.
+pub extern make_permanent: tracked function (name: Name, stake: Stake(name, 1)) -> Permanent(name);
