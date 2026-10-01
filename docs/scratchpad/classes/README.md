@@ -704,9 +704,12 @@ Step 0 writes each of these.
   failed, what was left, what was found. Two things hold for every agent:
   the kernel lane reads no pass of `lus_core`, and the code and the commits
   never mention the plan.
-- **Each writer has a worktree of its own**, on a branch off the round's
-  branch, `classes`. A worktree may be cut from `origin/main` instead: an
-  agent is told the commit it starts from and moves its branch there first. It commits there, in Conventional Commits. The session
+- **Each lane of code has one worktree that stays**, under
+  `.claude/worktrees/lane-NAME`, on a branch `lane/NAME` off the round's
+  branch, `classes`. One agent after the other works in it, so its build is
+  warm. A writer of documents or of the model gets a worktree made for it;
+  such a worktree may be cut from `origin/main`, so the agent is told the
+  commit it starts from and moves its branch there first. It commits there, in Conventional Commits. The session
   merges a lane when its gate passes on the merged tree. Nothing is pushed.
 - **At most four writers at once**: the checker, the kernel, the backend
   and the model. Step 6 has six, one for the library and one for each
@@ -731,12 +734,19 @@ Step 0 writes each of these.
 - **Work that does not finish is cut in two**, not asked again. A test
   that cannot pass yet is listed in "Where it stands" with what it waits
   for.
-- **The owner reads twice before any code**: `lang.md` after step 0, and
-  the library after step 1. The session goes on to step 1 and to the model
-  while `lang.md` is read, and waits for both readings before step 2: code
-  written on a rule that changes is written twice. After that the session
-  reports at the end of each step, and stops only where an entry the owner
-  decided has to change.
+- **The owner reads `lang.md` after step 0 and the library after step 1,
+  and nothing waits for it.** What the owner changes is a fix of its own.
+  Each report names the choices worth the owner's eye. The session stops
+  only where an entry the owner decided has to change.
+- **What depends on nothing starts at once.** The model runs from step 0
+  on, on two fronts: the machine with memory, and the invariants by level,
+  which are the part most at risk. The second sort of 3.1 and the fourth
+  class of step 2 start while step 0 ends. The integers of step 10 run
+  beside steps 2 to 4 on a lane of their own, after the syntax of step 2.
+  After step 7, steps 9, 12, 13 and 14 run two or three at once. The
+  twelve parts of step 4 stay in order: they change the same files.
+- **An agent that writes code reads the sections of `lang.md` it
+  implements**, not the whole document.
 
 | Step | In order | At once |
 |---|---|---|
