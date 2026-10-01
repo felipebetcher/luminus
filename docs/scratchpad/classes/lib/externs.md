@@ -1,6 +1,6 @@
 # The externs that run
 
-Every `extern` of `lib/std/{prelude,machine,memory,effects,ord,trade,ghost,invariant,atomic,threads,mutex,arc,bytes}.lus`
+Every `extern` of `lib/std/{prelude,machine,memory,device,effects,ord,trade,ghost,invariant,atomic,threads,mutex,arc,bytes}.lus`
 that is in the program. A row has the binders in the program, in the order of the
 declaration, each with its type, and what the call gives back in the program.
 A binder declared `tracked` or `0` is not in a row: it is not passed. A field
@@ -16,8 +16,10 @@ value chooses the instruction (`lang.md` 2.15).
 
 | Type | File | Class | Layout |
 |---|---|---|---|
-| `u64` | `machine.lus` | `*` | eight bytes |
-| `u8` | `machine.lus` | `*` | one byte |
+| `u8`, `i8` | `machine.lus` | `*` | one byte |
+| `u16`, `i16` | `machine.lus` | `*` | two bytes |
+| `u32`, `i32` | `machine.lus` | `*` | four bytes; `i32` is C's `int` |
+| `u64`, `i64` | `machine.lus` | `*` | eight bytes |
 | `Ref(T)` | `memory.lus` | `*` | one word, never zero, whatever `T` is |
 | `Array(T, n)` | `prelude.lus` | `1`, and the class of `T` by a rule of the checker | `n` times the layout of `T`, at the alignment of `T` |
 | `Str` | `effects.lus` | `*` | no size of its own: held behind a `Ref`, and `Ref(Str)` is `char *` |
@@ -27,15 +29,38 @@ value chooses the instruction (`lang.md` 2.15).
 
 ## `machine.lus`
 
+Each has the keys `sign` and `width`, and is lowered once for each pair that
+the program reaches. `W` is `Integer(sign, width)`, the type of that pair.
+`widen` and `narrow` have `sign`, `from` and `to`: `F` is `Integer(sign,
+from)` and `G` is `Integer(sign, to)`.
+
 | Extern | Binders in the program | Gives back in the program | What runs |
 |---|---|---|---|
-| `lt_u64` | `a: u64`, `b: u64` | `Dec(Lt(nat(a), nat(b)))`: one tag | an unsigned compare |
-| `eq_u64` | `a: u64`, `b: u64` | `Dec(Eq(a, b))`: one tag | a compare |
-| `succ_u64` | `x: u64` | `y: u64` | an add of 1 |
-| `sub_u64` | `a: u64`, `b: u64` | `diff: u64` | a subtract |
-| `half_u64` | `x: u64` | `h: u64` | a shift right by 1 |
-| `add_u64` | `a: u64`, `b: u64` | `sum: u64` | an add |
-| `add_u64_checked` | `a: u64`, `b: u64` | `Result((sum: u64), _)`: a tag, and `sum: u64` under `.Ok`; `.Error` holds nothing in the program | an add with its overflow flag |
+| `add_exact` | `a: W`, `b: W` | `sum: W` | an add, marked as one that does not wrap |
+| `sub_exact` | `a: W`, `b: W` | `diff: W` | a subtract, marked as one that does not wrap |
+| `mul_exact` | `a: W`, `b: W` | `product: W` | a multiply, marked as one that does not wrap |
+| `div_exact` | `a: W`, `b: W` | `quotient: W` | a divide: unsigned or signed by `sign` |
+| `rem_exact` | `a: W`, `b: W` | `remainder: W` | a remainder: unsigned or signed by `sign` |
+| `and` | `a: W`, `b: W` | `result: W` | an and |
+| `or` | `a: W`, `b: W` | `result: W` | an or |
+| `xor` | `a: W`, `b: W` | `result: W` | an exclusive or |
+| `shl` | `a: W`, `b: W` | `result: W` | a shift left |
+| `shr` | `a: W`, `b: W` | `result: W` | a shift right: logical on an unsigned type, arithmetic on a signed one |
+| `lt` | `a: W`, `b: W` | `Dec(Less(sign, a, b))`: one tag | a compare: unsigned or signed by `sign` |
+| `eq` | `a: W`, `b: W` | `Dec(Eq(a, b))`: one tag | a compare |
+| `add_wrap` | `a: W`, `b: W` | `sum: W` | an add |
+| `sub_wrap` | `a: W`, `b: W` | `diff: W` | a subtract |
+| `mul_wrap` | `a: W`, `b: W` | `product: W` | a multiply |
+| `add_checked` | `a: W`, `b: W` | `Result((sum: W), _)`: a tag, and `sum: W` under `.Ok`; `.Error` holds nothing in the program | an add with its overflow flag, unsigned or signed by `sign` |
+| `sub_checked` | `a: W`, `b: W` | `Result((diff: W), _)`, as above | a subtract with its overflow flag |
+| `mul_checked` | `a: W`, `b: W` | `Result((product: W), _)`, as above | a multiply with its overflow flag |
+| `div_checked` | `a: W`, `b: W` | `Result((quotient: W), _)`, as above | a compare of `b` with zero, on a signed type a compare of `a` with the lowest value and of `b` with -1, and a divide |
+| `rem_checked` | `a: W`, `b: W` | `Result((remainder: W), _)`, as above | the same compares, and a remainder |
+| `shl_checked` | `a: W`, `b: W` | `Result((result: W), _)`, as above | a compare of `b` with the width, unsigned, and a shift left |
+| `shr_checked` | `a: W`, `b: W` | `Result((result: W), _)`, as above | a compare of `b` with the width, unsigned, and a shift right |
+| `widen` | `x: F` | `wide: G` | a zero extension on an unsigned type, a sign extension on a signed one |
+| `narrow` | `x: F` | `small: G` | a truncation |
+| `narrow_checked` | `x: F` | `Result((small: G), _)`, as above | a truncation, an extension back and a compare with `x` |
 
 ## `memory.lus`
 
@@ -51,6 +76,11 @@ value chooses the instruction (`lang.md` 2.15).
 | `set_at` | `T: * Type` | `at: Ref(Array(T, n))`, `i: u64`, `value: T` | nothing | a store at the offset of `i` cells |
 | `index` | `T: 1 Type` | `at: Ref(Array(T, n))`, `i: u64` | `cell: Ref(T)` | an addition: `at` and `i` cells |
 | `slice` | `T: 1 Type` | `at: Ref(Array(T, n))`, `from: u64`, `count: u64` | `piece: Ref(Array(T, nat(count)))` | an addition: `at` and `from` cells; `count` is not used |
+| `eq_ref` | `T: Type` | `a: Ref(T)`, `b: Ref(T)` | `Dec(Eq(address(a), address(b)))`: one tag | a compare of two words |
+| `address` | `T: Type` | `at: Ref(T)` | a `u64` | `ptrtoaddr` where the LLVM in use has it, and `ptrtoint` where it has not |
+| `with_address` | `T: Type` | `at: Ref(T)`, `a: u64` | `to: Ref(T)` | a byte offset of `at` by `a` less the number of `at` |
+| `expose` | `T: Type` | `at: Ref(T)` | `number: u64` | `ptrtoint` |
+| `from_exposed` | `T: Type` | `a: u64` | `back: Ref(T)` | `inttoptr` |
 | `alloc` | `T: 1 Type` | none | `made: Option((at: Ref(T)))`: one word, zero for `.None` | `malloc(size(T))` |
 | `alloc_array` | `T: 1 Type` | `count: u64` | `made: Option((at: Ref(Array(T, nat(count)))))`: one word, zero for `.None` | `malloc` of `count` times `size(T)`; a product that does not fit is `.None` |
 | `resize_array` | `T: 1 Type` | `at: Ref(Array(T, n))`, `count: u64` | `made: Result((to: Ref(Array(T, nat(count)))), _)`: one word, zero for `.Error`, which holds nothing in the program | `realloc` to `count` times `size(T)`; on failure the block stays where it was |
@@ -64,6 +94,13 @@ value chooses the instruction (`lang.md` 2.15).
 type of two constructors, one with no field in the program and one whose one
 leaf in the program is a `Ref`: the reason of `.Error` is a tuple of two
 tokens.
+
+## `device.lus`
+
+| Extern | Type argument | Binders in the program | Gives back in the program | What runs |
+|---|---|---|---|---|
+| `read` | `T: * Type` | `at: Ref(T)` | `got: T` | a volatile load |
+| `write` | `T: * Type` | `at: Ref(T)`, `value: T` | nothing | a volatile store |
 
 ## `effects.lus`
 
@@ -111,10 +148,11 @@ branch on the value loaded, on Arm, POWER and RISC-V (`lang.md` section 5).
 
 ## Externs with no row
 
-- Erased functions: `depth` of `prelude.lus`; `nat`, `u64_bound`, `nat_inj`
-  of `machine.lus`; `part_sum`, `part_half`, `part_of`, `array_len`,
+- Erased functions: `depth` of `prelude.lus`; `nat`, `int`, `nat_bound`,
+  `int_bound_low`, `int_bound_high`, `nat_inj`, `int_inj` of `machine.lus`; `part_sum`, `part_half`, `part_of`, `array_len`,
   `at_cell`, `at_offset`, `offset_of_offset`, `cell_of_offset`,
-  `offset_whole`, `size` of `memory.lus`; `join`, `view` of `atomic.lus`;
+  `offset_whole`, `with_address_same`, `with_address_twice`, `size` of
+  `memory.lus`; `join`, `view` of `atomic.lus`;
   `piece`, `value_number`, `to_bytes`, `bytes_len`, `from_bytes`,
   `from_to_bytes`, `value_at_bytes_of`, `bytes_of_value_at`,
   `aligned_bytes`, `unaligned_size`, `unaligned_at` of `bytes.lus`.
@@ -136,11 +174,12 @@ branch on the value loaded, on Arm, POWER and RISC-V (`lang.md` section 5).
   `arc.lus`; `as_bytes`, `as_value`, `as_uninit` of
   `bytes.lus`.
 - Functions that only the checker runs, since their result is `const`:
-  `checker_heap`, `close_checker_heap` of `memory.lus`.
+  `static`, `checker_heap`, `close_checker_heap` of `memory.lus`. A call of
+  `static` leaves a data symbol that holds the value the cell starts with.
 - Types and values with no bytes: `NoSize`, `Splits`, `Objective` of
   `prelude.lus`; `Part`, `PartLe`, `PartLt`, `Access`, `Frozen`, `Shell`,
-  `Region`, `heap`, `libc`, `Heap`, `Alloc`, `Aligned` of `memory.lus`; `Host` of
-  `effects.lus`; `Trade` of `trade.lus`; `Name` of `ghost.lus`; `ThreadId`,
+  `Region`, `heap`, `libc`, `Heap`, `Alloc`, `Aligned`, `Exposed` of
+  `memory.lus`; `Device` of `device.lus`; `Host` of `effects.lus`; `Trade` of `trade.lus`; `Name` of `ghost.lus`; `ThreadId`,
   `first`, `Invariant`, `Stake`, `Permanent`, `RootMask`, `Mask`, `Above`,
   `Opened` of `invariant.lus`; `View`, `none`, `ViewLe`, `In`, `Acquires`,
   `Releases`, `At`, `Pending`, `Released`, `Write`, `Cell`, `Seen`, `Turn`,
