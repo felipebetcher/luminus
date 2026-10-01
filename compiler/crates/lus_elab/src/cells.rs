@@ -33,6 +33,11 @@ pub fn forgets_before(
     origin: Origin,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
+    // Where an address is a value, the search forgets a content where a
+    // request asks its cell empty (`lang.md` 4.6).
+    if crate::memory::addresses_are_values(ctx) {
+        return body(ctx);
+    }
     let mut calls = Vec::new();
     if let Some(ast) = ctx.ast() {
         for root in roots {

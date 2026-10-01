@@ -612,6 +612,8 @@ pub struct Checkpoint {
     /// The requests that wait are taken out when they are answered, so they
     /// are kept whole.
     requests: Vec<crate::tokens::Request>,
+    /// The locals with an address go with the locals.
+    memory: crate::memory::State,
 }
 
 /// An expression of the source, by its module and its place in the tree,
@@ -769,6 +771,8 @@ pub struct Ctx<'s> {
     /// The bodies with writers being elaborated, and the calls that write a
     /// cell (`lang.md` 2.3 and 4.6).
     writers: crate::writers::State,
+    /// The locals with an address in scope (`lang.md` 2.10).
+    memory: crate::memory::State,
     /// Each opened record with the number of locals there were when it was
     /// opened, so that `truncate_locals` drops the ones a scope made.
     opened: Vec<(usize, Opened)>,
@@ -854,6 +858,7 @@ impl<'s> Ctx<'s> {
             tuple_frames: Vec::new(),
             exit_frames: Vec::new(),
             writers: crate::writers::State::default(),
+            memory: crate::memory::State::default(),
             opened: Vec::new(),
             opened_roots: Vec::new(),
             rebinds: Vec::new(),
@@ -2106,6 +2111,16 @@ impl<'s> Ctx<'s> {
         &mut self.writers
     }
 
+    /// The locals with an address in scope (`lang.md` 2.10).
+    pub fn memory(&mut self) -> &mut crate::memory::State {
+        &mut self.memory
+    }
+
+    /// The same, to read.
+    pub fn memory_now(&self) -> &crate::memory::State {
+        &self.memory
+    }
+
     /// Notes that the cell of the local at that level is lent.
     pub fn note_lent(&mut self, level: Lvl) {
         if let Some(local) = self
@@ -3164,6 +3179,7 @@ impl<'s> Ctx<'s> {
             absent: self.absent.clone(),
             replaced: self.replaced.len(),
             requests: self.requests.clone(),
+            memory: self.memory.clone(),
         }
     }
 
@@ -3206,8 +3222,10 @@ impl<'s> Ctx<'s> {
             absent,
             replaced,
             requests,
+            memory,
         } = checkpoint;
         self.requests = requests;
+        self.memory = memory;
         self.module = module;
         self.statement = statement;
         self.cx.store_mut().rewind(store);
@@ -3323,6 +3341,7 @@ impl<'s> Ctx<'s> {
         self.body_runs = true;
         self.parameters = None;
         self.in_code.clear();
+        self.memory = crate::memory::State::default();
         // The unknowns of a definition are one range of ids, and a reader
         // counts them from its first: an edit somewhere else in the run then
         // leaves the numbers this one shows where they were.

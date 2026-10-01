@@ -134,6 +134,19 @@ struct Candidate {
     used: Option<TokenUse>,
 }
 
+/// What a candidate needs to answer a request beyond conversion.
+#[derive(Clone, Default)]
+struct Fit {
+    /// The arguments proved the same as the ones asked: the place of each,
+    /// the argument asked and the proof. The token is cast along each
+    /// (`lang.md` 4.6).
+    casts: Vec<(usize, Value, TermId)>,
+    /// An address neither proved the same as the one asked nor apart.
+    doubt: Option<crate::memory::Doubt>,
+    /// What keeps the candidate that the address chose from answering.
+    trouble: Option<crate::memory::Trouble>,
+}
+
 /// A token in scope whose fields the search does not reach by a path: its
 /// constructor is not visible here, or its type has more constructors than
 /// one, of which its indices may leave one.
@@ -163,6 +176,11 @@ pub enum Answer {
     No,
     /// One argument still mentions an unknown that the statement fixes.
     Unknown,
+    /// Its address is neither proved the one asked nor proved apart from
+    /// it.
+    NotKnown,
+    /// Its address is the one asked, and its content or its part is not.
+    Chosen,
 }
 
 impl Answer {
@@ -170,7 +188,9 @@ impl Answer {
     fn and(self, other: Answer) -> Answer {
         match (self, other) {
             (Answer::No, _) | (_, Answer::No) => Answer::No,
+            (Answer::NotKnown, _) | (_, Answer::NotKnown) => Answer::NotKnown,
             (Answer::Unknown, _) | (_, Answer::Unknown) => Answer::Unknown,
+            (Answer::Chosen, _) | (_, Answer::Chosen) => Answer::Chosen,
             (Answer::Yes, Answer::Yes) => Answer::Yes,
         }
     }
@@ -254,16 +274,32 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass) -> Elab<Asked> {
     }
     let scan = scan(ctx, request)?;
     let mut yes: Vec<&Candidate> = Vec::new();
+    let mut fits: Vec<Fit> = Vec::new();
     let mut unknown: Vec<&Candidate> = Vec::new();
+    let mut doubted: Vec<(&Candidate, Fit)> = Vec::new();
+    let mut chosen: Vec<(&Candidate, Fit)> = Vec::new();
     for candidate in scan.candidates.iter().filter(|one| one.used.is_none()) {
-        match answers(ctx, request, &asked, &candidate.ty, pass == Pass::Last)? {
-            Answer::Yes => yes.push(candidate),
+        let mut fit = Fit::default();
+        let last = pass == Pass::Last;
+        match answers(ctx, request, &asked, &candidate.ty, last, &mut fit)? {
+            Answer::Yes => {
+                yes.push(candidate);
+                fits.push(fit);
+            }
             Answer::Unknown => unknown.push(candidate),
+            Answer::NotKnown => doubted.push((candidate, fit)),
+            Answer::Chosen => chosen.push((candidate, fit)),
             Answer::No => {}
         }
     }
-    if let ([only], true) = (yes.as_slice(), unknown.is_empty()) {
-        take(ctx, request, only)?;
+    if let ([only], [fit], true) = (yes.as_slice(), fits.as_slice(), unknown.is_empty()) {
+        take(ctx, request, only, fit)?;
+        return Ok(Asked::Taken);
+    }
+    // A candidate proved at the address answers, whatever is known of the
+    // others (`lang.md` 4.6).
+    if let ([only], [fit], true) = (yes.as_slice(), fits.as_slice(), fit_by_address(ctx, &asked)) {
+        take(ctx, request, only, fit)?;
         return Ok(Asked::Taken);
     }
     if pass == Pass::Unique {
@@ -289,7 +325,7 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass) -> Elab<Asked> {
     // the only one that can answer: unification says whether it does, as it
     // finds what the request leaves open under a former (`lang.md` 2.3).
     if let [only] = unknown.as_slice() {
-        return match take(ctx, request, only) {
+        return match take(ctx, request, only, &Fit::default()) {
             Ok(()) => Ok(Asked::Taken),
             Err(ElabError::Mismatch(_)) => {
                 Err(no_token(ctx, request, &asked, &scan, pass == Pass::Last))
@@ -299,6 +335,33 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass) -> Elab<Asked> {
     }
     if !unknown.is_empty() {
         return Err(cannot_infer(ctx, request));
+    }
+    // For an `Access` the address chooses the candidate (`lang.md` 4.6). One
+    // that is chosen and holds another content or another part is not the
+    // token asked, and one that is neither proved at the address nor apart
+    // from it stops the search.
+    if yes.is_empty() {
+        if let Some((candidate, fit)) = chosen.first()
+            && let Some(trouble) = &fit.trouble
+        {
+            let text = path_text(ctx, candidate.root, &candidate.steps);
+            let path = (candidate.root, candidate.steps.as_slice());
+            return Err(crate::memory::in_the_way(
+                ctx, request, path, &text, trouble,
+            ));
+        }
+        if let Some((_, fit)) = doubted.first()
+            && let Some(doubt) = &fit.doubt
+        {
+            return Err(crate::memory::not_known(ctx, request, doubt));
+        }
+        let types: Vec<Value> = scan
+            .candidates
+            .iter()
+            .filter(|one| one.used.is_none())
+            .map(|one| one.ty.clone())
+            .collect();
+        crate::memory::pieces(ctx, request, &asked, &types)?;
     }
     // No candidate answers: the request is built where its type allows it
     // (`lang.md` 4.6).
@@ -333,9 +396,25 @@ fn fact(
         return Ok(Asked::Waits);
     }
     if let Some(first) = yes.first() {
-        take(ctx, request, first)?;
+        take(ctx, request, first, &Fit::default())?;
+        return Ok(Asked::Taken);
+    }
+    // One fact that no argument rules out says what the request leaves open
+    // under a constructor, when unification agrees.
+    if let [only] = unknown {
+        let checkpoint = ctx.checkpoint();
+        if take(ctx, request, only, &Fit::default()).is_err() {
+            ctx.rewind(checkpoint);
+        }
     }
     Ok(Asked::Taken)
+}
+
+/// Whether a request is for an `Access`, which its address chooses.
+fn fit_by_address(ctx: &Ctx, asked: &Value) -> bool {
+    let access = ctx.cx().signature().builtins().access;
+    crate::memory::addresses_are_values(ctx)
+        && matches!(asked, Value::Rigid(Head::Global(id), _) if Some(*id) == access)
 }
 
 /// Whether the type a request asks mentions an unknown that the rest of the
@@ -421,6 +500,70 @@ pub fn used(ctx: &mut Ctx, term: TermId, at: Loc) {
         return;
     };
     note_use(ctx, root, fields, at, None);
+}
+
+/// The same for a token that a move of the checker took, which a message
+/// names by `by`.
+pub fn used_by(ctx: &mut Ctx, term: TermId, at: Loc, by: &str) {
+    let Some((root, fields)) = path_of(ctx, term) else {
+        return;
+    };
+    note_use(ctx, root, fields, at, Some(by.to_string()));
+}
+
+/// Asks a request that the checker makes itself, where nothing more will be
+/// known of it: it is answered, or it is the error of a request that
+/// nothing answers.
+pub fn ask_last(ctx: &mut Ctx, request: &Request) -> Elab<()> {
+    match ask(ctx, request, Pass::Last)? {
+        Asked::Taken => Ok(()),
+        Asked::Waits => Err(cannot_infer(ctx, request)),
+    }
+}
+
+/// The type of the token of a declared former in scope whose address is
+/// `at`, by conversion: what the access to a cell says of it where the
+/// checker stands, with nothing taken (`lang.md` 2.10).
+pub fn token_at(
+    ctx: &mut Ctx,
+    former: lus_core::ids::GlobalId,
+    at: &Value,
+    origin: Origin,
+) -> Elab<Option<Value>> {
+    // Nothing is asked: the request only says what the scope is read for.
+    let node = ctx.quote(at)?;
+    let request = Request {
+        name: String::new(),
+        callee: None,
+        ty: at.clone(),
+        stands_for: at.clone(),
+        node,
+        origin,
+        limit: ctx.locals_len(),
+        depth: ctx.depth(),
+        builds: 0,
+        within: None,
+        own: Rc::from(Vec::new()),
+        fact: false,
+    };
+    let scan = scan(ctx, &request)?;
+    for candidate in scan.candidates.iter().filter(|one| one.used.is_none()) {
+        let Value::Rigid(Head::Global(id), spine) = ctx.force(&candidate.ty)? else {
+            continue;
+        };
+        let [Elim::App(args)] = spine.as_slice() else {
+            continue;
+        };
+        if id != former {
+            continue;
+        }
+        if let Some(address) = args.get(1)
+            && crate::call::converts_as_is(ctx, address, at)?
+        {
+            return Ok(Some(candidate.ty.clone()));
+        }
+    }
+    Ok(None)
 }
 
 /// Takes back the use of a path that was noted since `from`, where the
@@ -754,6 +897,7 @@ fn answers(
     asked: &Value,
     held: &Value,
     last: bool,
+    fit: &mut Fit,
 ) -> Elab<Answer> {
     let held = ctx.force(held)?;
     match (asked, &held) {
@@ -761,7 +905,7 @@ fn answers(
             if one != other || left.len() != right.len() {
                 return Ok(Answer::No);
             }
-            arguments(ctx, request, left, right, last)
+            arguments(ctx, request, (asked, left), right, last, fit)
         }
         (Value::Rigid(Head::Global(one), left), Value::Rigid(Head::Global(other), right)) => {
             if one != other {
@@ -770,12 +914,28 @@ fn answers(
             match (left.as_slice(), right.as_slice()) {
                 ([], []) => Ok(Answer::Yes),
                 ([Elim::App(left)], [Elim::App(right)]) if left.len() == right.len() => {
-                    arguments(ctx, request, left, right, last)
+                    let access = ctx.cx().signature().builtins().access;
+                    if Some(*one) == access
+                        && left.len() == 4
+                        && crate::memory::addresses_are_values(ctx)
+                    {
+                        return access_answers(ctx, request, (asked, left), right, last, fit);
+                    }
+                    arguments(ctx, request, (asked, left), right, last, fit)
                 }
                 _ => whole(ctx, asked, &held),
             }
         }
         (_, Value::Flex(..)) => Ok(Answer::Unknown),
+        // A token of a declared former is no tuple and no built-in mark of a
+        // frame, whatever the request leaves open.
+        (
+            Value::TypeCon(..) | Value::Rigid(Head::Global(_), _),
+            Value::TupleTy(..) | Value::Rigid(Head::Form(_), _),
+        ) => Ok(Answer::No),
+        // A declared former is no `type`, and a `type` no declared former.
+        (Value::TypeCon(..), Value::Rigid(Head::Global(_), _))
+        | (Value::Rigid(Head::Global(_), _), Value::TypeCon(..)) => Ok(Answer::No),
         _ => whole(ctx, asked, &held),
     }
 }
@@ -793,22 +953,93 @@ fn whole(ctx: &mut Ctx, asked: &Value, held: &Value) -> Elab<Answer> {
     })
 }
 
-/// The arguments of one former, pair by pair.
+/// The arguments of one former, pair by pair. `whole` is the type asked,
+/// which the type of each argument is read off.
 fn arguments(
     ctx: &mut Ctx,
     request: &Request,
-    asked: &[Value],
+    (whole, asked): (&Value, &[Value]),
     held: &[Value],
     last: bool,
+    fit: &mut Fit,
 ) -> Elab<Answer> {
     let mut found = Answer::Yes;
-    for (asked, held) in asked.iter().zip(held) {
-        found = found.and(same_argument(ctx, request, asked, held, last)?);
+    for (place, (asked, held)) in asked.iter().zip(held).enumerate() {
+        found = found.and(same_argument(
+            ctx,
+            request,
+            (whole, place),
+            asked,
+            held,
+            last,
+            fit,
+        )?);
         if found == Answer::No {
             break;
         }
     }
     Ok(found)
+}
+
+/// Whether a candidate answers a request for an `Access` (`lang.md` 4.6):
+/// the address chooses it, and its content and its part are then compared
+/// with the ones the request fixes, by conversion and by the goal `Eq` of
+/// the two. A candidate at the address that holds another content or
+/// another part is chosen and does not answer.
+fn access_answers(
+    ctx: &mut Ctx,
+    request: &Request,
+    (whole, asked): (&Value, &[Value]),
+    held: &[Value],
+    last: bool,
+    fit: &mut Fit,
+) -> Elab<Answer> {
+    let mut found = Answer::Yes;
+    for (place, (asked, held)) in asked.iter().zip(held).enumerate().take(2) {
+        found = found.and(same_argument(
+            ctx,
+            request,
+            (whole, place),
+            asked,
+            held,
+            last,
+            fit,
+        )?);
+    }
+    if found != Answer::Yes {
+        return Ok(found);
+    }
+    let [cell, _, content, part] = held else {
+        return Ok(Answer::No);
+    };
+    for place in [2usize, 3] {
+        let (Some(wanted), Some(has)) = (asked.get(place), held.get(place)) else {
+            return Ok(Answer::No);
+        };
+        let wanted = ctx.force(wanted)?;
+        // The address chose the candidate: what the request leaves open of
+        // the content and of the part is found from it by unification.
+        if !crate::equal_types::is_known(ctx, &wanted)? {
+            let _ = last;
+            continue;
+        }
+        let Some(ty) = crate::equal_types::argument_type(ctx, whole, place)? else {
+            return Ok(Answer::No);
+        };
+        match crate::memory::same_by_proof(ctx, &wanted, has, &ty, request.origin)? {
+            crate::memory::Rest4::Yes => {}
+            crate::memory::Rest4::Cast(proof) => fit.casts.push((place, wanted, proof)),
+            crate::memory::Rest4::Waits => return Ok(Answer::Unknown),
+            crate::memory::Rest4::Differs => {
+                fit.trouble = Some(match place {
+                    2 => crate::memory::content_trouble(ctx, cell, &wanted, content)?,
+                    _ => crate::memory::part_trouble(ctx, &wanted, part)?,
+                });
+                return Ok(Answer::Chosen);
+            }
+        }
+    }
+    Ok(Answer::Yes)
 }
 
 /// Whether an argument of a request is the candidate's own.
@@ -818,12 +1049,19 @@ fn arguments(
 /// has it. An argument that the request fixes is the candidate's own when
 /// the two convert. It is the one place that says two arguments are the
 /// same, an address among them (`lang.md` 4.6).
-pub fn same_argument(
+///
+/// An address is the same as another when the goal `Eq` of the two is
+/// proved where the statement stands: the token is then cast along the
+/// proof. One that is proved apart is another, and one that is neither
+/// stops the search (LUS4008).
+fn same_argument(
     ctx: &mut Ctx,
     request: &Request,
+    (whole, place): (&Value, usize),
     asked: &Value,
     held: &Value,
     last: bool,
+    fit: &mut Fit,
 ) -> Elab<Answer> {
     let asked = ctx.force(asked)?;
     if let Value::Flex(meta, _) = &asked {
@@ -837,10 +1075,32 @@ pub fn same_argument(
     }
     let known =
         crate::equal_types::is_known(ctx, &asked)? && crate::equal_types::is_known(ctx, held)?;
-    Ok(match known {
-        true => Answer::No,
-        false => Answer::Unknown,
-    })
+    if !known {
+        return Ok(Answer::Unknown);
+    }
+    if !crate::memory::addresses_are_values(ctx) {
+        return Ok(Answer::No);
+    }
+    let Some(ty) = crate::equal_types::argument_type(ctx, whole, place)? else {
+        return Ok(Answer::No);
+    };
+    if crate::memory::pointee(ctx, &ty)?.is_none() {
+        return Ok(Answer::No);
+    }
+    Ok(
+        match crate::memory::same_address(ctx, &asked, held, &ty, request.origin)? {
+            crate::memory::Same::Proved(proof) => {
+                fit.casts.push((place, asked, proof));
+                Answer::Yes
+            }
+            crate::memory::Same::Apart => Answer::No,
+            crate::memory::Same::Waits => Answer::Unknown,
+            crate::memory::Same::NotKnown(doubt) => {
+                fit.doubt = Some(doubt);
+                Answer::NotKnown
+            }
+        },
+    )
 }
 
 // ---- taking and building -------------------------------------------------------
@@ -848,7 +1108,10 @@ pub fn same_argument(
 /// Gives a request the one candidate that answers it. What the request
 /// leaves open is found by unification with the candidate, and the token is
 /// used where the call stands (`lang.md` 4.6).
-fn take(ctx: &mut Ctx, request: &Request, candidate: &Candidate) -> Elab<()> {
+fn take(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit) -> Elab<()> {
+    if !fit.casts.is_empty() {
+        return take_cast(ctx, request, candidate, fit);
+    }
     ctx.unify(request.origin, &candidate.ty, &request.ty)?;
     ctx.unify(request.origin, &candidate.value, &request.stands_for)?;
     // The node is written where the call stands. A request answered deeper,
@@ -862,6 +1125,48 @@ fn take(ctx: &mut Ctx, request: &Request, candidate: &Candidate) -> Elab<()> {
             let base = ctx.add(node, request.origin);
             node = Term::Proj(base, *number, *name);
         }
+        ctx.cx_mut()
+            .store_mut()
+            .overwrite(request.node, node, request.origin);
+    }
+    if !request.fact {
+        let fields = candidate.steps.iter().map(|(number, _)| *number).collect();
+        let at = ctx.loc(request.origin);
+        note_use(ctx, candidate.root, fields, at, request.callee.clone());
+    }
+    Ok(())
+}
+
+/// Gives a request a candidate some of whose arguments are proved the ones
+/// asked, and not by conversion: the token is cast along each proof, one
+/// argument at a time (`lang.md` 3.4 and 4.6).
+fn take_cast(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit) -> Elab<()> {
+    let Some(ix) = candidate.root.to_index(ctx.depth()) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let mut term = ctx.add(Term::Var(ix), request.origin);
+    for (number, name) in &candidate.steps {
+        term = ctx.add(Term::Proj(term, *number, *name), request.origin);
+    }
+    let mut ty = candidate.ty.clone();
+    for (place, to, proof) in &fit.casts {
+        let cast =
+            crate::equal_types::cast_along(ctx, request.origin, term, &ty, (*place, to), *proof)?;
+        let Some((made, made_ty)) = cast else {
+            return Err(ElabError::not_built_yet(
+                ctx.loc(request.origin),
+                "a token whose argument is proved the one asked, in a library with no `cast`",
+            ));
+        };
+        term = made;
+        ty = made_ty;
+    }
+    ctx.unify(request.origin, &ty, &request.ty)?;
+    let value = ctx.eval(term)?;
+    ctx.unify(request.origin, &value, &request.stands_for)?;
+    if ctx.depth() == request.depth
+        && let Some(node) = ctx.cx().store().term(term)
+    {
         ctx.cx_mut()
             .store_mut()
             .overwrite(request.node, node, request.origin);
@@ -1027,9 +1332,13 @@ fn path_text(ctx: &Ctx, root: Lvl, steps: &[(u32, Name)]) -> String {
         Some(local) => ctx.text_of(local.name),
         None => "_".to_string(),
     };
-    for (_, name) in steps {
+    for (number, name) in steps {
         text.push('.');
-        text.push_str(&ctx.text_of(*name));
+        // What the cell of a local gives has no names of its own.
+        match crate::memory::cell_field_text(ctx, root, *number) {
+            Some(field) if steps.len() == 1 => text.push_str(field),
+            _ => text.push_str(&ctx.text_of(*name)),
+        }
     }
     text
 }
@@ -1088,10 +1397,25 @@ fn no_token(ctx: &mut Ctx, request: &Request, asked: &Value, scan: &Scan, last: 
         let Some(used) = &candidate.used else {
             continue;
         };
-        if let Ok(Answer::Yes) = answers(ctx, request, asked, &candidate.ty, last) {
-            went.push(went_text(ctx, candidate, used));
+        let mut fit = Fit::default();
+        if let Ok(Answer::Yes | Answer::Chosen) =
+            answers(ctx, request, asked, &candidate.ty, last, &mut fit)
+        {
+            went.push((used.by.clone(), went_text(ctx, candidate, used)));
         }
     }
+    // An access that a read or a write took came back at its address: where
+    // it went is the last use that kept it.
+    let by_address = fit_by_address(ctx, asked);
+    let kept = |by: &Option<String>| !by_address || !crate::memory::gives_back(by.as_deref());
+    let went: Vec<String> = match went.iter().any(|(by, _)| kept(by)) {
+        true => went
+            .into_iter()
+            .filter(|(by, _)| kept(by))
+            .map(|(_, text)| text)
+            .collect(),
+        false => went.into_iter().map(|(_, text)| text).collect(),
+    };
     let ty = asked_text(ctx, asked);
     let loc = ctx.loc(request.origin);
     let name = &request.name;

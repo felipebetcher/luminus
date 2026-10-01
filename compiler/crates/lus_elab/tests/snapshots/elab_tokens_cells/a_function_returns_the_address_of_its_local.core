@@ -1,0 +1,3 @@
+dangling : function () -> (at: Ref(u64))
+roles dangling()
+dangling = function () { { x: u64 = 1; { x'1: (_: Ref(u64), _'1: Access(u64, _, Uninit(u64), 1), _'2: Frame(_)) = cell(u64); { x'2: (access: Access(u64, x'1.ref, Init(u64, 1), 1)) = write(u64, x'1.ref, x'1._, x); { _: Unit = end(x'1.frame, x'2.access); (x'1.ref); }; }; }; }; }

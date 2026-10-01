@@ -1,0 +1,8 @@
+error[LUS4018]: there is no access here: no `memory.Access(cell, Uninit)` is in scope for `access`: `_'1.access` went to `free` at line 8
+ --> main.lus:9:5
+  |
+9 |     memory.free(at = cell);
+  |     ^^^^^^^^^^^^^^^^^^^^^^
+  = binder: access
+  = request: memory.Access(cell, Uninit)
+  = went: `_'1.access` went to `free` at line 8

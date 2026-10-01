@@ -82,10 +82,15 @@ fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
     if matches!(
         ctx.expr(expr),
         Expr::Path { .. } | Expr::Deref(_) | Expr::Index { .. }
-    ) && let Some((term, found)) = crate::places::read_path(ctx, expr)?
+    ) && let Some((term, found)) = memory_path(ctx, expr)?
     {
         let origin = ctx.origin_of_expr(expr);
         return check_against(ctx, term, &found, expected, origin);
+    }
+    // Where a `Part` is expected, `1` and `m/n` are its literals
+    // (`lang.md` 2.11).
+    if let Some(term) = crate::memory::part_literal(ctx, expr, expected)? {
+        return Ok(term);
     }
     // A value of `T` where a `Content(T)` is asked is its `.Init`, and so is
     // a constructor of `T` there (`lang.md` 2.10).
@@ -213,6 +218,11 @@ fn check_list(ctx: &mut Ctx, expr: ExprId, literal: Literal, expected: &Value) -
         ));
     }
     let forced = ctx.force(expected)?;
+    // An array in an erased position is the list of the contents of its
+    // cells (`lang.md` 2.10): its literal there is a literal of that list.
+    if let Some(cells) = crate::memory::content_of_array(ctx, &forced)? {
+        return check_list(ctx, expr, literal, &cells);
+    }
     if let Value::Array(parts) = &forced {
         return check_array(ctx, expr, literal, parts.0.clone(), expected);
     }
@@ -316,6 +326,13 @@ pub fn check_against(
     // A lend type asked for whose cell is still to be found takes the cell of
     // the lend given (`lang.md` 4.6).
     let expected = &crate::lends::settled_expected(ctx, found, expected, origin)?;
+    // An array in an erased position is the list of the contents of its
+    // cells (`lang.md` 2.10), so a list stands there for one.
+    if let Some(cells) = crate::memory::content_of_array(ctx, expected)?
+        && !matches!(ctx.force(found)?, Value::Array(_) | Value::Flex(..))
+    {
+        return check_against(ctx, term, found, &cells, origin);
+    }
     match crate::twins::coercion(ctx, found, expected)? {
         Coercion::Itself => {}
         Coercion::Init(elem) => {
@@ -559,7 +576,7 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
             Ok((term, ty))
         }
         Expr::Name(name) => infer_name(ctx, expr, name),
-        Expr::Path { base, field } => match crate::places::read_path(ctx, expr)? {
+        Expr::Path { base, field } => match memory_path(ctx, expr)? {
             Some(found) => Ok(found),
             None => infer_path(ctx, expr, base, field),
         },
@@ -594,11 +611,11 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
         Expr::RefType(inner) => crate::lends::lend_type(ctx, expr, inner, LendKind::Ref, None),
         Expr::MutType { inner, to } => crate::lends::lend_type(ctx, expr, inner, LendKind::Mut, to),
         Expr::ConstType(_) => Err(function::plain_prefix_error(ctx, expr, CONST_AT_THE_HEAD)),
-        Expr::Deref(base) => match crate::places::read_path(ctx, expr)? {
+        Expr::Deref(base) => match memory_path(ctx, expr)? {
             Some(found) => Ok(found),
             None => path::infer_deref(ctx, expr, base),
         },
-        Expr::Index { .. } => match crate::places::read_path(ctx, expr)? {
+        Expr::Index { .. } => match memory_path(ctx, expr)? {
             Some(found) => Ok(found),
             None => Err(ElabError::not_implemented(ctx.expr_loc(expr), "an index")),
         },
@@ -616,10 +633,7 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
             ctx.expr_loc(expr),
             "a negative literal",
         )),
-        Expr::AddressOf(_) => Err(ElabError::not_built_yet(
-            ctx.expr_loc(expr),
-            "the step `.ref`",
-        )),
+        Expr::AddressOf(inner) => crate::memory::address(ctx, expr, inner),
         // The type of a bare entry of a result is read with its binder.
         Expr::Given => Err(function::bare_entry_out_of_place(ctx, expr)),
         Expr::Lambda { .. } => Err(ElabError::cannot_infer(
@@ -646,6 +660,16 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
             "an expression the parser could not read",
         )),
     }
+}
+
+/// A path that names a cell in memory, read: where an address is a value by
+/// the rules of `memory.rs`, and by those of `places.rs` in a library that
+/// declares no `Ref` (`lang.md` 2.10).
+fn memory_path(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value)>> {
+    if crate::memory::addresses_are_values(ctx) {
+        return crate::memory::read(ctx, expr);
+    }
+    crate::places::read_path(ctx, expr)
 }
 
 /// A number, which has no type of its own: `Nat`, or the `u64` of
@@ -796,6 +820,10 @@ fn local_value(
     };
     let ty = local.ty.clone();
     let level = local.level;
+    // A local with an address is read through its access (`lang.md` 2.10).
+    if let Some(found) = crate::memory::name_read(ctx, origin, level)? {
+        return Ok(found);
+    }
     let (term, _) = ctx.local_use(at, origin)?;
     // A token read by its name went here (`lang.md` 4.6).
     crate::tokens::used(ctx, term, ctx.loc(origin));

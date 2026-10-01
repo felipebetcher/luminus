@@ -1,0 +1,9 @@
+error[LUS4008]: two addresses neither the same nor apart: I do not know that `slot(base)` is `slot(base)`: `nat(i) = 0`, `nat(j) = 1`
+ --> main.lus:8:13
+  |
+8 |     value = q.deref;
+  |             ^^^^^^^
+  = binder: access
+  = asked: slot(base)
+  = held: slot(base)
+  = counterexample: `nat(i) = 0`, `nat(j) = 1`

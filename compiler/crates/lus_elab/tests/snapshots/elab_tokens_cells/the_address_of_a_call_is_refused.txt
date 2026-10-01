@@ -1,0 +1,6 @@
+error[LUS2038]: `.ref` of what is no place: this is no place, so it has no address: keep the value in a variable first
+ --> main.lus:5:5
+  |
+5 |     join(thread).ref
+  |     ^^^^^^^^^^^^^^^^
+  = what: a value

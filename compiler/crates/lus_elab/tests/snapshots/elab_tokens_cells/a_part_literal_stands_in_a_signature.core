@@ -1,0 +1,3 @@
+half : function (at: Ref(u64), x: 0 u64, read: Access(u64, at, Init(u64, x), 1/2)) -> (read'1: Access(u64, at, Init(u64, x), 1/2))
+roles half(at named, x implicit, read found)
+half = function (at: Ref(u64), x: 0 u64, read: Access(u64, at, Init(u64, x), 1/2)) { (read); }

@@ -1,0 +1,3 @@
+text : function () -> u64
+roles text()
+text = function () { { _: 0 Frozen(Str, "hello", Init(Str, "hello")) = Frozen("hello"); named("hello", "hello", _); }; }

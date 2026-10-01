@@ -168,6 +168,11 @@ fn path_base(ctx: &mut Ctx, base: ExprId) -> Elab<(TermId, Value)> {
         && local.kind.binds()
     {
         let ty = local.ty.clone();
+        // A local with an address is the content of its cell where it is
+        // only mentioned (`lang.md` 2.10).
+        if let Some(found) = crate::memory::name_read(ctx, origin, local.level)? {
+            return Ok(found);
+        }
         let (term, _) = ctx.local_use(at, origin)?;
         return Ok((term, ty));
     }

@@ -1106,6 +1106,60 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.memory", "PartLe", Builtin::Global(id)) => builtins.part_le = Some(id),
         ("std.memory", "PartLt", Builtin::Global(id)) => builtins.part_lt = Some(id),
         ("std.memory", "size", Builtin::Global(id)) => builtins.size = Some(id),
+        // An address is a value and the right to use it a token: the formers
+        // of both, which the forms of memory are typed with (`lang.md` 2.10
+        // and 4.2).
+        ("std.memory", "Ref", Builtin::Global(id)) => builtins.ref_type = Some(id),
+        ("std.memory", "Access", Builtin::Global(id)) => builtins.access = Some(id),
+        ("std.memory", "Alloc", Builtin::Global(id)) => builtins.alloc = Some(id),
+        ("std.memory", "Frozen", Builtin::Global(id)) => builtins.frozen = Some(id),
+        ("std.memory", "Shell", Builtin::Global(id)) => builtins.shell = Some(id),
+        ("std.prelude", "Full", Builtin::Type(id)) => builtins.full = Some(id),
+        ("std.prelude", "Splits", Builtin::Global(id)) => builtins.splits = Some(id),
+        // What a read and a write through an address stand for, and the
+        // addresses inside an array (`lang.md` 2.10).
+        ("std.memory", "read", Builtin::Global(id)) => builtins.read = Some(id),
+        ("std.memory", "move_out", Builtin::Global(id)) => builtins.move_out = Some(id),
+        ("std.memory", "write", Builtin::Global(id)) => builtins.write = Some(id),
+        ("std.memory", "set", Builtin::Global(id)) => builtins.set = Some(id),
+        ("std.memory", "read_at", Builtin::Global(id)) => builtins.read_at = Some(id),
+        ("std.memory", "move_out_at", Builtin::Global(id)) => builtins.move_out_at = Some(id),
+        ("std.memory", "write_at", Builtin::Global(id)) => builtins.write_at = Some(id),
+        ("std.memory", "set_at", Builtin::Global(id)) => builtins.set_at = Some(id),
+        ("std.memory", "at_cell", Builtin::Global(id)) => builtins.at_cell = Some(id),
+        ("std.memory", "at_offset", Builtin::Global(id)) => builtins.at_offset = Some(id),
+        ("std.memory", "index", Builtin::Global(id)) => builtins.index = Some(id),
+        ("std.memory", "slice", Builtin::Global(id)) => builtins.slice = Some(id),
+        ("std.memory", "alloca", Builtin::Global(id)) => builtins.alloca = Some(id),
+        ("std.memory", "offset_of_offset", Builtin::Global(id)) => {
+            builtins.offset_of_offset = Some(id);
+        }
+        ("std.memory", "cell_of_offset", Builtin::Global(id)) => {
+            builtins.cell_of_offset = Some(id);
+        }
+        ("std.memory", "offset_whole", Builtin::Global(id)) => builtins.offset_whole = Some(id),
+        // The moves of the checker, and the facts it states of the tokens it
+        // holds (`lang.md` 4.6).
+        ("std.memory", "forget", Builtin::Global(id)) => builtins.forget = Some(id),
+        ("std.memory", "forget_at", Builtin::Global(id)) => builtins.forget_at = Some(id),
+        ("std.memory", "spread", Builtin::Global(id)) => builtins.spread = Some(id),
+        ("std.memory", "gather", Builtin::Global(id)) => builtins.gather = Some(id),
+        ("std.memory", "split_part", Builtin::Global(id)) => builtins.split_part = Some(id),
+        ("std.memory", "join_part", Builtin::Global(id)) => builtins.join_part = Some(id),
+        ("std.memory", "cut", Builtin::Global(id)) => builtins.cut_range = Some(id),
+        ("std.memory", "mend", Builtin::Global(id)) => builtins.mend_range = Some(id),
+        ("std.memory", "as_cell", Builtin::Global(id)) => builtins.as_cell = Some(id),
+        ("std.memory", "as_array", Builtin::Global(id)) => builtins.as_array = Some(id),
+        ("std.memory", "freeze", Builtin::Global(id)) => builtins.freeze = Some(id),
+        ("std.memory", "thaw", Builtin::Global(id)) => builtins.thaw = Some(id),
+        ("std.memory", "leak", Builtin::Global(id)) => builtins.leak = Some(id),
+        ("std.memory", "split_alloc", Builtin::Global(id)) => builtins.split_alloc = Some(id),
+        ("std.memory", "join_alloc", Builtin::Global(id)) => builtins.join_alloc = Some(id),
+        ("std.memory", "bounded", Builtin::Global(id)) => builtins.bounded = Some(id),
+        ("std.memory", "apart", Builtin::Global(id)) => builtins.apart = Some(id),
+        ("std.memory", "apart_ranges", Builtin::Global(id)) => builtins.apart_ranges = Some(id),
+        ("std.memory", "agree", Builtin::Global(id)) => builtins.agree = Some(id),
+        ("std.memory", "below_frozen", Builtin::Global(id)) => builtins.below_frozen = Some(id),
         // The type of an array, which the checker knows as it knows `Ptr`
         // (`lang.md` 2.10).
         ("std.prelude", "Array", Builtin::Global(id)) => builtins.array = Some(id),

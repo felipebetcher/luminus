@@ -1,0 +1,6 @@
+error[LUS2039]: a part written with a zero: `0/2` is no part: in `m/n` neither number is zero
+ --> main.lus:4:66
+  |
+4 | pub zero = function (at: Ref(u64), x: 0 u64, read: Access(at, x, 0/2)) -> (read) { };
+  |                                                                  ^^^
+  = literal: 0/2
