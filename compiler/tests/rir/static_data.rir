@@ -1,0 +1,163 @@
+// static_data.rir
+// What it shows: constants in read-only static data, read through their
+// addresses. A constant is one value for each leaf of its layout: a record, an
+// array of records read at an index that runs, a record that holds the address
+// of another constant and of a string, a niche that is that address or null, a
+// variant with its tag and the leaves of its constructor, and the address of a
+// function.
+// What it stands for: `.ref` of a constant (lang.md 2.15 and 5): the address of
+// its value in read-only static data, where every value form is emitted, once.
+// What it prints: 7, the two fields of the point; 200, a field of the third
+// point of the table; 4 and `hello`, read through the addresses the holder
+// holds; 3 and 0, what the two options give; 30 and 9, the two shapes; 42, the
+// function of the table called on 21.
+
+variant Dec { yes; no; }
+variant niche OptionPtr { some(ptr); none; }
+variant Shape { circle(i64); rect(i64, i64); }
+layout Point = struct { i64, i64 }
+layout Holder = struct { ptr, ptr, i64 }
+layout Entry = struct { i64, [Point; 2], Shape, code }
+symbol putchar(int) -> int
+symbol puts(ptr) -> int
+string s0 = "hello"
+data d0: Point = { 3, 4 }
+data d1: [Point; 3] = { 1, 2, 10, 20, 100, 200 }
+data d2: Holder = { data d0, string s0, 7 }
+data d3: OptionPtr = { OptionPtr.some(data d0) }
+data d4: OptionPtr = { OptionPtr.none() }
+data d5: [Shape; 2] = { Shape.rect(5, 6), Shape.circle(9) }
+data d6: Entry = { 1, 11, 12, 13, 14, Shape.rect(2, 3), code double }
+
+// Prints an i64 in decimal, with no line end. There is no `div` op, so ten is
+// taken away again and again: what is left under ten is the last digit, and
+// the count of the subtractions is the rest of the number, printed by one
+// recursive call.
+function print_u64(v0: i64) -> () {
+b0(v0: i64):
+    v1 = const 0
+    jump b1(v0, v1)
+b1(v2: i64, v3: i64):
+    v4 = const 10
+    v5 = less v2, v4 : Dec
+    switch v5 { yes => b2, no => b3 }
+b2():
+    v6 = const 0
+    v7 = equal v3, v6 : Dec
+    switch v7 { yes => b4, no => b5 }
+b3():
+    v8 = sub nowrap v2, v4
+    v9 = const 1
+    v10 = add nowrap v3, v9
+    jump b1(v8, v10)
+b4():
+    v11 = const 48
+    v12 = add nowrap v2, v11
+    v13 = callsymbol putchar(v12)
+    return
+b5():
+    call print_u64(v3)
+    jump b4()
+}
+
+// The number and a line end.
+function print_line(v0: i64) -> () {
+b0(v0: i64):
+    call print_u64(v0)
+    v1 = const 10
+    v2 = callsymbol putchar(v1)
+    return
+}
+
+function double(v0: i64) -> (i64) {
+b0(v0: i64):
+    v1 = add v0, v0
+    return v1
+}
+
+// The sum of the two fields of a point.
+function both(v0: ptr) -> (i64) {
+b0(v0: ptr):
+    v1 = fieldaddr v0, Point, 0
+    v2 = load v1 : i64
+    v3 = fieldaddr v0, Point, 1
+    v4 = load v3 : i64
+    v5 = add v2, v4
+    return v5
+}
+
+// The second field of the point at an index of a table of points.
+function second_at(v0: ptr, v1: i64) -> (i64) {
+b0(v0: ptr, v1: i64):
+    v2 = elemaddr inbounds v0, Point, v1
+    v3 = fieldaddr v2, Point, 1
+    v4 = load v3 : i64
+    return v4
+}
+
+// The first field of the point an option points at, or zero.
+function first_or_zero(v0: ptr) -> (i64) {
+b0(v0: ptr):
+    v1 = load v0 : OptionPtr
+    switch v1 { some => b1, none => b2 }
+b1(v2: ptr):
+    v3 = load v2 : i64
+    return v3
+b2():
+    v4 = const 0
+    return v4
+}
+
+// The area of a rectangle, or the radius of a circle.
+function measure(v0: ptr) -> (i64) {
+b0(v0: ptr):
+    v1 = load v0 : Shape
+    switch v1 { circle => b1, rect => b2 }
+b1(v2: i64):
+    return v2
+b2(v3: i64, v4: i64):
+    v5 = mul v3, v4
+    return v5
+}
+
+function start() -> () {
+b0():
+    v0 = data d0
+    v1 = call both(v0)
+    call print_line(v1)
+    v2 = data d1
+    v3 = const 2
+    v4 = call second_at(v2, v3)
+    call print_line(v4)
+    v5 = data d2
+    v6 = fieldaddr v5, Holder, 0
+    v7 = load v6 : ptr
+    v8 = fieldaddr v7, Point, 1
+    v9 = load v8 : i64
+    call print_line(v9)
+    v10 = fieldaddr v5, Holder, 1
+    v11 = load v10 : ptr
+    v12 = callsymbol puts(v11)
+    v13 = data d3
+    v14 = call first_or_zero(v13)
+    call print_line(v14)
+    v15 = data d4
+    v16 = call first_or_zero(v15)
+    call print_line(v16)
+    v17 = data d5
+    v18 = call measure(v17)
+    call print_line(v18)
+    v19 = const 1
+    v20 = elemaddr inbounds v17, Shape, v19
+    v21 = call measure(v20)
+    call print_line(v21)
+    v22 = data d6
+    v23 = fieldaddr v22, Entry, 3
+    v24 = load v23 : code
+    v25 = const 21
+    v26 = callcode v24(v25) : (i64) -> (i64)
+    call print_line(v26)
+    return
+}
+
+main = start

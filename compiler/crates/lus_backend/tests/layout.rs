@@ -11,10 +11,12 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use lus_backend::layout::{
-    LayoutError, Layouts, SizeAlign, StructLayout, Target, VariantLayout, struct_layout,
+    LayoutError, Layouts, Scalar, SizeAlign, StructLayout, Target, VariantLayout, struct_layout,
 };
 use lus_backend::rir::parse::parse_program;
-use lus_backend::rir::{Lay, LayoutId, Program, StructDef, Ty, VariantId};
+use lus_backend::rir::{
+    DataId, FuncId, Lay, LayoutId, Program, StringId, StructDef, Ty, VariantId,
+};
 
 /// A one byte scalar, as `uint8_t`.
 const U8: SizeAlign = SizeAlign { size: 1, align: 1 };
@@ -775,4 +777,80 @@ fn the_c_compiler_of_this_machine_agrees() {
             mirror.name
         );
     }
+}
+
+#[test]
+fn the_scalars_of_a_constant_sit_where_its_layout_puts_its_leaves() {
+    let program = read(
+        "variant niche Link { next(ptr); end; }
+variant Shape { dot; circle(i64); rect(i64, ptr); }
+layout Point = struct { i64, i64 }
+layout Empty = struct { }
+layout Row = struct { Shape, [Point; 2], Link, [Empty; 7], code, Link }
+string s0 = \"text\"
+data d0: Row = { Shape.rect(5, string s0), 1, 2, 3, 4, Link.next(data d1), code f, Link.end() }
+data d1: Shape = { Shape.dot() }
+function f() -> () {
+b0():
+    return
+}
+",
+    );
+    for target in [Target::Arm64Apple, Target::X8664Linux] {
+        let found = layouts(&program, target);
+        let row = Lay::Struct(LayoutId::new(1 + 1));
+        // The leaves of the row, each at its offset: a variant with fields
+        // is three words, its tag and the largest constructor.
+        let leaves = found.leaf_offsets(&program, &row, usize::MAX);
+        let shape = Ty::Variant(VariantId::new(1));
+        let link = Ty::Variant(VariantId::new(0));
+        assert_eq!(
+            leaves,
+            Some(vec![
+                (0, shape),
+                (24, Ty::I64),
+                (32, Ty::I64),
+                (40, Ty::I64),
+                (48, Ty::I64),
+                (56, link),
+                (64, Ty::Code),
+                (72, link),
+            ])
+        );
+        assert_eq!(
+            found.leaf_offsets(&program, &row, 3).map(|some| some.len()),
+            Some(3)
+        );
+        let scalars = found.data_scalars(&program, &program.data[0]);
+        assert_eq!(
+            scalars,
+            Some(vec![
+                // The tag of `rect`, then its two fields.
+                (0, Scalar::Word(2)),
+                (8, Scalar::Word(5)),
+                (16, Scalar::String(StringId::new(0))),
+                (24, Scalar::Word(1)),
+                (32, Scalar::Word(2)),
+                (40, Scalar::Word(3)),
+                (48, Scalar::Word(4)),
+                // A niche is its one address, or null.
+                (56, Scalar::Data(DataId::new(1))),
+                (64, Scalar::Code(FuncId::new(0))),
+                (72, Scalar::Null),
+            ])
+        );
+        // A constructor with no field is its tag alone.
+        assert_eq!(
+            found.data_scalars(&program, &program.data[1]),
+            Some(vec![(0, Scalar::Word(0))])
+        );
+    }
+    // A struct that holds no leaf holds none however many times it stands.
+    let counts = program.leaf_counts();
+    assert_eq!(counts, vec![Some(2), Some(0), Some(8)]);
+    let many = Lay::array(Lay::Struct(LayoutId::new(1)), u64::MAX);
+    assert_eq!(program.leaf_count(&counts, &many), Some(0));
+    assert_eq!(program.first_leaves(&counts, &many, 4), Some(Vec::new()));
+    let huge = Lay::array(Lay::Struct(LayoutId::new(0)), u64::MAX);
+    assert_eq!(program.leaf_count(&counts, &huge), None);
 }

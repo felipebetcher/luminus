@@ -1,8 +1,8 @@
 //! The verifier of the runtime IR. It runs on every program before it is
 //! emitted, and it reports every error it finds, never the first one only.
 //!
-//! The order is fixed: the variants, the layouts, the symbols and `main`
-//! first, then the functions in order, each by its blocks in order, each block
+//! The order is fixed: the variants, the layouts, the symbols, the constants
+//! and `main` first, then the functions in order, each by its blocks in order, each block
 //! by its parameters, its instructions in order, and how it ends.
 //!
 //! What each instruction wants of its operands. The type of the values an
@@ -11,7 +11,7 @@
 //!
 //! | op | its operands |
 //! |---|---|
-//! | `const`, `null`, `string`, `sizeof` | nothing; the id it names exists |
+//! | `const`, `null`, `string`, `data`, `sizeof` | nothing; the id it names exists |
 //! | `code` | a function the program has, and one with no `cycle`: a code address is always called with the plain convention |
 //! | `add`, `sub`, `mul` | two `i64` |
 //! | `shr` | one `i64`, by less than 64 |
@@ -58,6 +58,12 @@
 //! of the emitter, C calls what it is given with its own, and LLVM makes a call
 //! under the wrong convention undefined, silently.
 //!
+//! A constant in static data holds one value for each leaf of its layout, of
+//! the type of that leaf: a word for an `i64`; `null`, the address of a
+//! string or of a constant for a `ptr`; the address of a function with no
+//! cycle for a `code`; and for a variant one of its constructors with a value
+//! for each of its fields, the address of a niche never `null`.
+//!
 //! An address of the stack is a word like any other, the address of a
 //! `slot` and the address an `alloca` gives alike: it is returned, stored and
 //! handed to a `tailcall`, and goes to any block. It outlives what it points
@@ -75,8 +81,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use super::{
-    BlockId, CArg, CType, End, FuncId, Function, Lay, LayoutId, LeavesError, Op, Program, StringId,
-    SymbolId, Ty, ValueId, VariantDef, VariantId,
+    BlockId, CArg, CType, DataId, Datum, End, FuncId, Function, Lay, LayoutId, LeavesError, Op,
+    Program, StringId, SymbolId, Ty, ValueId, VariantDef, VariantId,
 };
 
 /// How deep one variant may nest inside another. The variant itself is level
@@ -126,6 +132,27 @@ pub enum RirErrorKind {
     UnknownSymbol(SymbolId),
     /// No string of the program has this id.
     UnknownString(StringId),
+    /// No constant of the program has this id.
+    UnknownData(DataId),
+    /// A constant does not hold one value for each leaf of its layout.
+    DataLeaves {
+        /// The constant.
+        data: DataId,
+        /// How many leaves its layout has.
+        want: u64,
+        /// How many values it holds.
+        got: u64,
+    },
+    /// A value of a constant is not one of the type of its leaf.
+    DataLeaf {
+        /// The constant.
+        data: DataId,
+        /// Which of its values, counted from zero.
+        leaf: u64,
+        /// The type of the leaf it stands at, or of the field of the
+        /// constructor it stands in.
+        want: Ty,
+    },
     /// The struct layout has no field of this number.
     UnknownField {
         /// The struct layout.
@@ -280,6 +307,7 @@ pub fn verify(program: &Program) -> Result<(), Vec<RirError>> {
     check_variants(program, &mut errors);
     check_layouts(program, &mut errors);
     check_symbols(program, &mut errors);
+    check_data(program, &mut errors);
     check_main(program, &mut errors);
     for (index, function) in program.functions.iter().enumerate() {
         let id = FuncId::new(as_index(index));
@@ -523,6 +551,129 @@ fn check_symbols(program: &Program, errors: &mut Vec<RirError>) {
         }
         if let Some(result) = symbol.result {
             check_ctype(program, id, result, CPlace::Result, errors);
+        }
+    }
+}
+
+/// The constants: a layout the program has, and one value for each of its
+/// leaves, of the type of the leaf.
+fn check_data(program: &Program, errors: &mut Vec<RirError>) {
+    let at = Place::program();
+    let counts = program.leaf_counts();
+    for (index, def) in program.data.iter().enumerate() {
+        let data = DataId::new(as_index(index));
+        check_lay(program, &def.lay, at, errors);
+        // A layout with no count holds itself or names a struct the program
+        // does not have, and is reported where it is declared or above.
+        let Some(want) = program.leaf_count(&counts, &def.lay) else {
+            continue;
+        };
+        let got = def.leaves.len() as u64;
+        if want != got {
+            report(errors, at, RirErrorKind::DataLeaves { data, want, got });
+            continue;
+        }
+        let Some(types) = program.first_leaves(&counts, &def.lay, def.leaves.len()) else {
+            continue;
+        };
+        for (leaf, (datum, ty)) in def.leaves.iter().zip(types).enumerate() {
+            check_datum(program, data, leaf as u64, datum, ty, errors);
+        }
+    }
+}
+
+/// One value of a constant against the type of its leaf. A variant holds
+/// values in turn; the walk keeps its own stack.
+fn check_datum(
+    program: &Program,
+    data: DataId,
+    leaf: u64,
+    datum: &Datum,
+    ty: Ty,
+    errors: &mut Vec<RirError>,
+) {
+    let at = Place::program();
+    let mut todo = vec![(datum, ty)];
+    while let Some((datum, want)) = todo.pop() {
+        let wrong = RirErrorKind::DataLeaf { data, leaf, want };
+        match datum {
+            Datum::I64(_) => {
+                if want != Ty::I64 {
+                    report(errors, at, wrong);
+                }
+            }
+            Datum::Null => {
+                if want != Ty::Ptr {
+                    report(errors, at, wrong);
+                }
+            }
+            Datum::String(id) => {
+                if program.string(*id).is_none() {
+                    report(errors, at, RirErrorKind::UnknownString(*id));
+                } else if want != Ty::Ptr {
+                    report(errors, at, wrong);
+                }
+            }
+            Datum::Data(id) => {
+                if program.data(*id).is_none() {
+                    report(errors, at, RirErrorKind::UnknownData(*id));
+                } else if want != Ty::Ptr {
+                    report(errors, at, wrong);
+                }
+            }
+            Datum::Code(id) => match program.function(*id) {
+                None => report(errors, at, RirErrorKind::UnknownFunction(*id)),
+                Some(func) => {
+                    // As for `code`: the address is called with the plain
+                    // convention.
+                    if func.cycle.is_some() {
+                        report(errors, at, RirErrorKind::CodeInACycle(*id));
+                    }
+                    if want != Ty::Code {
+                        report(errors, at, wrong);
+                    }
+                }
+            },
+            Datum::Make {
+                variant,
+                ctor,
+                fields,
+            } => {
+                let Some(def) = program.variant(*variant) else {
+                    report(errors, at, RirErrorKind::UnknownVariant(*variant));
+                    continue;
+                };
+                let Some(ctor_def) = def.ctor(*ctor) else {
+                    report(
+                        errors,
+                        at,
+                        RirErrorKind::UnknownCtor {
+                            variant: *variant,
+                            ctor: *ctor,
+                        },
+                    );
+                    continue;
+                };
+                if want != Ty::Variant(*variant) {
+                    report(errors, at, wrong);
+                }
+                if fields.len() != ctor_def.fields.len() {
+                    report(
+                        errors,
+                        at,
+                        RirErrorKind::WrongCount {
+                            of: Count::CtorFields,
+                            want: ctor_def.fields.len(),
+                            got: fields.len(),
+                        },
+                    );
+                    continue;
+                }
+                if def.niche() == Some(*ctor) && matches!(fields.first(), Some(Datum::Null)) {
+                    report(errors, at, RirErrorKind::NullInNiche(*variant));
+                }
+                todo.extend(fields.iter().zip(ctor_def.fields.iter().copied()));
+            }
         }
     }
 }
@@ -1151,6 +1302,11 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
         Op::ConstString(id) => {
             if body.program.string(*id).is_none() {
                 report(errors, at, RirErrorKind::UnknownString(*id));
+            }
+        }
+        Op::ConstData(id) => {
+            if body.program.data(*id).is_none() {
+                report(errors, at, RirErrorKind::UnknownData(*id));
             }
         }
         Op::ConstCode(id) => match body.program.function(*id) {
@@ -1784,6 +1940,20 @@ fn write_kind(
         RirErrorKind::UnknownString(id) => {
             write!(out, "the program has no string s{}", id.index())
         }
+        RirErrorKind::UnknownData(id) => {
+            write!(out, "the program has no constant d{}", id.index())
+        }
+        RirErrorKind::DataLeaves { data, want, got } => write!(
+            out,
+            "the constant d{} holds {got} values and its layout has {want} leaves",
+            data.index()
+        ),
+        RirErrorKind::DataLeaf { data, leaf, want } => write!(
+            out,
+            "value {leaf} of the constant d{} stands where {} is held, and is none",
+            data.index(),
+            ty_text(names, *want)
+        ),
         RirErrorKind::UnknownField { layout, field } => write!(
             out,
             "the layout {} has no field {field}",

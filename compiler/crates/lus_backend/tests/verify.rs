@@ -13,9 +13,9 @@ use lus_backend::rir::build::Builder;
 use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::verify::{CPlace, Count, RirError, RirErrorKind, Want, verify};
 use lus_backend::rir::{
-    Block, BlockId, CArg, CType, CtorDef, End, FuncId, Function, FunctionFacts, Inst, Lay,
-    LayoutId, Op, ParamFacts, Program, StringId, Symbol, SymbolId, Ty, ValueId, VariantDef,
-    VariantId,
+    Block, BlockId, CArg, CType, CtorDef, DataDef, DataId, Datum, End, FuncId, Function,
+    FunctionFacts, Inst, Lay, LayoutId, Op, ParamFacts, Program, StringId, Symbol, SymbolId, Ty,
+    ValueId, VariantDef, VariantId,
 };
 
 // ---- helpers --------------------------------------------------------------
@@ -2880,4 +2880,210 @@ b0(v0: ptr):
 }
 ",
     ));
+}
+
+// ---- constants in static data ------------------------------------------------
+
+/// The head of every program of constants below.
+const DATA_HEAD: &str = "variant niche Link { next(ptr); end; }
+variant Shape { circle(i64); rect(i64, i64); }
+layout Point = struct { i64, i64 }
+layout Empty = struct { }
+string s0 = \"text\"
+";
+
+/// A program of constants: the head, then the constants and the functions.
+fn data_program(body: &str) -> String {
+    format!("{DATA_HEAD}{body}")
+}
+
+/// The kind of the one error of a program of constants.
+fn data_error(body: &str) -> RirErrorKind {
+    one(&data_program(body)).kind
+}
+
+#[test]
+fn a_constant_holds_one_value_for_each_leaf_of_its_layout() {
+    clean(&data_program(
+        "layout Row = struct { Point, [ptr; 2], Link, Shape, code, [Empty; 9] }
+data d0: Point = { 3, 4 }
+data d1: [Point; 2] = { 1, 2, 3, 4 }
+data d2: Row = { 1, 2, data d0, string s0, Link.next(data d3), Shape.rect(5, 6), code f }
+data d3: Link = { Link.end() }
+data d4: [Empty; 100000] = { }
+data d5: ptr = { null }
+function f() -> (ptr) {
+b0():
+    v0 = data d2
+    return v0
+}
+",
+    ));
+}
+
+#[test]
+fn a_constant_with_too_few_or_too_many_values_is_refused() {
+    for (text, got) in [("{ 3 }", 1), ("{ 3, 4, 5 }", 3)] {
+        assert_eq!(
+            data_error(&format!("data d0: Point = {text}\n")),
+            RirErrorKind::DataLeaves {
+                data: DataId::new(0),
+                want: 2,
+                got
+            }
+        );
+    }
+    // An array of a struct with no leaf holds no value, however long it is.
+    assert_eq!(
+        data_error("data d0: [Empty; 4] = { 0 }\n"),
+        RirErrorKind::DataLeaves {
+            data: DataId::new(0),
+            want: 0,
+            got: 1
+        }
+    );
+}
+
+#[test]
+fn a_value_of_a_constant_has_the_type_of_its_leaf() {
+    let leaf = |leaf, want| RirErrorKind::DataLeaf {
+        data: DataId::new(0),
+        leaf,
+        want,
+    };
+    let cases = [
+        ("data d0: Point = { 3, null }\n", leaf(1, Ty::I64)),
+        ("data d0: Point = { string s0, 4 }\n", leaf(0, Ty::I64)),
+        ("data d0: ptr = { 7 }\n", leaf(0, Ty::Ptr)),
+        (
+            "data d0: ptr = { data d0 }\ndata d1: i64 = { data d0 }\n",
+            RirErrorKind::DataLeaf {
+                data: DataId::new(1),
+                leaf: 0,
+                want: Ty::I64,
+            },
+        ),
+        ("data d0: code = { null }\n", leaf(0, Ty::Code)),
+        (
+            "data d0: Shape = { Link.end() }\n",
+            leaf(0, Ty::Variant(VariantId::new(1))),
+        ),
+        // The field of a constructor is a leaf too.
+        (
+            "data d0: Shape = { Shape.circle(null) }\n",
+            leaf(0, Ty::I64),
+        ),
+        ("data d0: i64 = { Shape.circle(1) }\n", leaf(0, Ty::I64)),
+    ];
+    for (text, kind) in cases {
+        assert_eq!(data_error(text), kind, "{text}");
+    }
+    // A constant may hold its own address, and that of one declared later.
+    clean(&data_program(
+        "data d0: [ptr; 2] = { data d0, data d1 }\ndata d1: i64 = { 0 }\n",
+    ));
+}
+
+#[test]
+fn a_constructor_in_a_constant_takes_its_fields_and_a_niche_no_null() {
+    assert_eq!(
+        data_error("data d0: Shape = { Shape.rect(1) }\n"),
+        RirErrorKind::WrongCount {
+            of: Count::CtorFields,
+            want: 2,
+            got: 1
+        }
+    );
+    assert_eq!(
+        data_error("data d0: Link = { Link.next(null) }\n"),
+        RirErrorKind::NullInNiche(VariantId::new(0))
+    );
+}
+
+#[test]
+fn a_constant_holds_no_address_of_a_function_of_a_cycle() {
+    let kind = data_error(
+        "data d0: code = { code f }
+function f() -> () cycle 0 {
+b0():
+    return
+}
+",
+    );
+    assert_eq!(kind, RirErrorKind::CodeInACycle(FuncId::new(0)));
+}
+
+#[test]
+fn a_constant_that_no_definition_has_is_reported() {
+    let built = with_insts(
+        vec![Ty::Ptr],
+        vec![Inst {
+            results: vec![ValueId::new(0)],
+            op: Op::ConstData(DataId::new(3)),
+        }],
+        End::Return(vec![ValueId::new(0)]),
+    );
+    assert_eq!(
+        one_of(&built).kind,
+        RirErrorKind::UnknownData(DataId::new(3))
+    );
+    let mut built = Program::new();
+    built.data.push(DataDef {
+        lay: Lay::Leaf(Ty::Ptr),
+        leaves: vec![Datum::Data(DataId::new(1))],
+    });
+    assert_eq!(
+        one_of(&built).kind,
+        RirErrorKind::UnknownData(DataId::new(1))
+    );
+    let mut built = Program::new();
+    built.data.push(DataDef {
+        lay: Lay::Leaf(Ty::Ptr),
+        leaves: vec![Datum::String(StringId::new(0))],
+    });
+    assert_eq!(
+        one_of(&built).kind,
+        RirErrorKind::UnknownString(StringId::new(0))
+    );
+    let mut built = Program::new();
+    built.data.push(DataDef {
+        lay: Lay::Struct(LayoutId::new(2)),
+        leaves: Vec::new(),
+    });
+    assert_eq!(
+        one_of(&built).kind,
+        RirErrorKind::UnknownLayout(LayoutId::new(2))
+    );
+}
+
+#[test]
+fn the_errors_of_a_constant_read_as_sentences() {
+    let named = program(&data_program("data d0: Point = { 3, 4 }\n"));
+    let count = RirErrorKind::DataLeaves {
+        data: DataId::new(0),
+        want: 2,
+        got: 3,
+    };
+    assert_eq!(
+        count.to_string(),
+        "the constant d0 holds 3 values and its layout has 2 leaves"
+    );
+    let leaf = at(
+        None,
+        None,
+        None,
+        RirErrorKind::DataLeaf {
+            data: DataId::new(0),
+            leaf: 1,
+            want: Ty::Variant(VariantId::new(1)),
+        },
+    );
+    assert_eq!(
+        leaf.describe(&named),
+        "value 1 of the constant d0 stands where the variant Shape is held, and is none"
+    );
+    assert_eq!(
+        RirErrorKind::UnknownData(DataId::new(4)).to_string(),
+        "the program has no constant d4"
+    );
 }

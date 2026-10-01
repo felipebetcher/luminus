@@ -21,7 +21,7 @@ use lus_backend::rir::{
 
 /// The programs of `compiler/tests/rir/`. Every one of them is built; nothing
 /// waits for a later implementation.
-const BUILT: [&str; 33] = [
+const BUILT: [&str; 34] = [
     "add_checked",
     "array_sum",
     "array_to_c",
@@ -39,6 +39,7 @@ const BUILT: [&str; 33] = [
     "stack_array",
     "stack_array_returned",
     "stack_slot",
+    "static_data",
     "struct_after_six",
     "struct_memory",
     "struct_nested",
@@ -204,6 +205,11 @@ fn variant_flat_has_its_ir() {
 #[test]
 fn variant_bytes_has_its_ir() {
     snapshot_test_program("variant_bytes");
+}
+
+#[test]
+fn static_data_has_its_ir() {
+    snapshot_test_program("static_data");
 }
 
 /// A load and a store of a variant that is flat, and of one that is not.

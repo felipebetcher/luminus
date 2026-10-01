@@ -56,6 +56,8 @@ define_id! {
     SymbolId,
     /// A string constant of the program.
     StringId,
+    /// A constant of the program in read-only static data.
+    DataId,
 }
 
 /// A runtime type: a machine word, an address, a code address, or a variant.
@@ -151,6 +153,44 @@ pub struct StructDef {
     pub name: String,
     /// Its fields, in order.
     pub fields: Vec<Lay>,
+}
+
+/// A constant in read-only static data: what the place holds, and the value
+/// of each leaf of it, in the order of the leaves. It is the value a `.ref`
+/// of a constant points to (`lang.md` 2.15 and 5).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct DataDef {
+    /// What the place holds.
+    pub lay: Lay,
+    /// The value of each leaf, in order: a field of a struct after the one
+    /// before it, an element of an array after the one before it.
+    pub leaves: Vec<Datum>,
+}
+
+/// The value of one leaf of a constant: what the linker or the compiler
+/// knows before the program runs.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Datum {
+    /// A 64 bit word.
+    I64(u64),
+    /// The null address.
+    Null,
+    /// The address of a string constant.
+    String(StringId),
+    /// The address of another constant.
+    Data(DataId),
+    /// The address of a function.
+    Code(FuncId),
+    /// A value of a variant type: one constructor and the value of each of
+    /// its leaves.
+    Make {
+        /// The variant type.
+        variant: VariantId,
+        /// The number of the constructor.
+        ctor: u32,
+        /// Its leaves, in order.
+        fields: Vec<Datum>,
+    },
 }
 
 /// A C function the program calls, with the C types it takes and gives back.
@@ -263,6 +303,8 @@ pub enum Op {
     ConstString(StringId),
     /// The address of a function.
     ConstCode(FuncId),
+    /// The address of a constant in read-only static data.
+    ConstData(DataId),
     /// The size in bytes of what a place in memory holds, on the target.
     SizeOf(Lay),
     /// `a + b`, with `no_wrap` when a proof says it does not wrap.
@@ -530,6 +572,8 @@ pub struct Program {
     pub symbols: Vec<Symbol>,
     /// The string constants as written, by id. The emitter adds the final 0.
     pub strings: Vec<Vec<u8>>,
+    /// The constants in read-only static data, by id.
+    pub data: Vec<DataDef>,
     /// The functions, by id.
     pub functions: Vec<Function>,
     /// Where the program starts. It takes nothing and returns nothing.
@@ -562,9 +606,135 @@ impl Program {
         self.strings.get(id.index() as usize).map(Vec::as_slice)
     }
 
+    /// The constant of an id, or `None` when no constant has it.
+    pub fn data(&self, id: DataId) -> Option<&DataDef> {
+        self.data.get(id.index() as usize)
+    }
+
     /// The function of an id, or `None` when no function has it.
     pub fn function(&self, id: FuncId) -> Option<&Function> {
         self.functions.get(id.index() as usize)
+    }
+
+    /// How many leaves each struct holds, by the index of its id, however
+    /// many they are. `None` is a struct that holds itself by value, holds a
+    /// struct no layout has, or holds more leaves than 64 bits count.
+    pub fn leaf_counts(&self) -> Vec<Option<u64>> {
+        // Each struct is read once its fields are counted. The walk keeps
+        // its own stack, so a struct that holds itself is `None` and never
+        // a crash.
+        let count = self.layouts.len();
+        let mut counts: Vec<Option<Option<u64>>> = vec![None; count];
+        let mut on_stack = vec![false; count];
+        for start in 0..count {
+            let mut stack = vec![start];
+            while let Some(&node) = stack.last() {
+                if counts.get(node).copied().flatten().is_some() {
+                    stack.pop();
+                    continue;
+                }
+                if let Some(mark) = on_stack.get_mut(node) {
+                    *mark = true;
+                }
+                let fields = self.layouts.get(node).map_or(&[][..], |def| &def.fields);
+                // A field whose struct is not counted yet is counted first.
+                let waits = fields.iter().find_map(|field| match field.innermost().0 {
+                    Lay::Struct(id) => {
+                        let child = id.index() as usize;
+                        let known = counts.get(child).copied().flatten().is_some();
+                        let held = on_stack.get(child).copied().unwrap_or(true);
+                        (!known && !held && child < count).then_some(child)
+                    }
+                    _ => None,
+                });
+                if let Some(child) = waits {
+                    stack.push(child);
+                    continue;
+                }
+                let mut total = Some(0u64);
+                for field in fields {
+                    let (inner, times) = field.innermost();
+                    let one = match inner {
+                        Lay::Leaf(_) => Some(1),
+                        // A struct still on the stack holds this one.
+                        Lay::Struct(id) => {
+                            counts.get(id.index() as usize).copied().flatten().flatten()
+                        }
+                        Lay::Array { .. } => None,
+                    };
+                    let added = match (one, times) {
+                        (Some(0), _) => Some(0),
+                        (Some(one), Some(times)) => one.checked_mul(times),
+                        _ => None,
+                    };
+                    total = match (total, added) {
+                        (Some(total), Some(added)) => total.checked_add(added),
+                        _ => None,
+                    };
+                }
+                if let Some(slot) = counts.get_mut(node) {
+                    *slot = Some(total);
+                }
+                if let Some(mark) = on_stack.get_mut(node) {
+                    *mark = false;
+                }
+                stack.pop();
+            }
+        }
+        counts.into_iter().map(Option::flatten).collect()
+    }
+
+    /// How many leaves a place in memory holds, with the count of each
+    /// struct as [`Program::leaf_counts`] gives it.
+    pub fn leaf_count(&self, counts: &[Option<u64>], lay: &Lay) -> Option<u64> {
+        let (inner, times) = lay.innermost();
+        let one = match inner {
+            Lay::Leaf(_) => 1,
+            Lay::Struct(id) => counts.get(id.index() as usize).copied().flatten()?,
+            Lay::Array { .. } => return None,
+        };
+        if one == 0 {
+            return Some(0);
+        }
+        one.checked_mul(times?)
+    }
+
+    /// The types of the first leaves a place in memory holds, in order, and
+    /// no more than `most` of them. Unlike [`Program::lay_leaves`] it has no
+    /// bound of its own: a constant table holds as many leaves as it has
+    /// values. `None` when a struct of the place has no count.
+    pub fn first_leaves(&self, counts: &[Option<u64>], lay: &Lay, most: usize) -> Option<Vec<Ty>> {
+        /// What the walk still has to read.
+        enum Work<'a> {
+            One(&'a Lay),
+            Many(&'a Lay, u64),
+        }
+        self.leaf_count(counts, lay)?;
+        let mut out = Vec::new();
+        let mut work = vec![Work::One(lay)];
+        while let Some(top) = work.pop() {
+            if out.len() >= most {
+                break;
+            }
+            match top {
+                Work::One(Lay::Leaf(ty)) => out.push(*ty),
+                Work::One(Lay::Struct(id)) => {
+                    // The place has a count, so no struct of it holds itself.
+                    let def = self.layout(*id)?;
+                    work.extend(def.fields.iter().rev().map(Work::One));
+                }
+                Work::One(Lay::Array { of, count }) => work.push(Work::Many(of, *count)),
+                // An element with no leaf is not walked, however many there
+                // are.
+                Work::Many(of, left) => {
+                    if left > 0 && self.leaf_count(counts, of)? > 0 {
+                        work.push(Work::Many(of, left - 1));
+                        work.push(Work::One(of));
+                    }
+                }
+            }
+        }
+        Some(out)
     }
 
     /// The leaves a struct holds, in order, however deep and however wide it
@@ -716,7 +886,7 @@ impl Program {
         let one = |ty: Ty| Some(vec![ty]);
         match op {
             Op::ConstI64(_) | Op::SizeOf(_) => one(Ty::I64),
-            Op::ConstNull | Op::ConstString(_) => one(Ty::Ptr),
+            Op::ConstNull | Op::ConstString(_) | Op::ConstData(_) => one(Ty::Ptr),
             Op::ConstCode(_) => one(Ty::Code),
             Op::Add { .. } | Op::Sub { .. } | Op::Mul { .. } | Op::ShiftRight { .. } => {
                 one(Ty::I64)
@@ -842,6 +1012,7 @@ mod tests {
         assert!(program.layout(LayoutId::new(3)).is_none());
         assert!(program.symbol(SymbolId::new(0)).is_none());
         assert!(program.string(StringId::new(1)).is_none());
+        assert!(program.data(DataId::new(0)).is_none());
         assert!(program.function(FuncId::new(9)).is_none());
     }
 

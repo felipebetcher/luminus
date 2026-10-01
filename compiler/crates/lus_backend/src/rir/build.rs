@@ -8,9 +8,9 @@
 
 use super::parse::MOST_ARRAY_DEPTH;
 use super::{
-    Block, BlockId, CArg, CType, CtorDef, End, FuncId, Function, FunctionFacts, Inst, Lay,
-    LayoutId, Op, ParamFacts, Program, StringId, StructDef, Symbol, SymbolId, Ty, ValueId,
-    VariantDef, VariantId,
+    Block, BlockId, CArg, CType, CtorDef, DataDef, DataId, Datum, End, FuncId, Function,
+    FunctionFacts, Inst, Lay, LayoutId, Op, ParamFacts, Program, StringId, StructDef, Symbol,
+    SymbolId, Ty, ValueId, VariantDef, VariantId,
 };
 
 /// What the builder refuses, and why.
@@ -269,6 +269,53 @@ impl Builder {
         id
     }
 
+    /// Adds a constant in read-only static data and gives back its id. A
+    /// constant of the same layout and the same values is there once, and
+    /// its id comes back: a value goes into static data once (`lang.md`
+    /// 2.15).
+    pub fn data(&mut self, lay: Lay, leaves: Vec<Datum>) -> Result<DataId, BuildError> {
+        self.check_lay(&lay)?;
+        // The values nest only as deep as the variants do, which the
+        // verifier bounds; the walk keeps its own stack all the same.
+        let mut todo: Vec<&Datum> = leaves.iter().collect();
+        while let Some(datum) = todo.pop() {
+            match datum {
+                Datum::I64(_) | Datum::Null => {}
+                Datum::String(id) => {
+                    if self.program.string(*id).is_none() {
+                        return Err(unknown("string", id.index()));
+                    }
+                }
+                Datum::Data(id) => {
+                    if self.program.data(*id).is_none() {
+                        return Err(unknown("constant", id.index()));
+                    }
+                }
+                Datum::Code(id) => self.check_func(*id)?,
+                Datum::Make {
+                    variant,
+                    ctor,
+                    fields,
+                } => {
+                    let Some(def) = self.program.variant(*variant) else {
+                        return Err(unknown("variant", variant.index()));
+                    };
+                    if def.ctor(*ctor).is_none() {
+                        return Err(unknown("constructor", *ctor));
+                    }
+                    todo.extend(fields.iter());
+                }
+            }
+        }
+        let def = DataDef { lay, leaves };
+        if let Some(found) = self.program.data.iter().position(|held| *held == def) {
+            return Ok(DataId::new(as_index(found)));
+        }
+        let id = DataId::new(as_index(self.program.data.len()));
+        self.program.data.push(def);
+        Ok(id)
+    }
+
     /// Declares a function with no body. Every function is declared before any
     /// body is built, so that a call may go to a function built later.
     pub fn declare_function(&mut self, name: &str, results: Vec<Ty>) -> Result<FuncId, BuildError> {
@@ -317,7 +364,7 @@ impl Builder {
         Ok(FunctionBuilder {
             program: &mut self.program,
             built: &mut self.built,
-            func,
+            func: Some(func),
             blocks: Vec::new(),
             ends: Vec::new(),
             open: None,
@@ -325,6 +372,24 @@ impl Builder {
             facts: None,
             cycle: None,
         })
+    }
+
+    /// Opens the body of no function: blocks that are built and checked as
+    /// those of a function are, and that [`FunctionBuilder::into_blocks`]
+    /// hands back instead of keeping. A constant is folded from the
+    /// instructions its value form lowers to.
+    pub fn scratch(&mut self) -> FunctionBuilder<'_> {
+        FunctionBuilder {
+            program: &mut self.program,
+            built: &mut self.built,
+            func: None,
+            blocks: Vec::new(),
+            ends: Vec::new(),
+            open: None,
+            next_value: 0,
+            facts: None,
+            cycle: None,
+        }
     }
 
     /// Says where the program starts.
@@ -426,7 +491,9 @@ impl Builder {
 pub struct FunctionBuilder<'a> {
     program: &'a mut Program,
     built: &'a mut Vec<bool>,
-    func: FuncId,
+    /// The function the blocks are written into, or `None` for blocks that
+    /// are handed back.
+    func: Option<FuncId>,
     blocks: Vec<Block>,
     ends: Vec<Option<End>>,
     open: Option<usize>,
@@ -558,24 +625,16 @@ impl FunctionBuilder<'_> {
     /// Writes the blocks into the function. Nothing of the function changes
     /// until everything is in order.
     pub fn finish(mut self) -> Result<(), BuildError> {
-        for (index, end) in self.ends.iter().enumerate() {
-            let Some(end) = end.clone() else {
-                return Err(BuildError::NoEnd {
-                    block: as_index(index),
-                });
-            };
-            let Some(block) = self.blocks.get_mut(index) else {
-                return Err(BuildError::NoEnd {
-                    block: as_index(index),
-                });
-            };
-            block.end = end;
-        }
-        let index = self.func.index() as usize;
+        self.close()?;
+        // Blocks opened by `Builder::scratch` belong to no function.
+        let Some(func) = self.func else {
+            return Err(BuildError::NoBlockOpen);
+        };
+        let index = func.index() as usize;
         let Some(function) = self.program.functions.get_mut(index) else {
             return Err(BuildError::Unknown {
                 what: "function",
-                number: self.func.index(),
+                number: func.index(),
             });
         };
         if self.blocks.is_empty() {
@@ -596,6 +655,31 @@ impl FunctionBuilder<'_> {
         Ok(())
     }
 
+    /// The blocks as they were built, each with its end, and nothing of the
+    /// program changed.
+    pub fn into_blocks(mut self) -> Result<Vec<Block>, BuildError> {
+        self.close()?;
+        Ok(std::mem::take(&mut self.blocks))
+    }
+
+    /// Gives each block its end, or names the block that has none.
+    fn close(&mut self) -> Result<(), BuildError> {
+        for (index, end) in self.ends.iter().enumerate() {
+            let Some(end) = end.clone() else {
+                return Err(BuildError::NoEnd {
+                    block: as_index(index),
+                });
+            };
+            let Some(block) = self.blocks.get_mut(index) else {
+                return Err(BuildError::NoEnd {
+                    block: as_index(index),
+                });
+            };
+            block.end = end;
+        }
+        Ok(())
+    }
+
     /// The next value of the function.
     fn value(&mut self) -> ValueId {
         let value = ValueId::new(self.next_value);
@@ -612,6 +696,10 @@ impl FunctionBuilder<'_> {
                 None => Err(unknown("string", id.index())),
             },
             Op::ConstCode(id) => self.check_func(*id),
+            Op::ConstData(id) => match self.program.data(*id) {
+                Some(_) => Ok(()),
+                None => Err(unknown("constant", id.index())),
+            },
             Op::SizeOf(lay) | Op::Slot(lay) | Op::Alloca { of: lay, .. } => self.check_lay(lay),
             Op::Add { .. } | Op::Sub { .. } | Op::Mul { .. } | Op::ShiftRight { .. } => Ok(()),
             Op::AddChecked { option, .. } | Op::MulChecked { option, .. } => {
@@ -998,6 +1086,76 @@ mod tests {
                 )
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_constant_is_added_once_and_names_what_the_program_has() {
+        let mut builder = Builder::new();
+        let point = builder
+            .struct_layout("Point", &[Lay::Leaf(Ty::I64), Lay::Leaf(Ty::I64)])
+            .expect("the name is free");
+        let values = || vec![Datum::I64(3), Datum::I64(4)];
+        let first = builder.data(Lay::Struct(point), values());
+        assert_eq!(first, Ok(DataId::new(0)));
+        // The same values at the same layout are the same constant.
+        assert_eq!(builder.data(Lay::Struct(point), values()), first);
+        let other = builder.data(Lay::Struct(point), vec![Datum::I64(3), Datum::I64(5)]);
+        assert_eq!(other, Ok(DataId::new(1)));
+        assert_eq!(
+            builder.data(Lay::Leaf(Ty::Ptr), vec![Datum::Data(DataId::new(1))]),
+            Ok(DataId::new(2))
+        );
+        let unknown = |what, number| Err(BuildError::Unknown { what, number });
+        assert_eq!(
+            builder.data(Lay::Leaf(Ty::Ptr), vec![Datum::Data(DataId::new(9))]),
+            unknown("constant", 9)
+        );
+        assert_eq!(
+            builder.data(Lay::Leaf(Ty::Ptr), vec![Datum::String(StringId::new(0))]),
+            unknown("string", 0)
+        );
+        assert_eq!(
+            builder.data(Lay::Leaf(Ty::Code), vec![Datum::Code(FuncId::new(0))]),
+            unknown("function", 0)
+        );
+        assert_eq!(
+            builder.data(Lay::Struct(LayoutId::new(4)), Vec::new()),
+            unknown("layout", 4)
+        );
+        let made = Datum::Make {
+            variant: VariantId::new(0),
+            ctor: 0,
+            fields: Vec::new(),
+        };
+        assert_eq!(
+            builder.data(Lay::Leaf(Ty::I64), vec![made]),
+            unknown("variant", 0)
+        );
+        assert_eq!(builder.program().data.len(), 3);
+    }
+
+    #[test]
+    fn scratch_blocks_are_handed_back_and_change_no_function() {
+        let mut builder = Builder::new();
+        let mut scratch = builder.scratch();
+        scratch.block(&[]).expect("an entry with no parameter");
+        let value = scratch.op(Op::ConstI64(7)).expect("a constant");
+        scratch
+            .end(End::Return(value.clone()))
+            .expect("the block ends");
+        let blocks = scratch.into_blocks().expect("the blocks are whole");
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].end, End::Return(value));
+        assert!(builder.program().functions.is_empty());
+        // They are the blocks of no function, so there is none to write.
+        let mut scratch = builder.scratch();
+        scratch.block(&[]).expect("an entry with no parameter");
+        scratch.end(End::Unreachable).expect("the block ends");
+        assert_eq!(scratch.finish(), Err(BuildError::NoBlockOpen));
+        // A block with no end is named, as in a function.
+        let mut scratch = builder.scratch();
+        scratch.block(&[]).expect("an entry with no parameter");
+        assert_eq!(scratch.into_blocks(), Err(BuildError::NoEnd { block: 0 }));
     }
 
     #[test]

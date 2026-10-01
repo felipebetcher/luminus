@@ -7,6 +7,7 @@
 //! `callsymbol` that hands a struct over or takes one back crosses in the C
 //! ABI of [`crate::abi`].
 
+pub mod data;
 pub mod facts;
 pub mod func;
 pub mod intrinsic;
@@ -90,6 +91,12 @@ pub fn emit(program: &Program, target: Target, options: EmitOptions) -> Result<S
                 bytes.len() + 1,
                 string_constant(bytes)
             );
+        }
+    }
+    if !program.data.is_empty() {
+        out.push('\n');
+        for index in 0..program.data.len() {
+            let _ = writeln!(out, "{}", data::constant(program, &layouts, index)?);
         }
     }
     let declarations = declarations(program, &layouts, &collected)?;

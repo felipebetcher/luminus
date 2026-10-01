@@ -549,6 +549,7 @@ impl<'a> Func<'a> {
             Op::ConstI64(_)
             | Op::ConstNull
             | Op::ConstString(_)
+            | Op::ConstData(_)
             | Op::ConstCode(_)
             | Op::SizeOf(_)
             | Op::Make { .. } => Ok(()),
@@ -2144,6 +2145,12 @@ fn constants(
                         return Err(broken(format!("no string has the id {}", id.index())));
                     }
                     Constant::Fixed(vec![format!("@s.{}", id.index())])
+                }
+                Op::ConstData(id) => {
+                    if program.data(*id).is_none() {
+                        return Err(broken(format!("no constant has the id {}", id.index())));
+                    }
+                    Constant::Fixed(vec![format!("@d.{}", id.index())])
                 }
                 Op::ConstCode(id) => {
                     let callee = program
