@@ -1,0 +1,5 @@
+extern first : function (T: 1 Type, at: Ref(T)) -> (cell: Ref(T), same: Eq(Ref(T), cell, at_cell(T, at, 0)))
+roles first(T implicit, at named)
+same_cell : function (at: Ref(u64)) -> (cell: Ref(u64), same: Eq(Ref(u64), cell, at_cell(u64, at, 0)))
+roles same_cell(at named)
+same_cell = function (at: Ref(u64)) { first(u64, at); }

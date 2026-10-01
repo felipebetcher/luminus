@@ -33,7 +33,9 @@ use crate::store::TermStore;
 use crate::term::Place as Path;
 use crate::term::Unfold;
 use crate::term::Written;
-use crate::term::{Binder, BranchData, FixKind, Form, MatchData, PiClass, Range, Role, Term};
+use crate::term::{
+    Binder, BranchData, FixKind, Form, MatchData, PiClass, Range, Role, SOME_VALUE, Term,
+};
 
 /// What the printer shows beyond the plain surface form.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -349,6 +351,9 @@ struct Slot {
     /// a twin, and a `Place` such as the allocation of a `Ptr` or the cell of
     /// a lend field.
     never: bool,
+    /// True for a parameter that is a type: a some-type writes it, where it
+    /// leaves any other implicit one to be found (`lang.md` 2.3).
+    is_type: bool,
 }
 
 impl Slot {
@@ -366,6 +371,7 @@ impl Slot {
             name: binder.name,
             default: binder.default,
             never: false,
+            is_type: false,
         }
     }
 
@@ -376,6 +382,7 @@ impl Slot {
             name: binder.name,
             default: None,
             never: false,
+            is_type: false,
         }
     }
 }
@@ -553,6 +560,13 @@ impl<'a> Printer<'a> {
             Term::Let(id) => self.binding(id, next),
             Term::TupleTy(telescope, class) => self.tuple_ty(telescope, class, next),
             Term::Tuple(ty, fields) => self.tuple(ty, fields, next),
+            // A path goes through the value of a some-type without a step
+            // (`lang.md` 2.3).
+            Term::Proj(base, _, name)
+                if !self.options.implicits && (self.names)(name) == SOME_VALUE =>
+            {
+                self.term(base, Place::Head, next);
+            }
             Term::Proj(base, _, name) => {
                 self.term(base, Place::Head, next);
                 let field = (self.names)(name);
@@ -818,6 +832,21 @@ impl<'a> Printer<'a> {
     /// A call, written as its source writes it (`lang.md` 2.3), or with every
     /// argument in its place when the options ask for the implicit ones.
     fn call(&mut self, id: TermId, fun: TermId, args: Range<TermId>, depth: u32) {
+        self.call_leaving_out(id, fun, args, depth, 0);
+    }
+
+    /// A call whose arguments that are one of the `left` innermost variables
+    /// are left out: the type of the value of a some-type, written as the
+    /// source writes the some-type (`lang.md` 2.3). With `left` at zero it
+    /// is any call.
+    fn call_leaving_out(
+        &mut self,
+        id: TermId,
+        fun: TermId,
+        args: Range<TermId>,
+        depth: u32,
+        left: u32,
+    ) {
         // A decided hole is applied to the context it stood in, which its
         // goal already holds, so it prints as the `_` the source wrote and
         // nothing else.
@@ -832,7 +861,10 @@ impl<'a> Printer<'a> {
         self.term(fun, Place::Head, depth);
         let args = self.store.terms(args).to_vec();
         let texts: Vec<String> = args.iter().map(|arg| self.text_of(*arg, depth)).collect();
-        let shown = self.shown(id, fun, &texts);
+        let mut shown = self.shown(id, fun, &texts);
+        if left > 0 {
+            self.leave_out(fun, &args, left, &mut shown);
+        }
         // The entries written in their place come first, then the ones
         // written by name after them, each group in the order of the
         // declaration (`lang.md` 2.3).
@@ -849,7 +881,7 @@ impl<'a> Printer<'a> {
         // a type former with no parameters. A function with no explicit
         // parameters keeps its empty parentheses (`lang.md` 2.3).
         let bare = matches!(self.store.term(fun), Some(Term::Ctor(_) | Term::TypeCon(_)));
-        if written.is_empty() && bare {
+        if written.is_empty() && (bare || left > 0) {
             return;
         }
         self.out.push('(');
@@ -876,6 +908,31 @@ impl<'a> Printer<'a> {
             self.out.push_str(text);
         }
         self.out.push(')');
+    }
+
+    /// How a some-type writes the arguments of the type of its value: a
+    /// parameter left out is not written, a parameter that is a type is
+    /// written by name, and so is every one after a parameter left out.
+    fn leave_out(&self, fun: TermId, args: &[TermId], left: u32, shown: &mut [Shown]) {
+        let slots = self.slots(fun);
+        let mut after = false;
+        for (position, how) in shown.iter_mut().enumerate() {
+            let Some(slot) = slots.get(position) else {
+                continue;
+            };
+            let is_left = matches!(
+                args.get(position).and_then(|arg| self.store.term(*arg)),
+                Some(Term::Var(ix)) if ix.0 < left
+            );
+            let a_type = *how == Shown::Hidden && slot.is_type && !slot.never;
+            let later = *how == Shown::ByValue && after;
+            if is_left {
+                *how = Shown::Hidden;
+                after = true;
+            } else if a_type || later {
+                *how = Shown::After(slot.name);
+            }
+        }
     }
 
     /// How each argument of the call `id` of `fun` is written, given the text
@@ -991,6 +1048,7 @@ impl<'a> Printer<'a> {
                 .iter()
                 .map(|binder| Slot {
                     never: self.is_made_by_checker(binder),
+                    is_type: matches!(self.store.term(binder.ty), Some(Term::Sort(..))),
                     ..Slot::of(binder)
                 })
                 .collect()
@@ -1126,11 +1184,57 @@ impl<'a> Printer<'a> {
     /// written class. A later field names an earlier one bare
     /// (`lang.md` 2.13).
     fn tuple_ty(&mut self, telescope: TelescopeId, class: Option<Class>, depth: u32) {
+        if class.is_none() && !self.options.implicits && self.some_type(telescope, depth) {
+            return;
+        }
         if let Some(class) = class {
             let _ = write!(self.out, "{} ", class.as_str());
         }
         let bound = self.telescope(telescope, "", depth);
         self.unbind(bound);
+    }
+
+    /// The fields of a tuple type that is the type of some value of a type
+    /// former (`lang.md` 2.3): every field is written `0` but the last,
+    /// which is the value and whose type is a former applied.
+    fn some_fields(&self, telescope: TelescopeId) -> Option<(usize, TermId)> {
+        let binders = self.store.telescope(telescope)?;
+        let (last, left) = binders.split_last()?;
+        let fits = !left.is_empty()
+            && (self.names)(last.name) == SOME_VALUE
+            && last.written != Written::Ghost
+            && left.iter().all(|binder| binder.written == Written::Ghost)
+            && matches!(self.store.term(last.ty), Some(Term::App(..)));
+        fits.then_some((left.len(), last.ty))
+    }
+
+    /// A some-type, written as the source writes it: the former with the
+    /// parameters left out not written, `Vec(T = u64)`. False, with nothing
+    /// written, for any other tuple type.
+    fn some_type(&mut self, telescope: TelescopeId, depth: u32) -> bool {
+        let Some((left, value)) = self.some_fields(telescope) else {
+            return false;
+        };
+        let Some(Term::App(fun, args)) = self.store.term(value) else {
+            return false;
+        };
+        let names: Vec<Name> = self
+            .store
+            .telescope(telescope)
+            .unwrap_or(&[])
+            .iter()
+            .take(left)
+            .map(|binder| binder.name)
+            .collect();
+        // The type of the value stands under the parameters left out.
+        for name in names {
+            let text = self.fresh(name);
+            self.scope.push(Entry::plain(text, None));
+        }
+        let count = u32::try_from(left).unwrap_or(u32::MAX);
+        self.call_leaving_out(value, fun, args, depth, count);
+        self.unbind(left);
+        true
     }
 
     /// A tuple value. The type is not written: the source writes the fields
@@ -1141,6 +1245,15 @@ impl<'a> Printer<'a> {
             .and_then(|id| self.store.telescope(id))
             .unwrap_or(&[])
             .to_vec();
+        // A value packed into a some-type is written as the value it holds.
+        if !self.options.implicits
+            && let Some(telescope) = self.tuple_binders(ty, 0)
+            && self.some_fields(telescope).is_some()
+            && let Some(value) = self.store.terms(fields).last().copied()
+        {
+            self.term(value, Place::Top, depth);
+            return;
+        }
         self.out.push('(');
         let mut written = 0;
         for (position, field) in self.store.terms(fields).to_vec().into_iter().enumerate() {

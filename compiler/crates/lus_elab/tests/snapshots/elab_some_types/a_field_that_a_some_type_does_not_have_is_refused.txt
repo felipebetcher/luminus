@@ -1,0 +1,8 @@
+error[LUS2011]: a value has no such field: this value has no field `nothing`: its type is `shelf.Shelf(T = u64)`
+ --> main.lus:5:17
+  |
+5 |     length(held.nothing)
+  |                 ^^^^^^^
+  = name: nothing
+  = type: shelf.Shelf(T = u64)
+  = fields: items, len, len_ok

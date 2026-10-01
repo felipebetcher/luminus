@@ -472,16 +472,24 @@ fn cells(
     let here = ctx.locals_len();
     let known = ctx.memory_now().cells.len();
     let made: Elab<_> = (|ctx: &mut Ctx| {
-        let ty_term = ctx.quote(ty)?;
+        // The cell has the type of the local with its erased value
+        // parameters left out, so `x.ref` is a `Ref` of that some-type, and
+        // the cell takes any value of it (`lang.md` 2.10).
+        let held = match crate::some::of_type(ctx, ty, origin)? {
+            Some(some) => some,
+            None => ty.clone(),
+        };
+        let ty_term = ctx.quote(&held)?;
         let form = Form::Cell(ty_term);
         let cell_ty = form_type(ctx, form)?;
         let form = ctx.cx_mut().store_mut().add_form(form);
         let cell_term = ctx.add(Term::Form(form), origin);
         let cell_ty_term = ctx.quote(&cell_ty)?;
         let cell = ctx.push_bound(None, *name, cell_ty, None);
-        // The cell is written with the value of the local, which moves in.
+        // The cell is written with the value of the local, which moves in,
+        // packed where the cell leaves parameters out.
         let at = cell_field(ctx, cell, CELL_AT, origin)?;
-        let at_ty = ref_of(ctx, ty.clone())?;
+        let at_ty = ref_of(ctx, held.clone())?;
         let value = var(ctx, *level, origin)?;
         crate::tokens::used(ctx, value, ctx.loc(origin));
         let text = ctx.text_of(*name);
@@ -503,7 +511,7 @@ fn cells(
             name: *name,
             value: *level,
             cell,
-            ty: ty.clone(),
+            ty: held,
             leaves: Rc::clone(leaves),
         });
         let inner = cells(ctx, rest, leaves, origin, body)?;
@@ -773,6 +781,21 @@ fn probe(ctx: &mut Ctx, expr: ExprId, rec: u32) -> Elab<Probe> {
                     if pointee(ctx, &ty)?.is_some() {
                         return Ok(Probe::Cell);
                     }
+                    // On a some-type a step that names no parameter left
+                    // out goes through to the value (`lang.md` 2.3).
+                    let wanted = ctx.name(field.sym);
+                    let (value, ty) = match crate::some::inner(ctx, &ty, &value)? {
+                        Some(inner)
+                            if inner.name != wanted
+                                && !crate::some::left_out(ctx, &ty)?.contains(&wanted) =>
+                        {
+                            (
+                                lus_core::eval::project(ctx.cx(), value, inner.number, inner.name)?,
+                                inner.ty,
+                            )
+                        }
+                        _ => (value, ty),
+                    };
                     match crate::path::field_by_name(ctx, &ty, &value, field) {
                         Ok(found) => {
                             let value =
@@ -893,7 +916,14 @@ fn with_place(
             with_base(ctx, base, front, &mut |ctx, place| {
                 materialized(ctx, place, origin, front, &mut |ctx, place| {
                     let stand_in = Value::var(Lvl(u32::MAX));
-                    let found = crate::path::field_by_name(ctx, &place.cell, &stand_in, field)?;
+                    // The cell of a some-type is the cell of its value: its
+                    // fields are those of the value, and the core numbers
+                    // them so (`lang.md` 2.10).
+                    let record = match crate::some::inner(ctx, &place.cell, &stand_in)? {
+                        Some(inner) => inner.ty,
+                        None => place.cell.clone(),
+                    };
+                    let found = crate::path::field_by_name(ctx, &record, &stand_in, field)?;
                     let depth = ctx.depth();
                     let cell = lus_core::check::tokens::cell_type(
                         ctx.cx_mut(),
@@ -1026,12 +1056,29 @@ fn through(
     front: Front<'_>,
     then: Then<'_, Place>,
 ) -> Elab<TermId> {
-    let Some(cell) = pointee(ctx, &place.cell)? else {
-        return then(ctx, place);
+    // The cell of a field whose type names other fields holds the address
+    // with those fields in front of it, a some-type (`lang.md` 2.10).
+    let stand_in = Value::var(Lvl(u32::MAX));
+    let held = match crate::some::inner(ctx, &place.cell, &stand_in)? {
+        Some(inner) => inner.ty,
+        None => place.cell.clone(),
     };
+    if pointee(ctx, &held)?.is_none() {
+        return then(ctx, place);
+    }
     let text = place.text.clone();
-    with_read(ctx, place, origin, front, &mut |ctx, (level, at_ty)| {
-        let at = var(ctx, level, origin)?;
+    with_read(ctx, place, origin, front, &mut |ctx, (level, ty)| {
+        let got = var(ctx, level, origin)?;
+        let (at, at_ty) = match crate::some::inner(ctx, &ty, &Value::var(level))? {
+            Some(inner) => (
+                ctx.add(Term::Proj(got, inner.number, inner.name), origin),
+                inner.ty,
+            ),
+            None => (got, ty),
+        };
+        let Some(cell) = pointee(ctx, &at_ty)? else {
+            return Err(ElabError::Core(CoreError::Malformed));
+        };
         let place = Place {
             at,
             at_ty,
@@ -1498,14 +1545,43 @@ pub fn bind(ctx: &mut Ctx, expr: ExprId, expected: &Value, rest: Rest<'_>) -> El
             })
         }),
         _ => with_place(ctx, expr, Some(expected), &mut |ctx, place| {
+            let text = place.text.clone();
             with_read(
                 ctx,
                 place,
                 origin,
                 Some(expected),
                 &mut |ctx, (level, ty)| {
-                    ctx.set_bound_part(expr, Some((level, ty)));
-                    rest(ctx)
+                    // A local read by its name is the value its cell holds:
+                    // where the type of the cell leaves parameters out, the
+                    // value of that some-type (`lang.md` 2.10).
+                    let unpacked = match cell_of_name(ctx, expr) {
+                        Some(_) => crate::some::inner(ctx, &ty, &Value::var(level))?,
+                        None => None,
+                    };
+                    let Some(inner) = unpacked else {
+                        ctx.set_bound_part(expr, Some((level, ty)));
+                        return rest(ctx);
+                    };
+                    let got = var(ctx, level, origin)?;
+                    let value = ctx.add(Term::Proj(got, inner.number, inner.name), origin);
+                    let ty_term = ctx.quote(&inner.ty)?;
+                    let here = ctx.locals_len();
+                    let name = ctx.made_name(&text);
+                    let held = ctx.eval(value)?;
+                    let bound = ctx.push_defined(None, name, inner.ty.clone(), held);
+                    ctx.set_bound_part(expr, Some((bound, inner.ty.clone())));
+                    let body = rest(ctx);
+                    ctx.truncate_locals(here);
+                    Ok(binding(
+                        ctx,
+                        name,
+                        ty_term,
+                        Written::None,
+                        value,
+                        body?,
+                        origin,
+                    ))
                 },
             )
         }),
@@ -1695,7 +1771,15 @@ fn erased_content(ctx: &mut Ctx, cell: &CellLocal, origin: Origin) -> Elab<(Term
         ));
     };
     match held_value(ctx, &content)? {
-        Some(value) => Ok((ctx.quote(&value)?, cell.ty.clone())),
+        // The local is the value its cell holds: where the type of the cell
+        // leaves parameters out, the value of that some-type.
+        Some(value) => match crate::some::inner(ctx, &cell.ty, &value)? {
+            Some(inner) => {
+                let value = lus_core::eval::project(ctx.cx(), value, inner.number, inner.name)?;
+                Ok((ctx.quote(&value)?, inner.ty))
+            }
+            None => Ok((ctx.quote(&value)?, cell.ty.clone())),
+        },
         None => Err(ElabError::of(
             Diagnostic::new(
                 codes::CELL_NOT_FULL,

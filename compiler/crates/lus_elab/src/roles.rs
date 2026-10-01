@@ -343,7 +343,7 @@ fn is_former(ctx: &Ctx, global: lus_core::ids::GlobalId, rec: u32) -> bool {
 
 /// Whether a type, read through the results of its function types, ends in
 /// a sort: the type of a type or of a type former.
-fn ends_in_sort(ctx: &Ctx, ty: TermId) -> bool {
+pub(crate) fn ends_in_sort(ctx: &Ctx, ty: TermId) -> bool {
     let store = ctx.cx().store();
     let mut at = ty;
     for _ in 0..MAX_WALK {

@@ -31,7 +31,7 @@ use lus_core::zonk::zonk;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
-use lus_syntax::ast::{Arg, Ast, Binder as AstBinder, CtorDecl as AstCtor, Expr, ExprId};
+use lus_syntax::ast::{Arg, Ast, Binder as AstBinder, CtorDecl as AstCtor, Expr, ExprId, Ident};
 use lus_syntax::ast::{NodeId, Range, Stmt, TypeDefData, TypeDefId};
 use lus_syntax::intern::Symbol;
 
@@ -175,6 +175,16 @@ fn type_def(
         Some(ast) => ast.ctors(data.ctors).to_vec(),
         None => Vec::new(),
     };
+    // A parameter left out is reached by its name, as a field is, so the two
+    // never share one (`lang.md` 2.4).
+    for ctor in &written {
+        for field in ctx.binders(ctor.fields) {
+            let field_name = ctx.name(field.name.sym);
+            if binders.iter().any(|param| param.name == field_name) {
+                return Err(shares_a_name(ctx, name, ctor, field.name));
+            }
+        }
+    }
     let mut made = Vec::with_capacity(written.len());
     for ctor in &written {
         made.push(constructor(
@@ -226,6 +236,27 @@ fn type_def(
         },
     );
     Ok((body, self_value))
+}
+
+/// LUS2037: a field of a constructor has the name of a parameter of its
+/// `type` (`lang.md` 2.4).
+fn shares_a_name(ctx: &mut Ctx, owner: Name, ctor: &AstCtor, field: Ident) -> ElabError {
+    let text = ctx.text(field.sym).to_string();
+    let owner = ctx.text_of(owner);
+    let ctor = ctx.text(ctor.name.sym).to_string();
+    let loc = ctx.loc_of_span(field.span);
+    ElabError::of(
+        Diagnostic::new(
+            codes::PARAMETER_AND_FIELD_SHARE_A_NAME,
+            loc,
+            format!(
+                "`{text}` is a parameter of `{owner}` and a field of `.{ctor}`: a parameter left out is reached by its name, as a field is, so rename one of them"
+            ),
+        )
+        .with_data("type", Data::str(owner))
+        .with_data("parameter", Data::str(text.clone()))
+        .with_data("field", Data::str(format!(".{ctor}.{text}"))),
+    )
 }
 
 /// The parameters of a `type`, each a type at a level of its own. The level

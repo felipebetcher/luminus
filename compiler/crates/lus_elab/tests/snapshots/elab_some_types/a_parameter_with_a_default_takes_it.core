@@ -1,0 +1,6 @@
+at_home : function (held: 0 (items: 0 List(u64), self: Shelf(u64, items, heap))) -> Nat
+roles at_home(held positional)
+at_home = function (held: 0 (items: 0 List(u64), self: Shelf(u64, items, heap))) { length(u64, held.items); }
+away : function (r: Region, held: 0 (items: 0 List(u64), self: Shelf(u64, items, r))) -> Nat
+roles away(r implicit, held positional)
+away = function (r: Region, held: 0 (items: 0 List(u64), self: Shelf(u64, items, r))) { length(u64, held.items); }

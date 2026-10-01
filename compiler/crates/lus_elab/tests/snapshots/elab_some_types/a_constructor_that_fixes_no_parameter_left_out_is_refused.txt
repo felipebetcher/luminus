@@ -1,0 +1,7 @@
+error[LUS2002]: cannot infer: the checker cannot work out `?1`
+ --> main.lus:5:5
+  |
+5 |     .Stack(depth = 0)
+  |     ^^^^^^^^^^^^^^^^^
+  = type: List(u64)
+  = unknown: ?1

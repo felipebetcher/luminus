@@ -1,0 +1,6 @@
+count : function (T: * Type, held: 0 (items: 0 List(T), self: Shelf(T, items, heap))) -> Nat
+roles count(T implicit, held positional)
+count = function (T: * Type, held: 0 (items: 0 List(T), self: Shelf(T, items, heap))) { length(T, held.items); }
+demo : function (items: List(u64), shelf: 0 Shelf(u64, items, heap)) -> Nat
+roles demo(items implicit, shelf positional)
+demo = function (items: List(u64), shelf: 0 Shelf(u64, items, heap)) { count(u64, (items, shelf)); }

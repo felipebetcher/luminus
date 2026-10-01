@@ -1,0 +1,3 @@
+tagged : function (items: List(u64), seen: Seen(u64, items)) -> (items'1: 0 List(u64), self: Tagged(u64, items'1))
+roles tagged(items implicit, seen implicit)
+tagged = function (items: List(u64), seen: Seen(u64, items)) { (items, Tagged(u64, items, 1, seen)); }

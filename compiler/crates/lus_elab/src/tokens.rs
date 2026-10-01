@@ -936,6 +936,11 @@ fn answers(
         // A declared former is no `type`, and a `type` no declared former.
         (Value::TypeCon(..), Value::Rigid(Head::Global(_), _))
         | (Value::Rigid(Head::Global(_), _), Value::TypeCon(..)) => Ok(Answer::No),
+        // A token whose type is a variable, or a field of one as `A.State`
+        // is, is of no former, whatever the request leaves open.
+        (Value::TypeCon(..) | Value::Rigid(Head::Global(_), _), Value::Rigid(Head::Var(_), _)) => {
+            Ok(Answer::No)
+        }
         _ => whole(ctx, asked, &held),
     }
 }

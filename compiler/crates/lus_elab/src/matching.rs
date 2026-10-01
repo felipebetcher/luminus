@@ -239,6 +239,9 @@ pub(crate) fn run(
         branches_done(ctx);
         return made;
     }
+    // A constructor pattern on a some-type goes through to the value
+    // (`lang.md` 2.3).
+    let subject = crate::path::value_of_some(ctx, subject, cases)?;
     // A nested pattern is part of the one its field stands in, which was
     // looked at whole.
     if !subject.from_field {

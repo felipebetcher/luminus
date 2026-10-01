@@ -52,6 +52,7 @@ pub mod pub_signature;
 pub mod roles;
 mod root_paths;
 pub mod session;
+pub mod some;
 pub mod tokens;
 pub mod top;
 pub mod tuple;
