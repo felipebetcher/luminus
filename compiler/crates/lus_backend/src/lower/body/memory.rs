@@ -23,24 +23,33 @@
 //! stores and `[.Uninit; n]` is nothing: the cells are empty and nothing is
 //! written.
 //!
+//! **An address is a value** where the library declares `Ref` (`lang.md`
+//! 2.10 and 5). The cell of a local with an address is a slot of the frame,
+//! and what the binding names is its address: the access to it and its frame
+//! mark are tokens. The address of a field is the address of its record plus
+//! a constant offset. The end of a cell, the cut of an access by field and
+//! its mend take tokens and give tokens, so they are nothing. A read and a
+//! write through an address are calls of the library, lowered with the other
+//! instructions of the table (`externs.rs`).
+//!
 //! **Erased memory.** A twin, a content, a fact and a `Place` have class `0`,
 //! so no runtime position holds one, and they lower to nothing.
 
 use lus_core::error::{CoreError, MAX_DEPTH};
-use lus_core::eval::{Cx, force};
-use lus_core::ids::{Ix, Lvl, Origin, PlaceId, TermId};
-use lus_core::term::{LendKind, Place, Term};
-use lus_core::value::{Elim, Head, PlaceValue, Value};
+use lus_core::eval::{Cx, eval, force};
+use lus_core::ids::{FormId, Ix, Lvl, Origin, PlaceId, TermId};
+use lus_core::term::{Binder, Form, LendKind, Place, Term, Written};
+use lus_core::value::{Elim, Env, Head, PlaceValue, Value};
 
-use super::super::LowerError;
 use super::super::erase::{Presence, core_error};
 use super::super::leaves::Leaves;
+use super::super::{LowerError, NoLayout};
 use super::{Fact, Lowering, Out, Tail, Walk, count, disagree, internal};
 use crate::rir::{CtorDef, End, Lay, LayoutId, MOST_LEAVES, Op, Ty, ValueId, VariantId};
 
 /// One step from the address of what a place holds to one of its leaves.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub(super) enum Access {
+pub(in crate::lower) enum Access {
     /// A field of a struct.
     Field(LayoutId, u32),
     /// An element of an array, at a closed index.
@@ -49,7 +58,7 @@ pub(super) enum Access {
 
 /// Where each leaf of a value sits in a place in memory, in the order of the
 /// leaves.
-pub(super) type LeafPaths = Vec<(Vec<Access>, Ty)>;
+pub(in crate::lower) type LeafPaths = Vec<(Vec<Access>, Ty)>;
 
 /// The slot of a local: what it holds, and where each of its leaves sits.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -225,6 +234,166 @@ impl Lowering<'_> {
             return Ok(None);
         };
         load_all(w, address, &paths, false, origin).map(Some)
+    }
+
+    // ---- the built-in forms of memory ----------------------------------------
+
+    /// A built-in form of memory (`lang.md` 2.10 and 5): the cell of a local
+    /// is a slot of the frame, the address of a field an offset, and every
+    /// other form is a token or a fact, which is nothing.
+    pub(super) fn form(
+        &mut self,
+        w: &mut Walk<'_>,
+        id: FormId,
+        origin: Origin,
+        tail: Tail,
+        rec: u32,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let form = self
+            .cx
+            .store()
+            .form(id)
+            .ok_or_else(|| internal(origin, "a form the store does not hold"))?;
+        let leaves = match form {
+            // What the cell gives is its address, its access and its frame
+            // mark, and only the address is in the program: the slot.
+            Form::Cell(ty) => {
+                let lay = if w.planning() {
+                    let lay = self.plan_cell(w, ty, origin)?;
+                    w.tape.push(Fact::Cell(lay.clone()));
+                    lay
+                } else {
+                    match w.take(origin)? {
+                        Fact::Cell(lay) => lay,
+                        _ => return Err(disagree(origin)),
+                    }
+                };
+                w.one(Op::Slot(lay), origin)?
+            }
+            Form::Field(at, field, _) => {
+                let fact = if w.planning() {
+                    let fact = self.plan_field(w, at, field, origin)?;
+                    w.tape.push(fact.clone());
+                    fact
+                } else {
+                    w.take(origin)?
+                };
+                let Fact::FieldAddr(found) = fact else {
+                    return Err(disagree(origin));
+                };
+                let base = self.lower(w, at, Tail::No, rec)?;
+                if !w.live {
+                    return Ok(Vec::new());
+                }
+                match found {
+                    _ if w.planning() => Vec::new(),
+                    Some((of, field)) => w.one(
+                        Op::FieldAddr {
+                            base: one_of(base, origin)?,
+                            of,
+                            field,
+                        },
+                        origin,
+                    )?,
+                    // A record of one leaf has no struct: its one field is
+                    // at the address of the record.
+                    None => vec![one_of(base, origin)?],
+                }
+            }
+            // Every part of these is a token, and so is what they give.
+            Form::End(..) | Form::Cut(_) | Form::Mend(..) => Vec::new(),
+            // A part, the type of a frame mark, the bytes of a literal in an
+            // erased position and the fact that holds of it have no bytes.
+            Form::Part(..) | Form::Frame(_) | Form::Bytes(_) | Form::Frozen(_) => Vec::new(),
+        };
+        self.finish_value(w, tail, leaves, origin)
+    }
+
+    /// What the slot of a local with an address holds: the layout of its
+    /// type. A cell of a type of no size takes no byte, and has an address
+    /// all the same.
+    fn plan_cell(
+        &mut self,
+        w: &mut Walk<'_>,
+        ty: TermId,
+        origin: Origin,
+    ) -> Result<Lay, LowerError> {
+        let ty = self.value_here(ty, origin)?;
+        let depth = self.scope.depth();
+        let ty = self.close_erased(depth, &ty, origin)?;
+        let Out::Plan(leaves) = &mut w.out else {
+            return Err(disagree(origin));
+        };
+        match self.lay_here(leaves, depth, &ty, origin) {
+            Ok(lay) => Ok(lay),
+            Err(LowerError::NoLayout {
+                why: NoLayout::NoSize,
+                ..
+            }) => Ok(Lay::array(Lay::Leaf(Ty::I64), 0)),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Where the cell of a field sits in the record the address `at` points
+    /// to: the struct and the number of the field in it, or `None` when the
+    /// record is one leaf and the field is at the address itself.
+    fn plan_field(
+        &mut self,
+        w: &mut Walk<'_>,
+        at: TermId,
+        field: u32,
+        origin: Origin,
+    ) -> Result<Fact, LowerError> {
+        let fail = |error| core_error(origin, error);
+        let ty = self.type_here(at, origin)?;
+        let mut record = ref_pointee(self.cx, &ty)
+            .ok_or_else(|| internal(origin, "the address of a field of what is no address"))?;
+        let mut depth = self.scope.depth();
+        // A cell of a value with parameters of its type left out is the cell
+        // of that value: its fields are those of the type of the value
+        // (`lang.md` 2.10). The parameters are erased, so a variable stands
+        // for each.
+        for _ in 0..MAX_DEPTH {
+            let forced = force(self.cx, record.clone()).map_err(fail)?;
+            let Value::TupleTy(closure, _) = &forced else {
+                break;
+            };
+            let binders: Vec<Binder> = self
+                .cx
+                .store()
+                .telescope(closure.telescope)
+                .ok_or_else(|| internal(origin, "a telescope the store does not hold"))?
+                .to_vec();
+            let Some((last, left)) = binders.split_last() else {
+                break;
+            };
+            let leaves_out = !left.is_empty()
+                && last.written != Written::Ghost
+                && left.iter().all(|binder| binder.written == Written::Ghost);
+            if !leaves_out {
+                break;
+            }
+            let mut env: Env = closure.env.clone();
+            for _ in left {
+                env = env.push(Value::var(depth));
+                depth = Lvl(depth.0.saturating_add(1));
+            }
+            record = eval(self.cx, &env, last.ty).map_err(fail)?;
+        }
+        let record = self.close_erased(depth, &record, origin)?;
+        let Out::Plan(leaves) = &mut w.out else {
+            return Err(disagree(origin));
+        };
+        match self.lay_here(leaves, depth, &record, origin)? {
+            Lay::Struct(of) => {
+                let index = leaves
+                    .field_index(self.cx, self.levels, self.names, depth, &record, field)
+                    .map_err(|error| self.leaf_error(error, origin, depth, &record))?
+                    .ok_or_else(|| internal(origin, "the address of a field with no cell"))?;
+                Ok(Fact::FieldAddr(Some((of, index))))
+            }
+            Lay::Leaf(_) | Lay::Array { .. } => Ok(Fact::FieldAddr(None)),
+        }
     }
 
     // ---- reads, writes and lends -------------------------------------------
@@ -1177,6 +1346,20 @@ enum Part {
     Index(TermId),
 }
 
+/// The type a `Ref` points to, when the forced type is one.
+fn ref_pointee(cx: &Cx, forced: &Value) -> Option<Value> {
+    let Value::Rigid(Head::Global(id), spine) = forced else {
+        return None;
+    };
+    let [Elim::App(args)] = spine.as_slice() else {
+        return None;
+    };
+    if cx.signature().builtins().ref_type != Some(*id) {
+        return None;
+    }
+    args.first().cloned()
+}
+
 /// The one value of a list, or a defect.
 fn one_of(values: Vec<ValueId>, origin: Origin) -> Result<ValueId, LowerError> {
     match values.as_slice() {
@@ -1189,7 +1372,11 @@ fn one_of(values: Vec<ValueId>, origin: Origin) -> Result<ValueId, LowerError> {
 }
 
 /// Where each leaf of what a place of this layout holds sits.
-fn leaf_paths(leaves: &Leaves, lay: &Lay, origin: Origin) -> Result<LeafPaths, LowerError> {
+pub(in crate::lower) fn leaf_paths(
+    leaves: &Leaves,
+    lay: &Lay,
+    origin: Origin,
+) -> Result<LeafPaths, LowerError> {
     let mut out = Vec::new();
     let mut prefix = Vec::new();
     paths_into(leaves, lay, &mut prefix, &mut out, 0, origin)?;
@@ -1387,7 +1574,15 @@ fn scan(cx: &Cx, term: TermId, ix: u32, found: &mut bool, rec: u32) -> Result<()
         Ok(())
     };
     match node {
-        Term::Form(_) => unreachable!("the backend lowers no built-in form of memory yet"),
+        // A form names a local by its address, a value: it asks no slot of
+        // the binder, and its parts are terms like any other.
+        Term::Form(id) => {
+            let form = store.form(id).ok_or(CoreError::BadId)?;
+            for part in store.form_parts(form) {
+                scan(cx, part, ix, found, next)?;
+            }
+            Ok(())
+        }
         Term::Lend(_, place) => scan_place(cx, place, ix, Use::Address, found, next),
         Term::Write(place, value) => {
             scan_place(cx, place, ix, Use::Address, found, next)?;

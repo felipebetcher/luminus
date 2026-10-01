@@ -669,7 +669,14 @@ fn free_in(
         Ok(())
     };
     match store.term(term).ok_or(CoreError::BadId)? {
-        Term::Form(_) => unreachable!("the backend lowers no built-in form of memory yet"),
+        // No part of a form stands under a binder of the form.
+        Term::Form(id) => {
+            let form = store.form(id).ok_or(CoreError::BadId)?;
+            for part in store.form_parts(form) {
+                free_in(cx, part, bound, found, next)?;
+            }
+            Ok(())
+        }
         Term::Array(elem, len) => {
             free_in(cx, elem, bound, found, next)?;
             free_in(cx, len, bound, found, next)
@@ -848,7 +855,10 @@ pub(crate) fn children(
         todo.extend_from_slice(store.terms(range));
     };
     match *term {
-        Term::Form(_) => unreachable!("the backend lowers no built-in form of memory yet"),
+        Term::Form(id) => {
+            let form = store.form(id).ok_or(CoreError::BadId)?;
+            todo.extend(store.form_parts(form));
+        }
         Term::Array(elem, len) => todo.extend([elem, len]),
         // A place is no term, but the indices on its way are.
         Term::Ref(ty, place) | Term::Mut(ty, place) => {

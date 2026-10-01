@@ -1213,7 +1213,8 @@ fn identity(head: &Head, spine: &Spine) -> Vec<usize> {
             key.extend(env_key(env));
             key
         }
-        Head::Form(_) => unreachable!("the backend lowers no built-in form of memory yet"),
+        // A stuck form of memory is shared behind its `Rc`.
+        Head::Form(form) => vec![10, std::rc::Rc::as_ptr(form) as usize],
     };
     for elim in spine {
         match elim {
