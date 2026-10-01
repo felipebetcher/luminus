@@ -38,7 +38,9 @@ use std::collections::BTreeMap;
 
 use lus_core::arith::certificate::{Certificate, check};
 use lus_core::arith::rational::Rational;
-use lus_core::arith::translate::{Kind, NotInFragment, Translated, translate, translate_empty};
+use lus_core::arith::translate::{
+    Kind, NotInFragment, Translated, is_part, translate, translate_empty,
+};
 use lus_core::check::nosize::{NoSize, SizeReason, covers, is_hypothesis, no_size};
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert};
@@ -1479,8 +1481,9 @@ impl Decide<'_> {
         let mut lines = Vec::new();
         for (at, kind) in translated.kinds.iter().enumerate() {
             // A `sub` or a `half` is an unknown the reading made, and not an
-            // atom a reader wrote.
-            if *kind != Kind::Atom {
+            // atom a reader wrote. A part and a product of two parts are
+            // written, and each is given a part.
+            if !matches!(kind, Kind::Atom | Kind::Part | Kind::Product) {
                 continue;
             }
             let (Some(value), Some(number)) = (translated.unknowns.get(at), values.get(at)) else {
@@ -2892,8 +2895,18 @@ pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
         Value::TypeCon(id, _) => type_con_kind(&builtins, id),
         // `NoSize` is an `axiom`, so it has no body and stays stuck.
         Value::Rigid(Head::Global(id), _) if builtins.no_size == Some(id) => Some(GoalKind::Layout),
+        // The orders of parts are declared, and stay stuck as well.
+        Value::Rigid(Head::Global(id), _) if is_part_order(&builtins, id) => {
+            Some(GoalKind::Arithmetic)
+        }
         _ => None,
     }
+}
+
+/// True for `PartLe` and `PartLt` of `memory.lus`, the orders of parts that
+/// arithmetic decides (`lang.md` 3.1).
+fn is_part_order(builtins: &Builtins, id: GlobalId) -> bool {
+    builtins.part_le == Some(id) || builtins.part_lt == Some(id)
 }
 
 /// True when a forced type is the prelude's `Empty`, the one goal form of
@@ -2993,7 +3006,7 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
                     return Ok(None);
                 };
                 let (ty, left, right) = (ty.clone(), left.clone(), right.clone());
-                if is_nat(cx, &builtins, &ty)? {
+                if is_nat(cx, &builtins, &ty)? || is_part(cx, &builtins, &ty)? {
                     return Ok(Some(Shape::Arithmetic));
                 }
                 return Ok(Some(Shape::Equality { ty, left, right }));
@@ -3017,6 +3030,9 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
                 return Ok(None);
             };
             Ok(args.first().map(|ty| Shape::NoSize(ty.clone())))
+        }
+        Value::Rigid(Head::Global(id), _) if is_part_order(&builtins, id) => {
+            Ok(Some(Shape::Arithmetic))
         }
         _ => Ok(None),
     }

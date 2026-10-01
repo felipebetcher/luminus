@@ -1085,6 +1085,16 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.memory", "heap", Builtin::Global(id)) => builtins.heap = Some(id),
         ("std.memory", "stack", Builtin::Global(id)) => builtins.stack = Some(id),
         ("std.memory", "array_len", Builtin::Global(id)) => builtins.array_len = Some(id),
+        // The parts of a token, with their functions and their orders, and
+        // the size of a type: what decided arithmetic reads of them
+        // (`lang.md` 3.1).
+        ("std.memory", "Part", Builtin::Global(id)) => builtins.part = Some(id),
+        ("std.memory", "part_sum", Builtin::Global(id)) => builtins.part_sum = Some(id),
+        ("std.memory", "part_half", Builtin::Global(id)) => builtins.part_half = Some(id),
+        ("std.memory", "part_of", Builtin::Global(id)) => builtins.part_of = Some(id),
+        ("std.memory", "PartLe", Builtin::Global(id)) => builtins.part_le = Some(id),
+        ("std.memory", "PartLt", Builtin::Global(id)) => builtins.part_lt = Some(id),
+        ("std.memory", "size", Builtin::Global(id)) => builtins.size = Some(id),
         // The type of an array, which the checker knows as it knows `Ptr`
         // (`lang.md` 2.10).
         ("std.prelude", "Array", Builtin::Global(id)) => builtins.array = Some(id),
