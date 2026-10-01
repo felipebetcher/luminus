@@ -79,11 +79,12 @@ pub extern Frozen: function (T: Type, at: Ref(T), content: Content(T)) -> 0 Type
 // Shell(at, content, part) is what is left of the access to a record when the
 // accesses to its fields are taken: its erased fields and its padding. The cut
 // of a record by field gives it beside the accesses to the fields, and the mend
-// takes it back with them (lang.md 2.10). With part 1 the mend is a use of the
-// whole: the constructor applied to the fields as they are then. With less it
-// gives back the content the shell names and no other, so the erased fields of
-// a record that is shared are not chosen again. The cut and the mend are built
-// into the checker, and nothing declared here makes a shell or takes one.
+// takes it back with them (lang.md 2.10). Where each field holds what it was
+// cut with, the mend gives back the content the shell names, at any part.
+// Otherwise it asks part 1 and is a use of the whole: the constructor applied
+// to the fields as they are then. So the erased fields of a record that is
+// shared are not chosen again. The cut and the mend are built into the checker,
+// and nothing declared here makes a shell or takes one.
 pub extern Shell: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1)
     -> tracked Type;
 
@@ -225,10 +226,10 @@ pub extern slice: function (
 // a range is a cell of the array, and the range that is the whole array is the
 // array. The search states them where it cuts an access by range and by cell,
 // as it states the facts below, and with them it proves that two addresses are
-// the same (lang.md 3.2). Each is said of a range that lies inside its array,
-// and of a second range or a cell that lies inside the first: `j` may be the
-// length of the range, one past its end. Nothing is said of an address outside
-// its array.
+// the same (lang.md 3.2). They ask nothing of the numbers: an address is an
+// allocation and an offset in it, and the laws are the arithmetic of offsets.
+// What keeps an address inside its array is what `index` and `slice` owe, and
+// what a cut owes.
 pub extern offset_of_offset: function (
     T: 1 Type,
     n: Nat,
@@ -237,8 +238,6 @@ pub extern offset_of_offset: function (
     m: Nat,
     j: Nat,
     k: Nat,
-    inside: Le(add(i, m), n),
-    within: Le(add(j, k), m),
 ) -> Eq(at_offset(at_offset(at, i, count = m), j, count = k), at_offset(at, add(i, j), count = k));
 
 pub extern cell_of_offset: function (
@@ -248,8 +247,6 @@ pub extern cell_of_offset: function (
     i: Nat,
     m: Nat,
     j: Nat,
-    inside: Le(add(i, m), n),
-    within: Le(j, m),
 ) -> Eq(at_cell(at_offset(at, i, count = m), j), at_cell(at, add(i, j)));
 
 pub extern offset_whole: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)))
