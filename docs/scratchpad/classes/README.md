@@ -939,6 +939,9 @@ Step 0 writes each of these.
   twelve parts of step 4 stay in order: they change the same files.
 - **An agent that writes code reads the sections of `lang.md` it
   implements**, not the whole document.
+- **No agent uses `git stash`.** The stash is one list for every worktree,
+  so one lane pops what another pushed. Work is set aside in a commit on
+  the lane's own branch.
 
 | Step | In order | At once |
 |---|---|---|
