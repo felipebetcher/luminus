@@ -467,7 +467,8 @@ fn type_of_term(
 /// `c Type` is expected, the type given must also be of class `c`, which its
 /// class decides and conversion never does (`Why::Class` else). A list
 /// literal or a repeat checked against an `Array` is a value of it by its
-/// length (`lang.md` 2.10).
+/// length, and in an erased position so is a list of contents of that length
+/// (`lang.md` 2.10).
 pub fn check(
     kernel: &mut Kernel,
     cx: &Context,
@@ -486,6 +487,11 @@ fn check_in(
     expected: &Value,
     binding: bool,
 ) -> Result<(), Refusal> {
+    // In an erased position an array is the list of the contents of its
+    // cells (`lang.md` 2.10).
+    if cells::array_content(kernel, cx, term, expected)? {
+        return Ok(());
+    }
     if cells::array_value(kernel, cx, term, expected)? {
         return Ok(());
     }
