@@ -16,6 +16,13 @@ use lus_kernel::{Kernel, Refusal, Why};
 #[path = "refuse/fixture.rs"]
 mod fixture;
 
+#[allow(dead_code)]
+#[path = "refuse/tokens.rs"]
+mod tokens;
+
+use lus_core::check::Kind;
+use tokens::Tk;
+
 /// The place of the term a refusal has to name.
 const HERE: Origin = Origin(9);
 
@@ -1579,11 +1586,15 @@ fn an_owned_type_given_for_zero_type_is_refused() {
 }
 
 /// `function (p: <mark> (a: Token, b: Token)) -> tuple (x: .., y: ..) { (p,
-/// p) }`: a tuple type written `*` or `1` is refused (`lang.md` 2.13), and
-/// one written `0` is a ghost.
+/// p) }`: a tuple type written `*`, `1` or `tracked` is refused (`lang.md`
+/// 2.13), and one written `0` is a ghost.
 #[test]
 fn a_tuple_type_written_other_than_zero_is_refused() {
-    for (written, expected) in [(Class::Many, Why::Class), (Class::One, Why::Class)] {
+    for (written, expected) in [
+        (Class::Many, Why::Class),
+        (Class::One, Why::Class),
+        (Class::Tracked, Why::Class),
+    ] {
         let mut fx = Fx::new();
         let token = fx.token_ty();
         let a = fx.plain("a", token);
@@ -1652,4 +1663,257 @@ fn a_pointer_into_static_memory_over_an_owned_content_is_refused() {
     assert_eq!(why(checked), Some(Why::Class));
     let (fx, f) = static_pointer(false);
     assert_eq!(fx.check(f), Ok(()));
+}
+
+// ---- the fourth class (`lang.md` 1.1, 1.2, 2.4) ------------------------------------
+
+/// `f = function (heap: Heap) -> u64 { spend(heap) }`: a token is used
+/// exactly once.
+#[test]
+fn a_token_used_once_passes() {
+    let mut tk = Tk::new();
+    let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
+    let heap = tk.plain("heap", heap_ty);
+    let token = tk.var(0);
+    let body = tk.call(tk.t.spend, &[token]);
+    let f = tk.function("f", &[heap], u64, body, Kind::Runs);
+    tk.action(f);
+    tk.accepted();
+}
+
+/// `f = function (heap: Heap) -> (a: u64, b: u64) { (spend(heap),
+/// spend(heap)) }`.
+#[test]
+fn a_token_used_twice_is_refused_at_the_second_use() {
+    let mut tk = Tk::new();
+    let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
+    let heap = tk.plain("heap", heap_ty);
+    let a = tk.plain("a", u64);
+    let b = tk.plain("b", u64);
+    let pair = tk.t.b.tuple_ty(&[a, b]);
+    let token = tk.var(0);
+    let first = tk.call(tk.t.spend, &[token]);
+    let token = tk.var(0);
+    let token = tk.here(token);
+    let second = tk.call(tk.t.spend, &[token]);
+    let body = tk.t.b.tuple(pair, &[first, second]);
+    let f = tk.function("f", &[heap], pair, body, Kind::Runs);
+    tk.action(f);
+    tk.refused(f, Why::Marks);
+}
+
+/// `f = function (heap: Heap) -> u64 { 0 }`: a token nothing uses is a
+/// leak.
+#[test]
+fn a_token_dropped_is_refused() {
+    let mut tk = Tk::new();
+    let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
+    let heap = tk.plain("heap", heap_ty);
+    let body = tk.lit(0);
+    let f = tk.function("f", &[heap], u64, body, Kind::Runs);
+    tk.action(f);
+    tk.refused_for(f, Why::Marks);
+}
+
+/// `f = function (heap: Heap, c: Bool) -> u64 { match c { Yes => spend(heap),
+/// No => 0 } }`: the branch that leaves the token is where it is refused.
+#[test]
+fn a_token_used_in_one_branch_only_is_refused_at_the_other() {
+    let mut tk = Tk::new();
+    let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
+    let heap = tk.plain("heap", heap_ty);
+    let bool_ty = tk.bool_ty();
+    let c = tk.plain("c", bool_ty);
+    let token = tk.var(1);
+    let yes = tk.call(tk.t.spend, &[token]);
+    let no = tk.lit(0);
+    let no = tk.here(no);
+    let scrutinee = tk.var(0);
+    let body = tk.by_cases(scrutinee, u64, yes, no);
+    let f = tk.function("f", &[heap, c], u64, body, Kind::Runs);
+    tk.action(f);
+    tk.refused(f, Why::Marks);
+}
+
+/// `f = function (holds: Holds) -> Heap { holds.access }`: `Holds` is a
+/// token and a fact under one constructor, of class `tracked`, and its
+/// `tracked` field is taken out by its path. Taking it twice uses it twice.
+#[test]
+fn a_tracked_field_is_taken_out_of_a_value_held_tracked() {
+    let build = |twice: bool| {
+        let mut tk = Tk::new();
+        let (holds_ty, heap_ty) = (tk.t.holds_ty, tk.t.heap_ty);
+        let holds = tk.plain("holds", holds_ty);
+        let base = tk.var(0);
+        let access = tk.t.b.proj(base, 0, "access");
+        let (result, body) = if twice {
+            let a = tk.plain("a", heap_ty);
+            let b = tk.plain("b", heap_ty);
+            let pair = tk.t.b.tuple_ty(&[a, b]);
+            let base = tk.var(0);
+            let again = tk.t.b.proj(base, 0, "access");
+            let again = tk.here(again);
+            (pair, tk.t.b.tuple(pair, &[access, again]))
+        } else {
+            (heap_ty, access)
+        };
+        let f = tk.function("f", &[holds], result, body, Kind::Runs);
+        tk.action(f);
+        (tk, f)
+    };
+    let (tk, _) = build(false);
+    tk.accepted();
+    let (tk, f) = build(true);
+    tk.refused(f, Why::Marks);
+}
+
+/// `f = function (entry: <mark> Entry) -> (at: u64, access: Heap) { match
+/// entry { Entry(at, access) => (at, access) } }`: in a value in the program
+/// the `*` field is copied. Held `tracked`, nothing of the value is in the
+/// program, and its `*` field is only mentioned (`lang.md` 2.4).
+#[test]
+fn a_copyable_field_of_a_value_held_tracked_is_only_mentioned() {
+    let build = |written: Written| {
+        let mut tk = Tk::new();
+        let (entry_ty, heap_ty, u64) = (tk.t.entry_ty, tk.t.heap_ty, tk.t.u64_ty);
+        let entry = tk.t.b.written(written, "entry", entry_ty);
+        let at = tk.plain("at", u64);
+        let access = tk.plain("access", heap_ty);
+        let pair = tk.t.b.tuple_ty(&[at, access]);
+        // Under [entry, at, access].
+        let at_use = tk.var(1);
+        let at_use = tk.here(at_use);
+        let access_use = tk.var(0);
+        let branch = tk.t.b.tuple(pair, &[at_use, access_use]);
+        let scrutinee = tk.var(0);
+        let branches = [(tk.t.entry_of, branch)];
+        let body = tk.match_on(scrutinee, tk.t.entry, entry_ty, pair, &branches);
+        let f = tk.function("f", &[entry], pair, body, Kind::Runs);
+        // A binder declared `tracked` makes the function an action. One of
+        // class `1` does not, while only tokens act.
+        if written == Written::Tracked {
+            tk.action(f);
+        }
+        (tk, f)
+    };
+    let (tk, _) = build(Written::None);
+    tk.accepted();
+    let (tk, f) = build(Written::Tracked);
+    tk.refused(f, Why::Marks);
+}
+
+/// `drain = tracked function (xs: <mark> List(Heap), spare: Heap) -> Heap {
+/// match xs { Nil => spare, Cons(head, tail) => join(head, merge(tail,
+/// spare)) } }`: `List` is a `0 type`, and a binder that writes `tracked`
+/// holds its fields as the table of `lang.md` 2.4 says, so the head is a
+/// token and the tail a list of them. With nothing written the binder holds
+/// every field at `0`.
+#[test]
+fn a_zero_type_held_tracked_holds_its_tokens() {
+    let build = |written: Written| {
+        let mut tk = Tk::new();
+        let heap_ty = tk.t.heap_ty;
+        let heaps = tk.t.list_of(heap_ty);
+        let xs = tk.t.b.written(written, "xs", heaps);
+        let spare = tk.plain("spare", heap_ty);
+        // Under [xs, spare].
+        let on_nil = tk.var(0);
+        // Under [xs, spare, head, tail].
+        let (head, tail, spare_use) = (tk.var(1), tk.var(0), tk.var(2));
+        let tail = tk.here(tail);
+        let rest = tk.call(tk.merge, &[tail, spare_use]);
+        let on_cons = tk.call(tk.t.join, &[head, rest]);
+        let scrutinee = tk.var(1);
+        let branches = [(tk.t.nil, on_nil), (tk.t.cons, on_cons)];
+        let body = tk.match_on(scrutinee, tk.t.list, heaps, heap_ty, &branches);
+        let drain = tk.function("drain", &[xs, spare], heap_ty, body, Kind::Tracked);
+        tk.action(drain);
+        (tk, drain)
+    };
+    let (tk, _) = build(Written::Tracked);
+    tk.accepted();
+    let (tk, drain) = build(Written::None);
+    tk.refused(drain, Why::Marks);
+}
+
+/// `f = function (heap: Heap) -> Heap { merge(Cons(heap, Nil), fresh()) }`:
+/// building a value follows the same table. Each argument of a constructor
+/// is counted at the class its field is held at where the value is built, so
+/// the token put in a list held `tracked` is used once.
+#[test]
+fn a_value_built_where_it_is_held_tracked_counts_its_tokens() {
+    let build = |twice: bool| {
+        let mut tk = Tk::new();
+        let heap_ty = tk.t.heap_ty;
+        let heap = tk.plain("heap", heap_ty);
+        let token = tk.var(0);
+        let empty = tk.nil_of(heap_ty);
+        let tail = if twice {
+            let again = tk.var(0);
+            let again = tk.here(again);
+            tk.cons_of(heap_ty, again, empty)
+        } else {
+            empty
+        };
+        let list = tk.cons_of(heap_ty, token, tail);
+        let spare = tk.call(tk.fresh, &[]);
+        let body = tk.call(tk.merge, &[list, spare]);
+        let f = tk.function("f", &[heap], heap_ty, body, Kind::Runs);
+        tk.action(f);
+        (tk, f)
+    };
+    let (tk, _) = build(false);
+    tk.accepted();
+    let (tk, f) = build(true);
+    tk.refused(f, Why::Marks);
+}
+
+/// `pick = <kind> function (made: tracked Option(Heap), spare: Heap) -> Heap
+/// { match made { None => spare, Some(value) => join(value, spare) } }`: a
+/// value held `tracked` has no tag. A tracked function admits any `match`,
+/// and a function that runs takes such a value apart only where one
+/// constructor is left (rule 5 of `lang.md` 1.3).
+#[test]
+fn a_tracked_function_admits_a_match_that_one_that_runs_does_not() {
+    let build = |kind: Kind| {
+        let mut tk = Tk::new();
+        let heap_ty = tk.t.heap_ty;
+        let option = tk.t.option_of(heap_ty);
+        let made = tk.tracked("made", option);
+        let spare = tk.plain("spare", heap_ty);
+        // Under [made, spare].
+        let on_none = tk.var(0);
+        // Under [made, spare, value].
+        let (value, spare_use) = (tk.var(0), tk.var(1));
+        let on_some = tk.call(tk.t.join, &[value, spare_use]);
+        let scrutinee = tk.var(1);
+        let branches = [(tk.t.none, on_none), (tk.t.some, on_some)];
+        let body = tk.match_on(scrutinee, tk.t.option, option, heap_ty, &branches);
+        let body = tk.here(body);
+        let pick = tk.function("pick", &[made, spare], heap_ty, body, kind);
+        tk.action(pick);
+        (tk, pick)
+    };
+    let (tk, _) = build(Kind::Tracked);
+    tk.accepted();
+    let (tk, pick) = build(Kind::Runs);
+    tk.refused(pick, Why::ErasedMatch);
+}
+
+/// `open = function (holds: Holds) -> Heap { match holds { Holds(access,
+/// fact) => access } }`: one constructor fits, so a function that runs takes
+/// the token apart, and that is the one use of it.
+#[test]
+fn a_function_that_runs_takes_apart_a_token_of_one_constructor() {
+    let mut tk = Tk::new();
+    let (holds_ty, heap_ty) = (tk.t.holds_ty, tk.t.heap_ty);
+    let holds = tk.plain("holds", holds_ty);
+    // Under [holds, access, fact].
+    let branch = tk.var(1);
+    let scrutinee = tk.var(0);
+    let branches = [(tk.t.holds_of, branch)];
+    let body = tk.match_on(scrutinee, tk.t.holds, holds_ty, heap_ty, &branches);
+    let open = tk.function("open", &[holds], heap_ty, body, Kind::Runs);
+    tk.action(open);
+    tk.accepted();
 }

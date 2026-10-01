@@ -1,0 +1,566 @@
+//! An action is not a term (rule 6 of `lang.md` 1.3). The table of actions
+//! the signature carries is the one the rule gives: each entry has its reason
+//! in the type or the body of its definition, and none is missing. A call
+//! that is no term never reduces, gives a new value each time it stands, and
+//! stands in code only: never in a type, in a binding written `0`, as an
+//! argument held at `0` or in an erased function. A tracked function calls
+//! no action that runs.
+
+use lus_core::check::Kind;
+use lus_core::ids::GlobalId;
+use lus_core::term::{PiClass, Written};
+use lus_kernel::Why;
+
+use crate::tokens::Tk;
+
+// ---- the table of actions ---------------------------------------------------------
+
+/// `f = function (heap: Heap) -> u64 { spend(heap) }`: it runs and takes a
+/// token, so its type makes it an action.
+fn takes_a_token(listed: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
+    let heap = tk.plain("heap", heap_ty);
+    let token = tk.var(0);
+    let body = tk.call(tk.t.spend, &[token]);
+    let f = tk.function("f", &[heap], u64, body, Kind::Runs);
+    if listed {
+        tk.action(f);
+    }
+    (tk, f)
+}
+
+#[test]
+fn an_action_by_its_type_missing_from_the_table_is_refused() {
+    let (tk, f) = takes_a_token(false);
+    tk.refused_for(f, Why::Actions(f));
+}
+
+#[test]
+fn an_action_by_its_type_in_the_table_passes() {
+    takes_a_token(true).0.accepted();
+}
+
+/// `noisy = function (n: u64) -> u64 { spend(fresh()) }`: nothing of its type
+/// is used once, and its body calls an action, so it is one.
+fn calls_an_action(listed: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let n = tk.plain("n", u64);
+    let token = tk.call(tk.fresh, &[]);
+    let body = tk.call(tk.t.spend, &[token]);
+    let noisy = tk.function("noisy", &[n], u64, body, Kind::Runs);
+    if listed {
+        tk.action(noisy);
+    }
+    (tk, noisy)
+}
+
+#[test]
+fn an_action_by_its_body_missing_from_the_table_is_refused() {
+    let (tk, noisy) = calls_an_action(false);
+    tk.refused_for(noisy, Why::Actions(noisy));
+}
+
+#[test]
+fn an_action_by_its_body_in_the_table_passes() {
+    calls_an_action(true).0.accepted();
+}
+
+/// `same = function (x: u64) -> u64 { x }`: it takes and gives nothing used
+/// once and calls nothing, so it is a function of its argument.
+fn takes_a_word(listed: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let x = tk.plain("x", u64);
+    let body = tk.var(0);
+    let same = tk.function("same", &[x], u64, body, Kind::Runs);
+    if listed {
+        tk.action(same);
+    }
+    (tk, same)
+}
+
+#[test]
+fn a_definition_in_the_table_that_is_no_action_is_refused() {
+    let (tk, same) = takes_a_word(true);
+    tk.refused_for(same, Why::Actions(same));
+}
+
+#[test]
+fn a_definition_that_is_no_action_left_out_of_the_table_passes() {
+    takes_a_word(false).0.accepted();
+}
+
+/// A declared function is an action by its type alone: `plus` takes and
+/// gives words, and `spend` takes a token.
+#[test]
+fn a_declaration_is_an_action_exactly_when_its_type_says_so() {
+    let mut tk = Tk::new();
+    let plus = tk.t.plus;
+    tk.action(plus);
+    tk.refused_for(plus, Why::Actions(plus));
+    // `extern take: function (heap: Heap) -> u64;`, left out of the table.
+    let mut tk = Tk::new();
+    let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
+    let heap = tk.plain("heap", heap_ty);
+    let take_ty = tk.t.b.pi(&[heap], u64);
+    let take = tk.t.b.declare("take", take_ty);
+    tk.refused_for(take, Why::Actions(take));
+    tk.action(take);
+    tk.accepted();
+}
+
+/// `extern wait: function (t: Thread) -> u64;`: it takes a value of class
+/// `1`. That makes it an action only once whatever the program holds once
+/// acts as a token does.
+#[test]
+fn a_resource_makes_an_action_once_resources_act() {
+    let build = |acting: bool, listed: bool| {
+        let mut tk = if acting { Tk::acting() } else { Tk::new() };
+        let (thread_ty, u64) = (tk.t.thread_ty, tk.t.u64_ty);
+        let thread = tk.plain("t", thread_ty);
+        let wait_ty = tk.t.b.pi(&[thread], u64);
+        let wait = tk.t.b.declare("wait", wait_ty);
+        if listed {
+            tk.action(wait);
+        }
+        (tk, wait)
+    };
+    build(false, false).0.accepted();
+    let (tk, wait) = build(false, true);
+    tk.refused_for(wait, Why::Actions(wait));
+    build(true, true).0.accepted();
+    let (tk, wait) = build(true, false);
+    tk.refused_for(wait, Why::Actions(wait));
+}
+
+// ---- a call that is no term stands in code only ------------------------------------
+
+/// `f = function (heap: Heap, same: Eq(u64, <call>, <call>)) -> u64 {
+/// spend(heap) }`, where the call is `spend(heap)` or `plus(1, 2)`: a call of
+/// an action cannot stand in a type.
+fn call_in_a_type(broken: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
+    let heap = tk.plain("heap", heap_ty);
+    let call = |tk: &mut Tk, here: bool| {
+        if broken {
+            let token = tk.var(0);
+            let call = tk.call(tk.t.spend, &[token]);
+            if here { tk.here(call) } else { call }
+        } else {
+            let (one, two) = (tk.lit(1), tk.lit(2));
+            tk.call(tk.t.plus, &[one, two])
+        }
+    };
+    let left = call(&mut tk, true);
+    let right = call(&mut tk, false);
+    let proof_ty = tk.eq_of(u64, left, right);
+    let same = tk.plain("same", proof_ty);
+    let token = tk.var(1);
+    let body = tk.call(tk.t.spend, &[token]);
+    let f = tk.function("f", &[heap, same], u64, body, Kind::Runs);
+    tk.action(f);
+    (tk, f)
+}
+
+#[test]
+fn a_call_of_an_action_in_a_type_is_refused() {
+    let (tk, f) = call_in_a_type(true);
+    tk.refused(f, Why::Action);
+}
+
+#[test]
+fn a_call_of_a_function_of_its_arguments_in_a_type_passes() {
+    call_in_a_type(false).0.accepted();
+}
+
+/// `f = function (heap: Heap) -> u64 { pinned: <0> Fact = freeze(heap); 0 }`:
+/// a call of a tracked function that gives a fact is still a call in code.
+/// With nothing written the binding stands where it is written, and the call
+/// takes the token. Written `0`, the binding is erased, and the call is
+/// refused there.
+fn binding_of_a_fact(written: Written) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let (heap_ty, fact_ty, u64) = (tk.t.heap_ty, tk.t.fact_ty, tk.t.u64_ty);
+    let heap = tk.plain("heap", heap_ty);
+    let token = tk.var(0);
+    let call = tk.call(tk.freeze, &[token]);
+    let call = tk.here(call);
+    let rest = tk.lit(0);
+    let body = tk.binding(written, "pinned", fact_ty, call, rest);
+    let f = tk.function("f", &[heap], u64, body, Kind::Runs);
+    tk.action(f);
+    (tk, f)
+}
+
+#[test]
+fn a_binding_of_a_tracked_call_that_gives_a_fact_passes() {
+    binding_of_a_fact(Written::None).0.accepted();
+}
+
+#[test]
+fn a_call_of_an_action_in_a_binding_written_zero_is_refused() {
+    let (tk, f) = binding_of_a_fact(Written::Ghost);
+    tk.refused(f, Why::Action);
+}
+
+/// `keep = function (n: 0 u64, k: u64) -> u64 { k };` and `f = function
+/// (heap: Heap) -> u64 { keep(<n>, 0) }`: an argument held at `0` is an erased
+/// position, so `spend(heap)` cannot stand there. Bound in front of the call,
+/// it runs where it is written, and the binder only mentions what it gave.
+fn call_as_an_argument(bound: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
+    let n = tk.ghost("n", u64);
+    let k = tk.plain("k", u64);
+    let body = tk.var(0);
+    let keep = tk.function("keep", &[n, k], u64, body, Kind::Runs);
+    let heap = tk.plain("heap", heap_ty);
+    let token = tk.var(0);
+    let call = tk.call(tk.t.spend, &[token]);
+    let call = tk.here(call);
+    let zero = tk.lit(0);
+    let body = if bound {
+        // Under [heap, got].
+        let got = tk.var(0);
+        let rest = tk.call(keep, &[got, zero]);
+        tk.binding(Written::None, "got", u64, call, rest)
+    } else {
+        tk.call(keep, &[call, zero])
+    };
+    let f = tk.function("f", &[heap], u64, body, Kind::Runs);
+    tk.action(f);
+    (tk, f)
+}
+
+#[test]
+fn a_call_of_an_action_as_an_argument_held_at_zero_is_refused() {
+    let (tk, f) = call_as_an_argument(false);
+    tk.refused(f, Why::Action);
+}
+
+#[test]
+fn a_call_of_an_action_bound_in_front_of_the_call_passes() {
+    call_as_an_argument(true).0.accepted();
+}
+
+/// `lemma = function (heap: 0 Heap) -> Fact { freeze(heap) }`: its result is
+/// a fact and no binder is used once, so it is erased, and an erased function
+/// calls no action.
+#[test]
+fn a_call_of_an_action_in_an_erased_function_is_refused() {
+    let mut tk = Tk::new();
+    let (heap_ty, fact_ty) = (tk.t.heap_ty, tk.t.fact_ty);
+    let heap = tk.ghost("heap", heap_ty);
+    let token = tk.var(0);
+    let body = tk.call(tk.freeze, &[token]);
+    let body = tk.here(body);
+    let lemma = tk.function("lemma", &[heap], fact_ty, body, Kind::Erased);
+    tk.refused(lemma, Why::Action);
+}
+
+// ---- a call that is no term gives a new value --------------------------------------
+
+/// `f = function () -> Heap { a: Heap = fresh(); b: Heap = fresh(); same:
+/// Eq(Heap, a, b) = Refl; join(a, b) }`: two calls of one action with the same
+/// arguments are two calls, and what they give are two values.
+#[test]
+fn two_bindings_of_one_action_are_not_one_value() {
+    let mut tk = Tk::new();
+    let heap_ty = tk.t.heap_ty;
+    // Under [a, b].
+    let (left, right) = (tk.var(1), tk.var(0));
+    let proof_ty = tk.eq_of(heap_ty, left, right);
+    let witness = tk.var(1);
+    let proof = tk.refl_of(heap_ty, witness);
+    let proof = tk.here(proof);
+    // Under [a, b, same].
+    let (a, b) = (tk.var(2), tk.var(1));
+    let rest = tk.call(tk.t.join, &[a, b]);
+    let body = tk.binding(Written::None, "same", proof_ty, proof, rest);
+    let second = tk.call(tk.fresh, &[]);
+    let body = tk.binding(Written::None, "b", heap_ty, second, body);
+    let first = tk.call(tk.fresh, &[]);
+    let body = tk.binding(Written::None, "a", heap_ty, first, body);
+    let f = tk.function("f", &[], heap_ty, body, Kind::Runs);
+    tk.action(f);
+    tk.refused(f, Why::Mismatch);
+}
+
+/// The same with `plus(1, 2)` bound twice: a function of its arguments gives
+/// equal results on equal arguments, and a binding is transparent.
+#[test]
+fn two_bindings_of_one_function_of_its_arguments_are_one_value() {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    // Under [a, b].
+    let (left, right) = (tk.var(1), tk.var(0));
+    let proof_ty = tk.eq_of(u64, left, right);
+    let witness = tk.var(1);
+    let proof = tk.refl_of(u64, witness);
+    // Under [a, b, same].
+    let rest = tk.var(2);
+    let body = tk.binding(Written::None, "same", proof_ty, proof, rest);
+    let (one, two) = (tk.lit(1), tk.lit(2));
+    let second = tk.call(tk.t.plus, &[one, two]);
+    let body = tk.binding(Written::None, "b", u64, second, body);
+    let (one, two) = (tk.lit(1), tk.lit(2));
+    let first = tk.call(tk.t.plus, &[one, two]);
+    let body = tk.binding(Written::None, "a", u64, first, body);
+    tk.function("f", &[], u64, body, Kind::Runs);
+    tk.accepted();
+}
+
+/// `noisy = function (n: u64) -> u64 { spend(fresh()) };` is an action by its
+/// body, and it never unfolds: `Eq(u64, noisy(1), <right>)` holds by `Refl`
+/// for no `right`, where the same over `same = function (x: u64) -> u64 { x
+/// }` holds for `1`.
+#[test]
+fn a_call_of_an_action_never_unfolds() {
+    let build = |action: bool| {
+        let mut tk = Tk::new();
+        let u64 = tk.t.u64_ty;
+        let n = tk.plain("n", u64);
+        let body = if action {
+            let token = tk.call(tk.fresh, &[]);
+            tk.call(tk.t.spend, &[token])
+        } else {
+            tk.var(0)
+        };
+        let callee = tk.function("callee", &[n], u64, body, Kind::Runs);
+        if action {
+            tk.action(callee);
+        }
+        // `f = function () -> u64 { got: u64 = callee(1); same: Eq(u64, got,
+        // 1) = Refl; got }`.
+        let one = tk.lit(1);
+        let call = tk.call(callee, &[one]);
+        // Under [got].
+        let (left, right) = (tk.var(0), tk.lit(1));
+        let proof_ty = tk.eq_of(u64, left, right);
+        let witness = tk.lit(1);
+        let proof = tk.refl_of(u64, witness);
+        let proof = tk.here(proof);
+        // Under [got, same].
+        let rest = tk.var(1);
+        let body = tk.binding(Written::None, "same", proof_ty, proof, rest);
+        let body = tk.binding(Written::None, "got", u64, call, body);
+        let f = tk.function("f", &[], u64, body, Kind::Runs);
+        if action {
+            tk.action(f);
+        }
+        (tk, f)
+    };
+    build(false).0.accepted();
+    let (tk, f) = build(true);
+    tk.refused(f, Why::Mismatch);
+}
+
+// ---- a function value ---------------------------------------------------------------
+
+/// `same = function (x: u64) -> u64 { x };`, `apply = function (f: function
+/// (x: u64) -> u64, n: u64) -> u64 { f(n) };` and `known: Eq(u64, apply(same,
+/// 1), 1) = Refl;`: `apply` makes a call through a function value that is not
+/// known, and still reduces when it is given a known function that is no
+/// action.
+#[test]
+fn a_call_through_a_known_function_that_is_no_action_reduces_in_a_type() {
+    for acting in [false, true] {
+        let mut tk = if acting { Tk::acting() } else { Tk::new() };
+        let u64 = tk.t.u64_ty;
+        let x = tk.plain("x", u64);
+        let body = tk.var(0);
+        let same = tk.function("same", &[x], u64, body, Kind::Runs);
+        let apply = apply(&mut tk);
+        let (given, one) = (tk.t.b.global(same), tk.lit(1));
+        let left = tk.call(apply, &[given, one]);
+        let right = tk.lit(1);
+        let proof_ty = tk.eq_of(u64, left, right);
+        let witness = tk.lit(1);
+        let proof = tk.refl_of(u64, witness);
+        tk.define("known", proof_ty, proof, Kind::Erased);
+        tk.accepted();
+    }
+}
+
+/// `apply = function (f: function (x: u64) -> u64, n: u64) -> u64 { f(n) }`.
+fn apply(tk: &mut Tk) -> GlobalId {
+    let u64 = tk.t.u64_ty;
+    let x = tk.plain("x", u64);
+    let f_ty = tk.t.b.pi(&[x], u64);
+    let f = tk.plain("f", f_ty);
+    let n = tk.plain("n", u64);
+    let (head, arg) = (tk.var(1), tk.var(0));
+    let body = tk.t.b.app(head, &[arg]);
+    tk.function("apply", &[f, n], u64, body, Kind::Runs)
+}
+
+/// `noisy` is an action whose type is that of a function of its argument.
+/// `held: Eq(u64, apply(noisy, 1), apply(noisy, 1)) = Refl;`: an argument
+/// that holds a code address holds no action, or the call is no term.
+#[test]
+fn a_call_that_is_given_an_action_is_no_term() {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let n = tk.plain("n", u64);
+    let token = tk.call(tk.fresh, &[]);
+    let body = tk.call(tk.t.spend, &[token]);
+    let noisy = tk.function("noisy", &[n], u64, body, Kind::Runs);
+    tk.action(noisy);
+    let apply = apply(&mut tk);
+    let call = |tk: &mut Tk, here: bool| {
+        let (given, one) = (tk.t.b.global(noisy), tk.lit(1));
+        let call = tk.call(apply, &[given, one]);
+        if here { tk.here(call) } else { call }
+    };
+    let left = call(&mut tk, true);
+    let right = call(&mut tk, false);
+    let proof_ty = tk.eq_of(u64, left, right);
+    let witness = call(&mut tk, false);
+    let proof = tk.refl_of(u64, witness);
+    let held = tk.define("held", proof_ty, proof, Kind::Erased);
+    tk.refused(held, Why::Action);
+}
+
+/// `g = function (f: <0> function (x: u64) -> u64, same: Eq(u64, f(1), f(1)))
+/// -> u64 { 0 }`: a call through a function value that is not known is no
+/// term, so it cannot stand in a type, once whatever is held once acts. A
+/// function held at `0` is closed, so a call through it is a term.
+fn call_through_a_parameter(acting: bool, written: Written) -> (Tk, GlobalId) {
+    let mut tk = if acting { Tk::acting() } else { Tk::new() };
+    let u64 = tk.t.u64_ty;
+    let x = tk.plain("x", u64);
+    let f_ty = tk.t.b.pi(&[x], u64);
+    let f = tk.t.b.written(written, "f", f_ty);
+    let call = |tk: &mut Tk, here: bool| {
+        let (head, one) = (tk.var(0), tk.lit(1));
+        let call = tk.t.b.app(head, &[one]);
+        if here { tk.here(call) } else { call }
+    };
+    let left = call(&mut tk, true);
+    let right = call(&mut tk, false);
+    let proof_ty = tk.eq_of(u64, left, right);
+    let same = tk.plain("same", proof_ty);
+    let body = tk.lit(0);
+    let g = tk.function("g", &[f, same], u64, body, Kind::Runs);
+    (tk, g)
+}
+
+#[test]
+fn a_call_through_a_function_value_not_known_in_a_type_is_refused_once_resources_act() {
+    let (tk, g) = call_through_a_parameter(true, Written::None);
+    tk.refused(g, Why::Action);
+}
+
+#[test]
+fn a_call_through_a_function_value_not_known_is_a_term_while_only_tokens_act() {
+    call_through_a_parameter(false, Written::None).0.accepted();
+}
+
+#[test]
+fn a_call_through_a_function_held_at_zero_is_a_term() {
+    call_through_a_parameter(true, Written::Ghost).0.accepted();
+    call_through_a_parameter(false, Written::Ghost).0.accepted();
+}
+
+/// `extern cong: function (f: function (x: u64) -> u64, a: u64, b: u64, same:
+/// Eq(u64, a, b)) -> Eq(u64, f(a), f(b));`: its result is a fact and no
+/// binder is used once, so it is erased and holds every binder at `0`,
+/// whatever its type. So `f` is closed, and the calls through it in the
+/// result are terms.
+#[test]
+fn a_binder_of_an_erased_function_is_held_at_zero() {
+    for acting in [false, true] {
+        let mut tk = if acting { Tk::acting() } else { Tk::new() };
+        let u64 = tk.t.u64_ty;
+        let x = tk.plain("x", u64);
+        let f_ty = tk.t.b.pi(&[x], u64);
+        let f = tk.plain("f", f_ty);
+        let a = tk.plain("a", u64);
+        let b = tk.plain("b", u64);
+        let (left, right) = (tk.var(1), tk.var(0));
+        let same_ty = tk.eq_of(u64, left, right);
+        let same = tk.plain("same", same_ty);
+        // Under [f, a, b, same].
+        let (head, arg) = (tk.var(3), tk.var(2));
+        let left = tk.t.b.app(head, &[arg]);
+        let (head, arg) = (tk.var(3), tk.var(1));
+        let right = tk.t.b.app(head, &[arg]);
+        let result = tk.eq_of(u64, left, right);
+        let cong_ty = tk.t.b.pi(&[f, a, b, same], result);
+        tk.t.b.declare("cong", cong_ty);
+        tk.accepted();
+    }
+}
+
+/// `g = function (f: function (x: u64) -> u64, same: Eq(u64, apply(f, 1),
+/// apply(f, 1))) -> u64 { 0 }`: `apply` is no action, and the code address it
+/// is given is not closed, so the call is no term once whatever is held once
+/// acts.
+#[test]
+fn a_call_given_a_code_address_that_is_not_closed_is_no_term_once_resources_act() {
+    let build = |acting: bool| {
+        let mut tk = if acting { Tk::acting() } else { Tk::new() };
+        let u64 = tk.t.u64_ty;
+        let apply = apply(&mut tk);
+        let x = tk.plain("x", u64);
+        let f_ty = tk.t.b.pi(&[x], u64);
+        let f = tk.plain("f", f_ty);
+        let call = |tk: &mut Tk, here: bool| {
+            let (given, one) = (tk.var(0), tk.lit(1));
+            let call = tk.call(apply, &[given, one]);
+            if here { tk.here(call) } else { call }
+        };
+        let left = call(&mut tk, true);
+        let right = call(&mut tk, false);
+        let proof_ty = tk.eq_of(u64, left, right);
+        let same = tk.plain("same", proof_ty);
+        let body = tk.lit(0);
+        let g = tk.function("g", &[f, same], u64, body, Kind::Runs);
+        (tk, g)
+    };
+    build(false).0.accepted();
+    let (tk, g) = build(true);
+    tk.refused(g, Why::Action);
+}
+
+// ---- a tracked function emits no code -----------------------------------------------
+
+/// `t = tracked function (heap: Heap) -> <result> { <call> }`, where the call
+/// is `spend(heap)`, which runs, or `renew(heap, 0)`, which is tracked.
+fn tracked_caller(broken: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
+    let heap = tk.plain("heap", heap_ty);
+    let token = tk.var(0);
+    let (result, body) = if broken {
+        let call = tk.call(tk.t.spend, &[token]);
+        (u64, tk.here(call))
+    } else {
+        let at = tk.lit(0);
+        (heap_ty, tk.call(tk.t.renew, &[token, at]))
+    };
+    let caller = tk.function_of(
+        "caller",
+        &[heap],
+        result,
+        body,
+        PiClass::Tracked,
+        Kind::Tracked,
+    );
+    tk.action(caller);
+    (tk, caller)
+}
+
+#[test]
+fn a_call_of_an_action_that_runs_from_a_tracked_function_is_refused() {
+    let (tk, caller) = tracked_caller(true);
+    tk.refused(caller, Why::Action);
+}
+
+#[test]
+fn a_call_of_a_tracked_action_from_a_tracked_function_passes() {
+    tracked_caller(false).0.accepted();
+}

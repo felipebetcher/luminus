@@ -2,14 +2,17 @@
 //! binder fit the class of its type, what is erased is used in erased
 //! positions only, a runtime `match` looks only at what exists at runtime, a
 //! function captures nothing that runs, and what is written about a class
-//! fits the type it stands on. The runtime data of every test is `u64`.
+//! fits the type it stands on. The runtime data of every test is `u64`. The
+//! tests of tokens, at the end, stand on the fixture of the four classes.
 
+use lus_core::check::Kind;
 use lus_core::ids::{Class, GlobalId, Mark, TermId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, PiClass, SortClass, Unfold, Written};
+use lus_core::term::{Binder, FixKind, PiClass, SortClass, Unfold, Written};
 use lus_kernel::Why;
 
 use crate::fixture::{Case, Fx};
+use crate::tokens::Tk;
 
 /// `tuple (a: 1 u64, b: 1 u64)`: each field counts the value put in it once.
 fn two_owned(fx: &mut Fx) -> TermId {
@@ -776,4 +779,541 @@ fn a_function_type_said_to_run_with_no_mut_parameter_is_refused() {
 #[test]
 fn a_function_type_of_the_class_its_result_gives_passes() {
     runs_without_mut(false).accepted();
+}
+
+// ---- a token is held `tracked` (`lang.md` 1.1, 1.2) ---------------------------------
+
+/// `f = function (heap: <0> Heap) -> u64 { spend(heap) }`: a binder that only
+/// mentions a token cannot spend it.
+fn mentioned_token(broken: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
+    let heap = if broken {
+        tk.ghost("heap", heap_ty)
+    } else {
+        tk.plain("heap", heap_ty)
+    };
+    let token = tk.var(0);
+    let token = tk.here(token);
+    let body = tk.call(tk.t.spend, &[token]);
+    let f = tk.function("f", &[heap], u64, body, Kind::Runs);
+    tk.action(f);
+    (tk, f)
+}
+
+#[test]
+fn a_token_marked_zero_and_used_is_refused() {
+    let (tk, f) = mentioned_token(true);
+    tk.refused(f, Why::Marks);
+}
+
+#[test]
+fn a_token_with_nothing_written_and_used_passes() {
+    mentioned_token(false).0.accepted();
+}
+
+/// `f = function (xs: <tracked> List(Heap)) -> Heap { merge(xs, fresh()) }`:
+/// with the mark taken away the binder is held as its type says, and `List`
+/// is a `0 type`, so the tokens of the list are only mentioned.
+fn list_of_tokens(broken: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let heap_ty = tk.t.heap_ty;
+    let heaps = tk.t.list_of(heap_ty);
+    let xs = if broken {
+        tk.plain("xs", heaps)
+    } else {
+        tk.tracked("xs", heaps)
+    };
+    let list = tk.var(0);
+    let list = tk.here(list);
+    let spare = tk.call(tk.fresh, &[]);
+    let body = tk.call(tk.merge, &[list, spare]);
+    let f = tk.function("f", &[xs], heap_ty, body, Kind::Runs);
+    tk.action(f);
+    (tk, f)
+}
+
+#[test]
+fn a_tracked_binder_with_its_mark_taken_away_is_refused() {
+    let (tk, f) = list_of_tokens(true);
+    tk.refused(f, Why::Marks);
+}
+
+#[test]
+fn a_tracked_binder_of_a_list_of_tokens_passes() {
+    list_of_tokens(false).0.accepted();
+}
+
+/// `pass = function (T: <sort> Type, x: T) -> T { x };` and `f = function
+/// (heap: Heap) -> Heap { pass(Heap, heap) }`: no mark makes a token `*`, so
+/// the only way to hold one at `*` is to give its type for `* Type`, and
+/// that is refused at the call.
+fn token_for_a_sort(sort: SortClass) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let heap_ty = tk.t.heap_ty;
+    let sort = tk.t.b.sort_of(sort);
+    let ty = tk.ghost("T", sort);
+    let ty_in_x = tk.var(0);
+    let x = tk.plain("x", ty_in_x);
+    let result = tk.var(1);
+    let body = tk.var(0);
+    let pass = tk.function("pass", &[ty, x], result, body, Kind::Runs);
+    let heap = tk.plain("heap", heap_ty);
+    let given = tk.here(heap_ty);
+    let token = tk.var(0);
+    let body = tk.call(pass, &[given, token]);
+    let f = tk.function("f", &[heap], heap_ty, body, Kind::Runs);
+    tk.action(f);
+    (tk, f)
+}
+
+#[test]
+fn a_token_made_copyable_is_refused() {
+    let (tk, f) = token_for_a_sort(SortClass::Many);
+    tk.refused(f, Why::Class);
+}
+
+#[test]
+fn a_token_given_for_any_type_passes() {
+    token_for_a_sort(SortClass::Any).0.accepted();
+}
+
+/// The sorts and the types of each class (rule 2 of `lang.md` 1.3): `* Type`
+/// holds the types of class `*`, `1 Type` those in the program, `tracked
+/// Type` those that are not, `0 Type` those of class `0`, and `Type` every
+/// type. `Option(Heap)` is of class `1`: it is used once and needs a tag.
+#[test]
+fn a_marked_sort_holds_the_types_of_its_classes() {
+    #[derive(Clone, Copy, Debug)]
+    enum Given {
+        Word,
+        Thread,
+        Heap,
+        Fact,
+        Holds,
+        Entry,
+        OptionOfHeap,
+    }
+    let all = [
+        Given::Word,
+        Given::Thread,
+        Given::Heap,
+        Given::Fact,
+        Given::Holds,
+        Given::Entry,
+        Given::OptionOfHeap,
+    ];
+    // Each sort with the classes it holds, as `*`, `1`, `tracked`, `0`.
+    let sorts = [
+        (SortClass::Many, [true, false, false, false]),
+        (SortClass::One, [true, true, false, false]),
+        (SortClass::Tracked, [false, false, true, true]),
+        (SortClass::Zero, [false, false, false, true]),
+        (SortClass::Any, [true, true, true, true]),
+    ];
+    for (sort, holds) in sorts {
+        for given in all {
+            let mut tk = Tk::new();
+            // extern seal: function (P: <sort> Type) -> Fact;
+            let sort_term = tk.t.b.sort_of(sort);
+            let p = tk.ghost("P", sort_term);
+            let fact = tk.t.fact_ty;
+            let seal_ty = tk.t.b.pi(&[p], fact);
+            let seal = tk.t.b.declare("seal", seal_ty);
+            let (ty, class) = match given {
+                Given::Word => (tk.t.u64_ty, 0),
+                Given::Thread => (tk.t.thread_ty, 1),
+                Given::Heap => (tk.t.heap_ty, 2),
+                Given::Fact => (tk.t.fact_ty, 3),
+                Given::Holds => (tk.t.holds_ty, 2),
+                Given::Entry => (tk.t.entry_ty, 1),
+                Given::OptionOfHeap => {
+                    let heap = tk.t.heap_ty;
+                    (tk.t.option_of(heap), 1)
+                }
+            };
+            let ty = tk.here(ty);
+            let body = tk.call(seal, &[ty]);
+            let sealed = tk.define("sealed", fact, body, Kind::Erased);
+            if holds[class] {
+                tk.accepted();
+            } else {
+                assert_eq!(
+                    tk.run().err().map(|refusals| {
+                        refusals
+                            .iter()
+                            .map(|refusal| (refusal.global, refusal.origin, refusal.why))
+                            .collect::<Vec<_>>()
+                    }),
+                    Some(vec![(sealed, crate::tokens::HERE, Why::Class)]),
+                    "{given:?} for {sort:?}"
+                );
+            }
+        }
+    }
+}
+
+/// `extern take: tracked function (x: tracked <type>) -> Fact;`: `tracked` is
+/// written on a type of class `1`, on a `0 type` whose fields may be used
+/// once and on a type of a class not known. On a type of class `*` it would
+/// have to be `0`, and on a type of class `tracked` or any other of class
+/// `0` it says nothing (`lang.md` 1.2).
+#[test]
+fn tracked_is_written_only_where_it_changes_how_a_value_is_held() {
+    #[derive(Clone, Copy, Debug)]
+    enum On {
+        Word,
+        Thread,
+        Heap,
+        Fact,
+        Entry,
+        ListOfHeap,
+        ListOfWord,
+        NotKnown,
+    }
+    let cases = [
+        (On::Word, false),
+        (On::Thread, true),
+        (On::Heap, false),
+        (On::Fact, false),
+        (On::Entry, true),
+        (On::ListOfHeap, true),
+        (On::ListOfWord, false),
+        (On::NotKnown, true),
+    ];
+    for (on, fits) in cases {
+        let mut tk = Tk::new();
+        let sort = tk.t.b.sort();
+        let variable = tk.ghost("T", sort);
+        let ty = match on {
+            On::Word => tk.t.u64_ty,
+            On::Thread => tk.t.thread_ty,
+            On::Heap => tk.t.heap_ty,
+            On::Fact => tk.t.fact_ty,
+            On::Entry => tk.t.entry_ty,
+            On::ListOfHeap => {
+                let heap = tk.t.heap_ty;
+                tk.t.list_of(heap)
+            }
+            On::ListOfWord => {
+                let word = tk.t.u64_ty;
+                tk.t.list_of(word)
+            }
+            On::NotKnown => tk.var(0),
+        };
+        let ty = tk.here(ty);
+        let x = tk.tracked("x", ty);
+        let fact = tk.t.fact_ty;
+        let take_ty = tk.t.b.tracked_pi(&[variable, x], fact);
+        let take = tk.t.b.declare("take", take_ty);
+        tk.action(take);
+        if fits {
+            tk.accepted();
+        } else {
+            tk.refused(take, Why::Class);
+        }
+    }
+}
+
+// ---- the three kinds of function (`lang.md` 1.2, 2.5) --------------------------------
+
+/// `keep = <written> function (heap: Heap) -> Heap { heap };` with the table
+/// of kinds saying `said`.
+fn kind_said(written: Kind, said: Kind) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let heap_ty = tk.t.heap_ty;
+    let heap = tk.plain("heap", heap_ty);
+    let body = tk.var(0);
+    let keep = tk.function("keep", &[heap], heap_ty, body, written);
+    tk.kind(keep, said);
+    tk.action(keep);
+    (tk, keep)
+}
+
+#[test]
+fn a_tracked_function_said_to_be_tracked_passes() {
+    kind_said(Kind::Tracked, Kind::Tracked).0.accepted();
+}
+
+#[test]
+fn a_tracked_function_said_to_run_is_refused() {
+    let (tk, keep) = kind_said(Kind::Tracked, Kind::Runs);
+    tk.refused_for(keep, Why::Erased);
+}
+
+#[test]
+fn a_function_that_runs_said_to_be_tracked_is_refused() {
+    let (tk, keep) = kind_said(Kind::Runs, Kind::Tracked);
+    tk.refused_for(keep, Why::Erased);
+}
+
+#[test]
+fn a_tracked_function_said_to_be_erased_is_refused() {
+    let (tk, keep) = kind_said(Kind::Tracked, Kind::Erased);
+    tk.refused_for(keep, Why::Erased);
+}
+
+/// `spin = tracked function (heap: Heap) -> Heap { <body> }`, where the body
+/// is `heap` or `loop again() unbounded { again() }`: a tracked function
+/// ends (`lang.md` 2.8).
+fn tracked_loop(broken: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let heap_ty = tk.t.heap_ty;
+    let heap = tk.plain("heap", heap_ty);
+    let body = if broken {
+        // Under [heap, again].
+        let itself = tk.var(0);
+        let again = tk.t.b.app(itself, &[]);
+        let spin =
+            tk.t.b
+                .fix_of_kind("again", FixKind::Loop, &[], heap_ty, again, Unfold::Opaque);
+        tk.here(spin)
+    } else {
+        tk.var(0)
+    };
+    let spin = tk.function("spin", &[heap], heap_ty, body, Kind::Tracked);
+    tk.action(spin);
+    if broken {
+        tk.may_not_end(spin);
+    }
+    (tk, spin)
+}
+
+#[test]
+fn a_tracked_function_that_may_not_end_is_refused() {
+    let (tk, spin) = tracked_loop(true);
+    tk.refused(spin, Why::Ending(spin));
+}
+
+#[test]
+fn a_tracked_function_that_ends_passes() {
+    tracked_loop(false).0.accepted();
+}
+
+/// A tracked function whose body ends, with the table of what may not end
+/// saying it may not: the table is refused, as it is for an erased
+/// definition.
+#[test]
+fn a_tracked_function_the_table_says_may_not_end_is_refused() {
+    let (mut tk, spin) = tracked_loop(false);
+    tk.may_not_end(spin);
+    tk.refused_for(spin, Why::Ending(spin));
+}
+
+/// `move = tracked function (heap: Heap, at: u64) -> Heap { renew(heap,
+/// plus(at, at)) }`: a tracked function holds a binder declared `*` at `0`,
+/// so what it computes from one stands in an erased position and runs
+/// nothing.
+#[test]
+fn a_tracked_function_only_mentions_what_is_copyable() {
+    let mut tk = Tk::new();
+    let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
+    let heap = tk.plain("heap", heap_ty);
+    let at = tk.plain("at", u64);
+    let (token, left, right) = (tk.var(1), tk.var(0), tk.var(0));
+    let sum = tk.call(tk.t.plus, &[left, right]);
+    let body = tk.call(tk.t.renew, &[token, sum]);
+    let moved = tk.function("move", &[heap, at], heap_ty, body, Kind::Tracked);
+    tk.action(moved);
+    tk.accepted();
+}
+
+// ---- the rules that wait for whatever is held once to act -----------------------------
+
+/// `lemma = 0 function (t: <0> Thread) -> u64 { 0 };`: an erased function
+/// holds every binder at `0`, so a binder of a type of a class known to be
+/// `1` writes its `0`. While only tokens act, it writes nothing.
+fn zero_function_over_a_resource(acting: bool, marked: bool) -> (Tk, GlobalId) {
+    let mut tk = if acting { Tk::acting() } else { Tk::new() };
+    let (thread_ty, u64) = (tk.t.thread_ty, tk.t.u64_ty);
+    let thread_ty = tk.here(thread_ty);
+    let thread = if marked {
+        tk.ghost("t", thread_ty)
+    } else {
+        tk.plain("t", thread_ty)
+    };
+    let body = tk.lit(0);
+    let lemma = tk.function_of("lemma", &[thread], u64, body, PiClass::Zero, Kind::Erased);
+    (tk, lemma)
+}
+
+#[test]
+fn a_resource_in_a_zero_function_writes_its_zero_once_resources_act() {
+    let (tk, lemma) = zero_function_over_a_resource(true, false);
+    tk.refused(lemma, Why::Class);
+    zero_function_over_a_resource(true, true).0.accepted();
+}
+
+#[test]
+fn a_resource_in_a_zero_function_writes_nothing_while_only_tokens_act() {
+    zero_function_over_a_resource(false, false).0.accepted();
+    zero_function_over_a_resource(false, true).0.accepted();
+}
+
+/// `extern lose: 0 function (heap: Heap) -> u64;`: a token in a `0 function`
+/// writes its `0` only once whatever is held once acts; until then a `0
+/// function` moves its tokens.
+#[test]
+fn a_token_in_a_zero_function_writes_its_zero_once_resources_act() {
+    for acting in [false, true] {
+        let mut tk = if acting { Tk::acting() } else { Tk::new() };
+        let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
+        let heap_ty = tk.here(heap_ty);
+        let heap = tk.plain("heap", heap_ty);
+        let lose_ty = tk.t.b.pi_of(&[heap], u64, PiClass::Zero);
+        let lose = tk.t.b.declare("lose", lose_ty);
+        if acting {
+            tk.refused(lose, Why::Class);
+        } else {
+            tk.accepted();
+        }
+    }
+}
+
+/// `witness = function (t: Thread, fact: Fact) -> Fact { fact };`: its
+/// result is a fact, so it is erased while only tokens act. Once whatever is
+/// held once acts, the binder declared `1` makes it run.
+#[test]
+fn a_resource_makes_a_function_with_a_fact_for_a_result_run_once_resources_act() {
+    let build = |acting: bool, said: Kind| {
+        let mut tk = if acting { Tk::acting() } else { Tk::new() };
+        let (thread_ty, fact_ty) = (tk.t.thread_ty, tk.t.fact_ty);
+        let thread = tk.plain("t", thread_ty);
+        let fact = tk.plain("fact", fact_ty);
+        let body = tk.var(0);
+        let witness = tk.function("witness", &[thread, fact], fact_ty, body, said);
+        // What takes a value of class `1` is an action once such a value
+        // acts.
+        if acting {
+            tk.action(witness);
+        }
+        (tk, witness)
+    };
+    build(false, Kind::Erased).0.accepted();
+    let (tk, witness) = build(false, Kind::Runs);
+    tk.refused_for(witness, Why::Erased);
+    let (tk, witness) = build(true, Kind::Erased);
+    tk.refused_for(witness, Why::Erased);
+}
+
+/// `extern pour: 0 function (t: 0 Thread) -> Thread;` and `f = function (t:
+/// Thread) -> Thread { pour(t) }`: an erased function is mentioned in erased
+/// positions only. While only tokens act, a `0 function` declaration that
+/// handles nothing with a size is still called by code that runs.
+#[test]
+fn a_zero_function_is_called_where_code_runs_only_while_only_tokens_act() {
+    let build = |acting: bool| {
+        let mut tk = if acting { Tk::acting() } else { Tk::new() };
+        let thread_ty = tk.t.thread_ty;
+        let taken = if acting {
+            tk.ghost("t", thread_ty)
+        } else {
+            tk.plain("t", thread_ty)
+        };
+        let pour_ty = tk.t.b.pi_of(&[taken], thread_ty, PiClass::Zero);
+        let pour = tk.t.b.declare("pour", pour_ty);
+        let thread = tk.plain("t", thread_ty);
+        let head = tk.t.b.global(pour);
+        let head = tk.here(head);
+        let arg = tk.var(0);
+        let body = tk.t.b.app(head, &[arg]);
+        let f = tk.function("f", &[thread], thread_ty, body, Kind::Runs);
+        if acting {
+            tk.action(f);
+        }
+        (tk, f)
+    };
+    build(false).0.accepted();
+    let (tk, f) = build(true);
+    tk.refused(f, Why::ErasedUse);
+}
+
+/// `lemma = 0 function (n: u64) -> Fact { fact }`, over a declared `fact:
+/// Fact`: the result erases the function already, so `0 function` says
+/// nothing. That is asked once whatever is held once acts.
+#[test]
+fn zero_function_on_a_function_its_result_erases_is_refused_once_resources_act() {
+    let build = |acting: bool, class: PiClass| {
+        let mut tk = if acting { Tk::acting() } else { Tk::new() };
+        let (fact_ty, u64) = (tk.t.fact_ty, tk.t.u64_ty);
+        let fact = tk.t.b.declare("fact", fact_ty);
+        let n = tk.plain("n", u64);
+        let body = tk.t.b.global(fact);
+        let ty = tk.t.b.pi_of(&[n], fact_ty, class);
+        let ty = tk.here(ty);
+        let value = tk.t.b.lam(&[n], body);
+        let lemma = tk.define("lemma", ty, value, Kind::Erased);
+        (tk, lemma)
+    };
+    build(false, PiClass::Zero).0.accepted();
+    build(false, PiClass::Computed).0.accepted();
+    build(true, PiClass::Computed).0.accepted();
+    let (tk, lemma) = build(true, PiClass::Zero);
+    tk.refused(lemma, Why::Class);
+}
+
+// ---- a tracked function written where one is expected (`lang.md` 2.5) ----------------
+
+/// What the body of the tracked function given to `make` does.
+#[derive(Clone, Copy)]
+enum Given {
+    /// `join(kept, give)`: each token once.
+    Joins,
+    /// `join(kept, kept)`: one token twice, and the other dropped.
+    Doubles,
+    /// `join(join(kept, give), heap)`: a token of the function around it.
+    Captures,
+}
+
+/// `extern make: tracked function (kept: Heap, f: tracked function (kept:
+/// Heap, give: Heap) -> Heap) -> Heap;` and `g = function (heap: Heap) -> Heap
+/// { make(heap, function (kept, give) { <body> }) }`: a function type that
+/// is tracked is of class `0`, so the function stands in an erased position,
+/// and its body still counts its tokens. What it mentions from outside is
+/// erased there.
+fn tracked_lambda(given: Given) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let heap_ty = tk.t.heap_ty;
+    let kept = tk.plain("kept", heap_ty);
+    let give = tk.plain("give", heap_ty);
+    let f_ty = tk.t.b.tracked_pi(&[kept, give], heap_ty);
+    let f = tk.plain("f", f_ty);
+    let make_ty = tk.t.b.tracked_pi(&[kept, f], heap_ty);
+    let make = tk.t.b.declare("make", make_ty);
+    tk.action(make);
+    let heap = tk.plain("heap", heap_ty);
+    // The body of the lambda stands under [heap, kept, give].
+    let (kept_use, give_use) = (tk.var(1), tk.var(0));
+    let body = match given {
+        Given::Joins => tk.call(tk.t.join, &[kept_use, give_use]),
+        Given::Doubles => {
+            let again = tk.var(1);
+            tk.call(tk.t.join, &[kept_use, again])
+        }
+        Given::Captures => {
+            let both = tk.call(tk.t.join, &[kept_use, give_use]);
+            let outer = tk.var(2);
+            let outer = tk.here(outer);
+            tk.call(tk.t.join, &[both, outer])
+        }
+    };
+    let lambda = tk.t.b.lam(&[kept, give], body);
+    let first = tk.var(0);
+    let body = tk.call(make, &[first, lambda]);
+    let g = tk.function("g", &[heap], heap_ty, body, Kind::Runs);
+    tk.action(g);
+    (tk, g)
+}
+
+#[test]
+fn a_tracked_function_given_as_an_argument_counts_its_tokens() {
+    tracked_lambda(Given::Joins).0.accepted();
+    let (tk, g) = tracked_lambda(Given::Doubles);
+    tk.refused_for(g, Why::Marks);
+}
+
+#[test]
+fn a_tracked_function_given_as_an_argument_takes_no_token_from_outside() {
+    let (tk, g) = tracked_lambda(Given::Captures);
+    tk.refused(g, Why::Capture);
 }

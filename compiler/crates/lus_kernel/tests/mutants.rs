@@ -30,6 +30,10 @@ use lus_kernel::value::Env;
 #[path = "refuse/fixture.rs"]
 mod fixture;
 
+#[allow(dead_code)]
+#[path = "refuse/tokens.rs"]
+mod tokens;
+
 // ---- the mutations ------------------------------------------------------------
 
 /// Whether a mutation breaks a rule the kernel checks.
@@ -83,9 +87,19 @@ enum Mutation {
     /// A twin bound to `.Uninit` in place of what it holds. For a copyable
     /// content that is the forget, which the rules allow (`lang.md` 2.10).
     ForgetMany,
+    /// A used binder written `tracked` written `0`: the tokens it owns would
+    /// only be mentioned (`lang.md` 1.2).
+    TrackedToZero,
+    /// A binder written `tracked` with nothing written: it would be held as
+    /// its type says. No mark makes a token `*`, so this is the one way to
+    /// take a token out of the count from the term (`lang.md` 1.2).
+    TrackedToMany,
+    /// A token used again after the call that took it (`lang.md` 1.1). The
+    /// corpus holds no token yet, so the mutant is made by hand.
+    TokenUsedAgain,
 }
 
-const ALL: [Mutation; 22] = [
+const ALL: [Mutation; 25] = [
     Mutation::DropBranch,
     Mutation::OneToZero,
     Mutation::LetToZero,
@@ -108,6 +122,9 @@ const ALL: [Mutation; 22] = [
     Mutation::DropTwinRebind,
     Mutation::TwinToUninit,
     Mutation::ForgetMany,
+    Mutation::TrackedToZero,
+    Mutation::TrackedToMany,
+    Mutation::TokenUsedAgain,
 ];
 
 impl Mutation {
@@ -124,7 +141,10 @@ impl Mutation {
             | Mutation::IndexEquationsForSolved
             | Mutation::WriteUnderLend
             | Mutation::DropTwinRebind
-            | Mutation::TwinToUninit => Class::MustRefuse,
+            | Mutation::TwinToUninit
+            | Mutation::TrackedToZero
+            | Mutation::TrackedToMany
+            | Mutation::TokenUsedAgain => Class::MustRefuse,
             Mutation::SwapArgs
             | Mutation::OtherBranchBody
             | Mutation::OtherCertificate
@@ -162,6 +182,9 @@ impl Mutation {
             Mutation::DropTwinRebind => "a twin not bound again after its operation",
             Mutation::TwinToUninit => "a twin of a linear content bound to `.Uninit`",
             Mutation::ForgetMany => "a twin bound to `.Uninit`",
+            Mutation::TrackedToZero => "a used `tracked` binder at `0`",
+            Mutation::TrackedToMany => "a `tracked` binder at `*`",
+            Mutation::TokenUsedAgain => "an old token used again",
         }
     }
 }
@@ -805,17 +828,25 @@ impl Finder<'_> {
             if let Some(up) = upward(binder.mark_shim()) {
                 self.node(Mutation::MarkUp, path, term, Make::BinderMark(at, up));
             }
+            if binder.mark_shim() == Mark::Tracked {
+                if used(&self.program.store, at) {
+                    let make = Make::BinderMark(at, Mark::Erased);
+                    self.node(Mutation::TrackedToZero, path, term, make);
+                }
+                let make = Make::BinderMark(at, Mark::Many);
+                self.node(Mutation::TrackedToMany, path, term, make);
+            }
         }
     }
 }
 
-/// The next mark up: `0` to `1`, `1` to `*`.
+/// The next mark up: `0` to `1`, `1` to `*`. Nothing is above `*`, and a
+/// binder written `tracked` has mutations of its own.
 fn upward(mark: Mark) -> Option<Mark> {
     match mark {
         Mark::Erased => Some(Mark::One),
         Mark::One => Some(Mark::Many),
-        Mark::Many => None,
-        Mark::Tracked => unreachable!("the kernel does not read `tracked`"),
+        Mark::Many | Mark::Tracked => None,
     }
 }
 
@@ -1434,7 +1465,17 @@ fn with_body(signature: &Signature, global: GlobalId, body: TermId) -> Signature
         if id == global {
             decl.body = Some(body);
         }
-        out.add_global(decl);
+        let added = out.add_global(decl);
+        // What the signature says of the global beside its declaration.
+        if signature.is_ghost(id) {
+            let _ = out.set_ghost(added);
+        }
+        if signature.runs_in_checker(id) {
+            let _ = out.set_runs_in_checker(added);
+        }
+        if signature.is_action(id) {
+            let _ = out.set_action(added);
+        }
     }
     for index in 0..signature.type_con_count() {
         if let Some(decl) = signature.type_con(TypeConId::new(index)) {
@@ -1447,6 +1488,7 @@ fn with_body(signature: &Signature, global: GlobalId, body: TermId) -> Signature
         }
     }
     *out.builtins_mut() = *signature.builtins();
+    out.set_resources_act(signature.resources_act());
     out
 }
 
@@ -1796,4 +1838,93 @@ fn a_write_under_a_live_reader_is_refused() {
             "{refusals:?}"
         ),
     }
+}
+
+// ---- tokens (`lang.md` 1.1, 1.2) --------------------------------------------------
+
+/// The verdicts of the mutants of `global` that change how a binder written
+/// `tracked` is held, in the program of the fixture of the four classes.
+fn tracked_mutants(tk: &tokens::Tk, global: GlobalId) -> Vec<(Mutation, Verdict)> {
+    tk.accepted();
+    let (store, signature) = (&tk.t.b.store, &tk.t.b.signature);
+    let globals: Vec<GlobalId> = (0..signature.global_count()).map(GlobalId::new).collect();
+    let program = Program {
+        store: store.clone(),
+        signature: signature.clone(),
+        info: tk.info(),
+        globals,
+        targets: vec![global],
+        formers: Vec::new(),
+        readers: readers_of(store, signature),
+    };
+    SIGNATURE.with(|slot| *slot.borrow_mut() = Some(program.signature.clone()));
+    let mut store = program.store.clone();
+    let mut out = Vec::new();
+    for mutant in mutants(&program) {
+        if matches!(
+            mutant.mutation,
+            Mutation::TrackedToZero | Mutation::TrackedToMany
+        ) {
+            out.push((mutant.mutation, judge(&program, &mut store, &mutant)));
+        }
+    }
+    out
+}
+
+/// `f = function (xs: tracked List(Heap)) -> Heap { merge(xs, fresh()) }`:
+/// `List` is a `0 type`, so the binder holds the tokens of the list only
+/// while it writes `tracked`. Written `0`, or with nothing written, it only
+/// mentions them, and both mutants are refused.
+#[test]
+fn a_tracked_binder_made_zero_or_copyable_is_refused() {
+    use lus_core::check::Kind;
+    assert_eq!(Mutation::TrackedToZero.class(), Class::MustRefuse);
+    assert_eq!(Mutation::TrackedToMany.class(), Class::MustRefuse);
+    let mut tk = tokens::Tk::new();
+    let heap_ty = tk.t.heap_ty;
+    let heaps = tk.t.list_of(heap_ty);
+    let xs = tk.tracked("xs", heaps);
+    let list = tk.var(0);
+    let spare = tk.call(tk.fresh, &[]);
+    let body = tk.call(tk.merge, &[list, spare]);
+    let f = tk.function("f", &[xs], heap_ty, body, Kind::Runs);
+    tk.action(f);
+    let expected = vec![
+        (Mutation::TrackedToZero, Verdict::Refused),
+        (Mutation::TrackedToMany, Verdict::Refused),
+    ];
+    assert_eq!(tracked_mutants(&tk, f), expected);
+}
+
+/// `f = function (heap: Heap) -> Heap { next: Heap = renew(heap, 0);
+/// join(next, <other>) }`, where the other token is `fresh()`, or `heap`
+/// again after `renew` took it.
+fn token_after_its_call(again: bool) -> (tokens::Tk, GlobalId) {
+    use lus_core::check::Kind;
+    let mut tk = tokens::Tk::new();
+    let heap_ty = tk.t.heap_ty;
+    let heap = tk.plain("heap", heap_ty);
+    // The call under [heap], the rest under [heap, next].
+    let (token, at) = (tk.var(0), tk.lit(0));
+    let renewed = tk.call(tk.t.renew, &[token, at]);
+    let next = tk.var(0);
+    let other = if again {
+        let old = tk.var(1);
+        tk.here(old)
+    } else {
+        tk.call(tk.fresh, &[])
+    };
+    let rest = tk.call(tk.t.join, &[next, other]);
+    let body = tk.binding(Written::None, "next", heap_ty, renewed, rest);
+    let f = tk.function("f", &[heap], heap_ty, body, Kind::Runs);
+    tk.action(f);
+    (tk, f)
+}
+
+#[test]
+fn an_old_token_used_again_is_refused() {
+    assert_eq!(Mutation::TokenUsedAgain.class(), Class::MustRefuse);
+    token_after_its_call(false).0.accepted();
+    let (tk, f) = token_after_its_call(true);
+    tk.refused(f, lus_kernel::Why::Marks);
 }
