@@ -34,7 +34,7 @@ wrong, where, and who found it. It goes when it is fixed.
   parts is certified, that being above zero is a strict fact of the problem
   for each part and each product. "A tree of four steps" is out of date.
   The text to put there is the one the writer of the rational arithmetic
-  gave; it is in this folder as `arith-3.1.md` when it arrives. Found by
+  gave, in `arith-3.1.md` of this folder. Found by
   the writer of the rational arithmetic.
 - **3.6, `Trade`.** It says the depth reaches "its kept part"; 4.9 reads it
   through the `bound` of the `Trade`.
