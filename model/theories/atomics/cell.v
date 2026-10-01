@@ -551,6 +551,11 @@ Section count.
   Definition count_frag γ q : vProp :=
     ⎡own γ (◯ (Some (q, 1%positive) : countUR))⎤.
 
+  Global Instance count_auth_objective γ o : Objective (count_auth γ o).
+  Proof. apply _. Qed.
+  Global Instance count_frag_objective γ q : Objective (count_frag γ q).
+  Proof. apply _. Qed.
+
   Lemma count_new : ⊢@{vPropI Σ} |==> ∃ γ,
     count_auth γ (Some (1%Qp, 1%positive)) ∗ count_frag γ 1.
   Proof.

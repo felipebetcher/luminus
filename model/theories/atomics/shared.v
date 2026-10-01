@@ -30,7 +30,7 @@
 From iris.algebra Require Import auth.
 From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
-From luminus.threads Require Export soundness.
+From luminus.atomics Require Export views.
 From gpfsl.logic Require Import lifting proofmode relacq.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
@@ -67,13 +67,6 @@ Section shared.
 
   Global Instance stake_objective n dq : Objective (stake n dq : vProp).
   Proof. rewrite /stake. apply _. Qed.
-
-  (** A step of the proof is run at a view. *)
-  Lemma at_step (P Q : vProp) V : (P ⊢ |==> Q) → @{V} P ⊢ |==> @{V} Q.
-  Proof.
-    intros HPQ. iIntros "H". iApply view_at_bupd.
-    by iApply (view_at_mono with "H").
-  Qed.
 
   (** ** What the invariant holds *)
 
