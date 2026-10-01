@@ -12,7 +12,9 @@
 //! **When they are read.** A hole is decided at the end of the definition,
 //! after unification has fixed its type (`lang.md` 3.1, "When"), and by then
 //! the scope the `_` stood in is gone. So the scope is read here, where the
-//! `_` is written, and what comes out is kept with the hole.
+//! `_` is written, and what comes out is kept with the hole. A goal that the
+//! checker asks where its statement stands is read here too, and decided at
+//! once.
 //!
 //! **What scope they stand in.** A metavariable is a function of the binders
 //! the hole stood under, so its type is one `Pi` over them and the goal is

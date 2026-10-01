@@ -140,7 +140,10 @@ fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
         }
         Expr::Loop(id) => loops::check_loop(ctx, expr, id, expected),
         Expr::TupleType(binders) => tuple::check_tuple_type(ctx, expr, binders, expected),
-        Expr::Const(inner) => Ok(constant(ctx, expr, inner, Some(expected))?.0),
+        // `const Type` is `Type` (`lang.md` 2.15), and is inferred as it is.
+        Expr::Const(inner) if !matches!(ctx.expr(inner), Expr::Type) => {
+            Ok(constant(ctx, expr, inner, Some(expected))?.0)
+        }
         _ => {
             let (term, found) = infer(ctx, expr)?;
             let origin = ctx.origin_of_expr(expr);
@@ -498,6 +501,12 @@ pub const TUPLE_CLASS: &str =
 fn marked(ctx: &mut Ctx, expr: ExprId, mark: AstMark, inner: ExprId) -> Elab<(TermId, Value)> {
     match (mark, ctx.expr(inner)) {
         (_, Expr::Type) => sort_of_class(ctx, expr, sort_class(mark)),
+        // `c const Type` is `c Type` (`lang.md` 2.15).
+        (_, Expr::Const(under) | Expr::ConstType(under))
+            if matches!(ctx.expr(under), Expr::Type) =>
+        {
+            sort_of_class(ctx, expr, sort_class(mark))
+        }
         (_, Expr::TypeDef(id)) => {
             inductive::infer_type_def_of_class(ctx, expr, id, Some(class_of_mark(mark)))
         }
@@ -571,13 +580,18 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
         // A lend of a cell, and the type of one (`lang.md` 4.6).
         Expr::Ref(inner) => crate::lends::infer_lend(ctx, expr, LendKind::Ref, inner),
         Expr::Mut { inner } => crate::lends::infer_lend(ctx, expr, LendKind::Mut, inner),
+        // `const` before a type is the type of its computed values, and
+        // before any other expression it computes it (`lang.md` 2.15). The
+        // type stands at the head of a binder's type or of a result, which
+        // read it themselves, so here it is `const Type`, which is `Type`,
+        // or it stands inside a larger type.
+        Expr::Const(inner) | Expr::ConstType(inner) if matches!(ctx.expr(inner), Expr::Type) => {
+            infer(ctx, inner)
+        }
         Expr::Const(inner) => constant(ctx, expr, inner, None),
         Expr::RefType(inner) => crate::lends::lend_type(ctx, expr, inner, LendKind::Ref, None),
         Expr::MutType { inner, to } => crate::lends::lend_type(ctx, expr, inner, LendKind::Mut, to),
-        Expr::ConstType(_) => Err(ElabError::not_built_yet(
-            ctx.expr_loc(expr),
-            "`Const` as a type",
-        )),
+        Expr::ConstType(_) => Err(function::plain_prefix_error(ctx, expr, CONST_AT_THE_HEAD)),
         Expr::Deref(base) => match crate::places::read_path(ctx, expr)? {
             Some(found) => Ok(found),
             None => path::infer_deref(ctx, expr, base),
@@ -848,6 +862,9 @@ pub fn global_type(ctx: &mut Ctx, global: GlobalId) -> Elab<Value> {
     ctx.eval_in(&Env::empty(), ty)
 }
 
+/// Why `const T` anywhere but at a head is LUS2018 (`lang.md` 2.15).
+const CONST_AT_THE_HEAD: &str = "`const T` stands at the head of the type of a binder or of a result, never inside a larger type";
+
 /// `const e`: `e` is elaborated as any expression, and the checker runs it
 /// once the holes of the definition are decided (`lang.md` 2.15). An unknown
 /// stands for the value meanwhile, and the value form solves it. The node
@@ -881,6 +898,11 @@ fn constant(
     let made = constant_body(ctx, inner, expected);
     ctx.set_inside_const(was);
     let (term, ty) = made?;
+    // What was computed is a type, so the `const` stands before a type, and
+    // not at a head: a head reads its own (`lang.md` 2.15).
+    if matches!(ctx.force(&ty)?, Value::Sort(..)) {
+        return Err(function::plain_prefix_error(ctx, expr, CONST_AT_THE_HEAD));
+    }
     let origin = ctx.origin_of_expr(expr);
     let (node, value) = ctx.fresh_term_meta(&ty, origin)?;
     let loc = ctx.expr_loc(expr);
@@ -902,7 +924,7 @@ fn constant(
 /// forms only, or a block that is one of these. A hole and a type stand for
 /// erased fields, which a value form drops. A name is left to the
 /// evaluation, which tells a variable from a constant.
-fn written_value_form(ctx: &Ctx, expr: ExprId) -> bool {
+pub(crate) fn written_value_form(ctx: &Ctx, expr: ExprId) -> bool {
     let mut todo = vec![expr];
     while let Some(expr) = todo.pop() {
         match ctx.expr(expr) {

@@ -63,11 +63,19 @@ pub enum Outcome {
 ///
 /// The answer is not trusted here: what calls this puts a certificate through
 /// the checker and a model through `Problem::holds`.
-pub fn search(problem: &Problem, facts: &[u32], differ: &[u32]) -> Result<Outcome, String> {
+///
+/// `budget` is what the caller allows the search, which takes the lesser of
+/// it and its own.
+pub fn search(
+    problem: &Problem,
+    facts: &[u32],
+    differ: &[u32],
+    budget: u64,
+) -> Result<Outcome, String> {
     let mut search = Search {
         problem,
         differ,
-        budget: BUDGET,
+        budget: budget.min(BUDGET),
     };
     let mut start: Vec<Fact> = Vec::with_capacity(facts.len());
     for index in facts {

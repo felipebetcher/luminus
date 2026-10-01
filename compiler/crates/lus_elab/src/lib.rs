@@ -62,7 +62,7 @@ pub use error::{Elab, ElabError, NotCheckedBecause};
 pub use expr::{check, infer};
 pub use files::{DiskFiles, Files, ReadError};
 pub use graph::{RootClash, load, root_clash};
-pub use holes::{Decide, FoundHole, ReportedHole};
+pub use holes::{Asked, Decide, FoundHole, ReportedHole};
 pub use items::collect;
 pub use session::{Because, Bound, Import, Module, ModuleId, ModuleState, Session};
 pub use top::{Elaboration, NotChecked, elaborate};

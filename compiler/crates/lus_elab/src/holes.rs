@@ -29,6 +29,13 @@
 //! elaborator wrote applies it to the locals, so the type at the hole is the
 //! result of the `Pi` at those arguments.
 //!
+//! **When.** A hole of the program is decided at the end of its definition,
+//! once unification has fixed its type. A goal the checker asks of itself
+//! while it elaborates a body is decided where its statement stands, with
+//! the hypotheses in scope there (`lang.md` 3.1, "When"): [`Decide::ask`]
+//! answers a proof, why the goal does not hold, or the unknown it waits for.
+//! Both go through the same reading of the scope and the same procedures.
+//!
 //! What a report shows is that result: the type the `_` was written at, the
 //! locals peeled off and nothing else. A `_` of a function type to a
 //! proposition keeps its own parameters there, since the goal speaks of them.
@@ -56,7 +63,7 @@ use lus_core::term::{Binder, DecidedData, PiClass, SortClass, Term, Written};
 use lus_core::value::{Args, Elim, Env, Head, UnfoldHead, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_decide::closure::{Closure, Node, Reason};
-use lus_decide::omega::{Decision, decide};
+use lus_decide::omega::{Decision, decide_within};
 use lus_decide::proof::{Reasons, Terms, curry, proof};
 use lus_diag::codes::{self, Code};
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -140,8 +147,83 @@ pub struct FoundHole {
     /// What asked for the hole, when the program did not write the `_` itself
     /// (`lang.md` section 8).
     pub asked_by: Option<AskedBy>,
+    /// The hypotheses in scope that were not read, because the proof of each
+    /// still mentions an unknown.
+    pub set_aside: Vec<SetAside>,
     /// Why it was not decided, when it was not.
     pub error: Option<Box<HoleError>>,
+}
+
+/// A hypothesis a goal was decided without: its proof mentions an unknown, so
+/// what it states is not fixed yet.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SetAside {
+    /// How a reader names the hypothesis, as an error lists it.
+    pub hypothesis: String,
+    /// The first unknown its proof mentions.
+    pub unknown: MetaId,
+    /// That unknown as an error writes it, `?2`: numbered from the first
+    /// one of the definition.
+    pub shown: String,
+}
+
+/// What a goal asked where its statement stands answers (`lang.md` 3.1,
+/// "When").
+#[derive(Clone, Debug)]
+pub enum Asked {
+    /// The goal holds. The term is its proof, in the scope the goal was asked
+    /// in: the `decided` term of 3.1 or the chain of 3.2, which a hole of the
+    /// same goal written there is filled with.
+    Proved(TermId),
+    /// The goal is not proved from the hypotheses in scope, and every one of
+    /// them was read. The error is the one a hole reports: LUS3001 with the
+    /// counterexample, or LUS3002 with the two normal forms.
+    Refuted(Box<HoleError>),
+    /// Nothing is settled until an unknown is: the goal is asked again once
+    /// unification has fixed it.
+    Waits(Waits),
+}
+
+/// Why a goal asked where its statement stands waits.
+#[derive(Clone, Debug)]
+pub struct Waits {
+    /// The unknown it waits for.
+    pub unknown: MetaId,
+    /// That unknown as an error writes it, `?2`: numbered from the first
+    /// one of the definition.
+    pub shown: String,
+    /// What mentions that unknown.
+    pub mentioned_by: MentionedBy,
+}
+
+/// What mentions the unknown a goal waits for.
+#[derive(Clone, Debug)]
+pub enum MentionedBy {
+    /// The goal, or the type of a local it stands under. Nothing was
+    /// decided.
+    Goal,
+    /// A hypothesis, which was set aside, and the goal was not proved
+    /// without it.
+    Hypothesis {
+        /// Every hypothesis set aside, in scope order. The first is the one
+        /// whose unknown the goal waits for.
+        set_aside: Vec<SetAside>,
+        /// What the goal answered without them: the error a hole reports,
+        /// with one note for each hypothesis set aside. Its counterexample
+        /// satisfies the hypotheses that were read and no more.
+        without: Box<HoleError>,
+    },
+}
+
+/// What [`Decide::ask`] answers: [`Asked`], with the proof still the closed
+/// value a metavariable of that goal takes.
+pub enum Answer {
+    /// The proof, a function of the binders the goal is closed over.
+    Proved(Value),
+    /// Why the goal does not hold.
+    Refuted(Box<HoleError>),
+    /// The unknown it waits for.
+    Waits(Waits),
 }
 
 /// Why a hole was not decided: everything its error shows but where it points,
@@ -165,6 +247,9 @@ pub struct Decide<'a> {
     found: &'a mut Vec<FoundHole>,
     texts: &'a [String],
     base: u32,
+    /// How much work the search of one goal of 3.1 may do before the goal is
+    /// refused as a limit of the compiler (`lang.md` 3.1, LUS9003).
+    budget: u64,
     /// For each binder of the hole being decided, the text of the fact it
     /// holds when the program cannot name it: how its report writes it.
     by_origin: RefCell<Vec<Option<String>>>,
@@ -206,8 +291,18 @@ impl<'a> Decide<'a> {
             found,
             texts,
             base,
+            budget: lus_decide::omega::BUDGET,
             by_origin: RefCell::new(Vec::new()),
         }
+    }
+
+    /// The same solver with a budget of work of the caller's own, where it
+    /// is less than the one the search allows itself.
+    pub fn within(mut self, budget: Option<u64>) -> Decide<'a> {
+        if let Some(budget) = budget {
+            self.budget = budget;
+        }
+        self
     }
 }
 
@@ -243,24 +338,12 @@ impl HoleSolver for Decide<'_> {
         // The site of the `_` says what was in scope and what a `match` branch
         // refined there. The meta that survived may be an earlier one that a
         // call made for a binder, and then its own binders are the scope.
-        let site = self
-            .sites
-            .iter()
-            .rev()
-            .find(|site| resolves_to_meta(cx, site.meta, meta));
+        let site = self.sites.iter().rev().find(|site| {
+            site.meta
+                .is_some_and(|made| resolves_to_meta(cx, made, meta))
+        });
         let mine = site.filter(|site| same_scope(cx, site, meta, arity));
-        let held = cx.def_count();
-        if let Some(site) = mine {
-            for (level, value) in &site.defs_at {
-                cx.push_def(*level, value.clone());
-            }
-        }
-        let made = self.run(cx, levels, closed, &parts, mine);
-        // What the binders of this hole are written as says nothing of the
-        // next one.
-        self.by_origin.borrow_mut().clear();
-        cx.truncate_defs(held);
-        let (decided, hole) = made?;
+        let (decided, hole) = self.decide(cx, levels, closed, &parts, mine)?;
         let solved = match decided {
             Some(value) => {
                 cx.metas_mut().solve(meta, value)?;
@@ -294,6 +377,92 @@ impl HoleSolver for Decide<'_> {
 }
 
 impl Decide<'_> {
+    /// Decides one goal under what was read where it stands: what the
+    /// branches of a `match` define there is in force while it is decided
+    /// (`lang.md` 2.6). The first answer is the value a metavariable of that
+    /// goal takes when the goal holds, and the second is the hole as a report
+    /// writes it.
+    ///
+    /// It is the one way a goal is decided, whether a hole of the program is
+    /// decided at the end of its definition or a goal is asked where its
+    /// statement stands (`lang.md` 3.1, "When").
+    fn decide(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        closed: TermId,
+        parts: &Parts,
+        site: Option<&HoleSite>,
+    ) -> Result<(Option<Value>, FoundHole), CoreError> {
+        let held = cx.def_count();
+        if let Some(site) = site {
+            for (level, value) in &site.defs_at {
+                cx.push_def(*level, value.clone());
+            }
+        }
+        let made = self.run(cx, levels, closed, parts, site);
+        // What the binders of this hole are written as says nothing of the
+        // next one.
+        self.by_origin.borrow_mut().clear();
+        cx.truncate_defs(held);
+        made
+    }
+
+    /// Decides a goal where its statement stands (`lang.md` 3.1, "When", and
+    /// 4.6): `closed` is the goal over the binders of `site`, and `site` is
+    /// what was read of the scope there. Nothing is written into `found`: the
+    /// answer is the caller's, and no hole of the program.
+    ///
+    /// A goal is decided after unification has fixed it. One that mentions
+    /// an unknown, in itself or in the type of a binder, waits. A hypothesis
+    /// whose proof mentions one is set aside: a proof found without it
+    /// stands, and a goal not proved without it waits too, since the
+    /// counterexample may break what that hypothesis will state.
+    pub fn ask(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        closed: TermId,
+        site: &HoleSite,
+    ) -> Result<Answer, CoreError> {
+        if let Some(unknown) = has_unsolved_meta(cx, closed) {
+            return Ok(Answer::Waits(Waits {
+                unknown,
+                shown: self.unknown(unknown),
+                mentioned_by: MentionedBy::Goal,
+            }));
+        }
+        let Some(parts) = parts_of_goal(cx, closed, site.arity.0)? else {
+            return Err(CoreError::Malformed);
+        };
+        let (decided, hole) = self.decide(cx, levels, closed, &parts, Some(site))?;
+        if let Some(proof) = decided {
+            return Ok(Answer::Proved(proof));
+        }
+        // The type is a goal form, so a goal that was not decided has its
+        // error.
+        let Some(error) = hole.error else {
+            return Err(CoreError::Malformed);
+        };
+        // A limit of the compiler says nothing of the goal, whatever was set
+        // aside (`lang.md` 3.1).
+        let first = match error.code == codes::INTERNAL_ERROR {
+            true => None,
+            false => hole.set_aside.first(),
+        };
+        Ok(match first {
+            Some(first) => Answer::Waits(Waits {
+                unknown: first.unknown,
+                shown: first.shown.clone(),
+                mentioned_by: MentionedBy::Hypothesis {
+                    set_aside: hole.set_aside.clone(),
+                    without: error,
+                },
+            }),
+            None => Answer::Refuted(error),
+        })
+    }
+
     /// Decides the holes of some sites alone, in order, and says whether every
     /// one of them held. It gives the first hole that did not, as a report
     /// would show it, and `None` when all held.
@@ -325,7 +494,7 @@ impl Decide<'_> {
         let mut failed = None;
         let mut made = Ok(());
         for at in sites {
-            let Some(meta) = self.sites.get(*at).map(|site| site.meta) else {
+            let Some(meta) = self.sites.get(*at).and_then(|site| site.meta) else {
                 continue;
             };
             if cx.metas().is_solved(meta) {
@@ -379,6 +548,9 @@ struct Scope {
     arity: Lvl,
     /// Every fact in scope.
     facts: Vec<Fact>,
+    /// The hypotheses that are no fact yet: the proof of each mentions an
+    /// unknown.
+    set_aside: Vec<SetAside>,
     /// One sentence for each limit that was reached while the goal was
     /// decided. A limit is a bound on work and never a wrong answer, but
     /// `lang.md` 3.1 promises a certificate or a counterexample, and a
@@ -440,6 +612,7 @@ impl Decide<'_> {
             goal,
             hypotheses,
             asked_by: None,
+            set_aside: scope.set_aside.clone(),
             error: None,
         };
         let shape = shape_of(cx, &scope.goal, 0)?;
@@ -473,6 +646,12 @@ impl Decide<'_> {
             Ok(value) => Ok((Some(value), hole)),
             Err(mut error) => {
                 error.notes.extend(scope.notes.take());
+                for aside in &scope.set_aside {
+                    error.notes.push(format!(
+                        "the hypothesis `{}` was set aside: it mentions the unknown `{}`",
+                        aside.hypothesis, aside.shown
+                    ));
+                }
                 hole.error = Some(error);
                 Ok((None, hole))
             }
@@ -526,6 +705,7 @@ impl Decide<'_> {
             written,
             arity,
             facts: Vec::new(),
+            set_aside: Vec::new(),
             // What the scope of the `_` could not be read whole is a limit of
             // this hole like any other.
             notes: RefCell::new(site.map(|site| site.limits.clone()).unwrap_or_default()),
@@ -555,7 +735,12 @@ impl Decide<'_> {
                     // so it is written again with every unknown solved, and a
                     // fact whose proof still holds one is not read at all.
                     let term = zonk(cx, arity, hypothesis.term)?;
-                    if has_unsolved_meta(cx, term).is_some() {
+                    if let Some(unknown) = has_unsolved_meta(cx, term) {
+                        scope.set_aside.push(SetAside {
+                            hypothesis: hypothesis.text.clone(),
+                            unknown,
+                            shown: self.unknown(unknown),
+                        });
                         continue;
                     }
                     scope.facts.push(Fact {
@@ -1067,7 +1252,7 @@ impl Decide<'_> {
         } else {
             goal_facts(translated)
         };
-        match decide(&translated.problem, &hint) {
+        match decide_within(&translated.problem, &hint, self.budget) {
             Decision::Proved(certificate) => {
                 // The checker of a certificate is the trusted side, so what is
                 // about to be stored goes through it once more.
@@ -1690,6 +1875,13 @@ impl Decide<'_> {
             None => self.text_of(name),
         };
         print_open_term(cx.store(), cx.signature(), &text, &shown, term, options)
+    }
+
+    /// An unknown as an error writes it: numbered from the first one of the
+    /// definition.
+    fn unknown(&self, meta: MetaId) -> String {
+        let number = meta.index();
+        format!("?{}", number.checked_sub(self.base).unwrap_or(number))
     }
 
     /// The text of a name the run made.
@@ -2714,10 +2906,13 @@ fn same_scope(cx: &Cx, site: &HoleSite, meta: MetaId, arity: u32) -> bool {
     if site.arity != Lvl(arity) {
         return false;
     }
-    if site.meta == meta {
+    let Some(made) = site.meta else {
+        return false;
+    };
+    if made == meta {
         return true;
     }
-    let Ok(Value::Flex(found, spine)) = force(cx, applied_to_its_binders(cx, site.meta)) else {
+    let Ok(Value::Flex(found, spine)) = force(cx, applied_to_its_binders(cx, made)) else {
         return false;
     };
     if found != meta {

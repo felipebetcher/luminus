@@ -266,7 +266,10 @@ pub fn lend_type(
     let origin = ctx.origin_of_expr(expr);
     let level = ctx.fresh_level();
     let sort = Value::Sort(level, SortClass::Any);
-    if kind == LendKind::Mut && matches!(ctx.expr(operand), Expr::ConstType(_)) {
+    let computed = ctx
+        .ast()
+        .and_then(|ast| crate::function::under_const(ast, operand));
+    if kind == LendKind::Mut && computed.is_some() {
         return Err(no_cell(
             ctx,
             expr,
@@ -276,7 +279,7 @@ pub fn lend_type(
     if ctx.cx().signature().builtins().place.is_none() {
         return Err(ElabError::not_built_yet(ctx.expr_loc(expr), NO_PLACE));
     }
-    if let Expr::ConstType(inner) = ctx.expr(operand) {
+    if let Some(inner) = computed {
         let content = crate::expr::check(ctx, inner, &sort)?;
         let place = ctx.cx_mut().store_mut().add_place(Place::Static);
         return Ok((ctx.add(Term::Ref(content, place), origin), sort));
@@ -408,7 +411,7 @@ pub fn type_operands(ctx: &mut Ctx, ty: ExprId) -> Elab<Vec<ExprId>> {
     lend_forms(ast, ty, &mut written);
     let mut found = Vec::new();
     for (lend, operand) in written {
-        if matches!(ctx.expr(operand), Expr::ConstType(_)) {
+        if matches!(ctx.expr(operand), Expr::Const(_) | Expr::ConstType(_)) {
             continue;
         }
         let checkpoint = ctx.checkpoint();

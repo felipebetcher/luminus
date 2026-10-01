@@ -168,7 +168,7 @@ fn a_definition_with_a_constant_result_is_marked_too() {
     );
     assert_eq!(
         owed(&out),
-        one("LUS9001", "a function with a `Const` result")
+        one("LUS9001", "a function with a `const` result")
     );
 }
 
@@ -180,7 +180,7 @@ fn a_call_of_a_function_with_a_constant_result_is_not_built_yet() {
     );
     assert_eq!(
         owed(&out),
-        one("LUS9001", "a function with a `Const` result")
+        one("LUS9001", "a function with a `const` result")
     );
 }
 
@@ -195,17 +195,37 @@ fn a_function_with_a_plain_result_is_called_as_before() {
 
 #[test]
 fn a_constant_of_a_lend_or_away_from_a_binder_is_not_built_yet() {
-    let as_a_type = "`Const` as a type";
+    // The type of a computed value stands at the head of a binder's type or
+    // of a result and nowhere else (`lang.md` 2.15), in both spellings.
     for text in [
         "pub Fixed = Const Nat;\n",
+        "pub Fixed = const Nat;\n",
+        "pub f = function (x: Const Const Nat) -> Nat { .zero };\n",
+        "pub f = function (x: const Const Nat) -> Nat { .zero };\n",
+    ] {
+        assert_eq!(owed(&with_records(text)), one("LUS2018", ""), "{text}");
+    }
+    let of_a_lend = "`const` before the type of a lend";
+    for text in [
         "pub f = function (x: Const Ref Nat) -> Nat { .zero };\n",
         "pub f = function (x: Const Mut Nat) -> Nat { .zero };\n",
-        "pub f = function (x: Const Const Nat) -> Nat { .zero };\n",
-        "pub f = function (x: Nat) -> Nat { y: Const Nat = x; y };\n",
+        "pub f = function (x: const Ref Nat) -> Nat { .zero };\n",
     ] {
         assert_eq!(
             owed(&with_records(text)),
-            one("LUS9001", as_a_type),
+            one("LUS9001", of_a_lend),
+            "{text}"
+        );
+    }
+    let not_computed =
+        "a binding of type `const T` whose value is neither written `const e` nor a value form";
+    for text in [
+        "pub f = function (x: Nat) -> Nat { y: Const Nat = x; y };\n",
+        "pub f = function (x: Nat) -> Nat { y: const Nat = x; y };\n",
+    ] {
+        assert_eq!(
+            owed(&with_records(text)),
+            one("LUS9001", not_computed),
             "{text}"
         );
     }

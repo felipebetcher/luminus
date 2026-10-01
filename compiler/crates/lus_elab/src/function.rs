@@ -529,12 +529,12 @@ fn result_type(
     let result = match (with_twins, written_result) {
         (Some(result), _) => result,
         (None, written_result) => match written_result {
-            // `Const U` at the head of a result says the function runs in the
+            // `const U` at the head of a result says the function runs in the
             // checker; the type of what it gives is `U` (`lang.md` 2.15).
             Some(written) => {
-                let written = match ctx.expr(written) {
-                    Expr::ConstType(inner) => inner,
-                    _ => written,
+                let written = match ctx.ast() {
+                    Some(ast) => under_const(ast, written).unwrap_or(written),
+                    None => written,
                 };
                 check(ctx, written, &Value::Sort(of_result, SortClass::Any))?
             }
@@ -576,7 +576,7 @@ pub fn open_signature(ctx: &mut Ctx, signature: &FunctionSignature) {
 // ---- the prefixes of a binder's type ----------------------------------------
 
 /// What the words at the head of a binder's type say, in the order they
-/// stand: a mark, `Ref` or `Mut`, `Const` (`lang.md` 2.1 and 4.6).
+/// stand: a mark, `Ref` or `Mut`, `const` (`lang.md` 2.1 and 4.6).
 #[derive(Clone, Copy, Debug)]
 pub struct Prefix {
     /// The mark and the expression it heads, when one is written. A mark
@@ -585,7 +585,7 @@ pub struct Prefix {
     pub mark: Option<(AstMark, ExprId)>,
     /// `Ref` or `Mut`, with the expression it heads. True for `Mut`.
     pub lend: Option<(bool, ExprId)>,
-    /// `Const`, which makes the binder a key, with the expression it heads.
+    /// `const`, which makes the binder a key, with the expression it heads.
     pub key: Option<ExprId>,
     /// The type to elaborate.
     pub ty: ExprId,
@@ -610,14 +610,37 @@ pub fn read_prefix(ast: &Ast, ty: ExprId) -> Prefix {
         // A lend is elaborated whole: its prefixes are the lend's.
         Expr::RefType(_) => prefix.lend = Some((false, prefix.ty)),
         Expr::MutType { .. } => prefix.lend = Some((true, prefix.ty)),
-        // `Const T` at the head is a key (`lang.md` 2.15).
-        Expr::ConstType(inner) => {
-            prefix.key = Some(prefix.ty);
-            prefix.ty = inner;
+        _ => {
+            // `const T` at the head is a key, and `const Type` is `Type`,
+            // whose binder is a key without the word (`lang.md` 2.15).
+            if let Some(inner) = under_const(ast, prefix.ty) {
+                if !matches!(ast.expr(inner), Expr::Type) {
+                    prefix.key = Some(prefix.ty);
+                }
+                prefix.ty = inner;
+            }
         }
-        _ => {}
     }
     prefix
+}
+
+/// The type `T` of a written `const T`, and `None` for a type written with
+/// no `const` at its head (`lang.md` 2.15).
+///
+/// It is asked where a type is written, so the `const` there stands before a
+/// type: the type of its computed values, and never a computation. The word
+/// has two spellings while the old one is still read, the prefix `const` and
+/// `Const`, and the two are one type.
+pub fn under_const(ast: &Ast, written: ExprId) -> Option<ExprId> {
+    match *ast.expr(written) {
+        Expr::Const(inner) | Expr::ConstType(inner) => Some(inner),
+        _ => None,
+    }
+}
+
+/// Whether an expression is `const Type`, which is `Type` (`lang.md` 2.15).
+pub fn is_const_of_type(ast: &Ast, expr: ExprId) -> bool {
+    under_const(ast, expr).is_some_and(|inner| matches!(ast.expr(inner), Expr::Type))
 }
 
 /// Whether an expression is written as a cell and not as a type: a path
@@ -635,7 +658,7 @@ pub fn is_place_form(ast: &Ast, expr: ExprId) -> bool {
     false
 }
 
-/// Whether a written type is a function whose result is `Const U`, which
+/// Whether a written type is a function whose result is `const U`, which
 /// runs in the checker at every call (`lang.md` 2.15). A class written before
 /// `function` is looked through.
 pub fn result_is_const(ast: &Ast, written: ExprId) -> bool {
@@ -648,16 +671,17 @@ pub fn result_is_const(ast: &Ast, written: ExprId) -> bool {
     };
     ast.function(id)
         .and_then(|data| data.result)
-        .is_some_and(|result| matches!(ast.expr(result), Expr::ConstType(_)))
+        .is_some_and(|result| under_const(ast, result).is_some())
 }
 
 /// Whether a mark stands on a form whose class it declares: `c Type`,
-/// `c type`, `c function` and `0 (a: T, ...)` (`lang.md` 4.6).
+/// `c type`, `c function` and `0 (a: T, ...)` (`lang.md` 4.6). `c const
+/// Type` is `c Type` (`lang.md` 2.15).
 pub fn is_class_form(ast: &Ast, mark: AstMark, inner: ExprId) -> bool {
     match ast.expr(inner) {
         Expr::Type | Expr::TypeDef(_) | Expr::Function(_) => true,
         Expr::TupleType(_) => mark == AstMark::Zero,
-        _ => false,
+        _ => is_const_of_type(ast, inner),
     }
 }
 
@@ -881,7 +905,7 @@ fn argument_holes(ast: &Ast, expr: ExprId, found: &mut Vec<ExprId>, depth: u32) 
     }
     let next = depth.saturating_add(1);
     match *ast.expr(expr) {
-        Expr::Marked { inner, .. } | Expr::ConstType(inner) => {
+        Expr::Marked { inner, .. } | Expr::Const(inner) | Expr::ConstType(inner) => {
             argument_holes(ast, inner, found, next);
         }
         Expr::Call { args, .. } => {
@@ -991,13 +1015,18 @@ pub fn bare_entry_out_of_place(ctx: &Ctx, expr: ExprId) -> ElabError {
 /// The declared type of a binding, of a block or of the top level, and the
 /// mark written at its head (`lang.md` 1.2): `x: 0 Option(Heap) = e;` is a
 /// ghost, `1` before a type of class `*` counts the value once, and `*` fits
-/// no type of a value. `const`, a lend and a mark inside the type are the
-/// type's own and are elaborated with it.
+/// no type of a value. A lend and a mark inside the type are the type's own
+/// and are elaborated with it.
+///
+/// `const T` at the head is the type of a computed `T` (`lang.md` 2.15): the
+/// binding has the type `T`, and its value is one the checker computes. Here
+/// that is a value written `const e` or a value form as it is written; a
+/// closed term of another shape is not built.
 pub fn binding_type(ctx: &mut Ctx, declared: ExprId) -> Elab<(TermId, Written)> {
     let Some(ast) = ctx.ast() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let prefix = match *ast.expr(declared) {
+    let mut prefix = match *ast.expr(declared) {
         Expr::Marked { mark, inner } if !is_class_form(ast, mark, inner) => Prefix {
             mark: Some((mark, declared)),
             lend: None,
@@ -1011,6 +1040,20 @@ pub fn binding_type(ctx: &mut Ctx, declared: ExprId) -> Elab<(TermId, Written)> 
             ty: declared,
         },
     };
+    if let Some(inner) = under_const(ast, prefix.ty) {
+        let computed = matches!(ast.expr(inner), Expr::Type)
+            || value_of_binding(ast, declared).is_some_and(|value| {
+                matches!(ast.expr(value), Expr::Const(_))
+                    || crate::expr::written_value_form(ctx, value)
+            });
+        if !computed {
+            return Err(ElabError::not_built_yet(
+                ctx.expr_loc(prefix.ty),
+                "a binding of type `const T` whose value is neither written `const e` nor a value form",
+            ));
+        }
+        prefix.ty = inner;
+    }
     before_the_type(ctx, &prefix)?;
     let level = ctx.fresh_level();
     let was = ctx.set_position(Position::Erased);
@@ -1029,6 +1072,36 @@ pub fn binding_type(ctx: &mut Ctx, declared: ExprId) -> Elab<(TermId, Written)> 
     }
 }
 
+/// The value of the binding whose declared type is this expression, when it
+/// has one: the tree keeps no way up from a type to its statement, so the
+/// statements are walked.
+fn value_of_binding(ast: &Ast, declared: ExprId) -> Option<ExprId> {
+    let mut todo: Vec<NodeId> = ast
+        .stmt_list(ast.top)
+        .iter()
+        .map(|stmt| NodeId::Stmt(*stmt))
+        .collect();
+    while let Some(node) = todo.pop() {
+        if let NodeId::Stmt(stmt) = node {
+            match *ast.stmt(stmt) {
+                Stmt::Let {
+                    ty: Some(ty),
+                    value,
+                    ..
+                } if ty == declared => return Some(value),
+                Stmt::Def {
+                    ty: Some(ty),
+                    value,
+                    ..
+                } if ty == declared => return value,
+                _ => {}
+            }
+        }
+        todo.extend(ast.children(node));
+    }
+    None
+}
+
 /// The type a ghost of type `Array(T, n)` has: its content, a
 /// `List(Content(T))` (`lang.md` 2.10). Any other binder keeps its type.
 fn ghost_content(ctx: &mut Ctx, written: Written, ty: &Value) -> Elab<Option<Value>> {
@@ -1044,15 +1117,14 @@ fn before_the_type(ctx: &mut Ctx, prefix: &Prefix) -> Elab<()> {
     let Some(ast) = ctx.ast() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    // A `Const` on a lend is a reader whose address the checker knows, which
+    // A `const` on a lend is a reader whose address the checker knows, which
     // is not built (`lang.md` 2.15).
     if let Some(key) = prefix.key
-        && let Expr::ConstType(_) = ast.expr(key)
         && let Expr::RefType(_) | Expr::MutType { .. } = ast.expr(prefix.ty)
     {
         return Err(ElabError::not_built_yet(
             ctx.expr_loc(key),
-            "`Const` as a type",
+            "`const` before the type of a lend",
         ));
     }
     let Some((mark, at)) = prefix.mark else {
