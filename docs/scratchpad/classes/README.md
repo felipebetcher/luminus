@@ -99,25 +99,37 @@ Measured on the tree of this file, in the old language.
   `.Atomic` and `.Local`, `fork`, the mutex with a compare-and-exchange at
   `.Acquire` and a store at `.Release`, `spawn` and `join` as programs, and
   `soundness_invariants`, one theorem for memory, invariants and threads.
-  What it asks of the language, each to be written into the entries when
-  the model of atomics has stated the externs of `atomic.lus`:
-  - The content of an `.Atomic` invariant is objective (D80 says so). An
-    `Access` is not, so it enters as `At(Access(..), w)`. The `Mutex` of the
-    proposal holds its accesses bare and is refused as written.
-  - An atomic cell is every write it had. The content of the mutex speaks
-    of each write of 0 with no write after it, not of one state.
-  - `lock`, `unlock` and `join` take one fact more: that the thread has
-    seen the cell. It is copied, crosses `spawn`, and is not objective.
-  - A `.Local` invariant takes any content and stays open across any number
-    of instructions. Its masks and those of `.Atomic` are two families, and
-    "never two of one level open together" holds in each.
-  - A move on an `.Atomic` invariant stands before an expression that still
-    has a step, or after its last.
-  - Not proved: `join` freeing its block; a handle used twice refuted as a
-    lemma; `cancel` of a mutex; the "last write is the state" reading.
-  - Not built: `.Sequential`, `Own` over an algebra, prophecies (the
-    machine has none), the codes of `Pending` and `fence`, codes of record
-    types.
+  What it asks of the language is in the next entry.
+- The atomics are proved, in `model/theories/atomics/`: every extern of
+  `atomic.lus`, `invariant.lus` and `threads.lus` as the section "Atomics"
+  of `model/README.md` states it in the language, with the mutex, `Arc`
+  and a counter written against them; 202 statements with no axiom, in
+  about 2.5 minutes. The orders stand as designed: `.Release` publishes,
+  `.Acquire` receives, a read with neither gives a `Pending`, a fence turns
+  it, `.Relaxed` moves what is objective. What changed, and is in D64 to
+  D82 as the next edit of them:
+  - The cell in the content of an invariant is `atomic.Cell(at, id, rule,
+    value, w)`, made by `share` and given back by `unshare`, not an
+    `Access`. It has one erased state only under a rule that gives each
+    value a phase: `.Open` (any thread writes next, by a compare-and-
+    exchange that expects it), `.Held` (the holder of the `Turn` writes
+    next, by a store), `.Final`. A store with no `Turn` is refused.
+  - What a state guards is `At(R(state), view(w))`; a read at `.Acquire`
+    gives the `In` that takes it out.
+  - "The thread has seen the cell" is a token with a part, `Seen(at, id,
+    part)`. Every instruction takes a part and gives it back; the whole
+    one turns the cell back into a cell that is not atomic.
+  - `create` gives the name to the content; `close` and `create` of an
+    `.Atomic` invariant owe `Objective(P)`, a judgment on `P`; a `Stake`
+    and an `Alloc` are objective, an `Access`, a `Frozen`, an `In`, a
+    `Seen` and a `Turn` are not; `unlock` asks the guard, the `Turn`.
+  - The machine lacks: a compare-and-exchange that gives the value found,
+    `fetch_add` as one instruction (it is proved as a loop), an access at
+    `.Sequential` that reads the last write, prophecies, numbers of
+    addresses, bytes and widths. Each needs the machine of gpfsl extended
+    and its base rules proved again.
+  - Not proved: the two cases where one state is not sound, as theorems;
+    the listings of `mutex.lus` and `arc.lus` are read by no checker.
 
 ## Decided, not written yet
 
