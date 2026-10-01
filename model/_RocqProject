@@ -10,3 +10,5 @@ theories/ground.v
 theories/invariants/world.v
 theories/invariants/logic.v
 theories/invariants/props.v
+theories/invariants/machine.v
+theories/invariants/mutex.v
