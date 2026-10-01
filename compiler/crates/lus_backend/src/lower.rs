@@ -26,8 +26,8 @@ pub mod types;
 
 /// Lowers the program that `main` stands at the root of, for `target`.
 ///
-/// It checks that `main` is `function (host: Ref Host)`, with no value,
-/// lowers every closed instance that a runtime position reaches from it once, and
+/// It checks that `main` has the type the library in use gives it
+/// (`lang.md` 4.2), lowers every closed instance that a runtime position reaches from it once, and
 /// gives every error it finds rather than stop at the first: one for each
 /// instance that cannot be lowered. `names` gives the text of a name and
 /// `global_name` the qualified name of a global, `module.name`; conversion
@@ -191,7 +191,8 @@ pub enum LowerError {
         /// The C types the call gives it.
         second: (Vec<CType>, Option<CType>),
     },
-    /// LUS6005: `main` is not `function (host: Ref Host)`, with no value.
+    /// LUS6005: `main` has another type than the library in use gives it
+    /// (`lang.md` 4.2).
     WrongMain {
         /// Where `main` is defined.
         origin: Origin,
@@ -199,6 +200,8 @@ pub enum LowerError {
         found: TermId,
         /// The type it has, in the surface syntax.
         found_text: String,
+        /// The type it should have, in the surface syntax.
+        expected: &'static str,
     },
     /// LUS6008: an instance erases a binder that the generic body reads or
     /// matches on, since the type argument it depends on is of class `0`
@@ -387,6 +390,7 @@ mod tests {
             origin: Origin(1),
             found: term,
             found_text: String::new(),
+            expected: instance::MAIN_TYPE,
         };
         let internal = LowerError::Internal {
             origin: Origin::CHECKER,

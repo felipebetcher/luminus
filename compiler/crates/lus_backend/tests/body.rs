@@ -3130,3 +3130,57 @@ fn a_field_of_a_branch_indexed_where_the_index_runs_gets_a_slot() {
         assert_eq!(call_root(&program, "hand_dpick", &[0, 4, 9, 5]), vec![4]);
     });
 }
+
+// ---- `main` where the library lends ---------------------------------------------
+
+#[test]
+fn a_main_that_takes_a_reader_of_the_host_still_lowers() {
+    // main = function (host: Ref Host) { }: where the library declares no
+    // `Ref`, the `Host` is lent, over a cell a hidden erased binder names.
+    with_big_stack(|| {
+        let mut mem = Mem::new();
+        let one = mem.m.b.sort_of(SortClass::One);
+        let host = mem.m.b.declare("Host", one);
+        mem.m.b.signature.builtins_mut().host = Some(host);
+        assert!(mem.m.b.signature.builtins().ref_type.is_none());
+        let binders = |mem: &mut Mem| {
+            let place = mem.m.place_ty;
+            let cell = mem.m.b.written(Written::Ghost, "c", place);
+            let (held, over) = (mem.m.b.global(host), mem.m.b.abstract_place(0));
+            let reader = mem.m.b.ref_ty(held, over);
+            let host = mem.m.b.written(Written::None, "host", reader);
+            vec![cell, host]
+        };
+        let own = binders(&mut mem);
+        let unit = mem.unit();
+        let ty = mem.m.b.pi(&own, unit);
+        let own = binders(&mut mem);
+        let done = mem.m.b.ctor(mem.unit_ctor());
+        let lam = mem.m.b.lam(&own, done);
+        let main = mem.define("main", ty, lam);
+
+        let mut levels = mem.m.b.level_graph();
+        let mut cx = mem.m.b.take_cx();
+        let b = &mem.m.b;
+        let names = |name: Name| b.text(name);
+        let program = lowered(lower(
+            &mut cx,
+            &mut levels,
+            &CheckInfo::default(),
+            &names,
+            &|_| "hand.main".to_string(),
+            main,
+            Target::Arm64Apple,
+        ));
+        let main = function(&program, "hand_dmain");
+        assert_eq!(
+            program.main,
+            Some(FuncId::new(function_index(&program, "hand_dmain")))
+        );
+        assert!(param_types(main).is_empty());
+        assert!(main.results.is_empty());
+        let outcome = run(&program, Target::Arm64Apple, Steps::DEFAULT)
+            .unwrap_or_else(|error| panic!("the interpreter stopped: {error}"));
+        assert_eq!(outcome.exit, 0);
+    });
+}

@@ -12,9 +12,10 @@
 //! is counted by the checker, which has to accept it, then lowered and run
 //! by the interpreter of the runtime IR.
 //!
-//! The last section puts constants in read-only static data (`lang.md`
-//! 2.15). Each of its programs is built by `clang` and run at `-O0` and at
-//! `-O2`.
+//! The last sections lower a whole program from its `main`, which takes the
+//! `Host` and gives it back (`lang.md` 4.2), and put constants in read-only
+//! static data (`lang.md` 2.15). One program of each kind is built by
+//! `clang` and run at `-O0` and at `-O2`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -41,7 +42,9 @@ use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::term::Written;
-use lus_core::term::{Binder, CELL_ACCESS, CELL_AT, CELL_FRAME, PiClass, SortClass, Unfold};
+use lus_core::term::{
+    Binder, CELL_ACCESS, CELL_AT, CELL_FRAME, FixKind, PiClass, SortClass, Unfold,
+};
 use lus_core::testing::{Arm, Cells};
 use lus_core::value::Value;
 use lus_testkit::with_big_stack;
@@ -164,8 +167,17 @@ struct World {
     /// `extern discard: tracked function (T: Type, at: Ref(T), content:
     /// Content(T), part: Part, access: Access(at, content, part)) -> Unit`.
     discard: GlobalId,
+    /// `Dec = type { Yes, No }`, what a comparison gives. The proofs its
+    /// constructors hold in `prelude.lus` are erased, and left out here.
+    dec: TypeConId,
+    yes: CtorId,
+    no: CtorId,
+    /// `lt_u64` of `machine.lus`: `function (a: u64, b: u64) -> Dec`.
+    lt: GlobalId,
     /// `add_u64` of `machine.lus`: `function (a: u64, b: u64, fits) -> u64`.
     add: GlobalId,
+    /// `succ_u64` of `machine.lus`: `function (x: u64, fits) -> u64`.
+    succ: GlobalId,
     /// The qualified name of each definition a test writes.
     defined: BTreeMap<GlobalId, String>,
 }
@@ -642,16 +654,30 @@ impl World {
         let ty = c.b.pi_of(&sig.binders, unit_ty, PiClass::Tracked);
         let discard = c.b.declare("discard", ty);
 
+        let dec = c.b.declare_type_of("Dec", &[], &[], Some(Class::Many));
+        let yes = c.b.declare_ctor(dec, "Yes", &[], &[]);
+        let no = c.b.declare_ctor(dec, "No", &[], &[]);
+        let dec_ty = c.b.type_con(dec);
+        let a = c.b.written(Written::None, "a", u64_ty);
+        let b = c.b.written(Written::None, "b", u64_ty);
+        let ty = c.b.pi(&[a, b], dec_ty);
+        let lt = c.b.declare("lt_u64", ty);
         let a = c.b.written(Written::None, "a", u64_ty);
         let b = c.b.written(Written::None, "b", u64_ty);
         let fits = c.b.written(Written::Ghost, "fits", unit_ty);
         let ty = c.b.pi(&[a, b, fits], u64_ty);
         let add = c.b.declare("add_u64", ty);
+        let x = c.b.written(Written::None, "x", u64_ty);
+        let fits = c.b.written(Written::Ghost, "fits", unit_ty);
+        let ty = c.b.pi(&[x, fits], u64_ty);
+        let succ = c.b.declare("succ_u64", ty);
 
         let builtins = c.b.signature.builtins_mut();
         // With no `Eq` known to the checker a branch of a `match` states no
         // hypothesis (`lang.md` 2.6), so a test writes its branches bare.
         builtins.eq = None;
+        builtins.host = Some(host);
+        builtins.lt_u64 = Some(lt);
         builtins.add_u64 = Some(add);
         builtins.nat_of_u64 = Some(nat_of);
         builtins.write_at = Some(write_at);
@@ -693,7 +719,12 @@ impl World {
             recast,
             puts,
             discard,
+            dec,
+            yes,
+            no,
+            lt,
             add,
+            succ,
             defined: BTreeMap::new(),
         }
     }
@@ -919,6 +950,18 @@ impl World {
     fn lower(self, roots: &[GlobalId]) -> Program {
         let entries = Entries {
             roots,
+            ..Entries::default()
+        };
+        match self.lowered(entries) {
+            Ok((program, _)) => program,
+            Err(errors) => panic!("the lowering refused: {errors:?}"),
+        }
+    }
+
+    /// The same, from `main`: the program it stands at the root of.
+    fn lower_main(self, main: GlobalId) -> Program {
+        let entries = Entries {
+            main: Some(main),
             ..Entries::default()
         };
         match self.lowered(entries) {
@@ -3063,5 +3106,554 @@ fn a_constant_is_in_static_data_once_and_a_function_is_no_constant() {
         };
         let codes: Vec<u16> = errors.iter().map(LowerError::code).collect();
         assert_eq!(codes, vec![9003], "{errors:?}");
+    });
+}
+
+// ---- a whole program, from `main` -------------------------------------------------------
+
+impl World {
+    /// `(host: Host)`, what `main` gives back, and the tuple of it.
+    fn host_back(&mut self, host: TermId) -> (TermId, TermId) {
+        let host_ty = self.host_ty;
+        self.tuple_of(&[("host", host_ty)], &[host])
+    }
+
+    /// `said = puts(text = "..")` where `body` has got to, with the token of
+    /// the literal thawed for it and given up after. The `Host` it takes is
+    /// the one in scope under the name `host`, and the one it gives back is
+    /// `said.0`.
+    fn say(&mut self, body: &mut Body, host: &str, text: &str) {
+        let str_ty = self.c.str_ty;
+        let (literal, bytes, fact) = (
+            self.c.b.str_lit(text),
+            self.c.b.str_bytes(text),
+            self.c.b.str_frozen(text),
+        );
+        let held = self.c.init_of(str_ty, bytes);
+        let goal = self.c.call(self.c.splits, &[str_ty]);
+        let splits = self.c.b.decided(goal);
+        let thawed = self
+            .c
+            .call(self.c.thaw, &[str_ty, literal, held, splits, fact]);
+        self.bind(body, "thawed", thawed);
+        let args = [
+            self.v(body, host),
+            literal,
+            bytes,
+            self.field(body, "thawed", 0),
+            self.field(body, "thawed", 1),
+        ];
+        let said = self.c.call(self.puts, &args);
+        self.bind(body, "said", said);
+        let args = [
+            str_ty,
+            literal,
+            held,
+            self.field(body, "thawed", 0),
+            self.field(body, "said", 1),
+        ];
+        let spare = self.c.call(self.discard, &args);
+        self.bind(body, "spare", spare);
+    }
+}
+
+#[test]
+fn main_takes_the_host_prints_a_literal_and_ends_with_status_zero() {
+    with_big_stack(|| {
+        let mut w = World::new();
+        let host_ty = w.host_ty;
+        // main = function (host: Host) -> (host) { puts(text = "hello"); }
+        let mut body = Body::default();
+        w.param(&mut body, Written::None, "host", host_ty);
+        w.say(&mut body, "host", "hello");
+        let host = w.field(&body, "said", 0);
+        let (result, value) = w.host_back(host);
+        let main = w.define("main", body, result, value);
+
+        let program = w.lower_main(main);
+        // The `Host` is a token: `main` takes nothing and gives nothing.
+        let found = function(&program, "main");
+        assert_eq!(program.main, Some(function_id(&program, "main")));
+        assert!(found.blocks[0].params.is_empty());
+        assert!(found.results.is_empty());
+        assert_eq!(found.blocks[0].end, End::Return(vec![]));
+        assert_eq!(ran_whole(&program, "main_puts"), "hello\nexit 0\n");
+    });
+}
+
+#[test]
+fn main_calls_exit_with_a_status() {
+    with_big_stack(|| {
+        let mut w = World::new();
+        let host_ty = w.host_ty;
+        // main = function (host: Host) -> (host) { puts(text = "bye"); exit(status = 3) }
+        let mut body = Body::default();
+        w.param(&mut body, Written::None, "host", host_ty);
+        w.say(&mut body, "host", "bye");
+        let (host, status) = (w.field(&body, "said", 0), w.c.b.u64_lit(3));
+        let value = w.c.call(w.exit, &[host, status]);
+        let (result, _) = w.host_back(host);
+        let main = w.define("main", body, result, value);
+
+        let program = w.lower_main(main);
+        let found = function(&program, "main");
+        assert!(found.blocks[0].params.is_empty());
+        assert_eq!(found.blocks[0].end, End::Unreachable);
+        assert_eq!(ran_whole(&program, "main_exit"), "bye\nexit 3\n");
+    });
+}
+
+#[test]
+fn a_main_of_another_type_is_refused_with_the_type_it_should_have() {
+    with_big_stack(|| {
+        // main = function (host: Host, status: u64) -> (host) { exit(status) }
+        let mut w = World::new();
+        let (host_ty, u64_ty) = (w.host_ty, w.c.u64_ty);
+        let mut body = Body::default();
+        w.param(&mut body, Written::None, "host", host_ty);
+        w.param(&mut body, Written::None, "status", u64_ty);
+        let (host, status) = (w.v(&body, "host"), w.v(&body, "status"));
+        let value = w.c.call(w.exit, &[host, status]);
+        let (result, _) = w.host_back(host);
+        let main = w.define("main", body, result, value);
+        let entries = Entries {
+            main: Some(main),
+            ..Entries::default()
+        };
+        let Err(errors) = w.lowered(entries) else {
+            panic!("the lowering gave a program");
+        };
+        let [LowerError::WrongMain { expected, .. }] = errors.as_slice() else {
+            panic!("{errors:?}");
+        };
+        assert_eq!(*expected, "function (host: Host) -> (host)");
+        assert_eq!(errors[0].code(), 6005);
+
+        // main = function (x: u64) -> u64 { x }: no `Host` at all.
+        let mut w = World::new();
+        let u64_ty = w.c.u64_ty;
+        let mut body = Body::default();
+        w.param(&mut body, Written::None, "x", u64_ty);
+        let value = w.v(&body, "x");
+        let main = w.define("main", body, u64_ty, value);
+        let entries = Entries {
+            main: Some(main),
+            ..Entries::default()
+        };
+        let Err(errors) = w.lowered(entries) else {
+            panic!("the lowering gave a program");
+        };
+        let codes: Vec<u16> = errors.iter().map(LowerError::code).collect();
+        assert_eq!(codes, vec![6005], "{errors:?}");
+
+        // main = function (host: Host) -> Unit { discard }: the `Host` is not
+        // given back.
+        let mut w = World::new();
+        let (host_ty, unit_ty) = (w.host_ty, w.c.unit_ty);
+        let mut body = Body::default();
+        w.param(&mut body, Written::None, "host", host_ty);
+        let value = w.fact();
+        let main = w.define("main", body, unit_ty, value);
+        let entries = Entries {
+            main: Some(main),
+            ..Entries::default()
+        };
+        // The checker would refuse the token left at the `}`; the type alone
+        // is what the lowering reads.
+        let lowered = {
+            let mut levels = w.c.b.level_graph();
+            let mut cx = w.c.b.take_cx();
+            let info = CheckInfo::default();
+            lower_entries(
+                &mut cx,
+                &mut levels,
+                &info,
+                &|_| String::new(),
+                &|_| "hand.main".to_string(),
+                entries,
+                target(),
+            )
+        };
+        let Err(errors) = lowered else {
+            panic!("the lowering gave a program");
+        };
+        let codes: Vec<u16> = errors.iter().map(LowerError::code).collect();
+        assert_eq!(codes, vec![6005], "{errors:?}");
+    });
+}
+
+// ---- an array in the frame whose length runs ----------------------------------------------
+
+/// The states of a loop and what it gives, written where `outer` has got
+/// to: the types of the states stand under the states before them, and the
+/// fields of the result under every state.
+fn loop_sig(w: &mut World, outer: &Names, write: &dyn Fn(&mut World, &mut Sig)) -> Sig {
+    let mut sig = Sig {
+        names: outer.clone(),
+        binders: Vec::new(),
+    };
+    write(w, &mut sig);
+    sig
+}
+
+impl World {
+    /// `Array(u64, nat(count))` and `nat(count)` where `names` has got to,
+    /// for a count that runs.
+    fn words_of(&mut self, names: &Names, count: &str) -> (TermId, TermId) {
+        let count = names.var(&mut self.c, count);
+        let len = self.c.call(self.nat, &[count]);
+        (self.c.b.array(self.c.u64_ty, len), len)
+    }
+
+    /// `Access(Array(u64, nat(count)), block.0, .Uninit, 1)` where `names`
+    /// has got to: the whole access to the block `alloca` gave.
+    fn block_access(&mut self, names: &Names, count: &str, block: &str) -> TermId {
+        let (array, _) = self.words_of(names, count);
+        let block = names.var(&mut self.c, block);
+        let (at, empty, one) = (
+            self.c.b.proj(block, 0, "_"),
+            self.c.uninit_of(array),
+            self.c.b.whole(),
+        );
+        self.c.access_of(array, at, empty, one)
+    }
+
+    /// The body of a loop as a block reads: the names of `outer`, then the
+    /// states of the loop, then the loop itself, whose type is the function
+    /// type of its states.
+    fn loop_body(
+        &mut self,
+        outer: &Body,
+        name: &str,
+        states: usize,
+        write: &dyn Fn(&mut World, &mut Sig),
+    ) -> Body {
+        let sig = loop_sig(self, &outer.names, write);
+        let mut inner = Body {
+            lets: Vec::new(),
+            params: Vec::new(),
+            ..outer.clone()
+        };
+        for (binder, state) in sig
+            .binders
+            .iter()
+            .zip(&sig.names.0[outer.names.0.len()..])
+            .take(states)
+        {
+            inner.names.push(state);
+            inner.types.push(binder.ty);
+        }
+        // The type of the loop, written again under its own states.
+        let again = loop_sig(self, &inner.names, write);
+        let own = again.function(&mut self.c, states, PiClass::Computed);
+        inner.names.push(name);
+        inner.types.push(own);
+        inner
+    }
+
+    /// `loop name(states = starts) -> result { body }` where `outer` has got
+    /// to, bounded: the term of the loop applied to the first value of each
+    /// state.
+    #[allow(clippy::too_many_arguments)]
+    fn loop_of(
+        &mut self,
+        outer: &Body,
+        name: &str,
+        states: usize,
+        write: &dyn Fn(&mut World, &mut Sig),
+        body: TermId,
+        starts: &[TermId],
+    ) -> TermId {
+        let sig = loop_sig(self, &outer.names, write);
+        let (taken, given) = sig.binders.split_at(states);
+        let result = self.c.b.tuple_ty(given);
+        let fix = self.c.b.fix_of_kind(
+            name,
+            FixKind::Loop,
+            taken,
+            result,
+            body,
+            Unfold::Transparent,
+        );
+        self.c.b.app(fix, starts)
+    }
+
+    /// `test = lt_u64(i, count);` where `body` has got to: a `match` looks
+    /// at a name.
+    fn test_below(&mut self, body: &mut Body, i: &str, count: &str) {
+        let (i, count) = (self.v(body, i), self.v(body, count));
+        let test = self.c.call(self.lt, &[i, count]);
+        self.bind(body, "test", test);
+    }
+
+    /// `match test { .Yes { yes } .No { no } }` of the type `result`, with
+    /// the statements of `body` around it.
+    fn below(&mut self, body: &Body, result: TermId, yes: TermId, no: TermId) -> TermId {
+        let test = self.v(body, "test");
+        let arms = [
+            Arm {
+                ctor: Some(self.yes),
+                names: &[],
+                body: yes,
+            },
+            Arm {
+                ctor: Some(self.no),
+                names: &[],
+                body: no,
+            },
+        ];
+        let dec = self.dec;
+        let found = self
+            .c
+            .b
+            .match_full(test, Some(dec), "test", result, &arms, None);
+        self.close(body, found)
+    }
+}
+
+/// `tally = function (count: u64) -> u64`: a block of `count` words in
+/// the frame, the cell `i` filled with `i + 1` through the address of the
+/// block by one loop, and the cells summed by another.
+fn tally(w: &mut World) -> GlobalId {
+    let u64_ty = w.c.u64_ty;
+    let mut body = Body::default();
+    w.param(&mut body, Written::None, "count", u64_ty);
+    let count = w.v(&body, "count");
+    let made = w.c.call(w.alloca, &[u64_ty, count]);
+    w.bind(&mut body, "block", made);
+
+    // loop fill(i: u64 = 0, access = block.access) -> (access) {
+    //     match lt_u64(i, count) {
+    //         .Yes { wrote = set_at(at = block.at, i, value = succ_u64(i)); fill(succ_u64(i), wrote.access) }
+    //         .No { (access) }
+    //     }
+    // }
+    let fill_sig = |w: &mut World, sig: &mut Sig| {
+        let u64_ty = w.c.u64_ty;
+        sig.bind(&mut w.c, Written::None, "i", u64_ty);
+        let access = w.block_access(&sig.names, "count", "block");
+        sig.bind(&mut w.c, Written::None, "access", access);
+        let access = w.block_access(&sig.names, "count", "block");
+        sig.bind(&mut w.c, Written::None, "access", access);
+    };
+    let mut inner = w.loop_body(&body, "fill", 2, &fill_sig);
+    w.test_below(&mut inner, "i", "count");
+    let access_ty = w.block_access(&inner.names, "count", "block");
+    let (result, done) = {
+        let access = w.v(&inner, "access");
+        w.tuple_of(&[("access", access_ty)], &[access])
+    };
+    let again = {
+        let mut turn = w.branch(&inner, &[]);
+        let (array, len) = w.words_of(&turn.names, "count");
+        let next = {
+            let (i, fits) = (w.v(&turn, "i"), w.fact());
+            w.c.call(w.succ, &[i, fits])
+        };
+        let args = [
+            u64_ty,
+            len,
+            w.field(&turn, "block", 0),
+            w.c.uninit_of(array),
+            w.v(&turn, "i"),
+            w.fact(),
+            w.v(&turn, "access"),
+            next,
+        ];
+        let wrote = w.c.call(w.set_at, &args);
+        w.bind(&mut turn, "wrote", wrote);
+        let next = {
+            let (i, fits) = (w.v(&turn, "i"), w.fact());
+            w.c.call(w.succ, &[i, fits])
+        };
+        let (fill, access) = (w.v(&turn, "fill"), w.field(&turn, "wrote", 0));
+        let call = w.c.b.app(fill, &[next, access]);
+        w.close(&turn, call)
+    };
+    let turn = w.below(&inner, result, again, done);
+    let (zero, access) = (w.c.b.u64_lit(0), w.field(&body, "block", 1));
+    let filled = w.loop_of(&body, "fill", 2, &fill_sig, turn, &[zero, access]);
+    w.bind(&mut body, "filled", filled);
+
+    // loop sum(i: u64 = 0, total: u64 = 0, access = filled.access) -> (total, access) {
+    //     match lt_u64(i, count) {
+    //         .Yes { got = read_at(at = block.at, i); sum(succ_u64(i), add_u64(total, got.got), got.access) }
+    //         .No { (total, access) }
+    //     }
+    // }
+    let sum_sig = |w: &mut World, sig: &mut Sig| {
+        let u64_ty = w.c.u64_ty;
+        sig.bind(&mut w.c, Written::None, "i", u64_ty);
+        sig.bind(&mut w.c, Written::None, "total", u64_ty);
+        let access = w.block_access(&sig.names, "count", "block");
+        sig.bind(&mut w.c, Written::None, "access", access);
+        sig.bind(&mut w.c, Written::None, "total", u64_ty);
+        let access = w.block_access(&sig.names, "count", "block");
+        sig.bind(&mut w.c, Written::None, "access", access);
+    };
+    let mut inner = w.loop_body(&body, "sum", 3, &sum_sig);
+    w.test_below(&mut inner, "i", "count");
+    let (result, done) = {
+        let (total, access) = (w.v(&inner, "total"), w.v(&inner, "access"));
+        // The type of the second field stands under the first.
+        let mut under = inner.names.clone();
+        under.push("total");
+        let access_ty = w.block_access(&under, "count", "block");
+        w.tuple_of(
+            &[("total", u64_ty), ("access", access_ty)],
+            &[total, access],
+        )
+    };
+    let again = {
+        let mut turn = w.branch(&inner, &[]);
+        let (array, len) = w.words_of(&turn.names, "count");
+        let args = [
+            u64_ty,
+            len,
+            w.field(&turn, "block", 0),
+            w.c.uninit_of(array),
+            w.c.b.whole(),
+            w.v(&turn, "i"),
+            w.fact(),
+            w.fact(),
+            w.v(&turn, "access"),
+        ];
+        let got = w.c.call(w.read_at, &args);
+        w.bind(&mut turn, "got", got);
+        let next = {
+            let (i, fits) = (w.v(&turn, "i"), w.fact());
+            w.c.call(w.succ, &[i, fits])
+        };
+        let more = {
+            let (total, got, fits) = (w.v(&turn, "total"), w.field(&turn, "got", 0), w.fact());
+            w.c.call(w.add, &[total, got, fits])
+        };
+        let (sum, access) = (w.v(&turn, "sum"), w.field(&turn, "got", 1));
+        let call = w.c.b.app(sum, &[next, more, access]);
+        w.close(&turn, call)
+    };
+    let turn = w.below(&inner, result, again, done);
+    let (zero, none, access) = (
+        w.c.b.u64_lit(0),
+        w.c.b.u64_lit(0),
+        w.field(&body, "filled", 0),
+    );
+    let summed = w.loop_of(&body, "sum", 3, &sum_sig, turn, &[zero, none, access]);
+    w.bind(&mut body, "summed", summed);
+
+    // The cells end with the block: their access is given up.
+    let (array, _) = w.words_of(&body.names, "count");
+    let args = [
+        array,
+        w.field(&body, "block", 0),
+        w.c.uninit_of(array),
+        w.c.b.whole(),
+        w.field(&body, "summed", 1),
+    ];
+    let spare = w.c.call(w.discard, &args);
+    w.bind(&mut body, "spare", spare);
+    let value = w.field(&body, "summed", 0);
+    w.define("tally", body, u64_ty, value)
+}
+
+#[test]
+fn a_block_in_the_frame_is_filled_through_its_address_in_a_loop_and_summed() {
+    with_big_stack(|| {
+        let mut w = World::new();
+        let host_ty = w.host_ty;
+        let tally = tally(&mut w);
+        // main = function (host: Host) -> (host) { exit(status = tally(count = 5)) }
+        let mut body = Body::default();
+        w.param(&mut body, Written::None, "host", host_ty);
+        let five = w.c.b.u64_lit(5);
+        let total = w.c.call(tally, &[five]);
+        w.bind(&mut body, "total", total);
+        let (host, status) = (w.v(&body, "host"), w.v(&body, "total"));
+        let value = w.c.call(w.exit, &[host, status]);
+        let (result, _) = w.host_back(host);
+        let main = w.define("main", body, result, value);
+
+        let program = w.lower_main(main);
+        let found = function(&program, "tally");
+        let ops = ops_of(found);
+        // One block of the frame, whose length is the parameter.
+        let stack = |op: &Op| matches!(op, Op::Alloca { of, .. } if *of == Lay::Leaf(Ty::I64));
+        assert_eq!(count(found, stack), 1, "{ops:?}");
+        assert!(
+            matches!(found.blocks[0].insts[0].op, Op::Alloca { .. }),
+            "{ops:?}"
+        );
+        // A loop is a block and a jump: one store in the first, one load in
+        // the second, each at the address of the block and an index.
+        assert_eq!(count(found, is_store), 1, "{ops:?}");
+        assert_eq!(count(found, is_load), 1, "{ops:?}");
+        assert!(
+            ops.iter().all(|op| !matches!(op, Op::Call { .. })),
+            "{ops:?}"
+        );
+        assert_eq!(ran(&program, "tally", &[5]).0, words(&[15]));
+        assert_eq!(ran(&program, "tally", &[0]).0, words(&[0]));
+        assert_eq!(ran(&program, "tally", &[100]).0, words(&[5050]));
+        assert_eq!(ran_whole(&program, "alloca_sum"), "exit 15\n");
+    });
+}
+
+#[test]
+fn the_address_of_a_block_in_the_frame_is_returned_and_not_used() {
+    with_big_stack(|| {
+        let mut w = World::new();
+        let (host_ty, u64_ty) = (w.host_ty, w.c.u64_ty);
+        // given = function (count: u64) -> Ref(Array(u64, nat(count))): the
+        // address of a block of its own frame, whose cells ended with it.
+        let mut body = Body::default();
+        w.param(&mut body, Written::None, "count", u64_ty);
+        let count = w.v(&body, "count");
+        let made = w.c.call(w.alloca, &[u64_ty, count]);
+        w.bind(&mut body, "block", made);
+        let (array, _) = w.words_of(&body.names, "count");
+        let args = [
+            array,
+            w.field(&body, "block", 0),
+            w.c.uninit_of(array),
+            w.c.b.whole(),
+            w.field(&body, "block", 1),
+        ];
+        let spare = w.c.call(w.discard, &args);
+        w.bind(&mut body, "spare", spare);
+        let value = w.field(&body, "block", 0);
+        // The type of the result stands under the parameter alone.
+        let result = {
+            let mut under = Names::default();
+            under.push("count");
+            let (array, _) = w.words_of(&under, "count");
+            w.c.ref_of(array)
+        };
+        let given = w.define("given", body, result, value);
+
+        // main = function (host: Host) -> (host) { kept = given(count = 4); exit(status = 9) }
+        let mut body = Body::default();
+        w.param(&mut body, Written::None, "host", host_ty);
+        let four = w.c.b.u64_lit(4);
+        let kept = w.c.call(given, &[four]);
+        w.bind(&mut body, "kept", kept);
+        let (host, status) = (w.v(&body, "host"), w.c.b.u64_lit(9));
+        let value = w.c.call(w.exit, &[host, status]);
+        let (result, _) = w.host_back(host);
+        let main = w.define("main", body, result, value);
+
+        let program = w.lower_main(main);
+        let found = function(&program, "given");
+        assert_eq!(found.results, vec![Ty::Ptr]);
+        // What it returns is the address the `alloca` gave.
+        let [inst] = found.blocks[0].insts.as_slice() else {
+            panic!("{:?}", ops_of(found));
+        };
+        assert!(matches!(inst.op, Op::Alloca { .. }), "{:?}", inst.op);
+        assert_eq!(found.blocks[0].end, End::Return(inst.results.clone()));
+        assert!(matches!(
+            ran(&program, "given", &[4]).0.as_slice(),
+            [RunValue::Ptr(_)]
+        ));
+        assert_eq!(ran_whole(&program, "alloca_returned"), "exit 9\n");
     });
 }
