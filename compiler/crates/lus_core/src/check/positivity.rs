@@ -459,6 +459,12 @@ impl Run<'_> {
                 {
                     return Ok(Some(hit));
                 }
+                // A built-in form of memory holds its parts.
+                if let Head::Form(form) = &head
+                    && let Some(hit) = self.occurs_in_all(&form.values(), at)?
+                {
+                    return Ok(Some(hit));
+                }
                 self.occurs_in_spine(&spine, at)
             }
             Value::Flex(_, spine) => self.occurs_in_spine(&spine, at),

@@ -1968,6 +1968,7 @@ impl Inline<'_> {
         };
         let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
         let made = match node {
+            Term::Form(_) => unreachable!("the elaborator writes no built-in form of memory yet"),
             // The memory terms of `lang.md` 2.10 are not built here yet.
             Term::Array(..)
             | Term::Ref(..)

@@ -1,5 +1,6 @@
 //! The passes over the core: typing of terms, positivity, recursion,
-//! what may not end, actions, usage, erased definitions, lends, contents.
+//! what may not end, actions, usage, erased definitions, lends, contents,
+//! and the built-in forms of memory.
 //!
 //! A pass reads core terms and nothing else, and never changes one. What it
 //! infers goes into [`CheckInfo`]. What it refuses is a [`CheckError`], which
@@ -15,6 +16,7 @@ pub mod lends;
 pub mod nosize;
 pub mod positivity;
 pub mod recursion;
+pub mod tokens;
 pub mod typing;
 pub mod usage;
 
@@ -63,6 +65,11 @@ pub enum CheckCode {
     /// LUS2018: a mark that is missing. A binder of a type of class `1` or
     /// `tracked` in a `0 function` writes its `0`.
     MarkMissing,
+    /// LUS2038: an address of what is no place: a field that is erased or
+    /// a token, a value of a type that is not in the program.
+    NoPlace,
+    /// LUS3002: a token does not hold the content that is asked of it.
+    ContentDiffers,
     /// LUS4001: usage does not match the class of the type.
     Usage,
     /// LUS4002: an erased definition is used at runtime, or a `0 function`
@@ -88,6 +95,9 @@ pub enum CheckCode {
     CellUsedWhileLent,
     /// LUS4013: a lend of a local leaves its frame.
     LeavesItsFrame,
+    /// LUS4019: an access is not whole where part 1 is asked, or a content
+    /// that holds a token with no part is cut below part 1.
+    AccessNotWhole,
     /// LUS4021: a call that is no term stands where no code is: in a type,
     /// in an erased position, in an erased function.
     ActionNotInCode,
@@ -111,6 +121,8 @@ impl CheckCode {
     pub fn number(self) -> u16 {
         match self {
             CheckCode::MarkMissing => 2018,
+            CheckCode::NoPlace => 2038,
+            CheckCode::ContentDiffers => 3002,
             CheckCode::Usage => 4001,
             CheckCode::ErasedDefinitionAtRuntime => 4002,
             CheckCode::RuntimeMatchOnErased => 4003,
@@ -122,6 +134,7 @@ impl CheckCode {
             CheckCode::WriterLeftEmpty => 4011,
             CheckCode::CellUsedWhileLent => 4012,
             CheckCode::LeavesItsFrame => 4013,
+            CheckCode::AccessNotWhole => 4019,
             CheckCode::ActionNotInCode => 4021,
             CheckCode::NotStructural => 5001,
             CheckCode::NotInTailPosition => 5002,
@@ -216,6 +229,9 @@ mod tests {
         assert_eq!(CheckCode::MarkMissing.number(), 2018);
         assert_eq!(CheckCode::Usage.number(), 4001);
         assert_eq!(CheckCode::CapturesARuntimeVariable.number(), 4004);
+        assert_eq!(CheckCode::NoPlace.number(), 2038);
+        assert_eq!(CheckCode::ContentDiffers.number(), 3002);
+        assert_eq!(CheckCode::AccessNotWhole.number(), 4019);
         assert_eq!(CheckCode::ActionNotInCode.number(), 4021);
         assert_eq!(CheckCode::NotStrictlyPositive.number(), 5004);
         assert_eq!(CheckCode::HandlesAValueWithASize.number(), 6001);

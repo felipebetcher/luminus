@@ -14,6 +14,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use crate::arith::rational::Rational;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, Mark, MatchId, MetaId, Name};
 use crate::ids::{Ix, PlaceId, TelescopeId, TermId};
@@ -21,10 +22,10 @@ use crate::meta::MetaStore;
 use crate::nat::{self, BigUint};
 use crate::signature::Signature;
 use crate::store::TermStore;
-use crate::term::Written;
-use crate::term::{BranchData, FixKind, LendKind, MatchData, Place, Range, Role, Term, Unfold};
-use crate::value::{Args, Closure, Elim, Env, Head, Lazy, MemoryHead, PlaceValue, Spine};
-use crate::value::{UnfoldHead, Value};
+use crate::term::{BranchData, FixKind, Form, LendKind, MatchData, Place, Range, Role, Term};
+use crate::term::{Unfold, Written};
+use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Lazy, MemoryHead, PlaceValue};
+use crate::value::{Spine, UnfoldHead, Value};
 
 /// A variable that a `match` gave a definition.
 #[derive(Clone)]
@@ -411,7 +412,48 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
             let args = eval_list(cx, env, vec![elem, count, item], next)?;
             apply_at(cx, head, args, next)
         }
+        Term::Form(id) => {
+            let form = cx.store.form(id).ok_or(CoreError::BadId)?;
+            Ok(form_value(form_parts(cx, env, form, next)?))
+        }
     }
+}
+
+/// A built-in form of memory with its parts evaluated. Nothing computes on
+/// one: a part is a number in lowest terms, and every other form stays as
+/// it is written (`lang.md` 2.10).
+fn form_parts(cx: &Cx, env: &Env, form: Form, depth: u32) -> Result<FormValue, CoreError> {
+    Ok(match form {
+        Form::Part(numerator, denominator) => {
+            let number = |id| cx.store.nat(id).cloned().ok_or(CoreError::BadId);
+            let part = Rational::new(number(numerator)?.into(), number(denominator)?.into());
+            // A part is above zero: neither number of the literal is zero
+            // (`lang.md` 2.11).
+            match part {
+                Some(part) if part.is_positive() => FormValue::Part(part),
+                _ => return Err(CoreError::Malformed),
+            }
+        }
+        Form::Cell(ty) => FormValue::Cell(eval_at(cx, env, ty, depth)?),
+        Form::Frame(at) => FormValue::Frame(eval_at(cx, env, at, depth)?),
+        Form::End(frame, access) => FormValue::End(
+            eval_at(cx, env, frame, depth)?,
+            eval_at(cx, env, access, depth)?,
+        ),
+        Form::Field(at, field, name) => FormValue::Field(eval_at(cx, env, at, depth)?, field, name),
+        Form::Cut(access) => FormValue::Cut(eval_at(cx, env, access, depth)?),
+        Form::Mend(content, parts) => FormValue::Mend(
+            eval_at(cx, env, content, depth)?,
+            eval_list(cx, env, cx.store.terms(parts).to_vec(), depth)?,
+        ),
+        Form::Bytes(id) => FormValue::Bytes(id),
+        Form::Frozen(id) => FormValue::Frozen(id),
+    })
+}
+
+/// A built-in form of memory as a value.
+pub fn form_value(form: FormValue) -> Value {
+    Value::Rigid(Head::Form(Rc::new(form)), Spine::new())
 }
 
 /// What a read of the cell at `place` gives in an erased position: the
@@ -1100,6 +1142,13 @@ fn arguments_are_known(
 /// function value that is not known (`lang.md` 2.7 and rule 6 of 1.3). Such
 /// a binding has no definition. The value is a term of `env`.
 pub fn gives_a_new_value(cx: &Cx, env: &Env, value: TermId, depth: u32) -> Result<bool, CoreError> {
+    // A form that makes or takes a token gives a new value where it stands,
+    // whatever the signature holds (`lang.md` 2.10).
+    if let Some(Term::Form(id)) = cx.store.term(value)
+        && cx.store.form(id).is_some_and(Form::acts)
+    {
+        return Ok(true);
+    }
     let resources_act = cx.signature.resources_act();
     if !resources_act && !cx.signature.has_actions() {
         return Ok(false);

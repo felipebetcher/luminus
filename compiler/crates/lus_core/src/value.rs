@@ -22,6 +22,7 @@ use std::cell::Cell;
 use std::fmt;
 use std::rc::Rc;
 
+use crate::arith::rational::Rational;
 use crate::error::CoreError;
 use crate::eval::{Cx, DefStamp};
 use crate::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, LevelId, Lvl, MatchId};
@@ -361,6 +362,54 @@ pub enum Head {
     /// the binding and the environment it was read in, so two bindings are
     /// two values whatever they call, and it never unfolds.
     Bound(LetId, Env),
+    /// A built-in form of memory (`lang.md` 2.10), with its parts evaluated.
+    /// Nothing computes on one.
+    Form(Rc<FormValue>),
+}
+
+/// A built-in form of memory with its parts evaluated: what `Form` of the
+/// terms is under one environment.
+#[derive(Clone, Debug)]
+pub enum FormValue {
+    /// A part, in lowest terms, so that `2/4` and `1/2` are one value.
+    Part(Rational),
+    /// The cell of a local of that type.
+    Cell(Value),
+    /// The type of the frame mark of the cell at that address.
+    Frame(Value),
+    /// The end of a cell: its frame mark and the access to it.
+    End(Value, Value),
+    /// The address of a field of the record at that address.
+    Field(Value, u32, Name),
+    /// The cut by field of that access.
+    Cut(Value),
+    /// The mend of an access to a record: its content, then the shell and
+    /// what stands for each field.
+    Mend(Value, Rc<[Value]>),
+    /// The bytes of a string literal.
+    Bytes(StrId),
+    /// The fact `Frozen` of a string literal.
+    Frozen(StrId),
+}
+
+impl FormValue {
+    /// Every value the form holds, in the order it is written. A walk that
+    /// looks for a variable or a meta reads these.
+    pub fn values(&self) -> Vec<Value> {
+        match self {
+            FormValue::Part(_) | FormValue::Bytes(_) | FormValue::Frozen(_) => Vec::new(),
+            FormValue::Cell(part)
+            | FormValue::Frame(part)
+            | FormValue::Field(part, ..)
+            | FormValue::Cut(part) => vec![part.clone()],
+            FormValue::End(frame, access) => vec![frame.clone(), access.clone()],
+            FormValue::Mend(content, parts) => {
+                let mut found = vec![content.clone()];
+                found.extend(parts.iter().cloned());
+                found
+            }
+        }
+    }
 }
 
 /// What a glued value would unfold to if someone asked. A variable with a

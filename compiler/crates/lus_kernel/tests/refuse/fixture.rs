@@ -804,6 +804,7 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
     let origin = b.store.origin(term).unwrap_or(Origin::CHECKER);
     let made = match node {
         Term::Var(ix) if ix.0 >= cutoff => Term::Var(Ix(ix.0 + by)),
+        Term::Form(_) => unreachable!("the kernel reads no built-in form of memory yet"),
         Term::Array(..)
         | Term::Ref(..)
         | Term::Mut(..)

@@ -302,6 +302,7 @@ fn type_of_term(
         return Err(kernel.refuse(at, Why::Malformed));
     };
     match node {
+        Term::Form(_) => Err(kernel.refuse(at, Why::NotBuilt)),
         Term::Array(elem, len) => cells::array_type(kernel, cx, elem, len, at),
         Term::Ref(ty, cell) => cells::lend_type(kernel, cx, ty, cell, LendKind::Ref, at),
         Term::Mut(ty, cell) => cells::lend_type(kernel, cx, ty, cell, LendKind::Mut, at),
@@ -1518,6 +1519,7 @@ fn mentions_term(
         Ok(Some(u32::try_from(list.len()).unwrap_or(u32::MAX)))
     };
     let found = match node {
+        Term::Form(_) => unreachable!("the kernel reads no built-in form of memory yet"),
         Term::Array(elem, len) => {
             mentions(kernel, elem, count, depth)? || mentions(kernel, len, count, depth)?
         }

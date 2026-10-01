@@ -47,7 +47,7 @@ use crate::level::LevelGraph;
 use crate::quote::{QuoteMode, quote_at};
 use crate::signature::GlobalKind;
 use crate::term::{Binder, Term, Written};
-use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
+use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 
 /// Whether a type occupies nothing at runtime.
 #[derive(Clone, Debug)]
@@ -253,6 +253,13 @@ fn judge(
                 return Ok(NoSize::No(lend_of_str(cx)));
             }
             judge(cx, levels, depth, &parts.0, taken, rec)
+        }
+        // The frame mark of a cell is a token, and a token occupies nothing
+        // (`lang.md` 2.10).
+        Value::Rigid(Head::Form(form), spine)
+            if spine.is_empty() && matches!(&*form, FormValue::Frame(_)) =>
+        {
+            Ok(NoSize::Yes)
         }
         // Rule 5: a `Type` is erased and is never there to occupy anything
         // (`lang.md` 1.3 rule 3). Everything else is a value and no type, or a
@@ -706,10 +713,11 @@ fn lend_of_str(cx: &Cx) -> SizeReason {
     }
 }
 
-/// Whether a declared type is one the backend lays out (`lang.md` 2.2).
+/// Whether a declared type is one the backend lays out (`lang.md` 2.2). A
+/// `Ref(T)` is one word, whatever it points to.
 pub fn in_table(cx: &Cx, id: GlobalId) -> bool {
     let builtins = cx.signature().builtins();
-    builtins.u64_type == Some(id) || builtins.ptr == Some(id)
+    builtins.u64_type == Some(id) || builtins.ptr == Some(id) || builtins.ref_type == Some(id)
 }
 
 /// Rule 2: a tuple type has no size when every runtime field has none. A

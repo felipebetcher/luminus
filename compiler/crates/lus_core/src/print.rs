@@ -31,8 +31,9 @@ use crate::ids::{PlaceId, TelescopeId, TermId, TypeConId};
 use crate::signature::Signature;
 use crate::store::TermStore;
 use crate::term::Place as Path;
+use crate::term::Unfold;
 use crate::term::Written;
-use crate::term::{Binder, BranchData, FixKind, MatchData, PiClass, Range, Role, Term, Unfold};
+use crate::term::{Binder, BranchData, FixKind, Form, MatchData, PiClass, Range, Role, Term};
 
 /// What the printer shows beyond the plain surface form.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -623,7 +624,71 @@ impl<'a> Printer<'a> {
                 self.out.push_str("const ");
                 self.term(written, Place::Head, next);
             }
+            Term::Form(id) => match self.store.form(id) {
+                Some(form) => self.form(form, next),
+                None => {
+                    let _ = write!(self.out, "<form #{}>", id.index());
+                }
+            },
         }
+    }
+
+    /// A built-in form of memory. A part, the address of a field and the
+    /// bytes of a string are written as the source writes them. The others
+    /// have no word in the source, since the checker writes them, and are
+    /// shown as calls.
+    fn form(&mut self, form: Form, depth: u32) {
+        match form {
+            Form::Part(numerator, denominator) => {
+                let number = |id| self.store.nat(id).map(ToString::to_string);
+                match (number(numerator), number(denominator)) {
+                    (Some(numerator), Some(denominator)) if denominator == "1" => {
+                        self.out.push_str(&numerator);
+                    }
+                    (Some(numerator), Some(denominator)) => {
+                        let _ = write!(self.out, "{numerator}/{denominator}");
+                    }
+                    _ => self.out.push_str("<part>"),
+                }
+            }
+            Form::Field(at, _, name) => {
+                self.term(at, Place::Head, depth);
+                let field = (self.names)(name);
+                let _ = write!(self.out, ".{field}.ref");
+            }
+            Form::Bytes(id) => match self.store.str_bytes(id) {
+                Some(bytes) => self.out.push_str(&quoted(bytes)),
+                None => {
+                    let _ = write!(self.out, "<string #{}>", id.index());
+                }
+            },
+            Form::Frozen(id) => {
+                let text = self.store.str_bytes(id).map(quoted).unwrap_or_default();
+                let _ = write!(self.out, "Frozen({text})");
+            }
+            Form::Cell(part) => self.form_call("cell", &[part], depth),
+            Form::Frame(part) => self.form_call("Frame", &[part], depth),
+            Form::End(frame, access) => self.form_call("end", &[frame, access], depth),
+            Form::Cut(part) => self.form_call("cut", &[part], depth),
+            Form::Mend(content, parts) => {
+                let mut all = vec![content];
+                all.extend_from_slice(self.store.terms(parts));
+                self.form_call("mend", &all, depth);
+            }
+        }
+    }
+
+    /// A form shown as a call of that word.
+    fn form_call(&mut self, word: &str, parts: &[TermId], depth: u32) {
+        self.out.push_str(word);
+        self.out.push('(');
+        for (at, part) in parts.iter().enumerate() {
+            if at > 0 {
+                self.out.push_str(", ");
+            }
+            self.term(*part, Place::Top, depth);
+        }
+        self.out.push(')');
     }
 
     /// A lend type: `Ref e` and `Mut e` with the place `e` it names, `Ref

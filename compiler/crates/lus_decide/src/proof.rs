@@ -613,6 +613,12 @@ fn mentions(cx: &Cx, term: TermId, ix: u32, rec: u32) -> Result<bool, CoreError>
         // A `const` mentions what its term or its value form does (`lang.md`
         // 2.15).
         Term::Const(written, value) => mentions_any(cx, &[written, value], ix, next),
+        // A built-in form of memory binds nothing: it mentions what its
+        // parts do (`lang.md` 2.10).
+        Term::Form(id) => {
+            let form = cx.store().form(id).ok_or(CoreError::BadId)?;
+            mentions_any(cx, &cx.store().form_parts(form), ix, next)
+        }
         // The goal of a decided hole is closed (`lang.md` 3.1), so it mentions
         // nothing of the scope it stands in.
         Term::Global(_)

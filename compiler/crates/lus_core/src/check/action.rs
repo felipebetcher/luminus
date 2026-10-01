@@ -44,7 +44,7 @@ use crate::eval::{open_telescope, project_at};
 use crate::ids::{GlobalId, Lvl, Name, Origin, PlaceId, TelescopeId, TermId};
 use crate::signature::{GlobalKind, Signature};
 use crate::store::TermStore;
-use crate::term::{Binder, PiClass, Place, Range, Term, Written};
+use crate::term::{Binder, Form, PiClass, Place, Range, Term, Written};
 use crate::value::{Env, Value};
 
 // ---- the table ---------------------------------------------------------------
@@ -267,6 +267,19 @@ pub fn runs_an_action(
             }
         }
         Term::Fix(id) => all(&[store.fix_data(id).ok_or(CoreError::BadId)?.body]),
+        // A form that makes or takes a token is an action where it stands:
+        // the cell of a local, its end, a cut and a mend (`lang.md` 2.10).
+        // The address of a field is an addition, and a term.
+        Term::Form(id) => {
+            let form = store.form(id).ok_or(CoreError::BadId)?;
+            match form.acts() {
+                true => Ok(Some(store.origin(term).ok_or(CoreError::BadId)?)),
+                false => match form {
+                    Form::Field(at, ..) => all(&[at]),
+                    _ => Ok(None),
+                },
+            }
+        }
     }
 }
 
@@ -489,6 +502,18 @@ impl Scan<'_> {
             }
             Term::Repeat(elem, item, count) => self.parts(&[elem, item, count], next),
             Term::Const(written, value) => self.parts(&[written, value], next),
+            Term::Form(id) => {
+                let form = self.cx.store().form(id).ok_or(CoreError::BadId)?;
+                if form.acts() {
+                    let origin = self.cx.store().origin(term).ok_or(CoreError::BadId)?;
+                    return Ok(Some(NoTerm {
+                        origin,
+                        callee: None,
+                    }));
+                }
+                let parts = self.cx.store().form_parts(form);
+                self.parts(&parts, next)
+            }
         }
     }
 

@@ -10,10 +10,10 @@ use std::collections::HashMap;
 use num_bigint::BigUint;
 
 use crate::arith::certificate::Certificate;
-use crate::ids::{CertificateId, DecidedId, FixId, LetId, MatchId, Name, NatId, Origin};
+use crate::ids::{CertificateId, DecidedId, FixId, FormId, LetId, MatchId, Name, NatId, Origin};
 use crate::ids::{PlaceId, StrId, TelescopeId, TermId};
 use crate::term::{
-    Binder, BranchData, DecidedData, FixData, LetData, MatchData, Place, Range, Term,
+    Binder, BranchData, DecidedData, FixData, Form, LetData, MatchData, Place, Range, Term,
 };
 
 /// What stands behind a decided hole (`lang.md` section 3).
@@ -68,6 +68,7 @@ pub struct StoreMark {
     decided: usize,
     evidence: usize,
     places: usize,
+    forms: usize,
     nats: usize,
     strings: usize,
 }
@@ -101,6 +102,8 @@ pub struct TermStore {
     evidence: Vec<Evidence>,
     /// Every place another place is built on. `PlaceId` indexes this.
     places: Vec<Place>,
+    /// Every built-in form of memory. `FormId` indexes this.
+    forms: Vec<Form>,
     /// Every closed natural number. `NatId` indexes this.
     nats: Vec<BigUint>,
     /// The bytes of every string literal. `StrId` indexes this.
@@ -287,6 +290,49 @@ impl TermStore {
         self.places.get(id.index() as usize).copied()
     }
 
+    /// Adds a built-in form of memory.
+    pub fn add_form(&mut self, form: Form) -> FormId {
+        let id = FormId::new(count(self.forms.len()));
+        self.forms.push(form);
+        id
+    }
+
+    /// The form under `id`.
+    pub fn form(&self, id: FormId) -> Option<Form> {
+        self.forms.get(id.index() as usize).copied()
+    }
+
+    /// The terms a built-in form of memory holds, in the order they are
+    /// written. None of them stands under a binder of the form.
+    pub fn form_parts(&self, form: Form) -> Vec<TermId> {
+        match form {
+            Form::Part(..) | Form::Bytes(_) | Form::Frozen(_) => Vec::new(),
+            Form::Cell(part) | Form::Frame(part) | Form::Field(part, ..) | Form::Cut(part) => {
+                vec![part]
+            }
+            Form::End(frame, access) => vec![frame, access],
+            Form::Mend(content, parts) => {
+                let mut found = vec![content];
+                found.extend_from_slice(self.terms(parts));
+                found
+            }
+        }
+    }
+
+    /// The terms of a built-in form of memory that stand where the form
+    /// does, in code: every part but a type and the content a mend names,
+    /// which are erased.
+    pub fn form_code_parts(&self, form: Form) -> Vec<TermId> {
+        match form {
+            Form::Part(..) | Form::Bytes(_) | Form::Frozen(_) | Form::Cell(_) | Form::Frame(_) => {
+                Vec::new()
+            }
+            Form::Field(part, ..) | Form::Cut(part) => vec![part],
+            Form::End(frame, access) => vec![frame, access],
+            Form::Mend(_, parts) => self.terms(parts).to_vec(),
+        }
+    }
+
     /// The terms a place holds: the index of each array cell on its path,
     /// the outermost first, and the term of a place a term gives. A place the store does not hold, or one nested
     /// deeper than the store has places, gives what was found up to there.
@@ -315,12 +361,13 @@ impl TermStore {
         found
     }
 
-    /// The terms a memory term or a `Const` holds, a place's indices among
-    /// them, in the order they are written; `None` for any other term. None
-    /// of these binds a variable, so a walk over terms reads their parts here
-    /// with nothing to shift. The variable a place starts from is no term and
-    /// is not among them: a walk that looks for variables reads the root of
-    /// each place itself, and must not take this list for every mention.
+    /// The terms a memory term, a built-in form or a `Const` holds, a place's
+    /// indices among them, in the order they are written; `None` for any
+    /// other term. None of these binds a variable, so a walk over terms reads
+    /// their parts here with nothing to shift. The variable a place starts
+    /// from is no term and is not among them: a walk that looks for variables
+    /// reads the root of each place itself, and must not take this list for
+    /// every mention.
     pub fn flat_parts(&self, term: Term) -> Option<Vec<TermId>> {
         Some(match term {
             Term::Const(written, value) => vec![written, value],
@@ -344,6 +391,7 @@ impl TermStore {
                 found
             }
             Term::Repeat(elem, item, count) => vec![elem, item, count],
+            Term::Form(id) => self.form_parts(self.form(id)?),
             _ => return None,
         })
     }
@@ -398,6 +446,7 @@ impl TermStore {
             decided: self.decided.len(),
             evidence: self.evidence.len(),
             places: self.places.len(),
+            forms: self.forms.len(),
             nats: self.nats.len(),
             strings: self.strings.len(),
         }
@@ -420,6 +469,7 @@ impl TermStore {
         self.decided.truncate(mark.decided);
         self.evidence.truncate(mark.evidence);
         self.places.truncate(mark.places);
+        self.forms.truncate(mark.forms);
         self.nats.truncate(mark.nats);
         if self.strings.len() > mark.strings {
             self.strings.truncate(mark.strings);

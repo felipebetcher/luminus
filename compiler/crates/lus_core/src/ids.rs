@@ -63,6 +63,8 @@ define_id! {
     /// A place that is not a variable alone: the cell a pointer points to, a
     /// field of a content, a cell of an array.
     PlaceId,
+    /// A form of memory the checker has built in (`lang.md` 2.10).
+    FormId,
 }
 
 /// A name, given by the caller. The core never reads one: it carries it for

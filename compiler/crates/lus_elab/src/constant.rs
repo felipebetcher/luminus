@@ -681,6 +681,7 @@ fn parts(ctx: &Ctx, node: Term) -> Vec<(TermId, u32)> {
         }
     };
     match node {
+        Term::Form(_) => unreachable!("the elaborator writes no built-in form of memory yet"),
         Term::Var(_)
         | Term::Global(_)
         | Term::TypeCon(_)

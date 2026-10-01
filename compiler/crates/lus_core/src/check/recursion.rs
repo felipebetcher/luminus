@@ -1002,6 +1002,12 @@ impl<'a> Walk<'a> {
                 self.term(written, after, next)?;
                 self.term(value, after, next)?;
             }
+            Term::Form(form) => {
+                let form = self.cx.store().form(form).ok_or(CoreError::BadId)?;
+                for part in self.cx.store().form_parts(form) {
+                    self.term(part, after, next)?;
+                }
+            }
             Term::Var(ix) => {
                 if let Some(member) = self.var_self(ix) {
                     self.self_name(id, origin, member, tail);

@@ -421,11 +421,15 @@ pub fn type_of_at(
             let id = cx.signature().builtins().u64_type.ok_or(CoreError::BadId)?;
             global_type(cx, id, next)
         }
-        // A string literal is a reader of static data, `Ref Const Str`
-        // (`lang.md` 2.11 and 4.6).
+        // A string literal is the address of its bytes, a `Ref(Str)`
+        // (`lang.md` 2.11). Where the library declares no `Ref`, it is a
+        // reader of static data, `Ref Const Str`.
         Term::Str(_) => {
             let id = cx.signature().builtins().str_type.ok_or(CoreError::BadId)?;
             let text = global_type(cx, id, next)?;
+            if cx.signature().builtins().ref_type.is_some() {
+                return super::tokens::ref_of(cx, text, next);
+            }
             Ok(Value::Lent(
                 LendKind::Ref,
                 Rc::new((text, PlaceValue::Static)),
@@ -436,6 +440,13 @@ pub fn type_of_at(
         Term::Decided(id) => {
             let data = cx.store().decided(id).ok_or(CoreError::BadId)?;
             eval_at(cx, &Env::empty(), data.goal, next)
+        }
+        // A built-in form of memory that is refused where it stands has no
+        // type: the pass that counts says why (`check::usage`).
+        Term::Form(id) => {
+            let form = cx.store().form(id).ok_or(CoreError::BadId)?;
+            super::tokens::form_type(cx, levels, locals, form, next)?
+                .map_err(|_| CoreError::Malformed)
         }
     }
 }

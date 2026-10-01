@@ -53,8 +53,9 @@ use crate::ids::{CtorId, FixId, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin,
 use crate::level::LevelGraph;
 use crate::nat::{self, BigUint};
 use crate::term::BranchData;
+use crate::value::UnfoldHead;
 use crate::value::Value;
-use crate::value::{Args, Closure, Elim, Env, Head, MemoryHead, PlaceValue, Spine, UnfoldHead};
+use crate::value::{Args, Closure, Elim, Env, FormValue, Head, MemoryHead, PlaceValue, Spine};
 
 /// What a comparison says about two values.
 #[derive(Clone, Debug)]
@@ -833,6 +834,10 @@ impl Conversion<'_> {
                 let (bare_left, bare_right) = (bare(left), bare(right));
                 self.memory(at, (&bare_left, &bare_right), left_stuck, right_stuck)
             }
+            (Head::Form(left_form), Head::Form(right_form)) => {
+                let (bare_left, bare_right) = (bare(left), bare(right));
+                self.forms(at, (&bare_left, &bare_right), left_form, right_form)
+            }
             (Head::Fix(left_id, left_env), Head::Fix(right_id, right_env)) => {
                 let (bare_left, bare_right) = (bare(left), bare(right));
                 self.local_functions(
@@ -901,6 +906,37 @@ impl Conversion<'_> {
             }
             _ => Ok(self.different(here.0, here.1)),
         }
+    }
+
+    /// Two built-in forms of memory: the same form of parts that convert. A
+    /// part is a number in lowest terms, and two parts are one when they are
+    /// the same number. The address of a field is the same field of the same
+    /// address, and a literal is its id.
+    fn forms(
+        &mut self,
+        at: At,
+        here: (&Value, &Value),
+        left: &FormValue,
+        right: &FormValue,
+    ) -> Result<Conv, CoreError> {
+        let at = at.deeper()?;
+        let same = match (left, right) {
+            (FormValue::Part(mine), FormValue::Part(theirs)) => mine == theirs,
+            (FormValue::Bytes(mine), FormValue::Bytes(theirs))
+            | (FormValue::Frozen(mine), FormValue::Frozen(theirs)) => mine == theirs,
+            (FormValue::Field(_, mine, _), FormValue::Field(_, theirs, _)) => mine == theirs,
+            (FormValue::Cell(_), FormValue::Cell(_))
+            | (FormValue::Frame(_), FormValue::Frame(_))
+            | (FormValue::End(..), FormValue::End(..))
+            | (FormValue::Cut(_), FormValue::Cut(_))
+            | (FormValue::Mend(..), FormValue::Mend(..)) => true,
+            _ => false,
+        };
+        let (mine, theirs) = (left.values(), right.values());
+        if !same || mine.len() != theirs.len() {
+            return Ok(self.different(here.0, here.1));
+        }
+        self.list(at, here, (&mine, &theirs), Step::Argument)
     }
 
     /// Two places, by their structure: the same path from binders that

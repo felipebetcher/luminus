@@ -126,6 +126,9 @@ impl Rename {
         }
         let next = rec.saturating_add(1);
         match value {
+            Value::Rigid(Head::Form(_), _) => {
+                unreachable!("the elaborator writes no built-in form of memory yet")
+            }
             // The terms of cells (`lang.md` 2.10 and 4.6) are renamed part
             // by part, a place by its variables.
             Value::Array(parts) => {

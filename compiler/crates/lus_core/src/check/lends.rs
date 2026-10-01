@@ -1734,6 +1734,11 @@ impl Walk<'_> {
                             self.stuck_cites(&one, out, seen, next)?;
                         }
                     }
+                    Head::Form(form) => {
+                        for one in form.values() {
+                            self.stuck_cites(&one, out, seen, next)?;
+                        }
+                    }
                     Head::Global(_) | Head::Decided(_) => {}
                 }
                 self.spine_cites(&spine, is_ptr, out, seen, next)?;

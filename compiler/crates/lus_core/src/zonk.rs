@@ -29,7 +29,7 @@ use crate::eval::{Cx, eval_at};
 use crate::ids::{CtorId, FixId, Lvl, MatchId, MetaId, PlaceId, TelescopeId, TermId, TypeConId};
 use crate::quote::{QuoteMode, quote_at};
 use crate::term::{
-    Binder, BranchData, DecidedData, FixData, LetData, MatchData, Place, Range, Term,
+    Binder, BranchData, DecidedData, FixData, Form, LetData, MatchData, Place, Range, Term,
 };
 use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 
@@ -221,6 +221,31 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
                 return Ok(term);
             }
             add_like(cx, term, Term::Const(zonked_written, zonked_value))
+        }
+        Term::Form(id) => {
+            let form = cx.store().form(id).ok_or(CoreError::BadId)?;
+            let zonked = match form {
+                Form::Part(..) | Form::Bytes(_) | Form::Frozen(_) => form,
+                Form::Cell(ty) => Form::Cell(zonk_at(cx, depth, ty, next)?),
+                Form::Frame(at) => Form::Frame(zonk_at(cx, depth, at, next)?),
+                Form::End(frame, access) => Form::End(
+                    zonk_at(cx, depth, frame, next)?,
+                    zonk_at(cx, depth, access, next)?,
+                ),
+                Form::Field(at, field, name) => {
+                    Form::Field(zonk_at(cx, depth, at, next)?, field, name)
+                }
+                Form::Cut(access) => Form::Cut(zonk_at(cx, depth, access, next)?),
+                Form::Mend(content, parts) => Form::Mend(
+                    zonk_at(cx, depth, content, next)?,
+                    zonk_terms_at(cx, depth, parts, next)?,
+                ),
+            };
+            if zonked == form {
+                return Ok(term);
+            }
+            let made = cx.store_mut().add_form(zonked);
+            add_like(cx, term, Term::Form(made))
         }
         Term::Match(id) => zonk_match(cx, depth, term, id, next),
         Term::Fix(id) => zonk_fix(cx, depth, term, id, next),
@@ -651,6 +676,10 @@ fn unsolved_in_term(cx: &Cx, term: TermId, rec: u32) -> Option<MetaId> {
         Term::Const(written, value) => {
             unsolved_in_term(cx, written, next).or_else(|| unsolved_in_term(cx, value, next))
         }
+        Term::Form(id) => {
+            let parts = cx.store().form_parts(cx.store().form(id)?);
+            unsolved_in_terms(cx, &parts, next)
+        }
     }
 }
 
@@ -722,6 +751,7 @@ fn unsolved_in_value(cx: &Cx, value: &Value, rec: u32) -> Option<MetaId> {
                     .decided(*id)
                     .and_then(|data| unsolved_in_term(cx, data.goal, next)),
                 Head::Memory(stuck) => unsolved_in_values(cx, &stuck.values(), next),
+                Head::Form(form) => unsolved_in_values(cx, &form.values(), next),
             };
             inside.or_else(|| unsolved_in_spine(cx, spine, next))
         }
