@@ -609,6 +609,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A thread gets a `Host` of its own.** Its function runs after the call returned. What a thread may do is what `main` may. Between two `Host`s there is no order until a `join`, a mutex or a channel gives one; Iris's `spawn` and `join` are this. Rejected: a smaller type for what a thread may do, a list of what it may not, which nobody has.
 
+**No variable of a thread.** What a thread owns goes in the state it is spawned with, and nothing needs more.
+
 **The result type of `spawn` is a family over the state.** Otherwise an access that comes back does not speak of the address that went in.
 
 **A `Thread(R)` is joined: there is no detached thread.** The state goes into the thread by move, tokens included, and the `join` is where what it held comes back.

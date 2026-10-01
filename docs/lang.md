@@ -4000,7 +4000,8 @@ pub extern join: function (R: Type, thread: Thread(R)) -> R;
 
 - `spawn` takes the state by move, tokens included, and the function to run
   on it. `run` is a plain function value (section 2.5): what it needs of the
-  program is its `state`. What goes into the state goes by move: a value of
+  program is its `state`. There is no variable of a thread: what a thread
+  owns is in the state it is spawned with. What goes into the state goes by move: a value of
   class `1`, an access cut by range or split by part, an `Alloc`.
 - The result type is a family over the state, `R(state)`. So a token that
   comes back speaks of the address that went in: an access in the result is
