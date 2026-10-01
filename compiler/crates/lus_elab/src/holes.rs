@@ -37,6 +37,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 use lus_core::arith::certificate::{Certificate, check};
+use lus_core::arith::rational::Rational;
 use lus_core::arith::translate::{Kind, NotInFragment, Translated, translate, translate_empty};
 use lus_core::check::nosize::{NoSize, SizeReason, covers, is_hypothesis, no_size};
 use lus_core::check::typing::{Locals, type_of};
@@ -47,7 +48,6 @@ use lus_core::ids::{
     CtorId, DecidedId, GlobalId, Ix, Lvl, Mark, MetaId, Name, Origin, TermId, TypeConId,
 };
 use lus_core::level::LevelGraph;
-use lus_core::nat::BigUint;
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::Builtins;
@@ -1473,7 +1473,7 @@ impl Decide<'_> {
         scope: &Scope,
         goal: &Value,
         translated: &Translated,
-        values: &[BigUint],
+        values: &[Rational],
     ) -> Result<Box<HoleError>, CoreError> {
         let shown = self.show(cx, scope, goal)?;
         let mut lines = Vec::new();

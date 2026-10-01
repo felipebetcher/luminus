@@ -110,15 +110,22 @@ fn whole(values: &[BigUint]) -> Vec<Rational> {
     values.iter().cloned().map(Rational::from).collect()
 }
 
-/// The counterexample, which has to be a solution.
+/// The counterexample, which has to be a solution. Every unknown here is of
+/// the integer sort, so each value is a natural number.
 fn counterexample(problem: &Problem) -> Vec<BigUint> {
     match decide(problem, &[]) {
         Decision::Counterexample(values) => {
             assert!(
-                problem.holds(&whole(&values)),
+                problem.holds(&values),
                 "{values:?} is no solution of {problem:?}"
             );
             values
+                .iter()
+                .map(|value| match value.natural() {
+                    Some(natural) => natural,
+                    None => panic!("{value} is no natural number in {problem:?}"),
+                })
+                .collect()
         }
         Decision::Proved(_) => panic!("expected a counterexample of {problem:?}"),
         Decision::Fault(why) => panic!("the search failed on {problem:?}: {why}"),
@@ -634,7 +641,7 @@ fn a_bound_with_a_large_coefficient_is_still_searched() {
         Decision::Proved(certificate) => {
             assert_eq!(check(&problem, &certificate), Ok(()));
         }
-        Decision::Counterexample(values) => assert!(problem.holds(&whole(&values))),
+        Decision::Counterexample(values) => assert!(problem.holds(&values)),
         Decision::Fault(why) => panic!("the search failed: {why}"),
     }
 }
@@ -782,7 +789,7 @@ fn small_problems_agree_with_a_search_over_small_numbers() {
                 assert_eq!(check(&problem, certificate), Ok(()), "round {round}");
             }
             (Decision::Counterexample(values), _) => {
-                assert!(problem.holds(&whole(values)), "round {round}: {problem:?}");
+                assert!(problem.holds(values), "round {round}: {problem:?}");
             }
             (Decision::Fault(why), _) => panic!("round {round}: {problem:?} failed: {why}"),
         }

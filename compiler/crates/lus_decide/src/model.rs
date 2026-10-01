@@ -17,8 +17,14 @@
 //! the unknown before it: an unknown that a fact ties to a fraction of another
 //! has a value for some of the values the one before it can take and none for
 //! the rest.
+//!
+//! An unknown of the rational sort needs none of that. Taking one out loses
+//! no solution, so the walk never goes back: whatever the unknowns after it
+//! were given, the facts that named it leave it a value, and it is a
+//! rational, exact, with no rounding anywhere.
 
 use lus_core::arith::linear::{BigInt, Linear, Unknown};
+use lus_core::arith::rational::Rational;
 
 /// How many values of one unknown the walk back tries before it gives up on
 /// it and moves the unknown before it.
@@ -167,6 +173,103 @@ fn range(elimination: &Elimination, values: &[BigInt]) -> Option<(Option<BigInt>
     }
 }
 
+/// One unknown of the rational sort taken out of a problem, with every fact
+/// that mentioned it.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct RationalElimination {
+    /// The unknown that was taken out.
+    pub unknown: Unknown,
+    /// Each fact that mentioned it, as it stood before the unknown went.
+    pub bounds: Vec<RationalBound>,
+}
+
+/// One fact that mentioned a rational unknown: `coefficient * x + rest >= 0`,
+/// or `> 0` when it is strict.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct RationalBound {
+    /// The coefficient the unknown had, which is not zero.
+    pub coefficient: BigInt,
+    /// The rest of the term.
+    pub rest: Linear,
+    /// True for `> 0`.
+    pub strict: bool,
+}
+
+/// A rational for each of `slots` unknowns, taking the eliminations
+/// backwards, or `None` when the facts of one of them leave it no value.
+///
+/// An unknown that no elimination names is zero. Like `reconstruct`, the
+/// answer is checked against the facts by what calls this.
+pub fn reconstruct_rational(
+    slots: u32,
+    eliminations: &[RationalElimination],
+) -> Option<Vec<Rational>> {
+    let mut values = vec![Rational::zero(); slots as usize];
+    for elimination in eliminations.iter().rev() {
+        let value = between(elimination, &values)?;
+        let slot = values.get_mut(elimination.unknown.0 as usize)?;
+        *slot = value;
+    }
+    Some(values)
+}
+
+/// One end of the range of a rational unknown: the bound, and whether the
+/// bound itself is left out.
+type End = Option<(Rational, bool)>;
+
+/// A value the facts of one rational unknown leave it at `values`.
+///
+/// The closed end of the range is taken when it has one, the lower first, so
+/// the same problem always gives the same numbers and a part that may be one
+/// is one. Between two open ends it is the middle, and past one open end
+/// alone it is one away from it.
+fn between(elimination: &RationalElimination, values: &[Rational]) -> Option<Rational> {
+    let mut low: End = None;
+    let mut high: End = None;
+    for bound in &elimination.bounds {
+        let rest = bound.rest.evaluate_at(values)?;
+        // `coefficient * x + rest >= 0` is `x >= -rest / coefficient` when
+        // the coefficient is above zero, and `x <=` that when it is below.
+        let inverse = Rational::new(BigInt::from(-1), bound.coefficient.clone())?;
+        let at = rest.times(&inverse);
+        if bound.coefficient > BigInt::ZERO {
+            let tighter = low
+                .as_ref()
+                .is_none_or(|(had, strict)| at > *had || (at == *had && bound.strict && !*strict));
+            if tighter {
+                low = Some((at, bound.strict));
+            }
+        } else {
+            let tighter = high
+                .as_ref()
+                .is_none_or(|(had, strict)| at < *had || (at == *had && bound.strict && !*strict));
+            if tighter {
+                high = Some((at, bound.strict));
+            }
+        }
+    }
+    let one = Rational::one();
+    match (low, high) {
+        (None, None) => Some(Rational::zero()),
+        (Some((low, false)), None) => Some(low),
+        (Some((low, true)), None) => Some(low.add(&one)),
+        (None, Some((high, false))) => Some(high),
+        (None, Some((high, true))) => Some(high.add(&one.negate())),
+        (Some((low, open_low)), Some((high, open_high))) => {
+            if low > high || (low == high && (open_low || open_high)) {
+                None
+            } else if !open_low {
+                Some(low)
+            } else if !open_high {
+                Some(high)
+            } else {
+                let half = Rational::new(BigInt::from(1), BigInt::from(2))?;
+                Some(low.add(&high).times(&half))
+            }
+        }
+    }
+}
+
 /// The value of a term under an assignment that may hold negative numbers, or
 /// `None` when the assignment gives no value to one of its unknowns.
 pub fn at(term: &Linear, values: &[BigInt]) -> Option<BigInt> {
@@ -258,6 +361,89 @@ mod tests {
             },
         ];
         assert_eq!(reconstruct(2, &eliminations), Some(vec![int(1), int(1)]));
+    }
+
+    fn ratio(numerator: i64, denominator: i64) -> Rational {
+        Rational::new(int(numerator), int(denominator)).unwrap_or_else(Rational::zero)
+    }
+
+    /// `coefficient * x + constant`, strict or not, as a bound of `x`.
+    fn bound(coefficient: i64, constant: i64, strict: bool) -> RationalBound {
+        RationalBound {
+            coefficient: int(coefficient),
+            rest: Linear::constant(int(constant)),
+            strict,
+        }
+    }
+
+    fn value_of(bounds: Vec<RationalBound>) -> Option<Rational> {
+        let eliminations = vec![RationalElimination {
+            unknown: Unknown(0),
+            bounds,
+        }];
+        reconstruct_rational(1, &eliminations).and_then(|values| values.first().cloned())
+    }
+
+    #[test]
+    fn a_rational_between_two_open_ends_is_the_middle() {
+        // `0 < x` and `x < 1`.
+        let bounds = vec![bound(1, 0, true), bound(-1, 1, true)];
+        assert_eq!(value_of(bounds), Some(ratio(1, 2)));
+    }
+
+    #[test]
+    fn a_rational_takes_the_closed_end_of_its_range() {
+        // `0 < x` and `x <= 1`, then `1/3 <= x` and `x < 1`.
+        let bounds = vec![bound(1, 0, true), bound(-1, 1, false)];
+        assert_eq!(value_of(bounds), Some(ratio(1, 1)));
+        let bounds = vec![bound(3, -1, false), bound(-1, 1, true)];
+        assert_eq!(value_of(bounds), Some(ratio(1, 3)));
+    }
+
+    #[test]
+    fn a_rational_past_one_open_end_is_one_away_from_it() {
+        assert_eq!(value_of(vec![bound(1, 0, true)]), Some(ratio(1, 1)));
+        assert_eq!(value_of(vec![bound(-2, 1, true)]), Some(ratio(-1, 2)));
+        assert_eq!(value_of(Vec::new()), Some(ratio(0, 1)));
+    }
+
+    #[test]
+    fn a_range_that_is_one_point_needs_both_ends_closed() {
+        // `2 x = 1`, which a rational meets and a whole number does not.
+        let bounds = vec![bound(2, -1, false), bound(-2, 1, false)];
+        assert_eq!(value_of(bounds), Some(ratio(1, 2)));
+        let bounds = vec![bound(2, -1, true), bound(-2, 1, false)];
+        assert_eq!(value_of(bounds), None);
+    }
+
+    #[test]
+    fn a_rational_is_read_from_the_ones_taken_out_after_it() {
+        // `x = y / 2` with `y = 3`.
+        let eliminations = vec![
+            RationalElimination {
+                unknown: Unknown(0),
+                bounds: vec![
+                    RationalBound {
+                        coefficient: int(2),
+                        rest: Linear::new(int(0), vec![(Unknown(1), int(-1))]),
+                        strict: false,
+                    },
+                    RationalBound {
+                        coefficient: int(-2),
+                        rest: Linear::unknown(Unknown(1)),
+                        strict: false,
+                    },
+                ],
+            },
+            RationalElimination {
+                unknown: Unknown(1),
+                bounds: vec![bound(1, -3, false), bound(-1, 3, false)],
+            },
+        ];
+        assert_eq!(
+            reconstruct_rational(2, &eliminations),
+            Some(vec![ratio(3, 2), ratio(3, 1)])
+        );
     }
 
     #[test]

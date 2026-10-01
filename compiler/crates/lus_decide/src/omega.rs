@@ -16,6 +16,10 @@
 //!   answer stands; the others are only read for a contradiction among
 //!   themselves. That is what `lang.md` 3.1 means by setting aside the
 //!   hypotheses that share no atom with the goal.
+//! - **Sorts.** No statement names unknowns of both sorts, so a component is
+//!   over integers or over rationals, never both. One over rationals goes to
+//!   `fourier`, where taking an unknown out is exact and nothing is rounded.
+//!   Everything below is the search over integers.
 //! - **Facts first.** Inside a component only the plain facts are searched.
 //!   A guarded fact or a difference is read only when an assignment breaks it:
 //!   a truncated `sub` is then a `Split` at its guard with a `Use` on each
@@ -43,11 +47,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef, check};
 use lus_core::arith::linear::{BigInt, Linear, Unknown};
-use lus_core::arith::problem::Problem;
+use lus_core::arith::problem::{Problem, Sort};
 use lus_core::arith::rational::Rational;
 use lus_core::error::MAX_DEPTH;
 use lus_core::nat::BigUint;
 
+use crate::fourier;
 use crate::model::{Elimination, floor_div, reconstruct};
 
 /// How deep the certificate may grow. It is where the checker stops reading,
@@ -80,15 +85,17 @@ pub enum Decision {
     /// The problem has no solution, and here is the certificate. It has been
     /// through the checker already.
     Proved(Certificate),
-    /// The problem has this solution, one number for each unknown. It has
-    /// been through `Problem::holds` already.
-    Counterexample(Vec<BigUint>),
+    /// The problem has this solution, one number for each unknown: a natural
+    /// number for one of the integer sort, a rational for one of the rational
+    /// sort. It has been through `Problem::holds` already.
+    Counterexample(Vec<Rational>),
     /// The search failed: a certificate the checker refused, an assignment
     /// that is no solution, or work past what it allows itself.
     Fault(String),
 }
 
-/// Decides a problem of linear arithmetic over natural numbers.
+/// Decides a problem of linear arithmetic over natural numbers and over
+/// rationals.
 ///
 /// `goal` names the facts of `problem.facts` that the negated goal left; the
 /// component that holds them is searched first and its answer stands. An
@@ -98,14 +105,19 @@ pub enum Decision {
 /// It answers `Proved` with a certificate the trusted checker has accepted, or
 /// `Counterexample` with an assignment that satisfies the problem, or `Fault`
 /// when the search itself went wrong.
+///
+/// A problem that `Problem::check` refuses is a mistake of what wrote it and
+/// is a `Fault` too: a statement that names unknowns of both sorts is one.
 pub fn decide(problem: &Problem, goal: &[u32]) -> Decision {
     if let Err(place) = problem.check() {
-        return Decision::Fault(format!(
-            "the problem has a term that does not fit: {place:?}"
-        ));
+        return Decision::Fault(if problem.mixed() == Some(place) {
+            format!("the problem has a statement over unknowns of both sorts: {place:?}")
+        } else {
+            format!("the problem has a term that does not fit: {place:?}")
+        });
     }
     let components = components(problem, goal);
-    let mut values = vec![BigUint::ZERO; problem.unknowns as usize];
+    let mut values = vec![Rational::zero(); problem.unknowns as usize];
     // A component that shares no unknown with the goal cannot break it, so it
     // is read for a contradiction among its own facts and nothing else
     // (`lang.md` 3.1). Failing to read one therefore says nothing about the
@@ -113,7 +125,6 @@ pub fn decide(problem: &Problem, goal: &[u32]) -> Decision {
     let mut aside: Option<String> = None;
     for component in components {
         let goals = component.goals;
-        let unknowns = component.unknowns.clone();
         match search_one(problem, component) {
             Err(why) => {
                 if goals {
@@ -121,22 +132,21 @@ pub fn decide(problem: &Problem, goal: &[u32]) -> Decision {
                 }
                 aside.get_or_insert(why);
             }
-            Ok(Outcome::NoSolution(Some(certificate))) => {
+            Ok(Answer::NoSolution(Some(certificate))) => {
                 return match check(problem, &certificate) {
                     Ok(()) => Decision::Proved(certificate),
                     Err(why) => Decision::Fault(format!("the certificate was refused: {why}")),
                 };
             }
-            Ok(Outcome::NoSolution(None)) => {
+            Ok(Answer::NoSolution(None)) => {
                 return Decision::Fault(
                     "the search refuted the problem without a proof".to_owned(),
                 );
             }
-            Ok(Outcome::Model(found)) => {
-                for unknown in &unknowns {
-                    let index = unknown.0 as usize;
-                    if let (Some(slot), Some(value)) = (values.get_mut(index), found.get(index)) {
-                        *slot = value.clone();
+            Ok(Answer::Model(found)) => {
+                for (unknown, value) in found {
+                    if let Some(slot) = values.get_mut(unknown.0 as usize) {
+                        *slot = value;
                     }
                 }
             }
@@ -145,19 +155,56 @@ pub fn decide(problem: &Problem, goal: &[u32]) -> Decision {
     if let Some(why) = aside {
         return Decision::Fault(why);
     }
-    // Every unknown searched here is a natural number, which is a rational
-    // too, and that is what a problem is evaluated at.
-    let rationals: Vec<Rational> = values.iter().cloned().map(Rational::from).collect();
-    if problem.holds(&rationals) {
+    if problem.holds(&values) {
         Decision::Counterexample(values)
     } else {
         Decision::Fault("the values the search found are no solution".to_owned())
     }
 }
 
-/// Searches one component from the facts it states and the `x >= 0` of each
-/// of its unknowns.
-fn search_one(problem: &Problem, component: Component) -> Result<Outcome, String> {
+/// What the search over one component came to, in either sort.
+enum Answer {
+    NoSolution(Option<Certificate>),
+    /// A value for each unknown of the component.
+    Model(Vec<(Unknown, Rational)>),
+}
+
+/// Searches one component by the search of its sort.
+fn search_one(problem: &Problem, component: Component) -> Result<Answer, String> {
+    let unknowns = component.unknowns.clone();
+    match component.sort {
+        Sort::Integer => Ok(match search_integers(problem, component)? {
+            Outcome::NoSolution(certificate) => Answer::NoSolution(certificate),
+            Outcome::Model(found) => Answer::Model(
+                unknowns
+                    .into_iter()
+                    .filter_map(|unknown| {
+                        let value = found.get(unknown.0 as usize)?;
+                        Some((unknown, Rational::from(value.clone())))
+                    })
+                    .collect(),
+            ),
+        }),
+        Sort::Rational => Ok(
+            match fourier::search(problem, &component.facts, &component.differ)? {
+                fourier::Outcome::NoSolution(certificate) => Answer::NoSolution(Some(certificate)),
+                fourier::Outcome::Model(found) => Answer::Model(
+                    unknowns
+                        .into_iter()
+                        .filter_map(|unknown| {
+                            let value = found.get(unknown.0 as usize)?;
+                            Some((unknown, value.clone()))
+                        })
+                        .collect(),
+                ),
+            },
+        ),
+    }
+}
+
+/// Searches one component over integers from the facts it states and the
+/// `x >= 0` of each of its unknowns.
+fn search_integers(problem: &Problem, component: Component) -> Result<Outcome, String> {
     let mut search = Search {
         problem,
         guarded: component.guarded,
@@ -174,6 +221,8 @@ fn search_one(problem: &Problem, component: Component) -> Result<Outcome, String
 
 /// The statements over one set of unknowns that no other statement reaches.
 struct Component {
+    /// The sort of every unknown it has.
+    sort: Sort,
     unknowns: Vec<Unknown>,
     facts: Vec<u32>,
     differ: Vec<u32>,
@@ -182,9 +231,23 @@ struct Component {
     goals: bool,
 }
 
+impl Component {
+    /// A component with no unknown and no statement yet.
+    fn new(sort: Sort) -> Component {
+        Component {
+            sort,
+            unknowns: Vec::new(),
+            facts: Vec::new(),
+            differ: Vec::new(),
+            guarded: Vec::new(),
+            goals: false,
+        }
+    }
+}
+
 /// The problem cut into the parts that share no unknown, the one that holds
 /// the goal first and the others by how many facts they have. A statement that
-/// names no unknown goes into the first part.
+/// names no unknown goes into the first part that can read it.
 fn components(problem: &Problem, goal: &[u32]) -> Vec<Component> {
     let mut parent: Vec<u32> = (0..problem.unknowns).collect();
     let join = |parent: &mut [u32], terms: &[&Linear]| {
@@ -215,26 +278,16 @@ fn components(problem: &Problem, goal: &[u32]) -> Vec<Component> {
     for unknown in 0..problem.unknowns {
         let root = find(&parent, unknown);
         let index = *at.entry(root).or_insert_with(|| {
-            parts.push(Component {
-                unknowns: Vec::new(),
-                facts: Vec::new(),
-                differ: Vec::new(),
-                guarded: Vec::new(),
-                goals: false,
-            });
+            // No statement names unknowns of both sorts, so the sort of one
+            // unknown of a part is the sort of them all.
+            parts.push(Component::new(problem.sort(Unknown(unknown))));
             parts.len() - 1
         });
         if let Some(part) = parts.get_mut(index) {
             part.unknowns.push(Unknown(unknown));
         }
     }
-    let mut loose: Component = Component {
-        unknowns: Vec::new(),
-        facts: Vec::new(),
-        differ: Vec::new(),
-        guarded: Vec::new(),
-        goals: false,
-    };
+    let mut loose = Component::new(Sort::Integer);
     let place = |parts: &mut Vec<Component>,
                  loose: &mut Component,
                  terms: &[&Linear],
@@ -278,17 +331,44 @@ fn components(problem: &Problem, goal: &[u32]) -> Vec<Component> {
             .then_with(|| b.facts.len().cmp(&a.facts.len()))
             .then_with(|| a.unknowns.first().cmp(&b.unknowns.first()))
     });
+    // A statement that names no unknown has no sort. A strict one is read
+    // over rationals only and a guarded one over integers only, so each goes
+    // to the first part of that sort, or to a part of its own when there is
+    // none; anything else goes with the first part, whatever its sort.
+    let (strict, plain): (Vec<u32>, Vec<u32>) = loose
+        .facts
+        .iter()
+        .partition(|index| problem.strict.contains(index));
     if parts.is_empty() {
-        loose.goals = true;
-        parts.push(loose);
-    } else if let Some(first) = parts.first_mut() {
-        first.facts.extend(loose.facts);
+        let mut alone = Component::new(Sort::Integer);
+        alone.goals = true;
+        parts.push(alone);
+    }
+    if let Some(first) = parts.first_mut() {
+        first.facts.extend(plain);
         first.differ.extend(loose.differ);
-        first.guarded.extend(loose.guarded);
         // With no word on where the goal is, the first part answers for it.
         first.goals |= goal.is_empty();
     }
+    if !loose.guarded.is_empty()
+        && let Some(part) = home(&mut parts, Sort::Integer)
+    {
+        part.guarded.extend(loose.guarded);
+    }
+    if !strict.is_empty()
+        && let Some(part) = home(&mut parts, Sort::Rational)
+    {
+        part.facts.extend(strict);
+    }
     parts
+}
+
+/// The first part of a sort, made when there is none.
+fn home(parts: &mut Vec<Component>, sort: Sort) -> Option<&mut Component> {
+    if !parts.iter().any(|part| part.sort == sort) {
+        parts.push(Component::new(sort));
+    }
+    parts.iter_mut().find(|part| part.sort == sort)
 }
 
 /// The root of an unknown in the forest of components.
