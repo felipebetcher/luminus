@@ -135,6 +135,61 @@ fn a_resource_makes_an_action_once_resources_act() {
     tk.refused_for(wait, Why::Actions(wait));
 }
 
+/// `extern give: function (T: Type, x: T) -> (x: T, token: Heap);`: the
+/// class of what it gives is not known, `1` where `T` is in the program and
+/// `tracked` where it is not, and it holds a token at every `T`. A type
+/// known to be used once makes an action, whether its class is known or not
+/// (rules 2 and 6 of `lang.md` 1.3).
+fn gives_a_token_beside_a_variable(listed: bool) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let heap_ty = tk.t.heap_ty;
+    let sort = tk.t.b.sort();
+    let ty = tk.ghost("T", sort);
+    let ty_in_x = tk.var(0);
+    let x = tk.plain("x", ty_in_x);
+    let ty_in_result = tk.var(1);
+    let field = tk.plain("x", ty_in_result);
+    let token = tk.plain("token", heap_ty);
+    let result = tk.t.b.tuple_ty(&[field, token]);
+    let give_ty = tk.t.b.pi(&[ty, x], result);
+    let give = tk.t.b.declare("give", give_ty);
+    if listed {
+        tk.action(give);
+    }
+    (tk, give)
+}
+
+#[test]
+fn a_result_known_to_be_used_once_makes_an_action() {
+    gives_a_token_beside_a_variable(true).0.accepted();
+    let (tk, give) = gives_a_token_beside_a_variable(false);
+    tk.refused_for(give, Why::Actions(give));
+}
+
+/// `extern wrap: function (T: Type, x: T) -> Option(T);`: a result that is
+/// not known to be used once makes no action.
+#[test]
+fn a_result_of_a_class_not_known_makes_no_action() {
+    let build = |listed: bool| {
+        let mut tk = Tk::new();
+        let sort = tk.t.b.sort();
+        let ty = tk.ghost("T", sort);
+        let ty_in_x = tk.var(0);
+        let x = tk.plain("x", ty_in_x);
+        let ty_in_result = tk.var(1);
+        let result = tk.t.option_of(ty_in_result);
+        let wrap_ty = tk.t.b.pi(&[ty, x], result);
+        let wrap = tk.t.b.declare("wrap", wrap_ty);
+        if listed {
+            tk.action(wrap);
+        }
+        (tk, wrap)
+    };
+    build(false).0.accepted();
+    let (tk, wrap) = build(true);
+    tk.refused_for(wrap, Why::Actions(wrap));
+}
+
 // ---- a call that is no term stands in code only ------------------------------------
 
 /// `f = function (heap: Heap, same: Eq(u64, <call>, <call>)) -> u64 {

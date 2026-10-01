@@ -16,7 +16,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use lus_core::ids::{CtorId, Lvl, MatchId, Origin, TelescopeId, TermId, TypeConId};
-use lus_core::term::{BranchData, MatchData, Term};
+use lus_core::term::{BranchData, MatchData, SortClass, Term};
 use num_bigint::BigUint;
 
 use crate::eval::{self, binders, ctor_shape, enter, eval, fresh, leave, whnf};
@@ -187,9 +187,10 @@ pub fn type_of_match(
     };
     let scrutinee = eval(kernel, cx.env(), data.scrutinee)?;
     let ty = whnf(kernel, scrutinee_ty)?;
+    let asked = kernel.sorts_asked.get(&id).copied();
     match data.type_con {
-        None => tuple_match(kernel, cx, &data, &scrutinee, &ty, at)?,
-        Some(type_con) => ctor_match(kernel, cx, &data, type_con, &scrutinee, &ty, at)?,
+        None => tuple_match(kernel, cx, &data, &scrutinee, &ty, asked, at)?,
+        Some(_) => ctor_match(kernel, cx, &data, &scrutinee, &ty, asked, at)?,
     }
     eval(kernel, &cx.env().push(scrutinee), data.motive)
 }
@@ -202,11 +203,14 @@ fn ctor_match(
     kernel: &mut Kernel,
     cx: &Context,
     data: &MatchData,
-    type_con: TypeConId,
     scrutinee: &Value,
     ty: &Value,
+    asked: Option<SortClass>,
     at: Origin,
 ) -> Result<(), Refusal> {
+    let Some(type_con) = data.type_con else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
     let ValueKind::TypeCon(found, args) = ty.kind() else {
         return Err(kernel.refuse_at(data.scrutinee, Why::Mismatch));
     };
@@ -285,6 +289,7 @@ fn ctor_match(
             params: &params,
             scrutinee,
             ty,
+            asked,
         };
         ctor_branch(kernel, cx, data, branch, &taking, solution, at)?;
     }
@@ -292,9 +297,30 @@ fn ctor_match(
         // The catch-all takes the scrutinee as it is and refines nothing
         // (`lang.md` 2.6).
         let expected = eval(kernel, &cx.env().push(scrutinee.clone()), data.motive)?;
+        let expected = asked_sort(kernel, asked, expected)?;
         typing::check(kernel, cx, default, &expected)?;
     }
     Ok(())
+}
+
+/// The type a branch of a `match` is checked against: `expected`, its motive
+/// at what the branch takes. Where the `match` stands for a sort with a
+/// class, `c Type`, and its motive is a sort, the branch is checked against
+/// that sort (`lang.md` 1.3, rule 2): the type it gives is of a class the
+/// sort holds, whatever the other branches give.
+fn asked_sort(
+    kernel: &mut Kernel,
+    asked: Option<SortClass>,
+    expected: Value,
+) -> Result<Value, Refusal> {
+    let Some(asked) = asked else {
+        return Ok(expected);
+    };
+    let normal = whnf(kernel, &expected)?;
+    Ok(match normal.kind() {
+        ValueKind::Sort(level, _) => Value::new(ValueKind::Sort(*level, asked)),
+        _ => expected,
+    })
 }
 
 /// What every branch of one `match` on a constructor takes apart.
@@ -305,6 +331,8 @@ struct Taking<'t> {
     scrutinee: &'t Value,
     /// Its type in weak head normal form.
     ty: &'t Value,
+    /// The class of the sort the `match` stands for, where one is asked.
+    asked: Option<SortClass>,
 }
 
 /// One branch of a constructor: its body, under the fields and its
@@ -326,6 +354,7 @@ fn ctor_branch(
         params,
         scrutinee,
         ty,
+        asked,
     } = *taking;
     let Some(ctor) = branch.ctor else {
         return Err(kernel.refuse(at, Why::Malformed));
@@ -460,6 +489,7 @@ fn ctor_branch(
         }]
     };
     let inner = hypotheses(kernel, &inner, branch.hypotheses, owed, at)?;
+    let expected = asked_sort(kernel, asked, expected)?;
     typing::check(kernel, &inner, branch.body, &expected)
 }
 
@@ -592,6 +622,7 @@ fn tuple_match(
     data: &MatchData,
     scrutinee: &Value,
     ty: &Value,
+    asked: Option<SortClass>,
     at: Origin,
 ) -> Result<(), Refusal> {
     let ValueKind::TupleTy(telescope, _) = ty.kind() else {
@@ -602,6 +633,7 @@ fn tuple_match(
     // nothing (`lang.md` 2.6).
     if let ([], Some(default)) = (branches.as_slice(), data.default) {
         let expected = eval(kernel, &cx.env().push(scrutinee.clone()), data.motive)?;
+        let expected = asked_sort(kernel, asked, expected)?;
         return typing::check(kernel, cx, default, &expected);
     }
     let ([branch], None) = (branches.as_slice(), data.default) else {
@@ -668,6 +700,7 @@ fn tuple_match(
         }
     }
     let inner = hypotheses(kernel, &inner, branch.hypotheses, owed, at)?;
+    let expected = asked_sort(kernel, asked, expected)?;
     typing::check(kernel, &inner, branch.body, &expected)
 }
 

@@ -18,7 +18,7 @@ use crate::conv::conv;
 use crate::eval::whnf;
 use crate::eval::{binder_type, binders, enter, eval, eval_place_node, leave};
 use crate::matching::mentions;
-use crate::typing::{Closedness, Context, Local, check, is_type, type_of};
+use crate::typing::{Closedness, Context, Local, Position, check, is_type, type_of};
 use crate::value::{Elim, Env, MemoryHead, PlaceValue, Telescope, Value, ValueKind, same_index};
 use crate::{Kernel, Refusal, Why};
 
@@ -618,6 +618,110 @@ pub(crate) fn array_value(
         return Err(kernel.refuse(at, Why::Mismatch));
     }
     Ok(true)
+}
+
+/// Checks a list of contents against `Array(T, n)` in an erased position,
+/// and says whether `term` was one. There an array is the list of the
+/// contents of its cells, a `List(Content(T))` of length `n` (`lang.md`
+/// 2.10): a term of that type stands for the array when its length is
+/// decided equal to `n`. `array_len` of `memory.lus` is trusted for that
+/// length, so a list whose length is not decided is `Why::Mismatch`.
+///
+/// False for any other term: one of another type, one in a position that
+/// runs or is tracked, where a list of class `0` is no array.
+pub(crate) fn array_content(
+    kernel: &mut Kernel,
+    cx: &Context,
+    term: TermId,
+    expected: &Value,
+) -> Result<bool, Refusal> {
+    if cx.position() != Position::Erased {
+        return Ok(false);
+    }
+    let expected = whnf(kernel, expected)?;
+    let ValueKind::Array(elem_ty, len) = expected.kind() else {
+        return Ok(false);
+    };
+    let builtins = *kernel.signature.builtins();
+    let (Some(content), Some(list)) = (builtins.content, builtins.list) else {
+        return Ok(false);
+    };
+    // What cannot be typed is refused where the term is typed against the
+    // array itself.
+    let Ok(found) = type_of(kernel, cx, term) else {
+        return Ok(false);
+    };
+    let found = whnf(kernel, &found)?;
+    let ValueKind::TypeCon(outer, args) = found.kind() else {
+        return Ok(false);
+    };
+    let [cell] = args.as_slice() else {
+        return Ok(false);
+    };
+    if *outer != list {
+        return Ok(false);
+    }
+    let cell = whnf(kernel, cell)?;
+    let held = match cell.kind() {
+        ValueKind::TypeCon(inner, args) if *inner == content => args.first().cloned(),
+        _ => None,
+    };
+    let Some(held) = held else {
+        return Ok(false);
+    };
+    if !conv(kernel, cx.depth(), &held, elem_ty)? {
+        return Ok(false);
+    }
+    let at = kernel.store.origin(term).unwrap_or(Origin::CHECKER);
+    let value = eval(kernel, cx.env(), term)?;
+    let decided = match list_length(kernel, &cell, &value)? {
+        Some(length) => length_decided(kernel, cx, &length, len)?,
+        None => false,
+    };
+    if !decided {
+        return Err(kernel.refuse(at, Why::Mismatch));
+    }
+    Ok(true)
+}
+
+/// The length of the list `value`, whose items are of type `elem`: the
+/// number of its items when it is written out to `.Nil`, the count of
+/// `[item; count]`, and `length(value)` of the prelude for any other list.
+/// `None` where the library declares no `length`.
+fn list_length(kernel: &mut Kernel, elem: &Value, value: &Value) -> Result<Option<Value>, Refusal> {
+    let builtins = *kernel.signature.builtins();
+    let mut items = 0u64;
+    let mut rest = whnf(kernel, value)?;
+    loop {
+        let tail = match rest.kind() {
+            ValueKind::Ctor(ctor, args) if Some(*ctor) == builtins.nil && args.len() == 1 => {
+                return Ok(Some(Value::new(ValueKind::Nat(items.into()))));
+            }
+            ValueKind::Ctor(ctor, args) if Some(*ctor) == builtins.cons => match args.as_slice() {
+                [_, _, tail] => tail.clone(),
+                _ => break,
+            },
+            ValueKind::Global(id, spine) if Some(*id) == builtins.replicate && items == 0 => {
+                if let [Elim::App(args)] = spine.as_slice()
+                    && let [_, count, _] = args.as_slice()
+                {
+                    return Ok(Some(count.clone()));
+                }
+                break;
+            }
+            _ => break,
+        };
+        items = items.saturating_add(1);
+        rest = whnf(kernel, &tail)?;
+    }
+    let Some(length) = builtins.length else {
+        return Ok(None);
+    };
+    let call = Value::new(ValueKind::Global(
+        length,
+        vec![Elim::App(vec![elem.clone(), value.clone()])],
+    ));
+    whnf(kernel, &call).map(Some)
 }
 
 /// What a literal of an array is made of: its items, or one item and a count.

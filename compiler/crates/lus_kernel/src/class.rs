@@ -9,6 +9,8 @@
 //! `Absent` are the two the text gives a type whose class it does not fix: a
 //! variable of bare `Type` or of `1 Type`, which counts as `1`, and a variable
 //! of `tracked Type`, which counts as `tracked` (`lang.md` 1.3, rule 2).
+//! `Once` is a type of a class not known that is known to be used once: it
+//! holds a token beside a field that may be in the program or not.
 //!
 //! The kind of a function is read here too (`lang.md` 1.2, 2.5): erased,
 //! tracked, or one that runs, off its function type.
@@ -16,7 +18,7 @@
 use std::collections::BTreeMap;
 
 use lus_core::check::Kind;
-use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Origin, TelescopeId, TypeConId};
+use lus_core::ids::{Class, CtorId, FixId, GlobalId, Lvl, MatchId, Origin, TelescopeId, TypeConId};
 use lus_core::term::{Binder, PiClass, SortClass, Written};
 
 use crate::eval::{binder_type, binders, enter, leave, open, whnf};
@@ -44,6 +46,12 @@ pub enum Class4 {
     /// `tracked Type`, or what is made of ones and of facts. It counts as
     /// `tracked`.
     Absent,
+    /// Not known, and used once whatever it is: a type with a field known to
+    /// be used once and none known to be in the program, beside a field that
+    /// may be. `(a: T, access: Access(at, value))` with `T: Type` is `1`
+    /// where `T` is in the program and `tracked` where it is not. It counts
+    /// as `1`.
+    Once,
 }
 
 /// One of the two answers of a class (`lang.md` 1.1), which a type variable
@@ -76,11 +84,13 @@ impl Class4 {
             Class4::Tracked => (Answer::No, Answer::Yes),
             Class4::Unknown => (Answer::Maybe, Answer::Maybe),
             Class4::Absent => (Answer::No, Answer::Maybe),
+            Class4::Once => (Answer::Maybe, Answer::Yes),
         }
     }
 
     /// The class of two answers. Answers that leave something open and are
-    /// not those of `Absent` are `Unknown`: every such class counts as `1`.
+    /// not those of `Absent` or of `Once` are `Unknown`: every such class
+    /// counts as `1`.
     fn of_answers(in_program: Answer, used_once: Answer) -> Class4 {
         match (in_program, used_once) {
             (Answer::Yes, Answer::Yes) => Class4::One,
@@ -88,6 +98,7 @@ impl Class4 {
             (Answer::No, Answer::Yes) => Class4::Tracked,
             (Answer::No, Answer::No) => Class4::Zero,
             (Answer::No, Answer::Maybe) => Class4::Absent,
+            (Answer::Maybe, Answer::Yes) => Class4::Once,
             _ => Class4::Unknown,
         }
     }
@@ -118,7 +129,7 @@ impl Class4 {
     pub fn counted(self) -> Class {
         match self {
             Class4::Zero => Class::Zero,
-            Class4::One | Class4::Unknown => Class::One,
+            Class4::One | Class4::Unknown | Class4::Once => Class::One,
             Class4::Many => Class::Many,
             Class4::Tracked | Class4::Absent => Class::Tracked,
         }
@@ -132,8 +143,16 @@ impl Class4 {
             Class4::One => Some(Class::One),
             Class4::Many => Some(Class::Many),
             Class4::Tracked => Some(Class::Tracked),
-            Class4::Unknown | Class4::Absent => None,
+            Class4::Unknown | Class4::Absent | Class4::Once => None,
         }
+    }
+
+    /// True when the type is known to be used once (`lang.md` 1.3, rule 2):
+    /// the rules give that it is used once whatever its type variables stand
+    /// for. Its class is known to be `1` or `tracked`, or a field of it is
+    /// of such a type and its own class is not known.
+    pub fn known_once(self) -> bool {
+        self.answers().1 == Answer::Yes
     }
 
     /// True when no value of the class is used once, whatever its type
@@ -168,7 +187,10 @@ pub fn fits(class: Class4, sort: SortClass) -> bool {
         SortClass::Any => true,
         SortClass::Tracked => matches!(class, Class4::Tracked | Class4::Zero | Class4::Absent),
         SortClass::Zero => class == Class4::Zero,
-        SortClass::One => matches!(class, Class4::One | Class4::Many | Class4::Unknown),
+        SortClass::One => matches!(
+            class,
+            Class4::One | Class4::Many | Class4::Unknown | Class4::Once
+        ),
         SortClass::Many => class == Class4::Many,
     }
 }
@@ -257,14 +279,14 @@ pub fn field_held(
 }
 
 /// True when a binder or a result declared of class `class` makes what takes
-/// or gives it act as a token does (`lang.md` 1.2, rule 6 of 1.3): its class
-/// is known to be `1` or `tracked`. While the signature says that only
-/// tokens act, a class `1` does not.
+/// or gives it act as a token does (`lang.md` 1.2, rule 6 of 1.3): its type
+/// is known to be used once, whether its class is known or not. While the
+/// signature says that only tokens act, a class known to be `1` does not;
+/// a type of a class not known that is known to be used once holds a token.
 pub fn acts(kernel: &Kernel, class: Class4) -> bool {
     match class {
-        Class4::Tracked => true,
         Class4::One => kernel.signature.resources_act(),
-        Class4::Zero | Class4::Many | Class4::Unknown | Class4::Absent => false,
+        other => other.known_once(),
     }
 }
 
@@ -283,9 +305,12 @@ pub fn check_written(
 ) -> Result<(), Refusal> {
     let fits = match written {
         Written::None | Written::Ghost => true,
-        Written::Once => matches!(class_of(kernel, cx, ty)?, Class4::Many | Class4::Unknown),
+        Written::Once => matches!(
+            class_of(kernel, cx, ty)?,
+            Class4::Many | Class4::Unknown | Class4::Once
+        ),
         Written::Tracked => match class_of(kernel, cx, ty)? {
-            Class4::One | Class4::Unknown | Class4::Absent => true,
+            Class4::One | Class4::Unknown | Class4::Absent | Class4::Once => true,
             Class4::Many | Class4::Tracked => false,
             Class4::Zero => !class_held(kernel, cx, ty)?.never_once(),
         },
@@ -320,8 +345,8 @@ enum ByType {
 
 /// Reads the kind off a definition's type (`lang.md` 1.2, 2.5). `0 function`
 /// is erased and `tracked function` is tracked. A function type with a `mut`
-/// parameter, or with a binder declared of a class known to be `1` or
-/// `tracked`, runs. Any other is read down its chain of results: it is
+/// parameter, or with a binder declared of a type known to be used once,
+/// runs. Any other is read down its chain of results: it is
 /// erased when what it finally gives is of class `0` or is a type.
 fn by_type(kernel: &mut Kernel, ty: &Value) -> Result<ByType, Refusal> {
     let mut walk = Walk::new(kernel, false);
@@ -333,7 +358,10 @@ fn by_type(kernel: &mut Kernel, ty: &Value) -> Result<ByType, Refusal> {
         let ValueKind::Pi(telescope, closure, class) = normal.kind() else {
             return Ok(match walk.class_of(&cx, &normal)? {
                 Class4::Zero => ByType::Known(Kind::Erased),
-                Class4::One | Class4::Many | Class4::Tracked => ByType::Known(Kind::Runs),
+                // What is used once whatever it is is never of class `0`.
+                Class4::One | Class4::Many | Class4::Tracked | Class4::Once => {
+                    ByType::Known(Kind::Runs)
+                }
                 Class4::Unknown | Class4::Absent => ByType::Open { function },
             });
         };
@@ -412,7 +440,7 @@ pub fn erased_unwritten(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result
 }
 
 /// True when a binder of the function type `ty`, or its result, is declared
-/// of a class known to be `1` or `tracked` (rule 6 of `lang.md` 1.3): a
+/// of a type known to be used once (rule 6 of `lang.md` 1.3): a
 /// function of that type takes or gives a value used once. False for a type
 /// that is no function type.
 pub fn takes_or_gives_once(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
@@ -534,8 +562,8 @@ pub enum Formula {
     /// `0`, `*` otherwise (`lang.md` 2.5).
     Runs(Box<Formula>),
     /// A function type that runs when one of these binders is declared of a
-    /// class known to be `1` or `tracked`, and has the class the last formula
-    /// gives otherwise (`lang.md` 1.2).
+    /// type known to be used once, and has the class the last formula gives
+    /// otherwise (`lang.md` 1.2).
     Takes(Vec<Formula>, Box<Formula>),
     /// The fields of that former, which has several constructors: the class
     /// they give, in the program when it is used once and the constructors
@@ -566,6 +594,13 @@ struct Walk<'k, 'a> {
     through: bool,
     in_progress: Vec<TypeConId>,
     touched: Option<usize>,
+    /// The `match`es that do not reduce whose branches are being read, the
+    /// outermost first, each with the class its branches share once they
+    /// are known to share one.
+    matches: Vec<(MatchId, Option<Class4>)>,
+    /// True when the type just read holds a `match` being read whose class
+    /// was not known yet.
+    again: bool,
 }
 
 impl<'k, 'a> Walk<'k, 'a> {
@@ -575,6 +610,8 @@ impl<'k, 'a> Walk<'k, 'a> {
             through,
             in_progress: Vec::new(),
             touched: None,
+            matches: Vec::new(),
+            again: false,
         }
     }
 }
@@ -594,6 +631,9 @@ impl Walk<'_, '_> {
     }
 
     fn class_of_type(&mut self, cx: &Context, ty: &Value) -> Result<Class4, Refusal> {
+        if let Some(class) = self.call_that_waits(cx, ty)? {
+            return Ok(class);
+        }
         let ty = whnf(self.kernel, ty)?;
         let builtins = *self.kernel.signature.builtins();
         match ty.kind() {
@@ -650,13 +690,17 @@ impl Walk<'_, '_> {
                 if Some(*id) == builtins.ptr && self.in_static(spine)? {
                     return self.static_pointer(cx, spine);
                 }
-                self.global(*id, spine)
+                self.global(cx, *id, spine)
             }
             ValueKind::Var(lvl, spine) => self.variable(cx, *lvl, spine),
-            // A local function that does not unfold, or a hole, standing as a
-            // type: stuck, and what is not known counts as `1` (`lang.md`
-            // 1.3, rule 2).
-            ValueKind::Fix(..) | ValueKind::Decided(..) => Ok(Class4::Unknown),
+            ValueKind::Fix(id, env, spine) => self.local_function(cx, &ty, *id, env, spine),
+            // A hole standing as a type: stuck, and what is not known counts
+            // as `1` (`lang.md` 1.3, rule 2). A `match` that waits on it has
+            // the class its branches share.
+            ValueKind::Decided(_, spine) => match spine.split_last() {
+                Some((Elim::Match(id, env), _)) => self.stuck_match(cx, None, *id, env),
+                _ => Ok(Class4::Unknown),
+            },
             // An array has the class of its element, and no element at all
             // is copyable (`lang.md` 2.10).
             ValueKind::Array(elem, len) => {
@@ -709,7 +753,7 @@ impl Walk<'_, '_> {
     /// The kind of one function type (`lang.md` 1.2, 2.5): as the mark before
     /// `function` states it, and with none, erased when its result is of
     /// class `0` or is a type, it lends no cell to write, and no binder is
-    /// declared of a class known to be `1` or `tracked`. A result of a class
+    /// declared of a type known to be used once. A result of a class
     /// not known counts as `1`, so the function runs.
     fn pi_kind(
         &mut self,
@@ -911,22 +955,59 @@ impl Walk<'_, '_> {
         )
     }
 
-    /// A global that stays a head: a declared type or former has the class
-    /// it writes in the place of `Type`, and a definition that does not
-    /// reduce is stuck, and counts as `1` (`lang.md` 1.3, rule 2).
-    fn global(&mut self, id: GlobalId, spine: &[Elim]) -> Result<Class4, Refusal> {
+    /// A global that stays a head (`lang.md` 1.3, rule 2). A declared type
+    /// or former has the class it writes in the place of `Type`. A call of
+    /// a definition that does not reduce has the class of the sort its
+    /// definition declares, as a variable has the class of its sort: the
+    /// body is checked against that sort, so every value of the call is of
+    /// a class the sort holds.
+    fn global(&mut self, cx: &Context, id: GlobalId, spine: &[Elim]) -> Result<Class4, Refusal> {
         let Some(decl) = self.kernel.signature.global(id).copied() else {
             return Err(self.refuse(Why::Malformed));
         };
-        if decl.body.is_some() {
-            return Ok(Class4::Unknown);
-        }
         let ty = crate::eval::eval(self.kernel, &Env::new(), decl.ty)?;
         let head = Value::new(ValueKind::Global(id, Vec::new()));
         // A projection of a declared value is read as a variable is: only
         // the declared type or former itself states its class.
-        let states = spine.iter().all(|elim| matches!(elim, Elim::App(_)));
-        self.ending_sort(&head, &ty, spine, states)
+        let states = decl.body.is_none() && spine.iter().all(|elim| matches!(elim, Elim::App(_)));
+        self.ending_sort(cx, &head, &ty, spine, states)
+    }
+
+    /// A call of a definition that unfolds to what does not reduce: a
+    /// `match` that waits on its scrutinee, or a definition that does not
+    /// unfold. It has the class of the sort the definition declares
+    /// (`lang.md` 1.3, rule 2), and is read before the head is unfolded,
+    /// since the `match` it leaves does not name the definition. `None` for
+    /// any other type.
+    fn call_that_waits(&mut self, cx: &Context, ty: &Value) -> Result<Option<Class4>, Refusal> {
+        let ValueKind::Global(id, spine) = ty.kind() else {
+            return Ok(None);
+        };
+        if !crate::eval::unfoldable(self.kernel, *id) {
+            return Ok(None);
+        }
+        let normal = whnf(self.kernel, ty)?;
+        let waits = match normal.kind() {
+            ValueKind::Var(_, spine)
+            | ValueKind::Decided(_, spine)
+            | ValueKind::Memory(_, spine) => {
+                spine.iter().any(|elim| matches!(elim, Elim::Match(..)))
+            }
+            ValueKind::Global(head, spine) => {
+                spine.iter().any(|elim| matches!(elim, Elim::Match(..)))
+                    || self
+                        .kernel
+                        .signature
+                        .global(*head)
+                        .is_some_and(|decl| decl.body.is_some())
+            }
+            ValueKind::Fix(..) => true,
+            _ => false,
+        };
+        if !waits {
+            return Ok(None);
+        }
+        self.global(cx, *id, spine).map(Some)
     }
 
     /// A variable at the head: the class of the sort its type ends in
@@ -936,25 +1017,82 @@ impl Walk<'_, '_> {
         let Some(ty) = cx.at_level(lvl).map(|local| local.ty.clone()) else {
             return Ok(Class4::Unknown);
         };
-        self.ending_sort(&Value::var(lvl), &ty, spine, false)
+        self.ending_sort(cx, &Value::var(lvl), &ty, spine, false)
     }
 
-    /// The class of the sort that the type `ty` of the head `head` ends in
-    /// once the head is given the eliminations of `spine`. A call opens the
-    /// function type, and a projection takes the type of that field of a
-    /// tuple or a record: `ord.less(a, b)`, with `ord: Ord(T)`, is of the
-    /// class of the sort `less` gives (`lang.md` 4.7). A `match` on the way
-    /// is stuck, and not known; a type that ends in no sort is no type
-    /// family, and what stands there is stuck too. `states` says that the
-    /// head is a declaration, whose sort states the class: a variable's only
-    /// says what it counts as.
+    /// A local function that does not unfold, at the head: a call of it has
+    /// the class of the sort its definition declares (`lang.md` 1.3, rule
+    /// 2).
+    fn local_function(
+        &mut self,
+        cx: &Context,
+        whole: &Value,
+        id: FixId,
+        env: &Env,
+        spine: &[Elim],
+    ) -> Result<Class4, Refusal> {
+        let Some(data) = self.kernel.store.fix_data(id) else {
+            return Err(self.refuse(Why::Malformed));
+        };
+        let ty = Value::new(ValueKind::Pi(
+            Telescope::of_term(env.clone(), data.telescope),
+            Closure::Term {
+                env: env.clone(),
+                term: data.result,
+            },
+            PiClass::Computed,
+        ));
+        let head = match whole.kind() {
+            ValueKind::Fix(id, env, _) => Value::new(ValueKind::Fix(*id, env.clone(), Vec::new())),
+            _ => return Err(self.refuse(Why::Malformed)),
+        };
+        self.ending_sort(cx, &head, &ty, spine, false)
+    }
+
+    /// The class of the head `head`, of type `ty`, given the eliminations of
+    /// `spine` (`lang.md` 1.3, rule 2). A `match` that waits last has the
+    /// class its branches share. Any other spine has the class of the sort
+    /// its type ends in: a call opens the function type, a projection takes
+    /// the type of that field, so `ord.less(a, b)`, with `ord: Ord(T)`, is of
+    /// the class of the sort `less` gives, and `A.State` of the class of the
+    /// sort of `State` (`lang.md` 4.7). A type that ends in no sort is no
+    /// type family, and what stands there is stuck and not known. `states`
+    /// says that the head is a declaration, whose sort states the class: any
+    /// other sort only says what the type counts as.
     fn ending_sort(
         &mut self,
+        cx: &Context,
         head: &Value,
         ty: &Value,
         spine: &[Elim],
         states: bool,
     ) -> Result<Class4, Refusal> {
+        if let Some((Elim::Match(id, env), before)) = spine.split_last() {
+            let scrutinee = self.spine_type(head, ty, before)?;
+            return self.stuck_match(cx, scrutinee, *id, env);
+        }
+        let Some(ty) = self.spine_type(head, ty, spine)? else {
+            return Ok(Class4::Unknown);
+        };
+        match whnf(self.kernel, &ty)?.kind() {
+            ValueKind::Sort(_, sort) if states => Ok(of_declared_sort(*sort)),
+            ValueKind::Sort(_, sort) => Ok(of_sort(*sort)),
+            _ => Ok(Class4::Unknown),
+        }
+    }
+
+    /// The type of the head `head`, of type `ty`, once it is given the
+    /// eliminations of `spine`: a call gives the result of the function type
+    /// at its arguments, a projection the type of that field of a tuple or a
+    /// record, and a `match` its motive at what it takes apart. `None` where
+    /// the type is not one an elimination reads.
+    fn spine_type(
+        &mut self,
+        head: &Value,
+        ty: &Value,
+        spine: &[Elim],
+    ) -> Result<Option<Value>, Refusal> {
+        let at = Origin::CHECKER;
         let mut ty = ty.clone();
         let mut value = head.clone();
         for elim in spine {
@@ -962,26 +1100,172 @@ impl Walk<'_, '_> {
             match elim {
                 Elim::App(args) => {
                     let ValueKind::Pi(_, closure, _) = normal.kind() else {
-                        return Ok(Class4::Unknown);
+                        return Ok(None);
                     };
-                    ty = open(self.kernel, closure, args, Origin::CHECKER)?;
-                    value = crate::eval::apply(self.kernel, &value, args.clone(), Origin::CHECKER)?;
+                    ty = open(self.kernel, closure, args, at)?;
+                    value = crate::eval::apply(self.kernel, &value, args.clone(), at)?;
                 }
                 Elim::Proj(field) => {
                     let Some(field_ty) = self.field_type(&normal, &value, *field)? else {
-                        return Ok(Class4::Unknown);
+                        return Ok(None);
                     };
                     ty = field_ty;
-                    value = crate::eval::project(self.kernel, &value, *field, Origin::CHECKER)?;
+                    value = crate::eval::project(self.kernel, &value, *field, at)?;
                 }
-                Elim::Match(..) => return Ok(Class4::Unknown),
+                Elim::Match(id, env) => {
+                    let Some(data) = self.kernel.store.match_data(*id) else {
+                        return Err(self.refuse(Why::Malformed));
+                    };
+                    ty = crate::eval::eval(self.kernel, &env.push(value.clone()), data.motive)?;
+                    value = crate::eval::take_apart(self.kernel, &value, *id, env, at)?;
+                }
             }
         }
-        match whnf(self.kernel, &ty)?.kind() {
-            ValueKind::Sort(_, sort) if states => Ok(of_declared_sort(*sort)),
-            ValueKind::Sort(_, sort) => Ok(of_sort(*sort)),
-            _ => Ok(Class4::Unknown),
+        Ok(Some(ty))
+    }
+
+    /// A `match` that does not reduce, standing as a type: it has the class
+    /// its branches share, and where they differ it is not known and counts
+    /// as `1` (`lang.md` 1.3, rule 2). Each branch is read under the fields
+    /// of its constructor and its hypotheses as variables. `scrutinee` is
+    /// the type of what the `match` takes apart; where it is not the type
+    /// the `match` names, nothing is known.
+    ///
+    /// A branch may hold the same `match` again, on a piece of what it took
+    /// apart: a type function that calls itself. Such a branch is read
+    /// after the others, with the `match` in it of the class they share,
+    /// and has to give that class too.
+    fn stuck_match(
+        &mut self,
+        cx: &Context,
+        scrutinee: Option<Value>,
+        id: MatchId,
+        env: &Env,
+    ) -> Result<Class4, Refusal> {
+        let assumed = self.matches.iter().rev().find(|(each, _)| *each == id);
+        if let Some((_, assumed)) = assumed {
+            return Ok(match assumed {
+                Some(class) => *class,
+                None => {
+                    self.again = true;
+                    Class4::Zero
+                }
+            });
         }
+        self.matches.push((id, None));
+        let class = self.stuck_match_branches(cx, scrutinee, id, env);
+        self.matches.pop();
+        class
+    }
+
+    fn stuck_match_branches(
+        &mut self,
+        cx: &Context,
+        scrutinee: Option<Value>,
+        id: MatchId,
+        env: &Env,
+    ) -> Result<Class4, Refusal> {
+        let Some(bodies) = self.branch_bodies(cx, scrutinee, id, env)? else {
+            return Ok(Class4::Unknown);
+        };
+        let outer = self.again;
+        let mut shared: Option<Class4> = None;
+        let mut differ = false;
+        // The branches that hold a `match` being read are left for later.
+        let mut later = Vec::new();
+        for (inner, body) in &bodies {
+            self.again = false;
+            let class = self.class_of(inner, body)?;
+            if self.again {
+                later.push((inner, body));
+            } else if shared.is_some_and(|other| other != class) {
+                differ = true;
+            } else {
+                shared = Some(class);
+            }
+        }
+        // A branch left for later may hold a `match` further out, which
+        // then reads this one again.
+        self.again = outer || !later.is_empty();
+        let Some(class) = shared.filter(|_| !differ) else {
+            return Ok(Class4::Unknown);
+        };
+        if later.is_empty() {
+            return Ok(class);
+        }
+        if let Some(entry) = self.matches.last_mut() {
+            entry.1 = Some(class);
+        }
+        self.again = false;
+        let mut same = true;
+        for (inner, body) in later {
+            same = self.class_of(inner, body)? == class && same;
+        }
+        self.again = outer || self.again;
+        Ok(if same { class } else { Class4::Unknown })
+    }
+
+    /// The body of each branch of the `match` `id` that waits under `env`,
+    /// the catch-all last, each with the context it stands in: `cx` with the
+    /// fields of its constructor and its hypotheses as variables. `None`
+    /// where `scrutinee`, the type of what is taken apart, is not the type
+    /// the `match` names.
+    fn branch_bodies(
+        &mut self,
+        cx: &Context,
+        scrutinee: Option<Value>,
+        id: MatchId,
+        env: &Env,
+    ) -> Result<Option<Vec<(Context, Value)>>, Refusal> {
+        let at = Origin::CHECKER;
+        let store = self.kernel.store;
+        let Some(data) = store.match_data(id) else {
+            return Err(self.refuse(Why::Malformed));
+        };
+        let Some(scrutinee) = scrutinee else {
+            return Ok(None);
+        };
+        let scrutinee = whnf(self.kernel, &scrutinee)?;
+        let mut bodies = Vec::new();
+        for branch in store.branches(data.branches) {
+            let (inner, branch_env) = match (branch.ctor, data.type_con, scrutinee.kind()) {
+                (Some(ctor), Some(type_con), ValueKind::TypeCon(found, args))
+                    if *found == type_con =>
+                {
+                    let signature = self.kernel.signature;
+                    let (Some(former), Some(decl)) =
+                        (signature.type_con(type_con), signature.ctor(ctor))
+                    else {
+                        return Err(self.refuse(Why::Malformed));
+                    };
+                    let count = store.telescope_len(former.params) as usize;
+                    let Some(params) = args.get(..count) else {
+                        return Err(self.refuse(Why::Malformed));
+                    };
+                    let Some(list) = store.telescope(decl.fields) else {
+                        return Err(self.refuse(Why::Malformed));
+                    };
+                    let fields = Telescope::of_term(Env::new().extend(params), decl.fields);
+                    let (inner, vars) = open_binders(self.kernel, cx, &fields)?;
+                    let branch_env = crate::eval::extend_twins(self.kernel, env, list, &vars, at)?;
+                    (inner, branch_env)
+                }
+                (None, None, ValueKind::TupleTy(fields, _)) => {
+                    let (inner, vars) = open_binders(self.kernel, cx, fields)?;
+                    (inner, env.extend(&vars))
+                }
+                _ => return Ok(None),
+            };
+            let hypotheses = Telescope::of_term(branch_env.clone(), branch.hypotheses);
+            let (inner, proofs) = open_binders(self.kernel, &inner, &hypotheses)?;
+            let body = crate::eval::eval(self.kernel, &branch_env.extend(&proofs), branch.body)?;
+            bodies.push((inner, body));
+        }
+        if let Some(default) = data.default {
+            let body = crate::eval::eval(self.kernel, env, default)?;
+            bodies.push((cx.clone(), body));
+        }
+        Ok(Some(bodies))
     }
 
     /// The type of the field `field` of `value`, whose type in weak head
@@ -1185,6 +1469,9 @@ impl Walk<'_, '_> {
         ty: &Value,
         params: usize,
     ) -> Result<Formula, Refusal> {
+        if let Some(class) = self.call_that_waits(cx, ty)? {
+            return Ok(Formula::Constant(class));
+        }
         let ty = whnf(self.kernel, ty)?;
         let builtins = *self.kernel.signature.builtins();
         let param = |lvl: Lvl| (lvl.0 as usize) < params;
@@ -1481,9 +1768,9 @@ fn simplify(formula: Formula) -> Formula {
             Formula::Constant(_) => Formula::Constant(Class4::Many),
             other => Formula::Runs(Box::new(other)),
         },
-        // A binder of a class that never acts decides nothing. One of class
-        // `1` or `tracked` is kept: whether it acts is the signature's to
-        // say, where the formula is evaluated.
+        // A binder of a class that never acts decides nothing. One known to
+        // be used once is kept: whether it acts is the signature's to say,
+        // where the formula is evaluated.
         Formula::Takes(taken, otherwise) => {
             let taken: Vec<Formula> = taken
                 .into_iter()
@@ -1535,13 +1822,14 @@ pub type Formulas = BTreeMap<(TypeConId, bool), Formula>;
 mod tests {
     use super::*;
 
-    const ALL: [Class4; 6] = [
+    const ALL: [Class4; 7] = [
         Class4::Zero,
         Class4::One,
         Class4::Many,
         Class4::Tracked,
         Class4::Unknown,
         Class4::Absent,
+        Class4::Once,
     ];
 
     #[test]
@@ -1564,6 +1852,28 @@ mod tests {
         assert_eq!(Class4::Absent.join(Class4::Tracked), Class4::Tracked);
         assert_eq!(Class4::Absent.join(Zero), Class4::Absent);
         assert_eq!(Class4::Absent.join(Many), Unknown);
+    }
+
+    /// A type is known to be used once when a field of it is, whatever its
+    /// other fields stand for (`lang.md` 1.3, rule 2).
+    #[test]
+    fn a_token_beside_a_class_not_known_is_known_to_be_used_once() {
+        use Class4::{Absent, Many, Once, One, Tracked, Unknown, Zero};
+        // `(a: T, access: Access(at, value))` with `T: Type`.
+        assert_eq!(Unknown.join(Tracked), Once);
+        // With `T: tracked Type` nothing of it is in the program.
+        assert_eq!(Absent.join(Tracked), Tracked);
+        // Bytes beside it put it in the program.
+        assert_eq!(Once.join(Many), One);
+        assert_eq!(Once.join(Unknown), Once);
+        assert_eq!(Once.join(Zero), Once);
+        // Under a tag it is in the program.
+        assert_eq!(Once.tagged(), One);
+        assert_eq!(Once.counted(), Class::One);
+        for class in ALL {
+            let once = matches!(class, One | Tracked | Once);
+            assert_eq!(class.known_once(), once, "{class:?}");
+        }
     }
 
     /// The table of `lang.md` 2.4, row by row: the class a value is held at
@@ -1606,7 +1916,7 @@ mod tests {
         // What is not in the program whatever it is counts as a token.
         assert_eq!(Class4::Absent.counted(), Class::Tracked);
         for class in ALL {
-            let known = !matches!(class, Class4::Unknown | Class4::Absent);
+            let known = !matches!(class, Class4::Unknown | Class4::Absent | Class4::Once);
             assert_eq!(class.known().is_some(), known, "{class:?}");
         }
     }
@@ -1615,7 +1925,7 @@ mod tests {
     fn a_marked_type_holds_the_types_its_mark_names() {
         use Class4::{Many, One, Unknown, Zero};
         let fits_all = |sort| ALL.iter().filter(|class| fits(**class, sort)).count();
-        assert_eq!(fits_all(SortClass::Any), 6);
+        assert_eq!(fits_all(SortClass::Any), 7);
         assert!(fits(Zero, SortClass::Zero) && !fits(Many, SortClass::Zero));
         // A copyable value may be used once, so `1 Type` holds `*` types.
         assert!(fits(One, SortClass::One) && fits(Many, SortClass::One));
@@ -1636,6 +1946,9 @@ mod tests {
         }
         assert!(!fits(Class4::Tracked, SortClass::One));
         assert!(!fits(Class4::Tracked, SortClass::Zero));
+        // What is used once and may be in the program counts as `1`.
+        assert!(fits(Class4::Once, SortClass::One));
+        assert!(!fits(Class4::Once, SortClass::Many));
     }
 
     #[test]
@@ -1666,7 +1979,7 @@ mod rules {
     use lus_core::check::CheckInfo;
     use lus_core::ids::{GlobalId, TermId};
     use lus_core::signature::GlobalKind;
-    use lus_core::term::Unfold;
+    use lus_core::term::{Term, Unfold};
     use lus_core::testing::Builder;
 
     use crate::eval::eval;
@@ -2051,18 +2364,14 @@ mod rules {
         }
     }
 
-    #[test]
-    fn a_type_stuck_on_a_match_is_owned() {
-        // `pick = function (n: Nat) -> Type { match n { zero => u64, succ(p)
-        // => u64 } }` at a variable `n` stays a `match` on `n`.
-        let mut fx = Fx::new();
+    /// `pick = function (n: Nat) -> sort { match n { zero => on_zero,
+    /// succ(p) => on_succ } }`, and `pick(n)` under `n: Nat`.
+    fn pick(fx: &mut Fx, sort: SortClass, on_zero: TermId, on_succ: TermId) -> (TermId, TermId) {
         let nat = fx.b.type_con(fx.nat);
         let n = fx.b.written(Written::None, "n", nat);
-        let sort = fx.b.sort();
+        let sort = fx.b.sort_of(sort);
         let pick_ty = fx.b.pi(&[n], sort);
         let scrutinee = fx.b.var(0);
-        let on_zero = fx.u64_ty();
-        let on_succ = fx.u64_ty();
         let motive = fx.b.sort();
         let arms = [(fx.zero, on_zero), (fx.succ, on_succ)];
         let body = fx.b.match_on(scrutinee, fx.nat, motive, &arms);
@@ -2070,8 +2379,189 @@ mod rules {
         let pick = fx.b.define("pick", pick_ty, pick_value);
         let head = fx.b.global(pick);
         let variable = fx.b.var(0);
-        let stuck = fx.b.app(head, &[variable]);
-        assert_eq!(fx.class_under(&[nat], stuck), Class4::Unknown);
+        (nat, fx.b.app(head, &[variable]))
+    }
+
+    #[test]
+    fn a_call_that_does_not_reduce_has_the_class_of_the_sort_it_declares() {
+        // The call stays a `match` on `n`. Its branches are both `u64`, and
+        // the sort the definition declares is what the call is read by.
+        for (sort, class) in [
+            (SortClass::Any, Class4::Unknown),
+            (SortClass::One, Class4::Unknown),
+            (SortClass::Many, Class4::Many),
+            (SortClass::Tracked, Class4::Absent),
+            (SortClass::Zero, Class4::Zero),
+        ] {
+            let mut fx = Fx::new();
+            let (on_zero, on_succ) = (fx.u64_ty(), fx.u64_ty());
+            let (nat, stuck) = pick(&mut fx, sort, on_zero, on_succ);
+            assert_eq!(fx.class_under(&[nat], stuck), class, "{sort:?}");
+            // As the field of a type it is read the same way.
+            let field = fx.b.written(Written::None, "f", stuck);
+            let holder = fx.b.tuple_ty(&[field]);
+            assert_eq!(fx.class_under(&[nat], holder), class, "{sort:?}");
+        }
+    }
+
+    #[test]
+    fn a_call_that_reduces_has_the_class_of_what_it_gives() {
+        // `pick(zero)` is `u64`, whatever sort `pick` declares.
+        let mut fx = Fx::new();
+        let (on_zero, on_succ) = (fx.u64_ty(), fx.token_ty());
+        let (_, stuck) = pick(&mut fx, SortClass::Any, on_zero, on_succ);
+        let Some(Term::App(head, _)) = fx.b.store.term(stuck) else {
+            panic!("the call is an application");
+        };
+        let zero = fx.b.ctor(fx.zero);
+        let reduced = fx.b.app(head, &[zero]);
+        assert_eq!(fx.class(reduced), Class4::Many);
+    }
+
+    #[test]
+    fn a_definition_that_does_not_unfold_has_the_class_of_the_sort_it_declares() {
+        for (sort, class) in [
+            (SortClass::Any, Class4::Unknown),
+            (SortClass::Many, Class4::Many),
+            (SortClass::Tracked, Class4::Absent),
+        ] {
+            let mut fx = Fx::new();
+            let u64 = fx.u64_ty();
+            let x = fx.b.written(Written::None, "x", u64);
+            let sort = fx.b.sort_of(sort);
+            let ty = fx.b.pi(&[x], sort);
+            let body = fx.u64_ty();
+            let value = fx.b.lam(&[x], body);
+            let name = "sealed";
+            let sealed =
+                fx.b.declare_global(name, ty, Some(value), Unfold::Opaque, GlobalKind::Def);
+            let head = fx.b.global(sealed);
+            let one = fx.b.u64_lit(1);
+            let call = fx.b.app(head, &[one]);
+            assert_eq!(fx.class(call), class);
+        }
+    }
+
+    #[test]
+    fn a_match_that_does_not_reduce_has_the_class_its_branches_share() {
+        // `match n { zero => on_zero, succ(p) => on_succ }` under `n: Nat`.
+        let stuck = |fx: &mut Fx, on_zero: TermId, on_succ: TermId| {
+            let nat = fx.b.type_con(fx.nat);
+            let scrutinee = fx.b.var(0);
+            let motive = fx.b.sort();
+            let arms = [(fx.zero, on_zero), (fx.succ, on_succ)];
+            let matched = fx.b.match_on(scrutinee, fx.nat, motive, &arms);
+            fx.class_under(&[nat], matched)
+        };
+        let mut fx = Fx::new();
+        let (word, other) = (fx.u64_ty(), fx.u64_ty());
+        assert_eq!(stuck(&mut fx, word, other), Class4::Many);
+        let (token, other) = (fx.token_ty(), fx.token_ty());
+        assert_eq!(stuck(&mut fx, token, other), Class4::One);
+        // Branches that differ leave it not known: it counts as `1`.
+        let (word, token) = (fx.u64_ty(), fx.token_ty());
+        assert_eq!(stuck(&mut fx, word, token), Class4::Unknown);
+        let (word, nat) = (fx.u64_ty(), fx.b.type_con(fx.nat));
+        assert_eq!(stuck(&mut fx, word, nat), Class4::Unknown);
+        // A branch reads the fields of its constructor: under `succ(pred)`
+        // the type `Option(Nat)` is of class `0`, as `Nat` is under `zero`.
+        let nat = fx.b.type_con(fx.nat);
+        let inner = fx.b.type_con(fx.nat);
+        let option = fx.option_of(inner);
+        assert_eq!(stuck(&mut fx, nat, option), Class4::Zero);
+    }
+
+    #[test]
+    fn a_type_function_that_calls_itself_has_the_class_its_other_branches_share() {
+        // `F = function (k: Nat) -> Type { match k { zero => u64, succ(p) =>
+        // <again> } }`, a local function, at a variable `n`: `again` is
+        // `F(p)`, or `Option(F(p))`.
+        for nested in [false, true] {
+            let mut fx = Fx::new();
+            let nat = fx.b.type_con(fx.nat);
+            let k = fx.b.written(Written::None, "k", nat);
+            let sort = fx.b.sort();
+            // Under `k`, `F` and then `p`.
+            let itself = fx.b.var(1);
+            let pred = fx.b.var(0);
+            let again = fx.b.app(itself, &[pred]);
+            let again = if nested { fx.option_of(again) } else { again };
+            let scrutinee = fx.b.var(1);
+            let motive = fx.b.sort();
+            let on_zero = fx.u64_ty();
+            let arms = [(fx.zero, on_zero), (fx.succ, again)];
+            let body = fx.b.match_on(scrutinee, fx.nat, motive, &arms);
+            let local = fx.b.fix("F", &[k], sort, body, Unfold::Transparent);
+            let n = fx.b.var(0);
+            let call = fx.b.app(local, &[n]);
+            assert_eq!(fx.class_under(&[nat], call), Class4::Many, "{nested}");
+        }
+    }
+
+    #[test]
+    fn a_branch_of_a_match_is_read_under_the_fields_it_binds() {
+        // `Family = type { family(State: c Type) }`, and `match f {
+        // family(State) => State }` under `f: Family`: the branch gives the
+        // field, a variable of the sort the constructor declares.
+        for (sort, class) in [
+            (SortClass::Many, Class4::Many),
+            (SortClass::Tracked, Class4::Absent),
+            (SortClass::Any, Class4::Unknown),
+        ] {
+            let mut fx = Fx::new();
+            let sort = fx.b.sort_of(sort);
+            let state = fx.b.erased("State", sort);
+            let family = fx.b.declare_type("Family", &[], &[]);
+            let only = fx.b.declare_ctor(family, "family", &[state], &[]);
+            let family_ty = fx.b.type_con(family);
+            let scrutinee = fx.b.var(0);
+            let motive = fx.b.sort();
+            let field = fx.b.var(0);
+            let matched = fx.b.match_on(scrutinee, family, motive, &[(only, field)]);
+            assert_eq!(fx.class_under(&[family_ty], matched), class);
+        }
+    }
+
+    #[test]
+    fn a_projection_to_a_field_of_a_marked_sort_has_the_class_the_sort_says() {
+        // `A.State` with `A: Family` and `State: c Type` (`lang.md` 4.7), on
+        // a variable, on a declared value and on a definition that does not
+        // unfold.
+        for (sort, class) in [
+            (SortClass::Many, Class4::Many),
+            (SortClass::Tracked, Class4::Absent),
+            (SortClass::Zero, Class4::Zero),
+            (SortClass::One, Class4::Unknown),
+            (SortClass::Any, Class4::Unknown),
+        ] {
+            let mut fx = Fx::new();
+            let sort = fx.b.sort_of(sort);
+            let state = fx.b.erased("State", sort);
+            let family = fx.b.declare_type("Family", &[], &[]);
+            let only = fx.b.declare_ctor(family, "family", &[state], &[]);
+            let family_ty = fx.b.type_con(family);
+            let variable = fx.b.var(0);
+            let of_variable = fx.b.proj(variable, 0, "State");
+            assert_eq!(fx.class_under(&[family_ty], of_variable), class);
+            let declared = declare(&mut fx.b, "a", family_ty);
+            let declared = fx.b.global(declared);
+            let of_declared = fx.b.proj(declared, 0, "State");
+            assert_eq!(fx.class(of_declared), class);
+            let head = fx.b.ctor(only);
+            let u64 = fx.u64_ty();
+            let value = fx.b.app(head, &[u64]);
+            let name = "sealed";
+            let sealed = fx.b.declare_global(
+                name,
+                family_ty,
+                Some(value),
+                Unfold::Opaque,
+                GlobalKind::Def,
+            );
+            let sealed = fx.b.global(sealed);
+            let of_sealed = fx.b.proj(sealed, 0, "State");
+            assert_eq!(fx.class(of_sealed), class);
+        }
     }
 
     #[test]
@@ -2243,6 +2733,75 @@ mod tokens {
             assert_eq!(classes(&t, &[sort], variable).0, of_variable);
             let option = t.option_of(variable);
             assert_eq!(classes(&t, &[sort], option).0, of_option);
+        }
+    }
+
+    /// `(a: T, access: Heap)` with `T: Type` is `1` where `T` is in the
+    /// program and `tracked` where it is not, and holds a token at every `T`
+    /// (`lang.md` 1.3, rule 2).
+    #[test]
+    fn a_tuple_of_a_variable_and_a_token_is_known_to_be_used_once() {
+        for (sort, class) in [
+            (SortClass::Any, Class4::Once),
+            (SortClass::One, Class4::Once),
+            (SortClass::Tracked, Class4::Tracked),
+            (SortClass::Zero, Class4::Tracked),
+            (SortClass::Many, Class4::One),
+        ] {
+            let mut t = Tokens::new();
+            let sort = t.b.sort_of(sort);
+            let variable = t.b.var(0);
+            let a = t.b.written(Written::None, "a", variable);
+            let access = t.b.written(Written::None, "access", t.heap_ty);
+            let pair = t.b.tuple_ty(&[a, access]);
+            assert_eq!(classes(&t, &[sort], pair).0, class);
+            assert!(class.known_once());
+        }
+        // A variable alone, and its option, are not: `T` may be copied.
+        let mut t = Tokens::new();
+        let sort = t.b.sort();
+        let variable = t.b.var(0);
+        let option = t.option_of(variable);
+        assert!(!classes(&t, &[sort], option).0.known_once());
+    }
+
+    /// A function that takes or gives a type known to be used once takes or
+    /// gives a value used once, whether or not the class of the type is
+    /// known (rule 6 of `lang.md` 1.3).
+    #[test]
+    fn a_result_known_to_be_used_once_makes_a_function_one_that_gives_once() {
+        let mut t = Tokens::new();
+        let sort = t.b.sort();
+        let variable = t.b.erased("T", sort);
+        let of_variable = t.b.var(0);
+        let x = t.b.written(Written::None, "x", of_variable);
+        let in_result = t.b.var(1);
+        let again = t.b.written(Written::None, "x", in_result);
+        let token = t.b.written(Written::None, "token", t.heap_ty);
+        let pair = t.b.tuple_ty(&[again, token]);
+        // function (T: Type, x: T) -> (x: T, token: Heap)
+        let gives = t.b.pi(&[variable, x], pair);
+        // function (T: Type, p: (x: T, token: Heap)) -> u64
+        let in_pair = t.b.var(0);
+        let field = t.b.written(Written::None, "x", in_pair);
+        let pair = t.b.tuple_ty(&[field, token]);
+        let p = t.b.written(Written::None, "p", pair);
+        let takes = t.b.pi(&[variable, p], t.u64_ty);
+        // function (T: Type, x: T) -> Option(T)
+        let option = t.option_of(in_result);
+        let open = t.b.pi(&[variable, x], option);
+        for acting in [false, true] {
+            t.b.signature.set_resources_act(acting);
+            let info = CheckInfo::default();
+            let mut kernel = Kernel::new(&t.b.store, &t.b.signature, &info);
+            let mut once = |ty: TermId| {
+                eval(&mut kernel, &Env::new(), ty)
+                    .and_then(|ty| takes_or_gives_once(&mut kernel, &ty))
+                    .ok()
+            };
+            assert_eq!(once(gives), Some(true));
+            assert_eq!(once(takes), Some(true));
+            assert_eq!(once(open), Some(false));
         }
     }
 

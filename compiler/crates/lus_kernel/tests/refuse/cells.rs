@@ -2608,3 +2608,120 @@ fn a_catch_all_on_a_tuple_that_lends_into_itself_read_out_of_the_heap_is_refused
 fn a_catch_all_on_a_tuple_passes() {
     catch_all_on_a_tuple(false).accepted();
 }
+
+// ---- a list of contents where an array is expected ---------------------------------
+
+/// What is given where `Array(u64, 2)` is expected.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Given {
+    /// `[.Uninit, .Uninit]`, a list of two contents.
+    Two,
+    /// `[.Uninit, .Uninit, .Uninit]`, a list of three.
+    Three,
+    /// `[.Uninit; 2]`.
+    RepeatTwo,
+    /// `[.Uninit; 3]`.
+    RepeatThree,
+    /// `cells`, a list of contents nothing is known of.
+    Unknown,
+    /// `cells`, with `same: Eq(Nat, length(cells), 2)` in scope.
+    Proved,
+    /// `others`, a list of contents of `Unit`.
+    OtherElement,
+}
+
+/// `extern take: function (a: <0> Array(u64, 2)) -> Unit;` and `f = function
+/// (cells: 0 List(Content(u64)), others: 0 List(Content(Unit)), same: 0
+/// Eq(Nat, length(cells), <known>)) -> Unit { take(<given>) }`. With `erased`
+/// the binder of `take` only mentions the array, and what it is given stands
+/// in an erased position; without it the array is in the program.
+fn list_for_an_array(given: Given, erased: bool) -> Case {
+    let mut m = Mem::new();
+    // length: function (T: Type, list: List(T)) -> Nat
+    let sort = m.fx.sort();
+    let t = m.fx.erased("T", sort);
+    let elem = m.fx.var(0);
+    let list_ty = m.list_of(elem);
+    let list = m.fx.many("list", list_ty);
+    let nat = m.nat();
+    let length_ty = m.fx.b.pi(&[t, list], nat);
+    let length =
+        m.fx.declare("length", length_ty, None, GlobalKind::Extern, true);
+    m.fx.b.signature.builtins_mut().length = Some(length);
+
+    let word = m.word();
+    let two = m.fx.lit(2);
+    let array = m.fx.b.array(word, two);
+    let a = if erased {
+        m.fx.erased("a", array)
+    } else {
+        m.fx.many("a", array)
+    };
+    let unit = m.unit();
+    let take_ty = m.fx.b.pi(&[a], unit);
+    let take =
+        m.fx.declare("take", take_ty, None, GlobalKind::Extern, false);
+
+    let word = m.word();
+    let content = m.content_of(word);
+    let cells_ty = m.list_of(content);
+    let cells = m.fx.erased("cells", cells_ty);
+    let unit = m.unit();
+    let other = m.content_of(unit);
+    let others_ty = m.list_of(other);
+    let others = m.fx.erased("others", others_ty);
+    // Under `cells` and `others`.
+    let cells_here = m.fx.var(1);
+    let measured = m.fx.call(length, &[content, cells_here]);
+    let known = m.fx.lit(if given == Given::Proved { 2 } else { 3 });
+    let nat = m.nat();
+    let same_ty = m.fx.eq_of(nat, measured, known);
+    let same = m.fx.erased("same", same_ty);
+
+    let empty = m.uninit_of(word);
+    let given = match given {
+        Given::Two => m.fx.b.list(content, &[empty, empty]),
+        Given::Three => m.fx.b.list(content, &[empty, empty, empty]),
+        Given::RepeatTwo => {
+            let count = m.fx.lit(2);
+            m.fx.b.repeat(content, empty, count)
+        }
+        Given::RepeatThree => {
+            let count = m.fx.lit(3);
+            m.fx.b.repeat(content, empty, count)
+        }
+        Given::Unknown | Given::Proved => m.fx.var(2),
+        Given::OtherElement => m.fx.var(1),
+    };
+    let given = m.fx.here(given);
+    let body = m.fx.call(take, &[given]);
+    let unit = m.unit();
+    let f = m.func("f", &[cells, others, same], unit, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_list_of_contents_of_the_length_of_an_erased_array_passes() {
+    for given in [Given::Two, Given::RepeatTwo, Given::Proved] {
+        list_for_an_array(given, true).accepted();
+    }
+}
+
+#[test]
+fn a_list_of_contents_of_another_length_than_an_erased_array_is_refused() {
+    for given in [Given::Three, Given::RepeatThree, Given::Unknown] {
+        list_for_an_array(given, true).refused(Why::Mismatch);
+    }
+}
+
+#[test]
+fn a_list_of_contents_of_another_type_than_the_cells_of_an_array_is_refused() {
+    list_for_an_array(Given::OtherElement, true).refused(Why::Mismatch);
+}
+
+#[test]
+fn a_list_of_contents_for_an_array_in_the_program_is_refused() {
+    for given in [Given::Two, Given::RepeatTwo, Given::Proved] {
+        list_for_an_array(given, false).refused_in(Why::Mismatch);
+    }
+}
