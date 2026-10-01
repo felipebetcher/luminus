@@ -269,6 +269,7 @@ pub fn signature_of_class(
         PiClass::Zero => Callee::Erased,
         PiClass::Runs => Callee::Runtime,
         PiClass::Computed => Callee::of_class(roles::class_here(ctx, &result_ty)?),
+        PiClass::Tracked => unreachable!("the elaborator writes no `tracked`"),
     };
     let found = roles::findable(ctx, &binders, &[result]);
     roles::assign(ctx, callee, &mut binders, &entries, &found)?;
@@ -830,6 +831,7 @@ fn mark_on(ctx: &mut Ctx, prefix: &Prefix, ty: &Value, class: Class4) -> Elab<Wr
             // A type whose class is not known counts as `1`, and at an
             // instance of class `*` the mark consumes it once.
             Class4::Many | Class4::Unknown => Ok(Written::Once),
+            Class4::Tracked => unreachable!("the elaborator writes no `tracked`"),
             Class4::One => Err(prefix_error(ctx, at, ty, class, "the `1` says nothing")),
             Class4::Zero => Err(prefix_error(
                 ctx,

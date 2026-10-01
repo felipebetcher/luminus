@@ -1040,6 +1040,7 @@ fn stuck(ask: &mut Ask<'_>, depth: Lvl, forced: &Value) -> Result<Option<NoLayou
         // content `p.val` of a cell, is an erased value like a variable, and a
         // type that waits on one is stuck on it (`lang.md` 2.10).
         Head::Var(_) | Head::Fix(..) | Head::Decided(_) | Head::Memory(_) => true,
+        Head::Bound(..) => unreachable!("the backend lowers no `tracked`"),
         Head::Global(id) => {
             let decl = ask.cx.signature().global(*id).ok_or(CoreError::BadId)?;
             waits || decl.kind == GlobalKind::Def

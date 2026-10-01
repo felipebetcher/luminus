@@ -1,14 +1,26 @@
-//! Which definitions only work erased (`lang.md` 1.2 and 1.3).
+//! The kind of each definition: erased, tracked, or one that runs
+//! (`lang.md` 1.2 and 1.3).
 //!
-//! A definition runs or is erased by the class of its type (`lang.md` 1.2).
-//! A result of class `0`, or a type, is erased with no count: every binder of
-//! it is ghost. A result of class `1` or `*`, and a function type with a `mut`
+//! A definition has its kind by its type (`lang.md` 1.2). A result of class
+//! `0`, or a type, with no binder declared used once, is erased with no
+//! count: every binder of it is ghost. A result of class `1`, `tracked` or
+//! `*`, a binder declared used once, and a function type with a `mut`
 //! parameter, run, and every error in the body is reported where it stands.
-//! A `0 function` is erased whatever its result. A result whose class is not
-//! known, a bare `T` with `T: Type`, is tried in runtime mode: when every
-//! error found is of an erased kind, the definition is erased and the errors
-//! are dropped. A definition that may not end runs whatever its type
-//! (`lang.md` 2.8), and keeps every error.
+//! A `0 function` is erased whatever its result, and a `tracked function` is
+//! tracked: it emits no code, and its body is counted as the body of one
+//! (`check::usage`). A result whose class is not known, a bare `T` with `T:
+//! Type`, is tried in runtime mode: when every error found is of an erased
+//! kind, the definition is erased and the errors are dropped. A definition
+//! that may not end runs whatever its type (`lang.md` 2.8), and keeps every
+//! error; a tracked function ends, so there it is an error of the count.
+//!
+//! A binder is declared used once when it is declared `tracked`, and when it
+//! is declared `1` where whatever the program holds once acts
+//! (`Signature::resources_act`). There a binder of a type of class `1` or
+//! `tracked` in a `0 function` writes its `0`, which is LUS2018; where it
+//! does not act, a `0 function` holds every binder at `0` with nothing
+//! written. A binder is declared used once by a class that is known: one
+//! whose type is a variable, whatever its sort, is not.
 //!
 //! A declaration exists at runtime unless its type is of class `0`. A
 //! declaration of a `0 function` produces no code: it may stand in runtime
@@ -23,14 +35,16 @@
 //! turn, so the globals of one cycle are counted again until nothing changes.
 //! A definition only goes from not erased to erased, which is why this ends.
 
+use super::action::call_in_erased;
 use super::ends::global_may_not_end;
 use super::nosize::{SizeReason, is_hypothesis};
-use super::usage::{UsageError, check_body, check_definition};
-use super::{CheckCode, CheckError, CheckInfo, Datum};
-use crate::class::{self, Class4, class_of};
+use super::typing::Locals;
+use super::usage::{UsageError, check_body, check_global};
+use super::{CheckCode, CheckError, CheckInfo, Datum, Kind};
+use crate::class::{self, Class4, class_of, known_class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, OpenBinder, close_body, eval_at, force_at, open_telescope};
-use crate::ids::{GlobalId, Lvl, Name, Origin, TermId};
+use crate::ids::{Class, GlobalId, Lvl, Mark, Name, Origin, TermId};
 use crate::level::LevelGraph;
 use crate::signature::GlobalKind;
 use crate::term::{Binder, PiClass, Written};
@@ -57,6 +71,16 @@ const A_ZERO_RESULT: &str = "a result of class `0`";
 const A_ZERO_FUNCTION: &str = "a `0 function`";
 /// What it says about a declared value of class `0`.
 const A_GHOST_CONSTANT: &str = "a ghost constant";
+
+/// What LUS2018 says of a binder of a `0 function` that is used once
+/// (`lang.md` 1.2).
+const WRITE_ZERO: &str = "a `0 function` counts nothing, so it takes nothing that is used once: \
+     write `0` on the binder, which then only mentions the value";
+
+/// What LUS4021 says of a call that is no term in an erased function (rule
+/// 6 of `lang.md` 1.3).
+const IN_AN_ERASED_FUNCTION: &str = "an erased function runs nothing, so no call that is no \
+     term stands in it";
 
 /// What LUS6001 says of a `0 function` written to run (`lang.md` 2.2).
 const HANDLES_A_SIZE: &str = "a `0 function` produces no code, so no value that occupies \
@@ -93,6 +117,8 @@ struct Member {
 enum ByType {
     /// It is erased, and this is why.
     Erased(Cause),
+    /// It is tracked.
+    Tracked,
     /// It runs.
     Runs,
     /// The class of its result is not known: its body is tried in runtime
@@ -117,7 +143,7 @@ pub fn check_group(
     // Every member of a cycle starts as not erased, and only its type or a
     // count can turn one erased (`lang.md` 1.2).
     for &id in group {
-        set_erased(info, id, false);
+        set_kind(info, id, Kind::Runs);
     }
     for &id in group {
         let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
@@ -127,13 +153,27 @@ pub fn check_group(
             tried: false,
             own: Vec::new(),
         };
+        let by_type = by_type(cx, decl.ty)?;
+        // A binder of a `0 function` that is used once writes its `0`
+        // (`lang.md` 1.2).
+        if matches!(by_type, ByType::Erased(_)) {
+            member.own.extend(unmarked(cx, decl.ty)?);
+        }
         match decl.kind {
+            // A tracked function emits no code and counts its tokens, and
+            // it ends, so it is tracked even where its body may not end:
+            // the count reports that (`lang.md` 2.8). A declared one has no
+            // body to count.
+            _ if matches!(by_type, ByType::Tracked) => {
+                set_kind(info, id, Kind::Tracked);
+                member.body = decl.body;
+            }
             // A declaration has no body to count. A `0 function` is checked
             // for the sizes it would hand over (`lang.md` 2.2).
             // A ghost constant has no bits: it is erased, and a runtime
             // mention of it is LUS4002 (`lang.md` 2.2).
             GlobalKind::Extern if let Some(cause) = ghost_constant(cx, decl.ty)? => {
-                set_erased(info, id, true);
+                set_kind(info, id, Kind::Erased);
                 causes.push((id, cause));
             }
             GlobalKind::Extern => {
@@ -147,7 +187,7 @@ pub fn check_group(
                     if result_runs(cx, decl.ty)? {
                         member.own.push(handles_a_size(sized));
                     } else {
-                        set_erased(info, id, true);
+                        set_kind(info, id, Kind::Erased);
                         causes.push((id, sized.cause));
                     }
                 }
@@ -159,17 +199,17 @@ pub fn check_group(
             // the class of `T`, as a declared one of class `0` is, and a
             // runtime mention of it is LUS4002 (`lang.md` 1.2).
             GlobalKind::Def if cx.signature().is_ghost(id) => {
-                set_erased(info, id, true);
+                set_kind(info, id, Kind::Erased);
                 causes.push((id, cause_at(cx, decl.ty, decl.ty, A_GHOST_CONSTANT)));
             }
-            GlobalKind::Def => match by_type(cx, decl.ty)? {
+            GlobalKind::Def => match by_type {
                 // Erased by its type, so no use in it is counted. Its type is
                 // the whole reason, so a chain that reaches it stops there.
                 ByType::Erased(cause) => {
-                    set_erased(info, id, true);
+                    set_kind(info, id, Kind::Erased);
                     causes.push((id, cause));
                 }
-                ByType::Runs => member.body = decl.body,
+                ByType::Runs | ByType::Tracked => member.body = decl.body,
                 ByType::Tried => {
                     member.body = decl.body;
                     member.tried = true;
@@ -187,10 +227,10 @@ pub fn check_group(
     for _ in 0..=members.len() {
         let mut changed = false;
         for (at, member) in members.iter().enumerate() {
-            let Some(body) = member.body.filter(|_| !erased_global(info, member.id)) else {
+            if member.body.is_none() || erased_global(info, member.id) {
                 continue;
-            };
-            let errors = check_definition(cx, levels, info, group, body)?;
+            }
+            let errors = check_global(cx, levels, info, group, member.id)?;
             // No error: it runs. Only errors of an erased kind, in a
             // definition whose result is of a class not known: it is erased
             // and they are dropped (`lang.md` 1.2).
@@ -198,7 +238,7 @@ pub fn check_group(
                 && !errors.is_empty()
                 && errors.iter().all(|found| found.kind.is_some());
             if erased {
-                set_erased(info, member.id, true);
+                set_kind(info, member.id, Kind::Erased);
                 if let Some(cause) = first_cause(&errors) {
                     causes.push((member.id, cause));
                 }
@@ -216,9 +256,12 @@ pub fn check_group(
     let mut reported = Vec::with_capacity(members.len());
     for (at, member) in members.iter().enumerate() {
         // The errors of a definition that turned out erased are dropped
-        // (`lang.md` 1.2).
+        // (`lang.md` 1.2). A call that is no term in its body is not one of
+        // them: it stands in code only (rule 6 of `lang.md` 1.3).
         if erased_global(info, member.id) {
-            reported.push((member.id, member.own.clone()));
+            let mut own = member.own.clone();
+            own.extend(action_in_erased(cx, member.id)?);
+            reported.push((member.id, own));
             continue;
         }
         let found = refused.get(at).ok_or(CoreError::BadId)?.clone();
@@ -232,10 +275,29 @@ pub fn check_group(
     Ok(reported)
 }
 
-/// Whether the global is a `0 function`: its type is a function type of
-/// class `0`, one written `0 function` or one whose result is of class `0`
-/// or a type (`lang.md` 2.2, 2.5). Such a global has no code and no address,
-/// so it is never a value at runtime.
+/// LUS4021 for the first call that is no term in the body of an erased
+/// definition: nothing runs there (rule 6 of `lang.md` 1.3).
+fn action_in_erased(cx: &Cx, id: GlobalId) -> Result<Option<CheckError>, CoreError> {
+    let Some(body) = cx.signature().global(id).ok_or(CoreError::BadId)?.body else {
+        return Ok(None);
+    };
+    // An erased function holds every binder at `0`, so no variable of the
+    // program is in scope.
+    let Some(found) = call_in_erased(cx, &Locals::new(), body, 0)? else {
+        return Ok(None);
+    };
+    let mut error = CheckError::new(found.origin, CheckCode::ActionNotInCode);
+    if let Some(callee) = found.callee {
+        error = error.with("definition", Datum::Global(callee));
+    }
+    Ok(Some(error.note(IN_AN_ERASED_FUNCTION)))
+}
+
+/// Whether the global is a function with no code: its type is a function
+/// type of class `0`, one written `0 function` or `tracked function`, or
+/// one whose result is of class `0` or a type and that takes nothing used
+/// once (`lang.md` 2.2, 2.5). Such a global has no address, so it is never
+/// a value at runtime.
 pub fn is_zero_function(cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
     let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
     let ty = force_at(cx, eval_at(cx, &Env::empty(), decl.ty, 0)?, 0)?;
@@ -310,7 +372,7 @@ fn cause_of(
             // Its type says it, and nothing in its body is counted: a count
             // would write tables for a definition that never runs.
             ByType::Erased(cause) => Ok(Some(cause)),
-            ByType::Runs => Ok(None),
+            ByType::Runs | ByType::Tracked => Ok(None),
             ByType::Tried => {
                 let Some(body) = decl.body else {
                     return Ok(None);
@@ -404,42 +466,57 @@ fn ghost_constant(cx: &Cx, ty: TermId) -> Result<Option<Cause>, CoreError> {
     Ok(Some(cause_at(cx, ty, ty, A_GHOST_CONSTANT)))
 }
 
-/// Whether a definition runs or is erased by its type (`lang.md` 1.2): a
-/// `0 function` is erased, a function type with a `mut` parameter runs, and
-/// otherwise the class of the result decides, through every `Pi` of a curried
-/// type. The result is read under the binders before it, whose types say the
-/// class of a variable.
+/// The kind of a definition by its type (`lang.md` 1.2): a `0 function` is
+/// erased, a `tracked function` is tracked, a function type with a `mut`
+/// parameter runs, and otherwise a binder declared used once makes it run,
+/// and with none the class of the result decides, through every `Pi` of a
+/// curried type. The result is read under the binders before it, whose types
+/// say the class of a variable.
 fn by_type(cx: &Cx, ty: TermId) -> Result<ByType, CoreError> {
     let mut value = eval_at(cx, &Env::empty(), ty, 0)?;
     let mut term = ty;
     let mut types: Vec<Value> = Vec::new();
+    // Whether a binder met so far is declared used once.
+    let mut takes = false;
     for depth in 0..MAX_DEPTH {
         match open_pi(cx, value, count(types.len()), depth)? {
             Opened::Function {
+                binders,
                 open,
                 result,
                 value: next,
                 class,
-                ..
             } => {
                 match class {
                     PiClass::Zero => {
                         return Ok(ByType::Erased(cause_at(cx, term, ty, A_ZERO_FUNCTION)));
                     }
+                    // The definition is tracked when its own type says so. A
+                    // function that gives a tracked function gives a value
+                    // of class `0`.
+                    PiClass::Tracked if depth == 0 => return Ok(ByType::Tracked),
+                    PiClass::Tracked if takes => return Ok(ByType::Runs),
+                    PiClass::Tracked => {
+                        return Ok(ByType::Erased(cause_at(cx, term, ty, A_ZERO_RESULT)));
+                    }
                     PiClass::Runs => return Ok(ByType::Runs),
                     PiClass::Computed => {}
                 }
-                types.extend(open.into_iter().map(|binder| binder.ty));
+                for (binder, open) in binders.iter().zip(open) {
+                    takes = takes || used_once(cx, &types, binder.written, &open.ty)?.is_some();
+                    types.push(open.ty);
+                }
                 term = result;
                 value = next;
             }
+            _ if takes => return Ok(ByType::Runs),
             // Rule 3 of `lang.md` 1.3: a definition that gives a type is only
             // usable in type positions.
             Opened::Done(Value::Sort(..)) => return Ok(ByType::Erased(a_type(cx, ty))),
             Opened::Done(result) => {
                 return Ok(match class_of(cx, class::Locals::Types(&types), &result)? {
                     Class4::Zero => ByType::Erased(cause_at(cx, term, ty, A_ZERO_RESULT)),
-                    Class4::One | Class4::Many => ByType::Runs,
+                    Class4::One | Class4::Many | Class4::Tracked => ByType::Runs,
                     Class4::Unknown => ByType::Tried,
                 });
             }
@@ -447,6 +524,75 @@ fn by_type(cx: &Cx, ty: TermId) -> Result<ByType, CoreError> {
     }
     // A type nested that deep is one no source wrote.
     Err(CoreError::TooDeep)
+}
+
+/// Whether the type of a definition makes it erased (`lang.md` 1.2).
+pub(super) fn erased_by_type(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
+    Ok(matches!(by_type(cx, ty)?, ByType::Erased(_)))
+}
+
+/// The class a binder is declared of, when that class is used once and the
+/// declaration counts: `tracked` always, and `1` where whatever the program
+/// holds once acts (`lang.md` 1.2). Only a class that is known is declared:
+/// the mark of the binder, or the class of its type with no variable
+/// deciding it. `types` are the types of the variables the binder stands
+/// under.
+pub(super) fn used_once(
+    cx: &Cx,
+    types: &[Value],
+    written: Written,
+    ty: &Value,
+) -> Result<Option<Mark>, CoreError> {
+    let acts = cx.signature().resources_act();
+    let declared = match written {
+        Written::Ghost => Class::Zero,
+        Written::Once => Class::One,
+        Written::Tracked => Class::Tracked,
+        Written::None => known_class_of(cx, class::Locals::Types(types), ty)?,
+    };
+    Ok(match declared {
+        Class::Tracked => Some(Mark::Tracked),
+        Class::One if acts => Some(Mark::One),
+        Class::Zero | Class::One | Class::Many => None,
+    })
+}
+
+/// LUS2018 for each binder of a `0 function` with nothing written whose type
+/// is of class `1` or `tracked`: an erased function counts nothing, so the
+/// binder writes its `0` (`lang.md` 1.2). Nothing where what the program
+/// holds once does not act: there a `0 function` holds every binder at `0`
+/// as it is written.
+fn unmarked(cx: &Cx, ty: TermId) -> Result<Vec<CheckError>, CoreError> {
+    let mut found = Vec::new();
+    if !cx.signature().resources_act() {
+        return Ok(found);
+    }
+    let value = eval_at(cx, &Env::empty(), ty, 0)?;
+    let Opened::Function {
+        binders,
+        open,
+        class: PiClass::Zero,
+        ..
+    } = open_pi(cx, value, 0, 0)?
+    else {
+        return Ok(found);
+    };
+    let mut types: Vec<Value> = Vec::new();
+    for (binder, open) in binders.iter().zip(open) {
+        if binder.written == Written::None
+            && let Some(class) = used_once(cx, &types, binder.written, &open.ty)?
+        {
+            let at = cx.store().origin(binder.ty).unwrap_or_default();
+            found.push(
+                CheckError::new(at, CheckCode::MarkMissing)
+                    .with("binder", Datum::Name(binder.name))
+                    .with("class", Datum::Mark(class))
+                    .note(WRITE_ZERO),
+            );
+        }
+        types.push(open.ty);
+    }
+    Ok(found)
 }
 
 /// A cause at a part of a declared type, or at the whole type when the part
@@ -480,7 +626,10 @@ fn result_runs(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
             }
             Opened::Done(result) => {
                 let found = class_of(cx, class::Locals::Types(&types), &result)?;
-                return Ok(matches!(found, Class4::One | Class4::Many));
+                return Ok(matches!(
+                    found,
+                    Class4::One | Class4::Many | Class4::Tracked
+                ));
             }
         }
     }
@@ -592,6 +741,10 @@ fn declared_size(
             {
                 continue;
             }
+            // A token has no size whatever its type.
+            if binder.written == Written::Tracked {
+                continue;
+            }
             if let Some(reason) = no_size(cx, levels, under, ty, &known)? {
                 return Ok(Some(Sized {
                     cause: Cause {
@@ -631,19 +784,17 @@ fn count(length: usize) -> u32 {
 /// Whether the global only works erased, as the table has it. A global the
 /// table does not reach yet is a no.
 fn erased_global(info: &CheckInfo, id: GlobalId) -> bool {
-    info.erased
-        .get(id.index() as usize)
-        .copied()
-        .unwrap_or(false)
+    info.erased.get(id.index() as usize) == Some(&Kind::Erased)
 }
 
-/// Writes one answer, growing the table to the id.
-fn set_erased(info: &mut CheckInfo, id: GlobalId, erased: bool) {
+/// Writes the kind of one global, growing the table to the id. A global the
+/// table has not reached runs.
+fn set_kind(info: &mut CheckInfo, id: GlobalId, kind: Kind) {
     let at = id.index() as usize;
     if info.erased.len() <= at {
-        info.erased.resize(at.saturating_add(1), false);
+        info.erased.resize(at.saturating_add(1), Kind::Runs);
     }
     if let Some(cell) = info.erased.get_mut(at) {
-        *cell = erased;
+        *cell = kind;
     }
 }

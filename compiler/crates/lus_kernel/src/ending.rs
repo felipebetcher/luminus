@@ -540,7 +540,7 @@ fn check_entry(
     };
     let info = kernel.info;
     let given = entry(&info.may_not_end, id);
-    if given && entry(&info.erased, id) {
+    if given && info.erased.get(id.index() as usize) == Some(&lus_core::check::Kind::Erased) {
         // An erased definition never runs, so nothing of it may be a loop
         // that runs (`lang.md` 2.8: never erased).
         return Err(refuse(facts.origin));

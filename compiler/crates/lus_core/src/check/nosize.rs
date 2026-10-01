@@ -37,7 +37,7 @@
 //! type is not of class `0` at the instance being judged (`lang.md` 1.3, rule
 //! 2): the class is read after the parameters are replaced by the arguments.
 
-use crate::class::{Class4, Locals, class_of};
+use crate::class::{Locals, class_of};
 use crate::conv::{Conv, ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, force_at_with, open_telescope};
@@ -908,10 +908,11 @@ fn field_with_a_size(
 }
 
 /// Whether a field is there at runtime: written `1`, or nothing written on
-/// it and its type not of class `0` at this instance (`lang.md` 1.3, rule 2).
-/// `before` holds the types of the fields before it, the first at the level
-/// `base`; a variable below `base` has a type this judgment does not see, and
-/// a class that is not known counts as `1`, which is there.
+/// it and its type of class `1` or `*` at this instance (`lang.md` 1.3, rule
+/// 2). A field written `tracked` or of class `tracked` is a token, which is
+/// not. `before` holds the types of the fields before it, the first at the
+/// level `base`; a variable below `base` has a type this judgment does not
+/// see, and a class that is not known counts as `1`, which is there.
 fn is_runtime(
     cx: &Cx,
     written: Written,
@@ -920,7 +921,7 @@ fn is_runtime(
     before: &[Value],
 ) -> Result<bool, CoreError> {
     match written {
-        Written::Ghost => return Ok(false),
+        Written::Ghost | Written::Tracked => return Ok(false),
         // `1` stands only on a type of class `*` (`lang.md` 1.2).
         Written::Once => return Ok(true),
         Written::None => {}
@@ -932,7 +933,8 @@ fn is_runtime(
             .and_then(|at| before.get(at as usize).cloned())
     };
     let top = Lvl(base.0.saturating_add(count(before.len())));
-    Ok(class_of(cx, Locals::Lookup(top, &lookup), ty)? != Class4::Zero)
+    let class = class_of(cx, Locals::Lookup(top, &lookup), ty)?;
+    Ok(class.counts_as().in_program())
 }
 
 /// Whether the result types of two constructors unify or may unify, asked as

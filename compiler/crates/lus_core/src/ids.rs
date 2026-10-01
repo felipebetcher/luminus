@@ -116,7 +116,8 @@ impl Lvl {
     }
 }
 
-/// The multiplicity of a binder (`lang.md` 1.1): erased, owned, or copyable.
+/// The multiplicity of a binder (`lang.md` 1.1): erased, owned, copyable, or
+/// a token.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Mark {
     /// `0`: exists only for the checker, never at runtime.
@@ -125,6 +126,8 @@ pub enum Mark {
     One,
     /// `*`: used any number of times.
     Many,
+    /// `tracked`: used exactly once, and never present at runtime.
+    Tracked,
 }
 
 impl Mark {
@@ -135,31 +138,58 @@ impl Mark {
             Mark::Erased => "",
             Mark::One => "1",
             Mark::Many => "*",
+            Mark::Tracked => "tracked",
         }
     }
 }
 
-/// The class of a type: its multiplicity (`lang.md` 1.1). Every type has
-/// one, and a variable has the class of its type.
+/// The class of a type (`lang.md` 1.1). Every type has one, and a variable
+/// is held at the class of its type. A class is two answers: whether a value
+/// of the type is in the program, and whether it is used once.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Class {
-    /// `0`: a value of it never exists at runtime.
+    /// `0`: a value of it exists only for the checker.
     Zero,
     /// `1`: a value of it is moved, used exactly once.
     One,
     /// `*`: a value of it is copied, used any number of times.
     Many,
+    /// `tracked`: a value of it is a token, used exactly once and never
+    /// present at runtime.
+    Tracked,
 }
 
 impl Class {
-    /// The larger of two classes, where `1` is larger than `*` and `*` is
-    /// larger than `0`: a whole holds what the largest of its parts asks.
-    pub fn join(self, other: Class) -> Class {
-        match (self, other) {
-            (Class::One, _) | (_, Class::One) => Class::One,
-            (Class::Many, _) | (_, Class::Many) => Class::Many,
-            (Class::Zero, Class::Zero) => Class::Zero,
+    /// The class of the two answers.
+    pub fn of(in_program: bool, used_once: bool) -> Class {
+        match (in_program, used_once) {
+            (true, true) => Class::One,
+            (true, false) => Class::Many,
+            (false, true) => Class::Tracked,
+            (false, false) => Class::Zero,
         }
+    }
+
+    /// Whether a value of the class has bytes or code when the program runs.
+    pub fn in_program(self) -> bool {
+        matches!(self, Class::One | Class::Many)
+    }
+
+    /// Whether a value of the class is counted, with a count that has to
+    /// be 1.
+    pub fn used_once(self) -> bool {
+        matches!(self, Class::One | Class::Tracked)
+    }
+
+    /// The class of a whole that holds both, answer by answer: it is in the
+    /// program when a part is, and used once when a part is (`lang.md` 2.4).
+    /// So `1` is above every class, `0` is below every class, and `*` with
+    /// `tracked` gives `1`.
+    pub fn join(self, other: Class) -> Class {
+        Class::of(
+            self.in_program() || other.in_program(),
+            self.used_once() || other.used_once(),
+        )
     }
 
     /// How the class is written in front of a type.
@@ -168,6 +198,7 @@ impl Class {
             Class::Zero => "0",
             Class::One => "1",
             Class::Many => "*",
+            Class::Tracked => "tracked",
         }
     }
 }
@@ -235,8 +266,8 @@ mod tests {
 
     #[test]
     fn one_is_the_largest_class_and_zero_the_smallest() {
-        use Class::{Many, One, Zero};
-        let all = [Zero, One, Many];
+        use Class::{Many, One, Tracked, Zero};
+        let all = [Zero, One, Many, Tracked];
         for class in all {
             assert_eq!(class.join(class), class);
             assert_eq!(class.join(Zero), class);
@@ -246,6 +277,25 @@ mod tests {
             }
         }
         assert_eq!(Many.join(Zero), Many);
+        assert_eq!(Tracked.join(Zero), Tracked);
+        // Bytes beside a token: in the program, and used once.
+        assert_eq!(Many.join(Tracked), One);
+    }
+
+    /// The table of `lang.md` 1.1, row by row.
+    #[test]
+    fn a_class_is_two_answers() {
+        let table = [
+            (Class::Many, true, false),
+            (Class::One, true, true),
+            (Class::Tracked, false, true),
+            (Class::Zero, false, false),
+        ];
+        for (class, in_program, used_once) in table {
+            assert_eq!(class.in_program(), in_program, "{class:?}");
+            assert_eq!(class.used_once(), used_once, "{class:?}");
+            assert_eq!(Class::of(in_program, used_once), class);
+        }
     }
 
     #[test]
@@ -253,6 +303,7 @@ mod tests {
         assert_eq!(Class::Zero.as_str(), "0");
         assert_eq!(Class::One.as_str(), "1");
         assert_eq!(Class::Many.as_str(), "*");
+        assert_eq!(Class::Tracked.as_str(), "tracked");
     }
 
     #[test]
@@ -260,5 +311,6 @@ mod tests {
         assert_eq!(Mark::Erased.as_str(), "");
         assert_eq!(Mark::One.as_str(), "1");
         assert_eq!(Mark::Many.as_str(), "*");
+        assert_eq!(Mark::Tracked.as_str(), "tracked");
     }
 }

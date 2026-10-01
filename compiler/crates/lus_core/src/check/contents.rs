@@ -169,7 +169,7 @@ pub fn check_group(
     let mut found = Vec::with_capacity(group.len());
     for &id in group {
         let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
-        let erased = info.erased.get(id.index() as usize) == Some(&true);
+        let erased = info.erased.get(id.index() as usize) == Some(&super::Kind::Erased);
         let errors = match decl.body {
             Some(body)
                 if decl.kind == GlobalKind::Def && !erased && !cx.signature().is_ghost(id) =>

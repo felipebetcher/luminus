@@ -22,14 +22,14 @@ fn check(p: &Prelude, table: &Table, globals: &[GlobalId], id: GlobalId) -> Resu
     let count = p.b.signature.global_count() as usize;
     let mut info = CheckInfo {
         may_not_end: vec![false; count],
-        erased: vec![false; count],
+        erased: vec![lus_core::check::Kind::Runs; count],
         ..CheckInfo::default()
     };
     for id in &table.may_not_end {
         info.may_not_end[id.index() as usize] = true;
     }
     for id in &table.erased {
-        info.erased[id.index() as usize] = true;
+        info.erased[id.index() as usize] = lus_core::check::Kind::Erased;
     }
     let mut kernel = Kernel::new(&p.b.store, &p.b.signature, &info);
     kernel.global = id;

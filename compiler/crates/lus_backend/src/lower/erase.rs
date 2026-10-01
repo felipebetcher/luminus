@@ -372,11 +372,9 @@ pub fn global_exists(
         return Ok(false);
     };
     match decl.kind {
-        GlobalKind::Def => Ok(!info
-            .erased
-            .get(id.index() as usize)
-            .copied()
-            .unwrap_or(false)),
+        GlobalKind::Def => {
+            Ok(info.erased.get(id.index() as usize) != Some(&lus_core::check::Kind::Erased))
+        }
         GlobalKind::Extern => {
             let origin = origin_of(cx, decl.ty);
             let fail = |error| core_error(origin, error);
@@ -421,6 +419,7 @@ pub fn presence(
 /// how many times a variable may be used.
 pub fn mark_of(class: Class) -> Mark {
     match class {
+        Class::Tracked => unreachable!("the backend lowers no `tracked`"),
         Class::Zero => Mark::Erased,
         Class::One => Mark::One,
         Class::Many => Mark::Many,
@@ -539,6 +538,7 @@ fn open_with(
     for (ty, written, level) in opened {
         let binds_type = is_type_or_family(cx, above, &ty)?;
         let class = match written {
+            Written::Tracked => unreachable!("the backend lowers no `tracked`"),
             Written::Ghost => Class::Zero,
             Written::Once => Class::One,
             Written::None => class_of(cx, class::Locals::Lookup(above, &lookup), &ty)?.counts_as(),

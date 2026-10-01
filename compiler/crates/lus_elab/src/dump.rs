@@ -74,7 +74,7 @@ fn inferred(run: &Elaboration, global: GlobalId) -> String {
     let info = run.check_info();
     let at = global.index() as usize;
     let mut out = String::new();
-    if info.erased.get(at).copied().unwrap_or(false) {
+    if info.erased.get(at) == Some(&lus_core::check::Kind::Erased) {
         out.push_str(" erased");
     }
     if info.may_not_end.get(at).copied().unwrap_or(false) {

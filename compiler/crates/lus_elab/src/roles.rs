@@ -40,6 +40,7 @@ impl Callee {
         match class {
             Class4::Zero => Callee::Erased,
             Class4::One | Class4::Many | Class4::Unknown => Callee::Runtime,
+            Class4::Tracked => unreachable!("the elaborator writes no `tracked`"),
         }
     }
 }
@@ -72,6 +73,7 @@ pub fn effective(written: Written, class: Class4) -> Class4 {
         Written::Ghost => Class4::Zero,
         Written::Once => Class4::One,
         Written::None => class,
+        Written::Tracked => unreachable!("the elaborator writes no `tracked`"),
     }
 }
 
@@ -370,6 +372,9 @@ fn formula_at(
             Class4::Zero => Class4::Zero,
             _ => Class4::Many,
         },
+        // A tag adds to a token only, and no binder is a token here.
+        ClassFormula::Tag(inner) => formula_at(ctx, inner, args, types, next)?,
+        ClassFormula::Takes(_) => Class4::Zero,
         // A region parameter at its own variable is no `static`.
         ClassFormula::ByRegion(_) => Class4::One,
         // An array holds nothing at length `0`, and a length that is one of
@@ -521,6 +526,7 @@ fn function_type_again(
     let callee = match class {
         PiClass::Zero => Callee::Erased,
         PiClass::Runs => Callee::Runtime,
+        PiClass::Tracked => unreachable!("the elaborator writes no `tracked`"),
         PiClass::Computed => {
             let result_ty = ctx.eval_in(&env, result)?;
             Callee::of_class(class_of(ctx.cx(), Locals::Types(&types), &result_ty)?)
@@ -539,6 +545,7 @@ pub fn class_text(class: Class4) -> &'static str {
         Class4::Zero => Class::Zero.as_str(),
         Class4::One => Class::One.as_str(),
         Class4::Many => Class::Many.as_str(),
+        Class4::Tracked => Class::Tracked.as_str(),
         Class4::Unknown => "not known",
     }
 }

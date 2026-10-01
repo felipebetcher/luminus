@@ -585,8 +585,12 @@ impl Fx {
                 vec![false; params as usize]
             })
             .collect();
+        let kind = |erased: &bool| match erased {
+            true => lus_core::check::Kind::Erased,
+            false => lus_core::check::Kind::Runs,
+        };
         CheckInfo {
-            erased: self.erased.clone(),
+            erased: self.erased.iter().map(kind).collect(),
             may_not_end: vec![false; self.erased.len()],
             positive_params,
             ..CheckInfo::default()
@@ -612,7 +616,11 @@ impl Fx {
                 continue;
             };
             let entry = id.index() as usize;
-            let left_alone = info.erased.get(entry) == Some(declared);
+            let left_alone = info
+                .erased
+                .get(entry)
+                .map(|kind| *kind == lus_core::check::Kind::Erased)
+                == Some(*declared);
             let may_not_end = info.may_not_end.get(entry) == Some(&true);
             let pinned = self.pinned.contains(&id);
             if pinned || !left_alone || *declared || may_not_end || decl.body.is_none() {
@@ -623,7 +631,7 @@ impl Fx {
             if by_type == Ok(Some(true))
                 && let Some(entry) = settled.erased.get_mut(entry)
             {
-                *entry = true;
+                *entry = lus_core::check::Kind::Erased;
             }
         }
         check(&self.b.store, &self.b.signature, &settled, &self.order)

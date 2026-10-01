@@ -95,6 +95,10 @@ pub struct Cx {
     def_reads: Cell<u64>,
     /// The number the next `push_def` takes. It only ever goes up.
     next_number: Cell<u64>,
+    /// The variables of the program in scope, by level, the outermost
+    /// first: the binders held at `1` or `*` (`lang.md` 2.15). A function
+    /// value stuck on one is not closed.
+    program: Vec<Lvl>,
 }
 
 impl Cx {
@@ -108,7 +112,32 @@ impl Cx {
             forces: Cell::new(0),
             def_reads: Cell::new(0),
             next_number: Cell::new(0),
+            program: Vec::new(),
         }
+    }
+
+    /// Says that the variable at a level is a variable of the program: a
+    /// parameter, a loop state or a name a binding or a pattern binds, held
+    /// at `1` or `*` and no key (`lang.md` 2.15). Whoever brings a binder
+    /// into scope and knows the class it is held at says so, and takes it
+    /// back with [`Cx::leave_program`]. A variable nothing was said of is
+    /// held at `0` for all evaluation knows, and a term that mentions it is
+    /// closed.
+    pub fn hold_in_program(&mut self, level: Lvl) {
+        // A binder takes the level of one that went out of scope.
+        self.leave_program(level);
+        self.program.push(level);
+    }
+
+    /// Forgets every variable of the program at `depth` and above: their
+    /// scope ended.
+    pub fn leave_program(&mut self, depth: Lvl) {
+        self.program.retain(|level| level.0 < depth.0);
+    }
+
+    /// Whether the variable at a level is a variable of the program.
+    pub fn in_program(&self, level: Lvl) -> bool {
+        self.program.contains(&level)
     }
 
     /// The terms.
@@ -289,10 +318,15 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
             apply_at(cx, head, values, next)
         }
         Term::Fix(id) => fix_value(cx, id, env, next),
-        // A `Let` extends the environment and leaves no trace.
+        // A `Let` extends the environment and leaves no trace. One whose
+        // value is a call that is no term has no definition: its name is a
+        // new value (rule 6 of `lang.md` 1.3).
         Term::Let(id) => {
             let data = cx.store.let_data(id).ok_or(CoreError::BadId)?;
-            let value = eval_at(cx, env, data.value, next)?;
+            let value = match gives_a_new_value(cx, env, data.value, next)? {
+                true => Value::Rigid(Head::Bound(id, env.clone()), Spine::new()),
+                false => eval_at(cx, env, data.value, next)?,
+            };
             let inner = bind(cx, env, value, data.twin_of, next)?;
             eval_at(cx, &inner, data.body, next)
         }
@@ -758,10 +792,12 @@ fn no_values() -> Args {
 }
 
 /// A global: glued when it has a body and may be unfolded, stuck otherwise.
+/// An action is stuck whatever its body: a call of it never reduces (rule 6
+/// of `lang.md` 1.3).
 pub(crate) fn global_value(cx: &Cx, id: GlobalId) -> Result<Value, CoreError> {
     let decl = cx.signature.global(id).ok_or(CoreError::BadId)?;
     match (decl.body, decl.unfold) {
-        (Some(body), Unfold::Transparent) => {
+        (Some(body), Unfold::Transparent) if !cx.signature.is_action(id) => {
             let work = Lazy::new(move |cx: &Cx, depth| eval_at(cx, &Env::empty(), body, depth));
             Ok(Value::Unfold(UnfoldHead::Global(id), Spine::new(), work))
         }
@@ -984,6 +1020,14 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, Co
             {
                 return Ok(value);
             }
+            // A call that is no term never reduces: it stays the call as it
+            // is written, stuck on its head (rule 6 of `lang.md` 1.3).
+            if spine.is_empty()
+                && let UnfoldHead::Global(id) = &head
+                && !arguments_are_known(cx, *id, &args, next)?
+            {
+                return Ok(Value::Rigid(Head::Global(*id), vec![Elim::App(args)]));
+            }
             // A local function runs its body here and not through the value it
             // was: only a call knows what to put under its binders.
             if spine.is_empty()
@@ -1013,6 +1057,197 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, Co
                 Err(CoreError::Arity)
             }
         }
+    }
+}
+
+// ---- what is a term ----------------------------------------------------------
+
+/// Whether a call of a global with these arguments is a term (rule 6 of
+/// `lang.md` 1.3): its callee is no action, and every argument that holds a
+/// code address is closed and holds no action. A call that is no term never
+/// reduces.
+///
+/// Where what the program holds once does not act
+/// (`Signature::resources_act`), an argument that is not closed is taken as
+/// it is: only an action it holds makes the call no term.
+///
+/// An argument is closed when it mentions no variable of the program
+/// (`lang.md` 2.15), which [`Cx::hold_in_program`] says of a variable.
+pub fn call_is_term(cx: &Cx, id: GlobalId, args: &[Value], depth: u32) -> Result<bool, CoreError> {
+    if cx.signature.is_action(id) {
+        return Ok(false);
+    }
+    arguments_are_known(cx, id, args, depth)
+}
+
+/// The second half of [`call_is_term`]: what the arguments of a call of a
+/// global that is no action hold.
+fn arguments_are_known(
+    cx: &Cx,
+    id: GlobalId,
+    args: &[Value],
+    depth: u32,
+) -> Result<bool, CoreError> {
+    Ok(match code_given(cx, id, args, depth)? {
+        Code::Closed => true,
+        Code::Action => false,
+        Code::Open => !cx.signature.resources_act(),
+    })
+}
+
+/// Whether the value of a binding gives a new value: it runs an action on
+/// its way, or it is a call that is no term, of a global or through a
+/// function value that is not known (`lang.md` 2.7 and rule 6 of 1.3). Such
+/// a binding has no definition. The value is a term of `env`.
+pub fn gives_a_new_value(cx: &Cx, env: &Env, value: TermId, depth: u32) -> Result<bool, CoreError> {
+    let resources_act = cx.signature.resources_act();
+    if !resources_act && !cx.signature.has_actions() {
+        return Ok(false);
+    }
+    let acts = |id: GlobalId| cx.signature.is_action(id);
+    let runs = crate::check::action::runs_an_action(&cx.store, &cx.signature, &acts, value, depth)?;
+    if runs.is_some() {
+        return Ok(true);
+    }
+    let Some(Term::App(fun, args)) = cx.store.term(value) else {
+        return Ok(false);
+    };
+    match cx.store.term(fun).ok_or(CoreError::BadId)? {
+        Term::Global(id) => {
+            let values = eval_list(cx, env, cx.store.terms(args).to_vec(), depth)?;
+            Ok(!call_is_term(cx, id, &values, depth)?)
+        }
+        // A variable of the program that is called holds a code address,
+        // and which one is not known.
+        _ if resources_act => {
+            let callee = eval_at(cx, env, fun, depth)?;
+            Ok(match force_at(cx, callee, depth)? {
+                Value::Rigid(Head::Var(level), spine) => {
+                    cx.in_program(level) && spine.iter().all(|elim| matches!(elim, Elim::Proj(..)))
+                }
+                _ => false,
+            })
+        }
+        _ => Ok(false),
+    }
+}
+
+/// What the arguments of a call of a global hold of code, in the binders
+/// that may hold a code address: the worst of them.
+pub fn code_given(cx: &Cx, id: GlobalId, args: &[Value], depth: u32) -> Result<Code, CoreError> {
+    // With no action to hold, an argument can only fail to be closed.
+    if !cx.signature.resources_act() && !cx.signature.has_actions() {
+        return Ok(Code::Closed);
+    }
+    if cx.signature.code_binders(id).is_none() {
+        let found = code_binders(cx, id, depth)?;
+        cx.signature.keep_code_binders(id, found);
+    }
+    let Some(flags) = cx.signature.code_binders(id) else {
+        return Ok(Code::Closed);
+    };
+    let mut worst = Code::Closed;
+    for (holds, arg) in flags.iter().zip(args) {
+        if *holds {
+            worst = worst.max(code_in(cx, arg, depth)?);
+        }
+    }
+    Ok(worst)
+}
+
+/// Which binders of a global may hold a code address, read off its declared
+/// type under fresh variables: a binder in the program whose type is a
+/// function type that runs, or holds one (`lang.md` 2.5). A key is closed at
+/// every call already (`lang.md` 2.15), so it is not read. A global whose
+/// type is no function type has none.
+fn code_binders(cx: &Cx, id: GlobalId, depth: u32) -> Result<Vec<bool>, CoreError> {
+    let decl = cx.signature.global(id).ok_or(CoreError::BadId)?;
+    let ty = eval_at(cx, &Env::empty(), decl.ty, depth)?;
+    let Value::Pi(closure, _) = force_at(cx, ty, depth)? else {
+        return Ok(Vec::new());
+    };
+    let binders = cx
+        .store
+        .telescope(closure.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let vars: Vec<Value> = (0..binders.len())
+        .map(|at| Value::var(Lvl(count(at))))
+        .collect();
+    let opened = open_telescope(cx, &closure, &vars, depth)?;
+    let mut types: Vec<Value> = Vec::with_capacity(opened.len());
+    let mut found = Vec::with_capacity(opened.len());
+    for (binder, open) in binders.iter().zip(opened) {
+        let in_program = !matches!(binder.written, Written::Ghost | Written::Tracked);
+        let holds = in_program
+            && !binder.key
+            && crate::class::holds_code_address(cx, crate::class::Locals::Types(&types), &open.ty)?;
+        found.push(holds);
+        types.push(open.ty);
+    }
+    Ok(found)
+}
+
+/// What a value holds of code, the worst last.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Code {
+    /// No code address, or ones that are closed and are no actions.
+    Closed,
+    /// A code address that is not closed: a function value that is not
+    /// known.
+    Open,
+    /// An action.
+    Action,
+}
+
+/// What a value given for a binder that may hold a code address holds: a
+/// definition that is no action, a lambda or a local function whose body
+/// runs no action, and a declared function that is no action are closed. A
+/// value stuck on a variable of the program, on a new value or on a call of
+/// a declared function is a function value that is not known; one stuck on
+/// any other variable mentions no variable of the program, and is closed
+/// (`lang.md` 2.15). A tuple and a constructor hold what their fields hold.
+fn code_in(cx: &Cx, value: &Value, depth: u32) -> Result<Code, CoreError> {
+    if depth >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = depth.saturating_add(1);
+    // A definition that is no action is glued, and an action never is.
+    if matches!(value, Value::Unfold(UnfoldHead::Global(_), spine, _) if spine.is_empty()) {
+        return Ok(Code::Closed);
+    }
+    let runs = |body: TermId| -> Result<Code, CoreError> {
+        let acts = |id: GlobalId| cx.signature.is_action(id);
+        let found =
+            crate::check::action::runs_an_action(&cx.store, &cx.signature, &acts, body, next)?;
+        Ok(match found {
+            Some(_) => Code::Action,
+            None => Code::Closed,
+        })
+    };
+    match force_at(cx, value.clone(), next)? {
+        // A lambda captures erased variables only (`lang.md` 2.5), so its
+        // code is closed.
+        Value::Lam(closure) => runs(closure.body),
+        Value::Unfold(UnfoldHead::Fix(id, _), spine, _) if spine.is_empty() => {
+            runs(cx.store.fix_data(id).ok_or(CoreError::BadId)?.body)
+        }
+        Value::Rigid(Head::Global(id), spine) if cx.signature.is_action(id) || spine.is_empty() => {
+            Ok(match cx.signature.is_action(id) {
+                true => Code::Action,
+                false => Code::Closed,
+            })
+        }
+        Value::Rigid(Head::Var(level), _) if !cx.in_program(level) => Ok(Code::Closed),
+        Value::Rigid(..) => Ok(Code::Open),
+        Value::Tuple(_, fields) | Value::Ctor(_, fields) => {
+            let mut worst = Code::Closed;
+            for field in fields.iter() {
+                worst = worst.max(code_in(cx, field, next)?);
+            }
+            Ok(worst)
+        }
+        _ => Ok(Code::Closed),
     }
 }
 
@@ -1920,6 +2155,27 @@ mod tests {
         assert_eq!(store.term_count(), 0);
         assert_eq!(signature.global_count(), 0);
         assert_eq!(metas.count(), 0);
+    }
+
+    #[test]
+    fn a_variable_is_in_the_program_until_its_scope_ends() {
+        let mut cx = Cx::default();
+        assert!(!cx.in_program(Lvl(0)));
+        cx.hold_in_program(Lvl(0));
+        cx.hold_in_program(Lvl(2));
+        assert!(cx.in_program(Lvl(0)));
+        assert!(!cx.in_program(Lvl(1)));
+        assert!(cx.in_program(Lvl(2)));
+        // A binder that takes the level of one that went out of scope is
+        // the only one there, and the ones above it are gone.
+        cx.hold_in_program(Lvl(1));
+        assert!(cx.in_program(Lvl(1)));
+        assert!(!cx.in_program(Lvl(2)));
+        cx.leave_program(Lvl(1));
+        assert!(cx.in_program(Lvl(0)));
+        assert!(!cx.in_program(Lvl(1)));
+        cx.leave_program(Lvl(0));
+        assert!(!cx.in_program(Lvl(0)));
     }
 
     #[test]
