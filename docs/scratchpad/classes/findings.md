@@ -38,6 +38,8 @@ Everything found before the second pass is fixed. Found by it:
   `depth` is declared in the prelude. **2.10**: the laws of addresses have
   no condition. **2.3, 4.6** print `nodes = .Cons(p, item, next)`; the
   constructor of `Holds` is written bare, its fields found.
+- **5, LUS6008**: it is for an instance of class `0`; a mention of a token
+  is nothing.
 - **`rationale.md`** has no entry for D63, D76, for what follows `->`, and
   for forgetting an array: no reason was given.
 
@@ -57,8 +59,32 @@ Everything found before the second pass is fixed. Found by it:
   `ord.lus` needs it. The new library writes `-> 0 Type`.
 - **The test for a tag in `class.rs`** is weaker than 3.3: it tells two
   constructors apart only by constructors or numbers at an index.
+- **The result of a call of a tracked function** is held at the class of
+  its type, with no look at the callee (`check/usage.rs`, `binding`). 1.2
+  holds its fields as in a value held `tracked`: `(n: u64, heap: Heap) =
+  tracked_fn(..)` has `n` erased. The backend erases it by the callee, so a
+  use of `n` in the program would be its error and not the checker's.
+  Found by the writer of the backend.
+- **A branch on a scrutinee out of the program** gives each field its
+  declared class (`enter_branch_at`); the table of 2.4 holds them lower.
+  The backend applies the table itself.
+- **A tracked definition is known only from `CheckInfo`**; with none, the
+  backend would lower it as code. **`Cx::in_program`** is set by no caller
+  of the backend.
 - **`strict.rs` knows no action.** **Quoting a value bound to a call that
   is no term** writes a new binding.
+
+## `compiler/`, taken by the next agent of the backend lane
+
+- **LUS6008 and a `tracked` instance.** Section 5 refuses a body that reads
+  a binder erased at an instance of class `0` or `tracked`. A mention of a
+  token is nothing, so it fires for class `0` only.
+- **A `match` on an erased value of a sized type with one constructor** is
+  still `ERASED_MATCH`; rule 5 of 1.3 allows it.
+- **No source test of the backend runs**: most wait for lends, so the arm
+  of the differential test for a call that is no term is not exercised.
+- **The niche of `Option((at: Ref(T), access, alloc))`**, one word, has no
+  test over `tracked` fields.
 
 ## `docs/lang.md`, waiting
 
