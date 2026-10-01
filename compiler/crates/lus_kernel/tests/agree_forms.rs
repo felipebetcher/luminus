@@ -288,7 +288,8 @@ fn written_alike((mut fm, id): (Fm, GlobalId)) {
 }
 
 #[test]
-#[ignore = "1.2: a mark that changes nothing is an error, and the checker writes `tracked` at             the head of the access and of the frame mark that the cell of a local gives"]
+#[ignore = "1.2: a mark that changes nothing is an error, and the checker writes `tracked` at \
+            the head of the access and of the frame mark that the cell of a local gives"]
 fn what_the_cell_of_a_local_gives_is_where_the_checkers_differ() {
     // The kernel takes `x = cell(u64)` at `(at: Ref(u64), access:
     // Access(at, .Uninit), frame: Frame(at))`. The checker finds `(at:
@@ -300,7 +301,8 @@ fn what_the_cell_of_a_local_gives_is_where_the_checkers_differ() {
 }
 
 #[test]
-#[ignore = "1.2: a mark that changes nothing is an error, and the checker writes `tracked` at             the head of the shell and of each access that a cut gives"]
+#[ignore = "1.2: a mark that changes nothing is an error, and the checker writes `tracked` at \
+            the head of the shell and of each access that a cut gives"]
 fn what_a_cut_gives_is_where_the_checkers_differ() {
     // The kernel takes `c = cut(access)` at `(shell: Shell(p, old), x:
     // Access(p.x, old.x), y: Access(p.y, old.y))`. The checker finds the
