@@ -18,7 +18,7 @@
 use lus_core::check::action::{fill_actions, global_is_action};
 use lus_core::check::erased::check_group;
 use lus_core::check::nosize::{NoPart, NoSize, SizeReason, Splits, no_size, splits};
-use lus_core::check::tokens::{Refused, form_type};
+use lus_core::check::tokens::{Refused, form_type, form_type_owing};
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::check::{CheckCode, CheckError, CheckInfo};
 use lus_core::class::{self, Class4, class_of};
@@ -536,6 +536,41 @@ impl World {
         }
     }
 
+    /// The equation between two parts that a refused form is short of, as
+    /// the part held and the part asked, where the body has got to.
+    fn owed(&mut self, body: &Body, term: TermId) -> Option<(String, String)> {
+        let owed = self.with_cx(|cx, levels| {
+            let mut locals = World::locals(cx, body);
+            let Some(Term::Form(id)) = cx.store().term(term) else {
+                panic!("the term is no form");
+            };
+            let Some(form) = cx.store().form(id) else {
+                panic!("the store does not hold the form");
+            };
+            let depth = locals.depth();
+            match ok(form_type_owing(cx, levels, &mut locals, form, 0)) {
+                Err((_, Some(owed))) => Some((
+                    ok(quote(cx, depth, &owed.held, QuoteMode::Folded)),
+                    ok(quote(cx, depth, &owed.asked, QuoteMode::Folded)),
+                )),
+                Err((_, None)) => None,
+                Ok(_) => panic!("the form has a type"),
+            }
+        });
+        owed.map(|(held, asked)| (self.c.b.print(held), self.c.b.print(asked)))
+    }
+
+    /// The type the core finds for a term where the body has got to, as it
+    /// is written.
+    fn shown_type(&mut self, body: &Body, term: TermId) -> String {
+        let found = self.with_cx(|cx, levels| {
+            let mut locals = World::locals(cx, body);
+            let found = ok(type_of(cx, levels, &mut locals, term));
+            ok(quote(cx, locals.depth(), &found, QuoteMode::Folded))
+        });
+        self.c.b.print(found)
+    }
+
     /// Ends the body with its value and declares the definition, of the
     /// type `function (params) -> result`.
     fn define(&mut self, name: &str, body: Body, result: TermId, value: TermId) -> GlobalId {
@@ -713,6 +748,9 @@ fn the_end_of_a_cell_with_a_part_below_one_is_refused() {
     );
     let end = w.c.b.end(frame, left);
     assert_eq!(w.refused(&body, end), Refused::NotWhole);
+    // The refusal says the equation it is short of: the part held is 1.
+    let owed = w.owed(&body, end);
+    assert_eq!(owed, Some(("1/2".to_string(), "1".to_string())));
     w.bind_as(&mut body, "done", w.c.unit_ty, end);
     let seven = w.c.b.u64_lit(7);
     let half = w.define("half", body, u64_ty, seven);
@@ -1255,6 +1293,9 @@ fn a_mend_with_a_field_at_another_part_than_the_shell_is_refused() {
     );
     let mend = w.c.b.mend(content, shell, &[x, y]);
     assert_eq!(w.refused(&body, mend), Refused::AnotherPart(0));
+    // The part of the field is the part of the shell.
+    let owed = w.owed(&body, mend);
+    assert_eq!(owed, Some(("1/2".to_string(), "1".to_string())));
     let (p, old, one) = (w.v(&body, "p"), w.v(&body, "old"), w.c.b.whole());
     let given = w.holds(point, p, old, one);
     w.bind_as(&mut body, "whole", given, mend);
@@ -1778,6 +1819,63 @@ fn below_part_one_a_token_comes_out_at_its_part_scaled() {
     let expected = owned(&mut w, &body, scaled);
     let token = w.field(&body, "pieces", 2);
     w.has_type(&body, token, expected);
+    // The product of two literals is written as the literal it is.
+    let shown = w.shown_type(&body, token);
+    assert!(shown.ends_with(", 1/3)"), "{shown}");
+    assert!(!shown.contains("part_of"), "{shown}");
+}
+
+#[test]
+fn below_a_part_that_is_no_literal_a_token_comes_out_at_the_product() {
+    let mut w = World::new();
+    let mut body = Body::default();
+    w.param(&mut body, Written::Ghost, "q", w.c.part_ty);
+    let record = w.ty(w.owner);
+    let at = w.c.ref_of(record);
+    w.param(&mut body, Written::None, "o", at);
+    w.param(&mut body, Written::Ghost, "old", record);
+    let (o, old, q) = (w.v(&body, "o"), w.v(&body, "old"), w.v(&body, "q"));
+    let access = w.holds(record, o, old, q);
+    w.param(&mut body, Written::None, "access", access);
+    let access = w.v(&body, "access");
+    let cut = w.c.b.cut(access);
+    w.bind(&mut body, "pieces", cut);
+    let token = w.field(&body, "pieces", 2);
+    let shown = w.shown_type(&body, token);
+    // `q` is the fifth name back from where the token stands.
+    assert!(shown.ends_with(", part_of(#4, 1))"), "{shown}");
+}
+
+#[test]
+fn a_cut_refused_for_a_part_that_is_no_literal_says_the_equation_it_is_short_of() {
+    // The access is at a part `q` nothing is known of. With `Eq(q, 1)` and
+    // the access cast along it, the cut is that of a whole access.
+    let mut w = World::new();
+    let mut body = Body::default();
+    w.param(&mut body, Written::Ghost, "q", w.c.part_ty);
+    let record = w.ty(w.seer);
+    let at = w.c.ref_of(record);
+    w.param(&mut body, Written::None, "o", at);
+    w.param(&mut body, Written::Ghost, "old", record);
+    let (o, old, q) = (w.v(&body, "o"), w.v(&body, "old"), w.v(&body, "q"));
+    let access = w.holds(record, o, old, q);
+    w.param(&mut body, Written::None, "access", access);
+    let access = w.v(&body, "access");
+    let cut = w.c.b.cut(access);
+    assert_eq!(w.refused(&body, cut), Refused::HoldsNoPart(1));
+    let owed = w.owed(&body, cut);
+    // `q` is the fourth name back from where the cut stands.
+    assert_eq!(owed, Some(("#3".to_string(), "1".to_string())));
+}
+
+#[test]
+fn a_form_refused_for_no_part_is_short_of_no_equation() {
+    let mut w = World::new();
+    let body = Body::default();
+    let token = w.c.b.global(w.prophecy);
+    let cell = w.c.b.cell_of(token);
+    assert_eq!(w.refused(&body, cell), Refused::NotInProgram);
+    assert_eq!(w.owed(&body, cell), None);
 }
 
 #[test]

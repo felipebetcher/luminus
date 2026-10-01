@@ -64,8 +64,12 @@
 //! content of the shell, by conversion, or the part is 1: below part 1 the
 //! erased fields of a record are not chosen again.
 //!
-//! A part is 1 when it converts with the literal. Whoever writes a form
-//! where that takes a proof casts the token first.
+//! A part is 1 when it converts with the literal, and two parts are the same
+//! when they convert. Nothing here decides an equation between parts
+//! (`lang.md` 3.1): whoever writes a form where that takes a proof casts the
+//! token first. A form refused for a part says which equation between two
+//! parts would let it through ([`Owed`]), so that whoever wrote it can ask
+//! for that proof and cast.
 
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -191,6 +195,21 @@ impl Refused {
 
 /// A type, or why the form is refused.
 pub type Judged = Result<Value, Refused>;
+
+/// The equation between two parts that a form refused for a part is short
+/// of: `Eq(Part, held, asked)`. With the token cast along a proof of it, the
+/// form has a type. Both values stand under the binders the form does.
+#[derive(Clone, Debug)]
+pub struct Owed {
+    /// The part the token has.
+    pub held: Value,
+    /// The part the form asks at that place: 1, or the part of the shell.
+    pub asked: Value,
+}
+
+/// A type, or why the form is refused, with the equation it is short of
+/// when it is refused for a part.
+pub type JudgedOwing = Result<Value, (Refused, Option<Owed>)>;
 
 // ---- the names -------------------------------------------------------------------
 
@@ -623,6 +642,8 @@ struct At<'a> {
     locals: &'a mut Locals,
     names: Names,
     rec: u32,
+    /// The equation between parts that the last refusal is short of.
+    owed: Option<Owed>,
 }
 
 impl At<'_> {
@@ -646,6 +667,15 @@ impl At<'_> {
 
     fn is_whole(&mut self, part: &Value) -> Result<bool, CoreError> {
         self.same(part, &whole())
+    }
+
+    /// Notes that the form would not be refused were `held` the part
+    /// `asked`.
+    fn owes(&mut self, held: &Value, asked: &Value) {
+        self.owed = Some(Owed {
+            held: held.clone(),
+            asked: asked.clone(),
+        });
     }
 
     /// The class of a type that stands where the judgment does.
@@ -718,7 +748,10 @@ impl At<'_> {
                         true => ty,
                         false => match self.scaled(&ty, &whole.part)? {
                             Some(scaled) => scaled,
-                            None => return Ok(Err(Refused::HoldsNoPart(count(field)))),
+                            None => {
+                                self.owes(&whole.part, &self::whole());
+                                return Ok(Err(Refused::HoldsNoPart(count(field))));
+                            }
                         },
                     };
                     pieces.push(Piece::Token { field, name, ty });
@@ -747,8 +780,10 @@ impl At<'_> {
             let Some(inner) = args.pop() else {
                 continue;
             };
+            // The product of two literals is a literal (`lang.md` 2.10),
+            // and forcing the call computes it.
             let scaled = applied(self.cx, part_of, vec![outer.clone(), inner], self.rec)?;
-            args.push(scaled);
+            args.push(force_at(self.cx, scaled, self.rec)?);
             return applied(self.cx, former, args, self.rec).map(Some);
         }
         Ok(None)
@@ -884,6 +919,7 @@ impl At<'_> {
             return Err(CoreError::Malformed);
         }
         if !self.is_whole(&found.part)? {
+            self.owes(&found.part, &whole());
             return Ok(Err(Refused::NotWhole));
         }
         let empty = matches!(
@@ -956,6 +992,7 @@ impl At<'_> {
         // The erased fields of a record are chosen again by its whole
         // access only: below part 1 the shell gives its content back.
         if !self.same(&whole.content, &shell.content)? && !self.is_whole(&shell.part)? {
+            self.owes(&shell.part, &self::whole());
             return Ok(Err(Refused::NotWhole));
         }
         let pieces = match self.pieces(&whole)? {
@@ -1004,6 +1041,7 @@ impl At<'_> {
             return Err(CoreError::Malformed);
         }
         if !self.same(&given.part, part)? {
+            self.owes(&given.part, part);
             return Ok(Some(Refused::AnotherPart(count(field))));
         }
         let differs = Some(Refused::AnotherContent(count(field)));
@@ -1061,6 +1099,20 @@ pub fn form_type(
     form: Form,
     rec: u32,
 ) -> Result<Judged, CoreError> {
+    Ok(form_type_owing(cx, levels, locals, form, rec)?.map_err(|(refused, _)| refused))
+}
+
+/// The same, and with a refusal for a part the equation between two parts
+/// that would let the form through: a part that has to be 1, or two that
+/// have to be the same, and that conversion does not say are. The equation
+/// is a goal of `lang.md` 3.1, and it is not decided here.
+pub fn form_type_owing(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    form: Form,
+    rec: u32,
+) -> Result<JudgedOwing, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
@@ -1084,8 +1136,9 @@ pub fn form_type(
         locals,
         names,
         rec: rec.saturating_add(1),
+        owed: None,
     };
-    match form {
+    let judged = match form {
         Form::Cell(ty) => at.cell(ty),
         Form::Frame(place) => at.frame(place),
         Form::End(frame, access) => at.end(frame, access),
@@ -1096,7 +1149,9 @@ pub fn form_type(
             at.mend(content, &parts)
         }
         Form::Part(..) | Form::Bytes(_) | Form::Frozen(_) => at.literal(form),
-    }
+    }?;
+    let owed = at.owed.take();
+    Ok(judged.map_err(|refused| (refused, owed)))
 }
 
 /// The type of the cell of a field of the record a cell of type `cell`
