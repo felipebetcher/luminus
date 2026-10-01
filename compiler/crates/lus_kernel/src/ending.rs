@@ -82,6 +82,7 @@ pub(crate) fn parts(store: &TermStore, signature: &Signature, term: Term) -> Opt
     };
     let mut out = Vec::new();
     match term {
+        Term::Form(_) => unreachable!("the kernel reads no built-in form of memory yet"),
         // A memory term or a `const` binds nothing, so each of its parts stands
         // under no binder of it.
         Term::Array(..)

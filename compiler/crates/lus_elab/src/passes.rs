@@ -441,6 +441,7 @@ fn children(store: &TermStore, term: &Term, todo: &mut Vec<TermId>) {
         todo.extend_from_slice(store.terms(range));
     };
     match *term {
+        Term::Form(_) => unreachable!("the elaborator writes no built-in form of memory yet"),
         // A memory term or a `const` binds nothing, so its parts are gathered
         // as they are.
         Term::Array(..)
@@ -738,6 +739,9 @@ fn code_of(code: CheckCode) -> Code {
         CheckCode::CellUsedWhileLent => codes::CELL_USED_WHILE_LENT,
         CheckCode::LeavesItsFrame => codes::LEAVES_ITS_FRAME,
         CheckCode::ActionNotInCode => codes::ACTION_WHERE_NOTHING_IS_COUNTED,
+        CheckCode::NoPlace | CheckCode::ContentDiffers | CheckCode::AccessNotWhole => {
+            unreachable!("the elaborator writes no built-in form of memory yet")
+        }
         CheckCode::NotStructural => codes::RECURSION_NOT_STRUCTURAL,
         CheckCode::NotInTailPosition => codes::LOOP_NAME_NOT_IN_TAIL_POSITION,
         CheckCode::MayNotEndInErasedPosition => codes::MAY_NOT_END_IN_ERASED_POSITION,

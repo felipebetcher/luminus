@@ -3,7 +3,7 @@
 
 use std::marker::PhantomData;
 
-use crate::ids::{CertificateId, Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId};
+use crate::ids::{CertificateId, Class, CtorId, DecidedId, FixId, FormId, GlobalId, Ix, LetId};
 use crate::ids::{LevelId, Mark, MatchId, MetaId, Name, NatId, PlaceId, StrId, TelescopeId};
 use crate::ids::{TermId, TypeConId};
 
@@ -179,6 +179,71 @@ pub enum Term {
     /// form. Evaluation, conversion and the backend read the value form; the
     /// term is kept so that the kernel can compute it again.
     Const(TermId, TermId),
+    /// A form of memory the checker has built in, where an address is a
+    /// value and the right to use it a token (`lang.md` 0 and 2.10). Its
+    /// parts are in the store under the id.
+    Form(FormId),
+}
+
+/// The forms of memory the checker has built in (`lang.md` 0, 2.10 and
+/// 2.11). Everything else of memory is a declaration of the library, typed
+/// as any call is.
+///
+/// `Cell`, `End`, `Cut` and `Mend` make or take a token: each stands in code
+/// only, as a call that is no term does, and what it gives is a new value
+/// (rule 6 of `lang.md` 1.3).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Form {
+    /// `m/n` where a `Part` is expected: the numerator and the denominator,
+    /// neither of them zero. `1` is `1/1` (`lang.md` 2.11).
+    Part(NatId, NatId),
+    /// The cell of a local with an address, of that type. It stands as the
+    /// value of a `Let`, whose body is the scope of the cell, and gives the
+    /// tuple of [`CELL_AT`], [`CELL_ACCESS`] and [`CELL_FRAME`]: the
+    /// address, the whole access to the cell, empty, and the frame mark.
+    Cell(TermId),
+    /// The type of the frame mark of the cell at that address: the right to
+    /// end the cell, which only the `Let` of a `Cell` gives and only an
+    /// `End` takes.
+    Frame(TermId),
+    /// The end of the cell of a local: its frame mark, then the whole
+    /// access to it, whose content may die.
+    End(TermId, TermId),
+    /// The address of a field of the record at that address, by its number.
+    /// The name rides along, as on `Proj`.
+    Field(TermId, u32, Name),
+    /// The cut by field of that access to a record. It gives the shell of
+    /// the record, then, for each field that is not erased, in order, the
+    /// access to its cell or the token it is.
+    Cut(TermId),
+    /// The mend of an access to a record: the content it has then, and the
+    /// shell followed by what the cut of that content gives for each field
+    /// that is not erased, in order.
+    Mend(TermId, Range<TermId>),
+    /// The bytes of a string literal, a `Str`: what the literal is in an
+    /// erased position (`lang.md` 2.11).
+    Bytes(StrId),
+    /// The fact `Frozen` that holds of a string literal: its bytes are read
+    /// through it, and nobody writes or frees them.
+    Frozen(StrId),
+}
+
+/// The number of the address among the fields of what a `Cell` gives.
+pub const CELL_AT: u32 = 0;
+/// The number of the access among the fields of what a `Cell` gives.
+pub const CELL_ACCESS: u32 = 1;
+/// The number of the frame mark among the fields of what a `Cell` gives.
+pub const CELL_FRAME: u32 = 2;
+
+impl Form {
+    /// True for a form that makes or takes a token, and so gives a new
+    /// value each time it stands (rule 6 of `lang.md` 1.3).
+    pub fn acts(self) -> bool {
+        matches!(
+            self,
+            Form::Cell(_) | Form::End(..) | Form::Cut(_) | Form::Mend(..)
+        )
+    }
 }
 
 /// Which lend a `Lend` makes (`lang.md` 4.6).
@@ -541,6 +606,14 @@ mod tests {
         let left_out = Binder::new(Name(1), ty, Written::Ghost, true);
         assert_eq!(left_out.role, Role::Implicit);
         assert_eq!(left_out.mark_shim(), Mark::Erased);
+    }
+
+    #[test]
+    fn a_form_fits_beside_a_term() {
+        // The widest holds a term and a run of terms, as `App` does.
+        assert!(size_of::<Form>() <= size_of::<Term>());
+        assert!(Form::Cut(TermId::new(0)).acts());
+        assert!(!Form::Field(TermId::new(0), 1, Name(2)).acts());
     }
 
     #[test]

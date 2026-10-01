@@ -83,6 +83,7 @@ struct Sig {
     update: GlobalId,
     dec: TypeConId,
     eq_nat: GlobalId,
+    full: TypeConId,
 }
 
 impl Sig {
@@ -209,6 +210,7 @@ impl Sig {
             update: GlobalId::new(0),
             dec: nat,
             eq_nat: GlobalId::new(0),
+            full: nat,
         };
         let natt = || T(nat, vec![]);
         s.add = s.declare("add", pi(&[("a", natt()), ("b", natt())], natt()));
@@ -392,7 +394,56 @@ impl Sig {
         );
         s.lemmas();
 
+        // Full = type (T: Type, content: Content(T)) {
+        //     Full(value: T): Self(.Init(value)),
+        // };
+        let sort = s.b.sort();
+        let t_param = s.b.erased("T", sort);
+        let cell_head = s.b.type_con(cell);
+        let t_var = s.b.var(0);
+        let content_ty = s.b.app(cell_head, &[t_var]);
+        let content = s.b.binder(Mark::Many, "content", content_ty);
+        s.full = s.b.declare_type("Full", &[t_param], &[content]);
+        let t_var = s.b.var(0);
+        let value = s.b.binder(Mark::Many, "value", t_var);
+        let init_head = s.b.ctor(init);
+        let (t_var, value_var) = (s.b.var(1), s.b.var(0));
+        let held = s.b.app(init_head, &[t_var, value_var]);
+        let full_of = s.b.declare_ctor(s.full, "Full", &[value], &[held]);
+        let cast_ty = {
+            // cast(T, from: T, to: T, Family: function (x: T) -> Type,
+            //      value: Family(from), eq: Eq(T, from, to)) -> Family(to)
+            let mut names: Vec<&'static str> = Vec::new();
+            let mut made = Vec::new();
+            for (name, ty) in [
+                ("T", Sort),
+                ("from", V("T")),
+                ("to", V("T")),
+                ("Family", pi(&[("x", V("T"))], Sort)),
+            ] {
+                let ty = s.term(&mut names, &ty);
+                made.push(s.b.binder(Mark::Many, name, ty));
+                names.push(name);
+            }
+            let family = s.term(&mut names, &V("Family"));
+            let from = s.term(&mut names, &V("from"));
+            let value_ty = s.b.app(family, &[from]);
+            made.push(s.b.binder(Mark::Many, "value", value_ty));
+            names.push("value");
+            let eq_ty = s.term(&mut names, &eqt(V("T"), V("from"), V("to")));
+            made.push(s.b.binder(Mark::Many, "eq", eq_ty));
+            names.push("eq");
+            let family = s.term(&mut names, &V("Family"));
+            let to = s.term(&mut names, &V("to"));
+            let result = s.b.app(family, &[to]);
+            s.b.pi(&made, result)
+        };
+        let cast = s.b.declare("cast", cast_ty);
+
         let builtins = s.b.signature.builtins_mut();
+        builtins.full = Some(s.full);
+        builtins.full_of = Some(full_of);
+        builtins.cast = Some(cast);
         builtins.nat = Some(nat);
         builtins.zero = Some(zero);
         builtins.succ = Some(succ);
@@ -2172,4 +2223,60 @@ fn full_cell_reads_a_hypothesis_whose_left_side_takes_a_step() {
     assert!(fx.same(&value, &a), "{}", fx.show(&value));
     let init_a = fx.value(&w.init(V("a")));
     fx.typed(proof, &y, &init_a);
+}
+
+// ---- the goal `Full` ------------------------------------------------------------------------
+
+/// The goal `Full(T, content)` decided where the test stands: its proof,
+/// typed by the core and compared with the goal.
+fn decided_full(fx: &mut Fx, content: &E) -> Option<TermId> {
+    let full = fx.s.full;
+    let goal = fx.value(&T(full, vec![V("T"), content.clone()]));
+    let proof = fx.scoped(|cx, scope| lus_decide::full::decide(cx, scope, &goal))?;
+    let proved = ok(type_of(&mut fx.cx, &mut fx.levels, &mut fx.locals, proof));
+    if !fx.same(&proved, &goal) {
+        let (a, b) = (fx.show(&proved), fx.show(&goal));
+        panic!("the proof proves {a}, not {b}");
+    }
+    Some(proof)
+}
+
+#[test]
+fn a_content_that_is_a_value_is_full() {
+    let (s, w) = start();
+    let mut fx = Fx::with(s, &[("T", Sort, false), ("v", V("T"), false)]);
+    assert!(decided_full(&mut fx, &w.init(V("v"))).is_some());
+}
+
+#[test]
+fn a_content_the_steps_bring_to_a_value_is_full() {
+    let (s, w) = start();
+    let mut fx = Fx::with(
+        s,
+        &[
+            ("T", Sort, false),
+            ("p_in", w.cell(V("T")), false),
+            ("p_val", V("T"), false),
+            (
+                "entry",
+                w.eq(w.cell(V("T")), V("p_in"), w.init(V("p_val"))),
+                true,
+            ),
+        ],
+    );
+    // The closure over `entry` gives `p_in` the constructor `.Init`.
+    assert!(decided_full(&mut fx, &V("p_in")).is_some());
+}
+
+#[test]
+fn a_content_that_is_empty_or_stuck_is_not_full() {
+    let (s, w) = start();
+    let mut fx = Fx::with(s, &[("T", Sort, false), ("held", w.cell(V("T")), false)]);
+    assert!(decided_full(&mut fx, &w.uninit()).is_none());
+    assert!(decided_full(&mut fx, &V("held")).is_none());
+    // A type that is no `Full` is no goal of this form.
+    let other = fx.value(&w.cell(V("T")));
+    assert!(ok(lus_decide::full::full_goal(&fx.cx, &other)).is_none());
+    let got = fx.scoped(|cx, scope| lus_decide::full::decide(cx, scope, &other));
+    assert!(got.is_none());
 }

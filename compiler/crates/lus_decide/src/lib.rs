@@ -13,6 +13,7 @@
 pub mod cells;
 pub mod closure;
 mod fourier;
+pub mod full;
 pub mod model;
 pub mod omega;
 pub mod proof;

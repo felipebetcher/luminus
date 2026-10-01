@@ -58,7 +58,7 @@ use crate::ids::{Class, CtorId, GlobalId, Lvl, TypeConId};
 use crate::nat::BigUint;
 use crate::signature::GlobalKind;
 use crate::term::{Binder, LendKind, PiClass, SortClass, Written};
-use crate::value::{Closure, Elim, Env, Head, Spine, Value};
+use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, Value};
 
 /// The class of a type, or `Unknown` when nothing says it: a variable whose
 /// type ends in bare `Type`, or a type that is still an unknown of the
@@ -179,7 +179,7 @@ impl Locals<'_> {
     }
 
     /// How many variables there are.
-    fn depth(&self) -> u32 {
+    pub(crate) fn depth(&self) -> u32 {
         match self {
             Locals::Types(types) => count(types.len()),
             Locals::Lookup(depth, _) => depth.0,
@@ -187,7 +187,7 @@ impl Locals<'_> {
     }
 
     /// The type of the variable at this level.
-    fn type_of(&self, level: Lvl) -> Option<Value> {
+    pub(crate) fn type_of(&self, level: Lvl) -> Option<Value> {
         match self {
             Locals::Types(types) => types.get(level.0 as usize).cloned(),
             Locals::Lookup(_, lookup) => lookup(level),
@@ -1204,6 +1204,12 @@ impl<'a, 'f> Walk<'a, 'f> {
             Head::Fix(..) | Head::Decided(_) | Head::Memory(_) | Head::Bound(..) => {
                 Ok(self.taken(Class4::One))
             }
+            // The frame mark of a cell is a token: it is counted, and it is
+            // not in the program (`lang.md` 2.10). No other form is a type.
+            Head::Form(form) => match &*form {
+                FormValue::Frame(_) => Ok(Sym::constant(Class4::Tracked)),
+                _ => Ok(self.taken(Class4::One)),
+            },
         }
     }
 

@@ -1387,6 +1387,7 @@ fn scan(cx: &Cx, term: TermId, ix: u32, found: &mut bool, rec: u32) -> Result<()
         Ok(())
     };
     match node {
+        Term::Form(_) => unreachable!("the backend lowers no built-in form of memory yet"),
         Term::Lend(_, place) => scan_place(cx, place, ix, Use::Address, found, next),
         Term::Write(place, value) => {
             scan_place(cx, place, ix, Use::Address, found, next)?;

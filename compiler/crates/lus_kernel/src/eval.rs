@@ -196,6 +196,7 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
         return Err(kernel.refuse(at, Why::Malformed));
     };
     let value = match node {
+        Term::Form(_) => return Err(kernel.refuse(at, Why::NotBuilt)),
         Term::Array(elem, len) => {
             let elem = eval(kernel, env, elem)?;
             let len = eval(kernel, env, len)?;

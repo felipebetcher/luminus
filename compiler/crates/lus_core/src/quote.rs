@@ -23,8 +23,9 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::open_telescope;
 use crate::eval::{Cx, apply_spine, bind_fields, close_body, ctor_binders, eval_at, force_at};
 use crate::ids::{FixId, Ix, LetId, Lvl, MatchId, Origin, PlaceId, TelescopeId, TermId};
-use crate::term::{Binder, BranchData, FixData, LendKind, LetData, MatchData, Place, Term};
-use crate::value::{Closure, Elim, Env, Head, MemoryHead, PlaceValue, Spine, UnfoldHead, Value};
+use crate::term::{Binder, BranchData, FixData, Form, LendKind, LetData, MatchData, Place, Term};
+use crate::value::{Closure, Elim, Env, FormValue, Head, MemoryHead, PlaceValue, Spine};
+use crate::value::{UnfoldHead, Value};
 
 /// How much of a glued value a quoted term shows.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -73,6 +74,7 @@ pub fn quote_at(
                 Head::Decided(id) => add(cx, Term::Decided(*id)),
                 Head::Memory(stuck) => quote_memory(cx, depth, stuck, mode, next)?,
                 Head::Bound(id, env) => quote_bound(cx, depth, *id, &env.clone(), mode, next)?,
+                Head::Form(form) => quote_form(cx, depth, form, mode, next)?,
             };
             quote_spine(cx, depth, base, spine, mode, next)
         }
@@ -201,6 +203,43 @@ fn quote_memory(
             add(cx, Term::Lend(*kind, place))
         }
     })
+}
+
+/// A built-in form of memory written back, part by part.
+fn quote_form(
+    cx: &mut Cx,
+    depth: Lvl,
+    form: &FormValue,
+    mode: QuoteMode,
+    rec: u32,
+) -> Result<TermId, CoreError> {
+    let form = match form {
+        FormValue::Part(part) => {
+            let numerator = part.numerator().magnitude().clone();
+            let numerator = cx.store_mut().add_nat(numerator);
+            let denominator = cx.store_mut().add_nat(part.denominator().clone());
+            Form::Part(numerator, denominator)
+        }
+        FormValue::Cell(ty) => Form::Cell(quote_at(cx, depth, ty, mode, rec)?),
+        FormValue::Frame(at) => Form::Frame(quote_at(cx, depth, at, mode, rec)?),
+        FormValue::End(frame, access) => Form::End(
+            quote_at(cx, depth, frame, mode, rec)?,
+            quote_at(cx, depth, access, mode, rec)?,
+        ),
+        FormValue::Field(at, field, name) => {
+            Form::Field(quote_at(cx, depth, at, mode, rec)?, *field, *name)
+        }
+        FormValue::Cut(access) => Form::Cut(quote_at(cx, depth, access, mode, rec)?),
+        FormValue::Mend(content, parts) => {
+            let content = quote_at(cx, depth, content, mode, rec)?;
+            let parts = quote_list(cx, depth, parts, mode, rec)?;
+            Form::Mend(content, cx.store_mut().add_terms(&parts))
+        }
+        FormValue::Bytes(id) => Form::Bytes(*id),
+        FormValue::Frozen(id) => Form::Frozen(*id),
+    };
+    let id = cx.store_mut().add_form(form);
+    Ok(add(cx, Term::Form(id)))
 }
 
 /// A place value written back into the store, in a context of `depth`

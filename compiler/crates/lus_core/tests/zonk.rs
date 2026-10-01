@@ -975,9 +975,10 @@ fn metas_of_term(cx: &Cx, term: TermId, found: &mut Vec<MetaId>) {
             }
         }
         Term::Proj(base, _, _) => metas_of_term(cx, base, found),
-        // A memory term or a `const` binds nothing: its parts are part of the
-        // term.
-        Term::Array(..)
+        // A memory term, a built-in form or a `const` binds nothing: its parts
+        // are part of the term.
+        Term::Form(_)
+        | Term::Array(..)
         | Term::Ref(..)
         | Term::Mut(..)
         | Term::Lend(..)

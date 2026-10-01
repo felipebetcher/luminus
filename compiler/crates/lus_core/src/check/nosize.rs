@@ -36,8 +36,12 @@
 //! **A runtime field** is one written `1`, or one with nothing written whose
 //! type is not of class `0` at the instance being judged (`lang.md` 1.3, rule
 //! 2): the class is read after the parameters are replaced by the arguments.
+//!
+//! **Whether a type splits** (`lang.md` 3.7) is the other judgment on a type
+//! that lives here: [`splits`] reads the type as [`no_size`] does, and says
+//! whether every token a content of it holds has a part.
 
-use crate::class::{Locals, class_of};
+use crate::class::{Class4, Locals, class_of};
 use crate::conv::{Conv, ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, close_body, eval_at, force_at, force_at_with, open_telescope};
@@ -47,7 +51,7 @@ use crate::level::LevelGraph;
 use crate::quote::{QuoteMode, quote_at};
 use crate::signature::GlobalKind;
 use crate::term::{Binder, Term, Written};
-use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
+use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 
 /// Whether a type occupies nothing at runtime.
 #[derive(Clone, Debug)]
@@ -253,6 +257,13 @@ fn judge(
                 return Ok(NoSize::No(lend_of_str(cx)));
             }
             judge(cx, levels, depth, &parts.0, taken, rec)
+        }
+        // The frame mark of a cell is a token, and a token occupies nothing
+        // (`lang.md` 2.10).
+        Value::Rigid(Head::Form(form), spine)
+            if spine.is_empty() && matches!(&*form, FormValue::Frame(_)) =>
+        {
+            Ok(NoSize::Yes)
         }
         // Rule 5: a `Type` is erased and is never there to occupy anything
         // (`lang.md` 1.3 rule 3). Everything else is a value and no type, or a
@@ -706,10 +717,11 @@ fn lend_of_str(cx: &Cx) -> SizeReason {
     }
 }
 
-/// Whether a declared type is one the backend lays out (`lang.md` 2.2).
+/// Whether a declared type is one the backend lays out (`lang.md` 2.2). A
+/// `Ref(T)` is one word, whatever it points to.
 pub fn in_table(cx: &Cx, id: GlobalId) -> bool {
     let builtins = cx.signature().builtins();
-    builtins.u64_type == Some(id) || builtins.ptr == Some(id)
+    builtins.u64_type == Some(id) || builtins.ptr == Some(id) || builtins.ref_type == Some(id)
 }
 
 /// Rule 2: a tuple type has no size when every runtime field has none. A
@@ -1033,6 +1045,246 @@ fn sized_field(ctor: Option<CtorId>, field: u32, name: Name, why: SizeReason) ->
         name,
         why,
     }))
+}
+
+// ---- splits ----------------------------------------------------------------------
+
+/// Whether an access to a cell of a type may be split by part (`lang.md`
+/// 3.7): whether every token a content of the type holds has a part.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Splits {
+    /// Every token it holds has a part, or it holds none.
+    Yes,
+    /// It does not split, or nothing says that it does, and this is why.
+    No(NoPart),
+}
+
+impl Splits {
+    /// True for `Yes` only.
+    pub fn is_yes(&self) -> bool {
+        matches!(self, Splits::Yes)
+    }
+}
+
+/// Why a type does not split. It is what LUS4019 shows: "the content holds
+/// a `Prophecy`".
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum NoPart {
+    /// It holds a token of this declared type, which has no part.
+    Holds(GlobalId),
+    /// Nothing the rules of `lang.md` 3.7 read: a type variable whose sort
+    /// is not `* Type` or `0 Type`, a term that does not reduce. A
+    /// hypothesis `Splits(T)` is what answers those.
+    Unknown,
+}
+
+/// Whether `ty` splits, where `locals` holds the types of the variables in
+/// scope around it and `known` the type of each hypothesis `Splits(X)` in
+/// scope.
+///
+/// The rules are read in the order `lang.md` 3.7 writes them, on the forced
+/// type. An `Access` to a cell of `U` holds what a content of `U` holds, so
+/// it splits when `U` does; an `Alloc` holds nothing. Any other declared
+/// type of class `tracked` is a token with no part. A declared type of
+/// another class holds no token, and an array holds what its element does.
+/// A `type` and a tuple type split when the type of every field that is not
+/// written `0` does, the type itself counting as one that does while it is
+/// looked at. A function type and a sort hold no token. A type variable
+/// splits when its sort is `* Type` or `0 Type`.
+pub fn splits(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: Locals<'_>,
+    ty: &Value,
+    known: &[Value],
+) -> Result<Splits, CoreError> {
+    let mut walk = Parts {
+        outer: locals,
+        inner: Vec::new(),
+        assume: Vec::new(),
+        known,
+    };
+    walk.judge(cx, levels, ty, 0)
+}
+
+/// One walk of [`splits`]. The variables below `outer.depth()` are the
+/// caller's; the ones above are the fields the walk went under, and `inner`
+/// holds their types.
+struct Parts<'a> {
+    outer: Locals<'a>,
+    inner: Vec<Value>,
+    /// The type formers being looked at, each at its parameters.
+    assume: Vec<Assumed>,
+    known: &'a [Value],
+}
+
+impl Parts<'_> {
+    /// The level the next variable the walk goes under takes.
+    fn depth(&self) -> Lvl {
+        Lvl(self.outer.depth().saturating_add(count(self.inner.len())))
+    }
+
+    /// The class of a type where the walk stands.
+    fn class(&self, cx: &Cx, ty: &Value) -> Result<Class4, CoreError> {
+        let outer = self.outer.depth();
+        let lookup = |level: Lvl| match level.0.checked_sub(outer) {
+            None => self.outer.type_of(level),
+            Some(at) => self.inner.get(at as usize).cloned(),
+        };
+        class_of(cx, Locals::Lookup(self.depth(), &lookup), ty)
+    }
+
+    fn judge(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        ty: &Value,
+        rec: u32,
+    ) -> Result<Splits, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let rec = rec.saturating_add(1);
+        let depth = self.depth();
+        let builtins = *cx.signature().builtins();
+        // A hypothesis in scope settles the type it speaks of.
+        for hypothesis in self.known {
+            let said = match (builtins.splits, force_at(cx, hypothesis.clone(), rec)?) {
+                (Some(former), Value::Rigid(Head::Global(id), spine)) if id == former => {
+                    match spine.as_slice() {
+                        [Elim::App(args)] => args.first().cloned(),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            if let Some(said) = said
+                && equal(cx, levels, depth, ty, &said, rec)?
+            {
+                return Ok(Splits::Yes);
+            }
+        }
+        let forced = force_at(cx, ty.clone(), rec)?;
+        match &forced {
+            Value::Rigid(Head::Global(id), spine)
+                if !spine.iter().any(|elim| matches!(elim, Elim::Match(..))) =>
+            {
+                let first = match spine.as_slice() {
+                    [Elim::App(args)] => args.first().cloned(),
+                    _ => None,
+                };
+                // An access holds what the content of its cell holds, and
+                // an array what its elements do.
+                if Some(*id) == builtins.access || Some(*id) == builtins.array {
+                    return match first {
+                        Some(held) => self.judge(cx, levels, &held, rec),
+                        None => Ok(Splits::No(NoPart::Unknown)),
+                    };
+                }
+                if Some(*id) == builtins.alloc {
+                    return Ok(Splits::Yes);
+                }
+                let decl = cx.signature().global(*id).ok_or(CoreError::BadId)?;
+                if decl.kind != GlobalKind::Extern {
+                    return Ok(Splits::No(NoPart::Unknown));
+                }
+                Ok(match self.class(cx, &forced)? {
+                    Class4::Tracked => Splits::No(NoPart::Holds(*id)),
+                    Class4::Zero | Class4::One | Class4::Many => Splits::Yes,
+                    Class4::Unknown => Splits::No(NoPart::Unknown),
+                })
+            }
+            Value::TupleTy(closure, _) => {
+                let binders = cx
+                    .store()
+                    .telescope(closure.telescope)
+                    .ok_or(CoreError::BadId)?
+                    .to_vec();
+                self.fields(cx, levels, &binders, closure.env.clone(), rec)
+            }
+            Value::TypeCon(id, args) => self.inductive(cx, levels, *id, args, rec),
+            Value::Array(parts) => self.judge(cx, levels, &parts.0, rec),
+            // A function is code or nothing, an address is a word, and a
+            // type is erased: none holds a token.
+            Value::Pi(..) | Value::Sort(..) | Value::Lent(..) => Ok(Splits::Yes),
+            // A type variable of `* Type` or of `0 Type` stands for types
+            // that hold no token. Any other waits for a hypothesis.
+            _ => Ok(match self.class(cx, &forced)? {
+                Class4::Many | Class4::Zero => Splits::Yes,
+                _ => Splits::No(NoPart::Unknown),
+            }),
+        }
+    }
+
+    /// A `type` applied to its parameters and its indices: every field of
+    /// every constructor.
+    fn inductive(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        id: TypeConId,
+        args: &[Value],
+        rec: u32,
+    ) -> Result<Splits, CoreError> {
+        let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+        let (params, ctors) = (decl.params, decl.ctors.clone());
+        let params = cx.store().telescope_len(params) as usize;
+        let Some(given) = args.get(..params) else {
+            return Ok(Splits::No(NoPart::Unknown));
+        };
+        let given = given.to_vec();
+        let depth = self.depth();
+        if is_assumed(cx, levels, depth, id, &given, &self.assume, rec)? {
+            return Ok(Splits::Yes);
+        }
+        self.assume.push(Assumed {
+            id,
+            params: Some(given.clone()),
+        });
+        let mut answer = Splits::Yes;
+        for ctor in ctors {
+            let fields = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?.fields;
+            let binders = cx
+                .store()
+                .telescope(fields)
+                .ok_or(CoreError::BadId)?
+                .to_vec();
+            let env = Env::empty().extend(given.iter().cloned());
+            answer = self.fields(cx, levels, &binders, env, rec)?;
+            if !answer.is_yes() {
+                break;
+            }
+        }
+        self.assume.pop();
+        Ok(answer)
+    }
+
+    /// The fields of a constructor or of a tuple type, each under the ones
+    /// before it. A field written `0` is only mentioned: it holds no token.
+    fn fields(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        binders: &[Binder],
+        mut env: Env,
+        rec: u32,
+    ) -> Result<Splits, CoreError> {
+        let before = self.inner.len();
+        let mut answer = Splits::Yes;
+        for binder in binders {
+            let ty = eval_at(cx, &env, binder.ty, rec)?;
+            if binder.written != Written::Ghost {
+                answer = self.judge(cx, levels, &ty, rec)?;
+                if !answer.is_yes() {
+                    break;
+                }
+            }
+            env = env.push(Value::var(self.depth()));
+            self.inner.push(ty);
+        }
+        self.inner.truncate(before);
+        Ok(answer)
+    }
 }
 
 /// A length as a `u32`. A program never declares more than that.

@@ -1050,6 +1050,7 @@ fn stuck(ask: &mut Ask<'_>, depth: Lvl, forced: &Value) -> Result<Option<NoLayou
         // a binding of a call that is no term names: a new value that never
         // unfolds (rule 6 of `lang.md` 1.3).
         Head::Var(_) | Head::Fix(..) | Head::Decided(_) | Head::Memory(_) | Head::Bound(..) => true,
+        Head::Form(_) => unreachable!("the backend lowers no built-in form of memory yet"),
         Head::Global(id) => {
             let decl = ask.cx.signature().global(*id).ok_or(CoreError::BadId)?;
             waits || decl.kind == GlobalKind::Def

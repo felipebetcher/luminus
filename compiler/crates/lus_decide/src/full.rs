@@ -1,0 +1,94 @@
+//! `Full(content)`, the goal form a read asks (`lang.md` 3.1): a content is
+//! full when it is `.Init(v)` of some `v`.
+//!
+//! The goal holds when the steps of the contents, and then the closure over
+//! the `Eq` hypotheses in scope, bring the content to a constructor `.Init`
+//! ([`cells::full_cell`]). The proof is then the one constructor of `Full`,
+//! `.Full(v): Full(.Init(v))`, carried along the equation the steps proved by
+//! `cast` of the prelude. So what comes out is a term the core types like any
+//! other, and nothing here is trusted.
+
+use lus_core::error::CoreError;
+use lus_core::eval::{Cx, force_at};
+use lus_core::ids::{Ix, Lvl, Name, Origin, TermId};
+use lus_core::quote::{QuoteMode, quote_at};
+use lus_core::term::{Binder, Term, Written};
+use lus_core::value::Value;
+
+use crate::cells::{self, Scope};
+
+/// The type `T` and the content `c` of a goal `Full(T, c)`, or `None` when
+/// the type is no such goal.
+pub fn full_goal(cx: &Cx, goal: &Value) -> Result<Option<(Value, Value)>, CoreError> {
+    let Some(full) = cx.signature().builtins().full else {
+        return Ok(None);
+    };
+    Ok(match force_at(cx, goal.clone(), 0)? {
+        Value::TypeCon(id, args) if id == full => match args.as_ref() {
+            [ty, content] => Some((ty.clone(), content.clone())),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// A proof of the goal `Full(T, content)` under the binders of the scope,
+/// or `None` when the type is no such goal or the content is not known to be
+/// full: it is `.Uninit`, or stuck on something no step reaches.
+pub fn decide(
+    cx: &mut Cx,
+    scope: &mut Scope<'_>,
+    goal: &Value,
+) -> Result<Option<TermId>, CoreError> {
+    let Some((ty, content)) = full_goal(cx, goal)? else {
+        return Ok(None);
+    };
+    let Some((value, same)) = cells::full_cell(cx, scope, &content)? else {
+        return Ok(None);
+    };
+    let builtins = *cx.signature().builtins();
+    let (Some(full), Some(full_of), Some(init), Some(held), Some(sym), Some(cast)) = (
+        builtins.full,
+        builtins.full_of,
+        builtins.init,
+        builtins.content,
+        builtins.sym,
+        builtins.cast,
+    ) else {
+        return Ok(None);
+    };
+    let depth = scope.depth();
+    let quote =
+        |cx: &mut Cx, depth: Lvl, value: &Value| quote_at(cx, depth, value, QuoteMode::Folded, 0);
+    let (cell, read, written) = (
+        quote(cx, depth, &ty)?,
+        quote(cx, depth, &value)?,
+        quote(cx, depth, &content)?,
+    );
+    // `Content(T)`, `.Init(v)` and `.Full(v)`, which is a `Full(.Init(v))`.
+    let of = app(cx, Term::TypeCon(held), &[cell]);
+    let from = app(cx, Term::Ctor(init), &[cell, read]);
+    let proved = app(cx, Term::Ctor(full_of), &[cell, read]);
+    // function (x: Content(T)) { Full(T, x) }
+    let under = Lvl(depth.0.checked_add(1).ok_or(CoreError::TooDeep)?);
+    let cell_under = quote(cx, under, &ty)?;
+    let hole = cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
+    let family = app(cx, Term::TypeCon(full), &[cell_under, hole]);
+    let binder = Binder::new(Name(0), of, Written::None, false);
+    let telescope = cx.store_mut().add_telescope(&[binder]);
+    let family = cx
+        .store_mut()
+        .add(Term::Lam(telescope, family), Origin::CHECKER);
+    // The steps proved `Eq(content, .Init(v))`, and the cast goes from
+    // `.Init(v)` to the content.
+    let back = app(cx, Term::Global(sym), &[of, written, from, same]);
+    let args = [of, from, written, family, proved, back];
+    Ok(Some(app(cx, Term::Global(cast), &args)))
+}
+
+/// A head applied to every argument.
+fn app(cx: &mut Cx, head: Term, args: &[TermId]) -> TermId {
+    let head = cx.store_mut().add(head, Origin::CHECKER);
+    let range = cx.store_mut().add_terms(args);
+    cx.store_mut().add(Term::App(head, range), Origin::CHECKER)
+}

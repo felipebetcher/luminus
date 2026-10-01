@@ -72,8 +72,8 @@ pub struct CtorDecl {
 }
 
 /// The names the checker treats specially (`lang.md` 2.11). Each one is set
-/// when `prelude.lus`, `machine.lus` or `effects.lus` defines it. When one is
-/// not set, none of the rules that need it fire.
+/// when `prelude.lus`, `machine.lus`, `memory.lus` or `effects.lus` defines
+/// it. When one is not set, none of the rules that need it fire.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub struct Builtins {
     /// `Nat` of the prelude.
@@ -241,6 +241,132 @@ pub struct Builtins {
     pub length_set_nth: Option<GlobalId>,
     /// `set_nth_append` of the prelude, a step of the contents.
     pub set_nth_append: Option<GlobalId>,
+    /// `Ref` of `memory.lus`, the former of the type of an address: one word,
+    /// never null, of class `*` whatever it points to (`lang.md` 2.10).
+    pub ref_type: Option<GlobalId>,
+    /// `Part` of `memory.lus`, the positive rationals: how much of a right a
+    /// token is.
+    pub part: Option<GlobalId>,
+    /// `part_sum` of `memory.lus`, the sum of two parts.
+    pub part_sum: Option<GlobalId>,
+    /// `part_half` of `memory.lus`, the half of a part.
+    pub part_half: Option<GlobalId>,
+    /// `part_of` of `memory.lus`, the product of two parts: the part of a
+    /// token held inside a content whose access has a part.
+    pub part_of: Option<GlobalId>,
+    /// `PartLe` of `memory.lus`, the order of parts.
+    pub part_le: Option<GlobalId>,
+    /// `PartLt` of `memory.lus`, the strict order of parts.
+    pub part_lt: Option<GlobalId>,
+    /// `Access` of `memory.lus`, the token that is the right to use a cell
+    /// (`lang.md` 2.10).
+    pub access: Option<GlobalId>,
+    /// `Alloc` of `memory.lus`, the token that is the right to free an
+    /// allocation (`lang.md` 4.2).
+    pub alloc: Option<GlobalId>,
+    /// `Frozen` of `memory.lus`, the fact that a part of the access to a
+    /// cell is gone for good (`lang.md` 4.6).
+    pub frozen: Option<GlobalId>,
+    /// `Shell` of `memory.lus`, what is left of the access to a record when
+    /// its fields are taken. Only the cut by field makes one and only the
+    /// mend takes one.
+    pub shell: Option<GlobalId>,
+    /// `Full` of the prelude, which says that a content is full: a goal form
+    /// (`lang.md` 3.1).
+    pub full: Option<TypeConId>,
+    /// Its `.Full` constructor.
+    pub full_of: Option<CtorId>,
+    /// `Splits` of the prelude, a declared type former: every token a content
+    /// of the type holds has a part (`lang.md` 3.7).
+    pub splits: Option<GlobalId>,
+    /// `size` of `memory.lus`, the size of a type in bytes.
+    pub size: Option<GlobalId>,
+    /// `at_cell` of `memory.lus`, the address of one cell of an array.
+    pub at_cell: Option<GlobalId>,
+    /// `at_offset` of `memory.lus`, the address of a range of an array.
+    pub at_offset: Option<GlobalId>,
+    /// `read` of `memory.lus`, a read at a type of class `*`: what `p.deref`
+    /// stands for where a value is expected (`lang.md` 2.10).
+    pub read: Option<GlobalId>,
+    /// `move_out` of `memory.lus`, a read at any other type.
+    pub move_out: Option<GlobalId>,
+    /// `write` of `memory.lus`, a write over `.Uninit`: what `mut p.deref = e`
+    /// stands for.
+    pub write: Option<GlobalId>,
+    /// `set` of `memory.lus`, a write over a content of class `*`.
+    pub set: Option<GlobalId>,
+    /// `read_at` of `memory.lus`, `read` at an index.
+    pub read_at: Option<GlobalId>,
+    /// `move_out_at` of `memory.lus`, `move_out` at an index.
+    pub move_out_at: Option<GlobalId>,
+    /// `write_at` of `memory.lus`, `write` at an index.
+    pub write_at: Option<GlobalId>,
+    /// `set_at` of `memory.lus`, `set` at an index.
+    pub set_at: Option<GlobalId>,
+    /// `index` of `memory.lus`, what `x[i].ref` stands for.
+    pub index: Option<GlobalId>,
+    /// `slice` of `memory.lus`, the address of a range of an array.
+    pub slice: Option<GlobalId>,
+    /// `alloca` of `memory.lus`, an array in the frame whose length runs.
+    pub alloca: Option<GlobalId>,
+    /// `offset_of_offset` of `memory.lus`, a law of addresses: a range of a
+    /// range is a range of the array.
+    pub offset_of_offset: Option<GlobalId>,
+    /// `cell_of_offset` of `memory.lus`, a law of addresses: a cell of a
+    /// range is a cell of the array.
+    pub cell_of_offset: Option<GlobalId>,
+    /// `offset_whole` of `memory.lus`, a law of addresses: the range that is
+    /// the whole array is the array.
+    pub offset_whole: Option<GlobalId>,
+    /// `forget` of `memory.lus`, the move that empties a content of class
+    /// `*` (`lang.md` 2.10).
+    pub forget: Option<GlobalId>,
+    /// `forget_at` of `memory.lus`, `forget` at one cell of an array.
+    pub forget_at: Option<GlobalId>,
+    /// `spread` of `memory.lus`, the move from an empty array to its empty
+    /// cells.
+    pub spread: Option<GlobalId>,
+    /// `gather` of `memory.lus`, the move from empty cells to an empty array.
+    pub gather: Option<GlobalId>,
+    /// `split_part` of `memory.lus`, the split of an access by part
+    /// (`lang.md` 4.6).
+    pub split_part: Option<GlobalId>,
+    /// `join_part` of `memory.lus`, the join of two parts of an access.
+    pub join_part: Option<GlobalId>,
+    /// `cut` of `memory.lus`, the cut of an access to an array at an index.
+    pub cut_range: Option<GlobalId>,
+    /// `mend` of `memory.lus`, the mend of the accesses to two ranges.
+    pub mend_range: Option<GlobalId>,
+    /// `as_cell` of `memory.lus`, the access to an array of one cell as the
+    /// access to that cell.
+    pub as_cell: Option<GlobalId>,
+    /// `as_array` of `memory.lus`, the other way.
+    pub as_array: Option<GlobalId>,
+    /// `freeze` of `memory.lus`, which gives a part of an access up for the
+    /// fact `Frozen`.
+    pub freeze: Option<GlobalId>,
+    /// `thaw` of `memory.lus`, which reads through a `Frozen`.
+    pub thaw: Option<GlobalId>,
+    /// `leak` of `memory.lus`, which gives an `Alloc` up.
+    pub leak: Option<GlobalId>,
+    /// `split_alloc` of `memory.lus`, the split of an `Alloc` by part.
+    pub split_alloc: Option<GlobalId>,
+    /// `join_alloc` of `memory.lus`, the join of two parts of an `Alloc`.
+    pub join_alloc: Option<GlobalId>,
+    /// `bounded` of `memory.lus`, the fact that the part of an access held
+    /// is at most 1 (`lang.md` 4.6).
+    pub bounded: Option<GlobalId>,
+    /// `apart` of `memory.lus`, the fact that two accesses whose parts sum
+    /// above 1 are at two addresses.
+    pub apart: Option<GlobalId>,
+    /// `apart_ranges` of `memory.lus`, the same of two ranges of one array.
+    pub apart_ranges: Option<GlobalId>,
+    /// `agree` of `memory.lus`, the fact that two parts of one address hold
+    /// the same content.
+    pub agree: Option<GlobalId>,
+    /// `below_frozen` of `memory.lus`, the fact that every part held of a
+    /// frozen cell is below 1.
+    pub below_frozen: Option<GlobalId>,
 }
 
 /// The proofs the equations of `lang.md` 2.15 put in a `Dec` or a `Result`

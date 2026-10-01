@@ -18,7 +18,7 @@ use crate::print::{PrintOptions, print_term_with};
 use crate::signature::{CtorDecl, GlobalDecl, GlobalKind, Signature, TypeConDecl};
 use crate::store::TermStore;
 use crate::term::{
-    Binder, BranchData, DecidedData, FixData, FixKind, LendKind, LetData, MatchData, PiClass,
+    Binder, BranchData, DecidedData, FixData, FixKind, Form, LendKind, LetData, MatchData, PiClass,
     Place, Range, SortClass, Term, Unfold, Written,
 };
 
@@ -357,6 +357,74 @@ impl Builder {
     /// The content of the cell the pointer in `pointer` points to.
     pub fn val(&mut self, pointer: PlaceId) -> TermId {
         self.add(Term::Val(pointer))
+    }
+
+    // ---- the built-in forms of memory ----------------------------------------
+
+    /// A built-in form of memory (`lang.md` 2.10).
+    pub fn form(&mut self, form: Form) -> TermId {
+        let id = self.store.add_form(form);
+        self.add(Term::Form(id))
+    }
+
+    /// The part `numerator/denominator`.
+    pub fn part(&mut self, numerator: u64, denominator: u64) -> TermId {
+        let numerator = self.store.add_nat(BigUint::from(numerator));
+        let denominator = self.store.add_nat(BigUint::from(denominator));
+        self.form(Form::Part(numerator, denominator))
+    }
+
+    /// The part 1, the whole.
+    pub fn whole(&mut self) -> TermId {
+        self.part(1, 1)
+    }
+
+    /// The cell of a local of type `ty`: what a binding binds to have the
+    /// address, the access and the frame mark of the cell in its body.
+    pub fn cell_of(&mut self, ty: TermId) -> TermId {
+        self.form(Form::Cell(ty))
+    }
+
+    /// The type of the frame mark of the cell at `at`.
+    pub fn frame_ty(&mut self, at: TermId) -> TermId {
+        self.form(Form::Frame(at))
+    }
+
+    /// The end of a cell: its frame mark and the access to it.
+    pub fn end(&mut self, frame: TermId, access: TermId) -> TermId {
+        self.form(Form::End(frame, access))
+    }
+
+    /// The address of the field of that number of the record at `at`.
+    pub fn field_ref(&mut self, at: TermId, field: u32, name: &str) -> TermId {
+        let name = self.name(name);
+        self.form(Form::Field(at, field, name))
+    }
+
+    /// The cut by field of an access to a record.
+    pub fn cut(&mut self, access: TermId) -> TermId {
+        self.form(Form::Cut(access))
+    }
+
+    /// The mend of an access to a record that holds `content`, from its
+    /// shell and what stands for each field that is not erased.
+    pub fn mend(&mut self, content: TermId, shell: TermId, fields: &[TermId]) -> TermId {
+        let mut parts = vec![shell];
+        parts.extend_from_slice(fields);
+        let parts = self.store.add_terms(&parts);
+        self.form(Form::Mend(content, parts))
+    }
+
+    /// The bytes of a string literal, a `Str`.
+    pub fn str_bytes(&mut self, text: &str) -> TermId {
+        let id = self.store.add_str(text.as_bytes());
+        self.form(Form::Bytes(id))
+    }
+
+    /// The fact `Frozen` that holds of a string literal.
+    pub fn str_frozen(&mut self, text: &str) -> TermId {
+        let id = self.store.add_str(text.as_bytes());
+        self.form(Form::Frozen(id))
     }
 
     /// `[items]` with elements of type `elem`.
@@ -1248,5 +1316,581 @@ impl Tokens {
     pub fn call(&mut self, global: GlobalId, args: &[TermId]) -> TermId {
         let head = self.b.global(global);
         self.b.app(head, args)
+    }
+}
+
+/// The binders a term stands under, by name, so that a test writes a
+/// variable by its name and never counts an index.
+#[derive(Clone, Default)]
+pub struct Scope {
+    names: Vec<String>,
+}
+
+impl Scope {
+    /// A scope with no binder.
+    pub fn new() -> Scope {
+        Scope::default()
+    }
+
+    /// How many binders are in scope.
+    pub fn len(&self) -> usize {
+        self.names.len()
+    }
+
+    /// True when no binder is in scope.
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+
+    /// Goes under one more binder.
+    pub fn push(&mut self, name: &str) {
+        self.names.push(name.to_string());
+    }
+
+    /// Goes under each of these binders, in order.
+    pub fn push_all(&mut self, names: &[&str]) {
+        for name in names {
+            self.push(name);
+        }
+    }
+
+    /// Leaves every binder past the first `len`.
+    pub fn truncate(&mut self, len: usize) {
+        self.names.truncate(len);
+    }
+
+    /// The variable of that name, the innermost one when two share it.
+    pub fn var(&self, b: &mut Builder, name: &str) -> TermId {
+        match self.names.iter().rev().position(|found| found == name) {
+            Some(ix) => b.var(u32::try_from(ix).unwrap_or(u32::MAX)),
+            None => panic!("`{name}` is not in scope"),
+        }
+    }
+}
+
+/// A telescope written binder by binder, each type under the names of the
+/// binders before it.
+struct Binders {
+    scope: Scope,
+    binders: Vec<Binder>,
+}
+
+impl Binders {
+    fn new() -> Binders {
+        Binders {
+            scope: Scope::new(),
+            binders: Vec::new(),
+        }
+    }
+
+    fn var(&self, b: &mut Builder, name: &str) -> TermId {
+        self.scope.var(b, name)
+    }
+
+    fn bind(&mut self, b: &mut Builder, name: &str, ty: TermId) {
+        self.bind_written(b, Written::None, name, ty);
+    }
+
+    fn bind_written(&mut self, b: &mut Builder, written: Written, name: &str, ty: TermId) {
+        self.binders.push(b.written(written, name, ty));
+        self.scope.push(name);
+    }
+}
+
+/// The declarations of `prelude.lus` and `memory.lus` that the built-in
+/// forms of memory are read against (`lang.md` 2.10), each known to the
+/// checker by its name: an address is a `Ref(T)`, and the right to use it an
+/// `Access(T, at, content, part)`. Every argument is written, the ones a
+/// call of the source leaves out too.
+pub struct Cells {
+    /// The builder the declarations live in.
+    pub b: Builder,
+    /// `u64`, of class `*`.
+    pub u64_ty: TermId,
+    /// `Str`, of class `*`.
+    pub str_ty: TermId,
+    /// `Part`, of class `0`.
+    pub part_ty: TermId,
+    /// `Unit`.
+    pub unit: TypeConId,
+    /// `Unit`, applied to nothing.
+    pub unit_ty: TermId,
+    /// `.Unit`.
+    pub unit_of: CtorId,
+    /// `Eq = type (T: Type, left: T, right: T) { Refl: Self(left, left) }`.
+    pub eq: TypeConId,
+    /// `.Refl`.
+    pub refl: CtorId,
+    /// `Content = 0 type (T: Type) { Uninit, Init(value: T) }`.
+    pub content: TypeConId,
+    /// `.Uninit`.
+    pub uninit: CtorId,
+    /// `.Init(value)`.
+    pub init: CtorId,
+    /// `Full = 0 type (T: Type, content: Content(T)) { Full(value: T):
+    /// Self(.Init(value)) }`.
+    pub full: TypeConId,
+    /// `.Full(value)`.
+    pub full_of: CtorId,
+    /// `extern Splits: function (T: Type) -> 0 Type`.
+    pub splits: GlobalId,
+    /// `extern Ref: function (T: Type) -> * Type`.
+    pub ref_type: GlobalId,
+    /// `extern part_of: function (outer: Part, inner: Part) -> Part`.
+    pub part_of: GlobalId,
+    /// `extern Access: function (T: Type, at: Ref(T), content: Content(T),
+    /// part: Part) -> tracked Type`.
+    pub access: GlobalId,
+    /// `extern Shell`, of the type of `Access`.
+    pub shell: GlobalId,
+    /// `extern Region: 0 Type`, applied to nothing.
+    pub region_ty: TermId,
+    /// `extern heap: Region`.
+    pub heap: GlobalId,
+    /// `extern Alloc: function (T: Type, at: Ref(T), by: Region, part:
+    /// Part) -> tracked Type`.
+    pub alloc: GlobalId,
+    /// `extern Frozen: function (T: Type, at: Ref(T), content: Content(T))
+    /// -> 0 Type`.
+    pub frozen: GlobalId,
+    /// `extern read: function (T: * Type, at: Ref(T), content: Content(T),
+    /// part: Part, full: Full(content), access: Access(at, content, part))
+    /// -> (got: T, same: Eq(.Init(got), content), access)`.
+    pub read: GlobalId,
+    /// `extern move_out: function (T: 1 Type, at: Ref(T), content:
+    /// Content(T), full: Full(content), access: Access(at, content)) ->
+    /// (got: T, same: Eq(.Init(got), content), access: Access(at,
+    /// .Uninit))`.
+    pub move_out: GlobalId,
+    /// `extern write: function (T: 1 Type, at: Ref(T), access: Access(at,
+    /// .Uninit), value: T) -> (access: Access(at, value))`.
+    pub write: GlobalId,
+    /// `extern set: function (T: * Type, at: Ref(T), content: Content(T),
+    /// access: Access(at, content), value: T) -> (access: Access(at,
+    /// value))`.
+    pub set: GlobalId,
+    /// `extern forget: tracked function (T: * Type, at: Ref(T), content:
+    /// Content(T), access: Access(at, content)) -> (access: Access(at,
+    /// .Uninit))`.
+    pub forget: GlobalId,
+    /// `extern thaw: tracked function (T: Type, at: Ref(T), content:
+    /// Content(T), splits: Splits(T), frozen: Frozen(at, content)) ->
+    /// (part: Part, access: Access(at, content, part))`.
+    pub thaw: GlobalId,
+}
+
+impl Default for Cells {
+    fn default() -> Self {
+        Cells::new()
+    }
+}
+
+impl Cells {
+    /// The fixture, with every name the checker knows set.
+    pub fn new() -> Cells {
+        let mut b = Builder::new();
+        let many = b.sort_of(SortClass::Many);
+        let u64_id = b.declare("u64", many);
+        let u64_ty = b.global(u64_id);
+        let many = b.sort_of(SortClass::Many);
+        let str_id = b.declare("Str", many);
+        let str_ty = b.global(str_id);
+
+        // Unit = * type { Unit };
+        let unit = b.declare_type_of("Unit", &[], &[], Some(Class::Many));
+        let unit_of = b.declare_ctor(unit, "Unit", &[], &[]);
+        let unit_ty = b.type_con(unit);
+
+        // Eq = type (T: Type, left: T, right: T) { Refl: Self(left, left) };
+        let sort = b.sort();
+        let param = b.erased("T", sort);
+        let under_t = b.var(0);
+        let left = b.written(Written::None, "left", under_t);
+        let under_left = b.var(1);
+        let right = b.written(Written::None, "right", under_left);
+        let eq = b.declare_type("Eq", &[param, left], &[right]);
+        let same = b.var(0);
+        let refl = b.declare_ctor(eq, "Refl", &[], &[same]);
+
+        // Content = 0 type (T: Type) { Uninit, Init(value: T) };
+        let sort = b.sort();
+        let param = b.erased("T", sort);
+        let content = b.declare_type_of("Content", &[param], &[], Some(Class::Zero));
+        let uninit = b.declare_ctor(content, "Uninit", &[], &[]);
+        let value_ty = b.var(0);
+        let value = b.written(Written::None, "value", value_ty);
+        let init = b.declare_ctor(content, "Init", &[value], &[]);
+        let content_of = |b: &mut Builder, ty: TermId| {
+            let head = b.type_con(content);
+            b.app(head, &[ty])
+        };
+        let init_of = |b: &mut Builder, ty: TermId, value: TermId| {
+            let head = b.ctor(init);
+            b.app(head, &[ty, value])
+        };
+        let uninit_of = |b: &mut Builder, ty: TermId| {
+            let head = b.ctor(uninit);
+            b.app(head, &[ty])
+        };
+
+        // Full = 0 type (T: Type, content: Content(T)) {
+        //     Full(value: T): Self(.Init(value)),
+        // };
+        let sort = b.sort();
+        let param = b.erased("T", sort);
+        let under_t = b.var(0);
+        let index_ty = content_of(&mut b, under_t);
+        let index = b.written(Written::None, "content", index_ty);
+        let full = b.declare_type_of("Full", &[param], &[index], Some(Class::Zero));
+        let value_ty = b.var(0);
+        let value = b.written(Written::None, "value", value_ty);
+        // The result index stands under the parameter and the field.
+        let (under_t, under_value) = (b.var(1), b.var(0));
+        let held = init_of(&mut b, under_t, under_value);
+        let full_of = b.declare_ctor(full, "Full", &[value], &[held]);
+
+        // extern Splits: function (T: Type) -> 0 Type;
+        let sort = b.sort();
+        let param = b.written(Written::None, "T", sort);
+        let zero = b.sort_of(SortClass::Zero);
+        let ty = b.pi(&[param], zero);
+        let splits = b.declare("Splits", ty);
+
+        // extern Ref: function (T: Type) -> * Type;
+        let sort = b.sort();
+        let param = b.written(Written::None, "T", sort);
+        let many = b.sort_of(SortClass::Many);
+        let ty = b.pi(&[param], many);
+        let ref_type = b.declare("Ref", ty);
+        let ref_of = |b: &mut Builder, ty: TermId| {
+            let head = b.global(ref_type);
+            b.app(head, &[ty])
+        };
+
+        // extern Part: 0 Type, and the product of two parts.
+        let zero = b.sort_of(SortClass::Zero);
+        let part = b.declare("Part", zero);
+        let part_ty = b.global(part);
+        let outer = b.written(Written::None, "outer", part_ty);
+        let inner = b.written(Written::None, "inner", part_ty);
+        let ty = b.pi(&[outer, inner], part_ty);
+        let part_of = b.declare("part_of", ty);
+
+        // A token of a cell: its type, its address, its content, its part.
+        let token = |b: &mut Builder, name: &str| {
+            let mut t = Binders::new();
+            let sort = b.sort();
+            t.bind(b, "T", sort);
+            let cell = t.var(b, "T");
+            let at = ref_of(b, cell);
+            t.bind(b, "at", at);
+            let cell = t.var(b, "T");
+            let held = content_of(b, cell);
+            t.bind(b, "content", held);
+            t.bind(b, "part", part_ty);
+            let tracked = b.sort_of(SortClass::Tracked);
+            let ty = b.pi(&t.binders, tracked);
+            b.declare(name, ty)
+        };
+        let access = token(&mut b, "Access");
+        let shell = token(&mut b, "Shell");
+        let access_of = |b: &mut Builder, parts: [TermId; 4]| {
+            let head = b.global(access);
+            b.app(head, &parts)
+        };
+
+        let zero = b.sort_of(SortClass::Zero);
+        let region = b.declare("Region", zero);
+        let region_ty = b.global(region);
+        let heap = b.declare("heap", region_ty);
+        let mut t = Binders::new();
+        let sort = b.sort();
+        t.bind(&mut b, "T", sort);
+        let cell = t.var(&mut b, "T");
+        let at = ref_of(&mut b, cell);
+        t.bind(&mut b, "at", at);
+        t.bind(&mut b, "by", region_ty);
+        t.bind(&mut b, "part", part_ty);
+        let tracked = b.sort_of(SortClass::Tracked);
+        let ty = b.pi(&t.binders, tracked);
+        let alloc = b.declare("Alloc", ty);
+
+        let mut t = Binders::new();
+        let sort = b.sort();
+        t.bind(&mut b, "T", sort);
+        let cell = t.var(&mut b, "T");
+        let at = ref_of(&mut b, cell);
+        t.bind(&mut b, "at", at);
+        let cell = t.var(&mut b, "T");
+        let held = content_of(&mut b, cell);
+        t.bind(&mut b, "content", held);
+        let zero = b.sort_of(SortClass::Zero);
+        let ty = b.pi(&t.binders, zero);
+        let frozen = b.declare("Frozen", ty);
+
+        // The binders every instruction on a cell starts with: the type of
+        // the cell, of that sort, and its address.
+        let cell_at = |b: &mut Builder, sort: SortClass| {
+            let mut t = Binders::new();
+            let sort = b.sort_of(sort);
+            t.bind(b, "T", sort);
+            let cell = t.var(b, "T");
+            let at = ref_of(b, cell);
+            t.bind(b, "at", at);
+            t
+        };
+        // `content: Content(T)`, after them.
+        let with_content = |b: &mut Builder, t: &mut Binders| {
+            let cell = t.var(b, "T");
+            let held = content_of(b, cell);
+            t.bind(b, "content", held);
+        };
+        // `Access(T, at, content, part)` over names in scope, with the
+        // whole for a part that is not named.
+        let access_in = |b: &mut Builder, t: &Binders, held: TermId, part: Option<&str>| {
+            let (cell, at) = (t.var(b, "T"), t.var(b, "at"));
+            let part = match part {
+                Some(name) => t.var(b, name),
+                None => b.whole(),
+            };
+            access_of(b, [cell, at, held, part])
+        };
+        // `full: Full(T, content)`.
+        let with_full = |b: &mut Builder, t: &mut Binders| {
+            let (cell, held) = (t.var(b, "T"), t.var(b, "content"));
+            let head = b.type_con(full);
+            let ty = b.app(head, &[cell, held]);
+            t.bind(b, "full", ty);
+        };
+        // `got: T`, then `same: Eq(Content(T), .Init(got), content)`: what
+        // a read gives before its access.
+        let with_got = |b: &mut Builder, t: &mut Binders| {
+            let cell = t.var(b, "T");
+            t.bind(b, "got", cell);
+            let (cell, got, held) = (t.var(b, "T"), t.var(b, "got"), t.var(b, "content"));
+            let of = content_of(b, cell);
+            let cell = t.var(b, "T");
+            let read = init_of(b, cell, got);
+            let head = b.type_con(eq);
+            let ty = b.app(head, &[of, read, held]);
+            t.bind(b, "same", ty);
+        };
+        // The function type of the binders up to `params`, to the tuple of
+        // the ones after them.
+        let function = |b: &mut Builder, t: &Binders, params: usize, class: PiClass| {
+            let (taken, given) = t.binders.split_at(params);
+            let result = b.tuple_ty(given);
+            b.pi_of(taken, result, class)
+        };
+
+        // read
+        let mut t = cell_at(&mut b, SortClass::Many);
+        with_content(&mut b, &mut t);
+        t.bind(&mut b, "part", part_ty);
+        with_full(&mut b, &mut t);
+        let held = t.var(&mut b, "content");
+        let taken = access_in(&mut b, &t, held, Some("part"));
+        t.bind(&mut b, "access", taken);
+        let params = t.binders.len();
+        with_got(&mut b, &mut t);
+        let held = t.var(&mut b, "content");
+        let given = access_in(&mut b, &t, held, Some("part"));
+        t.bind(&mut b, "access", given);
+        let ty = function(&mut b, &t, params, PiClass::Computed);
+        let read = b.declare("read", ty);
+
+        // move_out
+        let mut t = cell_at(&mut b, SortClass::One);
+        with_content(&mut b, &mut t);
+        with_full(&mut b, &mut t);
+        let held = t.var(&mut b, "content");
+        let taken = access_in(&mut b, &t, held, None);
+        t.bind(&mut b, "access", taken);
+        let params = t.binders.len();
+        with_got(&mut b, &mut t);
+        let cell = t.var(&mut b, "T");
+        let empty = uninit_of(&mut b, cell);
+        let given = access_in(&mut b, &t, empty, None);
+        t.bind(&mut b, "access", given);
+        let ty = function(&mut b, &t, params, PiClass::Computed);
+        let move_out = b.declare("move_out", ty);
+
+        // write
+        let mut t = cell_at(&mut b, SortClass::One);
+        let cell = t.var(&mut b, "T");
+        let empty = uninit_of(&mut b, cell);
+        let taken = access_in(&mut b, &t, empty, None);
+        t.bind(&mut b, "access", taken);
+        let cell = t.var(&mut b, "T");
+        t.bind(&mut b, "value", cell);
+        let params = t.binders.len();
+        let (cell, value) = (t.var(&mut b, "T"), t.var(&mut b, "value"));
+        let written = init_of(&mut b, cell, value);
+        let given = access_in(&mut b, &t, written, None);
+        t.bind(&mut b, "access", given);
+        let ty = function(&mut b, &t, params, PiClass::Computed);
+        let write = b.declare("write", ty);
+
+        // set
+        let mut t = cell_at(&mut b, SortClass::Many);
+        with_content(&mut b, &mut t);
+        let held = t.var(&mut b, "content");
+        let taken = access_in(&mut b, &t, held, None);
+        t.bind(&mut b, "access", taken);
+        let cell = t.var(&mut b, "T");
+        t.bind(&mut b, "value", cell);
+        let params = t.binders.len();
+        let (cell, value) = (t.var(&mut b, "T"), t.var(&mut b, "value"));
+        let written = init_of(&mut b, cell, value);
+        let given = access_in(&mut b, &t, written, None);
+        t.bind(&mut b, "access", given);
+        let ty = function(&mut b, &t, params, PiClass::Computed);
+        let set = b.declare("set", ty);
+
+        // forget
+        let mut t = cell_at(&mut b, SortClass::Many);
+        with_content(&mut b, &mut t);
+        let held = t.var(&mut b, "content");
+        let taken = access_in(&mut b, &t, held, None);
+        t.bind(&mut b, "access", taken);
+        let params = t.binders.len();
+        let cell = t.var(&mut b, "T");
+        let empty = uninit_of(&mut b, cell);
+        let given = access_in(&mut b, &t, empty, None);
+        t.bind(&mut b, "access", given);
+        let ty = function(&mut b, &t, params, PiClass::Tracked);
+        let forget = b.declare("forget", ty);
+
+        // thaw
+        let mut t = cell_at(&mut b, SortClass::Any);
+        with_content(&mut b, &mut t);
+        let cell = t.var(&mut b, "T");
+        let head = b.global(splits);
+        let ty = b.app(head, &[cell]);
+        t.bind(&mut b, "splits", ty);
+        let (cell, at, held) = (
+            t.var(&mut b, "T"),
+            t.var(&mut b, "at"),
+            t.var(&mut b, "content"),
+        );
+        let head = b.global(frozen);
+        let ty = b.app(head, &[cell, at, held]);
+        t.bind(&mut b, "frozen", ty);
+        let params = t.binders.len();
+        t.bind(&mut b, "part", part_ty);
+        let held = t.var(&mut b, "content");
+        let given = access_in(&mut b, &t, held, Some("part"));
+        t.bind(&mut b, "access", given);
+        let ty = function(&mut b, &t, params, PiClass::Tracked);
+        let thaw = b.declare("thaw", ty);
+
+        let builtins = b.signature.builtins_mut();
+        builtins.u64_type = Some(u64_id);
+        builtins.str_type = Some(str_id);
+        builtins.unit = Some(unit);
+        builtins.eq = Some(eq);
+        builtins.content = Some(content);
+        builtins.uninit = Some(uninit);
+        builtins.init = Some(init);
+        builtins.full = Some(full);
+        builtins.full_of = Some(full_of);
+        builtins.splits = Some(splits);
+        builtins.ref_type = Some(ref_type);
+        builtins.part = Some(part);
+        builtins.part_of = Some(part_of);
+        builtins.access = Some(access);
+        builtins.shell = Some(shell);
+        builtins.heap = Some(heap);
+        builtins.alloc = Some(alloc);
+        builtins.frozen = Some(frozen);
+        builtins.read = Some(read);
+        builtins.move_out = Some(move_out);
+        builtins.write = Some(write);
+        builtins.set = Some(set);
+        builtins.forget = Some(forget);
+        builtins.thaw = Some(thaw);
+
+        Cells {
+            b,
+            u64_ty,
+            str_ty,
+            part_ty,
+            unit,
+            unit_ty,
+            unit_of,
+            eq,
+            refl,
+            content,
+            uninit,
+            init,
+            full,
+            full_of,
+            splits,
+            ref_type,
+            part_of,
+            access,
+            shell,
+            region_ty,
+            heap,
+            alloc,
+            frozen,
+            read,
+            move_out,
+            write,
+            set,
+            forget,
+            thaw,
+        }
+    }
+
+    /// A call of a global with every argument.
+    pub fn call(&mut self, global: GlobalId, args: &[TermId]) -> TermId {
+        let head = self.b.global(global);
+        self.b.app(head, args)
+    }
+
+    /// `Ref(ty)`.
+    pub fn ref_of(&mut self, ty: TermId) -> TermId {
+        self.call(self.ref_type, &[ty])
+    }
+
+    /// `Content(ty)`.
+    pub fn content_of(&mut self, ty: TermId) -> TermId {
+        let head = self.b.type_con(self.content);
+        self.b.app(head, &[ty])
+    }
+
+    /// `.Init(value)` at `Content(ty)`.
+    pub fn init_of(&mut self, ty: TermId, value: TermId) -> TermId {
+        let head = self.b.ctor(self.init);
+        self.b.app(head, &[ty, value])
+    }
+
+    /// `.Uninit` at `Content(ty)`.
+    pub fn uninit_of(&mut self, ty: TermId) -> TermId {
+        let head = self.b.ctor(self.uninit);
+        self.b.app(head, &[ty])
+    }
+
+    /// `Access(ty, at, content, part)`.
+    pub fn access_of(&mut self, ty: TermId, at: TermId, content: TermId, part: TermId) -> TermId {
+        self.call(self.access, &[ty, at, content, part])
+    }
+
+    /// `Shell(ty, at, content, part)`.
+    pub fn shell_of(&mut self, ty: TermId, at: TermId, content: TermId, part: TermId) -> TermId {
+        self.call(self.shell, &[ty, at, content, part])
+    }
+
+    /// `Full(ty, content)`, the type.
+    pub fn full_ty(&mut self, ty: TermId, content: TermId) -> TermId {
+        let head = self.b.type_con(self.full);
+        self.b.app(head, &[ty, content])
+    }
+
+    /// `.Full(value)`, the proof that `.Init(value)` is full.
+    pub fn full_proof(&mut self, ty: TermId, value: TermId) -> TermId {
+        let head = self.b.ctor(self.full_of);
+        self.b.app(head, &[ty, value])
     }
 }

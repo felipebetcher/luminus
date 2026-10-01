@@ -402,6 +402,12 @@ pub(crate) fn occurs(
             in_closure(cx, level, depth, &closure, &fresh, next)
         }
         Value::Sort(..) | Value::Nat(_) | Value::U64(_) | Value::Str(_) => Ok(Occurs::Absent),
+        // A built-in form of memory holds its parts, and nothing reads them
+        // back out of it.
+        Value::Rigid(Head::Form(form), spine) => {
+            let held = in_values(cx, level, depth, &form.values(), false, next)?;
+            Ok(held.and(in_spine(cx, level, depth, &spine, next)?))
+        }
         // Not built for the memory terms yet: an occurrence there is taken
         // to be an occurrence elsewhere, which only keeps an index unsolved.
         Value::Array(_) | Value::Lent(..) | Value::Place(_) | Value::Rigid(Head::Memory(_), _) => {

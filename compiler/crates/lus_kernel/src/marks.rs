@@ -1034,6 +1034,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             return Err(self.refuse(at, Why::Action));
         }
         match node {
+            Term::Form(_) => Err(self.refuse(at, Why::NotBuilt)),
             // A type, a place and the content of a cell are erased
             // (`lang.md` 1.3, 2.10).
             Term::Array(..) | Term::Ref(..) | Term::Mut(..) | Term::Place(_) | Term::Val(_) => {
@@ -2129,6 +2130,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         };
         let deeper = |by: u32| depth.saturating_add(by);
         let found = match node {
+            Term::Form(_) => unreachable!("the kernel reads no built-in form of memory yet"),
             Term::Array(elem, len) => {
                 self.mentions(elem, count, depth)? || self.mentions(len, count, depth)?
             }

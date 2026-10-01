@@ -282,6 +282,7 @@ fn mentions(cx: &Cx, term: TermId) -> Result<(Vec<GlobalId>, bool), CoreError> {
             | Term::Place(_)
             | Term::List(..)
             | Term::Repeat(..)
+            | Term::Form(_)
             | Term::Const(..) => todo.extend(store.flat_parts(node).unwrap_or_default()),
             Term::Global(id) => {
                 if !found.contains(&id) {
@@ -510,8 +511,8 @@ impl Walk<'_> {
         }
         let next = rec.saturating_add(1);
         match self.cx.store().term(term).ok_or(CoreError::BadId)? {
-            // A memory term needs a cell, which no constant has (`lang.md`
-            // 2.15): it runs as written.
+            // A memory term and a built-in form of memory need a cell, which
+            // no constant has (`lang.md` 2.15): each runs as written.
             Term::Array(..)
             | Term::Ref(..)
             | Term::Mut(..)
@@ -521,7 +522,8 @@ impl Walk<'_> {
             | Term::Val(_)
             | Term::Place(_)
             | Term::List(..)
-            | Term::Repeat(..) => Ok(Info {
+            | Term::Repeat(..)
+            | Term::Form(_) => Ok(Info {
                 reaches: true,
                 ..Info::leaf(false)
             }),

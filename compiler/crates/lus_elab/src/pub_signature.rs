@@ -179,6 +179,9 @@ impl Mentioned {
             };
             let mut push = |term: TermId| stack.push((term, next));
             match node {
+                Term::Form(_) => {
+                    unreachable!("the elaborator writes no built-in form of memory yet")
+                }
                 // A memory term or a `const` binds nothing, so its parts
                 // are walked as they are.
                 Term::Array(..)

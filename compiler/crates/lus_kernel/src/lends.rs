@@ -1839,6 +1839,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         };
         let mut out = after.vars.clone();
         match node {
+            Term::Form(_) => return Err(self.refuse(at, Why::NotBuilt)),
             // The parts of a tail that is a block are walked under their own
             // scopes, and the value a block gives is looked at where its last
             // term stands.

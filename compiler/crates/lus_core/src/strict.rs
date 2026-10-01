@@ -778,9 +778,9 @@ impl<'c, 's> Run<'c, 's> {
                 | Term::Str(_)
                 | Term::Decided(_)
                 | Term::Place(_)
-                // A memory term evaluates as erased evaluation has it:
-                // `lang.md` 2.10 gives it no closed value of its own. A
-                // `const` is its value form.
+                // A memory term and a built-in form of memory evaluate as
+                // erased evaluation has them: `lang.md` 2.10 gives them no
+                // closed value of their own. A `const` is its value form.
                 | Term::Array(..)
                 | Term::Ref(..)
                 | Term::Mut(..)
@@ -790,6 +790,7 @@ impl<'c, 's> Run<'c, 's> {
                 | Term::Val(_)
                 | Term::List(..)
                 | Term::Repeat(..)
+                | Term::Form(_)
                 | Term::Const(..) => return Ok(Next::Done(self.lazy(&vars, term)?)),
             }
         }
@@ -1801,6 +1802,11 @@ impl Parts {
                 self.terms.push((item, 0));
                 self.terms.push((count, 0));
             }
+            Term::Form(id) => {
+                let form = store.form(id).ok_or(CoreError::BadId)?;
+                self.terms
+                    .extend(store.form_parts(form).into_iter().map(|part| (part, 0)));
+            }
         }
         Ok(())
     }
@@ -1864,6 +1870,15 @@ fn place_parts(
         }
     }
     Err(Stop::CutShort)
+}
+
+/// The variables a term names, by their index where the term stands: the
+/// ones it does not bind itself.
+pub(crate) fn names(cx: &Cx, term: TermId) -> Result<BTreeSet<u32>, CoreError> {
+    free_variables(cx, vec![(term, 0)], Vec::new()).map_err(|stop| match stop {
+        Stop::Core(error) => error,
+        Stop::CutShort | Stop::Stuck(_) => CoreError::TooDeep,
+    })
 }
 
 /// The variables that the terms `roots` and the variables `named` name, each

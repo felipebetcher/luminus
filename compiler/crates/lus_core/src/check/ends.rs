@@ -130,6 +130,10 @@ pub fn term_may_not_end_at(
         }
         Term::Repeat(elem, item, count) => in_parts(store, info, &[elem, item, count], next),
         Term::Const(written, value) => in_parts(store, info, &[written, value], next),
+        Term::Form(id) => {
+            let form = store.form(id).ok_or(CoreError::BadId)?;
+            in_parts(store, info, &store.form_parts(form), next)
+        }
         Term::Global(id) => {
             if global_may_not_end(info, id) {
                 Ok(Some(origin_of(store, term)?))
@@ -273,6 +277,15 @@ pub fn runtime_may_not_end_at(
         // What runs is the value form; the term written is computed by the
         // checker (`lang.md` 2.15).
         Term::Const(_, value) => runtime_may_not_end_at(store, signature, info, value, next),
+        Term::Form(id) => {
+            let form = store.form(id).ok_or(CoreError::BadId)?;
+            for part in store.form_code_parts(form) {
+                if let Some(origin) = runtime_may_not_end_at(store, signature, info, part, next)? {
+                    return Ok(Some(origin));
+                }
+            }
+            Ok(None)
+        }
         Term::Global(id) => {
             if global_may_not_end(info, id) {
                 Ok(Some(origin_of(store, term)?))

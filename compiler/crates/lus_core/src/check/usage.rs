@@ -49,6 +49,13 @@
 //! runtime mention of it all the same. A writer, `mut T`, is used at most
 //! once whole and may die unused (`lang.md` 4.6).
 //!
+//! A built-in form of memory is counted through its parts, and judged where
+//! it stands (`check::tokens`): what it is refused for is an error of this
+//! pass. The cell of a local stands as the value of a binding, whose name is
+//! then used by its fields only: the address any number of times, the access
+//! once, and the frame mark once, by the end of the cell and nowhere else.
+//! So the cell ends in the body of its binding (`lang.md` 2.10).
+//!
 //! Nothing here changes a term. Types come from `check::typing`, which adds
 //! the nodes it has to write, and one depth count goes through the walk and
 //! through every call into `typing` and `ends`, so a term nested past
@@ -59,16 +66,17 @@ use super::count::{Count, How, Limit, Tree, Uses, class_times, held_in};
 use super::ends::{global_may_not_end, runtime_may_not_end_at, term_may_not_end_at};
 use super::erased::is_zero_function;
 use super::nosize::{is_hypothesis, no_size_at};
+use super::tokens::{form_type, is_frame};
 use super::typing::type_of_at;
 use super::typing::{Locals, class_at, enter_branch_at, field_type_at, held_at, leave_branch};
 use super::{CheckCode, CheckError, CheckInfo, Datum, Kind};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, close_body, eval_at, force_at, open_telescope, project_at};
-use crate::ids::{Class, FixId, GlobalId, Ix, LetId, Lvl, Mark, MatchId, Name, Origin, PlaceId};
-use crate::ids::{TelescopeId, TermId};
+use crate::ids::{Class, FixId, FormId, GlobalId, Ix, LetId, Lvl, Mark, MatchId, Name, Origin};
+use crate::ids::{PlaceId, TelescopeId, TermId};
 use crate::level::LevelGraph;
-use crate::term::{BranchData, FixData, FixKind, LendKind, MatchData, PiClass, Place, Range};
-use crate::term::{Term, Written};
+use crate::term::{BranchData, FixData, FixKind, Form, LendKind, MatchData, PiClass, Place};
+use crate::term::{Range, Term, Written};
 use crate::value::{Env, Value};
 
 /// The three errors that only mean "this definition is erased" (`lang.md` 1.2).
@@ -148,6 +156,14 @@ const PASS_AS_STATE: &str = "a function value is a code address and holds nothin
 
 /// What LUS4001 says of a writer used twice whole (`lang.md` 4.6).
 const UNIQUE: &str = "a `mut` is unique: it is stored, returned or passed on at most once whole";
+
+/// What LUS4001 says of the frame mark of a cell (`lang.md` 2.10).
+const ENDS_ITS_CELL: &str = "the frame mark of a cell is used once, by the end of the cell, and \
+     stands nowhere else";
+
+/// What LUS4001 says of what the cell of a local gives, used as a whole.
+const BY_ITS_FIELDS: &str = "what the cell of a local gives is used by its fields: the address, \
+     the access, and the frame mark at the end of the cell";
 
 /// What LUS4004 calls the function that captures.
 const CAPTURED_BY: &str = "the function that captures it";
@@ -249,6 +265,10 @@ struct Slot {
     /// Whether its type is a `mut T`: a writer is used at most once whole,
     /// and may die unused (`lang.md` 4.6).
     writer: bool,
+    /// Whether it is what the cell of a local gives: it is used by its
+    /// fields, and its frame mark by the end of the cell only (`lang.md`
+    /// 2.10).
+    cell: bool,
 }
 
 /// Whether a term can be reached past. A `match` with no branch never lets
@@ -324,6 +344,9 @@ struct Walk<'a> {
     /// A function reads its kind and the class of its result off it;
     /// [`Walk::count`] takes it, so it speaks of that one term only.
     expected: Option<Value>,
+    /// Whether the walk stands at the frame mark an `End` takes: the one
+    /// place where the frame mark of a cell is used (`lang.md` 2.10).
+    ending: bool,
 }
 
 impl<'a> Walk<'a> {
@@ -340,6 +363,7 @@ impl<'a> Walk<'a> {
             loops: Vec::new(),
             tracked: false,
             expected: None,
+            ending: false,
         }
     }
 
@@ -380,6 +404,7 @@ impl<'a> Walk<'a> {
             origin,
             code: false,
             writer,
+            cell: false,
         });
         Ok(level)
     }
@@ -404,6 +429,7 @@ impl<'a> Walk<'a> {
             origin,
             code: false,
             writer,
+            cell: false,
         });
         Ok(level)
     }
@@ -619,7 +645,159 @@ impl<'a> Walk<'a> {
                 self.local_function(id, origin, scale, next)?;
                 Ok(Flow::Normal)
             }
+            Term::Form(id) => {
+                self.form(term, id, origin, scale, next)?;
+                Ok(Flow::Normal)
+            }
         }
+    }
+
+    // ---- the built-in forms of memory ----------------------------------------
+
+    /// A built-in form of memory (`lang.md` 2.10): its parts are counted,
+    /// a token where a binder held `tracked` would hold it, and the form is
+    /// judged where it stands.
+    fn form(
+        &mut self,
+        term: TermId,
+        id: FormId,
+        origin: Origin,
+        scale: Class,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        let form = self.cx.store().form(id).ok_or(CoreError::BadId)?;
+        let token = inside(scale, Class::Tracked);
+        let before = self.errors.len();
+        match form {
+            // A literal holds nothing.
+            Form::Part(..) | Form::Bytes(_) | Form::Frozen(_) => return Ok(()),
+            Form::Frame(_) => return self.erased_position(term, rec),
+            // The cell of a local is the value of a binding, which
+            // [`Walk::binding`] reads; anywhere else what it gives would
+            // have no scope to end in.
+            Form::Cell(_) => return Err(CoreError::Malformed),
+            // An address is a value of the program. A tracked function
+            // holds it at `0`, and only mentions it.
+            Form::Field(at, ..) => match self.tracked {
+                true => self.erased_position(at, rec)?,
+                false => {
+                    self.count(at, scale, rec)?;
+                }
+            },
+            Form::End(frame, access) => {
+                self.no_code_here(origin);
+                self.ending = true;
+                let counted = self.use_path(frame, token, rec);
+                self.ending = false;
+                counted?;
+                self.count(access, token, rec)?;
+            }
+            Form::Cut(access) => {
+                self.count(access, token, rec)?;
+            }
+            Form::Mend(content, parts) => {
+                self.erased_position(content, rec)?;
+                for part in self.cx.store().terms(parts).to_vec() {
+                    self.count(part, token, rec)?;
+                }
+            }
+        }
+        // A part that was refused has no type to judge the form with, and
+        // its error is the one to show.
+        if self.errors.len() > before {
+            return Ok(());
+        }
+        self.judge(form, origin, rec)
+    }
+
+    /// Judges a form where it stands, and keeps what it is refused for.
+    fn judge(&mut self, form: Form, origin: Origin, rec: u32) -> Result<(), CoreError> {
+        let judged = form_type(self.cx, self.levels, &mut self.locals, form, rec)?;
+        if let Err(refused) = judged {
+            let at = match origin.is_checker() {
+                true => self.standing,
+                false => origin,
+            };
+            self.push_error(UsageError {
+                error: refused.error(at),
+                kind: None,
+            });
+        }
+        Ok(())
+    }
+
+    /// The cell of a local and its end are instructions on the frame. A
+    /// tracked function emits no code, so neither stands in one
+    /// (`lang.md` 1.2).
+    fn no_code_here(&mut self, origin: Origin) {
+        if !self.tracked {
+            return;
+        }
+        let at = match origin.is_checker() {
+            true => self.standing,
+            false => origin,
+        };
+        self.push_error(UsageError {
+            error: CheckError::new(at, CheckCode::ActionNotInCode).note(NO_CODE_HERE),
+            kind: None,
+        });
+    }
+
+    /// The type of the cell a binding makes, when its value is the cell of
+    /// a local.
+    fn cell_of(&self, value: TermId) -> Result<Option<Form>, CoreError> {
+        let Some(Term::Form(id)) = self.cx.store().term(value) else {
+            return Ok(None);
+        };
+        let form = self.cx.store().form(id).ok_or(CoreError::BadId)?;
+        Ok(Some(form).filter(|form| matches!(form, Form::Cell(_))))
+    }
+
+    /// The value of a binding that is the cell of a local, at the position
+    /// the value stands in: its type is an erased position, and the form is
+    /// judged there.
+    fn cell(
+        &mut self,
+        value: TermId,
+        form: Form,
+        position: Class,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        if position == Class::Zero {
+            return self.erased_position(value, rec);
+        }
+        self.no_code_here(origin);
+        if let Form::Cell(ty) = form {
+            self.erased_position(ty, rec)?;
+        }
+        self.judge(form, origin, rec)
+    }
+
+    /// A use of what the cell of a local gives: by a field, and of the
+    /// frame mark by the end of the cell only (`lang.md` 2.10). Anything
+    /// else is LUS4001, reported here, and counted as the use it is.
+    fn cell_use(&mut self, path: &Path, level: Lvl) {
+        let is_cell = self
+            .slots
+            .get(level.0 as usize)
+            .is_some_and(|slot| slot.cell);
+        if !is_cell {
+            return;
+        }
+        let fields: Vec<u32> = path.fields.iter().map(|(number, _)| *number).collect();
+        let note = match fields.is_empty() {
+            true => BY_ITS_FIELDS,
+            false if is_frame(&fields) && !self.ending => ENDS_ITS_CELL,
+            false => return,
+        };
+        let names = path.fields.iter().map(|(_, name)| *name).collect();
+        let error = CheckError::new(path.origin, CheckCode::Usage)
+            .with("path", Datum::Path(self.base_name(path), names))
+            .with("mark", Datum::Mark(Mark::Tracked))
+            .with("count", Datum::Text(Count::One.text()))
+            .note(note);
+        self.push_error(UsageError { error, kind: None });
     }
 
     /// A term at scale `0`: nothing is counted, and it is only read for what
@@ -731,6 +909,7 @@ impl<'a> Walk<'a> {
                 Ok(())
             }
             Base::Var(level) => {
+                self.cell_use(path, level);
                 if scale == Class::One && self.is_token(path, level, rec)? {
                     let names = path.fields.iter().map(|(_, name)| *name).collect();
                     let error = CheckError::new(path.origin, CheckCode::Usage)
@@ -1248,6 +1427,10 @@ impl<'a> Walk<'a> {
             Some(value) => self.push_binding((ty, value), data.twin_of, binder, rec)?,
             None => self.push_binder(ty, data.twin_of, binder, rec)?,
         };
+        let cell = self.cell_of(data.value)?;
+        if let Some(slot) = self.slots.last_mut() {
+            slot.cell = cell.is_some();
+        }
         let flow = self.count(data.body, scale, rec)?;
         // A binding the rest of the block never reaches is dropped in a body
         // control never gets past, which `lang.md` 2.6 excuses.
@@ -1255,7 +1438,12 @@ impl<'a> Walk<'a> {
         self.shrink(here);
 
         set_let_mark(self.info, id, mark_of(kept));
-        self.count_as(data.value, inside(scale, at), &declared, rec)?;
+        match cell {
+            Some(form) => self.cell(data.value, form, inside(scale, at), origin, rec)?,
+            None => {
+                self.count_as(data.value, inside(scale, at), &declared, rec)?;
+            }
+        }
         if let Some(dropped) = dropped {
             self.push_error(UsageError {
                 error: CheckError::new(origin, CheckCode::Usage)
@@ -1969,6 +2157,7 @@ impl<'a> Walk<'a> {
                 origin: taking.origin,
                 code: false,
                 writer,
+                cell: false,
             });
         }
         let hypotheses = self
@@ -1986,6 +2175,7 @@ impl<'a> Walk<'a> {
                 origin: taking.origin,
                 code: false,
                 writer: false,
+                cell: false,
             });
         }
         if taking.reads && taking.class != Class::Zero {

@@ -1213,6 +1213,7 @@ fn identity(head: &Head, spine: &Spine) -> Vec<usize> {
             key.extend(env_key(env));
             key
         }
+        Head::Form(_) => unreachable!("the backend lowers no built-in form of memory yet"),
     };
     for elim in spine {
         match elim {
