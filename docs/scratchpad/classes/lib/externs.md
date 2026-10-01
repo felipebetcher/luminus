@@ -1,6 +1,6 @@
 # The externs that run
 
-Every `extern` of `lib/std/{prelude,machine,memory,effects,ord}.lus` that is
+Every `extern` of `lib/std/{prelude,machine,memory,effects,ord,trade}.lus` that is
 in the program. A row has the binders in the program, in the order of the
 declaration, each with its type, and what the call gives back in the program.
 A binder declared `tracked` or `0` is not in a row: it is not passed. A field
@@ -75,11 +75,12 @@ tokens.
   `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `cut`, `mend`,
   `as_cell`, `as_array`, `freeze`, `thaw`, `bounded`, `apart`,
   `apart_ranges`, `agree`, `below_frozen` of `memory.lus`; `open_heap`,
-  `close_heap` of `effects.lus`.
+  `close_heap` of `effects.lus`; `make`, `use` of `trade.lus`.
 - Functions that only the checker runs, since their result is `const`:
   `checker_heap`, `close_checker_heap` of `memory.lus`.
 - Types and values with no bytes: `NoSize`, `Splits` of `prelude.lus`; `Part`,
   `PartLe`, `PartLt`, `Access`, `Frozen`, `Shell`, `Region`, `heap`, `libc`,
-  `Heap`, `Alloc` of `memory.lus`; `Host` of `effects.lus`.
+  `Heap`, `Alloc` of `memory.lus`; `Host` of `effects.lus`; `Trade` of
+  `trade.lus`.
 
-`ord.lus` and `prelude.lus` declare no function that runs.
+`ord.lus`, `prelude.lus` and `trade.lus` declare no function that runs.
