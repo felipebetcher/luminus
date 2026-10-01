@@ -1357,7 +1357,7 @@ fn judge_type(
                 match class::class_of(kernel, cx, &normal)? {
                     Class4::Many | Class4::One | Class4::Zero => Some(true),
                     Class4::Tracked => Some(false),
-                    Class4::Unknown | Class4::Absent => None,
+                    Class4::Unknown | Class4::Absent | Class4::Once => None,
                 }
             } else {
                 None

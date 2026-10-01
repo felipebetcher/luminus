@@ -87,8 +87,9 @@ fn is_action(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Resu
 }
 
 /// True when the type of the global `id` makes it an action: it runs or is
-/// tracked, and a binder or its result is declared of a class known to be
-/// `1` or `tracked`. A declared function is an action by its type alone.
+/// tracked, and a binder or its result is declared of a type known to be
+/// used once (rule 6 of `lang.md` 1.3). A declared function is an action
+/// by its type alone.
 fn acts_by_type(kernel: &mut Kernel, id: GlobalId) -> Result<bool, Refusal> {
     let Some(decl) = kernel.signature.global(id).copied() else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));

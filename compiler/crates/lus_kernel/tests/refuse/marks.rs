@@ -953,6 +953,115 @@ fn a_marked_sort_holds_the_types_of_its_classes() {
     }
 }
 
+/// `pick = function (b: Bool) -> <sort> Type { match b { Yes => <yes>, No =>
+/// <no> } };`: where a sort with a class is expected, each branch of a
+/// `match` is checked against that sort (rule 2 of `lang.md` 1.3). The `No`
+/// branch stands at `HERE`.
+fn former_by_cases(sort: SortClass, yes: TermId, no: TermId) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let bool_ty = tk.bool_ty();
+    let b = tk.plain("b", bool_ty);
+    let sort = tk.t.b.sort_of(sort);
+    let scrutinee = tk.var(0);
+    let motive = tk.t.b.sort();
+    let no = tk.here(no);
+    let body = tk.by_cases(scrutinee, motive, yes, no);
+    let pick = tk.function("pick", &[b], sort, body, Kind::Erased);
+    (tk, pick)
+}
+
+#[test]
+fn a_former_by_cases_gives_a_type_of_its_sort_in_each_branch() {
+    let t = Tk::new().t;
+    // A token and a fact differ in class, and both are out of the program.
+    former_by_cases(SortClass::Tracked, t.heap_ty, t.fact_ty)
+        .0
+        .accepted();
+    former_by_cases(SortClass::Many, t.u64_ty, t.u64_ty)
+        .0
+        .accepted();
+    former_by_cases(SortClass::One, t.u64_ty, t.thread_ty)
+        .0
+        .accepted();
+    former_by_cases(SortClass::Any, t.u64_ty, t.heap_ty)
+        .0
+        .accepted();
+}
+
+#[test]
+fn a_branch_of_a_former_that_is_not_of_its_sort_is_refused() {
+    let t = Tk::new().t;
+    for (sort, yes, no) in [
+        (SortClass::Tracked, t.heap_ty, t.u64_ty),
+        (SortClass::Tracked, t.fact_ty, t.entry_ty),
+        (SortClass::Many, t.u64_ty, t.thread_ty),
+        (SortClass::One, t.u64_ty, t.heap_ty),
+        (SortClass::Zero, t.fact_ty, t.heap_ty),
+    ] {
+        let (tk, pick) = former_by_cases(sort, yes, no);
+        tk.refused(pick, Why::Class);
+    }
+}
+
+/// `pick = function (a: Bool, b: Bool) -> tracked Type { match a { Yes =>
+/// Heap, No => match b { Yes => Fact, No => <inner> } } };`: a branch that
+/// is a `match` is checked the same way, branch by branch.
+fn former_by_nested_cases(inner: TermId) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let (heap_ty, fact_ty) = (tk.t.heap_ty, tk.t.fact_ty);
+    let bool_ty = tk.bool_ty();
+    let a = tk.plain("a", bool_ty);
+    let b = tk.plain("b", bool_ty);
+    let sort = tk.t.b.sort_of(SortClass::Tracked);
+    // The inner `match` stands under the hypothesis of the `No` branch.
+    let scrutinee = tk.var(1);
+    let motive = tk.t.b.sort();
+    let inner = tk.here(inner);
+    let on_no = tk.by_cases(scrutinee, motive, fact_ty, inner);
+    let scrutinee = tk.var(1);
+    let motive = tk.t.b.sort();
+    let body = tk.by_cases(scrutinee, motive, heap_ty, on_no);
+    let pick = tk.function("pick", &[a, b], sort, body, Kind::Erased);
+    (tk, pick)
+}
+
+#[test]
+fn a_branch_that_is_a_match_is_checked_branch_by_branch() {
+    let t = Tk::new().t;
+    former_by_nested_cases(t.heap_ty).0.accepted();
+    let (tk, pick) = former_by_nested_cases(t.u64_ty);
+    tk.refused(pick, Why::Class);
+}
+
+/// `extern seal: function (P: tracked Type) -> Fact;` and `sealed = function
+/// (b: Bool) -> Fact { seal(match b { Yes => Heap, No => <no> }) };`: a
+/// `match` given for a binder of a marked sort is checked branch by branch.
+fn cases_for_a_sort(no: TermId) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let (heap_ty, fact_ty) = (tk.t.heap_ty, tk.t.fact_ty);
+    let sort = tk.t.b.sort_of(SortClass::Tracked);
+    let p = tk.ghost("P", sort);
+    let seal_ty = tk.t.b.pi(&[p], fact_ty);
+    let seal = tk.t.b.declare("seal", seal_ty);
+    let bool_ty = tk.bool_ty();
+    let b = tk.plain("b", bool_ty);
+    let scrutinee = tk.var(0);
+    let motive = tk.t.b.sort();
+    let no = tk.here(no);
+    let given = tk.by_cases(scrutinee, motive, heap_ty, no);
+    let body = tk.call(seal, &[given]);
+    let sealed = tk.function("sealed", &[b], fact_ty, body, Kind::Erased);
+    (tk, sealed)
+}
+
+#[test]
+fn a_match_given_for_a_marked_sort_gives_a_type_of_it_in_each_branch() {
+    let t = Tk::new().t;
+    cases_for_a_sort(t.fact_ty).0.accepted();
+    let (tk, sealed) = cases_for_a_sort(t.u64_ty);
+    tk.refused(sealed, Why::Class);
+}
+
 /// `extern take: tracked function (x: tracked <type>) -> Fact;`: `tracked` is
 /// written on a type of class `1`, on a `0 type` whose fields may be used
 /// once and on a type of a class not known. On a type of class `*` it would

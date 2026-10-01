@@ -34,9 +34,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use lus_core::check::CheckInfo;
-use lus_core::ids::{CtorId, GlobalId, LetId, Lvl, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, LetId, Lvl, MatchId, Origin, TermId, TypeConId};
 use lus_core::signature::Signature;
 use lus_core::store::TermStore;
+use lus_core::term::SortClass;
 
 /// Why the kernel refused a definition: the term it stopped at, the global
 /// that term belongs to, and the reason.
@@ -313,6 +314,11 @@ pub struct Kernel<'a> {
     /// call that is no term: each stands in code whatever the class of what
     /// it gives (rule 6 of `lang.md` 1.3).
     pub code_bindings: BTreeSet<LetId>,
+    /// The `match`es being checked where a sort with a class is expected,
+    /// each with that class: every branch of one is checked against the
+    /// sort (`lang.md` 1.3, rule 2). An entry stands while its `match` is
+    /// checked.
+    pub sorts_asked: BTreeMap<MatchId, SortClass>,
 }
 
 /// The locals each branch of a `match` defines, as typing found them: by the
@@ -334,6 +340,7 @@ impl<'a> Kernel<'a> {
             refinements: BTreeMap::new(),
             tracked_functions: Vec::new(),
             code_bindings: BTreeSet::new(),
+            sorts_asked: BTreeMap::new(),
         }
     }
 

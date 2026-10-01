@@ -494,6 +494,77 @@ fn check_in(
     if forms::checked(kernel, cx, term, expected, binding)? {
         return Ok(());
     }
+    let asked = ask_sorts(kernel, cx.depth(), term, expected)?;
+    let checked = check_asked(kernel, cx, term, expected);
+    for id in asked {
+        kernel.sorts_asked.remove(&id);
+    }
+    checked
+}
+
+/// Notes each `match` that stands where `expected` asks for a sort with a
+/// class, `c Type`: `term` itself, or the body of a function written in
+/// place whose expected result is such a sort. Every branch of such a
+/// `match` is checked against the sort (`lang.md` 1.3, rule 2), where the
+/// `match` is typed. It gives the ones noted here, which stand until the
+/// check of `term` is over.
+fn ask_sorts(
+    kernel: &mut Kernel,
+    depth: Lvl,
+    term: TermId,
+    expected: &Value,
+) -> Result<Vec<MatchId>, Refusal> {
+    let store = kernel.store;
+    let at = place(kernel, term);
+    let mut asked = Vec::new();
+    let mut term = term;
+    let mut depth = depth;
+    let mut expected = expected.clone();
+    loop {
+        let normal = whnf(kernel, &expected)?;
+        match (normal.kind(), store.term(term)) {
+            (ValueKind::Sort(_, sort), Some(Term::Match(id))) if *sort != SortClass::Any => {
+                if kernel.sorts_asked.insert(id, *sort).is_none() {
+                    asked.push(id);
+                }
+                return Ok(asked);
+            }
+            (ValueKind::Pi(_, closure, _), Some(node)) => {
+                // The body of a local function stands under its own name
+                // too, after its binders.
+                let (telescope, named, body) = match node {
+                    Term::Lam(telescope, body) => (telescope, 0, body),
+                    Term::Fix(id) => match store.fix_data(id) {
+                        Some(data) if data.kind == FixKind::Function => {
+                            (data.telescope, 1, data.body)
+                        }
+                        _ => return Ok(asked),
+                    },
+                    _ => return Ok(asked),
+                };
+                let count = store.telescope_len(telescope);
+                let vars = eval::fresh(depth, count as usize);
+                // A function of another number of binders is refused where
+                // its type is compared.
+                let Ok(result) = open(kernel, closure, &vars, at) else {
+                    return Ok(asked);
+                };
+                expected = result;
+                depth = Lvl(depth.0.saturating_add(count).saturating_add(named));
+                term = body;
+            }
+            _ => return Ok(asked),
+        }
+    }
+}
+
+/// [`check_in`], once the sorts `expected` asks of a `match` are noted.
+fn check_asked(
+    kernel: &mut Kernel,
+    cx: &Context,
+    term: TermId,
+    expected: &Value,
+) -> Result<(), Refusal> {
     let found = match written_function(kernel, term) {
         true => {
             // A function written where a function type is expected is of the
@@ -548,6 +619,13 @@ fn class_fits_step(
     let expected = whnf(kernel, expected)?;
     match expected.kind() {
         ValueKind::Sort(_, sort) if *sort != SortClass::Any => {
+            // Each branch of a `match` was checked against the sort where
+            // the `match` was typed, and its branches may differ in class.
+            if let Some(Term::Match(id)) = kernel.store.term(term)
+                && kernel.sorts_asked.get(&id) == Some(sort)
+            {
+                return Ok(());
+            }
             let given = eval(kernel, cx.env(), term)?;
             let class = class::class_of(kernel, cx, &given)?;
             if !class::fits(class, *sort) {
@@ -609,8 +687,8 @@ fn written_function(kernel: &Kernel, term: TermId) -> bool {
 /// What `0 function` asks of the function type `term` of `cx`, whose binders
 /// are those of `telescope` and stand in `inner` (`lang.md` 1.2). The mark
 /// says nothing on a function that its result erases already. An erased
-/// function holds every binder at `0`, so a binder of a type of a class known
-/// to be `1` or `tracked` writes its `0`: with nothing written the function
+/// function holds every binder at `0`, so a binder of a type known to be used
+/// once writes its `0`: with nothing written the function
 /// would seem to take what it only mentions. While the signature says that
 /// only tokens act, a `0 function` still moves what it takes, and neither is
 /// asked: both speak of the function that holds every binder at `0`.
