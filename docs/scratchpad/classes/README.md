@@ -49,11 +49,44 @@ Measured at 22e6b4f. Measure again before trusting it.
 ## For the owner to decide
 
 - Which allocation identity a `Ptr` field of a `type` has, as `Vec.buf`.
+  Today the elaborator makes no identity: the lend pass and the kernel read
+  one when a `Ptr` type carries it, and only hand-built terms do.
 - How a cell known full only by a fact is read (`vec.lus` 90, 115, 254,
   `chain.lus` 100): a twin full on entry in the value shape, or "a read of
   a cell full of `v` is `v`".
 - Which parameter a function gives back in place (`lang.md` 5).
 - Whether a local that shadows a global is LUS2032.
+
+Where the documents disagree, found while they were shortened and left as
+written:
+
+- `lang.md` 2.5 says `self` in a lambda is the enclosing function; the
+  LUS5002 row says it is the loop; 2.14 says the innermost of the two.
+- 2.6 has a pattern follow the class of the value it takes apart; 2.3 and
+  2.4 key the form on the class of the constructor's type. They differ for
+  `x: 0 Option(u64)`.
+- 2.3 calls `Option(T)` a runtime callee and lists `Option(u64)` under the
+  erased ones.
+- A write in a loop: 2.7 and 2.14 speak of a variable from outside, 2.10 of
+  a cell from outside, which also covers a pointee and an array cell.
+- How a writer is passed: 5 says as an owned parameter that comes back, and
+  also as the address; 4.6 and `rationale.md` 5 say the address.
+- 2.5 says a function type carries no mark on its binders; 1.2 and 2.3 have
+  them.
+- 5 names a twin and a `Place`, which `lang.md` defines nowhere.
+- `rationale.md` 2.12 describes integers `lang.md` does not have: `Int`,
+  `*`, `%`, `add_wrap_u64`, `mul_u64_checked`.
+- `rationale.md` 4.6 rejects a lend of class `1`; `lang.md` 4.6 has `Mut e
+  -> U` of class `1`, which may die unused.
+- `rationale.md` 2.10 says no record has fields that disagree; `lang.md`
+  2.7 lets a local record be invalid in the middle of a change.
+- `rationale.md` 3.1 says the arithmetic search has no limit; the code has a
+  budget of work, and past it the hole is LUS9003.
+- A kernel test cites 1.2 for "`1` before a type of a class not known is
+  accepted", which 1.2 does not say.
+- The code still names the old plan in `compiler/Cargo.toml`,
+  `lus_cli/tests/robustness.rs`, `lus_backend/src/llvm/facts.rs` and
+  `lus_backend/src/rir/parse.rs`.
 
 ## Reported, not confirmed
 
