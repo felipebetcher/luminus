@@ -395,7 +395,7 @@ struct Record {
 
 /// True for the binders of a tuple type that is a value with parameters of
 /// its type left out: every field is written `0` but the last.
-fn leaves_out(binders: &[Binder]) -> bool {
+pub fn leaves_out(binders: &[Binder]) -> bool {
     match binders.split_last() {
         Some((last, left)) => {
             !left.is_empty()

@@ -35,10 +35,11 @@
 //! **Erased memory.** A twin, a content, a fact and a `Place` have class `0`,
 //! so no runtime position holds one, and they lower to nothing.
 
+use lus_core::check::tokens::leaves_out;
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, eval, force};
 use lus_core::ids::{FormId, Ix, Lvl, Origin, PlaceId, TermId};
-use lus_core::term::{Binder, Form, LendKind, Place, Term, Written};
+use lus_core::term::{Binder, Form, LendKind, Place, Term};
 use lus_core::value::{Elim, Env, Head, PlaceValue, Value};
 
 use super::super::erase::{Presence, core_error};
@@ -364,15 +365,12 @@ impl Lowering<'_> {
                 .telescope(closure.telescope)
                 .ok_or_else(|| internal(origin, "a telescope the store does not hold"))?
                 .to_vec();
+            if !leaves_out(&binders) {
+                break;
+            }
             let Some((last, left)) = binders.split_last() else {
                 break;
             };
-            let leaves_out = !left.is_empty()
-                && last.written != Written::Ghost
-                && left.iter().all(|binder| binder.written == Written::Ghost);
-            if !leaves_out {
-                break;
-            }
             let mut env: Env = closure.env.clone();
             for _ in left {
                 env = env.push(Value::var(depth));

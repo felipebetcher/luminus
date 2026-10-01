@@ -847,3 +847,120 @@ fn a_type_that_waits_on_what_such_a_binding_names_has_no_layout() {
         "{found:?}"
     );
 }
+
+// ---- what an instance erases ------------------------------------------------------------
+
+#[test]
+fn a_generic_body_that_names_its_binder_lowers_at_a_type_of_tokens() {
+    with_big_stack(|| {
+        let mut hand = Hand::new();
+        // keep = function (T: Type, x: T) -> T { x }
+        let binders = |hand: &mut Hand| {
+            let sort = hand.b.sort();
+            let t = hand.b.written(Written::None, "T", sort);
+            let of = hand.b.var(0);
+            let x = hand.b.written(Written::None, "x", of);
+            vec![t, x]
+        };
+        let own = binders(&mut hand);
+        let result = hand.b.var(1);
+        let ty = hand.b.pi(&own, result);
+        let own = binders(&mut hand);
+        let x = hand.b.var(0);
+        let lam = hand.b.lam(&own, x);
+        let keep = hand.define("keep", ty, lam);
+        // held = function (token: Token) -> Token { keep(Token, token) }: at
+        // `Token` the binder `x` is a token, and a mention of a token is
+        // nothing, so the instance is not refused (`lang.md` 5).
+        let token = hand.of_token("token");
+        let result = hand.token();
+        let (at, given) = (hand.token(), hand.b.var(0));
+        let body = hand.call(keep, &[at, given]);
+        let held = hand.function("held", &[token], result, body);
+        // word = function (n: u64) -> u64 { keep(u64, n) }: the same body
+        // with its binder in the program.
+        let n = hand.of_word("n");
+        let result = hand.word();
+        let (at, given) = (hand.word(), hand.b.var(0));
+        let body = hand.call(keep, &[at, given]);
+        let word = hand.function("word", &[n], result, body);
+
+        let program = hand.lower(&[held, word]);
+        let held = function(&program, "hand_dheld");
+        assert_eq!(param_types(held), vec![]);
+        assert_eq!(held.results, vec![]);
+        assert_eq!(ran(&program, "hand_dheld", &[]), vec![]);
+        assert_eq!(ran(&program, "hand_dword", &[7]), words(&[7]));
+        // The instance at `Token` takes nothing and gives nothing.
+        let at_token: Vec<&Function> = program
+            .functions
+            .iter()
+            .filter(|function| function.name.starts_with("hand_dkeep"))
+            .filter(|function| function.results.is_empty())
+            .collect();
+        let [at_token] = at_token.as_slice() else {
+            panic!("{:?}", program.functions);
+        };
+        assert_eq!(param_types(at_token), vec![]);
+        assert!(ops_of(at_token).is_empty());
+    });
+}
+
+#[test]
+fn a_match_on_an_erased_value_of_a_type_with_one_constructor_is_no_instruction() {
+    with_big_stack(|| {
+        let mut hand = Hand::new();
+        // Pair = type { Pair(a: u64, b: u64) }: a type with a size and one
+        // constructor.
+        let pair = hand.b.declare_type("Pair", &[], &[]);
+        let (a, b) = (hand.of_word("a"), hand.of_word("b"));
+        let pair_of = hand.b.declare_ctor(pair, "Pair", &[a, b], &[]);
+        // plain = function (x: u64) -> u64 { x }
+        let x = hand.of_word("x");
+        let result = hand.word();
+        let body = hand.b.var(0);
+        let plain = hand.function("plain", &[x], result, body);
+        // apart = function (p: 0 Pair, x: u64) -> u64 { match p { .Pair(a, b) { x } } }:
+        // one constructor fits, its fields are not in the program, and the
+        // `match` compiles to its branch (rule 5 of `lang.md` 1.3).
+        let pair_ty = hand.b.type_con(pair);
+        let p = hand.b.erased("p", pair_ty);
+        let x = hand.of_word("x");
+        let result = hand.word();
+        let scrutinee = hand.b.var(1);
+        // The branch stands under [p, x, a, b].
+        let taken = hand.b.var(2);
+        let motive = hand.word();
+        let body = hand
+            .b
+            .match_on(scrutinee, pair, motive, &[(pair_of, taken)]);
+        let apart = hand.function("apart", &[p, x], result, body);
+        // both = function (t: 0 (a: u64, b: u64), x: u64) -> u64 { match t { (a, b) { x } } }
+        let (a, b) = (hand.of_word("a"), hand.of_word("b"));
+        let tuple_ty = hand.b.tuple_ty(&[a, b]);
+        let t = hand.b.erased("t", tuple_ty);
+        let x = hand.of_word("x");
+        let result = hand.word();
+        let scrutinee = hand.b.var(1);
+        let taken = hand.b.var(2);
+        let motive = hand.word();
+        let arms = [Arm {
+            ctor: None,
+            names: &["a", "b"],
+            body: taken,
+        }];
+        let body = hand.b.match_full(scrutinee, None, "t", motive, &arms, None);
+        let both = hand.function("both", &[t, x], result, body);
+
+        let program = hand.lower(&[plain, apart, both]);
+        let plain = function(&program, "hand_dplain");
+        for name in ["hand_dapart", "hand_dboth"] {
+            let same = Function {
+                name: plain.name.clone(),
+                ..function(&program, name).clone()
+            };
+            assert_eq!(&same, plain, "{name}");
+            assert_eq!(ran(&program, name, &[9]), words(&[9]));
+        }
+    });
+}
