@@ -1,12 +1,24 @@
 # Round: classes
 
-`lang.md`, `rationale.md`, `std/` and `examples/` are in the language of this
-round: classes on types, cells and contents, places, lends, `Const`, modules
-as values, traits as records, `Host`. The compiler is not there yet. The
-round closes when it is. The notes this file replaced are in git at 22e6b4f.
+The round changes the language in two moves. The first is written: classes
+on types, contents, places, `const`, modules as values, traits as records.
+The second is decided here and written nowhere yet: an address apart from
+the right to use it, with everything the proposal of the owner built on it,
+from a cell to a mutex under weak memory. `Ref(T)` is a copyable address.
+`Access` and `Alloc` are tokens the checker counts and the program does not
+run. Lends, `Ptr` and twins go. Nothing is left out for its cost. The round
+closes when the compiler is in that language. The notes this file replaced
+are in git at 22e6b4f.
+
+Beside this file: `proposal.md` is the proposal of the owner, translated;
+`reasons.md` is why each entry was decided and what was rejected, for
+`rationale.md`; `findings.md` lists what was found and is not fixed yet.
 
 ## Done when
 
+- `lang.md` and `rationale.md` state the four classes and the token model,
+  up to invariants and memory orders. No lend, `Ptr`, twin or `Const` is
+  left in the documents, the library, the compiler or its tests.
 - `compiler/check.sh` passes, with no ignored test and no entry in a `LATER`
   list.
 - `lus check --root std=std --root examples=examples std examples` reports
@@ -16,192 +28,1213 @@ round closes when it is. The notes this file replaced are in git at 22e6b4f.
   the mutants pass: no mutant that must be refused is accepted.
 - The hot loop of `binary_search.lus` is at most 10 instructions on arm64
   and 12 on x86-64, measured again.
+- Every `extern` that the library assumes of memory and of concurrency is a
+  lemma proved in the model (step 16).
 - `compiler.md` says what the code is, and this folder is deleted.
 
 ## Where it stands
 
-Measured at 22e6b4f. Measure again before trusting it.
+Measured on the tree of this file, in the old language.
 
-- `compiler/check.sh` fails: 6 tests fail, 4560 pass, 109 are ignored. About
-  91 of the ignored wait for lends (`lang.md` 2.10, 4.6), 68 of them in the
-  backend.
-- One of the six is a soundness hole: the kernel accepts the next turn's
-  read of a cell a loop changed and did not carry
-  (`lus_kernel/tests/contents.rs`).
-- `lus check` on the library gives 12 errors in 0.5 s. LUS3002 at
-  `vec.lus` 55, 90, 115, 254, 271, 284, `chain.lus` 71 and
-  `binary_search.lus` 165; LUS9001 at `vec.lus` 176 and `chain.lus` 133;
-  LUS2001 at `chain.lus` 100; LUS9003 at `binary_search.lus` 128.
-- No program of `examples/` builds: each stops at `vec.lus` 55.
+- `cargo test --workspace`: 4560 pass, 6 fail, 109 are ignored. The six are
+  in `lus_core/tests/contents.rs`, `lus_elab/tests/elab_cells.rs` (two) and
+  `lus_kernel/tests/contents.rs` (three). All six test twins. 91 of the
+  ignored wait for lends, 68 of them in the backend.
+- Skip lists hide more than the ignores: `lus_cli/tests/build.rs` skips all
+  32 cases of `tests/build`, `library.rs` all 9 files of the library,
+  `check_fail.rs` 22 cases, `elab_fail.rs` 8, `holes.rs` 1, `parity.rs` 1.
+  No test builds a program from source today.
+- `lus check` on the library: 12 errors in 0.5 s, in `vec.lus`, `chain.lus`
+  and `binary_search.lus`. The kernel does not run.
+- Fixtures that use what goes: 32 of 32 in `tests/build`, 16 in
+  `tests/check`, 4 in `tests/elab`, 8 in `tests/holes`, 26 in
+  `tests/syntax`, 1 in `tests/parity`, and 7 of the 9 library files.
+- The clang of this machine has no `ptrtoaddr` and no byte type. It takes
+  the address of a dead slot through `musttail` and `ret`, and keeps a
+  branch written in assembly after a relaxed load, at `-O0` and `-O2` on
+  arm64.
 
-## What is left
+## Decided, not written yet
 
-1. **Contents and lends** in the elaborator, the core and the kernel: the
-   six tests, the twelve library errors, the tests that wait for lends.
-   Known to be missing in the elaborator: a twin empty at both ends of a
-   loop is not carried; a local given as `mut x` is not rebound to the value
-   the writer leaves; a call that writes cannot be the scrutinee of a
-   `match` (`vec.lus` 176); a pattern on a lend takes one constructor, and
-   more branches, `as` on a writer and a scrutinee that is not a variable
-   are LUS9001; `Mut e -> U` on a field, a binding or a result. Each proof
-   the library got wrong is fixed in the `.lus`; a rule never bends for it.
-2. **The backend**: `main` lending the `Host`, the examples built and run,
-   the programs the build refuses (LUS6005, LUS6008), the `pub` definitions
-   of the root module as C symbols with a re-export as an alias, a data
-   symbol for an `extern` value with a size, `const` over a key computed at
-   the instance (LUS9003 today), an owned parameter given back in place
-   (`lang.md` 5).
-3. **The corpus**: every ignored test and `LATER` entry gone or reported
-   with the rule that keeps it out, the dump snapshots made again and read,
-   the differential generator writing every shape in the current syntax,
-   every mutant that must be refused refused, the known disagreements of
-   the two checkers read again, parity measured and its files blessed.
-4. **The close**: `compiler.md` against the code, what is owed written
-   where the next round finds it, the speed, this folder deleted.
+Each entry becomes a rule of `lang.md` and an entry of `rationale.md` in
+step 0 of the plan. The section it goes to is in brackets.
+
+### Classes
+
+- **D1. Four classes, one word each** [1.1]. `*` is in the program and
+  copied. `1` is in the program and used once. `tracked` is not in the
+  program and used once. `0` is not in the program and not counted. A class
+  is two answers: in the program or not, once or not.
+- **D2. The class of a type** [1.3]. A declared type writes it. A declared
+  `1 Type` or `* Type` has to be in the backend's table (LUS6009); a
+  `tracked Type` and a `0 Type` never are. An opaque C type is a `0 Type`,
+  held behind `Ref`. A `type` or a tuple is used once when a field is. It is
+  in the program when a field is, or when it is used once and needs a tag:
+  more than one constructor whose results unify (3.3). So
+  `Option(Access(..))` is `1` and has a tag, as `Option(Heap)` has today,
+  and held `tracked` it has none (D6). What is not known counts as `1`.
+- **D3. A mark before `type`** [2.4] states the class. `0 type` is
+  specification data. `tracked type` is a token a module makes: no tag, no
+  bytes. `1 type` and `* type` are as today. `* type` over a field used once
+  stays LUS2018.
+- **D4. A mark on `Type`** [1.3] selects types. `* Type` is class `*`.
+  `1 Type` is `1` or `*`. `tracked Type` is `tracked` or `0`. `0 Type` is
+  `0`. `Type` is every type. `P: tracked Type` says what a `NoSize(P)`
+  hypothesis said.
+- **D5. A mark on a binder** [1.2]. `0 T` only mentions the value. `tracked
+  T` owns it out of the program: on a type of class `1`, on a `0 type` whose
+  fields may be used once, on a type not known. `1 T` uses a `*` once. A
+  mark that changes nothing is LUS2018: `tracked u64` says "write `0 u64`".
+- **D6. Taking a value apart** [2.4]. A field of class `c`, in a value held
+  at `m`, is held at this class:
+
+  | `m` | `*` | `1` | `tracked` | `0` |
+  |---|---|---|---|---|
+  | `1` or `*` | `*` | `1` | `tracked` | `0` |
+  | `tracked` | `0` | `tracked` | `tracked` | `0` |
+  | `0` | `0` | `0` | `0` | `0` |
+
+  A `0 type` only sets the class a binder has when nothing is written. Held
+  `tracked`, its fields follow the table: `nodes: tracked List(Entry)`.
+- **D7. Three kinds of function** [1.2, 2.5]. A function is erased when it
+  is written `0 function`, or when its result is of class `0` or is a type
+  and no binder is declared of class `1` or `tracked`. It is tracked when it
+  is written `tracked function`. Otherwise it runs. An erased function
+  counts nothing, and a binder of a `1` or `tracked` type in a `0 function`
+  is written `0` (LUS2018). A tracked function emits no code, counts its
+  tokens, admits any `match`, and ends. Its binders are held as row
+  `tracked` of D6, with no mark. A function type is of class `0` when the
+  function is erased or tracked, and `*` when it runs.
+- **D8. An action is not a term** [1.3, new rule 6]. A definition is an
+  action when it runs or is tracked and has a binder or a result declared of
+  class `1` or `tracked`; or when its body calls an action or binds a local
+  with an address (D17). The checker works it out, as it works out what may
+  not end. A call is a term only when its callee is no action and every
+  argument that holds a code address is closed and holds no action. Any
+  other call stands in code only: never in a type, a `0` binding or an
+  erased function (LUS4021). It never reduces, and its results are new
+  values that only its result type speaks of. So a call through a function
+  value not known is bound this way, and a function that makes one still
+  reduces when it is given a known function. An `extern` that runs and takes
+  or gives nothing used once is a function of its arguments: an effect takes
+  a token.
+- **D9. Counting** [1.1]. A position runs, is tracked, or is erased. A use
+  in an erased position counts 0. A use in a position that runs or is
+  tracked counts 1. A `1` or `tracked` variable reaches exactly 1.
+
+### Calls
+
+- **D10. Who is written at a call** [2.3]. A call of a function that runs or
+  is tracked, a constructor of a type that is not `0`, a tuple of such a
+  type and a `loop` name their binders declared `1` or `*`. A `tracked`
+  binder is found by the search (D28) or written `name = e`. A `0` binder is
+  found by unification or written `name = e`, as today. An erased function
+  and a type former are positional, as today. A pattern follows the same
+  rule: a `tracked` field left out goes into scope with no name.
+- **D11. A statement keeps its tokens** [2.7]. A call used as a statement,
+  or bound with a pattern that leaves fields out, puts each `tracked` field
+  of its result in scope with no name.
+- **D12. A call that is no term is bound in front of its statement** [2.7,
+  2.12], left to right, as an operator is. So an action may be an argument
+  or the scrutinee of a `match`.
+- **D13. A result names what comes back** [2.5, 2.13]. After `->` a
+  parenthesized list is a tuple type whatever its first entry. A bare
+  parameter name in it is a field of that name with the parameter's type:
+  `-> (got: T, read)`. Nothing else gives a token back.
+- **D14. `_` in a signature** [2.3]. In the type of a parameter, `_` in the
+  place of an argument of class `0` is a binder with no name, new at each
+  occurrence. In a result type it is a field with no name.
+
+### Memory
+
+- **D15. `Ref(T)`** [2.10] is a declared former of class `*`, one word,
+  never null. `Option(Ref(T))` is one word. A `Ref` gives no right. Two
+  `Ref` of two allocations are never equal, whatever their numbers.
+- **D16. Paths** [2.10]. `.ref` is a step that gives the address of a place:
+  a variable, a field, an element, a `.deref`. `.deref` is the cell an
+  address points to. A field or an index step goes through a `Ref` at any
+  depth, and a step through a `Ref` held in memory is a read of it.
+  `x[i].ref` owes `Le(nat(i), n)`. `slice` gives the address of a range.
+  There is no `+` on a `Ref`.
+- **D17. A local with an address** [2.10, 5]. A local whose `.ref` is taken,
+  or whose type holds an `Array` not behind a `Ref`, lives in the frame from
+  its binding. Its `Access`, whole, is in scope from there with no name. A
+  read by name reads through it and `mut x = e` writes through it. At the
+  `}` of its scope the access is whole and in scope, and the content is
+  `.Uninit` or of class `*` (LUS4019, LUS4006). Any other local is a value,
+  and `mut x = e` on it is a rebinding, as today. `x.ref` has the type `Ref`
+  of the type of `x` with its erased value parameters left out (D36). A
+  `Ref` that outlives its cell is a word nobody can use.
+- **D18. `Access(at, content, part)`** [2.10, 4.6] is a `tracked Type`. A
+  read needs one at that address with any part, and a full content. A write
+  needs part 1, and a content that is `.Uninit` or of class `*`. A read of
+  class `1` moves out, needs part 1, and leaves `.Uninit`. A content of
+  class `*` is forgotten where `.Uninit` is asked, as today.
+- **D19. Reading is knowing** [2.10]. The value a read binds is the content
+  read, by conversion: the checker takes the equation the read gives apart
+  where it binds it.
+- **D20. A record in a cell is its fields in cells** [2.10]. An access to a
+  record whose constructor is visible is cut into one access for each field
+  in the program, at the same part, and mended from them. A `tracked` field
+  comes out as itself when the part is 1. Below 1 it comes out only when it
+  is an `Access`, an `Alloc` or a `Stake`, at its part scaled by the part of
+  the cell; a content that holds any other token is not cut below 1
+  (LUS4019: "the content holds a `Prophecy`"). Mending is a use of the
+  whole: the constructor applied to the fields as they are, with its erased
+  fields found or decided. A field may be written while the others stand:
+  the whole is checked where it is asked, and LUS4007 is retired. An
+  `.Uninit` record is cut into `.Uninit` fields and mended from them.
+- **D21. An array in a cell** [2.10]. The content of an `Array(T, n)` is
+  `.Init` of its list of contents, or `.Uninit`; the checker goes from one
+  to the other. A read or a write at an index leaves `update` in the
+  content, as today. An access to an array is cut at an index into two
+  ranges, and one cell of it is taken as a cell.
+- **D22. `Alloc(at, by)`** [4.2] is the right to free, a `tracked Type`.
+  `alloc` gives an address, its access `.Uninit` and its `Alloc`. `free`
+  takes the three back. `memory.leak` takes an `Alloc` and gives nothing.
+  `alloca` is a local with an address whose length runs: its access dies at
+  the `}` of its block, and LUS4014 stays.
+
+### Parts and facts
+
+- **D23. `Part`** [2.10, 3.1] is a declared `0 Type`: the positive
+  rationals. Where a `Part` is expected, `1` and `m/n` are literals.
+  `m/n` there is one literal and no operator, so it stands in a type.
+  `part_sum(p, q)`, `part_half(p)` and `part_of(outer, inner)`, their
+  product, are its functions, and `PartLe`, `PartLt` its orders.
+  `Access(at, c)` has part 1; `part = _` is any part.
+- **D24. 3.1 decides parts** [3.1]. A second sort beside `Nat`: linear
+  arithmetic over the rationals. A product of two parts that are not
+  literals is one unknown. The procedure is complete there, with a proof or
+  a counterexample. The certificate has no rounding step in this sort.
+- **D25. What a request takes** [4.6]. A fixed part, `1`, `1/2` or a `q` the
+  signature binds, takes exactly that and leaves the rest. `_` takes all
+  that is held. Two requests of any part of one access in one call take a
+  half each. Parts of one address in scope are joined when more is asked.
+- **D26. Five facts the checker knows of the tokens the code holds** [4.6].
+  It states each itself, by a call it writes of the `tracked function`
+  extern of `memory.lus` that assumes it, where a token comes into scope
+  beside the others. Never from a `0` binder.
+  1. The part of an access held is at most 1.
+  2. Two accesses whose parts sum above 1, on ranges that are not empty, are
+     on ranges apart. So two accesses of part 1 are at two addresses.
+  3. Two parts of one address hold the same content.
+  4. Where a `Frozen` of a cell holds, every part held of it is below 1.
+  5. The address of an access is aligned, not null and inside its
+     allocation.
+
+### The search
+
+- **D27. A token is found by its type** [4.6]. A request is the type of a
+  `tracked` binder with some arguments not known yet. The candidates are the
+  `tracked` values in scope, named or not, and the `tracked` fields of the
+  contents of accesses in scope where D20 lets them out. A candidate answers
+  when its known arguments are proved those of the request. Exactly one
+  answers, or pieces that together cover what is asked; otherwise it is
+  LUS4018 with where the token went, or LUS4020 with the candidates. The
+  search never guesses and never goes back, and the order of the tokens in
+  scope does not matter.
+- **D28. For an `Access` the address is the input** [4.6], and content and
+  part are found by unification. "The same address" is a proof by 3.2, with
+  3.1 for the indices and the ranges in it. A candidate whose address is
+  neither proved the same nor proved apart is LUS4008, with the
+  counterexample: "I do not know that `p` is `q`: `p = 16`, `q = 24`".
+- **D29. Where the search runs** [4.6, 5]. Where the statement stands, with
+  the hypotheses in scope there: 3.1 and 3.2 are asked at that point and not
+  at the end of the definition. A request that mentions an unknown waits for
+  the end of its statement, and is LUS2002 if it still does. The requests of
+  one call that one candidate answers are taken first, then the rest again.
+- **D30. Cutting and mending are the checker's** [4.6]: by field (D20), by
+  part (D25), by range and by cell (D21). A request cuts what covers it and
+  mends the pieces that together cover it. A request for part 1 that finds
+  less is LUS4019, with where each part went.
+- **D31. Opening** [4.6, 2.9]. A token inside the content of a cell is taken
+  out where it is asked, only where the constructor of that content is
+  visible (LUS4022). It is put back where the whole is asked, by D20.
+- **D32. An address that is a `match`** [4.6]. A request whose address is
+  stuck on the scrutinee of a `match` is answered under each constructor of
+  the scrutinee, as 3.1 splits a `sub`, and the tokens come back as a
+  `match` of the scrutinee over what each case left. More than eight
+  scrutinees in one request is LUS9006.
+- **D33. `Frozen(at, content)`** [4.6] is a fact, class `0`: the part that
+  nobody gets back. `memory.freeze` takes any part of an access and gives
+  it. A request for an access that the same call gives back as it took it is
+  answered by a `Frozen` at that address when no access answers.
+
+### Blocks, `match`, `loop`
+
+- **D34. Branches leave the same tokens** [2.6, 2.7]. A token leaves a
+  branch only at an address in scope outside it, or in the value of the
+  branch. The first branch that falls through gives the tokens the others
+  have to leave, each asked by the search (LUS4023). A content the branches
+  leave different is the `match` of the scrutinee over them, as today. A
+  content that names what only a branch has is LUS4023: "give it in the
+  value of the branch".
+- **D35. A loop captures a token it leaves as it found it** [2.14]. A token
+  from outside that is no state has, at every `self` and at every exit, the
+  type it had at the entry (LUS4023: "carry it as a state"). A token that
+  changes is a state with no start value, found at the entry and at every
+  `self`. A state is taken, as a parameter is: it leaves the loop only in
+  the loop's value.
+
+### Types with parameters left out
+
+- **D36. A type former with no positional argument written** [2.3, 2.4],
+  where it has some, is the type of some value of it: `Vec(T = u64)`. It is
+  the tuple type of the erased parameters left out, in order, and of the
+  value. A parameter with a default takes it. Only erased value parameters
+  are left out. A bare former where a type is expected is the same.
+- **D37. In and out** [2.3]. A value of the full type where the some-type is
+  expected is packed. A path, a pattern or a constructor on a some-type goes
+  through to the value. A parameter left out is reached by its name,
+  `held.items`. A `type` whose parameter and field share a name is LUS2037.
+- **D38. Nothing of this is in the core** [5]: a some-type is a tuple type.
+
+### `const`, `Host`, literals
+
+- **D39. `const T` is the type** [2.15, 2.1]. `const` before a type is the
+  type of its computed values, and before any other expression it computes
+  it. `const Type` is `Type`. `Const`, `Ref` and `Mut` stop being words;
+  `tracked` becomes one; `ref` stays one, after a dot only; `mut` stays one,
+  at the head of a write only.
+- **D40. `Host` is a token** [4.2], taken and given back by name:
+  `main = function (host: Host) -> (host)` (LUS6005). An effect takes it and
+  gives it back, so the order of effects is in the types.
+- **D41. A string literal** [2.11] is a `Ref(Str)` where a `Ref(Str)` is
+  expected or nothing is, and the bytes, a `Str`, in an erased position. The
+  fact `Frozen(literal, bytes)` holds of it.
+- **D42. `.ref` of a constant** [2.15] is the address of its value in
+  read-only static data, with its `Frozen`. Every value form is emitted, and
+  LUS9004 is retired.
+
+### Numbers and addresses
+
+- **D43. `==` on two `Ref`** [2.12] compares the numbers and gives
+  `Dec(Eq(address(a), address(b)))`, never `Eq(a, b)`.
+- **D44. `address(at)`** [2.10] is the number of an address, a `u64`. It is
+  a function of its argument and exposes nothing. It is `ptrtoaddr` where
+  the LLVM in use has it, and `ptrtoint` where it has not, which is the same
+  number and only tells LLVM more than it needs.
+- **D45. `with_address(at, a)`** gives the address of the same allocation at
+  another number, and owes `Not(Eq(nat(a), 0))`. It is a byte offset by the
+  difference.
+- **D46. `expose` and `from_exposed`.** `expose` takes any part of the
+  access of the cell and gives the number and the fact `Exposed(at)`.
+  `from_exposed` takes a number, an erased `at`, its `Exposed` and
+  `Eq(nat(a), nat(address(at)))`, and gives `at` back. It is the only way
+  from a number to an address.
+
+### Integers
+
+Bytes need `u8`, so the integers of `rationale.md` 2.12 enter `lang.md`.
+
+- **D47. One type per width and sign** [2.11, 6]: `u8`, `u16`, `u32`, `u64`,
+  `i8`, `i16`, `i32`, `i64`, each a declared `* Type` of the backend's
+  table. No implicit conversion: `widen` is free, `narrow` takes a proof or
+  is checked.
+- **D48. `Int`** is the integers of specification in the prelude, beside
+  `Nat`. `nat(x)` is the value of an unsigned word, `int(x)` of a signed
+  one. 3.1 reads `Int` as it reads `Nat`, with no "at least zero", and
+  `pow2(w)` as a closed number.
+- **D49. Operators** [2.12] take the width of their operands, which have to
+  be the same. `+`, `-`, `<`, `==` are as today. `*` owes that the product
+  fits: of two variables it takes a proof or `mul_checked`. `/` and `%` by a
+  literal are decided; by a variable they owe that it is not zero. `&`, `|`,
+  `^`, `<<`, `>>` owe nothing but a shift below the width. Wrapping is by
+  name: `add_wrap`, `sub_wrap`, `mul_wrap`. They bind as in Rust, from the
+  tightest: `*` `/` `%`; `+` `-`; `<<` `>>`; `&`; `^`; `|`; `<` `==`. A
+  comparison does not chain. `*` is a mark where an operand starts and the
+  product after an operand.
+- **D50. The externs of `machine.lus`** are generic in the width and the
+  sign, which are keys, and lowered per width. One `Ord` instance for each
+  type.
+
+### Bytes, unions, casts
+
+- **D51. `Byte`** [2.10] is specification data: `.Uninit`, `.Byte(n: u8)`,
+  `.Piece(of: Ref(u8), k: u64)`, byte `k` of an address.
+- **D52. `to_bytes` and `from_bytes`** are erased. `to_bytes(value)` is
+  always there, with `.Uninit` for padding. `from_bytes(bytes, valid)` asks
+  `Valid(T, bytes)`, a goal form the checker decides by looking at `T`, as
+  it decides `NoSize` (LUS3005). An integer read from the bytes of an
+  address is its number and exposes nothing. No bytes are `Valid` at a `Ref`
+  but the eight pieces of one address in order.
+- **D53. An access to a cell is an access to its bytes** [2.10], and back
+  when `Valid` and the alignment hold. The checker goes from one to the
+  other where bytes or the value are asked.
+- **D54. `copy_bytes`** is `memcpy`: it copies `.Uninit` and `.Piece` as
+  they are. `freeze_bytes` is a load, a `freeze` and a store: a byte not
+  defined becomes some value that stays. `Unaligned(T)` is `T` at alignment
+  1.
+- **D55. A union is a cell of bytes**, read with `from_bytes` and written
+  with `to_bytes`. There is no union type.
+- **D56. What is trusted of this** [0]: the table of layouts, the order of
+  bytes, what LLVM says of `load`, `store`, `memcpy` and `freeze`, and
+  IEEE-754.
+
+### Globals and hardware
+
+- **D57. A cell of static memory** [2.2, 4.2] is made by `memory.static`, a
+  function the checker runs, at the top level only: `pub counter =
+  memory.static(value = 0);`. The name is the address, a `const Ref(u64)`
+  the linker resolves. A read is `counter.deref` and a write `mut
+  counter.deref = e`. The access, part 1, is in scope in `main` with no
+  name. So no top-level name is ever written, and a local may still take the
+  name of one. A constant gives its `Frozen` everywhere instead (D42).
+- **D58. No variable of a thread yet.** What a thread owns goes in the
+  state it is spawned with. Nothing in the plan needs more, and a form for
+  it is under discussion.
+- **D59. `Device(at, part)`** [4.2] is a `tracked Type`. A declared value
+  `extern UART0: Ref(u64);` is a symbol, and its `Device`, part 1, is in
+  scope in `main`. `device.read` and `device.write` take any part and give
+  it back; they are volatile, and a value read has no fact.
+- **D60. What `main` may leave** [4.2]: the accesses of static cells and the
+  `Device`s. Everything else it took or made is given back or consumed.
+
+### Threads
+
+- **D61. `Thread(R)`** [4.2] is a `1 type`: a handle that has to be joined.
+  There is no detached thread.
+- **D62. `spawn`** takes the state by move, tokens included, and the
+  function to run on it. The result type is a family over the state, so a
+  token that comes back speaks of the address that went in. It gives the
+  handle, or the state back when no thread could be made. The thread has a
+  `Host` and a `RootMask` of its own.
+- **D63. `join`** takes the handle and gives the result. The block that
+  holds the state and the result of a thread is allocated by `spawn` with
+  `malloc` and freed by `join`: both are instructions of the backend's
+  table, lowered per state and result, over `pthread_create` and
+  `pthread_join`.
+
+### Invariants
+
+- **D64. The types** [4.8, new]. `Invariant(name, P, kind, level)` is a
+  fact. `Kind` is `.Atomic`, `.Local(thread)` or `.Sequential(cells)`.
+  `Stake(name, part)` is the right to cancel, a `tracked Type` with a part.
+  `Permanent(name)` is a fact. `Mask(thread, bound)` and `Opened(name,
+  kind)` are `tracked Type`s. `P` is a `tracked Type`.
+- **D65. `create`, `open`, `close`, `cancel`, `make_permanent`** are tracked
+  externs. `open` takes any part of the `Stake`, or the `Permanent`, and a
+  `Mask` whose bound is above the level; it gives the content, an `Opened`
+  and the `Mask` at the level. `close` takes them back. `cancel` takes the
+  whole `Stake` and gives the content. A `Stake` left is a leak (LUS4001).
+- **D66. An `.Atomic` invariant open** admits, until it is closed, tracked
+  calls and at most one atomic instruction. The rule is checked at every
+  statement while the `Opened` is held, not where it is closed (LUS4024). No
+  call that runs, no loop.
+- **D67. A `.Local(thread)` invariant** opens with the `Mask` of that thread
+  only.
+- **D68. The depth of a type** [3.6, new] is the largest bound of a `Mask`
+  it reaches, through parameters, results, the binders of an erased or
+  tracked function type, and the kept part of a `Trade`. The level of an
+  invariant is above the depth of its content: `Lt(depth(P), level)`, a goal
+  form the checker decides by looking at `P` (LUS3006).
+- **D69. `Mask`, `RootMask` and `Opened` are never stored** [4.8]: no field,
+  no state given to `spawn`, no content of an invariant or of a `Trade` has
+  a type that mentions one (LUS4025). `main` and `spawn` give `RootMask`.
+- **D70. Only `make_permanent` makes an invariant last for ever.**
+- **D71. No later modality.** Levels keep an invariant from holding itself.
+  PulseCore has this scheme, proved; what it cannot write, an invariant that
+  holds an invariant of its own level, is refused.
+
+### Ghost state, prophecies, `Trade`
+
+- **D72. Ghost state is an algebra** [4.9, new]. `Algebra(M)` is a record of
+  the library: a join, what is valid, the core, and their laws, proved.
+  `Own(algebra, name, value)` is a `tracked Type`. Four tracked externs:
+  make a name from a valid value; cut and join along the join of the
+  algebra; read that what is owned is valid; change `a` to `b` given that
+  whatever is valid with `a` is valid with `b`.
+- **D73. `Law`** is a record of the library that describes a state machine
+  by its fields (a variable, a map, a multiset, a counter, a constant), its
+  transitions and the invariant they keep, with a function to its algebra.
+  `Token(name, value)` is its `Own`.
+- **D74. `Prophecy(name, values)`** is a `tracked Type`. `prophecy.new`
+  makes one. An atomic extern whose signature takes `Prophecy(name,
+  .Cons(v, rest))` and gives `Prophecy(name, rest)` resolves `v` to the
+  value it reads. A prophecy is resolved with a value that runs, or with an
+  erased value that reads no prophecy.
+- **D75. `Trade(Give, Get)`** is a `tracked type` of the library: a kept
+  part of some `tracked Type` and a tracked function from the kept part and
+  a `Give` to a `Get`. It is used once and is not cut by part. `lend` of
+  `vec.lus` gives the access of one element and the `Trade` that takes it
+  back for the access of the vector.
+- **D76. `AtomicUpdate`** is such a package for a specification that is
+  atomic: looked at any number of times, then given up or confirmed once.
+
+### Atomics and memory orders
+
+- **D77. `Order`** is `.Relaxed`, `.Acquire`, `.Release`, `.AcquireRelease`,
+  `.Sequential`, a key of `atomic.load`, `store`, `compare_exchange`,
+  `fetch_add`, `fetch_sub` and `fence`.
+- **D78. What an order moves.** `.Release` publishes accesses of cells that
+  are not atomic, and `.Acquire` receives them. `.Relaxed` moves facts and
+  tokens of ghost state, and neither a `Stake` nor an access of a cell that
+  is not atomic.
+- **D79. `Pending(P, thread)`.** A read with no `.Acquire` receives what was
+  published as `Pending`. `fence(.Acquire)` makes every `Pending` of the
+  thread its content. `fence(.Release)` lets a `.Relaxed` write after it
+  publish.
+- **D80. The content of an atomic invariant is objective.** What depends on
+  what a thread has seen enters as `At(Q, w)`: `Q`, published by the write
+  `w`.
+- **D81. `.Sequential(cells)`** is an invariant over cells accessed with
+  `.Sequential` only, which it knows by holding the whole access of each.
+  Its ghost state is synchronized. `fence(.Sequential)` has a history with
+  `Seen(cell, w)`, assumed by an `extern`.
+- **D82. A `.Relaxed` load never passes a later store** [5]. On Arm, POWER
+  and RISC-V the compiler puts a branch on the value loaded right after the
+  load, and after the read of a `.Relaxed` read-modify-write. It is written
+  in assembly, so LLVM can neither drop it nor move a store over it. On x86
+  nothing is put.
+
+### What LLVM is told
+
+- **D83. Nothing of aliasing is read off a signature** [5]. A right follows
+  the token; LLVM's `noalias` follows where a pointer came from.
+- **D84. The compiler works `noalias` out from the body** [5]. A parameter
+  `p` is `noalias` when the function holds an access of its cell from entry
+  to exit, every use of that access in the body is at an address made from
+  `p`, every callee that takes it takes it at such an address in a parameter
+  that is `noalias` itself, and the access is never stored, sent or given to
+  a call through a function value. With a part below 1 it is `noalias
+  readonly`. A parameter whose cell it never frees, itself or through what
+  it calls, is `dereferenceable`. `nonnull` is written on every `Ref`.
+- **D85. Each of these is only as true as the checker**, so
+  `--no-attributes` drops them, and every program is built and run both
+  ways.
+
+### What the checkers trust of memory
+
+`lang.md` 0 lists it in the place of "the rule for a record in a cell".
+Five forms are built into both checkers. Everything else is an `extern`.
+
+- **The cell of a local.** A binder that gives an address, an access of part
+  1 and a frame mark. The frame mark is used once, by the end of the cell,
+  inside the binder's body, and nowhere else. The end takes the access at
+  part 1 with a content that may die.
+- **The address of a field.** `Ref` of a record to `Ref` of the field.
+- **Cutting a record's access by field, and mending it** (D20).
+- **The two sorts of 3.1**, with their certificates (D24).
+- **`Valid` and `depth`**, judgments on a type, as `NoSize` is.
+
+```
+pub extern Ref:    function (T: Type) -> * Type;
+pub extern Part:   0 Type;
+pub extern Access: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1) -> tracked Type;
+pub extern Alloc:  function (T: Type, at: Ref(T), by: Region = heap) -> tracked Type;
+pub extern Frozen: function (T: Type, at: Ref(T), content: Content(T)) -> 0 Type;
+pub extern Heap:   tracked Type;
+
+read    (T: * Type, at, content, part, full: Full(content), access: Access(at, content, part))
+        -> (got: T, same: Eq(.Init(got), content), access)
+take    (T: 1 Type, at, content, full, access: Access(at, content))
+        -> (got: T, same: Eq(.Init(got), content), access: Access(at, .Uninit))
+write   (T: 1 Type, at, access: Access(at, .Uninit), value: T) -> (access: Access(at, value))
+set     (T: * Type, at, content, access: Access(at, content), value: T) -> (access: Access(at, value))
+read_at, take_at, write_at, set_at     the same at an index `i: u64`, with `inside: Lt(nat(i), n)`
+                                       and `update(cells, nat(i), ..)` in the access given back
+index   (T, n, at: Ref(Array(T, n)), i: u64, within: Le(nat(i), n)) -> (cell: Ref(T), same: Eq(cell, at_cell(at, nat(i))))
+slice   (T, n, at, from: u64, count: u64, fits) -> (piece: Ref(Array(T, nat(count))), same: Eq(piece, at_offset(at, nat(from), nat(count))))
+eq_ref, address, with_address, expose, from_exposed                                    D43 to D46
+
+tracked, the checker's moves:  forget, forget_at, spread, gather, split_part, join_part, cut, mend, single, whole,
+                               as_bytes, as_value, freeze, thaw, leak
+tracked, the five facts:       bounded, apart, agree, below_frozen, placed
+
+alloc        (T: 1 Type, state: Heap) -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Alloc(at))))
+alloc_array  (T: 1 Type, state: Heap, count: u64) -> (state, made: Option((at, access: Access(at, [.Uninit; nat(count)]), alloc)))
+resize_array (T, n, state, at, cells, count, spare, access: Access(at, cells), alloc: Alloc(at))
+             -> (state, made: Result((to, access, alloc), (access: Access(at, cells), alloc: Alloc(at))))
+free         (T: 1 Type, state: Heap, at: Ref(T), access: Access(at, .Uninit), alloc: Alloc(at)) -> (state)
+free_array   (T, n, state, at, access: Access(at, [.Uninit; n]), alloc: Alloc(at)) -> (state)
+free_libc    (T, at, access: Access(at, .Uninit), alloc: Alloc(at, by = libc))
+move_array   (T, n, count, same, cells, source, target, from: Access(source, cells), to: Access(target, [.Uninit; n]))
+             -> (from: Access(source, [.Uninit; n]), to: Access(target, cells))
+
+pub extern Host: tracked Type;
+puts       (host: Host, text: Ref(Str), bytes, part, read: Access(text, bytes, part)) -> (host, read)
+exit       (host: Host, status: u64) -> (host)
+open_heap  tracked (host: Host) -> (host, heap: Heap)
+close_heap tracked (host: Host, heap: Heap) -> (host)
+```
+
+`Full(content)` is a `0 type` of the prelude with one constructor,
+`.Full(value): Self(.Init(value))`. It is a goal form: the steps of the
+contents of 3.1 decide it. `at_cell` and `at_offset` are erased functions
+that name an address inside an array. `Allocator(id)` keeps its five
+operations, with `State: tracked Type` and these types. The externs of
+threads, invariants, ghost state, prophecies, atomics, bytes and devices
+have the signatures of the proposal, with `tracked` for its `1 ghost`, `0`
+for its `* ghost` and the changes of D61 to D82; step 1 writes each.
+
+### Errors
+
+- Retired: LUS4007, LUS4009, LUS4010, LUS4011, LUS4012, LUS4013, LUS4015,
+  LUS4016, LUS4017, LUS9004. Their rows stay, marked retired.
+- New:
+
+  | Code | Error |
+  |---|---|
+  | LUS2037 | a parameter and a field of a type share a name |
+  | LUS3005 | `Valid` fails |
+  | LUS3006 | the depth of a type is not below a level |
+  | LUS4018 | there is no access here |
+  | LUS4019 | an access is not whole |
+  | LUS4020 | several tokens answer a request |
+  | LUS4021 | a call that takes or gives a value used once stands where nothing is counted |
+  | LUS4022 | a value that holds tokens is opened outside its module |
+  | LUS4023 | tokens differ where paths meet |
+  | LUS4024 | more than one instruction while an atomic invariant is open |
+  | LUS4025 | a mask or an open invariant is stored |
+  | LUS6009 | a declared type in the program that the backend does not know |
+
+- Changed text: LUS2018 (`tracked`), LUS2019 (`tracked Type`), LUS2035,
+  LUS4005, LUS4006, LUS4008 (two addresses), LUS6005, LUS9006 (the search).
+
+### Where the documents disagree, settled
+
+Step 0 writes each of these.
+
+- `self` in a lambda is the innermost enclosing `function` or `loop`, as
+  2.14 says. 2.5 is fixed.
+- A pattern takes its form from the class of the constructor's type, as 2.3
+  and 2.4 say and as `lus_elab/src/roles.rs` does. 2.6 is fixed.
+- The constructors of `Option(T)` are runtime callees; the former `Option`
+  is an erased callee. 2.3 is fixed.
+- A function type carries marks on its binders, and two function types are
+  compared with them. 2.5 is fixed.
+- A local record may be invalid in the middle of a change. `rationale.md`
+  2.10 is fixed.
+- The arithmetic of 3.1 has no limit in the language; the compiler has a
+  budget of work, and past it the hole is LUS9003. `rationale.md` 3.1 is
+  fixed.
+- `1` before a type of a class not known is accepted and checked at each
+  instance. 1.2 says so.
+- `lang.md` gains the integers `rationale.md` 2.12 describes (D47 to D50).
+- The entries on writes in a loop, on how a writer is passed, on a twin and
+  a `Place` in section 5 and on a lend of class `1` go with the text they
+  spoke of.
+
+## Plan of action
+
+### How the work is done
+
+- **Add, switch, delete.** The new forms are added beside the old ones in
+  every crate. The library and the fixtures switch in one step. The old
+  forms are deleted after it. So the workspace builds at every commit.
+- **The gate of every step.** `cargo fmt --all --check` and `cargo clippy
+  --workspace --all-targets -- -D warnings` pass. `cargo test --workspace`
+  fails only the six tests named in "Where it stands", until step 7 deletes
+  them.
+- **Four lanes.** The checker lane works on `lus_syntax`, `lus_elab`,
+  `lus_core` and `lus_decide`. The kernel lane works on `lus_kernel` from
+  `lang.md` and from the data definitions of `lus_core`, and reads no pass
+  of `lus_core`. The backend lane works on `lus_backend` and `lus_cli`. The
+  model lane proves the externs (step 16) and starts with step 1.
+- **The new library is tested before it replaces the old one.** It lives in
+  `docs/scratchpad/classes/lib/std` and `lib/examples` from step 1. The
+  compiler knows a library name by its module path, so a test gives
+  `--root std=docs/scratchpad/classes/lib/std` and the new names are set.
+  The rules of the old model are keyed on `Ptr` and `Place`, which the new
+  library does not define, so they do not fire.
+- **What waits for the switch.** Four rules would refuse the old library,
+  so they are written in step 2 and turned on in step 6: a `1` or `tracked`
+  binder in a `0 function` is LUS2018, and until then a `0 function` moves
+  its tokens as today; LUS6009; in D8, the binder of class `1`, the local
+  with an address and the call through a function value not known, so that
+  until then an action is what has a `tracked` binder or result or calls
+  one; `main` of the new type only. Both checkers turn them on together.
+- **Two words mean two things until step 7.** `Ref` is the library name
+  where `(`, `:`, `,`, `)` or `=` follows it or a dot precedes it, and the
+  old word elsewhere. `Const T` and `const T` are both read. The codes that
+  go keep their rows and their constants until the code that raises them is
+  deleted.
+- **An axiom is used after it is proved.** A step that adds an `extern` of
+  memory or of concurrency waits for its lemma in the model. A lemma that
+  fails changes the `extern`, in `lang.md` first.
+- **A step is not done by its code.** It is done by the tests listed under
+  it. A test that waits is written in the step and listed here, never
+  ignored in silence.
+
+### How it is run
+
+- **Who does what.** One session runs the plan: it starts the agents, runs
+  the gate itself, reads every diff, merges, and keeps "Where it stands"
+  and `findings.md` true. `opus` agents write: documents, library, code,
+  proofs. `sonnet` agents check what is mechanical: that each D has its
+  rule, a count, a `grep`. No agent starts another.
+- **One agent, one part of a step.** What an agent is asked is written when
+  it starts, from the tree as it is then and from what the agent before it
+  reported. Nothing is written ahead. It always says what to read first,
+  the D entries and the sections of `lang.md` the work implements, the
+  gate, the findings to take, and what to report: what changed, what
+  failed, what was left, what was found. Two things hold for every agent:
+  the kernel lane reads no pass of `lus_core`, and the code and the commits
+  never mention the plan.
+- **Each writer has a worktree of its own**, on a branch off the round's
+  branch, `classes`. It commits there, in Conventional Commits. The session
+  merges a lane when its gate passes on the merged tree. Nothing is pushed.
+- **At most four writers at once**: the checker, the kernel, the backend
+  and the model. Step 6 has six, one for the library and one for each
+  folder of fixtures.
+- **The next agent on a subject is its reviewer.** It reads what the one
+  before it left before it writes, which it needs to do anyway, and says
+  what it found wrong. There is no review as a run of its own. The other
+  checks are the gate, the tests of the step, the kernel, which is written
+  apart, and the model, which states a lemma for each `extern` and so reads
+  every signature. A reader with no other task is used only for what is
+  mechanical: the check at the end of step 0, and a count or a `grep` where
+  a "done when" asks for one.
+- **A finding is not fixed where it is found.** The agent that finds it
+  fixes it only when it is small and in what the agent is changing anyway,
+  or when what it is about to write would stand on the mistake. Otherwise
+  it reports it, and the session lists it in `findings.md` under its file.
+  The next agent that works on that file takes its findings with it. A
+  finding that no later work would take is fixed at the end of its step,
+  with the others of that step, by one agent. The list is empty when the
+  round closes.
+- **The gate is run by the session**, never taken from a report.
+- **Work that does not finish is cut in two**, not asked again. A test
+  that cannot pass yet is listed in "Where it stands" with what it waits
+  for.
+- **The owner reads twice before any code**: `lang.md` after step 0, and
+  the library after step 1. The session goes on to step 1 and to the model
+  while `lang.md` is read, and waits for both readings before step 2: code
+  written on a rule that changes is written twice. After that the session
+  reports at the end of each step, and stops only where an entry the owner
+  decided has to change.
+
+| Step | In order | At once |
+|---|---|---|
+| 0 | one writer after the other, each reading first what the one before wrote: sections 0 to 2.9; 2.10 to 3; 4 to 8 with the codes; each with the same sections of `rationale.md`; then the mechanical check | 1 |
+| 1 | `prelude`, `machine`, `memory`, `effects`, `ord`; then `vec`, and `chain` with the examples; the files of a later step before that step | 1, then 2 |
+| 2 | the core; then the elaborator with the syntax, the kernel, the backend | 1, then 3 |
+| 3 | the forms of the core and the second sort of 3.1; then the kernel, the backend | 2, then 2 |
+| 4 | the twelve parts, one agent each, on one lane; parts 2, 11 and 12 on a second | 2 |
+| 5 | the kernel on the library | 1 |
+| 6 | the library; the fixtures by folder | 6 |
+| 7 | the elaborator, the kernel, the backend stop using the old forms; then the core deletes them | 3, then 1 |
+| 8 to 15, 17 | the core part; then the kernel, the backend, the library | 1, then up to 3 |
+| 16 | one lane from step 0 on: the toolchain, then memory, invariants, orders | 1 |
+| 18 | the corpus; `compiler.md` | 2 |
+
+About 70 runs of an agent, and one of fixes where a step ends with
+findings nobody took. The order above is what is expected. The session
+changes it where the work shows a better one, and says so in its report.
+
+Rocq and Iris are not on this machine, and neither is `opam`. The first
+run of the model lane installs them, in a switch of `opam` named
+`luminus-model`, and runs beside step 0.
+
+### Step 0. The documents
+
+`lang.md` and `rationale.md` in place, from D1 to D85 and the settled
+disagreements. The reasons and what was rejected come from `reasons.md` and
+from `proposal.md`, and from nowhere else: no rejected idea is made up.
+`lus_diag/src/codes.rs` in the same commit as section 8, since its test
+reads the table: the twelve new codes get a constant and a row with the
+same title. The ten that go keep their rows and their titles until step 7,
+since a retired code has no constant and the code that raises them is still
+there.
+
+- Rewritten whole: 2.10, 4.6 (now "Tokens"), 4.2, the error table.
+- New: 4.8 "Invariants", 4.9 "Ghost state", 4.10 "Atomics", 3.5 "`Valid`",
+  3.6 "Depth".
+- Changed: 0, 1.1 to 1.3, 2.1 (grammar, words, messages), 2.2 (the cell of
+  static memory), 2.3, 2.4, 2.5, 2.6 (the lent scrutinee goes), 2.7, 2.11
+  (the integers), 2.12 (the operators), 2.13, 2.14, 2.15, 3.1 (the second
+  sort, `Int`, the goal form `Full`), 3.3, 3.4, 4.1, 4.3, 4.4, 4.7, 5, 6, 7.
+- Leaves `lang.md`: `Ref e`, `Mut e -> U`, `ref`, `mut` as lends, `Ptr`,
+  `Whole`, `split`, `join`, `whole`, `Place`, the region `static`, `ref
+  const`, `match ref`, `match mut`, the rule of "alive", the trait
+  `Runtime`.
+- Done when: `cargo test -p lus_diag` passes; no section of `lang.md` but
+  the rows of section 8 that wait mentions a word of the list above; each D
+  has its rule and its entry in `rationale.md` with what was rejected.
+
+### Step 1. The library in the new language
+
+`lib/std/{prelude,machine,memory,effects,ord,vec,chain}.lus` and
+`lib/examples/{hello,binary_search}.lus`, written by hand from the old
+files and the signatures above. Then the files of the later steps, each
+before its step: `threads`, `atomic`, `invariant`, `ghost`, `prophecy`,
+`trade`, `bytes`, `device`, `dlist`, `mutex`, `arc`.
+
+- `prelude.lus` gains `Full` and loses `Place`. `memory.lus` has `Part` and
+  the externs above.
+- `vec.lus` takes `vector: Ref(Vec(T = T))`, `held: 0 Vec(T = T)` and an
+  access; a write is field by field and the whole is mended at the end;
+  `grow` moves its items between two ranges; `lend` gives a `Trade`.
+- `chain.lus`: `Holds` is a `tracked type` that holds the access and the
+  `Alloc` of each node.
+- No compiler reads these files yet. Their readers are the agents that
+  come next: `vec` and `chain` are written by agents that read `memory.lus`
+  first, the model states a lemma for each `extern`, and step 4 elaborates
+  every file. What each finds wrong goes to `findings.md`. Where a file
+  cannot be written as `lang.md` says, `lang.md` is what is looked at
+  first, and the owner is told.
+- Done when: every file is written; the table of every `extern` that runs,
+  with its binders in the program in order, is in `lib/externs.md`. The
+  backend's rows are made from it.
+
+### Step 2. The fourth class
+
+No memory yet. Additive: the old three keep working.
+
+- `lus_syntax`: the word `tracked`, `Mark::Tracked`, in `token.rs`,
+  `ast.rs`, `parser/expr.rs` (`prefix_here`, `a_mark_goes_before`,
+  `starts_an_expression`), `print.rs`. After `->`, a parenthesized list is
+  a tuple type whose entries may be bare names (D13).
+- `lus_core`: `Class` with four values and the join of D2 (`ids.rs`,
+  `class.rs`); `SortClass::Tracked`, `Written::Tracked`, `PiClass::Tracked`
+  (`term.rs`); the table of D6 and the three positions of D9 (`check/
+  count.rs`, `check/usage.rs`); the three kinds of D7 (`check/erased.rs`,
+  `CheckInfo.erased` with three states); a new pass and table for D8
+  (`check/action.rs`), beside the table of what may not end; a `Let` whose
+  value is a call that is no term has no definition in `eval.rs`, `conv.rs`
+  and `check/typing.rs`, and a call is a term by the test of D8 on its
+  callee and its arguments where it is evaluated; `lus_decide/src/proof.rs`
+  takes no congruence under a call that is no term; the test builder
+  (`testing.rs`).
+- `lus_elab`: marks and sorts (`expr.rs`, `function.rs`, `inductive.rs`,
+  `top.rs`), roles (`roles.rs`: a `tracked` binder is left out), D7, D11,
+  D12, D13 and D14, LUS4021.
+- `lus_kernel`, apart: `class.rs`, `marks.rs`, `typing.rs` (a third
+  position), `size.rs`, the action table checked as the table of what may
+  not end is, `eval.rs` and `conv.rs` for D8, `lib.rs`.
+- `lus_backend`: `lower/erase.rs`: a `tracked` value has no presence and a
+  tracked function no body.
+- Tests: `lus_core/tests/{class,usage,count,erased}.rs` gain the fourth
+  row; new `lus_core/tests/action.rs`; `lus_kernel/tests/marks.rs` and
+  `refuse/marks.rs` gain it; new `lus_elab/tests/elab_tracked.rs` over a
+  test library that declares one `tracked Type`, one `tracked function`,
+  one `tracked type` and one `0 type` held `tracked`.
+- Done when: those tests pass. "A token used twice", "a token dropped", "a
+  token binder in a `0 function`", "`tracked u64`" and "a call of an action
+  in a type" are refused with LUS4001, LUS4001, LUS2018, LUS2018 and
+  LUS4021, the first two by the kernel too. `twice(succ, 1)` is `3` in a
+  type, and `twice(f, 1)` with `f` a parameter is bound and does not reduce.
+
+### Step 3. Memory in the core, the kernel and the backend
+
+Additive. Tested on core terms built by hand, with no elaborator.
+
+- `lus_core`: `Builtins` gains `ref_type`, `access`, `alloc`, `frozen`,
+  `part` and its functions and orders, `full` (`signature.rs`). `Term` gains
+  the cell of a local, the address of a field, the cut and the mend of a
+  record, and the three readings of a string literal (`term.rs`, `store.rs`,
+  `eval.rs`, `conv.rs`, `quote.rs`, `zonk.rs`, `print.rs`).
+  `check/typing.rs` types them. `check/nosize.rs` has `Ref` in its table.
+  The hole of a `Full` goal is decided by `lus_decide/src/cells.rs`, which
+  does not change.
+- The second sort of 3.1 (D24): `lus_core/src/arith/{translate, problem,
+  certificate}.rs` take a sort for each unknown, strict facts and no
+  rounding on a rational; `lus_decide/src/omega.rs` eliminates a rational
+  unknown exactly; `model.rs` gives rational counterexamples. The kernel's
+  `arith.rs` numbers facts the same way.
+- `lus_kernel`, apart: the same forms in `typing.rs`, `eval.rs`,
+  `value.rs`, `conv.rs`, `marks.rs`; `Ref` in `size.rs`.
+- `lus_backend`: the cell of a local is a slot (`lower/body/memory.rs`,
+  `needs_cell` keyed on the new form); the address of a field is
+  `FieldAddr`; `lower/leaves.rs` and `lower/facts.rs` key `nonnull` on
+  `Ref`; `lower/externs.rs` gains the rows of `lib/externs.md`, taken when
+  `Builtins.ref_type` is set; `rir/verify.rs` lets the address of a slot
+  reach a `return`, a store and a `tailcall`.
+- Tests: new `lus_core/tests/tokens.rs`; `lus_core/tests/{translate,
+  arith}.rs` and `lus_decide/tests/omega.rs` gain 5,000 small problems over
+  parts against a slow answer, as the integers have; new `lus_kernel/tests/
+  refuse/tokens.rs` over the block builder salvaged from `refuse/lends.rs`;
+  new `lus_backend/tests/body_tokens.rs`; a `tests/rir` program that returns
+  the address of a slot and passes one through a tail call.
+- The kernel refuses: a read with an access already written; a write with a
+  part below 1; the end of a cell with a part below 1; a frame mark used
+  anywhere but the end; a mend with a field at another part; a cut of a
+  content that is no constructor; a certificate that rounds a rational.
+- Done when: those tests pass on both checkers and the `rir` program builds
+  and runs at `-O0` and `-O2`.
+
+### Step 4. The elaborator
+
+Each part has its tests in `lus_elab/tests/elab_tokens_*.rs`, over `lib/`.
+Before the first part, `lus_syntax` reads the new words: the step `.ref`,
+`const` before a type, a fraction where a `Part` is expected, and `Ref` as
+a name by the rule above. The one fixture that writes `Ref (`,
+`tests/syntax/ok/lend_and_const_prefixes.lus`, is changed in that commit.
+
+1. **The token set** (`ctx.rs`): a token is a local with no name and a mark
+   of where it came from; the set is in `Scope`, `Checkpoint` and
+   `HoleSite`. It replaces `twin_of`, `stated`, `lent`.
+2. **Deciding where the statement stands** (`holes.rs`, `ctx.rs`): a goal of
+   3.1 or 3.2 is decided at a point of the body, with the hypotheses in
+   scope there, and answers a proof, a counterexample, or "waits for this
+   unknown". A hypothesis that mentions an unknown is set aside. The holes
+   of the program are still decided at the end.
+3. **The search at a call** (`call.rs`, in the place of `fill_twins`): D27
+   to D29; LUS4018, LUS4020, LUS4008.
+4. **Paths** (`places.rs`, `path.rs`, `expr.rs`): `.ref`, `.deref`, reads
+   and writes as calls of `read`, `take`, `write`, `set` and their `_at`
+   forms; D19; D17 with the cell bound at the binding and ended before the
+   last expression of its block.
+5. **Records** (`places.rs`, new `tokens.rs`): D20 and D31. The first cut
+   of a content that is a variable takes the variable apart in an erased
+   pattern binding. LUS4022.
+6. **Parts** (`tokens.rs`): D25; the `Frozen` of D33 by `thaw` before and
+   `freeze` after; the string literal.
+7. **Ranges and cells of an array** (`tokens.rs`): D21 and D30 with `cut`,
+   `mend`, `single`, `whole`, `spread`, `gather`.
+8. **The five facts** (`tokens.rs`): D26, each stated once for each pair of
+   addresses.
+9. **`match` and `else`** (`block.rs`, `matching.rs`): every token in scope
+   at the start leaves each branch in its tuple; D34. `TupleFrame`,
+   `branch_tuple` and `agreed` are kept and keyed on tokens. D32 is a
+   `match` on the scrutinee that the checker writes around the request.
+10. **`loop`** (`loops.rs`): every token in scope at the entry is a hidden
+    state given unchanged; D35; `found_at_entry` finds a `tracked` state.
+11. **Some-types** (`call.rs`, `expr.rs`, `path.rs`, `matching.rs`,
+    `tuple.rs`): D36 to D38, LUS2037.
+12. **`const T`, `Host`** (`function.rs`, `expr.rs`, `constant.rs`,
+    `lus_backend/src/lower/instance.rs`, `lus_cli/src/lowering.rs`).
+
+- The programs that have to pass: swap two locals through their addresses;
+  fill a local array through its address and read it by name; `alloc`,
+  write, read, `free`; a record in a heap cell written field by field from
+  `.Uninit`; two readers of one address in one call; a function that keeps
+  `1/2` of an access while the caller reads with the rest; a literal to
+  `puts`; a loop that reads through a captured access; a loop that writes
+  with a state; branches that each write a cell, read after; two halves of
+  an array given to two calls and mended; `buf[i].ref` given to a function
+  that writes one cell; an access found through a fact `Eq(element,
+  held.buf[index].ref)`; `longest`, whose result is an address by `match`;
+  a function that returns the address of its local; a tracked function that
+  takes an erased value apart; a `tracked List` of tokens; `Ref(Vec(T =
+  u64))`, `held.items` and a `Vec` of `Vec`.
+- The programs that have to fail: use after `free` and double `free`
+  (LUS4018); an `Alloc` left at `}` (LUS4001); a write with a half, the same
+  address twice at part 1, the access of a local in a result (LUS4019); two
+  indices neither equal nor apart (LUS4008, with the two numbers); two
+  `Heap` in scope (LUS4020); an action in a `0` binding (LUS4021); a field
+  of a `Vec` asked outside `vec.lus` (LUS4022); branches that leave
+  different tokens, a loop that changes a captured token (LUS4023); a `Vec`
+  mended with a fact that fails (LUS3002, naming the field); a read of
+  `.Uninit` (LUS4005).
+- Done when: each program above is a test that passes, and `lus check
+  --root std=docs/scratchpad/classes/lib/std --root
+  examples=docs/scratchpad/classes/lib/examples` reports nothing but
+  LUS7001, in under a second in release.
+
+### Step 5. The kernel on the library
+
+- The kernel accepts every definition of `lib/`. A refusal is fixed in the
+  lane that is wrong, from `lang.md`.
+- `lus_kernel/tests/mutants.rs` drops the four twin mutations and gains:
+  an old token used again, a `tracked` binder made `0`, a `tracked` binder
+  made `*`, a part swapped, a fact of D26 taken from a token already used.
+  `tests/agree.rs` gains cases for `tracked` and for D8.
+- Done when: the check of step 4 reports nothing, and every new mutant is
+  refused.
+
+### Step 6. The switch
+
+One commit series, in this order.
+
+1. `lib/std` and `lib/examples` replace `std/` and `examples/`.
+2. The fixtures: `tests/build` (32, all take `host: Host`), `tests/check`
+   (16), `tests/elab` (4), `tests/holes` (8), `tests/syntax` (26),
+   `tests/parity` (1). A fixture of a retired error is deleted; the programs
+   of step 4 become fixtures of `tests/check` and `tests/build`.
+3. The inline sources of `lus_cli/tests/{check,cli}.rs`,
+   `lus_backend/tests/{instance,differential}.rs` and `lus_elab/tests`.
+4. `LUS_BLESS=1 cargo test` for the snapshots of `tests/corpus`,
+   `tests/elab/dump`, `tests/elab/ladder` and `tests/build/*.rir`, each read
+   after it is made.
+5. The `LATER` lists of `lus_cli/tests` emptied of what waited for lends.
+6. The four rules that waited are turned on, in both checkers, with a
+   failing fixture for each.
+
+- Done when: `lus check` on `std` and `examples` reports nothing; every
+  case of `tests/build` builds and prints its `.expected`, with and without
+  attributes.
+
+### Step 7. The deletion
+
+- `lus_syntax`: the tokens `Ref`, `Mut`, `Const`; `Expr::{Ref, Mut,
+  RefType, MutType, ConstType}`; `Prefix::{Ref, Mut}`; `lend_type`.
+- `lus_elab`: `lends.rs`, `lent_pattern.rs`, `writers.rs`, `cells.rs`
+  (`fits` moves to `block.rs`), `twins.rs` (its prelude helpers and the
+  local half of `Rebind` move to `tokens.rs`), the old half of `places.rs`;
+  `tests/elab_cells.rs`, `elab_lends_types.rs`, `elab_places.rs`,
+  `elab_memory.rs`.
+- `lus_core`: `Term::{Place, Ref, Mut, Lend, Read, Write, Val}`, `Place`,
+  `PlaceValue`, `MemoryHead`, the twin map of `Env`, `PiClass::Runs`,
+  `Limit::AtMostOne`, `check/lends.rs`, `check/contents.rs`, the memory part
+  of `check/typing.rs`, `Builtins.{ptr, place, static_region, stack}`;
+  `tests/{lends, contents, memory}.rs`.
+- `lus_kernel`: `lends.rs`, `contents.rs`, `cells.rs` (its array and list
+  rules move to `typing.rs`); `tests/{lends, cells, contents}.rs` and
+  `tests/refuse/{lends, cells, contents}.rs`.
+- `lus_backend`: the `Lent` and `Ptr` arms, the folding of identities in
+  `lower/types.rs`, `LeafFact::{Owned, Lent}`, the rows `split`, `join`,
+  `whole`.
+- `lus_diag/src/codes.rs` and section 8 of `lang.md`: the codes that go,
+  retired in one commit. The rule that reads `Ref` two ways goes, and
+  `Const T` is no longer read.
+- The old plan's names in `compiler/Cargo.toml`,
+  `lus_cli/tests/robustness.rs`, `lus_backend/src/llvm/facts.rs`,
+  `lus_backend/src/rir/parse.rs`.
+- Done when: none of `twin`, `PlaceId`, `LendKind`, `KwRefType`,
+  `KwMutType`, `KwConstType` and `builtins.ptr` is found by `grep -rn` under
+  `compiler/crates`, and `compiler/check.sh` passes with no failure.
+
+### Step 8. The backend
+
+What was owed before this plan, in the new language.
+
+- A parameter named in the result is given back in place: in registers up
+  to two words, through its address above (`lang.md` 5).
+- The programs the build refuses, under `tests/build/fail` (LUS6005,
+  LUS6008, LUS6009).
+- The `pub` definitions of the root module as C symbols, a re-export as an
+  alias; a `Ref(T)` in a C prototype is `T *`.
+- `const` over a key computed at the instance.
+- The emitter of constant data for every value form (D42).
+- Done when: `lus_cli/tests/build.rs` has no `LATER` entry and the
+  differential test runs with no ignore.
+
+### Step 9. Numbers and addresses
+
+- D43 to D46: five externs in `memory.lus`, five rows in
+  `lower/externs.rs`, the row of `==` in the operators (`lus_elab/src/
+  operator.rs`). `address` is `ptrtoaddr` or `ptrtoint` by the version of
+  LLVM the driver finds. The fact `placed` of D26 is stated from here on.
+- Tests: a pointer with a tag in its low bit, read back through
+  `with_address`; an address through `expose` and `from_exposed`; `from_
+  exposed` with no `Exposed` refused.
+- Done when: those build and run both ways.
+
+### Step 10. Integers
+
+- `machine.lus`: the eight types, the externs generic in two keys, the
+  conversions, the `Ord` instances. `prelude.lus`: `Int`, `int`, `pow2`.
+- `lus_core/src/arith`: `Int` unknowns with no "at least zero"; `pow2(w)`
+  closed. `lus_elab/src/operator.rs`: the operators by the type of their
+  operands; `lus_syntax`: `*`, `%`, `&`, `|`, `^`, `<<`, `>>`.
+- `lus_backend`: `Ty` for each width, the rows per width, the C ABI of each.
+- Done when: `tests/build` has a program for each width and each operator,
+  and the `files` program with `fopen` and `fclose`, which needs `i32`,
+  builds and runs.
+
+### Step 11. Bytes, unions, casts
+
+- `bytes.lus`: D51 to D55. `Valid` and `size` as judgments in both checkers,
+  beside `NoSize`.
+- `lus_backend`: `copy_bytes` is `memcpy`; `freeze_bytes` is `load`,
+  `freeze`, `store`; a read of an integer over the bytes of an address is a
+  plain load.
+- Tests: a `u64` read as eight `u8` and back; a record with padding copied
+  by `copy_bytes`; a union of a `u64` and two `u32`; `from_bytes` of a `Ref`
+  from numbers refused (LUS3005); an `Unaligned(u32)` in a packed record.
+- Done when: those pass on both checkers and run both ways.
+
+### Step 12. Static memory, hardware and the checker's memory
+
+- D57, D59 and D60. `lus_elab/src/top.rs` knows `memory.static` and puts
+  the tokens in the scope of `main`; `lus_backend` emits a data symbol, and
+  volatile loads and stores for `device`.
+- The checker's memory, which `lang.md` 2.15 states and the compiler
+  refuses today: the strict evaluator runs the externs of `memory.lus` on
+  cells of its own, with the layouts of the target, and counts tokens as any
+  code does. With it, a function with a `const` result and a constant that
+  changes. A table built by `const` code that uses a `Vec` is the test.
+- Tests: a counter in a static cell; a table read through its `Frozen` from
+  two functions; a write to a `Device` and a read with no fact; a static
+  cell written outside `main` with no access (LUS4018); `memory.static` in
+  a body refused.
+- Done when: those build and run both ways.
+
+### Step 13. What LLVM is told
+
+- D84 as a pass over the core, `lus_core/src/check/alias.rs`, whose table
+  the backend reads; `lower/facts.rs` writes `noalias`, `readonly` and
+  `dereferenceable` from it.
+- Tests: the program that reads through `p`, writes the same cell through
+  an address held in a record, and reads `p` again, which has to read the
+  new value both ways; the differential generator makes programs that copy
+  an address into a record and call through it.
+- Done when: no program differs with and without attributes, and the hot
+  loop of `binary_search.lus` is measured again.
+
+### Step 14. Threads
+
+- `threads.lus`: D61 to D63. `spawn` and `join` in the backend's table,
+  lowered per state and result.
+- Tests: the two halves of an array counted by two threads and mended; a
+  thread not joined (LUS4001); a write to the array before the `join`
+  (LUS4019).
+- Done when: those build and run both ways.
+
+### Step 15. Invariants, ghost state, prophecies
+
+All atomics are `.Sequential` in this step.
+
+- `invariant.lus`, `ghost.lus`, `prophecy.lus`, `trade.lus`, `atomic.lus`:
+  D64 to D77. `depth` as a judgment in both checkers. D66 and D69 as rules
+  of both checkers, keyed on the names of `invariant.lus`.
+- `lus_backend`: the atomic instructions in the runtime IR, its verifier,
+  its interpreter and the emitter.
+- `mutex.lus`, `dlist.lus`, and `lend` of `vec.lus` with its `Trade`.
+- Tests: the mutex of the proposal, with two threads that add to one
+  counter; two atomic instructions under one open invariant (LUS4024); a
+  `Mask` in a field (LUS4025); an invariant that holds one of its own level
+  (LUS3006); a prophecy resolved twice (LUS4001); `dlist` with push and pop
+  at both ends.
+- Done when: those pass on both checkers and run both ways.
+
+### Step 16. The model
+
+In Rocq, over Iris, in `model/`. Its toolchain is installed beside step 0,
+its lemmas start with step 1, and it gates each step that adds an `extern`.
+
+- The cell, the access with its part, `Alloc`, `Frozen`, the cuts and the
+  five facts: lemmas over a heap with allocations and offsets. Gates step 3.
+- The invariants with levels and masks, the algebras, the prophecies and
+  `Trade`: lemmas over Iris's own, with the level read as the stratification
+  PulseCore proves. Gates step 15.
+- The orders: lemmas over iRC11 and Compass, with a relaxed load that never
+  passes a later store, which is what D82 makes true of the machine. Gates
+  step 17.
+- Done when: every `extern` of `memory.lus`, `invariant.lus`, `ghost.lus`,
+  `prophecy.lus` and `atomic.lus` that is no instruction of the machine has
+  a lemma of the same statement, and `model/README.md` lists the pairs.
+
+### Step 17. Memory orders
+
+- `atomic.lus` with every order: D78 to D82. `Pending`, `At`, `Seen`.
+- `lus_backend`: the orders on each atomic instruction; the branch of D82
+  as inline assembly on arm64, with the value loaded as its input and memory
+  as clobbered. POWER and RISC-V get the same when they are targets.
+- `arc.lus` as the proposal has it: `clone` with a `.Relaxed` add, `drop`
+  with a `.Release` subtract, a `.Acquire` fence and `cancel`.
+- Tests: `arc` shared by four threads; `drop` with no fence refused; a
+  `Stake` moved by a `.Relaxed` write refused; Dekker under a `.Sequential`
+  invariant; the assembly of a relaxed load on arm64 has the branch right
+  after it, at `-O2`.
+- Done when: those pass on both checkers and run both ways.
+
+### Step 18. The corpus and the close
+
+- Every ignored test and `LATER` entry gone, or reported with the rule that
+  keeps it out. The message of `[a, ..rest]` in a pattern is one of them.
+- The differential generator writes every shape in the new syntax; the
+  disagreements of the two checkers are read again; parity is measured and
+  its files blessed.
+- `compiler.md` against the code: sections 3, 4, 6 and 7 are written again,
+  and section 4 is the five forms and the token set.
+- What is owed is written where the next round finds it, and this folder is
+  deleted.
+
+### What could surprise, and what was decided
+
+| Question | Decision |
+|---|---|
+| The search needs 3.1 and 3.2 while a body is elaborated, and holes are decided at its end. | Step 4.2 decides a goal where the statement stands. A request with an unknown waits for the end of its statement. |
+| Rationals in the trusted arithmetic. | A second sort, with a certificate that never rounds it (D24, step 3). Tested against a slow answer, as the integers are. |
+| Facts read from tokens held, when hypotheses do not follow what is used. | The checker writes a call of an `extern` that takes the tokens and gives them back with the fact (D26). The kernel counts them as any call. |
+| Two calls of `alloc` with equal arguments. | D8: a binding of a call that is no term has no definition, in both checkers. |
+| A function value that hides an action. | D8: a call through a value not known is bound, and a known one is tested where it is evaluated. |
+| What a place is in the core once `Place` goes. | The five forms and the externs of `memory.lus`. Twins and the content pass go. |
+| A write that changes the type of a cell. | The cell of a some-type takes any value of it (D36). `same_layout` goes from both checkers. |
+| The address of a local that leaves its frame. | Allowed (D17). LLVM takes it through `musttail` and `ret`. The verifier of the runtime IR is changed in step 3. |
+| A null `Ref`. | `with_address` owes a number that is not zero; an `extern` that may give null declares `Option(Ref(T))`. |
+| `noalias` from a token. | Never from a signature; from the body (D84, step 13), with every program built both ways. |
+| Changes found by elaborating a `match` or a loop twice. | Not for tokens: every token in scope is threaded (steps 4.9 and 4.10). |
+| `Vec(T = u64)` against today's call rules. | A former with no positional argument written is a some-type; any other count is LUS2008, as today. |
+| A token former in a recursive type. | `Ref`, `Access`, `Alloc` and `Frozen` are positive in `T`, as `Ptr` was. |
+| The table of externs is positional. | Its rows are made from `lib/externs.md`, written in step 1. |
+| No test builds a program today. | Steps 3 and 4 test on built core and on `lib/`; step 6 turns the 32 build cases on. |
+| LLVM has no `ptrtoaddr` and no byte type here. | `address` is `ptrtoint` there (D44). Bytes move by `memcpy`, and an integer over the bytes of an address is a plain load (D52, D56). |
+| LLVM may move a store over a relaxed load, and Arm runs a load after a later store. | The branch of D82 is assembly that reads the value and clobbers memory. Tested at `-O2`. |
+| An invariant that holds itself, with no later modality. | Levels (D68, D71), proved in the model before step 15. |
+| A rule checked where an invariant is closed, in code that never closes it. | D66 is checked at every statement while it is open. |
+| An axiom that is false with the others. | No step uses an `extern` before its lemma (step 16). |
 
 ## For the owner to decide
 
-- Which allocation identity a `Ptr` field of a `type` has, as `Vec.buf`.
-  Today the elaborator makes no identity: the lend pass and the kernel read
-  one when a `Ptr` type carries it, and only hand-built terms do.
-- How a cell known full only by a fact is read (`vec.lus` 90, 115, 254,
-  `chain.lus` 100): a twin full on entry in the value shape, or "a read of
-  a cell full of `v` is `v`".
-- Which parameter a function gives back in place (`lang.md` 5).
-- Whether a local that shadows a global is LUS2032.
+Nothing is open.
 
-Where the documents disagree, found while they were shortened and left as
-written:
-
-- `lang.md` 2.5 says `self` in a lambda is the enclosing function; the
-  LUS5002 row says it is the loop; 2.14 says the innermost of the two.
-- 2.6 has a pattern follow the class of the value it takes apart; 2.3 and
-  2.4 key the form on the class of the constructor's type. They differ for
-  `x: 0 Option(u64)`.
-- 2.3 calls `Option(T)` a runtime callee and lists `Option(u64)` under the
-  erased ones.
-- A write in a loop: 2.7 and 2.14 speak of a variable from outside, 2.10 of
-  a cell from outside, which also covers a pointee and an array cell.
-- How a writer is passed: 5 says as an owned parameter that comes back, and
-  also as the address; 4.6 and `rationale.md` 5 say the address.
-- 2.5 says a function type carries no mark on its binders; 1.2 and 2.3 have
-  them.
-- 5 names a twin and a `Place`, which `lang.md` defines nowhere.
-- `rationale.md` 2.12 describes integers `lang.md` does not have: `Int`,
-  `*`, `%`, `add_wrap_u64`, `mul_u64_checked`.
-- `rationale.md` 4.6 rejects a lend of class `1`; `lang.md` 4.6 has `Mut e
-  -> U` of class `1`, which may die unused.
-- `rationale.md` 2.10 says no record has fields that disagree; `lang.md`
-  2.7 lets a local record be invalid in the middle of a change.
-- `rationale.md` 3.1 says the arithmetic search has no limit; the code has a
-  budget of work, and past it the hole is LUS9003.
-- A kernel test cites 1.2 for "`1` before a type of a class not known is
-  accepted", which 1.2 does not say.
-- The code still names the old plan in `compiler/Cargo.toml`,
-  `lus_cli/tests/robustness.rs`, `lus_backend/src/llvm/facts.rs` and
-  `lus_backend/src/rir/parse.rs`.
+Decided by the owner, and in the entries above: a local may take the name
+of a global, as `lang.md` 2.7 says; a cell of static memory is made by
+`memory.static` (D57); no variable of a thread yet (D58); the externs of
+memory and of concurrency are proved, in Rocq with Iris, in `model/` (step
+16); the checker's memory comes in (step 12), `Runtime` leaves `lang.md`,
+and `[a, ..rest]` is a message the compiler owes (step 18).
 
 ## Reported, not confirmed
 
-From the reports of earlier work. Some are fixed since. Each one that still
-reproduces becomes a test before anything else is built on it.
-
-Sound or not:
-
-- The core accepts a record given back with an emptied pointer, and a block
-  branch that empties a cell and then gives its pointer back.
-- A record that lends into itself, moved out of its heap cell.
-- The kernel misses a cell beside `ref s.p.deref` when the root is a `Ptr`
-  cell at its allocation. The core and the kernel disagree on the root.
-- A local recursive type function that names an outer cell directly.
-- The promise of a `Mut e -> U` kept where the lend ends (LUS4011).
-- A stored pointer that is not a variable is not checked.
+From the reports of earlier work. The entries on lends, twins, writers and
+`Ptr` were dropped: step 7 deletes what they speak of. Each one below that
+still reproduces becomes a test before anything else is built on it.
 
 Refused and should pass:
 
-- A lambda that writes a captured array and reads it (LUS4004, LUS2002).
 - `mut x = 1` and `mut r.item = 5` (LUS2002).
-- A result type that states a pointee (LUS9003); a stated content passed to
-  a callee (LUS2001).
-- A recursive function with writers on a fuel: no exit tuple.
 - Branches nested in a block that each fill a cell, with an empty message.
-- A ghost reader locks the whole cell. A type whose arguments grow at each
-  nesting ends at the walk's limit. A reader of `s.p.deref` is LUS4013.
+  Step 4.9 tests it with tokens.
+- A type whose arguments grow at each nesting ends at the walk's limit.
 - A fuel inferred across a cycle of forward declarations (LUS5001), and a
   call by the forward name in a function that has a label.
-- `Mut Const u64` is LUS9001 where LUS4015 is due.
-- A twin a `match` leaves does not convert with itself where the pointer is
-  given back.
-- An array with `update`s of stuck contents is not settled. Twins keyed by
-  an index are decided apart only by variable.
+- An array with `update`s of stuck contents is not settled.
 
 Smaller:
 
 - Hole goals print without module paths; pass errors print the wrong
-  module; twins print as `_`; the core printer writes `n: const u64` and
-  `p.val`.
+  module; the core printer writes `p.val`.
 - A tuple index against a tuple index is not split. A let-bound tuple is
   still defined as `(x, y)` in the kernel.
-- `abort` counts as an exit. A stack pointer in a loop state is reported by
-  both passes. A loop's own result is not checked in the kernel, and a whole
-  local array moved inside a block gets no twin.
+- `abort` counts as an exit. A loop's own result is not checked in the
+  kernel.
 - `Value` drops by recursion. `const count_down(n = 100000)` takes 1.8 s.
   No test compares the step counts of the two evaluators.
 - `lus check --root case=.` prints "lus: : not found".
 - Names from before `Content`: `cell_ty`, `full_cell`, `lus_decide::cells`.
-  `FreeArray` and `ERASED_*` in the backend. Stale dump snapshots of
-  `prelude` and `machine`.
+  `FreeArray` and `ERASED_*` in the backend.
 - The mutant "used binding at `0`" needs a new shape: mutate what the
   binding writes in the term.
 
 ## Out of this round
 
-`lang.md` states these, and the compiler refuses them in the words of the
-language.
-
-- Threads and runtimes: `Thread`, `spawn`, `join`, `Runtime`. The C ABI of
-  a generic `spawn` is not decided.
-- `Ref Const e` on anything but a string literal (LUS9004), constants that
-  change, the checker's memory, functions with a `Const` result.
-- `files`, `File`, `fopen`, `fclose`: `i32` does not exist.
-- `[a, ..rest]` as a pattern.
+Nothing that `lang.md` states.
 
 ## Under discussion
 
-Not rules yet.
+Not rules yet, and not in `lang.md`.
 
-- **Address and permission apart.** `Addr(p)` at runtime and copyable,
-  `Own(p, c)` and `Free(p, id)` ghost and linear, `Ptr` their junction.
-  Open: where the `Own`s live, number and address conversions, how the
-  content facts move.
-- **Freezing the heap.** `Ref Const` over a result that holds `Ptr`s: the
-  blocks moved into static data and the tokens consumed there (C++ P1974).
-- **Integers.** An `Int(w)` family in `machine.lus`, the externs generic in
-  the width and lowered per width, `pow2(w)` in 3.1, one `Ord` instance and
-  one `sum` for every width, the wrapping operations, `mul`, `div`, `mod`.
-  Whether a string literal may also be a `List(Char)` waits for `Char`.
-- **`rc.lus` and `pool.lus`.** The one place a reader count is written:
-  `Ptr(T, id, out = k)` with `k` counted handles out, `share` and `unshare`
-  as `0 function` externs to `succ(k)` and back, `free` asking `k = 0`, a
-  `count: u64` field tied to `k` by an `Eq`. It adds a parameter to `Ptr`.
+- **Freezing the heap.** A constant that holds addresses: the blocks moved
+  into static data and the tokens consumed there (C++ P1974).
+- **`rc.lus` and `pool.lus`.** A count of handles tied to the parts given
+  out, and an allocator whose state is the access of its block.
 - **Lazy iterators.** An `Iterator(I)` record whose `next` carries the
   termination evidence, and `map`, `filter`, `count` as functions over it.
-  A cursor holds a reader, `view: Ref Array(T, n)`, with an index and its
-  bound; `next` gives the item and the cursor back; the reader dies when
-  the cursor is taken apart.
-- **A runtime library.** `Event`, `Step(S, T)`, the `threads` instance, and
-  I/O operations that move a buffer's permission into the operation and
-  give it back with the completion. Readers of one buffer, one per thread,
-  kept in an `Array` of handles: the buffer is read-only until `join_all`
-  consumes it. Whether the checker's memory gives its `Heap` through a
-  `Host` it owns.
+  A cursor holds a part of the access of what it walks, with an index and
+  its bound; the part comes back when the cursor is taken apart.
+- **A runtime library.** The trait `Runtime`, which leaves `lang.md` 4.2 in
+  step 0 since `Event` and `Step(S, T)` are not decided; the `threads`
+  instance; I/O operations that take a buffer's access into the operation
+  and give it back with the completion.
 - **Types from data.** `Record(tele)` and `Inductive(ctors)` behind the
   tuple type and `type { }`, a `Tele` in the prelude, `field(r, name)` with
   a closed name, no `match` on `Type`.
-- **A typed `print`.** `fmt: Const List(Char)` and the fields as keys, the
-  `Display` instances passed in a record. Needs the two above.
+- **A typed `print`.** `fmt: const List(Char)` and the fields as keys, the
+  `Display` instances passed in a record. Needs the one above, and `Char`.
 - **An instance by value as an expansion**: whether a definition compiled
   per key is inlined at the call. For `lang.md` 5.
 - **The closure of 3.2 and definitions.** Two calls convertible only after
   unfolding are two leaves. Whether to unfold once, and at what cost.
 - **`pop` for `Vec`**, and a lint for `*` on a field that holds a resource.
+- **A variable of a thread.** `memory.thread_static` gives a `const
+  ThreadCell(T)`, and `memory.here(cell)` the address of this thread's own,
+  with the `Mask` of the thread as its evidence: a fact could be sent to
+  another thread. Each thread starts with the access of its own. It is what
+  `errno` of C needs.
+- **Leaving out the branch of D82** where a branch, a dependency or an
+  `.Acquire` already follows the load.
