@@ -1,0 +1,97 @@
+(def (pub) fence
+  (mark tracked
+    (function
+      (binder order
+        (type
+          (name Order)))
+      (binder held
+        (type
+          (mark tracked
+            (match
+              (call
+                (name Writes)
+                (arg
+                  (name order)))
+              (branch
+                (ctor Yes)
+                (block
+                  (tail
+                    (name Q))))
+              (branch
+                (ctor No)
+                (block
+                  (tail
+                    (name Unit))))))))
+      (binder seen
+        (type
+          (mark 0
+            (match
+              (call
+                (name Writes)
+                (arg
+                  (name order)))
+              (branch
+                (ctor Yes)
+                (block
+                  (tail
+                    (name Unit))))
+              (branch
+                (ctor No)
+                (block
+                  (tail
+                    (name P))))))))
+      (binder once
+        (type
+          (mark 1
+            (match
+              (name order)
+              (branch
+                (ctor Plain)
+                (block
+                  (tail
+                    (name u64))))
+              (branch
+                (ctor Wide)
+                (block
+                  (tail
+                    (name u32))))))))
+      (binder many
+        (type
+          (mark *
+            (match
+              (name order)
+              (branch
+                (ctor Plain)
+                (block
+                  (tail
+                    (name u64))))
+              (branch
+                (ctor Wide)
+                (block
+                  (tail
+                    (name u32))))))))
+      (result
+        (tuple_type
+          (given held))))))
+(def (pub) zero
+  (function
+    (binder order
+      (type
+        (name Order)))
+    (result
+      (name u64))
+    (body
+      (block
+        (tail
+          (match
+            (name order)
+            (branch
+              (ctor Plain)
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor Wide)
+              (block
+                (tail
+                  (number 1))))))))))

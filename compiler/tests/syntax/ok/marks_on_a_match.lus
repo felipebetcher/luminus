@@ -1,0 +1,15 @@
+// marks_on_a_match.lus
+// A mark stands before a type that is a `match` (lang.md 2.1): `0`, `1` and
+// `*` are marks when the next token is `match`, as `tracked` always is.
+
+pub fence = tracked function (
+    order: Order,
+    held: tracked match Writes(order) { .Yes { Q } .No { Unit } },
+    seen: 0 match Writes(order) { .Yes { Unit } .No { P } },
+    once: 1 match order { .Plain { u64 } .Wide { u32 } },
+    many: * match order { .Plain { u64 } .Wide { u32 } },
+) -> (held);
+
+pub zero = function (order: Order) -> u64 {
+    match order { .Plain { 0 } .Wide { 1 } }
+};

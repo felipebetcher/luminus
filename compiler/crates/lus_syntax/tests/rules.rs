@@ -91,6 +91,26 @@ fn a_mark_before_each_token_that_takes_one() {
 }
 
 #[test]
+fn a_mark_before_a_match_is_a_mark_on_a_type() {
+    same(
+        "a = 0 match o { .A { P } .B { Q } };",
+        "(def a (mark 0 (match (name o) (branch (ctor A) (block (tail (name P)))) (branch (ctor B) (block (tail (name Q)))))))",
+    );
+    same("a = 1 match o { };", "(def a (mark 1 (match (name o))))");
+    same("a = * match o { };", "(def a (mark * (match (name o))))");
+    same(
+        "a = tracked match o { };",
+        "(def a (mark tracked (match (name o))))",
+    );
+    same(
+        "f: function (held: 0 match o { .A { P } });",
+        "(def f (type (function (binder held (type (mark 0 (match (name o) (branch (ctor A) (block (tail (name P)))))))))))",
+    );
+    // After an operand `match` starts nothing, and the number stays one.
+    syntax("a = 2 match o { };", "found `match`, expected `;`");
+}
+
+#[test]
 fn a_mark_runs_into_the_name_after_it() {
     // `1ab` is a mark on `ab`: the checker, not the parser, refuses it.
     same("a = 1ab;", "(def a (mark 1 (name ab)))");
@@ -838,7 +858,6 @@ fn a_number_before_a_token_that_takes_no_mark_is_a_number() {
     syntax("a = 0 _;", "found `_`, expected `;`");
     syntax("a = 0 { x };", "found `{`, expected `;`");
     syntax("a = 0 \"s\";", "found a string, expected `;`");
-    syntax("a = 0 match x { };", "found `match`, expected `;`");
     same("a = 0 .A;", "(def a (path (number 0) A))");
 }
 
