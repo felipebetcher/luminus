@@ -44,6 +44,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef, check};
 use lus_core::arith::linear::{BigInt, Linear, Unknown};
 use lus_core::arith::problem::Problem;
+use lus_core::arith::rational::Rational;
 use lus_core::error::MAX_DEPTH;
 use lus_core::nat::BigUint;
 
@@ -144,7 +145,10 @@ pub fn decide(problem: &Problem, goal: &[u32]) -> Decision {
     if let Some(why) = aside {
         return Decision::Fault(why);
     }
-    if problem.holds(&values) {
+    // Every unknown searched here is a natural number, which is a rational
+    // too, and that is what a problem is evaluated at.
+    let rationals: Vec<Rational> = values.iter().cloned().map(Rational::from).collect();
+    if problem.holds(&rationals) {
         Decision::Counterexample(values)
     } else {
         Decision::Fault("the values the search found are no solution".to_owned())

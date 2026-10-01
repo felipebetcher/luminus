@@ -1,10 +1,10 @@
 //! A certificate and its checker, the trusted page of `lang.md` 3.1.
 //!
-//! A certificate is a tree of steps that shows a problem has no solution in
-//! natural numbers. Each step makes a new fact out of facts already in hand,
-//! and each branch ends at a fact that cannot hold. Nothing here searches:
-//! the search lives outside the core and is not trusted, and what it hands
-//! back is read here before it is believed (`lang.md` section 0).
+//! A certificate is a tree of steps that shows a problem has no solution.
+//! Each step makes a new fact out of facts already in hand, and each branch
+//! ends at a fact that cannot hold. Nothing here searches: the search lives
+//! outside the core and is not trusted, and what it hands back is read here
+//! before it is believed (`lang.md` section 0).
 //!
 //! Every step is sound on its own, which is why the page stays short:
 //!
@@ -17,16 +17,32 @@
 //! - `Use` reads one guarded fact, which is how a truncated `sub` enters
 //!   (`lang.md` 3.1): with its guard in hand as a fact, what it carries is a
 //!   fact too.
-//! - `End` closes a branch, either at a constant fact below zero, or at a
-//!   term that a `differ` says is not zero and that two facts pin to zero.
+//! - `End` closes a branch, either at a constant fact that cannot hold, or at
+//!   a term that a `differ` says is not zero and that two facts pin to zero.
+//!
+//! Each step that makes a fact is in one sort, and its name says which.
+//! `Add`, `Divide`, `Split` and `Use` are over integers. Over rationals there
+//! are two, and neither rounds:
+//!
+//! - `AddRational` sums facts, each times a rational that is not negative.
+//!   The sum is strict when a fact with a multiplier above zero is: `t > 0`
+//!   plus `u >= 0` is above zero, and `t > 0` times zero says nothing.
+//! - `SplitRational` cuts on a term: either `t <= at` or `t > at`.
+//!
+//! A step over integers reads no fact that is strict or names a rational
+//! unknown, and a step over rationals reads no fact that names an integer
+//! unknown. So `Divide`, which is true of whole numbers only, never rounds a
+//! rational, and no fact in hand is over both sorts.
 //!
 //! The walk uses a stack of its own and never recurses, so a certificate that
 //! is nested deeply is an error and not a crash.
 
 use crate::arith::linear::{BigInt, Linear, Unknown};
-use crate::arith::problem::{Place, Problem, fits};
+use crate::arith::problem::{Place, Problem, Sort, fits};
+use crate::arith::rational::Rational;
 use crate::error::MAX_DEPTH;
 use crate::nat::BigUint;
+use std::collections::BTreeMap;
 use std::fmt;
 
 /// One step of a certificate, with the rest of the proof under it.
@@ -61,6 +77,27 @@ pub enum Certificate {
         /// The branch where the term is above `at`.
         high: Box<Certificate>,
     },
+    /// A new fact over rationals: the sum of the facts named, each times a
+    /// rational that is not negative. It is strict when one of the facts with
+    /// a multiplier above zero is.
+    AddRational {
+        /// The facts and what each is multiplied by.
+        parts: Vec<(FactRef, Rational)>,
+        /// The rest of the proof, with the sum as its last derived fact.
+        then: Box<Certificate>,
+    },
+    /// Two branches over rationals: `at - term >= 0` on one side,
+    /// `term - at > 0` on the other.
+    SplitRational {
+        /// The term the cut is on.
+        term: Linear,
+        /// Where it is cut.
+        at: Rational,
+        /// The branch where the term is at most `at`.
+        low: Box<Certificate>,
+        /// The branch where the term is above `at`.
+        high: Box<Certificate>,
+    },
     /// One guarded fact of the problem, with its guard already in hand: each
     /// fact it carries becomes a derived fact.
     Use {
@@ -78,8 +115,12 @@ pub enum Certificate {
 /// How a branch ends: a fact that cannot hold.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum EndAt {
-    /// A fact with no unknown and a constant below zero.
+    /// A fact with no unknown and a constant below zero: `0 <= -c` with `c`
+    /// above zero.
     Negative(FactRef),
+    /// A strict fact with no unknown and a constant that is not above zero:
+    /// `0 < 0`, which only a sum over rationals comes to.
+    NotPositive(FactRef),
     /// A term the problem says is not zero, with `t >= 0` and `-t >= 0` both
     /// in hand.
     Differ {
@@ -95,9 +136,10 @@ pub enum EndAt {
 /// Which fact a step reads.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum FactRef {
-    /// A fact the problem states.
+    /// A fact the problem states, strict when the problem says it is.
     Problem(u32),
-    /// `x >= 0`, which every unknown carries (`lang.md` 3.1).
+    /// `x >= 0`, which every unknown of the integer sort carries
+    /// (`lang.md` 3.1). An unknown of the rational sort has no such fact.
     NonNegative(Unknown),
     /// A fact made on the way down this branch, counted from zero. A `Split`
     /// gives each side the facts derived above it, and what a side derives is
@@ -135,8 +177,24 @@ pub enum CertificateError {
         /// What the step divided by.
         by: BigUint,
     },
-    /// A `Split` on a term that is not in normal form or that mentions an
-    /// unknown the problem does not have.
+    /// A step that reads a fact of the other sort: a step over integers a
+    /// fact that is strict or names a rational unknown, which is how a
+    /// `Divide` that would round a rational is refused, or a step over
+    /// rationals a fact that names an integer unknown.
+    WrongSort {
+        /// The path to the step.
+        at: Vec<u32>,
+        /// The fact the step may not read.
+        fact: FactRef,
+    },
+    /// An `AddRational` with a multiplier below zero, which would turn its
+    /// fact around.
+    NegativeMultiplier {
+        /// The path to the step.
+        at: Vec<u32>,
+    },
+    /// A split on a term that is not in normal form, that mentions an unknown
+    /// the problem does not have, or that names an unknown of the other sort.
     BadSplit {
         /// The path to the step.
         at: Vec<u32>,
@@ -154,8 +212,8 @@ pub enum CertificateError {
         /// Which guarded fact the step named.
         guarded: u32,
     },
-    /// An `End` at a fact that has an unknown or whose constant is not below
-    /// zero, so the fact can hold.
+    /// An `End` at a fact that can hold: it has an unknown, or its constant is
+    /// not below zero, and it is not a strict fact at zero.
     NotNegative {
         /// The path to the step.
         at: Vec<u32>,
@@ -185,6 +243,18 @@ impl fmt::Display for CertificateError {
             CertificateError::NotAFactor { at, by } => {
                 write!(out, "the step at {at:?} does not divide by {by}")
             }
+            CertificateError::WrongSort { at, fact } => {
+                write!(
+                    out,
+                    "the step at {at:?} reads {fact:?}, a fact of the other sort"
+                )
+            }
+            CertificateError::NegativeMultiplier { at } => {
+                write!(
+                    out,
+                    "the step at {at:?} multiplies a fact by less than zero"
+                )
+            }
             CertificateError::BadSplit { at } => {
                 write!(out, "the step at {at:?} splits on a term that does not fit")
             }
@@ -212,8 +282,9 @@ impl fmt::Display for CertificateError {
 
 impl std::error::Error for CertificateError {}
 
-/// `Ok` when the certificate shows that the problem has no solution in
-/// natural numbers.
+/// `Ok` when the certificate shows that the problem has no solution: no
+/// natural number for each unknown of the integer sort and rational for each
+/// of the rational sort meets it.
 ///
 /// This is the trusted checker of `lang.md` 3.1. It reads the certificate and
 /// nothing else: what found it does not matter, and a certificate that does
@@ -254,14 +325,53 @@ struct Branch<'a> {
     /// Which child of its parent this is, or `None` for the root.
     which: Option<u32>,
     /// The facts this branch starts with: what its parent derived for it.
-    enters: Vec<Linear>,
+    enters: Vec<Held>,
+}
+
+/// A fact in hand, in the sort of what made it.
+#[derive(Clone)]
+enum Held {
+    /// `term >= 0` over integers.
+    Whole(Linear),
+    /// A fact over rationals.
+    Fraction(Sum),
+}
+
+/// A fact over rationals: `constant + sum of terms >= 0`, or `> 0` when it is
+/// strict. The terms are sorted by unknown and no coefficient is zero, as in
+/// a `Linear`, so two sums that mean the same thing are the same value.
+#[derive(Clone, PartialEq, Eq)]
+struct Sum {
+    constant: Rational,
+    terms: Vec<(Unknown, Rational)>,
+    strict: bool,
+}
+
+impl Sum {
+    /// A term of whole coefficients as a fact over rationals.
+    fn of(term: &Linear, strict: bool) -> Sum {
+        Sum {
+            constant: Rational::from(term.constant.clone()),
+            terms: term
+                .terms
+                .iter()
+                .map(|(unknown, coefficient)| (*unknown, Rational::from(coefficient.clone())))
+                .collect(),
+            strict,
+        }
+    }
+
+    /// True when the two are the same term, whatever their strictness.
+    fn same_term(&self, other: &Sum) -> bool {
+        self.constant == other.constant && self.terms == other.terms
+    }
 }
 
 /// The walk: the problem, the facts in hand, the path to where it stands, and
 /// what is left to read.
 struct Walk<'a> {
     problem: &'a Problem,
-    derived: Vec<Linear>,
+    derived: Vec<Held>,
     at: Vec<u32>,
     stack: Vec<Branch<'a>>,
 }
@@ -293,24 +403,58 @@ impl<'a> Walk<'a> {
             Certificate::Add { parts, then } => {
                 let mut sum = Linear::zero();
                 for (reference, times) in parts {
-                    let part = self.fact(*reference)?;
+                    let part = self.whole(*reference)?;
                     sum = sum.add(&part.scale(times));
                 }
-                self.down(then, vec![sum]);
+                self.down(then, vec![Held::Whole(sum)]);
+            }
+            Certificate::AddRational { parts, then } => {
+                let mut constant = Rational::zero();
+                let mut terms: BTreeMap<Unknown, Rational> = BTreeMap::new();
+                let mut strict = false;
+                for (reference, times) in parts {
+                    if times.is_negative() {
+                        return Err(CertificateError::NegativeMultiplier { at: self.here() });
+                    }
+                    let part = self.fraction(*reference)?;
+                    // A fact times zero adds nothing, and its strictness with
+                    // it: `0 * t > 0` is not true.
+                    if times.is_zero() {
+                        continue;
+                    }
+                    constant = constant.add(&part.constant.times(times));
+                    for (unknown, coefficient) in &part.terms {
+                        let more = coefficient.times(times);
+                        let total = terms.entry(*unknown).or_insert_with(Rational::zero);
+                        *total = total.add(&more);
+                    }
+                    strict |= part.strict;
+                }
+                let sum = Sum {
+                    constant,
+                    terms: terms
+                        .into_iter()
+                        .filter(|(_, coefficient)| !coefficient.is_zero())
+                        .collect(),
+                    strict,
+                };
+                self.down(then, vec![Held::Fraction(sum)]);
             }
             Certificate::Divide {
                 fact: reference,
                 by,
                 then,
             } => {
-                let whole = self.fact(*reference)?;
+                // Rounding is true of whole numbers only, and `whole` gives no
+                // fact with a rational unknown in it (`lang.md` 3.1).
+                let whole = self.whole(*reference)?;
                 let divided = whole
                     .divide(by)
                     .ok_or_else(|| CertificateError::NotAFactor {
                         at: self.here(),
                         by: by.clone(),
                     })?;
-                self.down(then, vec![divided]);
+                self.down(then, vec![Held::Whole(divided)]);
             }
             Certificate::Split {
                 term,
@@ -318,15 +462,34 @@ impl<'a> Walk<'a> {
                 low,
                 high,
             } => {
-                if !fits(term, self.problem.unknowns) {
+                if !fits(term, self.problem.unknowns) || self.problem.names(term, Sort::Rational) {
                     return Err(CertificateError::BadSplit { at: self.here() });
                 }
                 // The two sides are exhaustive over whole numbers: `term <= at`
                 // and `term >= at + 1`.
                 let below = Linear::constant(at.clone()).add(&term.negate());
                 let above = term.add(&Linear::constant(-at.clone() - 1u32));
-                self.side(high, 1, above);
-                self.side(low, 0, below);
+                self.side(high, 1, Held::Whole(above));
+                self.side(low, 0, Held::Whole(below));
+            }
+            Certificate::SplitRational {
+                term,
+                at,
+                low,
+                high,
+            } => {
+                if !fits(term, self.problem.unknowns) || self.problem.names(term, Sort::Integer) {
+                    return Err(CertificateError::BadSplit { at: self.here() });
+                }
+                // The two sides are exhaustive over rationals: `term <= at`
+                // and `term > at`. Nothing is added to `at` on the high side,
+                // because there is no next rational.
+                let mut below = Sum::of(&term.negate(), false);
+                below.constant = below.constant.add(at);
+                let mut above = Sum::of(term, true);
+                above.constant = above.constant.add(&at.negate());
+                self.side(high, 1, Held::Fraction(above));
+                self.side(low, 0, Held::Fraction(below));
             }
             Certificate::Use {
                 guarded,
@@ -341,18 +504,35 @@ impl<'a> Walk<'a> {
                 // The fact in hand has to be the guard itself, term for term.
                 // A fact that only implies it is not enough: the problem
                 // states what holds under that guard and under no other.
-                if self.fact(*guard)? != held.guard {
+                if self.whole(*guard)? != held.guard {
                     return Err(CertificateError::NotTheGuard {
                         at: self.here(),
                         guarded: *guarded,
                     });
                 }
-                let carried = held.then.clone();
+                let carried = held.then.iter().cloned().map(Held::Whole).collect();
                 self.down(then, carried);
             }
             Certificate::End(EndAt::Negative(reference)) => {
-                let last = self.fact(*reference)?;
-                if !last.is_constant() || last.constant >= BigInt::ZERO {
+                let below_zero = match self.fact(*reference)? {
+                    Held::Whole(last) => last.is_constant() && last.constant < BigInt::ZERO,
+                    Held::Fraction(last) => last.terms.is_empty() && last.constant.is_negative(),
+                };
+                if !below_zero {
+                    return Err(CertificateError::NotNegative { at: self.here() });
+                }
+            }
+            Certificate::End(EndAt::NotPositive(reference)) => {
+                // `c > 0` cannot hold when `c` is zero or below. A fact that
+                // is not strict holds at zero, so it does not end a branch
+                // here.
+                let cannot_hold = match self.fact(*reference)? {
+                    Held::Whole(_) => false,
+                    Held::Fraction(last) => {
+                        last.strict && last.terms.is_empty() && !last.constant.is_positive()
+                    }
+                };
+                if !cannot_hold {
                     return Err(CertificateError::NotNegative { at: self.here() });
                 }
             }
@@ -362,9 +542,13 @@ impl<'a> Walk<'a> {
                     .differ
                     .get(*differ as usize)
                     .ok_or_else(|| CertificateError::NoStatement { at: self.here() })?;
-                let above = self.fact(*up)?;
-                let below = self.fact(*down)?;
-                if above != *term || below != term.negate() {
+                // A strict fact says more than the same fact that is not, so
+                // either pins its side.
+                let above = self.fact(*up)?.sum();
+                let below = self.fact(*down)?.sum();
+                if !above.same_term(&Sum::of(term, false))
+                    || !below.same_term(&Sum::of(&term.negate(), false))
+                {
                     return Err(CertificateError::NotTheDiffer {
                         at: self.here(),
                         differ: *differ,
@@ -376,7 +560,7 @@ impl<'a> Walk<'a> {
     }
 
     /// Pushes the one child of a step, with the facts the step derived.
-    fn down(&mut self, step: &'a Certificate, enters: Vec<Linear>) {
+    fn down(&mut self, step: &'a Certificate, enters: Vec<Held>) {
         self.stack.push(Branch {
             step,
             above: self.derived.len(),
@@ -387,7 +571,7 @@ impl<'a> Walk<'a> {
     }
 
     /// Pushes one side of a `Split`, with the fact that side stands for.
-    fn side(&mut self, step: &'a Certificate, which: u32, enters: Linear) {
+    fn side(&mut self, step: &'a Certificate, which: u32, enters: Held) {
         self.stack.push(Branch {
             step,
             above: self.derived.len(),
@@ -398,25 +582,90 @@ impl<'a> Walk<'a> {
     }
 
     /// The fact a reference names, or the error that names the step.
-    fn fact(&self, reference: FactRef) -> Result<Linear, CertificateError> {
-        fact(self.problem, &self.derived, reference).ok_or_else(|| CertificateError::NoFact {
+    fn fact(&self, reference: FactRef) -> Result<Held, CertificateError> {
+        match fact(self.problem, &self.derived, reference) {
+            Ok(Some(held)) => Ok(held),
+            Ok(None) => Err(CertificateError::NoFact {
+                at: self.here(),
+                fact: reference,
+            }),
+            Err(WrongSort) => Err(self.wrong_sort(reference)),
+        }
+    }
+
+    /// The fact a step over integers reads: one that is not strict and names
+    /// no rational unknown.
+    fn whole(&self, reference: FactRef) -> Result<Linear, CertificateError> {
+        match self.fact(reference)? {
+            Held::Whole(term) => Ok(term),
+            Held::Fraction(_) => Err(self.wrong_sort(reference)),
+        }
+    }
+
+    /// The fact a step over rationals reads: one that names no integer
+    /// unknown. A fact of the problem with no unknown at all has no sort, so
+    /// both kinds of step read it.
+    fn fraction(&self, reference: FactRef) -> Result<Sum, CertificateError> {
+        match self.fact(reference)? {
+            Held::Fraction(sum) => Ok(sum),
+            Held::Whole(term) if term.is_constant() => Ok(Sum::of(&term, false)),
+            Held::Whole(_) => Err(self.wrong_sort(reference)),
+        }
+    }
+
+    /// The error of a step that reads a fact of the other sort.
+    fn wrong_sort(&self, reference: FactRef) -> CertificateError {
+        CertificateError::WrongSort {
             at: self.here(),
             fact: reference,
-        })
+        }
     }
 }
 
-/// The fact a reference names, or `None` when the branch does not have it.
-fn fact(problem: &Problem, derived: &[Linear], reference: FactRef) -> Option<Linear> {
+impl Held {
+    /// The fact as one over rationals, which is how two facts of either sort
+    /// are compared.
+    fn sum(self) -> Sum {
+        match self {
+            Held::Whole(term) => Sum::of(&term, false),
+            Held::Fraction(sum) => sum,
+        }
+    }
+}
+
+/// A reference to the `x >= 0` of an unknown that carries none.
+struct WrongSort;
+
+/// The fact a reference names, `None` when the branch does not have it.
+///
+/// A fact of the problem is over rationals when it is strict or names a
+/// rational unknown, and over integers otherwise; `Problem::check` has seen
+/// that it names one sort only.
+fn fact(
+    problem: &Problem,
+    derived: &[Held],
+    reference: FactRef,
+) -> Result<Option<Held>, WrongSort> {
     match reference {
-        FactRef::Problem(index) => problem.facts.get(index as usize).cloned(),
-        FactRef::NonNegative(Unknown(unknown)) => {
-            if unknown < problem.unknowns {
-                Some(Linear::unknown(Unknown(unknown)))
+        FactRef::Problem(index) => Ok(problem.facts.get(index as usize).map(|term| {
+            let strict = problem.strict.contains(&index);
+            if strict || problem.names(term, Sort::Rational) {
+                Held::Fraction(Sum::of(term, strict))
             } else {
-                None
+                Held::Whole(term.clone())
+            }
+        })),
+        FactRef::NonNegative(Unknown(unknown)) => {
+            if unknown >= problem.unknowns {
+                Ok(None)
+            } else if problem.sort(Unknown(unknown)) == Sort::Rational {
+                // Nothing is built into a rational: that a part is above
+                // zero is a fact the problem states (`lang.md` 3.1).
+                Err(WrongSort)
+            } else {
+                Ok(Some(Held::Whole(Linear::unknown(Unknown(unknown)))))
             }
         }
-        FactRef::Derived(index) => derived.get(index as usize).cloned(),
+        FactRef::Derived(index) => Ok(derived.get(index as usize).cloned()),
     }
 }

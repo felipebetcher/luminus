@@ -10,6 +10,7 @@
 use lus_core::arith::certificate::{Certificate, CertificateError, EndAt, FactRef, check};
 use lus_core::arith::linear::{BigInt, Linear, Unknown, gcd};
 use lus_core::arith::problem::{Guarded, Place, Problem};
+use lus_core::arith::rational::Rational;
 use lus_core::error::MAX_DEPTH;
 use lus_core::nat::BigUint;
 
@@ -21,6 +22,14 @@ fn int(value: i64) -> BigInt {
 /// A natural number.
 fn nat(value: u64) -> BigUint {
     BigUint::from(value)
+}
+
+/// An assignment of natural numbers, one for each unknown.
+fn whole(values: &[u64]) -> Vec<Rational> {
+    values
+        .iter()
+        .map(|value| Rational::from(nat(*value)))
+        .collect()
 }
 
 /// The term `constant + sum of coefficient times unknown`.
@@ -129,15 +138,16 @@ fn a_problem_says_which_assignments_solve_it() {
             guard: lin(-1, &[(0, -1), (1, 1)]),
             then: vec![lin(0, &[(2, -1)])],
         }],
+        ..Problem::new()
     };
     assert_eq!(problem.check(), Ok(()));
-    assert!(problem.holds(&[nat(3), nat(1), nat(7)]));
+    assert!(problem.holds(&whole(&[3, 1, 7])));
     // `a == b` breaks the difference.
-    assert!(!problem.holds(&[nat(3), nat(3), nat(7)]));
+    assert!(!problem.holds(&whole(&[3, 3, 7])));
     // `a < b` breaks the first fact.
-    assert!(!problem.holds(&[nat(0), nat(1), nat(0)]));
+    assert!(!problem.holds(&whole(&[0, 1, 0])));
     // An assignment that leaves an unknown out is no solution.
-    assert!(!problem.holds(&[nat(3), nat(1)]));
+    assert!(!problem.holds(&whole(&[3, 1])));
 }
 
 #[test]
@@ -151,9 +161,9 @@ fn a_guard_that_does_not_hold_carries_nothing() {
         }],
         ..Problem::new()
     };
-    assert!(problem.holds(&[nat(5), nat(1), nat(9)]));
-    assert!(!problem.holds(&[nat(1), nat(5), nat(9)]));
-    assert!(problem.holds(&[nat(1), nat(5), nat(0)]));
+    assert!(problem.holds(&whole(&[5, 1, 9])));
+    assert!(!problem.holds(&whole(&[1, 5, 9])));
+    assert!(problem.holds(&whole(&[1, 5, 0])));
 }
 
 #[test]
@@ -712,14 +722,14 @@ fn a_difference_needs_both_halves_and_not_one_twice() {
 // ---- the problems that were proved -----------------------------------------
 
 /// Every assignment of values up to `top`, one number for each unknown.
-fn assignments(unknowns: u32, top: u64) -> Vec<Vec<BigUint>> {
+fn assignments(unknowns: u32, top: u64) -> Vec<Vec<Rational>> {
     let mut all = vec![Vec::new()];
     for _ in 0..unknowns {
         let mut next = Vec::new();
         for values in &all {
             for value in 0..=top {
                 let mut one = values.clone();
-                one.push(nat(value));
+                one.push(Rational::from(nat(value)));
                 next.push(one);
             }
         }

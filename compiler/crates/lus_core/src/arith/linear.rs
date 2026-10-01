@@ -1,10 +1,12 @@
-//! Linear terms over unknown natural numbers (`lang.md` 3.1).
+//! Linear terms over unknown numbers (`lang.md` 3.1).
 //!
-//! A goal and its hypotheses are read as inequalities between unknowns, and
-//! every unknown stands for a natural number, so `x >= 0` never has to be
-//! written down. A term is a constant plus a sum of coefficients times
-//! unknowns. The coefficients are signed, because a hypothesis `a <= b` is
-//! read as `b - a >= 0`.
+//! A goal and its hypotheses are read as inequalities between unknowns. An
+//! unknown of the integer sort stands for a natural number, so its `x >= 0`
+//! never has to be written down; one of the rational sort stands for a
+//! rational and carries no bound. A term is a constant plus a sum of
+//! coefficients times unknowns. The coefficients are signed, because a
+//! hypothesis `a <= b` is read as `b - a >= 0`. They are whole numbers in both
+//! sorts: a fact over rationals times a common denominator is the same fact.
 //!
 //! A term is kept sorted by unknown and with no zero coefficient, so that two
 //! terms that mean the same thing are the same value. Every constructor here
@@ -14,6 +16,7 @@ use num_bigint::Sign;
 
 pub use num_bigint::BigInt;
 
+use crate::arith::rational::Rational;
 use crate::nat::BigUint;
 
 /// One unknown of a problem, numbered from zero.
@@ -66,7 +69,7 @@ impl Linear {
     }
 
     /// The term `unknown`, with coefficient one. As a fact it is the `x >= 0`
-    /// that every unknown carries (`lang.md` 3.1).
+    /// that every unknown of the integer sort carries (`lang.md` 3.1).
     pub fn unknown(unknown: Unknown) -> Linear {
         Linear {
             constant: BigInt::ZERO,
@@ -161,6 +164,17 @@ impl Linear {
         for (Unknown(unknown), coefficient) in &self.terms {
             let value = values.get(*unknown as usize)?;
             total += coefficient * BigInt::from(value.clone());
+        }
+        Some(total)
+    }
+
+    /// The value of the term under an assignment of rationals, or `None`
+    /// when the assignment gives no value to one of its unknowns.
+    pub fn evaluate_at(&self, values: &[Rational]) -> Option<Rational> {
+        let mut total = Rational::from(self.constant.clone());
+        for (Unknown(unknown), coefficient) in &self.terms {
+            let value = values.get(*unknown as usize)?;
+            total = total.add(&value.times(&Rational::from(coefficient.clone())));
         }
         Some(total)
     }

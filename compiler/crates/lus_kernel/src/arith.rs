@@ -847,6 +847,12 @@ fn refutes(problem: &Problem, certificate: &Certificate) -> Checked {
                     return Checked::Wrong;
                 }
             }
+            // The steps over rationals (`lang.md` 3.1). No problem read here
+            // has a rational unknown, so a certificate with one of them
+            // proves nothing.
+            Certificate::AddRational { .. }
+            | Certificate::SplitRational { .. }
+            | Certificate::End(EndAt::NotPositive(_)) => return Checked::Wrong,
         }
     }
     Checked::Refuted

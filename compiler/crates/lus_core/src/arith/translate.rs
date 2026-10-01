@@ -235,11 +235,14 @@ impl<'a> Translation<'a> {
     /// and is a failure of the checker and not a problem to search.
     fn finish(self) -> Result<Translated, CoreError> {
         let unknowns = u32::try_from(self.named.len()).map_err(|_| CoreError::TooDeep)?;
+        // Every unknown made here is of the integer sort, and no fact is
+        // strict.
         let problem = Problem {
             unknowns,
             facts: self.facts,
             differ: self.differ,
             guarded: self.guarded,
+            ..Problem::new()
         };
         problem.check().map_err(|_| CoreError::Malformed)?;
         let mut values = Vec::with_capacity(self.named.len());

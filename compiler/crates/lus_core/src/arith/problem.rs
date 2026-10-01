@@ -2,30 +2,58 @@
 //! (`lang.md` 3.1).
 //!
 //! A problem is the hypotheses of a hole together with its negated goal, read
-//! as inequalities. A certificate shows that it has no solution in natural
-//! numbers, which is what proves the goal; an assignment that satisfies it is
-//! a counterexample instead.
+//! as inequalities. A certificate shows that it has no solution, which is what
+//! proves the goal; an assignment that satisfies it is a counterexample
+//! instead.
+//!
+//! Each unknown has a sort. One of the integer sort stands for a natural
+//! number, and carries its `x >= 0`. One of the rational sort stands for a
+//! rational and carries nothing: that a part is above zero is a strict fact,
+//! stated where the unknown comes in. A product of two parts that are not
+//! literals is one more unknown of that sort, and the problem says no more of
+//! what it is a product of than it says of what an atom is.
 //!
 //! Three kinds of statement are needed, and 3.1 names them all. A plain fact
 //! `t >= 0` is what a `Le`, a `Lt` and each half of an `Eq` become. A
 //! `differ` is what `Not(Eq(Nat, a, b))` becomes: `a - b != 0`. A guarded
 //! fact is how a truncated `sub(a, b)` is read: a new unknown `d` with
 //! `d = a - b` when `a >= b`, and `d = 0` when `a < b`.
+//!
+//! Over rationals a fact may be strict, `t > 0`, because there `a < b` is not
+//! `a + 1 <= b`. A statement relates unknowns of one sort only.
 
-use crate::arith::linear::{BigInt, Linear, Unknown};
-use crate::nat::BigUint;
+use std::collections::BTreeSet;
+
+use crate::arith::linear::{Linear, Unknown};
+use crate::arith::rational::Rational;
+
+/// Which numbers an unknown stands for (`lang.md` 3.1).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Sort {
+    /// A natural number, so `x >= 0` is built in and is never a fact.
+    Integer,
+    /// A rational, with no bound built in.
+    Rational,
+}
 
 /// Facts, differences and guarded facts over the unknowns of one hole.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Problem {
-    /// How many unknowns the problem has. Every unknown is a natural number,
-    /// so `x >= 0` is built in and is never a fact here.
+    /// How many unknowns the problem has.
     pub unknowns: u32,
-    /// Each one means `linear >= 0`.
+    /// The unknowns of the rational sort. Every other one is of the integer
+    /// sort.
+    pub rational: BTreeSet<Unknown>,
+    /// Each one means `linear >= 0`, or `linear > 0` when `strict` names it.
     pub facts: Vec<Linear>,
+    /// The facts that are strict, each by its index in `facts`. Only a fact
+    /// with no unknown of the integer sort may be: over integers `a < b` is
+    /// written `a + 1 <= b`.
+    pub strict: BTreeSet<u32>,
     /// Each one means `linear != 0`.
     pub differ: Vec<Linear>,
-    /// Each one means: when `guard >= 0`, then every `then >= 0`.
+    /// Each one means: when `guard >= 0`, then every `then >= 0`. A guarded
+    /// fact is how a truncated `sub` is read, so it is over integers only.
     pub guarded: Vec<Guarded>,
 }
 
@@ -54,6 +82,10 @@ pub enum Place {
         /// Which of its facts.
         then: u32,
     },
+    /// An entry of `rational` that is no unknown of the problem.
+    Rational(Unknown),
+    /// An entry of `strict` that is no fact of the problem.
+    Strict(u32),
 }
 
 impl Problem {
@@ -62,14 +94,43 @@ impl Problem {
         Problem::default()
     }
 
+    /// The sort of an unknown.
+    pub fn sort(&self, unknown: Unknown) -> Sort {
+        if self.rational.contains(&unknown) {
+            Sort::Rational
+        } else {
+            Sort::Integer
+        }
+    }
+
+    /// True when the term names an unknown of that sort.
+    pub fn names(&self, term: &Linear, sort: Sort) -> bool {
+        term.terms
+            .iter()
+            .any(|(unknown, _)| self.sort(*unknown) == sort)
+    }
+
     /// `Ok` when every term is in normal form and mentions only unknowns
-    /// below `unknowns`, and the place of the first term that is not
-    /// otherwise.
+    /// below `unknowns`, and every statement keeps to one sort: a fact and a
+    /// difference name unknowns of one sort, a strict fact names no integer,
+    /// and a guarded fact names no rational. Otherwise the place of the first
+    /// thing that does not fit.
     ///
     /// Nothing else reads a term of a problem before this has passed, so an
-    /// unknown that has no value cannot reach evaluation, and two terms that
-    /// mean the same thing compare equal.
+    /// unknown that has no value cannot reach evaluation, two terms that mean
+    /// the same thing compare equal, and no step has to ask what a fact over
+    /// both sorts would mean.
     pub fn check(&self) -> Result<(), Place> {
+        if let Some(unknown) = self.rational.iter().find(|at| at.0 >= self.unknowns) {
+            return Err(Place::Rational(*unknown));
+        }
+        if let Some(index) = self
+            .strict
+            .iter()
+            .find(|at| **at as usize >= self.facts.len())
+        {
+            return Err(Place::Strict(*index));
+        }
         for (index, fact) in self.facts.iter().enumerate() {
             fits_at(fact, self.unknowns, Place::Fact(at(index)))?;
         }
@@ -87,28 +148,89 @@ impl Problem {
                 fits_at(fact, self.unknowns, place)?;
             }
         }
+        if let Some(place) = self.mixed() {
+            return Err(place);
+        }
+        for index in &self.strict {
+            let integer = self
+                .facts
+                .get(*index as usize)
+                .is_some_and(|fact| self.names(fact, Sort::Integer));
+            if integer {
+                return Err(Place::Fact(*index));
+            }
+        }
+        for (index, guarded) in self.guarded.iter().enumerate() {
+            let index = at(index);
+            if self.names(&guarded.guard, Sort::Rational) {
+                return Err(Place::Guard(index));
+            }
+            for (then, fact) in guarded.then.iter().enumerate() {
+                if self.names(fact, Sort::Rational) {
+                    return Err(Place::Then {
+                        guarded: index,
+                        then: at(then),
+                    });
+                }
+            }
+        }
         Ok(())
     }
 
-    /// True when the assignment is a solution: every fact is at least zero,
-    /// every difference is not zero, and under every guard that holds, so
-    /// does every fact it carries.
+    /// The first fact or difference that names unknowns of both sorts, which
+    /// no statement may (`lang.md` 3.1).
+    pub fn mixed(&self) -> Option<Place> {
+        let both =
+            |term: &Linear| self.names(term, Sort::Integer) && self.names(term, Sort::Rational);
+        if let Some(index) = self.facts.iter().position(both) {
+            return Some(Place::Fact(at(index)));
+        }
+        self.differ
+            .iter()
+            .position(both)
+            .map(|index| Place::Differ(at(index)))
+    }
+
+    /// True when the assignment is a solution: every unknown of the integer
+    /// sort has a natural number, every fact is at least zero, and above it
+    /// when it is strict, every difference is not zero, and under every guard
+    /// that holds, so does every fact it carries.
     ///
     /// An assignment that gives no value to every unknown is not a solution.
     /// This is how the search checks a counterexample before it reports one.
-    pub fn holds(&self, values: &[BigUint]) -> bool {
+    pub fn holds(&self, values: &[Rational]) -> bool {
         if values.len() < self.unknowns as usize {
             return false;
         }
-        let at_least_zero = |fact: &Linear| {
-            fact.evaluate(values)
-                .is_some_and(|value| value >= BigInt::ZERO)
+        let natural = |(index, value): (usize, &Rational)| {
+            self.sort(Unknown(at(index))) == Sort::Rational || value.natural().is_some()
         };
-        self.facts.iter().all(at_least_zero)
+        if !values
+            .iter()
+            .take(self.unknowns as usize)
+            .enumerate()
+            .all(natural)
+        {
+            return false;
+        }
+        let at_least_zero = |fact: &Linear| {
+            fact.evaluate_at(values)
+                .is_some_and(|value| !value.is_negative())
+        };
+        let stated = |(index, fact): (usize, &Linear)| {
+            fact.evaluate_at(values).is_some_and(|value| {
+                if self.strict.contains(&at(index)) {
+                    value.is_positive()
+                } else {
+                    !value.is_negative()
+                }
+            })
+        };
+        self.facts.iter().enumerate().all(stated)
             && self.differ.iter().all(|differ| {
                 differ
-                    .evaluate(values)
-                    .is_some_and(|value| value != BigInt::ZERO)
+                    .evaluate_at(values)
+                    .is_some_and(|value| !value.is_zero())
             })
             && self.guarded.iter().all(|guarded| {
                 !at_least_zero(&guarded.guard) || guarded.then.iter().all(at_least_zero)
@@ -144,13 +266,14 @@ fn at(index: usize) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::arith::linear::BigInt;
 
     fn int(value: i64) -> BigInt {
         BigInt::from(value)
     }
 
-    fn nat(value: u64) -> BigUint {
-        BigUint::from(value)
+    fn nat(value: u64) -> Rational {
+        Rational::from(BigInt::from(value))
     }
 
     #[test]
@@ -190,5 +313,101 @@ mod tests {
         };
         assert!(!problem.holds(&[nat(0)]));
         assert!(problem.holds(&[nat(0), nat(0)]));
+    }
+
+    #[test]
+    fn an_unknown_of_the_integer_sort_takes_no_fraction_and_no_negative_number() {
+        let half = Rational::new(int(1), int(2)).unwrap_or_else(Rational::zero);
+        let problem = Problem {
+            unknowns: 2,
+            rational: BTreeSet::from([Unknown(1)]),
+            ..Problem::new()
+        };
+        assert!(problem.holds(&[nat(3), half.clone()]));
+        assert!(problem.holds(&[nat(3), half.negate()]));
+        assert!(!problem.holds(&[half.clone(), half.clone()]));
+        assert!(!problem.holds(&[nat(1).negate(), half]));
+    }
+
+    #[test]
+    fn a_strict_fact_is_not_met_at_zero() {
+        // `p > 0` and `1 - p >= 0`.
+        let problem = Problem {
+            unknowns: 1,
+            rational: BTreeSet::from([Unknown(0)]),
+            facts: vec![
+                Linear::unknown(Unknown(0)),
+                Linear::new(int(1), vec![(Unknown(0), int(-1))]),
+            ],
+            strict: BTreeSet::from([0]),
+            ..Problem::new()
+        };
+        assert_eq!(problem.check(), Ok(()));
+        assert!(!problem.holds(&[nat(0)]));
+        assert!(problem.holds(&[nat(1)]));
+        assert!(!problem.holds(&[nat(2)]));
+    }
+
+    #[test]
+    fn a_statement_over_both_sorts_is_named() {
+        let both = Linear::new(int(0), vec![(Unknown(0), int(1)), (Unknown(1), int(-1))]);
+        let fact = Problem {
+            unknowns: 2,
+            rational: BTreeSet::from([Unknown(1)]),
+            facts: vec![Linear::unknown(Unknown(0)), both.clone()],
+            ..Problem::new()
+        };
+        assert_eq!(fact.mixed(), Some(Place::Fact(1)));
+        assert_eq!(fact.check(), Err(Place::Fact(1)));
+        let differ = Problem {
+            unknowns: 2,
+            rational: BTreeSet::from([Unknown(1)]),
+            differ: vec![both],
+            ..Problem::new()
+        };
+        assert_eq!(differ.check(), Err(Place::Differ(0)));
+    }
+
+    #[test]
+    fn a_strict_fact_over_integers_and_a_guard_over_rationals_are_named() {
+        let strict = Problem {
+            unknowns: 1,
+            facts: vec![Linear::unknown(Unknown(0))],
+            strict: BTreeSet::from([0]),
+            ..Problem::new()
+        };
+        assert_eq!(strict.check(), Err(Place::Fact(0)));
+        let guarded = Problem {
+            unknowns: 1,
+            rational: BTreeSet::from([Unknown(0)]),
+            guarded: vec![Guarded {
+                guard: Linear::constant(int(0)),
+                then: vec![Linear::unknown(Unknown(0))],
+            }],
+            ..Problem::new()
+        };
+        assert_eq!(
+            guarded.check(),
+            Err(Place::Then {
+                guarded: 0,
+                then: 0
+            })
+        );
+    }
+
+    #[test]
+    fn a_sort_or_a_strictness_of_what_the_problem_does_not_have_is_named() {
+        let sort = Problem {
+            unknowns: 1,
+            rational: BTreeSet::from([Unknown(1)]),
+            ..Problem::new()
+        };
+        assert_eq!(sort.check(), Err(Place::Rational(Unknown(1))));
+        let strict = Problem {
+            unknowns: 1,
+            strict: BTreeSet::from([0]),
+            ..Problem::new()
+        };
+        assert_eq!(strict.check(), Err(Place::Strict(0)));
     }
 }

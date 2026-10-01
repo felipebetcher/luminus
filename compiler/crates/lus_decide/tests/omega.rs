@@ -14,6 +14,7 @@
 use lus_core::arith::certificate::{Certificate, check};
 use lus_core::arith::linear::{BigInt, Linear, Unknown};
 use lus_core::arith::problem::{Guarded, Problem};
+use lus_core::arith::rational::Rational;
 use lus_core::nat::BigUint;
 use lus_decide::omega::{Decision, decide};
 
@@ -104,12 +105,17 @@ fn proved(problem: &Problem) {
     }
 }
 
+/// Natural numbers as the values of an assignment.
+fn whole(values: &[BigUint]) -> Vec<Rational> {
+    values.iter().cloned().map(Rational::from).collect()
+}
+
 /// The counterexample, which has to be a solution.
 fn counterexample(problem: &Problem) -> Vec<BigUint> {
     match decide(problem, &[]) {
         Decision::Counterexample(values) => {
             assert!(
-                problem.holds(&values),
+                problem.holds(&whole(&values)),
                 "{values:?} is no solution of {problem:?}"
             );
             values
@@ -576,6 +582,9 @@ fn an_equality_that_no_natural_number_meets_is_refuted() {
             }
             Certificate::Use { then, .. } => then,
             Certificate::Split { .. } => panic!("no case to split on: {certificate:?}"),
+            Certificate::AddRational { .. } | Certificate::SplitRational { .. } => {
+                panic!("no rational unknown to step over: {certificate:?}")
+            }
             Certificate::End(_) => break,
         };
     }
@@ -625,7 +634,7 @@ fn a_bound_with_a_large_coefficient_is_still_searched() {
         Decision::Proved(certificate) => {
             assert_eq!(check(&problem, &certificate), Ok(()));
         }
-        Decision::Counterexample(values) => assert!(problem.holds(&values)),
+        Decision::Counterexample(values) => assert!(problem.holds(&whole(&values))),
         Decision::Fault(why) => panic!("the search failed: {why}"),
     }
 }
@@ -732,6 +741,7 @@ fn small(seed: &mut Seed) -> Problem {
         facts,
         differ,
         guarded,
+        ..Problem::new()
     }
 }
 
@@ -739,7 +749,7 @@ fn small(seed: &mut Seed) -> Problem {
 fn small_solution(problem: &Problem, top: u64) -> Option<Vec<BigUint>> {
     let mut values = vec![BigUint::ZERO; problem.unknowns as usize];
     loop {
-        if problem.holds(&values) {
+        if problem.holds(&whole(&values)) {
             return Some(values);
         }
         let mut at = 0;
@@ -772,7 +782,7 @@ fn small_problems_agree_with_a_search_over_small_numbers() {
                 assert_eq!(check(&problem, certificate), Ok(()), "round {round}");
             }
             (Decision::Counterexample(values), _) => {
-                assert!(problem.holds(values), "round {round}: {problem:?}");
+                assert!(problem.holds(&whole(values)), "round {round}: {problem:?}");
             }
             (Decision::Fault(why), _) => panic!("round {round}: {problem:?} failed: {why}"),
         }
