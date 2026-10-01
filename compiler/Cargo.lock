@@ -79,6 +79,7 @@ name = "lus_kernel"
 version = "0.0.0"
 dependencies = [
  "lus_core",
+ "lus_decide",
  "lus_elab",
  "lus_testkit",
  "num-bigint",
