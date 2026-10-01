@@ -55,6 +55,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`1` before a type of a class not known is checked at each instance.** The class of an applied type is computed after substitution (1.1), so the instance is where the mark can be checked.
 
+**A mark on a type of a class not known is read at each instance, and a binder of type `Unit` is built.** A type that a `match` chooses is a token at one instance and nothing at another: `held` of `fence` is a `Q` where the order releases and a `Unit` where it does not. The generic body cannot know which, so it counts the binder, and the instance says what it is: where the type is of class `0` there, the binder holds a fact and nothing is counted. `Unit` has one value, so the checker builds it, and a call leaves the binder out. It is the rule behind "takes nothing and gives nothing" of a fence and behind what `create` owes under `.Local`. Rejected: a `Unit` that is counted, which makes every caller write `.Unit` for what it does not give and match `.Unit` in what it does not get.
+
 **In a `tracked type` and in a tracked function, `0` may be written on a binder of a type of class `*`.** The binder is held at `0` with the mark and without it, so the mark changes no class. It changes how a call is written: declared `0`, the binder is found by unification, where it would be named. So it is not the mark that changes nothing, and it is no error.
 
 **Every binder in the body of a tracked function is held as its binders are, and nothing in it runs.** A tracked function emits no code, so a binding in its body has nothing of the program to hold: its value is the checker's alone, as that of a binder declared `*` is. A call there of a function that runs and is no action computes nothing in the program, so it is a term, as it is in a type.
@@ -74,6 +76,10 @@ reason is given once, in the section of its rule, and other sections cite it.
 **A `type` used once is in the program when it needs a tag.** The program has to test which case it got: `alloc` may fail, so `Option` of a token has a tag. Held `tracked` there is no test that runs, so no tag. Rejected: no tag ever, as `Option(Lt(a, b))` has none.
 
 **`tracked Type` is the types that are not in the program.** `P: tracked Type` says that a `P` has no bytes, with no `NoSize(P)` proof to pass.
+
+**A call of a definition that does not reduce has the class of the sort that its definition declares.** A definition states its sort as the type of a variable does, and an application of a variable already has the class of that sort. `TurnOf(at, id, rule, value, w)` under a rule that is a variable does not reduce. Counted as `1` it was no member of `tracked Type`, so it could not stand under `At` nor in a content. Rejected: "what does not reduce counts as `1`" for every call, which makes a former that declares `-> tracked Type` say nothing of its calls.
+
+**A `match` where a sort is expected is checked branch by branch, and a `match` that does not reduce has the class its branches share.** The body of a former that declares its sort is the commonest place for a `match` that is a type: `-> tracked Type { match rule(value) { ... } }`. With "a `match` that does not reduce counts as `1`" that body was refused against its own sort. Each branch is a type whose class the rules give, so the sort is checked there. Where the branches differ in class nothing is known, and the `match` counts as `1`, as before.
 
 **An action is not a term.** In a type or in a binding written `0` nothing is counted. So a lemma that takes two accesses could be called there with one token twice: `apart(a = t, b = t)` proves that an address differs from itself. And if a call of `alloc` were a term, two calls with equal arguments would be one term, with two whole accesses of one address. ATS, and the theory of Krishnaswami, Pradic and Benton, avoid both by construction: a type mentions specification terms only. A declared function that runs and takes no token is a function of its arguments, so what is not one takes a token: `expose`, `device.read`. Rejected: every call through a code address opaque; the rule is exact instead, so `twice(succ, 1)` still reduces in a type.
 
@@ -99,6 +105,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A mark is a prefix of a type.** One position for every form. `*` is a mark where an operand starts and the product after one, so the two never meet.
 
+**`match` joins the tokens after which `0` and `1` are marks.** A number followed by `match` is never an expression, so nothing is lost. A binder whose type is a `match` needs its mark, since the class of such a type is not known until its scrutinee is: `held: tracked match Writes(order) { ... }` (4.10). `tracked` was a mark there already, and `0` and `1` were read as numbers.
+
 **Prefixes stand in one order, and a prefix that says nothing is an error.** One spelling. A redundant mark, `tracked Heap` or `* u64`, is the mark on the common case that classes on types remove.
 
 **No postfix after an expression that ends in `}`.** Branches have no separator, so `match v { .A { x } .B { y } }` would read `{ x }.B` as a path and `{ x } (a, b)` as a call. It is one rule for every such expression, not one per form.
@@ -115,7 +123,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A declared `tracked function` is how the library states what it assumes of tokens.** It takes the tokens it speaks of and gives them back, and the call is counted as any other, so a token already used gives nothing (4.6). It is no code, and the kind says so (1.2).
 
-**No extern returns `Empty`; `abort` is a definition with an `unbounded` loop.** An erased declaration, and one that is a function of its arguments, can be called in a proof, and a tracked one is no code: in each the `Empty` comes from nothing, and proves anything. A definition that may not end is never erased. A `match` with no branches agrees with any usage, so the values used once in scope stay where they are.
+**A declared value of type `Empty` is always false, a declared function to `Empty` says that its binders never hold together, and `abort` is a definition with an `unbounded` loop.** A declared value of type `Empty` is an `Empty` from nothing, and proves anything. A declared function to `Empty` is `Not` of its binders: it is false only when they can hold together. Two tokens that exclude each other are stated this way and in no other, and a `match` on the call ends the path where both are in scope. The earlier rule refused every declaration to `Empty`, which left such tokens with no statement. A function that runs and never returns is not declared so: its binders do hold, a `Host` and a status, and its `Empty` would prove anything in the code after the call. A definition that may not end is never erased. A `match` with no branches agrees with any usage, so the values used once in scope stay where they are.
 
 **A top-level name is in scope after it is written.** One order to read a file in, and a name used before its line is a misspelling far more often than a plan. Mutual recursion has the forward declaration.
 
@@ -153,6 +161,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A defaulted binder of an erased callee is positional too.** A former is written with its default in its place, `Alloc(at, libc)`, far more often than a call skips one default among several.
 
+**An implicit binder may have a default, and unification comes first.** A binder that a type mentions under one key and not under another has nothing to fix it at half of its calls: under `.Acquire` no type of a call of `fence` mentions `Q`. The default is what the call gets there, in the place of "cannot infer". Where a type of the call fixes the binder, that is what the call means, so the default never overrides it. Rejected: the call writing `Q = Unit` for a binder that it does not use.
+
 **A hole never runs.** A hole that runs can hide work, use a value used once that no line names, and become another value under a changed signature while the call reads the same. No systems language infers a value that runs: Rust has `_` in types and patterns only, Haskell's is a typed hole, and Scala's implicits and Haskell's dictionaries show the cost. Agda, Coq and Lean fill `_` anywhere, and there what runs is not the point. A token is no hole either: the search finds it by its address and never guesses (4.6). Rejected: a hole in the program filled by unification alone.
 
 **`_` in a signature is a binder with no name.** A binder used more than once is declared, and a name in a type always refers to something declared. Rejected: implicit binders with no mark.
@@ -162,6 +172,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **Unification goes under `contents`.** `contents` is injective, so the equation has one solution and nothing is guessed. A signature writes the content of an array of full cells as `items`, which is `contents(items)` (2.10). Under the rule that nothing is found through a function, `items` was never found from the access that answers, and every call wrote it: writing `binary_search.lus` over an array showed it.
 
 **A former with no positional argument is the type of some value of it.** A `Ref` names a layout, and the erased parameters of a type are no part of it: `Ref(Vec(T = u64))`. An element of a container needs the same type: without it every `Vec` inside a `Vec` of `Vec` would have the same `items`. Rejected: `T` by position, `Vec(T)`, an exception to this section, where the reader has to know which formers fall under it and the full form then repeats what `items` says; two `Ref` types being equal when their layouts are, when the full type is in the access.
+
+**Every value parameter of a type former may be left out.** A type only mentions a value, whatever the class of its type, so every value parameter of a former is erased there. `Arc = type (T: * Type, value: T)` has a parameter whose type is in the program, and `Ref(Arc(T = T))` names the layout of an `Arc` of any `value`, as `Ref(Vec(T = T))` does of any `items`. "Only erased value parameters" read by the class of the type of the parameter refused it.
 
 **A parameter left out is reached by its name, so a parameter and a field never share one.** `held.items` and `held.len` are one kind of path, and a name that meant both would have two readings.
 
@@ -212,6 +224,10 @@ reason is given once, in the section of its rule, and other sections cite it.
 **Lambdas stay in code that runs.** Most of what a body uses is erased context: indices, invariants, facts. A named function restates them in its signature, and a lambda captures them for nothing.
 
 **A lambda may mention a key.** A key has one value per copy of the definition, so nothing is captured. Refusing it makes `ord.less` unusable in a lambda, the case keys exist for.
+
+**No lambda captures a fact that is not objective.** A function value is objective (3.8) and goes to another thread, in a field, in the state of `spawn` or in a content. So what stands behind it has to be true at every view, and an `In`, an `Acquires` or a `Releases` is true of one thread. `step` of `at_step` is the sharpest case: it runs under the view of a stamp that its thread may not have seen, and a captured `In(v)` would take a token out there with `at_elim`. A lambda that needs such a fact takes it as a binder, and its caller gives its own. Rejected: naming the thread in `In(v, thread)` and asking the `Mask` at `at_intro` and `at_elim`. It makes every fact objective, but it puts a mask in every tracked helper, and `at_elim` is then the rule of an instruction in the model and not a move.
+
+**A lambda where an erased value is expected only mentions what is outside.** A family written at a call, `P = function (name) { Inside(block, id, name) }`, is a type: nothing of it runs, and a type mentions a variable of any class. The rule that a lambda captures no variable of the program is about a code address with nothing behind it, so it is for a lambda that runs. The text said this of a lambda for a tracked function type only, and by the letter refused a family that names a parameter of a function that runs.
 
 **A lambda for a tracked function type mentions what is outside erased.** A tracked function emits no code and holds a binder declared `*` at `0` (1.2). A mention there of a `*` variable from outside is the same: nothing of it runs, so nothing is captured. Without it the `step` of a `Trade` in `lend` of `vec.lus`, which speaks of the address of the vector and of its element, could not be written as a lambda.
 
@@ -591,7 +607,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`NoSize` is a judgment the checker decides, and a sort says it of a type variable.** A hole puts the error where the fact is demanded, and adds no construct. A generic declaration cannot name the one type its content has, so it says `P: tracked Type`, with no proof to pass (1.3).
 
-**Class and size are two things.** The class says whether a value is in the program and whether it is counted, and the size is layout: `Unit` is `*` and has no size; `u64` is `*` and has one.
+**Class and size are two things.** The class says whether a value is in the program and whether it is counted, and the size is layout: a `1 type` with no field is in the program and has no size; `u64` is `*` and has one. `Unit` is a `0 type`: it is the branch of a content that holds nothing, and a content has no bytes (1.2).
 
 **`Self` is the former at the same type parameters.** Rejected: any application of the former, which makes `Box(Box(u64))` sizeless, though the inner `u64` is in the program. Value parameters and indices are left free: a size cannot depend on an erased value, and comparing them makes the walk over a type with indices never end.
 
@@ -662,6 +678,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **C's memory is an identity, not an allocator.** An `alloc` for `libc` would always say `.None`. Rejected: `libc` as an instance of `Allocator`.
 
 **`alloca` is a local with an address whose length runs.** A local `Array(T, n)` needs `n` known, because the frame does; `alloca` is C99's variable-length array. Its cell ends with its block, as the cell of a local does, so it has an access and no `Alloc`. Rust has no stable `alloca` and Linux removed every VLA, for stack overflow without warning; no stack bound is promised here outside recursion. The frame never grows in a loop. Rejected: the stack as an `Allocator`, which would lie about `free` and `.None`.
+
+**`close_checker_heap` takes the `Heap` as a key.** A `Heap` that is closed is one of the checker's memory, so the key is what keeps the call in what the checker runs. Its result is a `Unit`, of class `0`, and `const` on a term of class `0` says nothing (2.15). Rejected: `-> const Unit`, the earlier spelling, which is that error.
 
 **The access to a cell of static memory, the `Device` of a declared value and the `RootMask` of the first thread are in scope in `main`.** No declared or top-level value is used once (2.2), so a token of the program starts where the program does. A `Device` has the design of a cell of static memory: the name is an address, a value, and the right to use it is a token. The type of that `RootMask` names its thread, and nobody builds a `ThreadId`, so the first thread is a declared one, `invariant.first`.
 
@@ -739,6 +757,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The checker goes between a cell and its bytes.** It is a cut like the others: the writer asks the bytes or the value, and `Valid` is decided where the value is asked (3.5). The access to the bytes is an access to an array of `Byte`, so the cut by range, the parts, the facts and the search hold of it as they are (2.10). Bytes that are all `.Uninit` are the cell `.Uninit` again and owe no `Valid`: an empty cell is `.Uninit` at every type.
 
+**`Aligned` is of `memory.lus`, and speaks of an address of any type.** `placed` gives it of the address of an access, and the facts of an access are declared where `Access` is. `bytes.lus` reaches `memory.lus` and not the other way, so `Aligned` cannot name `Byte`: it takes the type it is aligned for and an address of any type, and `aligned_bytes` says that the bytes of a cell are aligned as the cell is.
+
 ### 4.7 Traits and instances
 
 **A trait is a record, an instance is a value of it, and the call says which.** Coq, Agda and Lean do the same and add the search, which is a function nobody wrote down, as `for` is (2.14). Without it there is no coherence rule and no orphan rule, two instances of `Ord(u64)` coexist, and nothing like `<T as Trait>::f` is needed. The price is one argument per constraint; found fields keep an instance short. Rejected: `T: Ord` for `T: Type, ord: const Ord(T)`, which gives a proof parameter no name for the instance's relation, `Sorted(ord.less, items)`; instances found by a naming convention.
@@ -781,13 +801,17 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **An `Opened` records the mask that its `open` took.** `close` then gives that mask back and no other. Without the bound in the `Opened`, `close` would give a `Mask` of a bound that nothing ties to the one that went in.
 
+**A `Mask` taken from the `RootMask` comes with an `Above`, and goes back with it.** "A `Mask` of any bound comes from the `RootMask` and goes back into it" was not sound. A thread takes the `Mask` at `L + 1`, opens a `.Local` invariant of level `L`, and holds the `Mask` at `L`. With no record of the bound it gives that `Mask` back, takes one at `L + 1` again, and opens the same invariant a second time, with two contents. `Above(thread, bound)` is what is left of the `RootMask` while the `Mask` is out, and `give_mask` asks the two at one bound. A `Mask` that an `open` lowered does not fit its `Above` until the `close`. An `Above` says what its thread has out, so it is not stored and is not objective.
+
 **`close` and `cancel` take the fact.** The fact says what the content is: the `Opened` and the `Stake` name the invariant, and not its `P`.
 
 **A `Permanent` answers the request of `open` for a `Stake`.** It is the `Stake` that nobody gets back, as a `Frozen` is the access that nobody gets back (4.6), so it is read the same way.
 
 **The rule of an open atomic invariant is checked at every statement while it is open.** Verus checked this where the invariant is closed, and that was wrong (VerusBelt): code that never closes it is never checked. In the model an `.Atomic` invariant is open across tracked moves and one atomic instruction, and across no more: a jump on a value of the program is a step of its own, so it stands after the `close`.
 
-**`Mask`, `RootMask` and `Opened` are never stored.** Each says what a thread has open now. A stored one would say it at another moment, or in another thread.
+**What is refused while an atomic invariant is open is what runs.** The rule keeps the invariant open across one step of the machine. A binding of an erased value, a pattern on a fact, `.Refl = eq;`, and a `match` on a value held `tracked` are no step: each compiles to nothing. A tracked function called there could do the same, so refusing them between `open` and `close` only moved each into a helper.
+
+**`Mask`, `RootMask`, `Above` and `Opened` are never stored.** Each says what a thread has open now. A stored one would say it at another moment, or in another thread.
 
 **A `Stake` left is a leak, and only `make_permanent` makes an invariant last for ever.** A `Stake` is a token, so it is used once (1.1): an invariant ends by `cancel`, which gives its content back, or lasts by name.
 
@@ -830,6 +854,14 @@ reason is given once, in the section of its rule, and other sections cite it.
 **`fence(.Acquire)` takes one `Pending`.** Several are paired first. The first design had the fence turn every `Pending` of the thread, which no signature says.
 
 **The order is a key.** It chooses the instruction (5), so it is closed at every call.
+
+**Every instruction takes the `Mask` of its thread.** The `thread` of a signature is an erased binder, and nothing else ties it to the thread that runs. Without the `Mask` a `Pending(P, other)` sent to another thread could be fenced there, and `released_view` could give this thread the `In` of what another released. A thread holds one `Mask`, so the token is the thread.
+
+**What an instruction gives by its order is a named former.** `Did`, `Carries`, `Acquired` and `Exchanged` are each a `match` on a key, written once and named in the signatures of five instructions, and a tracked function that takes the outcome of a compare and exchange apart names `Exchanged` in its own signature.
+
+**A content chosen by a state is a `tracked type` with a fact for each constructor, and not a `match` on a call.** What a state guards differs by the state: the `P` where the flag of a mutex is 0, nothing where it is held. Written `match rule(state) { ... }` it cannot be used: in a branch of a `match` on a call the types in scope keep the call (2.6), so the type of the token that is held does not reduce, and nothing takes the `P` out. A `tracked type` has no tag, and a tracked function takes it apart with the fact that refutes the other case.
+
+**`clone` of `arc.lus` is a compare and exchange in a loop with a checked add, and the count is `.Final` at 0.** Nothing bounds the number of handles, so `fits` of a `fetch_add` has no proof. The language has both instructions, and the library proves what it states: `clone` gives `.None` where the count is full. A program that wants one add writes its own count with a declared bound. With 0 `.Final`, the handle whose subtract left 0 learns from `wrote_last` that its write is the last and that the state is 0, so it knows that it is the last handle.
 
 ## 5. Compilation
 
@@ -915,7 +947,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **An error of the search says where the token went.** A token that is missing was in scope before, and the repair is at the statement that took it: "`read_b` went to `spawn` at line 12, and comes back at the `join`".
 
-**One code for the kernel, and its message says it is a bug in the compiler.** When the second checker (`compiler.md` 1) refuses what the checker accepted, the program is not wrong, and no repair by the writer is right. Rejected: the code of the pass that disagreed, which sends the writer to repair a program with no error.
+**One code for the kernel, and its message says it is a bug in the compiler.** When the second checker, the kernel, refuses what the checker accepted, the program is not wrong, and no repair by the writer is right. Rejected: the code of the pass that disagreed, which sends the writer to repair a program with no error.
 
 **The kernel runs only on a run with no other error.** To report more, callers of a failed declaration are checked against the type it claims. That reads a refused declaration as if it held. The kernel has no notion of a failed declaration, and must not have one, since reading the declaration as written is exactly what it refuses. So it would add one LUS7001 per caller, beside the one error to repair. Rejected: giving the kernel only the definitions that reach no failed declaration, a walk to report a compiler bug in a run that must be repaired first anyway.
 
