@@ -22,7 +22,7 @@
 //! `match` rebinds are found.
 //!
 //! A token that the branches leave with different contents is one token.
-//! Where the scrutinee is a name or a path, its content after the `match`
+//! Where the scrutinee is a variable that each branch refines, its content after the `match`
 //! is the `match` of the scrutinee over what each branch left, written in
 //! the type of the token, so a later `match` on the same scrutinee reads it
 //! back. Anywhere else the content is an erased field of the tuple, which
@@ -519,7 +519,7 @@ fn mark_mixed(open: &mut [Open], ends: &[(usize, bool)]) {
     }
 }
 
-/// Where the scrutinee of a `match` is a name or a path, a content that its
+/// Where the scrutinee of a `match` is a variable, a content that its
 /// branches leave different is, after it, the `match` of the scrutinee
 /// over what each branch left (`lang.md` 2.6): the type of the token says
 /// so, and a later `match` on the same scrutinee reads it back. A content
@@ -532,6 +532,19 @@ pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> El
     else {
         return Ok(());
     };
+    // Only a variable that a branch refines reads the content back: a
+    // catch-all refines nothing, and neither does a branch on a path or on
+    // a name that stands for another value.
+    let refines = crate::matching::cases_of(ctx, branches).iter().all(|case| {
+        let (pat, _) = crate::matching::without_as(ctx, case.pat);
+        !matches!(
+            ctx.pat(pat),
+            lus_syntax::ast::Pat::Name(_) | lus_syntax::ast::Pat::Wildcard
+        )
+    });
+    if !refines {
+        return Ok(());
+    }
     for token in found.leaving.iter_mut() {
         let written = token
             .open
@@ -595,7 +608,14 @@ fn match_of_contents(
     let made = (|ctx: &mut Ctx| {
         let origin = ctx.origin_of_expr(scrutinee);
         let (term, ty) = crate::expr::infer(ctx, scrutinee)?;
-        if tokens::path_of(ctx, term).is_none() {
+        let variable = match ctx.cx().store().term(term) {
+            Some(lus_core::term::Term::Var(ix)) => Lvl::of_index(ctx.depth(), ix),
+            _ => None,
+        };
+        let bound = variable
+            .and_then(|level| ctx.local_at(level))
+            .is_some_and(|local| matches!(local.kind, crate::ctx::LocalKind::Bound));
+        if !bound {
             return Ok(None);
         }
         let mut entered = 0usize;
@@ -881,6 +901,14 @@ fn differ(ctx: &mut Ctx, at: Loc, message: String, text: &str, ty: &Value) -> Di
         .with_data("type", Data::str(ty))
 }
 
+/// The line a branch ends on: its last expression, or its `}`.
+fn end_line(ctx: &Ctx, at: Loc) -> u32 {
+    ctx.session()
+        .sources
+        .position(at.file, at.span.end.saturating_sub(1))
+        .line
+}
+
 /// Where each token went, after a message.
 fn after_colon(went: &[String]) -> String {
     match went.is_empty() {
@@ -904,7 +932,7 @@ fn branch_leaves_less(
         let message = format!("this branch does not leave `{text}`, a `{ty}`{tail}");
         return ElabError::of(differ(ctx, at, message, text, &token.ty));
     };
-    let line = line_of(ctx, *loc);
+    let line = end_line(ctx, *loc);
     let message = format!(
         "this branch does not leave `{text}`, a `{ty}`, which the branch that ends at line {line} leaves{tail}"
     );
@@ -929,7 +957,7 @@ fn branch_leaves_more(
 ) -> ElabError {
     let ty = tokens::type_text(ctx, &token.ty);
     let text = &token.text;
-    let line = line_of(ctx, first);
+    let line = end_line(ctx, first);
     let tail = after_colon(went);
     let message = format!(
         "this branch leaves `{text}`, a `{ty}`, which the branch that ends at line {line} does not leave{tail}"
@@ -978,6 +1006,13 @@ fn content_names_the_branch(ctx: &mut Ctx, at: Loc, token: &Leaving, content: &V
 fn not_as_found(ctx: &mut Ctx, at: Loc, token: &Leaving, what: &str, went: &[String]) -> ElabError {
     let ty = tokens::type_text(ctx, &token.ty);
     let text = &token.text;
+    // That the loop took the token at its entry is no news.
+    let went: Vec<String> = went
+        .iter()
+        .filter(|one| !one.contains("went to `loop`"))
+        .cloned()
+        .collect();
+    let went = went.as_slice();
     let tail = after_colon(went);
     let message = format!(
         "this {what} does not leave `{text}`, a `{ty}`, as the loop found it{tail}: carry it as a state"

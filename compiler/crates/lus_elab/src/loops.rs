@@ -647,10 +647,14 @@ fn loop_term(
     // A loop in tail position of a branch or of another loop ends their
     // paths where it leaves: what those leave is asked there, of the
     // tokens this loop holds, and the loop gives nothing back itself.
+    // So does a loop that jumps to a loop outside it: its exits give the
+    // value of that loop.
     let leaves = exit_leaves(ctx, data.body);
-    let passes_on = ctx.exit_frames().last().is_some_and(|frame| {
-        frame.meet.is_some() && leaves.iter().any(|leaf| frame.leaves.contains(leaf))
-    });
+    let passes_on = jumps_out(ctx, data, depth)
+        || ctx.exit_frames().last().is_some_and(|frame| {
+            (frame.meet.is_some() || frame.passes_on)
+                && leaves.iter().any(|leaf| frame.leaves.contains(leaf))
+        });
     let mut tokens = Hidden {
         back: vec![!passes_on && has_exit(ctx, data); count],
         took: vec![None; count],
@@ -900,6 +904,9 @@ pub struct ExitFrame {
     /// Whether it is the frame of a loop: a branch of a `match` has ends
     /// and no `self`.
     of_loop: bool,
+    /// Whether it is the frame of a loop that passes its tokens on to the
+    /// path around it, which asks at its exits what that path leaves.
+    passes_on: bool,
 }
 
 /// How the paths of a frame end: the expressions in tail position, what
@@ -938,6 +945,7 @@ impl ExitFrame {
             took: Vec::new(),
             meet: Some(meet),
             of_loop: false,
+            passes_on: false,
         }
     }
 }
@@ -2111,6 +2119,7 @@ fn fix_term(
                 took: exit.tokens.took.clone(),
                 meet,
                 of_loop: true,
+                passes_on: exit.tokens.passes_on,
             });
             Some(meet.is_some())
         }

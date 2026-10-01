@@ -27,10 +27,11 @@ const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub Content = 0 type (T: Type) { pub Uninit, pub Init(value: T) };\n\
      pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n";
 
-/// The machine: `u64` and one value of it, and a number that runs, which a
-/// loop counts down.
+/// The machine: `u64` and one value of it, a number that runs, which a
+/// loop counts down, and a type with three constructors.
 const MACHINE: &str = "pub extern u64: * Type;\npub extern one: u64;\n\
-     pub Count = * type { pub Done, pub More(rest: Self) };\n";
+     pub Count = * type { pub Done, pub More(rest: Self) };\n\
+     pub Three = * type { pub A, pub B, pub C };\n";
 
 /// The library of tokens.
 ///
@@ -72,7 +73,7 @@ const TOKENS: &str = "pub extern Token: tracked Type;\n\
 /// The names of the library a test writes bare.
 const NAMES: &str = "(Token, Stake, make, take, say, spend, keep, halt, decide, stake, claim, raise, \
      Maybe, drop_maybe, Slot, fill, drain, full_of_zero, not_full) = std.tokens;\n\
-     (one, Count) = std.machine;\n";
+     (one, Count, Three) = std.machine;\n";
 
 /// What one run left.
 struct Out {
@@ -646,6 +647,107 @@ fn a_loop_that_ends_a_branch_leaves_the_token_of_the_branch() {
          };\n",
     );
     assert!(out.dump.contains("=> (x, token'2)"), "{}", out.dump);
+}
+
+/// A catch-all refines nothing (`lang.md` 2.6), so a later `match` could
+/// not read the content back under it: the content each branch left is a
+/// field of the tuple of the `match`.
+#[test]
+fn branches_with_a_catch_all_leave_two_contents_in_the_tuple() {
+    let out = accepted(
+        "branches_with_a_catch_all_leave_two_contents_in_the_tuple",
+        "set = tracked function (which: Three, slot: Slot(.Zero, .Uninit)) {\n\
+         \x20   match which {\n\
+         \x20       .A { fill(value = .Zero); }\n\
+         \x20       _ { }\n\
+         \x20   };\n\
+         \x20   drain();\n\
+         };\n",
+    );
+    assert!(
+        out.dump
+            .contains("content: 0 Content(Nat), slot'1: Slot(0, content)"),
+        "{}",
+        out.dump
+    );
+}
+
+/// A name that stands for another value is not refined by a branch on it,
+/// so the content is a field of the tuple there too.
+#[test]
+fn branches_on_a_name_bound_to_a_value_leave_two_contents_in_the_tuple() {
+    accepted(
+        "branches_on_a_name_bound_to_a_value_leave_two_contents_in_the_tuple",
+        "set = tracked function (start: Bool, slot: Slot(.Zero, .Uninit)) {\n\
+         \x20   flag = start;\n\
+         \x20   match flag {\n\
+         \x20       .True { fill(value = .Zero); }\n\
+         \x20       .False { }\n\
+         \x20   };\n\
+         \x20   drain();\n\
+         };\n",
+    );
+}
+
+/// A loop that ends a loop that ends a branch: the exit of the inner loop
+/// is the end of the branch, and leaves the token of the branch.
+#[test]
+fn a_loop_in_a_loop_that_ends_a_branch_leaves_the_token_of_the_branch() {
+    accepted(
+        "a_loop_in_a_loop_that_ends_a_branch_leaves_the_token_of_the_branch",
+        "deep = function (n: Count, m: Count, x: u64, token: Token) -> (token) {\n\
+         \x20   match decide(x) {\n\
+         \x20       .True {\n\
+         \x20           loop (n) {\n\
+         \x20               match n {\n\
+         \x20                   .Done { }\n\
+         \x20                   .More(rest) {\n\
+         \x20                       loop (m) {\n\
+         \x20                           match m {\n\
+         \x20                               .Done { }\n\
+         \x20                               .More(rest = left) { say(x); self(m = left) }\n\
+         \x20                           }\n\
+         \x20                       }\n\
+         \x20                   }\n\
+         \x20               }\n\
+         \x20           }\n\
+         \x20       }\n\
+         \x20       .False { }\n\
+         \x20   };\n\
+         \x20   say(x);\n\
+         };\n",
+    );
+}
+
+/// An inner loop that continues the outer one by its label and also leaves
+/// both: its exit is an exit of the outer loop, which gives the captured
+/// token back (`lang.md` 2.14).
+#[test]
+fn a_loop_that_jumps_out_and_leaves_passes_the_captured_token_on() {
+    accepted(
+        "a_loop_that_jumps_out_and_leaves_passes_the_captured_token_on",
+        "rows = function (n: Count, m: Count, x: u64, token: Token) -> (token) {\n\
+         \x20   loop outer (n) {\n\
+         \x20       match n {\n\
+         \x20           .Done { }\n\
+         \x20           .More(rest) {\n\
+         \x20               loop (m) {\n\
+         \x20                   match m {\n\
+         \x20                       .Done { outer(n = rest) }\n\
+         \x20                       .More(rest = left) {\n\
+         \x20                           match decide(x) {\n\
+         \x20                               .True { say(x); self(m = left) }\n\
+         \x20                               .False { }\n\
+         \x20                           }\n\
+         \x20                       }\n\
+         \x20                   }\n\
+         \x20               }\n\
+         \x20           }\n\
+         \x20       }\n\
+         \x20   };\n\
+         \x20   say(x);\n\
+         };\n",
+    );
 }
 
 // ---- what is refused ------------------------------------------------------------
