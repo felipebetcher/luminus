@@ -1,0 +1,429 @@
+// mutex.lus
+// A mutex: a flag, and an invariant that holds what the flag guards.
+// prelude.lus and machine.lus are in scope.
+//
+// The flag is an atomic cell of a u64 that the caller gives: it holds 0 where
+// the mutex is free. What the mutex protects is a token of some type `P`,
+// which the caller chooses: the access to a cell, with what holds of its
+// content, or anything else that has no bytes. `lock` gives the `P` and a
+// guard, and `unlock` takes both. Between the two the thread holds the `P` as
+// its own.
+//
+//   mutex.lock(flag, shared = m);         // the P and the guard are in scope
+//   ...
+//   mutex.unlock(flag, shared = m);       // both go
+//
+// The flag is in the content of an .Atomic invariant, with the `P` under the
+// view of the write of 0 (lang.md 4.10). Each thread that uses the mutex holds
+// the fact of the invariant, a part of its Stake and a part of the Seen of the
+// flag: `lock` and `unlock` take any part of each, and give it back.
+//
+// `lock` is a compare and exchange from 0 to 1 at .Acquire, in a loop: where
+// it succeeds it read the last write, so its thread has seen what that write
+// published, and takes the `P`. `unlock` is a store of 0 at .Release: its
+// write carries what its thread has seen, and so the `P` that the thread gives
+// back. Nothing else runs: every other line moves tokens.
+
+(Name) = std.ghost;
+(Ref, Access) = std.memory;
+invariant = std.invariant;
+(ThreadId, Mask, Invariant, Stake) = std.invariant;
+atomic = std.atomic;
+(Phase, Write, View, Cell, Seen, Turn, At, In, Exchanged, view, none) = std.atomic;
+
+// ---- The flag --------------------------------------------------------------
+
+// The rule of the flag. From 0 any thread writes, by the compare and exchange
+// of `lock`. From any other value the holder of the Turn writes, by the store
+// of `unlock`: a compare and exchange that leaves 1 gives the Turn to its
+// thread.
+pub rule = function (value: u64) -> Phase {
+    match eq_u64(a = value, b = 0) {
+        .Yes { .Open }
+        .No { .Held }
+    }
+};
+
+// What a state of the flag guards: the `P` where the flag holds 0, and nothing
+// where a thread holds the mutex. No tag tells the two apart: a tracked
+// function takes one apart, with the fact that says which it is.
+pub Guarded = tracked type (P: tracked Type, state: u64) {
+    Free(inner: P, zero: Eq(state, 0)),
+    Taken(busy: Eq(rule(state), .Held)),
+};
+
+// The content of the invariant: the flag, with its state and its last write,
+// and what the state guards, under the view of that write. It is objective: a
+// Cell is, and an At is whatever it holds.
+pub Inside = function (P: tracked Type, flag: Ref(u64), id: Name) -> tracked Type {
+    (
+        state: 0 u64,
+        w: Write,
+        cell: Cell(flag, id, rule, state, w),
+        held: At(Guarded(P, state), view(w)),
+    )
+};
+
+// The guard of the mutex: the Turn of its flag, and that its thread has seen
+// the write that took the mutex. Only `lock` makes one, and only its holder
+// stores 0.
+pub Guard = tracked type (flag: Ref(u64), id: Name) {
+    Guard(w: Write, turn: Turn(flag, id, w), saw: In(view(w))),
+};
+
+// ---- make ------------------------------------------------------------------
+// Makes a mutex from the whole access to its flag, which holds 0, and from
+// what it protects. It gives the name of the flag, the fact of the invariant,
+// its whole Stake and the whole Seen of the flag: the threads that use the
+// mutex take parts of the two. `deep` says that the level is above what `P`
+// reaches. Nothing fixes `P` but the call, so it writes it.
+
+pub make = tracked function (
+    P: tracked Type,
+    flag: Ref(u64),
+    level: Nat,
+    thread: ThreadId,
+    bound: Nat,
+    deep: Lt(depth(P), level),
+    above: Lt(level, bound),
+    access: Access(flag, 0),
+    inner: P,
+    mask: Mask(thread, bound),
+) -> (
+    id: Name,
+    name: Name,
+    shared: Invariant(name, Inside(P, flag, id), .Atomic, level),
+    stake: Stake(name, 1),
+    seen: Seen(flag, id, 1),
+    mask,
+) {
+    // The flag becomes atomic, and the `P` goes under the view of its first
+    // write. A write of 0 leaves no Turn.
+    (id = flag_id, w = first) = atomic.share(
+        at = flag,
+        rule = rule,
+        P = Guarded(P, 0),
+        publish = .Free,
+    );
+    // The kept part is the Cell and what `share` published. `fill` has an
+    // empty body: where it ends, the content is built from the two, and the
+    // Stake is what is left.
+    (name = made, handle = fact) = invariant.create(
+        P = function (name) { Inside(P, flag, flag_id) },
+        Left = function (name) { Stake(name, 1) },
+        Kept = (cell: Cell(flag, flag_id, rule, 0, first), held: At(Guarded(P, 0), view(first))),
+        kind = .Atomic,
+        level = level,
+        fill = function () { },
+    );
+    (id = flag_id, name = made, shared = fact)
+};
+
+// ---- lock ------------------------------------------------------------------
+
+// The two cases of the compare and exchange of `lock`, before the invariant is
+// closed. It gives the content that goes back: the Cell and what its state
+// guards. Where the exchange succeeded it gives the `P` and the guard too.
+//
+// Where it succeeded the state was 0, so what it guarded is the `P`. The new
+// write carries the view of the write of 0, and its thread, which read at
+// .Acquire, has seen it: the `P` and the Turn come out of their stamps, and
+// `.Taken` stays under the view of the new write. Where it failed nothing was
+// written, and the content is as it was.
+settle = tracked function (
+    P: tracked Type,
+    flag: Ref(u64),
+    id: Name,
+    thread: ThreadId,
+    old: 0 u64,
+    last: Write,
+    here: View,
+    found: 0 u64,
+    ok: Dec(Eq(found, 0)),
+    saw: In(here),
+    held: At(Guarded(P, old), view(last)),
+    outcome: tracked Exchanged(
+        flag,
+        id,
+        rule,
+        old,
+        last,
+        1,
+        .Acquire,
+        .Relaxed,
+        thread,
+        none,
+        here,
+        ok,
+    ),
+) -> (
+    state: 0 u64,
+    w: Write,
+    cell: Cell(flag, id, rule, state, w),
+    held: At(Guarded(P, state), view(w)),
+    got: tracked match ok {
+        .Yes { (inner: P, guard: Guard(flag, id)) }
+        .No { Unit }
+    },
+) {
+    match ok {
+        .Yes {
+            (
+                same = was_free,
+                next = written,
+                above = carried,
+                turn = turned,
+                read = acquired,
+            ) = outcome;
+            .Refl = was_free;
+            (saw = seen_written) = atomic.in_mono(le = acquired, saw = saw);
+            (kept = moved) = atomic.at_mono(le = carried, kept = held);
+            (kept = parted) = atomic.at_step(
+                Q = (left: P, right: Guarded(P, 1)),
+                kept = moved,
+                step = function (held = free) {
+                    // The state was 0, so the flag was not held.
+                    .Free = free else {
+                        .Taken(busy = held_flag) { match held_flag { } }
+                    };
+                    (got = (right = .Taken))
+                },
+            );
+            (left = inner_at, right = taken_at) = atomic.at_unpair(kept = parted);
+            atomic.at_elim(saw = seen_written, kept = inner_at);
+            atomic.at_elim(saw = saw, kept = turned);
+            // The Cell is the one the exchange left, the `P` and the Turn are
+            // in scope, and the guard is built around the Turn.
+            (held = taken_at, got = (guard = .Guard(saw = seen_written)))
+        }
+        .No {
+            (got = .Unit)
+        }
+    }
+};
+
+// Takes the mutex. It gives what the mutex protects, and the guard. It comes
+// back only with the mutex: the loop has no bound.
+pub lock = function (
+    P: tracked Type,
+    flag: Ref(u64),
+    id: Name,
+    name: Name,
+    level: Nat,
+    thread: ThreadId,
+    bound: Nat,
+    shared: Invariant(name, Inside(P, flag, id), .Atomic, level),
+    above: Lt(level, bound),
+    stake: Stake(name, _),
+    seen: Seen(flag, id, _),
+    mask: Mask(thread, bound),
+) -> (inner: P, guard: Guard(flag, id), stake, seen, mask) {
+    // The exchange reads at .Acquire and does not release: its write
+    // publishes nothing.
+    (saw = start) = atomic.in_none();
+    (did = quiet) = atomic.released_none(thread = thread);
+    // The Stake, the Seen and the Mask are captured: each turn takes them and
+    // gives them back as they were.
+    loop () unbounded {
+        // The Cell and the Mask at the level are in scope with no name.
+        (inside = (w = last, held = guarded)) = invariant.open(handle = shared);
+        // The one atomic instruction.
+        (ok, now = here, seen = lent, saw = seen_here, outcome = result) = atomic.compare_exchange(
+            at = flag,
+            expected = 0,
+            desired = 1,
+            success = .Acquire,
+            failure = .Relaxed,
+            saw = start,
+            did = quiet,
+        );
+        // The two cases, before the close.
+        (held = fresh, got = taken) = settle(
+            flag,
+            ok,
+            id = id,
+            thread = thread,
+            last = last,
+            saw = seen_here,
+            held = guarded,
+            outcome = result,
+        );
+        invariant.close(handle = shared, inside = (held = fresh));
+        // The part of the Seen is the thread's again.
+        atomic.at_elim(saw = seen_here, kept = lent);
+        match ok {
+            .Yes {
+                // The `P` and the guard leave the loop, with the Stake, the
+                // Seen and the Mask.
+                (inner = data, guard = key) = taken;
+                (inner = data, guard = key)
+            }
+            .No {
+                .Unit = taken;
+                self()
+            }
+        }
+    }
+};
+
+// ---- unlock ----------------------------------------------------------------
+
+// The guard is of the last write of the flag, and its thread has seen it.
+// `busy` says that the flag is held.
+own_turn = tracked function (
+    flag: Ref(u64),
+    id: Name,
+    old: 0 u64,
+    last: Write,
+    r: Write,
+    saw: In(view(r)),
+    cell: Cell(flag, id, rule, old, last),
+    turn: Turn(flag, id, r),
+) -> (cell, turn: Turn(flag, id, last), saw: In(view(last)), busy: Eq(rule(old), .Held)) {
+    (same = is_last, held = held_flag) = atomic.turn_last(at = flag);
+    .Refl = is_last;
+    (saw = saw, busy = held_flag)
+};
+
+// What a state that is held guarded is nothing.
+was_held = tracked function (
+    P: tracked Type,
+    old: 0 u64,
+    busy: Eq(rule(old), .Held),
+    held: Guarded(P, old),
+) {
+    match held {
+        .Free(zero = is_zero) {
+            .Refl = is_zero;
+            match busy { }
+        }
+        .Taken { }
+    }
+};
+
+// Gives the mutex back, with what it protects. It takes the guard: only the
+// thread that locked unlocks.
+pub unlock = function (
+    P: tracked Type,
+    flag: Ref(u64),
+    id: Name,
+    name: Name,
+    level: Nat,
+    thread: ThreadId,
+    bound: Nat,
+    shared: Invariant(name, Inside(P, flag, id), .Atomic, level),
+    above: Lt(level, bound),
+    stake: Stake(name, _),
+    seen: Seen(flag, id, _),
+    guard: Guard(flag, id),
+    inner: P,
+    mask: Mask(thread, bound),
+) -> (stake, seen, mask) {
+    .Guard(saw = seen_mine) = guard;
+    // The `P` goes under a view that the thread has seen, which the store
+    // takes as the view before it.
+    (v = shown, saw = seen_shown, kept = free) = atomic.at_intro(P = Guarded(P, 0), held = .Free);
+    (inside = (held = stale)) = invariant.open(handle = shared);
+    (saw = seen_last, busy = held_flag) = own_turn(flag, saw = seen_mine);
+    // The one atomic instruction. A write of 0 leaves no Turn.
+    (
+        next = written,
+        now = here,
+        seen = lent,
+        saw = seen_here,
+        turn = spent,
+        after = grew,
+        carries = carried,
+    ) = atomic.store(
+        at = flag,
+        value = 0,
+        order = .Release,
+        released = none,
+        saw = seen_shown,
+        did = .Unit,
+    );
+    // The store has .Release, so the view of its write is above what the
+    // thread had seen: the `P` is under it.
+    (le = reaches) = atomic.le_trans(left = grew, right = carried);
+    (kept = fresh) = atomic.at_mono(le = reaches, kept = free);
+    invariant.close(handle = shared, inside = (held = fresh));
+    atomic.at_elim(saw = seen_here, kept = lent);
+    atomic.at_objective(kept = spent);
+    // A store does not carry the view of the write before it: what the old
+    // state guarded is still under its old stamp, which the thread has seen.
+    // The flag was held, so it is nothing.
+    (held = left_over) = atomic.at_elim(saw = seen_last, kept = stale);
+    was_held(busy = held_flag, held = left_over);
+};
+
+// ---- cancel ----------------------------------------------------------------
+// Ends the mutex, with the whole Stake and the whole Seen. The flag comes back
+// as a cell that is not atomic, with its state in it, and with what that state
+// guarded. The holder of the whole Seen has seen every write of the flag, so
+// what the last one published is its own.
+//
+// What comes out of a Guarded is told by the state. After `cancel` the flag is
+// read, and a test on its value says which of the two below takes it:
+//
+//   mutex.cancel(flag, shared = m);
+//   match flag.deref == 0 {
+//       .Yes { mutex.was_free(); }
+//       .No(refutation = taken) { mutex.was_taken(taken = taken); }
+//   }
+
+pub cancel = tracked function (
+    P: tracked Type,
+    flag: Ref(u64),
+    id: Name,
+    name: Name,
+    level: Nat,
+    thread: ThreadId,
+    bound: Nat,
+    shared: Invariant(name, Inside(P, flag, id), .Atomic, level),
+    above: Lt(level, bound),
+    stake: Stake(name, 1),
+    seen: Seen(flag, id, 1),
+    mask: Mask(thread, bound),
+) -> (state: 0 u64, access: Access(flag, state), held: Guarded(P, state), mask) {
+    (inside = (w = last, held = stamped)) = invariant.cancel(handle = shared);
+    (saw = seen_last) = atomic.whole_seen(at = flag);
+    atomic.at_elim(saw = seen_last, kept = stamped);
+    atomic.unshare(at = flag);
+};
+
+// The flag held 0: what it guarded is what the mutex protected.
+pub was_free = tracked function (
+    P: tracked Type,
+    state: 0 u64,
+    zero: Eq(state, 0),
+    held: Guarded(P, state),
+) -> (inner: P) {
+    match held {
+        .Free { }
+        .Taken(busy = held_flag) {
+            .Refl = zero;
+            match held_flag { }
+        }
+    }
+};
+
+// The flag held another value: a thread held the mutex, and what the mutex
+// protected is with its guard.
+pub was_taken = tracked function (
+    P: tracked Type,
+    state: 0 u64,
+    taken: Not(Eq(state, 0)),
+    held: Guarded(P, state),
+) {
+    match held {
+        .Free(zero = is_zero) { match taken(is_zero) { } }
+        .Taken { }
+    }
+};
+
+// ---- What the backend sees -------------------------------------------------
+// The flag is one u64, and a mutex is nothing more: the invariant, the Stake,
+// the Seen, the guard and the `P` have no bytes.
+// lock is a loop on one compare and exchange of 0 for 1, at acquire on success
+// and relaxed on failure. unlock is one store of 0 at release.
+// make, cancel, was_free and was_taken are nothing.
