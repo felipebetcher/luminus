@@ -13,7 +13,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **Memory is a library, not a part of the theory.** The checker reads off the types of the externs that a read asks an access and that `free` takes the `Alloc`. It is the design of Verus, whose permissions are `tracked`, and of ATS, views. A token is the counting the theory already does, and the search that finds one only proposes, as the search of 3.1 does. What the checker knows of memory by itself is five forms, and everything else is an `extern`. The model refuted three of the externs as they were first stated, each by a derivation of `False`, and the rules that replace them are in 2.10 and 4.6.
 
-**Each `extern` of memory and of concurrency is a lemma proved in a model.** Each is a sentence the checker believes, and if two of them disagree the checker proves anything. In Verus a rule of invariants stayed wrong for years. The model is in Rocq with Iris, where fractions, ghost state, prophecies and the weak memory orders are proved. Invariants by level are not, and are built in the model after PulseCore. Rejected: Lean, where almost none of it exists; F\*, which has the invariants by level and not the weak orders; no model.
+**Each `extern` of memory and of concurrency is a lemma proved in a model.** Each is a sentence the checker believes, and if two of them disagree the checker proves anything. In Verus a rule of invariants stayed wrong for years. The model is in Rocq with Iris, where fractions, ghost state, prophecies and the weak memory orders are proved. Invariants by level are not, and are built in the model after PulseCore. The model stands on the machine and the logic of gpfsl, iRC11, unchanged: its accesses that are not atomic are stuck when they race, and its atomic accesses have the memory orders, so what is proved of a cell stays true when a second thread and a `.Relaxed` load come in, and nothing is proved twice. Rejected: Lean, where almost none of it exists; F\*, which has the invariants by level and not the weak orders; no model.
 
 **The layouts, the order of bytes, LLVM's `load`, `store`, `memcpy` and `freeze`, and IEEE-754 are trusted.** A value in a cell is its bytes (2.10), and what those bytes are is not in the source: it is what the target and LLVM say.
 
@@ -373,11 +373,11 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A record may be invalid in the middle of a change.** A field is written while the others stand, and the record is checked where the whole is asked: in a cell, where its access is mended, and in a local, where it is used whole. Rejected: a write that has to leave every later field well typed, after which a change of two fields that depend on each other takes the record apart and builds it again.
 
-**A token inside a shared content comes out at its part, and only when it has one.** The tokens of a `Vec` are used by following the written path, with the part of the outer access: a reader of the `Vec` reads its buffer. Four tokens have a part: an `Access`, an `Alloc`, a `Stake` and a `Device`. A token with no part cannot be cut, so below 1 it stays in: two holders of a part of the cell would each hold it.
+**A token inside a shared content comes out at its part, and only when it has one.** The tokens of a `Vec` are used by following the written path, with the part of the outer access: a reader of the `Vec` reads its buffer. Five tokens have a part: an `Access`, an `Alloc`, a `Stake`, a `Device` and a `Seen`. A token with no part cannot be cut, so below 1 it stays in: two holders of a part of the cell would each hold it.
 
 **An access is split by part only when every token its content holds has a part.** Otherwise two holders of a part of one cell would each hold a `Prophecy`, which is used once. `Splits(T)` says it of the type, so it is asked once, where the access is split, and an access of a part below 1 never holds such a token (3.7). An access inside the content is split with it, at its part scaled, so an `Access` to a cell of `U` splits only when `U` does: with every `Access` taken to split, an access to a cell that holds an access to a cell that holds a `Prophecy` would split, and two holders would each hold the `Prophecy`.
 
-**The cut of a record gives its shell, and a mend of fields that hold what the content of the shell has gives back that content.** The shell is what is left of the access when its fields are taken: the erased fields and the padding. Without it the mend chose the erased fields again each time. Two holders of two parts of one record could each mend with other erased fields, and `agree` (4.6) would then prove two different values equal: the model has that derivation of `False`. So below part 1 the mend gives back the content of the shell and no other. It does so at part 1 too, where no field changed: no rule of conversion makes a constructor applied to the fields of `held` equal to `held` (below), so with the mend always a use of the whole, a function that only read, as `get` of `vec.lus`, could not give its access back as `Access(vector, held)`. Writing `vec.lus` showed it. Where a field changed, the mend asks part 1: nobody else holds a part, so the erased fields are found or decided where the whole is asked, and a field is still written while the others stand. Which of the two applies is read off the fields and the content of the shell: a field in the program by its content, and a `tracked` field as a request at the type that content gives it. The model showed that a mend below part 1 has to compare the fields. Where the content that is asked is known it says which mend is tried, so the search does not go back on one (4.6). Rejected: a mend that finds the erased fields at any part.
+**The cut of a record gives its shell, and a mend of fields that hold what the content of the shell has gives back that content.** The shell is what is left of the access when its fields are taken: the erased fields and the padding. Without it the mend chose the erased fields again each time. Two holders of two parts of one record could each mend with other erased fields, and `agree` (4.6) would then prove two different values equal: the model has that derivation of `False`. So below part 1 the mend gives back the content of the shell and no other. It does so at part 1 too, where no field changed: no rule of conversion makes a constructor applied to the fields of `held` equal to `held` (below), so with the mend always a use of the whole, a function that only read, as `get` of `vec.lus`, could not give its access back as `Access(vector, held)`. Writing `vec.lus` showed it. Where a field changed, the mend asks part 1: nobody else holds a part, so the erased fields are found or decided where the whole is asked, and a field is still written while the others stand. Which of the two applies is read off the fields and the content of the shell: a field in the program by its content, and a `tracked` field as a request at the type that content gives it. The model showed that a mend below part 1 has to compare the fields. Where the content that is asked is known it says which mend is tried, so the search does not go back on one (4.6). At part 1 the mend gives any content whose fields are what the cells hold, and not only a constructor that is written: a variable `held` is no constructor applied to its fields, for the same lack of a rule of conversion. Rejected: a mend that finds the erased fields at any part.
 
 **The cell of a field whose type mentions other fields has a some-type.** In a `Vec`, `buf: Ref(Array(T, nat(cap)))` mentions `cap`. With the cell of `buf` at that type, and no write changing the type of a cell, `mut vector.buf = to;` in `grow` was refused: the new block has another length. Writing `vec.lus` showed that the rule could not be written as it stood. So the cell leaves the other fields out, as a cell of `Vec(T = u64)` leaves `items` out: it takes the field's type at any value of them, and the fields are checked against each other where the record is mended, which is where a record is checked (below).
 
@@ -405,9 +405,13 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **Raw memory is cells of `Byte`, and the access to the bytes of a cell is an `Access`.** A byte of memory is a number, a piece of an address, or nothing defined, and a copy of a record that holds an address copies all three. The rule first gave the bytes of a cell as cells of `u8`, and it could not be written: the content of a `u8` cell is a number or `.Uninit`, so a copy of a record that holds an address could not say what its bytes are. With `Byte` as the type of the cell, the access to bytes is an access to an array, at `bytes_of(at)`, and it is cut by range, split by part and found by the search with no rule of its own. A `Ref(Array(u8, n))` stays numbers. Rejected: a second token, `Bytes(at, bytes, part)`, for which the cut by range, the parts, the facts and the search would be stated a second time.
 
-**A byte that nothing defined is the content `.Uninit` of its cell, and no constructor of `Byte`.** A cell that is empty is `.Uninit` at every type (above). A third constructor of `Byte` for it, which the rule first had, would be a second spelling of the empty cell.
+**A byte that nothing defined is the content `.Uninit` of its cell, and no `Byte`.** A cell that is empty is `.Uninit` at every type (above). So a `Byte` is what `MaybeUninit<u8>` is in Rust, `std::byte` in C++ and `b8` in LLVM 23, less the undefined, which stays with the cell. Rejected: a value of `Byte` for it, which the rule first had, a second spelling of the empty cell.
 
-**No `Byte` is in the program, and the backend's table gives it a size.** The clang in use has no byte type, so no instruction loads a byte that may be a piece of an address or not defined: bytes move by `memcpy`, and an integer over the bytes of an address is a plain load. So `Byte` is of class `0`. It has a size all the same, 1, since raw memory is an array of it. With a byte type in LLVM a read could load one, and `Byte` would be a `* Type`.
+**`Byte` is a plain `* Type` of one byte, in the program.** Every system that has a raw byte makes it a value: Rust, C++, LLVM 23. It is read, written, copied and forgotten as any value of class `*` is, so raw memory is allocated, read and freed with no rule of its own. The backend lowers it to `b8` where LLVM has the byte type, and to `i8` with no `noundef` where it has not, as Rust does. The first design kept `Byte` out of the program, of class `0`, for fear of what a `load i8` does to a piece of an address, and paid four exceptions for it: a type of class `0` with a size, which fitted `T: 1 Type` only as the cells of an array, whose read was an error, and whose content was forgotten by a rule of its own.
+
+**`bytes.number` makes a byte from a number, `bytes.piece` only names one, and `bytes.value` gives the number of any byte.** A piece of an address is what a cell holds after an address was stored in it: a program reads one, and makes none from an address. Its number is that byte of the number of the address, and exposes nothing, as an integer read from the bytes of an address does (above). There is no arithmetic on a `Byte`: a number is a `u8`.
+
+**`copy_bytes` copies what a loop of reads cannot.** A read takes no `.Uninit` cell, so a loop over the bytes of a record stops at its padding. `memcpy` copies a byte that nothing defined and a piece of an address as they are. `freeze_bytes` goes the other way: what it leaves is numbers, a byte that nothing defined becomes some number that stays, and a piece of an address that byte of its number.
 
 ### 2.11 Literals
 
@@ -521,7 +525,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`memory.static` runs in the checker.** The top level stays the checker's (2.2), and the value a cell of static memory starts with is computed, as every value at the top level is.
 
-**A materialized value holds no token.** It is pasted into every place it stands, the `!` of linear logic, and a copied token is a resource from nothing (LUS2031). A constant of class `1` with no token is allowed, fresh at each mention: its copy duplicates nothing that exists. Inside what the checker runs nothing is copied, and a token is fine.
+**A materialized value holds no token.** It is pasted into every place it stands, the `!` of linear logic, and a copied token is a resource from nothing (LUS2031). A constant of class `1` with no token is allowed, fresh at each mention: its copy duplicates nothing that exists. A constructor of a `tracked type` is a token, with fields or with none, so an empty `Stack`, which holds the `.Nil` of `Holds`, is no constant: copied, it would be a token that its module did not make. Inside what the checker runs nothing is copied, and a token is fine.
 
 **`0` does not change.** `const` is not looked at in a type or a proof, and a mention of a `const` value does not make a definition erased.
 
@@ -611,11 +615,23 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`depth` is a declared function of the prelude.** A signature names it: `create` owes `Lt(depth(P), level)`, and `trade.make` owes `Lt(depth(Kept), .Succ(bound))`. It gives a `Nat`, and on a type variable it is an atom of 3.1, so a generic declaration takes the fact as a parameter.
 
+**A `match` reaches what each of its branches reaches.** What a state of an atomic cell guards is a `match` on the state (4.10). The depth is the largest bound that a type reaches, so it is taken over every branch, and over the body of a definition that does not reduce.
+
 **The fact of an invariant reaches no `Mask`, whatever its level.** The depth is the largest bound of a `Mask` that a type reaches, and a fact takes no mask. So an invariant may hold the fact of an invariant of any level, its own included (4.8).
 
 ### 3.7 `Splits`
 
 **`Splits` is a judgment on a type, decided as `NoSize` is.** Whether a content holds a token with no part depends on its type and on nothing the program proves. A generic declaration cannot look at its `T`, so it takes the fact as a parameter, as it takes the depth (3.6). The reason of the rule is in 2.10.
+
+### 3.8 `Objective`
+
+**`Objective` is a judgment on a type, decided as the depth is.** Whether a token depends on what a thread has seen is read off its type: an access does, and a token of ghost state does not. The model has the same check on the syntax of a content, and proves it sound: a content that passes it is a content of an `.Atomic` invariant. A generic declaration cannot look at its `P`, so it takes the fact as a parameter, as it takes the depth (3.6). The reason of the rule is in 4.8.
+
+**`At(Q, v)` is objective whatever `Q` is.** It is `Q` cut from its thread: it names the view at which `Q` holds, so it says the same to every thread. It is how what is not objective goes into the content of an invariant, as `Frozen` cuts an access from its thread in the model.
+
+**A `Stake` and an `Alloc` are objective, and an `Access`, a `Frozen`, an `In`, a `Seen` and a `Turn` are not.** A `Stake` is ghost state and an `Alloc` is the token of a block: neither says what a cell holds. The others say what their thread has seen: the content that an access names is the one its thread read.
+
+**What the model does not name is not objective when it is a token, and objective when it is of class `0`.** A token of the library that is not on the list of the model goes into a content under a stamp, which asks more and accepts nothing false. A `Pending`, a `Released`, an `Acquires` and a `Releases` are of one thread, so they are not objective. A declared type of class `0` is specification data, as a `Write` and a `Part` are, or a fact that names all it speaks of.
 
 ## 4. Resources
 
@@ -661,6 +677,10 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A `Thread(R)` is joined: there is no detached thread.** The state goes into the thread by move, tokens included, and the `join` is where what it held comes back.
 
+**A token that is not objective goes to a thread through `spawn`, and comes back through `join`.** The model proves the two as programs over a block of two cells, a flag and a place for the result. The new thread runs the function, stores the result, and stores 1 in the flag at `.Release`: what it gives is published by that write. The rule of the flag makes 0 `.Held` by the new thread and 1 `.Final`, so the load at `.Acquire` in `join` that reads 1 has read the last write, and takes what it published.
+
+**`join` frees the block of the thread, and a handle is joined once.** The new thread and the handle each hold half of the stake of the invariant of the thread and half of the `Seen` of its flag. The thread leaves its halves in what its last write publishes. So `join` holds both whole: it cancels the invariant, turns the flag back into a cell that is not atomic, and frees the two cells. The handle holds a token with one holder and the whole right to free the block, and the model refutes two handles of one thread. In the model `spawn` never refuses, since its machine always forks and always allocates, and the result is one word.
+
 ### 4.3 Copyable data
 
 **A value is copyable when its type is `*`.** `T: * Type` says it once. Rejected: `Copy(T)` passed by hand (1.1).
@@ -691,6 +711,14 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The requests that one candidate answers go first.** Steel does this: the candidates that are unique first, the ambiguous ones delayed.
 
+**An unknown of a binder that the same call leaves out is open, and any other is one that the statement fixes.** The first is found from the candidate that answers, and the request does not wait for it. The second is fixed by the rest of the statement, so the request waits for its end. A call bound in front of its statement is a statement of its own, so its requests end there.
+
+**Where several facts answer, the search takes the first.** A fact is copied, and each of them says the same, so there is nothing to choose and nothing to name.
+
+**The fields of a local record are candidates only where its constructor is visible.** A path reaches a field only there (2.10), and the search reaches nothing that the program could not write. A tuple is always open.
+
+**A build outside the module of its constructor is LUS4022.** It is the error of a value that holds tokens opened outside its module: the request has one constructor that would answer it, and names the module that sees it.
+
 **A fixed part takes exactly that, and an open part takes all that is held.** A function that only reads asks any part and gives it back, so its caller has after the call what it had before. A function that keeps a part says how much, and the rest stays with the caller, who still reads.
 
 **Cutting, mending, opening and closing are the checker's.** In VeriFast programs written by language models, 46% of the errors are `open` and `close`. Research on what models write did not measure length: their errors are in proofs, in invariants and in what is particular to a verifier. So what is worth doing for the writer is opening, closing and the frame of a loop (2.14), and a shorter signature gains little. Rejected: a cut by range written by hand.
@@ -709,7 +737,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`Frozen` is the part that nobody gets back.** It is the discarded fraction of Iris: nobody joins the whole access again, so nobody writes or frees. Reading through one is a split by part, so it asks `Splits` as a split does (2.10). Rejected: `Frozen` built on an invariant.
 
-**The checker goes between a cell and its bytes.** It is a cut like the others: the writer asks the bytes or the value, and `Valid` is decided where the value is asked (3.5). The access to the bytes is an access to an array of `Byte`, so the cut by range, the parts, the facts and the search hold of it as they are (2.10).
+**The checker goes between a cell and its bytes.** It is a cut like the others: the writer asks the bytes or the value, and `Valid` is decided where the value is asked (3.5). The access to the bytes is an access to an array of `Byte`, so the cut by range, the parts, the facts and the search hold of it as they are (2.10). Bytes that are all `.Uninit` are the cell `.Uninit` again and owe no `Valid`: an empty cell is `.Uninit` at every type.
 
 ### 4.7 Traits and instances
 
@@ -733,9 +761,17 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **An invariant is a fact, and the right to cancel it is a token with a part.** The fact is copied to every holder. The `Stake` is counted: any part of it opens the invariant, and only the whole one cancels it, so an invariant is cancelled when nobody else can open it.
 
-**The kind says who opens an invariant.** An `.Atomic` invariant is open for one atomic instruction, so any thread opens it. A `.Local(thread)` invariant has no such rule, so only the `Mask` of its thread opens it.
+**The kind says who opens an invariant.** An `.Atomic` invariant is open for one atomic instruction, so any thread opens it. A `.Local(thread)` invariant has no such rule, so only the `Mask` of its thread opens it. Its content is kept as its thread holds it, so it need not be objective, and nothing has to find it closed, so it stays open across any number of instructions. The model proves a program that keeps the access to a cell in one, opens it across a load and a store, while a second thread holds the fact with no mask to open it.
 
-**No later modality: a content reaches only masks below its level.** So a function kept in an invariant never opens that invariant, nor one of its level or above. The model proves the rules with this premise, and proves `False` from them without it (3.6). Iris needs the later because its invariant holds any proposition, so the type of propositions is stored inside itself. Here an invariant holds a code, a piece of syntax with a meaning, and no code binds a code: that is how two holders agree on the content with no later. Tried in the model and set aside: a tower of signatures, which cannot sit beside the invariants of Iris that the logic of weak memory needs; later credits, since the library opens and closes any number of times between two instructions.
+**The content of an invariant that any thread opens is objective.** `open` gives the content to the thread that opens, as that thread holds it. The thread that closes and the thread that opens next have not seen the same writes, so the content has to be true whatever a thread has seen. The smallest content that the model refuses is "the thread has seen `v`". The first design put the access to a cell in such a content as it is, the flag of a mutex and the cell it protects. That is false on the machine: an access is true of what its thread has seen. It goes in under a stamp, `At(Q, v)` (3.8).
+
+**`create` gives the name to the content.** `Arc` and `join` keep parts of the stake of an invariant in its own content: a handle that is dropped leaves its part there. A content that is fixed before the name exists cannot name its own stake. So the content is a family over the name, and `fill` makes it with the whole stake in hand. Rejected: `create` taking the content and giving the name after it, which the rule first had.
+
+**`fill` takes a kept part.** A lambda for a tracked function type captures no token (2.5), so what the content is made from is handed to it, as the kept part of a `Trade` is (4.9).
+
+**A thread holds one `Mask`, for the invariants of every kind.** In the model the masks are of two families. A thread holds the mask of its own `.Local` invariants. A step of the thread lends the mask of the invariants that any thread opens, at any bound, and takes it back whole when the step ends. `Mask(thread, bound)` is read over the two: the mask of the thread and, while a step lends it, the other. The `Opened` of an `.Atomic` invariant is not held beside the mask that the step has to give back, which is the rule of an open atomic invariant, and nothing of a `.Local` invariant is owed to a step. The model proves a program that opens an invariant of each kind under one `Mask`.
+
+**No later modality: a content reaches only masks below its level.** So a function kept in an invariant never opens that invariant, nor one of its level or above. The model proves the rules with this premise, and proves `False` from them without it (3.6). Iris needs the later because its invariant holds any proposition, so the type of propositions is stored inside itself. Here an invariant holds a code, a piece of syntax with a meaning, and no code binds a code: that is how two holders agree on the content with no later. Tried in the model and set aside: a tower of signatures, which cannot sit beside the invariants of Iris that the logic of weak memory needs; later credits, since the library opens and closes any number of times between two instructions; a world in the propositions of Iris with those of the machine on top, where the invariants of one thread keep a content at one fixed view, and a function kept there could not take a mask at a later view. Storing a code in the place of a proposition is reported as the way of Nola (Matsushita and Tsukada, PLDI 2025), read secondhand; nothing here is taken from it, and the levels are what this adds.
 
 **An invariant may hold the fact of an invariant of any level, its own included.** The fact holds the code of a content and not its meaning, so it reaches no mask. The stratified logic of PulseCore stores the meaning, one universe down, and so cannot hold the fact of an invariant in an invariant of the same level. What is refused here is a content that reaches a `Mask` of its level or above. The price: two invariants of one level are never open together, and invariants open from the higher level to the lower.
 
@@ -749,7 +785,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A `Permanent` answers the request of `open` for a `Stake`.** It is the `Stake` that nobody gets back, as a `Frozen` is the access that nobody gets back (4.6), so it is read the same way.
 
-**The rule of an open atomic invariant is checked at every statement while it is open.** Verus checked this where the invariant is closed, and that was wrong (VerusBelt): code that never closes it is never checked.
+**The rule of an open atomic invariant is checked at every statement while it is open.** Verus checked this where the invariant is closed, and that was wrong (VerusBelt): code that never closes it is never checked. In the model an `.Atomic` invariant is open across tracked moves and one atomic instruction, and across no more: a jump on a value of the program is a step of its own, so it stands after the `close`.
 
 **`Mask`, `RootMask` and `Opened` are never stored.** Each says what a thread has open now. A stored one would say it at another moment, or in another thread.
 
@@ -757,7 +793,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 ### 4.9 Ghost state
 
-**Ghost state is an algebra.** What is trusted is four externs over any algebra. `Law` is a record of the library over them, so a new kind of ghost state adds nothing to trust. It is the ghost state of Iris, which is what the model proves.
+**Ghost state is an algebra.** What is trusted is four externs over any algebra. `Law` is a record of the library over them, so a new kind of ghost state adds nothing to trust. It is the ghost state of Iris. The model has three instances of it and not the algebra in general: a count of handles, a token held once, and the stake.
 
 **A prophecy is resolved with a value that runs, or with an erased value that reads no prophecy.** An erased value that reads a prophecy may depend on what the prophecy resolves to, and resolving with it would be a circle.
 
@@ -771,13 +807,29 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 ### 4.10 Atomics
 
-**The rules of the memory orders are those of iRC11 and Compass.** No production verifier supports weak memory orders. iRC11 and Compass are proved over Iris, and `Pending`, `At` and the history of `fence(.Sequential)` are theirs. Rejected: `.Relaxed` moving a `Stake`.
+**The rules of the memory orders are those of iRC11 and Compass, and each is proved in the model.** No production verifier supports weak memory orders. iRC11 and Compass are proved over Iris, and the views, `At`, `Pending`, `Released` and the fences are theirs. The model proves every extern of `atomic.lus` over the machine of gpfsl, at each order, with a mutex, an `Arc` and a counter written against them and proved safe.
 
-**A `.Relaxed` write does not move a `Frozen`.** A `Frozen` speaks of what its thread has seen: the content it names is the one that thread read. A relaxed read gives no such sight to the thread that receives. The model found the earlier rule, a `Frozen` moved as any fact is, false. A `Frozen` goes to a thread through `spawn`.
+**An atomic cell is a `Cell`, made from the access by `share`, and not an `Access`.** The first design kept the access to the cell in the content of the invariant, `Access(at, state)`. On the machine that is false twice. An access is true of what its thread has seen, and the content of an invariant that any thread opens is objective (4.8). And an atomic cell is not one value: on the machine it is every write it ever had, and a thread reads any write that it has not seen past. A `Cell` is objective, and `unshare` gives the access back.
+
+**A cell has one state only under a rule.** On the machine a load gives the value of any write that its thread has not seen past, and a store puts its write at any free stamp after the writes that its thread has seen, which need not be right after the last one. A compare and exchange that succeeds puts its write right after the write it read, so no second one succeeds on that write. So "the last write is the state" is true of a cell whose writes follow a rule, and false otherwise. The first design had one erased state with no rule, and the model has the counterexample. A cell holds 1, an `.Open` value, written at the stamp `t`. A thread with no `Turn` stores 2, at the stamp `t + 2`: the last write is 2. A second thread, which has not seen that store, compares and exchanges 1 for 3: it reads the write at `t`, finds `t + 1` free, and succeeds. It succeeded on a value that was not the state, and its write is not the last. So a store asks the `Turn`, and a compare and exchange expects an `.Open` value. The three uses that the model proves are instances of the one rule: a count, every value `.Open`; the flag of a thread, every value `.Held` and `.Final` at the end; the flag of a mutex, 0 `.Open` and the rest `.Held`.
+
+**`unlock` asks the guard, the `Turn` of the flag.** With one state, the store of `unlock` is by the thread that locked. The model also proves a mutex whose `unlock` is a store by any thread that holds the data, read as the writes of its flag and not as one state: its invariant says of each write of 0 that no write follows that the data is there, and two such stores leave two writes of 0 that each hold a data. A cell with no rule is no token of the library.
+
+**"The thread has seen the cell" is a token with a part, `Seen`, and not a fact.** The first design passed it as a fact, which is copied. A cell ends when it is turned back into a cell that is not atomic, to be read with no order or freed. On the machine a store that is not atomic and a free are stuck unless the thread has seen every access to the cell, so the one that ends the cell has to have seen them all, or the free races. A fact that is copied cannot say "all". The whole `Seen` says it, and `unshare` asks it. Every instruction takes a part and gives it back, so what a thread has seen of the cell is carried by a token that the program already holds beside its `Stake`, found as an access is.
+
+**What a state guards is under the view of its write.** It is `At(R(state), view(w))`, and not `R(state)`: what a write publishes is true for a thread that has seen the write. A read with `.Acquire` gives the `In` that takes it out. `cancel` gives the content stamped the same way, and the thread takes it out with the whole `Seen`, which has seen the last write.
+
+**`.Relaxed` moves what is objective, and nothing else.** A `Stake` and an `Alloc` are objective (3.8), so `.Relaxed` moves them: the first design had it move no `Stake`. What it does not move is what depends on what a thread has seen: an `Access`, a `Frozen`, an `In`, a `Seen`, a `Turn`. A `Frozen` names the content that its thread read, and the model found the earlier rule, a `Frozen` moved as any fact is, false. So the fence of `Arc` is owed by `unshare` and `free`, and not by `cancel`. With no `fence(.Acquire)` the last handle still holds the whole stake. What it lacks is the whole `Seen` and the whole access, which are pending: `cancel` then gives a `Cell` that the thread cannot turn back into a cell that is not atomic.
+
+**A compare and exchange moves what the old state guarded, and a store does not.** The write of a compare and exchange carries the view of the write it read, at every order: it is the one thing that it moves and a load and a store do not. A store does not read, so its write does not carry the view of the write before it, and what the old value guarded stays at its old stamp.
+
+**`compare_exchange` gives the value that was there, and `fetch_add` is one instruction.** The machine of the model has a compare and exchange that gives a boolean, and no add in place. Its lemma gives the value found to the logic and not to the program. An instruction that gives it needs a machine whose compare and exchange returns it, and its rule would be the same. `fetch_add` is proved there as a loop of a load and a compare and exchange. A loop does not stand where an invariant is open, so the lemma takes the invariant with the tracked function that the program would run between `open` and `close`, and runs it once, at the compare and exchange that succeeds. The signature is that of an instruction that reads the last write and puts its own right after it, which is what a compare and exchange that succeeds gives. The integers of the model have no width, so the signature asks that the sum fits, as `+` does (2.12).
+
+**On an instruction `.Sequential` gives what `.AcquireRelease` gives.** On the machine of the model an access at `.Sequential` is an access at `.AcquireRelease`: a load or a store neither reads nor changes the one view that `fence(.Sequential)` keeps for all threads. So a load at `.Sequential` may read a write that is not the last, and the rule is still what makes the last write the state. A machine whose loads at `.Sequential` read the last write needs no rule for such a cell: that is the cell of a `.Sequential(cells)` invariant, which the model does not have.
+
+**`fence(.Acquire)` takes one `Pending`.** Several are paired first. The first design had the fence turn every `Pending` of the thread, which no signature says.
 
 **The order is a key.** It chooses the instruction (5), so it is closed at every call.
-
-**A `.Sequential` invariant holds the whole access of each of its cells.** So nothing reaches one of them with another order.
 
 ## 5. Compilation
 
