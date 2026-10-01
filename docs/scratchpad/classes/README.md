@@ -112,6 +112,9 @@ step 0 of the plan. The section it goes to is in brackets.
   T` owns it out of the program: on a type of class `1`, on a `0 type` whose
   fields may be used once, on a type not known. `1 T` uses a `*` once. A
   mark that changes nothing is LUS2018: `tracked u64` says "write `0 u64`".
+  In a `tracked type` and a `tracked function`, `0` on a binder of a type of
+  class `*` is allowed: the binder is held at `0` either way, and the mark
+  makes it found by unification where it would be named.
 - **D6. Taking a value apart** [2.4]. A field of class `c`, in a value held
   at `m`, is held at this class:
 
@@ -163,7 +166,8 @@ step 0 of the plan. The section it goes to is in brackets.
   binder is found by the search (D28) or written `name = e`. A `0` binder is
   found by unification or written `name = e`, as today. An erased function
   and a type former are positional, as today. A pattern follows the same
-  rule: a `tracked` field left out goes into scope with no name. A tuple
+  rule: a `tracked` field left out goes into scope with no name. `as`
+  stands in any pattern, a plain binding included. A tuple
   pattern of one bare entry binds the field of that name and leaves the
   others out: `(got) = f(..)` on a result `(got: T, ...)`, and `(max) =
   std.ord;` on a module. As a value, `(e)` is still the error that says to
@@ -211,7 +215,10 @@ step 0 of the plan. The section it goes to is in brackets.
   class `*` is forgotten where `.Uninit` is asked, as today.
 - **D19. Reading is knowing** [2.10]. The value a read binds is the content
   read, by conversion: the checker takes the equation the read gives apart
-  where it binds it.
+  where it binds it. Unification goes under `contents`, which is injective:
+  `contents(x)` against `contents(y)` gives `x` as `y`, and against a list
+  whose cells are all `.Init` gives `x` as the list of their values. So
+  `items` is found from an `Access(values, items)`.
 - **D20. A record in a cell is its fields in cells** [2.10]. An access to a
   record whose constructor is visible is cut into one access for each field
   in the program, at the same part, and mended from them. A `tracked` field
@@ -303,7 +310,16 @@ step 0 of the plan. The section it goes to is in brackets.
   less is LUS4019, with where each part went.
 - **D31. Opening** [4.6, 2.9]. A token inside the content of a cell is taken
   out where it is asked, only where the constructor of that content is
-  visible (LUS4022). It is put back where the whole is asked, by D20.
+  visible (LUS4022). It is put back where the whole is asked, by D20. The
+  same holds of a `tracked` value in scope whose type leaves exactly one
+  constructor, by its indices, as rule 5 of 1.3 counts them: its `tracked`
+  fields are candidates, and where a request for such a type has no
+  candidate the search builds the one constructor that fits, each field
+  asked of the candidates first. A tuple is built the same way. A type
+  whose indices leave several constructors is neither opened nor built: the
+  program writes the `match`, or `name = .Ctor(..)`, which is a valid
+  argument for a found binder. More than eight builds nested in one request
+  is LUS9006.
 - **D32. An address that is a `match`** [4.6]. A request whose address is
   stuck on the scrutinee of a `match` is answered under each constructor of
   the scrutinee, as 3.1 splits a `sub`, and the tokens come back as a
@@ -324,8 +340,11 @@ step 0 of the plan. The section it goes to is in brackets.
   content that names what only a branch has is LUS4023: "give it in the
   value of the branch".
 - **D35. A loop captures a token it leaves as it found it** [2.14]. A token
-  from outside that is no state has, at every `self` and at every exit, the
-  type it had at the entry (LUS4023: "carry it as a state"). A token that
+  from outside that is no state has, at every `self`, the type it had at the
+  entry (LUS4023: "carry it as a state"). At an exit the value of the loop
+  is made first, and finds its `tracked` fields among the tokens in scope,
+  the captured ones included; a captured token the value does not take has
+  the type it had at the entry. Every exit takes the same ones. A token that
   changes is a state with no start value, found at the entry and at every
   `self`. A state is taken, as a parameter is: it leaves the loop only in
   the loop's value.
@@ -510,8 +529,8 @@ Bytes need `u8`, so the integers of `rationale.md` 2.12 enter `lang.md`.
 - **D69. `Mask`, `RootMask` and `Opened` are never stored** [4.8]: no field,
   no state given to `spawn`, no content of an invariant or of a `Trade` has
   a type of the library that mentions one (LUS4025); a result gives one
-  back. The `RootMask` of the first thread is in scope in `main` with no
-  name, as the access of a static cell is, and the function a thread runs
+  back. The `RootMask` of the first thread, `RootMask(invariant.first)`
+  with `first` a declared `ThreadId`, is in scope in `main` with no name, as the access of a static cell is, and the function a thread runs
   takes its own and gives it back.
 - **D70. Only `make_permanent` makes an invariant last for ever.**
 - **D71. No later modality.** A content reaches only masks below its level,
@@ -539,14 +558,16 @@ Bytes need `u8`, so the integers of `rationale.md` 2.12 enter `lang.md`.
   .Cons(v, rest))` and gives `Prophecy(name, rest)` resolves `v` to the
   value it reads. A prophecy is resolved with a value that runs, or with an
   erased value that reads no prophecy.
-- **D75. `Trade(Give, Get)`** is a declared `tracked Type` of `trade.lus`,
-  with two tracked externs. `trade.make` takes a kept part of some `tracked
-  Type` and a tracked function from the kept part and a `Give` to a `Get`.
-  `trade.use` takes the `Trade` and a `Give` and gives the `Get`. The kept
-  part is no field: a field that is a type would put a `Trade` one level
-  up, out of the content of an invariant. It is used once and is not cut by
-  part. `lend` of `vec.lus` gives the access of one element and the `Trade`
-  that takes it back for the access of the vector.
+- **D75. `Trade(Give, Get, bound)`** is a declared `tracked Type` of
+  `trade.lus`, with two tracked externs. `trade.make` takes a kept part of
+  some `tracked Type`, whose depth is at most `bound`, and a tracked
+  function from the kept part and a `Give` to a `Get`. `trade.use` takes
+  the `Trade` and a `Give` and gives the `Get`. `bound` is 0 when not
+  written, and the depth of a `Trade` is what `Give` and `Get` reach, and
+  `bound`. The kept part is no field: a field that is a type would put a
+  `Trade` one level up, out of the content of an invariant. It is used once
+  and is not cut by part. `lend` of `vec.lus` gives the access of one
+  element and the `Trade` that takes it back for the access of the vector.
 - **D76. `AtomicUpdate`** is such a package for a specification that is
   atomic: looked at any number of times, then given up or confirmed once.
 
