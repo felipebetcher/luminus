@@ -2,9 +2,11 @@
 
     Cells that hold a number, read, written and compared-and-exchanged in
     one step each, threads, and a loop. It is the least that the mutex of
-    the library needs: a flag cell and an atomic compare-and-exchange. It
-    stands in for the machine of the model, and nothing in [world.v] or
-    [logic.v] knows of it.
+    the library needs: a flag cell and an atomic compare-and-exchange. Its
+    memory is sequential and its propositions are those of Iris, so it
+    shows the rules with nothing else in the way. [threads/mutex.v] is the
+    same mutex on the machine of the model. Nothing in [world.v] or
+    [logic.v] knows of either.
 
     A program has no variable. The cells it uses are numbers written in
     it, and what Rocq binds stands for what the language would bind. *)
@@ -15,7 +17,7 @@ From iris.proofmode Require Import proofmode.
 From iris.base_logic.lib Require Export gen_heap.
 From iris.program_logic Require Export language ectx_language ectxi_language.
 From iris.program_logic Require Import ectx_lifting lifting.
-From luminus.invariants Require Export logic.
+From luminus.invariants Require Export plain.
 From iris.prelude Require Import options.
 
 Module cell_lang.
@@ -225,7 +227,7 @@ End rules.
 (** * The same machine with invariants by level *)
 
 Section lev_rules.
-  Context `{!cellGS Σ, !levGS Σ code, !Universe Σ code}.
+  Context `{!cellGS Σ, !levGS Σ code, !Universe (iPropI Σ) code}.
   Implicit Types (l n : nat) (E : coPset) (e : expr) (Φ : nat → iProp Σ).
 
   Lemma lwp_load E l dq n Φ :

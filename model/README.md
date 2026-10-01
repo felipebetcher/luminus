@@ -502,16 +502,21 @@ Iris names.
 The library, `std/invariant.lus`, opens an invariant to its content itself.
 Iris opens one to its content under a later. The folder
 `theories/invariants/` builds invariants that open with no later, over Iris,
-and proves the rules of the library for them.
+and proves the rules of the library for them: first in any logic that the
+propositions of Iris embed into, then over the machine of this model, whose
+propositions depend on what a thread has seen.
 
 | File | What is in it |
 |---|---|
-| `world.v` | The construction, and the rules as lemmas. |
-| `logic.v` | The program logic, and its soundness. |
+| `world.v` | The construction, and the rules as lemmas, in any logic. |
+| `logic.v` | The program logic over any machine, and its soundness. |
 | `props.v` | A syntax for the content of an invariant. |
 | `paradox.v` | Why `create` asks for the depth. |
-| `machine.v`, `mutex.v` | A small machine, and the `Mutex` proved safe on it. |
-| `weak.v` | The same logic over the machine of gpfsl, in `iProp`. |
+| `plain.v` | The world over the propositions of Iris. |
+| `machine.v`, `mutex.v` | A small machine with a sequential memory, and the `Mutex` proved safe on it. |
+| `weak.v` | The world and the program logic over the machine of the model. |
+| `soundness.v` | A program proved there never reaches a stuck state. |
+| `tokens.v` | The tokens of memory as codes, the stamps, and what a content has to be. |
 
 ### The construction
 
@@ -525,53 +530,153 @@ agree on the code itself, now. A `Universe` says what a code means,
 law is that the meaning of a code depends on the masks it reaches and on no
 other.
 
-The meaning is found by recursion on levels. `mask b` owns the contents of
-every invariant of a level below `b`, all closed. The content of an
-invariant of level `l` may speak of `mask b` only for `b` below `l`. So
-`mask (S b)` is `mask b` and one more level, and nothing is circular.
+The meaning is found by recursion on levels. `mask f b` owns the contents of
+every invariant of the family `f` of a level below `b`, all closed. The
+content of an invariant of level `l` may speak of a mask only at a bound
+below `l`. So the masks of the next bound are the masks of this one and one
+more level, and nothing is circular.
 
-`Mask(thread, bound)` is `mask bound`. `open` is then a plain entailment:
-the mask is cut at the level of the invariant, the content is taken out, and
+The invariants are in families, and one recursion defines the masks of all
+of them: a content of level `l` may speak of the masks of every family below
+`l`.
+
+- The family `Shared` holds the invariants of kind `.Atomic`. Between two
+  steps of the machine all of it is kept beside the state of the machine,
+  with every invariant closed. A step takes it, hands the mask of any bound,
+  and takes it back.
+- The family `Thread k` holds the invariants of kind `.Local(thread)` of the
+  thread whose key is `k`. Nothing of it is beside the state: the thread
+  holds it. All of it, closed, is `RootMask(thread)`.
+
+`Mask(thread, bound)` is `mask f bound`. `open` is a plain entailment: the
+mask is cut at the level of the invariant, the content is taken out, and
 what is left of the upper part is `Opened`. No update, no step, no later.
 An invariant is not opened twice because the mask that is left does not
 reach its level.
 
-Between two steps of the machine the whole world is kept beside the state of
-the machine, with every invariant closed. A step takes it, hands the mask of
-any bound, and takes it back. The logic of the machine is not changed: `lwp`
-is the weakest precondition of Iris with the world added to the state, over
-any language. The construction lives in `iProp` of any signature, beside
-Iris's own invariants, which the logics of weak memory use.
+A family keeps a content by `keep f P`. This is a choice of the logic. Over
+the propositions of Iris every family keeps `P`. Over the machine of the
+model the family `Shared` keeps `<obj> P`, which is `P` at every view, and
+the family of a thread keeps `P`.
+
+The logic of the machine is not changed: `lwp` is the weakest precondition
+of Iris with one more proposition beside the state, over any language.
 
 ### The rules
 
+`f` is the family of the invariant, `fam n`.
+
 | The library | The lemma |
 |---|---|
-| `Invariant(name, P, .Atomic, level)` | `invariant n c`, with `level n` |
+| `Invariant(name, P, kind, level)` | `invariant n c`, with `level n` and `fam n` |
 | `Stake(name, part)`, `Permanent(name)` | `stake n (DfracOwn part)`, `stake n DfracDiscarded` |
-| `Mask(thread, bound)`, `Opened(name, kind)` | `mask bound`, `opened n c bound` |
+| `Mask(thread, bound)`, `Opened(name, kind)` | `mask f bound`, `opened n c bound` |
+| `RootMask(thread)` | `closed (Thread k)` |
 | `Lt(depth(P), level)` | `below c (level n)` |
 | `create` | `create` |
 | `open`, `close` | `open`, `close` |
 | `cancel`, `make_permanent` | `cancel`, `make_permanent` |
 | a `Stake` cut and joined by part | `stake_split`, `stake_whole_exclusive` |
 | the `Mask` going down and up | `mask_split`, `mask_lower`, `mask_S` |
-| the `Mask` of a thread | `world_mask` |
-| one atomic instruction while open | `lwp_atomic` |
-| tracked moves with no instruction | `lwp_tracked`, `lwp_tracked_post` |
-| a proof of the machine is a proof here | `lwp_base` |
+| a `Mask` from the `RootMask` | `closed_mask` |
+| the `RootMask` of a thread is held once | `closed_exclusive` |
+| a fresh key for a new thread | `pool_take` |
 
-Soundness is `lwp_adequacy`: a program proved with `lwp` never has a stuck
-thread, and its result satisfies what was proved. `client_safe` in `mutex.v`
-is that theorem used: two threads add two to a cell in two writes under the
-mutex, a third locks and checks that the cell is even, and no thread is ever
-stuck.
+Over the propositions of Iris, in `plain.v`: one atomic instruction while
+open is `lwp_atomic`, tracked moves with no instruction are `lwp_tracked` and
+`lwp_tracked_post`, a proof of the machine is a proof here by `lwp_base`, and
+soundness is `plain_adequacy`. `client_safe` in `mutex.v` is that theorem
+used: two threads add two to a cell in two writes under the mutex, a third
+locks and checks that the cell is even, and no thread is ever stuck.
 
-Three rules differ from the signatures of the library. `create` and `cancel`
-take a mask whose bound is above the level and give it back, because the
-content goes into, or comes out of, the world. `Opened` carries the bound the
-mask goes back to. A tracked move is tied to a step of the thread: before an
-expression that still has a step to take, or after its last one.
+### Over the machine of the model
+
+A proposition is a `vProp`. `vlwp tid E e Φ` is the weakest precondition of
+gpfsl, in `vProp`, with the family `Shared` and the pool of keys beside the
+state. A proof in `vProp` uses these.
+
+| The rule | The lemma, in `weak.v` |
+|---|---|
+| `create`, kind `.Atomic` | `create_shared` |
+| `open`, `close`, kind `.Atomic` | `open_shared`, `close_shared` |
+| `cancel`, kind `.Atomic` | `cancel_shared` |
+| `make_permanent` | `make_permanent` |
+| one atomic instruction while open | `vlwp_atomic` |
+| tracked moves with no instruction | `vlwp_tracked`, `vlwp_tracked_post` |
+| a proof of the machine is a proof here | `vlwp_base` |
+| sequencing and steps that touch no memory | `vlwp_bind`, `vlwp_pure_step`, `vlwp_value`, `vlwp_wand` |
+| `fork`, with a `RootMask` for the new thread | `vlwp_fork` |
+
+**What a content has to be.** `open_shared` gives the content at the view of
+the thread that opens. `create_shared` and `close_shared` ask a content that
+is objective: one that does not depend on what a thread has seen. The reason
+is in one line: the thread that closes and the thread that opens next have
+not seen the same writes.
+
+- An access to a cell is not objective, nor is "the thread has seen `V`".
+  `seen_not_objective` is the smallest content that is refused.
+- `@{V} P` is objective whatever `P` is (`keep_shared_at`). This is
+  `At(Q, w)` of the library: `Q`, published at the view `V` of the write
+  `w`. A thread that has seen `V` takes `Q` out (`at_elim`), any thread puts
+  `Q` in at a view it has seen (`at_intro`), and a stamp moves to a later
+  view (`at_mono`).
+- A fact of an invariant, a `Stake`, and a mask of the family `Shared` are
+  objective. A mask of the family of one thread is not.
+- `objective c`, in `tokens.v`, is the check on the syntax: every token of
+  `c` is under a stamp, and `c` reaches no mask of one thread.
+  `objective_sound` says that such a code is a content of an invariant of
+  kind `.Atomic`.
+
+The tokens of memory are codes in `tokens.v`: `TAccess T l c q` is
+`Access(at, content, part)` with its type as a code of a type, `TAlloc`,
+`TAtomic` the whole of an atomic cell, `TSeen` and `TIn`. The stamps are
+`At V` and `Obj`.
+
+**Soundness.** `threads/soundness.v` states it in the form of `soundness`
+above, for memory and invariants together:
+
+```
+Theorem soundness_invariants (A : Type) (e : expr) (φ : val → Prop) :
+  (∀ Σ (Hm : memG Σ) (Ha : atomicG Σ) (Hl : levGS Σ code), mem_atom = A →
+    ∀ tid, heap -∗ closed (Thread 0) -∗ vlwp tid ⊤ e (λ v, ⌜φ v⌝)) →
+  safe e φ.
+```
+
+The premise is a proof of the program in the logic of invariants, from the
+`Heap` and the `RootMask` of the first thread. `safe` is the `safe` of
+`adequacy.v`: no thread is ever stuck, and the value of the first thread
+satisfies `φ`. A proof with no invariant is a proof here, by `vlwp_base`,
+so `soundness_memory` gives `soundness` back from this theorem: the one
+statement covers both.
+
+It stands on `vlwp_adequacy`, in `invariants/soundness.v`, which is the
+same for any universe of codes, any well formed state `σ` and any view `𝓥`
+in it:
+
+```
+(∀ `{!noprolG Σ, !levGS Σ code} tid,
+   ⎡time_ctx⎤ -∗ closed (Thread 0) -∗ vlwp tid ⊤ e (λ v, ⌜φ v⌝)) →
+adequate NotStuck (e at 𝓥) σ (λ v _, φ v)
+```
+
+Its proof is the soundness of `lwp`, with the state of the logic of gpfsl
+set up as gpfsl sets it up for its own soundness, and the empty world
+beside it.
+
+### Where a rule differs from the library
+
+- `create` and `cancel` take a mask whose bound is above the level and give
+  it back, because the content goes into, or comes out of, the family.
+- `Opened` carries the bound the mask goes back to.
+- A tracked move of the family `Shared` is tied to a step of the thread:
+  before an expression that still has a step to take, or after its last
+  one.
+- A `Mask(thread, bound)` of the library is two masks here: the mask of the
+  family of the thread, which the thread holds, and the mask of the family
+  `Shared`, which a step hands. The two families do not order each other:
+  an invariant of each may be open at one level.
+- The content of an invariant of kind `.Atomic` is objective. An `Access`
+  enters under a stamp, and never as it is.
 
 ### What it gives up
 
@@ -581,10 +686,13 @@ Against the invariants of Iris:
   code: the type bound by `PExist` is smaller than the type of codes.
 - A content reaches only masks below its level. So a function kept in an
   invariant never opens that invariant, nor one of its level or above.
-- Two invariants of one level are never open together, and invariants are
-  opened from the higher level to the lower.
+- Two invariants of one level and one family are never open together, and
+  the invariants of a family are opened from the higher level to the lower.
 - The logic is affine: a `Stake` that is dropped is not seen here. The
   checker of the language sees it.
+- A type whose access is a content has to be a code. `tokens.v` has the
+  words and the arrays. A record, an erased value and a token inside a
+  content are not there yet.
 
 What it does not give up: an invariant may hold the fact of an invariant of
 any level, its own and above (`create_holds_invariant`). The fact holds a
@@ -622,8 +730,105 @@ Later credits, with the level as the bound on credits. An `open` would cost
 a credit, and credits come from steps. The library opens and closes any
 number of times with no instruction between, so no bound holds.
 
+A world in the propositions of Iris with the propositions of the machine of
+the model on top. The family of one thread then keeps a content at one fixed
+view, and a function kept in it could not take a mask at a later view. So
+the world is built in the logic of the machine itself, and Iris embeds into
+it.
+
 Storing a code in place of a proposition is the way of Nola (Matsushita and
 Tsukada, PLDI 2025), a library over Iris for propositions kept with no
 later. Nola is not in the switch, so nothing here is taken from it. The
 levels are what this construction adds: they let a content keep a function
 that takes a mask.
+
+## Threads
+
+The folder `theories/threads/` proves, over the machine of the model, what
+the library assumes of threads, and the `Mutex` of `std/mutex.lus`.
+
+| File | What is in it |
+|---|---|
+| `soundness.v` | Soundness of memory, invariants and threads together. |
+| `mutex.v` | The `Mutex`, and three threads on one cell proved safe. |
+| `local.v` | Invariants of kind `.Local(thread)`, and a program that keeps one open across instructions. |
+| `spawn.v` | `spawn` and `join` as programs, and their two lemmas. |
+| `assumptions.v` | `Print Assumptions` on each lemma of the tables. |
+
+| Rule or extern | Lemma | File |
+|---|---|---|
+| `fork`; the new thread has a `RootMask` of its own | `vlwp_fork` | `invariants/weak.v` |
+| `RootMask(thread)` gives a `Mask` of any bound | `root_mask_mask` | `local.v` |
+| a key is the key of one thread | `root_mask_once` | `local.v` |
+| `create`, kind `.Local(thread)`, any content | `create_local` | `local.v` |
+| `open`, `close`, kind `.Local(thread)`, with the `Mask` of that thread | `open_local`, `close_local` | `local.v` |
+| `cancel`, kind `.Local(thread)` | `cancel_local` | `local.v` |
+| a `Mutex` is made | `mutex_create` | `mutex.v` |
+| `lock`, with a compare-and-exchange at `.Acquire` | `lock_spec` | `mutex.v` |
+| `unlock`, with a store at `.Release` | `unlock_spec` | `mutex.v` |
+| `spawn` | `spawn_spec` | `spawn.v` |
+| `join` | `join_spec` | `spawn.v` |
+
+`Print Assumptions` says "Closed under the global context" of each.
+
+**Threads and keys.** The first thread has the key 0, and its `RootMask`
+is in the premise of `soundness_invariants`. A `fork` takes a fresh key out of a pool
+that is kept beside the state, and the new thread starts with the whole
+family of that key. Nothing ties a key to the thread but the holding: the
+`RootMask` of a key is held once.
+
+**`.Local(thread)`.** The content is kept as it is, at the view of its
+thread, so it need not be objective: the access to a cell goes in with no
+stamp. `open` is no step, and nothing has to find the invariant closed, so
+it stays open across any number of instructions. `local_client_safe`: a
+thread keeps the access to its cell in such an invariant, opens it across a
+load and a store twice, and a second thread holds the fact with no mask to
+open it.
+
+**The `Mutex`.** The flag is an atomic cell. On this machine such a cell is
+every write it ever had, and a thread reads any write it has not seen past.
+So the invariant does not say that the flag holds 0 and here is the data.
+It says of each write of 0 that no write follows right after: here is the
+data, published by this write. A compare-and-exchange that succeeds on a
+write is the only one that ever does, since it puts its own write right
+after it, so it takes what that write published. It reads at `.Acquire`,
+so the thread has then seen the view of the write and the stamp comes off.
+`unlock` stores at `.Release`: its write carries the view of the thread, and
+so the data the thread holds. The data is `Access(data, value)` as
+`access.v` states it, read and written with the lemmas of `instructions.v`.
+`client_safe`: two threads add one to a cell by a load and a store that are
+not atomic, a third reads it, and no thread is ever stuck. With no mutex
+the two stores race, and a race is stuck.
+
+**`spawn` and `join`.** `spawn` makes a block of two cells, a flag and a
+place for the result, and forks a thread that runs the function on the
+state, stores the result, and stores 1 in the flag at `.Release`. `join`
+loads the flag at `.Acquire` until it reads 1, and loads the result.
+
+- What goes in comes out as the family says. `spawn_spec` takes `P`, every
+  token of the state, and a proof that the function, given `P` and a
+  `RootMask`, gives `Q` of its result and the `RootMask` back. `join_spec`
+  gives the result with `Q` of it. `Q` is a code for each result: it is
+  kept in an invariant, at the view of the last write of the thread.
+- The handle is used once. `thread h Q` holds a token with one holder.
+  `join` puts it in the invariant in the place of what it takes.
+
+`par_client_safe`: a thread is given the access to a cell, adds one to
+it, and the first thread, after `join`, loads the cell with a load that is
+not atomic. No thread is stuck, and the result is 2.
+
+### Where a lemma differs from the library
+
+- **A thread has to have seen the cell.** `lock_spec`, `unlock_spec` and
+  `join_spec` take, beside the fact of the invariant, the fact that the
+  thread has seen a write of the flag (`mutex_seen`, `h sn⊒{γ} ζ` in the
+  handle). On this machine a thread loads a cell only when it has seen the
+  cell allocated. The fact is copied, it is not objective, and it goes to a
+  new thread through `fork`, which hands over what the thread has seen.
+- **The content of the `Mutex` is the writes of the flag**, and not one
+  state of the flag with the data beside it.
+- **`spawn` never refuses.** The machine always forks and always allocates,
+  so the lemma has no case where the state comes back.
+- **`join` does not free the block.** The flag became an atomic cell when
+  the invariant was made, and the invariant is permanent.
+- **The result is one word**, with tokens that are a code.

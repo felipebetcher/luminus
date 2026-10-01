@@ -1,9 +1,14 @@
 (** The program logic of invariants by level, and its soundness.
 
-    The world of [world.v] is put beside the state of the machine: it holds
-    between any two steps, whole, with every invariant closed. A step takes
-    it, and gives it back before the next step. So an invariant is open
-    across one atomic step, and across no more.
+    The family [Shared] of [world.v] is put beside the state of the machine:
+    it holds between any two steps, whole, with every invariant closed. A
+    step takes it, and gives it back before the next step. So an invariant
+    of that family is open across one atomic step, and across no more.
+
+    What is put beside the state is [at_rest]. This file asks nothing of it,
+    so it serves every logic the world is built in: [plain.v] puts there the
+    world over the propositions of Iris, and [weak.v] the world over the
+    propositions of weak memory.
 
     The logic of the machine is not touched. It is any weakest precondition
     of Iris over any language, with its own state and its own rules. [lwp]
@@ -11,17 +16,23 @@
     every rule of the machine holds for it, and the soundness of Iris gives
     the soundness of [lwp]. *)
 
+From iris.bi Require Export embedding.
 From iris.proofmode Require Import proofmode.
+From iris.base_logic.lib Require Export own.
 From iris.program_logic Require Export weakestpre.
 From iris.program_logic Require Export language.
 From iris.program_logic Require Import lifting adequacy.
 From luminus.invariants Require Export world.
 From iris.prelude Require Import options.
 
+(** What holds between two steps of the machine, beside its state. *)
+Class AtRest (Σ : gFunctors) := at_rest : iProp Σ.
+
 Section logic.
-  Context `{!irisGS_gen hlc Λ Σ, !levGS Σ code, !Universe Σ code}.
+  Context `{!irisGS_gen hlc Λ Σ, !AtRest Σ}.
   Implicit Types (s : stuckness) (E : coPset) (e : expr Λ) (b : nat).
   Implicit Types (Φ : val Λ → iProp Σ).
+  Local Abbreviation world := at_rest.
 
   Lemma lev_state_interp_mono σ ns κs nt :
     state_interp σ ns κs nt ∗ world ⊢ |={∅}=> state_interp σ (S ns) κs nt ∗ world.
@@ -86,18 +97,6 @@ Section logic.
       by iApply (wp_value' (irisGS_gen0:=lev_irisGS)).
   Qed.
 
-  (** The same rule with the [Mask] of the thread: the step hands the mask
-      of any bound, and takes it back at that bound. *)
-  Lemma lwp_atomic s E e Φ b `{!Atomic (stuckness_to_atomicity s) e} :
-    to_val e = None →
-    (mask b ={E}=∗ WP e @ s; E {{ v, |={E}=> mask b ∗ Φ v }}) ⊢ lwp s E e Φ.
-  Proof.
-    iIntros (He) "H". iApply lwp_atomic_world; [done|]. iIntros "Hw".
-    iDestruct (world_mask b with "Hw") as "[Hm Hw]".
-    iMod ("H" with "Hm") as "H". iModIntro.
-    iApply (wp_wand with "H"). iIntros (v) ">[Hm $]". by iApply "Hw".
-  Qed.
-
   (** Tracked moves before an expression that is not yet a value: they need
       no instruction of their own. *)
   Lemma lwp_tracked_world s E e Φ :
@@ -108,15 +107,6 @@ Section logic.
     rewrite /lwp (wp_unfold (irisGS_gen0:=lev_irisGS) s E e) /wp_pre He /=.
     iIntros (σ1 ns κ κs nt) "[Hσ Hw]". iMod ("H" with "Hw") as "[Hw H]".
     iApply ("H" with "[$Hσ $Hw]").
-  Qed.
-
-  Lemma lwp_tracked s E e Φ b :
-    to_val e = None →
-    (mask b ={E}=∗ mask b ∗ lwp s E e Φ) ⊢ lwp s E e Φ.
-  Proof.
-    iIntros (He) "H". iApply lwp_tracked_world; [done|]. iIntros "Hw".
-    iDestruct (world_mask b with "Hw") as "[Hm Hw]".
-    iMod ("H" with "Hm") as "[Hm $]". by iApply "Hw".
   Qed.
 
   (** Tracked moves after the last step of an expression. *)
@@ -138,16 +128,6 @@ Section logic.
     - iFrame "Hσ Hw". iModIntro. by iApply "IH".
   Qed.
 
-  Lemma lwp_tracked_post s E e Φ b :
-    to_val e = None →
-    lwp s E e (λ v, mask b ={E}=∗ mask b ∗ Φ v) ⊢ lwp s E e Φ.
-  Proof.
-    iIntros (He) "H". iApply lwp_tracked_post_world; [done|].
-    iApply (wp_wand (irisGS_gen0:=lev_irisGS) with "H"). iIntros (v) "H Hw".
-    iDestruct (world_mask b with "Hw") as "[Hm Hw]".
-    iMod ("H" with "Hm") as "[Hm $]". by iApply "Hw".
-  Qed.
-
   (** The structural rules are those of Iris. *)
   Lemma lwp_value s E Φ v : Φ v ⊢ lwp s E (of_val v) Φ.
   Proof. apply (wp_value' (irisGS_gen0:=lev_irisGS)). Qed.
@@ -155,6 +135,10 @@ Section logic.
   Lemma lwp_wand s E e Φ Ψ :
     lwp s E e Φ -∗ (∀ v, Φ v -∗ Ψ v) -∗ lwp s E e Ψ.
   Proof. apply (wp_wand (irisGS_gen0:=lev_irisGS)). Qed.
+
+  Lemma lwp_strong_mono s E e Φ Ψ :
+    lwp s E e Φ -∗ (∀ v, Φ v ={E}=∗ Ψ v) -∗ lwp s E e Ψ.
+  Proof. by apply (wp_strong_mono (irisGS_gen0:=lev_irisGS)). Qed.
 
   Lemma lwp_fupd s E e Φ : (|={E}=> lwp s E e Φ) ⊢ lwp s E e Φ.
   Proof. apply (fupd_wp (irisGS_gen0:=lev_irisGS)). Qed.
@@ -176,29 +160,25 @@ End logic.
 
 (** A program proved in this logic is safe on the machine: no thread is ever
     stuck, and a result of the main thread satisfies what was proved of it.
-    The proof starts from an empty world, and picks what the codes mean. *)
-Theorem lwp_adequacy Σ Λ code `{!invGpreS Σ, !levGpreS Σ code} e σ φ :
-  (∀ `{Hinv : !invGS Σ} `{Hlev : !levGS Σ code} κs,
-     ⊢ |={⊤}=> ∃
-         (stateI : state Λ → list (observation Λ) → iProp Σ)
-         (fork_post : val Λ → iProp Σ)
-         (U : Universe Σ code),
-       let base : irisGS Λ Σ :=
-           IrisG Hinv (λ σ _ κs _, stateI σ κs) fork_post (λ _, 0)
-                 (λ _ _ _ _, fupd_intro _ _)
-       in
-       stateI σ κs ∗ lwp NotStuck ⊤ e (λ v, ⌜φ v⌝)) →
+    The proof gives the logic of the machine, the state of the machine and
+    what is beside it. *)
+Theorem lwp_adequacy Σ Λ `{!invGpreS Σ} e σ φ (laters : nat → nat) :
+  (∀ `{Hinv : !invGS Σ} κs,
+     ⊢ |={⊤}=> ∃ (base : irisGS Λ Σ) (R : AtRest Σ),
+       ⌜iris_invGS = Hinv⌝ ∗ ⌜num_laters_per_step = laters⌝ ∗
+       state_interp σ 0 κs 0 ∗ at_rest ∗ lwp NotStuck ⊤ e (λ v, ⌜φ v⌝)) →
   adequate NotStuck e σ (λ v _, φ v).
 Proof.
   intros Hwp. apply adequate_alt; intros t2 σ2 [n [κs ?]]%erased_steps_nsteps.
-  eapply (wp_strong_adequacy Σ _); [|done]. intros Hinv.
-  iMod (reg_init (code:=code)) as (γ) "Hr".
-  iMod (Hwp Hinv (LevGS Σ code _ γ) κs) as (stateI fork_post U) "[Hσ Hwp]".
-  iDestruct (reg_rest_world with "Hr") as "Hw".
-  pose (base := IrisG Hinv (λ σ _ κs _, stateI σ κs) fork_post (λ _, 0)
-                  (λ _ _ _ _, fupd_intro _ _) : irisGS Λ Σ).
-  iExists (λ σ _ κs _, stateI σ κs ∗ world)%I, [(λ v, ⌜φ v⌝%I)], fork_post,
-    (lev_state_interp_mono (irisGS_gen0:=base)) => /=.
+  eapply (wp_strong_adequacy_gen HasLc Σ _ _ _ _ _ _ _ _ _ laters); [|done].
+  intros Hinv.
+  iMod (Hwp Hinv κs) as (base R) "(%Hi & %Hl & Hσ & Hw & Hwp)".
+  destruct base as [inv' stateI fork_post laters' mono].
+  cbv [iris_invGS num_laters_per_step] in Hi, Hl. simpl.
+  subst inv' laters'.
+  pose (base := IrisG Hinv stateI fork_post laters mono : irisGS Λ Σ).
+  iExists (λ σ ns κs nt, stateI σ ns κs nt ∗ at_rest)%I, [(λ v, ⌜φ v⌝%I)],
+    fork_post, (lev_state_interp_mono (irisGS_gen0:=base)) => /=.
   iFrame "Hσ Hw". iSplitL "Hwp"; [by iFrame|].
   iIntros "!>" (e2 t2' -> ? ?) "_ H _".
   iApply fupd_mask_intro_discard; [done|]. iSplit; [|done].
