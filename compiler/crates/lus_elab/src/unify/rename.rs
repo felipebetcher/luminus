@@ -21,8 +21,13 @@ use std::collections::BTreeMap;
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, apply_spine, close_body, eval_at, force_at, open_telescope};
 use lus_core::ids::{FixId, Ix, LetId, Lvl, MatchId, MetaId, Origin, PlaceId, TelescopeId, TermId};
-use lus_core::term::{Binder, BranchData, FixData, LendKind, LetData, MatchData, Place, Term};
-use lus_core::value::{Closure, Elim, Env, Head, MemoryHead, PlaceValue, Spine, UnfoldHead, Value};
+use lus_core::quote::{QuoteMode, quote_at};
+use lus_core::term::{
+    Binder, BranchData, FixData, Form, LendKind, LetData, MatchData, Place, Term,
+};
+use lus_core::value::{
+    Closure, Elim, Env, FormValue, Head, MemoryHead, PlaceValue, Spine, UnfoldHead, Value,
+};
 
 /// Why a renaming could not go on. Neither is an error yet.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -126,8 +131,11 @@ impl Rename {
         }
         let next = rec.saturating_add(1);
         match value {
-            Value::Rigid(Head::Form(_), _) => {
-                unreachable!("the elaborator writes no built-in form of memory yet")
+            // A built-in form of memory is renamed part by part
+            // (`lang.md` 2.10).
+            Value::Rigid(Head::Form(form), spine) => {
+                let base = self.form(cx, depth, form, next)?;
+                self.spine(cx, depth, base, spine, next)
             }
             // The terms of cells (`lang.md` 2.10 and 4.6) are renamed part
             // by part, a place by its variables.
@@ -281,6 +289,41 @@ impl Rename {
         };
         let value = apply_spine(cx, definition, spine.clone(), rec)?;
         self.value(cx, depth, &value, rec)
+    }
+
+    /// A built-in form of memory, with each value it holds renamed.
+    fn form(
+        &self,
+        cx: &mut Cx,
+        depth: Lvl,
+        form: &FormValue,
+        rec: u32,
+    ) -> Result<TermId, RenameError> {
+        // The form is written out as it stands, which gives it its shape,
+        // and each part is then written again under the binders of the
+        // solution.
+        let written = match form {
+            FormValue::Part(_) | FormValue::Bytes(_) | FormValue::Frozen(_) => {
+                let value = Value::Rigid(Head::Form(std::rc::Rc::new(form.clone())), Vec::new());
+                return Ok(quote_at(cx, depth, &value, QuoteMode::Folded, rec)?);
+            }
+            FormValue::Cell(_) => Form::Cell(TermId::new(0)),
+            FormValue::Frame(_) => Form::Frame(TermId::new(0)),
+            FormValue::End(..) => Form::End(TermId::new(0), TermId::new(0)),
+            FormValue::Field(_, field, name) => Form::Field(TermId::new(0), *field, *name),
+            FormValue::Cut(_) => Form::Cut(TermId::new(0)),
+            FormValue::Mend(_, parts) => {
+                let holes = vec![TermId::new(0); parts.len()];
+                Form::Mend(TermId::new(0), cx.store_mut().add_terms(&holes))
+            }
+        };
+        let parts = self.values(cx, depth, &form.values(), rec)?;
+        let made = cx
+            .store_mut()
+            .form_with_parts(written, &parts)
+            .ok_or(CoreError::Malformed)?;
+        let id = cx.store_mut().add_form(made);
+        Ok(add(cx, Term::Form(id)))
     }
 
     /// A stuck operation on a cell, with its place renamed.

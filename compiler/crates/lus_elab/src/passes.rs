@@ -441,7 +441,11 @@ fn children(store: &TermStore, term: &Term, todo: &mut Vec<TermId>) {
         todo.extend_from_slice(store.terms(range));
     };
     match *term {
-        Term::Form(_) => unreachable!("the elaborator writes no built-in form of memory yet"),
+        Term::Form(id) => {
+            if let Some(form) = store.form(id) {
+                todo.extend(store.form_parts(form));
+            }
+        }
         // A memory term or a `const` binds nothing, so its parts are gathered
         // as they are.
         Term::Array(..)

@@ -1,0 +1,6 @@
+error[LUS4019]: an access is not whole: the access of `x` is not whole at the `}` of its scope: `x.access` went to `freeze` at line 6
+ --> main.lus:7:5
+  |
+7 |     3
+  |     ^
+  = local: x

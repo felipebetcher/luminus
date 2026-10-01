@@ -681,7 +681,11 @@ fn parts(ctx: &Ctx, node: Term) -> Vec<(TermId, u32)> {
         }
     };
     match node {
-        Term::Form(_) => unreachable!("the elaborator writes no built-in form of memory yet"),
+        // The parts of a built-in form of memory stand where the form does.
+        Term::Form(id) => {
+            let parts = store.form(id).map(|form| store.form_parts(form));
+            out.extend(parts.unwrap_or_default().into_iter().map(|part| (part, 0)));
+        }
         Term::Var(_)
         | Term::Global(_)
         | Term::TypeCon(_)

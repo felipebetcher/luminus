@@ -1,0 +1,6 @@
+error[LUS9001]: this compiler cannot check this yet: cutting an access by field, which `access` asks here
+ --> main.lus:6:13
+  |
+6 |     value = p.x;
+  |             ^^^
+  = what: cutting an access by field, which `access` asks here

@@ -228,6 +228,7 @@ pub fn infer_function_of_class(
     let base = ctx.depth();
     let ran = ctx.set_body_runs(signature.runs);
     let around = ctx.enter_body(signature.tracked);
+    let first_parameter = ctx.locals_len();
     open_signature(ctx, &signature);
     let result_ty = signature.result_ty.clone();
     // A function's body runs where it is called: nothing changed around it
@@ -235,7 +236,12 @@ pub fn infer_function_of_class(
     let saved = ctx.stale_now();
     ctx.set_stale(Vec::new());
     let entered = crate::writers::enter(ctx, base, &signature.writers, &result_ty, body);
-    let body = check(ctx, body, &result_ty);
+    // A parameter whose address the body takes is a cell from the start of
+    // the body (`lang.md` 2.10).
+    let nodes = [lus_syntax::ast::NodeId::Expr(body)];
+    let body = crate::memory::with_cells(ctx, first_parameter, &nodes, body, origin, &mut |ctx| {
+        check(ctx, body, &result_ty)
+    });
     crate::writers::leave(ctx, entered);
     ctx.set_stale(saved);
     ctx.leave_body(around);

@@ -51,6 +51,11 @@ pub enum ElabError {
     /// is elaborated again under the pattern that opens the token; where no
     /// statement stands around it, it is the error it carries.
     Open(Box<crate::tokens::Opening>),
+    /// A request for an access whose cell is asked `.Uninit` and holds a
+    /// content of class `*` (`lang.md` 2.10). The statement it stands in is
+    /// elaborated again with the content forgotten in front of it; where no
+    /// statement stands around it, it is the error it carries.
+    Forget(Box<crate::memory::Forgetting>),
 }
 
 /// A cast of `lang.md` 3.4 whose equation did not hold: the mismatch the value
@@ -158,6 +163,7 @@ impl Ctx<'_> {
             ElabError::Core(error) => Some(core_error(error, at)),
             ElabError::NotChecked(_) => None,
             ElabError::Open(opening) => Some(opening.otherwise.clone()),
+            ElabError::Forget(forgetting) => Some(forgetting.otherwise.clone()),
         }
     }
 

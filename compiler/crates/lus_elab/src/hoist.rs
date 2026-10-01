@@ -192,7 +192,23 @@ pub fn has_operator(ctx: &mut Ctx, root: ExprId) -> bool {
 /// With `actions`, a call of an action is one of them, after its arguments
 /// (`lang.md` 2.7).
 fn operators(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: bool, found: &mut Vec<ExprId>) {
+    // A read through an address is a call of `memory.lus` that takes the
+    // access to the cell, so it is bound in front as an operator is, after
+    // what its path runs (`lang.md` 2.10). So is an address that a call or
+    // a read makes, and the `Frozen` of a string literal (`lang.md` 2.11).
+    if crate::memory::binds(ctx, expr) {
+        match *ast.expr(expr) {
+            Expr::AddressOf(inner) => place_parts(ctx, ast, inner, actions, found),
+            _ => place_parts(ctx, ast, expr, actions, found),
+        }
+        found.push(expr);
+        return;
+    }
     match *ast.expr(expr) {
+        // `m/n` of two literals is one literal where a `Part` is expected
+        // (`lang.md` 2.11), so nothing binds it in front: where a `u64` is
+        // expected it is read where it stands (`operator::binary`).
+        Expr::Binary { .. } if crate::memory::is_fraction(ctx, expr) => {}
         Expr::Binary { lhs, rhs, .. } => {
             operators(ctx, ast, lhs, actions, found);
             operators(ctx, ast, rhs, actions, found);
@@ -233,6 +249,24 @@ fn operators(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: bool, found: &mut 
     }
 }
 
+/// What a path that names a cell in memory runs before the cell is reached:
+/// its indices, and the value its first address is. A read on the way, of
+/// an address held in memory, is bound with the path itself.
+fn place_parts(ctx: &mut Ctx, ast: &Ast, expr: ExprId, actions: bool, found: &mut Vec<ExprId>) {
+    let base = match *ast.expr(expr) {
+        Expr::Deref(base) | Expr::Path { base, .. } => base,
+        Expr::Index { base, index } => {
+            operators(ctx, ast, index, actions, found);
+            base
+        }
+        _ => return,
+    };
+    match crate::memory::is_memory(ctx, base) {
+        true => place_parts(ctx, ast, base, actions, found),
+        false => operators(ctx, ast, base, actions, found),
+    }
+}
+
 /// The bindings of the point, in order, around what the rest of it makes.
 fn bindings(
     ctx: &mut Ctx,
@@ -244,6 +278,20 @@ fn bindings(
     let Some((&first, rest)) = found.split_first() else {
         return body(ctx);
     };
+    if crate::memory::binds(ctx, first) {
+        let whole = match expected {
+            Some(value) => value.clone(),
+            None => {
+                let origin = ctx.origin_of_expr(first);
+                ctx.fresh_type_meta(origin)?.1
+            }
+        };
+        return crate::memory::bind(ctx, first, &whole, &mut |ctx| {
+            let floor = ctx.request_floor();
+            crate::tokens::settle_statement(ctx, floor)?;
+            bindings(ctx, rest, names, expected, body)
+        });
+    }
     let bound = names.filter(|(expr, _)| *expr == first).map(|(_, it)| it);
     let binding = match ctx.expr(first) {
         Expr::Binary { .. } => one_operator(ctx, first, bound, expected)?,
@@ -550,6 +598,54 @@ fn tuple_of_value_and_equation(
         names,
         hypotheses,
     })
+}
+
+/// `m / 2` with `m` a literal, read where it stands (`lang.md` 2.11 and
+/// 2.12): the value field of the call of `half_u64`. Both operands are
+/// literals, so the extern computes and its equation is no hypothesis that
+/// a hole would miss.
+pub fn literal_half(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
+    let Expr::Binary { lhs, rhs, .. } = ctx.expr(expr) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let origin = ctx.origin_of_expr(expr);
+    let at = ctx.expr_loc(expr);
+    if !is_two(ctx, rhs) {
+        return Err(operator::only_two(at));
+    }
+    let global = extern_of(ctx, BinOp::Div, at)?;
+    let u64_ty = u64_type(ctx, origin, at)?;
+    let fun_ty = global_type(ctx, global)?;
+    let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let operand = check(ctx, lhs, &u64_ty)?;
+    let value = ctx.eval(operand)?;
+    let result = ctx.close(&closure, &[value])?;
+    let Value::TupleTy(fields, _) = ctx.force(&result)? else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let name = binders_of(ctx, &fields)?
+        .first()
+        .map(|binder| binder.name)
+        .ok_or(ElabError::Core(CoreError::Malformed))?;
+    let fun = ctx.add(Term::Global(global), origin);
+    let range = ctx.cx_mut().store_mut().add_terms(&[operand]);
+    let call = ctx.add(Term::App(fun, range), origin);
+    // The base of a projection is a path, so the call is bound first.
+    let ty = ctx.quote(&result)?;
+    let bound = ctx.add(Term::Var(lus_core::ids::Ix(0)), origin);
+    let body = ctx.add(Term::Proj(bound, 0, name), origin);
+    let hidden = ctx.no_name();
+    let id = ctx.cx_mut().store_mut().add_let(LetData {
+        name: hidden,
+        ty,
+        written: Written::None,
+        twin_of: None,
+        value: call,
+        body,
+    });
+    Ok((ctx.add(Term::Let(id), origin), u64_ty))
 }
 
 /// The binders of a function type or of a tuple type.

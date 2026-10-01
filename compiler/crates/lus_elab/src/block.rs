@@ -1418,6 +1418,15 @@ fn statements(
                 statements(ctx, block, stmts, tail, expected)
             })
         }
+        // A content that a request asks empty is forgotten in front of the
+        // statement, which is elaborated again after it (`lang.md` 2.10).
+        Err(ElabError::Forget(forgetting)) => {
+            ctx.rewind(checkpoint);
+            ctx.changes_back(changes);
+            crate::memory::forget(ctx, &forgetting, &mut |ctx| {
+                statements(ctx, block, stmts, tail, expected)
+            })
+        }
         other => other,
     }
 }
@@ -1509,27 +1518,35 @@ fn statements_in_scope(
     }
     let Some((&stmt, rest)) = stmts.split_first() else {
         let Some(tail) = tail else {
-            let mut unit = |ctx: &mut Ctx, expected: &Value| no_value(ctx, block, expected);
-            if let Some(made) = crate::loops::exit_no_value(ctx, block, &mut unit)? {
-                return Ok(made);
-            }
-            if let Some(made) = crate::writers::exit_no_value(ctx, block, &mut unit)? {
-                return Ok(made);
-            }
-            let made = no_value(ctx, block, expected)?;
-            crate::tokens::settle_statement(ctx, floor)?;
-            return tupled(ctx, block, made, expected);
+            // The cells of the locals whose scope ends here end before the
+            // block gives what it gives (`lang.md` 2.10).
+            return crate::memory::end_cells(ctx, block, &mut |ctx| {
+                let mut unit = |ctx: &mut Ctx, expected: &Value| no_value(ctx, block, expected);
+                if let Some(made) = crate::loops::exit_no_value(ctx, block, &mut unit)? {
+                    return Ok(made);
+                }
+                if let Some(made) = crate::writers::exit_no_value(ctx, block, &mut unit)? {
+                    return Ok(made);
+                }
+                let made = no_value(ctx, block, expected)?;
+                crate::tokens::settle_statement(ctx, floor)?;
+                tupled(ctx, block, made, expected)
+            });
         };
         let origin = ctx.origin_of_expr(tail);
         let mut inner = |ctx: &mut Ctx| {
             crate::places::bounds_before(ctx, &[tail], origin, &mut |ctx| {
                 nested_in_front(ctx, &[tail], &[], &mut |ctx| {
-                    let made = tail_value(ctx, tail, expected)?;
-                    // The value of the block is an exit: what it asks is
-                    // found here (`lang.md` 2.5 and 4.6).
-                    let floor = ctx.request_floor();
-                    crate::tokens::settle_statement(ctx, floor)?;
-                    tupled(ctx, block, made, expected)
+                    // The cells of the locals whose scope gives its value
+                    // here end before it is given (`lang.md` 2.10).
+                    crate::memory::end_cells(ctx, tail, &mut |ctx| {
+                        let made = tail_value(ctx, tail, expected)?;
+                        // The value of the block is an exit: what it asks is
+                        // found here (`lang.md` 2.5 and 4.6).
+                        let floor = ctx.request_floor();
+                        crate::tokens::settle_statement(ctx, floor)?;
+                        tupled(ctx, block, made, expected)
+                    })
                 })
             })
         };
@@ -1541,7 +1558,13 @@ fn statements_in_scope(
     };
     written_local(ctx, stmt)?;
     created_local(ctx, stmt)?;
-    let roots = roots_of(ctx, stmt);
+    let mut roots = roots_of(ctx, stmt);
+    // What the target of a write through an address runs comes first.
+    if let Stmt::Write { target, .. } = ctx.stmt(stmt) {
+        let mut parts = crate::memory::target_parts(ctx, target);
+        parts.append(&mut roots);
+        roots = parts;
+    }
     let names = operator_binding(ctx, stmt);
     let runs = runs_of(ctx, stmt);
     let origin = ctx.origin_of_stmt(stmt);
@@ -1576,6 +1599,10 @@ fn statements_in_scope(
 /// the contents of the value it was made with, each cell full (`lang.md`
 /// 2.10). Its cells are then read and written as a parameter's are.
 fn local_array_twin(ctx: &mut Ctx, level: lus_core::ids::Lvl, ty: &Value, made: Value) -> Elab<()> {
+    // Where an address is a value, a local array is a local with an address.
+    if crate::memory::addresses_are_values(ctx) {
+        return Ok(());
+    }
     let Some(crate::twins::Twinned::Many(elem)) = crate::twins::twinned_content(ctx, ty)? else {
         return Ok(());
     };
@@ -1806,6 +1833,10 @@ fn operator_binding(ctx: &Ctx, stmt: StmtId) -> Option<(ExprId, Ident)> {
             let Expr::Name(name) = ctx.expr(target) else {
                 return None;
             };
+            // A local with an address is written through its access.
+            if crate::memory::writes_a_cell(ctx, target) {
+                return None;
+            }
             (name, value)
         }
         _ => return None,
@@ -1844,7 +1875,7 @@ fn own_value(ctx: &Ctx, stmt: StmtId) -> Option<ExprId> {
             _ => None,
         },
         Stmt::Write { target, value } => match ctx.expr(target) {
-            Expr::Name(_) => Some(value),
+            Expr::Name(_) if !crate::memory::writes_a_cell(ctx, target) => Some(value),
             _ => None,
         },
         Stmt::Expr(value) => Some(value),
@@ -1942,7 +1973,13 @@ fn one_statement(
                 // before it, so what it asks is found first (`lang.md` 4.6).
                 let floor = ctx.request_floor();
                 crate::tokens::settle_statement(ctx, floor)?;
-                let mut body = |ctx: &mut Ctx| statements(ctx, block, rest, tail, expected);
+                let first = ctx.locals_len();
+                let nodes = scope_nodes(rest, tail);
+                let mut body = |ctx: &mut Ctx| {
+                    crate::memory::with_cells(ctx, first, &nodes, block, origin, &mut |ctx| {
+                        statements(ctx, block, rest, tail, expected)
+                    })
+                };
                 return pattern::bind_pattern(
                     ctx,
                     scrutinee,
@@ -1973,7 +2010,13 @@ fn one_statement(
                     local_array_twin(ctx, level, &scrutinee_ty, made)?;
                 }
             }
-            let body = statements(ctx, block, rest, tail, expected)?;
+            // A local whose address is taken in the rest of the block, or
+            // that holds an array, is a cell from here (`lang.md` 2.10).
+            let first = ctx.locals_len().saturating_sub(1);
+            let nodes = scope_nodes(rest, tail);
+            let body = crate::memory::with_cells(ctx, first, &nodes, block, origin, &mut |ctx| {
+                statements(ctx, block, rest, tail, expected)
+            })?;
             Ok(binding_term(
                 ctx, text, ty, written, scrutinee, body, origin,
             ))
@@ -2001,6 +2044,15 @@ fn one_statement(
             // The operator's own binding gave the name its new value.
             if operator_binding(ctx, stmt).is_some() {
                 return statements(ctx, block, rest, tail, expected);
+            }
+            // A write through an address is a call of `memory.lus`
+            // (`lang.md` 2.10).
+            if let Some(made) =
+                crate::memory::write_statement(ctx, target, value, origin, expected, &mut |ctx| {
+                    statements(ctx, block, rest, tail, expected)
+                })?
+            {
+                return Ok(made);
             }
             // A path that goes through a `Ptr` or into an array names a cell
             // in memory, and the write is a `Write` of it (`lang.md` 2.10).
@@ -2084,6 +2136,14 @@ fn one_statement(
             ))
         }
     }
+}
+
+/// The rest of a block after one of its statements: the scope of what the
+/// statement binds.
+fn scope_nodes(rest: &[StmtId], tail: Option<ExprId>) -> Vec<NodeId> {
+    let mut nodes: Vec<NodeId> = rest.iter().map(|stmt| NodeId::Stmt(*stmt)).collect();
+    nodes.extend(tail.map(NodeId::Expr));
+    nodes
 }
 
 /// The value of `mut path = e;` on a local or a field of one. A value with

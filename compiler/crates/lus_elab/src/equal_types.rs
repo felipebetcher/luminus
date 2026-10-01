@@ -271,6 +271,66 @@ pub fn try_cast(
     Ok(Cast::Made(made))
 }
 
+/// The type of the argument of a type former at a place, under the
+/// arguments before it. `None` for a type that is no former applied to
+/// arguments.
+pub fn argument_type(ctx: &mut Ctx, ty: &Value, place: usize) -> Elab<Option<Value>> {
+    let Some(found) = applied(ctx, ty)? else {
+        return Ok(None);
+    };
+    let binders = binders_of(ctx, found.former)?;
+    binder_type(ctx, &binders, &found.args, place)
+}
+
+/// One step of `lang.md` 3.4 along a proof that is in hand: a term of type
+/// `found`, a former applied to arguments, as a term of that type with the
+/// argument at `place` replaced by `to`, where `proof` proves the two
+/// equal. It gives the term and its type. `None` where the checker makes no
+/// cast: the prelude has no `cast`, or the family is no type by itself.
+pub fn cast_along(
+    ctx: &mut Ctx,
+    origin: Origin,
+    term: TermId,
+    found: &Value,
+    (place, to): (usize, &Value),
+    proof: TermId,
+) -> Elab<Option<(TermId, Value)>> {
+    let Some(cast) = ctx.cx().signature().builtins().cast else {
+        return Ok(None);
+    };
+    let Some(left) = applied(ctx, found)? else {
+        return Ok(None);
+    };
+    let binders = binders_of(ctx, left.former)?;
+    let Some(ty) = binder_type(ctx, &binders, &left.args, place)? else {
+        return Ok(None);
+    };
+    let Some(from) = left.args.get(place).cloned() else {
+        return Ok(None);
+    };
+    let Some(family) = family(ctx, cast, left.former, &binders, &left.args, place, &ty)? else {
+        return Ok(None);
+    };
+    let mut args = left.args.clone();
+    if let Some(slot) = args.get_mut(place) {
+        *slot = to.clone();
+    }
+    let made_ty = match left.former {
+        Former::Inductive(id) => Value::TypeCon(id, Args::from(args)),
+        Former::Declared(id) => Value::Rigid(Head::Global(id), vec![Elim::App(Args::from(args))]),
+    };
+    let ty_term = ctx.quote(&ty)?;
+    let from_term = ctx.quote(&from)?;
+    let to_term = ctx.quote(to)?;
+    let made = call(
+        ctx,
+        cast,
+        &[ty_term, from_term, to_term, family, term, proof],
+        origin,
+    );
+    Ok(Some((made, made_ty)))
+}
+
 /// The step of each differing position, left to right, or what makes the
 /// checker try nothing else at one of them.
 ///

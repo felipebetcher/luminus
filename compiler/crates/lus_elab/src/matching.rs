@@ -2183,7 +2183,23 @@ impl Inline<'_> {
         };
         let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
         let made = match node {
-            Term::Form(_) => unreachable!("the elaborator writes no built-in form of memory yet"),
+            // A built-in form of memory is rewritten part by part.
+            Term::Form(id) => {
+                let Some(form) = ctx.cx().store().form(id) else {
+                    return Err(ElabError::Core(CoreError::BadId));
+                };
+                let mut parts = Vec::new();
+                for part in ctx.cx().store().form_parts(form) {
+                    let Some(part) = self.term(ctx, part, depth, mode, next)? else {
+                        return Ok(None);
+                    };
+                    parts.push(part);
+                }
+                let Some(made) = ctx.cx_mut().store_mut().form_with_parts(form, &parts) else {
+                    return Err(ElabError::Core(CoreError::Malformed));
+                };
+                Term::Form(ctx.cx_mut().store_mut().add_form(made))
+            }
             // The memory terms of `lang.md` 2.10 are not built here yet.
             Term::Array(..)
             | Term::Ref(..)

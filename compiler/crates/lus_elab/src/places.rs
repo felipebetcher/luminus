@@ -234,6 +234,10 @@ pub fn is_memory_form(ctx: &Ctx, expr: ExprId) -> bool {
 /// call. A path that stays in the variable's own value is given too, with
 /// no step that goes into memory.
 pub fn resolve(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<CellPath>> {
+    // Where an address is a value, a path is read by `memory.rs`.
+    if crate::memory::addresses_are_values(ctx) {
+        return Ok(None);
+    }
     resolve_at(ctx, expr, 0)
 }
 
@@ -461,6 +465,11 @@ pub fn bounds_before(
     origin: Origin,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
+    // Where an address is a value, an index owes its bound to the call of
+    // `memory.lus` it stands for.
+    if crate::memory::addresses_are_values(ctx) {
+        return body(ctx);
+    }
     let Some(ast) = ctx.ast() else {
         return body(ctx);
     };
@@ -1277,7 +1286,7 @@ fn full_on_entry(ctx: &mut Ctx, path: &PlacePath) -> Elab<Fullness> {
 
 /// Every local whose type is an `Eq`, as its variable and that type: the
 /// hypotheses 3.2 reads.
-fn facts_in_scope(ctx: &mut Ctx) -> Elab<Vec<(TermId, Value)>> {
+pub(crate) fn facts_in_scope(ctx: &mut Ctx) -> Elab<Vec<(TermId, Value)>> {
     let Some(eq) = ctx.cx().signature().builtins().eq else {
         return Ok(Vec::new());
     };

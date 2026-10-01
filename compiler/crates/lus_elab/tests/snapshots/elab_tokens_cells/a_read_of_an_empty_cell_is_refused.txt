@@ -1,0 +1,6 @@
+error[LUS4005]: a read of a cell that is not full: `cell.deref` is uninit: nothing was written to it
+ --> main.lus:8:13
+  |
+8 |     seven = cell.deref;
+  |             ^^^^^^^^^^
+  = path: cell.deref

@@ -713,11 +713,12 @@ pub fn match_entries(
     // A token the call leaves out is asked of the tokens in scope, now that
     // the other entries fixed what they fix (`lang.md` 2.3 and 4.6). What the
     // token found fixes is known to the slots decided below.
+    let left_out: Vec<bool> = plan.given.iter().map(Option::is_none).collect();
     requests(
         ctx,
         binders,
         &list,
-        (&metas, &terms, &plan.given),
+        (&metas, &terms, &left_out),
         origin,
         call,
     )?;
@@ -808,11 +809,11 @@ fn requests(
     ctx: &mut Ctx,
     binders: &Binders,
     list: &[Binder],
-    (metas, terms, given): (&[Value], &[Option<TermId>], &[Option<Written>]),
+    (metas, terms, left): (&[Value], &[Option<TermId>], &[bool]),
     origin: Origin,
     call: &Call,
 ) -> Elab<()> {
-    let left_out = |at: usize| given.get(at).copied().flatten().is_none();
+    let left_out = |at: usize| left.get(at).copied().unwrap_or(true);
     // A token is taken where the program runs or is tracked. A call that
     // asks one in an erased position stands where nothing is counted, which
     // is the error of that call (rule 6 of `lang.md` 1.3).
@@ -870,6 +871,155 @@ fn requests(
         });
     }
     Ok(())
+}
+
+/// An entry of a call that the checker writes itself: the binder it gives,
+/// by its name, and what it gives it.
+pub enum Entry {
+    /// A term that is elaborated already, with its type.
+    Term(TermId, Value),
+    /// An expression of the source, checked against the type of the binder.
+    Expr(ExprId),
+}
+
+/// What a call that the checker writes itself made.
+pub struct Applied {
+    /// The call, with every argument.
+    pub term: TermId,
+    /// Its type.
+    pub result: Value,
+    /// The binders, in order.
+    pub binders: Vec<Binder>,
+    /// The argument of each binder.
+    pub values: Vec<Value>,
+    /// The type of each binder at this call.
+    pub types: Vec<Value>,
+}
+
+impl Applied {
+    /// The argument of the binder of that name, and its type at this call.
+    pub fn argument(&self, ctx: &Ctx, name: &str) -> Option<(Value, Value)> {
+        let at = self
+            .binders
+            .iter()
+            .position(|binder| ctx.text_of(binder.name) == name)?;
+        Some((self.values.get(at)?.clone(), self.types.get(at)?.clone()))
+    }
+}
+
+/// A call of a declared function of the library that the checker writes
+/// itself, as a read through an address is a call of `read` (`lang.md`
+/// 2.10). It is elaborated as a call of the source is: the entries are given
+/// by name, every other binder is left out, a token that is left out is a
+/// request asked where the call ends, and a proof that is left out is a hole
+/// (`lang.md` 2.3 and 4.6). `name` is how a message names the callee.
+pub fn apply_named(
+    ctx: &mut Ctx,
+    global: lus_core::ids::GlobalId,
+    entries: &[(&str, Entry)],
+    origin: Origin,
+    name: &str,
+) -> Elab<Applied> {
+    let fun_ty = crate::expr::global_type(ctx, global)?;
+    let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
+        return Err(ElabError::Core(CoreError::Malformed));
+    };
+    let binders = Binders::of(&closure);
+    let list = ctx
+        .cx()
+        .store()
+        .telescope(binders.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let call = Call {
+        callee: Some(Callee::Runtime),
+        name: Some(name.to_string()),
+        inside: false,
+        one_entry: OneEntry::No,
+    };
+    let asked_before = ctx.requests_len();
+    let waiting = ctx.deferred_casts();
+    let mut values: Vec<Value> = Vec::with_capacity(list.len());
+    let mut terms: Vec<Option<TermId>> = Vec::with_capacity(list.len());
+    let mut types: Vec<Value> = Vec::with_capacity(list.len());
+    let mut left_out: Vec<bool> = Vec::with_capacity(list.len());
+    for binder in &list {
+        let env = binders.under(ctx, &values)?;
+        let ty = ctx.eval_in(&env, binder.ty)?;
+        let text = ctx.text_of(binder.name);
+        let given = entries.iter().find(|(entry, _)| *entry == text);
+        let (term, value) = match given {
+            Some((_, Entry::Term(term, found))) => {
+                let term = crate::expr::check_against(ctx, *term, found, &ty, origin)?;
+                (term, ctx.eval(term)?)
+            }
+            Some((_, Entry::Expr(expr))) => {
+                let was = position_of(ctx, *binder, &ty)?;
+                let made = check(ctx, *expr, &ty);
+                ctx.set_position(was);
+                let term = made?;
+                (term, ctx.eval(term)?)
+            }
+            None => {
+                // A binder that is left out is erased or a token: neither is
+                // in the program (`lang.md` 2.3).
+                let was = ctx.set_erased(ErasedAs::Argument);
+                let made = ctx.fresh_meta(&ty, origin);
+                ctx.set_position(was);
+                let (term, value) = made?;
+                if let Value::Flex(meta, _) = &value {
+                    let slot = left_out_slot(ctx, binder, &ty, false)?;
+                    ctx.note_left_out(*meta, slot);
+                }
+                (term, value)
+            }
+        };
+        left_out.push(given.is_none());
+        terms.push(Some(term));
+        values.push(value);
+        types.push(ty);
+    }
+    requests(
+        ctx,
+        &binders,
+        &list,
+        (&values, &terms, &left_out),
+        origin,
+        &call,
+    )?;
+    crate::tokens::settle_call(ctx, asked_before)?;
+    // A proof that is left out is decided as a hole is (`lang.md` 2.3).
+    for (at, binder) in list.iter().enumerate() {
+        if !left_out.get(at).copied().unwrap_or(false) || binder.role == Role::Found {
+            continue;
+        }
+        let Some(meta) = values.get(at) else {
+            continue;
+        };
+        let meta = ctx.force(meta)?;
+        if !matches!(meta, Value::Flex(..)) {
+            continue;
+        }
+        let ty = binder_type(ctx, &binders, &values, at, *binder)?;
+        if crate::holes::decides_a_hole(ctx.cx(), &ty, 0).is_some() {
+            ctx.hole_for_left_out(&meta, origin);
+        }
+    }
+    drain_casts(ctx, waiting)?;
+    let given_at = vec![None; list.len()];
+    note_class_checks(ctx, &binders, &list, &values, &terms, &given_at, origin)?;
+    let terms = terms.into_iter().flatten().collect::<Vec<TermId>>();
+    let fun = ctx.add(Term::Global(global), origin);
+    let range = ctx.cx_mut().store_mut().add_terms(&terms);
+    let term = ctx.add(Term::App(fun, range), origin);
+    let result = ctx.close(&closure, &values)?;
+    Ok(Applied {
+        term,
+        result,
+        binders: list,
+        values,
+        types,
+    })
 }
 
 /// Whether a binder a call leaves out is asked of the checker: an implicit

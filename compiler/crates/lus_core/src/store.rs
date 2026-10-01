@@ -322,6 +322,28 @@ impl TermStore {
         }
     }
 
+    /// The same form over other parts, given in the order [`form_parts`]
+    /// lists them: what a walk that writes each part again makes. `None`
+    /// when the parts are not as many as the form holds.
+    ///
+    /// [`form_parts`]: TermStore::form_parts
+    pub fn form_with_parts(&mut self, form: Form, parts: &[TermId]) -> Option<Form> {
+        Some(match (form, parts) {
+            (Form::Part(..) | Form::Bytes(_) | Form::Frozen(_), []) => form,
+            (Form::Cell(_), [part]) => Form::Cell(*part),
+            (Form::Frame(_), [part]) => Form::Frame(*part),
+            (Form::Field(_, field, name), [part]) => Form::Field(*part, field, name),
+            (Form::Cut(_), [part]) => Form::Cut(*part),
+            (Form::End(..), [frame, access]) => Form::End(*frame, *access),
+            (Form::Mend(_, before), [content, rest @ ..])
+                if rest.len() == before.len() as usize =>
+            {
+                Form::Mend(*content, self.add_terms(rest))
+            }
+            _ => return None,
+        })
+    }
+
     /// The terms of a built-in form of memory that stand where the form
     /// does, in code: every part but a type and the content a mend names,
     /// which are erased.

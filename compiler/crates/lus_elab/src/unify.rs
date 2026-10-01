@@ -790,7 +790,12 @@ fn collect_metas(cx: &Cx, term: TermId, rec: u32, found: &mut Vec<MetaId>) {
         return;
     };
     match node {
-        Term::Form(_) => unreachable!("the elaborator writes no built-in form of memory yet"),
+        Term::Form(id) => {
+            let parts = cx.store().form(id).map(|form| cx.store().form_parts(form));
+            for part in parts.unwrap_or_default() {
+                collect_metas(cx, part, next, found);
+            }
+        }
         // A memory term or a `const` binds nothing, so its parts are read as
         // they are.
         Term::Array(..)
