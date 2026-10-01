@@ -285,7 +285,7 @@ own_turn = tracked function (
     (saw = saw, busy = held_flag)
 };
 
-// What a state that is held guarded is nothing.
+// A state that is held guards nothing: the `P` is with the guard.
 was_held = tracked function (
     P: tracked Type,
     old: 0 u64,
