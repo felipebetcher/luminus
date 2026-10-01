@@ -309,6 +309,15 @@ pub eq_nat = 0 function (a: Nat, b: Nat) -> Dec(Eq(a, b)) {
     }
 };
 
+// ---- Depth -----------------------------------------------------------------
+// depth(P) is the largest bound of a Mask that the type P reaches, and 0 when
+// it reaches none (lang.md 3.6). The checker computes it by looking at P, as it
+// decides NoSize and Splits, and on a type variable it is an atom of the
+// arithmetic. It is declared here, after Nat, which it gives. A Trade says with
+// it how deep the part it keeps may be (trade.lus).
+
+pub extern depth: function (P: Type) -> Nat;
+
 // ---- Termination -----------------------------------------------------------
 // Acc(less, x): every chain x > y1 > y2 > ... under `less` is finite. To hold an
 // Acc of x is to hold an Acc of every y below x. A function that takes
@@ -1032,4 +1041,211 @@ pub snoc_spare = function (
 ) {
     .Refl = room;
     update_snoc(items, item, replicate(rest, .Uninit))
+};
+
+// ---- Pieces of an array ----------------------------------------------------
+// The access to an array is cut by range and by cell, and mended from its
+// pieces (lang.md 4.6). The content of a piece is spelled one way, whatever
+// cuts made it:
+//   the first k cells            take(k, cells)
+//   the cells from k on          drop(k, cells)
+//   count cells from `from`      take(count, drop(from, cells))
+//   the cell at i                content_at(cells, i)
+// The lemmas below bring a piece of a piece to that spelling, and say what the
+// pieces hold once they are mended. The checker calls them where it cuts and
+// where it mends, so a program states none of them.
+
+// The front of a front is a front of the list.
+pub take_take = function (T: Type, items: List(T), m: Nat, n: Nat, fits: Le(m, n))
+    -> Eq(take(m, take(n, items)), take(m, items)) {
+    match m {
+        .Zero { .Refl }
+        .Succ(m1) {
+            match n {
+                .Zero { match fits { } }
+                .Succ(n1) {
+                    match items {
+                        .Nil { .Refl }
+                        .Cons(head, tail) {
+                            cong(
+                                function (rest) { .Cons(head, rest) },
+                                self(tail, le_pred_both(fits)),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// The back of a front is a range of the list.
+pub drop_take = function (T: Type, from: Nat, count: Nat, items: List(T))
+    -> Eq(drop(from, take(add(from, count), items)), take(count, drop(from, items))) {
+    match from {
+        .Zero { .Refl }
+        .Succ(from1) {
+            match items {
+                .Nil {
+                    match count {
+                        .Zero { .Refl }
+                        .Succ(_) { .Refl }
+                    }
+                }
+                .Cons(_, tail) { self(from1, count, tail) }
+            }
+        }
+    }
+};
+
+// The back of a back is a back of the list.
+pub drop_drop = function (T: Type, from: Nat, count: Nat, items: List(T))
+    -> Eq(drop(count, drop(from, items)), drop(add(from, count), items)) {
+    match from {
+        .Zero { .Refl }
+        .Succ(from1) {
+            match items {
+                .Nil {
+                    match count {
+                        .Zero { .Refl }
+                        .Succ(_) { .Refl }
+                    }
+                }
+                .Cons(_, tail) { self(from1, count, tail) }
+            }
+        }
+    }
+};
+
+// The same for one cell, with the successor written: dropping one more is
+// dropping the next.
+pub drop_one = function (T: Type, i: Nat, items: List(T))
+    -> Eq(drop(1, drop(i, items)), drop(.Succ(i), items)) {
+    match i {
+        .Zero { .Refl }
+        .Succ(i1) {
+            match items {
+                .Nil { .Refl }
+                .Cons(_, tail) { self(i1, tail) }
+            }
+        }
+    }
+};
+
+// The cells from `i` on are the cell at `i` and the cells after it.
+pub drop_at = function (T: Type, c: List(Content(T)), i: Nat, inside: Lt(i, length(c)))
+    -> Eq(drop(i, c), .Cons(content_at(c, i), drop(.Succ(i), c))) {
+    match c {
+        .Nil { match inside { } }
+        .Cons(_, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) { self(tail, i1, lt_pred(_, _, inside)) }
+            }
+        }
+    }
+};
+
+// A range of one cell holds that cell: what the access to one cell of an array
+// holds when it is taken as the access to a cell.
+pub take_one = function (T: Type, c: List(Content(T)), i: Nat, inside: Lt(i, length(c)))
+    -> Eq(take(1, drop(i, c)), .Cons(content_at(c, i), .Nil)) {
+    match c {
+        .Nil { match inside { } }
+        .Cons(_, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) { self(tail, i1, lt_pred(_, _, inside)) }
+            }
+        }
+    }
+};
+
+// The three pieces of a cut around a range, mended as they were cut, are the
+// list. With the range changed to `r` they are
+// append(take(from, items), append(r, drop(add(from, count), items))), which
+// is what two mends give and needs no lemma.
+pub mend_range = function (T: Type, from: Nat, count: Nat, items: List(T))
+    -> Eq(
+        append(
+            take(from, items),
+            append(take(count, drop(from, items)), drop(add(from, count), items)),
+        ),
+        items,
+    ) {
+    match from {
+        .Zero { append_take_drop(count) }
+        .Succ(from1) {
+            match items {
+                .Nil {
+                    match count {
+                        .Zero { .Refl }
+                        .Succ(_) { .Refl }
+                    }
+                }
+                .Cons(head, tail) {
+                    cong(function (rest) { .Cons(head, rest) }, self(from1, count, tail))
+                }
+            }
+        }
+    }
+};
+
+// The pieces of a cut around one cell, mended as they were cut, are the list.
+pub mend_cell = function (T: Type, c: List(Content(T)), i: Nat, inside: Lt(i, length(c)))
+    -> Eq(append(take(i, c), .Cons(content_at(c, i), drop(.Succ(i), c))), c) {
+    match c {
+        .Nil { match inside { } }
+        .Cons(head, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) {
+                    cong(
+                        function (rest) { .Cons(head, rest) },
+                        self(i1, lt_pred(_, _, inside), c = tail),
+                    )
+                }
+            }
+        }
+    }
+};
+
+// Mended with the cell changed to `value`, they are the list with that cell
+// written.
+pub mend_update = function (
+    T: Type,
+    c: List(Content(T)),
+    i: Nat,
+    value: Content(T),
+    inside: Lt(i, length(c)),
+) -> Eq(append(take(i, c), .Cons(value, drop(.Succ(i), c))), update(c, i, value)) {
+    match c {
+        .Nil { match inside { } }
+        .Cons(head, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) {
+                    cong(
+                        function (rest) { .Cons(head, rest) },
+                        self(tail, i1, value, lt_pred(_, _, inside)),
+                    )
+                }
+            }
+        }
+    }
+};
+
+// A cell written with what it holds leaves the list as it was: the content of
+// an array whose cell was taken and came back unchanged.
+pub update_same = function (T: Type, c: List(Content(T)), i: Nat)
+    -> Eq(update(c, i, content_at(c, i)), c) {
+    match c {
+        .Nil { .Refl }
+        .Cons(head, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) { cong(function (rest) { .Cons(head, rest) }, self(i1, c = tail)) }
+            }
+        }
+    }
 };
