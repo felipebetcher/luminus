@@ -5166,6 +5166,7 @@ pub extern Stake:     function (name: Name, part: Part) -> tracked Type;
 pub extern Permanent: function (name: Name) -> 0 Type;
 pub extern RootMask:  function (thread: ThreadId) -> tracked Type;
 pub extern Mask:      function (thread: ThreadId, bound: Nat) -> tracked Type;
+pub extern Above:     function (thread: ThreadId, bound: Nat) -> tracked Type;
 pub extern Opened:    function (name: Name, kind: Kind, thread: ThreadId, bound: Nat) -> tracked Type;
 ```
 
@@ -5185,12 +5186,16 @@ pub extern Opened:    function (name: Name, kind: Kind, thread: ThreadId, bound:
   objective goes into such a content under a stamp, `At(Q, v)`, and never as
   it is (section 4.10). The content of a `.Local` invariant is any content.
 - `Stake(name, part)` is the right to cancel the invariant, a token with a
-  part. Any part of it opens the invariant, and the whole one cancels it.
+  part. Any part of it opens the invariant, and the whole one cancels it. It
+  is split and joined by part, as an access is, by `split_stake` and
+  `join_stake`, two moves of the checker (section 4.6).
 - `Permanent(name)` is a fact: the invariant lasts for ever.
 - `Mask(thread, bound)` is the right of a thread to open the invariants
-  whose level is below `bound`. `RootMask(thread)` is where the `Mask`s of a
-  thread come from. A `ThreadId` is erased, and nobody builds one. `first`
-  is the first thread, the one that runs `main`: a declared `ThreadId`.
+  whose level is below `bound`. `RootMask(thread)` is where the `Mask` of a
+  thread comes from: every invariant of the thread, closed. `Above(thread,
+  bound)` is what is left of the `RootMask` while the `Mask` of `bound` is
+  out (below). A `ThreadId` is erased, and nobody builds one. `first` is the
+  first thread, the one that runs `main`: a declared `ThreadId`.
 - `Opened(name, kind, thread, bound)` is the token of an invariant that is
   open. It records the `Mask` that its `open` took, so `close` gives that
   one back and no other.
@@ -5199,16 +5204,20 @@ pub extern Opened:    function (name: Name, kind: Kind, thread: ThreadId, bound:
 tracked functions of `invariant.lus`, so none of them is code:
 
 ```
+pub Owed = function (kind: Kind, Q: 0 Type) -> Type {
+    match kind {
+        .Atomic { Q }
+        .Local(_) { Unit }
+        .Sequential(_) { Q }
+    }
+};
+
 pub extern create: tracked function (
     P: function (name: Name) -> tracked Type, Left: function (name: Name) -> tracked Type,
     Kept: tracked Type,
     kind: Kind, level: Nat, thread: ThreadId, bound: Nat,
     deep: function (name: Name) -> Lt(depth(P(name)), level), above: Lt(level, bound),
-    objective: 0 match kind {
-        .Atomic { function (name: Name) -> Objective(P(name)) }
-        .Local(_) { Unit }
-        .Sequential(_) { function (name: Name) -> Objective(P(name)) }
-    },
+    objective: 0 Owed(kind, function (name: Name) -> Objective(P(name))),
     kept: Kept,
     fill: tracked function (name: Name, stake: Stake(name, 1), kept: Kept)
         -> (inside: P(name), left: Left(name)),
@@ -5218,17 +5227,13 @@ pub extern create: tracked function (
 pub extern open: tracked function (name: Name, P: tracked Type, kind: Kind, level: Nat,
                                    thread: ThreadId, bound: Nat,
                                    handle: Invariant(name, P, kind, level), above: Lt(level, bound),
-                                   stake: Stake(name, part = _), mask: Mask(thread, bound))
+                                   stake: Stake(name, _), mask: Mask(thread, bound))
     -> (inside: P, opened: Opened(name, kind, thread, bound), stake, mask: Mask(thread, level));
 
 pub extern close: tracked function (name: Name, P: tracked Type, kind: Kind, level: Nat,
                                     thread: ThreadId, bound: Nat,
                                     handle: Invariant(name, P, kind, level),
-                                    objective: 0 match kind {
-                                        .Atomic { Objective(P) }
-                                        .Local(_) { Unit }
-                                        .Sequential(_) { Objective(P) }
-                                    },
+                                    objective: 0 Owed(kind, Objective(P)),
                                     opened: Opened(name, kind, thread, bound),
                                     inside: P, mask: Mask(thread, level))
     -> (mask: Mask(thread, bound));
@@ -5256,15 +5261,20 @@ pub extern make_permanent: tracked function (name: Name, stake: Stake(name, 1)) 
   back: the content goes into the part of the world that the mask owns. It
   owes `deep`, that the level is above the depth of the content at every
   name. It gives a new name, the fact and `left`.
-- `create` and `close` owe `objective`. Where the kind is `.Atomic` or
-  `.Sequential` it is `Objective(P)`, which the checker decides by looking
-  at `P` (section 3.8). Where the kind is `.Local` nothing is owed: the
-  binder is a `Unit`, and the call writes `objective = .Unit`.
+- `create` and `close` owe `objective`, of the type `Owed(kind, Q)`: what is
+  owed of a content, by the kind of the invariant. Where the kind is
+  `.Atomic` or `.Sequential` it is `Q`, the fact `Objective(P)`, which the
+  checker decides by looking at `P` (section 3.8). Where the kind is `.Local`
+  nothing is owed: the binder is a `Unit`, which the checker builds, and the
+  call leaves it out (section 2.3). `Owed` declares the sort `Type`, so its
+  class is not known until the kind is, and the binder writes `0` (rule 2 of
+  1.3).
 - `open` takes the fact, any part of the `Stake`, which it gives back, and a
   `Mask` whose bound is above the level. It gives the content, an `Opened`
   and the `Mask` at the level. Where no `Stake` answers, the `Permanent` of
   that name answers the request, as a `Frozen` answers for an access
-  (section 4.6).
+  (section 4.6): the checker writes `open_permanent`, which is `open` with
+  the fact in the place of the `Stake`.
 - `close` takes the fact, which says what the content is, with the `Opened`,
   the content and the `Mask` at the level. It gives the `Mask` at the bound
   that the `Opened` records.
@@ -5274,6 +5284,23 @@ pub extern make_permanent: tracked function (name: Name, stake: Stake(name, 1)) 
   `Mask` held while it is open is at its level, and not above.
 - `make_permanent` takes the whole `Stake` and gives the fact
   `Permanent(name)`, bare.
+
+```
+pub extern open_permanent: tracked function (name: Name, P: tracked Type, kind: Kind, level: Nat,
+                                             thread: ThreadId, bound: Nat,
+                                             handle: Invariant(name, P, kind, level), above: Lt(level, bound),
+                                             permanent: Permanent(name), mask: Mask(thread, bound))
+    -> (inside: P, opened: Opened(name, kind, thread, bound), mask: Mask(thread, level));
+
+pub extern split_stake: tracked function (name: Name, p: Part, q: Part, stake: Stake(name, part_sum(p, q)))
+    -> (left: Stake(name, p), right: Stake(name, q));
+pub extern join_stake: tracked function (name: Name, p: Part, q: Part,
+                                         left: Stake(name, p), right: Stake(name, q))
+    -> (stake: Stake(name, part_sum(p, q)));
+```
+
+The three are moves of the checker, and a program has no need to call one
+(section 4.6).
 
 The content that `close` takes is of the type `P` of the fact, so what an
 invariant holds is true again each time it is closed. A `Stake` left at the
@@ -5298,8 +5325,12 @@ content that `open` gives is the content, as it is.
 
 **An atomic invariant.** While the `Opened` of an `.Atomic` invariant is
 held, the code admits calls of tracked functions and at most one atomic
-instruction (section 4.10), and nothing else: no other call that runs, no
-`match` on a value in the program, and no loop. The rule is checked at every
+instruction (section 4.10), and nothing else that runs: no other call that
+runs, no `match` on a value in the program, and no loop. A statement on an
+erased or a tracked value may stand there: a binding of an erased value, a
+binding with a pattern on a fact, `.Refl = eq;`, a `match` on a value held
+`tracked` (rule 5 of 1.3). None of them is an instruction. What is refused
+is what runs. The rule is checked at every
 statement while the `Opened` is in scope, and not where the invariant is
 closed. So code that never closes it is refused too, at the first statement
 that breaks the rule (LUS4024). A `.Sequential` invariant follows the same
@@ -5315,17 +5346,40 @@ of instructions, and an `.Atomic` invariant of a lower level is opened and
 closed while it is open. Another thread may hold the fact, and has no `Mask`
 that opens it.
 
-**Masks.** `Mask`, `RootMask` and `Opened` are never stored. No field of a
-`type`, no state given to `spawn`, no content of an invariant and no kept
-part of a `Trade` has a type that mentions one (LUS4025). They are binders
-and results of functions, and nothing else: a result gives one back. A
-thread has one `RootMask`. That of the first thread,
+**Masks.** `Mask`, `RootMask`, `Above` and `Opened` are never stored. No
+field of a `type`, no state given to `spawn`, no content of an invariant and
+no kept part of a `Trade` has a type that mentions one (LUS4025). They are
+binders and results of functions, and nothing else: a result gives one back.
+A thread has one `RootMask`. That of the first thread,
 `RootMask(invariant.first)`, is in scope in `main` from its first statement,
 with no name, as the access to a cell of static memory is, and `main` may
 leave it (section 4.2). `run` of `spawn` takes that of its thread and gives
-it back. A `Mask` of any bound comes from the `RootMask` of its thread, and
-goes back into it. A thread holds one `Mask`: `open` gives it back at the
-level of the invariant, and `close` at the bound it had.
+it back. The `Mask` of a thread comes from its `RootMask`, and goes back
+into it, by two tracked functions:
+
+```
+pub extern take_mask: tracked function (thread: ThreadId, bound: Nat, root: RootMask(thread))
+    -> (mask: Mask(thread, bound), above: Above(thread, bound));
+
+pub extern give_mask: tracked function (thread: ThreadId, bound: Nat,
+                                        mask: Mask(thread, bound), above: Above(thread, bound))
+    -> (root: RootMask(thread));
+```
+
+- `take_mask` takes the `RootMask` and gives the `Mask` at a bound, which
+  the call writes, `invariant.take_mask(bound = 2);`. With it comes
+  `Above(thread, bound)`: what is left of the `RootMask` while that `Mask`
+  is out. It records the bound.
+- `give_mask` takes the `Mask` and the `Above` of one bound, and gives the
+  `RootMask`. So the `Mask` that goes back is the one that was taken, at the
+  bound it was taken at. A `Mask` that `open` lowered is at the level of its
+  invariant until its `close`, so no `RootMask` is made while an invariant
+  is open.
+- The `RootMask` is not in scope while its `Mask` is out, so a thread holds
+  one `Mask`: `open` gives it back at the level of the invariant, and `close`
+  at the bound it had.
+- An `Above` is of its thread, as a `Mask` is: it is not objective (section
+  3.8).
 
 ### 4.9 Ghost state
 
