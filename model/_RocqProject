@@ -9,3 +9,4 @@
 theories/ground.v
 theories/invariants/world.v
 theories/invariants/logic.v
+theories/invariants/props.v
