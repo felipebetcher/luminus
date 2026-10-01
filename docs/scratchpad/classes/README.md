@@ -113,7 +113,10 @@ step 0 of the plan. The section it goes to is in brackets.
   `tracked`, its fields follow the table: `nodes: tracked List(Entry)`.
 - **D7. Three kinds of function** [1.2, 2.5]. A function is erased when it
   is written `0 function`, or when its result is of class `0` or is a type
-  and no binder is declared of class `1` or `tracked`. It is tracked when it
+  and no binder is declared of a class known to be `1` or `tracked`. A
+  binder of a class not known, `a: T` with `T: Type`, does not make it run:
+  `sym` is erased. `0 function` on a function its result erases already is
+  LUS2018. It is tracked when it
   is written `tracked function`. Otherwise it runs. An erased function
   counts nothing, and a binder of a `1` or `tracked` type in a `0 function`
   is written `0` (LUS2018). A tracked function emits no code, counts its
@@ -122,7 +125,7 @@ step 0 of the plan. The section it goes to is in brackets.
   function is erased or tracked, and `*` when it runs.
 - **D8. An action is not a term** [1.3, new rule 6]. A definition is an
   action when it runs or is tracked and has a binder or a result declared of
-  class `1` or `tracked`; or when its body calls an action or binds a local
+  a class known to be `1` or `tracked`; or when its body calls an action or binds a local
   with an address (D17). The checker works it out, as it works out what may
   not end. A call is a term only when its callee is no action and every
   argument that holds a code address is closed and holds no action. Any
@@ -132,7 +135,8 @@ step 0 of the plan. The section it goes to is in brackets.
   result is a fact. It never reduces, and its results are new
   values that only its result type speaks of. So a call through a function
   value not known is bound this way, and a function that makes one still
-  reduces when it is given a known function. An `extern` that runs and takes
+  reduces when it is given a known function. A result of a class not known
+  makes no action: `absurd` and `cast` stand in a type. An `extern` that runs and takes
   or gives nothing used once is a function of its arguments: an effect takes
   a token.
 - **D9. Counting** [1.1]. A position runs, is tracked, or is erased. A use
@@ -590,12 +594,13 @@ pub extern Heap:   tracked Type;
 
 read    (T: * Type, at, content, part, full: Full(content), access: Access(at, content, part))
         -> (got: T, same: Eq(.Init(got), content), access)
-take    (T: 1 Type, at, content, full, access: Access(at, content))
+move_out (T: 1 Type, at, content, full, access: Access(at, content))
         -> (got: T, same: Eq(.Init(got), content), access: Access(at, .Uninit))
 write   (T: 1 Type, at, access: Access(at, .Uninit), value: T) -> (access: Access(at, value))
 set     (T: * Type, at, content, access: Access(at, content), value: T) -> (access: Access(at, value))
-read_at, take_at, write_at, set_at     the same at an index `i: u64`, with `inside: Lt(nat(i), n)`
-                                       and `update(cells, nat(i), ..)` in the access given back
+read_at, move_out_at, write_at, set_at   the same at an index `i: u64`, with `inside: Lt(nat(i), n)`
+                                       and `update(cells, nat(i), ..)` in the access given back;
+                                       `write_at` also takes `empty: Eq(content_at(cells, nat(i)), .Uninit)`
 index   (T, n, at: Ref(Array(T, n)), i: u64, within: Le(nat(i), n)) -> (cell: Ref(T), same: Eq(cell, at_cell(at, nat(i))))
 slice   (T, n, at, from: u64, count: u64, fits) -> (piece: Ref(Array(T, nat(count))), same: Eq(piece, at_offset(at, nat(from), nat(count))))
 eq_ref, address, with_address, expose, from_exposed                                    D43 to D46
@@ -619,9 +624,10 @@ mend       (T, n, at, front, back, part, k, within, left: Access(at_offset(at, 0
 as_cell    (T, at: Ref(Array(T, 1)), content: Content(T), part, access: Access(at, [content], part))
            -> (access: Access(at_cell(at, 0), content, part))
 as_array   the other way
-freeze     (T, at, content, part, access: Access(at, content, part)) -> (frozen: Frozen(at, content))
+freeze     (T, at, content, part, access: Access(at, content, part)) -> Frozen(at, content)
 thaw       (T, at, content, frozen: Frozen(at, content)) -> (part: Part, access: Access(at, content, part))
 leak       (T, at, by: Region, part, alloc: Alloc(at, by, part))
+split_alloc, join_alloc   as split_part and join_part, over an Alloc
 as_bytes, as_value                                                                     D53, step 11
 
 The five facts, each a `tracked function` that gives its tokens back:
@@ -634,7 +640,14 @@ below_frozen (T, at, x, y, part, access: Access(at, x, part), frozen: Frozen(at,
              -> (access, fact: PartLt(part, 1), same: Eq(x, y))
 placed       an access, and that its address is aligned, not null and inside its allocation    step 9
 
-Part:  part_sum(p, q), part_half(p), part_of(outer, inner): 0 function externs to Part;  PartLe(p, q), PartLt(p, q): 0 Type
+Part:  part_sum(p, q), part_half(p), part_of(outer, inner): erased externs to Part;  PartLe(p, q), PartLt(p, q): 0 Type
+size:  an erased extern, (T: Type) -> Nat: the size of T in bytes by the layout; closed when T is, an atom of 3.1 otherwise
+
+The laws of addresses, erased lemmas the search states where it cuts, as it states the facts:
+
+offset_of_offset  at_offset(at_offset(at, i, m), j, count = k) is at_offset(at, add(i, j), count = k)
+cell_of_offset    at_cell(at_offset(at, i, m), j) is at_cell(at, add(i, j))
+offset_whole      at_offset(at, 0, count = n) is at, for at: Ref(Array(T, n))
 
 alloc        (T: 1 Type, state: Heap) -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Alloc(at))))
 alloc_array  (T: 1 Type, state: Heap, count: u64) -> (state, made: Option((at, access: Access(at, [.Uninit; nat(count)]), alloc)))
@@ -653,7 +666,9 @@ open_heap  tracked (host: Host) -> (host, heap: Heap)
 close_heap tracked (host: Host, heap: Heap) -> (host)
 ```
 
-`apart` is given for two cells of one type. For two ranges of one array
+`count` of `at_offset` occurs in its result type, so it is implicit and
+written by name (2.3). The move-out read was `take`; the name hid the list
+function `take` of the prelude. `apart` is given for two cells of one type. For two ranges of one array
 its fact is that the ranges do not meet, in a form 3.1 reads; step 4.8
 states it, from what the model proves. `as_cell` and `as_array` were
 `single` and `whole`: "whole" is the word for part 1.
@@ -985,7 +1000,7 @@ a name by the rule above. The one fixture that writes `Ref (`,
 3. **The search at a call** (`call.rs`, in the place of `fill_twins`): D27
    to D29; LUS4018, LUS4020, LUS4008.
 4. **Paths** (`places.rs`, `path.rs`, `expr.rs`): `.ref`, `.deref`, reads
-   and writes as calls of `read`, `take`, `write`, `set` and their `_at`
+   and writes as calls of `read`, `move_out`, `write`, `set` and their `_at`
    forms; D19; D17 with the cell bound at the binding and ended before the
    last expression of its block.
 5. **Records** (`places.rs`, new `tokens.rs`): D20 and D31. The first cut

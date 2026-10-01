@@ -55,6 +55,42 @@ wrong, where, and who found it. It goes when it is fixed.
   `as_cell` and `as_array`, and each move and each fact has its signature
   in the README. The table names them and points to `memory.lus`.
 
+- **1.2, rule 6 of 1.3: a class not known.** To the letter `sym`, with a
+  binder `a: T`, runs, and `absurd` and `cast`, which give a bare `T`, are
+  actions. D7 and D8 now say "a class known to be `1` or `tracked`". Found
+  by the writer of the library.
+- **1.2: a redundant `0 function`** is LUS2018 (D7). 2.10 writes `array_len`
+  with one.
+- **2.3: what makes a binder implicit.** An occurrence under a declared
+  function that is no former, `nat(x)` or `at_cell(at, i)`, is in neither
+  list. It does not count: nothing is found through it.
+- **2.10: `at_offset` is called with three positional arguments.** `count`
+  occurs in its result type, so it is implicit: `at_offset(at, from, count =
+  k)`.
+- **2.10: `take` is now `move_out`**, with `move_out_at`. All four `_at`
+  functions get their signature printed, `write_at` with `empty`.
+- **2.10, 3.2: the laws of addresses** are declared nowhere. The README has
+  the three; 4.6 says the search states them where it cuts.
+- **2.10: `size`** is given to `bytes.lus`; it is of `memory.lus`, and 3.1
+  reads it as a closed number for a closed type and as an atom otherwise.
+- **2.10: the externs over arrays take `T: Type`** while `Array` asks `T: 1
+  Type`. They take `T: 1 Type`.
+- **2.14: a loop with no exit** fits any type; say it fits any tokens too,
+  as 2.6 says of a `match` with no branch. `abort` takes the `Host` and
+  gives `Empty`.
+- **4.6: `freeze`** gives a bare `Frozen(at, content)`. `split_alloc` and
+  `join_alloc` are the moves of an `Alloc` by part.
+- **Section 6**: `pow2_64` is gone for `pow2(64)`; `append_take_drop` is a
+  lemma of the prelude.
+
+## `docs/scratchpad/classes/lib/`, taken by the writer of `vec.lus`
+
+- **`memory.lus`**: `take` and `take_at` become `move_out` and
+  `move_out_at`, and `prelude.take` becomes `take` again; `freeze` gives a
+  bare `Frozen(at, content)`; the three laws of addresses and `split_alloc`,
+  `join_alloc` are added; `array_len` is a plain `function`; the externs
+  over arrays take `T: 1 Type`. `externs.md` follows.
+
 ## `docs/lang.md`, waiting
 
 - **2.10 "Bytes", 3.5, section 6.** 2.10 gives the bytes of a cell as
