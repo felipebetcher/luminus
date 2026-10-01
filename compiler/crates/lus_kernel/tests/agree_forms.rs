@@ -24,7 +24,10 @@
 #[path = "refuse/forms.rs"]
 mod forms;
 
-use forms::{E, Fm, HERE, Local, Point, Proof, Resource, TwoCells, call, ghost, half, v, whole};
+use forms::{
+    E, Fm, HERE, Local, Param, Point, Proof, Resource, TwoCells, block, call, cell, cut, end,
+    field, frame, ghost, half, here, lit, mend, of, plain, tuple, tuple_ty, v, whole,
+};
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef, check as checker_check};
 use lus_core::arith::problem::Problem;
 use lus_core::arith::translate::translate;
@@ -40,7 +43,7 @@ use lus_core::ids::{GlobalId, Lvl, Origin, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::store::Evidence;
-use lus_core::term::{Binder, Term, Written};
+use lus_core::term::{Binder, PiClass, SortClass, Term, Written};
 use lus_core::testing::Scope;
 use lus_core::value::{Env, Value};
 use lus_decide::omega::{Decision, decide};
@@ -551,4 +554,798 @@ fn an_access_at_a_part_nothing_is_known_of_is_not_cut_as_a_whole() {
     // Without the cast the access is at `q`, and the record holds a token
     // with no part.
     both_refuse(forms::keeper(v("q")), Why::NoPart);
+}
+
+// ---- what the end of a cell gives and asks ------------------------------------------
+
+/// ```text
+/// local = function () -> u64 {
+///     x: (at: Ref(u64), access: Access(at, .Uninit, <part>), frame: Frame(at)) = cell(u64);
+///     w = write(x.at, x.access, 7);            // when `written`
+///     done: <gives> = end(x.frame, <the access>);
+///     1
+/// };
+/// ```
+fn ended(gives: E, part: E, written: bool) -> (Fm, GlobalId) {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let at = of("x", 0);
+    let empty = fm.access(u.clone(), v("#at"), fm.uninit(u.clone()), part);
+    let x_ty = tuple_ty(&[
+        ("#at", fm.ref_of(u.clone())),
+        ("#access", empty),
+        ("#frame", frame(v("#at"))),
+    ]);
+    let mut bindings = vec![("x", x_ty, cell(u.clone()))];
+    let access = if written {
+        bindings.push((
+            "w",
+            fm.written(u.clone(), at.clone(), lit(7)),
+            fm.write(u.clone(), at, of("x", 1), lit(7)),
+        ));
+        of("w", 0)
+    } else {
+        of("x", 1)
+    };
+    bindings.push(("done", gives, here(end(of("x", 2), access))));
+    let id = fm.acting("local", &[], u, block(&bindings, lit(1)));
+    (fm, id)
+}
+
+#[test]
+fn the_end_of_a_cell_gives_unit() {
+    // The end takes the access and the mark back and gives nothing
+    // (`lang.md` 2.10).
+    let unit = E::Con(Fm::new().c.unit);
+    both_accept(ended(unit.clone(), whole(), false));
+    both_accept(ended(unit.clone(), whole(), true));
+    written_alike(ended(unit.clone(), whole(), true));
+    let word = E::Closed(Fm::new().c.u64_ty);
+    both_refuse(ended(word, whole(), false), Why::Mismatch);
+    // `2/2` is the literal `1`.
+    both_accept(ended(unit, E::Part(2, 2), false));
+}
+
+/// What a cell holds where it ends.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Ends {
+    /// A content nothing is known of, of a `u64`.
+    SomeWord,
+    /// A content nothing is known of, of a resource.
+    SomeResource,
+    /// A `Point`, of class `*`.
+    APoint,
+    /// A `Keeper`, which holds a token.
+    AKeeper,
+    /// A `Tagged`, of class `*` with an erased field.
+    ATagged,
+}
+
+/// A cell that ends holding `what`. A content nothing is known of is the
+/// content `c` of an access that `forge` gives; a record is written in.
+fn ends_holding(what: Ends) -> (Fm, GlobalId) {
+    let mut fm = Fm::new();
+    let ty = match what {
+        Ends::SomeWord => fm.u64(),
+        Ends::SomeResource => E::Global(fm.res),
+        Ends::APoint => E::Con(fm.point),
+        Ends::AKeeper => E::Con(fm.keeper),
+        Ends::ATagged => E::Con(fm.tagged),
+    };
+    let at = of("x", 0);
+    let mut bindings = vec![("x", fm.cell_ty(ty.clone()), cell(ty.clone()))];
+    let param = match what {
+        Ends::SomeWord | Ends::SomeResource => {
+            let sort = E::Closed(fm.c.b.sort());
+            let any = fm.access(v("T"), v("at"), v("content"), v("part"));
+            let token = [
+                plain("T", sort),
+                plain("at", fm.ref_of(v("T"))),
+                plain("content", fm.content(v("T"))),
+                plain("part", E::Closed(fm.c.part_ty)),
+            ];
+            let mut taken = token.to_vec();
+            taken.push(plain("access", any.clone()));
+            let sink = fm.declare("sink", &taken, fm.unit(), PiClass::Tracked);
+            let forge = fm.declare("forge", &token, any, PiClass::Tracked);
+            fm.action(sink);
+            fm.action(forge);
+            let empty = fm.uninit(ty.clone());
+            bindings.push((
+                "kept",
+                fm.unit(),
+                call(
+                    E::Global(sink),
+                    &[ty.clone(), at.clone(), empty, whole(), of("x", 1)],
+                ),
+            ));
+            bindings.push((
+                "other",
+                fm.access(ty.clone(), at.clone(), v("c"), whole()),
+                call(E::Global(forge), &[ty.clone(), at, v("c"), whole()]),
+            ));
+            bindings.push(("done", fm.unit(), end(of("x", 2), here(v("other")))));
+            ghost("c", fm.content(ty))
+        }
+        Ends::APoint | Ends::AKeeper | Ends::ATagged => {
+            bindings.push((
+                "w",
+                fm.written(ty.clone(), at.clone(), v("r")),
+                fm.write(ty.clone(), at, of("x", 1), v("r")),
+            ));
+            bindings.push(("done", fm.unit(), end(of("x", 2), here(of("w", 0)))));
+            plain("r", ty)
+        }
+    };
+    let id = fm.acting("local", &[param], fm.u64(), block(&bindings, lit(1)));
+    (fm, id)
+}
+
+#[test]
+fn a_cell_ends_empty_or_holding_a_copyable_content() {
+    // Where a cell ends its content is `.Uninit` or of class `*` (`lang.md`
+    // 2.10): a content nothing is known of is of the class of its type.
+    both_accept(ends_holding(Ends::SomeWord));
+    both_accept(ends_holding(Ends::APoint));
+    both_accept(ends_holding(Ends::ATagged));
+    both_refuse(ends_holding(Ends::SomeResource), Why::Dies);
+    both_refuse(ends_holding(Ends::AKeeper), Why::Dies);
+}
+
+// ---- a record with a tracked field, empty ------------------------------------------
+
+/// The token the pieces of a cut are said to hold beside the cells.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Token {
+    /// None: the cut gives the shell and the cells.
+    None,
+    /// An access to an empty cell.
+    Empty,
+    /// An access to a full cell.
+    Full,
+}
+
+/// ```text
+/// open = function (at: Ref(u64), p: Ref(Held(at)), w: 0 u64, access: Access(p, .Uninit))
+///     -> Access(p, .Uninit) {
+///     c: (shell: Shell(p, .Uninit), n: Access(p.n, .Uninit), <a token>) = cut(access);
+///     mend(.Uninit, c.shell, c.n)
+/// };
+/// ```
+fn empty_held(token: Token) -> (Fm, GlobalId) {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let ty = call(E::Con(fm.held), &[v("at")]);
+    let empty = fm.uninit(ty.clone());
+    let mut fields = vec![
+        (
+            "#shell",
+            fm.shell(ty.clone(), v("p"), empty.clone(), whole()),
+        ),
+        (
+            "#n",
+            fm.access(u.clone(), field(v("p"), 0), fm.uninit(u.clone()), whole()),
+        ),
+    ];
+    let inside = |fm: &Fm, content: E| fm.access(u.clone(), v("at"), content, whole());
+    match token {
+        Token::None => {}
+        Token::Empty => fields.push(("#access", inside(&fm, fm.uninit(u.clone())))),
+        Token::Full => fields.push(("#access", inside(&fm, fm.init(u.clone(), v("w"))))),
+    }
+    let whole_access = fm.access(ty.clone(), v("p"), empty.clone(), whole());
+    let params = [
+        plain("at", fm.ref_of(u.clone())),
+        plain("p", fm.ref_of(ty)),
+        ghost("w", u),
+        plain("access", whole_access.clone()),
+    ];
+    let bindings = [("c", tuple_ty(&fields), here(cut(v("access"))))];
+    let body = block(&bindings, mend(empty, of("c", 0), &[of("c", 1)]));
+    let id = fm.acting("open", &params, whole_access, body);
+    (fm, id)
+}
+
+#[test]
+fn an_empty_record_with_a_tracked_field_is_cut_to_its_cells_alone() {
+    // A `tracked` field of the content comes out at the cut, and `.Uninit`
+    // has no field: the cut gives the shell and one empty access for each
+    // field in the program (`lang.md` 2.10).
+    both_accept(empty_held(Token::None));
+    written_alike(empty_held(Token::None));
+    both_refuse(empty_held(Token::Empty), Why::Mismatch);
+    both_refuse(empty_held(Token::Full), Why::Mismatch);
+}
+
+/// What the mend of a `Held` built in its cell is given for its token.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Built {
+    /// The access the content names.
+    Its,
+    /// Nothing.
+    Nothing,
+    /// An access that holds another value than the content names.
+    Another,
+}
+
+/// ```text
+/// build = function (at: Ref(u64), p: Ref(Held(at)), w: 0 u64, z: 0 u64,
+///                   access: Access(p, .Uninit), tok: Access(at, .Init(<w or z>)))
+///     -> Access(p, .Held(5, w, tok)) {
+///     c = cut(access);
+///     x = write(p.n, c.n, 5);
+///     mend(.Held(5, w, tok), c.shell, x.access, <a token>)
+/// };
+/// ```
+fn built_held(how: Built) -> (Fm, GlobalId) {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let ty = call(E::Con(fm.held), &[v("at")]);
+    let empty = fm.uninit(ty.clone());
+    let n_at = field(v("p"), 0);
+    let pieces = tuple_ty(&[
+        (
+            "#shell",
+            fm.shell(ty.clone(), v("p"), empty.clone(), whole()),
+        ),
+        (
+            "#n",
+            fm.access(u.clone(), n_at.clone(), fm.uninit(u.clone()), whole()),
+        ),
+    ]);
+    let holds = match how {
+        Built::Another => v("z"),
+        Built::Its | Built::Nothing => v("w"),
+    };
+    let token = fm.access(u.clone(), v("at"), fm.init(u.clone(), holds), whole());
+    let built = call(E::Ctor(fm.held_of), &[v("at"), lit(5), v("w"), v("tok")]);
+    let content = fm.init(ty.clone(), built);
+    let params = [
+        plain("at", fm.ref_of(u.clone())),
+        plain("p", fm.ref_of(ty.clone())),
+        ghost("w", u.clone()),
+        ghost("z", u.clone()),
+        plain("access", fm.access(ty.clone(), v("p"), empty, whole())),
+        plain("tok", token),
+    ];
+    let bindings = [
+        ("c", pieces, cut(v("access"))),
+        (
+            "x",
+            fm.written(u.clone(), n_at.clone(), lit(5)),
+            fm.write(u, n_at, of("c", 1), lit(5)),
+        ),
+    ];
+    let given = match how {
+        Built::Nothing => vec![of("x", 0)],
+        Built::Its | Built::Another => vec![of("x", 0), here(v("tok"))],
+    };
+    let result = fm.access(ty, v("p"), content.clone(), whole());
+    let mended = mend(content, of("c", 0), &given);
+    let mended = match how {
+        Built::Nothing => here(mended),
+        Built::Its | Built::Another => mended,
+    };
+    let id = fm.acting("build", &params, result, block(&bindings, mended));
+    (fm, id)
+}
+
+#[test]
+fn a_record_built_in_its_cell_takes_its_tracked_field_at_the_mend() {
+    // The mend at part 1 takes the shell, the access to each field and the
+    // `tracked` fields, each at the type the content gives it (`lang.md`
+    // 2.10).
+    both_accept(built_held(Built::Its));
+    both_refuse(built_held(Built::Nothing), Why::Mend);
+    both_refuse(built_held(Built::Another), Why::Mismatch);
+}
+
+// ---- a tuple with erased fields in a cell ------------------------------------------
+
+/// The tuple type of a cell, and the fields its cut is said to give.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Shape {
+    /// `(k: 0 u64, v: Point)`, cut to the fields of the `Point`.
+    GhostThenRecordThrough,
+    /// The same, cut to the one cell `v`.
+    GhostThenRecordByField,
+    /// `(k: 0 u64, a: u64, b: u64)`, cut to `a` and `b` at their own numbers.
+    GhostThenTwoWords,
+    /// The same, with the cells numbered as if `k` were none.
+    GhostThenTwoWordsRenumbered,
+    /// `(v: Point, k: 0 u64)`, cut to the one cell `v`.
+    RecordThenGhost,
+    /// The same, cut to the fields of the `Point`.
+    RecordThenGhostThrough,
+    /// `(a: u64, v: Point)`, cut to `a` and `v`.
+    WordThenRecord,
+    /// `(k: 0 u64, v: u64)`, cut to the one cell `v`.
+    GhostThenWord,
+}
+
+/// ```text
+/// shape = function (p: Ref(<tuple type>), <its fields, erased>, access: Access(p, <the tuple>))
+///     -> <the pieces> {
+///     c: <the pieces> = cut(access);
+///     c
+/// };
+/// ```
+fn tuple_cell(shape: Shape) -> (Fm, GlobalId) {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let point = E::Con(fm.point);
+    let entry = |name: &str, written: Written, ty: &E| (name.to_string(), written, ty.clone());
+    let (ty, fields, ghosts): (E, Vec<E>, Vec<Param>) = match shape {
+        Shape::GhostThenRecordThrough | Shape::GhostThenRecordByField => (
+            E::TupleTy(vec![
+                entry("#k", Written::Ghost, &u),
+                entry("#v", Written::None, &point),
+            ]),
+            vec![v("k"), v("old")],
+            vec![ghost("k", u.clone()), ghost("old", point.clone())],
+        ),
+        Shape::GhostThenTwoWords | Shape::GhostThenTwoWordsRenumbered => (
+            E::TupleTy(vec![
+                entry("#k", Written::Ghost, &u),
+                entry("#a", Written::None, &u),
+                entry("#b", Written::None, &u),
+            ]),
+            vec![v("k"), v("a"), v("b")],
+            vec![
+                ghost("k", u.clone()),
+                ghost("a", u.clone()),
+                ghost("b", u.clone()),
+            ],
+        ),
+        Shape::RecordThenGhost | Shape::RecordThenGhostThrough => (
+            E::TupleTy(vec![
+                entry("#v", Written::None, &point),
+                entry("#k", Written::Ghost, &u),
+            ]),
+            vec![v("old"), v("k")],
+            vec![ghost("k", u.clone()), ghost("old", point.clone())],
+        ),
+        Shape::WordThenRecord => (
+            E::TupleTy(vec![
+                entry("#a", Written::None, &u),
+                entry("#v", Written::None, &point),
+            ]),
+            vec![v("a"), v("old")],
+            vec![ghost("a", u.clone()), ghost("old", point.clone())],
+        ),
+        Shape::GhostThenWord => (
+            E::TupleTy(vec![
+                entry("#k", Written::Ghost, &u),
+                entry("#v", Written::None, &u),
+            ]),
+            vec![v("k"), v("a")],
+            vec![ghost("k", u.clone()), ghost("a", u.clone())],
+        ),
+    };
+    let old = fm.init(ty.clone(), tuple(ty.clone(), &fields));
+    let piece = |fm: &Fm, of: &E, number: u32, value: E| {
+        fm.access(
+            of.clone(),
+            field(v("p"), number),
+            fm.init(of.clone(), value),
+            whole(),
+        )
+    };
+    let x_and_y = |fm: &Fm| {
+        vec![
+            ("#x", piece(fm, &u, 0, of("old", 0))),
+            ("#y", piece(fm, &u, 1, of("old", 1))),
+        ]
+    };
+    let cells = match shape {
+        Shape::GhostThenRecordThrough | Shape::RecordThenGhostThrough => x_and_y(&fm),
+        Shape::GhostThenRecordByField => vec![("#v", piece(&fm, &point, 1, v("old")))],
+        Shape::GhostThenTwoWords => vec![
+            ("#a", piece(&fm, &u, 1, v("a"))),
+            ("#b", piece(&fm, &u, 2, v("b"))),
+        ],
+        Shape::GhostThenTwoWordsRenumbered => vec![
+            ("#a", piece(&fm, &u, 0, v("a"))),
+            ("#b", piece(&fm, &u, 1, v("b"))),
+        ],
+        Shape::RecordThenGhost => vec![("#v", piece(&fm, &point, 0, v("old")))],
+        Shape::WordThenRecord => vec![
+            ("#a", piece(&fm, &u, 0, v("a"))),
+            ("#v", piece(&fm, &point, 1, v("old"))),
+        ],
+        Shape::GhostThenWord => vec![("#v", piece(&fm, &u, 1, v("a")))],
+    };
+    let mut pieces = vec![("#shell", fm.shell(ty.clone(), v("p"), old.clone(), whole()))];
+    pieces.extend(cells);
+    let pieces = tuple_ty(&pieces);
+    let mut params = vec![plain("p", fm.ref_of(ty.clone()))];
+    params.extend(ghosts);
+    params.push(plain("access", fm.access(ty, v("p"), old, whole())));
+    let bindings = [("c", pieces.clone(), here(cut(v("access"))))];
+    let id = fm.acting("shape", &params, pieces, block(&bindings, v("c")));
+    (fm, id)
+}
+
+#[test]
+fn a_tuple_in_a_cell_is_cut_to_its_fields_in_the_program() {
+    // A tuple is a record, cut into one access for each field in the
+    // program, at the number of the field (`lang.md` 2.10).
+    both_accept(tuple_cell(Shape::GhostThenTwoWords));
+    both_refuse(tuple_cell(Shape::GhostThenTwoWordsRenumbered), Why::Cell);
+    both_accept(tuple_cell(Shape::RecordThenGhost));
+    both_refuse(tuple_cell(Shape::RecordThenGhostThrough), Why::Mismatch);
+    both_accept(tuple_cell(Shape::WordThenRecord));
+}
+
+#[test]
+fn a_tuple_of_erased_fields_and_then_a_record_is_cut_as_a_some_type_is() {
+    // A some-type is a tuple type in the core, the parameters left out and
+    // then the value, and its cut goes through to the fields of the value
+    // (`lang.md` 2.3, 2.13). The core has no other form for it, so both
+    // read `(k: 0 u64, v: Point)` as one.
+    both_accept(tuple_cell(Shape::GhostThenRecordThrough));
+    both_refuse(tuple_cell(Shape::GhostThenRecordByField), Why::Mismatch);
+}
+
+#[test]
+#[ignore = "2.10: a tuple is a record, cut into one access for each field in the program; the \
+            checker reads every tuple of erased fields and one more as a some-type, and \
+            finds no record in a `u64`"]
+fn a_tuple_of_an_erased_field_and_a_word_is_where_the_checkers_differ() {
+    // `(k: 0 u64, v: u64)` in a cell is cut to the shell and the cell of
+    // `v`. The kernel gives them. The checker refuses the cut as malformed.
+    both_accept(tuple_cell(Shape::GhostThenWord));
+}
+
+// ---- the cell of a field whose type mentions other fields --------------------------
+
+/// A record with a field whose type mentions others, and how the cell of
+/// that field is written.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mentions {
+    /// `Chain(a: u64, b: Rows(a), c: Link(a, b))`: `c` mentions `b`, and `a`
+    /// through it. The cell of `c` leaves out both, in the order they are
+    /// declared.
+    Through,
+    /// The same, with `a` read off the content and only `b` left out.
+    ThroughOneLeftOut,
+    /// `Two(a: u64, b: u64, c: Grid(b, a))`: the cell of `c` leaves out `a`
+    /// and then `b`.
+    Both,
+    /// The same, with `b` left out before `a`, the order `c` names them in.
+    BothAsNamed,
+    /// `Ghosted(n: u64, k: 0 u64, data: Rows(k))`: the cell of `data`
+    /// leaves out the erased field it mentions.
+    Erased,
+    /// The same, with the cell of `data` at the `k` the content has.
+    ErasedKept,
+}
+
+/// ```text
+/// dep = function (p: Ref(R), old: 0 R, access: Access(p, old)) -> <the pieces> {
+///     c: <the pieces> = cut(access);
+///     c
+/// };
+/// ```
+fn dependent_cell(how: Mentions) -> (Fm, GlobalId) {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let many = E::Closed(fm.c.b.sort_of(SortClass::Many));
+    let rows_of = fm.rows;
+    let rows = move |of: E| call(E::Global(rows_of), &[of]);
+    let entry = |name: &str, written: Written, ty: E| (name.to_string(), written, ty);
+    let word = |fm: &Fm, number: u32| {
+        fm.access(
+            u.clone(),
+            field(v("p"), number),
+            fm.init(u.clone(), of("old", number)),
+            whole(),
+        )
+    };
+    let (ty, mut cells, last, value) = match how {
+        Mentions::Through | Mentions::ThroughOneLeftOut => {
+            let link = fm.declare(
+                "Link",
+                &[plain("n", u.clone()), plain("r", rows(v("n")))],
+                many,
+                PiClass::Computed,
+            );
+            let link = move |n: E, r: E| call(E::Global(link), &[n, r]);
+            let (chain, _) = fm.record(
+                "Chain",
+                &[],
+                &[
+                    plain("a", u.clone()),
+                    plain("b", rows(v("a"))),
+                    plain("c", link(v("a"), v("b"))),
+                ],
+            );
+            let b_cell = E::TupleTy(vec![
+                entry("#a", Written::Ghost, u.clone()),
+                entry("#b", Written::None, rows(v("#a"))),
+            ]);
+            let b_value = tuple(b_cell.clone(), &[of("old", 0), of("old", 1)]);
+            let b = fm.access(
+                b_cell.clone(),
+                field(v("p"), 1),
+                fm.init(b_cell, b_value),
+                whole(),
+            );
+            let cells = vec![("#a", word(&fm, 0)), ("#b", b)];
+            let (last, value) = if how == Mentions::Through {
+                let last = E::TupleTy(vec![
+                    entry("#a", Written::Ghost, u.clone()),
+                    entry("#b", Written::Ghost, rows(v("#a"))),
+                    entry("#c", Written::None, link(v("#a"), v("#b"))),
+                ]);
+                let value = tuple(last.clone(), &[of("old", 0), of("old", 1), of("old", 2)]);
+                (last, value)
+            } else {
+                let last = E::TupleTy(vec![
+                    entry("#b", Written::Ghost, rows(of("old", 0))),
+                    entry("#c", Written::None, link(of("old", 0), v("#b"))),
+                ]);
+                let value = tuple(last.clone(), &[of("old", 1), of("old", 2)]);
+                (last, value)
+            };
+            (E::Con(chain), cells, last, value)
+        }
+        Mentions::Both | Mentions::BothAsNamed => {
+            let grid = fm.declare(
+                "Grid",
+                &[plain("w", u.clone()), plain("h", u.clone())],
+                many,
+                PiClass::Computed,
+            );
+            let grid = move |w: E, h: E| call(E::Global(grid), &[w, h]);
+            let (two, _) = fm.record(
+                "Two",
+                &[],
+                &[
+                    plain("a", u.clone()),
+                    plain("b", u.clone()),
+                    plain("c", grid(v("b"), v("a"))),
+                ],
+            );
+            let cells = vec![("#a", word(&fm, 0)), ("#b", word(&fm, 1))];
+            let (first, second) = if how == Mentions::Both {
+                (("#a", 0), ("#b", 1))
+            } else {
+                (("#b", 1), ("#a", 0))
+            };
+            let last = E::TupleTy(vec![
+                entry(first.0, Written::Ghost, u.clone()),
+                entry(second.0, Written::Ghost, u.clone()),
+                entry("#c", Written::None, grid(v("#b"), v("#a"))),
+            ]);
+            let value = tuple(
+                last.clone(),
+                &[of("old", first.1), of("old", second.1), of("old", 2)],
+            );
+            (E::Con(two), cells, last, value)
+        }
+        Mentions::Erased | Mentions::ErasedKept => {
+            let (ghosted, _) = fm.record(
+                "Ghosted",
+                &[],
+                &[
+                    plain("n", u.clone()),
+                    ghost("k", u.clone()),
+                    plain("data", rows(v("k"))),
+                ],
+            );
+            let cells = vec![("#n", word(&fm, 0))];
+            let (last, value) = if how == Mentions::Erased {
+                let last = E::TupleTy(vec![
+                    entry("#k", Written::Ghost, u.clone()),
+                    entry("#data", Written::None, rows(v("#k"))),
+                ]);
+                let value = tuple(last.clone(), &[of("old", 1), of("old", 2)]);
+                (last, value)
+            } else {
+                (rows(of("old", 1)), of("old", 2))
+            };
+            (E::Con(ghosted), cells, last, value)
+        }
+    };
+    let old = fm.init(ty.clone(), v("old"));
+    cells.push((
+        "#last",
+        fm.access(
+            last.clone(),
+            field(v("p"), 2),
+            fm.init(last, value),
+            whole(),
+        ),
+    ));
+    let mut pieces = vec![("#shell", fm.shell(ty.clone(), v("p"), old.clone(), whole()))];
+    pieces.extend(cells);
+    let pieces = tuple_ty(&pieces);
+    let params = [
+        plain("p", fm.ref_of(ty.clone())),
+        ghost("old", ty.clone()),
+        plain("access", fm.access(ty, v("p"), old, whole())),
+    ];
+    let bindings = [("c", pieces.clone(), here(cut(v("access"))))];
+    let id = fm.acting("dep", &params, pieces, block(&bindings, v("c")));
+    (fm, id)
+}
+
+#[test]
+fn the_cell_of_a_field_leaves_out_every_field_its_type_mentions() {
+    // The cell of a field whose type mentions other fields has the type of
+    // the field with those left out, directly or through one it mentions,
+    // in the order they are declared (`lang.md` 2.10, 2.13).
+    both_accept(dependent_cell(Mentions::Through));
+    both_refuse(dependent_cell(Mentions::ThroughOneLeftOut), Why::Mismatch);
+    both_accept(dependent_cell(Mentions::Both));
+    both_refuse(dependent_cell(Mentions::BothAsNamed), Why::Mismatch);
+    both_accept(dependent_cell(Mentions::Erased));
+    both_refuse(dependent_cell(Mentions::ErasedKept), Why::Mismatch);
+    written_alike(dependent_cell(Mentions::Through));
+}
+
+/// The field whose address is taken, and the type the address is said to
+/// have.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Address {
+    /// `data` of a `Buf`, at the cell type that leaves `cap` out.
+    DataLeftOut,
+    /// The same, at `Ref(Rows(3))`.
+    DataAtThree,
+    /// `tag` of the some-type of `Stack`, at the cell type that leaves
+    /// `items` out.
+    TagLeftOut,
+    /// The same, at the `Ref` of the some-type.
+    TagAsTheWhole,
+    /// `access` of a `Held`, a `tracked` field.
+    Tracked,
+    /// `value` of a `Held`, an erased field.
+    Erased,
+}
+
+/// `addr = function (at: Ref(u64), p: Ref(R)) -> <a type> { a: <a type> = p.<field>.ref; a };`
+fn field_address(how: Address) -> (Fm, GlobalId) {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let entry = |name: &str, written: Written, ty: E| (name.to_string(), written, ty);
+    let (rows, tag) = (fm.rows, fm.tag);
+    let (cell_ty, number, declared) = match how {
+        Address::DataLeftOut | Address::DataAtThree => {
+            let left_out = E::TupleTy(vec![
+                entry("#cap", Written::Ghost, u.clone()),
+                entry("#data", Written::None, call(E::Global(rows), &[v("#cap")])),
+            ]);
+            let declared = match how {
+                Address::DataLeftOut => left_out,
+                _ => call(E::Global(rows), &[lit(3)]),
+            };
+            (E::Con(fm.buf), 1, declared)
+        }
+        Address::TagLeftOut | Address::TagAsTheWhole => {
+            let some = E::TupleTy(vec![
+                entry("#items", Written::Ghost, u.clone()),
+                entry(
+                    "#value",
+                    Written::None,
+                    call(E::Con(fm.stack), &[v("#items")]),
+                ),
+            ]);
+            let left_out = E::TupleTy(vec![
+                entry("#items", Written::Ghost, u.clone()),
+                entry("#tag", Written::None, call(E::Global(tag), &[v("#items")])),
+            ]);
+            let declared = match how {
+                Address::TagLeftOut => left_out,
+                _ => some.clone(),
+            };
+            (some, 1, declared)
+        }
+        Address::Tracked => (call(E::Con(fm.held), &[v("at")]), 2, u.clone()),
+        Address::Erased => (call(E::Con(fm.held), &[v("at")]), 1, u.clone()),
+    };
+    let declared = fm.ref_of(declared);
+    let params = [plain("at", fm.ref_of(u)), plain("p", fm.ref_of(cell_ty))];
+    let bindings = [("a", declared.clone(), here(field(v("p"), number)))];
+    let id = fm.function("addr", &params, declared, block(&bindings, v("a")));
+    (fm, id)
+}
+
+#[test]
+fn the_address_of_a_field_is_a_ref_of_the_type_of_its_cell() {
+    // `p.f.ref` is a `Ref` of the type of the cell of `f`, and an erased
+    // field and a `tracked` field occupy no cell (`lang.md` 2.10).
+    both_accept(field_address(Address::DataLeftOut));
+    both_refuse(field_address(Address::DataAtThree), Why::Mismatch);
+    both_accept(field_address(Address::TagLeftOut));
+    both_refuse(field_address(Address::TagAsTheWhole), Why::Mismatch);
+    both_refuse(field_address(Address::Tracked), Why::Cell);
+    both_refuse(field_address(Address::Erased), Why::Cell);
+}
+
+// ---- a token that comes out below part 1 -------------------------------------------
+
+/// ```text
+/// Lent = type (at: Ref(u64)) { Lent(n: u64, value: 0 u64, access: Access(at, value, <held>)) };
+///
+/// parts = function (at: Ref(u64), p: Ref(Lent(at)), old: 0 Lent(at), q: 0 Part,
+///                   access: Access(p, old, <part>)) -> Access(p, old, <part>) {
+///     c: (shell: Shell(p, old, <part>), n: Access(p.n, old.n, <part>),
+///         access: Access(at, old.value, <inside>)) = cut(access);
+///     mend(old, c.shell, c.n, c.access)
+/// };
+/// ```
+fn lent(held: E, part: E, inside: E) -> (Fm, GlobalId) {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let token = fm.access(u.clone(), v("at"), fm.init(u.clone(), v("value")), held);
+    let (lent, _) = fm.record(
+        "Lent",
+        &[ghost("at", fm.ref_of(u.clone()))],
+        &[
+            plain("n", u.clone()),
+            ghost("value", u.clone()),
+            plain("access", token),
+        ],
+    );
+    let ty = call(E::Con(lent), &[v("at")]);
+    let old = fm.init(ty.clone(), v("old"));
+    let out = fm.access(u.clone(), v("at"), fm.init(u.clone(), of("old", 1)), inside);
+    let pieces = tuple_ty(&[
+        (
+            "#shell",
+            fm.shell(ty.clone(), v("p"), old.clone(), part.clone()),
+        ),
+        (
+            "#n",
+            fm.access(
+                u.clone(),
+                field(v("p"), 0),
+                fm.init(u.clone(), of("old", 0)),
+                part.clone(),
+            ),
+        ),
+        ("#access", out),
+    ]);
+    let whole_access = fm.access(ty.clone(), v("p"), old.clone(), part);
+    let params = [
+        plain("at", fm.ref_of(u)),
+        plain("p", fm.ref_of(ty.clone())),
+        ghost("old", ty),
+        ghost("q", E::Closed(fm.c.part_ty)),
+        plain("access", whole_access.clone()),
+    ];
+    let bindings = [("c", pieces, here(cut(v("access"))))];
+    let body = block(&bindings, mend(old, of("c", 0), &[of("c", 1), of("c", 2)]));
+    let id = fm.acting("parts", &params, whole_access, body);
+    (fm, id)
+}
+
+#[test]
+fn a_token_held_at_a_part_comes_out_at_the_product_of_the_two_parts() {
+    // Below part 1 a token with a part comes out at its part scaled by the
+    // part of the cell, `part_of(outer, inner)`, and a product of two
+    // literals is a literal (`lang.md` 2.10, 3.1).
+    let part_of = Fm::new().c.part_of;
+    let product = |outer: E, inner: E| call(E::Global(part_of), &[outer, inner]);
+    let held = || E::Part(2, 3);
+    let cell = || E::Part(3, 4);
+    // At part 1 it comes out as itself.
+    both_accept(lent(held(), whole(), held()));
+    both_accept(lent(held(), whole(), E::Part(4, 6)));
+    both_accept(lent(held(), whole(), product(whole(), held())));
+    // `3/4` of `2/3` is `1/2`, however it is written.
+    both_accept(lent(held(), cell(), half()));
+    both_accept(lent(held(), cell(), E::Part(6, 12)));
+    both_accept(lent(held(), cell(), product(cell(), held())));
+    both_accept(lent(held(), cell(), product(held(), cell())));
+    both_accept(lent(E::Part(6, 9), cell(), half()));
+    both_accept(lent(whole(), held(), product(held(), whole())));
+    both_refuse(lent(held(), cell(), held()), Why::Mismatch);
+    both_refuse(lent(held(), cell(), cell()), Why::Mismatch);
+    // A product with a part that is no literal stays a product, the part
+    // of the cell first.
+    both_accept(lent(held(), v("q"), product(v("q"), held())));
+    both_refuse(lent(held(), v("q"), product(held(), v("q"))), Why::Mismatch);
+    both_refuse(lent(held(), v("q"), v("q")), Why::Mismatch);
 }
