@@ -1,0 +1,211 @@
+// bytes.lus
+// Raw memory. prelude.lus and machine.lus are in scope.
+//
+// A value in a cell is its bytes, and raw memory is cells of Byte: an
+// Array(Byte, n) is `n` bytes, and a Ref(Array(Byte, n)) is their address. Raw
+// memory is allocated, read, written, cut by range and freed as any array is
+// (lang.md 2.10). A Ref(Array(u8, n)) is numbers, not bytes: a cell of u8
+// holds no piece of an address.
+//
+// An access to a cell is an access to its bytes. The checker goes from one to
+// the other where bytes or the value are asked, by the two moves `as_bytes`
+// and `as_value` below (lang.md 4.6). A union is a cell of bytes, read with
+// `from_bytes` and written with `to_bytes`: there is no union type.
+//
+// What the types say when the program runs:
+//   a function that runs   number, value, bytes_of and value_at give the word
+//                          or the eight bits they are given, and are no
+//                          instruction; copy_bytes is memcpy; freeze_bytes is
+//                          a load, a `freeze` and a store (lang.md section 5)
+//   a tracked function     a move of the checker, or a fact it states: no code
+//   an erased function     piece, to_bytes, from_bytes and the laws: named in
+//                          types and in proofs only
+//   a type                 Byte is one byte, and Unaligned(T) is T at
+//                          alignment 1; Valid and Aligned have no bytes
+//
+// What is trusted of this is the table of layouts, the order of bytes of the
+// target, what LLVM says of `load`, `store`, `memcpy` and `freeze`, and
+// IEEE-754.
+
+(Ref, Part, Access, size) = std.memory;
+
+// ---- A byte ----------------------------------------------------------------
+// One byte of memory, a declared type of the backend's table, as u8 is. It is
+// a value in the program: it is read, written, copied and forgotten as any
+// value of class `*` is. What it is differs from a u8: a Byte is a number, or
+// one byte of an address. There is no arithmetic on a Byte. A byte that
+// nothing defined is no Byte: it is the content .Uninit of its cell, as for
+// every cell, and it is not read. So the bytes of memory are a list of
+// contents, a List(Content(Byte)).
+
+pub extern Byte: * Type;
+
+// The byte that is the number `n`. It runs, and it is nothing at runtime.
+pub extern number: function (n: u8) -> Byte;
+
+// Byte `k` of the address `of`. It is erased: it names a byte in a content.
+pub extern piece: 0 function (T: Type, of: Ref(T), k: Nat) -> Byte;
+
+// The number of any Byte: `n` for number(n), and for a piece that byte of the
+// number of its address. It exposes nothing: it is no way back to the address.
+pub extern value: function (b: Byte) -> u8;
+
+pub extern value_number: function (n: u8) -> Eq(value(b = number(n)), n);
+
+// ---- The bytes of a value --------------------------------------------------
+
+// The bytes that a value is: a list of size(T) contents of Byte, with .Uninit
+// for each byte of padding. It is always there.
+pub extern to_bytes: function (T: Type, item: T) -> List(Content(Byte));
+
+pub extern bytes_len: function (T: Type, item: T) -> Eq(length(to_bytes(item)), size(T));
+
+// The bytes of the content of a cell: those of its value, and size(T) bytes
+// that nothing defined where the cell is empty.
+pub content_bytes = function (T: Type, content: Content(T)) -> List(Content(Byte)) {
+    match content {
+        .Uninit { [.Uninit; size(T)] }
+        .Init(item) { to_bytes(item) }
+    }
+};
+
+// Valid(T, bytes) says that `bytes` is a value of T. A hole fills it by
+// looking at T, as it fills NoSize (lang.md 3.5): at an integer type every
+// byte is full; at a Ref(T) the bytes are the eight pieces of one address, in
+// order, and no list of numbers is; the bytes of padding are free.
+pub extern Valid: function (T: Type, bytes: List(Content(Byte))) -> 0 Type;
+
+// The value of T that those bytes are. `bytes` occurs in the type of `valid`,
+// so a call writes the proof alone, or a hole: `from_bytes(_, bytes = raw)`.
+pub extern from_bytes: 0 function (T: Type, bytes: List(Content(Byte)), valid: Valid(T, bytes))
+    -> T;
+
+// The bytes of a value are that value.
+pub extern from_to_bytes: function (T: Type, item: T, valid: Valid(T, to_bytes(item)))
+    -> Eq(from_bytes(valid), item);
+
+// ---- The address of the bytes of a cell ------------------------------------
+// bytes_of(at) is the address of the bytes of the cell at `at`, and
+// value_at(raw) is the address of a cell of T over the bytes at `raw`. Each is
+// the same address, at another type: neither takes a token, so each is a
+// function of its argument, and each gives the word it was given. Nothing
+// fixes the `T` of value_at but the type that is expected, or the call:
+// `value_at(raw, T = u64)`.
+
+pub extern bytes_of: function (T: Type, at: Ref(T)) -> Ref(Array(Byte, size(T)));
+pub extern value_at: function (T: Type, raw: Ref(Array(Byte, size(T)))) -> Ref(T);
+
+pub extern value_at_bytes_of: function (T: Type, at: Ref(T))
+    -> Eq(value_at(raw = bytes_of(at), T = T), at);
+
+pub extern bytes_of_value_at: function (T: Type, raw: Ref(Array(Byte, size(T))))
+    -> Eq(bytes_of(at = value_at(raw, T = T)), raw);
+
+// Aligned(T, raw) is a fact: the address `raw` is aligned for T. The address
+// of an access is: the checker states it where it goes from a cell to its
+// bytes, as it states the facts of memory.lus (lang.md 4.6).
+pub extern Aligned: function (T: Type, raw: Ref(Array(Byte, size(T)))) -> 0 Type;
+
+pub extern aligned_at: tracked function (
+    T: Type,
+    at: Ref(T),
+    content: Content(T),
+    part: Part,
+    access: Access(at, content, part),
+) -> (access, fact: Aligned(T, bytes_of(at)));
+
+// ---- The moves of the checker ----------------------------------------------
+// Where a request asks the bytes of a cell, an access at bytes_of(at) or at a
+// range of it, and the access to the cell is held, the checker writes
+// `as_bytes`. Where a request asks the cell, an access at value_at(raw), and
+// the access at `raw` is held, it writes `as_value`, or `as_uninit` where the
+// bytes are all .Uninit. None is code, and a program has no need to call one.
+// The access to the bytes of a cell is the access to an array of Byte: it is
+// cut by range, split by part and found by its address as any access is.
+
+// The access to a cell is the access to its bytes, at the same part.
+pub extern as_bytes: tracked function (
+    T: Type,
+    at: Ref(T),
+    content: Content(T),
+    part: Part,
+    access: Access(at, content, part),
+) -> (bytes: Access(bytes_of(at), content_bytes(content), part));
+
+// The access to bytes that are a value of T, at an address aligned for T, is
+// the access to a cell of T that holds that value.
+pub extern as_value: tracked function (
+    T: Type,
+    raw: Ref(Array(Byte, size(T))),
+    bytes: List(Content(Byte)),
+    part: Part,
+    valid: Valid(T, bytes),
+    aligned: Aligned(T, raw),
+    access: Access(raw, bytes, part),
+) -> (cell: Access(value_at(raw, T = T), from_bytes(valid), part));
+
+// Bytes that nothing defined are an empty cell again, and owe no Valid.
+pub extern as_uninit: tracked function (
+    T: Type,
+    raw: Ref(Array(Byte, size(T))),
+    part: Part,
+    aligned: Aligned(T, raw),
+    access: Access(raw, [.Uninit; size(T)], part),
+) -> (cell: Access(value_at(raw, T = T), .Uninit, part));
+
+// ---- Copying and freezing --------------------------------------------------
+
+// memcpy of `count` bytes. It reads the source through any part of its access,
+// and writes the target through its whole access. It copies a byte that
+// nothing defined and a piece of an address as they are, which a loop of reads
+// does not: a read takes no .Uninit cell. So padding stays padding, and an
+// address copied byte by byte is still that address.
+pub extern copy_bytes: function (
+    n: Nat,
+    count: u64,
+    same: Eq(nat(count), n),
+    cells: List(Content(Byte)),
+    old: List(Content(Byte)),
+    part: Part,
+    source: Ref(Array(Byte, n)),
+    target: Ref(Array(Byte, n)),
+    from: Access(source, cells, part),
+    to: Access(target, old),
+) -> (from, to: Access(target, cells));
+
+// The bytes that a list of numbers is.
+pub numbers = function (values: List(u8)) -> List(Byte) {
+    match values {
+        .Nil { .Nil }
+        .Cons(head, tail) { .Cons(number(n = head), self(tail)) }
+    }
+};
+
+// A load, a `freeze` and a store, over `count` bytes. A byte that nothing
+// defined becomes some number, which stays. A number stays: `stays`. A piece
+// of an address becomes that byte of its number. What it leaves is numbers.
+pub extern freeze_bytes: function (
+    n: Nat,
+    count: u64,
+    same: Eq(nat(count), n),
+    cells: List(Content(Byte)),
+    at: Ref(Array(Byte, n)),
+    access: Access(at, cells),
+) -> (
+    values: List(u8),
+    long: Eq(length(values), n),
+    stays: function (i: Nat, k: u8, was: Eq(content_at(cells, i), .Init(number(n = k))))
+        -> Eq(content_at(contents(numbers(values)), i), .Init(number(n = k))),
+    access: Access(at, contents(numbers(values))),
+);
+
+// ---- Packed data -----------------------------------------------------------
+// Unaligned(T) is T at alignment 1: the same bytes, at any address. Bytes are
+// Valid at Unaligned(T) when they are at T (lang.md 3.5).
+
+pub extern Unaligned: function (T: * Type) -> * Type;
+
+pub extern unaligned_size: function (T: * Type) -> Eq(size(Unaligned(T)), size(T));
+
+pub extern unaligned_at: function (T: * Type, raw: Ref(Array(Byte, size(Unaligned(T)))))
+    -> Aligned(Unaligned(T), raw);
