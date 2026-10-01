@@ -64,6 +64,7 @@ Definition code : Type := prop token stamp.
 Section tokens.
   Context `{!memG Σ, !atomicG Σ, !levGS Σ code}.
   Local Abbreviation vProp := (vProp Σ).
+  Local Typeclasses Transparent access owned cell.
   Implicit Types (p : code) (V : view) (P : vProp) (q : Qp).
 
   Fixpoint tinterp (T : tcode) : type Σ :=
@@ -179,4 +180,13 @@ Section tokens.
   Lemma access_int_code l (z : Z) q :
     interp mask (PAtom (TAccess CInt l (Some z) q)) ⊣⊢ access int l (Init z) q.
   Proof. done. Qed.
+
+  (** The whole access to a cell of an integer is the cell of the machine.
+      This is where a cell becomes an atomic cell: the mark of its block
+      and its flag are dropped, and it is not freed after. *)
+  Lemma access_int_own l (z : Z) : access int l (Init z) 1 ⊢ l ↦ #z.
+  Proof.
+    iIntros "[(%ws & Hl & %Hw) _]". simplify_eq/=. rewrite cells_singleton.
+    iDestruct "Hl" as "[$ _]".
+  Qed.
 End tokens.

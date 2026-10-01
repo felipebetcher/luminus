@@ -46,7 +46,6 @@ Section mutex.
   Local Abbreviation vProp := (vProp Σ).
   Implicit Types (flag data : loc) (γ : gname) (R : code) (n : name).
   Implicit Types (ζ : absHist) (tid : thread_id) (b l : nat) (Φ : val → vProp).
-  Local Typeclasses Transparent access owned cell.
 
   (** ** What the invariant holds *)
 
@@ -100,12 +99,6 @@ Section mutex.
 
   Global Instance mutex_seen_persistent flag γ : Persistent (mutex_seen flag γ).
   Proof. apply _. Qed.
-
-  Lemma access_int_own flag (z : Z) : access int flag (Init z) 1 ⊢ flag ↦ #z.
-  Proof.
-    iIntros "[(%ws & Hl & %Hw) _]". simplify_eq/=. rewrite cells_singleton.
-    iDestruct "Hl" as "[$ _]".
-  Qed.
 
   Lemma rel_start tid : ⊢ |==> △{tid} (⊒(∅ : view) : vProp).
   Proof.

@@ -118,6 +118,28 @@ Proof.
 Qed.
 
 (** The same from the empty memory: a program that allocates what it uses. *)
+Lemma start_wf :
+  Wf (mkGB ∅ ∅ ∅ : state) ∧ init_tview ∈ (mkGB ∅ ∅ ∅ : state).(mem).
+Proof.
+  split; [|done]. split=>//. split=> l /=.
+  - destruct (memory_loc_not_elem_of_dom (VAL := val) l ∅) as [EQ _].
+    rewrite EQ //. intros t m. naive_solver.
+  - destruct (memory_loc_not_elem_of_dom (VAL := val) l ∅) as [EQ _].
+    rewrite EQ //.
+Qed.
+
+Corollary vlwp_adequacy_start Σ code `{!noprolGpreS Σ, !levGpreS Σ code}
+    (U : ∀ `{!noprolG Σ, !levGS Σ code}, Universe (vPropI Σ) code)
+    e (φ : val → Prop) :
+  (∀ `{!noprolG Σ, !levGS Σ code} tid,
+     ⎡time_ctx⎤ -∗ closed (Thread 0) -∗
+     vlwp (Universe0:=U) tid ⊤ e (λ v, ⌜φ v⌝)) →
+  adequate NotStuck (e at init_tview) (mkGB ∅ ∅ ∅) (λ v _, φ v).
+Proof.
+  intros Hwp. destruct start_wf.
+  by apply (vlwp_adequacy Σ code U e _ _ φ).
+Qed.
+
 Corollary vlwp_safe_start Σ code `{!noprolGpreS Σ, !levGpreS Σ code}
     (U : ∀ `{!noprolG Σ, !levGS Σ code}, Universe (vPropI Σ) code)
     e t2 σ2 e2 :
@@ -127,11 +149,5 @@ Corollary vlwp_safe_start Σ code `{!noprolGpreS Σ, !levGpreS Σ code}
   rtc erased_step ([(e at init_tview)%E], mkGB ∅ ∅ ∅) (t2, σ2) →
   e2 ∈ t2 → not_stuck e2 σ2.
 Proof.
-  intros Hwp. eapply (vlwp_safe Σ code U); [| |done].
-  - split=>//. split=> l /=.
-    + destruct (memory_loc_not_elem_of_dom (VAL := val) l ∅) as [EQ _].
-      rewrite EQ //. intros t m. naive_solver.
-    + destruct (memory_loc_not_elem_of_dom (VAL := val) l ∅) as [EQ _].
-      rewrite EQ //.
-  - done.
+  intros Hwp. destruct start_wf. by eapply (vlwp_safe Σ code U).
 Qed.
