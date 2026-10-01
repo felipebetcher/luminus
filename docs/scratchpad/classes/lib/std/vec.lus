@@ -197,7 +197,7 @@ pub grow = function (
     };
     // The double is checked: nothing bounds cap. The one after it is not: an
     // even number below 2^64 is at most 2^64 - 2.
-    .Ok(value = (sum = double)) = add_u64_checked(a = cap, b = cap) else {
+    .Ok(value = (sum = double)) = add_checked(a = cap, b = cap) else {
         .Error { (room = .No) }
     };
     bigger = double + 1;

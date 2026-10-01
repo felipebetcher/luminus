@@ -26,11 +26,20 @@ pub Ord = * type (T: Type) {
     ),
 };
 
-// The order of machine integers: `less` is Lt(nat(a), nat(b)), and the two laws
-// are arithmetic. An instance is named `of_` and its type: a definition named
-// `u64` would hide the prelude's u64 in its own signature. Each lambda is one
-// comparison, `lt_u64` and `eq_u64` of machine.lus.
+// The order of machine integers, one instance for each type. `less` is
+// Lt(nat(a), nat(b)) on an unsigned type and IntLt(int(a), int(b)) on a signed
+// one, and the two laws are arithmetic. An instance is named `of_` and its
+// type: a definition named `u64` would hide the prelude's u64 in its own
+// signature. Each lambda is one comparison, `lt` and `eq` of machine.lus at
+// the sign and the width of its type.
+pub of_u8: Ord(u8) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+pub of_u16: Ord(u16) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+pub of_u32: Ord(u32) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
 pub of_u64: Ord(u64) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+pub of_i8: Ord(i8) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+pub of_i16: Ord(i16) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+pub of_i32: Ord(i32) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+pub of_i64: Ord(i64) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
 
 // The larger of two values, for every instance. `a` and `b` are read by `lt`
 // and one of them is returned, so T is copied: `* Type`.
