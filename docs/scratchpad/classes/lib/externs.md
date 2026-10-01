@@ -1,7 +1,7 @@
 # The externs that run
 
-Every `extern` of `lib/std/{prelude,machine,memory,effects,ord,trade}.lus` that is
-in the program. A row has the binders in the program, in the order of the
+Every `extern` of `lib/std/{prelude,machine,memory,effects,ord,trade,ghost,invariant,atomic,threads,mutex,arc,bytes}.lus`
+that is in the program. A row has the binders in the program, in the order of the
 declaration, each with its type, and what the call gives back in the program.
 A binder declared `tracked` or `0` is not in a row: it is not passed. A field
 of a result declared `tracked` or `0` is not in a row either.
@@ -9,14 +9,21 @@ of a result declared `tracked` or `0` is not in a row either.
 `T` is a type argument. It is not passed: the instruction is lowered after
 monomorphization, and uses the layout of `T`. `n` is erased.
 
+A key, `order: const Order`, is not in a row either: nothing is passed, and its
+value chooses the instruction (`lang.md` 2.15).
+
 ## Declared types in the program
 
 | Type | File | Class | Layout |
 |---|---|---|---|
 | `u64` | `machine.lus` | `*` | eight bytes |
+| `u8` | `machine.lus` | `*` | one byte |
 | `Ref(T)` | `memory.lus` | `*` | one word, never zero, whatever `T` is |
 | `Array(T, n)` | `prelude.lus` | `1`, and the class of `T` by a rule of the checker | `n` times the layout of `T`, at the alignment of `T` |
 | `Str` | `effects.lus` | `*` | no size of its own: held behind a `Ref`, and `Ref(Str)` is `char *` |
+| `Thread(R)` | `threads.lus` | `1` | one word: the address of the block that holds the state and the result of the thread |
+| `Byte` | `bytes.lus` | `*` | one byte: `b8` where the LLVM in use has it, and `i8` with no `noundef` where it has not |
+| `Unaligned(T)` | `bytes.lus` | `*` | the layout of `T`, at alignment 1 |
 
 ## `machine.lus`
 
@@ -65,22 +72,82 @@ tokens.
 | `puts` | `text: Ref(Str)` | nothing | a call to C's `puts` |
 | `exit` | `status: u64` | nothing | a call to C's `exit` |
 
+## `threads.lus`
+
+| Extern | Type arguments | Binders in the program | Gives back in the program | What runs |
+|---|---|---|---|---|
+| `spawn` | `S: Type`, `R: function (state: S) -> Type` | `state: S`, `run`: a code address | `Result(Thread(R(state)), S)`: a tag, the handle under `.Ok`, and the fields in the program of the state under `.Error` | a `malloc` of one block for the state and the result, and `pthread_create`; where either fails, the block is freed and the state comes back |
+| `join` | `R: Type` | `thread: Thread(R)` | the fields in the program of `R` | `pthread_join`, a load of the result, and a `free` of the block |
+
+The function that `spawn` runs takes `state: S` in the program and gives back
+the fields in the program of `result: R(state)`. Its `thread` is erased, and
+its `Host` and its `RootMask` are tokens.
+
+## `atomic.lus`
+
+Each is one instruction on the cell of a `u64` at `at`, at the order that its
+key names. After the load of a `.Relaxed` instruction the compiler puts a
+branch on the value loaded, on Arm, POWER and RISC-V (`lang.md` section 5).
+
+| Extern | Keys | Binders in the program | Gives back in the program | What runs |
+|---|---|---|---|---|
+| `load` | `order` | `at: Ref(u64)` | `got: u64` | an atomic load |
+| `store` | `order` | `at: Ref(u64)`, `value: u64` | nothing | an atomic store |
+| `compare_exchange` | `success`, `failure` | `at: Ref(u64)`, `expected: u64`, `desired: u64` | `found: u64`, `ok: Dec(Eq(found, expected))`: one tag | one compare and exchange with its two orders, which exchanges whenever the value is the one expected |
+| `fetch_add` | `order` | `at: Ref(u64)`, `by: u64` | `old: u64` | one add in place |
+| `fetch_sub` | `order` | `at: Ref(u64)`, `by: u64` | `old: u64` | one subtract in place |
+| `fence` | `order` | none | nothing | a fence |
+
+## `bytes.lus`
+
+| Extern | Type argument | Binders in the program | Gives back in the program | What runs |
+|---|---|---|---|---|
+| `number` | none | `n: u8` | a `Byte` | nothing: the eight bits it is given |
+| `value` | none | `b: Byte` | a `u8` | nothing for a number: the eight bits it is given; for a piece of an address, that byte of its number |
+| `bytes_of` | `T: Type` | `at: Ref(T)` | a `Ref(Array(Byte, size(T)))` | nothing: the word it is given |
+| `value_at` | `T: Type` | `raw: Ref(Array(Byte, size(T)))` | a `Ref(T)` | nothing: the word it is given |
+| `copy_bytes` | none | `count: u64`, `source: Ref(Array(Byte, n))`, `target: Ref(Array(Byte, n))` | nothing | `memcpy(target, source, count)` |
+| `freeze_bytes` | none | `count: u64`, `at: Ref(Array(Byte, n))` | nothing | for each of `count` bytes, a load, a `freeze` and a store |
+
 ## Externs with no row
 
 - Erased functions: `depth` of `prelude.lus`; `nat`, `u64_bound`, `nat_inj`
   of `machine.lus`; `part_sum`, `part_half`, `part_of`, `array_len`,
   `at_cell`, `at_offset`, `offset_of_offset`, `cell_of_offset`,
-  `offset_whole`, `size` of `memory.lus`.
+  `offset_whole`, `size` of `memory.lus`; `join`, `view` of `atomic.lus`;
+  `piece`, `value_number`, `to_bytes`, `bytes_len`, `from_bytes`,
+  `from_to_bytes`, `value_at_bytes_of`, `bytes_of_value_at`,
+  `unaligned_size`, `unaligned_at` of `bytes.lus`.
 - Tracked functions: `leak`, `split_alloc`, `join_alloc`, `forget`,
   `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `cut`, `mend`,
   `as_cell`, `as_array`, `freeze`, `thaw`, `bounded`, `apart`,
   `apart_ranges`, `agree`, `below_frozen` of `memory.lus`; `open_heap`,
-  `close_heap` of `effects.lus`; `make`, `use` of `trade.lus`.
+  `close_heap` of `effects.lus`; `make`, `use` of `trade.lus`; `take_mask`,
+  `give_mask`, `split_stake`, `join_stake`, `create`, `open`,
+  `open_permanent`, `close`, `cancel`, `make_permanent` of `invariant.lus`;
+  `le_refl`, `le_trans`, `in_none`, `in_mono`, `in_join`, `at_intro`,
+  `at_elim`, `at_mono`, `at_pair`, `at_unpair`, `at_plain`, `at_objective`,
+  `at_step`, `pending_at`, `pending_objective`, `pending_pair`,
+  `pending_unpair`, `released_none`, `released_at`, `released_view`,
+  `released_objective`, `released_pair`, `released_unpair`, `share`,
+  `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`,
+  `turn_last` of `atomic.lus`; `count_new`, `count_clone`, `count_drop`,
+  `count_last`, `count_some`, `count_end`, `handle_at`, `handle_of` of
+  `arc.lus`; `aligned_at`, `as_bytes`, `as_value`, `as_uninit` of
+  `bytes.lus`.
 - Functions that only the checker runs, since their result is `const`:
   `checker_heap`, `close_checker_heap` of `memory.lus`.
-- Types and values with no bytes: `NoSize`, `Splits` of `prelude.lus`; `Part`,
-  `PartLe`, `PartLt`, `Access`, `Frozen`, `Shell`, `Region`, `heap`, `libc`,
-  `Heap`, `Alloc` of `memory.lus`; `Host` of `effects.lus`; `Trade` of
-  `trade.lus`.
+- Types and values with no bytes: `NoSize`, `Splits`, `Objective` of
+  `prelude.lus`; `Part`, `PartLe`, `PartLt`, `Access`, `Frozen`, `Shell`,
+  `Region`, `heap`, `libc`, `Heap`, `Alloc` of `memory.lus`; `Host` of
+  `effects.lus`; `Trade` of `trade.lus`; `Name` of `ghost.lus`; `ThreadId`,
+  `first`, `Invariant`, `Stake`, `Permanent`, `RootMask`, `Mask`, `Above`,
+  `Opened` of `invariant.lus`; `View`, `none`, `ViewLe`, `In`, `Acquires`,
+  `Releases`, `At`, `Pending`, `Released`, `Write`, `Cell`, `Seen`, `Turn`,
+  `Wrote` of `atomic.lus`; `Count`, `Handle` of `arc.lus`; `Valid`, `Aligned`
+  of `bytes.lus`.
 
-`ord.lus`, `prelude.lus` and `trade.lus` declare no function that runs.
+`ord.lus`, `prelude.lus`, `trade.lus`, `ghost.lus`, `invariant.lus`,
+`mutex.lus` and `arc.lus` declare no function that runs. What `mutex.lus` and
+`arc.lus` run is the instructions of `atomic.lus` and of `memory.lus` that
+their definitions call.
