@@ -665,6 +665,70 @@ fn a_fact_with_no_unknown_is_read_by_both_kinds_of_step() {
 }
 
 #[test]
+fn a_derived_fact_of_the_integer_sort_with_no_unknown_is_not_read_over_rationals() {
+    // `-1 >= 0` again. A step over integers derives `-2 >= 0` from it, a fact
+    // of the integer sort with no unknown. A step over rationals reads the
+    // fact of the problem and not the derived one, which has the sort of the
+    // step that derived it (`lang.md` 3.1).
+    let mut problem = both_sorts();
+    problem.facts.push(lin(-1, &[]));
+    let derived_then = |then: Certificate| Certificate::Add {
+        parts: vec![(FactRef::Problem(3), BigUint::from(2u32))],
+        then: Box::new(then),
+    };
+    let over_rationals = derived_then(sum_once(
+        &[FactRef::Derived(0)],
+        negative(FactRef::Derived(1)),
+    ));
+    assert_eq!(
+        check(&problem, &over_rationals),
+        Err(CertificateError::WrongSort {
+            at: vec![0],
+            fact: FactRef::Derived(0),
+        })
+    );
+    // It is refused where it is multiplied by zero too.
+    let by_zero = derived_then(sum(
+        &[(FactRef::Derived(0), Rational::zero())],
+        negative(FactRef::Problem(3)),
+    ));
+    assert_eq!(
+        check(&problem, &by_zero),
+        Err(CertificateError::WrongSort {
+            at: vec![0],
+            fact: FactRef::Derived(0),
+        })
+    );
+    // `0 >= 0` from a sum of nothing over integers is refused the same way,
+    // and the one from a sum of nothing over rationals is read.
+    let nothing = Certificate::Add {
+        parts: Vec::new(),
+        then: Box::new(sum_once(
+            &[FactRef::Derived(0)],
+            negative(FactRef::Problem(3)),
+        )),
+    };
+    assert_eq!(
+        check(&problem, &nothing),
+        Err(CertificateError::WrongSort {
+            at: vec![0],
+            fact: FactRef::Derived(0),
+        })
+    );
+    let nothing = sum_once(
+        &[],
+        sum_once(&[FactRef::Derived(0)], negative(FactRef::Problem(3))),
+    );
+    assert_eq!(check(&problem, &nothing), Ok(()));
+    // An end reads a fact of either sort, so the derived fact still ends a
+    // branch.
+    assert_eq!(
+        check(&problem, &derived_then(negative(FactRef::Derived(0)))),
+        Ok(())
+    );
+}
+
+#[test]
 fn a_fact_over_both_sorts_is_refused_before_the_certificate() {
     // `p <= n`, a part against a natural number.
     let mut problem = both_sorts();

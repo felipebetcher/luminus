@@ -30,8 +30,8 @@
 //! - `SplitRational` cuts on a term: either `t <= at` or `t > at`.
 //!
 //! A step over integers reads no fact that is strict or names a rational
-//! unknown, and a step over rationals reads no fact that names an integer
-//! unknown. So `Divide`, which is true of whole numbers only, never rounds a
+//! unknown, and a step over rationals reads no fact of the integer sort but
+//! a fact of the problem that has no unknown. So `Divide`, which is true of whole numbers only, never rounds a
 //! rational, and no fact in hand is over both sorts.
 //!
 //! The walk uses a stack of its own and never recurses, so a certificate that
@@ -602,13 +602,17 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// The fact a step over rationals reads: one that names no integer
-    /// unknown. A fact of the problem with no unknown at all has no sort, so
-    /// both kinds of step read it.
+    /// The fact a step over rationals reads: one of the rational sort, and a
+    /// fact of the problem that has no unknown, which says the same of both
+    /// sorts. A derived fact of the integer sort is not read, with an
+    /// unknown or without: it has the sort of the step that derived it
+    /// (`lang.md` 3.1).
     fn fraction(&self, reference: FactRef) -> Result<Sum, CertificateError> {
         match self.fact(reference)? {
             Held::Fraction(sum) => Ok(sum),
-            Held::Whole(term) if term.is_constant() => Ok(Sum::of(&term, false)),
+            Held::Whole(term) if term.is_constant() && matches!(reference, FactRef::Problem(_)) => {
+                Ok(Sum::of(&term, false))
+            }
             Held::Whole(_) => Err(self.wrong_sort(reference)),
         }
     }
