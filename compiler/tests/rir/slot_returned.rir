@@ -1,0 +1,95 @@
+// slot_returned.rir
+// What it shows: the address of a `slot` leaves the function that holds the
+// slot, by a `return` and by a `store`. The slot is gone when the call
+// returns, and its address is still a word: the caller keeps it, stores it,
+// reads it back and compares it, and never loads or stores through it.
+// What it stands for: a function that gives back `x.ref` of its own local
+// (lang.md 2.10 and 5): a `Ref` gives no right, so an address may outlive its
+// cell, and the access the caller would need to use it ended with the cell.
+// What it prints: 7, the value read through the address while the slot was
+// there; then 1, because the address read back from memory is the address
+// that was stored.
+
+variant Dec { yes; no; }
+symbol putchar(int) -> int
+
+// Prints an i64 in decimal, with no line end. There is no `div` op, so ten is
+// taken away again and again: what is left under ten is the last digit, and
+// the count of the subtractions is the rest of the number, printed by one
+// recursive call.
+function print_u64(v0: i64) -> () {
+b0(v0: i64):
+    v1 = const 0
+    jump b1(v0, v1)
+b1(v2: i64, v3: i64):
+    v4 = const 10
+    v5 = less v2, v4 : Dec
+    switch v5 { yes => b2, no => b3 }
+b2():
+    v6 = const 0
+    v7 = equal v3, v6 : Dec
+    switch v7 { yes => b4, no => b5 }
+b3():
+    v8 = sub nowrap v2, v4
+    v9 = const 1
+    v10 = add nowrap v3, v9
+    jump b1(v8, v10)
+b4():
+    v11 = const 48
+    v12 = add nowrap v2, v11
+    v13 = callsymbol putchar(v12)
+    return
+b5():
+    call print_u64(v3)
+    jump b4()
+}
+
+// The number and a line end.
+function print_line(v0: i64) -> () {
+b0(v0: i64):
+    call print_u64(v0)
+    v1 = const 10
+    v2 = callsymbol putchar(v1)
+    return
+}
+
+// Writes its argument into a slot of its own, reads it back, and gives the
+// value and the address of the slot.
+function local(v0: i64) -> (i64, ptr) {
+b0(v0: i64):
+    v1 = slot i64
+    store v1, v0
+    v2 = load v1 : i64
+    return v2, v1
+}
+
+// Writes the address of a slot of its own where it is told to.
+function keep(v0: ptr) -> () {
+b0(v0: ptr):
+    v1 = slot i64
+    store v0, v1
+    return
+}
+
+function start() -> () {
+b0():
+    v0 = const 7
+    v1, v2 = call local(v0)
+    call print_line(v1)
+    v3 = slot ptr
+    store v3, v2
+    v4 = load v3 : ptr
+    v5 = equal v4, v2 : Dec
+    call keep(v3)
+    switch v5 { yes => b1, no => b2 }
+b1():
+    v6 = const 1
+    call print_line(v6)
+    return
+b2():
+    v7 = const 0
+    call print_line(v7)
+    return
+}
+
+main = start

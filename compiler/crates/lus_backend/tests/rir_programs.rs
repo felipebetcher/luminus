@@ -95,6 +95,8 @@ fn the_folder_holds_the_programs() {
             "nested_variant",
             "niche",
             "option",
+            "slot_returned",
+            "slot_tail_call",
             "stack_array",
             "stack_slot",
             "struct_after_six",

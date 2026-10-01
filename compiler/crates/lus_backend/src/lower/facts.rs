@@ -14,8 +14,9 @@
 //! address.
 //!
 //! **An address** has what its own type says (`lang.md` 2.10 and 4.6). A
-//! `Ptr`, a `ref` and a `mut` are never null, wherever they sit among the
-//! leaves of a parameter. The cell of a `ref` or a `mut` is there for the
+//! `Ref`, a `Ptr`, a `ref` and a `mut` are never null, wherever they sit among
+//! the leaves of a parameter. Nothing else is written of a `Ref`: no
+//! signature says what may be done through it (`lang.md` 5). The cell of a `ref` or a `mut` is there for the
 //! whole call, so it is `dereferenceable` for the size of what it holds when
 //! that has a closed layout. The cell of an owned `Ptr` is there too, until
 //! something frees it: it is `dereferenceable` only in a function that may
@@ -38,6 +39,9 @@ pub enum LeafFact {
     /// An owned `Ptr`: never null, and a cell of this layout behind it when
     /// what it points to has a closed one.
     Owned(Option<Lay>),
+    /// A `Ref`: never null, and nothing is known of the cell behind it, since
+    /// the right to use it is a token (`lang.md` 5).
+    Address,
     /// A `ref` or a `mut`: never null, and a cell of this layout behind it
     /// for the whole call when what it lends has a closed one.
     Lent(Option<Lay>),
@@ -95,6 +99,7 @@ pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay, bool)>) {
                 let index = at.saturating_add(place);
                 let (lay, owned) = match kind {
                     LeafFact::None => continue,
+                    LeafFact::Address => (&None, false),
                     LeafFact::Owned(lay) => (lay, true),
                     LeafFact::Lent(lay) => (lay, false),
                 };

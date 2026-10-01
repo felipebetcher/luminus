@@ -95,7 +95,7 @@ use crate::rir::{
     VariantId,
 };
 
-mod memory;
+pub(super) mod memory;
 
 use memory::{Fill, LeafPaths, PlacePlan, SlotPlan};
 
@@ -339,6 +339,8 @@ enum Fact {
     },
     /// Whether a binder lives in a slot, and the slot.
     Slot(Option<SlotPlan>),
+    /// The cell of a local with an address: what its slot holds.
+    Cell(Lay),
     /// A place read, written or lent, or `None` when what it holds has no
     /// leaf.
     Place(Option<PlacePlan>),
@@ -1437,6 +1439,7 @@ impl<'a> Lowering<'a> {
             Term::Write(place, value) => self.write(w, place, value, origin, tail, rec),
             Term::Lend(_, place) => self.lend(w, place, origin, tail, rec),
             Term::List(..) | Term::Repeat(..) => self.array_value(w, term, origin, tail, rec),
+            Term::Form(id) => self.form(w, id, origin, tail, rec),
             _ => Err(internal(
                 origin,
                 "a term with no runtime form in a runtime position",

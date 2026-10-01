@@ -58,20 +58,20 @@
 //! of the emitter, C calls what it is given with its own, and LLVM makes a call
 //! under the wrong convention undefined, silently.
 //!
-//! An address of the stack does not outlive what it points at. The address a
-//! `slot` gives, and every address and variant made from it, reaches no
-//! `return` and no `tailcall`: the slot dies with the call, and a `musttail`
-//! callee may not see the frame it replaces. The address an `alloca` gives,
-//! and every one made from it, reaches no `return`, no `tailcall`, no `store`
+//! The address of a `slot` is a word like any other: it is returned, stored
+//! and handed to a `tailcall`, and outlives the slot, since an address may
+//! outlive its cell and nothing loads or stores through it then (`lang.md`
+//! 2.10 and 5). The address an `alloca` gives is held back, because the stack
+//! it points into is restored under the code that runs: it, and every address
+//! and variant made from it, reaches no `return`, no `tailcall`, no `store`
 //! as the value written, and no block the block of the `alloca` does not
 //! strictly dominate, through a `jump` or the arm of a `switch`: the stack is
 //! restored where control leaves the blocks that block dominates, and again
 //! before that block runs a second time. "Made from it" is followed through
 //! `fieldaddr`, `elemaddr`, `make`, block parameters, the fields of an arm
-//! of a `switch` that are an address or a variant, the address or variant a
-//! call gives back when an argument holds one, and the address or variant a
-//! `load` reads through any address of the stack, which may be the address
-//! of a slot stored there: it is taken as one.
+//! of a `switch` that are an address or a variant, and the address or variant
+//! a call gives back when an argument holds one. It is never read back from
+//! memory, since it is never written there.
 //!
 //! A value is visible in the block that defines it, after its definition, and
 //! in every block that block dominates. The dominators come from the iterative
@@ -227,8 +227,8 @@ pub enum RirErrorKind {
         /// The cycle of the function it goes to.
         there: Option<u32>,
     },
-    /// An address of the stack reaches a place where what it points at is
-    /// gone.
+    /// The address of an `alloca` reaches a place where what it points at
+    /// is gone.
     StackEscapes {
         /// The value that holds the address.
         value: ValueId,
@@ -250,7 +250,7 @@ pub enum RirErrorKind {
     },
 }
 
-/// Where an address of the stack goes that it may not.
+/// Where the address of an `alloca` goes that it may not.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Escape {
     /// Out of the function by a `return`.
@@ -1528,27 +1528,25 @@ fn check_switch(
 
 // ---- addresses of the stack -----------------------------------------------
 
-/// Where the stack addresses a value may hold come from.
+/// Where the addresses of an `alloca` a value may hold come from: the blocks
+/// whose `alloca` it may hold an address of. The address of a `slot` is not
+/// followed: it goes anywhere a word goes (`lang.md` 2.10).
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 struct Origins {
-    /// It may hold the address of a `slot`.
-    slot: bool,
-    /// The blocks whose `alloca` it may hold an address of.
     allocas: BTreeSet<usize>,
 }
 
 impl Origins {
-    /// True when it holds no stack address at all.
+    /// True when it holds no address of an `alloca` at all.
     fn is_empty(&self) -> bool {
-        !self.slot && self.allocas.is_empty()
+        self.allocas.is_empty()
     }
 
     /// Adds what another value may hold, and says whether that added anything.
     fn join(&mut self, other: &Origins) -> bool {
-        let before = (self.slot, self.allocas.len());
-        self.slot |= other.slot;
+        let before = self.allocas.len();
         self.allocas.extend(other.allocas.iter().copied());
-        before != (self.slot, self.allocas.len())
+        before != self.allocas.len()
     }
 }
 
@@ -1602,12 +1600,11 @@ fn call_args(op: &Op) -> Option<Vec<ValueId>> {
     }
 }
 
-/// Which values of a function may hold an address of the stack, and from
-/// where. An address made from one by `fieldaddr` or `elemaddr`, a variant
+/// Which values of a function may hold the address of an `alloca`, and of
+/// which. An address made from one by `fieldaddr` or `elemaddr`, a variant
 /// made with one, a block parameter given one, the field of an arm of a
-/// `switch` on one when that field can hold an address, the address or
-/// variant a call gives back when an argument holds one, and an address or a
-/// variant read by `load` through an address of the stack all may. The sets
+/// `switch` on one when that field can hold an address, and the address or
+/// variant a call gives back when an argument holds one all may. The sets
 /// only grow, so the passes end.
 fn stack_origins(body: &Body<'_>) -> BTreeMap<u32, Origins> {
     let function = body.function;
@@ -1631,12 +1628,7 @@ fn stack_origins(body: &Body<'_>) -> BTreeMap<u32, Origins> {
             }
             for inst in &block.insts {
                 let made = match &inst.op {
-                    Op::Slot(_) => Origins {
-                        slot: true,
-                        allocas: BTreeSet::new(),
-                    },
                     Op::Alloca { .. } => Origins {
-                        slot: false,
                         allocas: BTreeSet::from([index]),
                     },
                     Op::FieldAddr { base, .. } | Op::ElemAddr { base, .. } => get(&found, base),
@@ -1654,17 +1646,6 @@ fn stack_origins(body: &Body<'_>) -> BTreeMap<u32, Origins> {
                             all.join(&get(&found, &arg));
                         }
                         all
-                    }
-                    // Only the address of a slot can be stored as data, so an
-                    // address or a variant read through the stack, from a
-                    // slot or from an array, may hold the address of a slot.
-                    Op::Load { from, ty, .. }
-                        if holds_address(*ty) && !get(&found, from).is_empty() =>
-                    {
-                        Origins {
-                            slot: true,
-                            allocas: BTreeSet::new(),
-                        }
                     }
                     _ => continue,
                 };
@@ -1721,7 +1702,7 @@ fn stack_origins(body: &Body<'_>) -> BTreeMap<u32, Origins> {
     found
 }
 
-/// Reports every address of the stack that reaches a place where what it
+/// Reports every address of an `alloca` that reaches a place where what it
 /// points at is gone: out of the function, into memory, or past the blocks
 /// its `alloca` dominates.
 fn check_stack(body: &Body<'_>, errors: &mut Vec<RirError>) {
@@ -1744,7 +1725,7 @@ fn check_stack(body: &Body<'_>, errors: &mut Vec<RirError>) {
         }
         for (number, inst) in block.insts.iter().enumerate() {
             if let Op::Store { value, .. } = &inst.op
-                && origins(value).is_some_and(|from| !from.allocas.is_empty())
+                && origins(value).is_some_and(|from| !from.is_empty())
             {
                 let site = Site {
                     block: index,

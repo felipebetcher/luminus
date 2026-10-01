@@ -413,16 +413,37 @@ fn every_row_is_found_by_its_name_and_a_program_extern_is_none() {
     let mut core = Core::new();
     let own = core.declare("puts");
     let case = Case::new(core);
-    for row in Row::ALL {
+    // The library of this file declares no `Ref`: its rows are the ones of
+    // the library where a place is read and written by the lowering of the
+    // body (`lang.md` 2.10).
+    let rows: Vec<Row> = Row::ALL
+        .into_iter()
+        .filter(|row| row.in_library(false))
+        .collect();
+    for row in &rows {
         let id = case.core.global(row.qualified_name());
-        assert_eq!(case.externs.row(id), Some(row), "{}", row.qualified_name());
+        assert_eq!(case.externs.row(id), Some(*row), "{}", row.qualified_name());
     }
     assert_eq!(case.externs.row(own), None);
-    // The rows of reads, writes, casts and cells are gone: a place is read
-    // and written by the lowering of the body (`lang.md` 2.10).
-    let names: Vec<&str> = Row::ALL.iter().map(|row| row.qualified_name()).collect();
+    // The reads, the writes and the addresses of cells are rows only where
+    // an address is a `Ref`, and the casts and the null address are none.
+    let names: Vec<&str> = rows.iter().map(|row| row.qualified_name()).collect();
     for gone in ["memory.read", "memory.write", "memory.at", "memory.null"] {
         assert!(!names.contains(&gone), "{gone}");
+    }
+    let with_refs: Vec<&str> = Row::ALL
+        .into_iter()
+        .filter(|row| row.in_library(true))
+        .map(Row::qualified_name)
+        .collect();
+    for (name, there) in [
+        ("memory.read", true),
+        ("memory.set_at", true),
+        ("memory.slice", true),
+        ("memory.split", false),
+        ("memory.whole", false),
+    ] {
+        assert_eq!(with_refs.contains(&name), there, "{name}");
     }
 }
 

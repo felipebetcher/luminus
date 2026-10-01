@@ -31,8 +31,8 @@
 //! larger, as `types.rs` reads it. A `Nat` index that shrinks and ends is not
 //! larger, so `Down(k)` is laid out.
 //!
-//! **Memory types** (`lang.md` 2.10, 4.6, 5). A `Ptr` is one address
-//! whatever it points to and whatever allocation it carries. A `ref T` and
+//! **Memory types** (`lang.md` 2.10, 4.6, 5). A `Ref(T)` is one address
+//! whatever `T` is, and so is a `Ptr`, whatever allocation it carries. A `ref T` and
 //! a `mut T` are one address, the cell they lend, and nothing when `T` has
 //! no size; `Str` has no size of its own, so a lend of it is one address and
 //! `Str` bare has no layout. `[T; n]` is `n` times `T` in memory, and its
@@ -385,6 +385,11 @@ impl Leaves {
             Value::Lent(_, parts) => {
                 let lay = self.cell_lay(ask, depth, &parts.0)?;
                 Ok(vec![LeafFact::Lent(lay)])
+            }
+            // A `Ref` is never null, and says nothing of its cell: the right
+            // to use it is a token, which no signature shows (`lang.md` 5).
+            Value::Rigid(Head::Global(id), _) if builtins.ref_type == Some(*id) => {
+                Ok(vec![LeafFact::Address])
             }
             Value::Array(parts) => {
                 let one = self.facts_at(ask, depth, &parts.0, next)?;
@@ -776,6 +781,14 @@ impl Leaves {
                 {
                     return Ok(Shape::Scalar(Ty::Ptr));
                 }
+                // `Ref(T)` is one word whatever `T` is, the address of a cell
+                // (`lang.md` 5): `T` is not looked into, so a record may hold
+                // the address of its own type, and `Ref(Str)` has a layout.
+                if builtins.ref_type == Some(*id)
+                    && spine.iter().all(|elim| matches!(elim, Elim::App(_)))
+                {
+                    return Ok(Shape::Scalar(Ty::Ptr));
+                }
                 let decl = ask.cx.signature().global(*id).ok_or(CoreError::BadId)?;
                 if decl.kind == GlobalKind::Extern {
                     return Err(NoLayout::UnknownExtern(*id).into());
@@ -1049,8 +1062,14 @@ fn stuck(ask: &mut Ask<'_>, depth: Lvl, forced: &Value) -> Result<Option<NoLayou
         // type that waits on one is stuck on it (`lang.md` 2.10). So is what
         // a binding of a call that is no term names: a new value that never
         // unfolds (rule 6 of `lang.md` 1.3).
-        Head::Var(_) | Head::Fix(..) | Head::Decided(_) | Head::Memory(_) | Head::Bound(..) => true,
-        Head::Form(_) => unreachable!("the backend lowers no built-in form of memory yet"),
+        // And so is a built-in form of memory: an address, a part and a
+        // token are values no layout reads.
+        Head::Var(_)
+        | Head::Fix(..)
+        | Head::Decided(_)
+        | Head::Memory(_)
+        | Head::Bound(..)
+        | Head::Form(_) => true,
         Head::Global(id) => {
             let decl = ask.cx.signature().global(*id).ok_or(CoreError::BadId)?;
             waits || decl.kind == GlobalKind::Def
