@@ -62,6 +62,18 @@ Measured on the tree of this file, in the old language.
   without a later, and its `counterexamples.v` proves the later is needed
   for an invariant over any proposition: the invariants by level of D68 and
   D71 are built in the model, not taken from Iris.
+- The memory of the model stands on the language and the logic of gpfsl,
+  unchanged, so nothing is proved twice when the weak orders come. Every
+  extern of memory in the list of step 3 has its lemma, 57 of them with no
+  axiom, in 34 s. The model refuted three externs as first written, each
+  by a derivation of `False`: `bounded` and `below_frozen` on an empty
+  range, and `agree` across `spread`. D20, D21, D25 and D26 hold the
+  corrections. Its lemmas are still of the first statements: no shell, and
+  `agree` under conditions on the type. What the ground lacks, each to be
+  added to the machine with its base rules proved again: a number for an
+  address, bytes and widths, a prophecy variable, `fetch_add` and a
+  compare-and-exchange that gives the old value. Not done: the tie to the
+  adequacy theorem of gpfsl.
 - Invariants by level are proved for the kind `.Atomic`, in
   `model/theories/invariants/`: the rules, soundness, and the mutex on a
   small machine, with no axiom. Not done: the lift to the propositions of
@@ -206,14 +218,19 @@ step 0 of the plan. The section it goes to is in brackets.
   comes out as itself when the part is 1. Below 1 it comes out only when it
   is an `Access`, an `Alloc`, a `Stake` or a `Device`, the four tokens that
   have a part, at its part scaled by the part of the cell; a content that holds any other token is not cut below 1
-  (LUS4019: "the content holds a `Prophecy`"). Mending is a use of the
-  whole: the constructor applied to the fields as they are, with its erased
-  fields found or decided. A field may be written while the others stand:
+  (LUS4019: "the content holds a `Prophecy`"). The cut gives one token more, the `Shell(at,
+  content, part)` of the record: what is left of the access when its fields
+  are taken, which is its erased fields and its padding. Mending takes the
+  shell and the fields. At part 1 it is a use of the whole: the constructor
+  applied to the fields as they are, with its erased fields found or
+  decided. Below part 1 it gives back the content of the shell and no
+  other: the erased fields of a shared record are not chosen again. A field may be written while the others stand:
   the whole is checked where it is asked, and LUS4007 is retired. An
   `.Uninit` record is cut into `.Uninit` fields and mended from them.
 - **D21. An array in a cell** [2.10]. The content of an `Array(T, n)` is
   `.Init` of its list of contents, or `.Uninit`; the checker goes from one
-  to the other. A read or a write at an index leaves `update` in the
+  to the other, with the whole access only: two parts never spell one
+  content two ways. A read or a write at an index leaves `update` in the
   content, as today. An access to an array is cut at an index into two
   ranges, and one cell of it is taken as a cell.
 - **D22. `Alloc(at, by, part)`** [4.2] is the right to free, a `tracked
@@ -239,11 +256,16 @@ step 0 of the plan. The section it goes to is in brackets.
 - **D25. What a request takes** [4.6]. A fixed part, `1`, `1/2` or a `q` the
   signature binds, takes exactly that and leaves the rest. `_` takes all
   that is held. Two requests of any part of one access in one call take a
-  half each. Parts of one address in scope are joined when more is asked.
+  half each. Parts of one address in scope are joined when more is asked. An access is
+  split by part only when every token its content holds has a part:
+  `Splits(T)`, a judgment on the type as `NoSize` is. So an access below
+  part 1 never holds a `Prophecy`.
 - **D26. Five facts the checker knows of the tokens the code holds** [4.6].
   It states each itself, by a call it writes of the `tracked function`
   extern of `memory.lus` that assumes it, where a token comes into scope
-  beside the others. Never from a `0` binder.
+  beside the others. Never from a `0` binder. The first four are of a cell
+  that is not empty, `Lt(0, size(T))`: an access to no cell holds at any
+  part, at any address, with any content.
   1. The part of an access held is at most 1.
   2. Two accesses whose parts sum above 1, on ranges that are not empty, are
      on ranges apart. So two accesses of part 1 are at two addresses.
@@ -535,8 +557,9 @@ Bytes need `u8`, so the integers of `rationale.md` 2.12 enter `lang.md`.
   `fetch_add`, `fetch_sub` and `fence`.
 - **D78. What an order moves.** `.Release` publishes accesses of cells that
   are not atomic, and `.Acquire` receives them. `.Relaxed` moves facts and
-  tokens of ghost state, and neither a `Stake` nor an access of a cell that
-  is not atomic.
+  tokens of ghost state, and neither a `Stake`, nor an access of a cell
+  that is not atomic, nor a `Frozen`: a `Frozen` speaks of what its thread
+  has seen. It goes to a thread through `spawn`.
 - **D79. `Pending(P, thread)`.** A read with no `.Acquire` receives what was
   published as `Pending`. `fence(.Acquire)` makes every `Pending` of the
   thread its content. `fence(.Release)` lets a `.Relaxed` write after it
@@ -580,9 +603,10 @@ Five forms are built into both checkers. Everything else is an `extern`.
   inside the binder's body, and nowhere else. The end takes the access at
   part 1 with a content that may die.
 - **The address of a field.** `Ref` of a record to `Ref` of the field.
-- **Cutting a record's access by field, and mending it** (D20).
+- **Cutting a record's access by field, and mending it** (D20), with the
+  shell.
 - **The two sorts of 3.1**, with their certificates (D24).
-- **`Valid` and `depth`**, judgments on a type, as `NoSize` is.
+- **`Valid`, `depth` and `Splits`**, judgments on a type, as `NoSize` is.
 
 ```
 pub extern Ref:    function (T: Type) -> * Type;
@@ -610,9 +634,9 @@ The checker's moves, each a `tracked function`:
 forget     (T: * Type, at: Ref(T), content: Content(T), access: Access(at, content)) -> (access: Access(at, .Uninit))
 forget_at  (T: * Type, n, at: Ref(Array(T, n)), cells, i: Nat, inside: Lt(i, n), access: Access(at, cells))
            -> (access: Access(at, update(cells, i, .Uninit)))
-spread     (T, n, at: Ref(Array(T, n)), part, access: Access(at, .Uninit, part)) -> (access: Access(at, [.Uninit; n], part))
+spread     (T, n, at: Ref(Array(T, n)), access: Access(at, .Uninit)) -> (access: Access(at, [.Uninit; n]))
 gather     the other way
-split_part (T, at, content, p: Part, q: Part, access: Access(at, content, part_sum(p, q)))
+split_part (T, at, content, p: Part, q: Part, splits: Splits(T), access: Access(at, content, part_sum(p, q)))
            -> (left: Access(at, content, p), right: Access(at, content, q))
 join_part  (T, at, content, p, q, left: Access(at, content, p), right: Access(at, content, q))
            -> (access: Access(at, content, part_sum(p, q)))
@@ -625,18 +649,18 @@ as_cell    (T, at: Ref(Array(T, 1)), content: Content(T), part, access: Access(a
            -> (access: Access(at_cell(at, 0), content, part))
 as_array   the other way
 freeze     (T, at, content, part, access: Access(at, content, part)) -> Frozen(at, content)
-thaw       (T, at, content, frozen: Frozen(at, content)) -> (part: Part, access: Access(at, content, part))
+thaw       (T, at, content, splits: Splits(T), frozen: Frozen(at, content)) -> (part: Part, access: Access(at, content, part))
 leak       (T, at, by: Region, part, alloc: Alloc(at, by, part))
 split_alloc, join_alloc   as split_part and join_part, over an Alloc
 as_bytes, as_value                                                                     D53, step 11
 
 The five facts, each a `tracked function` that gives its tokens back:
 
-bounded      (T, at, content, part, access: Access(at, content, part)) -> (access, fact: PartLe(part, 1))
+bounded      (T, at, content, part, sized: Lt(0, size(T)), access: Access(at, content, part)) -> (access, fact: PartLe(part, 1))
 apart        (T, a: Ref(T), b: Ref(T), x, y, p, q, above: PartLt(1, part_sum(p, q)), sized: Lt(0, size(T)),
               left: Access(a, x, p), right: Access(b, y, q)) -> (left, right, fact: Not(Eq(a, b)))
-agree        (T, at, x, y, p, q, left: Access(at, x, p), right: Access(at, y, q)) -> (left, right, fact: Eq(x, y))
-below_frozen (T, at, x, y, part, access: Access(at, x, part), frozen: Frozen(at, y))
+agree        (T, at, x, y, p, q, sized, left: Access(at, x, p), right: Access(at, y, q)) -> (left, right, fact: Eq(x, y))
+below_frozen (T, at, x, y, part, sized, access: Access(at, x, part), frozen: Frozen(at, y))
              -> (access, fact: PartLt(part, 1), same: Eq(x, y))
 placed       an access, and that its address is aligned, not null and inside its allocation    step 9
 
@@ -666,11 +690,20 @@ open_heap  tracked (host: Host) -> (host, heap: Heap)
 close_heap tracked (host: Host, heap: Heap) -> (host)
 ```
 
+`Shell(T, at, content, part)` is a `tracked Type` of `memory.lus`, made and
+taken only by the cut and the mend of a record, which are built in.
+`Splits(T)` is a declared `0 Type` of the prelude that the checker decides
+by looking at `T`.
+
+For two ranges of one array, `apart` is `apart_ranges`: two accesses at
+`at_offset(at, i, count = m)` and `at_offset(at, j, count = k)`, with `m`
+and `k` not zero and parts that sum above 1, give that the ranges do not
+meet: from `Lt(j, add(i, m))` follows `Le(add(j, k), i)`. 3.1 reads it as
+a guarded fact.
+
 `count` of `at_offset` occurs in its result type, so it is implicit and
 written by name (2.3). The move-out read was `take`; the name hid the list
-function `take` of the prelude. `apart` is given for two cells of one type. For two ranges of one array
-its fact is that the ranges do not meet, in a form 3.1 reads; step 4.8
-states it, from what the model proves. `as_cell` and `as_array` were
+function `take` of the prelude. `apart` is given for two cells of one type. `as_cell` and `as_array` were
 `single` and `whole`: "whole" is the word for part 1.
 
 `Full(content)` is a `0 type` of the prelude with one constructor,

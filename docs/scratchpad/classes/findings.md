@@ -83,13 +83,38 @@ wrong, where, and who found it. It goes when it is fixed.
 - **Section 6**: `pow2_64` is gone for `pow2(64)`; `append_take_drop` is a
   lemma of the prelude.
 
+- **0, 2.10, 4.6: what the model of memory refuted.** The cut of a record
+  gives its `Shell`, and the mend takes it (D20); `spread` and `gather` take
+  the whole access (D21); an access is split by part only under `Splits(T)`
+  (D25); the first four facts are of a cell that is not empty (D26);
+  `apart` of two ranges; a `Frozen` is not moved by a `.Relaxed` write
+  (D78). `Splits` joins `Valid` and `depth` in section 0 and gets its rule
+  in section 3.
+- **3.1, after the kernel was written from the text**: a fact with no
+  unknown is of the integer sort when it is not strict and of the rational
+  sort when it is; a sort or a strict mark given to what the problem does
+  not have refuses the problem; a split on an unknown the problem does not
+  have refuses the certificate; an end reads any fact in scope, and the end
+  at `0 < 0` a fact of the rational sort; the two facts of an end at a
+  difference need not share a sort; the root is depth 0; the guard a *Use*
+  reads is of the integer sort.
+
 ## `docs/scratchpad/classes/lib/`, taken by the writer of `vec.lus`
 
 - **`memory.lus`**: `take` and `take_at` become `move_out` and
   `move_out_at`, and `prelude.take` becomes `take` again; `freeze` gives a
   bare `Frozen(at, content)`; the three laws of addresses and `split_alloc`,
   `join_alloc` are added; `array_len` is a plain `function`; the externs
-  over arrays take `T: 1 Type`. `externs.md` follows.
+  over arrays take `T: 1 Type`. `externs.md` follows. And from the model:
+  `Shell`; `Splits` in the prelude, asked by `split_part` and `thaw`;
+  `sized` on `bounded`, `agree`, `below_frozen`; `spread` and `gather` at
+  part 1; `apart_ranges`.
+
+## `compiler/`, taken by the next agent of the kernel lane
+
+- **A test that gives the kernel the certificates of the procedure**: a few
+  hundred small random problems over rationals, each certificate accepted.
+  `lus_decide` is one dev-dependency of `lus_kernel` away.
 
 ## `docs/lang.md`, waiting
 
