@@ -53,6 +53,12 @@ Measured on the tree of this file, in the old language.
   the address of a dead slot through `musttail` and `ret`, and keeps a
   branch written in assembly after a relaxed load, at `-O0` and `-O2` on
   arm64.
+- The forms of memory are in the core (step 3, its first half): the cell
+  of a local with its frame mark, the address of a field, the cut and the
+  mend with the shell, `Splits`, `Full`, the string literal, a `Part`
+  literal. One term, `Term::Form`, holds them. The kernel and the backend
+  refuse them with one arm each until their own halves are written. `Part`
+  is not wired to 3.1 yet: "part 1" and "the same part" are by conversion.
 - Step 2 is in: the fourth class, the three kinds of function and "an
   action is not a term" in the parser, the elaborator, the core, the kernel
   and the backend. A `tracked` binder is written by name; left out it is
@@ -284,7 +290,12 @@ step 0 of the plan. The section it goes to is in brackets.
   a field whose type mentions other fields, as `buf: Ref(Array(T,
   nat(cap)))` mentions `cap`, has the type of the field with those left
   out, a some-type (D36): it takes a value of the field's type at any value
-  of the others, and the mend checks the fields against each other. A field may be written while the others stand:
+  of the others, and the mend checks the fields against each other. A
+  field mentions another field, or a parameter left out, when that one
+  occurs in its type after evaluation with definitions kept folded,
+  directly or through one it mentions. The cut of a cell of a some-type
+  goes through to the fields of its value: the parameters left out are
+  erased and are no cell. A field may be written while the others stand:
   the whole is checked where it is asked, and LUS4007 is retired. An
   `.Uninit` record is cut into `.Uninit` fields and mended from them.
 - **D21. An array in a cell** [2.10]. The content of an `Array(T, n)` is
@@ -692,7 +703,7 @@ Bytes need `u8`, so the integers of `rationale.md` 2.12 enter `lang.md`.
 Five forms are built into both checkers. Everything else is an `extern`.
 
 - **The cell of a local.** A binder that gives an address, an access of part
-  1 and a frame mark. The frame mark is used once, by the end of the cell,
+  1 and a frame mark, of the built-in `tracked` type `Frame(at)`. The frame mark is used once, by the end of the cell,
   inside the binder's body, and nowhere else. The end takes the access at
   part 1 with a content that may die.
 - **The address of a field.** `Ref` of a record to `Ref` of the field.

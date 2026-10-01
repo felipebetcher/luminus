@@ -13,6 +13,11 @@ Everything found before the third pass is fixed. Found by it:
   `.Uninit` are the cell `.Uninit` again, and the alignment is the fact
   `Aligned(T, raw)` (D53); what `freeze_bytes` does to a piece of an
   address (D54).
+- **2.10, 2.3**: what "mentions" is, and that the cut of a cell of a
+  some-type goes through to the fields of its value (D20). **0, 2.10**: the
+  frame mark has the built-in type `Frame(at)`. **2.10**: the mend at part
+  1 takes any content whose fields are what the cells hold, not only a
+  constructor that is written. Found by the writer of the forms.
 - **Section 8, LUS2031**: its title says "class `1`" and it is raised for
   `tracked` too. The title changes in the elaborator's lane, with its
   constant.
@@ -73,6 +78,14 @@ Everything found before the third pass is fixed. Found by it:
   declarations an action known only by a later member is not known while
   the earlier bodies are elaborated; `0` on a type of class `0` is still
   accepted.
+- **The forms of memory** (`check/tokens.rs`): the core does not type the
+  arguments of the content of a mend, so its erased fields are checked by
+  the kernel alone; only a direct `Splits(X)` in scope is read, not a
+  family; `Shell` does not split, and the model has `shell_split`; `Stake`
+  and `Device` are not known, so below part 1 only `Access` and `Alloc`
+  come out; the old pass of lends still runs on a body that holds forms;
+  an error path prints `cell._`. The `Frozen` of a string literal has no
+  lemma in the model.
 - **`strict.rs` knows no action.** **Quoting a value bound to a call that
   is no term** writes a new binding.
 
