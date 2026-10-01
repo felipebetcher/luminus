@@ -150,7 +150,7 @@ fn every_program_gives_its_expected_transcript() {
             ran += 1;
         }
     }
-    assert_eq!(ran, 23, "the count of programs the interpreter runs");
+    assert_eq!(ran, 25, "the count of programs the interpreter runs");
 }
 
 #[test]
@@ -985,7 +985,7 @@ fn every_program_runs_the_same_with_its_facts_checked() {
         assert_eq!(checked, trusted, "`{}`", name_of(&path));
         ran += 1;
     }
-    assert_eq!(ran, 23);
+    assert_eq!(ran, 25);
 }
 
 #[test]

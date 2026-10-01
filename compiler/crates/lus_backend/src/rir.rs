@@ -384,9 +384,11 @@ pub enum Op {
         /// The write is one the machine does, every time and in order.
         volatile: bool,
     },
-    /// The address of a stack slot of the function, for a local that is lent.
-    /// The slot lives until the function returns, and one op always gives the
-    /// same slot in one call.
+    /// The address of a stack slot of the function, for a local with an
+    /// address. The slot lives until the function returns, and one op always
+    /// gives the same slot in one call. The address is a word: it may be
+    /// returned, stored and handed to a tail call, and nothing loads or
+    /// stores through it once the slot is gone (`lang.md` 2.10 and 5).
     Slot(Lay),
     /// The address of `count` elements of `of` on the stack, for an array whose
     /// length is known only at runtime. The stack is saved before the block

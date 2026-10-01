@@ -2560,8 +2560,10 @@ b3():
 }
 
 #[test]
-fn a_slot_is_not_returned_nor_handed_to_a_tail_call() {
-    let found = errors(&stack_program(
+fn the_address_of_a_slot_is_returned_and_handed_to_a_tail_call() {
+    // An address may outlive its cell: it is a word, and nothing loads or
+    // stores through it once the slot is gone (`lang.md` 2.10).
+    clean(&stack_program(
         "function f() -> (ptr) cycle 0 {
 b0():
     v0 = slot i64
@@ -2582,22 +2584,6 @@ b0(v0: ptr):
 layout Pair = struct { i64, i64 }
 ",
     ));
-    let kinds: Vec<RirErrorKind> = found.iter().map(|error| error.kind).collect();
-    assert_eq!(
-        kinds,
-        vec![
-            RirErrorKind::StackEscapes {
-                value: ValueId::new(1),
-                by: Escape::Return
-            },
-            RirErrorKind::StackEscapes {
-                value: ValueId::new(0),
-                by: Escape::TailCall
-            },
-        ],
-        "{}",
-        shown(&found)
-    );
 }
 
 /// A function that gives back the address it takes.
@@ -2608,38 +2594,45 @@ b0(v0: ptr):
 ";
 
 #[test]
-fn an_address_of_the_stack_that_a_call_gives_back_is_not_returned() {
+fn the_address_of_an_array_on_the_stack_that_a_call_gives_back_is_not_returned() {
     // The callee may give back what it was given: through `id`, the address
-    // of an array or of a slot is still one.
-    for (made, value) in [
-        ("    v0 = const 4\n    v1 = alloca i64, v0\n", 2),
-        ("    v1 = slot i64\n", 2),
-    ] {
-        let kind = stack_error(&format!(
-            "{IDENTITY}function f() -> (ptr) {{
+    // of an array is still one.
+    let kind = stack_error(&format!(
+        "{IDENTITY}function f() -> (ptr) {{
 b0():
-{made}    v2 = call id(v1)
+    v0 = const 4
+    v1 = alloca i64, v0
+    v2 = call id(v1)
     return v2
 }}
 "
-        ));
-        assert_eq!(
-            kind,
-            RirErrorKind::StackEscapes {
-                value: ValueId::new(value),
-                by: Escape::Return
-            }
-        );
-    }
+    ));
+    assert_eq!(
+        kind,
+        RirErrorKind::StackEscapes {
+            value: ValueId::new(2),
+            by: Escape::Return
+        }
+    );
+    // The address of a slot is a word, through a call too.
+    clean(&stack_program(&format!(
+        "{IDENTITY}function f() -> (ptr) {{
+b0():
+    v1 = slot i64
+    v2 = call id(v1)
+    return v2
+}}
+"
+    )));
 }
 
 #[test]
 fn an_address_of_the_stack_through_a_code_address_or_c_is_followed_too() {
     let found = errors(&stack_program(
         "symbol keep(ptr) -> ptr
-function f(v0: code) -> (ptr, Link) {
-b0(v0: code):
-    v1 = slot i64
+function f(v0: code, v4: i64) -> (ptr, Link) {
+b0(v0: code, v4: i64):
+    v1 = alloca i64, v4
     v2 = callcode v0(v1) : (ptr) -> (Link)
     v3 = callsymbol keep(v1)
     return v3, v2
@@ -2684,10 +2677,11 @@ b0(v0: ptr):
 }
 
 #[test]
-fn an_address_read_back_from_an_array_on_the_stack_may_be_a_slot() {
+fn an_address_read_back_from_an_array_on_the_stack_is_a_word() {
     // The address of a slot may be stored into an array on the stack; read
-    // back, it is still the slot's.
-    let kind = stack_error(
+    // back, it is the slot's, which goes anywhere. The address of the array
+    // is never stored, so it is never read back.
+    clean(&stack_program(
         "function h(v0: i64) -> (ptr) {
 b0(v0: i64):
     v1 = slot i64
@@ -2697,19 +2691,12 @@ b0(v0: i64):
     return v3
 }
 ",
-    );
-    assert_eq!(
-        kind,
-        RirErrorKind::StackEscapes {
-            value: ValueId::new(3),
-            by: Escape::Return
-        }
-    );
+    ));
 }
 
 #[test]
-fn a_variant_read_through_the_stack_may_hold_a_slot() {
-    let found = errors(&stack_program(
+fn a_variant_read_through_the_stack_is_returned() {
+    clean(&stack_program(
         "function h(v0: i64) -> (Link, Link) {
 b0(v0: i64):
     v1 = slot Link
@@ -2723,22 +2710,6 @@ b0(v0: i64):
 }
 ",
     ));
-    let kinds: Vec<RirErrorKind> = found.iter().map(|error| error.kind).collect();
-    assert_eq!(
-        kinds,
-        vec![
-            RirErrorKind::StackEscapes {
-                value: ValueId::new(3),
-                by: Escape::Return
-            },
-            RirErrorKind::StackEscapes {
-                value: ValueId::new(5),
-                by: Escape::Return
-            },
-        ],
-        "{}",
-        shown(&found)
-    );
     // A number read through the stack holds no address.
     clean(&stack_program(
         "function h(v0: i64) -> (i64) {
@@ -2753,8 +2724,8 @@ b0(v0: i64):
 }
 
 #[test]
-fn an_address_read_through_a_slot_may_be_the_slot() {
-    let kind = stack_error(
+fn the_address_of_a_slot_read_through_the_slot_is_returned() {
+    clean(&stack_program(
         "function h() -> (ptr) {
 b0():
     v1 = slot ptr
@@ -2763,16 +2734,7 @@ b0():
     return v2
 }
 ",
-    );
-    assert_eq!(
-        kind,
-        RirErrorKind::StackEscapes {
-            value: ValueId::new(2),
-            by: Escape::Return
-        }
-    );
-    // A number read through a slot, and an address read through memory that
-    // is not on the stack, are not.
+    ));
     clean(&stack_program(
         "function h(v0: ptr) -> (i64, ptr) {
 b0(v0: ptr):

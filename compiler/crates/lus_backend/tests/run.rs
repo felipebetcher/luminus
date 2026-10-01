@@ -38,6 +38,8 @@ const RUNS: &[&str] = &[
     "nested_variant",
     "niche",
     "option",
+    "slot_returned",
+    "slot_tail_call",
     "stack_array",
     "stack_slot",
     "struct_after_six",
