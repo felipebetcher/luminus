@@ -6,59 +6,29 @@ wrong, where, and who found it. It goes when it is fixed.
 
 ## `docs/lang.md`, taken by the next agent that writes it
 
-Everything found before the second pass is fixed. Found by it:
+Everything found before the third pass is fixed. Found by it:
 
-- **Section 8, LUS9006.** Its title, "a goal or a request split more than
-  eight times", does not cover eight builds nested. The title becomes "a
-  goal or a request taken apart or built more than eight times", in the
-  commit that builds the search, with its constant.
-- **Section 8, LUS4007.** Its row says to take `vector` apart, against
-  2.10. It is retired with the nine others when the code that raises them
-  goes.
-- **2.10, 4.6** print `address`, `with_address`, `expose`, `from_exposed`,
-  `placed`, `as_bytes`, `as_value` and `memory.static`, which no file of
-  the library has yet; they are checked against it when it does.
-- **2.10 "Bytes", 3.5, 4.6, section 6.** 2.10 gives the bytes of a cell as
-  "cells of `u8`", which cannot hold a piece of an address, and `Byte` with
-  three constructors. They are written again from D51 to D54: raw memory is
-  cells of `Byte`, a `Byte` has two constructors, and `bytes_of` and
-  `value_at` go between the two addresses. The reason, for `rationale.md`:
-  the content of a `u8` cell is a number or `.Uninit`, so a copy of a
-  record that holds an address could not say what its bytes are. Rejected:
-  a second token, `Bytes(at, bytes, part)`, for which the cut by range, the
-  parts, the facts and the search would be stated a second time.
-- **2.10, which mend applies** (D20): the fields are compared with the
-  content of the shell, a `tracked` field as a request by conversion and
-  then 3.2; the content asked says which mend is tried. **3.7**: an
-  `Access` to a cell of `U` splits when `U` does (D25). **2.15**: a call
-  that is no term is no closed computation, so `chain.empty()` is written
-  bare (D8). **4.6, forgetting** is cell by cell (D18).
-- **4.9**: `bound` of `trade.make` has the default 0, and `Lt(depth(Kept),
-  .Succ(bound))` is how "at most `bound`" is written. **3.6, section 6**:
-  `depth` is declared in the prelude. **2.10**: the laws of addresses have
-  no condition. **2.3, 4.6** print `nodes = .Cons(p, item, next)`; the
-  constructor of `Holds` is written bare, its fields found.
-- **5, LUS6008**: it is for an instance of class `0`; a mention of a token
-  is nothing.
-- **Rule 2 of 1.3, 1.2: "known"** is "known to be used once" (D7): a tuple
-  with a token and a field of a class not known is one. **2.4**: a `0
-  type` inside a value held `tracked` is read by its fields at any depth.
-  **2.5**: a lambda for a tracked function type counts its tokens wherever
-  it stands, and what is outside it is erased there. **1.2**: every binding
-  inside a tracked function is held as its binders are; it calls nothing
-  that runs. A value held `1` given to a binder held `tracked` is one use.
-- **2.13** says the one mark before a tuple type is `0`; `tracked` stands
-  there too. **2.3**: `_` in a result that is no tuple (D14). **2.6
-  against 2.13**: `(token)` binds a `tracked` field by its name. **Section
-  8**: the title of LUS2031 says "class `1`" and it is raised for `tracked`
-  too; the grouping error for `(name)` is the elaborator's, under LUS0001.
-- **`rationale.md`** has no entry for D63, D76, for what follows `->`, and
-  for forgetting an array: no reason was given.
+- **2.10 "Bytes"**: a content of `Byte` is forgotten as one of class `*`
+  is, so a block copied into is given to `free_array` (D51); bytes all
+  `.Uninit` are the cell `.Uninit` again, and the alignment is the fact
+  `Aligned(T, raw)` (D53); what `freeze_bytes` does to a piece of an
+  address (D54).
+- **Section 8, LUS2031**: its title says "class `1`" and it is raised for
+  `tracked` too. The title changes in the elaborator's lane, with its
+  constant.
+- **2.15**: a constant of class `1` is "a constructor with no token
+  inside", and `.Nil` of `Holds` is a token; say whether `const` over an
+  empty `Stack` is ever allowed.
+- **2.11, 4.7, section 6** describe eight integer types and `Int`; the
+  library has `u64` only until its file is written.
+- **`rationale.md`** has no entry for D63 and D76: no reason was given.
 
 ## `docs/scratchpad/classes/lib/`, taken by the next agent that writes it
 
-- **`vec.lus`, `lend`** ends in `(element = cell)`; it gives `(element)`
-  once the parser reads a bare name in parentheses as a value.
+- **`vec.lus`, `lend`** ends in `(element = cell)`; the parser now reads
+  `(element)`.
+- **`memory.lus`, the comment of `Shell`** says "holds what it was cut
+  with"; it is "what the content of the shell has".
 
 ## `compiler/`, taken by the next agent of the core lane
 

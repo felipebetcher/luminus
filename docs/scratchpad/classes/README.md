@@ -496,7 +496,10 @@ Bytes need `u8`, so the integers of `rationale.md` 2.12 enter `lang.md`.
   backend's table gives a size: 1. No `Byte` is ever in the program: no read
   loads one, and bytes move by `copy_bytes`. A byte nothing defined is the
   content `.Uninit` of its cell, as for every cell. When LLVM has its byte
-  type, `Byte` becomes a `* Type` that a read loads.
+  type, `Byte` becomes a `* Type` that a read loads. `Byte` fits a `T: 1
+  Type` that is the type of the cells of an array, so the declarations over
+  arrays serve raw memory; a read or a write of one cell of it is LUS2019.
+  A content of `Byte` is forgotten as one of class `*` is.
 - **D52. `to_bytes` and `from_bytes`** are erased. `to_bytes(value)` is the
   list of the `size(T)` contents of `Byte` a value is, always there, with
   `.Uninit` for padding. `from_bytes(bytes, valid)` asks `Valid(T, bytes)`,
@@ -510,11 +513,15 @@ Bytes need `u8`, so the integers of `rationale.md` 2.12 enter `lang.md`.
   is cut by range, split by part and found by the search with no rule of
   its own. It is an access to a `T` again at `value_at(raw)` when `Valid`
   and the alignment hold. The checker goes from one to the other where
-  bytes or the value are asked. A `Ref(Array(u8, n))` is numbers, not
+  bytes or the value are asked. Bytes that are all `.Uninit` are an access
+  to the cell `.Uninit` again, with no `Valid` owed. The alignment is a
+  fact, `Aligned(T, raw)`, that `placed` gives of an access and that
+  `bytes_of` keeps. A `Ref(Array(u8, n))` is numbers, not
   bytes: it is read with a load, and it holds no piece of an address.
 - **D54. `copy_bytes`** is `memcpy` between two `Ref(Array(Byte, n))`: it
   copies `.Uninit` and `.Piece` as they are. `freeze_bytes` is a load, a `freeze` and a store: a byte not
-  defined becomes some value that stays. `Unaligned(T)` is `T` at alignment
+  defined becomes some number that stays, a number stays, and a piece of
+  an address becomes that byte of its number. What it leaves is numbers. `Unaligned(T)` is `T` at alignment
   1.
 - **D55. A union is a cell of bytes**, read with `from_bytes` and written
   with `to_bytes`. There is no union type.
