@@ -72,7 +72,7 @@ const MAX_CERTIFICATE: u32 = MAX_DEPTH;
 /// A round of the elimination reads every fact in hand, and a branch starts
 /// its rounds over, so a chain of `n` truncated `sub`s costs about `n` cubed.
 /// This is what a chain of a few hundred spends.
-const BUDGET: u64 = 100_000_000;
+pub const BUDGET: u64 = 100_000_000;
 
 /// How many values one lower bound may pin its unknown to when the two
 /// shadows disagree. Pugh's range belongs to one bound, so this counts each
@@ -109,6 +109,14 @@ pub enum Decision {
 /// A problem that `Problem::check` refuses is a mistake of what wrote it and
 /// is a `Fault` too: a statement that names unknowns of both sorts is one.
 pub fn decide(problem: &Problem, goal: &[u32]) -> Decision {
+    decide_within(problem, goal, BUDGET)
+}
+
+/// [`decide`] with a budget of the caller's own for the search of each
+/// component, where it is less than the one a search allows itself. The
+/// budget is the compiler's and not the language's (`lang.md` 3.1): a search
+/// that passes it is a `Fault`, and no answer about the problem.
+pub fn decide_within(problem: &Problem, goal: &[u32], budget: u64) -> Decision {
     if let Err(place) = problem.check() {
         return Decision::Fault(if problem.mixed() == Some(place) {
             format!("the problem has a statement over unknowns of both sorts: {place:?}")
@@ -125,7 +133,7 @@ pub fn decide(problem: &Problem, goal: &[u32]) -> Decision {
     let mut aside: Option<String> = None;
     for component in components {
         let goals = component.goals;
-        match search_one(problem, component) {
+        match search_one(problem, component, budget) {
             Err(why) => {
                 if goals {
                     return Decision::Fault(why);
@@ -170,10 +178,10 @@ enum Answer {
 }
 
 /// Searches one component by the search of its sort.
-fn search_one(problem: &Problem, component: Component) -> Result<Answer, String> {
+fn search_one(problem: &Problem, component: Component, budget: u64) -> Result<Answer, String> {
     let unknowns = component.unknowns.clone();
     match component.sort {
-        Sort::Integer => Ok(match search_integers(problem, component)? {
+        Sort::Integer => Ok(match search_integers(problem, component, budget)? {
             Outcome::NoSolution(certificate) => Answer::NoSolution(certificate),
             Outcome::Model(found) => Answer::Model(
                 unknowns
@@ -186,7 +194,7 @@ fn search_one(problem: &Problem, component: Component) -> Result<Answer, String>
             ),
         }),
         Sort::Rational => Ok(
-            match fourier::search(problem, &component.facts, &component.differ)? {
+            match fourier::search(problem, &component.facts, &component.differ, budget)? {
                 fourier::Outcome::NoSolution(certificate) => Answer::NoSolution(Some(certificate)),
                 fourier::Outcome::Model(found) => Answer::Model(
                     unknowns
@@ -204,12 +212,16 @@ fn search_one(problem: &Problem, component: Component) -> Result<Answer, String>
 
 /// Searches one component over integers from the facts it states and the
 /// `x >= 0` of each of its unknowns.
-fn search_integers(problem: &Problem, component: Component) -> Result<Outcome, String> {
+fn search_integers(
+    problem: &Problem,
+    component: Component,
+    budget: u64,
+) -> Result<Outcome, String> {
     let mut search = Search {
         problem,
         guarded: component.guarded,
         differ: component.differ,
-        budget: BUDGET,
+        budget: budget.min(BUDGET),
         defs: BTreeMap::new(),
         fresh: problem.unknowns,
     };

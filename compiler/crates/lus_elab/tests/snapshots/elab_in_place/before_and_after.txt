@@ -1,0 +1,10 @@
+line 3: refuted
+  LUS3001 this hole has to prove `Lt(nat(i), add(nat(n), 1))`, and these numbers break it
+  goal: Lt(nat(i), add(nat(n), 1))
+  hypotheses: 
+  counterexample: nat(i) = 1, nat(n) = 0
+line 7: proved
+  _
+  goal: function (i: u64, n: u64, low: Lt(nat(i), nat(n)), _: 0 Eq(Dec(Lt(nat(i), nat(n))), lt_u64(i, n), Yes(Lt(nat(i), nat(n)), low))) -> Lt(nat(i), add(nat(n), 1))
+  hypotheses: #1, #0
+  certificate: Some(Arithmetic(Add { parts: [(Problem(0), 1), (Problem(1), 1)], then: End(Negative(Derived(0))) }))

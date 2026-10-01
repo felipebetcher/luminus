@@ -29,7 +29,7 @@ use lus_syntax::intern::Symbol;
 
 use crate::equal_types::Settle;
 use crate::error::{CastFailure, Elab, ElabError};
-use crate::holes::{AskedBy, Decide, FoundHole};
+use crate::holes::{Asked, AskedBy, Decide, FoundHole};
 use crate::hypotheses::{Anonymous, Hypothesis};
 use crate::items::ItemRef;
 use crate::measure_search::Search;
@@ -412,8 +412,9 @@ pub struct ClassCheck {
 
 /// Where a `_` of the source was written and what was in scope there.
 pub struct HoleSite {
-    /// The metavariable the hole made.
-    pub meta: MetaId,
+    /// The metavariable the hole made. A goal asked where its statement
+    /// stands made none (`lang.md` 3.1, "When").
+    pub meta: Option<MetaId>,
     /// The place the hole is written at.
     pub origin: Origin,
     /// Every local in scope there, the outermost first.
@@ -538,6 +539,7 @@ pub struct Checkpoint {
     current: Option<Definition>,
     meta_base: u32,
     hole_sites: usize,
+    asked_in_place: usize,
     first_hole_site: usize,
     found_holes: usize,
     holes_decided: bool,
@@ -604,6 +606,14 @@ pub struct Ctx<'s> {
     /// unknown an error or a dump of it shows is numbered from this one.
     meta_base: u32,
     hole_sites: Vec<HoleSite>,
+    /// True when the goal of every hole the checker decides is asked where
+    /// the hole is made too. Only a test sets it.
+    asks_holes_in_place: bool,
+    /// What each of those goals answered there.
+    asked_in_place: Vec<(Origin, Asked)>,
+    /// The work the search of one goal of 3.1 may do, where a test lowers
+    /// it: a goal that passes it is LUS9003 (`lang.md` 3.1).
+    hole_budget: Option<u64>,
     /// The first hole site of the definition being elaborated. The sites are
     /// those of the whole run, and only its own are a definition's business.
     first_hole_site: usize,
@@ -727,6 +737,9 @@ impl<'s> Ctx<'s> {
             first_hole_site: 0,
             found_holes: Vec::new(),
             holes_decided: false,
+            asks_holes_in_place: false,
+            asked_in_place: Vec::new(),
+            hole_budget: None,
             casts: Vec::new(),
             deferred: Vec::new(),
             searches: Vec::new(),
@@ -1880,6 +1893,26 @@ impl<'s> Ctx<'s> {
         ty: &Value,
         origin: Origin,
     ) -> Elab<(TermId, Value)> {
+        let closed = self.closed_over(&abstraction, ty, origin)?;
+        let ty = self.eval_in(&Env::empty(), closed)?;
+        let mode = self.position.mode();
+        let meta = self.cx.metas_mut().fresh(ty, mode, origin);
+        if mode == MetaMode::Runtime {
+            let Ctx { cx, unifier, .. } = self;
+            unifier.made_runtime(cx, meta);
+        }
+        self.applied(meta, &abstraction.levels, origin)
+    }
+
+    /// A type of the scope as a closed type: the `Pi` over the binders of an
+    /// abstraction to it. It is the type of a metavariable made here, and the
+    /// goal of a hole as it is decided (`lang.md` section 3).
+    fn closed_over(
+        &mut self,
+        abstraction: &Abstraction,
+        ty: &Value,
+        origin: Origin,
+    ) -> Elab<TermId> {
         let arity = u32::try_from(abstraction.levels.len()).unwrap_or(u32::MAX);
         let mut binders = Vec::with_capacity(abstraction.levels.len());
         for (at, level) in abstraction.levels.iter().enumerate() {
@@ -1887,7 +1920,7 @@ impl<'s> Ctx<'s> {
                 return Err(ElabError::Core(CoreError::BadId));
             };
             let place = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
-            let ty = self.rename(&local.ty, &abstraction, place)?;
+            let ty = self.rename(&local.ty, abstraction, place)?;
             // The marks of the context ride along for printing. Resource checking reads
             // the term a meta was solved with, never this type.
             let written = Written::from_mark(local.mark.unwrap_or(Mark::Many));
@@ -1901,21 +1934,12 @@ impl<'s> Ctx<'s> {
             };
             binders.push(binder);
         }
-        let result = self.rename(ty, &abstraction, Lvl(arity))?;
-        let closed = if binders.is_empty() {
-            result
-        } else {
-            let telescope = self.cx.store_mut().add_telescope(&binders);
-            self.add(Term::Pi(telescope, result, PiClass::Computed), origin)
-        };
-        let ty = self.eval_in(&Env::empty(), closed)?;
-        let mode = self.position.mode();
-        let meta = self.cx.metas_mut().fresh(ty, mode, origin);
-        if mode == MetaMode::Runtime {
-            let Ctx { cx, unifier, .. } = self;
-            unifier.made_runtime(cx, meta);
+        let result = self.rename(ty, abstraction, Lvl(arity))?;
+        if binders.is_empty() {
+            return Ok(result);
         }
-        self.applied(meta, &abstraction.levels, origin)
+        let telescope = self.cx.store_mut().add_telescope(&binders);
+        Ok(self.add(Term::Pi(telescope, result, PiClass::Computed), origin))
     }
 
     /// A place of the context as a place under the binders of a metavariable
@@ -1986,6 +2010,10 @@ impl<'s> Ctx<'s> {
         self.set_position(was);
         let (term, value) = made?;
         self.note_hole_site(&value, origin, asked_by, decides);
+        if decides && self.asks_holes_in_place {
+            let asked = self.ask(ty, origin)?;
+            self.asked_in_place.push((origin, asked));
+        }
         Ok((term, value))
     }
 
@@ -2005,31 +2033,138 @@ impl<'s> Ctx<'s> {
     ) {
         if let Value::Flex(meta, _) = value {
             let abstraction = self.abstraction();
-            let mut site = HoleSite {
-                meta: *meta,
-                origin,
-                locals: self.locals.clone(),
-                defs: self.cx.save_defs(),
-                depth: self.depth,
-                arity: Lvl(u32::try_from(abstraction.levels.len()).unwrap_or(u32::MAX)),
-                env: abstraction.env.clone(),
-                binders: abstraction.levels.clone(),
-                defs_at: Vec::new(),
-                hypotheses: Vec::new(),
-                asked_by,
-                limits: Vec::new(),
-            };
-            // What a hole reads is the scope it was written in
-            // (`lang.md` 3.1), and the decision runs at the end of the
-            // definition, where that scope is gone. So it is read here.
-            if decides {
-                site.defs_at = crate::hypotheses::refinements(self, &site);
-                let read = crate::hypotheses::in_scope(self, &site);
-                site.hypotheses = read.hypotheses;
-                site.limits = read.notes;
-            }
+            let mut site = self.site_here(&abstraction, origin, decides);
+            site.meta = Some(*meta);
+            site.asked_by = asked_by;
             self.hole_sites.push(site);
         }
+    }
+
+    /// The scope as a goal made here reads it: the binders the goal is
+    /// closed over, and, when the checker decides it, the hypotheses and
+    /// what the branches of a `match` taught (`lang.md` 3.1).
+    ///
+    /// A hole is decided at the end of the definition, where the scope it
+    /// was written in is gone, so it is read here. A goal asked where its
+    /// statement stands is read the same way and decided at once.
+    fn site_here(&mut self, abstraction: &Abstraction, origin: Origin, decides: bool) -> HoleSite {
+        let mut site = HoleSite {
+            meta: None,
+            origin,
+            locals: self.locals.clone(),
+            defs: self.cx.save_defs(),
+            depth: self.depth,
+            arity: Lvl(u32::try_from(abstraction.levels.len()).unwrap_or(u32::MAX)),
+            env: abstraction.env.clone(),
+            binders: abstraction.levels.clone(),
+            defs_at: Vec::new(),
+            hypotheses: Vec::new(),
+            asked_by: None,
+            limits: Vec::new(),
+        };
+        if decides {
+            site.defs_at = crate::hypotheses::refinements(self, &site);
+            let read = crate::hypotheses::in_scope(self, &site);
+            site.hypotheses = read.hypotheses;
+            site.limits = read.notes;
+        }
+        site
+    }
+
+    /// Decides a goal of `lang.md` 3.1 or 3.2 where the checker stands, with
+    /// the hypotheses in scope here, and not at the end of the definition
+    /// (`lang.md` 3.1, "When", and 4.6, "Where the search runs").
+    ///
+    /// `goal` is the proposition, a type of this scope. The answer is one of
+    /// three. A proof is a term of this scope, the one a hole `_` of that
+    /// type written here would be filled with, so the kernel checks it as it
+    /// checks any decided hole. A goal that does not hold comes with the
+    /// error a hole would report, the counterexample in it. A goal that
+    /// mentions an unknown waits, and so does one that fails with a
+    /// hypothesis set aside because it mentions one: unification may still
+    /// fix the unknown, and the goal is asked again then.
+    ///
+    /// The error is the compiler's own, and no answer: a goal that passes
+    /// the budget of work is LUS9003 here as it is at the end.
+    pub fn ask(&mut self, goal: &Value, origin: Origin) -> Elab<Asked> {
+        let abstraction = self.abstraction();
+        let closed = self.closed_over(&abstraction, goal, origin)?;
+        let site = self.site_here(&abstraction, origin, true);
+        // The goal is read under the binders it is closed over, as it is at
+        // the end of the definition: the locals of this scope, what its
+        // branches define and which of its variables run are named by
+        // levels of their own, and are put away meanwhile.
+        let here = self.enter_scope(Scope {
+            locals: Vec::new(),
+            opened: Vec::new(),
+            env: Env::empty(),
+            depth: Lvl(0),
+            defs: SavedDefs::default(),
+            position: self.position,
+            erased_as: self.erased_as,
+        });
+        let base = self.meta_base;
+        let Ctx {
+            cx,
+            levels,
+            hole_sites,
+            found_holes,
+            hole_budget,
+            texts,
+            ..
+        } = self;
+        let mut holes = Decide::new(hole_sites, found_holes, texts, base).within(*hole_budget);
+        let answered = holes.ask(cx, levels, closed, &site);
+        self.enter_scope(here);
+        let proof = match answered? {
+            crate::holes::Answer::Proved(proof) => proof,
+            crate::holes::Answer::Refuted(error) => {
+                if error.code == lus_diag::codes::INTERNAL_ERROR {
+                    let loc = self.loc(origin);
+                    return Err(ElabError::of(crate::holes::diagnostic(loc, &error)));
+                }
+                return Ok(Asked::Refuted(error));
+            }
+            crate::holes::Answer::Waits(waits) => return Ok(Asked::Waits(waits)),
+        };
+        // The proof is a function of the binders the goal was closed over:
+        // here it is applied to them, as the unknown of a hole is.
+        let proof = match abstraction.levels.is_empty() {
+            true => proof,
+            false => {
+                let args: Vec<Value> = abstraction
+                    .levels
+                    .iter()
+                    .map(|level| Value::var(*level))
+                    .collect();
+                lus_core::eval::apply(&self.cx, proof, args.into())?
+            }
+        };
+        let depth = self.depth;
+        let term = quote(&mut self.cx, depth, &proof, QuoteMode::Folded)?;
+        Ok(Asked::Proved(term))
+    }
+
+    /// Asks the goal of every hole the checker decides where the hole is
+    /// made, as well as at the end of the definition, and keeps each answer
+    /// for [`Ctx::asked_in_place`]. Nothing of the language turns it on: it
+    /// is how a test asks a goal at a point of a body.
+    pub fn ask_holes_in_place(&mut self) {
+        self.asks_holes_in_place = true;
+    }
+
+    /// Lowers the work the search of one goal of `lang.md` 3.1 may do before
+    /// the goal is refused as a limit of the compiler (LUS9003). A run has
+    /// the budget of the search itself: this is how a test reaches the limit
+    /// in a time a test can take.
+    pub fn set_hole_budget(&mut self, work: u64) {
+        self.hole_budget = Some(work);
+    }
+
+    /// What each hole answered where it was made, in the order they were
+    /// made, when [`Ctx::ask_holes_in_place`] was called.
+    pub fn asked_in_place(&self) -> &[(Origin, Asked)] {
+        &self.asked_in_place
     }
 
     /// Whether a type is one of the propositions the checker decides
@@ -2435,10 +2570,11 @@ impl<'s> Ctx<'s> {
             levels,
             hole_sites,
             found_holes,
+            hole_budget,
             texts,
             ..
         } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base);
+        let mut holes = Decide::new(hole_sites, found_holes, texts, base).within(*hole_budget);
         Ok(holes.attempt(cx, levels, sites)?)
     }
 
@@ -2507,10 +2643,11 @@ impl<'s> Ctx<'s> {
             unifier,
             hole_sites,
             found_holes,
+            hole_budget,
             texts,
             ..
         } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base);
+        let mut holes = Decide::new(hole_sites, found_holes, texts, base).within(*hole_budget);
         let ended = unifier.decide(cx, levels, &mut holes);
         // A hole that was not decided leaves its metavariable unsolved, so the
         // unifier answers `Unsolved` for the very hole that has a better error
@@ -2574,7 +2711,7 @@ impl<'s> Ctx<'s> {
         sites.sort_by_key(|(loc, at)| (*loc, *at));
         let metas: Vec<MetaId> = sites
             .iter()
-            .filter_map(|(_, at)| self.hole_sites.get(*at).map(|site| site.meta))
+            .filter_map(|(_, at)| self.hole_sites.get(*at).and_then(|site| site.meta))
             .collect();
         let base = self.meta_base;
         let first_hole = self.found_holes.len();
@@ -2583,10 +2720,11 @@ impl<'s> Ctx<'s> {
             levels,
             hole_sites,
             found_holes,
+            hole_budget,
             texts,
             ..
         } = self;
-        let mut holes = Decide::new(hole_sites, found_holes, texts, base);
+        let mut holes = Decide::new(hole_sites, found_holes, texts, base).within(*hole_budget);
         for meta in metas {
             if cx.metas().is_solved(meta) {
                 continue;
@@ -2653,6 +2791,7 @@ impl<'s> Ctx<'s> {
             current: self.definition().copied(),
             meta_base: self.meta_base,
             hole_sites: self.hole_sites.len(),
+            asked_in_place: self.asked_in_place.len(),
             first_hole_site: self.first_hole_site,
             found_holes: self.found_holes.len(),
             holes_decided: self.holes_decided,
@@ -2693,6 +2832,7 @@ impl<'s> Ctx<'s> {
             current,
             meta_base,
             hole_sites,
+            asked_in_place,
             first_hole_site,
             found_holes,
             holes_decided,
@@ -2747,6 +2887,7 @@ impl<'s> Ctx<'s> {
         }
         self.meta_base = meta_base;
         self.hole_sites.truncate(hole_sites);
+        self.asked_in_place.truncate(asked_in_place);
         self.first_hole_site = first_hole_site;
         self.found_holes.truncate(found_holes);
         self.holes_decided = holes_decided;

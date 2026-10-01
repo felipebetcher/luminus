@@ -1,0 +1,621 @@
+//! A goal decided where its statement stands (`lang.md` 3.1, "When", and
+//! 4.6, "Where the search runs"): with the hypotheses bound before that point
+//! and no other, with one of three answers, and with the proof a hole of the
+//! same goal is filled with at the end of the definition.
+//!
+//! Nothing of the language asks a goal at a point yet, so each test turns on
+//! the switch of the context that asks the goal of every hole where the hole
+//! is made, as well as at the end. A `_` in a body is then a goal asked at
+//! that statement.
+//!
+//! Every test runs against the real `std/`.
+
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+use lus_core::ids::TermId;
+use lus_core::ids::{Ix, Name};
+use lus_core::print::{PrintOptions, print_open_term};
+use lus_core::store::Evidence;
+use lus_core::term::Term;
+use lus_core::zonk::zonk;
+use lus_diag::diagnostic::{Data, Diagnostic};
+use lus_elab::files::{DiskFiles, Files, ReadError};
+use lus_elab::holes::{Asked, HoleError, MentionedBy};
+use lus_elab::{Ctx, collect, load, top};
+use lus_testkit::{repo_root, snapshot};
+
+/// The disk with one file that is not on it, so that the silent
+/// `import prelude` finds `std/prelude.lus` and nothing of `std/`
+/// is written to.
+struct WithSource {
+    path: String,
+    text: String,
+}
+
+impl Files for WithSource {
+    fn read(&self, path: &str) -> Result<String, ReadError> {
+        if path == self.path {
+            return Ok(self.text.clone());
+        }
+        DiskFiles.read(path)
+    }
+
+    fn identity(&self, path: &str) -> Option<String> {
+        if path == self.path {
+            return Some(self.path.clone());
+        }
+        DiskFiles.identity(path)
+    }
+
+    fn list(&self, dir: &str) -> Option<Vec<String>> {
+        let mut found = DiskFiles.list(dir)?;
+        if let Some(name) = self.path.strip_prefix(&format!("{dir}/")) {
+            found.push(name.to_string());
+            found.sort();
+        }
+        Some(found)
+    }
+}
+
+/// What one goal answered where it was asked, as a test reads it.
+#[derive(Debug)]
+enum Answer {
+    /// The proof, as the core writes it.
+    Proved(Proof),
+    /// The error a hole would report.
+    Refuted(Shown),
+    /// The unknown as an error writes it, the hypotheses set aside, and
+    /// what the goal answered without them.
+    Waits {
+        unknown: String,
+        set_aside: Vec<String>,
+        without: Option<Shown>,
+    },
+}
+
+/// A proof as the core writes it. Its scope is gone when a test reads it, so
+/// each binder it mentions is written by its index, `#0` the innermost.
+#[derive(Debug, PartialEq, Eq)]
+struct Proof {
+    /// The term.
+    term: String,
+    /// What stands behind it when it is a `decided` term of `lang.md` 3.1:
+    /// its goal, the hypotheses it used and its certificate.
+    decided: Option<String>,
+}
+
+/// An error of a goal: its code, its line, its data and its notes.
+#[derive(Debug)]
+struct Shown {
+    code: String,
+    message: String,
+    data: Vec<(String, String)>,
+    notes: Vec<String>,
+}
+
+impl Shown {
+    fn of(error: &HoleError) -> Shown {
+        Shown {
+            code: error.code.to_string(),
+            message: error.message.clone(),
+            data: error
+                .data
+                .iter()
+                .map(|(name, value)| (name.to_string(), shown(value)))
+                .collect(),
+            notes: error.notes.clone(),
+        }
+    }
+
+    /// One data field, as text.
+    fn field(&self, key: &str) -> String {
+        self.data
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default()
+    }
+
+    /// The error as a snapshot writes it.
+    fn write(&self, out: &mut String) {
+        let _ = writeln!(out, "  {} {}", self.code, self.message);
+        for (name, value) in &self.data {
+            let _ = writeln!(out, "  {name}: {value}");
+        }
+        for note in &self.notes {
+            let _ = writeln!(out, "  note: {note}");
+        }
+    }
+}
+
+/// One data value as a test reads it.
+fn shown(value: &Data) -> String {
+    match value {
+        Data::Str(text) => text.clone(),
+        Data::List(items) => items.iter().map(shown).collect::<Vec<String>>().join(", "),
+        Data::Map(entries) => entries
+            .iter()
+            .map(|(name, value)| format!("{name} = {}", shown(value)))
+            .collect::<Vec<String>>()
+            .join(", "),
+    }
+}
+
+/// What one run left: the errors of the source, each goal of the source as
+/// it answered in place, by the line its `_` is on, and each hole of the
+/// source as the end of its definition filled it, by the same line.
+struct Out {
+    diagnostics: Vec<Diagnostic>,
+    asked: Vec<(u32, Answer)>,
+    filled: Vec<(u32, Proof)>,
+}
+
+impl Out {
+    /// The errors as `code message`.
+    fn errors(&self) -> Vec<String> {
+        self.diagnostics
+            .iter()
+            .map(|diag| format!("{} {}", diag.code, diag.message))
+            .collect()
+    }
+
+    /// What the goal on a line answered in place.
+    fn at(&self, line: u32) -> &Answer {
+        let found: Vec<&Answer> = self
+            .asked
+            .iter()
+            .filter(|(at, _)| *at == line)
+            .map(|(_, answer)| answer)
+            .collect();
+        assert_eq!(found.len(), 1, "line {line}: {:#?}", self.asked);
+        found[0]
+    }
+
+    /// The proof of the goal on a line, as it was given in place.
+    fn proved_at(&self, line: u32) -> &Proof {
+        match self.at(line) {
+            Answer::Proved(proof) => proof,
+            other => panic!("line {line} is not proved: {other:#?}"),
+        }
+    }
+
+    /// The error of the goal on a line that does not hold.
+    fn refuted_at(&self, line: u32) -> &Shown {
+        match self.at(line) {
+            Answer::Refuted(error) => error,
+            other => panic!("line {line} is not refuted: {other:#?}"),
+        }
+    }
+
+    /// The proof the end of the definition filled the hole on a line with.
+    fn filled_at(&self, line: u32) -> &Proof {
+        let found: Vec<&Proof> = self
+            .filled
+            .iter()
+            .filter(|(at, _)| *at == line)
+            .map(|(_, proof)| proof)
+            .collect();
+        assert_eq!(found.len(), 1, "line {line}: {:#?}", self.filled);
+        found[0]
+    }
+
+    /// Every answer given in place, in the order the goals were asked,
+    /// which is what a snapshot holds.
+    fn answers(&self) -> String {
+        let mut out = String::new();
+        for (line, answer) in &self.asked {
+            match answer {
+                Answer::Proved(proof) => {
+                    let _ = writeln!(out, "line {line}: proved\n  {}", proof.term);
+                    for part in proof.decided.iter().flat_map(|decided| decided.lines()) {
+                        let _ = writeln!(out, "  {part}");
+                    }
+                }
+                Answer::Refuted(error) => {
+                    let _ = writeln!(out, "line {line}: refuted");
+                    error.write(&mut out);
+                }
+                Answer::Waits {
+                    unknown,
+                    set_aside,
+                    without,
+                } => {
+                    let _ = writeln!(out, "line {line}: waits for {unknown}");
+                    for hypothesis in set_aside {
+                        let _ = writeln!(out, "  set aside: {hypothesis}");
+                    }
+                    if let Some(error) = without {
+                        error.write(&mut out);
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Where the snapshots of this file live.
+fn snapshot_path(name: &str) -> PathBuf {
+    repo_root()
+        .join("compiler/crates/lus_elab/tests/snapshots/elab_in_place")
+        .join(name)
+}
+
+/// One source elaborated against the real library, with the goal of every
+/// hole asked where the hole is made. The first line of the source is line 1.
+fn run(text: &str) -> Out {
+    run_with(text, true, None)
+}
+
+/// The same, with the goals asked in place or at the end only, and with the
+/// budget of work one goal of `lang.md` 3.1 may cost, when a test lowers it.
+fn run_with(text: &str, in_place: bool, budget: Option<u64>) -> Out {
+    lus_testkit::with_big_stack(|| {
+        let root = repo_root();
+        let library = root.join("std").to_string_lossy().to_string();
+        let path = format!("{library}/a_goal_asked_in_place.lus");
+        let files = WithSource {
+            path: path.clone(),
+            text: text.to_string(),
+        };
+        let mut session = load(&files, &[("std".to_string(), library)], &[path]);
+        collect(&mut session);
+        let file = session
+            .modules()
+            .iter()
+            .find(|module| {
+                session
+                    .path_of(module.id)
+                    .ends_with("a_goal_asked_in_place.lus")
+            })
+            .map(|module| module.file);
+        let mut diagnostics: Vec<Diagnostic> = session.diagnostics().to_vec();
+        let mut elaboration = top::elaborate_with(&session, |ctx| {
+            if in_place {
+                ctx.ask_holes_in_place();
+            }
+            if let Some(budget) = budget {
+                ctx.set_hole_budget(budget);
+            }
+        });
+        diagnostics.extend(elaboration.diagnostics().iter().cloned());
+        diagnostics.retain(|diagnostic| Some(diagnostic.loc.file) == file);
+        let ctx = elaboration.ctx_mut();
+        let line_of = |ctx: &Ctx, origin| {
+            let loc = ctx.loc(origin);
+            (Some(loc.file) == file)
+                .then(|| session.sources.position(loc.file, loc.span.start).line)
+        };
+        let mut asked = Vec::new();
+        for (origin, answer) in ctx.asked_in_place().to_vec() {
+            let Some(line) = line_of(ctx, origin) else {
+                continue;
+            };
+            let answer = match answer {
+                Asked::Proved(term) => Answer::Proved(proof_of(ctx, term)),
+                Asked::Refuted(error) => Answer::Refuted(Shown::of(&error)),
+                Asked::Waits(waits) => match waits.mentioned_by {
+                    MentionedBy::Goal => Answer::Waits {
+                        unknown: waits.shown,
+                        set_aside: Vec::new(),
+                        without: None,
+                    },
+                    MentionedBy::Hypothesis { set_aside, without } => Answer::Waits {
+                        unknown: waits.shown,
+                        set_aside: set_aside
+                            .iter()
+                            .map(|aside| format!("{} mentions {}", aside.hypothesis, aside.shown))
+                            .collect(),
+                        without: Some(Shown::of(&without)),
+                    },
+                },
+            };
+            asked.push((line, answer));
+        }
+        // A hole stands in the core as its unknown applied to the binders in
+        // scope, and reads as its proof once the unknown is solved.
+        let mut filled = Vec::new();
+        let sites: Vec<_> = ctx
+            .hole_sites()
+            .iter()
+            .filter_map(|site| Some((site.origin, site.meta?, site.arity)))
+            .collect();
+        for (origin, meta, arity) in sites {
+            let Some(line) = line_of(ctx, origin) else {
+                continue;
+            };
+            let store = ctx.cx_mut().store_mut();
+            let head = store.add(Term::Meta(meta), origin);
+            let args: Vec<TermId> = (0..arity.0)
+                .rev()
+                .map(|ix| store.add(Term::Var(Ix(ix)), origin))
+                .collect();
+            let term = match args.is_empty() {
+                true => head,
+                false => {
+                    let args = store.add_terms(&args);
+                    store.add(Term::App(head, args), origin)
+                }
+            };
+            let Ok(term) = zonk(ctx.cx_mut(), arity, term) else {
+                continue;
+            };
+            filled.push((line, proof_of(ctx, term)));
+        }
+        Out {
+            diagnostics,
+            asked,
+            filled,
+        }
+    })
+}
+
+/// A proof as a test reads it.
+fn proof_of(ctx: &Ctx, term: TermId) -> Proof {
+    let cx = ctx.cx();
+    let text = |name: Name| ctx.text_of(name);
+    let print = |term| {
+        print_open_term(
+            cx.store(),
+            cx.signature(),
+            &text,
+            &[],
+            term,
+            PrintOptions::verbose(),
+        )
+    };
+    let head = match cx.store().term(term) {
+        Some(Term::App(head, _)) => head,
+        _ => term,
+    };
+    let decided = match cx.store().term(head) {
+        Some(Term::Decided(id)) => cx.store().decided(id).map(|data| {
+            let hypotheses: Vec<String> = cx
+                .store()
+                .terms(data.hypotheses)
+                .iter()
+                .map(|term| print(*term))
+                .collect();
+            let evidence: Option<&Evidence> =
+                data.certificate.and_then(|id| cx.store().evidence(id));
+            format!(
+                "goal: {}\nhypotheses: {}\ncertificate: {evidence:?}",
+                print(data.goal),
+                hypotheses.join(", ")
+            )
+        }),
+        _ => None,
+    };
+    Proof {
+        term: print(term),
+        decided,
+    }
+}
+
+// ---- a goal of 3.1 at a point ------------------------------------------------
+
+/// The goal `i < n + 1` asked twice: before the statement that binds the
+/// proof of `i < n`, and after it.
+const BEFORE_AND_AFTER: &str = "\
+pub extern use_it: function (i: u64) -> u64;
+pub probe = function (i: u64, n: u64) -> u64 {
+    early: Lt(nat(i), add(nat(n), 1)) = _;
+    .Yes(proof = low) = i < n else {
+        .No { 0 }
+    };
+    late: Lt(nat(i), add(nat(n), 1)) = _;
+    use_it(i)
+};
+";
+
+#[test]
+fn a_goal_of_arithmetic_is_proved_from_the_hypotheses_bound_before_it() {
+    let out = run(BEFORE_AND_AFTER);
+    let proof = out.proved_at(7);
+    let decided = proof.decided.as_deref().expect("a decided term");
+    // The goal is closed over the binders in scope at line 7, `low` and the
+    // equation of the `<` among them, and the certificate rests on both.
+    assert!(
+        decided.contains("low: Lt(nat(i), nat(n))") && decided.contains("hypotheses: #1, #0"),
+        "{decided}"
+    );
+    snapshot(&snapshot_path("before_and_after.txt"), &out.answers());
+}
+
+#[test]
+fn the_same_goal_one_statement_earlier_is_refuted_with_its_counterexample() {
+    let out = run(BEFORE_AND_AFTER);
+    let error = out.refuted_at(3);
+    assert_eq!(error.code, "LUS3001");
+    assert_eq!(error.field("goal"), "Lt(nat(i), add(nat(n), 1))");
+    assert_eq!(error.field("counterexample"), "nat(i) = 1, nat(n) = 0");
+    // The hole written there fails at the end as it failed in place.
+    assert_eq!(
+        out.errors(),
+        vec![format!("LUS3001 {}", error.message)],
+        "{:#?}",
+        out.errors()
+    );
+}
+
+// ---- a goal of 3.2 at a point ------------------------------------------------
+
+#[test]
+fn a_goal_of_equality_is_proved_from_an_eq_in_scope() {
+    let out = run("\
+pub extern use_it: function (xs: List(u64)) -> u64;
+pub probe = function (
+    xs: List(u64),
+    ys: List(u64),
+    zs: List(u64),
+    one: Eq(xs, ys),
+    two: Eq(ys, zs),
+) -> u64 {
+    same: Eq(xs, zs) = _;
+    use_it(xs = xs)
+};
+");
+    assert_eq!(out.errors(), Vec::<String>::new());
+    let proof = out.proved_at(9);
+    // The closure leaves a chain over the two hypotheses and no `decided`
+    // term (`lang.md` 3.2).
+    assert_eq!(proof.term, "trans(List(u64), #4, #3, #2, #1, #0)");
+    assert_eq!(proof.decided, None);
+    assert_eq!(proof, out.filled_at(9));
+}
+
+// ---- a goal that waits -------------------------------------------------------
+
+#[test]
+fn a_goal_that_mentions_an_unknown_waits_and_names_it() {
+    // The second number of the goal is an unknown where the goal is asked:
+    // the next statement fixes it.
+    let out = run("\
+pub extern use_it: function (i: u64) -> u64;
+pub probe = function (i: u64) -> u64 {
+    fact: Le(
+        1,
+        _,
+    ) = _;
+    same: Le(1, 3) = fact;
+    use_it(i)
+};
+");
+    assert_eq!(out.errors(), Vec::<String>::new());
+    match out.at(6) {
+        Answer::Waits {
+            unknown,
+            set_aside,
+            without: None,
+        } => {
+            // The number the `_` of line 5 stands for, as an error of the
+            // definition would write it.
+            assert_eq!(unknown, "?1");
+            assert!(set_aside.is_empty(), "{set_aside:?}");
+        }
+        other => panic!("{other:#?}"),
+    }
+    // At the end the unknown is `3`, and the hole is decided.
+    let filled = out.filled_at(6).decided.as_deref().expect("a decided term");
+    assert!(filled.contains("-> Le(1, 3)"), "{filled}");
+}
+
+#[test]
+fn a_hypothesis_that_mentions_an_unknown_is_set_aside_and_reported() {
+    // `known` states `i < m` for an `m` nothing has fixed at line 5, and it
+    // is the one hypothesis the goal could rest on.
+    let out = run("\
+pub extern small: 0 function (i: u64, m: Nat) -> Lt(nat(i), m);
+pub extern use_it: function (i: u64) -> u64;
+pub probe = function (i: u64) -> u64 {
+    known = small(i, _);
+    wanted: Le(nat(i), 12) = _;
+    fixes: Lt(nat(i), 12) = known;
+    use_it(i)
+};
+");
+    assert_eq!(out.errors(), Vec::<String>::new());
+    match out.at(5) {
+        Answer::Waits {
+            unknown,
+            set_aside,
+            without: Some(error),
+        } => {
+            // The `m` that the `_` of line 4 stands for.
+            assert_eq!(unknown, "?1");
+            assert_eq!(set_aside, &vec!["known mentions ?1".to_string()]);
+            assert_eq!(error.code, "LUS3001");
+            assert_eq!(error.field("counterexample"), "nat(i) = 13");
+            assert_eq!(
+                error.notes,
+                vec!["the hypothesis `known` was set aside: it mentions the unknown `?1`"]
+            );
+        }
+        other => panic!("{other:#?}"),
+    }
+    // Line 6 fixes `m`, so at the end the hole rests on `known`.
+    let filled = out.filled_at(5).decided.as_deref().expect("a decided term");
+    assert!(filled.contains("hypotheses: small(#0, 12)"), "{filled}");
+    snapshot(&snapshot_path("set_aside.txt"), &out.answers());
+}
+
+// ---- in place and at the end -------------------------------------------------
+
+#[test]
+fn a_goal_decided_in_place_and_its_hole_at_the_end_give_the_same_proof() {
+    let out = run("\
+pub extern use_it: function (i: u64) -> u64;
+pub probe = function (i: u64, n: u64) -> u64 {
+    .Yes(proof = low) = i < n else {
+        .No { 0 }
+    };
+    late: Lt(nat(i), add(nat(n), 1)) = _;
+    use_it(i)
+};
+");
+    assert_eq!(out.errors(), Vec::<String>::new());
+    let in_place = out.proved_at(6);
+    assert!(in_place.decided.is_some(), "{in_place:#?}");
+    assert_eq!(in_place, out.filled_at(6));
+}
+
+#[test]
+fn a_goal_under_a_branch_gives_the_same_proof_in_place_and_at_the_end() {
+    // The branch defines `m`, so the goal is closed over the binders it
+    // needs alone (`lang.md` 2.6), at both times.
+    let out = run("\
+pub probe = 0 function (m: Nat) -> Nat {
+    match m {
+        .Zero { 0 }
+        .Succ(k) {
+            fact: Lt(k, m) = _;
+            k
+        }
+    }
+};
+");
+    assert_eq!(out.errors(), Vec::<String>::new());
+    let in_place = out.proved_at(5);
+    assert!(in_place.decided.is_some(), "{in_place:#?}");
+    assert_eq!(in_place, out.filled_at(5));
+}
+
+// ---- the budget --------------------------------------------------------------
+
+/// A goal over a chain of truncated `sub`s, each of which is a case split
+/// (`lang.md` 3.1).
+fn chain_of_subs(length: u32) -> String {
+    let mut chain = String::new();
+    let mut last = "a".to_string();
+    for at in 0..length {
+        let _ = writeln!(chain, "    d{at} = sub({last}, b);");
+        last = format!("d{at}");
+    }
+    format!(
+        "\
+pub extern use_it: function (i: u64) -> u64;
+pub probe = function (i: u64, a: Nat, b: Nat) -> u64 {{
+{chain}    deep: Le({last}, a) = _;
+    use_it(i)
+}};
+"
+    )
+}
+
+#[test]
+fn a_goal_that_passes_the_budget_is_a_limit_of_the_compiler_in_place_as_at_the_end() {
+    let text = chain_of_subs(24);
+    // With the budget of a run the goal is decided.
+    let out = run(&text);
+    assert_eq!(out.errors(), Vec::<String>::new());
+    assert!(out.proved_at(27).decided.is_some());
+    // With less, it is LUS9003 where it is asked, and no answer.
+    let in_place = run_with(&text, true, Some(1_000));
+    assert!(in_place.asked.is_empty(), "{:#?}", in_place.asked);
+    let at_the_end = run_with(&text, false, Some(1_000));
+    let expected = "LUS9003 the compiler found its own data wrong: \
+                    the search did more work than it allows itself";
+    assert_eq!(in_place.errors(), vec![expected.to_string()]);
+    assert_eq!(at_the_end.errors(), vec![expected.to_string()]);
+}
