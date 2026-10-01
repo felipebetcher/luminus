@@ -1,7 +1,8 @@
 //! The kernel: a second checker over the core. It takes the core terms and
-//! the answers the checker gave about them (erased definitions, what may
-//! not end, positive parameters, the branches of every `match`, the
-//! evidence of every decided hole) and says yes or no. It infers nothing.
+//! the answers the checker gave about them (the kind of each definition,
+//! what may not end, the actions, positive parameters, the branches of every
+//! `match`, the evidence of every decided hole) and says yes or no. It
+//! infers nothing.
 //!
 //! It is trusted after the checker, and it shares no code with the checker's
 //! evaluation, conversion or passes: it reads the core as data only. A
@@ -10,6 +11,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod action;
 pub mod arith;
 pub mod cells;
 pub mod class;
@@ -31,7 +33,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use lus_core::check::CheckInfo;
-use lus_core::ids::{CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, LetId, Lvl, Origin, TermId, TypeConId};
 use lus_core::signature::Signature;
 use lus_core::store::TermStore;
 
@@ -96,8 +98,19 @@ pub enum Why {
     /// and 2.14 do not let it.
     Recursion,
     /// The table of what may not end is wrong at this entry, or an opaque
-    /// loop stands in a definition the table says ends (`lang.md` 2.8).
+    /// loop stands in a definition the table says ends, or a tracked function
+    /// may not end (`lang.md` 2.8).
     Ending(GlobalId),
+    /// A call that is no term stands where no code is: in a type, in a
+    /// binding written `0`, as an argument held at `0`, in an erased
+    /// function; or a call of what runs, or an operation on a cell, stands
+    /// in a tracked function, which emits no code (rule 6 of `lang.md` 1.3,
+    /// 2.5).
+    Action,
+    /// The table of actions is wrong at this entry: it names a definition
+    /// that neither its type nor its body makes an action, or leaves out one
+    /// that they do (rule 6 of `lang.md` 1.3).
+    Actions(GlobalId),
     /// The uses of a binder do not fit the class of its type (`lang.md` 1.1,
     /// 2.10).
     Marks,
@@ -109,13 +122,16 @@ pub enum Why {
     /// A `match` at runtime takes apart an erased value, and rule 5 of
     /// `lang.md` 1.3 does not allow it.
     ErasedMatch,
-    /// The table of erased definitions does not follow the type: it calls
-    /// erased a definition whose type says it runs or that may not end, or it
-    /// says a definition runs whose type says it is erased (a result of class
-    /// `0` or a type, or a `0 function`) and that ends (`lang.md` 1.2, 2.8).
+    /// The table of kinds does not follow the type: it calls erased a
+    /// definition whose type says it runs or that may not end, it says a
+    /// definition runs whose type says it is erased (a result of class `0` or
+    /// a type, or a `0 function`) and that ends, or it and the type disagree
+    /// on whether a function is tracked (`lang.md` 1.2, 2.8).
     Erased,
     /// A class written in the core does not fit the type it stands on: `1 T`
-    /// on a type of class `0` or `1`, `* type` over an owned field, a tuple
+    /// on a type of class `0` or `1`, `tracked T` on a type of class `*` or
+    /// `tracked`, a binder of a `0 function` whose type is used once and
+    /// that does not write its `0`, `* type` over an owned field, a tuple
     /// type written other than `0`, a type given for `c Type` that is not of
     /// class `c` (the body of a lambda included), a `Ptr` into static memory
     /// over a content that is not copyable, or a function type said to run
@@ -205,12 +221,12 @@ impl fmt::Display for Why {
             Why::Positivity { .. } => "a type is mentioned where it is not strictly positive",
             Why::Recursion => "a recursive call or a loop call breaks the rules of recursion",
             Why::Ending(_) => "the table of what may not end is wrong for this definition",
+            Why::Action => "a call that is no term stands where no code is",
+            Why::Actions(_) => "the table of actions is wrong for this definition",
             Why::Marks => "the uses of a binder do not fit the class of its type",
             Why::ErasedUse => "something erased is used at runtime",
             Why::ErasedMatch => "a match at runtime takes apart an erased value",
-            Why::Erased => {
-                "the table of erased definitions does not follow the class of this definition"
-            }
+            Why::Erased => "the table of kinds does not follow the type of this definition",
             Why::Class => "a class written on a type does not fit the type",
             Why::Capture => "a function mentions a runtime variable from outside it",
             Why::Key => "a key is given a term that is not closed",
@@ -263,6 +279,14 @@ pub struct Kernel<'a> {
     /// it stands in. The rules of recursion read it, since an equation of
     /// indices can make a variable a piece (`lang.md` 2.6, 2.8).
     pub refinements: Refinements,
+    /// The tracked functions typing met, each with the global it stands in
+    /// and the context it was typed in. The check of uses counts the body of
+    /// each, wherever it stands (`lang.md` 2.5).
+    pub tracked_functions: Vec<(GlobalId, TermId, typing::Context)>,
+    /// The bindings with nothing written whose value typing found to be a
+    /// call that is no term: each stands in code whatever the class of what
+    /// it gives (rule 6 of `lang.md` 1.3).
+    pub code_bindings: BTreeSet<LetId>,
 }
 
 /// The locals each branch of a `match` defines, as typing found them: by the
@@ -282,6 +306,8 @@ impl<'a> Kernel<'a> {
             global: GlobalId::new(0),
             formulas: BTreeMap::new(),
             refinements: BTreeMap::new(),
+            tracked_functions: Vec::new(),
+            code_bindings: BTreeSet::new(),
         }
     }
 
@@ -309,8 +335,9 @@ impl<'a> Kernel<'a> {
 ///
 /// Each global goes through typing (with its `match`es, holes and joins, and
 /// the type former it is bound to, whose class is checked there), then
-/// positivity and ending, then the uses of every binder by class and the rule of lends,
-/// and stops at its first refusal. Typing runs over every global before the
+/// positivity and ending, its entry in the table of actions, then the uses of
+/// every binder by class and the rule of lends, and stops at its first
+/// refusal. Typing runs over every global before the
 /// rest, since the rules of recursion of a cycle read what typing learned in
 /// the branches of each of its members. The levels of the whole program are
 /// checked once, after every global, since a cycle of levels may pass
@@ -407,8 +434,8 @@ fn check_types(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
     Ok(())
 }
 
-/// Positivity, recursion and ending, then marks, then lends, of one global
-/// that typing accepted. It stops at the first refusal.
+/// Positivity, recursion and ending, the table of actions, then marks, then
+/// lends, of one global that typing accepted. It stops at the first refusal.
 fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();
@@ -424,6 +451,9 @@ fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Res
     if let Some(type_con) = bound_type_con(kernel, id) {
         ending::check_former_ending(kernel, type_con)?;
     }
+    let acted = action::check_action(kernel, cycles, id);
+    kernel.cache.clear();
+    acted?;
     marks::check_marks(kernel, id)?;
     lends::check_lends(kernel, id, cycles.cycle(id))?;
     contents::check_contents(kernel, id, cycles.cycle(id))
@@ -658,6 +688,8 @@ mod tests {
             },
             Why::Recursion,
             Why::Ending(GlobalId::new(0)),
+            Why::Action,
+            Why::Actions(GlobalId::new(0)),
             Why::Marks,
             Why::ErasedUse,
             Why::ErasedMatch,
@@ -700,6 +732,8 @@ mod tests {
                 | Why::Positivity { .. }
                 | Why::Recursion
                 | Why::Ending(_)
+                | Why::Action
+                | Why::Actions(_)
                 | Why::Marks
                 | Why::ErasedUse
                 | Why::ErasedMatch
@@ -725,7 +759,7 @@ mod tests {
                 | Why::Frame => 1,
             };
         }
-        assert_eq!(counted, 38);
+        assert_eq!(counted, 40);
         all
     }
 

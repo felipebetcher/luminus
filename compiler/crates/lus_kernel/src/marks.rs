@@ -1,15 +1,20 @@
 //! The uses of every binder against the class of its type, and the erased
 //! fragment (`lang.md` 1.1 to 1.3, 2.5, 2.10). The uses of each binder are
-//! counted along every path and checked against its class, read off its type
-//! at the instance where it is bound: a `1` binder is used exactly once, a `0`
-//! binder never at runtime, a `*` binder any number of times. What is written
-//! at the head of a binder's type comes first: `0 T` is a ghost, and `1 T` is
-//! used once (`lang.md` 1.2). A class not known counts as `1`.
+//! counted along every path and checked against the class it is held at,
+//! read off its type at the instance where it is bound: a binder held `1` or
+//! `tracked` is used exactly once, a `0` binder never where a use is counted,
+//! a `*` binder any number of times. What is written at the head of a
+//! binder's type comes first: `0 T` only mentions the value, `tracked T` owns
+//! it out of the program, and `1 T` uses it once (`lang.md` 1.2). A class not
+//! known counts as rule 2 of 1.3 says.
 //!
 //! One walk over the body of a global does it. A use of a variable or of a
 //! path of it counts the scale of its position: the product of the classes of
-//! the positions around it, where an erased position is `0` and is not walked
-//! at all. Counts add along a path and are joined across the branches of a
+//! the positions around it, where a position that runs or is tracked counts
+//! 1, and an erased position is `0` and is not walked at all. The body of a
+//! tracked function is counted as the body of one that runs is, with its
+//! binders held as the fields of a value held `tracked` are (2.4), wherever
+//! the function stands. Counts add along a path and are joined across the branches of a
 //! `match`. A variable that holds a record is counted field by field
 //! (`lang.md` 2.10): the use of a path lands on that field, and the use of
 //! the whole lands on every field, times the field's own class.
@@ -22,6 +27,7 @@
 
 use std::collections::BTreeMap;
 
+use lus_core::check::Kind;
 use lus_core::ids::{
     Class, CtorId, FixId, GlobalId, Ix, Lvl, MatchId, Origin, PlaceId, TelescopeId, TermId,
 };
@@ -32,7 +38,7 @@ use crate::class::{self, open_binders};
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
 use crate::matching::{self, Fit};
 use crate::size;
-use crate::typing::{self, Context, Local};
+use crate::typing::{self, Closedness, Context, Local};
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
@@ -70,12 +76,12 @@ impl Count {
     }
 
     /// The count of this use in a position of class `class`: the product of
-    /// `lang.md` 1.1.
+    /// `lang.md` 1.1. A use in a position that is tracked counts as one in a
+    /// position that runs.
     pub fn times(self, class: Class) -> Count {
         match (self, class) {
-            (_, Class::Tracked) => unreachable!("the kernel does not read `tracked`"),
             (Count::Zero, _) | (_, Class::Zero) => Count::Zero,
-            (count, Class::One) => count,
+            (count, Class::One | Class::Tracked) => count,
             (_, Class::Many) => Count::Many,
         }
     }
@@ -98,7 +104,8 @@ impl Count {
 }
 
 /// What the uses of a binder must add up to on a path that returns: none for
-/// a `0` binder, exactly one for a `1` binder, any number for a `*` one. A
+/// a `0` binder, exactly one for a binder held `1` or `tracked`, any number
+/// for a `*` one. A
 /// writer lends its cell back when it ends, so it may be used once or not at
 /// all (`lang.md` 4.6).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -117,33 +124,36 @@ impl Limit {
     /// The limit of a binder of class `class`.
     pub fn of(class: Class) -> Limit {
         match class {
-            Class::Tracked => unreachable!("the kernel does not read `tracked`"),
             Class::Zero => Limit::Zero,
-            Class::One => Limit::One,
+            Class::One | Class::Tracked => Limit::One,
             Class::Many => Limit::Many,
         }
     }
 
-    /// The limit of a field of class `class` of a whole with this limit: the
+    /// The limit of a field held at `class` in a whole with this limit: the
     /// product of `lang.md` 1.1, where a field of a value used at most once
     /// is used at most once as well.
     fn times(self, class: Class) -> Limit {
         match (self, class) {
-            (_, Class::Tracked) => unreachable!("the kernel does not read `tracked`"),
             (Limit::Zero, _) | (_, Class::Zero) => Limit::Zero,
-            (limit, Class::One) => limit,
+            (limit, Class::One | Class::Tracked) => limit,
             (_, Class::Many) => Limit::Many,
         }
     }
 }
 
-/// The product of two classes, which is the class of a field of a value
-/// (`lang.md` 2.4) and the scale of a position inside another.
+/// The scale of a position held at `right` inside a position of the scale
+/// `left` (`lang.md` 1.1). An erased position stays erased. Inside one that
+/// runs once the position is as its binder holds it. Inside a tracked one
+/// nothing is in the program: what a binder of class `*` is given there is
+/// only mentioned, and the rest is tracked (2.4). Inside one counted `*`
+/// every use is counted `*`.
 pub fn times(left: Class, right: Class) -> Class {
     match (left, right) {
-        (Class::Zero, _) | (_, Class::Zero) => Class::Zero,
-        (Class::One, Class::One) => Class::One,
-        _ => Class::Many,
+        (Class::Zero, _) | (_, Class::Zero) | (Class::Tracked, Class::Many) => Class::Zero,
+        (Class::One, right) => right,
+        (Class::Tracked, Class::One | Class::Tracked) => Class::Tracked,
+        (Class::Many, _) => Class::Many,
     }
 }
 
@@ -648,8 +658,14 @@ impl Scope {
     fn push(&self, ty: Value, definition: Option<Value>, bound: Bound) -> Scope {
         let mut list = self.bound.clone();
         list.push(bound);
+        // What is held at `0`, and the name of a local function, are no
+        // runtime variables (`lang.md` 2.15).
+        let closedness = match bound {
+            Bound::Value(Class::Zero) | Bound::Function => Closedness::Closed,
+            Bound::Value(_) | Bound::Loop => Closedness::ByType,
+        };
         Scope {
-            typing: self.typing.push(Local { ty, definition }),
+            typing: self.typing.push_as(Local { ty, definition }, closedness),
             bound: list,
         }
     }
@@ -690,6 +706,18 @@ enum Node {
     Memory { record: Value },
 }
 
+/// What holds the binders an argument list is given to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Holder {
+    /// A function of that kind (`lang.md` 1.2): one that runs holds each
+    /// binder at the class it is declared of, a tracked one as the fields of
+    /// a value held `tracked` are, and an erased one at `0`.
+    Function(Kind),
+    /// A constructor or a tuple, whose value is built held at that class
+    /// (`lang.md` 2.4).
+    Built(Class),
+}
+
 /// How a global is mentioned: called, with its arguments, or as a value.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mention {
@@ -702,6 +730,12 @@ struct Walk<'k, 'a> {
     /// Whether runtime code may call each `0 function` declaration asked
     /// about so far.
     runs: BTreeMap<GlobalId, bool>,
+    /// The kind of the function whose body is being counted: one that runs,
+    /// or a tracked one (`lang.md` 1.2). An erased one is not counted.
+    kind: Kind,
+    /// The tracked functions typing met in the global being checked. Each is
+    /// counted apart, so the walk passes over it where it stands.
+    tracked: Vec<(TermId, Context)>,
 }
 
 impl<'k, 'a> Walk<'k, 'a> {
@@ -709,6 +743,8 @@ impl<'k, 'a> Walk<'k, 'a> {
         Walk {
             kernel,
             runs: BTreeMap::new(),
+            kind: Kind::Runs,
+            tracked: Vec::new(),
         }
     }
 
@@ -724,18 +760,50 @@ impl<'k, 'a> Walk<'k, 'a> {
         class::counting(self.kernel, cx, binder.written, ty)
     }
 
+    /// The class a binder declared of class `declared` is held at in the
+    /// function being counted (`lang.md` 1.2): a tracked function holds its
+    /// binders as the fields of a value held `tracked` are, one declared `*`
+    /// at `0` and one declared `1` or `tracked` at `tracked`.
+    fn holds(&self, declared: Class) -> Class {
+        match self.kind {
+            Kind::Tracked => class::held(Class::Tracked, declared),
+            Kind::Runs | Kind::Erased => declared,
+        }
+    }
+
+    /// The scale the body of the function being counted stands at: one call
+    /// of it, which runs or is tracked.
+    fn body_scale(&self) -> Class {
+        match self.kind {
+            Kind::Tracked => Class::Tracked,
+            Kind::Runs | Kind::Erased => Class::One,
+        }
+    }
+
+    /// The class a value built at the scale `scale` is held at (`lang.md`
+    /// 2.4): its fields are held as the fields of a value of that class are.
+    fn built_at(scale: Class) -> Class {
+        match scale {
+            Class::Tracked => Class::Tracked,
+            Class::Zero => Class::Zero,
+            Class::One | Class::Many => Class::One,
+        }
+    }
+
     // ---- a global ---------------------------------------------------------
 
-    /// A definition runs or is erased by the class of its type (`lang.md`
+    /// A definition is erased, is tracked or runs by its type (`lang.md`
     /// 1.2), and one that may not end runs whatever its type (2.8). The table
-    /// of erased definitions follows that both ways: it may not call erased a
-    /// definition that runs, whose body would not be counted and whose code
-    /// would run, nor say that one whose type is erased and that ends runs.
-    /// Where the type leaves the class open, the table decides, and a
-    /// definition it says runs is counted at runtime, which is the stricter
-    /// check: what passes there passes erased too (1.2). An erased body
-    /// stands in an erased position, where nothing is counted; any other
-    /// runs, and is counted at `*`. A declaration has no body to count.
+    /// of kinds follows that: it may not call erased a definition that runs,
+    /// whose body would not be counted and whose code would run, nor say that
+    /// one whose type is erased and that ends runs, and it says a function is
+    /// tracked exactly when it is written `tracked function`. Where the type
+    /// leaves the class open, the table decides, and a definition it says
+    /// runs is counted at runtime, which is the stricter check: what passes
+    /// there passes erased too (1.2). An erased body stands in an erased
+    /// position, where nothing is counted; one that runs is counted at `*`;
+    /// and a tracked one counts its tokens, and ends. A declaration has no
+    /// body to count.
     fn global(&mut self, id: GlobalId) -> Result<(), Refusal> {
         let signature = self.kernel.signature;
         let info = self.kernel.info;
@@ -751,23 +819,80 @@ impl<'k, 'a> Walk<'k, 'a> {
         // A definition written `0 T` is a ghost constant: erased whatever the
         // class of `T` (`lang.md` 1.2).
         let by_type = if signature.is_ghost(id) {
-            Some(true)
+            Some(Kind::Erased)
         } else {
-            class::erased_by_type(self.kernel, &ty)?
+            class::kind_by_type(self.kernel, &ty)?
         };
-        if info.erased.get(id.index() as usize) != Some(&lus_core::check::Kind::Erased) {
-            // A definition whose type says it is erased, and that ends, is
-            // erased: a table that says it runs would give code to a value
-            // that has none.
-            if by_type == Some(true) && !may_not_end {
-                return Err(self.refuse(place, Why::Erased));
+        self.tracked = self
+            .kernel
+            .tracked_functions
+            .iter()
+            .filter(|(global, _, _)| *global == id)
+            .map(|(_, term, cx)| (*term, cx.clone()))
+            .collect();
+        let table = info.erased.get(id.index() as usize).copied();
+        match table.unwrap_or_default() {
+            Kind::Erased => {
+                if may_not_end || matches!(by_type, Some(Kind::Runs | Kind::Tracked)) {
+                    return Err(self.refuse(place, Why::Erased));
+                }
             }
-            return self.count(&Scope::default(), body, Class::Many).map(|_| ());
+            Kind::Tracked => {
+                // A tracked function ends, and only what is written
+                // `tracked function` is one.
+                if may_not_end || by_type != Some(Kind::Tracked) {
+                    return Err(self.refuse(place, Why::Erased));
+                }
+                // Its body is counted with the tracked functions typing
+                // met. A body that is no function written there stands in a
+                // tracked position.
+                if !self.tracked.iter().any(|(term, _)| *term == body) {
+                    self.kind = Kind::Tracked;
+                    let counted = self.count(&Scope::default(), body, Class::Tracked);
+                    self.kind = Kind::Runs;
+                    counted?;
+                }
+            }
+            Kind::Runs => {
+                // A definition whose type says it is erased, and that ends,
+                // is erased: a table that says it runs would give code to a
+                // value that has none. So would one for a tracked function.
+                let erased = by_type == Some(Kind::Erased) && !may_not_end;
+                if erased || by_type == Some(Kind::Tracked) {
+                    return Err(self.refuse(place, Why::Erased));
+                }
+                self.count(&Scope::default(), body, Class::Many)?;
+            }
         }
-        if may_not_end || by_type == Some(false) {
-            return Err(self.refuse(place, Why::Erased));
+        for (term, cx) in self.tracked.clone() {
+            self.count_tracked(term, &cx)?;
         }
         Ok(())
+    }
+
+    /// Counts the body of a tracked function typing met, typed in `cx`
+    /// (`lang.md` 2.5). What it mentions from outside is erased there: a use
+    /// of a variable of the scope around it that is counted is refused, as a
+    /// capture is.
+    fn count_tracked(&mut self, term: TermId, cx: &Context) -> Result<(), Refusal> {
+        let store = self.kernel.store;
+        let at = self.origin(term);
+        let scope = Scope {
+            typing: cx.clone(),
+            bound: vec![Bound::Value(Class::Many); cx.depth().0 as usize],
+        };
+        let (telescope, fix, body) = match store.term(term) {
+            Some(Term::Lam(telescope, body)) => (telescope, None, body),
+            Some(Term::Fix(id)) => match store.fix_data(id) {
+                Some(data) => (data.telescope, Some(id), data.body),
+                None => return Err(self.refuse(at, Why::Malformed)),
+            },
+            _ => return Err(self.refuse(at, Why::Malformed)),
+        };
+        let outer = std::mem::replace(&mut self.kind, Kind::Tracked);
+        let counted = self.count_function(&scope, telescope, fix, body, Class::Tracked, at);
+        self.kind = outer;
+        counted.map(|_| ())
     }
 
     /// A mention of a global in a runtime position. A definition the table
@@ -797,7 +922,12 @@ impl<'k, 'a> Walk<'k, 'a> {
         if class::erased_by_type(self.kernel, &ty)? != Some(true) {
             return Ok(());
         }
-        if how == Mention::Value || !self.declared_runs(id, &ty, at)? {
+        // An erased function is mentioned in erased positions only
+        // (`lang.md` 1.2). While the signature says that only tokens act, a
+        // `0 function` declaration still moves what it takes, and code that
+        // runs calls one that handles nothing with a size.
+        let moves = !self.kernel.signature.resources_act();
+        if how == Mention::Value || !moves || !self.declared_runs(id, &ty, at)? {
             return Err(self.refuse(at, Why::ErasedUse));
         }
         Ok(())
@@ -888,6 +1018,21 @@ impl<'k, 'a> Walk<'k, 'a> {
         let Some(node) = store.term(term) else {
             return Err(self.refuse(at, Why::Malformed));
         };
+        // A tracked function is counted apart, in a scope where everything
+        // around it is erased (`lang.md` 2.5).
+        if self.tracked.iter().any(|(tracked, _)| *tracked == term) {
+            return Ok(Flow::empty());
+        }
+        // A tracked function emits no code, so no cell is lent, read or
+        // written where it counts a use, and no array is made (`lang.md`
+        // 2.5).
+        let runs = matches!(
+            node,
+            Term::Lend(..) | Term::Read(_) | Term::Write(..) | Term::List(..) | Term::Repeat(..)
+        );
+        if runs && self.kind == Kind::Tracked {
+            return Err(self.refuse(at, Why::Action));
+        }
         match node {
             // A type, a place and the content of a cell are erased
             // (`lang.md` 1.3, 2.10).
@@ -929,7 +1074,8 @@ impl<'k, 'a> Walk<'k, 'a> {
             Term::Repeat(elem, item, _) => {
                 if scale != Class::Zero {
                     let ty = eval(self.kernel, scope.typing.env(), elem)?;
-                    if class::class_of(self.kernel, &scope.typing, &ty)?.counted() == Class::One {
+                    let class = class::class_of(self.kernel, &scope.typing, &ty)?.counted();
+                    if matches!(class, Class::One | Class::Tracked) {
                         return Err(self.refuse(at, Why::Marks));
                     }
                 }
@@ -976,24 +1122,39 @@ impl<'k, 'a> Walk<'k, 'a> {
                     return Err(self.refuse(at, Why::Malformed));
                 };
                 let ty = eval(self.kernel, scope.typing.env(), data.ty)?;
-                let class = class::counting(self.kernel, &scope.typing, data.written, &ty)?;
+                let declared = class::counting(self.kernel, &scope.typing, data.written, &ty)?;
+                // Where nothing is in the program, in a tracked position and
+                // in a tracked function, a binding declared `*` is held at
+                // `0` (`lang.md` 1.2, 2.4).
+                let tracked = scale == Class::Tracked || self.kind == Kind::Tracked;
+                let class = match tracked {
+                    true => class::held(Class::Tracked, declared),
+                    false => declared,
+                };
                 // A binding written `0` whose value may not end, or writes a
-                // cell, runs, and an owned value it returns has no binder to
-                // go to: it is dropped (`lang.md` 2.5, 2.7).
+                // cell, runs, and a value used once that it returns has no
+                // binder to go to: it is dropped (`lang.md` 2.5, 2.7).
                 if class == Class::Zero
                     && (typing::may_not_end(self.kernel, data.value)
                         || typing::writes(self.kernel, &scope.typing, data.value)?)
-                    && class::class_of(self.kernel, &scope.typing, &ty)?.counted() == Class::One
+                    && matches!(
+                        class::class_of(self.kernel, &scope.typing, &ty)?.counted(),
+                        Class::One | Class::Tracked
+                    )
                 {
                     return Err(self.refuse(at, Why::Marks));
                 }
                 // The value runs once and is counted once, unless it flows
                 // into the binder as it is (`lang.md` 2.7); one that may not
                 // end runs where it is written, whatever the class of the
-                // binding (2.8).
-                let runs = typing::binding_scale(
+                // binding (2.8), and so does a call that is no term (rule 6
+                // of 1.3).
+                let in_code = self.kernel.code_bindings.contains(&id);
+                let runs = typing::binding_scale_in(
                     self.kernel,
                     &scope.typing,
+                    tracked,
+                    Some(in_code),
                     data.written,
                     &ty,
                     data.value,
@@ -1015,7 +1176,10 @@ impl<'k, 'a> Walk<'k, 'a> {
                     return Err(self.refuse(at, Why::Malformed));
                 };
                 let fields = store.terms(fields);
-                let classes = self.telescope_classes(scope, telescope, fields, at)?;
+                // Each field is counted at the class it is held at where the
+                // tuple is built (`lang.md` 2.4).
+                let built = Holder::Built(Self::built_at(scale));
+                let classes = self.telescope_classes(scope, telescope, fields, built, at)?;
                 let mut flow = Flow::empty();
                 for (&field, &class) in fields.iter().zip(&classes) {
                     flow = flow.then(self.count(scope, field, times(scale, class))?);
@@ -1043,13 +1207,15 @@ impl<'k, 'a> Walk<'k, 'a> {
     }
 
     /// The classes of the binders of a telescope at the values given for
-    /// them, each binder's type with the values before it: the class of each
-    /// argument at this instance (`lang.md` 1.3, rule 2).
+    /// them, each binder's type with the values before it: the class each
+    /// argument is held at, at this instance (`lang.md` 1.3, rule 2), by
+    /// what holds the binders.
     fn telescope_classes(
         &mut self,
         scope: &Scope,
         telescope: &Telescope,
         args: &[TermId],
+        holder: Holder,
         at: Origin,
     ) -> Result<Vec<Class>, Refusal> {
         let list = binders(self.kernel, telescope, at)?;
@@ -1064,10 +1230,29 @@ impl<'k, 'a> Walk<'k, 'a> {
             // callee uses the key at runtime, so its argument counts at the
             // class of its type: a value form, or a `const` whose term counts
             // `0` (`lang.md` 2.15).
-            classes.push(self.counting(&scope.typing, binder, &ty)?);
+            classes.push(self.held_by(&scope.typing, holder, binder, &ty)?);
             values.push(eval(self.kernel, scope.typing.env(), arg)?);
         }
         Ok(classes)
+    }
+
+    /// The class a binder of type `ty` is held at by what holds it
+    /// (`lang.md` 1.2, 2.4).
+    fn held_by(
+        &mut self,
+        cx: &Context,
+        holder: Holder,
+        binder: &Binder,
+        ty: &Value,
+    ) -> Result<Class, Refusal> {
+        match holder {
+            Holder::Function(Kind::Runs) => self.counting(cx, binder, ty),
+            Holder::Function(Kind::Tracked) => {
+                Ok(class::held(Class::Tracked, self.counting(cx, binder, ty)?))
+            }
+            Holder::Function(Kind::Erased) => Ok(Class::Zero),
+            Holder::Built(whole) => class::field_held(self.kernel, cx, whole, binder.written, ty),
+        }
     }
 
     /// A call: the head at the scale, and each argument at the scale times
@@ -1091,10 +1276,10 @@ impl<'k, 'a> Walk<'k, 'a> {
                 return self.count_loop(scope, id, &args, scale, fix_at);
             }
             Some(Term::TypeCon(_) | Term::Decided(_)) => return Ok(Flow::empty()),
-            Some(Term::Ctor(ctor)) => self.ctor_classes(scope, ctor, &args, at)?,
+            Some(Term::Ctor(ctor)) => self.ctor_classes(scope, ctor, &args, scale, at)?,
             _ => {
-                let telescope = self.head_telescope(scope, fun, at)?;
-                self.telescope_classes(scope, &telescope, &args, at)?
+                let (telescope, kind) = self.head_function(scope, fun, at)?;
+                self.telescope_classes(scope, &telescope, &args, Holder::Function(kind), at)?
             }
         };
         if classes.len() != args.len() {
@@ -1116,12 +1301,14 @@ impl<'k, 'a> Walk<'k, 'a> {
 
     /// The classes a constructor takes its arguments at: its type's
     /// parameters erased, then its fields, each at its type under the
-    /// parameters and the fields before it (`lang.md` 2.4).
+    /// parameters and the fields before it, at the class it is held at where
+    /// the value is built (`lang.md` 2.4).
     fn ctor_classes(
         &mut self,
         scope: &Scope,
         ctor: CtorId,
         args: &[TermId],
+        scale: Class,
         at: Origin,
     ) -> Result<Vec<Class>, Refusal> {
         let store = self.kernel.store;
@@ -1145,42 +1332,59 @@ impl<'k, 'a> Walk<'k, 'a> {
         }
         for (binder, &arg) in fields.iter().zip(args.iter().skip(params)) {
             let ty = eval(self.kernel, &Env::new().extend(&values), binder.ty)?;
-            classes.push(self.counting(&scope.typing, binder, &ty)?);
+            let built = Holder::Built(Self::built_at(scale));
+            classes.push(self.held_by(&scope.typing, built, binder, &ty)?);
             values.push(eval(self.kernel, scope.typing.env(), arg)?);
         }
         Ok(classes)
     }
 
-    /// The binders a head takes its arguments with, read off its function
-    /// type, or off the telescope of a lambda or a local function written
-    /// there.
-    fn head_telescope(
+    /// The binders a head takes its arguments with, and the kind it holds
+    /// them as, read off its function type, or off the telescope of a lambda
+    /// or a local function written there, which runs where it is called.
+    /// While the signature says that only tokens act, a `0 function` still
+    /// takes each argument at the class of its binder, as one that runs
+    /// does.
+    fn head_function(
         &mut self,
         scope: &Scope,
         fun: TermId,
         at: Origin,
-    ) -> Result<Telescope, Refusal> {
+    ) -> Result<(Telescope, Kind), Refusal> {
         let store = self.kernel.store;
         let env = scope.typing.env().clone();
         match store.term(fun) {
-            Some(Term::Lam(telescope, _)) => return Ok(Telescope::of_term(env, telescope)),
+            Some(Term::Lam(telescope, _)) => {
+                return Ok((Telescope::of_term(env, telescope), Kind::Runs));
+            }
             Some(Term::Fix(id)) => {
                 if let Some(data) = store.fix_data(id) {
-                    return Ok(Telescope::of_term(env, data.telescope));
+                    return Ok((Telescope::of_term(env, data.telescope), Kind::Runs));
                 }
             }
             _ => {}
         }
         let ty = self.type_of(scope, fun)?;
         let ty = whnf(self.kernel, &ty)?;
+        // A tracked function is written so. Whether any other is erased is
+        // read off its whole type, and only once an erased function holds
+        // every binder at `0`.
+        let kind = match ty.kind() {
+            ValueKind::Pi(_, _, PiClass::Tracked) => Kind::Tracked,
+            _ if self.kernel.signature.resources_act() => {
+                class::kind_of_function(self.kernel, &scope.typing, &ty)?.unwrap_or(Kind::Runs)
+            }
+            _ => Kind::Runs,
+        };
         match ty.kind() {
-            ValueKind::Pi(telescope, _, _) => Ok(telescope.clone()),
+            ValueKind::Pi(telescope, _, _) => Ok((telescope.clone(), kind)),
             _ => Err(self.refuse(at, Why::Malformed)),
         }
     }
 
     /// Goes under the binders of a telescope of the walk's own scope, each a
-    /// local of the class of its type there.
+    /// local held at the class of its type there, as the function being
+    /// counted holds it.
     fn open_state(
         &mut self,
         scope: &Scope,
@@ -1194,9 +1398,16 @@ impl<'k, 'a> Walk<'k, 'a> {
         let mut classes = Vec::with_capacity(list.len());
         for binder in list {
             let ty = eval(self.kernel, inner.typing.env(), binder.ty)?;
-            let class = self.counting(&inner.typing, binder, &ty)?;
+            let declared = self.counting(&inner.typing, binder, &ty)?;
+            let class = self.holds(declared);
             classes.push(class);
             inner = inner.push(ty, None, Bound::Value(class));
+            // A key is no runtime variable, whatever its class (`lang.md`
+            // 2.15).
+            if binder.key {
+                let lvl = Lvl(inner.depth().0.saturating_sub(1));
+                inner.typing = inner.typing.with_closedness(lvl, Closedness::Key);
+            }
         }
         Ok((inner, classes))
     }
@@ -1228,7 +1439,7 @@ impl<'k, 'a> Walk<'k, 'a> {
             }
             None => None,
         };
-        let mut flow = self.count(&inner, body, Class::One)?;
+        let mut flow = self.count(&inner, body, self.body_scale())?;
         let mut recursive = false;
         if let Some(lvl) = itself {
             let (returns, never) = flow.take(lvl);
@@ -1284,12 +1495,13 @@ impl<'k, 'a> Walk<'k, 'a> {
         let ty = self.fix_type(scope, id, at)?;
         let itself = inner.depth();
         inner = inner.push(ty, None, Bound::Loop);
-        let mut flow = self.count(&inner, data.body, Class::One)?;
+        let mut flow = self.count(&inner, data.body, self.body_scale())?;
         flow.take(itself);
         self.check_binders(&mut flow, &inner, base, &classes, at)?;
         let mut out = flow.captured().times(Class::Many).times(scale);
         let state = Telescope::of_term(scope.typing.env().clone(), data.telescope);
-        let first_classes = self.telescope_classes(scope, &state, firsts, at)?;
+        let holder = Holder::Function(self.kind);
+        let first_classes = self.telescope_classes(scope, &state, firsts, holder, at)?;
         for (&first, &class) in firsts.iter().zip(&first_classes) {
             out = out.then(self.count(scope, first, times(scale, class))?);
         }
@@ -1314,11 +1526,13 @@ impl<'k, 'a> Walk<'k, 'a> {
     }
 
     /// A `match`. Taking the scrutinee apart is one use of it, in each
-    /// branch, and each field comes into scope at the scrutinee's class times
-    /// the class of the field's type at this instance (`lang.md` 2.4, 2.6). A
-    /// catch-all takes nothing apart. At runtime an erased scrutinee may be
-    /// matched only under rule 5 of `lang.md` 1.3, and then the match looks at
-    /// nothing and uses nothing.
+    /// branch, and each field comes into scope at the class it is held at in
+    /// a value held as the scrutinee is, by the class of its type at this
+    /// instance (`lang.md` 2.4, 2.6). A catch-all takes nothing apart. In a
+    /// function that runs, a scrutinee that is not in the program, erased or
+    /// held `tracked`, may be matched only under rule 5 of `lang.md` 1.3: an
+    /// erased one is then looked at with no use, and one held `tracked` is
+    /// used once. A tracked function admits any `match`.
     fn count_match(
         &mut self,
         scope: &Scope,
@@ -1348,6 +1562,19 @@ impl<'k, 'a> Walk<'k, 'a> {
         };
         let ty = self.type_of(scope, data.scrutinee)?;
         let ty = whnf(self.kernel, &ty)?;
+        // A token made on the spot is held `tracked`, and so is what is made
+        // where nothing is in the program.
+        let whole = match root {
+            Root::Other => {
+                let class = class::class_of(self.kernel, &scope.typing, &ty)?.counted();
+                if class == Class::Tracked || scale == Class::Tracked {
+                    Class::Tracked
+                } else {
+                    whole
+                }
+            }
+            _ => whole,
+        };
         let branches = store.branches(data.branches).to_vec();
 
         // The fields of each constructor that fits, opened at this instance.
@@ -1387,15 +1614,17 @@ impl<'k, 'a> Walk<'k, 'a> {
             _ => false,
         };
 
-        // Rule 5 of `lang.md` 1.3: an erased value is looked at only when
-        // there is nothing to look at, and a value of a type with no size has
-        // no tag to tell two constructors apart.
-        if whole == Class::Zero {
-            let allowed = subsingleton || (fitting.len() <= 1 && self.no_size_in(scope, &ty)?);
-            if !allowed {
-                return Err(self.refuse(at, Why::ErasedMatch));
-            }
-        } else if fitting.len() > 1 && self.no_size_in(scope, &ty)? {
+        // Rule 5 of `lang.md` 1.3: a value that is not in the program is
+        // looked at only when there is nothing to look at, and a value of a
+        // type with no size has no tag to tell two constructors apart. A
+        // tracked function runs nothing, and admits any `match`.
+        let allowed = match whole {
+            _ if self.kind == Kind::Tracked => true,
+            Class::Zero => subsingleton || (fitting.len() <= 1 && self.no_size_in(scope, &ty)?),
+            Class::Tracked => fitting.len() <= 1,
+            Class::One | Class::Many => fitting.len() <= 1 || !self.no_size_in(scope, &ty)?,
+        };
+        if !allowed {
             return Err(self.refuse(at, Why::ErasedMatch));
         }
         // Taking a value apart consumes it (`lang.md` 2.6), even when no field
@@ -1429,8 +1658,8 @@ impl<'k, 'a> Walk<'k, 'a> {
     }
 
     /// The fields of a constructor or a tuple, opened after the scope as a
-    /// branch binds them: each at the class of the whole times the class of
-    /// its type at this instance (`lang.md` 2.4).
+    /// branch binds them: each at the class it is held at in a value held at
+    /// `whole`, by the class of its type at this instance (`lang.md` 2.4).
     fn open_fields(
         &mut self,
         scope: &Scope,
@@ -1443,7 +1672,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         let mut classes = Vec::with_capacity(list.len());
         for binder in &list {
             let ty = binder_type(self.kernel, telescope, binder, &vars)?;
-            let class = times(whole, self.counting(&inner.typing, binder, &ty)?);
+            let class = class::field_held(self.kernel, &inner.typing, whole, binder.written, &ty)?;
             classes.push(class);
             vars.push(Value::var(inner.depth()));
             inner = inner.push(ty, None, Bound::Value(class));
@@ -1670,8 +1899,8 @@ impl<'k, 'a> Walk<'k, 'a> {
         Ok(counts)
     }
 
-    /// The class of the path `lvl.path`: the variable's times each field's on
-    /// the way (`lang.md` 2.4).
+    /// The class the path `lvl.path` is held at: each field as it is held in
+    /// a value held as the one before it is (`lang.md` 2.4).
     fn path_class(
         &mut self,
         scope: &Scope,
@@ -1686,14 +1915,15 @@ impl<'k, 'a> Walk<'k, 'a> {
         let shapes = self.shapes(scope, lvl, path, at)?;
         for (field, shape) in path.iter().zip(&shapes) {
             match shape.iter().find(|(number, _)| number == field) {
-                Some(&(_, field_class)) => class = times(class, field_class),
+                Some(&(_, held)) => class = held,
                 None => return Err(self.refuse(at, Why::Malformed)),
             }
         }
         Ok(class)
     }
 
-    /// The fields at each step of the path `lvl.path`, the root's first.
+    /// The fields at each step of the path `lvl.path`, the root's first, each
+    /// with the class it is held at.
     fn shapes(
         &mut self,
         scope: &Scope,
@@ -1708,12 +1938,16 @@ impl<'k, 'a> Walk<'k, 'a> {
             return Err(self.refuse(at, Why::Malformed));
         };
         let ty = local.ty.clone();
+        let mut whole = scope.bound(lvl).map_or(Class::One, Bound::class);
         let mut node = self.node(&ty, value)?;
         let mut shapes = Vec::with_capacity(path.len());
         for (step, &field) in path.iter().enumerate() {
-            let Some(shape) = self.shape(scope, &node, at)? else {
+            let Some(shape) = self.shape(scope, &node, whole, at)? else {
                 return Err(self.refuse(at, Why::Malformed));
             };
+            if let Some(&(_, held)) = shape.iter().find(|(number, _)| *number == field) {
+                whole = held;
+            }
             shapes.push(shape);
             if step + 1 < path.len() {
                 node = self.child(&node, field, at)?;
@@ -1766,12 +2000,19 @@ impl<'k, 'a> Walk<'k, 'a> {
         }
     }
 
-    /// The fields a path can reach from `node`, with their classes. Of a value
-    /// those are its fields, each at the class of its type under the fields
-    /// before it. In memory they are the fields with a cell: not erased, of a
-    /// type that mentions no earlier field and has a size (`lang.md` 2.10,
-    /// 3.3). `None` when the node is no record.
-    fn shape(&mut self, scope: &Scope, node: &Node, at: Origin) -> Result<Option<Shape>, Refusal> {
+    /// The fields a path can reach from `node`, which is held at `whole`,
+    /// each with the class it is held at. Of a value those are its fields,
+    /// each by the class of its type under the fields before it (`lang.md`
+    /// 2.4). In memory they are the fields with a cell: not erased, of a type
+    /// that mentions no earlier field and has a size (`lang.md` 2.10, 3.3).
+    /// `None` when the node is no record.
+    fn shape(
+        &mut self,
+        scope: &Scope,
+        node: &Node,
+        whole: Class,
+        at: Origin,
+    ) -> Result<Option<Shape>, Refusal> {
         match node {
             Node::Value { ty, value } => {
                 let Some((fields, env)) = self.fields_of(ty, at)? else {
@@ -1781,7 +2022,20 @@ impl<'k, 'a> Walk<'k, 'a> {
                 let mut earlier = Vec::with_capacity(fields.len());
                 for (binder, number) in fields.iter().zip(0u32..) {
                     let field_ty = eval(self.kernel, &env.extend(&earlier), binder.ty)?;
-                    shape.push((number, self.counting(&scope.typing, binder, &field_ty)?));
+                    // A value in the program holds each field at the class of
+                    // its type, whatever the class of the variable itself.
+                    let whole = match whole {
+                        Class::Many => Class::One,
+                        whole => whole,
+                    };
+                    let held = class::field_held(
+                        self.kernel,
+                        &scope.typing,
+                        whole,
+                        binder.written,
+                        &field_ty,
+                    )?;
+                    shape.push((number, held));
                     earlier.push(eval::project(self.kernel, value, number, at)?);
                 }
                 Ok(Some(shape))
@@ -2091,7 +2345,7 @@ mod tests {
     use super::*;
 
     const ALL: [Count; 3] = [Count::Zero, Count::One, Count::Many];
-    const CLASSES: [Class; 3] = [Class::Zero, Class::One, Class::Many];
+    const CLASSES: [Class; 4] = [Class::Zero, Class::One, Class::Many, Class::Tracked];
 
     #[test]
     fn counts_add_as_the_table_of_multiplicities_says() {
@@ -2109,7 +2363,12 @@ mod tests {
     fn counts_multiply_as_the_table_of_multiplicities_says() {
         use Count::{Many, One, Zero};
         // Row by row, the `x` table of `lang.md` 1.1, the count on the left.
-        let table = [[Zero, Zero, Zero], [Zero, One, Many], [Zero, Many, Many]];
+        // A position that is tracked counts as one that runs.
+        let table = [
+            [Zero, Zero, Zero, Zero],
+            [Zero, One, Many, One],
+            [Zero, Many, Many, Many],
+        ];
         for (count, row) in ALL.iter().zip(table) {
             for (class, product) in CLASSES.iter().zip(row) {
                 assert_eq!(count.times(*class), product, "{count:?} x {class:?}");
@@ -2121,9 +2380,12 @@ mod tests {
     fn a_count_fits_a_class_as_the_rules_say() {
         assert!(Count::Zero.fits(Limit::of(Class::Zero)));
         assert!(!Count::One.fits(Limit::of(Class::Zero)));
-        assert!(Count::One.fits(Limit::of(Class::One)));
-        assert!(!Count::Zero.fits(Limit::of(Class::One)));
-        assert!(!Count::Many.fits(Limit::of(Class::One)));
+        // A variable held `1` or `tracked` reaches exactly 1.
+        for class in [Class::One, Class::Tracked] {
+            assert!(Count::One.fits(Limit::of(class)));
+            assert!(!Count::Zero.fits(Limit::of(class)));
+            assert!(!Count::Many.fits(Limit::of(class)));
+        }
         for count in ALL {
             assert!(count.fits(Limit::of(Class::Many)));
         }
@@ -2142,6 +2404,7 @@ mod tests {
         assert_eq!(misfit(&twice, Limit::AtMostOne, true), Some(Origin(6)));
         // A field of a writer is written at most once too.
         assert_eq!(Limit::AtMostOne.times(Class::One), Limit::AtMostOne);
+        assert_eq!(Limit::AtMostOne.times(Class::Tracked), Limit::AtMostOne);
         assert_eq!(Limit::AtMostOne.times(Class::Many), Limit::Many);
         assert_eq!(Limit::AtMostOne.times(Class::Zero), Limit::Zero);
     }
@@ -2151,6 +2414,24 @@ mod tests {
         assert_eq!(times(Class::One, Class::Many), Class::Many);
         assert_eq!(times(Class::Many, Class::Zero), Class::Zero);
         assert_eq!(times(Class::One, Class::One), Class::One);
+    }
+
+    /// The scale of a position inside another, the outer one on the left and
+    /// the class the binder is held at across: `0`, `1`, `*`, `tracked`.
+    #[test]
+    fn a_position_inside_a_tracked_one_is_tracked_or_erased() {
+        use Class::{Many, One, Tracked, Zero};
+        let table = [
+            (Zero, [Zero, Zero, Zero, Zero]),
+            (One, [Zero, One, Many, Tracked]),
+            (Many, [Zero, Many, Many, Many]),
+            (Tracked, [Zero, Tracked, Zero, Tracked]),
+        ];
+        for (outer, row) in table {
+            for (held, scale) in [Zero, One, Many, Tracked].into_iter().zip(row) {
+                assert_eq!(times(outer, held), scale, "{outer:?} x {held:?}");
+            }
+        }
     }
 
     #[test]

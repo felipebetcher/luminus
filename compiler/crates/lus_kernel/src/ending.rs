@@ -496,25 +496,33 @@ fn declaration_rules<'a>(kernel: &'a Kernel<'a>, top: TermId) -> Rules<'a> {
 }
 
 /// A mention of the global `id` where typing stands, at `at`. In an erased
-/// position it must not be a definition that may not end (`lang.md` 2.8):
-/// such a definition is never erased, so it cannot stand for a proof. A
+/// position, and in a tracked function, it must not be a definition that may
+/// not end (`lang.md` 2.8): such a definition is never erased, so it cannot
+/// stand for a proof, and a tracked function ends. A
 /// binding of one is never `0` for the same reason, and its value is typed at
 /// the binding's mark, so it is caught here too.
 pub fn mention_in(kernel: &Kernel, cx: &Context, id: GlobalId, at: Origin) -> Result<(), Refusal> {
-    if cx.position() == Position::Erased && entry(&kernel.info.may_not_end, id) {
+    if must_end(cx) && entry(&kernel.info.may_not_end, id) {
         return Err(kernel.refuse(at, Why::Ending(id)));
     }
     Ok(())
 }
 
 /// A local function or loop where typing stands, at `at`: an `unbounded`
-/// loop, which is opaque, is an error in an erased position (`lang.md` 2.8).
+/// loop, which is opaque, is an error in an erased position and in a tracked
+/// function (`lang.md` 2.8).
 /// It names the entry of the global being checked, which the loop makes true.
 pub fn loop_in(kernel: &Kernel, cx: &Context, unfold: Unfold, at: Origin) -> Result<(), Refusal> {
-    if cx.position() == Position::Erased && unfold == Unfold::Opaque {
+    if must_end(cx) && unfold == Unfold::Opaque {
         return Err(kernel.refuse(at, Why::Ending(kernel.global)));
     }
     Ok(())
+}
+
+/// True where what stands has to end: in an erased position, and in the body
+/// of a tracked function (`lang.md` 2.8).
+fn must_end(cx: &Context) -> bool {
+    cx.position() == Position::Erased || cx.in_tracked_function()
 }
 
 /// The entry of `id` in a table by global, false past its end.
@@ -540,9 +548,15 @@ fn check_entry(
     };
     let info = kernel.info;
     let given = entry(&info.may_not_end, id);
-    if given && info.erased.get(id.index() as usize) == Some(&lus_core::check::Kind::Erased) {
+    let kind = info.erased.get(id.index() as usize).copied();
+    let ends = matches!(
+        kind,
+        Some(lus_core::check::Kind::Erased | lus_core::check::Kind::Tracked)
+    );
+    if given && ends {
         // An erased definition never runs, so nothing of it may be a loop
-        // that runs (`lang.md` 2.8: never erased).
+        // that runs (`lang.md` 2.8: never erased), and a tracked function
+        // ends.
         return Err(refuse(facts.origin));
     }
     let cycle = cycles.cycle(id);
