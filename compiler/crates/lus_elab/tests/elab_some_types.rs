@@ -411,6 +411,28 @@ fn the_address_of_a_local_is_a_ref_of_its_some_type() {
     );
 }
 
+/// A local with an address read by its name is the value its cell holds
+/// (`lang.md` 2.10): the cell of `shelf` holds a value of `Shelf(T = u64)`,
+/// and the read gives the `Shelf` of it, at the `items` the cell has then.
+/// Given where the some-type is asked, it is packed again.
+#[test]
+fn a_local_read_by_its_name_is_the_value_its_cell_holds() {
+    let out = accepted(
+        "a_local_read_by_its_name_is_the_value_its_cell_holds",
+        "pub extern peek: function (\n\
+         \x20   vector: Ref(Shelf(T = u64)),\n\
+         \x20   held: 0 Shelf(T = u64),\n\
+         \x20   part: Part,\n\
+         \x20   read: Access(vector, held, part),\n\
+         ) -> (count: u64, read);\n\
+         pub demo = function (items: List(u64), shelf: Shelf(items)) -> Shelf(T = u64) {\n\
+         \x20   (count = seen) = peek(vector = shelf.ref);\n\
+         \x20   shelf\n\
+         };\n",
+    );
+    assert!(out.dump.contains("= shelf.got.self;"), "{}", out.dump);
+}
+
 /// A bare former where a type is expected is the type of some value of it:
 /// `Stack` is a `Stack` of any `items`. With no parameter to leave out it
 /// is the type itself: `Pool` is `Pool(heap)`.
