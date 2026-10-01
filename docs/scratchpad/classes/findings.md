@@ -8,10 +8,6 @@ wrong, where, and who found it. It goes when it is fixed.
 
 Everything found before the second pass is fixed. Found by it:
 
-- **Section 8, LUS9006.** Its title, "a goal or a request split more than
-  eight times", does not cover eight builds nested. The title becomes "a
-  goal or a request taken apart or built more than eight times", in the
-  commit that builds the search, with its constant.
 - **Section 8, LUS4007.** Its row says to take `vector` apart, against
   2.10. It is retired with the nine others when the code that raises them
   goes.
@@ -54,6 +50,33 @@ Everything found before the second pass is fixed. Found by it:
   too; the grouping error for `(name)` is the elaborator's, under LUS0001.
 - **`rationale.md`** has no entry for D63, D76, for what follows `->`, and
   for forgetting an array: no reason was given.
+
+Found by the writer of the search:
+
+- **4.6, an unknown and an open argument.** "A request that mentions an
+  unknown waits for the end of its statement" and "the arguments that the
+  request leaves open are found by unification with the candidate" name
+  the same thing twice: nothing tells the two apart. The search reads an
+  unknown of a binder that the same call leaves out as open, and any other
+  unknown as one the statement fixes.
+- **4.6 against section 8, a build outside its module.** "Building" says a
+  request is built where the constructor is visible, and is LUS4018 where
+  its type does not allow a build. The row of LUS4022 says a build outside
+  the module is LUS4022. The search follows the row.
+- **4.6, the fields of a record.** "The `tracked` fields of a local that
+  holds a record" states no condition, and "opening" asks a visible
+  constructor of a `tracked` value. A path reaches a field only where the
+  constructor is visible (2.10), so the search asks it of both; a tuple is
+  always open.
+- **2.7, 4.6, a call bound in front.** The end of its statement is not
+  said. The search takes the binding in front as a statement of its own:
+  its requests are asked for the last time right after it.
+- **4.6, a fact that the search reads.** Two facts of one type in scope
+  both answer. The search takes the first: a fact is copied and both say
+  the same. `lang.md` does not say so.
+- **4.6, which token is opened.** A token is opened when a field of its
+  one constructor has the type former that is asked, read off the
+  declaration; the arguments are compared after it is open.
 
 ## `docs/scratchpad/classes/lib/`, taken by the next agent that writes it
 
@@ -105,6 +128,26 @@ Everything found before the second pass is fixed. Found by it:
   accepted.
 - **`strict.rs` knows no action.** **Quoting a value bound to a call that
   is no term** writes a new binding.
+- **A field that a pattern binds** is told to evaluation as a variable of
+  the program by its declared class alone (`ctx.rs`, `holding`): a `*`
+  field of a value held `tracked` is held at `0`. The search has the class
+  right (`set_held`); `in_program` does not.
+- **A request that waits for the end of its statement** is answered at a
+  depth that may differ from where its node stands. Its node then keeps
+  the unknown, and the token is written from its value: one bound to a
+  constructor by name, `b = .Box(..);`, is written as that constructor
+  and not as `b`.
+- **A token that the search opens for a request that waits** comes into
+  scope after the request was made, so the request does not see its
+  fields and is LUS4018.
+- **A branch that never returns** adds its uses to the tokens used after
+  the `match` (`leave_branches`), so a token only it used is no candidate
+  after it. `as` on a pattern keeps a `tracked` field that is left out in
+  the value; the field is still a candidate.
+- **The binding of a call bound in front** is named by the core term of
+  the call, and by the text of the source when the call asks a token:
+  two forms for one thing. The core term of a call that found a token
+  names the call before it, so a name grew with the body.
 
 ## `compiler/`, taken by the next agent of the backend lane
 
