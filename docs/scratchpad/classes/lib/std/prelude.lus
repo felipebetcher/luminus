@@ -160,9 +160,9 @@ pub extern Objective: function (P: tracked Type) -> 0 Type;
 // declared unary and the checker keeps closed values in binary, so `3` and
 // .Succ(.Succ(.Succ(.Zero))) are the same value.
 //
-// add, sub and half are the functions a hole `_` interprets (lang.md 3.1), and
-// pow2 at a closed width is a closed number to it. The lemmas about Le below
-// are proved by hand. New code writes `_`.
+// add, sub and half are the functions a hole `_` interprets (lang.md 3.1), with
+// div and rem by a literal, and pow2 at a closed width is a closed number to
+// it. The lemmas about Le below are proved by hand. New code writes `_`.
 
 pub Nat = type {
     pub Zero,
@@ -190,7 +190,7 @@ pub sub = function (a: Nat, b: Nat) -> Nat {
     }
 };
 
-// n / 2, rounded down. Recursion is two steps at a time. The spec of half_u64.
+// n / 2, rounded down. Recursion is two steps at a time.
 pub half = function (n: Nat) -> Nat {
     match n {
         .Zero { .Zero }
@@ -211,6 +211,100 @@ pub pow2 = function (w: Nat) -> Nat {
     match w {
         .Zero { 1 }
         .Succ(w1) { add(self(w1), self(w1)) }
+    }
+};
+
+// The product. It is the spec of `*`, and a product of two numbers that are
+// not closed is an atom to a hole (lang.md 3.1).
+pub mul = function (a: Nat, b: Nat) -> Nat {
+    match a {
+        .Zero { .Zero }
+        .Succ(a1) { add(b, self(a1, b)) }
+    }
+};
+
+// One step of a division by d + 1 for each unit of `a`. `u` counts down from
+// `d`, and each time it is at zero one more quotient is counted and it starts
+// again. div_count gives the quotients counted, and rem_count what `u` is at
+// the end: `d` less the remainder.
+div_count = function (a: Nat, d: Nat, q: Nat, u: Nat) -> Nat {
+    match a {
+        .Zero { q }
+        .Succ(a1) {
+            match u {
+                .Zero { self(a1, d, .Succ(q), d) }
+                .Succ(u1) { self(a1, d, q, u1) }
+            }
+        }
+    }
+};
+
+rem_count = function (a: Nat, d: Nat, u: Nat) -> Nat {
+    match a {
+        .Zero { u }
+        .Succ(a1) {
+            match u {
+                .Zero { self(a1, d, d) }
+                .Succ(u1) { self(a1, d, u1) }
+            }
+        }
+    }
+};
+
+// The quotient, rounded down, and the remainder. Both are total: div(a, 0) is
+// 0 and rem(a, 0) is `a`. What divides on the machine owes that the divisor is
+// not zero (machine.lus).
+pub div = function (a: Nat, b: Nat) -> Nat {
+    match b {
+        .Zero { .Zero }
+        .Succ(d) { div_count(a, d, .Zero, d) }
+    }
+};
+
+pub rem = function (a: Nat, b: Nat) -> Nat {
+    match b {
+        .Zero { a }
+        .Succ(d) { sub(d, rem_count(a, d, d)) }
+    }
+};
+
+// The three operations on bits, and one of them on two bits: `a` and `b` are 0
+// or 1.
+pub Bitwise = type { pub And, pub Or, pub Xor };
+
+bit = function (op: Bitwise, a: Nat, b: Nat) -> Nat {
+    match op {
+        .And {
+            match a {
+                .Zero { .Zero }
+                .Succ(_) { b }
+            }
+        }
+        .Or {
+            match a {
+                .Zero { b }
+                .Succ(_) { 1 }
+            }
+        }
+        .Xor {
+            match a {
+                .Zero { b }
+                .Succ(_) { sub(1, b) }
+            }
+        }
+    }
+};
+
+// The operation on the low `w` bits of two numbers, bit by bit. It is the spec
+// of `&`, `|` and `^`. It is an atom to a hole: what a program needs of it is
+// a lemma.
+pub bitwise = function (op: Bitwise, w: Nat, a: Nat, b: Nat) -> Nat {
+    match w {
+        .Zero { .Zero }
+        .Succ(w1) {
+            rest = self(op, w1, half(a), half(b));
+            add(bit(op, rem(a, 2), rem(b, 2)), add(rest, rest))
+        }
     }
 };
 
@@ -325,6 +419,154 @@ pub eq_nat = 0 function (a: Nat, b: Nat) -> Dec(Eq(a, b)) {
             }
         }
     }
+};
+
+// ---- Integers --------------------------------------------------------------
+// Int is the integers of specification, as Nat is the natural numbers: the
+// value of a signed machine integer is an Int (machine.lus). It is of class
+// `0`. .Neg(pred) is the number below zero -(pred + 1), so every integer has
+// one spelling. A literal where an Int is expected is one of the two: `5` is
+// .NonNeg(5) and `-1` is .Neg(0). The checker keeps closed values in binary.
+//
+// The functions mirror those of Nat, and a hole interprets them as it does
+// those, with no "at least zero" and a difference that is not truncated
+// (lang.md 3.1).
+
+pub Int = type {
+    pub NonNeg(value: Nat),
+    pub Neg(pred: Nat),
+};
+
+// a - b, of two natural numbers.
+pub int_diff = function (a: Nat, b: Nat) -> Int {
+    match b {
+        .Zero { .NonNeg(a) }
+        .Succ(b1) {
+            match a {
+                .Zero { .Neg(b1) }
+                .Succ(a1) { self(a1, b1) }
+            }
+        }
+    }
+};
+
+pub int_neg = function (x: Int) -> Int {
+    match x {
+        .NonNeg(a) { int_diff(.Zero, a) }
+        .Neg(p) { .NonNeg(.Succ(p)) }
+    }
+};
+
+// How far from zero.
+pub magnitude = function (x: Int) -> Nat {
+    match x {
+        .NonNeg(a) { a }
+        .Neg(p) { .Succ(p) }
+    }
+};
+
+pub int_add = function (x: Int, y: Int) -> Int {
+    match x {
+        .NonNeg(a) {
+            match y {
+                .NonNeg(b) { .NonNeg(add(a, b)) }
+                .Neg(q) { int_diff(a, .Succ(q)) }
+            }
+        }
+        .Neg(p) {
+            match y {
+                .NonNeg(b) { int_diff(b, .Succ(p)) }
+                .Neg(q) { .Neg(.Succ(add(p, q))) }
+            }
+        }
+    }
+};
+
+pub int_sub = function (x: Int, y: Int) -> Int {
+    int_add(x, int_neg(y))
+};
+
+pub int_mul = function (x: Int, y: Int) -> Int {
+    match x {
+        .NonNeg(a) {
+            match y {
+                .NonNeg(b) { .NonNeg(mul(a, b)) }
+                .Neg(q) { int_diff(.Zero, mul(a, .Succ(q))) }
+            }
+        }
+        .Neg(p) {
+            match y {
+                .NonNeg(b) { int_diff(.Zero, mul(.Succ(p), b)) }
+                .Neg(q) { .NonNeg(mul(.Succ(p), .Succ(q))) }
+            }
+        }
+    }
+};
+
+// The quotient rounded towards zero, and the remainder that goes with it, which
+// has the sign of `x`: what the division of the machine gives.
+pub int_div = function (x: Int, y: Int) -> Int {
+    match x {
+        .NonNeg(a) {
+            match y {
+                .NonNeg(b) { .NonNeg(div(a, b)) }
+                .Neg(q) { int_diff(.Zero, div(a, .Succ(q))) }
+            }
+        }
+        .Neg(p) {
+            match y {
+                .NonNeg(b) { int_diff(.Zero, div(.Succ(p), b)) }
+                .Neg(q) { .NonNeg(div(.Succ(p), .Succ(q))) }
+            }
+        }
+    }
+};
+
+pub int_rem = function (x: Int, y: Int) -> Int {
+    match x {
+        .NonNeg(a) { .NonNeg(rem(a, magnitude(y))) }
+        .Neg(p) { int_diff(.Zero, rem(.Succ(p), magnitude(y))) }
+    }
+};
+
+// The quotient by a natural number rounded down, and the remainder that goes
+// with it, which is never below zero: -1 gives -1 and m - 1. They are the spec
+// of a shift right of a signed integer, and of its bits.
+pub int_floor = function (x: Int, m: Nat) -> Int {
+    match x {
+        .NonNeg(a) { .NonNeg(div(a, m)) }
+        .Neg(p) { .Neg(div(p, m)) }
+    }
+};
+
+pub int_mod = function (x: Int, m: Nat) -> Nat {
+    match x {
+        .NonNeg(a) { rem(a, m) }
+        .Neg(p) { sub(sub(m, 1), rem(p, m)) }
+    }
+};
+
+// The orders. A number below zero is below every other, and two of them are in
+// the order opposite to that of their `pred`.
+pub IntLe = function (x: Int, y: Int) -> 0 Type {
+    match x {
+        .NonNeg(a) {
+            match y {
+                .NonNeg(b) { Le(a, b) }
+                .Neg(q) { Empty }
+            }
+        }
+        .Neg(p) {
+            match y {
+                .NonNeg(b) { Unit }
+                .Neg(q) { Le(q, p) }
+            }
+        }
+    }
+};
+
+pub IntLt = function (x: Int, y: Int) -> 0 Type {
+    IntLe(int_add(x, 1), y)
 };
 
 // ---- Depth -----------------------------------------------------------------
