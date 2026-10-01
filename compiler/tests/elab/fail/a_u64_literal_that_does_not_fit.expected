@@ -1,4 +1,4 @@
-error[LUS2015]: a u64 literal does not fit: `18446744073709551616` is more than a `u64` holds
+error[LUS2015]: an integer literal does not fit: `18446744073709551616` is more than a `u64` holds
  --> compiler/tests/elab/fail/a_u64_literal_that_does_not_fit/main.lus:5:12
   |
 5 | bad: u64 = 18446744073709551616;   //~ ERROR LUS2015

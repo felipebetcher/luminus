@@ -88,17 +88,18 @@ codes! {
     MATCH_WITHOUT_CONSTRUCTORS = 2013, "a match on a value whose type has no constructors to look at";
     /// A constructor that fits the scrutinee and that no branch takes.
     CONSTRUCTOR_HAS_NO_BRANCH = 2014, "a constructor has no branch";
-    /// A `u64` literal of `2^64` or more.
-    U64_LITERAL_DOES_NOT_FIT = 2015, "a u64 literal does not fit";
-    /// An operator in a type, or a `/` by something other than `2`.
+    /// A literal that the integer type its place expects cannot hold.
+    U64_LITERAL_DOES_NOT_FIT = 2015, "an integer literal does not fit";
+    /// An operator in a type or in an erased argument, where no statement
+    /// stands to put it in front of.
     OPERATOR_CANNOT_BE_USED_HERE = 2016, "an operator cannot be used here";
     /// A declared type or former that writes bare `Type` and not its class.
     DECLARATION_WRITES_BARE_TYPE = 2017, "a declaration writes bare `Type`";
-    /// A mark, a lend or `const` that does not fit its type, repeats what the
-    /// type says, or stands inside a larger type.
+    /// A mark or `const` that does not fit its type, repeats what the type
+    /// says, or stands inside a larger type.
     PREFIX_DOES_NOT_FIT = 2018, "a prefix that does not fit, says nothing, or stands inside a larger type";
-    /// A type given to a binder of `* Type` or `1 Type` that is not of that
-    /// class, or a `Ptr(T, static)` over a `T` that is not `*`.
+    /// A type given to a binder of a marked sort, `* Type`, `1 Type`,
+    /// `tracked Type` or `0 Type`, whose class the sort does not hold.
     CLASS_ARGUMENT_DOES_NOT_FIT = 2019, "a class argument does not fit";
     /// An entry of a call or a pattern that is missing, out of order, or
     /// written by name where the callee asks a position, or the reverse.
@@ -126,28 +127,41 @@ codes! {
     CONST_IS_STUCK = 2029, "a `const` is stuck";
     /// A key given a term that mentions a runtime variable.
     KEY_NOT_CLOSED = 2030, "a key given a term that is not closed";
-    /// A declared or top-level value whose type is of class `1`.
+    /// A declared or top-level value whose type is used once: of class `1`
+    /// or `tracked`.
     TOP_LEVEL_VALUE_OF_CLASS_ONE = 2031, "a declared or top-level value of class `1`";
     /// A binding whose name is already bound in its scope: a change is
     /// written `mut x = e`, and there is no shadowing.
     NAME_ALREADY_BOUND = 2032, "a binding takes a name already in scope";
-    /// A function whose result is `Const` with a runtime binder that is not.
-    CHECKER_FUNCTION_WITH_A_RUNTIME_BINDER = 2033, "a function the checker runs has a runtime binder that is not `Const`";
+    /// A function whose result is `const` with a binder declared `1` or `*`
+    /// that is not.
+    CHECKER_FUNCTION_WITH_A_RUNTIME_BINDER = 2033, "a function the checker runs has a binder in the program that is not `const`";
     /// A write to a constant, or a call of a function the checker runs,
     /// under a `match` on a runtime value or inside a loop that runs.
     CONSTANT_WRITTEN_ON_A_RUNTIME_PATH = 2034, "a write to a constant, or a call the checker runs, on a path that depends on the input";
-    /// A computed value that holds a token or a lend of the checker's
-    /// memory where runtime code receives it, or a lend of a constant in
-    /// runtime code.
+    /// A computed value that holds a token or an address of the checker's
+    /// memory where code that runs receives it.
     COMPUTED_VALUE_CANNOT_REACH_RUNTIME = 2035, "a computed value that cannot reach runtime code";
     /// A tuple value, a list of entries, where a type is expected.
     TUPLE_VALUE_WHERE_A_TYPE_IS_EXPECTED = 2036, "a tuple value where a type is expected";
+    /// A `type` whose parameter and field have one name: a parameter left
+    /// out of the type is reached by its name, as a field is.
+    PARAMETER_AND_FIELD_SHARE_A_NAME = 2037, "a parameter and a field of a type share a name";
+    /// A `.ref` on an expression that has no address.
+    REF_OF_NO_PLACE = 2038, "`.ref` of what is no place";
+    /// A part literal `m/n` whose `m` or `n` is zero.
+    PART_WRITTEN_WITH_A_ZERO = 2039, "a part written with a zero";
     /// An arithmetic goal that section 3.1 could not close.
     ARITHMETIC_HOLE_FAILS = 3001, "an arithmetic hole fails";
     /// An equality goal that section 3.2 could not close.
     EQUALITY_HOLE_FAILS = 3002, "an equality hole fails";
     /// A type that carries a size where `NoSize` is asked for.
     NO_SIZE_FAILS = 3003, "`NoSize` fails";
+    /// Bytes that section 3.5 does not read as a value of the type.
+    VALID_FAILS = 3005, "`Valid` fails";
+    /// A type that reaches a `Mask` whose bound is not below the level that
+    /// section 3.6 asks.
+    DEPTH_NOT_BELOW_A_LEVEL = 3006, "the depth of a type is not below a level";
     /// A variable used more or fewer times than the class of its type allows.
     USAGE_DOES_NOT_MATCH = 4001, "usage of `name` does not match its type";
     /// A runtime mention of a definition that only works erased, or of a
@@ -160,12 +174,14 @@ codes! {
     CAPTURES_A_RUNTIME_VARIABLE = 4004, "a lambda or a local function captures a runtime variable";
     /// A read of a cell whose content is `.Uninit`, or not known to be full.
     CELL_NOT_FULL = 4005, "a read of a cell that is not full";
-    /// A cell that holds a value of class `1` where it dies, at `}` or at `free`.
+    /// A cell that holds a value of class `1` where it ends, at `}` or at
+    /// `free`, or where a write would drop that value.
     CELL_CANNOT_DIE = 4006, "a cell that cannot die";
     /// A write to a field that the type of a later field mentions.
     WRITE_BREAKS_A_LATER_FIELD = 4007, "a write that breaks a later field";
-    /// Two indices of one array that the checker decides neither equal nor apart.
-    INDICES_NEITHER_EQUAL_NOR_APART = 4008, "two indices neither equal nor apart";
+    /// Two addresses, or two indices of one array, that the checker proves
+    /// neither the same nor apart.
+    INDICES_NEITHER_EQUAL_NOR_APART = 4008, "two addresses neither the same nor apart";
     /// A lend at a call that the parameter does not ask for, or two lends of
     /// one cell in one call.
     LEND_DOES_NOT_MATCH = 4009, "a lend at a call does not match the parameter";
@@ -188,11 +204,35 @@ codes! {
     /// A result or a field of lend type whose operand is a type, where the
     /// cell has to be named.
     LEND_TYPE_NAMES_NO_CELL = 4017, "a lend type names no cell where it must";
+    /// A request for a token that no candidate in scope answers.
+    NO_ACCESS_HERE = 4018, "there is no access here";
+    /// Part 1 of an access asked where less is held, at a write, at the end
+    /// of a cell, or at a cut of a content that holds a token with no part.
+    ACCESS_NOT_WHOLE = 4019, "an access is not whole";
+    /// A request that more than one candidate in scope answers.
+    SEVERAL_TOKENS_ANSWER = 4020, "several tokens answer a request";
+    /// A call that is no term in a type, in a binding held at `0` or in an
+    /// erased function.
+    ACTION_WHERE_NOTHING_IS_COUNTED = 4021, "a call that takes or gives a value used once stands where nothing is counted";
+    /// A request for a token inside a content whose constructor is not
+    /// visible where the request stands.
+    OPENED_OUTSIDE_ITS_MODULE = 4022, "a value that holds tokens is opened outside its module";
+    /// A token that the branches of a `match` leave differently, or that a
+    /// loop does not leave as it found it.
+    TOKENS_DIFFER_WHERE_PATHS_MEET = 4023, "tokens differ where paths meet";
+    /// A second atomic instruction, a call that runs or a loop while the
+    /// `Opened` of an `.Atomic` invariant is in scope.
+    MORE_THAN_ONE_INSTRUCTION_UNDER_AN_ATOMIC_INVARIANT = 4024, "more than one instruction while an atomic invariant is open";
+    /// A `Mask`, a `RootMask` or an `Opened` in the type of a field, of a
+    /// state given to `spawn`, of the content of an invariant or of the kept
+    /// part of a `Trade`.
+    MASK_OR_OPEN_INVARIANT_STORED = 4025, "a mask or an open invariant is stored";
     /// A recursive call that no argument makes smaller.
     RECURSION_NOT_STRUCTURAL = 5001, "recursion is not structural";
     /// A call to a loop that something runs after.
     LOOP_NAME_NOT_IN_TAIL_POSITION = 5002, "a call to a loop is not in tail position";
-    /// A value from an `unbounded` loop in a place that is erased.
+    /// A value from an `unbounded` loop in a place that is erased, or an
+    /// `unbounded` loop in a tracked function.
     MAY_NOT_END_IN_ERASED_POSITION = 5003, "something that may not end is in an erased position";
     /// A `type` with a field that holds the type itself to the left of an arrow.
     TYPE_NOT_STRICTLY_POSITIVE = 5004, "a type mentions itself where it is not strictly positive";
@@ -207,13 +247,15 @@ codes! {
     /// A definition whose call to itself asks for an instance that holds the
     /// one being built, so monomorphization would not end.
     DEFINITION_CALLS_ITSELF_AT_A_LARGER_TYPE = 6004, "a definition calls itself at a larger type";
-    /// A `main` whose type is not `function (host: ref Host)`.
+    /// A `main` whose type is not `function (host: Host) -> (host)`.
     MAIN_HAS_THE_WRONG_TYPE = 6005, "`main` has the wrong type";
     /// An `extern` symbol that two declarations, or two instances of one
     /// generic declaration, give different C types.
     EXTERN_SYMBOL_HAS_TWO_C_TYPES = 6006, "an `extern` symbol has two C types";
     /// `LUS6008`: a generic body reads or matches on a binder an instance erases.
     ERASED_AT_AN_INSTANCE = 6008, "an instance erases a binder the generic body reads or matches on";
+    /// A declared `* Type` or `1 Type` that the backend's table does not have.
+    DECLARED_TYPE_UNKNOWN_TO_THE_BACKEND = 6009, "a declared type in the program that the backend does not know";
     /// A definition the checker accepted and the kernel, the second checker
     /// over the core, refused. It is a bug in the compiler.
     KERNEL_REFUSES_A_DEFINITION = 7001, "the kernel refuses a definition the checker accepted";
@@ -221,16 +263,18 @@ codes! {
     NOT_BUILT_YET = 9001, "this compiler cannot check this yet";
     /// A term deeper than the checker goes.
     TERM_TOO_DEEP = 9002, "a term is too deep for the checker";
-    /// The compiler found its own data wrong.
+    /// The compiler found its own data wrong, or a hole of section 3.1
+    /// passed the compiler's budget of work.
     INTERNAL_ERROR = 9003, "an error inside the compiler";
     /// A `ref const e` whose content is not a string literal, which the
     /// backend cannot emit as constant data yet.
     REF_CONST_HAS_NO_EMITTER = 9004, "`ref const` of this content has no emitter yet";
     /// A `const` whose evaluation passed the step limit of the checker.
     CONST_EVALUATION_CUT_SHORT = 9005, "the evaluation of a `const` was cut short";
-    /// A goal on the content of an array whose normalization split on more
-    /// undecided equalities of indices than the checker takes.
-    CONTENT_SPLIT_TOO_OFTEN = 9006, "a content split more than eight times";
+    /// A goal on the content of an array that split on more undecided
+    /// equalities of indices than the checker takes, or a request for a
+    /// token whose address is stuck on more scrutinees than it takes.
+    CONTENT_SPLIT_TOO_OFTEN = 9006, "a goal or a request split more than eight times";
 }
 
 /// The numbers of the codes the language no longer has. Each keeps its row
