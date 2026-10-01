@@ -982,7 +982,7 @@ fn a_key_is_left_out_by_a_runtime_callee() {
     let out = classes("extern f: function (n: Const u64, x: u64) -> u64;\n");
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert_eq!(out.roles, "f(n implicit, x named)\n");
-    assert!(out.dump.contains("n: Const u64"), "{}", out.dump);
+    assert!(out.dump.contains("n: const u64"), "{}", out.dump);
 }
 
 #[test]

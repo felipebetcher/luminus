@@ -44,11 +44,11 @@ fn a_lend_type_of_a_type_is_the_lend_a_parameter_takes() {
 }
 
 #[test]
-fn a_constant_type_away_from_the_head_of_a_binder_is_not_elaborated_yet() {
-    assert_eq!(
-        owed("pub Fixed = Const Nat;\n"),
-        one("LUS9001", "`Const` as a type")
-    );
+fn a_constant_type_away_from_the_head_of_a_binder_is_a_prefix_out_of_place() {
+    // `const T` stands at the head of a binder's type or of a result
+    // (`lang.md` 2.15).
+    assert_eq!(owed("pub Fixed = Const Nat;\n"), one("LUS2018", ""));
+    assert_eq!(owed("pub Fixed = const Nat;\n"), one("LUS2018", ""));
 }
 
 #[test]

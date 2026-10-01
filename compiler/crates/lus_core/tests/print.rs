@@ -1134,7 +1134,7 @@ fn a_default_that_stands_is_left_out_and_every_later_entry_is_named() {
 }
 
 #[test]
-fn a_key_binder_is_written_with_the_type_former_const() {
+fn a_key_binder_is_written_with_const_before_its_type() {
     // `Const` is a type former (`lang.md` 2.15): the key stands at the head
     // of its type, after the class of its binder.
     let mut prelude = Prelude::new();
@@ -1145,7 +1145,7 @@ fn a_key_binder_is_written_with_the_type_former_const() {
     let n = Binder { key: true, ..n };
     let x = b.binder(Mark::Many, "x", nat_ty);
     let ty = b.pi(&[n, x], nat_ty);
-    assert_eq!(b.print(ty), "function (n: Const Nat, x: Nat) -> Nat");
+    assert_eq!(b.print(ty), "function (n: const Nat, x: Nat) -> Nat");
 }
 
 #[test]

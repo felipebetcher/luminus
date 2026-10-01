@@ -184,12 +184,12 @@ pub fn result_with_out_twins(
             }
         }
         let value = match written_result {
-            // `Const U` at the head of a result says the function runs in
+            // `const U` at the head of a result says the function runs in
             // the checker (`lang.md` 2.15).
             Some(written) => {
-                let written = match ctx.expr(written) {
-                    Expr::ConstType(inner) => inner,
-                    _ => written,
+                let written = match ctx.ast() {
+                    Some(ast) => crate::function::under_const(ast, written).unwrap_or(written),
+                    None => written,
                 };
                 crate::expr::check(ctx, written, &sort)?
             }

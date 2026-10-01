@@ -192,7 +192,7 @@ fn call(
     {
         return Err(ElabError::not_built_yet(
             ctx.expr_loc(expr),
-            "a function with a `Const` result",
+            "a function with a `const` result",
         ));
     }
     let written = ctx.args(args);
