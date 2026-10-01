@@ -53,6 +53,14 @@ Measured on the tree of this file, in the old language.
   the address of a dead slot through `musttail` and `ret`, and keeps a
   branch written in assembly after a relaxed load, at `-O0` and `-O2` on
   arm64.
+- Step 2 is in: the fourth class, the three kinds of function and "an
+  action is not a term" in the parser, the elaborator, the core, the kernel
+  and the backend. A `tracked` binder is written by name; left out it is
+  LUS9001 until the search is built. `lus check` reads the library of
+  `lib/` and reports 13 errors: five where a `Part` literal is asked, three
+  LUS2018, and one each of LUS2008, LUS2011, LUS2013, LUS2020 and LUS9001.
+  Each is a gap of the compiler or a mistake of the library; nobody has
+  said which yet.
 - The model builds: `opam exec --switch=luminus-model -- make -C model -j`.
   The switch has Rocq 9.2.0 and the development versions of std++, Iris and
   gpfsl that name each other, since gpfsl has no release. iRC11 and what
@@ -149,8 +157,10 @@ step 0 of the plan. The section it goes to is in brackets.
   `tracked`, its fields follow the table: `nodes: tracked List(Entry)`.
 - **D7. Three kinds of function** [1.2, 2.5]. A function is erased when it
   is written `0 function`, or when its result is of class `0` or is a type
-  and no binder is declared of a class known to be `1` or `tracked`. A
-  binder of a class not known, `a: T` with `T: Type`, does not make it run:
+  and no binder is declared of a type known to be used once: of class `1`
+  or `tracked` whatever its variables stand for, as `(a: T, access:
+  Access(..))` is, with a field that is a token. A binder of a class not
+  known, `a: T` with `T: Type`, does not make it run:
   `sym` is erased. `0 function` on a function its result erases already is
   LUS2018. It is tracked when it
   is written `tracked function`. Otherwise it runs. An erased function
@@ -164,7 +174,7 @@ step 0 of the plan. The section it goes to is in brackets.
   there.
 - **D8. An action is not a term** [1.3, new rule 6]. A definition is an
   action when it runs or is tracked and has a binder or a result declared of
-  a class known to be `1` or `tracked`; or when its body calls an action or binds a local
+  a type known to be used once (D7); or when its body calls an action or binds a local
   with an address (D17). The checker works it out, as it works out what may
   not end. A call is a term only when its callee is no action and every
   argument that holds a code address is closed and holds no action. Any
@@ -216,7 +226,8 @@ step 0 of the plan. The section it goes to is in brackets.
   `-> (got: T, read)`. Nothing else gives a token back.
 - **D14. `_` in a signature** [2.3]. In the type of a parameter, `_` in the
   place of an argument of class `0` is a binder with no name, new at each
-  occurrence. In a result type it is a field with no name.
+  occurrence. In the tuple type of a result it is a field with no name; a
+  result that is no tuple writes none.
 
 ### Memory
 
@@ -868,7 +879,10 @@ Step 0 writes each of these.
   its tokens as today; LUS6009; in D8, the binder of class `1`, the local
   with an address and the call through a function value not known, so that
   until then an action is what has a `tracked` binder or result or calls
-  one; `main` of the new type only. Both checkers turn them on together.
+  one; `main` of the new type only; `0 function` on a function its result
+  erases already is LUS2018, which `array_len` of the old `memory.lus`
+  writes; a type of class `0` has no size whatever its constructors (3.3),
+  which four tests of the kernel pin the other way for `Nat`. Both checkers turn them on together.
 - **Two words mean two things until step 7.** `Ref` is the library name
   where `(`, `:`, `,`, `)` or `=` follows it or a dot precedes it, and the
   old word elsewhere. `Const T` and `const T` are both read. The codes that

@@ -40,6 +40,18 @@ Everything found before the second pass is fixed. Found by it:
   constructor of `Holds` is written bare, its fields found.
 - **5, LUS6008**: it is for an instance of class `0`; a mention of a token
   is nothing.
+- **Rule 2 of 1.3, 1.2: "known"** is "known to be used once" (D7): a tuple
+  with a token and a field of a class not known is one. **2.4**: a `0
+  type` inside a value held `tracked` is read by its fields at any depth.
+  **2.5**: a lambda for a tracked function type counts its tokens wherever
+  it stands, and what is outside it is erased there. **1.2**: every binding
+  inside a tracked function is held as its binders are; it calls nothing
+  that runs. A value held `1` given to a binder held `tracked` is one use.
+- **2.13** says the one mark before a tuple type is `0`; `tracked` stands
+  there too. **2.3**: `_` in a result that is no tuple (D14). **2.6
+  against 2.13**: `(token)` binds a `tracked` field by its name. **Section
+  8**: the title of LUS2031 says "class `1`" and it is raised for `tracked`
+  too; the grouping error for `(name)` is the elaborator's, under LUS0001.
 - **`rationale.md`** has no entry for D63, D76, for what follows `->`, and
   for forgetting an array: no reason was given.
 
@@ -71,6 +83,26 @@ Everything found before the second pass is fixed. Found by it:
 - **A tracked definition is known only from `CheckInfo`**; with none, the
   backend would lower it as code. **`Cx::in_program`** is set by no caller
   of the backend.
+- **"Known to be used once"** (D7) is not what `class.rs` and the kernel's
+  `class.rs` test: both ask the class to be known. An `extern` that gives
+  `(x: T, token: Tok)` is a term in both today.
+- **`check/usage.rs`, `result_position`**: a function that runs with a
+  result of class `0` counts its body at `1`, so `{ pinned = freeze(token =
+  t); pinned }` is LUS4001. **`branch`**: the types of hypotheses are read
+  under too many binders. **`action.rs`, `eval.rs`**: with the switch off a
+  call through a local function that is an action is a term. No core test
+  covers the four fixes the elaborator's writer made in `usage.rs` and
+  `closed.rs`.
+- **`CheckInfo.action`** is read by nobody; the table of the signature is
+  the one. **`0 function` redundant** is refused by the kernel under the
+  switch and by the core always.
+- **The elaborator**: `as` on a tuple pattern read by a path gives LUS9003;
+  `fix::infer_fix` ignores the mark before `function`; a call that is no
+  term for another reason than its callee, and is not the value its
+  statement binds, is LUS9001 (`call.rs`, `in_code`); in a cycle of forward
+  declarations an action known only by a later member is not known while
+  the earlier bodies are elaborated; `0` on a type of class `0` is still
+  accepted.
 - **`strict.rs` knows no action.** **Quoting a value bound to a call that
   is no term** writes a new binding.
 
