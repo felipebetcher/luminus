@@ -391,6 +391,21 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
         Op::Fence { order } => {
             let _ = write!(out, "fence {}", order.text());
         }
+        Op::ThreadCreate { handle, entry, arg } => {
+            let name = program
+                .function(*entry)
+                .map(|function| function.name.clone())
+                .unwrap_or_else(|| format!("?{}", entry.index()));
+            let _ = write!(
+                out,
+                "threadcreate {}, {name}, {}",
+                value_text(*handle),
+                value_text(*arg)
+            );
+        }
+        Op::ThreadJoin { thread } => {
+            let _ = write!(out, "threadjoin {}", value_text(*thread));
+        }
         Op::Slot(lay) => {
             let _ = write!(out, "slot {}", lay_text(program, lay));
         }

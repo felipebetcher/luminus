@@ -1141,6 +1141,98 @@ fn an_atomic_instruction_is_on_an_address_and_machine_words() {
     );
 }
 
+/// A function of these instructions, with the functions a thread may and
+/// may not run.
+fn threads(insts: &str) -> String {
+    format!(
+        "function f(v0: ptr, v1: i64) -> () {{
+b0(v0: ptr, v1: i64):
+{insts}    return
+}}
+
+function worker(v0: ptr) -> () {{
+b0(v0: ptr):
+    return
+}}
+
+function gives(v0: ptr) -> (ptr) {{
+b0(v0: ptr):
+    return v0
+}}
+
+function takes_a_word(v0: i64) -> () {{
+b0(v0: i64):
+    return
+}}
+
+function turns(v0: ptr) -> () cycle 0 {{
+b0(v0: ptr):
+    tailcall turns(v0)
+}}
+"
+    )
+}
+
+#[test]
+fn a_thread_runs_a_function_that_takes_one_address_and_gives_nothing_back() {
+    clean(&threads(
+        "    v2 = threadcreate v0, worker, v0\n    threadjoin v2\n",
+    ));
+    for (entry, id) in [("gives", 2), ("takes_a_word", 3)] {
+        assert_eq!(
+            one(&threads(&format!(
+                "    v2 = threadcreate v0, {entry}, v0\n"
+            ))),
+            at(
+                Some(0),
+                Some(0),
+                Some(0),
+                RirErrorKind::NotAThreadEntry(FuncId::new(id))
+            ),
+            "{entry}"
+        );
+    }
+    // C calls the entry through the plain convention, as a code address is
+    // called.
+    assert_eq!(
+        one(&threads("    v2 = threadcreate v0, turns, v0\n")),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::CodeInACycle(FuncId::new(4))
+        )
+    );
+}
+
+#[test]
+fn a_thread_is_made_on_two_addresses_and_joined_by_its_word() {
+    let wrong = |value: u32, want: Ty, got: Ty| {
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongType {
+                value: ValueId::new(value),
+                want: Want::Is(want),
+                got,
+            },
+        )
+    };
+    assert_eq!(
+        one(&threads("    v2 = threadcreate v1, worker, v0\n")),
+        wrong(1, Ty::Ptr, Ty::I64)
+    );
+    assert_eq!(
+        one(&threads("    v2 = threadcreate v0, worker, v1\n")),
+        wrong(1, Ty::Ptr, Ty::I64)
+    );
+    assert_eq!(
+        one(&threads("    threadjoin v0\n")),
+        wrong(0, Ty::I64, Ty::Ptr)
+    );
+}
+
 #[test]
 fn a_checked_operation_names_an_option() {
     assert_eq!(

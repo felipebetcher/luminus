@@ -562,6 +562,25 @@ pub enum Op {
         /// The order.
         order: Order,
     },
+    /// Makes a thread that runs `entry` on `arg`: `pthread_create` of C
+    /// (`lang.md` 4.2 and 5). `entry` takes one address and gives nothing
+    /// back. The handle of the thread, one word, is written at `handle`
+    /// before the thread runs. It gives 0 when the thread was made, and
+    /// another word when it was not: then nothing ran.
+    ThreadCreate {
+        /// Where the handle is written, an address.
+        handle: ValueId,
+        /// The function the thread runs.
+        entry: FuncId,
+        /// What it runs it on, an address.
+        arg: ValueId,
+    },
+    /// Waits for a thread to end: `pthread_join` of C. A thread is joined
+    /// once.
+    ThreadJoin {
+        /// The handle `ThreadCreate` wrote, an `i64`.
+        thread: ValueId,
+    },
     /// The address of a stack slot of the function, for a local with an
     /// address. The slot lives until the function returns, and one op always
     /// gives the same slot in one call. The address is a word: it may be
@@ -1038,7 +1057,8 @@ impl Program {
             Op::Load { ty, .. } => one(*ty),
             Op::Store { .. } => Some(Vec::new()),
             Op::AtomicLoad { .. } | Op::AtomicAdd { .. } | Op::AtomicSub { .. } => one(Ty::I64),
-            Op::AtomicStore { .. } | Op::Fence { .. } => Some(Vec::new()),
+            Op::AtomicStore { .. } | Op::Fence { .. } | Op::ThreadJoin { .. } => Some(Vec::new()),
+            Op::ThreadCreate { entry, .. } => self.function(*entry).and(one(Ty::I64)),
             Op::AtomicExchange { dec, .. } => Some(vec![Ty::I64, Ty::Variant(*dec)]),
             Op::Call { func, .. } => self.function(*func).map(|func| func.results.clone()),
             Op::CallCode { results, .. } => Some(results.clone()),

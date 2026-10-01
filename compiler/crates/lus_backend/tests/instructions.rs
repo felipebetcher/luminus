@@ -1,6 +1,7 @@
 //! The instructions of the library that the backend has in its table
 //! (`lang.md` 5), on core terms made by hand with `lus_core::testing`: the
-//! atomic instructions of `atomic.lus` (`lang.md` 4.10).
+//! atomic instructions of `atomic.lus` (`lang.md` 4.10), and `spawn` and
+//! `join` of `threads.lus` (`lang.md` 4.2).
 //!
 //! The programs are written in the core with no library under them. `u64`,
 //! `Ref`, a token, a fact and `Dec` are declared here, and each extern of the
@@ -24,11 +25,11 @@ use lus_backend::driver::{BuildJob, Clang, OptLevel, run as run_built};
 use lus_backend::layout::Target;
 use lus_backend::llvm::{EmitOptions, emit};
 use lus_backend::lower::{Entries, lower_entries};
-use lus_backend::rir::interp::{Steps, Strict, run_with};
+use lus_backend::rir::interp::{InterpError, Steps, Strict, run_with};
 use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::print::print_program;
 use lus_backend::rir::verify::verify;
-use lus_backend::rir::{Function, Op, Order, Program, Ty};
+use lus_backend::rir::{BlockId, End, Function, Op, Order, Program, Ty, VariantId};
 use lus_core::check::CheckInfo;
 use lus_core::ids::{Class, CtorId, GlobalId, Name, TermId, TypeConId};
 use lus_core::term::{Binder, SortClass, Written};
@@ -75,6 +76,8 @@ struct Hand {
     /// `Order` of `atomic.lus`, and its constructors by name.
     order: TypeConId,
     orders: BTreeMap<&'static str, CtorId>,
+    /// `Result = type (T: Type, E: Type) { Ok(value: T), Error(reason: E) }`.
+    result: TypeConId,
 }
 
 impl Hand {
@@ -113,6 +116,15 @@ impl Hand {
         ] {
             orders.insert(name, b.declare_ctor(order, name, &[], &[]));
         }
+        let (sort, other) = (b.sort(), b.sort());
+        let (value_ty, reason_ty) = (b.erased("T", sort), b.erased("E", other));
+        let result = b.declare_type("Result", &[value_ty, reason_ty], &[]);
+        let under = b.var(1);
+        let value = b.written(Written::None, "value", under);
+        b.declare_ctor(result, "Ok", &[value], &[]);
+        let under = b.var(0);
+        let reason = b.written(Written::None, "reason", under);
+        b.declare_ctor(result, "Error", &[reason], &[]);
         let builtins = b.signature.builtins_mut();
         builtins.u64_type = Some(word_id);
         builtins.ref_type = Some(reference);
@@ -129,7 +141,14 @@ impl Hand {
             no,
             order,
             orders,
+            result,
         }
+    }
+
+    /// `Result(value, reason)`.
+    fn result_of(&mut self, value: TermId, reason: TermId) -> TermId {
+        let head = self.b.type_con(self.result);
+        self.b.app(head, &[value, reason])
     }
 
     /// `Ref(ty)`.
@@ -191,7 +210,12 @@ impl Hand {
     /// (rule 6 of `lang.md` 1.3), which the checker says of it.
     fn declare(&mut self, qualified: &str, params: &[(&str, Is)], result: TermId) -> GlobalId {
         let binders = self.binders(params);
-        let ty = self.b.pi(&binders, result);
+        self.declare_of(qualified, &binders, result)
+    }
+
+    /// The same, of binders a test wrote one by one.
+    fn declare_of(&mut self, qualified: &str, binders: &[Binder], result: TermId) -> GlobalId {
+        let ty = self.b.pi(binders, result);
         let name = qualified.rsplit('.').next().unwrap_or(qualified);
         let id = self.b.declare(name, ty);
         self.names.insert(id, qualified.to_string());
@@ -839,13 +863,13 @@ impl Hand {
 }
 
 /// The `Dec` of a lowered program.
-fn dec_of(program: &Program) -> lus_backend::rir::VariantId {
+fn dec_of(program: &Program) -> VariantId {
     let index = program
         .variants
         .iter()
         .position(|variant| variant.name == "Dec")
         .expect("the program has a Dec");
-    lus_backend::rir::VariantId::new(index as u32)
+    VariantId::new(index as u32)
 }
 
 #[test]
@@ -1088,12 +1112,9 @@ fn a_match_on_what_a_compare_and_exchange_gives_is_a_jump_on_its_tag() {
         // The value found is not asked for; the tag is what the jump reads.
         assert_eq!(
             block.end,
-            lus_backend::rir::End::Switch {
+            End::Switch {
                 on: inst.results[1],
-                arms: vec![
-                    (0, lus_backend::rir::BlockId::new(1)),
-                    (1, lus_backend::rir::BlockId::new(2))
-                ],
+                arms: vec![(0, BlockId::new(1)), (1, BlockId::new(2))],
             }
         );
     });
@@ -1270,4 +1291,472 @@ fn the_x86_assembly_has_no_branch_after_a_load() {
             .all(|line| line.starts_with("mov") || line.starts_with("ret")),
         "{relaxed:?}"
     );
+}
+
+// ---- threads ------------------------------------------------------------------------------
+
+/// `Thread`, `spawn` and `join` of `threads.lus`, with the binders the file
+/// gives them (`lang.md` 4.2).
+struct Threads {
+    /// `extern Thread: function (R: Type) -> 1 Type`.
+    thread: GlobalId,
+    spawn: GlobalId,
+    join: GlobalId,
+}
+
+impl Threads {
+    fn new(hand: &mut Hand) -> Threads {
+        // extern Thread: function (R: Type) -> 1 Type;
+        let sort = hand.b.sort();
+        let param = hand.b.written(Written::None, "R", sort);
+        let one = hand.b.sort_of(SortClass::One);
+        let ty = hand.b.pi(&[param], one);
+        let thread = hand.b.declare("Thread", ty);
+        hand.names.insert(thread, "threads.Thread".to_string());
+        // The checker reads the size of a declared type off the names it
+        // knows (`lang.md` 3.3), and it has no name for `Thread`. It has one
+        // for a declared type of one word that is an address, and the
+        // fixture says `Thread` there, so that a field of that type is in
+        // the program.
+        hand.b.signature.builtins_mut().ptr = Some(thread);
+
+        // spawn: function (
+        //     S: Type,
+        //     R: function (state: S) -> Type,
+        //     state: S,
+        //     run: function (state: S, thread: ThreadId, host: Host, root: RootMask(thread))
+        //         -> (host, root, result: R(state)),
+        // ) -> Result(Thread(R(state)), S)
+        let mut scope = Scope::new();
+        let mut binders = Vec::new();
+        let sort = hand.b.sort();
+        binders.push(hand.b.written(Written::None, "S", sort));
+        scope.push("S");
+        let state_ty = scope.var(&mut hand.b, "S");
+        let state = hand.b.written(Written::None, "state", state_ty);
+        let sort = hand.b.sort();
+        let family = hand.b.pi(&[state], sort);
+        binders.push(hand.b.written(Written::None, "R", family));
+        scope.push("R");
+        let state_ty = scope.var(&mut hand.b, "S");
+        binders.push(hand.b.written(Written::None, "state", state_ty));
+        scope.push("state");
+        let run = {
+            let mut scope = scope.clone();
+            let state_ty = scope.var(&mut hand.b, "S");
+            let mut taken = vec![hand.b.written(Written::None, "state", state_ty)];
+            scope.push("state");
+            taken.push(hand.binder("thread", Is::Erased));
+            scope.push("thread");
+            taken.push(hand.binder("host", Is::Token));
+            scope.push("host");
+            taken.push(hand.binder("root", Is::Token));
+            scope.push("root");
+            let mut given = vec![hand.binder("host", Is::Token)];
+            scope.push("host");
+            given.push(hand.binder("root", Is::Token));
+            scope.push("root");
+            let (family, state) = (scope.var(&mut hand.b, "R"), scope.var(&mut hand.b, "state"));
+            let result = hand.b.app(family, &[state]);
+            given.push(hand.b.written(Written::None, "result", result));
+            let result = hand.b.tuple_ty(&given);
+            hand.b.pi(&taken, result)
+        };
+        binders.push(hand.b.written(Written::None, "run", run));
+        scope.push("run");
+        let (family, state) = (scope.var(&mut hand.b, "R"), scope.var(&mut hand.b, "state"));
+        let given = hand.b.app(family, &[state]);
+        let head = hand.b.global(thread);
+        let handle = hand.b.app(head, &[given]);
+        let state_ty = scope.var(&mut hand.b, "S");
+        let result = hand.result_of(handle, state_ty);
+        let spawn = hand.declare_of("threads.spawn", &binders, result);
+
+        // join: function (R: Type, thread: Thread(R)) -> R
+        let sort = hand.b.sort();
+        let result_ty = hand.b.written(Written::None, "R", sort);
+        let (head, given) = (hand.b.global(thread), hand.b.var(0));
+        let handle = hand.b.app(head, &[given]);
+        let handle = hand.b.written(Written::None, "thread", handle);
+        let result = hand.b.var(1);
+        let join = hand.declare_of("threads.join", &[result_ty, handle], result);
+        Threads {
+            thread,
+            spawn,
+            join,
+        }
+    }
+}
+
+/// The fields of what a thread gives, and their values.
+type Given = (Vec<(&'static str, Is)>, Vec<TermId>);
+
+/// The definitions of the tests of threads.
+struct Forks {
+    roots: Vec<GlobalId>,
+}
+
+impl Hand {
+    /// `Thread(result)`.
+    fn thread_of(&mut self, threads: &Threads, result: TermId) -> TermId {
+        let head = self.b.global(threads.thread);
+        self.b.app(head, &[result])
+    }
+
+    /// A function a thread runs, and the functions that make the thread and
+    /// wait for it:
+    ///
+    /// ```text
+    /// work = function (state: State, thread: ThreadId, held: Host, root: RootMask(thread))
+    ///     -> (host, root, result: Given) {
+    ///     did = atomic.fetch_add(state.at, by, .Relaxed);
+    ///     (host = held, root = root, result = given)
+    /// }
+    /// fork = function (params) -> Result(Thread(Given), State) {
+    ///     threads.spawn(State, function (state: State) { Given }, state, work)
+    /// }
+    /// wait = function (thread: Thread(Given)) -> Given { threads.join(Given, thread) }
+    /// ```
+    ///
+    /// `state` is the fields of `State`; `by` gives what the thread adds,
+    /// from the body that holds `state`; `given` gives the fields of `Given`
+    /// and their values, from the body that holds `state` and `did`; and
+    /// `params` are the parameters of `fork`, which are the fields of the
+    /// state by their names.
+    fn fork(
+        &mut self,
+        atomic: &Atomic,
+        threads: &Threads,
+        names: [&str; 3],
+        state: &[(&str, Is)],
+        by: &dyn Fn(&mut Hand, &Body) -> TermId,
+        given: &dyn Fn(&mut Hand, &Body) -> Given,
+    ) -> Vec<GlobalId> {
+        let state_ty = self.tuple_ty(state);
+        let mut body = Body::default();
+        self.param(&mut body, "state", Is::Of(state_ty));
+        self.param(&mut body, "thread", Is::Erased);
+        self.param(&mut body, "held", Is::Token);
+        self.param(&mut body, "root", Is::Token);
+        let (at, by) = (self.field(&body, "state", 0), by(self, &body));
+        let args = self.atomic_args(&body, &[at, by], &["Relaxed"], &[14, 15, 18], 19);
+        let call = self.call(atomic.fetch_add, &args);
+        self.bind(&mut body, "did", atomic.fetched, call);
+        let (fields, values) = given(self, &body);
+        let given_ty = self.tuple_ty(&fields);
+        let result = self.b.tuple(given_ty, &values);
+        let whole = self.tuple_ty(&[
+            ("host", Is::Token),
+            ("root", Is::Token),
+            ("result", Is::Of(given_ty)),
+        ]);
+        let values = [self.v(&body, "held"), self.v(&body, "root"), result];
+        let value = self.b.tuple(whole, &values);
+        let work = self.define(names[0], body, whole, value);
+
+        let mut body = Body::default();
+        for (name, is) in state {
+            self.param(&mut body, name, *is);
+        }
+        let values: Vec<TermId> = state.iter().map(|(name, _)| self.v(&body, name)).collect();
+        let whole = self.b.tuple(state_ty, &values);
+        let binder = self.b.written(Written::None, "state", state_ty);
+        let family = self.b.lam(&[binder], given_ty);
+        let run = self.b.global(work);
+        let value = self.call(threads.spawn, &[state_ty, family, whole, run]);
+        let handle = self.thread_of(threads, given_ty);
+        let result = self.result_of(handle, state_ty);
+        let fork = self.define(names[1], body, result, value);
+
+        let mut body = Body::default();
+        self.param(&mut body, "thread", Is::Of(handle));
+        let thread = self.v(&body, "thread");
+        let value = self.call(threads.join, &[given_ty, thread]);
+        let wait = self.define(names[2], body, given_ty, value);
+        vec![work, fork, wait]
+    }
+}
+
+impl Forks {
+    /// Two shapes of thread. The first has a state of two words and gives
+    /// two words: it adds `by` to the cell at `at`, and gives `by` and the
+    /// value that was there. The second has a state of one word and gives a
+    /// token: it adds 1 to the cell.
+    fn new(hand: &mut Hand) -> Forks {
+        let atomic = Atomic::new(hand);
+        let threads = Threads::new(hand);
+        let mut roots = hand.fork(
+            &atomic,
+            &threads,
+            ["work", "fork", "wait"],
+            &[("at", Is::Cell), ("by", Is::Word), ("held", Is::Token)],
+            &|hand, body| hand.field(body, "state", 1),
+            &|hand, body| {
+                (
+                    vec![("by", Is::Word), ("old", Is::Word), ("held", Is::Token)],
+                    vec![
+                        hand.field(body, "state", 1),
+                        hand.field(body, "did", 0),
+                        hand.v(body, "held"),
+                    ],
+                )
+            },
+        );
+        roots.extend(hand.fork(
+            &atomic,
+            &threads,
+            ["bump", "forkbare", "waitbare"],
+            &[("at", Is::Cell), ("held", Is::Token)],
+            &|hand, _| hand.b.u64_lit(1),
+            &|hand, body| (vec![("held", Is::Token)], vec![hand.v(body, "held")]),
+        ));
+        Forks { roots }
+    }
+}
+
+/// The name of the variant a function gives back.
+fn variant_given(program: &Program, name: &str) -> String {
+    let [Ty::Variant(id)] = function(program, name).results[..] else {
+        panic!("`{name}` gives back no variant");
+    };
+    program.variant(id).expect("the variant").name.clone()
+}
+
+/// `start` for the roots of the threads: a cell of the frame that holds 5
+/// is handed to three threads, which add 3, 4 and 1 to it. Once they are
+/// joined the status is what the cell holds and what the first two gave of
+/// their state, 20, or 1 when a thread could not be made.
+fn threads_start(program: &Program) -> String {
+    let (full, bare) = (
+        variant_given(program, "fork"),
+        variant_given(program, "forkbare"),
+    );
+    assert_ne!(full, bare);
+    "symbol exit(int)
+
+function start() -> () {
+b0():
+    v0 = slot i64
+    v1 = const 5
+    store v0, v1
+    v2 = const 3
+    v3 = call hand_dfork(v0, v2)
+    switch v3 { Ok => b1, Error => b5 }
+b1(v4: ptr):
+    v5 = const 4
+    v6 = call hand_dfork(v0, v5)
+    switch v6 { Ok => b2, Error => b6 }
+b2(v7: ptr):
+    v8 = call hand_dforkbare(v0)
+    switch v8 { Ok => b3, Error => b7 }
+b3(v9: ptr):
+    v10, v11 = call hand_dwait(v4)
+    v12, v13 = call hand_dwait(v7)
+    call hand_dwaitbare(v9)
+    v14 = load v0 : i64
+    v15 = add v14, v10
+    v16 = add v15, v12
+    callsymbol exit(v16)
+    unreachable
+b4():
+    v17 = const 1
+    callsymbol exit(v17)
+    unreachable
+b5(v18: ptr, v19: i64):
+    jump b4()
+b6(v20: ptr, v21: i64):
+    jump b4()
+b7(v22: ptr):
+    jump b4()
+}
+"
+    .to_string()
+}
+
+/// The program of the threads, with its `start`.
+fn threads_program() -> Program {
+    let mut hand = Hand::new();
+    let forks = Forks::new(&mut hand);
+    let program = hand.lower(&forks.roots);
+    let start = threads_start(&program);
+    with_start(&program, &start)
+}
+
+#[test]
+fn three_threads_add_to_one_cell_and_give_their_results_interpreted_and_built() {
+    with_big_stack(|| {
+        let program = threads_program();
+        // 5 and 3, 4 and 1 in the cell, and the 3 and the 4 the threads gave.
+        assert_eq!(ran_both_ways(&program, "threads"), "exit 20\n");
+    });
+}
+
+#[test]
+fn spawn_is_a_block_from_malloc_and_a_thread_on_an_entry_of_its_shape() {
+    with_big_stack(|| {
+        let program = threads_program();
+        // `Thread(R)` is one word, and the state comes back with the error.
+        let fork = function(&program, "fork");
+        assert_eq!(param_types(fork), vec![Ty::Ptr, Ty::I64]);
+        let [Ty::Variant(given)] = fork.results[..] else {
+            panic!("{:?}", fork.results);
+        };
+        let ctors: Vec<(&str, &[Ty])> = program
+            .variant(given)
+            .expect("the variant")
+            .ctors
+            .iter()
+            .map(|ctor| (ctor.name.as_str(), ctor.fields.as_slice()))
+            .collect();
+        assert_eq!(
+            ctors,
+            vec![("Ok", &[Ty::Ptr][..]), ("Error", &[Ty::Ptr, Ty::I64][..])]
+        );
+        let called = |function: &Function| -> Vec<String> {
+            ops_of(function)
+                .iter()
+                .filter_map(|op| match op {
+                    Op::CallSymbol { symbol, .. } => {
+                        Some(program.symbol(*symbol).expect("the symbol").name.clone())
+                    }
+                    Op::ThreadCreate { entry, .. } => Some(format!(
+                        "threadcreate {}",
+                        program.function(*entry).expect("the entry").name
+                    )),
+                    Op::ThreadJoin { .. } => Some("threadjoin".to_string()),
+                    _ => None,
+                })
+                .collect()
+        };
+        // One block for the state and the result, freed where no thread was
+        // made.
+        assert_eq!(
+            called(fork),
+            vec!["malloc", "threadcreate thread_entry", "free"]
+        );
+        assert_eq!(
+            called(function(&program, "forkbare")),
+            vec!["malloc", "threadcreate thread_entry_1", "free"]
+        );
+        // `join` waits, loads the result and frees the block.
+        let wait = function(&program, "wait");
+        assert_eq!(param_types(wait), vec![Ty::Ptr]);
+        assert_eq!(wait.results, vec![Ty::I64, Ty::I64]);
+        assert_eq!(called(wait), vec!["threadjoin", "free"]);
+        let loads = |function: &Function| {
+            ops_of(function)
+                .iter()
+                .filter(|op| matches!(op, Op::Load { .. }))
+                .count()
+        };
+        assert_eq!(loads(wait), 3);
+        // A result of no size is not loaded: the handle alone is.
+        let wait = function(&program, "waitbare");
+        assert_eq!(wait.results, vec![]);
+        assert_eq!(called(wait), vec!["threadjoin", "free"]);
+        assert_eq!(loads(wait), 1);
+        // The entry takes the block, and calls the code address it holds on
+        // the state it holds: the thread, its `Host` and its `RootMask` are
+        // not in the program.
+        let entry = program
+            .functions
+            .iter()
+            .find(|function| function.name == "thread_entry")
+            .expect("the entry");
+        assert_eq!(param_types(entry), vec![Ty::Ptr]);
+        assert_eq!(entry.results, vec![]);
+        let calls: Vec<Op> = ops_of(entry)
+            .into_iter()
+            .filter(|op| matches!(op, Op::CallCode { .. }))
+            .collect();
+        let [
+            Op::CallCode {
+                params, results, ..
+            },
+        ] = calls.as_slice()
+        else {
+            panic!("{calls:?}");
+        };
+        assert_eq!(params, &vec![Ty::Ptr, Ty::I64]);
+        assert_eq!(results, &vec![Ty::I64, Ty::I64]);
+        let work = function(&program, "work");
+        assert_eq!(&param_types(work), params);
+        assert_eq!(&work.results, results);
+        // Two shapes, two entries, however many calls of `spawn` there are.
+        let entries = program
+            .functions
+            .iter()
+            .filter(|function| function.name.starts_with("thread_entry"))
+            .count();
+        assert_eq!(entries, 2);
+    });
+}
+
+#[test]
+fn a_thread_is_made_by_pthread_create_on_an_entry_c_calls() {
+    with_big_stack(|| {
+        let program = threads_program();
+        let module = llvm(&program, Target::X8664Linux);
+        assert!(
+            module.contains("declare i32 @pthread_create(ptr, ptr, ptr, ptr)"),
+            "{module}"
+        );
+        assert!(
+            module.contains("declare i32 @pthread_join(i64, ptr)"),
+            "{module}"
+        );
+        let fork = llvm_lines(&module, "hand_dfork").join("\n");
+        // The handle is the first word of the block the thread is handed.
+        assert!(
+            fork.contains(
+                "call i32 @pthread_create(ptr %v5, ptr null, ptr @t.thread_entry, ptr %v5)"
+            ),
+            "{fork}"
+        );
+        // C calls the entry with its own convention, and the entry calls the
+        // function of the program with the plain one.
+        let entry: Vec<&str> = module
+            .lines()
+            .skip_while(|line| !line.starts_with("define internal ptr @t.thread_entry("))
+            .take_while(|line| *line != "}")
+            .collect();
+        assert_eq!(
+            entry,
+            vec![
+                "define internal ptr @t.thread_entry(ptr noundef %arg) nounwind {",
+                "b0:",
+                "  call fastcc void @f.thread_entry(ptr noundef %arg)",
+                "  ret ptr null",
+            ]
+        );
+    });
+}
+
+/// A thread made and joined twice, in the text form.
+const JOINED_TWICE: &str = "function worker(v0: ptr) -> () {
+b0(v0: ptr):
+    v1 = const 7
+    store v0, v1
+    return
+}
+
+function start() -> () {
+b0():
+    v0 = slot i64
+    v1 = slot i64
+    v2 = threadcreate v0, worker, v1
+    v3 = load v0 : i64
+    threadjoin v3
+    threadjoin v3
+    return
+}
+
+main = start
+";
+
+#[test]
+fn the_interpreter_refuses_a_second_join_of_one_thread() {
+    let program = parse_program(JOINED_TWICE).expect("the program reads");
+    let found = run_with(&program, target(), Steps::DEFAULT, Strict::Yes);
+    assert_eq!(found, Err(InterpError::NoThread { handle: 1 }));
 }

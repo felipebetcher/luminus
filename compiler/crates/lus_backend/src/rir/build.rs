@@ -733,7 +733,9 @@ impl FunctionBuilder<'_> {
             | Op::AtomicStore { .. }
             | Op::AtomicAdd { .. }
             | Op::AtomicSub { .. }
-            | Op::Fence { .. } => Ok(()),
+            | Op::Fence { .. }
+            | Op::ThreadJoin { .. } => Ok(()),
+            Op::ThreadCreate { entry, .. } => self.check_func(*entry),
             Op::AtomicExchange { dec, .. } => self.check_variant(*dec),
             Op::Call { func, .. } => self.check_func(*func),
             Op::CallCode {

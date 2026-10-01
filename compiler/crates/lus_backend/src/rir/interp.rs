@@ -29,9 +29,18 @@
 //! interpreter that meets one has found a program the checker should have
 //! refused.
 //!
-//! There is one thread, so an atomic instruction is its read and its write
-//! with nothing between them, and a fence is nothing: every order gives what
-//! `seqcst` gives, which each order allows.
+//! A thread runs to its end where it is made: `threadcreate` writes the
+//! handle, calls the entry on the stack of the thread that made it, and gives
+//! 0 once it returned. That is one of the schedules the machine may choose,
+//! the one where the new thread ends before the old one goes on, and no other
+//! is tried: a thread that waits for what the one that made it does next
+//! never ends here, and the run stops at its bound of steps. A `threadjoin`
+//! of a handle that names no thread, or one that was joined already, is an
+//! error.
+//!
+//! So one thread runs at a time, an atomic instruction is its read and its
+//! write with nothing between them, and a fence is nothing: every order
+//! gives what `seqcst` gives, which each order allows.
 //!
 //! Frames live on a stack of their own, so a deep recursion is an error and
 //! never a crash, and a `tailcall` reuses the frame it leaves.
@@ -225,6 +234,12 @@ pub enum InterpError {
         /// The variant.
         variant: String,
     },
+    /// A `threadjoin` of a word that is the handle of no thread, or of a
+    /// thread that was joined already.
+    NoThread {
+        /// The word.
+        handle: u64,
+    },
     /// The program is broken in a way the verifier should have refused.
     Broken(String),
 }
@@ -330,6 +345,10 @@ impl fmt::Display for InterpError {
             InterpError::NullInNiche { variant } => write!(
                 out,
                 "the constructor of `{variant}` that holds an address is made from null"
+            ),
+            InterpError::NoThread { handle } => write!(
+                out,
+                "a `threadjoin` of {handle:#x}, which is no thread left to join"
             ),
             InterpError::Broken(what) => write!(out, "a broken program: {what}"),
         }
@@ -766,6 +785,11 @@ struct Machine<'a> {
     /// of the op that made each. One entry for each frame.
     stack: Vec<BTreeMap<(u32, usize), u64>>,
     values: Vec<Option<Value>>,
+    /// How many threads were made. The handle of a thread is its number,
+    /// from 1 on.
+    threads: u64,
+    /// The handles of the threads that ended and were not joined yet.
+    ended: Vec<u64>,
     steps: u64,
     limit: u64,
     strict: Strict,
@@ -804,6 +828,8 @@ impl<'a> Machine<'a> {
             frames: Vec::new(),
             stack: Vec::new(),
             values: Vec::new(),
+            threads: 0,
+            ended: Vec::new(),
             steps: 0,
             limit: limit.0,
             strict,
@@ -866,6 +892,13 @@ impl<'a> Machine<'a> {
                         return Ok(Ended::Returned(results));
                     };
                     let call = self.caller_inst(caller)?;
+                    // The entry of a thread gives nothing back: what the
+                    // instruction that made the thread gives is 0, since it
+                    // was made.
+                    let results = match call.op {
+                        Op::ThreadCreate { .. } => vec![Value::I64(0)],
+                        _ => results,
+                    };
                     self.put_all(caller.base, &call.results, results)?;
                 }
                 End::TailCall { func, args } => {
@@ -1278,6 +1311,23 @@ impl<'a> Machine<'a> {
                 Value::I64(found)
             }
             Op::Fence { .. } => return self.results(base, inst, Vec::new()),
+            Op::ThreadCreate { handle, entry, arg } => {
+                let at = self.address(base, *handle)?;
+                let arg = self.get(base, *arg)?.clone();
+                self.threads += 1;
+                self.memory.write_word(at, self.threads)?;
+                // The thread has ended once control is back here.
+                self.ended.push(self.threads);
+                return Ok(Flow::Call(*entry, vec![arg]));
+            }
+            Op::ThreadJoin { thread } => {
+                let handle = self.word(base, *thread)?;
+                let Some(found) = self.ended.iter().position(|ended| *ended == handle) else {
+                    return Err(InterpError::NoThread { handle });
+                };
+                self.ended.swap_remove(found);
+                return self.results(base, inst, Vec::new());
+            }
             Op::Call { func, args } => {
                 return Ok(Flow::Call(*func, self.gets(base, args)?));
             }

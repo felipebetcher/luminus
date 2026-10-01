@@ -60,7 +60,7 @@ use std::collections::BTreeMap;
 use lus_core::check::nosize::no_size;
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, eval, force};
-use lus_core::ids::{CtorId, Lvl, Name, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, Lvl, Name, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
@@ -129,6 +129,27 @@ impl From<NoLayout> for LeafError {
     }
 }
 
+/// A type the library declares with no definition, whose layout the
+/// backend's table gives (`lang.md` 5), beside the ones the checker knows by
+/// name. It is found by its qualified name.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Declared {
+    /// `Thread(R)` of `threads.lus`: one word, the address of the block that
+    /// holds the state and the result of the thread.
+    Thread,
+}
+
+impl Declared {
+    /// The declared type of this qualified name, `module.name`, if the table
+    /// has it.
+    pub fn of_name(qualified: &str) -> Option<Declared> {
+        match qualified {
+            "threads.Thread" => Some(Declared::Thread),
+            _ => None,
+        }
+    }
+}
+
 /// A variant as it is kept: its former, then each constructor with its
 /// leaves.
 type VariantEntry = (TypeConId, Vec<(CtorId, Vec<Ty>)>);
@@ -144,6 +165,8 @@ type StructEntry = (Option<TypeConId>, Vec<Lay>);
 pub struct Leaves {
     keys: TypeKeys,
     builder: Builder,
+    /// The declared types of the table, by their global.
+    declared: BTreeMap<GlobalId, Declared>,
     /// The leaves of each type, once computed.
     leaves: BTreeMap<TypeKey, Vec<Ty>>,
     /// Why a type has no layout, once found.
@@ -217,6 +240,38 @@ impl Leaves {
         Leaves {
             keys,
             ..Leaves::default()
+        }
+    }
+
+    /// Finds the declared types of the table among the externs of the
+    /// signature. `global_name` gives the qualified name of a global.
+    pub fn declare_types(&mut self, cx: &Cx, global_name: &dyn Fn(GlobalId) -> String) {
+        let signature = cx.signature();
+        for index in 0..signature.global_count() {
+            let id = GlobalId::new(index);
+            let is_extern = signature
+                .global(id)
+                .is_some_and(|decl| decl.kind == GlobalKind::Extern);
+            if !is_extern {
+                continue;
+            }
+            if let Some(declared) = Declared::of_name(&global_name(id)) {
+                self.declared.insert(id, declared);
+            }
+        }
+    }
+
+    /// The declared type of the table a forced type is, applied or not. The
+    /// table gives its layout, so the rules of `lang.md` 3.3 are not asked
+    /// about it: they give a declared type the size the table gives it.
+    fn declared_of(&self, forced: &Value) -> Option<Declared> {
+        match forced {
+            Value::Rigid(Head::Global(id), spine)
+                if spine.iter().all(|elim| matches!(elim, Elim::App(_))) =>
+            {
+                self.declared.get(id).copied()
+            }
+            _ => None,
         }
     }
 
@@ -370,6 +425,10 @@ impl Leaves {
             return Ok(Vec::new());
         }
         let builtins = *ask.cx.signature().builtins();
+        // The handle of a thread says nothing of a cell.
+        if self.declared_of(&forced).is_some() {
+            return Ok(vec![LeafFact::None; leaves.len()]);
+        }
         match &forced {
             Value::Rigid(Head::Global(id), spine) if builtins.ptr == Some(*id) => {
                 let pointee = match spine.as_slice() {
@@ -456,7 +515,9 @@ impl Leaves {
         if is_bare_str(ask, &forced) {
             return Err(NoLayout::BareStr.into());
         }
-        if no_size(ask.cx, ask.levels, depth, &forced, &[], &[])?.is_yes() {
+        if self.declared_of(&forced).is_none()
+            && no_size(ask.cx, ask.levels, depth, &forced, &[], &[])?.is_yes()
+        {
             return Ok(Vec::new());
         }
         if let Some(why) = stuck(ask, depth, &forced)? {
@@ -624,7 +685,9 @@ impl Leaves {
         if is_bare_str(ask, &forced) {
             return Err(NoLayout::BareStr.into());
         }
-        if no_size(ask.cx, ask.levels, depth, &forced, &[], &[])?.is_yes() {
+        if self.declared_of(&forced).is_none()
+            && no_size(ask.cx, ask.levels, depth, &forced, &[], &[])?.is_yes()
+        {
             return Err(NoLayout::NoSize.into());
         }
         if let Some(why) = stuck(ask, depth, &forced)? {
@@ -768,6 +831,12 @@ impl Leaves {
     fn shape(&mut self, ask: &mut Ask<'_>, depth: Lvl, forced: &Value) -> Result<Shape, LeafError> {
         match forced {
             Value::Rigid(Head::Global(id), spine) => {
+                match self.declared_of(forced) {
+                    // `Thread(R)` is one word whatever `R` is: the address
+                    // of the block of the thread (`lang.md` 5).
+                    Some(Declared::Thread) => return Ok(Shape::Scalar(Ty::Ptr)),
+                    None => {}
+                }
                 let builtins = *ask.cx.signature().builtins();
                 if builtins.u64_type == Some(*id) && spine.is_empty() {
                     return Ok(Shape::Scalar(Ty::I64));

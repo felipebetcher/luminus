@@ -87,6 +87,20 @@
 //! one word and `compare_exchange` the word that was there and the tag of
 //! its `Dec`.
 //!
+//! **Threads** (`lang.md` 4.2 and 5). `spawn` and `join` of `threads.lus`
+//! are lowered per state and result, over `pthread_create` and
+//! `pthread_join`. A thread has one block from `malloc`: the word of its
+//! handle, then its result, the code address it runs and its state. A
+//! `Thread(R)` is the address of that block, and where the result sits in it
+//! depends on `R` alone, which is all `join` knows. `spawn` writes the code
+//! address and the state into the block and makes a thread on an entry the
+//! table builds once for each layout of state and result: it loads the
+//! state, calls the code address with it, and stores what it gave. The
+//! thread, its `Host` and its `RootMask` are not in the program. Where
+//! `malloc` gives null or no thread is made, the block is freed and the
+//! state comes back as the error. `join` waits, loads the result and frees
+//! the block.
+//!
 //! **Facts.** `add_u64`, `sub_u64` and `succ_u64` carry `no_wrap`: the erased
 //! argument of each is a proof that the result fits (`lang.md` 2.12). The
 //! address of `right` in `split` is in bounds, since `at` is at most the
@@ -94,7 +108,7 @@
 
 use std::collections::BTreeMap;
 
-use lus_core::eval::{Cx, force};
+use lus_core::eval::{Cx, close_body, force};
 use lus_core::ids::{GlobalId, Lvl, Name, Origin};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
@@ -103,12 +117,13 @@ use lus_core::term::LendKind;
 use lus_core::value::{Head, Value};
 
 use super::body::memory::{Access, LeafPaths, leaf_paths};
-use super::erase::Presence;
+use super::erase::{Presence, open_fields};
 use super::leaves::{LeafError, Leaves};
 use super::{LowerError, NoLayout};
 use crate::rir::build::{BuildError, Builder, FunctionBuilder, is_name};
 use crate::rir::{
-    BlockId, CArg, CType, CtorDef, End, Lay, Op, Order, SymbolId, Ty, ValueId, VariantId,
+    BlockId, CArg, CType, CtorDef, End, FuncId, Lay, LayoutId, Op, Order, SymbolId, Ty, ValueId,
+    VariantId,
 };
 
 /// One extern of the table: an instruction of `lang.md` 5, or one of the
@@ -194,11 +209,17 @@ pub enum Row {
     AtomicFetchSub,
     /// `fence(order, ..)` of `atomic.lus`: `Fence`.
     AtomicFence,
+    /// `spawn(S, R, state, run)` of `threads.lus`: a block from `malloc`
+    /// and `ThreadCreate`.
+    ThreadSpawn,
+    /// `join(R, thread)` of `threads.lus`: `ThreadJoin`, a load of the
+    /// result, and `free` of the block.
+    ThreadJoin,
 }
 
 impl Row {
     /// Every row, in order.
-    pub const ALL: [Row; 36] = [
+    pub const ALL: [Row; 38] = [
         Row::LtU64,
         Row::EqU64,
         Row::AddU64,
@@ -235,6 +256,8 @@ impl Row {
         Row::AtomicFetchAdd,
         Row::AtomicFetchSub,
         Row::AtomicFence,
+        Row::ThreadSpawn,
+        Row::ThreadJoin,
     ];
 
     /// The qualified name of the extern in the library.
@@ -276,6 +299,8 @@ impl Row {
             Row::AtomicFetchAdd => "atomic.fetch_add",
             Row::AtomicFetchSub => "atomic.fetch_sub",
             Row::AtomicFence => "atomic.fence",
+            Row::ThreadSpawn => "threads.spawn",
+            Row::ThreadJoin => "threads.join",
         }
     }
 
@@ -306,6 +331,8 @@ impl Row {
             Row::Split => 7,
             Row::Join | Row::MoveOutAt | Row::SetAt => 8,
             Row::MoveArray | Row::ReadAt | Row::WriteAt => 9,
+            Row::ThreadJoin => 2,
+            Row::ThreadSpawn => 4,
             Row::AtomicFence => 8,
             Row::AtomicLoad => 14,
             Row::AtomicStore => 18,
@@ -315,8 +342,8 @@ impl Row {
     }
 
     /// True for a row of the library the signature holds: the reads, the
-    /// writes, the addresses of cells and the atomic instructions are of the
-    /// library where an address is a `Ref`, and `split`, `join` and `whole`
+    /// writes, the addresses of cells, the atomic instructions and the
+    /// threads are of the library where an address is a `Ref`, and `split`, `join` and `whole`
     /// of the other.
     pub fn in_library(self, refs: bool) -> bool {
         match self {
@@ -335,7 +362,9 @@ impl Row {
             | Row::AtomicCompareExchange
             | Row::AtomicFetchAdd
             | Row::AtomicFetchSub
-            | Row::AtomicFence => refs,
+            | Row::AtomicFence
+            | Row::ThreadSpawn
+            | Row::ThreadJoin => refs,
             Row::Split | Row::Join | Row::Whole => !refs,
             _ => true,
         }
@@ -425,6 +454,19 @@ pub struct Externs {
     /// The result of the test of two words or two addresses: constructor 0
     /// when they are equal.
     test: Option<VariantId>,
+    /// The block and the entry of the threads of each shape.
+    threads: BTreeMap<ThreadShape, (LayoutId, FuncId)>,
+    /// The head of the block of a thread, by what its result holds.
+    heads: BTreeMap<Lay, LayoutId>,
+}
+
+/// What the block and the entry of a thread are made of: the fields of the
+/// block, and what the code address the thread runs takes and gives back.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
+struct ThreadShape {
+    fields: Vec<Lay>,
+    params: Vec<Ty>,
+    results: Vec<Ty>,
 }
 
 /// One of the fixed C symbols the table calls.
@@ -698,7 +740,123 @@ impl Externs {
             Row::AtomicFence => Kind::Fence {
                 order: ask.order(0, Order::of_a_fence)?,
             },
+            Row::ThreadSpawn => Kind::Spawn(self.plan_spawn(ask)?),
+            Row::ThreadJoin => {
+                let result = ask.element()?;
+                let lay = ask.sized_lay(ask.call.depth, &result)?;
+                let paths = ask.cell_paths(lay.as_ref())?;
+                let head = match lay {
+                    Some(lay) => Some(self.thread_head(ask, lay)?),
+                    None => None,
+                };
+                Kind::Join {
+                    thread: 1,
+                    head,
+                    paths,
+                    free: self.fixed(ask, Fixed::Free)?,
+                }
+            }
         })
+    }
+
+    /// The plan of `spawn(S, R, state, run)`: the layout of the block of the
+    /// thread, the entry the thread starts at, and the `Result` of the call.
+    fn plan_spawn(&mut self, ask: &mut Ask<'_, '_>) -> Result<Spawn, LowerError> {
+        let state_ty = ask.element()?;
+        let state = ask.leaves_of(&state_ty)?;
+        let state_lay = ask.sized_lay(ask.call.depth, &state_ty)?;
+        let state_paths = ask.cell_paths(state_lay.as_ref())?;
+        let code = ask.code_of(3)?;
+        // What `run` takes in the program is the state: its thread is
+        // erased, and its `Host` and its `RootMask` are tokens.
+        if code.params != state {
+            return Err(ask.internal("what a thread runs does not take its state alone"));
+        }
+        let result_paths = ask.cell_paths(code.result_lay.as_ref())?;
+        let (ok, error) = match ask.result_ctors()? {
+            (id, ctors)
+                if ctors.len() == 2
+                    && ctors.first().is_some_and(|ok| ok.as_slice() == [Ty::Ptr])
+                    && ctors.get(1) == Some(&state) =>
+            {
+                (
+                    Answer {
+                        variant: id,
+                        held: 0,
+                        empty: 1,
+                    },
+                    state.clone(),
+                )
+            }
+            _ => return Err(ask.internal("the result of an extern is not the variant it declares")),
+        };
+        if error.len() != state_paths.len() {
+            return Err(ask.internal("a state with other leaves than its cell holds"));
+        }
+        // The handle, then the result, which `join` finds knowing `R` alone,
+        // then the code address and the state.
+        let mut fields = vec![Lay::Leaf(Ty::I64)];
+        let mut next = 1u32;
+        let mut place = |fields: &mut Vec<Lay>, lay: Option<Lay>| {
+            lay.map(|lay| {
+                fields.push(lay);
+                let number = next;
+                next = next.saturating_add(1);
+                number
+            })
+        };
+        let result_field = place(&mut fields, code.result_lay.clone());
+        let run_field = place(&mut fields, Some(Lay::Leaf(Ty::Code))).unwrap_or(0);
+        let state_field = place(&mut fields, state_lay);
+        let shape = ThreadShape {
+            fields,
+            params: code.params.clone(),
+            results: code.results.clone(),
+        };
+        let (block, entry) = match self.threads.get(&shape) {
+            Some(found) => *found,
+            None => {
+                let block = declare_struct(ask, "thread", &shape.fields)?;
+                let entry = build_entry(
+                    ask,
+                    &Entry {
+                        block,
+                        run_field,
+                        state: state_field.map(|field| (field, state_paths.clone())),
+                        result: result_field.map(|field| (field, result_paths)),
+                        params: code.params,
+                        results: code.results,
+                    },
+                )?;
+                self.threads.insert(shape, (block, entry));
+                (block, entry)
+            }
+        };
+        Ok(Spawn {
+            state: 2,
+            run: 3,
+            block,
+            run_field,
+            state_field,
+            state_paths,
+            entry,
+            malloc: self.fixed(ask, Fixed::Malloc)?,
+            free: self.fixed(ask, Fixed::Free)?,
+            test: self.test(ask)?,
+            answer: ok,
+        })
+    }
+
+    /// The head of the block of a thread as `join` reads it: the handle,
+    /// then the result.
+    fn thread_head(&mut self, ask: &mut Ask<'_, '_>, result: Lay) -> Result<LayoutId, LowerError> {
+        if let Some(id) = self.heads.get(&result) {
+            return Ok(*id);
+        }
+        let fields = [Lay::Leaf(Ty::I64), result.clone()];
+        let id = declare_struct(ask, "thread_head", &fields)?;
+        self.heads.insert(result, id);
+        Ok(id)
     }
 
     /// The plan of an extern that is not in the table: a C symbol named as
@@ -847,6 +1005,115 @@ fn declare_variant(
         .map_err(|error| ask.built(&error))
 }
 
+/// Declares a struct of the table's own under a name that no variant or
+/// struct of the program has: `base`, or `base_N`. A name the lowering gives
+/// a record is rewritten so that no `_` of it stands before a digit.
+fn declare_struct(
+    ask: &mut Ask<'_, '_>,
+    base: &str,
+    fields: &[Lay],
+) -> Result<LayoutId, LowerError> {
+    let builder = ask.leaves.builder_mut();
+    let mut name = base.to_string();
+    let mut number = 0u32;
+    while type_name_taken(builder, &name) {
+        number = number.saturating_add(1);
+        name = format!("{base}_{number}");
+    }
+    builder
+        .struct_layout(&name, fields)
+        .map_err(|error| ask.built(&error))
+}
+
+/// What the entry of a thread reads of its block.
+struct Entry {
+    /// The struct of the block.
+    block: LayoutId,
+    /// The field that holds the code address.
+    run_field: u32,
+    /// The field that holds the state, and where each leaf of it sits.
+    state: Option<(u32, LeafPaths)>,
+    /// The field that holds the result, and where each leaf of it sits.
+    result: Option<(u32, LeafPaths)>,
+    /// What the code address takes.
+    params: Vec<Ty>,
+    /// What it gives back.
+    results: Vec<Ty>,
+}
+
+/// Builds the function a thread starts at: it takes the address of its
+/// block, loads the state, calls the code address the block holds with it,
+/// and stores what that gave where `join` reads it (`lang.md` 5).
+fn build_entry(ask: &mut Ask<'_, '_>, entry: &Entry) -> Result<FuncId, LowerError> {
+    let origin = ask.call.origin;
+    let internal = |what: &'static str| LowerError::Internal { origin, what };
+    let refused = |_: BuildError| internal("the runtime IR refused the entry of a thread");
+    let builder = ask.leaves.builder_mut();
+    // No function the lowering names has a `_` before a letter other than
+    // `d`: its names are rewritten.
+    let mut name = "thread_entry".to_string();
+    let mut number = 0u32;
+    while builder
+        .program()
+        .functions
+        .iter()
+        .any(|function| function.name == name)
+    {
+        number = number.saturating_add(1);
+        name = format!("thread_entry_{number}");
+    }
+    let func = builder
+        .declare_function(&name, Vec::new())
+        .map_err(refused)?;
+    let mut function = builder.function(func).map_err(refused)?;
+    let (start, params) = function.block(&[Ty::Ptr]).map_err(refused)?;
+    let [block] = params.as_slice() else {
+        return Err(internal("a block has other parameters than it was given"));
+    };
+    function.at(start).map_err(refused)?;
+    let mut out = Emit {
+        function: &mut function,
+        args: &[],
+        origin,
+    };
+    let run_at = out.value(Op::FieldAddr {
+        base: *block,
+        of: entry.block,
+        field: entry.run_field,
+    })?;
+    let run = out.value(Op::Load {
+        from: run_at,
+        ty: Ty::Code,
+        volatile: false,
+    })?;
+    let mut state = Vec::new();
+    if let Some((field, paths)) = &entry.state {
+        let at = out.value(Op::FieldAddr {
+            base: *block,
+            of: entry.block,
+            field: *field,
+        })?;
+        state = out.load_leaves(at, paths)?;
+    }
+    let results = out.op(Op::CallCode {
+        code: run,
+        params: entry.params.clone(),
+        results: entry.results.clone(),
+        args: state,
+    })?;
+    if let Some((field, paths)) = &entry.result {
+        let at = out.value(Op::FieldAddr {
+            base: *block,
+            of: entry.block,
+            field: *field,
+        })?;
+        out.store_leaves(at, paths, &results)?;
+    }
+    out.end(End::Return(Vec::new()))?;
+    function.finish().map_err(refused)?;
+    Ok(func)
+}
+
 /// True when a variant or a struct of the program has this name: the two
 /// share one namespace in the text form.
 fn type_name_taken(builder: &Builder, name: &str) -> bool {
@@ -916,6 +1183,67 @@ impl Ask<'_, '_> {
             .leaves
             .lay_of(self.cx, self.levels, self.names, self.call.depth, ty);
         found.map_err(|error| self.leaf_error(error, ty))
+    }
+
+    /// The leaves of a type that stands under `depth` variables.
+    fn leaves_under(&mut self, depth: Lvl, ty: &Value) -> Result<Vec<Ty>, LowerError> {
+        let found = self
+            .leaves
+            .leaves_of(self.cx, self.levels, self.names, depth, ty);
+        found.map_err(|error| self.leaf_error(error, ty))
+    }
+
+    /// What a cell of a type under `depth` variables holds, or `None` when
+    /// the type has no size and a cell of it takes no byte.
+    fn sized_lay(&mut self, depth: Lvl, ty: &Value) -> Result<Option<Lay>, LowerError> {
+        let found = self
+            .leaves
+            .lay_of(self.cx, self.levels, self.names, depth, ty);
+        match found {
+            Ok(lay) => Ok(Some(lay)),
+            Err(LeafError::NoLayout(NoLayout::NoSize)) => Ok(None),
+            Err(error) => Err(self.leaf_error(error, ty)),
+        }
+    }
+
+    /// What the function value in argument `index` takes and gives back in
+    /// the program, as a call through it is lowered, and what a cell of its
+    /// result holds.
+    fn code_of(&mut self, index: usize) -> Result<Code, LowerError> {
+        let ty = self
+            .call
+            .args
+            .get(index)
+            .map(|arg| arg.ty.clone())
+            .ok_or_else(|| self.internal("an argument of an extern is missing"))?;
+        let forced = force(self.cx, ty)
+            .map_err(|_| self.internal("an argument of an extern whose type is no type"))?;
+        let Value::Pi(pi, _) = forced else {
+            return Err(self.internal("a thread runs a value that is no function"));
+        };
+        let origin = self.call.origin;
+        let depth = self.call.depth;
+        let fields = open_fields(self.cx, self.levels, pi.telescope, pi.env.clone(), depth)
+            .map_err(|error| super::erase::core_error(origin, error))?;
+        let above = fields
+            .last()
+            .map_or(depth, |last| Lvl(last.level.0.saturating_add(1)));
+        let fresh: Vec<Value> = fields.iter().map(|field| Value::var(field.level)).collect();
+        let mut params = Vec::new();
+        for field in &fields {
+            if field.presence == Presence::Leaves {
+                params.extend(self.leaves_under(above, &field.ty)?);
+            }
+        }
+        let result = close_body(self.cx, &pi, &fresh, 0)
+            .map_err(|error| super::erase::core_error(origin, error))?;
+        let results = self.leaves_under(above, &result)?;
+        let result_lay = self.sized_lay(above, &result)?;
+        Ok(Code {
+            params,
+            results,
+            result_lay,
+        })
     }
 
     /// The `T` of the call: its first argument, given as a value.
@@ -1127,6 +1455,43 @@ impl Ask<'_, '_> {
     }
 }
 
+/// A function value as a call through it sees it.
+struct Code {
+    /// The leaves it takes.
+    params: Vec<Ty>,
+    /// The leaves it gives back.
+    results: Vec<Ty>,
+    /// What a cell of its result holds, or `None` when it has no size.
+    result_lay: Option<Lay>,
+}
+
+/// The plan of `spawn`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Spawn {
+    /// The argument that is the state.
+    state: usize,
+    /// The argument that is the function the thread runs.
+    run: usize,
+    /// The struct of the block of the thread.
+    block: LayoutId,
+    /// The field of the block that holds the code address.
+    run_field: u32,
+    /// The field that holds the state, or `None` when it has no size.
+    state_field: Option<u32>,
+    /// Where each leaf of the state sits in its field.
+    state_paths: LeafPaths,
+    /// The function the thread starts at.
+    entry: FuncId,
+    malloc: SymbolId,
+    free: SymbolId,
+    /// The variant of the test of an address against null and of a status
+    /// against zero.
+    test: VariantId,
+    /// The `Result`: `held` is `Ok` with the handle, `empty` is `Error`
+    /// with the state.
+    answer: Answer,
+}
+
 /// A variant of two constructors, one that holds the value and one that
 /// holds nothing or the fallback, with the numbers of both.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1309,6 +1674,15 @@ enum Kind {
     },
     Fence {
         order: Order,
+    },
+    Spawn(Spawn),
+    /// `join`: the argument that is the handle, the head of the block when
+    /// the result has a size, and where each leaf of the result sits.
+    Join {
+        thread: usize,
+        head: Option<LayoutId>,
+        paths: LeafPaths,
+        free: SymbolId,
     },
 }
 
@@ -1593,6 +1967,38 @@ impl Plan {
                 })?)
             }
             Kind::Fence { order } => value(out.op(Op::Fence { order: *order })?),
+            Kind::Spawn(spawn) => out.spawn(at, spawn)?,
+            Kind::Join {
+                thread,
+                head,
+                paths,
+                free,
+            } => {
+                let block = out.one(*thread)?;
+                // The handle is the first word of the block.
+                let handle = out.value(Op::Load {
+                    from: block,
+                    ty: Ty::I64,
+                    volatile: false,
+                })?;
+                out.op(Op::ThreadJoin { thread: handle })?;
+                let leaves = match head {
+                    Some(head) => {
+                        let result = out.value(Op::FieldAddr {
+                            base: block,
+                            of: *head,
+                            field: 1,
+                        })?;
+                        out.load_leaves(result, paths)?
+                    }
+                    None => Vec::new(),
+                };
+                out.op(Op::CallSymbol {
+                    symbol: *free,
+                    args: vec![CArg::Leaf(block)],
+                })?;
+                value(leaves)
+            }
         })
     }
 
@@ -1722,6 +2128,129 @@ impl Emit<'_, '_, '_> {
             };
         }
         Ok(at)
+    }
+
+    /// A load of each leaf of a cell, in order.
+    fn load_leaves(
+        &mut self,
+        cell: ValueId,
+        paths: &LeafPaths,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let mut leaves = Vec::with_capacity(paths.len());
+        for (path, ty) in paths {
+            let from = self.leaf_address(cell, path)?;
+            leaves.push(self.value(Op::Load {
+                from,
+                ty: *ty,
+                volatile: false,
+            })?);
+        }
+        Ok(leaves)
+    }
+
+    /// A store of each leaf of a value into a cell, in order.
+    fn store_leaves(
+        &mut self,
+        cell: ValueId,
+        paths: &LeafPaths,
+        leaves: &[ValueId],
+    ) -> Result<(), LowerError> {
+        if leaves.len() != paths.len() {
+            return Err(self.internal("a value stored with other leaves than its cell holds"));
+        }
+        for ((path, _), leaf) in paths.iter().zip(leaves) {
+            let to = self.leaf_address(cell, path)?;
+            self.op(Op::Store {
+                to,
+                value: *leaf,
+                volatile: false,
+            })?;
+        }
+        Ok(())
+    }
+
+    /// `spawn`: a block from `malloc`, the code address and the state
+    /// written into it, and a thread made on the entry. Where `malloc` gives
+    /// null, or no thread is made and the block is freed, the state comes
+    /// back as the error (`lang.md` 4.2).
+    fn spawn(&mut self, at: BlockId, plan: &Spawn) -> Result<Lowered, LowerError> {
+        let state = self.arg(plan.state)?.to_vec();
+        let run = self.one(plan.run)?;
+        let (got, _) = self.block(&[])?;
+        let (undo, _) = self.block(&[])?;
+        let (made, _) = self.block(&[])?;
+        let (failed, _) = self.block(&[])?;
+        let (join, result) = self.block(&[Ty::Variant(plan.answer.variant)])?;
+        self.at(at)?;
+        let size = self.value(Op::SizeOf(Lay::Struct(plan.block)))?;
+        let block = self.value(Op::CallSymbol {
+            symbol: plan.malloc,
+            args: vec![CArg::Leaf(size)],
+        })?;
+        let null = self.value(Op::ConstNull)?;
+        let none = self.value(Op::Equal {
+            a: block,
+            b: null,
+            dec: plan.test,
+        })?;
+        self.end(End::Switch {
+            on: none,
+            arms: vec![(0, failed), (1, got)],
+        })?;
+        self.at(got)?;
+        let run_at = self.value(Op::FieldAddr {
+            base: block,
+            of: plan.block,
+            field: plan.run_field,
+        })?;
+        self.op(Op::Store {
+            to: run_at,
+            value: run,
+            volatile: false,
+        })?;
+        if let Some(field) = plan.state_field {
+            let state_at = self.value(Op::FieldAddr {
+                base: block,
+                of: plan.block,
+                field,
+            })?;
+            self.store_leaves(state_at, &plan.state_paths, &state)?;
+        }
+        // The handle is the first word of the block.
+        let status = self.value(Op::ThreadCreate {
+            handle: block,
+            entry: plan.entry,
+            arg: block,
+        })?;
+        let zero = self.value(Op::ConstI64(0))?;
+        let started = self.value(Op::Equal {
+            a: status,
+            b: zero,
+            dec: plan.test,
+        })?;
+        self.end(End::Switch {
+            on: started,
+            arms: vec![(0, made), (1, undo)],
+        })?;
+        self.at(undo)?;
+        self.op(Op::CallSymbol {
+            symbol: plan.free,
+            args: vec![CArg::Leaf(block)],
+        })?;
+        self.end(End::Jump {
+            to: failed,
+            args: Vec::new(),
+        })?;
+        self.at(made)?;
+        self.make(plan.answer.variant, plan.answer.held, vec![block], join)?;
+        self.at(failed)?;
+        self.make(plan.answer.variant, plan.answer.empty, state, join)?;
+        self.at(join)?;
+        Ok(Lowered {
+            leaves: result,
+            block: join,
+            ended: false,
+        })
     }
 
     /// `add_u64_checked`: the checked sum, then a switch that makes the

@@ -75,6 +75,10 @@ pub fn emit(program: &Program, target: Target, options: EmitOptions) -> Result<S
             &mut collected,
         )?);
     }
+    for index in &collected.thread_entries {
+        bodies.push('\n');
+        bodies.push_str(&thread_entry(program, FuncId::new(*index))?);
+    }
     if let Some(main) = program.main {
         bodies.push('\n');
         bodies.push_str(&c_main(program, main)?);
@@ -134,6 +138,16 @@ fn declarations(
                 symbol.name
             )));
         }
+        if collected
+            .intrinsics
+            .c_names()
+            .any(|name| name == symbol.name)
+        {
+            return Err(EmitError::Broken(format!(
+                "a C symbol is called `{}`, which the program calls to make or join a thread",
+                symbol.name
+            )));
+        }
         if program.main.is_some() && symbol.name == "main" {
             return Err(EmitError::Broken(
                 "a C symbol is called `main`, which is the entry point of the program".to_string(),
@@ -141,6 +155,33 @@ fn declarations(
         }
         let _ = writeln!(out, "{}", symbol_declaration(program, layouts, symbol)?);
     }
+    Ok(out)
+}
+
+/// The entry of a thread as `pthread_create` calls it: a function of C that
+/// takes one address and gives one back. It calls the function of the
+/// program with that function's convention and gives null, which nothing
+/// reads: what a thread gives is in the block it was handed (`lang.md` 5).
+fn thread_entry(program: &Program, entry: FuncId) -> Result<String, EmitError> {
+    let function = program
+        .function(entry)
+        .ok_or_else(|| EmitError::Broken(format!("no function has the id {}", entry.index())))?;
+    let mut out = String::new();
+    let _ = writeln!(out, "; the entry of a thread, for {}", function.name);
+    let _ = writeln!(
+        out,
+        "define internal ptr @t.{}(ptr noundef %arg) nounwind {{",
+        function.name
+    );
+    out.push_str("b0:\n");
+    let _ = writeln!(
+        out,
+        "  call {} void @f.{}(ptr noundef %arg)",
+        convention(function),
+        function.name
+    );
+    out.push_str("  ret ptr null\n");
+    out.push_str("}\n");
     Ok(out)
 }
 

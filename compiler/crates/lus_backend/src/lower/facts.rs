@@ -264,6 +264,9 @@ fn calls_of(program: &Program, function: &Function) -> Calls {
             match &inst.op {
                 Op::Call { func, .. } => calls.funcs.push(func.index() as usize),
                 Op::CallCode { .. } => calls.code = true,
+                // What another thread does, and whether it ends, is as
+                // little known here as what a code address names.
+                Op::ThreadCreate { .. } | Op::ThreadJoin { .. } => calls.code = true,
                 Op::CallSymbol { symbol, .. } => {
                     let name = program
                         .symbols

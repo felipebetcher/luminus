@@ -267,6 +267,10 @@ impl Clang {
         }
         if job.object_only {
             args.push(OsString::from("-c"));
+        } else if makes_threads(job.ir) {
+            // The C library of some targets keeps threads in a library of
+            // its own, and this is how `clang` is told to link it.
+            args.push(OsString::from("-pthread"));
         }
         args.push(OsString::from("-o"));
         args.push(job.out.clone().into_os_string());
@@ -295,6 +299,13 @@ impl Clang {
             stderr: String::from_utf8_lossy(&ran.stderr).into_owned(),
         })
     }
+}
+
+/// True when the IR calls `pthread_create`: the program makes threads
+/// (`lang.md` 5).
+fn makes_threads(ir: &str) -> bool {
+    ir.lines()
+        .any(|line| line.starts_with("declare i32 @pthread_create("))
 }
 
 /// Where [`Clang::build`] writes the IR: the output path with `.ll` after it.

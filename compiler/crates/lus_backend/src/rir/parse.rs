@@ -70,6 +70,10 @@
 //!                                                     it is not
 //!            | ("atomicadd" | "atomicsub") order VALUE "," VALUE
 //!            | "fence" order
+//!            | "threadcreate" VALUE "," NAME "," VALUE   where the handle goes, the
+//!                                                     function the thread runs,
+//!                                                     and what it runs it on
+//!            | "threadjoin" VALUE
 //!            | "slot" lay                             a stack slot of the function
 //!            | "alloca" lay "," VALUE                 an array on the stack
 //!            | "call" NAME "(" [ VALUE {"," VALUE} ] ")"
@@ -814,6 +818,12 @@ enum RawOp {
         order: Order,
     },
     Fence(Order),
+    ThreadCreate {
+        handle: Tagged,
+        entry: Named,
+        arg: Tagged,
+    },
+    ThreadJoin(Tagged),
     Slot(RawTyAt),
     Alloca {
         of: RawTyAt,
@@ -1462,6 +1472,18 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         "atomicadd" => read_atomic_arith(line, false),
         "atomicsub" => read_atomic_arith(line, true),
         "fence" => Ok(RawOp::Fence(read_order(line)?)),
+        "threadcreate" => {
+            let handle = line.tagged('v', "a value")?;
+            line.punct(",")?;
+            let entry = line.named()?;
+            line.punct(",")?;
+            Ok(RawOp::ThreadCreate {
+                handle,
+                entry,
+                arg: line.tagged('v', "a value")?,
+            })
+        }
+        "threadjoin" => Ok(RawOp::ThreadJoin(line.tagged('v', "a value")?)),
         "slot" => Ok(RawOp::Slot(read_ty(line)?)),
         "alloca" => {
             let of = read_ty(line)?;
@@ -2460,6 +2482,14 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
             }
         }
         RawOp::Fence(order) => Op::Fence { order: *order },
+        RawOp::ThreadCreate { handle, entry, arg } => Op::ThreadCreate {
+            handle: body.value(*handle, errors)?,
+            entry: find(&body.names.functions, entry, "function", errors)?,
+            arg: body.value(*arg, errors)?,
+        },
+        RawOp::ThreadJoin(thread) => Op::ThreadJoin {
+            thread: body.value(*thread, errors)?,
+        },
         RawOp::Slot(at) => Op::Slot(resolve_lay(at, body.names, errors)?),
         RawOp::Alloca { of, count } => Op::Alloca {
             of: resolve_lay(of, body.names, errors)?,

@@ -58,6 +58,9 @@ pub struct Collected {
     pub symbols: BTreeSet<u32>,
     /// The LLVM intrinsics that are called.
     pub intrinsics: Used,
+    /// The functions a thread is made to run, by the index of their id. C
+    /// calls each through an entry of its own convention.
+    pub thread_entries: BTreeSet<u32>,
 }
 
 /// The LLVM IR of one function, with the comment line that names it. What the
@@ -680,6 +683,53 @@ impl<'a> Func<'a> {
             Op::Fence { order } => {
                 self.no_result(inst, "fence")?;
                 let _ = writeln!(out, "  fence {}", order_text(*order));
+                Ok(())
+            }
+            Op::ThreadCreate { handle, entry, arg } => {
+                let result = self.one_result(inst)?;
+                self.wants(*handle, Ty::Ptr, "threadcreate")?;
+                self.wants(*arg, Ty::Ptr, "threadcreate")?;
+                let callee = self.program.function(*entry).ok_or_else(|| {
+                    self.broken(format!("no function has the id {}", entry.index()))
+                })?;
+                if !is_name(&callee.name) {
+                    return Err(self.broken("a function has a name the text form cannot write"));
+                }
+                let takes: Vec<Ty> = callee.params().iter().map(|(_, ty)| *ty).collect();
+                if takes != [Ty::Ptr] || !callee.results.is_empty() || callee.cycle.is_some() {
+                    return Err(self.broken(format!(
+                        "a thread runs `{}`, which does not take one ptr and give nothing back",
+                        callee.name
+                    )));
+                }
+                self.collected.thread_entries.insert(entry.index());
+                self.collected.intrinsics.add(Intrinsic::ThreadCreate);
+                let handle = self.operand(*handle)?;
+                let arg = self.operand(*arg)?;
+                let (given, frozen) = (self.names.take(), self.names.take());
+                // The attributes are the default ones, and C calls the entry
+                // `@t.NAME`, which calls the function with its convention.
+                let _ = writeln!(
+                    out,
+                    "  {given} = call i32 @pthread_create(ptr {handle}, ptr null, ptr @t.{}, ptr {arg})",
+                    callee.name
+                );
+                let _ = writeln!(out, "  {frozen} = freeze i32 {given}");
+                let _ = writeln!(out, "  %v{result} = sext i32 {frozen} to i64");
+                Ok(())
+            }
+            Op::ThreadJoin { thread } => {
+                self.no_result(inst, "threadjoin")?;
+                self.wants(*thread, Ty::I64, "threadjoin")?;
+                self.collected.intrinsics.add(Intrinsic::ThreadJoin);
+                let thread = self.operand(*thread)?;
+                let given = self.names.take();
+                // The handle is of a thread that was made and not joined, so
+                // the call does not fail, and what it gives is not read.
+                let _ = writeln!(
+                    out,
+                    "  {given} = call i32 @pthread_join(i64 {thread}, ptr null)"
+                );
                 Ok(())
             }
             // The entry block made it.

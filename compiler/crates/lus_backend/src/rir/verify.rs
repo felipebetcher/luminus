@@ -28,6 +28,8 @@
 //! | `atomicexchange` | a `ptr` and two `i64`; any order when the value is the one expected, an order of a read when it is not; the same variant as `less` |
 //! | `atomicadd`, `atomicsub` | a `ptr` and an `i64`; any order |
 //! | `fence` | any order but `relaxed` |
+//! | `threadcreate` | two `ptr`; a function the program has, with no `cycle`, that takes one `ptr` and gives nothing back |
+//! | `threadjoin` | an `i64` |
 //! | `slot` | a layout the program has |
 //! | `alloca` | a layout the program has, an `i64` count |
 //! | `call` | one argument for each parameter of the callee, of its type |
@@ -237,6 +239,9 @@ pub enum RirErrorKind {
     ShiftTooFar(u8),
     /// An atomic instruction at an order it does not admit (`lang.md` 4.10).
     OrderNotAdmitted(Order),
+    /// A thread is made to run a function that does not take one address and
+    /// give nothing back.
+    NotAThreadEntry(FuncId),
     /// A `switch` names one constructor twice.
     CtorTwice {
         /// The variant being taken apart.
@@ -1465,6 +1470,27 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
                 report(errors, at, RirErrorKind::OrderNotAdmitted(*order));
             }
         }
+        Op::ThreadCreate { handle, entry, arg } => {
+            body.read(*handle, address, site, errors);
+            body.read(*arg, address, site, errors);
+            match body.program.function(*entry) {
+                None => report(errors, at, RirErrorKind::UnknownFunction(*entry)),
+                Some(func) => {
+                    // C calls the function through one convention, the plain
+                    // one behind it, as a code address is called.
+                    if func.cycle.is_some() {
+                        report(errors, at, RirErrorKind::CodeInACycle(*entry));
+                    }
+                    let takes: Vec<Ty> = func.params().iter().map(|(_, ty)| *ty).collect();
+                    if takes != [Ty::Ptr] || !func.results.is_empty() {
+                        report(errors, at, RirErrorKind::NotAThreadEntry(*entry));
+                    }
+                }
+            }
+        }
+        Op::ThreadJoin { thread } => {
+            body.read(*thread, int, site, errors);
+        }
         Op::Call { func, args } => {
             let Some(callee) = body.program.function(*func) else {
                 report(errors, at, RirErrorKind::UnknownFunction(*func));
@@ -2085,6 +2111,11 @@ fn write_kind(
         RirErrorKind::ShiftTooFar(by) => {
             write!(out, "a shift by {by} leaves nothing of a 64 bit word")
         }
+        RirErrorKind::NotAThreadEntry(id) => write!(
+            out,
+            "a thread runs the function {}, which does not take one ptr and give nothing back",
+            func_text(names, *id)
+        ),
         RirErrorKind::OrderNotAdmitted(order) => write!(
             out,
             "this instruction does not admit the order `{}`",
