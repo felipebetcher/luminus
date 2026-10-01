@@ -58,20 +58,12 @@
 //! of the emitter, C calls what it is given with its own, and LLVM makes a call
 //! under the wrong convention undefined, silently.
 //!
-//! The address of a `slot` is a word like any other: it is returned, stored
-//! and handed to a `tailcall`, and outlives the slot, since an address may
-//! outlive its cell and nothing loads or stores through it then (`lang.md`
-//! 2.10 and 5). The address an `alloca` gives is held back, because the stack
-//! it points into is restored under the code that runs: it, and every address
-//! and variant made from it, reaches no `return`, no `tailcall`, no `store`
-//! as the value written, and no block the block of the `alloca` does not
-//! strictly dominate, through a `jump` or the arm of a `switch`: the stack is
-//! restored where control leaves the blocks that block dominates, and again
-//! before that block runs a second time. "Made from it" is followed through
-//! `fieldaddr`, `elemaddr`, `make`, block parameters, the fields of an arm
-//! of a `switch` that are an address or a variant, and the address or variant
-//! a call gives back when an argument holds one. It is never read back from
-//! memory, since it is never written there.
+//! An address of the stack is a word like any other, the address of a
+//! `slot` and the address an `alloca` gives alike: it is returned, stored and
+//! handed to a `tailcall`, and goes to any block. It outlives what it points
+//! at, since an address may outlive its cell, and nothing loads or stores
+//! through it then: the access to the cell died with its block, which is the
+//! checker's to enforce and not this file's (`lang.md` 2.10, 4.2 and 5).
 //!
 //! A value is visible in the block that defines it, after its definition, and
 //! in every block that block dominates. The dominators come from the iterative
@@ -79,7 +71,7 @@
 //! here recurses on the Rust stack. A block the entry does not reach is an
 //! error of its own, and nothing inside it is checked further.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 
 use super::{
@@ -227,14 +219,6 @@ pub enum RirErrorKind {
         /// The cycle of the function it goes to.
         there: Option<u32>,
     },
-    /// The address of an `alloca` reaches a place where what it points at
-    /// is gone.
-    StackEscapes {
-        /// The value that holds the address.
-        value: ValueId,
-        /// Where it goes.
-        by: Escape,
-    },
     /// The constructor of a niche variant that holds the address is made from
     /// `null`, which is the other constructor.
     NullInNiche(VariantId),
@@ -248,19 +232,6 @@ pub enum RirErrorKind {
         /// How many it gives back.
         results: usize,
     },
-}
-
-/// Where the address of an `alloca` goes that it may not.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Escape {
-    /// Out of the function by a `return`.
-    Return,
-    /// Into the callee of a `tailcall`.
-    TailCall,
-    /// Into memory, as the value a `store` writes.
-    Store,
-    /// Into a block the block of its `alloca` does not strictly dominate.
-    Jump(BlockId),
 }
 
 /// What a place wants of the value that is used there.
@@ -992,7 +963,6 @@ fn check_function(program: &Program, id: FuncId, function: &Function, errors: &m
         }
         check_block(&body, index, errors);
     }
-    check_stack(&body, errors);
 }
 
 /// The facts of a function: one for each parameter or none at all, and only on
@@ -1526,256 +1496,6 @@ fn check_switch(
     }
 }
 
-// ---- addresses of the stack -----------------------------------------------
-
-/// Where the addresses of an `alloca` a value may hold come from: the blocks
-/// whose `alloca` it may hold an address of. The address of a `slot` is not
-/// followed: it goes anywhere a word goes (`lang.md` 2.10).
-#[derive(Clone, Default, PartialEq, Eq, Debug)]
-struct Origins {
-    allocas: BTreeSet<usize>,
-}
-
-impl Origins {
-    /// True when it holds no address of an `alloca` at all.
-    fn is_empty(&self) -> bool {
-        self.allocas.is_empty()
-    }
-
-    /// Adds what another value may hold, and says whether that added anything.
-    fn join(&mut self, other: &Origins) -> bool {
-        let before = self.allocas.len();
-        self.allocas.extend(other.allocas.iter().copied());
-        before != self.allocas.len()
-    }
-}
-
-/// True when a value of this type can hold an address: an address, or a
-/// variant, whose fields may be addresses.
-fn holds_address(ty: Ty) -> bool {
-    matches!(ty, Ty::Ptr | Ty::Variant(_))
-}
-
-/// The type of each field of the constructor an arm of a `switch` takes, or
-/// `None` when the value switched on is no variant the program has.
-fn arm_fields(body: &Body<'_>, on: ValueId, ctor: u32) -> Option<Vec<Ty>> {
-    let Some(Ty::Variant(id)) = body.types.get(&on.index()) else {
-        return None;
-    };
-    let def = body.program.variant(*id)?;
-    Some(def.ctor(ctor)?.fields.clone())
-}
-
-/// For each parameter of the block an arm of a `switch` goes to, whether it
-/// can hold an address: its field is an address or a variant. An arm whose
-/// fields are numbers gives no address to its block. A field that is not known
-/// is taken as one that can, and the error about it is reported elsewhere.
-fn arm_holds(body: &Body<'_>, on: ValueId, ctor: u32, to: BlockId) -> Vec<bool> {
-    let count = body
-        .function
-        .block(to)
-        .map_or(0, |block| block.params.len());
-    let fields = arm_fields(body, on, ctor);
-    (0..count)
-        .map(|number| match &fields {
-            Some(fields) => fields.get(number).is_none_or(|ty| holds_address(*ty)),
-            None => true,
-        })
-        .collect()
-}
-
-/// The values a call reads, whatever the kind of call.
-fn call_args(op: &Op) -> Option<Vec<ValueId>> {
-    match op {
-        Op::Call { args, .. } | Op::CallCode { args, .. } => Some(args.clone()),
-        Op::CallSymbol { args, .. } => Some(
-            args.iter()
-                .flat_map(|arg| match arg {
-                    CArg::Leaf(value) => vec![*value],
-                    CArg::Struct(_, leaves) => leaves.clone(),
-                })
-                .collect(),
-        ),
-        _ => None,
-    }
-}
-
-/// Which values of a function may hold the address of an `alloca`, and of
-/// which. An address made from one by `fieldaddr` or `elemaddr`, a variant
-/// made with one, a block parameter given one, the field of an arm of a
-/// `switch` on one when that field can hold an address, and the address or
-/// variant a call gives back when an argument holds one all may. The sets
-/// only grow, so the passes end.
-fn stack_origins(body: &Body<'_>) -> BTreeMap<u32, Origins> {
-    let function = body.function;
-    let mut found: BTreeMap<u32, Origins> = BTreeMap::new();
-    let get = |found: &BTreeMap<u32, Origins>, value: &ValueId| {
-        found.get(&value.index()).cloned().unwrap_or_default()
-    };
-    // A result of a call is given what the arguments hold when it can hold an
-    // address itself; the other results of the same call are numbers.
-    let holds = |value: &ValueId| {
-        body.types
-            .get(&value.index())
-            .is_none_or(|ty| holds_address(*ty))
-    };
-    let mut changed = true;
-    while changed {
-        changed = false;
-        for (index, block) in function.blocks.iter().enumerate() {
-            if !body.dom.reaches(index) {
-                continue;
-            }
-            for inst in &block.insts {
-                let made = match &inst.op {
-                    Op::Alloca { .. } => Origins {
-                        allocas: BTreeSet::from([index]),
-                    },
-                    Op::FieldAddr { base, .. } | Op::ElemAddr { base, .. } => get(&found, base),
-                    Op::Make { fields, .. } => {
-                        let mut all = Origins::default();
-                        for field in fields {
-                            all.join(&get(&found, field));
-                        }
-                        all
-                    }
-                    // The callee may give back the address it was given.
-                    Op::Call { .. } | Op::CallCode { .. } | Op::CallSymbol { .. } => {
-                        let mut all = Origins::default();
-                        for arg in call_args(&inst.op).unwrap_or_default() {
-                            all.join(&get(&found, &arg));
-                        }
-                        all
-                    }
-                    _ => continue,
-                };
-                if made.is_empty() {
-                    continue;
-                }
-                for value in inst.results.iter().filter(|value| holds(value)) {
-                    changed |= found.entry(value.index()).or_default().join(&made);
-                }
-            }
-            // What each block this one goes to is given, one entry for each
-            // parameter.
-            let given: Vec<(BlockId, Vec<Origins>)> = match &block.end {
-                End::Jump { to, args } => {
-                    vec![(*to, args.iter().map(|arg| get(&found, arg)).collect())]
-                }
-                End::Switch { on, arms } => {
-                    let from = get(&found, on);
-                    arms.iter()
-                        .map(|(ctor, to)| {
-                            let given = arm_holds(body, *on, *ctor, *to)
-                                .into_iter()
-                                .map(|can| {
-                                    if can {
-                                        from.clone()
-                                    } else {
-                                        Origins::default()
-                                    }
-                                })
-                                .collect();
-                            (*to, given)
-                        })
-                        .collect()
-                }
-                End::Return(_) | End::TailCall { .. } | End::Unreachable => Vec::new(),
-            };
-            for (to, values) in given {
-                let Some(target) = function.block(to) else {
-                    continue;
-                };
-                for ((param, _), mut from) in target.params.iter().zip(values) {
-                    // An address that may not go there is reported where it
-                    // goes, and is not followed further.
-                    let there = to.index() as usize;
-                    from.allocas
-                        .retain(|block| *block != there && body.dom.dominates(*block, there));
-                    if !from.is_empty() {
-                        changed |= found.entry(param.index()).or_default().join(&from);
-                    }
-                }
-            }
-        }
-    }
-    found
-}
-
-/// Reports every address of an `alloca` that reaches a place where what it
-/// points at is gone: out of the function, into memory, or past the blocks
-/// its `alloca` dominates.
-fn check_stack(body: &Body<'_>, errors: &mut Vec<RirError>) {
-    let function = body.function;
-    let found = stack_origins(body);
-    let origins = |value: &ValueId| found.get(&value.index());
-    let escapes = |value: ValueId, by: Escape| RirErrorKind::StackEscapes { value, by };
-    // An address of an `alloca` may go to a block only when the block of the
-    // `alloca` strictly dominates it: anywhere else the stack is restored on
-    // the way.
-    let may_go = |from: &Origins, to: BlockId| {
-        let to = to.index() as usize;
-        from.allocas
-            .iter()
-            .all(|block| *block != to && body.dom.dominates(*block, to))
-    };
-    for (index, block) in function.blocks.iter().enumerate() {
-        if !body.dom.reaches(index) {
-            continue;
-        }
-        for (number, inst) in block.insts.iter().enumerate() {
-            if let Op::Store { value, .. } = &inst.op
-                && origins(value).is_some_and(|from| !from.is_empty())
-            {
-                let site = Site {
-                    block: index,
-                    order: number + 1,
-                    inst: Some(as_index(number)),
-                };
-                report(errors, body.place(site), escapes(*value, Escape::Store));
-            }
-        }
-        let site = Site {
-            block: index,
-            order: block.insts.len() + 1,
-            inst: None,
-        };
-        let at = body.place(site);
-        match &block.end {
-            End::Return(values) | End::TailCall { args: values, .. } => {
-                let by = match &block.end {
-                    End::Return(_) => Escape::Return,
-                    _ => Escape::TailCall,
-                };
-                for value in values {
-                    if origins(value).is_some_and(|from| !from.is_empty()) {
-                        report(errors, at, escapes(*value, by));
-                    }
-                }
-            }
-            End::Jump { to, args } => {
-                for value in args {
-                    if origins(value).is_some_and(|from| !may_go(from, *to)) {
-                        report(errors, at, escapes(*value, Escape::Jump(*to)));
-                    }
-                }
-            }
-            End::Switch { on, arms } => {
-                let Some(from) = origins(on) else {
-                    continue;
-                };
-                for (ctor, to) in arms {
-                    let takes = arm_holds(body, *on, *ctor, *to).contains(&true);
-                    if takes && !may_go(from, *to) {
-                        report(errors, at, escapes(*on, Escape::Jump(*to)));
-                    }
-                }
-            }
-            End::Unreachable => {}
-        }
-    }
-}
-
 // ---- dominators -----------------------------------------------------------
 
 /// The dominator tree of one function. A walk of the tree numbers every block
@@ -2156,26 +1876,6 @@ fn write_kind(
             ctor_text(names, *variant, *ctor),
             variant_text(names, *variant)
         ),
-        RirErrorKind::StackEscapes { value, by } => {
-            write!(
-                out,
-                "v{} holds an address of the stack, and ",
-                value.index()
-            )?;
-            match by {
-                Escape::Return => out.write_str("it is returned past the frame it points into"),
-                Escape::TailCall => out.write_str(
-                    "it is handed to a tail call, which replaces the frame it points into",
-                ),
-                Escape::Store => out
-                    .write_str("it is written to memory, where it would outlive what it points at"),
-                Escape::Jump(to) => write!(
-                    out,
-                    "it goes to b{}, which the block of its `alloca` does not strictly dominate, so the stack is restored on the way",
-                    to.index()
-                ),
-            }
-        }
         RirErrorKind::NullInNiche(id) => write!(
             out,
             "the address of the niche {} is made from null, which is its other constructor",

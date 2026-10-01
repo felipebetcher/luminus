@@ -15,7 +15,9 @@
 //! `alloca` of the RIR is a dynamic `alloca` where it stands; the block it
 //! stands in saves the stack pointer before the first one, and every edge that
 //! leaves the blocks that block dominates, or comes back to it, restores it.
-//! The verifier keeps every address of such an array inside those blocks.
+//! The address of such an array is a word that may go past those blocks, as
+//! the address of a slot may outlive the call: nothing loads or stores
+//! through it there (`lang.md` 4.2).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;

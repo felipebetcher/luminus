@@ -393,7 +393,9 @@ pub enum Op {
     /// The address of `count` elements of `of` on the stack, for an array whose
     /// length is known only at runtime. The stack is saved before the block
     /// that holds it and restored where control leaves the blocks that block
-    /// dominates, so the address is not valid past them.
+    /// dominates, so the cells end there. The address is a word: it may be
+    /// returned, stored and handed to a tail call, and nothing loads or
+    /// stores through it once the cells are gone (`lang.md` 4.2 and 5).
     Alloca {
         /// What one element holds.
         of: Lay,
