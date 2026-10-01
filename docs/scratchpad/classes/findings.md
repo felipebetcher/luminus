@@ -28,6 +28,14 @@ wrong, where, and who found it. It goes when it is fixed.
 - **2.10, `read`.** It has a named `part` binder though a read takes any
   part. 4.6 covers it with the rule of an open part; one sentence in 2.10
   should point there.
+- **3.1, the certificate.** It does not state the rules of the rational
+  sort: what a step may read, that a zero multiplier carries no strictness,
+  that a fact over parts is cleared of its denominators, how `Not(Eq)` over
+  parts is certified, that being above zero is a strict fact of the problem
+  for each part and each product. "A tree of four steps" is out of date.
+  The text to put there is the one the writer of the rational arithmetic
+  gave; it is in this folder as `arith-3.1.md` when it arrives. Found by
+  the writer of the rational arithmetic.
 - **3.6, `Trade`.** It says the depth reaches "its kept part"; 4.9 reads it
   through the `bound` of the `Trade`.
 - **4.2, 4.8: the `RootMask` of `main`.** D60 and D69 now say it: in scope
