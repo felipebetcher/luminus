@@ -40,7 +40,7 @@ use crate::unify::Mismatch;
 /// class once the holes of the definition are decided (`lang.md` 1.3): a
 /// type of class `1` is no member of `0 Type`, wherever it stands.
 pub fn check(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
-    if let Some(term) = crate::loops::exit_leaf(ctx, expr)? {
+    if let Some(term) = crate::loops::exit_leaf(ctx, expr, expected)? {
         return Ok(term);
     }
     if let Some(term) = crate::writers::exit_leaf(ctx, expr)? {

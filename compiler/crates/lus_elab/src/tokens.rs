@@ -252,7 +252,7 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass) -> Elab<Asked> {
             _ => Ok(Asked::Waits),
         };
     }
-    let scan = scan(ctx, request)?;
+    let scan = scan(ctx, request.limit, request.fact)?;
     let mut yes: Vec<&Candidate> = Vec::new();
     let mut unknown: Vec<&Candidate> = Vec::new();
     for candidate in scan.candidates.iter().filter(|one| one.used.is_none()) {
@@ -573,13 +573,13 @@ pub fn holds_any(ctx: &Ctx) -> bool {
 /// Everything in scope that a request may look at: the tokens below its
 /// limit and after the binders of the function body it stands in, which
 /// captures none (`lang.md` 2.5). For a fact, every value in scope.
-fn scan(ctx: &mut Ctx, request: &Request) -> Elab<Scan> {
+fn scan(ctx: &mut Ctx, limit: usize, fact: bool) -> Elab<Scan> {
     let mut out = Scan::default();
-    let first = match request.fact {
+    let first = match fact {
         true => 0,
         false => ctx.body_first(),
     };
-    let limit = request.limit.min(ctx.locals_len());
+    let limit = limit.min(ctx.locals_len());
     for at in first..limit {
         let Some(local) = ctx.local(at).cloned() else {
             continue;
@@ -597,7 +597,7 @@ fn scan(ctx: &mut Ctx, request: &Request) -> Elab<Scan> {
             },
             _ => continue,
         };
-        let held = match request.fact {
+        let held = match fact {
             true => None,
             false => match held_of_local(&local) {
                 Some(held) => Some(held),
@@ -742,6 +742,188 @@ pub fn found_result(ctx: &mut Ctx, origin: Origin, expected: &Value) -> Elab<Opt
     Ok(Some(ctx.add(Term::Tuple(ty, range), origin)))
 }
 
+// ---- what a path of control holds where it ends --------------------------------
+
+/// A token in scope that nothing used.
+#[derive(Clone)]
+pub struct Unused {
+    /// The local its path starts at.
+    pub root: Lvl,
+    /// The fields of the path, from the local inwards.
+    pub steps: Vec<(u32, Name)>,
+    /// The path as a message writes it.
+    pub text: String,
+    /// Its type.
+    pub ty: Value,
+}
+
+impl Unused {
+    /// The fields of the path, by number.
+    pub fn fields(&self) -> Vec<u32> {
+        self.steps.iter().map(|(number, _)| *number).collect()
+    }
+
+    /// The name of the token alone: its last field, or its local.
+    pub fn name(&self, ctx: &Ctx) -> Name {
+        match self.steps.last() {
+            Some((_, name)) => *name,
+            None => ctx
+                .local_at(self.root)
+                .map_or(ctx.no_name(), |local| local.name),
+        }
+    }
+}
+
+/// The tokens in scope that nothing used, each listed once: a record of
+/// tokens is its fields (`lang.md` 2.10), so it is listed as them.
+pub fn unused(ctx: &mut Ctx) -> Elab<Vec<Unused>> {
+    let scan = scan(ctx, ctx.locals_len(), false)?;
+    let left: Vec<&Candidate> = scan
+        .candidates
+        .iter()
+        .filter(|one| one.used.is_none())
+        .collect();
+    let mut out: Vec<Unused> = Vec::new();
+    for candidate in &left {
+        let holds_others = left.iter().any(|other| {
+            other.root == candidate.root
+                && other.steps.len() > candidate.steps.len()
+                && other.steps.starts_with(&candidate.steps)
+        });
+        if holds_others {
+            continue;
+        }
+        out.push(Unused {
+            root: candidate.root,
+            steps: candidate.steps.clone(),
+            text: path_text(ctx, candidate.root, &candidate.steps),
+            ty: candidate.ty.clone(),
+        });
+    }
+    Ok(out)
+}
+
+/// A request that no call makes: a token of this type, asked where the
+/// elaboration stands.
+fn request_here(ctx: &mut Ctx, name: &str, ty: &Value, origin: Origin) -> Elab<Request> {
+    let (node, stands_for) = ctx.fresh_meta(ty, origin)?;
+    Ok(Request {
+        name: name.to_string(),
+        callee: None,
+        ty: ty.clone(),
+        stands_for,
+        node,
+        origin,
+        limit: ctx.locals_len(),
+        depth: ctx.depth(),
+        builds: ctx.builds(),
+        within: None,
+        own: Rc::from([]),
+        fact: false,
+    })
+}
+
+/// What a path of control gave where it was asked a token.
+pub enum Met {
+    /// The token, as the path to it or as the value built for it.
+    Found(TermId),
+    /// No token in scope answers, with where each one that would have went.
+    Gone(Vec<String>),
+}
+
+/// Asks a token where paths of control meet: at the end of a branch, at a
+/// `self` and at an exit of a loop. It is asked as a call asks a found
+/// binder, and nothing more will be known of it (`lang.md` 4.6).
+pub fn meet(ctx: &mut Ctx, name: &str, ty: &Value, origin: Origin) -> Elab<Met> {
+    let request = request_here(ctx, name, ty, origin)?;
+    match ask(ctx, &request, Pass::Last) {
+        Ok(Asked::Taken) => Ok(Met::Found(request.node)),
+        Ok(Asked::Waits) => Ok(Met::Gone(Vec::new())),
+        Err(ElabError::Plain(diagnostic)) if diagnostic.code == codes::NO_ACCESS_HERE => {
+            let went = diagnostic
+                .data
+                .iter()
+                .find(|(key, _)| *key == "went")
+                .map(|(_, data)| match data {
+                    Data::List(list) => list
+                        .iter()
+                        .filter_map(|one| match one {
+                            Data::Str(text) => Some(text.clone()),
+                            _ => None,
+                        })
+                        .collect(),
+                    _ => Vec::new(),
+                })
+                .unwrap_or_default();
+            Ok(Met::Gone(went))
+        }
+        Err(other) => Err(other),
+    }
+}
+
+/// Finds the token a state of a loop with no start value starts from, at
+/// the entry of the loop (`lang.md` 2.14).
+pub fn found(ctx: &mut Ctx, name: &str, ty: &Value, origin: Origin) -> Elab<TermId> {
+    let request = request_here(ctx, name, ty, origin)?;
+    match ask(ctx, &request, Pass::Last)? {
+        Asked::Taken => Ok(request.node),
+        Asked::Waits => Err(cannot_infer(ctx, &request)),
+    }
+}
+
+/// Whether a token of this type is in scope and unused, with nothing taken.
+pub fn holds(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
+    let asked = ctx.force(ty)?;
+    let node = ctx.quote(&asked)?;
+    let request = Request {
+        name: String::new(),
+        callee: None,
+        ty: asked.clone(),
+        stands_for: asked.clone(),
+        node,
+        origin: Origin::CHECKER,
+        limit: ctx.locals_len(),
+        depth: ctx.depth(),
+        builds: ctx.builds(),
+        within: None,
+        own: Rc::from([]),
+        fact: false,
+    };
+    let scan = scan(ctx, request.limit, false)?;
+    for candidate in scan.candidates.iter().filter(|one| one.used.is_none()) {
+        if answers(ctx, &request, &asked, &candidate.ty, true)? == Answer::Yes {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Says that the token at a path went to what `by` names.
+pub fn went(ctx: &mut Ctx, root: Lvl, fields: Vec<u32>, at: Loc, by: &str) {
+    note_use(ctx, root, fields, at, Some(by.to_string()));
+}
+
+/// The uses a path of control made, as LUS4023 says where a token went.
+pub fn went_texts(ctx: &Ctx, token: &Unused, uses: &[TokenUse]) -> Vec<String> {
+    let fields = token.fields();
+    uses.iter()
+        .filter(|used| used.covers(token.root, &fields))
+        .map(|used| {
+            let line = line_of(ctx, used.at);
+            match &used.by {
+                Some(by) => format!("`{}` went to `{by}` at line {line}", token.text),
+                None => format!("`{}` was used at line {line}", token.text),
+            }
+        })
+        .collect()
+}
+
+/// The type of a token as a message writes it.
+pub fn type_text(ctx: &mut Ctx, ty: &Value) -> String {
+    let forced = ctx.force(ty).unwrap_or_else(|_| ty.clone());
+    asked_text(ctx, &forced)
+}
+
 // ---- whether a candidate answers -----------------------------------------------
 
 /// Whether a candidate of type `held` answers a request for `asked`: it has
@@ -776,7 +958,27 @@ fn answers(
             }
         }
         (_, Value::Flex(..)) => Ok(Answer::Unknown),
+        // A declared type, a type with constructors and a tuple type are
+        // three formers: a value of one is never a value of another,
+        // whatever the arguments.
+        (one, other)
+            if former_kind(one)
+                .zip(former_kind(other))
+                .is_some_and(|(a, b)| a != b) =>
+        {
+            Ok(Answer::No)
+        }
         _ => whole(ctx, asked, &held),
+    }
+}
+
+/// Which kind of type former a type has at its head, when it has one.
+fn former_kind(ty: &Value) -> Option<u8> {
+    match ty {
+        Value::TypeCon(..) => Some(0),
+        Value::Rigid(Head::Global(_), _) => Some(1),
+        Value::TupleTy(..) => Some(2),
+        _ => None,
     }
 }
 
@@ -1024,11 +1226,16 @@ fn fitting(
 /// one that has none, and its fields.
 fn path_text(ctx: &Ctx, root: Lvl, steps: &[(u32, Name)]) -> String {
     let mut text = match ctx.local_at(root) {
+        // The tuple a `match` or a loop left has no name: a token in it is
+        // named as its field is.
+        Some(local) if local.name == crate::twins::HIDDEN && !steps.is_empty() => String::new(),
         Some(local) => ctx.text_of(local.name),
         None => "_".to_string(),
     };
     for (_, name) in steps {
-        text.push('.');
+        if !text.is_empty() {
+            text.push('.');
+        }
         text.push_str(&ctx.text_of(*name));
     }
     text

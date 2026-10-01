@@ -766,6 +766,12 @@ pub struct Ctx<'s> {
     /// The loops being elaborated that carry changes to locals and twins
     /// from outside them as hidden states, innermost last.
     exit_frames: Vec<crate::loops::ExitFrame>,
+    /// The places being elaborated where paths of control meet, innermost
+    /// last: what each path has to leave there (`lang.md` 4.6).
+    meets: Vec<crate::meets::Meet>,
+    /// How many tokens came into scope so far: a `match` that brings none
+    /// in, with none around it, has none to leave.
+    tokens_made: u32,
     /// The bodies with writers being elaborated, and the calls that write a
     /// cell (`lang.md` 2.3 and 4.6).
     writers: crate::writers::State,
@@ -853,6 +859,8 @@ impl<'s> Ctx<'s> {
             in_code: BTreeSet::new(),
             tuple_frames: Vec::new(),
             exit_frames: Vec::new(),
+            meets: Vec::new(),
+            tokens_made: 0,
             writers: crate::writers::State::default(),
             opened: Vec::new(),
             opened_roots: Vec::new(),
@@ -1736,6 +1744,7 @@ impl<'s> Ctx<'s> {
         self.building.clear();
         self.request_floor = 0;
         self.branch_uses.clear();
+        self.meets.clear();
         self.env = Env::empty();
         self.depth = Lvl(0);
         self.names = None;
@@ -1780,6 +1789,9 @@ impl<'s> Ctx<'s> {
         {
             local.tracked = tracked;
             local.once = once;
+            if tracked {
+                self.tokens_made = self.tokens_made.saturating_add(1);
+            }
         }
     }
 
@@ -2100,6 +2112,16 @@ impl<'s> Ctx<'s> {
         &mut self.exit_frames
     }
 
+    /// The places being elaborated where paths of control meet.
+    pub fn meets(&mut self) -> &mut Vec<crate::meets::Meet> {
+        &mut self.meets
+    }
+
+    /// How many tokens came into scope so far.
+    pub fn tokens_made(&self) -> u32 {
+        self.tokens_made
+    }
+
     /// What the elaborator knows of writers: the bodies with writers being
     /// elaborated and the calls that write a cell.
     pub fn writers(&mut self) -> &mut crate::writers::State {
@@ -2183,6 +2205,9 @@ impl<'s> Ctx<'s> {
             self.depth = Lvl(self.depth.0.saturating_add(1));
             if local.in_program {
                 self.cx.hold_in_program(local.level);
+            }
+            if local.tracked {
+                self.tokens_made = self.tokens_made.saturating_add(1);
             }
         }
         self.locals.push(local);

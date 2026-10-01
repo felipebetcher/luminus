@@ -1,0 +1,9 @@
+error[LUS4023]: tokens differ where paths meet: this `self` does not leave `held`, a `tokens.Stake(0)`, as the loop found it: `held` went to `loop` at line 4, `held` went to `raise` at line 7: carry it as a state
+ --> main.lus:7:36
+  |
+7 |             .Succ(rest) { raise(); self(n = rest) }
+  |                                    ^^^^^^^^^^^^^^
+  = token: held
+  = type: tokens.Stake(0)
+  = went: `held` went to `loop` at line 4, `held` went to `raise` at line 7
+  = fix: carry it as a state
