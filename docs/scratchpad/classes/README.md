@@ -213,6 +213,25 @@ Measured on the tree of this file, in the old language.
       library proves what it states. The count is `.Final` at 0.
     - A content chosen by a state is a `tracked type` with a fact for each
       constructor, not a `match` on a call.
+  - `lang.md` has all of it since its fifth pass, and `close_checker_heap`
+    gives `const Unit`: at the head of a result `const` says who runs the
+    function, on a type of any class.
+- Some-types, the class of `A.State`, and a loop state or a parameter of a
+  function that calls itself as a cell are in the elaborator. The kernel
+  has "known to be used once", the class of a call and of a `match` that do
+  not reduce, a `match` checked branch by branch against a sort, and a list
+  of contents for an array with its length. `lus check` on `lib/` without
+  `arc.lus`, and before the integers: 19 errors, 9 of them a cut by field.
+  On `arc.lus` it does not end. Found by the two, and first in the core
+  lane: a binder `0 Array(T, n)` loses its `n` in the core, so `array_len`
+  proves a false equation.
+- The library has the integers (`machine.lus` with every operation once,
+  generic in sign and width; `Int`, `mul`, `div`, `rem`, `bitwise` in the
+  prelude), the numbers of addresses, `static`, `device.lus`, and seven
+  examples. Decided from it: `Integer(sign, width)` is one declared former
+  and the eight types are its definitions, so that a call finds its keys;
+  three conversions generic in both ends, between signs too; `align(T)`,
+  and `Aligned` a definition over the number of the address.
 
 ## Decided, not written yet
 

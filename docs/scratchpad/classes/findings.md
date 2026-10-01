@@ -28,9 +28,57 @@ Everything found before the fifth pass is written, but these:
   token leaves a branch, two constants at one address.
 - **LUS2018 in section 8** still lists "`const` on a term of class `0`"
   with no word of the head of a result (2.15).
+- **Rule 2 of 1.3, from the kernel's writer.** Decided: a call that unfolds
+  to a `match` that does not reduce has the class of the sort its
+  definition declares, the call's rule first; a declared sort `1 Type` or
+  `tracked Type` gives "counts as", as a variable; a branch that is the same
+  `match` again is read at the class the others share; a type known to be
+  used once and of a class not known counts as `1`, and `1` written on it is
+  LUS2018, since no instance is of class `*`.
+- **2.3 and 2.10, what a some-type is in the core.** Decided: a tuple type
+  whose last field is named `self` and whose other fields are erased. No
+  source field has that name, so a tuple written with erased fields, `(k: 0
+  u64, v: Point)`, is a record and is cut field by field. The cell type of
+  a dependent field is a some-type, with its value in `self`. Today both
+  checkers tell a some-type by its marks, and differ on that tuple.
+  Also from the writer of some-types: only a `type` leaves parameters out,
+  not a declared former; a former with a positional parameter that is a
+  type has no some-type by a bare name; LUS2037 is raised for an index as
+  for a parameter; `x.ref` leaves out every positional value parameter.
+- **2.10, a list of contents for an array.** "Of length `n`" is what a list
+  given for `Array(T, n)` owes: the length is decided equal to `n`, from a
+  list written out, `[e; n]`, or `length(v)` with a proof in scope.
+- **2.2, 2.11, the integers.** Decided: one declared former,
+  `Integer(sign, width)`, of class `*`, and `u8` to `i64` are its eight
+  definitions, so a call finds its keys from the type of an operand. The
+  conversions are three, generic in both ends: `convert` (owes that the
+  value fits), `convert_checked`, `convert_wrap`; today there is none
+  between signs. `Int` division rounds towards zero, with `int_floor` and
+  `int_mod` beside it. Section 6 and 2.11 list no name of `Int`, no `mul`,
+  `div`, `rem`, `bitwise` of `Nat`, no operation of `machine.lus` by name;
+  3.1 names `nat_inj` and not `int_inj`; a shift on a signed type owes
+  `int(b)` in range, not `nat(b)`; signed division owes that the divisor is
+  not `-1` where the dividend is the lowest, not "the quotient fits".
+- **4.6, addresses.** Decided: `align(T)` beside `size(T)`, and `Aligned(T,
+  at)` is the definition `Eq(rem(nat(address(at)), align(T)), 0)`, so a tag
+  in the low bits is proved free. "Inside its allocation" of `placed` is
+  `Le(add(nat(address(at)), size(T)), pow2(64))`. The laws that bring an
+  address back (`with_address_same`, `with_address_twice`) have no name in
+  2.10. `address(to)` and `address(a)` are `address(at = ..)`;
+  `memory.static(value = 0)` gives the literal no type; line 681 names
+  `u64_bound`; the example of 2.12 leaves `half(nat(t1))` for a division.
 
 ## `docs/scratchpad/classes/lib/`, taken by the next agent that writes it
 
+- **`machine.lus`**: `Integer(sign, width)` becomes one declared former and
+  `u8` to `i64` its definitions; the keys lose their defaults and are found
+  from an operand; `nat` is over `Integer(.Unsigned, width)` and `int` over
+  any `Integer`; `widen`, `narrow` and `narrow_checked` become `convert`,
+  `convert_checked` and `convert_wrap`, generic in both ends. **`memory.lus`**:
+  `align(T)`, and `Aligned` as a definition over it.
+- **`arc.lus` and `mutex.lus`** name `eq_u64` and `add_u64_checked`, which
+  are `eq` and `add_checked` now.
+- **No example uses `device.lus` or `eq_ref`.** `Int` has no lemma.
 - **`Owed`, `Did`, `Carries` and `Acquired`** declare `-> Type` and their
   binders write `0`. Every branch of each is of class `0`: each declares
   `-> 0 Type` and its binders write no mark. `lang.md` 4.8 and 4.10 print
@@ -68,9 +116,37 @@ Everything found before the fifth pass is written, but these:
 - **A tracked definition is known only from `CheckInfo`**; with none, the
   backend would lower it as code. **`Cx::in_program`** is set by no caller
   of the backend.
-- **"Known to be used once"** (D7) is not what `class.rs` and the kernel's
-  `class.rs` test: both ask the class to be known. An `extern` that gives
-  `(x: T, token: Tok)` is a term in both today.
+- **A false equation is proved.** A binder `a: 0 Array(T, n)` becomes `a: 0
+  List(Content(T))` in the core, with `n` dropped (`lus_elab/src/memory.rs`,
+  `content_of_array`), and the core's rule for a list where an array is
+  expected compares no length (`check/typing.rs`). So `array_len(.Nil, T =
+  u64, n = 5)` proves `Eq(Nat.Zero, 5)`, and both checkers pass it. The
+  kernel has the rule with the length now. First entry of the lane.
+- **`lus check` on `arc.lus` does not end** since some-types came in; every
+  other file ends in a second.
+- **A call through a field of a key that takes or gives a token** is no
+  action: `A.alloc(T = Node).made` loses the `state` of its result (LUS4018
+  in `chain.lus` and `vec.lus`). `hoist::calls_an_action` reads globals
+  only, and `eval::gives_a_new_value` reads no type. Bound in the
+  elaborator alone, the core says LUS2028. Rule 6 of 1.3 is by the type of
+  the callee, whatever its head.
+- **A some-type is told by its marks** in the core and the elaborator, so
+  `(k: 0 u64, v: u64)` in a cell is malformed to the core where the kernel
+  cuts it. It is told by the field `self` (the entry of `lang.md` above).
+- **"Known to be used once"** (D7) is not what the core's `class.rs` tests:
+  it asks the class to be known. The kernel has it. Nor has the core the
+  class of a call and of a `match` that do not reduce, or a `match` checked
+  branch by branch against a sort.
+- **A variable that a branch of a `match` binds, and a lambda parameter**,
+  are no cells yet: `.ref` of one is LUS9001. A constructor through a
+  some-type whose parameter nothing fixes says "cannot work out `?1`".
+  The CLI holds the lock of stderr while the worker runs.
+- **What the fifth pass of `lang.md` wrote and no crate has**: `0 match`
+  and `1 match` in the parser; a mark on a type of a class not known read
+  at the instance; a binder of type `Unit` built and left out; a default on
+  an implicit binder taken after unification; LUS4028 for a lambda that
+  captures a fact that is not objective, and LUS4004 only for a lambda that
+  runs; a declared function to `Empty` accepted; `-> const Unit`.
 - **`check/usage.rs`, `result_position`**: a function that runs with a
   result of class `0` counts its body at `1`, so `{ pinned = freeze(token =
   t); pinned }` is LUS4001. **`branch`**: the types of hypotheses are read
@@ -116,16 +192,9 @@ Everything found before the fifth pass is written, but these:
   today, and by the kernel; the core should refuse them itself.
 - **From the writer of the elaborator's memory.** `Full` is no goal form
   of `Ctx::ask`, and `content_at(contents(items), nat(i))` is not brought to
-  a constructor, so a read at an index is LUS4005. The class of `A.State`,
-  a field `State: tracked Type` of a key, is not known, so it is no token.
-  `check/erased.rs` raises LUS6001 on `at_cell` and `at_offset`: an erased
-  function that gives an address is fine in the new language; LUS6001 goes
-  where the new library's names are set. A read is bound in front even
-  inside an argument for a `0` binder, where it is a mention. A loop state
-  and a parameter of a function that calls itself are no cells yet.
-  `forget_at` is not written. `.ref` of a constant is LUS2038. The kernel
-  has no rule for a list of contents where an array is expected; the core
-  has one now.
+  a constructor, so a read at an index is LUS4005. A read is bound in front
+  even inside an argument for a `0` binder, where it is a mention.
+  `forget_at` is not written. `.ref` of a constant is LUS2038.
 - **From the writer of tokens through `match` and `loop`** (`meets.rs`). A
   `match` or a loop nested inside an expression is not threaded (LUS9001
   for a loop that would give a token back); a plain block statement that
@@ -187,10 +256,20 @@ Everything found before the fifth pass is written, but these:
   with forms. **The frame mark** is told by its place only in typing; the
   marks walk is looser. **The core carries no visibility**, so the kernel
   cuts any type of one constructor; LUS4022 is the elaborator's alone.
-- **No test runs the two checkers on the same form.** Where they are most
-  likely to differ: what `End` gives, the fields a cut gives, how the body
-  names the frame mark, a some-type against a tuple written with erased
-  fields, the cell type of a dependent field, products of literals.
+- **A some-type is told by its marks**; it is told by the field `self`.
+- **A callee whose type is of class `0`** (a type former, an erased or a
+  tracked function) has no binder in the program: `count = function (held:
+  0 Rack(T = u64, K = odd))` is refused with "a call that is no term stands
+  where no code is". **`malloc` of the new `memory.lus`** is refused with
+  "the table of actions is wrong". **A read of a local with an address and
+  an operator bound in front of one statement inside a branch**, `.No {
+  pass(v = x, w = n - 1) }`, is refused.
+- **The kernel has not read the new library.** It runs on `lus build`, and
+  no file of `lib/` gets that far yet.
+- **Left by the writer of the classes**: a call is read before its caller
+  unfolds it, and no caller was audited; a `match` under a `let` in result
+  position is not checked branch by branch; the rule of a list for an
+  array types the term twice and reads a typing error as "not this rule".
 
 ## `model/`, taken by the next agent that writes it
 
