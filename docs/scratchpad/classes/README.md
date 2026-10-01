@@ -38,13 +38,26 @@ Measured at 22e6b4f. Measure again before trusting it.
 
 1. **Contents and lends** in the elaborator, the core and the kernel: the
    six tests, the twelve library errors, the tests that wait for lends.
+   Known to be missing in the elaborator: a twin empty at both ends of a
+   loop is not carried; a local given as `mut x` is not rebound to the value
+   the writer leaves; a call that writes cannot be the scrutinee of a
+   `match` (`vec.lus` 176); a pattern on a lend takes one constructor, and
+   more branches, `as` on a writer and a scrutinee that is not a variable
+   are LUS9001; `Mut e -> U` on a field, a binding or a result. Each proof
+   the library got wrong is fixed in the `.lus`; a rule never bends for it.
 2. **The backend**: `main` lending the `Host`, the examples built and run,
    the programs the build refuses (LUS6005, LUS6008), the `pub` definitions
-   of the root module as C symbols, a data symbol for an `extern` value with
-   a size, an owned parameter given back in place (`lang.md` 5).
-3. **The corpus**: every ignored test, the mutants, the differential test,
-   parity.
-4. **The close**: `compiler.md`, what is owed, the speed.
+   of the root module as C symbols with a re-export as an alias, a data
+   symbol for an `extern` value with a size, `const` over a key computed at
+   the instance (LUS9003 today), an owned parameter given back in place
+   (`lang.md` 5).
+3. **The corpus**: every ignored test and `LATER` entry gone or reported
+   with the rule that keeps it out, the dump snapshots made again and read,
+   the differential generator writing every shape in the current syntax,
+   every mutant that must be refused refused, the known disagreements of
+   the two checkers read again, parity measured and its files blessed.
+4. **The close**: `compiler.md` against the code, what is owed written
+   where the next round finds it, the speed, this folder deleted.
 
 ## For the owner to decide
 
