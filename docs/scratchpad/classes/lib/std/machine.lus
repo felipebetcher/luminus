@@ -1,0 +1,68 @@
+// machine.lus
+// Machine integers. Like prelude.lus, this file is in scope in every file.
+//
+// A u64 is plain data: its class is `*`, so every u64 is copied freely. The
+// checker reasons about it through `nat`, its mathematical value, which is a
+// Nat and so exists only in erased positions. Every operation follows one
+// pattern: the "no overflow" fact is an erased argument, and the result is a
+// pair of the value and the equality with the Nat operation. In the program
+// the operation is one instruction and the result is one register.
+//
+// Everything here is assumed about the machine, and every assumption is an
+// `extern`. The type says what exists when the program runs: the type u64 and
+// the operations are in the backend's table of instructions (lang.md section
+// 5), so each one is lowered in place and none is a call. `nat`, `u64_bound`
+// and `nat_inj` have results of class `0` and take nothing used once, so they
+// are erased: they produce no code and are only mentioned in erased positions.
+//
+// No operation takes or gives a value used once, so each is a function of its
+// arguments, and a call of one may stand in a type (lang.md 1.3, rule 6). On
+// literals the operations reduce: the checker computes
+// `add_u64(a = 4000, b = 96)` as it computes `nat(4096)` (lang.md 2.15).
+//
+// The operators of lang.md 2.12 are these externs: `+` is add_u64, `-` is
+// sub_u64, `/ 2` is half_u64, `<` is lt_u64, `==` is eq_u64. An operator leaves
+// the proof argument as a hole `_`, which the checker decides (lang.md 3.1).
+// Call the extern by name when the equation it returns has to be named.
+
+pub extern u64: * Type;
+pub extern nat: function (x: u64) -> Nat;          // nat(literal) reduces to the literal
+
+// A u64 has 64 bits. pow2(64) is a closed number, the literal
+// 18446744073709551616 (lang.md 2.11), and decided arithmetic assumes this
+// bound of every nat(x) it meets (lang.md 3.1).
+pub extern u64_bound: function (x: u64) -> Lt(nat(x), pow2(64));
+
+// Two u64 with the same value are the same u64. With it the `.No` branch of `==`
+// is a fact about numbers: a hole reads Not(Eq(a, b)) as "nat(a) is not nat(b)"
+// (lang.md 3.1). Without it a loop that runs while index != count has nothing
+// to show that it ends.
+pub extern nat_inj: function (a: u64, b: u64, same: Eq(nat(a), nat(b))) -> Eq(a, b);
+
+// One comparison. The proof or refutation is free: Dec is a tag.
+pub extern lt_u64: function (a: u64, b: u64) -> Dec(Lt(nat(a), nat(b)));
+pub extern eq_u64: function (a: u64, b: u64) -> Dec(Eq(a, b));
+
+// x + 1, given that it fits.
+pub extern succ_u64: function (x: u64, no_overflow: Lt(.Succ(nat(x)), pow2(64)))
+    -> (y: u64, eq: Eq(nat(y), .Succ(nat(x))));
+
+// a - b, given that b is not above a.
+pub extern sub_u64: function (a: u64, b: u64, no_underflow: Le(nat(b), nat(a)))
+    -> (diff: u64, eq: Eq(nat(diff), sub(nat(a), nat(b))));
+
+// x / 2. One shift. It has no precondition because it cannot go wrong.
+pub extern half_u64: function (x: u64) -> (h: u64, eq: Eq(nat(h), half(nat(x))));
+
+// a + b, given that it fits.
+pub extern add_u64: function (a: u64, b: u64, no_overflow: Lt(add(nat(a), nat(b)), pow2(64)))
+    -> (sum: u64, eq: Eq(nat(sum), add(nat(a), nat(b))));
+
+// When no proof is at hand: the checked variant decides when the program runs.
+// Its `.Error` carries the reason, so a program that gives up knows why, and on
+// literals the checker reduces it to one side or the other with no rule of its
+// own.
+pub extern add_u64_checked: function (a: u64, b: u64) -> Result(
+    (sum: u64, same: Eq(nat(sum), add(nat(a), nat(b)))),
+    Not(Lt(add(nat(a), nat(b)), pow2(64))),
+);
