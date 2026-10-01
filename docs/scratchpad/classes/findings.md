@@ -31,10 +31,6 @@ Everything found before the fifth pass is written, but these:
 
 ## `docs/scratchpad/classes/lib/`, taken by the next agent that writes it
 
-- **`memory.lus`** does not declare `eq_ref`, `address`, `with_address`,
-  `Exposed`, `expose`, `from_exposed` and `static`, which section 6 lists.
-  With `address`, `placed` gives the three facts of 4.6 (aligned, not null,
-  inside its allocation); today it gives `Aligned(T, at)` alone.
 - **`Owed`, `Did`, `Carries` and `Acquired`** declare `-> Type` and their
   binders write `0`. Every branch of each is of class `0`: each declares
   `-> 0 Type` and its binders write no mark. `lang.md` 4.8 and 4.10 print

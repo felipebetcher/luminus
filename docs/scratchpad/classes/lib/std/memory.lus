@@ -10,27 +10,31 @@
 //
 // Everything here is `extern` but `Allocator` and `malloc`. The types say what
 // the checker assumes of each, and what exists when the program runs:
-//   a function that runs   a read, a write, an address inside an array, an
-//                          allocator: an instruction of the backend's table
+//   a function that runs   a read, a write, an address inside an array, the
+//                          number of an address, an allocator: an instruction
+//                          of the backend's table
 //   a tracked function     a move of the checker, or a fact it states: it takes
 //                          tokens and gives tokens, and is no code
 //   an erased function     at_cell, at_offset, array_len, size, the laws of
 //                          addresses and the functions of Part: named in types
 //                          and in proofs only
 //   a type                 Ref is one word; Access, Shell, Alloc and Heap are
-//                          tokens; Part, Region and Frozen have no bytes and
-//                          are not counted
+//                          tokens; Part, Region, Frozen, Exposed and Aligned
+//                          have no bytes and are not counted
 //
 // What the backend does with each extern that runs (lang.md section 5):
 //   a load         read, move_out, read_at, move_out_at
 //   a store        write, set, write_at, set_at
 //   an addition    index, slice
+//   a comparison   eq_ref
+//   a number       address (ptrtoaddr), with_address (a byte offset), expose
+//                  (ptrtoint), from_exposed (inttoptr)
 //   a call to C    alloc, alloc_array (malloc), resize_array (realloc),
 //                  free, free_array and free_libc (free), move_array (memmove)
 //   the frame      alloca grows it, and its block saves and restores the stack
-//   the checker    checker_heap and close_checker_heap run in the checker only;
-//                  under const the allocators, the reads and the writes have
-//                  equations there (lang.md 2.15)
+//   the checker    static, checker_heap and close_checker_heap run in the
+//                  checker only; under const the allocators, the reads and the
+//                  writes have equations there (lang.md 2.15)
 // The loads, the stores, index, slice, alloc, alloc_array, resize_array and
 // move_array need the size of T. The backend fills it in after
 // monomorphization.
@@ -251,6 +255,87 @@ pub extern cell_of_offset: function (
 
 pub extern offset_whole: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)))
     -> Eq(at_offset(at, 0, count = n), at);
+
+// ---- The number of an address ----------------------------------------------
+// An address is an allocation and a number. Four functions go between an
+// address and its number (lang.md 2.10).
+
+// The number of an address. It takes no token, so it is a function of its
+// argument, and it exposes nothing: it is no way back to the address.
+pub extern address: function (T: Type, at: Ref(T)) -> u64;
+
+// `a == b` on two addresses: one comparison of their numbers. Two addresses of
+// two allocations are never equal, whatever their numbers, so it decides
+// nothing of the addresses themselves (lang.md 2.12).
+pub extern eq_ref: function (T: Type, a: Ref(T), b: Ref(T))
+    -> Dec(Eq(address(at = a), address(at = b)));
+
+// The address of the same allocation at another number: a byte offset by the
+// difference. It is how a tag is kept in the low bits of an address and taken
+// out again. No access is at `to` unless a law below says which address it is.
+pub extern with_address: function (T: Type, at: Ref(T), a: u64, not_null: Not(Eq(nat(a), 0)))
+    -> (to: Ref(T), same: Eq(address(at = to), a));
+
+// The laws that bring an address back. An address at its own number is that
+// address, and two steps are the second one alone.
+pub extern with_address_same: function (
+    T: Type,
+    at: Ref(T),
+    not_null: Not(Eq(nat(address(at)), 0)),
+) -> Eq(with_address(at, a = address(at), not_null = not_null).to, at);
+
+pub extern with_address_twice: function (
+    T: Type,
+    at: Ref(T),
+    a: u64,
+    b: u64,
+    first: Not(Eq(nat(a), 0)),
+    second: Not(Eq(nat(b), 0)),
+) -> Eq(
+    with_address(at = with_address(at, a, not_null = first).to, a = b, not_null = second).to,
+    with_address(at, a = b, not_null = second).to,
+);
+
+// So an address that was moved to the number `a`, and then to a number that is
+// the one it had, is the address it was.
+pub with_address_back = function (
+    T: Type,
+    at: Ref(T),
+    a: u64,
+    b: u64,
+    first: Not(Eq(nat(a), 0)),
+    second: Not(Eq(nat(b), 0)),
+    same: Eq(nat(b), nat(address(at))),
+) -> Eq(with_address(at = with_address(at, a, not_null = first).to, a = b, not_null = second).to, at) {
+    .Refl = nat_inj(.W64, same, a = b, b = address(at));
+    trans(with_address_twice(at, a, b, first, second), with_address_same(at, second))
+};
+
+// Exposed(at) is a fact: the number of `at` was given out with the right to
+// make the address from it again. It is copied as any fact is, and a call
+// finds it by its address (lang.md 4.6).
+pub extern Exposed: function (T: Type, at: Ref(T)) -> 0 Type;
+
+// Gives the number and the fact. It takes any part of the access to the cell
+// and gives it back: it is no function of its argument, so it takes a token
+// (lang.md 1.3, rule 6).
+pub extern expose: function (
+    T: Type,
+    at: Ref(T),
+    content: Content(T),
+    part: Part,
+    access: Access(at, content, part),
+) -> (number: u64, same: Eq(number, address(at)), exposed: Exposed(at), access);
+
+// The only way from a number to an address: the number of an address that was
+// exposed gives that address back. `at` is erased, and the call names it.
+pub extern from_exposed: function (
+    T: Type,
+    a: u64,
+    at: 0 Ref(T),
+    exposed: Exposed(at),
+    same: Eq(nat(a), nat(address(at))),
+) -> (back: Ref(T), is: Eq(back, at));
 
 // ---- The right to free -----------------------------------------------------
 // An identity names who gave a piece of memory, so that only its own `free`
@@ -488,6 +573,19 @@ pub malloc: Allocator(heap) = .Allocator(alloc, alloc_array, resize = resize_arr
 // was computed leaves (lang.md 2.15).
 pub extern checker_heap: function () -> const Heap;
 pub extern close_checker_heap: function (heap: Heap) -> const Unit;
+
+// ---- Static memory ---------------------------------------------------------
+// A cell that lives as long as the program. `static` runs in the checker: its
+// result is `const`, and `value` is computed there and holds no token. A call
+// stands as the value of a definition at the top level and nowhere else, and
+// it is no term: each definition is a cell of its own (lang.md 2.2, 2.15).
+//
+//   pub counter = memory.static(value = 0, T = u64);
+//
+// The name is the address of the cell, which the linker resolves. The access
+// is not in the result: it is in scope in `main` from its first statement,
+// whole, with the content `value`, and `main` passes it on (lang.md 4.2).
+pub extern static: function (T: 1 Type, value: const T) -> const Ref(T);
 
 // ---- The stack -------------------------------------------------------------
 // An array in the frame whose length arrives when the program runs is C99's
@@ -737,14 +835,18 @@ pub extern below_frozen: tracked function (
 // (bytes.lus).
 pub extern Aligned: function (T: Type, U: Type, at: Ref(U)) -> 0 Type;
 
-// The address of an access is aligned for its type. It asks no `sized`: a cell
-// of no size is at an aligned address too. That the address is not null and is
-// inside its allocation is stated with the numbers of addresses, which this
-// file does not declare yet (lang.md 4.6).
+// The address of an access is aligned for its type, is not null, and is inside
+// its allocation: the cell ends at or before the end of the numbers of
+// addresses. It asks no `sized`: a cell of no size is at such an address too.
 pub extern placed: tracked function (
     T: Type,
     at: Ref(T),
     content: Content(T),
     part: Part,
     access: Access(at, content, part),
-) -> (access, fact: Aligned(T, at));
+) -> (
+    access,
+    aligned: Aligned(T, at),
+    not_null: Not(Eq(nat(address(at)), 0)),
+    inside: Le(add(nat(address(at)), size(T)), pow2(64)),
+);
