@@ -239,8 +239,6 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A local may hide a top-level name.** Otherwise every new definition of the prelude breaks every body with a local of that name. A top-level name is never written, so no write is mistaken.
 
-**A write may change the type of the cell when the layout stays.** It is L3's strong update. A new layout is a new name.
-
 **A write in a branch reaches the enclosing block, with its content known per path.** One rule for a local and for memory, and the tokens of the branches follow it (2.6). Rejected: a write to a local scoped to its branch, one statement meaning two things by where the cell lives.
 
 **Order is textual.** A block runs its statements in the order they are written. An effect takes the `Host` and gives it back (4.2), so the types say the same order.
@@ -297,63 +295,77 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 ### 2.10 Cells and paths
 
-**Every binder of a type with a size is a cell, and the checker keeps its content.** The checker needs to know which cell, not where it is: for `join`, for `free`, for what a reader locks, for an address stored as data. The variable names that identity, and the rest is content. It is `pts_to r v` of Pulse and `PointsTo` of Verus folded into the variable, and `T @ l` of ATS with the `l` implicit. Rejected: a permission threaded by hand beside the address, nine calls around one load and three variables for one thing.
+**An address is a value, apart from the right to use it.** A copyable address is the pointer of C. It writes a doubly linked list, a pointer to a parent and a pointer with a tag in its low bits, and a pointer that is used once writes none of them. The right is a token, which is the counting the theory already does, and the search that finds it only proposes, as the search of 3.1 does (4.6). Rejected, with the prefixes `ref` and `mut` of 2.1: `Owned`, `from`/`in` and `keep`; an arrow on a parameter; `Ref(T, q)`, an address and a permission in one value, with the rule that taking the address takes a part; `address(...)` as the way to copy only the address; `Or(a, b)` and `Ref(T, at = e)`.
 
-**The content is a value the checker keeps, not a type.** A local is already a type and a transparent value. A heap cell adds `.Uninit`, and a fact states a content at a boundary. Rejected: the content as the type, a singleton type; `@` or `at` as a former "content at address", a word nobody needed to see; a `Buf` record of an address and a permission, which is what `Ptr` is.
+**`Ref(T)` is one word, never null, and an allocation with an offset.** The allocation never shows in the source, and two addresses of two allocations are never equal, whatever their numbers. A null from an allocator is `.None`, so zero is free for it: it is the niche Rust promises for `NonNull<T>`.
 
-**`Content(T)` is what a cell holds, and "cell" is the place.** It is Verus's `MemContents<T>` and CompCert's `mem_contents`. `.Uninit` is C's and Rust's word, and never a runtime value: `x = .Uninit` would drop a resource. Rejected: `Cell(T)` for the sum, one word for the place and what it holds; `Cell(X)` for the owning pointer; `Contents` and `Slot`; `()`, a third meaning; `empty`, a reserved word; `.Empty`, which reads as the type `Empty`.
+**No `+` on a `Ref`.** An address is made by `.ref`, a field, an index and `slice` only, so each stays in its allocation. One past the end is allowed, as in C.
 
-**A constructor of `T` where a `Content(T)` is expected is read under `.Init`.** A value of `T` already is, and a constructor is looked up in the expected type, where `.Node` would be an unknown constructor of `Content`. Rejected: `.Init(.Node(item, next))` in a fact, the one place a program would write `.Init`.
+**The content is a value in the access, not a type.** A local is already a type and a transparent value. A cell in memory adds `.Uninit`, and the access says what the cell holds. Rejected: the content as the type, a singleton type.
 
-**The pointee is the postfix step `.deref`.** A coercion cannot say whether `pp: Ptr(Ptr(T))` is the word or the content. A named step is OCaml's `contents`, Swift's `pointee`, Ada's `.all` and Kotlin/Native's `pointed`. `deref` is reserved, so it is never a field, and it goes with `ref` and `mut`. Postfix composes with a path left to right, which Sethi wanted for C, in Ritchie's history of it. Rejected: the coercion; `.val`, which collides with a pointee's own field; `.*`, Zig's, which reads badly and puts the copyable mark in a path; a prefix `*`, the mark, which forces `->` and `(*p)[i]`; a prefix `deref`, which forces `(deref p).f`; a postfix `^`, Pascal's and Odin's, which is the prophecy of RustHorn and Creusot and the xor of C.
+**`Content(T)` is what a cell holds, and "cell" is the place.** It is Verus's `MemContents<T>` and CompCert's `mem_contents`. `.Uninit` is C's and Rust's word, and never a value in the program: `x = .Uninit` would drop a resource. Rejected: `Cell(T)` for the sum, one word for the place and what it holds; `Contents` and `Slot`; `()`, a third meaning; `empty`, a reserved word; `.Empty`, which reads as the type `Empty`.
 
-**A field or an index step goes through any number of `Ptr`s and lends.** Neither has fields, so `p.item` has one meaning, C's `p->item`, and one load. Go, Zig, Odin, Nim, Ada and Oberon imply one dereference. Any depth is safe here: `.deref` is reserved, so no field of a pointee shadows it, and Rust's trouble with more is `Deref`, a user's function, a hidden call. `p[i]` is never an offset from `p`, because a `Ptr` has no arithmetic, as in Zig and Go. `.deref` before a field is an error, so a path has one spelling.
+**A constructor of `T` where a `Content(T)` is expected is read under `.Init`.** A value of `T` already is, and a constructor is looked up in the expected type, where `.Node` would be an unknown constructor of `Content`. Rejected: `.Init(.Node(item, next))` in every access, the one place a program would write `.Init`.
 
-**A path names its own cell, and there is a lend of a lend.** A lend is a value, and a value in a variable is in a cell. Rust has `&&T` and `&mut &T`, and C has `T**`; Mojo has neither, because its `ref` is not a value. Rejected: a transparent lend, which breaks generic code: `get` of `vec.lus` returns a reader of the slot, and at `T = Ref Str` the same text would be a reader of the string, and `set` would write through a reader; a one-field tuple as the only way to lend a lend, which the rule makes unnecessary.
+**A read asks any part, a write and a move the whole, and the access says what is left.** A part is enough to know what the cell holds, and nobody else can change it while a part is held away from them. A write and a move change the content, so they need every part. The class of the type says which a read is, as it says everywhere what a use is (1.1).
 
-**`Array(T, n)` and `Ptr(T)` are two formers.** A cell, an array, an array of pointers and a stack array compose with no special case. `alloc` and `alloc_array` are two names because the backend computes two sizes. Rejected: `[T; n]` as the type, the pun of 2.1, where `[u64; 3]` is three types for a `List(Type)` and an array type for a `Type`; `Cells(T, n)`, which needs an elision of `[0]` for one cell and mixes "how many" with "how held"; `Array(T, 1) ≡ T`, a former that is not injective, so unification has two solutions; one `alloc` over `Array(U, nat(count))`, a size that reads a runtime variable, as C's variably modified types do, with a hidden read and an unchecked product.
+**Reading is knowing.** A read gives its value and the equation with the content. Taking the equation apart where the value is bound makes the value the content by conversion, so no later proof cites the read, and a type that speaks of the content speaks of the value read.
 
-**The right to free is the `Ptr`, which is `1`.** Verus's `Dealloc`, lambda-rust's `†l…n` and Pulse's `Vec.free` keep the same thing linear, and a `Ptr` is a word either way. Rejected: a `Block` receipt beside a copyable `Ptr`, whose jobs are done elsewhere: "written but not freed" is `Mut T`, two cells on one receipt are `.Part(k, o)`, and the allocator is `id`; `Block` as a field; `Block` as a `0` fact, which outlives the free: allocate 10 cells at `b`, free, allocate 20 with `b` inside, split off 10 at `b`, and `free(b)` checks against the stale fact and frees an interior pointer.
+**A write gives a cell a value of its type, and never changes the type.** The type of a cell leaves out the erased value parameters (2.3), so a `Vec` of other `items` is a value of the same type, and the full type is in the access. Rejected: a write that changes the type of the cell when the layout stays, with a relation between layouts to check it.
 
-**`Ptr(T, static)` is `*`, by a rule of the checker.** Nothing frees static memory, so there is no right to keep linear. `T` is `*`, so two copies move nothing out twice. Hardware writes the cell, so its content is never known. `Ptr` is declared with one class, so the exception is the checker's, as the step `.deref` is.
+**The cell an address points to is the step `.deref`, and `.ref` gives the address of a place.** A coercion cannot say whether `pp: Ref(Ref(T))` is the word or the content. A named step is OCaml's `contents`, Swift's `pointee`, Ada's `.all` and Kotlin/Native's `pointed`. `deref` is reserved, so it is never a field, and it goes with `ref`. Postfix composes with a path left to right, which Sethi wanted for C, in Ritchie's history of it. `.ref` only computes an address and touches no access, so it stands on a place only: what is no place has no address to give. Rejected: the coercion; `.val`, which collides with a field of the cell; `.*`, Zig's, which reads badly and puts the copyable mark in a path; a prefix `*`, the mark, which forces `->` and `(*p)[i]`; a prefix `deref`, which forces `(deref p).f`; a postfix `^`, Pascal's and Odin's, which is the prophecy of RustHorn and Creusot and the xor of C.
 
-**A piece says its offset and its allocation's length, and every `Ptr` carries its allocation's identity.** A `join` of pieces of two splits gives a content that memory does not hold, and a `1` value read out of garbage. Wholeness for free mints `.Whole` from two parts of a larger block, and `free` frees it while the rest is alive. With offsets `join` is a plain unification, and it asks for one identity, as the type of a lend names its cell, so pieces of two allocations never join. `join` is the word of Pulse, Steel, Verus and VeriFast. Rejected: `join` without offsets; the name `glue`, which has no precedent.
+**A field or an index step goes through any number of `Ref`s.** A `Ref` has no fields, so `p.item` has one meaning, C's `p->item`, and one load. Go, Zig, Odin, Nim, Ada and Oberon imply one dereference. Any depth is safe here: `.deref` is reserved, so no field shadows it, and Rust's trouble with more is `Deref`, a user's function, a hidden call. `p[i]` is never an offset from `p`, because a `Ref` has no arithmetic, as in Zig and Go. `.deref` before a field is an error, so a path has one spelling.
 
-**`split` is an instruction, and `join` and `whole` are functions that emit nothing.** `split` is an addition. `join` and `whole` return a `Ptr`, which has a size, so they cannot be `0 function`s (2.2): the backend's table lowers them to nothing, and 2.2 keeps no exception.
+**A local is a value, and gets an address only where `.ref` is taken.** A local with no address is held where the backend wants. The local whose address is taken is a cell like any other: its access is in scope, a callee writes through it, and the name reads what the callee left.
 
-**The externs of memory are stated once.** `split`, `join`, `whole`, `move_array`, the allocators, `alloca`, `free_libc` and `array_len` are the trust boundary of memory: the iterated separating conjunction of ATS's `array_v`.
+**The cell of a local ends at its `}`, with its access whole.** The frame goes there. An access that left would be a right to memory that is gone.
 
-**`move_array` takes the count at runtime, and names the entry content of `src` with a ghost.** `memmove` needs the count, and `n` is erased. In a result `src.deref` is the exit content, `.Uninit`, so `Eq(dst.deref, src.deref)` would be false. Rejected: an exception to 2.3 for this one extern, which its reader could not see.
+**A `Ref` may outlive its cell.** Nobody holds the access, so nothing reads or writes through it. Only the address leaves, and the clang in use takes the address of a dead slot through `musttail` and `ret`, at `-O0` and `-O2` on arm64.
 
-**A `*` cell is `.Uninit` where `.Uninit` is asked.** A `*` content may be forgotten, so `free` needs no write first. It is a ghost step, never the equation `Eq(.Init(v), .Uninit)`, which would prove `Empty`.
+**`Array(T, n)` and `Ref(T)` are two formers.** A cell, an array, an array of addresses and a local array compose with no special case. `alloc` and `alloc_array` are two names because the backend computes two sizes. Rejected: `[T; n]` as the type, where `[u64; 3]` is three types for a `List(Type)` and an array type for a `Type`; `Cells(T, n)`, which needs an elision of `[0]` for one cell and mixes "how many" with "how held"; `Array(T, 1) ≡ T`, a former that is not injective, so unification has two solutions; one `alloc` over `Array(U, nat(count))`, a size that reads a variable of the program, as C's variably modified types do, with a hidden read and an unchecked product.
 
-**A record cell is forgotten field by field.** A record in a cell is its fields in cells, so `pop` of `chain.lus` frees a node with its `*` field `item` still in it. Rejected: reading `item` out first, a load that nothing uses.
+**The content of an array is the list of the contents of its cells.** An array is filled and emptied one cell at a time, so its content says which cells are full, and a read or a write at an index leaves `update` in it. `.Uninit` for the whole array is the list of `.Uninit`, and the checker goes from one to the other, so `alloc_array` and `free_array` speak of the list and a local array of the whole. An access to it is cut by range and by cell where a range or a cell is asked (4.6).
 
-**No third cell state.** `.Out`, for a cell taken out of an array, breaks `move_array`, which returns its source `.Uninit` whatever it held: two owners of one cell. Taking a cell out is `split` twice. Rejected with it: `calloc` as a way to have no `.Uninit`, since zero bytes are a value of few types, and a `1` cell must still be empty to be freed.
+**A `*` content is `.Uninit` where `.Uninit` is asked.** A `*` content may be forgotten, so `free` needs no write first. It is a step of the checker, never the equation `Eq(.Init(v), .Uninit)`, which would prove `Empty`.
 
-**A write to a path leaves the whole well typed.** The checker keeps no record whose fields disagree. A field of an `.Uninit` record is not written: there is no whole to check until the last field is in.
+**A record in a cell is forgotten field by field.** A record in a cell is its fields in cells, so `pop` of `chain.lus` frees a node with its `*` field `item` still in it. Rejected: reading `item` out first, a load that nothing uses.
 
-**`x[i]` and `x[j]` are one cell unless the checker decides them apart.** Guessing apart lets a reader see a write. Guessing equal refuses a swap that the arithmetic proves safe.
+**No third cell state.** `.Out`, for a cell taken out of an array, breaks `move_array`, which leaves its source `.Uninit` whatever it held: two holders of one cell. Taking a cell out is a cut of the access (4.6). Rejected with it: `calloc` as a way to have no `.Uninit`, since zero bytes are a value of few types, and a cell of a type of class `1` must still be empty to be freed.
 
-**`Ptr(T)` is typed, and a record in memory is its fields in memory.** `p.next` has to be one load, and not a read of the whole record, which would also have to be copyable. As a library it is one hand-written offset per record, a memory bug in the trusted base; VST (`field_at`) and RefinedC build it in for that reason. The cost: `Ptr` and `Array` are known by name, and field order is a commitment, as in C.
+**A `Ref(T)` is typed, and a record in a cell is its fields in cells.** `p.next` has to be one load, and not a read of the whole record, which would also have to be copyable. As a library it is one hand-written offset per record, a memory bug in the trusted base; VST (`field_at`) and RefinedC build it in for that reason. So the address of a field and the cut of an access by field are built in, and a new record adds no `extern`. The cost: `Ref` and `Array` are known by name, and field order is a commitment, as in C.
 
-**No record update form.** `mut v.field = e;` followed by `v` says the same, with no special rule for a listed owned field.
+**A record may be invalid in the middle of a change.** A field is written while the others stand, and the record is checked where the whole is asked: in a cell, where its access is mended, and in a local, where it is used whole. Rejected: a write that has to leave every later field well typed, after which a change of two fields that depend on each other takes the record apart and builds it again.
 
-**A value that holds a lend names the cell through the parameters of its type.** `Token(Ref source)` is `Token<'a>` of Rust with the lend in place of a lifetime. A type that speaks of parts of one cell takes a ghost reader and paths, `first: Ref src[0]`, since a type cannot be taken apart to find its cell. `Ref src.deref` is already the singleton of `src`: a reader's value is the address of its cell. Rejected: a hidden index per lend field, which the text does not show and which cannot say that two fields lend one cell; `text: src`, a value where a type is expected; `text: * src`, a second meaning for a mark; a runtime field `src: Ref Str`, a word per token, with `Ref src` a lend into the token itself.
+**A token inside a shared content comes out at its part, and only when it has one.** The tokens of a `Vec` are used by following the written path, with the part of the outer access: a reader of the `Vec` reads its buffer. A token with no part cannot be cut, so below 1 it stays in: two holders of a part of the cell would each hold it.
 
-**Field paths, with usage counted per path.** A record is its fields, so ownership splits by field. Otherwise most of `vec.lus` is taking a record apart and building it again to touch one field.
+**No record update form.** `mut v.field = e;` followed by `v` says the same, with no special rule for a listed field that is used once.
+
+**Field paths, with usage counted per path.** A record is its fields, so what is used once is counted field by field. Otherwise most of `vec.lus` is taking a record apart and building it again to touch one field.
 
 **The core has projection, and no eta rule for records.** A type has no block to bind fields in, and a binding changes what the checker knows of `v` where a read should not. Rejected: eta in conversion, a rule of the trusted core that saves a pattern binding, which says what the program relies on.
+
+**`Part` is the positive rationals.** Rejected: a tree of halves, which cannot say a third, and cannot scale a token held inside a shared value, which is a product. The cost is a second sort in the trusted arithmetic of 3.1, and it is taken. `m/n` is one literal, so a part stands in a type, where no operator does (2.12).
+
+**`address` exposes nothing, and `from_exposed` is the only way from a number to an address.** A number says nothing of the allocation, so it gives no address back unless the allocation was exposed. `address` is `ptrtoaddr`, which is in LLVM 22; the clang in use has not got it, and `ptrtoint` there is the same number and only tells LLVM more than it needs. `expose` takes the access because it is no function of its argument (1.3). Rejected: `address(...)` as the way to copy only the address, when a `Ref` is the address already.
+
+**`with_address` owes that the number is not zero.** `with_address(at, 0)` would make a null `Ref`, and `Option(Ref(T))` uses zero for `.None`.
+
+**A value in a cell is its bytes, and there is no union type.** A cast and a union are one move: an access to a cell seen as an access to its bytes, and back when the bytes are a value of the type. An integer read from the bytes of an address is its number and exposes nothing, and no number is `Valid` at a `Ref`, so the way from a number to an address stays `with_address` and `from_exposed`. The clang in use has no byte type, so bytes move by `memcpy`, and an integer over the bytes of an address is a plain load. What stays trusted is the table of layouts, the order of bytes, what LLVM says of `load`, `store`, `memcpy` and `freeze`, and IEEE-754 (0).
 
 ### 2.11 Literals
 
 **Literals are typed by expectation, and `nat(literal)` reduces.** No `zero_u64`, no `nat_zero`, and none of their casts.
 
-**`Nat` is kept in binary by the checker.** Decided arithmetic needs it, and `pow2_64` is a literal and not an extern.
+**`Nat` is kept in binary by the checker.** Decided arithmetic needs it, and `pow2(64)` computes to a literal and is not an extern.
 
-**`[a, b]` and `[e; n]` are typed by the expected type, and `[e; n]` needs `e` copyable or `.Uninit`.** One literal serves `List` and `Array`, as a number serves `Nat` and `u64`. `n` copies of a `1` would be `n` copies of one resource.
+**One integer type for each width and sign, and no implicit conversion.** Bytes need `u8`. C's promotions are a known source of bugs, and Zig, Rust, Austral and Verus have none (2.12).
 
-**A string literal is a `Ref Const Str`.** It is static data read in place, and its bytes are computed: the frozen reader of 2.15.
+**`-` before a number is part of the literal, and there is no unary minus.** A negative constant is then a value form and owes nothing. The negation of a variable is a difference, `0 - x`, and owes that it fits as any difference does: the least value of a signed type has no negation.
+
+**`[a, b]` and `[e; n]` are typed by the expected type, and `[e; n]` needs `e` copyable or `.Uninit`.** One literal serves `List` and `Array`, as a number serves `Nat` and `u64`. `n` copies of a value of class `1` would be `n` copies of one resource.
+
+**A string literal is a `Ref(Str)` with its `Frozen`.** It is static data read in place. Nobody holds its whole access, so nobody writes or frees it, and the fact says so to every reader (4.6).
 
 ### 2.12 Operators
 
@@ -361,7 +373,9 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **An operator in a block's tail expression is hoisted after the block's statements.** Its equation stays in scope where the names it mentions are. A block with no statement is transparent, so `{ upper - lower } / 2` leaves its equation for the rest of the statement, where a measure reads it.
 
-**Integers: one type per width, no implicit conversion, `Int` in the prelude, wrapping by name, `*` for the product.** C's promotions are a known source of bugs, and Zig, Rust, Austral and Verus have none. Wrapping is rare, so it is `add_wrap_u64`. The mark is a prefix, so `*` between two operands is not confused with it. `/` and `%` by a literal stay decided; a product of two variables takes a proof or `mul_u64_checked`, as Verus turns nonlinear arithmetic off by default. The library part is not written yet.
+**Integers: an operator takes the width of its operands, `Int` in the prelude, wrapping by name, `*` for the product.** C's promotions are a known source of bugs, and Zig, Rust, Austral and Verus have none. Wrapping is rare, so it is `add_wrap`. The mark is a prefix, so `*` between two operands is not confused with it. `/` and `%` by a literal stay decided; a product of two variables takes a proof or `mul_checked`, as Verus turns nonlinear arithmetic off by default.
+
+**`==` on two addresses compares their numbers, and never gives `Eq(a, b)`.** Two addresses of two allocations are never equal, whatever their numbers (2.10), so equal numbers do not make two addresses one.
 
 ### 2.13 Tuple types
 
@@ -371,11 +385,17 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A field mentions an earlier field bare.** As a parameter and a constructor field do. A field may hide an outer name, and renaming a structural field costs nothing. Rejected: a self name; in the 21 tuple types of the library that had one, the hazard never occurred.
 
+**A tuple type has the class its fields give.** It is a `type` with one constructor (2.4), so it needs no tag, and the two answers of 1.1 are read off its fields.
+
 **A tuple value and a tuple pattern follow the class of the tuple type.** As every call does (2.3).
 
-**`{ e }` groups, and a list of one bare entry is an error.** `(` opens a list and nothing else. Rejected: `(e)` as grouping, which Rust has beside `{ e }`, a third reading of `(`.
+**A some-type is a tuple type.** The parameters left out and the value are a tuple, packing is building it, and going through to the value is a projection. So the core gains nothing for it.
 
-**A tuple of one field exists, and is written by name.** Code that builds tuple types from a `List(Type)` trips at one otherwise: Haskell added `Solo` (base 4.15) for generic code and Template Haskell, Rust has `(T,)`, with trait impls over tuples that start at one, and Python `(x,)`. A named field does not touch grouping. Rejected: no tuple of one; `(x: T)` equal to `T`, two spellings of one type, which is also why `()` stays out.
+**`{ e }` groups, and `(e)` in a value is an error.** `(` opens a list and nothing else. Rejected: `(e)` as grouping, which Rust has beside `{ e }`, a third reading of `(`.
+
+**A tuple pattern of one entry, `(name)`, binds the field of that name.** A call most often gives one value in the program beside tokens and facts that are found, so the pattern of one field is the common one, and `(got = found)` makes the writer invent a second name for it. Nothing groups in a pattern, so `(name)` there has one reading. Rejected: keeping `(name)` an error in a pattern because `(e)` is one in a value.
+
+**A tuple of one field exists, and its value is written by name.** Code that builds tuple types from a `List(Type)` trips at one otherwise: Haskell added `Solo` (base 4.15) for generic code and Template Haskell, Rust has `(T,)`, with trait impls over tuples that start at one, and Python `(x,)`. A named field does not touch grouping. Rejected: no tuple of one; `(x: T)` equal to `T`, two spellings of one type, which is also why `()` stays out.
 
 **A tuple value where a type is expected says to name the fields.** `(u64, u64)` is a tuple of two types and never a type. A writer who comes from Rust needs the repair, so the message gives it.
 
@@ -385,7 +405,13 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`loop` is a function called where it is written; the back edge is a call.** With no SMT solver the new proofs are passed by hand, and an argument list is where they go. It is what the backend builds, a block with parameters, and of its two forms the one ATS recommends.
 
-**A loop is a runtime callee wherever it stands.** Rejected: an erased callee in an erased position, so that moving a loop into a proof rewrites every `self`.
+**A loop is a counted callee wherever it stands.** Rejected: an erased callee in an erased position, so that moving a loop into a proof rewrites every `self`.
+
+**A loop captures a token it leaves as it found it, and a token that changes is a state.** A loop invariant is the rule that weighs most on a writer. VeriFast, Pulse and Viper frame by themselves what the loop invariant does not cite. CN and Verus have the writer repeat it, and CN documents the confusing errors that follow. So only what changes is written, and it is written where every other invariant is: in the type of a state.
+
+**A state is taken, and leaves the loop only in its value.** A state is a parameter, and parameters are taken (2.5). A token that the loop changed is then in the type of its value, where the code after the loop reads what it holds.
+
+**A write in the body to a local from outside is carried as a state.** The next turn starts from the states, so a value rebound in the body would be lost at the `self` with no word. What changes from turn to turn is in the state list, for a value as for a token.
 
 **`self` is callable in tail position only, and that is checked.** Constant stack is what makes it a loop, so the reader must not have to check it. No destructor runs after a call, so a syntactic tail call is a real one.
 
@@ -405,33 +431,35 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 ### 2.15 Constants and keys
 
-**`const e` computes, and `Const T` is the type of what the checker computed.** They are a value and its type, as in staged type theory: the stage is a property of types (Kovács, ICFP 2022), and a value of the earlier stage has the type `□A` (Davies and Pfenning). `□A → A` holds and the converse does not (LUS2030). `Const` has one meaning, and where it stands says what was computed. On a binder it is the binder's value: a key, compiled once per value. Under `Ref` it is the content: the reader is a runtime address, and nobody compiles a copy per table. Over `Ref` it is the address, a symbol and an offset. Rejected: `const T` for the type, the pun of 2.1; a region `frozen` for read-only data, a second name for `Const` under `Ref`, from reading two positions as two meanings; the precise type `Ref const e`, which a transparent binding and an `Eq` already give.
+**`const e` computes, and `const T` is the type of what the checker computed.** They are a value and its type, as in staged type theory: the stage is a property of types (Kovács, ICFP 2022), and a value of the earlier stage has the type `□A` (Davies and Pfenning). `□A → A` holds and the converse does not (LUS2030). One word serves both: a type is never computed, so `const` before a type and `const` before any other expression never meet. On a binder it is the binder's value: a key, compiled once per value. Over `Ref` it is the address, a symbol and an offset. Rejected: a second word for the type; one spelling for two forms is refused where both take the same operand, and these never do.
 
 **`const` is a prefix of an expression, not a statement word.** One rule for a binding, an argument and a block, as Zig's `comptime`; Rust writes `const X` and `const N: usize` with one word, and here the parameter writes the type. Rejected: `const x = e`, a second spelling; constants at the top level only, away from their one use.
 
-**A value form needs no `const`, and a term is closed when it mentions no runtime variable.** Nothing in a value form computes. An erased binder is not a runtime variable, and a binding is transparent, so a name bound to a closed term is closed.
+**A value form needs no `const`, and a term is closed when it mentions no variable of the program.** Nothing in a value form computes. An erased binder is not a variable of the program, and a binding is transparent, so a name bound to a closed term is closed. A call that is no term is a new value (1.3), so its name is not closed.
 
-**A closed computation without `const` is an error.** Otherwise an edit from `crc_step(crc = 255)` to `crc_step(crc = input)` moves work from the checker to the machine with no word; with `const` it is an error at the binding, "stuck at `input`". The writer chooses: `const`, an input, or the literal. A call that nothing could compute, of an extern with no equation or of a definition that may not end, runs as written. Rejected: folding in silence, the cliff of Zig's inferred "comptime-known"; running it as written, an `add` nobody asked for, and no rule for the top level, where nothing runs; `!` on a call that runs, a mark on every call; `'` on a name that depends on a parameter, a mark per mention, or at the declaration a mark on the common case; `:=` for a runtime binding, which cannot mark a parameter.
+**A closed computation without `const` is an error.** Otherwise an edit from `crc_step(crc = 255)` to `crc_step(crc = input)` moves work from the checker to the machine with no word; with `const` it is an error at the binding, "stuck at `input`". The writer chooses: `const`, an input, or the literal. A call that nothing could compute, of an extern with no equation or of a definition that may not end, runs as written. Rejected: folding in silence, the cliff of Zig's inferred "comptime-known"; running it as written, an `add` nobody asked for, and no rule for the top level, where nothing runs; `!` on a call that runs, a mark on every call; `'` on a name that depends on a parameter, a mark per mention, or at the declaration a mark on the common case; `:=` for a binding that runs, which cannot mark a parameter.
 
 **`const` on what adds nothing is an error.** One spelling, as for a mark (2.1).
 
-**`ref const e` is the frozen reader, and its one spelling.** `const` says how the content is known and `ref` that it is shared. A table as an immediate is copied at each mention; the reader puts it in static data once. No owner waits for it, so it is `*` and names no cell, as Rust's `'static` and Mojo's `StaticConstantOrigin`. It is written on a `Const` too, so a frozen reader always reads as one. `ref n` on a constant is an error, since a constant has no cell in runtime code, and not a silent copy, which Zig 0.12 stopped making for a pointer to a `comptime var`, whose runtime reads saw its final value. Rejected: `ref e` on a `Const` as the frozen reader.
+**`.ref` of a constant is the address of its value in read-only static data, with its `Frozen`.** A table as an immediate is copied at each mention; its address puts it in static data once. Nobody holds the whole access to it, so it is never written or freed, as Rust's `'static` and Mojo's `StaticConstantOrigin`, and the fact says so to every reader (4.6). It is `.ref`, the one way to take an address (2.10), on any constant, so every value form is emitted.
 
-**A key, `name: Const T`, is `const` read from the other side.** "What I receive is closed" lets the body treat it as known, match on it and use it as an immediate, and honoring that means one body per value, as `T: Type` already has. Rust's const generics and Zig's `comptime` parameters are this. A key that takes many values is an input, and costs code size, which the signature shows. Rejected: a key inferred from the body, so that a body change breaks callers; a key read off the signature by a rule, implicit where the word costs nothing.
+**A key, `name: const T`, is `const` read from the other side.** "What I receive is closed" lets the body treat it as known, match on it and use it as an immediate, and honoring that means one body per value, as `T: Type` already has. Rust's const generics and Zig's `comptime` parameters are this. A key that takes many values is an input, and costs code size, which the signature shows. Rejected: a key inferred from the body, so that a body change breaks callers; a key read off the signature by a rule, implicit where the word costs nothing.
 
 **A key's argument is computed, not only closed.** A closed term that is stuck has no value to compile for, and with a key of class `1` it spends a token at the call and again after it. Rejected: closedness alone.
 
 **A `const` over a key is computed per copy.** In the generic body a key has no value yet, and each copy has one. Rejected: refusing `const { n / 2 }` over a key `n`, which makes a key useless to compute with.
 
-**What the checker evaluates is read off signatures, and the externs of `machine.lus` reduce on literals.** Only an extern with no equation and a definition that may not end stop a body. Go and Ada compute constants exactly and refuse overflow; here overflow is the decided obligation it is at runtime, and `add_u64_checked` carries its refutation in `.Error`, so it needs no rule. Rejected: refusing an extern over plain data that has no equation, "give it a `Host`", a false capability on a pure C function.
+**What the checker evaluates is read off signatures, and the externs of `machine.lus` reduce on literals.** Only an extern with no equation and a definition that may not end stop a body. Go and Ada compute constants exactly and refuse overflow; here overflow is the decided obligation it is when the program runs, and a checked form carries its refutation in `.Error`, so it needs no rule. Rejected: refusing an extern over plain data that has no equation, "give it a `Host`", a false capability on a pure C function.
 
-**The checker has memory of its own.** Otherwise no `const` builds a table through a `Vec`, or runs an allocator written in Luminus. C++20 opened the same door (P0784) with the rule that every allocation is freed before the evaluation ends, "transient", which linearity gives here for nothing. It has the target's layouts, so that what is computed is what would run. The number of an address is stuck, since the running program never has it, as C++ refuses `reinterpret_cast` in a constant. Rejected: no memory under `const`; an allocation that survives into the program, C++'s non-transient allocation (P1974), left pending.
+**The checker has memory of its own, and runs there the calls that are no terms.** Otherwise no `const` builds a table through a `Vec`, or runs an allocator written in Luminus. C++20 opened the same door (P0784) with the rule that every allocation is freed before the evaluation ends, "transient", which counting the tokens gives here for nothing. It has the target's layouts, so that what is computed is what would run. The number of an address is stuck, since the program that runs never has it, as C++ refuses `reinterpret_cast` in a constant. Rejected: no memory under `const`; an allocation that survives into the program, C++'s non-transient allocation (P1974), left pending.
 
-**A constant may change, in the checker, on a path the checker decides.** `□A → □A` breaks nothing; it is Zig's `comptime var`. In a branch of a `match` on a runtime value the constant after the join would depend on the input, which Zig refuses as "store to comptime variable depends on runtime condition". Rejected: constants that never change; a constant inferred from a value form, which makes `count = 0; mut count = count + input` an error.
+**A constant may change, in the checker, on a path the checker decides.** `□A → □A` breaks nothing; it is Zig's `comptime var`. In a branch of a `match` on a value of the program the constant after the join would depend on the input, which Zig refuses as "store to comptime variable depends on runtime condition". Rejected: constants that never change; a constant inferred from a value form, which makes `count = 0; mut count = count + input` an error.
 
-**A function whose result is `Const` runs in the checker at every call.** A helper that only computes says so in its signature, as C++'s `consteval` and a Zig function whose return type exists only at compile time. The stage is read off the result, never off the body. Only its result reaches the program, so its binders may be writers and tokens. Rejected: a word such as `comptime fn`; `Const Mut` only through `const f(mut n)`, the stage written by every caller.
+**A function whose result is `const` runs in the checker at every call.** A helper that only computes says so in its signature, as C++'s `consteval` and a Zig function whose return type exists only at compile time. The stage is read off the result, never off the body. Only its result reaches the program, so its binders may be addresses and tokens of the checker's memory. Rejected: a word such as `comptime fn`.
 
-**A materialized `Const` holds no token and no writer.** It is pasted into every place it stands, the `!` of linear logic. A copied token is a resource from nothing (LUS2031), and a copied writer is two writers of one cell: uniqueness is another property than linearity (Marshall, Vollmer and Orchard, *Linearity and Uniqueness*, ESOP 2022). A class-`1` constant with no token is allowed, fresh at each mention: its copy duplicates nothing that exists. Inside what the checker runs nothing is copied, and a writer is fine. C++ allows `template<int* p>` because it does not track aliasing. Rejected: `Const Mut T` on a key; `Mut Const T`, since what the checker computed is no cell that runtime code writes.
+**`memory.static` runs in the checker.** The top level stays the checker's (2.2), and the value a cell of static memory starts with is computed, as every value at the top level is.
+
+**A materialized value holds no token.** It is pasted into every place it stands, the `!` of linear logic, and a copied token is a resource from nothing (LUS2031). A constant of class `1` with no token is allowed, fresh at each mention: its copy duplicates nothing that exists. Inside what the checker runs nothing is copied, and a token is fine.
 
 **`0` does not change.** `const` is not looked at in a type or a proof, and a mention of a `const` value does not make a definition erased.
 
@@ -451,19 +479,25 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The arithmetic procedure emits a certificate, and a small checker verifies it.** A certificate is sums, divisions and case splits over big integers, and needs no unary derivation about `2^64`, which cannot be written down. The search is thousands of lines and the certificate checker a page, so the trusted part shrinks by that much, as in Rocq's `lia`. Rejected: trusting the whole procedure.
 
+**Parts are a second sort, linear arithmetic over the rationals.** A part is a rational (2.10), and a token held inside a shared value has the product of two parts. Over the rationals the procedure is complete with no rounding, so a certificate there has no rounding step, and one that rounds a rational is refused. A product of two parts that are not literals is one unknown, as a product of two integers is outside the fragment. The cost is a second sort in the trusted checker of certificates, and it is taken.
+
+**`Int` is read as `Nat` is.** A signed word has a value below zero, so its specification is an integer with no "at least zero". `pow2(w)` is a closed number, so the bound of every width is a literal to the procedure.
+
 **A decided proof is written `_`.** `_` already means "the checker finds it", operators ask for these proofs with no word, and one spelling covers a later procedure for `List`. Rejected: a keyword `arith`.
 
 **A fact matched by `_`, or left out, stays a hypothesis.** Operators already leave facts with no name. Rejected: dropping it, a trap, since `.Yes(_)` is what one writes for "I will not use this", and the arithmetic needs the fact; dropping it as a knob on the cost, when the knob is a lemma.
 
 **The index equation and the `Eq` of a branch are hypotheses.** 3.1 is what refutes an impossible branch.
 
-**`nat_inj` is assumed, and `Not(Eq(a, b))` is read as numbers.** It is true of the machine and cannot be proved, since `u64` and `nat` are extern. Without it the `.No` branch of `==` tells the arithmetic nothing.
+**`nat_inj` is assumed, and `Not(Eq(a, b))` is read as numbers.** It is true of the machine and cannot be proved, since the integer types and `nat` are declared. Without it the `.No` branch of `==` tells the arithmetic nothing.
 
 **A `decided` term is equal to any other with the same goal.** Otherwise two reads of one index differ by which certificate was found, and nothing tells two proofs of a fact about numbers apart. It is not `Prop`: a proof written by hand is still compared as a term.
 
-**The cost of `sub` is stated, and there is no limit on it.** Each truncated `sub` is a case split, and a limit on splits would be a third outcome beside the proof and the counterexample. Lazy splits and setting aside unrelated hypotheses keep the goals small, and the repair of a slow one is visible: fewer hypotheses in scope, or a lemma.
+**The cost of `sub` is stated, and the language sets no limit on it.** Each truncated `sub` is a case split, and a limit on splits would be a third outcome beside the proof and the counterexample. Lazy splits and setting aside unrelated hypotheses keep the goals small, and the repair of a slow one is visible: fewer hypotheses in scope, or a lemma. The compiler has a budget of work, and a hole past it is LUS9003: a limit of the compiler, which says nothing about the program and is no outcome of the procedure.
 
-**A step of the content of an array carries the fact it decided.** `nth` takes the proof that the index is in range. `take` and `drop` have steps too, because `split` and `resize` state contents with them.
+**`Full` is a goal form.** A read asks it with no word, as an operator asks that its result fits. It is decided by the steps of the contents, so what makes a cell readable is the same term the core checks.
+
+**A step of the content of an array carries the fact it decided.** `nth` takes the proof that the index is in range. `take` and `drop` have steps too, because a cut by range and `resize_array` state contents with them.
 
 **`length(take(n, c))` is `n` when `n` is at most the length of `c`.** Rejected: `Lt`, which refuses the cut of a full block at `len` in `grow`.
 
@@ -473,19 +507,21 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **Congruence only at positions that nothing depends on.** Elsewhere `cong` needs an equality between values of two types: a second equality, its lemmas and uniqueness of identity proofs in the core, the price Lean pays. A lemma per function covers it, `nth_same`.
 
+**No congruence under a call that is no term.** Two calls of `alloc` with equal arguments give two addresses (1.3), and a closure that equated them would hold two whole accesses of one address.
+
 **One normalization step for the content of an array, the exception to "no rule about `List`".** It is McCarthy's read-over-write, which every verifier decides by a case on `i = j`; without it every store needs one lemma per earlier store. The lists are the checker's own, the step asks 3.1 as the closure already does, and each step is a lemma of the prelude, so only the length of an array is trusted. The step decides whether a cell may be read and leaves its value stuck on an undecided index, so a swap needs no `match i == j`. Each undecided split doubles the work, so more than eight in one content is LUS9006: a limit of the compiler that says nothing about the program, that a lemma or a test repairs, and that is not a third outcome of 3.1.
+
+**"The same address" is proved, and so is "apart".** Guessing apart lets a holder of a part see a write. Guessing the same refuses a swap that the arithmetic proves safe. So an address that is neither is an error with the counterexample. Rejected: comparing addresses by conversion only, with a fact used by taking it apart by hand; it is why the checker decides such a goal where the statement stands (4.6).
 
 ### 3.3 No size
 
-**`NoSize` is a judgment the checker decides, not a keyword on the type.** ATS has `dataview` and Verus `tracked`. A hole puts the error where the fact is demanded, and adds no construct. That constructors must not unify is what tells `Dec`, which needs its tag, from a proof with two shapes.
+**Whether a `type` needs a tag is decided by unifying the results of its constructors.** That constructors must not unify is what tells `Dec`, which needs its tag, from a proof with two shapes. The class of a `type` used once rests on it (1.3).
 
-**Class and size are two things.** The class counts uses and the size is layout: `Heap` is `1` and has no size; `u64` is `*` and has one.
+**`NoSize` is a judgment the checker decides, and a sort says it of a type variable.** A hole puts the error where the fact is demanded, and adds no construct. A generic declaration cannot name the one type its content has, so it says `P: tracked Type`, with no proof to pass (1.3).
 
-**A hypothesis about a family counts for each instance, found by first-order matching.** A generic declaration cannot name the one type its content has. Matching never solves a name of the program; unification would.
+**Class and size are two things.** The class says whether a value is in the program and whether it is counted, and the size is layout: `Unit` is `*` and has no size; `u64` is `*` and has one.
 
-**`Self` is the former at the same type parameters.** Rejected: any application of the former, which makes `Box(Box(u64))` sizeless, though the inner `u64` is there at runtime. Value parameters and indices are left free: a size cannot depend on an erased value, and comparing them makes the walk over `Holds` never end.
-
-**A parameter that the matching does not bind leaves the hypothesis out.** `function (absurd: Empty) -> NoSize(u64)` can always be written and never applied, and counting it would make `u64` sizeless. Whether a parameter can be supplied is a question about inhabitants, which the judgment does not ask. Leaving the hypothesis out loses a proof at most and never makes one up.
+**`Self` is the former at the same type parameters.** Rejected: any application of the former, which makes `Box(Box(u64))` sizeless, though the inner `u64` is in the program. Value parameters and indices are left free: a size cannot depend on an erased value, and comparing them makes the walk over a type with indices never end.
 
 ### 3.4 Equal types
 
@@ -493,7 +529,17 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **An inserted cast goes one position at a time, and stops where a family is not a type.** Choosing which occurrences to abstract is higher-order and has no best answer. One position at a time has one answer.
 
-**`Ptr` and `Array` are injective.** Unification takes them apart like any former (2.10).
+**`Ref` and `Array` are injective.** Unification takes them apart like any former (2.10).
+
+### 3.5 `Valid`
+
+**`Valid` is a judgment on a type, decided as `NoSize` is.** Whether bytes are a value depends on the layout of the type and on nothing the program proves, so the checker reads it off the type, and the error is where the bytes are turned into a value.
+
+**No number is `Valid` at a `Ref`, and the bytes of an address are `Valid` at an integer.** From an address to a number through bytes gives the number and exposes nothing. The other way a number says nothing of the allocation: `with_address` or `from_exposed` is used (2.10).
+
+### 3.6 Depth
+
+**The level of an invariant is above the depth of its content, and the checker computes the depth.** Levels keep an invariant from holding itself. PulseCore has this scheme, mechanized; what it gives up is an invariant that holds one of its own level. Verus avoids the paradox by having no closure in erased code. A `Trade` is one, so it counts in the depth. Rejected: a level written by hand, with the rule of one more for each nesting.
 
 ## 4. Resources
 
