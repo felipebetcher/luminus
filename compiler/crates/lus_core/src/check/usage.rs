@@ -510,11 +510,23 @@ impl<'a> Walk<'a> {
             return Err(CoreError::TooDeep);
         }
         let next = rec.saturating_add(1);
-        if scale == Class::Zero {
+        let node = self.cx.store().term(term).ok_or(CoreError::BadId)?;
+        // A lambda for a tracked function type counts its tokens wherever it
+        // stands: its type is of class `0`, so it is given in an erased
+        // position, and what it mentions from outside is erased there
+        // (`lang.md` 1.2 and 2.5).
+        let counts_tokens = matches!(node, Term::Lam(..))
+            && match &expected {
+                Some(ty) => matches!(
+                    force_at(self.cx, ty.clone(), next)?,
+                    Value::Pi(_, PiClass::Tracked)
+                ),
+                None => false,
+            };
+        if scale == Class::Zero && !counts_tokens {
             self.erased_position(term, next)?;
             return Ok(Flow::Normal);
         }
-        let node = self.cx.store().term(term).ok_or(CoreError::BadId)?;
         let origin = self.origin_of(term);
         match node {
             Term::Read(place) => {
@@ -864,6 +876,13 @@ impl<'a> Walk<'a> {
                 self.mention(id, scale, origin);
                 self.runs_in_no_code(id, origin)?;
             }
+            // A value of a tracked function type is a move of tokens, and
+            // nothing of it is in the program: a call through it, from code
+            // that runs or from a tracked function, only mentions it
+            // (`lang.md` 2.5).
+            _ if self.moves_tokens(fun, rec)? => {
+                self.count(fun, Class::Zero, rec)?;
+            }
             _ => {
                 self.count(fun, scale, rec)?;
             }
@@ -908,6 +927,15 @@ impl<'a> Walk<'a> {
             self.count_as(*arg, position, &binder.ty, rec)?;
         }
         Ok(Flow::Normal)
+    }
+
+    /// Whether a callee is a value of a tracked function type.
+    fn moves_tokens(&mut self, fun: TermId, rec: u32) -> Result<bool, CoreError> {
+        let ty = type_of_at(self.cx, self.levels, &mut self.locals, fun, rec)?;
+        Ok(matches!(
+            force_at(self.cx, ty, rec)?,
+            Value::Pi(_, PiClass::Tracked)
+        ))
     }
 
     /// A call, in a tracked function, of an action that runs: nothing would
@@ -1696,11 +1724,12 @@ impl<'a> Walk<'a> {
         scale: Class,
         rec: u32,
     ) -> Result<Vec<Class>, CoreError> {
-        self.erased_position(data.result, rec)?;
         let self_ty = self.self_type(data, rec)?;
         let here = self.locals.len();
         let classes = self.open_telescope(data.telescope, origin, rec)?;
-        // The result type stands under the binders, before the name.
+        // The result type stands under the binders, before the name, and is
+        // an erased position there.
+        self.erased_position(data.result, rec)?;
         let env = self.locals.env().clone();
         let result = eval_at(self.cx, &env, data.result, rec)?;
         let position = self.result_position(Some(&result))?;
@@ -1758,7 +1787,19 @@ impl<'a> Walk<'a> {
         rec: u32,
     ) -> Result<Flow, CoreError> {
         let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
-        self.erased_position(data.motive, rec)?;
+        // The motive stands under one binder, the scrutinee, and is read
+        // there: a call in it is evaluated under that binder.
+        let here = self.locals.len();
+        let scrutinee = type_of_at(self.cx, self.levels, &mut self.locals, data.scrutinee, rec)?;
+        self.push_binder(
+            scrutinee,
+            None,
+            (Class::Zero, data.motive_name, origin),
+            rec,
+        )?;
+        let read = self.erased_position(data.motive, rec);
+        self.shrink(here);
+        read?;
         let Some(path) = self.read_path(data.scrutinee, rec)? else {
             return Err(CoreError::Malformed);
         };

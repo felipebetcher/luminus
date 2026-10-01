@@ -545,7 +545,10 @@ impl Walk<'_> {
                 })
             }
             Term::Global(id) => {
-                let reaches = self.table.blocker(self.cx, id)?.is_some();
+                // A call of an action is no term, so it never reduces and
+                // runs as written (rule 6 of `lang.md` 1.3, and 2.15).
+                let reaches =
+                    self.cx.signature().is_action(id) || self.table.blocker(self.cx, id)?.is_some();
                 Ok(Info {
                     reaches,
                     ..Info::leaf(true)
