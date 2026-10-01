@@ -53,6 +53,15 @@ Measured on the tree of this file, in the old language.
   the address of a dead slot through `musttail` and `ret`, and keeps a
   branch written in assembly after a relaxed load, at `-O0` and `-O2` on
   arm64.
+- The model builds: `opam exec --switch=luminus-model -- make -C model -j`.
+  The switch has Rocq 9.2.0 and the development versions of std++, Iris and
+  gpfsl that name each other, since gpfsl has no release. iRC11 and what
+  Compass adds to the logic are in gpfsl. The case studies of Compass are
+  the folder `gpfsl-examples` of its repository; it is not installed, and
+  it builds on the switch. Iris has later credits. It has no invariant
+  without a later, and its `counterexamples.v` proves the later is needed
+  for an invariant over any proposition: the invariants by level of D68 and
+  D71 are built in the model, not taken from Iris.
 
 ## Decided, not written yet
 
@@ -673,7 +682,8 @@ Step 0 writes each of these.
   the kernel lane reads no pass of `lus_core`, and the code and the commits
   never mention the plan.
 - **Each writer has a worktree of its own**, on a branch off the round's
-  branch, `classes`. It commits there, in Conventional Commits. The session
+  branch, `classes`. A worktree may be cut from `origin/main` instead: an
+  agent is told the commit it starts from and moves its branch there first. It commits there, in Conventional Commits. The session
   merges a lane when its gate passes on the merged tree. Nothing is pushed.
 - **At most four writers at once**: the checker, the kernel, the backend
   and the model. Step 6 has six, one for the library and one for each
