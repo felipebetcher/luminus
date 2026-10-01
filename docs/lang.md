@@ -94,10 +94,14 @@ position, and a position **runs**, **is tracked** or **is erased**:
   at `*` or `1`, a field in the program of a value in the program, a
   scrutinee in the program.
 - It is tracked where the value is counted and is not in the program: an
-  argument for a binder held `tracked`, a field or a scrutinee held so.
+  argument for a binder held `tracked`, a field or a scrutinee held so. A
+  value held at `1` that is given to a binder held `tracked` is used there,
+  once.
 - It is erased where nothing is counted: inside a type, an argument for a
   binder held at `0`, the value of a binding written `0`, the body of an
-  erased function (section 1.2).
+  erased function (section 1.2). The body of a lambda for a tracked function
+  type is no such position: it is tracked wherever the lambda stands
+  (section 2.5).
 
 A use in an erased position counts 0. A use in a position that runs or is
 tracked counts 1. A variable that flows into a binder held at `*` is counted
@@ -153,7 +157,8 @@ binder holds the value:
   counted and has no bytes. It is written on a type of class `1`, `made:
   tracked Option(Access(at, value))`; on a `0 type` whose fields may be used
   once, `nodes: tracked List(Entry)`; and on a type whose class is not
-  known. The fields of a value held so are held as section 2.4 says.
+  known. The fields of a value held so are held as section 2.4 says. A
+  value held at `1` that is given to such a binder is used by it, once.
 - `1`: the binder uses a copyable value once. It is written on a type of
   class `*`. On a type whose class is not known, `x: 1 T` with `T: Type`, it
   is accepted and checked at each instance: there `T` has to be of class `*`
@@ -202,28 +207,31 @@ and its mark give: `at: Ref(T)` is declared `*`, and `held: 0 Vec(T = T)` is
 declared `0`. A function is erased, is tracked, or runs:
 
 - It **is erased** when it is written `0 function`, or when its result is of
-  class `0` or is a type and no binder is declared of a class known to be
-  `1` or `tracked` (rule 2 of 1.3). A binder of a class not known, `a: T`
+  class `0` or is a type and no binder is declared of a type known to be
+  used once (rule 2 of 1.3): a type of class `1` or `tracked` whatever its
+  variables stand for, or a type with a field that is one, as `(a: T,
+  access: Access(at, value))` is. A binder of a class not known, `a: T`
   with `T: Type`, does not make it run: `sym` of the prelude, `function (T:
   Type, a: T, b: T, eq: Eq(a, b)) -> Eq(b, a)`, is erased. An erased
   function counts nothing: every binder is held at `0`, whatever its type.
   `function (a: u64, b: u64, same: Eq(nat(a), nat(b))) -> Eq(a, b)`, the
-  type of `nat_inj`, writes no mark on `a` and `b`. A binder of a type of a
-  class known to be `1` or `tracked` in a `0 function` writes its `0`
-  (LUS2018). `0 function` on a function that its result erases already is
-  an error too (LUS2018).
+  type of `nat_inj`, writes no mark on `a` and `b`. A binder of a type
+  known to be used once in a `0 function` writes its `0` (LUS2018). `0
+  function` on a function that its result erases already is an error too
+  (LUS2018).
 - It **is tracked** when it is written `tracked function`. A tracked
   function emits no code and counts its tokens. Its binders, and the fields
   of its result, are held as the fields of a value held `tracked` are
   (section 2.4), with no mark: one declared `*` is held at `0`, and one
-  declared `1` or `tracked` is held `tracked`. It admits any `match` (rule 5
-  of 1.3), it calls no action that runs (rule 6 of 1.3), and it ends
-  (section 2.8).
+  declared `1` or `tracked` is held `tracked`. Every binder of its body is
+  held the same way: a binding, a variable of a pattern, a state of a loop.
+  Nothing in its body runs (rule 6 of 1.3). It admits any `match` (rule 5
+  of 1.3), and it ends (section 2.8).
 - Otherwise it **runs**. So does a function whose result is a fact and that
-  has a binder declared of a class known to be `1` or `tracked`, and a
-  function whose result is of a class not known, a bare `T` with `T: Type`,
-  which counts as `1`: `0 function` is how such a function is erased, as
-  `nth` is.
+  has a binder declared of a type known to be used once, and a function
+  whose result is of a class not known, a bare `T` with `T: Type`, which
+  counts as `1`: `0 function` is how such a function is erased, as `nth`
+  is.
 
 A definition that may not end runs, whatever its result, and so does a
 binding whose value may not end, whatever its class (section 2.8).
@@ -279,6 +287,12 @@ position that runs or is tracked is reported at the mention (LUS4002).
      may have another. So `T`, `Option(T)` and `Family(from)` are of a class
      not known, with `T: Type`, `T: 1 Type` or `T: tracked Type` and
      `Family` a parameter.
+   - A type is **known to be used once** when these rules give that it is
+     used once whatever its type variables stand for: its class is known to
+     be `1` or `tracked`, or a field of it is of such a type. Its own class
+     may be not known: `(a: T, access: Access(at, value))` with `T: Type`
+     is `1` where `T` is in the program and `tracked` where it is not, and
+     it holds a token at every `T`.
    - The classes of `Ref(T)` and `Array(T, n)` are in section 2.10, and
      those of the tokens of the library in sections 4.2 and 4.6.
 
@@ -330,13 +344,14 @@ position that runs or is tracked is reported at the mention (LUS4002).
    program: a `match` on a value in the program is a jump on its tag and a
    use of it, whatever its constructors (section 2.6).
 6. **An action is not a term.** A definition is an **action** when it runs
-   or is tracked and has a binder or a result declared of a class known to
-   be `1` or `tracked` (rule 2), or when its body calls an action or binds a
-   local with an address (section 2.10). A binder or a result of a class not
-   known makes no action: `absurd` and `cast` of the prelude, which give a
-   bare `T` and a `Family(to)`, stand in a type. The checker works this out,
-   as it works out what may not end (section 2.8); nothing is written on the
-   definition. A declared function is an action by its type alone.
+   or is tracked and has a binder or a result declared of a type known to be
+   used once (rule 2), or when its body calls an action or binds a local
+   with an address (section 2.10). A binder or a result of a type that is
+   not known to be used once makes no action: `absurd` and `cast` of the
+   prelude, which give a bare `T` and a `Family(to)`, stand in a type. The
+   checker works this out, as it works out what may not end (section 2.8);
+   nothing is written on the definition. A declared function is an action
+   by its type alone.
 
    A call is a **term** only when its callee is no action and every argument
    that holds a code address is closed (section 2.15) and holds no action.
@@ -348,8 +363,10 @@ position that runs or is tracked is reported at the mention (LUS4002).
    that only its result type speaks of. So two calls of `memory.alloc` with
    the same arguments are two calls, and their results are two addresses.
 
-   A tracked function calls no action that runs: such a call in its body is
-   LUS4021 too. It calls tracked functions, and erased ones.
+   Nothing in the body of a tracked function runs. A call there of an action
+   that runs is LUS4021 too. It calls tracked functions, and erased ones. A
+   call there of a function that runs and is no action is a term, as it is
+   in a type: nothing of it is in the program.
 
    A call through a function value that is not known is no term: it is bound
    in front of its statement (section 2.7), and its result is a new value. A
@@ -519,8 +536,9 @@ The grammar leaves these to rules:
   literals. `m/n` there is one literal and no operator, so it stands in a
   type (section 2.10).
 - **`_`** in place of an expression is a hole (section 2.3), and in a
-  pattern it ignores a field (section 2.6). In the type of a parameter and
-  in a result type it is a binder or a field with no name (section 2.3).
+  pattern it ignores a field (section 2.6). In the type of a parameter it
+  is a binder with no name, and in the tuple type of a result a field with
+  no name (section 2.3).
 - **Constructors** are separated by `,`, with a trailing `,` when the list
   breaks lines and none when it fits on one line.
 - **`as`** names the pattern on its left, inside one field. It stands in any
@@ -747,8 +765,9 @@ the tokens in scope for it (section 4.6). A binder declared `0` is
   `name`". A named binder is never left out: "missing `name = ...`".
 - A found binder is left out, or written `name = e` where the search has to
   be told which token is meant: `access = mine`. `e` may be a constructor,
-  `nodes = .Cons(p, item, next)`, which builds the token where the search
-  would not (section 4.6). A bare name never fills it.
+  `nodes = .Cons`, which builds the token where the search would not
+  (section 4.6): `.Cons` of `Holds` in `chain.lus` is written bare, since
+  each of its fields is found. A bare name never fills it.
 - An implicit binder is left out, or written `name = e`. A bare name never
   fills it, so `k = k` gives it the variable of its own name.
 - `name = _` and `_` are errors: "leave it out", or write the value.
@@ -886,10 +905,12 @@ is, and what is found or written has to be closed (section 2.15).
 argument of class `0` is a binder with no name, new at each occurrence:
 `read: Access(vector, held, part = _)` takes an access of any part, and two
 `_` are two binders. A name in a type always refers to something declared,
-so a binder that is mentioned twice is declared with a name. In a result
-type `_` is a field with no name: `-> (piece: Access(element, _))` gives an
-access whose content the result does not name. In a body `_` is a hole
-(below).
+so a binder that is mentioned twice is declared with a name. In the tuple
+type of a result, `_` in the place of an argument of class `0` is a field of
+that tuple with no name: `-> (piece: Access(element, _))` gives an access
+whose content the result does not name. A result that is no tuple has no
+field to add, so it writes no `_`: `-> Frozen(at, _)` is an error, and the
+result names its content or is a tuple. In a body `_` is a hole (below).
 
 **Some value of a type.** A type former written with no positional argument,
 where it has positional binders, is the type of some value of it, a
@@ -928,9 +949,10 @@ positional ones of an erased one, and binds a found or an implicit one by
 name when it needs it: `function (smaller, y = pair) { ... }`. A found
 binder it does not bind is in scope with no name. A lambda for a tracked
 function type follows the same rule, and is `function () { ... }` when
-every binder of the type is found: the `step` of `trade.make` binds its
-kept part, `function (kept = rest) { ... }`, and leaves `give` in scope with
-no name (section 4.9).
+every binder of the type is found: the `step` of `trade.make` in `lend` of
+`vec.lus` is `function () { }`, with `kept` and `give` in scope with no
+name (section 4.9). One that needs a token by name binds it: `function (kept
+= rest) { ... }`.
 
 Two lambdas are the same function when their binders are the same, type for
 type, implicit for implicit, key for key, and their bodies are the same
@@ -1077,7 +1099,9 @@ A mark before `type` states the class instead:
   the class a binder has when nothing is written on it, and such a binder
   holds every field at `0`. A binder that writes `tracked` holds the fields
   as the table below says, so a list of tokens is `nodes: tracked
-  List(Entry)`.
+  List(Entry)`. Inside a value held `tracked` the mark is not looked at: a
+  field whose type is a `0 type` is read by its own fields, at any depth
+  (below).
 - `tracked type` is a token that a module makes. It has no bytes and no tag,
   and with its constructor private only its module makes one and takes one
   apart. `Holds` in `chain.lus` is one: it holds the access and the `Alloc`
@@ -1111,9 +1135,13 @@ Entry = type { Entry(at: Ref(Node), value: 0 Node, access: Access(at, value), al
 ```
 
 an entry of `nodes: tracked List(Entry)` holds its `access` and its `alloc`,
-and only mentions its `at`. Building a value follows the same table: each
-argument of a constructor is counted at the class its field is held at where
-the value is built.
+and only mentions its `at`. In a value held `tracked`, the class `c` of a
+field whose type is a `0 type` is the class that the fields of that type
+give with the mark left out, and so at any depth. The `tail` of that list is
+a `List(Entry)`: it is held `tracked`, a list of tokens in its turn. A field
+of type `Nat` or `List(u64)` is held at `0`. Building a value follows the
+same table: each argument of a constructor is counted at the class its field
+is held at where the value is built.
 
 **Constructor fields.** A constructor is a callee, and its entries follow
 the class of its type (section 2.3): `.Some(value = x)` and `.Yes` for a
@@ -1278,7 +1306,11 @@ type would write (section 2.3). Nothing of the program is in a tracked
 function, so every variable of the enclosing scope that it mentions is
 erased there: a `*` variable from outside is only mentioned, as a `*`
 binder of a tracked function is, and no token from outside is used. Its
-tokens are its binders, and its result is found where its body ends.
+tokens are its binders, and its result is found where its body ends. Its
+body counts them wherever the lambda stands. A function type that is
+tracked is of class `0`, so the lambda is an argument for a binder held at
+`0`, as `step` of `trade.make` is (section 4.9), and its body is tracked
+all the same: each token it binds reaches exactly 1 (section 1.1).
 
 A lambda binds no `self`. Inside a lambda `self` is the innermost enclosing
 `function` or `loop`: in `.Acc(function (lower) { self(n1, lower) })`, in
@@ -1417,11 +1449,13 @@ pattern on `x: 0 Option(u64)` is `.Some(value = y)`.
   such a type, a named field is `name = pattern`, or the bare `name`, which
   binds the variable of that name. An implicit field is left out, or is
   `name = pattern` after the named ones. A `tracked` field is left out, and
-  goes into scope with no name, or is `name = pattern`. `name = _` is an
-  error: leave the field out. A named or an implicit field left out stays
-  in the value, reached by the paths of 2.10. When the value is not a name,
-  it stays in the binding with no name, and a field of class `1` there is a
-  usage error at the binding.
+  goes into scope with no name, or is `name = pattern`. In a tuple pattern
+  of one bare entry, `(name)`, the name binds the field of that name
+  whatever its class, a `tracked` field too: `(access) = f(at);` (section
+  2.13). `name = _` is an error: leave the field out. A named or an
+  implicit field left out stays in the value, reached by the paths of 2.10.
+  When the value is not a name, it stays in the binding with no name, and a
+  field of class `1` there is a usage error at the binding.
 - For a constructor of a type of class `0`, a positional field takes a
   pattern, and `_` discards it. An implicit field is left out, or is
   `name = pattern` after the positional ones.
@@ -1579,7 +1613,8 @@ mut cell.deref = 7;
 
 A binding or a statement that computes a closed value of class `1` or `*`
 writes `const` (section 2.15): `seed = const crc_step(crc = 255);`. A value
-form needs none: `limit = 4096;`.
+form needs none, `limit = 4096;`, and neither does a call that is no term,
+`chain.empty()`.
 
 **Patterns in a binding.** A statement may bind a pattern instead of a name.
 Both forms are defined by `match`, so indices refine, the branch hypothesis
@@ -1649,11 +1684,11 @@ the checker infers it (section 2.14).
 
 `Acc(less, x)` is over any type and any order `less`. Two measures, the
 first counting more, are a fuel over pairs:
-`fuel = wf_lex(wf_nat, wf_nat, pair = (a, b))`, with `pair` by name since
-it occurs in the result. A call owes `Lex`, which is "`a` goes down, or `a`
-stays and `b` goes down", and a hole decides it as that. `wf_lex` in the
-prelude proves that pairs are accessible when both parts are. More measures
-nest, a pair in the place of one.
+`fuel = wf_lex(wf_nat, wf_nat, pair = (first = a, second = b))`, with
+`pair` by name since it occurs in the result. A call owes `Lex`, which is
+"`a` goes down, or `a` stays and `b` goes down", and a hole decides it as
+that. `wf_lex` in the prelude proves that pairs are accessible when both
+parts are. More measures nest, a pair in the place of one.
 
 A written fuel on a `function` is a parameter with a default, so a call
 from outside leaves it out and gets `wf_nat()`, and a self call writes the
@@ -1961,10 +1996,11 @@ what it is, and what a write changes is the content of the access.
 the content `.Uninit` is asked and the access held has a content of class `*`,
 the checker empties the content first: that is the first `free` above. It is a
 change of the content, as a write is, and not an equation. `Eq(.Init(v),
-.Uninit)` is false and stays false. A record in a cell is forgotten field by
-field: a field of class `*` is forgotten, and a field used once must have been
-moved out already. An array of a type of class `*` is forgotten as any content
-of class `*` is, whole or at one index.
+.Uninit)` is false and stays false. Forgetting goes cell by cell. A record in a
+cell is forgotten field by field: a field of class `*` is forgotten, and a
+field used once must have been moved out already. An array is forgotten cell by
+cell: a request for `[.Uninit; n]` of an array of a type of class `*` forgets
+each cell that is full, whatever the others hold.
 
 **Paths.** A path is a variable followed by steps. There are three steps:
 
@@ -2121,16 +2157,21 @@ checker does both, where a field or the whole is asked (section 4.6):
   `memory.lus`, of class `tracked`. Only the cut makes one and only the mend
   takes one, and both are built in.
 - Mending takes the shell, the access to each field and the `tracked` fields
-  that came out. Where each field holds what it was cut with, the mend gives
-  back the content of the shell, at any part: after its reads, `get` of
-  `vec.lus` gives `read` back as `Access(vector, held)`. Each `tracked` field
-  is asked as the content of the shell has it (section 4.6).
+  that came out. It compares the fields with the content of the shell. A field
+  in the program is compared by the content of its access. A `tracked` field
+  is a request at the type that the content of the shell gives it, answered by
+  conversion and then by 3.2 (section 4.6). Where each field holds what the
+  content of the shell has, the mend gives back the content of the shell, at
+  any part: after its reads, `get` of `vec.lus` gives `read` back as
+  `Access(vector, held)`.
 - Otherwise mending asks part 1 (LUS4019), and is a use of the whole. The
   content of the whole is the constructor applied to the contents of the
   fields as they are then, with its erased fields found or decided (section
   2.3) and its `tracked` fields found (section 4.6), checked in one go. The
   record may be invalid in between, and the error, if any, is where the whole
   is asked.
+- Where the content that is asked is known, it says which of the two mends is
+  tried. Where it is not, the first is tried first.
 - So below part 1 mending gives back the content of the shell and no other:
   the erased fields of a shared record are not chosen again.
 - An access whose content is `.Uninit` is cut into accesses whose contents are
@@ -2176,8 +2217,8 @@ A token inside a content is used by following the path. `get` of `vec.lus`
 
 `vector.buf` is read through `read`, cut by field. The element is read through
 `held.buf_access`, which comes out of the content at the cut, at the part of
-`read`, and goes back in where `read` is given back: every field holds what it
-was cut with, so the mend gives `Access(vector, held)`. Only `vec.lus` sees the
+`read`, and goes back in where `read` is given back: every field holds what
+`held` has, so the mend gives `Access(vector, held)`. Only `vec.lus` sees the
 constructor, so only there does it come out.
 
 A record in a cell is changed field by field, with no move of the whole. `grow`
@@ -2300,10 +2341,10 @@ each an erased function whose result is an equation:
 | `cell_of_offset` | `at_cell(at_offset(at, i, count = m), j)` is `at_cell(at, add(i, j))` |
 | `offset_whole` | `at_offset(at, 0, count = n)` is `at`, with `at: Ref(Array(T, n))` |
 
-The first two are said of a range that lies inside its array, and of a second
-range or a cell that lies inside the first; the cell may be the one past its
-end. The checker states them where it cuts an access (section 4.6), and 3.2
-reads them where it compares two addresses.
+None of the three has a condition: the laws ask nothing of the numbers `i`,
+`j`, `m` and `k`. What keeps an address inside its array is what `index` and
+`slice` owe, and what a cut owes. The checker states the laws where it cuts an
+access (section 4.6), and 3.2 reads them where it compares two addresses.
 
 `x[i].ref` is `index(at = x.ref, i).cell`. An access to an array is cut at an
 index into the accesses to two ranges, and the access to one cell of it is
@@ -2393,47 +2434,74 @@ pub extern from_exposed: function (T: Type, a: u64, at: 0 Ref(T), exposed: Expos
 
 `==` on two addresses compares their numbers (section 2.12).
 
-**Bytes.** A value in a cell is its bytes. `Byte` of `bytes.lus` is one byte of
-memory, specification data:
+**Bytes.** A value in a cell is its bytes, and raw memory is cells of `Byte`.
+`Byte` of `bytes.lus` is the type of one byte of memory:
 
 ```
-pub Byte = 0 type { pub Uninit, pub Byte(n: u8), pub Piece(of: Ref(u8), k: u64) };
+pub Byte = 0 type { pub Byte(n: u8), pub Piece(of: Ref(u8), k: u64) };
 ```
 
-`.Uninit` is a byte nothing defined, `.Byte(n)` is a number, and `.Piece(of,
-k)` is byte `k` of the address `of`.
+`.Byte(n)` is a number, and `.Piece(of, k)` is byte `k` of the address `of`. A
+byte that nothing defined is no `Byte`: it is the content `.Uninit` of its
+cell, as for every cell. So the bytes of memory are a list of contents, a
+`List(Content(Byte))`.
 
-- `to_bytes(value)` is the bytes of a value of `T`: a list of `size(T)` bytes,
-  with `.Uninit` for padding. It is erased, and it is always there. `size` is
-  of `memory.lus` (above).
-- `from_bytes(bytes, valid)` is the value of `T` those bytes are. It is erased,
-  and asks `valid: Valid(T, bytes)`, which the checker decides by looking at
-  `T` (section 3.5).
-- An access to a cell is an access to its bytes: the same part of the `size(T)`
-  cells of `u8` at the same address, whose bytes are `to_bytes` of the content,
-  all `.Uninit` for a content `.Uninit`. An access to bytes is an access to a
-  cell of `T` at that address when `Valid(T, bytes)` holds and the address is
-  aligned for `T`, and its content is then `from_bytes(bytes, valid)`. The
-  checker goes from one to the other where bytes or the value are asked
-  (section 4.6).
-- An integer read from the bytes of an address is the number of those bytes,
+- `Byte` is of class `0`, and it is the one type of class `0` that the
+  backend's table gives a size: `size(Byte)` is 1. No `Byte` is ever in the
+  program: no read loads one and no write stores one, and bytes move by
+  `copy_bytes` (below).
+- `Array(Byte, n)` is `n` bytes of raw memory, and a `Ref(Array(Byte, n))` is
+  their address. `Byte` is accepted for a binder `T: 1 Type` that is the type
+  of the cells of an array: in `Array(Byte, n)`, which is of class `0`, and in
+  a declaration of `memory.lus` over a `Ref(Array(T, n))`. So raw memory is
+  allocated, cut by range and freed as any array is. An `Array(Byte, n)` is
+  never a local or a field: it is held behind a `Ref`. The reads and the writes
+  are the exception: `read_at`, `move_out_at`, `write_at` and `set_at` at
+  `Byte` are LUS2019, as `read`, `move_out`, `write` and `set` are by their
+  sorts.
+- A `Ref(Array(u8, n))` is numbers, not bytes. A cell of `u8` holds a number
+  or is `.Uninit`: it is read with a load, and it holds no piece of an address.
+- `to_bytes(value)`, with `value: T`, is the bytes that the value is: a list
+  of `size(T)` contents of `Byte`, with `.Uninit` for each byte of padding. It
+  is erased, and it is always there. `size` is of `memory.lus` (above). The
+  bytes of a content `.Uninit` are `[.Uninit; size(T)]`.
+- `from_bytes(bytes, valid)` is the value of `T` that those bytes are. It is
+  erased, and asks `valid: Valid(T, bytes)`, a goal form that the checker
+  decides by looking at `T` (section 3.5).
+- An access to a cell is an access to its bytes. `bytes_of(at)`, with `at:
+  Ref(T)`, is a `Ref(Array(Byte, size(T)))`: the address of the bytes of the
+  cell, which is the same address. The access to the cell at `at` is an access
+  at `bytes_of(at)`, at the same part, whose content is the bytes of the
+  content of the cell. It is an `Access` as any other: it is cut by range,
+  split by part and found by the search, with no rule of its own (section
+  4.6).
+- `value_at(raw)`, with `raw: Ref(Array(Byte, size(T)))`, is a `Ref(T)` at the
+  same address. An access at `raw` whose content is `bytes` is an access to a
+  cell of `T` at `value_at(raw)` when `Valid(T, bytes)` holds and the address
+  is aligned for `T`, and its content is then `from_bytes(bytes, valid)`.
+- `value_at(bytes_of(at))` is `at`, and `bytes_of(value_at(raw))` is `raw`.
+  Neither function takes a token, so each is a function of its argument, and
+  each gives the word it was given (section 5). The checker goes from the
+  access to a cell to the access to its bytes, and back, where bytes or the
+  value are asked (section 4.6).
+- An integer read from the bytes of an address is the number of that address,
   and exposes nothing. No bytes are `Valid` at a `Ref` but the eight pieces of
   one address, in order: a number becomes an address by `with_address` or
   `from_exposed` only.
-- `copy_bytes` is `memcpy`. It copies `.Uninit` and `.Piece` as they are, so
-  padding stays padding and an address copied byte by byte is still that
-  address.
-- `freeze_bytes` is a load, a `freeze` and a store: a byte nothing defined
-  becomes some number, which stays.
+- `copy_bytes` is `memcpy` between two `Ref(Array(Byte, n))`. It reads the
+  source through any part of its access, and writes the target through its
+  whole access. It copies `.Uninit` and `.Piece` as they are, so padding stays
+  padding and an address copied byte by byte is still that address.
+- `freeze_bytes` is a load, a `freeze` and a store: a byte that nothing
+  defined becomes some value, which stays.
 - `Unaligned(T)` is `T` at alignment 1, for packed data: the same bytes, at any
   address.
 - A union is a cell of bytes, read with `from_bytes` and written with
   `to_bytes`. There is no union type.
 
-`bytes.lus` declares these, with the function that gives the address of the
-bytes of a cell. What is trusted of them is the table of layouts, the order of
-bytes of the target, what LLVM says of `load`, `store`, `memcpy` and `freeze`,
-and IEEE-754.
+`bytes.lus` declares these. What is trusted of them is the table of layouts,
+the order of bytes of the target, what LLVM says of `load`, `store`, `memcpy`
+and `freeze`, and IEEE-754.
 
 **Writes in branches and loops.** A write inside a `match` branch reaches the
 enclosing block, and the accesses the branches leave are section 2.6. A write
@@ -2622,8 +2690,9 @@ function gives back several things, a value, a fact about it and a token:
   one that holds a `Thread(R)` is `1`, one of tokens and facts only is
   `tracked`, and one of facts only is `0`. A mark at the head of a binder's
   type holds the tuple at another class (section 1.2): `pair: 0 (got: T, same:
-  Eq(got, stored))` only mentions it. A number is never applied, so `0 (` is a
-  mark and not a call.
+  Eq(got, stored))` only mentions it, and `made: tracked (at: Ref(T), access:
+  Access(at, .Uninit))` owns it out of the program. A number is never applied,
+  so `0 (` is a mark and not a call.
 - **Values and patterns** follow the class of the tuple type, which is a callee
   like any other (section 2.3). On a tuple type that is not of class `0`, a
   field declared `1` or `*` is named, a `tracked` field is found, and a field
@@ -2666,7 +2735,10 @@ tuple with the field `name` given the variable `name`: `(element)` as the value
 of a body whose result is `(element: Ref(T), ...)`. `(name = name)` written out
 is the error "write `(name)`". Any other `(e)` in a value is the grouping error
 of section 2.1, since there a block groups; nothing groups in a pattern, where
-only a bare name is one bare entry.
+only a bare name is one bare entry. `(name)` in a value where no tuple type
+with a field `name` is expected is that grouping error too. Only the expected
+type tells it from the tuple, so the checker reports it, under the code of the
+syntax error (LUS0001).
 
 A tuple type where a value is expected is an error that says "a tuple value
 writes a field as `name = value`" (LUS2023). A tuple value where a type
@@ -3039,7 +3111,10 @@ per address.
 never this error, so `x = 4096`, `origin = .Point(x = 0, y = 0)` and `f =
 function (n) { .Succ(n) }` write no `const`. A call that reaches an `extern`
 with no equation, or a definition that may not end, is not a closed
-computation: nothing could compute it, so it runs as written.
+computation: nothing could compute it, so it runs as written. A call that is
+no term (rule 6 of 1.3) is never a closed computation either: it writes no
+`const`, and LUS2028 does not ask it to. `chain.empty()` takes nothing of the
+program and gives a `Stack`, and it is written as it is.
 
 "Maximal" means the `const` goes on the largest closed term: `crc_step(crc =
 255) + crc_step(crc = 1)` takes one `const` on the sum. A variable of the
@@ -3671,7 +3746,9 @@ program and whether it is used once, and the size how many bytes it takes. A
 type that is not in the program has no size. A type in the program may have
 none: `Unit` is of class `*` and has none. `u64` is `*` and has eight bytes,
 and `stored: 0 u64` has none at that binder, since a binder held at `0` has no
-bits.
+bits. `Byte` is of class `0`, and no `Byte` is in the program, so
+`NoSize(Byte)` holds. `size(Byte)` is 1 all the same: `size` is the size of a
+cell, and a cell of `Byte` is one byte of raw memory (section 2.10).
 
 The types of a cycle of forward declarations are taken to need no tag and to
 have no size while the cycle is looked at, as `Self` is, and the answer stands
@@ -3720,22 +3797,23 @@ section 4.6: there the address is compared, and the rest is found.
 
 ### 3.5 `Valid`
 
-`Valid(T, bytes)` of `bytes.lus` says that a list of `size(T)` bytes is a value
-of `T`. It is what `from_bytes` asks, and what an access to bytes owes to be an
-access to a cell of `T` (section 2.10). A hole of that type is decided by
-looking at `T` (LUS3005 when it fails), as `NoSize` is:
+`Valid(T, bytes)` of `bytes.lus` says that `bytes`, a list of `size(T)`
+contents of `Byte`, is a value of `T`. It is what `from_bytes` asks, and what
+an access to bytes owes to be an access to a cell of `T` (section 2.10). A hole
+of that type is decided by looking at `T` (LUS3005 when it fails), as `NoSize`
+is:
 
-- at an integer type, bytes are `Valid` when none is `.Uninit`. A `.Byte(n)` is
-  its number, and a `.Piece(of, k)` is byte `k` of the number of the address
-  `of`: an integer read from the bytes of an address is that number, and
-  exposes nothing;
+- at an integer type, bytes are `Valid` when every one is full: none is
+  `.Uninit`. A `.Byte(n)` is its number, and a `.Piece(of, k)` is byte `k` of
+  the number of the address `of`: an integer read from the bytes of an address
+  is that number, and exposes nothing;
 - at a `Ref(T)`, bytes are `Valid` only when they are the eight pieces of one
   address, in order: `.Piece(of, 0)` to `.Piece(of, 7)`. No list of `.Byte` is:
   a number is no address;
 - at an `Array(T, n)`, when the bytes of each element are `Valid` at `T`;
 - at a tuple type and at a `type` with one constructor, when the bytes of each
   field in the program are `Valid` at the type of the field. The bytes of
-  padding are free;
+  padding are free, and may be `.Uninit`;
 - at a `type` with a tag, when the bytes of the tag are those of one of its
   constructors and the bytes of the fields of that constructor are `Valid`;
 - at `Unaligned(T)`, when they are `Valid` at `T`;
@@ -3749,8 +3827,14 @@ are known: on `to_bytes(value)` byte by byte, by the layout of the type of
 
 ### 3.6 Depth
 
-`depth(P)` is a `Nat`: the largest bound of a `Mask` that the type `P` reaches
-(section 4.8). The checker computes it by looking at `P`:
+`depth` is declared in the prelude:
+
+```
+pub extern depth: function (P: Type) -> Nat;
+```
+
+`depth(P)` is the largest bound of a `Mask` that the type `P` reaches (section
+4.8). The checker computes it by looking at `P`:
 
 - `Mask(thread, bound)` reaches `bound`;
 - a `type`, a tuple type and an applied former reach what their parameters and
@@ -3776,17 +3860,19 @@ with the `Mask` that is reached and where.
 ### 3.7 `Splits`
 
 `Splits(T)` of the prelude says that an access to a cell of `T` may be split by
-part: every token that a content of type `T` holds has a part.
+part: every token that a content of type `T` holds, at any depth, has a part.
 
 ```
 pub extern Splits: function (T: Type) -> 0 Type;
 ```
 
 It is what a split by part asks (section 4.6), so an access of a part below 1
-never holds a token with no part. A hole of that type is decided by looking at
-`T`, as `NoSize` is:
+never holds a token with no part, at any depth. A hole of that type is decided
+by looking at `T`, as `NoSize` is:
 
-- an `Access`, an `Alloc`, a `Stake` and a `Device` have a part: each splits;
+- an `Alloc`, a `Stake` and a `Device` have a part: each splits;
+- an `Access` to a cell of `U` has a part, and its content is split with it:
+  it splits when `U` does;
 - any other declared type of class `tracked` has no part and does not split: a
   `Heap`, a `Host`, a `Prophecy`, an `Own`, a `Trade`;
 - a declared type of class `*`, `1` or `0` holds no token and splits. An
@@ -4247,10 +4333,10 @@ fallback that consumes a resource the other path does not use is not a
 library function: it is a `match` at the use site, and both branches say
 where the resource goes.
 
-A function whose type has a binder or a result declared of a class known to
-be `1` or `tracked` is an action, and a call through a function value that
-is not known is no term, whatever its type, unless the value is held at `0`
-(rule 6 of 1.3). Such a call is bound in front of its statement, and its
+A function whose type has a binder or a result declared of a type known to
+be used once is an action, and a call through a function value that is not
+known is no term, whatever its type, unless the value is held at `0` (rule
+6 of 1.3). Such a call is bound in front of its statement, and its
 result is a new value. A function that makes one still reduces in a type
 when it is given a known function that is no action.
 
@@ -4268,9 +4354,9 @@ arguments that the call fixes and the others not known yet, is a
 **request**. The result of a function, a state of a loop with no start value
 and the end of a branch ask the same way (sections 2.5, 2.14 and 2.6). A
 found binder written by name, `access = mine`, is answered by that token and
-by no other. One written as a constructor, `nodes = .Cons(p, item, next)`,
-is answered by the value that the constructor builds, whose own `tracked`
-fields are requests.
+by no other. One written as a constructor, `nodes = .Cons`, is answered by
+the value that the constructor builds, whose own `tracked` fields are
+requests.
 
 **Candidates.** The candidates of a request are:
 
@@ -4336,8 +4422,9 @@ them:
 A request that fixes the content, as `access: Access(at, .Uninit)` of `free`
 does, compares it with the content of the candidate that the address chose:
 by conversion, then by 3.2 where the statement stands. Where `.Uninit` is
-asked, forgetting comes first (section 2.10). A failure is LUS3002, with the
-two contents. The part is taken as "What a request takes" says (below).
+asked, forgetting comes first, cell by cell (section 2.10). A failure is
+LUS3002, with the two contents. The part is taken as "What a request takes"
+says (below).
 
 An `Alloc`, a `Frozen` and a `Device` are found by their address the same
 way. Any other token is found by the arguments that its request fixes: a
@@ -4366,9 +4453,11 @@ are asked again after them.
 - Parts of one address in scope are joined when more is asked than one of
   them has.
 - An access is split by part only when every token that its content holds
-  has a part: the split asks `Splits(T)` (section 3.7). So an access of a
-  part below 1 never holds a `Prophecy`. A request that would split an
-  access whose type does not split is LUS4019.
+  has a part: the split asks `Splits(T)` (section 3.7). An access inside
+  the content is split with it, so it has to split too: an `Access` to a
+  cell of `U` splits when `U` does. So an access of a part below 1 never
+  holds a `Prophecy`, at any depth. A request that would split an access
+  whose type does not split is LUS4019.
 
 A token whose type has no part is taken whole.
 
@@ -4426,8 +4515,9 @@ The pieces of a cut stay in scope as tokens with no name. They are mended
 into what they were cut from where it is asked: the access to an array where
 a request asks the array, the access to a record where the whole is asked.
 Mending a record gives back the content of its shell where each field holds
-what it was cut with. Otherwise it asks part 1 and is a use of the whole,
-checked in one go (section 2.10).
+what that content has. Otherwise it asks part 1 and is a use of the whole,
+checked in one go. Where the content that is asked is known, it says which
+of the two is tried (section 2.10).
 
 A request for part 1 that finds less is LUS4019, with where each part went:
 "`data` needs part 1: 1/2 is here, 1/2 went to `keep_half` at line 8". So is
@@ -4461,13 +4551,16 @@ fits, or makes the tuple. Each `tracked` field is a request, asked of the
 candidates first and built in its turn where none answers. Each erased
 field is found as an implicit binder is (section 2.3). It is how the result
 of a function is found (section 2.5), and the kept part of a `Trade`
-(section 4.9). More than eight builds nested in one request is refused as a
-limit of the compiler, not of the language (LUS9006).
+(section 4.9). In `push` of `chain.lus` the chain of the `Stack` that
+leaves is built: only `.Cons` of `Holds` fits a chain that starts at a
+node, and its tokens are the access that the write left, the `Alloc` of the
+node and the old chain. More than eight builds nested in one request is
+refused as a limit of the compiler, not of the language (LUS9006).
 
 A type whose indices leave several constructors is neither opened nor
 built. The program writes the `match`, or the binding with a pattern, that
 takes the value apart, and writes the constructor that builds it as the
-argument of the found binder, `nodes = .Cons(p, item, next)` (section 2.3).
+argument of the found binder, `nodes = .Cons` (section 2.3).
 
 **An address that is a `match`.** A request whose address is stuck on the
 scrutinee of a `match` is answered under each constructor of the scrutinee,
@@ -4591,38 +4684,43 @@ A request that changes what it takes, a write or a `free`, is not answered
 by a `Frozen`: it is LUS4018.
 
 **Bytes.** An access to a cell is an access to its bytes (section 2.10).
-Where a request asks the bytes of a cell and the access to the cell is held,
-the checker gives the bytes for it, at the same part, by `as_bytes` of
-`memory.lus`: what they hold is `to_bytes` of the content of the cell. Where
-a request asks the cell and its bytes are held, `as_value` gives the access
-to the cell back. It owes `Valid(T, bytes)` (section 3.5) and that the
+Where a request asks the bytes of a cell, an access at `bytes_of(at)` or at
+a range of it, and the access to the cell at `at` is held, the checker gives
+the bytes for it, at the same part, by `as_bytes` of `bytes.lus`. What they
+hold is `to_bytes` of the content of the cell, and `[.Uninit; size(T)]`
+where the content is `.Uninit`. Where a request asks the cell, an access at
+`value_at(raw)`, and the access at `raw` is held, `as_value` gives the
+access to the cell. It owes `Valid(T, bytes)` (section 3.5) and that the
 address is aligned for `T`, and the content is then `from_bytes(bytes,
 valid)`. Both are moves of the checker, as a cut is, and neither is code.
-The bytes of a cell are cut by range, split by part and found by their
-address, as an access is.
+The access to the bytes of a cell is the access to an array of `Byte`: it
+is cut by range, split by part and found by its address as any access is,
+with no rule of its own.
 
 **The moves of the checker.** Each thing the checker does to a token is a
-call that it writes of a `tracked function` declared in `memory.lus`. So the
-kernel counts it as any call, and what the library assumes of memory is in
-the types of those declarations (section 0). The cell of a local, the
+call that it writes of a `tracked function` declared in `memory.lus`, and in
+`bytes.lus` for the two that go between a cell and its bytes. So the kernel
+counts it as any call, and what the library assumes of memory is in the
+types of those declarations (section 0). The cell of a local, the
 address of a field and the cut of a record by field, with its mend, are
 built in, and are no declaration.
 
 | Declared | What the checker does with it |
 |---|---|
-| `forget`, `forget_at` | forgets a content of class `*`, in a cell and at an index of an array (section 2.10) |
+| `forget`, `forget_at` | forgets a content of class `*`, in a cell and at an index of an array, one cell at a time (section 2.10) |
 | `spread`, `gather` | goes between the content `.Uninit` of an array and `[.Uninit; n]`, with the whole access only (section 2.10) |
 | `split_part`, `join_part` | splits an access by part, under `Splits(T)`, and joins two parts |
 | `split_alloc`, `join_alloc` | splits an `Alloc` by part, and joins two parts |
 | `cut`, `mend` | cuts an access to an array by range, and mends it |
 | `as_cell`, `as_array` | goes between the access to an array of one cell and the access to that cell |
-| `as_bytes`, `as_value` | goes between a cell and its bytes |
+| `as_bytes`, `as_value` | goes between the access to a cell and the access to its bytes. These two are of `bytes.lus` |
 | `freeze`, `thaw` | makes a `Frozen`, and reads through one |
 | `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen`, `placed` | states the five facts |
 | `offset_of_offset`, `cell_of_offset`, `offset_whole` | states the laws of addresses where it cuts (section 2.10). These three are erased functions |
 
-`memory.lus` has the signature of each. A `Shell` is made and taken by the
-cut and the mend of a record, which are built in: no declaration gives one.
+`memory.lus` and `bytes.lus` have the signature of each. A `Shell` is made
+and taken by the cut and the mend of a record, which are built in: no
+declaration gives one.
 
 ### 4.7 Traits and instances
 
@@ -5004,7 +5102,7 @@ functions:
 ```
 pub extern Trade: function (Give: tracked Type, Get: tracked Type, bound: Nat = 0) -> tracked Type;
 
-pub extern make: tracked function (Give: tracked Type, Get: tracked Type, bound: Nat,
+pub extern make: tracked function (Give: tracked Type, Get: tracked Type, bound: Nat = 0,
                                    Kept: tracked Type, shallow: Lt(depth(Kept), .Succ(bound)),
                                    kept: Kept,
                                    step: tracked function (kept: Kept, give: Give) -> (get: Get))
@@ -5017,10 +5115,13 @@ pub extern use: tracked function (Give: tracked Type, Get: tracked Type, bound: 
 
 - `trade.make` takes a kept part, of some `tracked Type` whose depth is at
   most `bound`, and a tracked function from the kept part and a `Give` to a
-  `Get`. It gives the `Trade`. A call writes `Give`, `Get` and `Kept`, which
-  nothing else fixes, and `step`, a lambda (section 2.5). The kept part is
-  found: where `Kept` is a tuple type, the search builds it field by field
-  (section 4.6).
+  `Get`. It gives the `Trade`. `shallow`, `Lt(depth(Kept), .Succ(bound))`,
+  is how "at most `bound`" is written, and the checker decides it by
+  looking at `Kept` (section 3.6). `bound` has the default 0: a call that
+  leaves it out makes a `Trade(Give, Get)`. A call writes `Give`, `Get` and
+  `Kept`, which nothing else fixes, and `step`, a lambda (section 2.5). The
+  kept part is found: where `Kept` is a tuple type, the search builds it
+  field by field (section 4.6).
 - `trade.use` takes the `Trade` and a `Give`, and gives the `Get`. With one
   `Trade` in scope the call writes nothing: the `Trade` is found, it fixes
   `Give`, and the `Give` is found after it.
@@ -5144,7 +5245,9 @@ definition and every tracked function. After that:
   representation. A `Ref(T)` is one word whatever `T` is, the address of a
   cell, so a record may hold the address of its own type. An `Array(T, n)`
   is `n` times the layout of `T`, with the alignment of `T`. An integer type
-  has its width, and `Unaligned(T)` is the layout of `T` at alignment 1.
+  has its width, and `Unaligned(T)` is the layout of `T` at alignment 1. A
+  cell of `Byte` is one byte, and no value of `Byte` is in the program
+  (section 2.10).
   `size(T)` of `memory.lus` is the size in bytes that this layout gives `T`,
   padding included (section 2.10);
 - a type of two constructors, one with no field in the program and one whose
@@ -5166,10 +5269,13 @@ definition and every tracked function. After that:
 - a generic definition is compiled once per instance, and at an instance a
   binder has the presence its class gives there: one whose type is of class
   `0` or `tracked` once the instance is known is erased there. A body that
-  matches on, reads or stores a binder that the instance erases is refused
-  at that instance (LUS6008), naming the definition, the argument and the
-  binder: give the type parameter the class `*` or `1`, or match on a type
-  with a tag. `Option(Lt(i, n))` has no tag; `Maybe(Lt(i, n))` has one;
+  matches on, reads or stores a binder whose type is of class `0` at the
+  instance is refused at that instance (LUS6008), naming the definition, the
+  argument and the binder: give the type parameter the class `*` or `1`, or
+  match on a type with a tag. `Option(Lt(i, n))` has no tag; `Maybe(Lt(i,
+  n))` has one. A binder whose type is `tracked` at the instance is a token
+  there. A mention of a token is nothing, so no instance is refused for
+  one;
 - polymorphic recursion is rejected (LUS6004): a definition may not call
   itself, directly or through its cycle, at an instance that is larger at
   every position and strictly larger at one, and a chain of instances that
@@ -5299,7 +5405,9 @@ definition and every tracked function. After that:
     the block stays where it was; `free`, `free_array` and `free_libc` are
     `free`; `move_array` is `memmove` of `count` cells. An allocation of
     size 0 calls `malloc(0)`, and a null is `.None`. `copy_bytes` is
-    `memcpy`, and `freeze_bytes` a load, a `freeze` and a store. `puts` and
+    `memcpy`, and `freeze_bytes` a load, a `freeze` and a store. `bytes_of`
+    and `value_at` give the word they are given, and a read of an integer
+    over the bytes of an address is a plain load. `puts` and
     `exit` are calls to the C functions of those names. `spawn` and `join`
     are lowered per state and result over `pthread_create` and
     `pthread_join`, with one block from `malloc` for the state and the
@@ -5351,27 +5459,28 @@ All of it is `extern` declarations plus definitions. The library is in
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`, `Eq`, `sym`, `trans`, `cast`, `cong`, `Option`, `Result`, `Dec`, `Maybe`, `NoSize`, `Nat`, `add`, `sub`, `half`, `pow2`, `Le`, `Lt`, `Int` with its functions and orders, `Acc`, `wf_nat`, `Lex`, `wf_lex`, `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, `Content`, `Full`, `contents`, `content_at`, `update`, `Array`, `Splits`, lemmas with proofs, `append_take_drop` and the lemmas of the content of a piece of an array (section 2.10) among them. `std.prelude`, always in scope |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`, `Eq`, `sym`, `trans`, `cast`, `cong`, `Option`, `Result`, `Dec`, `Maybe`, `NoSize`, `Nat`, `add`, `sub`, `half`, `pow2`, `Le`, `Lt`, `Int` with its functions and orders, `Acc`, `wf_nat`, `Lex`, `wf_lex`, `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, `Content`, `Full`, `contents`, `content_at`, `update`, `Array`, `Splits`, `depth`, lemmas with proofs, `append_take_drop` among them, and the ten lemmas of the content of a piece of an array (section 2.10): `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update` and `update_same`. `std.prelude`, always in scope |
 | `machine.lus` | the integer types `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with the bound of each type; `nat_inj`; the externs that the operators stand for, with their checked forms and the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; `widen` and `narrow`. `std.machine`, always in scope |
 | `memory.lus` | `Ref`, `Part` with its functions and orders, `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write`, `set` and their forms at an index, `read_at`, `move_out_at`, `write_at`, `set_at`; `array_len`, `size`, `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses; `eq_ref`, `address`, `with_address`, `Exposed`, `expose`, `from_exposed`; the moves of the checker and the five facts (section 4.6); `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `exit`, `abort`, `open_heap`, `close_heap` |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |
-| `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the `Alloc` of each node; and `Stack` with `empty`, `push`, `pop`, `drain`, `free` |
+| `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the `Alloc` of each node, and that the search builds; and `Stack` with `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join` (section 4.2) |
 | `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `RootMask`, `Mask`, `Opened`, and `create`, `open`, `close`, `cancel`, `make_permanent` (section 4.8) |
 | `ghost.lus` | `Name`, `Algebra`, `Own` with its four moves, `Law`, `Token` (section 4.9) |
 | `prophecy.lus` | `Prophecy` and `new` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
 | `atomic.lus` | `Order`, `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`, `fence`, and `Pending`, `At`, `Seen` (section 4.10) |
-| `bytes.lus` | `Byte`, `to_bytes`, `from_bytes`, `Valid`, `copy_bytes`, `freeze_bytes`, `Unaligned` (sections 2.10 and 3.5) |
+| `bytes.lus` | `Byte`, `to_bytes`, `from_bytes`, `Valid`, `bytes_of`, `value_at`, the two moves of the checker `as_bytes` and `as_value`, `copy_bytes`, `freeze_bytes`, `Unaligned` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write` (section 4.2) |
 | `dlist.lus` | a doubly linked list. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
 | `mutex.lus` | a mutex over a flag and a cell. The access to the cell is in an `.Atomic` invariant while the mutex is free. `lock` is a compare and exchange in a loop, and `unlock` a store |
 | `arc.lus` | a shared handle with a count. `clone` is a `.Relaxed` add. `drop` is a `.Release` subtract, and on the last handle a `.Acquire` fence, a `cancel` and a `free` |
 
-`hello.lus` in `examples/` is a `main`. `binary_search.lus` is binary
-search over an array behind an address, generic in `T` with an `Ord` as a
+`hello.lus` in `examples/` is a `main` that prints two lines, opens the
+heap, and makes and frees a `Vec`. `binary_search.lus` is binary search
+over an array behind an address, generic in `T` with an `Ord` as a
 key, next to `binary_search.c`, the same program in C copied unchanged from
 Rosetta Code. The C file is what the compiled loop is measured against.
 
@@ -5498,7 +5607,7 @@ that is retired keeps its row, marked retired, with what it was.
 
 | Code | Error | What it shows |
 |---|---|---|
-| LUS0001 | syntax error | The token that was found and the tokens that could come there. |
+| LUS0001 | syntax error | The token that was found and the tokens that could come there. `(name)` in a value where no tuple type with a field `name` is expected is the grouping error under this code, "write `{ e }`": the checker reports it, where the expected type is known (section 2.13). |
 | LUS0002 | a character that starts no token | The character. |
 | LUS0003 | a string is not closed | The opening quote. A string ends on the line it starts on. |
 | LUS0004 | an unknown escape in a string | The escape. |
@@ -5535,8 +5644,8 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2015 | an integer literal does not fit | The literal, and the integer type that is expected. |
 | LUS2016 | an operator cannot be used here | The reason: a type or an erased argument has no statement to put the operator in front of. A type speaks of numbers through `nat`, `int` and the functions of `Nat` and of `Int`. |
 | LUS2017 | a declaration writes bare `Type` | The declaration: "declare the class", `0 Type`, `tracked Type`, `1 Type` or `* Type`. |
-| LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class: `* Heap` and `1 Heap` do not fit, `tracked Heap`, `* u64` and `0 Nat` say nothing, `tracked u64` says "write `0 u64`", `Option(0 Thread(R))` stands inside a larger type. So are `1 function` and `* function`, `0 function` on a function that its result erases already, a binder of a type of a class known to be `1` or `tracked` in a `0 function` that does not write `0`, `0` or `tracked` at the head of a result, a mark before `type` that a field used once does not allow, `const` on a value form, on a term of class `0` or inside `const`, `0` on a key, and the type `const T` anywhere but at the head of the type of a binder or of a result. |
-| LUS2019 | a class argument does not fit | The argument, its class, and the class the binder asks for: a `T: * Type` given a type that is not `*`, a `T: 1 Type` given a type that is not in the program, a `P: tracked Type` given one that is. |
+| LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class: `* Heap` and `1 Heap` do not fit, `tracked Heap`, `* u64` and `0 Nat` say nothing, `tracked u64` says "write `0 u64`", `Option(0 Thread(R))` stands inside a larger type. So are `1 function` and `* function`, `0 function` on a function that its result erases already, a binder of a type known to be used once in a `0 function` that does not write `0`, `0` or `tracked` at the head of a result, a mark before `type` that a field used once does not allow, `const` on a value form, on a term of class `0` or inside `const`, `0` on a key, and the type `const T` anywhere but at the head of the type of a binder or of a result. |
+| LUS2019 | a class argument does not fit | The argument, its class, and the class the binder asks for: a `T: * Type` given a type that is not `*`, a `T: 1 Type` given a type that is not in the program, a `P: tracked Type` given one that is. A read or a write at `Byte` (section 2.10). |
 | LUS2020 | an entry is not written as the callee asks | The entry and the rule: "missing `name = ...`", "`base` comes before `len`", "`T` is erased; write it after `cap`", "write `name`", "leave it out", "write `.Yes`", "`new` takes its arguments by name: write `cap = 16`", "`le_trans` takes its arguments by position". |
 | LUS2021 | a hole in a runtime position | The hole, and the value unification gives: "write `head` here". A hole stands in an erased position only. A token is never a hole: the search finds it, or the call names it. |
 | LUS2022 | a default on a binder the call cannot leave out | The binder and its type: "`u64` runs; a value that runs is written at the call". At a call, a default that does not fit there: the binder and its value. |
