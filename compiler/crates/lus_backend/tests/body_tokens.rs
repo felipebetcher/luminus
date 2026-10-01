@@ -11,14 +11,24 @@
 //! the type of an erased binder is the simplest that checks. Each definition
 //! is counted by the checker, which has to accept it, then lowered and run
 //! by the interpreter of the runtime IR.
+//!
+//! The last section puts constants in read-only static data (`lang.md`
+//! 2.15). Each of its programs is built by `clang` and run at `-O0` and at
+//! `-O2`.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::Duration;
 
+use lus_backend::driver::{BuildJob, Clang, OptLevel, run as run_built};
 use lus_backend::layout::{Layouts, Target};
 use lus_backend::llvm::{EmitOptions, emit};
-use lus_backend::lower::{LowerError, lower_roots};
-use lus_backend::rir::interp::{Steps, Strict, Value as RunValue, run_function};
-use lus_backend::rir::{End, FuncId, Function, Lay, Op, Program, Ty};
+use lus_backend::lower::{Entries, LowerError, lower_entries};
+use lus_backend::rir::interp::{Steps, Strict, Value as RunValue, run_function, run_with};
+use lus_backend::rir::parse::parse_program;
+use lus_backend::rir::print::print_program;
+use lus_backend::rir::verify::verify;
+use lus_backend::rir::{DataId, Datum, End, FuncId, Function, Lay, Op, Program, Ty};
 use lus_core::check::action::fill_actions;
 use lus_core::check::erased::check_group;
 use lus_core::check::nosize::SizeReason;
@@ -154,6 +164,8 @@ struct World {
     /// `extern discard: tracked function (T: Type, at: Ref(T), content:
     /// Content(T), part: Part, access: Access(at, content, part)) -> Unit`.
     discard: GlobalId,
+    /// `add_u64` of `machine.lus`: `function (a: u64, b: u64, fits) -> u64`.
+    add: GlobalId,
     /// The qualified name of each definition a test writes.
     defined: BTreeMap<GlobalId, String>,
 }
@@ -630,10 +642,17 @@ impl World {
         let ty = c.b.pi_of(&sig.binders, unit_ty, PiClass::Tracked);
         let discard = c.b.declare("discard", ty);
 
+        let a = c.b.written(Written::None, "a", u64_ty);
+        let b = c.b.written(Written::None, "b", u64_ty);
+        let fits = c.b.written(Written::Ghost, "fits", unit_ty);
+        let ty = c.b.pi(&[a, b, fits], u64_ty);
+        let add = c.b.declare("add_u64", ty);
+
         let builtins = c.b.signature.builtins_mut();
         // With no `Eq` known to the checker a branch of a `match` states no
         // hypothesis (`lang.md` 2.6), so a test writes its branches bare.
         builtins.eq = None;
+        builtins.add_u64 = Some(add);
         builtins.nat_of_u64 = Some(nat_of);
         builtins.write_at = Some(write_at);
         builtins.move_out_at = Some(move_out_at);
@@ -674,6 +693,7 @@ impl World {
             recast,
             puts,
             discard,
+            add,
             defined: BTreeMap::new(),
         }
     }
@@ -896,7 +916,20 @@ impl World {
 
     /// Counts every global as the checker does, which has to accept each,
     /// then lowers what the roots reach.
-    fn lower(mut self, roots: &[GlobalId]) -> Program {
+    fn lower(self, roots: &[GlobalId]) -> Program {
+        let entries = Entries {
+            roots,
+            ..Entries::default()
+        };
+        match self.lowered(entries) {
+            Ok((program, _)) => program,
+            Err(errors) => panic!("the lowering refused: {errors:?}"),
+        }
+    }
+
+    /// Counts every global as the checker does, which has to accept each,
+    /// then lowers what the entries name, for the target of this machine.
+    fn lowered(mut self, entries: Entries<'_>) -> Result<(Program, Vec<DataId>), Vec<LowerError>> {
         let mut levels = self.c.b.level_graph();
         let mut cx = self.c.b.take_cx();
         let mut info = CheckInfo::default();
@@ -936,24 +969,26 @@ impl World {
                 .unwrap_or_default();
             match text.as_str() {
                 "puts" | "exit" | "Host" | "Str" => format!("effects.{text}"),
-                "nat" | "u64" => format!("machine.{text}"),
+                "nat" | "u64" | "lt_u64" | "add_u64" | "succ_u64" => format!("machine.{text}"),
                 _ => format!("memory.{text}"),
             }
         };
-        let lowered: Result<Program, Vec<LowerError>> = lower_roots(
+        lower_entries(
             &mut cx,
             &mut levels,
             &info,
             &names,
             &global_name,
-            roots,
-            Target::Arm64Apple,
-        );
-        match lowered {
-            Ok(program) => program,
-            Err(errors) => panic!("the lowering refused: {errors:?}"),
-        }
+            entries,
+            target(),
+        )
     }
+}
+
+/// The target a program is lowered for: this machine's, so that `clang`
+/// builds what the interpreter ran.
+fn target() -> Target {
+    Target::host().unwrap_or(Target::Arm64Apple)
 }
 
 // ---- what a program is --------------------------------------------------------------
@@ -2364,5 +2399,669 @@ fn a_cell_of_c_is_freed_and_exit_ends_the_run() {
         let (results, _, status) = ran_to_the_end(&program, "quit", &[3]);
         assert!(results.is_empty());
         assert_eq!(status, 3);
+    });
+}
+
+// ---- a program run whole ------------------------------------------------------------
+
+/// What a run printed and the status it ended with, as one text.
+fn transcript(output: &[u8], status: Option<i32>) -> String {
+    let mut text = String::from_utf8_lossy(output).into_owned();
+    match status {
+        Some(status) => text.push_str(&format!("exit {status}\n")),
+        None => text.push_str("killed by a signal\n"),
+    }
+    text
+}
+
+/// What the `main` of a program prints and the status it ends with, run by
+/// the interpreter, which checks every fact a proof gave.
+fn interpreted(program: &Program) -> String {
+    let outcome = run_with(program, target(), Steps::DEFAULT, Strict::Yes)
+        .unwrap_or_else(|error| panic!("the interpreter stopped: {error}"));
+    transcript(&outcome.output, Some(outcome.exit))
+}
+
+/// The same of the program `clang` builds from the LLVM IR, at `-O0` and at
+/// `-O2`, with the facts of the proofs and without them. A machine with no
+/// `clang` fails here with the driver's message.
+fn built(program: &Program, name: &str) -> String {
+    let clang = match Clang::find() {
+        Ok(found) => found,
+        Err(error) => panic!("{error}"),
+    };
+    let mut found: Option<String> = None;
+    for facts in [true, false] {
+        let ir = match emit(program, target(), EmitOptions { facts }) {
+            Ok(ir) => ir,
+            Err(error) => panic!("`{name}` has no LLVM IR: {error:?}"),
+        };
+        for opt in [OptLevel::O0, OptLevel::O2] {
+            let marks = if facts { "facts" } else { "no_facts" };
+            let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+                .join("body_tokens")
+                .join(name)
+                .join(marks)
+                .join(opt.name());
+            // A stale file of an earlier run would be read as this run's.
+            let _ = std::fs::remove_dir_all(&dir);
+            if let Err(error) = std::fs::create_dir_all(&dir) {
+                panic!("cannot make {}: {error}", dir.display());
+            }
+            let out = dir.join(name);
+            let job = BuildJob {
+                ir: &ir,
+                extra_c: &[],
+                out: out.clone(),
+                target: target(),
+                opt,
+                object_only: false,
+            };
+            if let Err(error) = clang.build(&job) {
+                panic!("`{name}` at {}: {error}", opt.name());
+            }
+            let result = match run_built(&out, Duration::from_secs(20)) {
+                Ok(result) => result,
+                Err(error) => panic!("`{name}` at {}: {error}", opt.name()),
+            };
+            let text = transcript(&result.stdout, result.status);
+            match &found {
+                Some(first) => assert_eq!(&text, first, "`{name}` at {} with {marks}", opt.name()),
+                None => found = Some(text),
+            }
+        }
+    }
+    found.unwrap_or_default()
+}
+
+/// What a program prints and ends with, by the interpreter and by the
+/// program `clang` builds, which have to agree.
+fn ran_whole(program: &Program, name: &str) -> String {
+    let text = interpreted(program);
+    assert_eq!(built(program, name), text, "`{name}` built by clang");
+    text
+}
+
+// ---- constants in static data --------------------------------------------------------------
+
+impl World {
+    /// `name = value;` at the top level, of the type `ty`: a definition that
+    /// is a value in the program, a constant (`lang.md` 2.15).
+    fn constant(&mut self, name: &str, ty: TermId, value: TermId) -> GlobalId {
+        let id = self.c.b.define(name, ty, value);
+        self.defined.insert(id, format!("hand.{name}"));
+        id
+    }
+
+    /// The parameters of a function that reads a cell of `ty` through its
+    /// address: `at: Ref(ty)`, what the cell holds, erased, and the access
+    /// to it. With `index`, the cell is one of an array of `count` cells of
+    /// `ty`, and the parameter `i` says which.
+    fn reader(&mut self, ty: TermId) -> Body {
+        let mut body = Body::default();
+        let at = self.c.ref_of(ty);
+        self.param(&mut body, Written::None, "at", at);
+        self.param(&mut body, Written::Ghost, "held", ty);
+        let (at, held, one) = (self.v(&body, "at"), self.v(&body, "held"), self.c.b.whole());
+        let held = self.c.init_of(ty, held);
+        let access = self.c.access_of(ty, at, held, one);
+        self.param(&mut body, Written::None, "access", access);
+        body
+    }
+
+    /// `got = read(at);` in a function `reader` started, with the access
+    /// given up after it: what the cell holds is `got.0`.
+    fn read_whole(&mut self, body: &mut Body, ty: TermId) {
+        let (at, access, held) = (
+            self.v(body, "at"),
+            self.v(body, "access"),
+            self.v(body, "held"),
+        );
+        self.read(body, "got", ty, (at, access), held);
+        let (at, held, one, access) = (
+            self.v(body, "at"),
+            self.v(body, "held"),
+            self.c.b.whole(),
+            self.field(body, "got", 2),
+        );
+        let held = self.c.init_of(ty, held);
+        let spare = self.c.call(self.discard, &[ty, at, held, one, access]);
+        self.bind(body, "spare", spare);
+    }
+
+    /// Lowers the roots and puts the constants in static data, then adds
+    /// `start`, written in the text form, as the `main` of the program. The
+    /// core has no term for `.ref` of a constant that is no string literal,
+    /// so `start` stands for one: it hands the address of a constant,
+    /// `data dN`, to the functions lowered from the core.
+    fn with_start(
+        self,
+        roots: &[GlobalId],
+        constants: &[GlobalId],
+        start: &str,
+    ) -> (Program, Vec<DataId>) {
+        let entries = Entries {
+            main: None,
+            roots,
+            constants,
+        };
+        let (program, data) = match self.lowered(entries) {
+            Ok(lowered) => lowered,
+            Err(errors) => panic!("the lowering refused: {errors:?}"),
+        };
+        let text = format!("{}\n{start}\nmain = start\n", print_program(&program));
+        let whole = match parse_program(&text) {
+            Ok(whole) => whole,
+            Err(errors) => {
+                let lines: Vec<String> = errors.iter().map(ToString::to_string).collect();
+                panic!("{}\ndoes not read:\n{text}", lines.join("\n"));
+            }
+        };
+        if let Err(found) = verify(&whole) {
+            let lines: Vec<String> = found.iter().map(|error| error.describe(&whole)).collect();
+            panic!("{}\ndoes not verify:\n{text}", lines.join("\n"));
+        }
+        // What the lowering made is what the text form reads back.
+        assert_eq!(whole.data, program.data);
+        (whole, data)
+    }
+}
+
+/// The constant of an id.
+fn data_of(program: &Program, id: DataId) -> (&Lay, &[Datum]) {
+    let def = program.data(id).expect("the constant");
+    (&def.lay, &def.leaves)
+}
+
+/// The line of the LLVM IR that defines a constant.
+fn llvm_constant(program: &Program, id: DataId) -> String {
+    let module = match emit(program, target(), EmitOptions { facts: true }) {
+        Ok(module) => module,
+        Err(error) => panic!("the program has no LLVM IR: {error:?}"),
+    };
+    let head = format!("@d.{} = ", id.index());
+    module
+        .lines()
+        .find(|line| line.starts_with(&head))
+        .unwrap_or_else(|| panic!("no constant {head} in:\n{module}"))
+        .to_string()
+}
+
+#[test]
+fn the_address_of_a_constant_record_is_read_through() {
+    with_big_stack(|| {
+        let mut w = World::new();
+        let u64_ty = w.c.u64_ty;
+        // Line = type { Line(from: Point, to: Point) }
+        let line = w.c.b.declare_type("Line", &[], &[]);
+        let point_ty = w.ty(w.point);
+        let from = w.c.b.written(Written::None, "from", point_ty);
+        let to = w.c.b.written(Written::None, "to", point_ty);
+        let line_of = w.c.b.declare_ctor(line, "Line", &[from, to], &[]);
+        let line_ty = w.ty(line);
+
+        // seg = .Line(.Point(1, 2), .Point(3, 40)); limit = 4096;
+        let (one, two, three, forty) = (
+            w.c.b.u64_lit(1),
+            w.c.b.u64_lit(2),
+            w.c.b.u64_lit(3),
+            w.c.b.u64_lit(40),
+        );
+        let (from, to) = (w.point_at(one, two), w.point_at(three, forty));
+        let head = w.c.b.ctor(line_of);
+        let value = w.c.b.app(head, &[from, to]);
+        let seg = w.constant("seg", line_ty, value);
+        let value = w.c.b.u64_lit(4096);
+        let limit = w.constant("limit", u64_ty, value);
+
+        // far = function (at: Ref(Line), held: 0 Line, access) -> u64 { at.deref.to.y }
+        let mut body = w.reader(line_ty);
+        w.read_whole(&mut body, line_ty);
+        let got = w.field(&body, "got", 0);
+        let to = w.c.b.proj(got, 1, "to");
+        let value = w.c.b.proj(to, 1, "y");
+        let far = w.define("far", body, u64_ty, value);
+        // word = function (at: Ref(u64), held: 0 u64, access) -> u64 { at.deref }
+        let mut body = w.reader(u64_ty);
+        w.read_whole(&mut body, u64_ty);
+        let value = w.field(&body, "got", 0);
+        let word = w.define("word", body, u64_ty, value);
+
+        let (program, data) = w.with_start(
+            &[far, word],
+            &[seg, limit],
+            "symbol exit(int)
+function start() -> () {
+b0():
+    v0 = data d0
+    v1 = call hand_dfar(v0)
+    v2 = data d1
+    v3 = call hand_dword(v2)
+    v4 = const 4000
+    v5 = sub v3, v4
+    v6 = add v1, v5
+    callsymbol exit(v6)
+    return
+}",
+        );
+        let [seg, limit] = data.as_slice() else {
+            panic!("{data:?}");
+        };
+        // A nested record is its leaves, in the order of its fields.
+        let (lay, leaves) = data_of(&program, *seg);
+        assert!(matches!(lay, Lay::Struct(_)), "{lay:?}");
+        assert_eq!(
+            leaves,
+            [Datum::I64(1), Datum::I64(2), Datum::I64(3), Datum::I64(40)]
+        );
+        assert_eq!(
+            data_of(&program, *limit),
+            (&Lay::Leaf(Ty::I64), &[Datum::I64(4096)][..])
+        );
+        assert_eq!(
+            llvm_constant(&program, *seg),
+            "@d.0 = private constant <{ i64, i64, i64, i64 }> \
+             <{ i64 1, i64 2, i64 3, i64 40 }>, align 8"
+        );
+        // The read is a load of each leaf of the record at its offset.
+        let found = function(&program, "far");
+        assert_eq!(count(found, is_load), 4, "{:?}", ops_of(found));
+        assert_eq!(ran_whole(&program, "constant_record"), "exit 136\n");
+    });
+}
+
+#[test]
+fn a_constant_array_of_records_is_read_at_an_index() {
+    with_big_stack(|| {
+        let mut w = World::new();
+        let u64_ty = w.c.u64_ty;
+        let point_ty = w.ty(w.point);
+        let three = w.c.b.nat_lit(3);
+        let table_ty = w.c.b.array(point_ty, three);
+        // table: Array(Point, 3) = [.Point(1, 2), .Point(10, 20), .Point(100, 200)];
+        let mut points = Vec::new();
+        for (x, y) in [(1, 2), (10, 20), (100, 200)] {
+            let (x, y) = (w.c.b.u64_lit(x), w.c.b.u64_lit(y));
+            points.push(w.point_at(x, y));
+        }
+        let value = w.c.b.list(point_ty, &points);
+        let table = w.constant("table", table_ty, value);
+        // `[a, b]` is a `List` to the checker: List = 0 type (T: Type) {
+        // Nil, Cons(head: T, tail: List(T)) }.
+        let sort = w.c.b.sort();
+        let param = w.c.b.erased("T", sort);
+        let list =
+            w.c.b
+                .declare_type_of("List", &[param], &[], Some(Class::Zero));
+        let nil = w.c.b.declare_ctor(list, "Nil", &[], &[]);
+        let head_ty = w.c.b.var(0);
+        let head = w.c.b.written(Written::None, "head", head_ty);
+        let (former, elem) = (w.c.b.type_con(list), w.c.b.var(1));
+        let tail_ty = w.c.b.app(former, &[elem]);
+        let tail = w.c.b.written(Written::None, "tail", tail_ty);
+        let cons = w.c.b.declare_ctor(list, "Cons", &[head, tail], &[]);
+        let builtins = w.c.b.signature.builtins_mut();
+        builtins.list = Some(list);
+        builtins.nil = Some(nil);
+        builtins.cons = Some(cons);
+
+        // second = function (at: Ref(Array(Point, 3)), i: u64, cells: 0
+        //     Content(Array(Point, 3)), access) -> u64 { at[i].y }
+        let mut body = Body::default();
+        let at = w.c.ref_of(table_ty);
+        w.param(&mut body, Written::None, "at", at);
+        w.param(&mut body, Written::None, "i", u64_ty);
+        let cells = w.c.content_of(table_ty);
+        w.param(&mut body, Written::Ghost, "cells", cells);
+        let (at, cells, one) = (w.v(&body, "at"), w.v(&body, "cells"), w.c.b.whole());
+        let access = w.c.access_of(table_ty, at, cells, one);
+        w.param(&mut body, Written::None, "access", access);
+        let args = [
+            point_ty,
+            w.c.b.nat_lit(3),
+            w.v(&body, "at"),
+            w.v(&body, "cells"),
+            w.c.b.whole(),
+            w.v(&body, "i"),
+            w.fact(),
+            w.fact(),
+            w.v(&body, "access"),
+        ];
+        let got = w.c.call(w.read_at, &args);
+        w.bind(&mut body, "got", got);
+        let args = [
+            table_ty,
+            w.v(&body, "at"),
+            w.v(&body, "cells"),
+            w.c.b.whole(),
+            w.field(&body, "got", 1),
+        ];
+        let spare = w.c.call(w.discard, &args);
+        w.bind(&mut body, "spare", spare);
+        let got = w.field(&body, "got", 0);
+        let value = w.c.b.proj(got, 1, "y");
+        let second = w.define("second", body, u64_ty, value);
+
+        let (program, data) = w.with_start(
+            &[second],
+            &[table],
+            "symbol exit(int)
+function start() -> () {
+b0():
+    v0 = data d0
+    v1 = const 2
+    v2 = call hand_dsecond(v0, v1)
+    v3 = const 1
+    v4 = call hand_dsecond(v0, v3)
+    v5 = add v2, v4
+    callsymbol exit(v5)
+    return
+}",
+        );
+        let (lay, leaves) = data_of(&program, data[0]);
+        let Lay::Array { of, count: 3 } = lay else {
+            panic!("{lay:?}");
+        };
+        assert!(matches!(**of, Lay::Struct(_)), "{of:?}");
+        let words: Vec<Datum> = [1, 2, 10, 20, 100, 200].map(Datum::I64).to_vec();
+        assert_eq!(leaves, words);
+        assert_eq!(ran_whole(&program, "constant_table"), "exit 220\n");
+    });
+}
+
+#[test]
+fn a_constant_holds_the_address_of_another_constant() {
+    with_big_stack(|| {
+        let mut w = World::new();
+        let (u64_ty, str_ty) = (w.c.u64_ty, w.c.str_ty);
+        let text_ty = w.c.ref_of(str_ty);
+        // greeting = (text = "hello", count = 7): the address of the bytes of
+        // the literal, which are a constant of their own, and a word.
+        let (text, count) = (w.c.b.str_lit("hello"), w.c.b.u64_lit(7));
+        let (pair_ty, value) = w.tuple_of(&[("text", text_ty), ("count", u64_ty)], &[text, count]);
+        let greeting = w.constant("greeting", pair_ty, value);
+
+        // text = function (at: Ref((text: Ref(Str), count: u64)), held, access) -> Ref(Str)
+        let mut body = w.reader(pair_ty);
+        w.read_whole(&mut body, pair_ty);
+        let got = w.field(&body, "got", 0);
+        let value = w.c.b.proj(got, 0, "text");
+        let text = w.define("text", body, text_ty, value);
+        // count = function (at, held, access) -> u64
+        let mut body = w.reader(pair_ty);
+        w.read_whole(&mut body, pair_ty);
+        let got = w.field(&body, "got", 0);
+        let value = w.c.b.proj(got, 1, "count");
+        let count = w.define("count", body, u64_ty, value);
+
+        let (program, data) = w.with_start(
+            &[text, count],
+            &[greeting],
+            "symbol puts(ptr) -> int
+symbol exit(int)
+function start() -> () {
+b0():
+    v0 = data d0
+    v1 = call hand_dtext(v0)
+    v2 = callsymbol puts(v1)
+    v3 = call hand_dcount(v0)
+    callsymbol exit(v3)
+    return
+}",
+        );
+        assert_eq!(program.strings, vec![b"hello".to_vec()]);
+        let (lay, leaves) = data_of(&program, data[0]);
+        assert!(matches!(lay, Lay::Struct(_)), "{lay:?}");
+        let [Datum::String(id), Datum::I64(7)] = leaves else {
+            panic!("{leaves:?}");
+        };
+        assert_eq!(id.index(), 0);
+        assert_eq!(
+            llvm_constant(&program, data[0]),
+            "@d.0 = private constant <{ ptr, i64 }> <{ ptr @s.0, i64 7 }>, align 8"
+        );
+        assert_eq!(ran_whole(&program, "constant_address"), "hello\nexit 7\n");
+    });
+}
+
+#[test]
+fn a_constant_option_is_its_one_address_or_its_tag_and_its_field() {
+    with_big_stack(|| {
+        let mut w = World::new();
+        let (u64_ty, str_ty) = (w.c.u64_ty, w.c.str_ty);
+        let text_ty = w.c.ref_of(str_ty);
+        let maybe_ty = w.option_of(text_ty);
+        let count_ty = w.option_of(u64_ty);
+        // named = .Some("some"); nameless = .None; five = .Some(5);
+        let (head, text) = (w.c.b.ctor(w.some), w.c.b.str_lit("some"));
+        let value = w.c.b.app(head, &[text_ty, text]);
+        let named = w.constant("named", maybe_ty, value);
+        let head = w.c.b.ctor(w.none);
+        let value = w.c.b.app(head, &[text_ty]);
+        let nameless = w.constant("nameless", maybe_ty, value);
+        let (head, five) = (w.c.b.ctor(w.some), w.c.b.u64_lit(5));
+        let value = w.c.b.app(head, &[u64_ty, five]);
+        let five = w.constant("five", count_ty, value);
+
+        // pick = function (at: Ref(Option(Ref(Str))), held, access, other: Ref(Str)) -> Ref(Str) {
+        //     match at.deref { .None { other } .Some(value) { value } }
+        // }
+        let mut body = w.reader(maybe_ty);
+        w.param(&mut body, Written::None, "other", text_ty);
+        w.read_whole(&mut body, maybe_ty);
+        let none = w.v(&body, "other");
+        let some = {
+            let inner = w.branch(&body, &[("value", text_ty)]);
+            w.v(&inner, "value")
+        };
+        let arms = [
+            Arm {
+                ctor: Some(w.none),
+                names: &[],
+                body: none,
+            },
+            Arm {
+                ctor: Some(w.some),
+                names: &["value"],
+                body: some,
+            },
+        ];
+        let (scrutinee, option) = (w.field(&body, "got", 0), w.option);
+        let value =
+            w.c.b
+                .match_full(scrutinee, Some(option), "got", text_ty, &arms, None);
+        let pick = w.define("pick", body, text_ty, value);
+
+        // count = function (at: Ref(Option(u64)), held, access) -> u64 {
+        //     match at.deref { .None { 0 } .Some(value) { value } }
+        // }
+        let mut body = w.reader(count_ty);
+        w.read_whole(&mut body, count_ty);
+        let none = w.c.b.u64_lit(0);
+        let some = {
+            let inner = w.branch(&body, &[("value", u64_ty)]);
+            w.v(&inner, "value")
+        };
+        let arms = [
+            Arm {
+                ctor: Some(w.none),
+                names: &[],
+                body: none,
+            },
+            Arm {
+                ctor: Some(w.some),
+                names: &["value"],
+                body: some,
+            },
+        ];
+        let (scrutinee, option) = (w.field(&body, "got", 0), w.option);
+        let value =
+            w.c.b
+                .match_full(scrutinee, Some(option), "got", u64_ty, &arms, None);
+        let count = w.define("count", body, u64_ty, value);
+
+        let (program, data) = w.with_start(
+            &[pick, count],
+            &[named, nameless, five],
+            "symbol puts(ptr) -> int
+symbol exit(int)
+string s1 = \"none\"
+function start() -> () {
+b0():
+    v0 = string s1
+    v1 = data d0
+    v2 = call hand_dpick(v1, v0)
+    v3 = callsymbol puts(v2)
+    v4 = data d1
+    v5 = call hand_dpick(v4, v0)
+    v6 = callsymbol puts(v5)
+    v7 = data d2
+    v8 = call hand_dcount(v7)
+    callsymbol exit(v8)
+    return
+}",
+        );
+        let [named, nameless, five] = data.as_slice() else {
+            panic!("{data:?}");
+        };
+        // `Option(Ref(Str))` is one word: the address, and zero for `.None`.
+        let (lay, leaves) = data_of(&program, *named);
+        let Lay::Leaf(Ty::Variant(niche)) = lay else {
+            panic!("{lay:?}");
+        };
+        let def = program.variant(*niche).expect("the variant of the option");
+        let holds = def.niche().expect("a niche");
+        assert!(
+            matches!(leaves, [Datum::Make { ctor, fields, .. }]
+                if *ctor == holds && matches!(fields.as_slice(), [Datum::String(_)])),
+            "{leaves:?}"
+        );
+        assert_eq!(
+            llvm_constant(&program, *named),
+            "@d.0 = private constant <{ ptr }> <{ ptr @s.0 }>, align 8"
+        );
+        let (_, leaves) = data_of(&program, *nameless);
+        assert!(
+            matches!(leaves, [Datum::Make { ctor, fields, .. }] if *ctor != holds && fields.is_empty()),
+            "{leaves:?}"
+        );
+        assert_eq!(
+            llvm_constant(&program, *nameless),
+            "@d.1 = private constant <{ ptr }> <{ ptr null }>, align 8"
+        );
+        // `Option(u64)` has a tag: the word of its constructor, then the field.
+        let (lay, leaves) = data_of(&program, *five);
+        let Lay::Leaf(Ty::Variant(tagged)) = lay else {
+            panic!("{lay:?}");
+        };
+        assert!(
+            program
+                .variant(*tagged)
+                .expect("the variant")
+                .niche()
+                .is_none()
+        );
+        assert!(
+            matches!(leaves, [Datum::Make { fields, .. }] if fields.as_slice() == [Datum::I64(5)]),
+            "{leaves:?}"
+        );
+        assert_eq!(
+            llvm_constant(&program, *five),
+            "@d.2 = private constant <{ i64, i64 }> <{ i64 1, i64 5 }>, align 8"
+        );
+        assert_eq!(
+            ran_whole(&program, "constant_option"),
+            "some\nnone\nexit 5\n"
+        );
+    });
+}
+
+#[test]
+fn a_constant_holds_the_address_of_a_function() {
+    with_big_stack(|| {
+        let mut w = World::new();
+        let u64_ty = w.c.u64_ty;
+        // twice = function (x: u64) -> u64 { add_u64(x, x) }
+        let mut body = Body::default();
+        w.param(&mut body, Written::None, "x", u64_ty);
+        let (x, again, fits) = (w.v(&body, "x"), w.v(&body, "x"), w.fact());
+        let value = w.c.call(w.add, &[x, again, fits]);
+        let twice = w.define("twice", body, u64_ty, value);
+        // ops = (step = twice, seed = 21): a code address and a word.
+        let x = w.c.b.written(Written::None, "x", u64_ty);
+        let step_ty = w.c.b.pi(&[x], u64_ty);
+        let (step, seed) = (w.c.b.global(twice), w.c.b.u64_lit(21));
+        let (ops_ty, value) = w.tuple_of(&[("step", step_ty), ("seed", u64_ty)], &[step, seed]);
+        let ops = w.constant("ops", ops_ty, value);
+
+        // apply = function (at, held, access) -> u64 { got = at.deref; got.step(got.seed) }
+        let mut body = w.reader(ops_ty);
+        w.read_whole(&mut body, ops_ty);
+        let (got, again) = (w.field(&body, "got", 0), w.field(&body, "got", 0));
+        let (step, seed) = (w.c.b.proj(got, 0, "step"), w.c.b.proj(again, 1, "seed"));
+        let value = w.c.b.app(step, &[seed]);
+        let apply = w.define("apply", body, u64_ty, value);
+
+        let (program, data) = w.with_start(
+            &[apply],
+            &[ops],
+            "symbol exit(int)
+function start() -> () {
+b0():
+    v0 = data d0
+    v1 = call hand_dapply(v0)
+    callsymbol exit(v1)
+    return
+}",
+        );
+        // The function the constant names is in the program, though no
+        // function lowered from the core calls it by name.
+        let step = function_id(&program, "twice");
+        assert_eq!(
+            data_of(&program, data[0]).1,
+            [Datum::Code(step), Datum::I64(21)]
+        );
+        assert_eq!(
+            llvm_constant(&program, data[0]),
+            "@d.0 = private constant <{ ptr, i64 }> <{ ptr @f.hand_dtwice, i64 21 }>, align 8"
+        );
+        assert_eq!(ran_whole(&program, "constant_code"), "exit 42\n");
+    });
+}
+
+#[test]
+fn a_constant_is_in_static_data_once_and_a_function_is_no_constant() {
+    with_big_stack(|| {
+        let mut w = World::new();
+        let u64_ty = w.c.u64_ty;
+        let (three, four) = (w.c.b.u64_lit(3), w.c.b.u64_lit(4));
+        let value = w.point_at(three, four);
+        let point_ty = w.ty(w.point);
+        let origin = w.constant("origin", point_ty, value);
+        let entries = Entries {
+            constants: &[origin, origin],
+            ..Entries::default()
+        };
+        let (program, data) = match w.lowered(entries) {
+            Ok(lowered) => lowered,
+            Err(errors) => panic!("the lowering refused: {errors:?}"),
+        };
+        assert_eq!(data[0], data[1]);
+        assert_eq!(program.data.len(), 1);
+
+        let mut w = World::new();
+        let mut body = Body::default();
+        w.param(&mut body, Written::None, "x", u64_ty);
+        let value = w.v(&body, "x");
+        let same = w.define("same", body, u64_ty, value);
+        let entries = Entries {
+            constants: &[same],
+            ..Entries::default()
+        };
+        let Err(errors) = w.lowered(entries) else {
+            panic!("the lowering gave a program");
+        };
+        let codes: Vec<u16> = errors.iter().map(LowerError::code).collect();
+        assert_eq!(codes, vec![9003], "{errors:?}");
     });
 }

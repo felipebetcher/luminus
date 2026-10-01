@@ -1097,8 +1097,9 @@ impl Lowering<'_> {
                     parts.push((at, Part::Index(index)));
                     at = inner;
                 }
-                // Static data has an emitter for a string literal alone,
-                // which is no place (`lang.md` 5).
+                // Where the library lends, the address of static data is a
+                // string literal alone, which is no place: this place names
+                // no value to put there.
                 Place::Static => return Err(LowerError::NoConstantData { origin }),
                 Place::Term(_) => {
                     return Err(LowerError::NotBuilt {
@@ -1266,7 +1267,7 @@ impl Lowering<'_> {
     }
 
     /// The layout of a type of the scope, or its error.
-    fn lay_here(
+    pub(super) fn lay_here(
         &mut self,
         leaves: &mut Leaves,
         depth: Lvl,
@@ -1310,8 +1311,9 @@ impl Lowering<'_> {
         ))
     }
 
-    /// Refuses a `ref const e` of content other than a string literal, which
-    /// has no emitter yet (`lang.md` 5, LUS9004).
+    /// Refuses a reader of static data, `ref const e`, of content other than
+    /// a string literal: where the library lends, the core gives the address
+    /// of no other value (LUS9004).
     pub(super) fn check_constant(
         &mut self,
         w: &Walk<'_>,

@@ -52,6 +52,10 @@
 //! its value form, lowered in place as operands, and never a call
 //! (`lang.md` 5).
 //!
+//! **Constants.** The value a `.ref` of a constant points to is in read-only
+//! static data, where every value form is emitted, once (`constant.rs`,
+//! `lang.md` 2.15).
+//!
 //! **Aliases.** A definition whose value is another global, as a re-export
 //! `pub Vec = std.vec.Vec;` is, is that global: a mention or a call of it is
 //! one of the global it names, and it has no function of its own
@@ -91,10 +95,11 @@ use super::types::{children, free_levels};
 use super::{Instance, InstanceArg, LowerError};
 use crate::rir::build::FunctionBuilder;
 use crate::rir::{
-    BlockId, End, FuncId, FunctionFacts, Lay, LayoutId, Op, Program, StringId, Ty, ValueId,
+    BlockId, DataId, End, FuncId, FunctionFacts, Lay, LayoutId, Op, Program, StringId, Ty, ValueId,
     VariantId,
 };
 
+mod constant;
 pub(super) mod memory;
 
 use memory::{Fill, LeafPaths, PlacePlan, SlotPlan};
@@ -106,10 +111,14 @@ use memory::{Fill, LeafPaths, PlacePlan, SlotPlan};
 ///
 /// `main`, when there is one, is checked for its type first, and is the
 /// program's entry. A root is lowered at the one instance that fixes
-/// nothing, so a root has no `Type` binder and no key. `names` gives the
-/// text of a name and `global_name` the qualified name of a global,
-/// `module.name`, which name the functions of the program. Beside the
-/// program come the `dereferenceable` facts that wait for the target.
+/// nothing, so a root has no `Type` binder and no key. Each of `constants`
+/// is a top-level definition that is a value in the program: its value goes
+/// into read-only static data, where `.ref` of it points (`lang.md` 2.15).
+/// `names` gives the text of a name and `global_name` the qualified name of
+/// a global, `module.name`, which name the functions of the program. Beside
+/// the program come the `dereferenceable` facts that wait for the target,
+/// and the constant of each of `constants`, in order.
+#[allow(clippy::too_many_arguments)]
 pub fn lower_program(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -118,7 +127,8 @@ pub fn lower_program(
     global_name: &dyn Fn(GlobalId) -> String,
     main: Option<GlobalId>,
     roots: &[GlobalId],
-) -> Result<(Program, Vec<Sized>), Vec<LowerError>> {
+    constants: &[GlobalId],
+) -> Result<Lowered, Vec<LowerError>> {
     if let Some(main) = main {
         main_of(cx, levels, info, names, main).map_err(|error| vec![error])?;
     }
@@ -175,6 +185,17 @@ pub fn lower_program(
             .map_err(|error| vec![error])?;
     }
     let mut errors = Vec::new();
+    // A constant may hold the address of a function, whose instance joins
+    // the ones lowered below.
+    let mut data = Vec::with_capacity(constants.len());
+    for constant in constants {
+        match lowering.constant_of_global(&mut leaves, *constant) {
+            Ok(id) => data.push(id),
+            Err(error) => errors.push(error),
+        }
+        lowering.scope = Scope::new();
+        lowering.consts.clear();
+    }
     while let Some(instance) = lowering.instances.next() {
         let Some(at) = lowering.instances.number(&instance) else {
             errors.push(internal(
@@ -215,8 +236,23 @@ pub fn lower_program(
     let sized = std::mem::take(&mut lowering.sized);
     builder
         .finish()
-        .map(|program| (program, sized))
+        .map(|program| Lowered {
+            program,
+            sized,
+            data,
+        })
         .map_err(|_| vec![internal(origin, "a function of the program has no body")])
+}
+
+/// What the walk of a whole program gives.
+pub struct Lowered {
+    /// The program.
+    pub program: Program,
+    /// The `dereferenceable` facts that wait for the target.
+    pub sized: Vec<Sized>,
+    /// The constant in static data of each definition the caller named, in
+    /// order.
+    pub data: Vec<DataId>,
 }
 
 // ---- what the walk keeps -----------------------------------------------------
