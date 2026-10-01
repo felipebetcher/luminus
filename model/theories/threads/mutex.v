@@ -41,7 +41,7 @@ Definition unlock : val :=
   λ: ["m"], "m" <-ʳᵉˡ #0.
 
 Section mutex.
-  Context `{!memG Σ, !atomicG Σ, !levGS Σ code}.
+  Context `{!memG Σ, !atomicG Σ, !cellG Σ, !levGS Σ code}.
   Local Abbreviation vProp := (vProp Σ).
   Implicit Types (flag data : loc) (γ : gname) (R : code) (n : name).
   Implicit Types (ζ : absHist) (tid : thread_id) (b l : nat) (Φ : val → vProp).
@@ -253,7 +253,7 @@ Definition client : expr :=
   peek ["m"; "d"].
 
 Section client.
-  Context `{!memG Σ, !atomicG Σ, !levGS Σ code}.
+  Context `{!memG Σ, !atomicG Σ, !cellG Σ, !levGS Σ code}.
   Implicit Types (flag data : loc) (γ : gname) (n : name) (tid : thread_id).
 
   Lemma add_spec n flag γ data tid :
@@ -329,6 +329,6 @@ End client.
     written out of its allocation. *)
 Theorem client_safe : safe client (λ _, True).
 Proof.
-  apply (soundness_invariants Empty_set). iIntros (Σ Hm Ha Hl _ tid) "_ _".
+  apply (soundness_invariants Empty_set). iIntros (Σ Hm Ha Hc Hl _ tid) "_ _".
   iApply vlwp_wand; [iApply client_spec|]. by iIntros (v) "_".
 Qed.

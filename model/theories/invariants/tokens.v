@@ -16,6 +16,7 @@
 From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
 From luminus.invariants Require Export weak props.
+From luminus.atomics Require Export cell.
 From gpfsl.logic Require Export atomics.
 From gpfsl.logic Require Import lifting proofmode.
 From luminus Require Export instructions heap.
@@ -52,7 +53,27 @@ Inductive token : Type :=
   (** Writes of an atomic cell that the thread has seen. *)
   | TSeen (l : loc) (γ : gname) (ζ : absHist)
   (** The thread has seen the view [V]. *)
-  | TIn (V : view).
+  | TIn (V : view)
+  (** [Cell(at, id, rule, value, w)]: an atomic cell with its state. *)
+  | TCell (l : loc) (γ : cell_name) (rule : Z → phase) (z : Z) (t : time)
+      (V : view)
+  (** [Seen(at, id, part)]. *)
+  | TShare (l : loc) (γ : cell_name) (q : Qp)
+  (** [Turn(at, id, w)]. *)
+  | TTurn (l : loc) (γ : cell_name) (t : time)
+  (** [Wrote(id, w, value)]. *)
+  | TWrote (l : loc) (γ : cell_name) (t : time) (z : Z) (V : view)
+  (** A count of handles, and one handle. *)
+  | TCount (γ : gname) (o : option (Qp * positive))
+  | THandle (γ : gname) (q : Qp).
+
+(** The tokens that do not depend on what a thread has seen. *)
+Definition token_objective (a : token) : Prop :=
+  match a with
+  | TAlloc _ _ _ | TCell _ _ _ _ _ _ | TWrote _ _ _ _ _ | TCount _ _
+  | THandle _ _ => True
+  | _ => False
+  end.
 
 Inductive stamp : Type :=
   | At (V : view)
@@ -61,7 +82,7 @@ Inductive stamp : Type :=
 Definition code : Type := prop token stamp.
 
 Section tokens.
-  Context `{!memG Σ, !atomicG Σ, !levGS Σ code}.
+  Context `{!memG Σ, !atomicG Σ, !cellG Σ, !levGS Σ code}.
   Local Abbreviation vProp := (vProp Σ).
   Local Typeclasses Transparent access owned cell.
   Implicit Types (p : code) (V : view) (P : vProp) (q : Qp).
@@ -89,6 +110,12 @@ Section tokens.
     | TAtomic l γ ζ m => AtomicPtsTo l γ ζ m
     | TSeen l γ ζ => AtomicSeen l γ ζ
     | TIn V => ⊒V
+    | TCell l γ rule z t V => acell l γ rule z t V
+    | TShare l γ q => aseen l γ q
+    | TTurn l γ t => turn l γ t
+    | TWrote l γ t z V => wrote l γ t z V
+    | TCount γ o => count_auth γ o
+    | THandle γ q => count_frag γ q
     end.
 
   Definition stamp_interp (s : stamp) (P : vProp) : vProp :=
@@ -107,12 +134,23 @@ Section tokens.
 
   (** * What a content has to be *)
 
-  (** A code is objective when every token of it is under a stamp, and it
-      reaches no mask of one thread. *)
+  (** The right to free does not depend on what a thread has seen. What
+      does is the access to the cells, which a free asks too. *)
+  Global Instance block_objective l n q : Objective (block l n q).
+  Proof.
+    rewrite /block. destruct n; [apply _|].
+    apply exists_objective=> γ. apply sep_objective; [apply _|].
+    apply sep_objective; [apply _|]. apply exists_objective=> b.
+    destruct b; apply _.
+  Qed.
+
+  (** A code is objective when every token of it that depends on what a
+      thread has seen is under a stamp, and it reaches no mask of one
+      thread. *)
   Fixpoint objective (p : code) : Prop :=
     match p with
     | PPure _ | PInv _ _ | PStake _ _ | POnce _ | PMod _ _ => True
-    | PAtom _ => False
+    | PAtom a => token_objective a
     | PSep p p' | POr p p' | PWand p p' => objective p ∧ objective p'
     | PExist f | PForall f => ∀ a, objective (f a)
     | PPers p | PUpd p => objective p
@@ -126,7 +164,7 @@ Section tokens.
     induction p as [| |p IHp q IHq|p IHp q IHq|A f IH|A f IH|p IHp q IHq
                     |p IH|p IH|m p IH|f b|n p IH|n dq|γ]; simpl; intros Hp.
     - apply _.
-    - done.
+    - destruct a; try done; rewrite /= /alloc /count_auth /count_frag; apply _.
     - destruct Hp as [?%IHp ?%IHq]. apply _.
     - destruct Hp as [?%IHp ?%IHq]. apply _.
     - apply exists_objective=> a. by apply IH.

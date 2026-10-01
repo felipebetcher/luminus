@@ -23,10 +23,10 @@ From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
 
 (** The ghost state of the model with invariants, over the erased atoms
-    [A]: that of memory, that of the atomic cells, and the registry of the
-    invariants. *)
+    [A]: that of memory, that of the atomic cells of the machine, that of
+    the cells of the library, and the registry of the invariants. *)
 Definition modelΣ (A : Type) : gFunctors :=
-  #[memΣ A; atomicΣ; levΣ code].
+  #[memΣ A; atomicΣ; cellΣ; levΣ code].
 
 (** What the codes mean, once the ghost state of the machine is there. *)
 Definition model_universe (A : Type)
@@ -40,7 +40,7 @@ Definition model_universe (A : Type)
     in [adequacy.v]: after any number of steps of any of its threads, in
     any order, no thread is stuck. *)
 Theorem soundness_invariants (A : Type) (e : expr) (φ : val → Prop) :
-  (∀ Σ (Hm : memG Σ) (Ha : atomicG Σ) (Hl : levGS Σ code),
+  (∀ Σ (Hm : memG Σ) (Ha : atomicG Σ) (Hc : cellG Σ) (Hl : levGS Σ code),
     @mem_atom Σ Hm = A →
     ∀ tid, heap -∗ closed (Thread 0) -∗ vlwp tid ⊤ e (λ v, ⌜φ v⌝)) →
   safe e φ.
@@ -49,7 +49,7 @@ Proof.
   assert (adequate NotStuck (start e) empty_memory (λ v _, φ v)) as Had.
   { apply (vlwp_adequacy_start (modelΣ A) code (@model_universe A)).
     iIntros (Hn Hl tid) "_ Hroot".
-    iApply (Hwp (modelΣ A) (memG_of A (modelΣ A) Hn) _ Hl eq_refl tid
+    iApply (Hwp (modelΣ A) (memG_of A (modelΣ A) Hn) _ _ Hl eq_refl tid
               with "[] Hroot").
     by rewrite /heap. }
   intros threads σ Hsteps. split.
@@ -63,6 +63,6 @@ Corollary soundness_memory (A : Type) (e : expr) (φ : val → Prop) :
     ∀ tid, heap -∗ WP e @ tid; ⊤ {{ v, ⌜φ v⌝ }}) →
   safe e φ.
 Proof.
-  intros Hwp. apply (soundness_invariants A). iIntros (Σ Hm Ha Hl HA tid) "Hh _".
+  intros Hwp. apply (soundness_invariants A). iIntros (Σ Hm Ha Hc Hl HA tid) "Hh _".
   iApply vlwp_base; [done|]. by iApply (Hwp Σ Hm HA tid with "Hh").
 Qed.

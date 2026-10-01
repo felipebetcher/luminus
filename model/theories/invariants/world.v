@@ -502,6 +502,52 @@ Section world.
     iApply big_sepM_insert; [done|]. by iFrame.
   Qed.
 
+  (** An invariant that is open is not behind a whole mask: the mask of a
+      bound above its level is not held beside its [Opened]. So a holder
+      that owes the mask back at that bound has to close the invariant
+      first. *)
+  Lemma opened_not_whole n c b : opened n c b -∗ mask (fam n) b -∗ False.
+  Proof.
+    iIntros "(%Hb & (%I & _ & _ & Ha & _) & _) Hm".
+    rewrite (mask_split _ (S (level n)) b); [|lia]. rewrite mask_S.
+    iDestruct "Hm" as "[[_ (%I' & Ha' & _)] _]".
+    iApply (embed_fact with "Ha Ha'"). iIntros "[H1 H2]".
+    iDestruct (own_valid_2 with "H1 H2") as "Hv".
+    rewrite discrete_fun_singleton_op discrete_fun_validI.
+    iSpecialize ("Hv" $! (fam n, level n)).
+    rewrite discrete_fun_lookup_singleton.
+    iDestruct "Hv" as %Hv. by apply auth_auth_op_valid in Hv.
+  Qed.
+
+  (** [create], where the content names its invariant. The name is chosen
+      first, and the content is made with the whole stake of that name in
+      hand. So a content may keep parts of the stake of its own invariant,
+      and give them back to the one that cancels. *)
+  Lemma create_named (c : name → code) (Q : name → PROP) f l b :
+    (∀ n, below (c n) l) → l < b →
+    mask f b -∗
+    (∀ n, ⌜fam n = f ∧ level n = l⌝ -∗ stake n (DfracOwn 1) ==∗
+      keep f (interp mask (c n)) ∗ Q n) ==∗
+    ∃ n, ⌜fam n = f ∧ level n = l⌝ ∗ invariant n (c n) ∗ Q n ∗ mask f b.
+  Proof.
+    iIntros (Hc Hb) "Hm Hfill".
+    iDestruct (mask_split _ (S l) b with "Hm") as "[Hm Hr]"; [lia|].
+    iDestruct (mask_S with "Hm") as "[Hm (%I & Ha & HI)]".
+    iMod stake_new as (γ) "Hs".
+    destruct (exist_fresh (dom I)) as [i Hi%not_elem_of_dom].
+    iMod ("Hfill" $! (Name f l i γ) with "[//] Hs") as "[Hc HQ]".
+    iAssert (|==> ⎡reg_auth f l (<[i:=(c (Name f l i γ), γ)]> I)⎤ ∗
+                  ⎡reg_frag f l i (c (Name f l i γ), γ)⎤)%I
+      with "[Ha]" as ">[Ha Hf]".
+    { rewrite -embed_sep -embed_bupd. iApply (embed_mono with "Ha").
+      by apply reg_alloc. }
+    iModIntro. iExists (Name f l i γ). iFrame "Hf HQ". iSplit; [done|].
+    iApply (mask_split _ (S l) b); [lia|]. iFrame "Hr".
+    iApply mask_S. iFrame "Hm". iExists _. iFrame "Ha".
+    iApply big_sepM_insert; [done|]. iFrame "HI".
+    iSplit; [iPureIntro; apply Hc|]. by iLeft.
+  Qed.
+
   (** ** A whole family *)
 
   (** Every level of a family, with every invariant closed. Of the family
