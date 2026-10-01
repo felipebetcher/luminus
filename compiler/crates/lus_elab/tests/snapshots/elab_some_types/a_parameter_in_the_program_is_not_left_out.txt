@@ -1,0 +1,7 @@
+error[LUS2020]: an entry is not written as the callee asks: missing `n = ...`
+ --> main.lus:6:5
+  |
+6 |     runs()
+  |     ^^^^^^
+  = entry: n
+  = rule: missing

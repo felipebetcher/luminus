@@ -1,0 +1,7 @@
+error[LUS2008]: wrong number of arguments: this call takes 2 arguments and got 1
+ --> main.lus:4:28
+  |
+4 | pub half = function (pair: Pair(1)) -> u64 {
+  |                            ^^^^^^^
+  = parameters: a, b
+  = found: 1

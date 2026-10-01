@@ -142,6 +142,8 @@ fn read_path(
     let (base_term, base_ty) = path_base(ctx, base)?;
     let base_value = ctx.eval(base_term)?;
     let origin = ctx.origin_of_expr(expr);
+    let (base_term, base_ty, base_value) =
+        through_some(ctx, origin, (base_term, base_ty, base_value), field)?;
     let found = field_by_name(ctx, &base_ty, &base_value, field)?;
     // A field a rebind moved is read where it stands now (`lang.md` 2.10).
     let made = match how {
@@ -155,6 +157,75 @@ fn read_path(
     }
     let term = projection(ctx, origin, base_term, &base_ty, &found)?;
     Ok((term, found.ty))
+}
+
+/// On a some-type a path goes through to the value, and reaches a parameter
+/// left out by its name (`lang.md` 2.3): the base of a step that names no
+/// parameter left out is the value, and its type the type of the value. Any
+/// other base is given back as it is. A name that is neither a parameter
+/// left out nor a field of the value is LUS2011, with both lists.
+fn through_some(
+    ctx: &mut Ctx,
+    origin: Origin,
+    (term, ty, value): (TermId, Value, Value),
+    field: Ident,
+) -> Elab<(TermId, Value, Value)> {
+    let Some(inner) = crate::some::inner(ctx, &ty, &value)? else {
+        return Ok((term, ty, value));
+    };
+    let wanted = ctx.name(field.sym);
+    let left_out = crate::some::left_out(ctx, &ty)?;
+    if left_out.contains(&wanted) || inner.name == wanted {
+        return Ok((term, ty, value));
+    }
+    let forced = ctx.force(&inner.ty)?;
+    let stand_in = project(ctx.cx(), value.clone(), inner.number, inner.name)?;
+    let has_it = fields_of(ctx, &forced, &stand_in)?
+        .is_some_and(|fields| fields.iter().any(|one| one.name == wanted));
+    if !has_it {
+        let mut names: Vec<String> = left_out.iter().map(|name| ctx.text_of(*name)).collect();
+        names.extend(field_names(ctx, &forced));
+        return Err(no_such_field(ctx, field, &ty, &names));
+    }
+    let step = Field {
+        number: inner.number,
+        name: inner.name,
+        ty: inner.ty.clone(),
+    };
+    let term = projection(ctx, origin, term, &ty, &step)?;
+    Ok((term, inner.ty, stand_in))
+}
+
+/// The scrutinee a constructor pattern takes apart: on a some-type it is
+/// the value, which the pattern goes through to (`lang.md` 2.3). A tuple
+/// pattern, a name and `_` take the scrutinee as it is.
+pub(crate) fn value_of_some(
+    ctx: &mut Ctx,
+    subject: crate::matching::Subject,
+    cases: &[crate::matching::Case],
+) -> Elab<crate::matching::Subject> {
+    let by_constructor = cases.iter().any(|case| {
+        let (pat, _) = crate::matching::without_as(ctx, case.pat);
+        matches!(ctx.pat(pat), lus_syntax::ast::Pat::Ctor { .. })
+    });
+    if !by_constructor {
+        return Ok(subject);
+    }
+    let value = ctx.eval(subject.term)?;
+    let Some(inner) = crate::some::inner(ctx, &subject.ty, &value)? else {
+        return Ok(subject);
+    };
+    let step = Field {
+        number: inner.number,
+        name: inner.name,
+        ty: inner.ty.clone(),
+    };
+    let term = projection(ctx, subject.origin, subject.term, &subject.ty, &step)?;
+    Ok(crate::matching::Subject {
+        term,
+        ty: inner.ty,
+        ..subject
+    })
 }
 
 /// The base of a path, read as a path. A record whose fields moved stays the

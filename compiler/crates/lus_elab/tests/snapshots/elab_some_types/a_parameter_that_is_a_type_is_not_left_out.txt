@@ -1,0 +1,7 @@
+error[LUS2008]: wrong number of arguments: this call takes 2 arguments and got 0
+ --> main.lus:4:30
+  |
+4 | pub inside = function (wrap: Wrap()) -> u64 {
+  |                              ^^^^^^
+  = parameters: T, n
+  = found: 0

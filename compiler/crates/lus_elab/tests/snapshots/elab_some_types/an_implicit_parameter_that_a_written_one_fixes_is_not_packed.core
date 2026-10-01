@@ -1,0 +1,3 @@
+count : function (held: 0 (items: 0 List(u64), self: Rack(u64, items, other, odd))) -> Nat
+roles count(held positional)
+count = function (held: 0 (items: 0 List(u64), self: Rack(u64, items, other, odd))) { length(u64, held.items); }

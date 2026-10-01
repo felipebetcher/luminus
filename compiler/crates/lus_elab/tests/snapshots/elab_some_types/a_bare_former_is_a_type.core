@@ -1,0 +1,6 @@
+depth_of : function (stack: (items: 0 List(u64), self: Stack(items, heap))) -> u64
+roles depth_of(stack named)
+depth_of = function (stack: (items: 0 List(u64), self: Stack(items, heap))) { stack.self.depth; }
+size_of : function (pool: Pool(heap)) -> u64
+roles size_of(pool named)
+size_of = function (pool: Pool(heap)) { pool.size; }

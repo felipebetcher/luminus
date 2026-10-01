@@ -1,0 +1,3 @@
+len_of : function (held: (items: 0 List(u64), self: Shelf(u64, items, heap))) -> u64
+roles len_of(held named)
+len_of = function (held: (items: 0 List(u64), self: Shelf(u64, items, heap))) { held.self.len; }

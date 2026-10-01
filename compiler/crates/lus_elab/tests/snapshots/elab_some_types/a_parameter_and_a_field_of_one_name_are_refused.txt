@@ -1,0 +1,8 @@
+error[LUS2037]: a parameter and a field of a type share a name: `len` is a parameter of `Clash` and a field of `.Clash`: a parameter left out is reached by its name, as a field is, so rename one of them
+ --> main.lus:4:41
+  |
+4 | pub Clash = type (len: Nat) { pub Clash(len: u64) };
+  |                                         ^^^
+  = type: Clash
+  = parameter: len
+  = field: .Clash.len

@@ -8,7 +8,7 @@ use std::cell::Cell;
 
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::error::CoreError;
-use lus_core::ids::{Lvl, Origin, TelescopeId, TermId};
+use lus_core::ids::{Lvl, Mark, Origin, TelescopeId, TermId};
 use lus_core::term::{Binder, Role, Term};
 use lus_core::value::{Closure, Env, Head, Value};
 use lus_core::zonk::zonk;
@@ -127,6 +127,10 @@ fn call(
         let Some(expected) = expected else {
             return Err(crate::names::nothing_gives_its_type(ctx, name));
         };
+        // A some-type is the one tuple type a constructor goes through.
+        if let Some(term) = crate::some::constructor(ctx, expr, name, args, expected, true)? {
+            return Ok((term, expected.clone()));
+        }
         let Some(ctor) = constructor_of(ctx, expected, name.sym)? else {
             return Err(crate::names::no_constructor(ctx, name, expected));
         };
@@ -211,6 +215,15 @@ fn call(
     {
         callee_kind = Callee::Runtime;
         binders.telescope = crate::roles::runtime_roles(ctx, &closure.env, closure.telescope)?;
+    }
+    // A type former written with no positional argument, where it has
+    // some, is the type of some value of it (`lang.md` 2.3).
+    if callee_kind == Callee::Erased
+        && written.iter().all(|arg| arg.name.is_some())
+        && crate::some::leaves_out(ctx, fun, binders.telescope)?
+    {
+        let name = callee_name(ctx, callee);
+        return crate::some::former(ctx, origin, (fun, &closure), &written, name, expected);
     }
     let call = Call {
         callee: Some(callee_kind),
@@ -318,7 +331,7 @@ pub(crate) fn action_not_in_code(ctx: &mut Ctx, expr: ExprId) -> ElabError {
 
 /// `.Yes()`: a constructor whose entries are all left out is written bare,
 /// as `.None` is (`lang.md` 2.3).
-fn bare_constructor(
+pub(crate) fn bare_constructor(
     ctx: &mut Ctx,
     ctor: lus_core::ids::CtorId,
     name: lus_syntax::ast::Ident,
@@ -545,6 +558,35 @@ pub fn match_entries(
     call: &Call,
     between: Option<Between<'_>>,
 ) -> Elab<Matched> {
+    match_with(ctx, binders, args, origin, what, call, between, false)
+}
+
+/// The same for a type former written with no positional argument
+/// (`lang.md` 2.3): each positional binder is left out, and is a variable
+/// that comes into scope at its place and stays there, which the caller
+/// closes into the tuple type of some value of the former.
+pub fn match_leaving_out(
+    ctx: &mut Ctx,
+    binders: &Binders,
+    args: &[Arg],
+    origin: Origin,
+    call: &Call,
+) -> Elab<Matched> {
+    match_with(ctx, binders, args, origin, "this call", call, None, true)
+}
+
+/// [`match_entries`], and [`match_leaving_out`] when `leaving_out` is set.
+#[allow(clippy::too_many_arguments)]
+fn match_with(
+    ctx: &mut Ctx,
+    binders: &Binders,
+    args: &[Arg],
+    origin: Origin,
+    what: &str,
+    call: &Call,
+    between: Option<Between<'_>>,
+    leaving_out: bool,
+) -> Elab<Matched> {
     let list = ctx
         .cx()
         .store()
@@ -557,7 +599,7 @@ pub fn match_entries(
     // The requests for a token that this call makes are asked where it ends
     // (`lang.md` 4.6).
     let asked_before = ctx.requests_len();
-    let plan = read_entries(ctx, &list, args, origin, what, call)?;
+    let plan = read_entries(ctx, &list, args, origin, what, call, leaving_out)?;
 
     // Every binder takes a fresh metavariable. A binder the call leaves out
     // and the checker finds is a hole of 3.1 to 3.3 when its type is a goal
@@ -576,6 +618,15 @@ pub fn match_entries(
         let ty = reread(ctx, ty)?;
         first_types.push(ty.clone());
         let left_out = plan.given.get(at).copied().flatten().is_none();
+        // A positional binder of a former written with none is a variable
+        // from here on: the binders after it stand under it.
+        if left_out && leaving_out && binder.role == Role::Positional {
+            let level = ctx.push_bound(None, binder.name, ty, Some(Mark::Erased));
+            terms.push(None);
+            metas.push(Value::var(level));
+            values.push(Value::var(level));
+            continue;
+        }
         let asked = left_out && is_asked(binder, call);
         // A binder the checker finds is erased: of a runtime callee it is of
         // class `0` or a key, and an erased callee's are all erased
@@ -602,6 +653,14 @@ pub fn match_entries(
         terms.push(Some(term));
         metas.push(value.clone());
         values.push(value);
+    }
+
+    // The variables of the binders left out came into scope one by one, so
+    // each term made on the way is written again where all of them stand.
+    if leaving_out {
+        for (slot, value) in terms.iter_mut().zip(&metas) {
+            *slot = Some(ctx.quote(value)?);
+        }
     }
 
     // Unify the result with the expected type before checking arguments.
@@ -1204,6 +1263,7 @@ fn read_entries(
     origin: Origin,
     what: &str,
     call: &Call,
+    leaving_out: bool,
 ) -> Elab<Plan> {
     let kind = call.callee.unwrap_or_else(|| {
         let counted = list
@@ -1429,6 +1489,9 @@ fn read_entries(
             // The other fields of a tuple value of one entry are found
             // (`lang.md` 2.13).
             Role::Positional if call.one_entry != OneEntry::No => {}
+            // A former written with no positional argument leaves each out
+            // (`lang.md` 2.3).
+            Role::Positional if leaving_out => {}
             Role::Positional => {
                 let found = args.iter().filter(|arg| arg.name.is_none()).count();
                 let loc = ctx.loc(origin);

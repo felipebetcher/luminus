@@ -40,6 +40,7 @@ pub fn infer_fix(ctx: &mut Ctx, expr: ExprId, id: FunctionId) -> Elab<(TermId, V
     let base = ctx.depth();
     let ran = ctx.set_body_runs(signature.runs);
     let around = ctx.enter_body(signature.tracked);
+    let first_parameter = ctx.locals_len();
     open_signature(ctx, &signature);
     let name = match data.label {
         Some(label) => ctx.name(label.sym),
@@ -57,7 +58,12 @@ pub fn infer_fix(ctx: &mut Ctx, expr: ExprId, id: FunctionId) -> Elab<(TermId, V
     );
     let result_ty = signature.result_ty.clone();
     let entered = crate::writers::enter(ctx, base, &signature.writers, &result_ty, body);
-    let made = check(ctx, body, &result_ty);
+    // A parameter whose address the body takes is a cell from the start of
+    // the body (`lang.md` 2.10).
+    let nodes = [lus_syntax::ast::NodeId::Expr(body)];
+    let made = crate::memory::with_cells(ctx, first_parameter, &nodes, body, origin, &mut |ctx| {
+        check(ctx, body, &result_ty)
+    });
     crate::writers::leave(ctx, entered);
     ctx.leave_body(around);
     ctx.set_body_runs(ran);

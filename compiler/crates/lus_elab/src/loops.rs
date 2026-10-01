@@ -2053,6 +2053,7 @@ fn fix_term(
     base: &Env,
     at_fix: &Env,
 ) -> Elab<(Made, Vec<Option<Loc>>)> {
+    let first = ctx.locals_len();
     let (mut binders, values) = open_binders(ctx, base, &plan.declared)?;
     let state = ctx.cx_mut().store_mut().add_telescope(&binders);
     let under_state = base.extend(values.iter().cloned());
@@ -2126,8 +2127,8 @@ fn fix_term(
         None => None,
     };
     let body = match &fuel {
-        Some((level, ty, _)) => open_fuel(ctx, plan, *level, ty, &result_ty),
-        None => check(ctx, plan.body, &result_ty),
+        Some((level, ty, _)) => open_fuel(ctx, plan, (first, *level), ty, &result_ty),
+        None => turn(ctx, plan, first, &result_ty),
     };
     let mut took = Vec::new();
     if let Some(meets) = framed {
@@ -2157,12 +2158,23 @@ fn fix_term(
     Ok((made, took))
 }
 
+/// The body of one turn. A state whose address the body takes is a cell
+/// from the start of each turn, as a parameter is (`lang.md` 2.10): `first`
+/// is where the states start among the locals.
+fn turn(ctx: &mut Ctx, plan: &Plan, first: usize, result: &Value) -> Elab<TermId> {
+    let nodes = [lus_syntax::ast::NodeId::Expr(plan.body)];
+    crate::memory::with_cells(ctx, first, &nodes, plan.body, plan.origin, &mut |ctx| {
+        check(ctx, plan.body, result)
+    })
+}
+
 /// `acc(below) = fuel;` around the body: a `Match` on the fuel whose one
-/// branch is the `acc` constructor (`lang.md` 2.8).
+/// branch is the `acc` constructor (`lang.md` 2.8). `first` is where the
+/// states start among the locals.
 fn open_fuel(
     ctx: &mut Ctx,
     plan: &Plan,
-    fuel: Lvl,
+    (first, fuel): (usize, Lvl),
     fuel_ty: &Value,
     result: &Value,
 ) -> Elab<TermId> {
@@ -2214,7 +2226,7 @@ fn open_fuel(
         }
         None => Vec::new(),
     };
-    let body = check(ctx, plan.body, result);
+    let body = turn(ctx, plan, first, result);
     ctx.truncate_locals(before);
     let body = body?;
     let names = ctx.cx_mut().store_mut().add_names(&names);

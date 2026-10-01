@@ -123,6 +123,17 @@ fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
         Expr::Name(name) => check_name(ctx, expr, name, expected),
         Expr::Path { base, field } => check_path(ctx, expr, base, field, expected),
         Expr::Ctor(name) => check_ctor(ctx, expr, name, expected),
+        // A call that gives a value of the full type is packed where the
+        // type of some value is expected, so its own type is worked out
+        // first (`lang.md` 2.3). A constructor goes through to the value.
+        Expr::Call { head, .. }
+            if !matches!(ctx.expr(head), Expr::Ctor(_))
+                && crate::some::is_of_a_former(ctx, expected)? =>
+        {
+            let (term, found) = infer(ctx, expr)?;
+            let origin = ctx.origin_of_expr(expr);
+            check_against(ctx, term, &found, expected, origin)
+        }
         Expr::Call { head, args } => call::check_call(ctx, expr, head, args, expected),
         Expr::Block { stmts, tail } => block::check_block(ctx, expr, stmts, tail, expected),
         Expr::Lambda { params, body } => lambda::check_lambda(ctx, expr, params, body, expected),
@@ -332,6 +343,11 @@ pub fn check_against(
         && !matches!(ctx.force(found)?, Value::Array(_) | Value::Flex(..))
     {
         return check_against(ctx, term, found, &cells, origin);
+    }
+    // A value of the full type where the type of some value of its former
+    // is expected is packed (`lang.md` 2.3).
+    if let Some(packed) = crate::some::pack_found(ctx, term, found, expected, origin)? {
+        return Ok(packed);
     }
     match crate::twins::coercion(ctx, found, expected)? {
         Coercion::Itself => {}
@@ -722,12 +738,23 @@ fn check_name(ctx: &mut Ctx, expr: ExprId, name: Ident, expected: &Value) -> Ela
     let resolved = names::resolve(ctx, name)?;
     let origin = ctx.origin_of_expr(expr);
     let (term, found) = value_of(ctx, origin, resolved, Some(expected))?;
+    // A bare former where a type is expected is the type of some value of
+    // it (`lang.md` 2.3).
+    let text = ctx.text(name.sym).to_string();
+    if let Some(made) = crate::some::bare_former(ctx, origin, term, &found, expected, Some(text))? {
+        return Ok(made);
+    }
     check_against(ctx, term, &found, expected, origin)
 }
 
 /// `.Name` in `check`: a constructor of the type the place asks for, and
 /// nothing else (`lang.md` 2.3).
 fn check_ctor(ctx: &mut Ctx, expr: ExprId, name: Ident, expected: &Value) -> Elab<TermId> {
+    // A some-type is the one tuple type a constructor goes through.
+    let none = lus_syntax::ast::Range::EMPTY;
+    if let Some(made) = crate::some::constructor(ctx, expr, name, none, expected, false)? {
+        return Ok(made);
+    }
     match constructor_of(ctx, expected, name.sym)? {
         Some(ctor) => {
             inductive::check_constructor(ctx, expr, ctor, lus_syntax::ast::Range::EMPTY, expected)
@@ -864,7 +891,15 @@ fn check_path(
     let (term, found) = if let Some(target) = names::module_of(ctx, base)? {
         let resolved = names::member(ctx, target, field)?;
         let origin = ctx.origin_of_expr(expr);
-        value_of(ctx, origin, resolved, Some(expected))?
+        let (term, found) = value_of(ctx, origin, resolved, Some(expected))?;
+        // A bare former of a module is the same (`lang.md` 2.3).
+        let text = ctx.text(field.sym).to_string();
+        if let Some(made) =
+            crate::some::bare_former(ctx, origin, term, &found, expected, Some(text))?
+        {
+            return Ok(made);
+        }
+        (term, found)
     } else {
         let made = path::check_path(ctx, expr, base, field, expected)?;
         crate::tokens::used(ctx, made.0, ctx.expr_loc(expr));

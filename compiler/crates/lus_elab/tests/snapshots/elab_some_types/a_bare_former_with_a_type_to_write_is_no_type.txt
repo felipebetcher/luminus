@@ -1,0 +1,8 @@
+error[LUS2001]: type mismatch: expected `Type`, found `function (T: Type, n: Nat) -> Type`
+ --> main.lus:4:30
+  |
+4 | pub inside = function (wrap: Wrap) -> u64 {
+  |                              ^^^^
+  = expected: Type
+  = found: function (T: Type, n: Nat) -> Type
+  = difference: at = the whole type, expected = Type, found = function (T: Type, n: Nat) -> Type

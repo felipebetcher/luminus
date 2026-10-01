@@ -519,6 +519,28 @@ fn a_zero_function_written_to_run_whose_parameter_has_a_size_says_so_and_is_not_
 }
 
 #[test]
+fn where_an_address_is_a_value_a_zero_function_that_gives_one_is_erased() {
+    let mut s = Setup::new();
+    // `extern Ref: function (T: Type) -> * Type;`, which the checker knows
+    // by name, and `extern at_cell: 0 function (x: u64) -> u64;`.
+    let sort = s.b.sort();
+    let t = s.b.erased("T", sort);
+    let many = s.b.sort_of(SortClass::Many);
+    let ref_ty = s.b.pi(&[t], many);
+    let ref_type = s.b.declare("Ref", ref_ty);
+    s.b.signature.builtins_mut().ref_type = Some(ref_type);
+    let x = s.b.written(Written::None, "x", s.num);
+    let ty = s.b.pi_of(&[x], s.num, PiClass::Zero);
+    let at_cell = s.b.declare("at_cell", ty);
+    let mut run = Run::of(s);
+    let answer = run.check(&[at_cell]);
+    // It names an address in a type, and is mentioned in erased positions
+    // only (`lang.md` 1.2 and 2.10): no error, and it is erased.
+    assert!(errors_of(&answer, at_cell).is_empty());
+    assert!(run.erased(at_cell));
+}
+
+#[test]
 fn a_zero_function_written_to_run_whose_result_has_a_size_says_so() {
     let mut s = Setup::new();
     // `extern give: 0 function (h: Heap) -> u64;`

@@ -228,6 +228,12 @@ pub enum Form {
     Frozen(StrId),
 }
 
+/// The name of the value among the fields of a some-type, the tuple type of
+/// the parameters a type former leaves out and of the value (`lang.md` 2.3
+/// and 2.13). It is a word of the language, so no field of the source has
+/// it, and a path goes through the value without writing it.
+pub const SOME_VALUE: &str = "self";
+
 /// The number of the address among the fields of what a `Cell` gives.
 pub const CELL_AT: u32 = 0;
 /// The number of the access among the fields of what a `Cell` gives.

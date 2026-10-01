@@ -29,7 +29,10 @@
 //! error, unless its result is of class `1` or `*`, which says it was written
 //! to run: then it is LUS6001 at the declaration, with the parameter or the
 //! result and why its type has a size, and it is not erased but read as if it
-//! produced no code, so that its callers report only their own errors.
+//! produced no code, so that its callers report only their own errors. Where
+//! the library declares `Ref`, an address is a value and an erased function
+//! may take one and give one, as `at_cell` does (`lang.md` 2.10): there such
+//! a declaration is erased, and LUS6001 is not raised.
 //!
 //! A definition that is erased makes every runtime mention of it an error in
 //! turn, so the globals of one cycle are counted again until nothing changes.
@@ -184,8 +187,19 @@ pub fn check_group(
                     // produced no code: it is not erased, and a caller is
                     // checked against its declared type and reports only its
                     // own errors (`lang.md` 2.2).
-                    if result_runs(cx, decl.ty)? {
+                    //
+                    // Where an address is a value, an erased function may
+                    // take one and give one: `at_cell` names an address in
+                    // a type, and is mentioned in erased positions only
+                    // (`lang.md` 1.2 and 2.10). So the error stands only in
+                    // a library that declares no `Ref`.
+                    let addresses = cx.signature().builtins().ref_type.is_some();
+                    let runs = result_runs(cx, decl.ty)?;
+                    if runs && !addresses {
                         member.own.push(handles_a_size(sized));
+                    } else if runs {
+                        set_kind(info, id, Kind::Erased);
+                        causes.push((id, cause_at(cx, decl.ty, decl.ty, A_ZERO_FUNCTION)));
                     } else {
                         set_kind(info, id, Kind::Erased);
                         causes.push((id, sized.cause));

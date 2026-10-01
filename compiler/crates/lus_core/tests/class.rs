@@ -3,7 +3,8 @@
 //! structural class over recursive and mutually recursive formers.
 
 use lus_core::class::{
-    Class4, ClassFormula, Locals, class_held_tracked, class_of, fits, formula, structural,
+    Class4, ClassFormula, Locals, class_held_tracked, class_of, fits, formula, known_class_of,
+    structural,
 };
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
@@ -801,8 +802,10 @@ fn a_stuck_match_or_projection_is_one() {
     let motive = f.b.sort();
     let stuck =
         f.b.match_on(scrutinee, bool_ty, motive, &[(yes, f.u64), (no, f.u64)]);
-    let many = f.b.sort_of(SortClass::Many);
-    let a = f.b.erased("A", many);
+    // A field of bare `Type`: one of a marked sort has the class the sort
+    // says.
+    let any = f.b.sort();
+    let a = f.b.erased("A", any);
     let many = f.b.sort_of(SortClass::Many);
     let second = f.b.erased("B", many);
     let pair_ty = f.b.tuple_ty(&[a, second]);
@@ -1436,5 +1439,64 @@ fn a_zero_type_is_what_its_fields_give_to_a_value_held_tracked() {
     assert_eq!(
         cx.signature().held_formula(list),
         Some(&ClassFormula::Param(0))
+    );
+}
+
+// ---- a projection ------------------------------------------------------------
+
+/// `Keeper = * type { keeper(State: tracked Type, Plain: Type, size: u64) }`,
+/// and its type.
+fn keeper(f: &mut Fixture) -> TermId {
+    let keeper = f.b.declare_type_of("Keeper", &[], &[], Some(Class::Many));
+    let tracked = f.b.sort_of(SortClass::Tracked);
+    let state = f.b.erased("State", tracked);
+    let any = f.b.sort();
+    let plain = f.b.erased("Plain", any);
+    let size = f.b.binder(Mark::Many, "size", f.u64);
+    f.b.declare_ctor(keeper, "keeper", &[state, plain, size], &[]);
+    f.b.type_con(keeper)
+}
+
+#[test]
+fn a_projection_to_a_field_of_a_marked_sort_has_the_class_the_sort_says() {
+    // Under `K: Keeper`, `K.State` counts as `tracked`: the field is of
+    // `tracked Type` (rule 2 of `lang.md` 1.3).
+    let mut f = Fixture::new();
+    let keeper = keeper(&mut f);
+    let key = f.b.var(0);
+    let state = f.b.proj(key, 0, "State");
+    let mut b = f.b;
+    let cx = b.take_cx();
+    assert_eq!(open_class(&cx, &[keeper], state), Class4::Tracked);
+}
+
+#[test]
+fn a_projection_to_a_field_of_bare_type_counts_as_one() {
+    let mut f = Fixture::new();
+    let keeper = keeper(&mut f);
+    let key = f.b.var(0);
+    let plain = f.b.proj(key, 1, "Plain");
+    let mut b = f.b;
+    let cx = b.take_cx();
+    assert_eq!(open_class(&cx, &[keeper], plain), Class4::One);
+}
+
+#[test]
+fn the_class_a_projection_counts_as_is_not_known() {
+    // The sort of the field says what the class counts as, and not what it
+    // is: an instance may have another, so nothing is known of it.
+    let mut f = Fixture::new();
+    let keeper = keeper(&mut f);
+    let key = f.b.var(0);
+    let state = f.b.proj(key, 0, "State");
+    let mut b = f.b;
+    let cx = b.take_cx();
+    let of_key = ok(eval(&cx, &Env::empty(), keeper));
+    let env = Env::empty().push(Value::var(Lvl(0)));
+    let value = ok(eval(&cx, &env, state));
+    let types = [of_key];
+    assert_eq!(
+        ok(known_class_of(&cx, Locals::Types(&types), &value)),
+        Class::Zero
     );
 }

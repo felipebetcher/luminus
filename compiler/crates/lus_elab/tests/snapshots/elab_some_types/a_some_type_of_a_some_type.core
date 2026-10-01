@@ -1,0 +1,3 @@
+outer : function (held: 0 (items: 0 List((items: 0 List(u64), self: Shelf(u64, items, heap))), self: Shelf((items'1: 0 List(u64), self: Shelf(u64, items'1, heap)), items, heap))) -> Nat
+roles outer(held positional)
+outer = function (held: 0 (items: 0 List((items: 0 List(u64), self: Shelf(u64, items, heap))), self: Shelf((items'1: 0 List(u64), self: Shelf(u64, items'1, heap)), items, heap))) { length((items: 0 List(u64), self: Shelf(u64, items, heap)), held.items); }
