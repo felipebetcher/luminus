@@ -1,0 +1,52 @@
+// threads.lus
+// Threads. prelude.lus and machine.lus are in scope.
+//
+// A thread is made by `spawn` and ended by `join`. Its handle, a Thread(R), is
+// a resource: it is joined, once, or held in a field that carries the
+// obligation, and never dropped. There is no detached thread (lang.md 4.2).
+//
+// There is no variable of a thread: what a thread owns is in the state it is
+// spawned with, and what it leaves is in its result. Both go by move, tokens
+// included, so a token that is not objective, an access or a part of a Seen,
+// goes to a thread through `spawn` and comes back through `join`. Between two
+// threads there is no order of effects until a `join`, a mutex or a channel
+// gives one.
+//
+// Thread is a layout of the backend's table, and `spawn` and `join` are
+// instructions of it, lowered per state and result over pthread_create and
+// pthread_join. The block that holds the state and the result of a thread is
+// allocated by `spawn` with malloc and freed by `join` (lang.md section 5).
+
+(Host) = std.effects;
+(ThreadId, RootMask) = std.invariant;
+
+// The handle of a thread that gives an R when it ends.
+pub extern Thread: function (R: Type) -> 1 Type;
+
+// Makes a thread that runs `run` on `state`. It gives the handle, .Ok, or the
+// state back, .Error, when no thread could be made.
+//
+// `run` is a plain function value: what it needs of the program is its
+// `state`. It takes the identity of its thread, with the Host and the RootMask
+// of that thread, and gives both back: they end with the thread. A thread that
+// allocates opens its own Heap from its Host.
+//
+// The result type is a family over the state, `R(state)`, so a token that
+// comes back speaks of the address that went in: an access in the result is
+// `Access(state.values, ...)`. The type of the state mentions no Mask, no
+// RootMask and no Opened (invariant.lus).
+//
+//   .Ok(value = worker) = threads.spawn(state = (values = left), run = count_half) else {
+//       .Error(reason = back) { ... }
+//   };
+pub extern spawn: function (
+    S: Type,
+    R: function (state: S) -> Type,
+    state: S,
+    run: function (state: S, thread: ThreadId, host: Host, root: RootMask(thread))
+        -> (host, root, result: R(state)),
+) -> Result(Thread(R(state)), S);
+
+// Waits for the thread to end, and gives its result. What the result holds is
+// then the joining thread's, as the thread that ended held it.
+pub extern join: function (R: Type, thread: Thread(R)) -> R;
