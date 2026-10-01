@@ -21,9 +21,11 @@ Print Assumptions turn_exclusive.
 Print Assumptions cell_load.
 Print Assumptions cell_store.
 Print Assumptions cell_cas.
+Print Assumptions cell_rmw.
 Print Assumptions read_atomic.
 Print Assumptions write_atomic.
 Print Assumptions cas_atomic.
+Print Assumptions rmw_atomic.
 
 (** Views, [At], [Pending], [Released], and the fences. *)
 Print Assumptions view_le_refl.
@@ -55,6 +57,7 @@ Print Assumptions shared_cancel.
 Print Assumptions shared_load.
 Print Assumptions shared_store.
 Print Assumptions shared_cas.
+Print Assumptions shared_rmw.
 Print Assumptions fetch_add_spec.
 Print Assumptions fetch_sub_spec.
 

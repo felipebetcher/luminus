@@ -62,7 +62,10 @@ Module base.
   | FenceRel
   | FenceSC
   | Alloc (e : expr)
-  | Free (e1 e2 : expr).
+  | Free (e1 e2 : expr)
+  (* An update in place: it reads the cell, writes the result of [op] on what
+     it read and [e2], and gives what it read. *)
+  | Rmw (op : bin_op) (e1 e2 : expr) (or ow : memOrder).
 
   Bind Scope expr_scope with expr.
   Delimit Scope expr_scope with E.
@@ -78,13 +81,15 @@ Module base.
   #[global] Arguments CAS _%_E _%_E _%_E _ _.
   #[global] Arguments Alloc _%_E.
   #[global] Arguments Free _%_E _%_E.
+  #[global] Arguments Rmw _ _%_E _%_E _ _.
 
   Fixpoint is_closed (X : list string) (e : expr) : bool :=
     match e with
     | Var x => bool_decide (x ∈ X)
     | Lit _ | NdInt | FenceAcq | FenceRel | FenceSC => true
     | Rec f xl e => is_closed (f :b: xl +b+ X) e
-    | BinOp _ e1 e2 | Write _ e1 e2 | Free e1 e2 => is_closed X e1 && is_closed X e2
+    | BinOp _ e1 e2 | Write _ e1 e2 | Free e1 e2 | Rmw _ e1 e2 _ _ =>
+      is_closed X e1 && is_closed X e2
     | App e el | Case e el => is_closed X e && forallb (is_closed X) el
     | UnOp _ e | Read _ e | Fork e | Alloc e => is_closed X e
     | CAS e0 e1 e2 _ _ _ => is_closed X e0 && is_closed X e1 && is_closed X e2
@@ -133,7 +138,9 @@ Module base.
   | AllocCtx
   | FreeLCtx (e2 : expr)
   | FreeRCtx (v1 : val)
-  | CaseCtx (el : list expr).
+  | CaseCtx (el : list expr)
+  | RmwLCtx (op : bin_op) (or ow : memOrder) (e2 : expr)
+  | RmwRCtx (op : bin_op) (or ow : memOrder) (v1 : val).
 
   Definition fill_item (Ki : ectx_item) (e : expr) : expr :=
     match Ki with
@@ -152,6 +159,8 @@ Module base.
     | FreeLCtx e2 => Free e e2
     | FreeRCtx v1 => Free (of_val v1) e
     | CaseCtx el => Case e el
+    | RmwLCtx op or ow e2 => Rmw op e e2 or ow
+    | RmwRCtx op or ow v1 => Rmw op (of_val v1) e or ow
     end.
 
   Definition fill (K : list ectx_item) (e : expr) : expr := foldl (flip fill_item) e K.
@@ -174,6 +183,7 @@ Module base.
     | Fork e => Fork (subst x es e)
     | Alloc e => Alloc (subst x es e)
     | Free e1 e2 => Free (subst x es e1) (subst x es e2)
+    | Rmw op e1 e2 or ow => Rmw op (subst x es e1) (subst x es e2) or ow
     | FenceAcq => FenceAcq
     | FenceRel => FenceRel
     | FenceSC => FenceSC
@@ -295,6 +305,15 @@ Module base.
   | BinOpOffset l z :
       bin_op_eval M OffsetOp (LitLoc l) (LitInt z) (LitLoc $ l >> Z.to_nat z).
 
+  (* What an update in place writes. It adds or subtracts, and no other
+     operator is an instruction of a processor here. *)
+  Definition rmw_eval (op : bin_op) (z1 z2 : Z) : option Z :=
+    match op with
+    | PlusOp => Some (z1 + z2)
+    | MinusOp => Some (z1 - z2)
+    | _ => None
+    end.
+
   (* turn AVal to poison *)
   Inductive memval_val_rel : value.val → val → Prop :=
   | memval_val_VVal v : memval_val_rel (VVal v) v
@@ -369,8 +388,8 @@ Module base.
          - orf for reading in the failure case
          - or and ow for reading and writing, respectively, in the success case
          C11 maintains that orf ⊑ or, but this is dropped in C17. *)
-      (* FIXME: C's CAS returns boolean, but Rust's CAS also returns the read value
-         in addition to the boolean *)
+      (* The CAS gives the value it read, in both cases. It succeeded where
+         that value is the one expected. *)
       Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
       to_val e1 = Some $ LitV lit1 → to_val e2 = Some $ v2 →
       lit_neq lit1 lito →
@@ -379,7 +398,7 @@ Module base.
           → ∃ v, memval_val_rel m.(mval) (LitV v) ∧ lit_comparable lit1 v) →
       base_step M 𝓥 (CAS (Lit $ LitLoc l) e1 e2 orf or ow)
                   (Some $ event.Read l (VVal $ LitV lito) orf)
-                  (Lit $ lit_of_bool false)
+                  (Lit lito)
                   []
   | CasSucS (l : loc) e1 lit1 e2 v2 lito orf or ow:
       Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
@@ -390,7 +409,18 @@ Module base.
           → ∃ v, memval_val_rel m.(mval) (LitV v) ∧ lit_comparable lit1 v) →
       base_step M 𝓥 (CAS (Lit $ LitLoc l) e1 e2 orf or ow)
                   (Some $ event.Update l (LitV lito) v2 or ow)
-                  (Lit $ lit_of_bool true)
+                  (Lit lito)
+                  []
+  | RmwS (l : loc) op e2 (z2 zo zn : Z) or ow :
+      Relaxed ⊑ or → Relaxed ⊑ ow →
+      to_val e2 = Some $ LitV $ LitInt z2 →
+      rmw_eval op zo z2 = Some zn →
+      (* all readable values must be integers *)
+      (∀ t m, M !! (l,t) = Some m → 𝓥.(cur) !!w l ⊑ Some t
+          → ∃ z : Z, memval_val_rel m.(mval) (LitV $ LitInt z)) →
+      base_step M 𝓥 (Rmw op (Lit $ LitLoc l) e2 or ow)
+                  (Some $ event.Update l (LitV $ LitInt zo) (LitV $ LitInt zn) or ow)
+                  (Lit $ LitInt zo)
                   []
   | FAcqS :
       base_step M 𝓥 (FenceAcq)
@@ -458,8 +488,8 @@ Module base.
     to_val e1 = None → to_val e2 = None →
     fill_item Ki1 e1 = fill_item Ki2 e2 → Ki1 = Ki2.
   Proof.
-    destruct Ki1 as [| | | |v1 vl1 el1| | | | | | | | | |],
-             Ki2 as [| | | |v2 vl2 el2| | | | | | | | | |];
+    destruct Ki1 as [| | | |v1 vl1 el1| | | | | | | | | | | |],
+             Ki2 as [| | | |v2 vl2 el2| | | | | | | | | | | |];
     intros He1 He2 EQ; try discriminate; simplify_eq/=;
       repeat match goal with
       | H : to_val (of_val _) = None |- _ => by rewrite to_of_val in H
@@ -595,6 +625,9 @@ Module base.
       expr_beq e0 e0' && expr_beq e1 e1' && expr_beq e2 e2'
     | Fork e, Fork e' | Alloc e, Alloc e' => expr_beq e e'
     | Free e1 e2, Free e1' e2' => expr_beq e1 e1' && expr_beq e2 e2'
+    | Rmw op e1 e2 or ow, Rmw op' e1' e2' or' ow' =>
+      bool_decide (op = op') && bool_decide (or = or') && bool_decide (ow = ow') &&
+      expr_beq e1 e1' && expr_beq e2 e2'
     | FenceAcq, FenceAcq | FenceRel, FenceRel | FenceSC, FenceSC => true
     | _, _ => false
     end.
@@ -602,8 +635,8 @@ Module base.
   Lemma expr_beq_correct (e1 e2 : expr) : expr_beq e1 e2 ↔ e1 = e2.
   Proof.
     revert e1 e2; fix FIX 1;
-      intros  [| |? el1| | | | |? el1| | | | | | | | |]
-              [| |? el2| | | | |? el2| | | | | | | | |]; simpl; try done;
+      intros  [| |? el1| | | | |? el1| | | | | | | | | |]
+              [| |? el2| | | | |? el2| | | | | | | | | |]; simpl; try done;
     rewrite ?andb_True ?bool_decide_spec ?FIX;
     try (split; intro; [destruct_and?|split_and?]; congruence).
     - match goal with |- context [?F el1 el2] => assert (F el1 el2 ↔ el1 = el2) end.
@@ -647,6 +680,9 @@ Module base.
        | Alloc e => GenNode 14 [go e]
        | Free e1 e2 => GenNode 15 [go e1; go e2]
        | NdInt => GenNode 16 []
+       | Rmw op e1 e2 or ow =>
+         GenNode 17 [GenLeaf $ inr $ inl $ inr op; go e1; go e2;
+                     GenLeaf $ inr $ inr or; GenLeaf $ inr $ inr ow]
        end)
       (fix go t := match t with
        | GenNode 0 [GenLeaf (inl (inl (inl x)))] => Var x
@@ -669,6 +705,9 @@ Module base.
        | GenNode 14 [e] => Alloc (go e)
        | GenNode 15 [e1; e2] => Free (go e1) (go e2)
        | GenNode 16 [] => NdInt
+       | GenNode 17 [GenLeaf (inr (inl (inr op))); e1; e2;
+                     GenLeaf (inr (inr or)); GenLeaf (inr (inr ow))] =>
+         Rmw op (go e1) (go e2) or ow
        | _ => Lit LitPoison
        end) _).
     fix FIX 1. intros []; f_equal=>//; revert select (list expr); clear -FIX.
@@ -706,7 +745,8 @@ Module base.
     match e with
     | Read NonAtomic _ | Write NonAtomic _ _  => False
     | Read _ e | Alloc e => is_Some (to_val e)
-    | Write _ e1 e2 | Free e1 e2 => is_Some (to_val e1) ∧ is_Some (to_val e2)
+    | Write _ e1 e2 | Free e1 e2 | Rmw _ e1 e2 _ _ =>
+      is_Some (to_val e1) ∧ is_Some (to_val e2)
     | CAS e0 e1 e2 _ _ _ =>
       is_Some (to_val e0) ∧ is_Some (to_val e1) ∧ is_Some (to_val e2)
     | Fork _ | FenceRel | FenceAcq | FenceSC => True
@@ -1025,9 +1065,9 @@ Section Progress.
     (* non-UB for all possible comparisons, i.e. all readable values *)
     (∀ (t: time) (m: baseMessage), σ.(mem) !! (l,t) = Some m → ot !!w l ⊑ Some t
       → ∃ v, memval_val_rel m.(mval) (LitV v) ∧ lit_comparable vr v) →
-    ∃ σ' 𝓥' b,
+    ∃ σ' 𝓥' (v : lit),
       nopro_lang.base_step (mkExpr (CAS (Lit $ LitLoc l) er ew orf or ow) 𝓥) σ []
-                           (mkExpr (Lit b) 𝓥') σ' [].
+                           (mkExpr (Lit v) 𝓥') σ' [].
   Proof.
     move => NAR ot NA INIT NUB.
     destruct (update_read_write_addins_progress 𝓥 σ.(mem) σ.(sc) σ.(na) l
@@ -1039,16 +1079,17 @@ Section Progress.
       case (decide (ot !!w l ⊑ Some t)) as [Ht|?%total_not_strict]; [|done].
       destruct (NUB _ _ Htm Ht) as (?&REL&COMP)=>EQ. rewrite EQ in REL.
       inversion REL. subst. inversion COMP.
-    - exists (mkGB σ.(sc) 𝓝' M'), 𝓥', false.
-      econstructor 2;  [done| |done|by constructor|..].
-      + inversion READ.
+    - assert (∃ v0 : lit, v = LitV v0 ∧ lit_neq vr v0) as (v0 & -> & NEQ0).
+      { inversion READ.
         rename select (mval (mbase _) = VVal v) into EqV.
         destruct select (read_step _ _ _ _ _ _) as [[PLN] IN]. subst.
         destruct (NUB _ _ IN PLN) as [v0 [REL Comp0]].
         inversion REL as [? EqV'|]; subst; [|by inversion Comp0].
-        eapply CasFailS; [eauto..| |done]. rewrite EqV in EqV'.
-        inversion EqV'. subst.
-        inversion Comp0; subst; constructor; clear -NEQ; naive_solver.
+        rewrite EqV in EqV'. inversion EqV'. subst. exists v0. split; [done|].
+        inversion Comp0; subst; constructor; clear -NEQ; naive_solver. }
+      exists (mkGB σ.(sc) 𝓝' M'), 𝓥', v0.
+      econstructor 2;  [done| |done|by constructor|..].
+      + eapply CasFailS; eauto.
       + clear READ DRFP NEQ NUB.
         move => evt2 e2 efs2 ots 𝑚s2 𝓥2 M2 𝓢2 STEP' MSTEP'. inversion STEP'.
         * subst. simplify_eq. constructor. clear - DRFR RLXR.
@@ -1057,7 +1098,7 @@ Section Progress.
           constructor; [done|]. by rewrite (decide_True _ _ RLXR).
         * subst. simplify_eq. clear -DRFR. inversion DRFR; subst.
           by constructor.
-    - exists (mkGB σ.(sc) 𝓝' M'), 𝓥', true. subst l.
+    - exists (mkGB σ.(sc) 𝓝' M'), 𝓥', vr. subst l.
       econstructor 2; [done| |done|by constructor|..].
       + inversion UPDATE.
         destruct select (read_step _ _ _ _ _ _) as [[PLN] IN]. subst.
@@ -1074,6 +1115,68 @@ Section Progress.
           constructor; [done|]. by rewrite (decide_True _ _ RLXR).
         * subst. simplify_eq. clear -DRFR. inversion DRFR; subst.
           by constructor.
+  Qed.
+
+  (* An update in place requires allocated, and that every readable value is
+     an integer. It reads the latest write, and puts its own right after. *)
+  Lemma rmw_base_step l op ew (zw : Z) or ow σ 𝓥
+    (WFM: Wf σ.(mem)) (CLOSED: 𝓥 ∈ σ.(mem))
+    (AINV: alloc_inv σ.(mem))
+    (ALLOC: allocated l σ.(mem)) (NE: σ.(mem) !!c l ≠ ∅)
+    (TVW: to_val ew = Some $ LitV $ LitInt zw)
+    (OP: ∀ z, is_Some (rmw_eval op z zw))
+    (RLXR: Relaxed ⊑ or) (RLXW: Relaxed ⊑ ow) :
+    σ.(na) !!nr l ⊑ 𝓥.(cur) !!nr l →
+    let ot :=  𝓥.(cur) in
+    (σ.(na) !!w l ⊑ ot !!w l) →
+    (∃ t m, σ.(mem) !! (l,t) = Some m) →
+    (∀ (t: time) (m: baseMessage), σ.(mem) !! (l,t) = Some m → ot !!w l ⊑ Some t
+      → ∃ z : Z, memval_val_rel m.(mval) (LitV $ LitInt z)) →
+    ∃ σ' 𝓥' (z : Z),
+      nopro_lang.base_step (mkExpr (Rmw op (Lit $ LitLoc l) ew or ow) 𝓥) σ []
+                           (mkExpr (Lit $ LitInt z) 𝓥') σ' [].
+  Proof.
+    move => NAR ot NA INIT NUB.
+    have DRFR : drf_pre_read l σ.(na) 𝓥 σ.(mem) or.
+    { constructor; [done|by rewrite (decide_True _ _ RLXR)]. }
+    have DRFW : drf_pre_write l σ.(na) 𝓥 σ.(mem) ow.
+    { constructor; [done..|by rewrite (decide_True _ _ RLXW)]. }
+    destruct (read_step_progress l or σ.(mem) 𝓥 σ.(na) CLOSED WFM AINV ALLOC NE NA)
+      as [_ [𝑚 [tr [𝓝2 [EQL [WFm [MAx [RS [DRFPS _]]]]]]]]];
+      [move => ?; by subst or|].
+    have IN: 𝑚 ∈ σ.(mem) by inversion RS as [READ]; inversion READ.
+    have PLN: ot !!w l ⊑ Some 𝑚.(mto).
+    { destruct RS as [[PLN] _]. by rewrite -EQL. }
+    destruct (NUB 𝑚.(mto) 𝑚.(mbase)) as [zo REL]; [by rewrite -EQL|done|].
+    have Eqvm: 𝑚.(mbase).(mval) = VVal (LitV (LitInt zo)) by inversion REL.
+    destruct (OP zo) as [zn Eqzn].
+    have LE':= read_step_tview_sqsubseteq _ _ _ _ _ _ RS.
+    have ?: 𝓝2 = add_aread_id σ.(na) l tr. {
+      clear - DRFPS RLXR. inversion DRFPS as [? POST]. subst.
+      rewrite decide_True in POST; [apply POST|done]. } subst 𝓝2.
+    subst l.
+    destruct (write_step_addins_progress 𝑚.(mloc) ow (LitV (LitInt zn)) 𝑚.(mto)
+                 𝑚.(mbase) (default ∅ 𝑚.(mbase).(mrel)) σ.(mem)
+                 (read_new_tview or 𝑚.(mloc) 𝑚.(mto) tr
+                    (default ∅ 𝑚.(mbase).(mrel)) 𝓥)
+                 (add_aread_id σ.(na) 𝑚.(mloc) tr))
+      as [DRFWP [𝓥3 [M2 [WRITE [_ DRFPW]]]]]; auto.
+    - by apply (read_step_closed_tview _ _ _ _ _ _ RS).
+    - have ?:= mem_wf_closed _ WFM _ _ _ IN.
+      by destruct 𝑚.(mbase).(mrel).
+    - rewrite add_aread_id_eqnr NAR. by apply view_sqsubseteq, LE'.
+    - rewrite add_aread_id_eqw NA. by apply view_sqsubseteq, LE'.
+    - move => ?. by subst.
+    - eexists (mkGB σ.(sc) _ M2), 𝓥3, zo.
+      econstructor 2; [done| |..].
+      + eapply RmwS; eauto.
+      + eapply (PStepU _ _ _ 𝑚 (mkMsg _ (𝑚.(mto) + 1) (mkBMes _ _))); eauto.
+      + eapply (DRFPostU _ (mkMsg 𝑚.(mloc) (𝑚.(mto) + 1) (mkBMes _ _))).
+        inversion DRFPW. subst. constructor. split; [done|].
+        clear - DRFPS RLXR. inversion DRFPS as [? POST]. subst.
+        rewrite decide_True in POST; [apply POST|done].
+      + move => evt2 e2 efs2 ots 𝑚s2 𝓥2 M2' 𝓢2 STEP' MSTEP'. inversion STEP'.
+        subst. simplify_eq. by constructor.
   Qed.
 
   Lemma acq_fence_base_step σ 𝓥 :

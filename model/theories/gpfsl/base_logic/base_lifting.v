@@ -647,7 +647,7 @@ Lemma iwp_cas l vr vw orf or ow C q
       hist l 1 C' -∗ atread l q (rsa ∪ {[tr]}) -∗ naread l 1 rsn -∗
       (if b then atwrite l 1 (ws ∪ {[t]}) else atwrite l 1 ws) -∗
       ⌜good_hist C'⌝ ={E}[E']▷=∗
-      Φ (mkVal #b 𝓥')))
+      Φ (mkVal #v' 𝓥')))
   -∗ WP CAS #l #vr vw orf or ow at 𝓥 @ E {{ Φ }}.
 Proof.
   iIntros ">seen >hist ar na aw HΦ".
@@ -761,6 +761,135 @@ Proof.
         match goal with | H : context[cell_deallocated _] |- _ => clear -H end.
         iDestruct (hist_ctx_hist_cut with "Hσ Hl") as %(?&_&?&_&_&_&NDA&NEM&_).
         exfalso. intuition.
+Qed.
+
+(** An update in place. It is the case of the CAS that succeeds, with no
+    value expected: it reads a write, puts its own right after it, and gives
+    the value it read. *)
+Lemma rmw_base_reducible σ l q C rs op (zw : Z) or ow 𝓥
+  (OR: Relaxed ⊑ or) (OW: Relaxed ⊑ ow)
+  (ALLOC: alloc_local l C 𝓥.(cur))
+  (NA: na_local l rs 𝓥.(cur))
+  (OP: ∀ z, is_Some (rmw_eval op z zw))
+  (INT: ∀ t m v, C !! t = Some m → 𝓥.(cur) !!w l ⊑ Some t →
+                memval_val_rel m.(mval) v → ∃ z : Z, v = #z) :
+  seen 𝓥 -∗ hist_ctx σ -∗ hist l q C -∗ naread l 1 rs
+  -∗ ⌜base_reducible (Rmw op #l #zw or ow at 𝓥)%E σ⌝.
+Proof.
+  iIntros "seen Hσ hist na".
+  iDestruct (hist_ctx_hist_allocated with "Hσ hist") as %MALLOC.
+  iDestruct (hist_ctx_hist_cut with "Hσ hist") as %(?&LE&ta&Eqta&EqC&?&?&?&?).
+  iDestruct (hist_ctx_seen_wf with "Hσ seen") as %(WF & HC).
+  iDestruct (hist_ctx_hist_good with "Hσ hist") as %GOOD.
+  iDestruct (hist_ctx_naread_eq with "Hσ na") as %Eqna.
+  destruct (rmw_base_step l op #zw zw or ow σ 𝓥 (global_wf_mem _ WF) HC)
+    as [σ2 [𝓥2 [z STEP]]]; [apply WF|exact MALLOC|done|done|done|done|done|..].
+  - by rewrite Eqna.
+  - specialize (LE l). apply view_sqsubseteq in LE as [LE1 LE2].
+    rewrite LE1 Eqta. subst C. by eapply alloc_local_cut.
+  - subst C. destruct ALLOC as (t & m & [? _]%cell_cut_lookup_Some & _).
+    eexists _, _. by rewrite memory_lookup_cell.
+  - move => t m Eqm LEt.
+    destruct ALLOC as [ti [mi [Eqi [Eqvi SLi]]]].
+    have LEta: ta ⊑ t.
+    { change (Some ta ⊑ Some t). etrans; [|apply LEt]. etrans; [|apply SLi].
+      subst C. by apply cell_cut_lookup_Some in Eqi as [_ ?]. }
+    have CE: C !! t = Some m.
+    { rewrite EqC. apply cell_cut_lookup_Some.
+      split; [by rewrite -memory_lookup_cell|done]. }
+    destruct m.(mval) as [| |v] eqn:Eqv.
+    + by destruct (INT t m #☠ CE LEt) as [z' ?]; [by rewrite Eqv; constructor|].
+    + exfalso. apply (good_alloc _ GOOD).
+      have EqM: cell_max C = Some (t, m) by apply GOOD.
+      by rewrite /cell_deallocated EqM.
+    + destruct (INT t m v CE LEt) as [z' ->]; [by rewrite Eqv; constructor|].
+      exists z'. constructor.
+  - iPureIntro. econstructor. do 3 eexists. exact STEP.
+Qed.
+
+Lemma iwp_rmw l op (zw : Z) or ow C q
+  rsa rsn ws Va Vw E E' 𝓥 Φ
+  (OR: Relaxed ⊑ or) (OW: Relaxed ⊑ ow)
+  (ALL: alloc_local l C 𝓥.(cur))
+  (ATR: atr_local l rsa Va)
+  (ATW: atw_local l ws Vw)
+  (NA: na_local l rsn 𝓥.(cur))
+  (OP: ∀ z, is_Some (rmw_eval op z zw))
+  (INT: ∀ t m v, C !! t = Some m → 𝓥.(cur) !!w l ⊑ Some t →
+                memval_val_rel m.(mval) v → ∃ z : Z, v = #z)
+  (SUB: ↑histN ⊆ E) :
+  ▷ seen 𝓥 -∗ ▷ hist l 1 C -∗ atread l q rsa -∗ naread l 1 rsn -∗ atwrite l 1 ws -∗
+  (∀ tr (zo zn : Z) 𝓥' C' t',
+    let t := (t'+1)%positive in
+    ⌜good_hist C ∧ rmw_eval op zo zw = Some zn
+        ∧ ∃ m' 𝓥x, C !! t' = Some m' ∧ m'.(mval) = VVal #zo
+        ∧ 𝓥 ⊑ 𝓥x ∧ 𝓥x ⊑ 𝓥'
+        ∧ atr_local l (rsa ∪ {[tr]}) (Va ⊔ 𝓥'.(cur))
+        ∧ read_helper 𝓥 or l t' tr (default ∅ m'.(mrel)) 𝓥x
+        ∧ ∃ (m: baseMessage), C' = <[t:= m]> C
+        ∧ C !! t = None ∧ m.(mval) = VVal #zn
+        ∧ m'.(mrel) ⊏ m.(mrel)
+        ∧ 𝓥.(cur) !!w l ⊏ Some t ∧ Some t ⊑ 𝓥'.(cur) !!w l
+        ∧ default ∅ m'.(mrel) !!w l ⊏ Some t
+        ∧ (¬ 𝓥'.(cur) ⊑ default ∅ m'.(mrel))
+        ∧ cell_addins t m C C'
+        ∧ (if decide (Relaxed = or) then m.(mrel) ⊑ Some 𝓥'.(acq) else True)
+        ∧ (if decide (AcqRel = or) then m.(mrel) ⊑ Some 𝓥'.(cur) else True)
+        ∧ atw_local l (ws ∪ {[t]}) (Vw ⊔ 𝓥'.(cur))
+        ∧ write_helper 𝓥x ow l t (default ∅ m'.(mrel)) m.(mrel) 𝓥'⌝ -∗
+      seen 𝓥' -∗
+      hist l 1 C' -∗ atread l q (rsa ∪ {[tr]}) -∗ naread l 1 rsn -∗
+      atwrite l 1 (ws ∪ {[t]}) -∗
+      ⌜good_hist C'⌝ ={E}[E']▷=∗
+      Φ (mkVal #zo 𝓥'))
+  -∗ WP Rmw op #l #zw or ow at 𝓥 @ E {{ Φ }}.
+Proof.
+  iIntros ">seen >hist ar na aw HΦ".
+  iApply wp_lift_atomic_base_step_no_fork_fupd; first auto.
+  iIntros (σ1 ? κ κs ?) "[Hσ Htime]".
+  (* accessing hist_ctx *)
+  iMod (hist_interp_open _ _ SUB with "Hσ") as "[Hσ HClose]".
+  iDestruct (hist_ctx_seen_wf with "Hσ seen") as %(WF & HC).
+  iDestruct (rmw_base_reducible _ _ _ _ _ op zw or ow
+                with "seen Hσ hist na") as %?; [done..|].
+  iDestruct (hist_ctx_cas with "Hσ hist") as "#VSC".
+  iMod ("HClose" with "Hσ") as "Hσ".
+  (* done accessing hist_ctx *)
+  iModIntro. iSplit; [done|]. iIntros (v2 σ2 efs Hstep) "_"; inv_base_step.
+  rename select (drf_post _ _ _ _ _) into DRFPost.
+  rename select (option positive) into ot.
+  rename select (list message) into 𝑚s.
+  lazymatch goal with [ X : context[drf_pre _ _ _ _] |- _] => rename X into DRFPre end.
+
+  assert (∃ tr 𝑚, ot = Some tr ∧ 𝑚s = [𝑚]) as [tr [𝑚 [? ?]]].
+  { inversion_clear DRFPost. by do 2 eexists. } subst ot 𝑚s.
+  iDestruct ("VSC" $! (mkGB _ _ _) with "[%] ar aw") as (C') "[FACTS VS] {VSC}".
+  { split; [done|]. split; last split; last split;
+      [..|done|done|split]; [..|by inversion DRFPost|done].
+    eapply (DRFPre _ _ []); eauto. }
+  iDestruct "FACTS" as
+    %(GH&t'&m'&𝓥x&Eqm&?&?&Extx&RH&m&?&EQT&?&?&?&?&?&?&?&?&RLX&ACQ&WH).
+
+  lazymatch goal with [ X : context[𝓥x ⊑ ?V] |- _] => rename V into 𝓥' end.
+
+  have ?: atw_local l (ws ∪ {[𝑚.(mto)]}) (Vw ⊔ 𝓥'.(cur)).
+  { by eapply write_helper_atw_local; eauto. }
+  iSpecialize ("HΦ" with "[%]").
+  { split; [done|]. split; [done|]. do 2 eexists. do 4 (split; [done|]). split.
+    - have ATL:= read_helper_atr_local _ _ _ _ _ _ _ _ _ RH ATR.
+      rewrite decide_True in ATL; [|done].
+      eapply atr_local_mono; [done|..|apply ATL]. by rewrite Extx.
+    - split; [done|]. rewrite -EQT. by eexists. }
+  (* accessing hist_ctx *)
+  iMod (hist_interp_open _ _ SUB with "Hσ") as "[Hσ HClose]".
+  iMod ("VS" with "Hσ hist") as "(Hσ' & hist' & at' & aw' & seen')".
+  iDestruct (hist_ctx_hist_good with "Hσ' hist'") as %WFC'.
+  iMod ("HClose" with "Hσ'") as "Hσ".
+  iMod (time_interp_step with "Htime") as "Htime".
+  iFrame "Hσ Htime". rewrite EQT.
+  (* done accessing hist_ctx *)
+  iMod ("HΦ" with "seen' hist' at' na aw' [%//]") as "HΦ".
+  iIntros "!> !>". by iMod "HΦ" as "$".
 Qed.
 
 Lemma iwp_acq_fence E 𝓥 (SUB: ↑histN ⊆ E) :

@@ -429,19 +429,20 @@ Section cell.
   Qed.
 
   (** [compare_exchange], at any three orders, from a value that is
-      [Open]. Where it succeeds it read the last write: the value of the
-      cell was the one expected, and its write is the last write, right
-      after it. The view of that write is above the view of the write it
-      read, at any order. *)
+      [Open]. It gives the value it found, and it succeeded where that is
+      the value expected. Where it succeeds it read the last write: the
+      value of the cell was the one expected, and its write is the last
+      write, right after it. The view of that write is above the view of
+      the write it read, at any order. *)
   Lemma cell_cas l γ rule z t V q orf or ow e d tid V0 Vrel E :
     Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow → ↑histN ⊆ E →
     rule e = Open →
     {{{ acell l γ rule z t V ∗ aseen l γ q ∗ ⊒V0 ∗
         (if decide (AcqRel ⊑ ow) then True else △{tid} (⊒Vrel)) }}}
       CAS #l #e #d orf or ow @ tid; E
-    {{{ (b : bool) V'', RET #b;
+    {{{ (z' : Z) V'', RET #z';
         ⊒V'' ∗ @{V''} aseen l γ q ∗ ⌜V0 ⊑ V''⌝ ∗
-        if b then
+        if decide (z' = e) then
           ∃ Vw, ⌜e = z⌝ ∗ acell l γ rule d (t + 1)%positive Vw ∗ ⌜V ⊑ Vw⌝ ∗
             wrote l γ (t + 1)%positive d Vw ∗
             @{V''} (if decide (rule d = Held)
@@ -449,8 +450,7 @@ Section cell.
             ⌜if decide (AcqRel ⊑ ow) then V'' ⊑ Vw else Vrel ⊑ Vw⌝ ∗
             (if decide (AcqRel ⊑ or) then ⌜Vw ⊑ V''⌝ else ▽{tid} (⊒Vw))
         else
-          ∃ (z' : Z) t' V', ⌜z' ≠ e⌝ ∗ acell l γ rule z t V ∗
-            wrote l γ t' z' V' ∗
+          ∃ t' V', acell l γ rule z t V ∗ wrote l γ t' z' V' ∗
             (if decide (AcqRel ⊑ orf) then ⌜V' ⊑ V''⌝ else ▽{tid} (⊒V')) }}}.
   Proof.
     iIntros (???? He Φ) "((%ζ & %Vb & %Vs & Hat & %Hl & %HVb & Ha & Ht & Hb & Hf) &
@@ -469,10 +469,10 @@ Section cell.
       assert (ζ !! t' = Some (#v', Vr)) as Hζt' by by eapply lookup_weaken.
       destruct Hl as [Hlt Hall].
       destruct (Hall _ _ _ Hζt') as (_ & z' & [= ->] & _).
-      iModIntro. iApply ("Post" $! false V''). iFrame "HV'' Hs".
-      iSplit; [done|].
-      iExists z', t', Vr. iFrame "Hacq". iSplit.
-      { iPureIntro. intros ->. inversion Hneq. done. }
+      assert (z' ≠ e) as Hne. { intros ->. by inversion Hneq. }
+      iModIntro. iApply ("Post" $! z' V''). iFrame "HV'' Hs".
+      iSplit; [done|]. destruct (decide (_ = _ :> Z)) as [?|_]; [done|].
+      iExists t', Vr. iFrame "Hacq".
       iSplitL.
       { iExists ζ, _, _. iFrame "Hat Ha Ht Hb Hf". iPureIntro.
         split; [done|]. by apply view_join_mono. }
@@ -510,8 +510,8 @@ Section cell.
             * split; [left|done]. exists x.
               rewrite lookup_insert_ne; [done|]. intros Heq. congruence.
             * split; [by right|done]. }
-      iModIntro. iApply ("Post" $! true V''). iFrame "HV'' Hs".
-      iSplit; [done|].
+      iModIntro. iApply ("Post" $! _ V''). iFrame "HV'' Hs".
+      iSplit; [done|]. destruct (decide (_ = _ :> Z)) as [_|?]; [|done].
       iExists Vw. iSplit; [done|].
       iAssert (wrote l γ (t + 1)%positive d Vw) as "$"; [by iExists V''|].
       iFrame "Hacq".
@@ -531,6 +531,84 @@ Section cell.
           assert (turn_part (rule d) = 1%Qp) as ->; [by destruct (rule d)|].
           iFrame "Hat Ha Ht Hb Hf". iPureIntro. split; [done|]. by apply view_join_mono.
         * iSplit; [done|]. iSplit; [by rewrite view_at_pure|done].
+  Qed.
+
+  (** [fetch_add] and [fetch_sub], at any two orders: one instruction, which
+      reads a write, puts the sum or the difference right after it, and
+      gives the value it read. The rule has no [Held] value, so a write
+      that is not the last has a write right after it: the instruction
+      read the last write. Its value is [Open]. So it gives the value of
+      the cell, and its write is the last. *)
+  Lemma cell_rmw l γ rule z t V q op or ow (k : Z) tid V0 Vrel E :
+    Relaxed ⊑ or → Relaxed ⊑ ow → ↑histN ⊆ E →
+    (∀ x, is_Some (rmw_eval op x k)) →
+    (∀ x, rule x ≠ Held) → rule z = Open →
+    {{{ acell l γ rule z t V ∗ aseen l γ q ∗ ⊒V0 ∗
+        (if decide (AcqRel ⊑ ow) then True else △{tid} (⊒Vrel)) }}}
+      Rmw op #l #k or ow @ tid; E
+    {{{ (zn : Z) Vw V'', RET #z;
+        ⌜rmw_eval op z k = Some zn⌝ ∗
+        ⊒V'' ∗ @{V''} aseen l γ q ∗ ⌜V0 ⊑ V''⌝ ∗
+        acell l γ rule zn (t + 1)%positive Vw ∗ ⌜V ⊑ Vw⌝ ∗
+        wrote l γ (t + 1)%positive zn Vw ∗
+        ⌜if decide (AcqRel ⊑ ow) then V'' ⊑ Vw else Vrel ⊑ Vw⌝ ∗
+        (if decide (AcqRel ⊑ or) then ⌜Vw ⊑ V''⌝ else ▽{tid} (⊒Vw)) }}}.
+  Proof.
+    iIntros (??? Hop Hrule Hz Φ)
+      "((%ζ & %Vb & %Vs & Hat & %Hl & %HVb & Ha & Ht & Hb & Hf) &
+      (%Vq & %ζq & #HVq & Hs & #Hsn) & #HV0 & Hrel) Post".
+    iAssert (⊒(V0 ⊔ Vq))%I as "#HV"; [by iApply monPred_in_view_op; iFrame "#"|].
+    iApply wp_fupd.
+    iApply (AtomicSeen_CON_RMW _ _ _ _ op k or ow tid Vrel
+              with "[$Hsn $Hat $HV $Hrel]"); [done..| |].
+    { intros t1 v1 _ Hv1. exact (last_ints _ _ _ _ _ Hl _ _ Hv1). }
+    iIntros "!>" (t' zo zn Vr Vw V'' ζ'' ζn)
+      "(%F & #HV'' & #Hsn'' & Hat & _ & Hacq)".
+    destruct F as ([Hζq Hζ''] & Ht' & _ & [HV0' HVq']%view_join_le & Hzn &
+      Hfresh & -> & Htn & HVr & _ & _ & _ & Ho).
+    iMod (aseen_step _ _ _ _ _ V'' with "Ha Hs Hsn''") as "[Ha Hs]"; [done|].
+    assert (ζ !! t' = Some (#zo, Vr)) as Hζt'.
+    { eapply lookup_weaken in Ht'; [|exact Hζ''].
+      rewrite lookup_insert_ne in Ht'; [done|lia]. }
+    destruct Hl as [Hlt Hall].
+    destruct (Hall _ _ _ Hζt') as (_ & z1 & [= <-] & Hrest).
+    assert (t' = t) as ->.
+    { destruct (decide (t' = t)) as [|Hne]; [done|].
+      destruct (Hrest Hne) as [[[x Hx]|Hr] Hfin]; [congruence|].
+      destruct (rule zo) eqn:Hzo; [done|by destruct (Hrule zo)|done]. }
+    rewrite Hlt in Hζt'. simplify_eq.
+    assert (rule zn ≠ Held) as Hzn' by apply Hrule.
+    rewrite Hz /turn_part.
+    iMod (ghost_var_update (t + 1)%positive with "Ht") as "Ht".
+    iAssert (@{V''} l sn⊒{cell_hist γ} {[(t + 1)%positive := (#zn, Vw)]})%I
+      as "#Hw".
+    { iApply (view_at_mono with "Hsn''"); [done|].
+      by apply AtomicSeen_mono_lookup_singleton. }
+    assert (last_write rule (<[(t + 1)%positive := (#zn, Vw)]> ζ)
+              (t + 1)%positive zn Vw) as Hl'.
+    { split; [by rewrite lookup_insert_eq|].
+      intros t1 v1 V1' [[<- [= <- <-]]|[Hne Hlk]]%lookup_insert_Some.
+      - split; [done|]. by exists zn.
+      - destruct (Hall _ _ _ Hlk) as (Hle & z1 & -> & Hrest').
+        split; [lia|]. exists z1. split; [done|]. intros _.
+        destruct (decide (t1 = t)) as [->|Hne'].
+        + rewrite Hlt in Hlk. simplify_eq. split; [|by rewrite Hz].
+          left. rewrite lookup_insert_eq. by eexists.
+        + destruct (Hrest' Hne') as [[[x Hx]|Hr] Hf'].
+          * split; [left|done]. exists x.
+            rewrite lookup_insert_ne; [done|]. intros Heq. congruence.
+          * split; [by right|done]. }
+    iModIntro. iApply ("Post" $! zn Vw V''). iFrame "HV'' Hs".
+    iSplit; [done|]. iSplit; [done|].
+    iAssert (wrote l γ (t + 1)%positive zn Vw) as "$"; [by iExists V''|].
+    iFrame "Hacq".
+    assert (if decide (AcqRel ⊑ ow) then V'' ⊑ Vw else Vrel ⊑ Vw) as Ho'.
+    { destruct (decide (AcqRel ⊑ ow)); [|done].
+      destruct (decide (AcqRel ⊑ or)); [by subst|done]. }
+    iSplitL; [|by iSplit].
+    iExists _, _, _.
+    assert (turn_part (rule zn) = 1%Qp) as ->; [by destruct (rule zn)|].
+    iFrame "Hat Ha Ht Hb Hf". iPureIntro. split; [done|]. by apply view_join_mono.
   Qed.
 End cell.
 

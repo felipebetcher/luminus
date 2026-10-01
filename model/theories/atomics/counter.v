@@ -17,7 +17,7 @@ From iris.prelude Require Import options.
 #[local] Open Scope nat_scope.
 
 Definition bump : val :=
-  λ: ["c"], fetch_add Relaxed Relaxed ["c"; #1].
+  λ: ["c"], fetch_add Relaxed Relaxed "c" #1.
 
 Definition peek : val :=
   λ: ["c"], !ʳˡˣ"c".
