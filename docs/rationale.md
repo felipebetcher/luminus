@@ -545,35 +545,43 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 ### 4.1 Private constructors
 
-**A private constructor is what keeps a resource one.** `Fd = 1 type { Fd(raw: u64) }` with a public constructor is made from any `u64`.
+**A private constructor is what keeps a resource one.** `Fd = 1 type { Fd(raw: u64) }` with a public constructor is made from any `u64`. A `tracked type` with a public constructor is a token that anyone makes.
 
-**A `*` mark on a type with a `1` field is an error at the declaration.** So a resource field cannot be made copyable by mistake. At a construction site the error is far from its cause.
+**A `*` mark on a type with a field used once is an error at the declaration.** So a resource field cannot be made copyable by mistake. At a construction site the error is far from its cause.
 
-### 4.2 Tokens and capabilities
+### 4.2 The tokens of the library
 
-**`Host` is the root capability, lent and never threaded.** It marks what touches the world: a signature that takes no capability is one the checker may evaluate. Rejected: a token threaded from line to line, when the block gives the order, classes close the hole it closed, a resource from nothing, and no mark is inferred for it to guard.
+**`Host` is a token, taken and given back.** One rule for every token: a parameter is taken, and the result gives it back (2.5). An effect takes the `Host` that the effect before it gave, so the order of effects is in the types. It marks what touches the world: a declared function that takes no token is a function of its arguments (1.3).
 
-**The name `Host`.** It is the word of WebAssembly and bare metal for what gives a program memory, I/O, time and the way out. Rejected: `World`, Clean's and GHC's `State# RealWorld`, which reads as a game, and "a heap opened from the world" explains nothing; `Io`, after Zig, one branch, so that `open_heap(io)` is memory from I/O, or memory is a second root in a `main` that grows with every capability; `Os`, false on a target with no system; `Env`, the environment variables; `System` and `Process`, which read worse in a call.
+**The name `Host`.** It is the word of WebAssembly and bare metal for what gives a program memory, I/O, time and the way out. Rejected: `World`, Clean's and GHC's `State# RealWorld`, which reads as a game, and "a heap opened from the world" explains nothing; `Io`, after Zig, one branch, so that `open_heap(io)` is memory from I/O, or memory is a second root in a `main` that grows with every right it is given; `Os`, false on a target with no system; `Env`, the environment variables; `System` and `Process`, which read worse in a call.
 
-**One root, and branches.** Memory comes from the environment as I/O does: `mmap`, or a region on bare metal. A branch says less than "I do anything": `vec.lus` takes an allocator's state and never the root, so a data structure is pure to all reasoning but that about memory. Whether a signature names a console or a clock is the same choice, made per capability. Zig's one `Io` and Austral's `FileSystem` and `Network` from a root are both this shape.
+**One root, and branches.** Memory comes from the environment as I/O does: `mmap`, or a region on bare metal. A branch says less than "I do anything": `vec.lus` takes an allocator's state and never the `Host`, so a data structure is pure to all reasoning but that about memory. Whether a signature names a console or a clock is the same choice, made per token. Zig's one `Io` and Austral's `FileSystem` and `Network` from a root are both this shape.
 
-**`Heap` is the state of the `malloc` allocator.** A data-structure library depends on it and not on effects. Another allocator's state opens from what it is built on.
+**`Heap` is the state of the `malloc` allocator.** A data-structure library depends on it and not on effects. Another allocator's state comes from what it is built on.
 
-**Nothing drops an owned value, so nothing leaks.** The two ways around are visible in the source: an `unbounded` loop, and `abort`.
+**The right to free is a token apart from the access, and it has a part.** An access says what a cell holds, and an `Alloc` who gave it: the cell of a local and a cell of static memory have the first and not the second. An `Alloc` has a part, as an access has, so a value that holds one is cut below 1 (2.10), and only the whole one frees.
 
-**An array is freed by `free_array`, and `resize` gives the block back when it cannot.** `Eq(ptr.deref, .Uninit)` does not type on an array, and the backend lowers both to `free`. When `realloc` fails the block stays where it was, and the caller decides. Rejected: one `free` for both; a bare `Ptr` on failure, which loses what the block holds.
+**Nothing drops a value used once, so nothing leaks without a word.** A leak on purpose is `memory.leak`, by name. The other ways around are visible in the source: an `unbounded` loop, and `abort`.
 
-**The allocator's identity is in the type of a `Ptr`.** "Freed with the wrong allocator" is a type error, across the FFI too. Rust's `Box<T, A>` checks it; Zig, which passes the allocator at runtime, does not. The cost is an erased index on every structure that holds a `Ptr`, and the default `heap` keeps `Ptr(T)` short.
+**`resize_array` gives the access and the `Alloc` back when it cannot.** When `realloc` fails the block stays where it was, and the caller decides. Rejected: an address alone on failure, which loses what the block holds.
 
-**C's memory is identities, not allocators.** An `alloc` for `libc` would always say `.None`. Rejected: `libc` and `files` as instances of `Allocator`.
+**The allocator's identity is in the `Alloc`.** "Freed with the wrong allocator" is a request that nothing answers, across the FFI too. Rust's `Box<T, A>` checks it; Zig, which passes the allocator at runtime, does not. The cost is an erased index on the `Alloc`, and the default `heap` keeps `Alloc(at)` short.
 
-**`alloca` is one extern, and `stack` is not an allocator.** A local `Array(T, n)` needs `n` known, because the frame does; `alloca` is C99's variable-length array, the one cell that dies without a call. Rust has no stable `alloca` and Linux removed every VLA, for stack overflow without warning; no stack bound is promised here outside recursion. It never leaves its frame, and the frame never grows in a loop. Rejected: `Stack` as an `Allocator`, which would lie about `free` and `.None`.
+**C's memory is an identity, not an allocator.** An `alloc` for `libc` would always say `.None`. Rejected: `libc` as an instance of `Allocator`.
 
-**`puts` has no result.** There is no `i32` yet.
+**`alloca` is a local with an address whose length runs.** A local `Array(T, n)` needs `n` known, because the frame does; `alloca` is C99's variable-length array. Its cell ends with its block, as the cell of a local does, so it has an access and no `Alloc`. Rust has no stable `alloca` and Linux removed every VLA, for stack overflow without warning; no stack bound is promised here outside recursion. The frame never grows in a loop. Rejected: the stack as an `Allocator`, which would lie about `free` and `.None`.
 
-**A thread gets a `Host` of its own.** Its body runs after the call returned, and the result of `spawn` does not cite the parent's reader, so the body cannot hold it. What a thread may do is what `main` may. Between two `Host`s there is no order until a `join`, a mutex or a channel gives one; Iris's `spawn` and `join` are this. Rejected: a smaller type for what a thread may do, a list of what it may not, which nobody has.
+**The access to a cell of static memory and the `Device` of a declared value are in scope in `main`.** No declared or top-level value is used once (2.2), so a token of the program starts where the program does. A `Device` has the design of a cell of static memory: the name is an address, a value, and the right to use it is a token.
 
-**A runtime is a trait, and a task is a state and a step.** Who runs tasks is a library choice (Zig's `Io`, Rust's executors, Embassy): OS threads, an event loop over io_uring, an interrupt loop on a microcontroller. An event loop cannot run a function, which does not suspend, so the shape every runtime runs is a state and a `step`: Rust's `poll` written by hand, the sans-I/O protocol, the protothread. The frame is a type the writer wrote, and it never moves, so nothing like `Pin` exists. A handle and an operation in flight are `1`, consumed by `join` or `cancel`, so "must await" is no convention, and nothing is cancelled by a drop, the source of Rust's cancel-safety bugs. No safety depends on a destructor, and nothing allocates in the machinery, as `Waker`, `swift_task_alloc`, Kotlin's continuation and OCaml's fibers do. What is given up is `await` inside a function. Rejected: `async`/`await` (Rust, Kotlin, Swift), with a hidden frame, `Pin` and cancellation by drop; stackful coroutines and green threads (Go, OCaml 5, Zig's evented backend), with a runtime, moving stacks and a stack switch per foreign call; an identity index on `Runtime`, when the instance is a key.
+**A `Device` is a token.** A volatile read is no function of its arguments, so it takes a token (1.3). A value read has no fact, since the hardware changes the cell.
+
+**`main` may leave the accesses of static cells and the `Device`s.** Nothing ends static memory or a register, so nothing takes their tokens back.
+
+**A thread gets a `Host` of its own.** Its function runs after the call returned. What a thread may do is what `main` may. Between two `Host`s there is no order until a `join`, a mutex or a channel gives one; Iris's `spawn` and `join` are this. Rejected: a smaller type for what a thread may do, a list of what it may not, which nobody has.
+
+**The result type of `spawn` is a family over the state.** Otherwise an access that comes back does not speak of the address that went in.
+
+**A `Thread(R)` is joined: there is no detached thread.** The state goes into the thread by move, tokens included, and the `join` is where what it held comes back.
 
 ### 4.3 Copyable data
 
@@ -581,65 +589,89 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 ### 4.4 Returning a token with a result
 
-**A lent state gives nothing back, so a result is only what is new.** Rejected: the token threaded through every result, a tuple that repeats the arguments.
+**A token that comes back is a field of the result.** One rule for every value (2.5). It costs nothing at the call: with a token found, the call writes nothing, and what comes back is in scope with no name (2.7).
 
-**A fact rides next to its value in a tuple with a `0` field.** It erases to the value, and the caller reads the equation where it reads the value. An owned state that changes is returned there too: a `pop` returns the rest of the stack.
+**A fact rides next to its value in a tuple with a `0` field.** It erases to the value, and the caller reads the equation where it reads the value. A resource that changes is returned there too: a `pop` returns the rest of the stack.
 
 ### 4.5 Lambdas
 
-**A lambda captures erased variables only, and what it needs at runtime is explicit state.** So a function value is a code address, always. A runtime capture is a struct that nothing in the text names, with a type of its own that monomorphization copies a callee for, and a rule against building one at every turn of a recursion. State goes in as a record and a function that takes it, as a `fold` would take it, and the call says where it goes. A lambda captures no lend, for the same reason. Rejected: runtime captures, and `1 function` for a lambda that owns one; `1` as the default class of a function type.
+**A lambda captures erased variables only, and what it needs of the program is explicit state.** So a function value is a code address, always. A capture of a value in the program is a struct that nothing in the text names, with a type of its own that monomorphization copies a callee for, and a rule against building one at every turn of a recursion. State goes in as a record and a function that takes it, as a `fold` would take it, and the call says where it goes. A lambda captures no token, for the same reason. Rejected: captures of the program, and `1 function` for a lambda that holds one; `1` as the default class of a function type.
+
+**A call through a function value that is not known is no term.** Nothing says whether the function behind it is an action (1.3). Rejected: every call through a code address opaque; the rule is exact instead, so a function that is given a known function still reduces in a type.
 
 **No function that runs a lambda "maybe".** In Rust, `cached.unwrap_or_else(move || convert(buffer))` drops the closure on the `Some` path and a destructor frees `buffer`: a conditional call written nowhere. Here the choice is a `match` at the use site.
 
-### 4.6 Lends
+### 4.6 Tokens
 
-**Two words, `ref` to read and `mut` to write, at the call and on the type.** A C function that writes through a pointer, `void fill(size_t, uint64_t *, uint64_t)`, needs a true declaration: `(buf: Ptr) -> Ptr` claims a result C does not give, and `(buf: Ptr)` consumes the caller's buffer. It is a cell of the caller's, written by the callee and kept by the caller. Then the call says which lend it makes, or `f(x)` may or may not change `x`, the C++ reference problem; Rust writes `&mut x`, C# `ref x`, Hylo `&x`. A writer passed bare hides nothing: its declared type says it. Rejected: one `&` to read with consume-and-return as the only write, which has no `extern` form; `&` on the name of a binder, `&heap: Heap`, which leaves a stored reader with no type; a write through an erased existential, a change nobody declared; `&mut` as a type; `A -> B` and `&A -> B` as an in-out type, with nothing at the call.
+**A token is found by its type, and an access by its address.** The address is already written at the call (2.3). CN started with tokens found by the syntax of the path, found it brittle, and moved to a lookup by address with no backtracking. VeriFast needs a predicate to be precise before it merges fractions: so the address is the input, and the content and the part are outputs. The search only proposes, as the search of 3.1 does, and what it proposes is counted as any use is (0).
 
-**`ref` and `mut` are forms of the language, and so are their types; `Ptr` is a former of the library.** They need the place of `x`, and a function receives a value: `&x` is a form in C, Rust and Zig too. Their types take a place as the operand, which no applied former can (2.1). `Ptr` is a word an allocator gave, known as `u64` is. Rejected: `ref` and `mut` as ordinary functions.
+**A request is answered where its statement stands.** "The same address" is a proof by 3.2 and 3.1 (3.2), and the tokens that one statement leaves are what the request of the next one sees. So such a goal is decided at that point, with the hypotheses in scope there, and not at the end of the definition.
 
-**No lend on a temporary.** It has no owner after the call, and no destructor ends it, as Rust's does at the end of the statement.
+**The requests that one candidate answers go first.** Steel does this: the candidates that are unique first, the ambiguous ones delayed.
 
-**A doubled prefix, `ref ref e` or `mut mut e`, and `mut r.deref` of a reader are errors.** The inner lend is no cell. A lend of a lend is of the variable (2.10).
+**A fixed part takes exactly that, and an open part takes all that is held.** A function that only reads asks any part and gives it back, so its caller has after the call what it had before. A function that keeps a part says how much, and the rest stays with the caller, who still reads.
 
-**The type of a lend names its cell, and one rule reads the types.** The cell is an erased index: Oxide's provenance, and Mojo's origins, `ref[origin]`, which Mojo requires in a result. A type as the operand is any cell of that content, found at the call, as Rust elides a lifetime; a place may be computed or chosen by a `match`, so a lend may be conditional. The rule is one question at every use: on this path, does a live value's type cite an overlapping cell? A type cites every cell its free variables can carry, so a record that holds a lend keeps the cell lent. Asked per path, it accepts what NLL accepts. A cell never comes from a number, so no arithmetic makes two cells one, and 3.1 or a proof decides overlap by index. Rejected: a borrow checker with regions and lifetimes, `&T` with a region; a lend that lives only during the call, which stores and returns nothing; "alive in every branch of a statement"; a reader count on the owner, `out = k` or `out(x)`, and `&(n) X`; fractions, a tree of halves with `halve` and `rejoin`, or a fixed denominator `2^64`, a count by another name and an index on every memory type.
+**Cutting, mending, opening and closing are the checker's.** In VeriFast programs written by language models, 46% of the errors are `open` and `close`. Research on what models write did not measure length: their errors are in proofs, in invariants and in what is particular to a verifier. So what is worth doing for the writer is opening, closing and the frame of a loop (2.14), and a shorter signature gains little. Rejected: a cut by range written by hand.
 
-**A result names its cell, and nothing of a signature is read off a body.** A cell read off the body makes a body change a signature change. Rust's elision reads the signature only, for that reason (RFC 141), and RFC 2115 deprecated the lifetimes it hid in paths. `Ref Const T` names none: static data has no owner. Rejected: a lend result only from a function with one lend parameter, which forbids a part of one of two arguments, and a choice between two; the cell inferred from the body.
+**A token inside a content is taken out only where the constructor is visible.** The module that sees the constructor owes the proof when the value is whole again. So a client cannot write through an address into the buffer of a `Vec`; it asks `lend`, which gives a `Trade` (4.9).
 
-**`Mut e -> U` says the type it leaves, and the promise is kept where the lend ends.** A `Vec` that is set has another `items`, and the caller learns it from the signature: `!T >> U` of ATS, and L3's strong update. The promise is not tied to one function's result, so a lend type stands in any position. `U` may depend on the arguments, on the result, and on the content the cell ends with, RustHorn's prophecy. The layout stays, because the cell is the caller's. Rejected: `Mut T -> U` on a parameter only; `U` read off the body; a way to say "this parameter comes back", when a lent cell never leaves: a list after the parameters, entries in the result, a body that gives them back, a call that rebinds its argument, an in-out mode.
+**An address that is a `match` is answered under each case.** A function that gives back one of two addresses says which in a fact of its result, and the access is found by case. It is what a lifetime on a result says in Rust, with nothing added to the types.
 
-**`1 Ref T` is allowed.** `1` before a `*` type counts the value once, as `1 u64` does: the binder uses the reader once. Rejected: refusing it as redundant, which a `1` is only before a type of class `1`.
+**The five facts are stated by the checker, by a call.** The call is of an `extern` that takes the tokens and gives them back with the fact. The kernel counts it as any call, so a token that was used gives no fact. A fact is never stated from a binder held at `0`: in Verus (pull request 1516) `is_disjoint` took a permission as `ghost`, which is copyable there, and proved `false`. Rejected: the facts as lemmas that the writer calls.
 
-**A lend is not counted.** A reader is mentioned at every read, handed on, and dies unused; none of that is "exactly once", and the tables of 1.1 have no row for "dies". The rule above protects the owner. So a reader is copied like a `*` value, which a comparator reading through a `Ref Vec` in a loop needs, and a writer is unique. Rejected: a lend of class `1`.
+**`Frozen` is the part that nobody gets back.** It is the discarded fraction of Iris: nobody joins the whole access again, so nobody writes or frees. Rejected: `Frozen` built on an invariant.
 
-**A lend into the same value goes through a `Ptr`.** The allocation does not move when the record does, so a parser moves whole with its cursor, and only the lend field blocks the buffer. Rejected: a lend of a field held inline, which a move leaves pointing at the old place, unless the record is built in a heap cell and never moved; `Pin`, Rust's promise of that.
-
-**The owner does not move while a lend lives.** A moved local is another cell. Rust refuses it, E0505, for a `Box` too, since the receiver could free it. Rejected: a `Ptr` that moves with readers out.
-
-**A lend dies after the last statement that mentions it, on each path.** Finding it is a scan for the name, not an analysis. Rejected: a lend that lives to the `}`, which Rust had in 2015 and removed with NLL.
-
-**A lend of a local does not leave its frame.** A body-local is a new cell each turn, and a tail call reuses the frame.
-
-**A lend given to a thread comes back in its result.** `Thread(T)` is all the parent sees of the body, and it cites the cell until `join` gives it back.
-
-**Two limits are accepted.** No view types, which lend some fields of a record and not others: a function takes the part it needs. Two writers at indices the checker cannot separate need a proof.
+**The checker goes between a cell and its bytes.** It is a cut like the others: the writer asks the bytes or the value, and `Valid` is decided where the value is asked (3.5).
 
 ### 4.7 Traits and instances
 
-**A trait is a record, an instance is a value of it, and the call says which.** Coq, Agda and Lean do the same and add the search, which is a function nobody wrote down, as `for` is (2.14). Without it there is no coherence rule and no orphan rule, two instances of `Ord(u64)` coexist, and nothing like `<T as Trait>::f` is needed. The price is one argument per constraint; found fields keep an instance short. Rejected: `T: Ord` for `T: Type, ord: Const Ord(T)`, which gives a proof parameter no name for the instance's relation, `Sorted(ord.less, items)`; instances found by a naming convention.
+**A trait is a record, an instance is a value of it, and the call says which.** Coq, Agda and Lean do the same and add the search, which is a function nobody wrote down, as `for` is (2.14). Without it there is no coherence rule and no orphan rule, two instances of `Ord(u64)` coexist, and nothing like `<T as Trait>::f` is needed. The price is one argument per constraint; found fields keep an instance short. Rejected: `T: Ord` for `T: Type, ord: const Ord(T)`, which gives a proof parameter no name for the instance's relation, `Sorted(ord.less, items)`; instances found by a naming convention.
 
-**The instance is a key, so a call through it is direct.** A call through a field is indirect unless the optimizer sees the target. Rust promises the direct call by monomorphizing on the `impl`; here the signature does, by `Const`, and without it the instance is chosen at runtime. Rejected: a rule on the argument, "a named definition gives the callee an instance of its own", decided at the call site.
+**The instance is a key, so a call through it is direct.** A call through a field is indirect unless the optimizer sees the target. Rust promises the direct call by monomorphizing on the `impl`; here the signature does, by `const`, and without it the instance is chosen when the program runs. Rejected: a rule on the argument, "a named definition gives the callee an instance of its own", decided at the call site.
 
-**A relation field writes `-> 0 Type`.** A stuck application counts as `1` (1.1), so `less(a, b)` would be an owned value, and `Ord`, `Sorted`, `Acc` and `Lex` would carry one.
+**A relation field writes `-> 0 Type`.** A stuck application counts as `1` (1.1), so `less(a, b)` would be a value used once, and `Ord`, `Sorted`, `Acc` and `Lex` would carry one.
 
-**`A: 0 Allocator(id)` where the allocator is only named, `A: Const Allocator(id)` where it is called.** `Allocator` is `*`, so a bare `A` is a record of addresses passed at every call. `get` and `push` only mention `A` in types and need no value of it. `new`, `grow` and `free` call through it, and need the direct call and the layout of `A.State`, which only a key gives.
+**`A: 0 Allocator(id)` where the allocator is only named, `A: const Allocator(id)` where it is called.** `Allocator` is `*`, so a bare `A` is a record of addresses passed at every call. `get` and `push` only mention `A` in types and need no value of it. `new`, `grow` and `free` call through it, and a key makes each of those calls direct.
 
-**The identity is an erased index of the trait.** A `Ptr` has to name the instance that frees it, and a field's type cannot mention the record being built: a `type` is a telescope, and `self` names a function or a loop, not a value. A `Region` is never constructed: it comes fresh from an extern or as a declared constant, so two allocators never unify. Rejected: allocators by region alone, `Heap(region)`, which names an allocator and not its code, so a pool and `malloc` could not differ; `Ptr(X, self)`, the instance as its own index; the allocator as a runtime value, as in Zig, freed by the wrong one.
+**The state of an allocator is a token.** `Heap` is one, and an operation takes its state and gives it back, as every token is taken and given back (2.5). It has no bytes, so nothing is passed for it. A projection to it, `A.State`, has the class its sort says, so the state is found at a call as the `Heap` is.
 
-**An arena is not an instance; it hands out lends.** Pieces as `Ptr`s are `1` values with no consumer, and a `close` that ignored them frees under live pieces. As lends they cite the block, and 4.6 refuses the `close`. An arena that takes pieces back is a real allocator, and pays for it; Rust's `bumpalo` takes only types with no destructor, "only `*`" here. Rejected: an arena as an `Allocator`; a copyable `Ptr` into one, two copies writing one cell, so that the content the checker keeps goes false.
+**The identity is an erased index of the trait.** An `Alloc` has to name the instance that frees it, and a field's type cannot mention the record being built: a `type` is a telescope, and `self` names a function or a loop, not a value. A `Region` is never constructed: it comes fresh from an extern or as a declared constant, so two allocators never unify. Rejected: allocators by region alone, `Heap(region)`, which names an allocator and not its code, so a pool and `malloc` could not differ; the instance as its own index; the allocator as a value in the program, as in Zig, freed by the wrong one.
 
 **An instance is named `of_<type>`.** `pub u64: Ord(u64)` would hide the type `u64` in its own signature (2.9).
 
-**`malloc` is in `memory.lus`.** `Region`, `Allocator`, `Ptr` and `malloc` depend on each other in that order.
+**`malloc` is in `memory.lus`.** `Region`, `Alloc`, `Allocator` and `malloc` depend on each other in that order.
+
+### 4.8 Invariants
+
+**An invariant is a fact, and the right to cancel it is a token with a part.** The fact is copied to every holder. The `Stake` is counted: any part of it opens the invariant, and only the whole one cancels it, so an invariant is cancelled when nobody else can open it.
+
+**The kind says who opens an invariant.** An `.Atomic` invariant is open for one atomic instruction, so any thread opens it. A `.Local(thread)` invariant has no such rule, so only the `Mask` of its thread opens it.
+
+**No later modality: levels keep an invariant from holding itself.** PulseCore has this scheme, mechanized. What it cannot write, an invariant that holds an invariant of its own level, is refused (3.6).
+
+**The rule of an open atomic invariant is checked at every statement while it is open.** Verus checked this where the invariant is closed, and that was wrong (VerusBelt): code that never closes it is never checked.
+
+**`Mask`, `RootMask` and `Opened` are never stored.** Each says what a thread has open now. A stored one would say it at another moment, or in another thread.
+
+**A `Stake` left is a leak, and only `make_permanent` makes an invariant last for ever.** A `Stake` is a token, so it is used once (1.1): an invariant ends by `cancel`, which gives its content back, or lasts by name.
+
+### 4.9 Ghost state
+
+**Ghost state is an algebra.** What is trusted is four externs over any algebra. `Law` is a record of the library over them, so a new kind of ghost state adds nothing to trust. It is the ghost state of Iris, which is what the model proves.
+
+**A prophecy is resolved with a value that runs, or with an erased value that reads no prophecy.** An erased value that reads a prophecy may depend on what the prophecy resolves to, and resolving with it would be a circle.
+
+**`Trade` keeps its resource in a field.** The automation of magic wands in Viper was unsound. A field is counted as any token is, and nothing is searched for. `Trade` and `AtomicUpdate` are types of the library, so neither adds to what is assumed.
+
+**A `Trade` shows the depth of what it keeps.** A `Trade` is a closure in erased code, so it counts in the depth of a type (3.6). Its kept part is behind its constructor, so a parameter of the `Trade` bounds it, and the depth is read off the type.
+
+### 4.10 Atomics
+
+**The rules of the memory orders are those of iRC11 and Compass.** No production verifier supports weak memory orders. iRC11 and Compass are proved over Iris, and `Pending`, `At` and the history of `fence(.Sequential)` are theirs. Rejected: `.Relaxed` moving a `Stake`.
+
+**The order is a key.** It chooses the instruction (5), so it is closed at every call.
+
+**A `.Sequential` invariant holds the whole access of each of its cells.** So nothing reaches one of them with another order.
 
 ## 5. Compilation
 
@@ -647,63 +679,69 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A function value is a code address; a call through a key is direct.** The C trade: what you read is what runs, and the optimizer removes an indirection it can see. A key promises it where the writer asks (2.15, 4.7). Rejected: placement rules in the style of Futhark, more language than the gain is worth.
 
-**The backend's table only says which externs are instructions.** "`+` is one instruction" and "an extern is an external symbol" cannot both hold without it, and an instruction is what the backend knows how to emit. The rest is in the source: a `0 function` produces nothing, and any other extern is a C symbol.
+**The backend's table only says which externs are instructions.** "`+` is one instruction" and "an extern is an external symbol" cannot both hold without it, and an instruction is what the backend knows how to emit. The rest is in the source: an erased or a tracked function produces nothing, and any other extern is a C symbol.
 
-**A declared type the backend does not know has no size, and a type with a size is defined.** A token and an opaque C type are the same thing: no byte of it is the program's. A C struct that crosses by value is a `type` with the same fields in the same order, because the layout is the C struct of the target. An opaque type is held behind a `Ptr`, and the C side owns the memory; returned by value it is a false prototype, like `puts` declared without `text`, and the prototype is part of what an `extern` asserts. Rejected: an error on an unknown declared type, which catches one false prototype and makes every token need a second word.
+**A type whose bytes the program handles is defined, and an opaque one is held behind a `Ref`.** A C struct that crosses by value is a `type` with the same fields in the same order, because the layout is the C struct of the target. The C side owns the memory of an opaque type; returned by value it is a false prototype, like `puts` declared without `text`, and the prototype is part of what an `extern` asserts.
 
-**`Str` is the bytes of a string.** It has no size of its own, so it is held behind `Ref` or `Ptr`: `Ref Str` is `const char *`, and `Ptr(Str, libc)` is what `strdup` returns and `free_libc` takes back. Rejected: `Str` as the address, a `*` word, which cannot say who frees a string.
+**`Str` is the bytes of a string.** It has no size of its own, so it is held behind a `Ref`: `Ref(Str)` is `char *`, and the `Alloc` of what `strdup` returns says that `free_libc` takes it back.
 
-**The C prototype of a lend is a pointer.** So a C function that writes through a pointer has a true prototype (4.6).
+**A `Ref(T)` is `T *` in a C prototype, and a token is absent.** So a C function that writes through a pointer has a true prototype: the address is an argument, and the access it writes through is taken and given back in the checker alone.
 
-**Every runtime binder has a layout that erased values cannot change.** Without it "`cast` compiles to its argument" does not follow: a type computed by `match` on an erased `Nat` has two sizes.
+**Every binder in the program has a layout that erased values cannot change.** Without it "`cast` compiles to its argument" does not follow: a type computed by `match` on an erased `Nat` has two sizes.
 
 **Layout is the C struct of the target, padding included.** `p.field` is an offset, and an `extern` symbol reads the same bytes.
 
-**A `Type` field forbids a layout only where a runtime field's type mentions it.** The rule guards that a layout never depends on an erased value. A `Type` field that no runtime field mentions changes nothing about the bytes, so `Tagged(T: Type, n: u64)` is one word. Rejected: "any `Type` field", which refuses it for no gain.
+**A `Type` field forbids a layout only where a field in the program mentions it.** The rule guards that a layout never depends on an erased value. A `Type` field that no field in the program mentions changes nothing about the bytes, so `Tagged(T: Type, n: u64)` is one word. Rejected: "any `Type` field", which refuses it for no gain.
 
-**A type that holds itself by value in a runtime field has no layout.** `List(T)` and `Nat` are specification, not data: a linked structure at runtime holds the address of its next node, and a count is a `u64`. A layout for them would need a hidden pointer or a hidden allocation, which the language never makes. The checker accepts a loop over a `List` state and `lus build` refuses it, LUS6002: rules about types and rules about memory stay apart.
+**A type that holds itself by value in a field in the program has no layout.** `List(T)` and `Nat` are specification, not data: a linked structure in the program holds the address of its next node, and a count is a `u64`. A layout for them would need a hidden pointer or a hidden allocation, which the language never makes. The checker accepts a loop over a `List` state and `lus build` refuses it, LUS6002: rules about types and rules about memory stay apart.
 
 **A type that holds itself at a larger type has no layout either.** `Nest(T)` holding `Nest(Pair(T))` is finite at each `T`, and its layout never ends. The test mirrors that of polymorphic recursion: the former met again at a `Type` argument that strictly contains the earlier one. An index that grows and ends, `Down(k)`, is not refused.
 
 **Polymorphic recursion is LUS6004, found in two ways.** An instance larger at every position and strictly larger at one is the common case, and is named exactly, with the two instances, so that the writer sees which call grows the type; `f(A, B)` calling `f(B, A)` ends and passes. `f(A, B)` calling `f(B, List(A))` escapes that test, and a bound on the depth of the chain catches it: only a bound promises that monomorphization ends. Keys pass unchanged in a cycle for the same reason.
 
-**A family binder is monomorphized like a `Type` binder, and a type's variables are not part of an instance.** Without the first, `value: Family(from)` in `cast` has no layout; a family is erased, so keying on it costs nothing at runtime. For the second, `Vec(items, T = u64)` names `items`, an erased variable of the caller that the layout cannot depend on, so folding such variables gives one instance and not one per call site.
+**A family binder is monomorphized like a `Type` binder, and a type's variables are not part of an instance.** Without the first, `value: Family(from)` in `cast` has no layout; a family is erased, so keying on it costs nothing when the program runs. For the second, `Vec(items, T = u64)` names `items`, an erased variable of the caller that the layout cannot depend on, so folding such variables gives one instance and not one per call site.
 
 **A tail call inside a recursion cycle is a jump.** The stack grows without bound only through recursion, and the cycles are known from `self`, labels and forward declarations. No keyword and no new error.
 
-**An owned parameter that is returned is updated in place.** `mut x = f(x)` is free for a record of any size, and a `Mut` parameter is the same passing with no return. Cogent threads linear values the same way, copied them, and measured about twice the CPU load of C for it. Ownership gives the exclusivity that `inout` needs in Swift and Hylo.
+**A parameter that the result names is given back in place.** A state that goes in and comes back is free for a record of any size. Cogent threads linear values the same way, copied them, and measured about twice the CPU load of C for it. A value used once gives the exclusivity that `inout` needs in Swift and Hylo.
 
-**A lend is one word.** The address, as for an owned value of more than two words that comes back; nothing for a token. A local that is lent gets an address, as in C.
-
-**`Option(Ptr(T, id))` is one word.** A `Ptr` is never null: a null from `malloc` is `.None`, for `malloc(0)` too, so zero is free for `.None`. It is the niche Rust promises for `Box<T>` and `NonNull<T>`. It is structural, on any variant whose one runtime leaf is a pointer, so `Option(Ref T)` and `Option((p: Ptr(T), fact))` are one word, and a linked list needs no permission type beside the pointer.
+**`Option(Ref(T))` is one word.** A `Ref` is never null: a null from `malloc` is `.None`, for `malloc(0)` too, so zero is free for `.None` (2.10). It is structural, on any variant whose one leaf in the program is an address, so the `Option` that `alloc` gives, of an address with its access and its `Alloc`, is one word, and a linked list needs no type beside the address.
 
 **A top-level value is its value form, and a mention of it is an immediate.** Rejected: a function with no arguments called at every mention, folded by an optimizer the language does not promise.
 
-**A C symbol has one type, LUS6006.** The linker binds one name to one prototype, and two are a call with the wrong arguments somewhere, which C leaves undefined. A generic `extern` at two layouts is the same fact; a `0 function` is no symbol.
+**A C symbol has one type, LUS6006.** The linker binds one name to one prototype, and two are a call with the wrong arguments somewhere, which C leaves undefined. A generic `extern` at two layouts is the same fact; an erased or a tracked function is no symbol.
 
 **A generic `pub` definition of the root module is not a symbol.** It has as many C types as instances, or none when nothing calls it. Rejected: exporting one chosen instance, which picks for the program; an error, which forbids a generic helper beside `main`.
 
-**`main` has one type, LUS6005.** Every effect goes through the capability, and the runtime has nothing else to give.
+**`main` has one type, LUS6005.** Every effect takes the `Host`, and the C runtime has nothing else to give.
 
-**A read through `Ptr(T, static)` is `volatile`.** Hardware changes the cell, so no load or store is kept or dropped.
+**`device.read` and `device.write` are volatile.** Hardware changes the cell, so no load or store is kept or dropped.
 
-**`[e; n]` is a loop of stores, and `[.Uninit; n]` is nothing.** An uninitialized content is a fact, not an instruction. `resize` is `realloc`, and `free_libc` is C's `free`.
+**`[e; n]` is a loop of stores, and `[.Uninit; n]` is nothing.** An uninitialized content is a fact, not an instruction. `resize_array` is `realloc`, and `free_libc` is C's `free`.
 
 **A field path on a module reduces, and a `pub` alias is a symbol alias.** The backend sees no module, and a re-export is no call.
 
+**A `.Relaxed` load never passes a later store, and the compiler puts a branch that makes it so.** Load buffering was seen on the Apple M1, and in the code LLVM and GCC emit for Arm, RISC-V and POWER. The logic needs a relaxed load never to pass a later store, and a branch on the value loaded makes it so. The branch is written in assembly: LLVM follows C11, so it may move the load, or drop a branch it sees as useless. The cost is reported as about 2.5 to 2.9%, a number read secondhand. This is a cost at runtime paid for a proof, and code nobody wrote. It goes against the first rule of the language, and it is taken: without it no rule of `.Relaxed` is true of the machine. Rejected: `ldapr` in the place of the branch.
+
+**Nothing of aliasing is read off a signature.** A right follows the token, and `noalias` of LLVM follows where a pointer came from. With an address that is copied the two come apart. In `f = function (p: Ref(u64), old: 0 u64, w: Access(p, old), b: Ref(Box), rb: Access(b, .Box(p = p), part = _)) -> (x: u64, w: Access(p, 7), rb) { mut p.deref = 1; g(b); (x = p.deref) }`, `g` writes 7 through `b.p`, and the access it finds is `w`: `x` is 7, and with `noalias` on `p` LLVM folds it to 1. The history of Rust with `noalias` says the same.
+
+**The compiler works `noalias` out from the body.** It is written where the body shows that every use of the access goes through the parameter. Rejected: `noalias` from an access in a signature; scoped `noalias` metadata on each load and store, which has an open bug in loops in LLVM.
+
+**`--no-attributes` drops what the optimizer is told.** Each attribute is only as true as the checker, so a program is built and run both ways, and the two have to agree.
+
 ## 6. System library
 
-**`succ_u64` requires `succ(nat(x)) < 2^64`.** `nat(x) < 2^64` is always true and prevents nothing.
+**An operation that may overflow asks that its result fits.** That its operand fits is always true and prevents nothing: the successor of `x` asks `succ(nat(x)) < 2^64`, not `nat(x) < 2^64`.
+
+**The externs of `machine.lus` are generic in the width and the sign.** One declaration serves the eight integer types (2.12), and each is lowered per width and sign, as a key compiles a body once per value (2.15).
 
 **Allocation returns an `Option`.** `malloc` can fail, and every guarantee rests on the externs being true. Stopping is `abort` in the `.None` branch; the reverse cannot be written.
 
-**A test that may give a proof returns a `Maybe`.** `grow` of `vec.lus` says whether there is room. `Maybe` is a `* type`: the tag runs and the proof is erased, as with `Dec`. Rejected: `Dec`, whose `.No` needs a refutation, and a failed allocation refutes nothing; an `Option` of a proof, which is class `0`, so no runtime `match` takes it apart (rule 5 of 1.3).
+**A test that may give a proof returns a `Maybe`.** `grow` of `vec.lus` says whether there is room. `Maybe` is a `* type`: the tag runs and the proof is erased, as with `Dec`. Rejected: `Dec`, whose `.No` needs a refutation, and a failed allocation refutes nothing; an `Option` of a proof, which is class `0`, so no `match` that runs takes it apart (rule 5 of 1.3).
 
-**`vec.free` takes an empty `Vec`, and `clear` writes only `len`.** Freeing a `Vec` of `1` items would drop them; a `*` item may be forgotten.
+**`vec.free` takes an empty `Vec`, and `clear` writes only `len`.** Freeing a `Vec` of items used once would drop them; a `*` item may be forgotten.
 
-**Library names say what the thing is, in the words of C, Rust, Lean or Verus where they have one.** `Ptr`, `Content`, `.Uninit`, `join`, `Region`, `Host` (2.10, 4.2). The names of Lean, Coq, Agda and Rust stay as they are: `Eq`, `Refl`, `Acc`, `Dec`, `Option`, `Vec`.
-
-**`files` and `fopen` are an example, not library.** `fclose` returns an `i32`, which does not exist yet.
+**Library names say what the thing is, in the words of C, Rust, Lean or Verus where they have one.** `Ref`, `Content`, `.Uninit`, `Region`, `Host` (2.10, 4.2). The names of Lean, Coq, Agda and Rust stay as they are: `Eq`, `Refl`, `Acc`, `Dec`, `Option`, `Vec`.
 
 ## 8. Errors
 
@@ -711,13 +749,15 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **One error for each definition, stable codes, JSON by line.** A model repairs a root cause better than its echoes, which is what most errors after the first are in a dependently typed definition, and retries help little after the first few (DafnyBench), so the first message has to be complete. A stable code lets a model, and a test, name an error without matching prose, and a retired one is never read with a new meaning.
 
-**Three codes for "this only works erased".** "A ghost is used at runtime" (LUS4001 at class `0`), "this lemma cannot run" (LUS4002) and "this value is not there to look at" (LUS4003) have three repairs: change the type, move the call into a type or a proof, pass a runtime test.
+**Three codes for "this only works erased".** "An erased value is used where it runs" (LUS4001 at class `0`), "this lemma cannot run" (LUS4002) and "this value is not there to look at" (LUS4003) have three repairs: change the type, move the call into a type or a proof, pass a test that runs.
 
 **A message says what to write.** "Missing `cap = ...`", "`T` is erased; write it after `cap`", "write `.None`". A type is printed as it is written, implicit arguments left out, and when the two sides of a mismatch would print the same, the first argument that differs is printed by name on both; Lean, Rocq and GHC need a global switch for that, and here by-name is how an implicit is written. A missing branch is printed, as Zig and Rust print a witness.
 
+**An error of the search says where the token went.** A token that is missing was in scope before, and the repair is at the statement that took it: "`read_b` went to `spawn` at line 12, and comes back at the `join`".
+
 **One code for the kernel, and its message says it is a bug in the compiler.** When the second checker (`compiler.md` 1) refuses what the checker accepted, the program is not wrong, and no repair by the writer is right. Rejected: the code of the pass that disagreed, which sends the writer to repair a program with no error.
 
-**The kernel runs only on a run with no other error.** To report more, callers of a failed declaration are checked against the type it claims: a `0 function` that hands over a `u64` keeps its type after its LUS6001. That reads a refused declaration as if it held. The kernel has no notion of a failed declaration, and must not have one, since reading the declaration as written is exactly what it refuses. So it would add one LUS7001 per caller, beside the one error to repair. Rejected: giving the kernel only the definitions that reach no failed declaration, a walk to report a compiler bug in a run that must be repaired first anyway.
+**The kernel runs only on a run with no other error.** To report more, callers of a failed declaration are checked against the type it claims. That reads a refused declaration as if it held. The kernel has no notion of a failed declaration, and must not have one, since reading the declaration as written is exactly what it refuses. So it would add one LUS7001 per caller, beside the one error to repair. Rejected: giving the kernel only the definitions that reach no failed declaration, a walk to report a compiler bug in a run that must be repaired first anyway.
 
 **Codes that start with 9 are limits of the compiler.** A model that reads LUS2001 repairs its program. One that reads "too deep" or "not built yet" must not: nothing in it is wrong, and a repair would make it worse.
 
