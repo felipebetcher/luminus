@@ -2645,9 +2645,9 @@ byte of an address.
 - A union is a cell of bytes, read with `from_bytes` and written with
   `to_bytes`. There is no union type.
 
-`bytes.lus` declares these, but for `Aligned`. What is trusted of them is the table of layouts,
-the order of bytes of the target, what LLVM says of `load`, `store`, `memcpy`
-and `freeze`, and IEEE-754.
+`bytes.lus` declares these, but for `Aligned`. What is trusted of them is the
+table of layouts, the order of bytes of the target, what LLVM says of `load`,
+`store`, `memcpy` and `freeze`, and IEEE-754.
 
 **Writes in branches and loops.** A write inside a `match` branch reaches the
 enclosing block, and the accesses the branches leave are section 2.6. A write
