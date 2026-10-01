@@ -397,10 +397,10 @@ fn deeper(depth: Lvl, count: usize) -> Lvl {
 }
 
 /// Two telescopes, binder by binder: the same number of binders, the same
-/// mark and the same `implicit` on each, and convertible types, each under
-/// fresh variables for the binders before it. The names do not count. The
-/// fresh variables are returned with the answer, for what stands under the
-/// binders.
+/// mark and the same `implicit` on each, a twin where the other is one, and
+/// convertible types, each under fresh variables for the binders before it.
+/// The names do not count. The fresh variables are returned with the
+/// answer, for what stands under the binders.
 fn telescopes(
     kernel: &mut Kernel,
     depth: Lvl,
@@ -424,6 +424,13 @@ fn telescopes(
         let found = compare(kernel, deeper(depth, at), &a_ty, &b_ty, mode)?;
         if found != Answer::Equal {
             return Ok((found, vars));
+        }
+        // A twin binder says what a cell holds: a caller gives it the
+        // content of that cell, and a result the content its callee left
+        // there. A twin and a binder that is none are two contracts
+        // (`lang.md` 2.10, 4.6).
+        if a.twin_of.is_some() != b.twin_of.is_some() {
+            return Ok((Answer::Different, vars));
         }
     }
     Ok((Answer::Equal, vars))

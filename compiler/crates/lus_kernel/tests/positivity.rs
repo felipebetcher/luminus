@@ -309,3 +309,46 @@ fn a_type_under_a_definition_that_unfolds_to_an_arrow_is_refused() {
         Some(Why::Positivity { ctor, field: 0 })
     );
 }
+
+#[test]
+fn a_type_in_the_cells_of_an_array_is_positive() {
+    // type Rows { none; rows(cells: Array(Rows, 2)) }
+    let mut types = Types::new();
+    let rows = types.b.declare_type("Rows", &[], &[]);
+    types.b.declare_ctor(rows, "none", &[], &[]);
+    let elem = types.b.type_con(rows);
+    let two = types.b.nat_lit(2);
+    let cells_ty = types.b.array(elem, two);
+    let cells = types.b.binder(Mark::Many, "cells", cells_ty);
+    types.b.declare_ctor(rows, "rows", &[cells], &[]);
+    assert_eq!(types.check(rows, &[]), Ok(()));
+}
+
+#[test]
+fn a_parameter_in_the_cells_of_an_array_is_positive() {
+    // type Buf(T: Type) { buf(cells: Array(T, 4)) }, marked positive in `T`.
+    let mut types = Types::new();
+    let buf = types.with_param("Buf");
+    let elem = types.b.var(0);
+    let four = types.b.nat_lit(4);
+    let cells_ty = types.b.array(elem, four);
+    let cells = types.b.binder(Mark::Many, "cells", cells_ty);
+    types.b.declare_ctor(buf, "buf", &[cells], &[]);
+    assert_eq!(types.check(buf, &[(buf, vec![true])]), Ok(()));
+}
+
+#[test]
+fn an_array_of_a_type_to_the_left_of_an_arrow_is_refused() {
+    // type Bad { bad(f: function (x: Array(Bad, 2)) -> Nat) }
+    let mut types = Types::new();
+    let bad = types.b.declare_type("Bad", &[], &[]);
+    let elem = types.b.type_con(bad);
+    let two = types.b.nat_lit(2);
+    let field_ty = types.arrow_from(Term::Array(elem, two), Origin(9));
+    let f = types.b.binder(Mark::Many, "f", field_ty);
+    let ctor = types.b.declare_ctor(bad, "bad", &[f], &[]);
+    assert_eq!(
+        why(types.check(bad, &[])),
+        Some(Why::Positivity { ctor, field: 0 })
+    );
+}

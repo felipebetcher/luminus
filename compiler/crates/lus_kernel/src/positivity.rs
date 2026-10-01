@@ -537,6 +537,9 @@ impl Walker<'_, '_> {
                     .ok_or_else(|| self.malformed(term))?;
                 self.tuple(&env, binders)
             }
+            Term::Array(elem, len) => {
+                self.array(Item::Term(env.clone(), elem), Item::Term(env, len))
+            }
             Term::App(head, args) => {
                 let items: Vec<Item> = store
                     .terms(args)
@@ -601,6 +604,9 @@ impl Walker<'_, '_> {
             ValueKind::TupleTy(telescope, _) => {
                 let binders = binders(self.kernel, telescope, Origin::CHECKER)?;
                 self.tuple(&telescope.env, &binders)
+            }
+            ValueKind::Array(elem, len) => {
+                self.array(Item::Value(elem.clone()), Item::Value(len.clone()))
             }
             ValueKind::Var(level, spine) => match applied(spine) {
                 Some(args) => self.head_variable(*level, args),
@@ -722,6 +728,12 @@ impl Walker<'_, '_> {
             env = env.push(fresh);
         }
         Ok(true)
+    }
+
+    /// `Array(T, n)`, a former of cells in a row: positive in `T`, and no
+    /// occurrence in the count (`lang.md` 2.10).
+    fn array(&mut self, elem: Item, len: Item) -> Result<bool, Refusal> {
+        Ok(!self.occurs(&len)? && self.positive(elem)?)
     }
 
     fn none_occur(&mut self, items: &[Item]) -> Result<bool, Refusal> {

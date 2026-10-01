@@ -160,7 +160,11 @@ pub fn erased_by_type(kernel: &mut Kernel, ty: &Value) -> Result<Option<bool>, R
         match class {
             PiClass::Zero => return Ok(Some(true)),
             PiClass::Runs => return Ok(Some(false)),
-            PiClass::Computed => {}
+            PiClass::Computed => {
+                if crate::typing::lends_to_write(kernel, telescope)? {
+                    return Ok(Some(false));
+                }
+            }
         }
         let (inner, vars) = open_binders(kernel, &cx, telescope)?;
         ty = open(kernel, closure, &vars, Origin::CHECKER)?;
@@ -310,6 +314,10 @@ impl Walk<'_, '_> {
             ValueKind::Pi(telescope, closure, class) => match class {
                 PiClass::Zero => Ok(Class4::Zero),
                 PiClass::Runs => Ok(Class4::Many),
+                // A function that writes a cell runs, whatever it gives.
+                PiClass::Computed if crate::typing::lends_to_write(self.kernel, telescope)? => {
+                    Ok(Class4::Many)
+                }
                 PiClass::Computed => {
                     let (inner, vars) = open_binders(self.kernel, cx, telescope)?;
                     let result = open(self.kernel, closure, &vars, Origin::CHECKER)?;

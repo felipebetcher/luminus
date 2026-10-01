@@ -886,8 +886,9 @@ fn let_type(kernel: &mut Kernel, cx: &Context, id: LetId, at: Origin) -> Result<
 /// at the binder's class. A variable, a path, a lambda or a local function
 /// as the value is no computation: it flows into the binder, and is counted
 /// at the binder's class. A binding of class `0` does not run, so its value
-/// stands in an erased position, unless the value may not end: such a
-/// binding runs where it is written whatever its class (1.2, 2.8).
+/// stands in an erased position, unless the value may not end or is a call
+/// that writes a cell: such a binding runs where it is written whatever its
+/// class (1.2, 2.5, 2.8).
 pub fn binding_scale(
     kernel: &mut Kernel,
     cx: &Context,
@@ -897,11 +898,13 @@ pub fn binding_scale(
 ) -> Result<Class, Refusal> {
     let class = class::counting(kernel, cx, written, ty)?;
     if class == Class::Zero {
-        return Ok(if may_not_end(kernel, value) {
-            Class::One
-        } else {
-            Class::Zero
-        });
+        return Ok(
+            if may_not_end(kernel, value) || writes(kernel, cx, value)? {
+                Class::One
+            } else {
+                Class::Zero
+            },
+        );
     }
     Ok(if flows_in(kernel, value) {
         class
@@ -927,6 +930,49 @@ fn flows_in(kernel: &Kernel, value: TermId) -> bool {
             _ => return false,
         }
     }
+}
+
+/// True when a term is a call of a function that lends a cell to write: it
+/// runs whatever the class of its result, even when the result is only a
+/// fact about what it wrote (`lang.md` 2.5).
+pub(crate) fn writes(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool, Refusal> {
+    let Some(Term::App(head, _)) = kernel.store.term(term) else {
+        return Ok(false);
+    };
+    if matches!(
+        kernel.store.term(head),
+        Some(Term::TypeCon(_) | Term::Ctor(_) | Term::Decided(_))
+    ) {
+        return Ok(false);
+    }
+    let ty = type_of(kernel, &cx.erased(), head)?;
+    let ty = whnf(kernel, &ty)?;
+    let ValueKind::Pi(telescope, _, class) = ty.kind() else {
+        return Ok(false);
+    };
+    match class {
+        PiClass::Zero => Ok(false),
+        PiClass::Runs => Ok(true),
+        PiClass::Computed => lends_to_write(kernel, telescope),
+    }
+}
+
+/// True when a binder of a telescope is a writer, a `Mut`, by its type
+/// under fresh variables for the binders before it (`lang.md` 2.5).
+pub(crate) fn lends_to_write(kernel: &mut Kernel, telescope: &Telescope) -> Result<bool, Refusal> {
+    let list = binders(kernel, telescope, Origin::CHECKER)?;
+    let mut vars = Vec::with_capacity(list.len());
+    let count =
+        u32::try_from(list.len()).map_err(|_| kernel.refuse(Origin::CHECKER, Why::Limit))?;
+    let base = eval::placeholders(kernel, count, Origin::CHECKER)?;
+    for (at, binder) in (0u32..).zip(&list) {
+        let ty = binder_type(kernel, telescope, binder, &vars)?;
+        if matches!(whnf(kernel, &ty)?.kind(), ValueKind::Mut(..)) {
+            return Ok(true);
+        }
+        vars.push(Value::var(Lvl(base.0.saturating_add(at))));
+    }
+    Ok(false)
 }
 
 /// True when a term holds an `unbounded` loop or mentions a definition that

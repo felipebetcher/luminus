@@ -868,7 +868,7 @@ fn writer_passed_on(lent: Lent, after: After) -> Case {
     };
     let res = m.fx.var(depth - 4);
     let r = m.fx.b.proj(res, 1, "r");
-    let tuple_ty = out_tuple(&mut m, lent, &mut token, None);
+    let tuple_ty = out_tuple(&mut m, lent, &mut token, Some(depth - 2));
     let tail = m.fx.b.tuple(tuple_ty, &[handed, r]);
     let body = if after == After::Unbound {
         tail
@@ -888,7 +888,7 @@ fn writer_passed_on(lent: Lent, after: After) -> Case {
     // Under `[c, w, t]`.
     let args = [m.fx.var(2), m.fx.var(1), m.fx.var(0)];
     let call = m.fx.call(g, &args);
-    let res_ty = out_tuple(&mut m, lent, &mut token, None);
+    let res_ty = out_tuple(&mut m, lent, &mut token, Some(1));
     let body = m.fx.binding("res", Written::None, res_ty, call, body);
     let f = m.func("f", &params, result, body, false);
     m.case(f)
@@ -969,7 +969,7 @@ fn writer_of_a_pointee(kept: bool) -> Case {
     let lent = m.fx.b.lend(LendKind::Mut, pointee);
     let twin = m.fx.var(0);
     let call = m.fx.call(g, &[named, lent, twin]);
-    let res_ty = out_tuple(&mut m, Lent::Word, &mut token, None);
+    let res_ty = out_tuple(&mut m, Lent::Word, &mut token, Some(1));
     let body = m.fx.binding("res", Written::None, res_ty, call, body);
     let word = m.word();
     let result = m.fx.ptr_of(word);
@@ -983,8 +983,269 @@ fn a_twin_of_a_lent_pointee_that_is_not_the_out_twin_is_refused() {
 }
 
 #[test]
-fn a_twin_of_a_lent_pointee_after_the_call_is_the_out_twin() {
-    writer_of_a_pointee(true).accepted();
+fn an_out_twin_no_fact_speaks_of_leaves_the_cell_unknown() {
+    // The pointer given back points to a cell the callee may have left empty.
+    writer_of_a_pointee(true).refused_in(Why::Content);
+}
+
+/// `(m_out: 0 Content(u64), v: 0 u64, full: 0 Eq(Content(u64), m_out,
+/// .Init(v)), r: u64)`, with `m_out` the out twin of the writer at `writer`
+/// when one is given: what a writer leaves when its result states nothing
+/// else (`lang.md` 4.6).
+fn full_out_tuple(m: &mut Mem, writer: Option<u32>) -> TermId {
+    let word = m.word();
+    let content = m.content_of(word);
+    let out = match writer {
+        Some(ix) => {
+            let key = deref_key(m, ix);
+            m.fx.b.twin("m_out", content, key)
+        }
+        None => m.fx.erased("m_out", content),
+    };
+    let word = m.word();
+    let v = m.fx.erased("v", word);
+    // Under `[m_out, v]`.
+    let word = m.word();
+    let content = m.content_of(word);
+    let (word, held) = (m.word(), m.fx.var(0));
+    let full = init_of(m, word, held);
+    let twin = m.fx.var(1);
+    let eq = m.fx.eq_of(content, twin, full);
+    let full = m.fx.erased("full", eq);
+    let word = m.word();
+    let r = m.fx.many("r", word);
+    m.fx.b.tuple_ty(&[out, v, full, r])
+}
+
+/// `g = extern function (c: 0 Place, m: Mut(u64, c), m_in) -> (m_out, v,
+/// full: Eq(m_out, .Init(v)), r: u64)` and `f = function (p: Ptr(u64), t: 0
+/// Content(u64)) -> Ptr(u64) { res = g(p.deref, mut p.deref, t); twin
+/// p.deref = res.m_out; [full: 0 Eq(p.deref, .Init(res.v)) = res.full;] p
+/// }`: the cell is full after the call by the fact the callee gives, when
+/// it is bound.
+fn writer_that_leaves_a_fact(bound: bool) -> Case {
+    let mut m = Mem::new();
+    let place = m.place_ty();
+    let c = m.fx.erased("c", place);
+    let word = m.word();
+    let named = m.fx.b.abstract_place(0);
+    let writer = m.fx.b.mut_ty(word, named);
+    let w = m.fx.many("m", writer);
+    let word = m.word();
+    let content = m.content_of(word);
+    let key = deref_key(&mut m, 0);
+    let t = m.fx.b.twin("m_in", content, key);
+    let result = full_out_tuple(&mut m, Some(1));
+    let ty = m.fx.b.pi(&[c, w, t], result);
+    let g = m.fx.declare("g", ty, None, GlobalKind::Extern, false);
+
+    let word = m.word();
+    let ty = m.fx.ptr_of(word);
+    let p = m.fx.many("p", ty);
+    let word = m.word();
+    let content = m.content_of(word);
+    let key = deref_key(&mut m, 0);
+    let t = m.fx.b.twin("t", content, key);
+    let tail = if bound {
+        // Under `[p, t, res, twin, full]`.
+        let tail = m.fx.var(4);
+        // Under `[p, t, res, twin]`.
+        let word = m.word();
+        let content = m.content_of(word);
+        let res = m.fx.var(1);
+        let v = m.fx.b.proj(res, 1, "v");
+        let word = m.word();
+        let full = init_of(&mut m, word, v);
+        let twin = m.fx.var(0);
+        let eq = m.fx.eq_of(content, twin, full);
+        let res = m.fx.var(1);
+        let given = m.fx.b.proj(res, 2, "full");
+        m.fx.binding("full", Written::None, eq, given, tail)
+    } else {
+        // Under `[p, t, res, twin]`.
+        m.fx.var(3)
+    };
+    // Under `[p, t, res]`.
+    let res = m.fx.var(0);
+    let value = m.fx.b.proj(res, 0, "m_out");
+    let key = deref_key(&mut m, 2);
+    let word = m.word();
+    let content = m.content_of(word);
+    let body = m.fx.b.twin_let(key, content, value, tail);
+    // Under `[p, t]`.
+    let pointer = m.fx.b.cell(1);
+    let pointee = m.fx.b.val_place(pointer);
+    let named = m.fx.b.place_term(pointee);
+    let pointer = m.fx.b.cell(1);
+    let pointee = m.fx.b.val_place(pointer);
+    let lent = m.fx.b.lend(LendKind::Mut, pointee);
+    let twin = m.fx.var(0);
+    let call = m.fx.call(g, &[named, lent, twin]);
+    let res_ty = full_out_tuple(&mut m, Some(1));
+    let body = m.fx.binding("res", Written::None, res_ty, call, body);
+    let word = m.word();
+    let result = m.fx.ptr_of(word);
+    let f = m.func("f", &[p, t], result, body, false);
+    m.case(f)
+}
+
+/// `g = extern function (c: 0 Place, m: Mut(u64, c), m_in) -> (m_out, r:
+/// u64)`, with `m_out` the out twin of `m.deref` or a content that is
+/// none, and `f = function () -> Unit { k: function (c, m, m_in) -> (m_out,
+/// r) = g; unit }` with `m_out` the out twin: a function value fits a type
+/// with twins only when it has the same.
+fn function_value_with_twins(marked: bool) -> Case {
+    let mut m = Mem::new();
+    let mut token = None;
+    let (params, _) = writer_signature(&mut m, Lent::Word, &mut token, ["c", "m", "m_in"]);
+    let result = out_tuple(&mut m, Lent::Word, &mut token, marked.then_some(1));
+    let ty = m.fx.b.pi(&params, result);
+    let g = m.fx.declare("g", ty, None, GlobalKind::Extern, false);
+
+    // Under `[k]`.
+    let body = m.unit_value();
+    let body = m.fx.here(body);
+    let (params, result) = writer_signature(&mut m, Lent::Word, &mut token, ["c", "m", "m_in"]);
+    let expected = m.fx.b.pi(&params, result);
+    let value = m.fx.b.global(g);
+    let body = m.fx.binding("k", Written::None, expected, value, body);
+    let unit = m.unit();
+    let f = m.func("f", &[], unit, body, false);
+    m.case(f)
+}
+
+#[test]
+fn a_function_whose_result_has_no_out_twin_where_one_is_asked_is_refused() {
+    function_value_with_twins(false).refused_in(Why::Mismatch);
+}
+
+#[test]
+fn a_function_whose_result_has_the_out_twin_asked_for_passes() {
+    function_value_with_twins(true).accepted();
+}
+
+#[test]
+fn a_cell_lent_to_a_writer_is_full_after_it_by_the_fact_its_result_gives() {
+    writer_that_leaves_a_fact(true).accepted();
+}
+
+#[test]
+fn a_cell_lent_to_a_writer_whose_fact_is_not_bound_is_not_known_full() {
+    writer_that_leaves_a_fact(false).refused_in(Why::Content);
+}
+
+/// `f = function (c: 0 Place, x: Mut(Ptr(u64), c), t: 0 Ptr(u64)[, q:
+/// Ptr(u64)]) -> Ptr(u64) { a = read x.deref; twin x.deref = .Uninit; [mut
+/// x.deref = q; twin x.deref = .Init(q);] a }` with `t` the twin of
+/// `x.deref`, full of its value: a writer whose result gives no out twin
+/// leaves its cell full, or is refused.
+fn writer_with_no_out_twin(filled: bool) -> Case {
+    let mut m = Mem::new();
+    let (params, result, body) = writer_leaving_its_cell(&mut m, filled);
+    let f = m.func("f", &params, result, body, false);
+    m.case(f)
+}
+
+/// `f = function () -> Unit { k: function (..) -> Ptr(u64) = function (..)
+/// { .. }; unit }` with the function of [`writer_with_no_out_twin`] as a
+/// lambda: its exits are checked as a function's are (`lang.md` 4.5).
+fn lambda_with_no_out_twin(filled: bool) -> Case {
+    let mut m = Mem::new();
+    let (params, result, body) = writer_leaving_its_cell(&mut m, filled);
+    let ty = m.fx.b.pi(&params, result);
+    let lambda = m.fx.b.lam(&params, body);
+    // Under `[k]`.
+    let unit = m.unit_value();
+    let rest = m.fx.here(unit);
+    let body = m.fx.binding("k", Written::None, ty, lambda, rest);
+    let unit = m.unit();
+    let f = m.func("f", &[], unit, body, false);
+    m.case(f)
+}
+
+/// The parameters, the result and the body of the function of
+/// [`writer_with_no_out_twin`].
+fn writer_leaving_its_cell(m: &mut Mem, filled: bool) -> (Vec<Binder>, TermId, TermId) {
+    let place = m.place_ty();
+    let c = m.fx.erased("c", place);
+    let word = m.word();
+    let held = m.fx.ptr_of(word);
+    let named = m.fx.b.abstract_place(0);
+    let writer = m.fx.b.mut_ty(held, named);
+    let x = m.fx.many("x", writer);
+    let word = m.word();
+    let held = m.fx.ptr_of(word);
+    let key = deref_key(m, 0);
+    let t = m.fx.b.twin("t", held, key);
+    let mut params = vec![c, x, t];
+    // The first free level after the parameters.
+    let base: u32 = if filled { 4 } else { 3 };
+    let body = if filled {
+        let word = m.word();
+        let ty = m.fx.ptr_of(word);
+        params.push(m.fx.many("q", ty));
+        // Under `[c, x, t, q, a, twin, _w, twin]`.
+        let tail = m.fx.var(3);
+        // Under `[c, x, t, q, a, twin, _w]`.
+        let key = deref_key(m, 5);
+        let word = m.word();
+        let ptr = m.fx.ptr_of(word);
+        let content = m.content_of(ptr);
+        let word = m.word();
+        let ptr = m.fx.ptr_of(word);
+        let q = m.fx.var(3);
+        let full = init_of(m, ptr, q);
+        let body = m.fx.b.twin_let(key, content, full, tail);
+        // Under `[c, x, t, q, a, twin]`.
+        let pointer = m.fx.b.cell(4);
+        let pointee = m.fx.b.val_place(pointer);
+        let q = m.fx.var(2);
+        let write = m.fx.b.write(pointee, q);
+        let unit = m.unit();
+        m.fx.binding("_w", Written::None, unit, write, body)
+    } else {
+        // Under `[c, x, t, a, twin]`.
+        m.fx.var(1)
+    };
+    // Under `[c, x, t, (q,) a]`: the content moved out.
+    let key = deref_key(m, base - 1);
+    let word = m.word();
+    let ptr = m.fx.ptr_of(word);
+    let content = m.content_of(ptr);
+    let word = m.word();
+    let ptr = m.fx.ptr_of(word);
+    let empty = m.uninit_of(ptr);
+    let body = m.fx.b.twin_let(key, content, empty, body);
+    // Under `[c, x, t, (q)]`.
+    let pointer = m.fx.b.cell(base - 2);
+    let pointee = m.fx.b.val_place(pointer);
+    let read = m.fx.b.read(pointee);
+    let word = m.word();
+    let ptr = m.fx.ptr_of(word);
+    let body = m.fx.binding("a", Written::None, ptr, read, body);
+    let word = m.word();
+    let result = m.fx.ptr_of(word);
+    (params, result, body)
+}
+
+#[test]
+fn a_lambda_that_leaves_its_writer_empty_is_refused() {
+    lambda_with_no_out_twin(false).refused_in(Why::Content);
+}
+
+#[test]
+fn a_lambda_that_fills_its_writer_again_passes() {
+    lambda_with_no_out_twin(true).accepted();
+}
+
+#[test]
+fn a_writer_parameter_left_empty_is_refused() {
+    writer_with_no_out_twin(false).refused_in(Why::Content);
+}
+
+#[test]
+fn a_writer_parameter_filled_again_passes() {
+    writer_with_no_out_twin(true).accepted();
 }
 
 /// `f = function (c: 0 Place, m: Mut(u64, c), m_in) -> (m_out, r: u64) {
@@ -992,19 +1253,45 @@ fn a_twin_of_a_lent_pointee_after_the_call_is_the_out_twin() {
 /// writer that writes, and hands back its last twin or its first.
 fn writer_that_writes(kept: bool) -> Case {
     let mut m = Mem::new();
+    let (params, result, body) = writing_function(&mut m, kept);
+    let f = m.func("f", &params, result, body, false);
+    m.case(f)
+}
+
+/// `f = function () -> Unit { k: function (..) -> (m_out, r: u64) =
+/// function (..) { .. }; unit }` with the function of
+/// [`writer_that_writes`] as a lambda: what it hands back as its out twin is
+/// checked as a function's is (`lang.md` 4.5, 4.6).
+fn lambda_that_writes(kept: bool) -> Case {
+    let mut m = Mem::new();
+    let (params, result, body) = writing_function(&mut m, kept);
+    let ty = m.fx.b.pi(&params, result);
+    let lambda = m.fx.b.lam(&params, body);
+    // Under `[k]`.
+    let unit = m.unit_value();
+    let rest = m.fx.here(unit);
+    let body = m.fx.binding("k", Written::None, ty, lambda, rest);
+    let unit = m.unit();
+    let f = m.func("f", &[], unit, body, false);
+    m.case(f)
+}
+
+/// The parameters, the result and the body of the function of
+/// [`writer_that_writes`].
+fn writing_function(m: &mut Mem, kept: bool) -> (Vec<Binder>, TermId, TermId) {
     let mut token = None;
-    let (params, result) = writer_signature(&mut m, Lent::Word, &mut token, ["c", "m", "m_in"]);
+    let (params, result) = writer_signature(m, Lent::Word, &mut token, ["c", "m", "m_in"]);
     // Under `[c, m, m_in, _w, twin]`.
     let handed = if kept { m.fx.var(0) } else { m.fx.var(2) };
     let zero = m.fx.u64_lit(0);
-    let tuple_ty = out_tuple(&mut m, Lent::Word, &mut token, None);
+    let tuple_ty = out_tuple(m, Lent::Word, &mut token, Some(3));
     let tail = m.fx.b.tuple(tuple_ty, &[handed, zero]);
     // Under `[c, m, m_in, _w]`.
-    let key = deref_key(&mut m, 2);
+    let key = deref_key(m, 2);
     let word = m.word();
     let content = m.content_of(word);
     let (word, five) = (m.word(), m.fx.u64_lit(5));
-    let full = init_of(&mut m, word, five);
+    let full = init_of(m, word, five);
     let body = m.fx.b.twin_let(key, content, full, tail);
     // Under `[c, m, m_in]`.
     let writer = m.fx.b.cell(1);
@@ -1013,8 +1300,17 @@ fn writer_that_writes(kept: bool) -> Case {
     let write = m.fx.b.write(pointee, five);
     let unit = m.unit();
     let body = m.fx.binding("_w", Written::None, unit, write, body);
-    let f = m.func("f", &params, result, body, false);
-    m.case(f)
+    (params, result, body)
+}
+
+#[test]
+fn a_lambda_that_hands_back_the_content_it_found_after_a_write_is_refused() {
+    lambda_that_writes(false).refused_in(Why::Twin);
+}
+
+#[test]
+fn a_lambda_hands_back_the_last_twin_of_its_cell() {
+    lambda_that_writes(true).accepted();
 }
 
 #[test]

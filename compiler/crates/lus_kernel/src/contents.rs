@@ -17,9 +17,13 @@
 //! is decided at each of its exits. A loop's next turn finds each cell from
 //! outside as the loop found it, unless a state carries its twin; a state of
 //! type `T`, not `Content(T)`, carries a full cell by its value. A twin
-//! given to a callee is the content of its cell in the caller. At every exit
-//! of a function the cell a writer parameter lends, and the cell behind each
-//! pointer given back whose content the result does not state, is full.
+//! given to a callee is the content of its cell in the caller. After a call
+//! with a writer the twin of the cell it lent is the callee's out twin, and
+//! what the result says of that out twin is all the caller knows of it. At
+//! every exit of a function or a lambda the out twin it gives is the last
+//! twin of the writer's cell; a writer whose result gives no out twin, and
+//! the cell behind each pointer given back, in a field or in a record,
+//! whose content the result does not state, are full.
 //!
 //! A cell dies at the `}` of its block with its content `.Uninit` or of
 //! class `*`, and only a copyable content is let go with no operation. A
@@ -253,11 +257,13 @@ impl Walk<'_, '_> {
                 let tails = self.go(&inner, body)?;
                 self.at_the_end(&cells, &tails, None)?;
                 self.tail_calls(&tails, None)?;
-                if let Some((lam, result)) = self.body_result
-                    && lam == term
-                {
-                    self.writers_out(cx, &inner, result, &tails, at)?;
-                    self.exits_full(cx.depth(), &inner, result, &tails)?;
+                match self.body_result {
+                    Some((lam, result)) if lam == term => {
+                        self.writers_out(cx, &inner, result, &tails, at)?;
+                        self.exits_full(cx.depth(), &inner, result, &tails)?;
+                    }
+                    // A lambda's result is the type of what each exit gives.
+                    _ => self.lambda_exits(cx.depth(), &inner, &tails)?,
                 }
                 Ok(here)
             }
@@ -907,7 +913,8 @@ impl Walk<'_, '_> {
     }
 
     /// What a function leaves its caller: at every exit, the cell a writer
-    /// parameter lends holds a value, and so does the cell behind each
+    /// parameter lends holds a value, unless the result gives its out twin
+    /// and so says what it holds, and so does the cell behind each
     /// pointer the result gives back that no field of the result states the
     /// content of, and behind each pointer those cells hold. Its caller
     /// reads them as full, as a function reads its parameters' cells on
@@ -932,8 +939,15 @@ impl Walk<'_, '_> {
                 exits.push((cx.clone(), *tail));
             }
         }
+        // A writer whose out twin the result gives leaves what the result
+        // says, as its typing checks; any other leaves its cell full.
+        let count = opened.depth().0.saturating_sub(first.0) as usize;
+        let outs = out_fields(store, result, count);
         let mut writers = Vec::new();
-        for level in first.0..opened.depth().0 {
+        for (param, level) in (first.0..opened.depth().0).enumerate() {
+            if outs.iter().any(|(given, _)| *given == param) {
+                continue;
+            }
             let Some(ty) = opened.at_level(Lvl(level)).map(|local| local.ty.clone()) else {
                 continue;
             };
@@ -955,17 +969,87 @@ impl Walk<'_, '_> {
                 if passed_on.iter().any(|(place, _)| place.same_cell(key)) {
                     continue;
                 }
-                let held = whnf(self.kernel, held)?;
-                // An array's content is its cells, and a function may leave
-                // some of them empty when its result says which.
-                if matches!(held.kind(), ValueKind::Array(..)) {
-                    continue;
-                }
-                self.full_behind(&cx, key, &held, FUEL, at)?;
+                self.full_behind(&cx, key, held, FUEL, at)?;
             }
             self.result_full(&cx, tail, result, at)?;
         }
         Ok(())
+    }
+
+    /// What a lambda leaves its caller, as [`Walk::writers_out`] and
+    /// [`Walk::exits_full`] check it of a function: its result is the type
+    /// of what each exit gives, so the out twins and the facts are read off
+    /// that type at each exit (`lang.md` 2.10, 4.5, 4.6). `first` is the
+    /// level of the first parameter, `opened` the context under them.
+    fn lambda_exits(&mut self, first: Lvl, opened: &Context, tails: &Tails) -> Result<(), Refusal> {
+        let store = self.kernel.store;
+        let mut writers = Vec::new();
+        for level in first.0..opened.depth().0 {
+            let Some(ty) = opened.at_level(Lvl(level)).map(|local| local.ty.clone()) else {
+                continue;
+            };
+            let ty = whnf(self.kernel, &ty)?;
+            if let ValueKind::Mut(held, named) = ty.kind() {
+                writers.push((opened.env().resolve(named), held.clone()));
+            }
+        }
+        for (cx, tail) in tails {
+            let at = self.origin(*tail);
+            let ty = type_of(self.kernel, cx, *tail)?;
+            let ty = whnf(self.kernel, &ty)?;
+            let (outs, stated) = match ty.kind() {
+                ValueKind::TupleTy(telescope, _) if telescope.rest.is_none() => {
+                    let telescope = telescope.clone();
+                    let outs = self.twins_in(cx, &telescope, &writers, at)?;
+                    (outs, stated_fields(store, telescope.id))
+                }
+                _ => (Vec::new(), Vec::new()),
+            };
+            let passed_on = match store.term(*tail) {
+                Some(Term::App(head, args)) => {
+                    let args = store.terms(args).to_vec();
+                    self.writers(cx, head, &args, at)?
+                }
+                _ => Vec::new(),
+            };
+            for (number, (key, held)) in writers.iter().enumerate() {
+                match outs.iter().find(|(writer, _)| *writer == number) {
+                    Some(&(_, field)) => self.hands_back(cx, *tail, key, field)?,
+                    None if passed_on.iter().any(|(place, _)| place.same_cell(key)) => {}
+                    None => self.full_behind(cx, key, held, FUEL, at)?,
+                }
+            }
+            self.result_full_stated(cx, *tail, &stated, at)?;
+        }
+        Ok(())
+    }
+
+    /// The fields of a tuple type that are twins of the cells `writers`
+    /// lend: each writer's number and its field.
+    fn twins_in(
+        &mut self,
+        cx: &Context,
+        telescope: &Telescope,
+        writers: &[(PlaceValue, Value)],
+        at: Origin,
+    ) -> Result<Vec<(usize, u32)>, Refusal> {
+        let list = binders(self.kernel, telescope, at)?;
+        let count = u32::try_from(list.len()).map_err(|_| self.refuse(at, Why::Limit))?;
+        let first = crate::eval::placeholders(self.kernel, count, at)?;
+        let mut earlier = Vec::with_capacity(list.len());
+        let mut found = Vec::new();
+        for (field, binder) in (0u32..).zip(&list) {
+            if let Some(place) = binder.twin_of {
+                let env = crate::eval::telescope_env(self.kernel, telescope, &earlier)?;
+                let key = eval_place_node(self.kernel, &env, place, at)?;
+                let key = cx.env().resolve(&env.resolve(&key));
+                if let Some(number) = writers.iter().position(|(cell, _)| cell.same_cell(&key)) {
+                    found.push((number, field));
+                }
+            }
+            earlier.push(Value::var(Lvl(first.0.saturating_add(field))));
+        }
+        Ok(found)
     }
 
     /// The cells behind the pointers the value `tail` gives back hold values:
@@ -983,6 +1067,19 @@ impl Walk<'_, '_> {
             Some(Term::TupleTy(fields, _)) => stated_fields(store, fields),
             _ => Vec::new(),
         };
+        self.result_full_stated(cx, tail, &stated, at)
+    }
+
+    /// [`Walk::result_full`], with `stated` saying which fields of the
+    /// result a later field states the content of.
+    fn result_full_stated(
+        &mut self,
+        cx: &Context,
+        tail: TermId,
+        stated: &[bool],
+        at: Origin,
+    ) -> Result<(), Refusal> {
+        let store = self.kernel.store;
         match store.term(tail) {
             Some(Term::Tuple(ty, fields)) => {
                 let fields = store.terms(fields).to_vec();
@@ -999,7 +1096,9 @@ impl Walk<'_, '_> {
     }
 
     /// The cell behind a pointer a value gives back holds a value: a
-    /// variable that holds a pointer, or the runtime fields of a constructor.
+    /// variable that holds a pointer or a record with pointers in its
+    /// fields, or the runtime fields of a constructor. A field whose content
+    /// a later field states is what that field says.
     fn given_full(&mut self, cx: &Context, value: TermId, at: Origin) -> Result<(), Refusal> {
         let store = self.kernel.store;
         match store.term(value) {
@@ -1009,12 +1108,30 @@ impl Walk<'_, '_> {
                 };
                 let ty = type_of(self.kernel, cx, value)?;
                 let key = cx.env().resolve(&PlaceValue::Cell(lvl));
-                self.pointers_full(cx, &key, &ty, FUEL, at)
+                self.pointers_full(cx, &key, &ty, FUEL, at)?;
+                let held = eval(self.kernel, cx.env(), value)?;
+                self.fields_full(cx, &held, &ty, FUEL, at)
             }
-            Some(Term::App(head, args)) if matches!(store.term(head), Some(Term::Ctor(_))) => {
+            Some(Term::App(head, args)) => {
+                let Some(Term::Ctor(id)) = store.term(head) else {
+                    return Ok(());
+                };
+                let signature = self.kernel.signature;
+                let Some(decl) = signature.ctor(id) else {
+                    return Err(self.refuse(at, Why::Malformed));
+                };
+                let params = signature
+                    .type_con(decl.type_con)
+                    .map_or(0, |owner| store.telescope_len(owner.params) as usize);
+                let stated = stated_fields(store, decl.fields);
                 let args = store.terms(args).to_vec();
-                for (arg, runs) in args.iter().zip(self.args_run(cx, head, &args, at)?) {
-                    if runs {
+                let runs = self.args_run(cx, head, &args, at)?;
+                for (number, (arg, runs)) in args.iter().zip(runs).enumerate() {
+                    let said = number
+                        .checked_sub(params)
+                        .and_then(|field| stated.get(field).copied())
+                        .unwrap_or(false);
+                    if runs && !said {
                         self.given_full(cx, *arg, at)?;
                     }
                 }
@@ -1022,6 +1139,71 @@ impl Walk<'_, '_> {
             }
             _ => Ok(()),
         }
+    }
+
+    /// The cells behind the pointers in the runtime fields of a record, a
+    /// value of type `ty`, hold values, unless a later field states their
+    /// content; and so, down the records in those fields. A field of a
+    /// value the kernel cannot take apart is the callee's that made it.
+    fn fields_full(
+        &mut self,
+        cx: &Context,
+        value: &Value,
+        ty: &Value,
+        fuel: u32,
+        at: Origin,
+    ) -> Result<(), Refusal> {
+        let Some(fuel) = fuel.checked_sub(1) else {
+            return Ok(());
+        };
+        let store = self.kernel.store;
+        let signature = self.kernel.signature;
+        let ty = whnf(self.kernel, ty)?;
+        let (telescope, stated) = match ty.kind() {
+            ValueKind::TypeCon(id, args) => {
+                let Some(decl) = signature.type_con(*id) else {
+                    return Ok(());
+                };
+                let [only] = decl.ctors.as_slice() else {
+                    return Ok(());
+                };
+                let Some(ctor) = signature.ctor(*only) else {
+                    return Ok(());
+                };
+                let params = store.telescope_len(decl.params) as usize;
+                let env = Env::new().extend(args.get(..params).unwrap_or(&[]));
+                (
+                    Telescope::of_term(env, ctor.fields),
+                    stated_fields(store, ctor.fields),
+                )
+            }
+            ValueKind::TupleTy(telescope, _) if telescope.rest.is_none() => {
+                (telescope.clone(), stated_fields(store, telescope.id))
+            }
+            _ => return Ok(()),
+        };
+        let list = binders(self.kernel, &telescope, at)?;
+        let value = whnf(self.kernel, value)?;
+        let mut earlier = Vec::with_capacity(list.len());
+        for (number, binder) in (0u32..).zip(&list) {
+            let Some(field) = field_of(&value, number, list.len()) else {
+                return Ok(());
+            };
+            let field_ty = binder_type(self.kernel, &telescope, binder, &earlier)?;
+            let runs = class::counting(self.kernel, cx, binder.written, &field_ty)? != Class::Zero;
+            let said = stated.get(number as usize).copied().unwrap_or(false);
+            if runs && !said {
+                if let Some(pointee) = self.pointee_of(&field_ty)?
+                    && let Some(place) = place_of_value(&field)
+                {
+                    let behind = cx.env().resolve(&PlaceValue::Val(Rc::new(place)));
+                    self.full_behind(cx, &behind, &pointee, fuel, at)?;
+                }
+                self.fields_full(cx, &field, &field_ty, fuel, at)?;
+            }
+            earlier.push(field);
+        }
+        Ok(())
     }
 
     /// The cell at `key`, which holds a `held`, holds a value, and so do the
@@ -1673,19 +1855,11 @@ impl Walk<'_, '_> {
                 }
                 return Err(self.refuse(at, Why::Twin));
             }
+            // What a callee leaves in the cell it was lent is what its result
+            // says of the out twin, and nothing more: a fact after it that the
+            // cell is full, or what else it states (`lang.md` 4.6).
             for expected in self.prescribed(cx, &op, &key, ty, at)? {
                 if conv(self.kernel, depth, &expected, &actual)? {
-                    // A callee leaves the cell it was lent full: that is its
-                    // promise, which its own exits keep (`lang.md` 4.6). An
-                    // array's cells are what its result says.
-                    if matches!(op, Op::Out(..)) && self.list_elem(ty)?.is_none() {
-                        self.settled.push(Settled {
-                            level: depth,
-                            twin: None,
-                            full: true,
-                            empty: false,
-                        });
-                    }
                     return Ok(());
                 }
             }
@@ -2181,6 +2355,65 @@ impl Walk<'_, '_> {
         Ok(found)
     }
 
+    /// A binding read again where the exits of a statement are looked for,
+    /// with what the walk knew of it there: a statement that hands twins
+    /// out is known by its level, and a twin bound to what it hands out is
+    /// decided at its exits again, so that the content is known full or
+    /// empty as it was the first time (`lang.md` 2.7, 2.10). It gives the
+    /// context under the binding, and whether a statement was noted.
+    fn read_again(
+        &mut self,
+        cx: &Context,
+        data: &lus_core::term::LetData,
+        at: Origin,
+    ) -> Result<(Context, bool), Refusal> {
+        let store = self.kernel.store;
+        let ty = eval(self.kernel, cx.env(), data.ty)?;
+        let value = eval(self.kernel, cx.env(), data.value)?;
+        if let Some(place) = data.twin_of {
+            let key = eval_place_node(self.kernel, cx.env(), place, at)?;
+            let key = cx.env().resolve(&key);
+            let before = self.settled.len();
+            // What cannot be decided again is not known: the twin is then
+            // read by its value alone.
+            let decided = matches!(self.handed_out(cx, &key, data.value, at), Ok(true));
+            if decided && let Some(settled) = self.settled.get_mut(before) {
+                settled.twin = Some(value.clone());
+            }
+        }
+        let pushed = data.twin_of.is_none() && hands_out(store, data.value);
+        if pushed {
+            self.statements.push(Statement {
+                cx: cx.clone(),
+                value: data.value,
+                level: cx.depth(),
+            });
+        }
+        let local = Local {
+            ty,
+            definition: Some(value),
+        };
+        let inner = cells::push_binder(
+            self.kernel,
+            cx,
+            local,
+            Closedness::As(data.value, cx.depth()),
+            data.twin_of,
+            at,
+        );
+        if inner.is_err() {
+            self.forget_statement(pushed);
+        }
+        Ok((inner?, pushed))
+    }
+
+    /// Takes off the statement [`Walk::read_again`] noted, when it noted one.
+    fn forget_statement(&mut self, pushed: bool) {
+        if pushed {
+            self.statements.pop();
+        }
+    }
+
     /// The contexts a value leaves by: the end of each block and branch it
     /// ends with, and each exit of a loop. A call of a loop's own name, or
     /// of the name of a loop the walk is in, is a turn and no exit.
@@ -2203,21 +2436,10 @@ impl Walk<'_, '_> {
                     let Some(data) = store.let_data(id) else {
                         return Err(self.refuse(at, Why::Malformed));
                     };
-                    let ty = eval(self.kernel, cx.env(), data.ty)?;
-                    let value = eval(self.kernel, cx.env(), data.value)?;
-                    let local = Local {
-                        ty,
-                        definition: Some(value),
-                    };
-                    let inner = cells::push_binder(
-                        self.kernel,
-                        cx,
-                        local,
-                        Closedness::As(data.value, cx.depth()),
-                        data.twin_of,
-                        at,
-                    )?;
-                    self.leaves(&inner, data.body, turns, found)
+                    let (inner, pushed) = self.read_again(cx, &data, at)?;
+                    let done = self.leaves(&inner, data.body, turns, found);
+                    self.forget_statement(pushed);
+                    done
                 }
                 Term::Match(id) => {
                     let Some(data) = store.match_data(id) else {
@@ -2315,21 +2537,10 @@ impl Walk<'_, '_> {
                     let Some(data) = store.let_data(id) else {
                         return Err(self.refuse(at, Why::Malformed));
                     };
-                    let ty = eval(self.kernel, cx.env(), data.ty)?;
-                    let value = eval(self.kernel, cx.env(), data.value)?;
-                    let local = Local {
-                        ty,
-                        definition: Some(value),
-                    };
-                    let inner = cells::push_binder(
-                        self.kernel,
-                        cx,
-                        local,
-                        Closedness::As(data.value, cx.depth()),
-                        data.twin_of,
-                        at,
-                    )?;
-                    self.exits(&inner, data.body, itself, found)
+                    let (inner, pushed) = self.read_again(cx, &data, at)?;
+                    let done = self.exits(&inner, data.body, itself, found);
+                    self.forget_statement(pushed);
+                    done
                 }
                 Term::Match(id) => {
                     let Some(data) = store.match_data(id) else {
@@ -3050,6 +3261,41 @@ fn through_pointer(place: &PlaceValue) -> bool {
             _ => return false,
         };
     }
+}
+
+/// Field `number` of a record value of `count` fields: the field of a
+/// constructor or a tuple, or the projection of a variable. `None` for a
+/// value the kernel cannot take apart.
+fn field_of(value: &Value, number: u32, count: usize) -> Option<Value> {
+    match value.kind() {
+        ValueKind::Tuple(fields) => fields.get(number as usize).cloned(),
+        ValueKind::Ctor(_, args) => {
+            let params = args.len().checked_sub(count)?;
+            args.get(params.checked_add(number as usize)?).cloned()
+        }
+        ValueKind::Var(lvl, spine) => {
+            let mut spine = spine.clone();
+            spine.push(Elim::Proj(number));
+            Some(Value::new(ValueKind::Var(*lvl, spine)))
+        }
+        _ => None,
+    }
+}
+
+/// The place a value stands in when it is a variable or a field of one: a
+/// pointer held there points to the cell behind that place.
+fn place_of_value(value: &Value) -> Option<PlaceValue> {
+    let ValueKind::Var(lvl, spine) = value.kind() else {
+        return None;
+    };
+    let mut place = PlaceValue::Cell(*lvl);
+    for elim in spine {
+        let Elim::Proj(field) = elim else {
+            return None;
+        };
+        place = PlaceValue::Proj(Rc::new(place), *field);
+    }
+    Some(place)
 }
 
 /// The variable a place starts at, when it starts at one.

@@ -587,13 +587,6 @@ fn a_pointer_given_back_to_a_full_cell_passes() {
     assert_eq!(program.check(&program.store), Ok(()));
 }
 
-const WRITER_LEFT_EMPTY: &str = "\
-pub f = function (x: Mut Held) {
- a = x.deref;
- y = consume(h = a);
-};
-";
-
 const WRITER_FILLED_AGAIN: &str = "\
 pub f = function (x: Mut Held) {
  a = x.deref;
@@ -601,14 +594,6 @@ pub f = function (x: Mut Held) {
  mut x.deref = make(n = y);
 };
 ";
-
-#[test]
-#[ignore = "the elaborator refuses a writer left empty before the kernel sees it (lang.md 4.6): the case wants a kernel term"]
-fn a_writer_parameter_left_empty_is_refused() {
-    let program = elaborated_as("writer_empty", WRITER_LEFT_EMPTY, false);
-    let f = program.function();
-    refused_with(program.check(&program.store), f, Why::Content);
-}
 
 #[test]
 fn a_writer_parameter_filled_again_passes() {
@@ -727,4 +712,295 @@ fn a_stack_address_of_a_running_count_returned_leaves_its_frame() {
 fn a_heap_address_of_a_running_count_returned_passes() {
     let program = elaborated("heap_array_returned", HEAP_ARRAY_RETURNED);
     assert_eq!(program.check(&program.store), Ok(()));
+}
+
+// ---- a call with a writer, as the elaborator makes it ------------------------------
+
+const BUMP: &str = "\
+pub bump = function (x: Mut u64) { mut x.deref = 1; };
+";
+
+const CALL_ON_A_POINTEE: &str = "\
+pub f = function (p: Ptr(u64)) -> Ptr(u64) {
+ bump(x = mut p.deref);
+ p
+};
+";
+
+const CALL_ON_A_LOCAL: &str = "\
+pub f = function () -> u64 {
+ y: u64 = 0;
+ bump(x = mut y);
+ y
+};
+";
+
+const CALL_ON_A_WRITER: &str = "\
+pub f = function (x: Mut u64) -> u64 {
+ bump(x = mut x.deref);
+ x.deref
+};
+";
+
+const SWAP: &str = "\
+pub swap = function (x: Mut Held, k: Held) -> Held { a = x.deref; mut x.deref = k; a };
+pub f = function (p: Ptr(Held), k: Held) -> (a: Held, p2: Ptr(Held)) {
+ a = swap(x = mut p.deref, k);
+ (a, p2 = p)
+};
+";
+
+const SWAP_ON_A_LOCAL: &str = "\
+pub swap = function (x: Mut Held, k: Held) -> Held { a = x.deref; mut x.deref = k; a };
+pub f = function (h: Held, k: Held) -> (a: u64, b: u64) {
+ y = h;
+ old = swap(x = mut y, k);
+ a = consume(h = old);
+ b = consume(h = y);
+ (a, b)
+};
+";
+
+const ONLY_A_FACT: &str = "\
+pub set = function (x: Mut u64, n: u64) -> Eq(x.deref, .Init(n)) { mut x.deref = n; .Refl };
+pub f = function (p: Ptr(u64)) -> Ptr(u64) {
+ known = set(x = mut p.deref, n = 3);
+ again: Eq(p.deref, .Init(3)) = known;
+ p
+};
+";
+
+const TAKE: &str = "\
+pub take = function (x: Mut Held) -> (h: Held, gone: Eq(x.deref, .Uninit)) {
+ a = x.deref;
+ (h = a, gone = .Refl)
+};
+";
+
+const TAKE_THEN_FILL: &str = "\
+pub f = function (p: Ptr(Held)) -> (n: u64, p2: Ptr(Held)) {
+ (h = a, gone = g) = take(x = mut p.deref);
+ n = consume(h = a);
+ mut p.deref = make(n);
+ (n, p2 = p)
+};
+";
+
+const TAKE_THEN_READ: &str = "\
+pub f = function (p: Ptr(Held)) -> (n: u64, m: u64, p2: Ptr(Held)) {
+ (h = a, gone = g) = take(x = mut p.deref);
+ b = p.deref;
+ n = consume(h = a);
+ m = consume(h = b);
+ mut p.deref = make(n);
+ (n, m, p2 = p)
+};
+";
+
+/// A program that calls `bump`, with `bump` written before it.
+fn with_bump(text: &str) -> String {
+    format!("{BUMP}{text}")
+}
+
+#[test]
+fn a_call_with_a_writer_as_the_elaborator_makes_it_passes() {
+    for (name, text) in [
+        ("call_on_a_pointee", with_bump(CALL_ON_A_POINTEE)),
+        ("call_on_a_local", with_bump(CALL_ON_A_LOCAL)),
+        ("call_on_a_writer", with_bump(CALL_ON_A_WRITER)),
+        ("swap", SWAP.to_string()),
+        ("swap_on_a_local", SWAP_ON_A_LOCAL.to_string()),
+    ] {
+        let program = elaborated(name, &text);
+        assert_eq!(program.check(&program.store), Ok(()), "{name}");
+    }
+}
+
+/// The first twin binding of the function under test.
+fn first_twin(program: &Program) -> TermId {
+    let f = program.function();
+    match twins(program, f).first() {
+        Some(&at) => at,
+        None => panic!("the call binds a twin"),
+    }
+}
+
+#[test]
+fn a_twin_after_a_call_with_a_writer_bound_to_what_it_held_is_refused() {
+    let program = elaborated("call_stale", &with_bump(CALL_ON_A_POINTEE));
+    let f = program.function();
+    let at = first_twin(&program);
+    let signature = program.signature.clone();
+    let store = changed(&program, at, |store, data| {
+        // Under `[p, v, full, res]`, `.Init(v)`: what the cell held on entry.
+        let Some(Term::App(_, args)) = store.term(data.ty) else {
+            panic!("a twin of a pointee has type `Content(T)`");
+        };
+        let elem = store.terms(args).first().copied().unwrap_or(data.ty);
+        let Some(init) = signature.builtins().init else {
+            panic!("the prelude has `.Init`");
+        };
+        let v = store.add(Term::Var(lus_core::ids::Ix(2)), Origin::CHECKER);
+        let head = store.add(Term::Ctor(init), Origin::CHECKER);
+        let range = store.add_terms(&[elem, v]);
+        let before = store.add(Term::App(head, range), Origin::CHECKER);
+        LetData {
+            value: before,
+            ..data
+        }
+    });
+    refused_with(program.check(&store), f, Why::Twin);
+}
+
+#[test]
+fn a_twin_after_a_call_with_a_writer_let_go_is_refused() {
+    let program = elaborated("call_forget", &with_bump(CALL_ON_A_POINTEE));
+    let f = program.function();
+    let at = first_twin(&program);
+    let signature = program.signature.clone();
+    let store = changed(&program, at, |store, data| {
+        let value = uninit(store, &signature, &data);
+        LetData { value, ..data }
+    });
+    refused_with(program.check(&store), f, Why::Twin);
+}
+
+#[test]
+fn a_call_with_a_writer_whose_twin_is_not_bound_again_is_refused() {
+    let program = elaborated("call_unbound", &with_bump(CALL_ON_A_POINTEE));
+    let f = program.function();
+    let at = first_twin(&program);
+    let store = changed(&program, at, |_, data| LetData {
+        twin_of: None,
+        ..data
+    });
+    refused_with(program.check(&store), f, Why::Twin);
+}
+
+#[test]
+fn a_call_with_a_writer_whose_result_is_only_a_fact_runs() {
+    let program = elaborated("only_a_fact", ONLY_A_FACT);
+    assert_eq!(program.check(&program.store), Ok(()));
+    // It runs, so the twin of the cell it wrote is bound again after it.
+    let f = program.function();
+    let at = first_twin(&program);
+    let store = changed(&program, at, |_, data| LetData {
+        twin_of: None,
+        ..data
+    });
+    refused_with(program.check(&store), f, Why::Twin);
+}
+
+#[test]
+fn a_writer_whose_result_states_its_cell_empty_leaves_it_so() {
+    let program = elaborated("take_then_fill", &format!("{TAKE}{TAKE_THEN_FILL}"));
+    assert_eq!(program.check(&program.store), Ok(()));
+}
+
+#[test]
+fn a_read_of_a_cell_a_writer_left_empty_is_refused() {
+    let program = elaborated_as("take_then_read", &format!("{TAKE}{TAKE_THEN_READ}"), false);
+    let f = program.function();
+    refused_with(program.check(&program.store), f, Why::Content);
+}
+
+// ---- pointers in the records a function gives back -------------------------------
+
+const BOX: &str = "\
+pub Box = 1 type { pub Box(p: Ptr(Held)) };
+";
+
+const BOX_LEFT_EMPTY: &str = "\
+pub f = function (b: Box) -> (x: Held, b2: Box) {
+ x = b.p.deref;
+ (x, b2 = b)
+};
+";
+
+const BOX_FILLED_AGAIN: &str = "\
+pub f = function (b: Box) -> (x: Held, b2: Box) {
+ x = b.p.deref;
+ mut b.p.deref = make(n = 1);
+ (x, b2 = b)
+};
+";
+
+const BOX_BOUND_EMPTY: &str = "\
+pub f = function (p: Ptr(Held)) -> (x: Held, s: Box) {
+ x = p.deref;
+ b: Box = .Box(p);
+ (x, s = b)
+};
+";
+
+const SLOT_STATED: &str = "\
+pub Slot = 1 type { pub Slot(p: Ptr(Held), empty: Eq(p.deref, .Uninit)) };
+pub f = function (p: Ptr(Held)) -> (x: Held, s: Slot) {
+ x = p.deref;
+ (x, s = .Slot(p, empty = .Refl))
+};
+";
+
+#[test]
+fn a_record_given_back_with_a_pointer_to_an_empty_cell_is_refused() {
+    for (name, text) in [
+        ("box_left_empty", BOX_LEFT_EMPTY),
+        ("box_bound_empty", BOX_BOUND_EMPTY),
+    ] {
+        let program = elaborated_as(name, &format!("{BOX}{text}"), false);
+        let f = program.function();
+        refused_with(program.check(&program.store), f, Why::Content);
+    }
+}
+
+#[test]
+fn a_record_given_back_with_its_pointer_filled_again_passes() {
+    let program = elaborated("box_filled_again", &format!("{BOX}{BOX_FILLED_AGAIN}"));
+    assert_eq!(program.check(&program.store), Ok(()));
+}
+
+#[test]
+fn a_pointer_in_a_field_whose_content_a_later_field_states_passes() {
+    let program = elaborated("slot_stated", SLOT_STATED);
+    assert_eq!(program.check(&program.store), Ok(()));
+}
+
+// ---- what a nested statement decided, read again at the exits around it ----------
+
+const NESTED_BRANCHES_FILL: &str = "\
+pub f = function (p: Ptr(Held), c: u64) -> (y: u64, p2: Ptr(Held)) {
+ x: u64 = {
+   a = p.deref;
+   k = consume(h = a);
+   match c == 0 { .Yes { mut p.deref = make(n = 1); } .No { mut p.deref = make(n = 2); } };
+   k
+ };
+ (y = x, p2 = p)
+};
+";
+
+const NESTED_ONE_BRANCH_FILLS: &str = "\
+pub f = function (p: Ptr(Held), c: u64) -> (y: u64, p2: Ptr(Held)) {
+ x: u64 = {
+   a = p.deref;
+   k = consume(h = a);
+   match c == 0 { .Yes { mut p.deref = make(n = 1); } .No { } };
+   k
+ };
+ (y = x, p2 = p)
+};
+";
+
+#[test]
+#[ignore = "waits for the core to decide a cell full after branches nested in a block that each fill it (lang.md 2.10)"]
+fn branches_that_each_fill_the_cell_inside_a_block_leave_it_full() {
+    let program = elaborated("nested_branches_fill", NESTED_BRANCHES_FILL);
+    assert_eq!(program.check(&program.store), Ok(()));
+}
+
+#[test]
+fn a_branch_that_leaves_the_cell_empty_inside_a_block_is_refused() {
+    let program = elaborated_as("nested_one_branch", NESTED_ONE_BRANCH_FILLS, false);
+    let f = program.function();
+    refused_with(program.check(&program.store), f, Why::Content);
 }

@@ -972,11 +972,12 @@ impl<'k, 'a> Walk<'k, 'a> {
                 };
                 let ty = eval(self.kernel, scope.typing.env(), data.ty)?;
                 let class = class::counting(self.kernel, &scope.typing, data.written, &ty)?;
-                // A binding written `0` whose value may not end runs, and an
-                // owned value it returns has no binder to go to: it is
-                // dropped (`lang.md` 2.7).
+                // A binding written `0` whose value may not end, or writes a
+                // cell, runs, and an owned value it returns has no binder to
+                // go to: it is dropped (`lang.md` 2.5, 2.7).
                 if class == Class::Zero
-                    && typing::may_not_end(self.kernel, data.value)
+                    && (typing::may_not_end(self.kernel, data.value)
+                        || typing::writes(self.kernel, &scope.typing, data.value)?)
                     && class::class_of(self.kernel, &scope.typing, &ty)?.counted() == Class::One
                 {
                     return Err(self.refuse(at, Why::Marks));
