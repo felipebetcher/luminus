@@ -64,16 +64,19 @@ Measured on the tree of this file, in the old language.
   D71 are built in the model, not taken from Iris.
 - The memory of the model stands on the language and the logic of gpfsl,
   unchanged, so nothing is proved twice when the weak orders come. Every
-  extern of memory in the list of step 3 has its lemma, 57 of them with no
-  axiom, in 34 s. The model refuted three externs as first written, each
-  by a derivation of `False`: `bounded` and `below_frozen` on an empty
-  range, and `agree` across `spread`. D20, D21, D25 and D26 hold the
-  corrections. Its lemmas are still of the first statements: no shell, and
-  `agree` under conditions on the type. What the ground lacks, each to be
-  added to the machine with its base rules proved again: a number for an
-  address, bytes and widths, a prophecy variable, `fetch_add` and a
-  compare-and-exchange that gives the old value. Not done: the tie to the
-  adequacy theorem of gpfsl.
+  extern of memory of `memory.lus` has its lemma with the premises of the
+  extern and no other, and so have the cell of a local, the address of a
+  field and the cut and mend of a record with its shell: 76 statements with
+  no axiom, in about 2 minutes. `soundness` in `adequacy.v` says a program
+  proved with them, from an empty memory, never has a stuck thread: no use
+  after free, no double free, no race on a cell that is not atomic. The
+  first pass refuted three externs as first written, and the second showed
+  that a mend below part 1 has to compare the fields; D20, D21, D25 and D26
+  hold the corrections. What the ground lacks, each to be added to the
+  machine with its base rules proved again: a number for an address, bytes,
+  widths and padding, a prophecy variable, `fetch_add` and a
+  compare-and-exchange that gives the old value. A read of an empty cell is
+  no stuck state of this machine; the logic excludes it.
 - Invariants by level are proved for the kind `.Atomic`, in
   `model/theories/invariants/`: the rules, soundness, and the mutex on a
   small machine, with no axiom. Not done: the lift to the propositions of

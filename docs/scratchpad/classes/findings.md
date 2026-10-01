@@ -6,72 +6,20 @@ wrong, where, and who found it. It goes when it is fixed.
 
 ## `docs/lang.md`, taken by the next agent that writes it
 
-Everything found before the reference was closed is fixed. Found since, by
-the writer of `chain.lus` and of the examples, and by the agent that closed
-it:
+Everything found before the second pass is fixed. Found by it:
 
-- **2.14, a captured token at an exit** is asked twice when the loop is the
-  last expression of a function whose result names it. D35 now says the
-  value of the loop takes it.
-- **2.3, 4.6: a found binder filled by a constructor**, and a `tracked`
-  value whose indices leave one constructor: D31 now says the search opens
-  and builds it.
-- **2.6: `as` in a plain binding** (D10).
-- **Rule 5 of 1.3**: "from a test that runs and a lemma (`pop` in
-  `chain.lus`)". No lemma is involved: the index leaves `.Cons`.
-- **1.2, 2.4: `0` on a field of class `*` of a `tracked type`** (D5).
-- **2.3: unification goes under `contents`** (D19).
-- **4.7: `binary_search` is printed over a `Vec`**; the example is over an
-  array behind an address. **2.3: `Node = type (id: Region = heap)`**; the
-  `Node` of `chain.lus` has no parameter, and `Holds(id, head, items)`
-  writes `id` by position.
-- **4.8: the first thread** is `invariant.first`, a declared `ThreadId`
-  (D69).
-- **3.6, 4.9: `Trade` and its `bound`** are as D75 has them now. The model
-  says the kept part need not count in the depth; the rule stays the
-  stricter one until the model has a `Trade` whose function takes a mask.
-- **`rationale.md`** has no entry for D63 and D76: `reasons.md` gives none.
-
-From the writer of `vec.lus`:
-
-- **2.10: a field whose type mentions another field** has no stated cell
-  type; and "no write changes the type of a cell" refuses `mut vector.buf =
-  to`. D20 now says it: a some-type.
-- **2.10, 4.6: the mend.** It gives back the content of the shell where the
-  fields hold what they were cut with, at any part (D20). `tracked` fields
-  come out at the cut.
-- **4.6: how the content of a piece is spelled** after cuts (D21); a
-  request that fixes a content is compared by conversion, then by 3.2
-  where the statement stands, and a failure is LUS3002 with the two
-  contents.
-- **4.6: a candidate proved at the address answers** (D28). **4.6, 3.1:
-  `size` of an array** (D26). `apart` cannot be stated for `T: 1 Type`
-  without it.
-- **2.3: a lambda for a tracked function type** (D7). **2.13: `(name)` as a
-  value** (D10). **2.10 "Forgetting"**: an array of a `*` type is forgotten
-  as any `*` content is.
-- **2.3, 4.7 write `append(items, ..)` in `Vec`** where the content is
-  `contents(items)`; **4.9 writes `trade.apply()` and `-> Get`**: it is
-  `trade.use`, and a tracked function gives a tuple, `-> (get: Get)`, since
-  no expression names a token with no name; **2.10** still gives the move
-  of the whole record as the way to rebuild a `Vec`; **4.9 `lend`** takes
-  `id` and `A`, and states `same` with `at_cell`.
-
-From the writer of the core:
-
-- **Rule 6 of 1.3**: a function held at `0` is closed (D8). A tracked
-  function calls no action that runs. A token given where a value has to
-  exist is LUS4001.
-
-From the writer of the syntax:
-
-- **2.1**: the production `pattern ::= name step step*` is stale: a path is
-  not a pattern. The table of messages says "write `{ e }`" and the parser
-  "a list of one entry is not a value: write `{ x }`"; one of them. A row
-  for `mut x.ref = e`. A negative literal has no white space between `-`
-  and the digits; `x -1` is a difference. A list right after `->` is the
-  result, and nothing continues it. A bare entry of a result that names no
-  parameter is LUS2036. Only a bare name is a pattern of one entry.
+- **Section 8, LUS9006.** Its title, "a goal or a request split more than
+  eight times", does not cover eight builds nested. The title becomes "a
+  goal or a request taken apart or built more than eight times", in the
+  commit that builds the search, with its constant.
+- **Section 8, LUS4007.** Its row says to take `vector` apart, against
+  2.10. It is retired with the nine others when the code that raises them
+  goes.
+- **2.10, 4.6** print `address`, `with_address`, `expose`, `from_exposed`,
+  `placed`, `as_bytes`, `as_value` and `memory.static`, which no file of
+  the library has yet; they are checked against it when it does.
+- **`rationale.md`** has no entry for D63, D76, for what follows `->`, and
+  for forgetting an array: no reason was given.
 
 ## `docs/scratchpad/classes/lib/`, taken by the next agent that writes it
 
