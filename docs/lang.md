@@ -1527,18 +1527,25 @@ is excused, and only there. A `match` whose every branch ends that way
 never returns itself, and excuses what all of them leave unused.
 
 **Tokens.** The branches of a `match` leave the same tokens. A token leaves
-a branch in one of two ways: at an address in scope outside the branch, or
-in the value of the branch. The first branch that falls through gives the
-tokens the others have to leave: at the end of every other branch each of
-them is asked, as a call asks a found binder (section 4.6). A token that
-one branch leaves and another does not is LUS4023. Where the branches leave
-an access with different contents, the content after the `match` is the
-`match` of the scrutinee over what each branch left, so a later `match` on
-the same scrutinee reads it back. A content that names what only a branch
-has does not leave it: "give it in the value of the branch" (LUS4023). A
-local that the branches rebind has, after the `match`, the value they agree
-on, or the `match` of the scrutinee over what each left. The same holds of
-the branches after `else` in a binding with exits (section 2.7).
+a branch in one of two ways: as a token of the scope outside the branch, one
+whose type names only what is in scope where the `match` starts, or in the
+value of the branch. The first branch that falls through gives the tokens
+the others have to leave: at the end of every other branch each of them is
+asked, as a call asks a found binder (section 4.6). A token that one branch
+leaves and another does not is LUS4023. Where the branches leave an access
+with different contents and the scrutinee is a variable, the content after
+the `match` is the `match` of the scrutinee over what each branch left, so a
+later `match` on the same scrutinee reads it back. Where the scrutinee is
+not a variable, nothing after the `match` names it: the content is an erased
+field of the value of the branch, which the type of the access names. A
+content that names what only a branch has does not leave it: "give it in the
+value of the branch" (LUS4023). A local that the branches rebind has, after
+the `match`, the value they agree on, or the `match` of the scrutinee over
+what each left. A branch that ends in a `loop` owes what the loop owes first
+(section 2.14): at each exit of the loop a captured token is as the loop
+found it, or in its value. What the branch leaves is asked after that, at
+each exit. The same holds of the branches after `else` in a binding with
+exits (section 2.7).
 
 **Patterns.** A pattern takes its form from the class of the constructor's
 type, as a call does from its callee (section 2.3). The class is the one
@@ -1733,9 +1740,9 @@ is in scope, and usage and tokens are counted exactly as in 2.6.
   index < count else { .No { .None } };`.
 
 **The end of a block.** A token in scope at the `}` of a block leaves the
-block in one of two ways: at an address in scope outside the block, or in
-the value of the block (section 2.6). A token whose type names no address, a
-`Heap`, leaves as it is. A local with an address ends at the `}` of its
+block in one of two ways: as a token of the scope outside the block, one
+whose type names only what is in scope there, or in the value of the block
+(section 2.6). A token whose type names nothing, a `Heap`, leaves as it is. A local with an address ends at the `}` of its
 scope, and its access has to be whole and in scope there (section 2.10). A
 value used once that is left at a `}` with nowhere to go is the usage error
 of 1.1 (LUS4001), a token with no name too: an `Alloc` left there is a leak.
@@ -2188,7 +2195,7 @@ demo = function () -> (total: u64, same: Eq(nat(total), 14)) {
 
 escape = function () -> (at: Ref(u64), access: Access(at, 1)) {
     x: u64 = 1;
-    (at = x.ref)                   // error: the access of `x` is not whole at the `}` (LUS4019)
+    (at = x.ref)                   // error: there is no access to `x` here: it went to the `}` of `x` (LUS4018)
 };
 
 dangling = function () -> (at: Ref(u64)) {
@@ -2197,8 +2204,11 @@ dangling = function () -> (at: Ref(u64)) {
 };
 ```
 
-A `Ref` that outlives its cell is a word nobody can use: the access ended with
-the cell, so nothing reads or writes through it.
+The cell ends before the value of the block is given. So an access that the
+result asks is not there to give: in `escape` the error is LUS4018, "it went
+to the `}` of `x`", and not LUS4019. A `Ref` that outlives its cell is a word
+nobody can use: the access ended with the cell, so nothing reads or writes
+through it.
 
 A value moves as always: `w = v;` moves a value used once and copies a copyable
 one. A `Ref` is a `*` value and is copied.
@@ -2638,7 +2648,9 @@ inside the body of a `loop` is section 2.14.
 mark, and takes the access and the mark back where the cell ends; the address
 of a field; and the cut of an access by field, with its shell and its mend.
 `Ref` and `Array` are the two names it knows them for, and a new record adds no
-`extern`. The layout they rely on is the one of section 5: the fields in the
+`extern`. What a cell gives and what a cut gives is a tuple, and a field of it
+that is a token writes no mark: an `Access`, a `Shell` and a `Frame` are of
+class `tracked` by their type (section 1.2). The layout they rely on is the one of section 5: the fields in the
 program, in the order they are declared. Everything else of this section is an
 `extern` of the library.
 
@@ -2904,11 +2916,13 @@ has to reach this one (section 2.2).
   loop invariant. A state is written in one of four forms:
   - `name`: it starts from the variable of the same name, with its type:
     `vector` is `vector = vector`;
-  - `name: T`: on a state declared `1` or `*`, the same with its type declared.
-    A state declared `0` is found by the checker at the entry and at every
+  - `name: T`: the same with its type declared, where a variable of that name
+    is in scope, whatever the class of the state. Where there is none, a
+    state declared `0` is found by the checker at the entry and at every
     `self`, which may leave it out: `upper_ok` above is one, an invariant with
-    no start value. A state declared `tracked` is found by the search at the
-    entry and at every `self` (section 4.6): a token with no start value;
+    no start value. A state declared `tracked` is then found by the search at
+    the entry and at every `self` (section 4.6): a token with no start value.
+    A state declared `1` or `*` always has a variable or a start value;
   - `name = e`: it starts at `e`, with the type of `e` as it stands;
   - `name: T = e`: it starts at `e`, at the type `T`.
 - **Start values.** The states before a state are in scope in its start value,
@@ -3223,7 +3237,9 @@ that is a value in the program, a key, or a local of type `const T`. The
 address comes with its `Frozen`: the fact `Frozen(table.ref, table)` holds
 wherever the address is made, so the value is read through the address and
 never written or freed (section 4.6). The value goes into static data once, and
-every value form is emitted there. `.ref` of a constant is a value form, and it
+every value form is emitted there. Two constants with equal values may share
+an address: nothing follows from the addresses of two constants being equal or
+apart. `.ref` of a constant is a value form, and it
 makes no cell in the frame: a constant is no local with an address (section
 2.10).
 
