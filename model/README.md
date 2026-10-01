@@ -574,7 +574,9 @@ of Iris with one more proposition beside the state, over any language.
 | `RootMask(thread)` | `closed (Thread k)` |
 | `Lt(depth(P), level)` | `below c (level n)` |
 | `create` | `create` |
+| `create`, where the content names its invariant | `create_named` |
 | `open`, `close` | `open`, `close` |
+| an invariant that is open is not behind a whole mask | `opened_not_whole` |
 | `cancel`, `make_permanent` | `cancel`, `make_permanent` |
 | a `Stake` cut and joined by part | `stake_split`, `stake_whole_exclusive` |
 | the `Mask` going down and up | `mask_split`, `mask_lower`, `mask_S` |
@@ -598,6 +600,7 @@ state. A proof in `vProp` uses these.
 | The rule | The lemma, in `weak.v` |
 |---|---|
 | `create`, kind `.Atomic` | `create_shared` |
+| `create`, kind `.Atomic`, where the content names its invariant | `create_shared_named` |
 | `open`, `close`, kind `.Atomic` | `open_shared`, `close_shared` |
 | `cancel`, kind `.Atomic` | `cancel_shared` |
 | `make_permanent` | `make_permanent` |
@@ -606,6 +609,8 @@ state. A proof in `vProp` uses these.
 | a proof of the machine is a proof here | `vlwp_base` |
 | sequencing and steps that touch no memory | `vlwp_bind`, `vlwp_pure_step`, `vlwp_value`, `vlwp_wand` |
 | `fork`, with a `RootMask` for the new thread | `vlwp_fork` |
+| what a thread released is at a view it has seen | `vlwp_rel_revert_view_at` |
+| the invariant of the machine's memory, before any step | `vlwp_hist_inv` |
 
 **What a content has to be.** `open_shared` gives the content at the view of
 the thread that opens. `create_shared` and `close_shared` ask a content that
@@ -623,27 +628,34 @@ not seen the same writes.
 - A fact of an invariant, a `Stake`, and a mask of the family `Shared` are
   objective. A mask of the family of one thread is not.
 - `objective c`, in `tokens.v`, is the check on the syntax: every token of
-  `c` is under a stamp, and `c` reaches no mask of one thread.
-  `objective_sound` says that such a code is a content of an invariant of
-  kind `.Atomic`.
+  `c` that depends on what a thread has seen is under a stamp, and `c`
+  reaches no mask of one thread. `objective_sound` says that such a code
+  is a content of an invariant of kind `.Atomic`.
 
 The tokens of memory are codes in `tokens.v`: `TAccess T l c q` is
 `Access(at, content, part)` with its type as a code of a type, `TAlloc`,
-`TAtomic` the whole of an atomic cell, `TSeen` and `TIn`. The stamps are
-`At V` and `Obj`.
+`TAtomic` the whole of an atomic cell as the machine has it, `TSeen` and
+`TIn`. The tokens of `std/atomic.lus` are there too: `TCell`, `TShare`,
+`TTurn` and `TWrote` (section "Atomics"), and `TCount` and `THandle`, a
+count of handles. `TCell`, `TWrote`, `TCount` and `THandle` do not depend
+on what a thread has seen, and need no stamp. The stamps are `At V` and
+`Obj`.
 
 **Soundness.** `threads/soundness.v` states it in the form of `soundness`
 above, for memory and invariants together:
 
 ```
 Theorem soundness_invariants (A : Type) (e : expr) (φ : val → Prop) :
-  (∀ Σ (Hm : memG Σ) (Ha : atomicG Σ) (Hl : levGS Σ code), mem_atom = A →
+  (∀ Σ (Hm : memG Σ) (Ha : atomicG Σ) (Hc : cellG Σ) (Hl : levGS Σ code),
+    mem_atom = A →
     ∀ tid, heap -∗ closed (Thread 0) -∗ vlwp tid ⊤ e (λ v, ⌜φ v⌝)) →
   safe e φ.
 ```
 
 The premise is a proof of the program in the logic of invariants, from the
-`Heap` and the `RootMask` of the first thread. `safe` is the `safe` of
+`Heap` and the `RootMask` of the first thread, for every signature that has
+the ghost state of memory, of the atomic cells of the machine, of the cells
+of `std/atomic.lus` (`cellG`) and of the invariants. `safe` is the `safe` of
 `adequacy.v`: no thread is ever stuck, and the value of the first thread
 satisfies `φ`. A proof with no invariant is a proof here, by `vlwp_base`,
 so `soundness_memory` gives `soundness` back from this theorem: the one
@@ -673,8 +685,8 @@ beside it.
   one.
 - A `Mask(thread, bound)` of the library is two masks here: the mask of the
   family of the thread, which the thread holds, and the mask of the family
-  `Shared`, which a step hands. The two families do not order each other:
-  an invariant of each may be open at one level.
+  `Shared`, which a step hands. "The masks", in the section "Atomics", is
+  the reading of the one token over the two.
 - The content of an invariant of kind `.Atomic` is objective. An `Access`
   enters under a stamp, and never as it is.
 
@@ -745,14 +757,16 @@ that takes a mask.
 ## Threads
 
 The folder `theories/threads/` proves, over the machine of the model, what
-the library assumes of threads, and the `Mutex` of `std/mutex.lus`.
+the library assumes of threads, and a mutex read as the writes of its flag.
+The `Mutex` of `std/mutex.lus`, with one state, is in the section
+"Atomics".
 
 | File | What is in it |
 |---|---|
 | `soundness.v` | Soundness of memory, invariants and threads together. |
-| `mutex.v` | The `Mutex`, and three threads on one cell proved safe. |
+| `mutex.v` | A mutex read as the writes of its flag, and three threads on one cell proved safe. |
 | `local.v` | Invariants of kind `.Local(thread)`, and a program that keeps one open across instructions. |
-| `spawn.v` | `spawn` and `join` as programs, and their two lemmas. |
+| `spawn.v` | `spawn` and `join` as programs over a shared cell, and their lemmas. |
 | `assumptions.v` | `Print Assumptions` on each lemma of the tables. |
 
 | Rule or extern | Lemma | File |
@@ -763,11 +777,12 @@ the library assumes of threads, and the `Mutex` of `std/mutex.lus`.
 | `create`, kind `.Local(thread)`, any content | `create_local` | `local.v` |
 | `open`, `close`, kind `.Local(thread)`, with the `Mask` of that thread | `open_local`, `close_local` | `local.v` |
 | `cancel`, kind `.Local(thread)` | `cancel_local` | `local.v` |
-| a `Mutex` is made | `mutex_create` | `mutex.v` |
+| a mutex is made, read as its writes | `mutex_create` | `mutex.v` |
 | `lock`, with a compare-and-exchange at `.Acquire` | `lock_spec` | `mutex.v` |
-| `unlock`, with a store at `.Release` | `unlock_spec` | `mutex.v` |
+| `unlock`, with a store at `.Release`, by any thread that holds the data | `unlock_spec` | `mutex.v` |
 | `spawn` | `spawn_spec` | `spawn.v` |
-| `join` | `join_spec` | `spawn.v` |
+| `join`, which frees the block of the thread | `join_spec` | `spawn.v` |
+| a handle is joined once | `thread_once` | `spawn.v` |
 
 `Print Assumptions` says "Closed under the global context" of each.
 
@@ -785,33 +800,44 @@ thread keeps the access to its cell in such an invariant, opens it across a
 load and a store twice, and a second thread holds the fact with no mask to
 open it.
 
-**The `Mutex`.** The flag is an atomic cell. On this machine such a cell is
-every write it ever had, and a thread reads any write it has not seen past.
-So the invariant does not say that the flag holds 0 and here is the data.
-It says of each write of 0 that no write follows right after: here is the
+**A mutex read as its writes.** The flag is an atomic cell. On this machine
+such a cell is every write it ever had, and a thread reads any write it has
+not seen past. `mutex.v` reads the flag so, with no state: the invariant
+says of each write of 0 that no write follows right after: here is the
 data, published by this write. A compare-and-exchange that succeeds on a
 write is the only one that ever does, since it puts its own write right
 after it, so it takes what that write published. It reads at `.Acquire`,
 so the thread has then seen the view of the write and the stamp comes off.
-`unlock` stores at `.Release`: its write carries the view of the thread, and
-so the data the thread holds. The data is `Access(data, value)` as
-`access.v` states it, read and written with the lemmas of `instructions.v`.
-`client_safe`: two threads add one to a cell by a load and a store that are
-not atomic, a third reads it, and no thread is ever stuck. With no mutex
-the two stores race, and a race is stuck.
+`unlock` stores at `.Release`: its write carries the view of the thread,
+and so the data the thread holds. Any thread that holds the data may
+unlock, and two such stores leave two writes of 0 that each hold a data:
+the last write is not the state. `client_safe`: two threads add one to a
+cell by a load and a store that are not atomic, a third reads it, and no
+thread is ever stuck. With no mutex the two stores race, and a race is
+stuck.
 
 **`spawn` and `join`.** `spawn` makes a block of two cells, a flag and a
 place for the result, and forks a thread that runs the function on the
 state, stores the result, and stores 1 in the flag at `.Release`. `join`
-loads the flag at `.Acquire` until it reads 1, and loads the result.
+loads the flag at `.Acquire` until it reads 1, loads the result, and frees
+the block. The flag is a cell of `atomics/shared.v`, whose rule says that 0
+is `Held` by the new thread and 1 is `Final`.
 
 - What goes in comes out as the family says. `spawn_spec` takes `P`, every
   token of the state, and a proof that the function, given `P` and a
   `RootMask`, gives `Q` of its result and the `RootMask` back. `join_spec`
   gives the result with `Q` of it. `Q` is a code for each result: it is
-  kept in an invariant, at the view of the last write of the thread.
-- The handle is used once. `thread h Q` holds a token with one holder.
-  `join` puts it in the invariant in the place of what it takes.
+  kept in the invariant, published by the last write of the thread.
+- The load that reads 1 has read the last write, since 1 is `Final`. So it
+  takes what that write published, against the token of the handle.
+- The block is freed. The new thread and the handle each hold half of the
+  stake of the invariant and half of the `Seen` of the flag. The new thread
+  leaves its halves in what its last write publishes. `join` takes them,
+  cancels the invariant with the whole stake, turns the flag back into a
+  cell that is not atomic with the whole `Seen`, and frees the two cells.
+- The handle is used once. `thread h Q` holds a token with one holder, and
+  the whole right to free the block: `thread_once` refutes two handles of
+  one thread.
 
 `par_client_safe`: a thread is given the access to a cell, adds one to
 it, and the first thread, after `join`, loads the cell with a load that is
@@ -819,16 +845,1000 @@ not atomic. No thread is stuck, and the result is 2.
 
 ### Where a lemma differs from the library
 
-- **A thread has to have seen the cell.** `lock_spec`, `unlock_spec` and
-  `join_spec` take, beside the fact of the invariant, the fact that the
-  thread has seen a write of the flag (`mutex_seen`, `h sn⊒{γ} ζ` in the
-  handle). On this machine a thread loads a cell only when it has seen the
-  cell allocated. The fact is copied, it is not objective, and it goes to a
-  new thread through `fork`, which hands over what the thread has seen.
-- **The content of the `Mutex` is the writes of the flag**, and not one
-  state of the flag with the data beside it.
 - **`spawn` never refuses.** The machine always forks and always allocates,
   so the lemma has no case where the state comes back.
-- **`join` does not free the block.** The flag became an atomic cell when
-  the invariant was made, and the invariant is permanent.
 - **The result is one word**, with tokens that are a code.
+- **The content of the invariant of a thread names its invariant**: it
+  keeps half of its own stake. `create` of the library gives the name after
+  the content, so `spawn` is proved with `create_shared_named`.
+
+## Atomics
+
+The folder `theories/atomics/` proves what `std/atomic.lus` assumes: the
+atomic instructions at each order, the fences, and the tokens they move. It
+states `std/invariant.lus` and `std/threads.lus` over the same tokens, and
+ends with the `Mutex` of `std/mutex.lus` and the `Arc` of `std/arc.lus`,
+written against those statements and proved.
+
+| File | What is in it |
+|---|---|
+| `cell.v` | An atomic cell with one state: `Cell`, `Seen`, `Turn`, `Wrote`, and the load, the store and the compare-and-exchange at every order. A count of handles. |
+| `views.v` | `In`, `At`, `Pending` and `Released`, their moves, and the fences. |
+| `masks.v` | `Mask(thread, bound)` read over the two families of masks. |
+| `shared.v` | A cell in an invariant, with what its state guards: what an order moves. `fetch_add` and `fetch_sub`. |
+| `mutex.v` | The `Mutex`, with its `cancel`, and a program proved safe. |
+| `arc.v` | `Arc`, and a program proved safe. |
+| `counter.v` | A counter at `.Relaxed`, and a program proved safe. |
+| `assumptions.v` | `Print Assumptions` on each lemma of the tables below. |
+
+`Print Assumptions` says "Closed under the global context" of each lemma
+named in this section.
+
+### The atomic cell of the machine
+
+What the machine does, which the statements below have to be true of:
+
+- **A cell is every write it ever had.** A write has a stamp, a value and
+  a view: what its thread had seen when it wrote, as far as the order
+  says.
+- **A load** gives the value of any write that the thread has not seen
+  past. It need not be the last one.
+- **A store** puts its write at any free stamp after the writes the thread
+  has seen. It need not be right after the last one.
+- **A compare-and-exchange** that succeeds puts its write at the stamp
+  right after the write it read. So no second one succeeds on that write.
+- **The view of a write.** With `.Release` it is the view of the thread.
+  With no `.Release` it is what the thread released, at its last
+  `fence(.Release)`. The write of a compare-and-exchange also carries the
+  view of the write it read, at every order.
+- **A read** with `.Acquire` leaves the thread having seen the view of the
+  write it read. With no `.Acquire` the thread sees that view at its next
+  `fence(.Acquire)`.
+- **A store that is not atomic and a free** are stuck unless the thread
+  has seen every access to the cell, and a load that is not atomic unless
+  it has seen every write.
+
+What the machine does not have:
+
+- **`.Sequential` on an access** is `.AcquireRelease`. A load or a store
+  neither reads nor changes the one view that `fence(.Sequential)` keeps
+  for all threads. So a load at `.Sequential` may read a write that is not
+  the last.
+- **An add in place.** `fetch_add` is a load and a compare-and-exchange,
+  tried again until the second succeeds.
+- **The value a compare-and-exchange found.** It gives a boolean.
+
+### Views
+
+A view is a set of writes. Four readings, and two facts of a thread:
+
+| The library | The logic |
+|---|---|
+| `In(v)` | `⊒V`: the thread has seen `V`. A fact of the thread that holds it. |
+| `ViewLe(a, b)` | `A ⊑ B`. A fact. |
+| `At(P, v)` | `@{V} P`: `P` as a thread that has seen `V` holds it. |
+| `Pending(P, thread)` | `▽{tid} P`: `P`, once the thread acquires. |
+| `Released(P, thread)` | `△{tid} P`: `P`, at what the thread released. |
+| `Acquires(v, thread)` | `▽{tid} ⊒V`: the thread will have seen `V` once it acquires. A fact. |
+| `Releases(v, thread)` | `△{tid} ⊒V`: the thread has released `V`. A fact. |
+| `Objective(P)` | `Objective P`, and `objective c` on a code: `P` does not depend on what a thread has seen. |
+
+`At(P, v)` is objective whatever `P` is. A fact of an invariant, a
+`Stake`, a `Permanent`, a token of ghost state, a `Cell` and a `Wrote` are
+objective. An `Access`, an `Alloc`, a `Frozen`, an `In`, a `Seen`, a `Turn`
+and a `Mask` of one thread are not.
+
+| Extern | Lemma | File |
+|---|---|---|
+| `le_refl`, `le_trans` | `view_le_refl`, `view_le_trans` | `views.v` |
+| `in_none`, `in_mono`, `in_join` | `in_none`, `in_mono`, `in_join` | `views.v` |
+| `at_intro`, `at_elim`, `at_mono` | `at_intro`, `at_elim`, `at_mono` | `views.v` |
+| `at_pair`, `at_unpair` | `at_sep`, the two directions | `views.v` |
+| `at_plain`, `at_objective` | `at_objective`, the two directions | `views.v` |
+| `at_step` | `at_step` | `views.v` |
+| `pending_at`, `pending_pair`, `pending_unpair` | `pending_at`, `pending_sep` | `views.v` |
+| `pending_objective` | `pending_objective` | `views.v` |
+| `released_at`, `released_pair`, `released_unpair` | `released_at`, `released_sep` | `views.v` |
+| `released_objective`, `released_none` | `released_objective`, `released_none` | `views.v` |
+| `released_view` | `vlwp_rel_revert_view_at` | `invariants/weak.v` |
+| `fence(.Acquire)` | `fence_acquire` | `views.v` |
+| `fence(.Release)` | `fence_release` | `views.v` |
+| `fence(.Sequential)` | `fence_sequential` | `views.v` |
+
+`at_step` runs a tracked function under a stamp. The function captures
+nothing: in the lemma it is an entailment, `P ⊢ |==> Q`. What it would
+capture is given at the stamp, as part of `P`.
+
+### A cell with one state
+
+`lang.md` 4.10 keeps an atomic cell in the content of an invariant as
+`Access(at, state)`: the cell has one state. On this machine that is true
+of a cell whose writes follow a rule, and false otherwise. `cell.v` gives
+the rule and the tokens.
+
+- `Cell(at, id, rule, value, w)` is `acell l γ rule z t V`: the cell at
+  `at` is atomic, its last write is `w`, of stamp `t` and view `V`, and
+  that write wrote `value`. It is objective. It keeps the mark of the
+  block of the cell and its mark of a full cell, so the access comes back.
+- `Seen(at, id, part)` is `aseen l γ q`: the thread has seen the cell, and
+  every access made through this part. It is cut and joined by part. It is
+  not objective.
+- `Turn(at, id, w)` is `turn l γ t`: `w` is the last write, the thread has
+  seen it, and nobody else writes next. It is held once.
+- `Wrote(id, w, value)` is `wrote l γ t z V`: a fact, objective.
+
+The rule gives each value a phase:
+
+- **`.Open`.** Any thread writes next, by a compare-and-exchange that
+  expects this value.
+- **`.Held`.** The holder of the `Turn` writes next, by a store. A write
+  that leaves a `.Held` value gives the `Turn` to its thread.
+- **`.Final`.** Nobody writes next.
+
+Under the rule the last write is the state:
+
+- A compare-and-exchange that succeeds read the last write. It expects an
+  `.Open` value, and a write of an `.Open` value that is not the last has
+  a write right after it. So the value of the cell was the one expected,
+  and the new write is the last (`cell_cas`).
+- A store by the holder of the `Turn` comes after the last write, which
+  the holder has seen (`cell_store`).
+- A load reads any write. It gives `Wrote(id, r, got)`, and not the state.
+  Where `got` is `.Final`, `r` is the last write (`cell_wrote`).
+
+So the reading is sound for these uses, each an instance of the one rule:
+
+| Use | The rule | Proved on |
+|---|---|---|
+| every write is a compare-and-exchange that succeeds, or a `fetch_add` | every value `.Open` | `Arc`, the counter |
+| one writer at a time, which stores | every value `.Held`, or `.Final` at the end | `spawn` and `join` |
+| a compare-and-exchange takes the turn, and a store gives it back | 0 is `.Open`, the rest `.Held` | the `Mutex` |
+
+It is not sound for:
+
+- **A store by a thread that has no `Turn`.** Take a cell that holds 1, an
+  `.Open` value, written at stamp `t`. A thread stores 2, at the stamp
+  `t + 2`. The last write is 2. A second thread, which has not seen that
+  store, compares and exchanges 1 for 3: it reads the write at `t`, finds
+  `t + 1` free, and succeeds. It succeeded on a value that was not the
+  state, and its write is not the last. `threads/mutex.v` proves a mutex
+  whose `unlock` is such a store: its content speaks of each write of 0
+  that no write follows, and not of one state.
+- **Every access at `.Sequential`.** On this machine an access at
+  `.Sequential` is an access at `.AcquireRelease`. Its statement here is
+  that of `.AcquireRelease`, and the rule above is still what makes the
+  last write the state. A machine whose loads at `.Sequential` read the
+  last write would need no rule for such a cell.
+
+**The `Seen`.** Every instruction takes a part of the `Seen` and gives it
+back. This is how "the thread has seen the cell" is carried: by a token
+the program already holds beside its `Stake`, found as an access is, and
+not by a fact it passes. It has a part because of how a cell ends. The one
+that turns the cell back into a cell that is not atomic, to read it with
+no order or to free it, has to have seen every access to it, or the free
+races. The whole `Seen` says so (`cell_whole_seen`), and `unshare` asks it.
+A part that crosses to another thread crosses as any token that is not
+objective does: through `spawn`, or published by a write with `.Release`.
+
+### `atomic.lus`
+
+```
+// atomic.lus
+// invariant.lus and ghost.lus are in scope.
+
+pub Order = 0 type { pub Relaxed, pub Acquire, pub Release, pub AcquireRelease, pub Sequential };
+
+// ---- What a thread has seen ----------------------------------------------------
+// A view is a set of writes of the machine. In(v) is a fact of the thread that
+// holds it: it has seen `v`. At(P, v) is P as a thread that has seen `v` holds
+// it, and is objective whatever P is. Pending(P, thread) is P once the thread
+// acquires, and Released(P, thread) is P at what the thread released.
+
+pub extern View: 0 Type;
+pub extern none: View;
+pub extern join: function (a: View, b: View) -> View;
+pub extern ViewLe: function (a: View, b: View) -> 0 Type;
+pub extern In: function (v: View) -> 0 Type;
+pub extern Acquires: function (v: View, thread: ThreadId) -> 0 Type;
+pub extern Releases: function (v: View, thread: ThreadId) -> 0 Type;
+pub extern At: function (P: tracked Type, v: View) -> tracked Type;
+pub extern Pending: function (P: tracked Type, thread: ThreadId) -> tracked Type;
+pub extern Released: function (P: tracked Type, thread: ThreadId) -> tracked Type;
+
+// Objective(P): P does not depend on what a thread has seen. A goal form, which
+// the checker decides by looking at P, as it decides depth(P).
+pub extern Objective: function (P: tracked Type) -> 0 Type;
+
+pub extern le_refl: tracked function (a: View) -> (le: ViewLe(a, a));
+pub extern le_trans: tracked function (a: View, b: View, c: View, left: ViewLe(a, b), right: ViewLe(b, c))
+    -> (le: ViewLe(a, c));
+pub extern in_none: tracked function () -> (saw: In(none));
+pub extern in_mono: tracked function (a: View, b: View, le: ViewLe(a, b), saw: In(b)) -> (saw: In(a));
+pub extern in_join: tracked function (a: View, b: View, left: In(a), right: In(b)) -> (saw: In(join(a, b)));
+
+pub extern at_intro: tracked function (P: tracked Type, held: P) -> (v: View, saw: In(v), kept: At(P, v));
+pub extern at_elim: tracked function (P: tracked Type, v: View, saw: In(v), kept: At(P, v)) -> (held: P);
+pub extern at_mono: tracked function (P: tracked Type, a: View, b: View, le: ViewLe(a, b), kept: At(P, a))
+    -> (kept: At(P, b));
+pub extern at_pair: tracked function (P: tracked Type, Q: tracked Type, v: View, left: At(P, v), right: At(Q, v))
+    -> (kept: At((left: P, right: Q), v));
+pub extern at_unpair: tracked function (P: tracked Type, Q: tracked Type, v: View, kept: At((left: P, right: Q), v))
+    -> (left: At(P, v), right: At(Q, v));
+pub extern at_plain: tracked function (P: tracked Type, v: View, objective: Objective(P), held: P)
+    -> (kept: At(P, v));
+pub extern at_objective: tracked function (P: tracked Type, v: View, objective: Objective(P), kept: At(P, v))
+    -> (held: P);
+// `step` captures nothing: what it needs is in `kept`.
+pub extern at_step: tracked function (P: tracked Type, Q: tracked Type, v: View, kept: At(P, v),
+                                      step: tracked function (held: P) -> (got: Q))
+    -> (kept: At(Q, v));
+
+pub extern pending_at: tracked function (P: tracked Type, v: View, thread: ThreadId,
+                                         will: Acquires(v, thread), kept: At(P, v))
+    -> (pending: Pending(P, thread));
+pub extern pending_objective: tracked function (P: tracked Type, thread: ThreadId, objective: Objective(P),
+                                                pending: Pending(P, thread))
+    -> (held: P);
+pub extern pending_pair: tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
+                                           left: Pending(P, thread), right: Pending(Q, thread))
+    -> (pending: Pending((left: P, right: Q), thread));
+pub extern pending_unpair: tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
+                                             pending: Pending((left: P, right: Q), thread))
+    -> (left: Pending(P, thread), right: Pending(Q, thread));
+
+pub extern released_none: tracked function (thread: ThreadId) -> (did: Releases(none, thread));
+pub extern released_at: tracked function (P: tracked Type, v: View, thread: ThreadId,
+                                          did: Releases(v, thread), kept: At(P, v))
+    -> (released: Released(P, thread));
+pub extern released_view: tracked function (P: tracked Type, thread: ThreadId, released: Released(P, thread))
+    -> (v: View, saw: In(v), did: Releases(v, thread), kept: At(P, v));
+pub extern released_objective: tracked function (P: tracked Type, thread: ThreadId, objective: Objective(P),
+                                                 held: P)
+    -> (released: Released(P, thread));
+pub extern released_pair: tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
+                                            left: Released(P, thread), right: Released(Q, thread))
+    -> (released: Released((left: P, right: Q), thread));
+pub extern released_unpair: tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
+                                              released: Released((left: P, right: Q), thread))
+    -> (left: Released(P, thread), right: Released(Q, thread));
+
+// ---- The fences ------------------------------------------------------------------
+// One instruction each. .Acquire makes what is pending the thread's. .Release
+// releases what the thread holds: a write with no .Release after it publishes
+// it. .Sequential does both. Several Pending are paired first.
+
+pub extern fence: function (
+    order: const Order,                         // .Acquire, .Release or .Sequential
+    P: tracked Type, Q: tracked Type, thread: ThreadId,
+    pending: match order { .Acquire { Pending(P, thread) } .Sequential { Pending(P, thread) } .Release { Unit } },
+    held: match order { .Release { Q } .Sequential { Q } .Acquire { Unit } },
+) -> (got: match order { .Acquire { P } .Sequential { P } .Release { Unit } },
+      released: match order { .Release { Released(Q, thread) } .Sequential { Released(Q, thread) } .Acquire { Unit } });
+
+// ---- An atomic cell --------------------------------------------------------------
+// The rule of a cell gives each value a phase. From an .Open value any thread
+// writes, by a compare-and-exchange. From a .Held value the holder of the Turn
+// writes, by a store. After a .Final value nobody writes.
+
+pub Phase = 0 type { pub Open, pub Held, pub Final };
+
+pub extern Write: 0 Type;
+pub extern view: function (w: Write) -> View;
+
+// Cell(at, id, rule, value, w): the cell at `at` is atomic, and its last write,
+// `w`, wrote `value`. It is objective.
+pub extern Cell: function (at: Ref(u64), id: Name, rule: function (value: u64) -> Phase,
+                           value: u64, w: Write) -> tracked Type;
+// Seen(at, id, part): the thread has seen the cell, and every access made
+// through this part.
+pub extern Seen: function (at: Ref(u64), id: Name, part: Part) -> tracked Type;
+// Turn(at, id, w): `w` is the last write, its value is .Held, the thread has
+// seen it, and nobody else writes next.
+pub extern Turn: function (at: Ref(u64), id: Name, w: Write) -> tracked Type;
+// Wrote(id, w, value): the write `w` of the cell `id` wrote `value`. Objective.
+pub extern Wrote: function (id: Name, w: Write, value: u64) -> 0 Type;
+
+// What a value leaves to the thread that wrote it.
+pub TurnOf = function (at: Ref(u64), id: Name, rule: function (value: u64) -> Phase,
+                       value: u64, w: Write) -> tracked Type {
+    match rule(value) { .Held { Turn(at, id, w) } .Open { Unit } .Final { Unit } }
+};
+
+// The whole access to a cell makes it atomic, and publishes P by its first
+// write. The cell is no longer read or written with no order, nor freed.
+pub extern share: tracked function (
+    at: Ref(u64), value: 0 u64, rule: function (value: u64) -> Phase, P: tracked Type,
+    access: Access(at, value), publish: P,
+) -> (id: Name, w: Write, cell: Cell(at, id, rule, value, w), seen: Seen(at, id, 1),
+      saw: In(view(w)), published: At(P, view(w)), wrote: Wrote(id, w, value),
+      turn: TurnOf(at, id, rule, value, w));
+
+// The cell and the whole Seen give the access back, with the state in it.
+pub extern unshare: tracked function (
+    at: Ref(u64), id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write,
+    cell: Cell(at, id, rule, value, w), seen: Seen(at, id, 1),
+) -> (access: Access(at, value));
+
+pub extern split_seen: tracked function (at: Ref(u64), id: Name, p: Part, q: Part,
+                                         seen: Seen(at, id, part_sum(p, q)))
+    -> (left: Seen(at, id, p), right: Seen(at, id, q));
+pub extern join_seen: tracked function (at: Ref(u64), id: Name, p: Part, q: Part,
+                                        left: Seen(at, id, p), right: Seen(at, id, q))
+    -> (seen: Seen(at, id, part_sum(p, q)));
+
+// The whole Seen has seen the last write.
+pub extern whole_seen: tracked function (
+    at: Ref(u64), id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write,
+    cell: Cell(at, id, rule, value, w), seen: Seen(at, id, 1),
+) -> (cell, seen, saw: In(view(w)));
+
+// A write of a .Final value is the last write.
+pub extern wrote_last: tracked function (
+    at: Ref(u64), id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write,
+    r: Write, got: 0 u64, cell: Cell(at, id, rule, value, w), wrote: Wrote(id, r, got),
+) -> (cell, fact: function (final: Eq(rule(got), .Final)) -> (same: Eq(r, w), value: Eq(got, value)));
+
+// A Turn is of the last write, whose value is .Held.
+pub extern turn_last: tracked function (
+    at: Ref(u64), id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write, r: Write,
+    cell: Cell(at, id, rule, value, w), turn: Turn(at, id, r),
+) -> (cell, turn, same: Eq(r, w), held: Eq(rule(value), .Held));
+
+// ---- The instructions --------------------------------------------------------------
+// Each takes the cell, a part of the Seen and a view the thread has seen. It
+// gives `now`, the view of the thread after it, which is above `before`, and
+// the part of the Seen at `now`.
+
+// A load. `order` is .Relaxed, .Acquire or .Sequential. It gives the value of
+// some write `r`. With .Acquire the thread has seen view(r); with .Relaxed it
+// will have, once it acquires.
+pub extern load: function (
+    at: Ref(u64), order: const Order,
+    id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write,
+    part: Part, thread: ThreadId, before: View,
+    cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before),
+) -> (got: u64, r: Write, now: View,
+      cell, seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
+      wrote: Wrote(id, r, got),
+      read: match order {
+          .Relaxed { Acquires(view(r), thread) }
+          .Acquire { ViewLe(view(r), now) }
+          .Sequential { ViewLe(view(r), now) }
+      });
+
+// A store, by the holder of the Turn. `order` is .Relaxed, .Release or
+// .Sequential. The new write is the last. With .Release its view is `now`;
+// with .Relaxed it is above what the thread released.
+pub extern store: function (
+    at: Ref(u64), value: u64, order: const Order,
+    id: Name, rule: function (value: u64) -> Phase, old: 0 u64, w: Write,
+    part: Part, thread: ThreadId, before: View, released: View,
+    cell: Cell(at, id, rule, old, w), seen: Seen(at, id, part), turn: Turn(at, id, w), saw: In(before),
+    did: match order { .Relaxed { Releases(released, thread) } .Release { Unit } .Sequential { Unit } },
+) -> (next: Write, now: View,
+      cell: Cell(at, id, rule, value, next), seen: At(Seen(at, id, part), now), saw: In(now),
+      turn: At(TurnOf(at, id, rule, value, next), now),
+      wrote: Wrote(id, next, value), after: ViewLe(before, now), behind: ViewLe(view(next), now),
+      carries: match order {
+          .Relaxed { ViewLe(released, view(next)) }
+          .Release { ViewLe(now, view(next)) }
+          .Sequential { ViewLe(now, view(next)) }
+      });
+
+// A compare-and-exchange from an .Open value. It gives whether it succeeded.
+// Where it did, the value of the cell was `expected`, and the new write is the
+// last. Its view is above the view of the write it read, at every order.
+// `success` is any order; `failure` is .Relaxed, .Acquire or .Sequential.
+pub Reads = function (order: Order) -> Bool {
+    match order { .Relaxed { .No } .Release { .No } .Acquire { .Yes } .AcquireRelease { .Yes } .Sequential { .Yes } }
+};
+pub Writes = function (order: Order) -> Bool {
+    match order { .Relaxed { .No } .Acquire { .No } .Release { .Yes } .AcquireRelease { .Yes } .Sequential { .Yes } }
+};
+
+pub extern compare_exchange: function (
+    at: Ref(u64), expected: u64, desired: u64, success: const Order, failure: const Order,
+    id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write,
+    part: Part, thread: ThreadId, before: View, released: View,
+    open: Eq(rule(expected), .Open),
+    cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before),
+    did: match Writes(success) { .No { Releases(released, thread) } .Yes { Unit } },
+) -> (ok: Bool, now: View,
+      seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
+      outcome: match ok {
+          .Yes { (same: Eq(value, expected), next: Write,
+                  cell: Cell(at, id, rule, desired, next),
+                  above: ViewLe(view(w), view(next)), wrote: Wrote(id, next, desired),
+                  turn: At(TurnOf(at, id, rule, desired, next), now),
+                  carries: match Writes(success) {
+                      .No { ViewLe(released, view(next)) }
+                      .Yes { ViewLe(now, view(next)) }
+                  },
+                  read: match Reads(success) {
+                      .No { Acquires(view(next), thread) }
+                      .Yes { ViewLe(view(next), now) }
+                  }) }
+          .No { (r: Write, got: 0 u64, differs: Not(Eq(got, expected)),
+                 cell, wrote: Wrote(id, r, got),
+                 read: match Reads(failure) {
+                     .No { Acquires(view(r), thread) }
+                     .Yes { ViewLe(view(r), now) }
+                 }) }
+      });
+
+// An add in place, on a cell whose value is .Open. It gives the value that was
+// there, and what a compare-and-exchange that succeeds gives. fetch_sub is the
+// same with a subtract.
+pub extern fetch_add: function (
+    at: Ref(u64), by: u64, order: const Order,
+    id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write,
+    part: Part, thread: ThreadId, before: View, released: View,
+    open: Eq(rule(value), .Open),
+    cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before),
+    did: match Writes(order) { .No { Releases(released, thread) } .Yes { Unit } },
+) -> (old: u64, same: Eq(old, value), next: Write, now: View,
+      cell: Cell(at, id, rule, add(value, by), next),
+      seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
+      above: ViewLe(view(w), view(next)), wrote: Wrote(id, next, add(value, by)),
+      turn: At(TurnOf(at, id, rule, add(value, by), next), now),
+      carries: match Writes(order) { .No { ViewLe(released, view(next)) } .Yes { ViewLe(now, view(next)) } },
+      read: match Reads(order) { .No { Acquires(view(next), thread) } .Yes { ViewLe(view(next), now) } });
+```
+
+Each instruction, at each order, with the instruction of the machine and
+its lemma. The lemmas of `cell.v` are stated once for every order: `o` is
+the order of the machine, and the lemma says what it gives by cases on
+`AcqRel ⊑ o`, which is true of `AcqRel` and of `SeqCst`.
+
+| Extern | Order | Instruction of the machine | Lemma, in `cell.v` |
+|---|---|---|---|
+| `share` | | none | `cell_make` |
+| `unshare` | | none | `cell_unmake` |
+| `split_seen`, `join_seen` | | none | `aseen_cut`, `aseen_join` |
+| `whole_seen` | | none | `cell_whole_seen` |
+| `wrote_last` | | none | `cell_wrote` |
+| `turn_last` | | none | `cell_turn_last` |
+| `load` | `.Relaxed` | `Read Relaxed` | `cell_load` |
+| `load` | `.Acquire` | `Read AcqRel` | `cell_load` |
+| `load` | `.Sequential` | `Read SeqCst` | `cell_load` |
+| `store` | `.Relaxed` | `Write Relaxed` | `cell_store` |
+| `store` | `.Release` | `Write AcqRel` | `cell_store` |
+| `store` | `.Sequential` | `Write SeqCst` | `cell_store` |
+| `compare_exchange` | `success` `.Relaxed` | `CAS _ Relaxed Relaxed` | `cell_cas` |
+| `compare_exchange` | `success` `.Acquire` | `CAS _ AcqRel Relaxed` | `cell_cas` |
+| `compare_exchange` | `success` `.Release` | `CAS _ Relaxed AcqRel` | `cell_cas` |
+| `compare_exchange` | `success` `.AcquireRelease` | `CAS _ AcqRel AcqRel` | `cell_cas` |
+| `compare_exchange` | `success` `.Sequential` | `CAS _ SeqCst SeqCst` | `cell_cas` |
+| `compare_exchange` | `failure` `.Relaxed`, `.Acquire`, `.Sequential` | the first order of `CAS`: `Relaxed`, `AcqRel`, `SeqCst` | `cell_cas` |
+| `fetch_add`, `fetch_sub` | every order | none: a loop | `fetch_add_spec`, `fetch_sub_spec`, in `shared.v` |
+
+`unshare` is an update under a mask, as `thaw` is: it opens the invariant
+of the machine's memory, which `vlwp_hist_inv` hands before any step.
+
+What a lemma says less than its signature, or otherwise:
+
+- **`compare_exchange` gives a boolean.** `lang.md` 4.10 has it give the
+  value that was there. The machine gives that value to the logic and not
+  to the program: where it fails, `cell_cas` gives `got` as an erased
+  value, with `Wrote(id, r, got)` and `got ≠ expected`. The signature
+  above says so. An instruction that gives the value needs a machine whose
+  compare-and-exchange returns it. Its rule would be the same.
+- **`fetch_add` is not one step.** The signature above is that of an
+  instruction that reads the last write and puts its own right after it,
+  and it is what `compare_exchange` gives where it succeeds. The machine
+  has no such instruction. `fetch_add_spec` proves the loop, and a loop
+  does not stand where an invariant is open. So the lemma takes the
+  invariant, with the tracked step that the program would run between
+  `open` and `close`, and runs that step once, at the compare-and-exchange
+  that succeeds. It is the statement of `open`, `fetch_add`, the step and
+  `close` as one. To have `fetch_add` as the signature states it, the
+  machine needs an update instruction that never fails. Its rule is the
+  case of `CasSucS` in `gpfsl.lang`, with no value expected.
+- **The integers have no width.** `add(value, by)` is the sum of two
+  integers in the lemma.
+- **`store` asks no `ViewLe(view(w), view(next))`.** A store does not read,
+  so its write does not carry the view of the write before it. What the
+  old value guarded stays at its old stamp.
+
+### `invariant.lus` and `threads.lus`
+
+The types are those of `lang.md` 4.8 and 4.2. Three statements change.
+
+```
+// invariant.lus
+
+// The content is a family over the name, and so is what `fill` leaves. `fill`
+// makes the content with the whole stake of the new invariant in hand: a
+// content may keep parts of its own stake. A content of the kind .Atomic is
+// objective.
+pub extern create: tracked function (
+    P: function (name: Name) -> tracked Type, Left: function (name: Name) -> tracked Type,
+    kind: Kind, level: Nat, thread: ThreadId, bound: Nat,
+    deep: function (name: Name) -> Lt(depth(P(name)), level), above: Lt(level, bound),
+    objective: match kind {
+        .Atomic { function (name: Name) -> Objective(P(name)) }
+        .Local(thread = _) { Unit }
+    },
+    fill: tracked function (name: Name, stake: Stake(name, 1)) -> (inside: P(name), left: Left(name)),
+    mask: Mask(thread, bound),
+) -> (name: Name, handle: Invariant(name, P(name), kind, level), left: Left(name), mask);
+
+pub extern open: tracked function (name: Name, P: tracked Type, kind: Kind, level: Nat,
+                                   thread: ThreadId, bound: Nat,
+                                   handle: Invariant(name, P, kind, level), above: Lt(level, bound),
+                                   stake: Stake(name, part = _), mask: Mask(thread, bound))
+    -> (inside: P, opened: Opened(name, kind, thread, bound), stake, mask: Mask(thread, level));
+
+// Where the kind is .Atomic the content that goes back is objective.
+pub extern close: tracked function (name: Name, P: tracked Type, kind: Kind, level: Nat,
+                                    thread: ThreadId, bound: Nat,
+                                    handle: Invariant(name, P, kind, level),
+                                    objective: match kind { .Atomic { Objective(P) } .Local(thread = _) { Unit } },
+                                    opened: Opened(name, kind, thread, bound),
+                                    inside: P, mask: Mask(thread, level))
+    -> (mask: Mask(thread, bound));
+
+pub extern cancel: tracked function (name: Name, P: tracked Type, kind: Kind, level: Nat,
+                                     thread: ThreadId, bound: Nat,
+                                     handle: Invariant(name, P, kind, level), above: Lt(level, bound),
+                                     stake: Stake(name, 1), mask: Mask(thread, bound))
+    -> (inside: P, mask);
+
+pub extern make_permanent: tracked function (name: Name, stake: Stake(name, 1)) -> Permanent(name);
+```
+
+```
+// threads.lus
+
+pub extern Thread: function (R: Type) -> 1 Type;
+
+pub extern spawn: function (
+    S: Type,
+    R: function (state: S) -> Type,
+    state: S,
+    run: function (state: S, thread: ThreadId, host: Host, root: RootMask(thread))
+        -> (host, root, result: R(state)),
+) -> Result(Thread(R(state)), S);
+
+pub extern join: function (R: Type, thread: Thread(R)) -> R;
+```
+
+| Extern | Lemma | File |
+|---|---|---|
+| `create`, kind `.Atomic` | `create_atomic`; with a content that names its invariant, `create_shared_named` | `masks.v`, `invariants/weak.v` |
+| `create`, kind `.Local(thread)` | `create_local_masks`; with a content that names its invariant, `create_named` | `masks.v`, `invariants/world.v` |
+| `open`, `close`, kind `.Atomic` | `open_atomic`, `close_atomic` | `masks.v` |
+| `open`, `close`, kind `.Local(thread)` | `open_local_masks`, `close_local_masks` | `masks.v` |
+| `cancel` | `cancel_atomic`, `cancel_local_masks` | `masks.v` |
+| `make_permanent` | `make_permanent` | `invariants/world.v` |
+| a `Stake` cut and joined by part | `stake_split` | `invariants/world.v` |
+| a `Mask` from the `RootMask`, and back | `root_mask_mask` | `threads/local.v` |
+| the `Mask` of `.Atomic` invariants, lent by a step | `masks_atomic`, `masks_tracked` | `masks.v` |
+| an `.Atomic` invariant is closed before the step ends | `opened_atomic_not_whole` | `masks.v` |
+| `spawn` | `spawn_spec` | `threads/spawn.v` |
+| `join` | `join_spec` | `threads/spawn.v` |
+| a `Thread` is joined once | `thread_once` | `threads/spawn.v` |
+
+**The masks.** In the library a thread holds one token,
+`Mask(thread, bound)`, taken from its `RootMask`. In the model the masks
+are of two families. The thread holds the mask of its own family. A step
+of the thread lends the mask of the family `Shared`, at any bound, and
+takes it back whole at that bound when the step ends.
+
+The reading: `Mask(thread, bound)` is `masks k bound bs`, the mask of the
+thread at `bound` and, while a step lends it, the mask of `Shared` at some
+`bs` not below `bound`. Between two steps it is the mask of the thread
+alone. The rules of the library are then lemmas:
+
+- `open` of an `.Atomic` invariant lowers both masks to its level
+  (`open_atomic`), and `close` puts both back (`close_atomic`). Its
+  `Opened` is not held beside the mask of `Shared` at the bound the step
+  lent (`opened_atomic_not_whole`). The step has to give that mask back.
+  So the invariant is closed before the step ends: it is open across
+  tracked moves and one atomic instruction (`masks_atomic`), or across
+  tracked moves alone (`masks_tracked`), and across no more.
+- `open` of a `.Local` invariant lowers the mask of the thread alone
+  (`open_local_masks`). Nothing of it is owed to a step, so it stays open
+  across any number of instructions, and `masks_atomic` lets the mask of
+  the thread end a step at another bound than it began.
+
+A tracked move on an `.Atomic` invariant has no instruction of its own, but
+it stands at a step of its thread: before an expression that still has a
+step to take, or with one atomic instruction.
+
+**`spawn` and `join`.** The section "Threads" says what the two lemmas
+state. `spawn` never gives the state back, the result is one word, and
+there is no `Host` in the model.
+
+### What an order moves
+
+`shared.v` puts the cell in an invariant of kind `.Atomic`, with what its
+state guards. The content is
+
+```
+Shared = function (at: Ref(u64), id: Name, rule: function (value: u64) -> Phase,
+                   R: function (value: u64) -> tracked Type) -> tracked Type {
+    (value: 0 u64, w: Write, cell: Cell(at, id, rule, value, w), held: At(R(value), view(w)))
+};
+```
+
+which is `shared_inside l γ rule R`. Each lemma is one instruction with
+the `open` before it, the moves of views after it, and the `close`. A
+write moves the content from `R(old)` to `R(new)` by a tracked step
+
+```
+step: tracked function (held: R(old), give: Give, stake: Stake(name, part), seen: Seen(at, id, part))
+    -> (held: R(new), get: Get)
+```
+
+which captures nothing and is run at the view of the new write, by
+`at_step`. What an order moves is read off where `Give` and `Get` stand at
+that view:
+
+| | The write has `.Release` | It has not |
+|---|---|---|
+| `Give` is taken | as the thread holds it | released: `Released(Give, thread)` |
+| the part of the `Seen` | goes through the step | comes back to the thread |
+
+| | The read has `.Acquire` | It has not |
+|---|---|---|
+| `Get` is given | to the thread | pending: `Pending(Get, thread)` |
+
+The stake that opened the invariant goes through the step at every order.
+A `Give` or a `Get` that is objective needs no order: `released_objective`
+releases it with no fence, and `pending_objective` takes it with no fence.
+So `.Relaxed` moves what is objective, and nothing else.
+
+The step takes `R(old)` at the view of the new write, though the thread
+may not have seen the old write. It can, because the write of a
+compare-and-exchange carries the view of the write it read, at every
+order. This is the one thing a compare-and-exchange moves that a load and
+a store do not.
+
+| The library | Lemma, in `shared.v` |
+|---|---|
+| `share`, `create` | `shared_create` |
+| `cancel`, `whole_seen`, `at_elim`, `unshare` | `shared_cancel` |
+| `open`, `load`, `close` | `shared_load` |
+| `open`, `store`, the step, `close` | `shared_store` |
+| `open`, `compare_exchange`, the step, `close` | `shared_cas` |
+| `open`, `fetch_add`, the step, `close` | `fetch_add_spec`, `fetch_sub_spec` |
+
+- `shared_load` gives the value of a write. Where it is `.Final` the write
+  is the last, and the load runs a step on `R(value)`, which it does not
+  change. The `Give` of that step is objective: no write publishes it.
+- `shared_store` asks the `Turn`. It does not give the step what the old
+  value guarded: a store does not carry the view of the write before it.
+  The logic drops it. A program takes it out with the `In` it got with
+  its `Turn`.
+
+### `mutex.lus`
+
+```
+// mutex.lus
+// A flag and an invariant. The flag holds 0 where the mutex is free.
+
+pub rule = function (value: u64) -> Phase {
+    match is_zero(value) { .Yes { .Open } .No { .Held } }
+};
+
+// What the flag guards: the data, where it holds 0.
+pub Held = function (T: Type, data: Ref(T), good: function (value: T) -> 0 Type, state: u64) -> tracked Type {
+    match is_zero(state) {
+        .Yes { (value: 0 T, access: Access(data, value), ok: good(value)) }
+        .No { Unit }
+    }
+};
+
+pub Inside = function (T: Type, flag: Ref(u64), id: Name, data: Ref(T),
+                       good: function (value: T) -> 0 Type) -> tracked Type {
+    (state: 0 u64, w: Write,
+     cell: atomic.Cell(flag, id, rule, state, w),
+     held: atomic.At(Held(T, data, good, state), atomic.view(w)))
+};
+
+// The guard of the mutex is the Turn of its flag.
+pub Guard = function (flag: Ref(u64), id: Name) -> tracked Type {
+    (w: Write, turn: atomic.Turn(flag, id, w))
+};
+
+pub make = tracked function (
+    T: Type, flag: Ref(u64), data: Ref(T), good: function (value: T) -> 0 Type,
+    level: Nat, thread: ThreadId, bound: Nat, value: 0 T,
+    deep: Lt(depth(Held(T, data, good, 0)), level), above: Lt(level, bound),
+    flag_access: Access(flag, 0), access: Access(data, value), ok: good(value),
+    mask: Mask(thread, bound),
+) -> (id: Name, name: Name,
+      shared: Invariant(name, Inside(T, flag, id, data, good), .Atomic, level),
+      stake: Stake(name, 1), seen: atomic.Seen(flag, id, 1), mask) {
+    (id, w, cell, seen, published) =
+        atomic.share(at = flag, rule = rule, publish = (value = value, access = access, ok = ok));
+    (name, handle, left) =
+        invariant.create(kind = .Atomic, level = level,
+                         fill = function (name, stake) {
+                             (inside = (state = 0, w = w, cell = cell, held = published), left = stake)
+                         });
+    (id = id, name = name, shared = handle, stake = left, seen = seen)
+};
+
+pub lock = function (
+    T: Type, flag: Ref(u64), id: Name, data: Ref(T), good: function (value: T) -> 0 Type,
+    name: Name, level: Nat, thread: ThreadId, bound: Nat, part: Part,
+    shared: Invariant(name, Inside(T, flag, id, data, good), .Atomic, level),
+    stake: Stake(name, part), seen: atomic.Seen(flag, id, part),
+    mask: Mask(thread, bound), above: Lt(level, bound),
+) -> (value: 0 T, access: Access(data, value), ok: good(value), guard: Guard(flag, id),
+      stake, seen, mask) {
+    loop () unbounded {
+        (did) = atomic.released_none();                 // the write publishes nothing
+        (saw) = atomic.in_none();
+        invariant.open(handle = shared);                // state, w, cell and held are in scope
+        (ok, now, seen, outcome) =
+            atomic.compare_exchange(at = flag, expected = 0, desired = 1,
+                                    success = .Acquire, failure = .Relaxed);
+        atomic.at_elim(kept = seen);                    // the part of the Seen is the thread's again
+        match ok {
+            .Yes {
+                (same, next, cell, above, turn, read) = outcome;
+                // same: the state was 0, so `held` is the data. read and above: the
+                // thread has seen view(next), and so view(w).
+                (data_tokens) = atomic.at_elim(kept = held, saw = atomic.in_mono(le = above, saw = atomic.in_mono(le = read)));
+                (turn) = atomic.at_elim(kept = turn);
+                invariant.close(handle = shared,
+                                inside = (state = 1, w = next, cell = cell,
+                                          held = atomic.at_plain(held = (), v = atomic.view(next))));
+                (guard = (w = next, turn = turn))       // the data tokens are found
+            }
+            .No {
+                invariant.close(handle = shared);       // nothing changed
+                self()
+            }
+        }
+    }
+};
+
+pub unlock = function (
+    T: Type, flag: Ref(u64), id: Name, data: Ref(T), good: function (value: T) -> 0 Type,
+    name: Name, level: Nat, thread: ThreadId, bound: Nat, part: Part, value: 0 T,
+    shared: Invariant(name, Inside(T, flag, id, data, good), .Atomic, level),
+    stake: Stake(name, part), seen: atomic.Seen(flag, id, part), guard: Guard(flag, id),
+    access: Access(data, value), ok: good(value),
+    mask: Mask(thread, bound), above: Lt(level, bound),
+) -> (stake, seen, mask) {
+    (v, saw, kept) = atomic.at_intro(held = (value = value, access = access, ok = ok));
+    invariant.open(handle = shared);
+    atomic.turn_last(turn = guard.turn);                // the guard is of the last write
+    (next, now, cell, seen, after, carries) =
+        atomic.store(at = flag, value = 0, order = .Release, before = v);
+    // after and carries: `v` is below view(next), so the data is at view(next).
+    (kept) = atomic.at_mono(kept = kept, le = trans(after, carries));
+    invariant.close(handle = shared, inside = (state = 0, w = next, cell = cell, held = kept));
+    atomic.at_elim(kept = seen);
+};
+
+// The whole stake and the whole Seen end the mutex. The flag comes back, and
+// the data where the flag holds 0.
+pub cancel = tracked function (
+    T: Type, flag: Ref(u64), id: Name, data: Ref(T), good: function (value: T) -> 0 Type,
+    name: Name, level: Nat, thread: ThreadId, bound: Nat,
+    shared: Invariant(name, Inside(T, flag, id, data, good), .Atomic, level),
+    stake: Stake(name, 1), seen: atomic.Seen(flag, id, 1),
+    mask: Mask(thread, bound), above: Lt(level, bound),
+) -> (state: 0 u64, flag_access: Access(flag, state), held: Held(T, data, good, state), mask) {
+    (inside) = invariant.cancel(handle = shared);
+    (saw) = atomic.whole_seen(cell = inside.cell);
+    (held) = atomic.at_elim(kept = inside.held);
+    (access) = atomic.unshare(cell = inside.cell);
+    (state = inside.state, flag_access = access, held = held)
+};
+```
+
+| Function | Lemma, in `mutex.v` | What it uses of `shared.v` |
+|---|---|---|
+| `make` | `mutex_make` | `shared_create` |
+| `lock` | `mutex_lock` | `shared_cas`, at `CAS _ AcqRel Relaxed` |
+| `unlock` | `mutex_unlock` | `shared_store`, at `Write AcqRel` |
+| `cancel` | `mutex_cancel` | `shared_cancel` |
+
+The two programs of the model, `lock` and `unlock`, are the instructions
+of the listing: a loop on one compare-and-exchange, and one store. What is
+proved:
+
+- `lock` gives what the mutex protects and the guard. `unlock` takes both.
+  The guard is the `Turn`: only the thread that locked stores 0.
+- `cancel` gives the flag back as a cell that is not atomic, with its
+  state, and what the state guards: the data where the flag holds 0. A
+  thread that holds the guard holds the data already.
+- `mutex_client_safe`: two threads add to a cell under the mutex, by a
+  load and a store that are not atomic. The first joins the second, locks,
+  cancels, reads the cell with no order, and frees the block of the flag
+  and the cell. No thread is ever stuck.
+
+### `arc.lus`
+
+```
+// arc.lus
+// A block of two cells: the count of the handles, and the value.
+
+pub rule = function (value: u64) -> Phase { .Open };
+
+// The part `q` of what it takes to end the Arc: of the stake of the invariant,
+// of the Seen of the count, of the access to the value and of its Alloc.
+pub Parts = function (T: * Type, block: Ref(Block(T)), id: Name, name: Name, value: T, q: Part) -> tracked Type {
+    (stake: Stake(name, q), seen: atomic.Seen(block.count.ref, id, q),
+     access: Access(block.value.ref, value, q), alloc: Alloc(block, part = q))
+};
+
+// What the count guards. Above zero: the handles, counted in ghost state with
+// the sum `out` of their parts, and the parts that the handles dropped so far
+// left. At zero there is no handle.
+pub Guards = function (T: * Type, block: Ref(Block(T)), id: Name, handles: Name, value: T,
+                       name: Name, state: u64) -> tracked Type {
+    match is_zero(state) {
+        .Yes { Own(count, handles, .None) }
+        .No { (out: Part, units: Own(count, handles, .Some(out, state)),
+               left: match is_one(out) {
+                   .Yes { Unit }
+                   .No { (q: Part, sum: Eq(part_sum(out, q), 1), parts: Parts(T, block, id, name, value, q)) }
+               }) }
+    }
+};
+
+pub Inside = function (T: * Type, block: Ref(Block(T)), id: Name, handles: Name, value: T,
+                       name: Name) -> tracked Type {
+    (state: 0 u64, w: Write,
+     cell: atomic.Cell(block.count.ref, id, rule, state, w),
+     held: atomic.At(Guards(T, block, id, handles, value, name, state), atomic.view(w)))
+};
+
+pub Block = type (T: * Type) { pub Block(count: u64, value: T) };
+
+pub Arc = 1 type (T: * Type) {
+    pub Arc(block: Ref(Block(T)), id: 0 Name, handles: 0 Name, name: 0 Name, value: 0 T, q: Part,
+            shared: Invariant(name, Inside(T, block, id, handles, value, name), .Atomic, 0),
+            unit: Own(count, handles, one(q)),
+            parts: Parts(T, block, id, name, value, q)),
+};
+
+pub new = function (T: * Type, value: T, state: Heap, thread: ThreadId, bound: Nat,
+                    mask: Mask(thread, bound), above: Lt(0, bound))
+    -> (state, mask, made: Option(Arc(T))) {
+    .Some(value = (at = block)) = memory.alloc(T = Block(T)) else { .None { (made = .None) } };
+    mut block.count = 1;
+    (handles, units, unit) = ghost.make(algebra = count, value = .Some(1, 1));    // the count, and one unit
+    (id, w, cell, seen, published) = atomic.share(at = block.count.ref, rule = rule, publish = units);
+    (name, handle, left) =
+        invariant.create(kind = .Atomic, level = 0,
+                         fill = function (name, stake) {
+                             // `published` is the count of one handle whose part is 1: nothing is left yet.
+                             (inside = (state = 1, w = w, cell = cell, held = published), left = stake)
+                         });
+    mut block.value = value;
+    (made = .Some(.Arc(block = block, shared = handle)))    // the stake, the Seen, the access and the Alloc are found, whole
+};
+
+pub clone = function (T: * Type, arc: Arc(T), thread: ThreadId, bound: Nat,
+                      mask: Mask(thread, bound), above: Lt(0, bound))
+    -> (first: Arc(T), second: Arc(T), mask) {
+    .Arc(block = block, shared = shared, unit = unit) = arc;
+    (released) = atomic.released_objective(held = unit);        // ghost state needs no fence
+    (v, did, kept) = atomic.released_view(released = released);
+    (saw) = atomic.in_none();
+    invariant.open(handle = shared);
+    (old, next, now, cell, seen, above, carries) =
+        atomic.fetch_add(at = block.count.ref, by = 1, order = .Relaxed);
+    // above: what the count guarded is at view(next). carries: so is the unit.
+    (both) = atomic.at_pair(left = atomic.at_mono(kept = held, le = above),
+                            right = atomic.at_mono(kept = kept, le = carries));
+    (both) = atomic.at_step(kept = both, step = one_more);      // the count of handles goes up, the unit is cut in two
+    (held, units) = atomic.at_unpair(kept = both);
+    invariant.close(handle = shared, inside = (state = old + 1, w = next, cell = cell, held = held));
+    (left, right) = atomic.at_objective(kept = units);          // the two units are the thread's
+    atomic.at_elim(kept = seen);
+    // The parts are cut in two outside the invariant, each by part: the stake,
+    // the Seen (split_seen), the access (split_part) and the Alloc (split_alloc).
+    (first = .Arc(block = block, shared = shared, unit = left),
+     second = .Arc(block = block, shared = shared, unit = right))
+};
+
+pub get = function (T: * Type, arc: Ref(Arc(T)), held: 0 Arc(T), access: Access(arc, held, part = _))
+    -> (value: T, access) {
+    arc.block.value                                             // any part of the access to the value reads
+};
+
+pub drop = function (T: * Type, arc: Arc(T), state: Heap, thread: ThreadId, bound: Nat,
+                     mask: Mask(thread, bound), above: Lt(0, bound))
+    -> (state, mask) {
+    .Arc(block = block, shared = shared, unit = unit, parts = parts) = arc;
+    (v, saw, kept) = atomic.at_intro(held = (unit = unit, access = parts.access, alloc = parts.alloc));
+    invariant.open(handle = shared);                            // the stake comes back at once
+    (old, next, now, cell, seen, above, carries, read) =
+        atomic.fetch_sub(at = block.count.ref, by = 1, order = .Release, before = v);
+    // carries: what the handle held, its stake and the part of its Seen are at
+    // view(next), with what the count guarded.
+    (all) = atomic.at_step(kept = (held, kept, stake, seen), step = one_less);
+    // one_less: where `old` is 1 every part comes out, as `last`. Else the parts
+    // of this handle stay in what the count guards.
+    (held, last) = atomic.at_unpair(kept = all);
+    invariant.close(handle = shared, inside = (state = old - 1, w = next, cell = cell, held = held));
+    match old == 1 {
+        .No { }
+        .Yes {
+            (pending) = atomic.pending_at(will = read, kept = last);   // the subtract did not acquire
+            (whole) = atomic.fence(order = .Acquire, pending = pending);
+            // The whole stake, the whole Seen, the access and the Alloc are the thread's.
+            (inside) = invariant.cancel(handle = shared);
+            atomic.unshare(cell = inside.cell);                 // the count is a cell that is not atomic again
+            memory.free(at = block);
+        }
+    }
+};
+```
+
+| Function | Lemma, in `arc.v` | What it uses of `shared.v` |
+|---|---|---|
+| `new` | `arc_new_spec` | `shared_create`, with a content that names its invariant |
+| `clone` | `arc_clone_spec` | `fetch_add_spec`, at `CAS _ Relaxed Relaxed` |
+| `get` | `arc_get_spec` | |
+| `drop` | `arc_drop_spec` | `fetch_sub_spec`, at `CAS _ Relaxed AcqRel`; `fence_acquire`; `shared_cancel` |
+| `one_more`, `one_less` | `arc_step_clone`, `arc_step_drop` | |
+
+What is proved:
+
+- `clone` moves ghost state only, at `.Relaxed`: `count_clone` adds a unit
+  to the count of handles. The handle is cut in two outside the invariant.
+- `drop` publishes the parts of its handle by its write, at `.Release`.
+  The handle that finds the count at 1 is the last (`count_drop`), and its
+  step takes every part. They are pending. After `fence(.Acquire)` the
+  thread holds the whole stake and the whole `Seen`, cancels the
+  invariant, and frees the block.
+- Without the fence the proof stops at `cancel`: the stake is pending. And
+  it would stop at `unshare` whatever the stake is: the parts of the
+  `Seen` that the other handles left are pending, and the whole `Seen` is
+  what says the thread has seen every access to the count.
+- `arc_client_safe`: two threads share a value through two handles, read
+  it and drop them. No thread is ever stuck, the block is freed once, and
+  the result is the value.
+
+`Own(count, handles, _)` is the one algebra the model has for a library:
+`count_auth` and `count_frag` of `cell.v`, a count of units with the sum
+of their parts. `fetch_add` and `fetch_sub` are the loops of `shared.v`.
+
+### Where a statement differs from `lang.md`
+
+- **The cell in a content is a `Cell`, not an `Access`.** An atomic cell is
+  made from the access by `share`, and gives it back by `unshare`. A `Cell`
+  is objective, and an `Access` is not.
+- **One state needs a rule.** `Cell(at, id, rule, value, w)` has a state
+  because its writes follow `rule`. A store asks the `Turn`. A
+  compare-and-exchange expects an `.Open` value.
+- **What a state guards is at the view of its write**:
+  `At(R(state), view(w))`, and not `R(state)`. A read with `.Acquire`
+  gives the `In` that takes it out.
+- **Every instruction takes a part of the `Seen`.** It is the token that
+  says the thread has seen the cell. It is not a fact: the whole of it
+  ends the cell.
+- **A `Stake` is objective.** It is ghost state, so `.Relaxed` moves it.
+  What `.Relaxed` does not move is what depends on what a thread has
+  seen: an `Access`, an `Alloc`, a `Frozen`, an `In`, a `Seen`, a `Turn`.
+- **`unlock` asks the guard.** With one state, the store of `unlock` is by
+  the thread that locked.
+- **`cancel` gives the content, and the content is stamped.** The thread
+  takes it out with the whole `Seen`, which has seen the last write.
+- **`create` gives the name to the content.** `Arc` and `join` keep parts
+  of the stake of an invariant in its own content.
+- **`compare_exchange` gives a boolean**, and `fetch_add` is a loop.
+- **`.Sequential` on an access is `.AcquireRelease`.**
+- **`fence(.Acquire)` takes one `Pending`.** Several are paired first.
+
+### What it does not have
+
+- A cell with no rule, as a token of the library. `threads/mutex.v` proves
+  one use of it, over the tokens of the machine.
+- An invariant of kind `.Sequential(cells)`: the machine has no access at
+  `.Sequential` that reads the last write.
+- `Own` over any algebra: the model has the count of handles, a token held
+  once, and the stake.
+- Prophecies: the machine has none.
+- A width for an integer: `fetch_add` adds integers.
+- A cell of another type than one integer.

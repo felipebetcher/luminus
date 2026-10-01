@@ -45,6 +45,12 @@ Section views.
   Lemma in_mono V1 V2 : V1 ⊑ V2 → ⊒V2 ⊢@{vPropI Σ} ⊒V1.
   Proof. intros. by apply monPred_in_mono. Qed.
 
+  (** The order of views. *)
+  Lemma view_le_refl V : V ⊑ V.
+  Proof. done. Qed.
+  Lemma view_le_trans V1 V2 V3 : V1 ⊑ V2 → V2 ⊑ V3 → V1 ⊑ V3.
+  Proof. intros. by etrans. Qed.
+
   (** Every thread has seen the empty view, and has seen the join of two
       views it has seen. *)
   Lemma in_none : ⊢@{vPropI Σ} ⊒(∅ : view).

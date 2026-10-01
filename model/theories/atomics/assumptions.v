@@ -22,6 +22,8 @@ Print Assumptions cell_store.
 Print Assumptions cell_cas.
 
 (** Views, [At], [Pending], [Released], and the fences. *)
+Print Assumptions view_le_refl.
+Print Assumptions view_le_trans.
 Print Assumptions at_intro.
 Print Assumptions at_elim.
 Print Assumptions at_mono.
