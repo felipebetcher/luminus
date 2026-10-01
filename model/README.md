@@ -4,13 +4,298 @@ The library of Luminus assumes facts about memory and about concurrency. Each
 one is an `extern` in `std/`. This folder is the model that proves them: a
 development in Rocq over Iris where each assumed fact is a lemma.
 
-`theories/ground.v` is the only file so far. It proves one small lemma against
-each thing the model stands on: a heap with fractional points-to, an invariant
-opened and closed around an update, and a rule of the logic for weak memory
-orders. If it builds, the toolchain is whole.
-
 The logical root is `luminus`. A file `theories/a/b.v` is the module
 `luminus.a.b`.
+
+| File | What it holds |
+|---|---|
+| `ground.v` | One small lemma against each thing the model stands on. If it builds, the toolchain is whole. |
+| `machine.v` | The machine: a cell, a run of cells, a load, a store, an allocation, a free. |
+| `types.v` | The reading of a type, of a content, of `Access`, `Alloc` and `Heap`. |
+| `access.v` | The tracked moves and the tracked facts of an access. |
+| `instructions.v` | The reads and the writes, and the addresses inside an array. |
+| `heap.v` | The allocator, and the part of an `Alloc`. |
+| `frozen.v` | `Frozen`, with `freeze`, `thaw` and `below_frozen`. |
+| `builtin.v` | The cell of a local, the address of a field, the cut of a record by field. |
+| `example.v` | Two small programs proved with the lemmas and nothing else. |
+| `assumptions.v` | `Print Assumptions` on each lemma of the table below. |
+
+## The machine
+
+The machine is the language of gpfsl, `gpfsl.lang`, with its memory ORC11 and
+its logic iRC11. Nothing is added to the language and nothing is assumed of
+it.
+
+- **An address** is a location: a block and an offset. A block is one
+  allocation. Two locations of two blocks are never equal. `l >> n` is the
+  location `n` cells after `l`, in the same block.
+- **A cell** holds one word: an integer, a location, or poison. Poison is
+  what a cell holds before its first store.
+- **A load** gives the word of the cell. **A store** puts a word in it. A
+  load that is not atomic and races with a store, and two stores that race,
+  are stuck.
+- **An allocation** of `n` cells, `n` above zero, makes a new block of `n`
+  cells that hold poison. **A free** takes a whole block. A load or a store
+  in a block that was freed is stuck.
+- **Undefined behaviour** is a stuck step. A lemma of an instruction proves
+  that the step is not stuck.
+
+In the logic, `l ↦{q} w` is the part `q` of the cell `l`, which holds `w`.
+Any part loads; the part 1 stores. `†l…n` is the right to free the block of
+`n` cells at `l`. `machine.v` builds four things on them:
+
+- `cell l q w` is `l ↦{q} w` with a mark that never goes: the cell is inside
+  an allocation, whose first cell and length the mark names. `cells l q ws`
+  is a run of cells from `l`, one for each word of `ws`.
+- `fill l q b` is the part `q` of one flag for each cell: the cell is full
+  or empty. It is ghost state and no state of the machine: a value that
+  moves out of a cell leaves its word there. Two parts of a flag agree, and
+  the whole part changes it. `fills l q bs` is the flags of a run.
+- `block l n q` is the part `q` of the right to free. The token of the
+  machine is not cut by part, so the parts are counted in ghost state, and
+  the whole is the token.
+- A value of several cells is loaded and stored cell by cell. The language
+  of the machine has no tuple, so `loads l n Φ` says that the `n` loads from
+  `l`, each run to its end before the next, give words that satisfy `Φ`, and
+  `stores l ws Φ` the same for the stores of `ws`. With one cell they are
+  the load and the store. `Φ` holds after an update of ghost state, which
+  is where a cell goes from full to empty and back.
+
+**Why this ground.** The rules of threads, of invariants and of the weak
+orders are proved later over the same machine, and iRC11 is the logic that
+has them. Its points-to has a part, its accesses that are not atomic are
+stuck when they race, and its atomic accesses have the four orders. So what
+this part proves of a cell stays true when a second thread and a `.Relaxed`
+load come in, and nothing here is proved twice. A heap of our own over plain
+Iris would be smaller, and would be thrown away at the first weak order.
+
+**What it costs.**
+
+- A proposition is a `vProp`: it may depend on what the thread has seen.
+  An access is such a proposition. What is put in an invariant has to be
+  cut from the thread first, with `@{V}`, as `Frozen` does.
+- A cell holds a whole word. The machine has no byte, no width and no
+  padding, so a size is a count of cells and the layout in bytes is outside
+  the model (below).
+- A location has no number. The machine has no cast from an address to an
+  integer, so `address`, `with_address`, `expose`, `from_exposed` and `==`
+  on two addresses have no step to be a lemma of, and alignment cannot be
+  said.
+- An allocation never fails and is never resized, so `alloc` and
+  `resize_array` are small programs over it: `alloc_cells`, which may
+  refuse, and `resize`, which allocates, copies and frees.
+- The points-to has no part that is given up for ever. `Frozen` is an
+  invariant that keeps a part, so `thaw` and `below_frozen` are updates
+  under a mask.
+- The invariants of gpfsl are those of Iris, with the later modality.
+
+## The reading of each type
+
+A type of the language is a `type`: a set of values, a count of cells, a
+relation, and which cells a value fills.
+
+```
+ty_car  : Type                           the values, as a content names them
+ty_size : nat                            the cells it takes
+ty_rep  : ty_car → Qp → list val → vProp
+ty_fill : ty_car → list bool
+```
+
+`ty_rep v q ws` says that `ws` are the words of `v` in the program, and
+holds the part `q` of every token `v` holds. An erased field is in the value
+and has no word. A token in the value has no word and is in `ty_rep`.
+`ty_fill v` is one flag for each cell: a value fills its cells, but for an
+array, whose value has an empty cell where its element is empty.
+
+| The language | The model |
+|---|---|
+| `Ref(T)` | a location. Its word is never the word of zero, and `Option(Ref(T))` is one word, zero for `.None`. |
+| `Content(T)` | `content T`: `Uninit` or `Init v` |
+| `Part` | `Qp`, the positive rationals. `part_sum` is `+`, `part_of` is `*`. |
+| `size(T)` | `ty_size T`, counted in cells and not in bytes. The library reads one thing of it, whether it is zero, and a type takes no cell when it takes no byte. |
+| `at_cell(at, i)`, `at_offset(at, from, count)` | `at_cell T l i` and `at_offset T l from`: `l >> (i * ty_size T)`. The count of a range is in its type only. |
+| `Access(at, content, part)` | `access T l c q`: `(∃ ws, cells l q ws ∗ content_rep T c q ws) ∗ fills l q (content_fill T c)` |
+| `Alloc(at, by = heap, part)` | `alloc T l q`: `block l (ty_size T) q` |
+| `Frozen(at, content)` | `frozen T l c`: `∃ V, ⊒V ∗ inv memN (∃ q, @{V} access T l c q)`, an invariant that keeps some part of the access for ever |
+| `Heap` | `True`. The allocator of the machine keeps nothing. |
+| a value of `T` held by the program | its words `ws`, with `ty_rep v 1 ws` |
+| `T: * Type` | `Copy T`: `ty_rep` is persistent and no part changes it |
+| a content cut by part | `Splits T`: `ty_rep` is fractional in the part |
+| a value known from its cell | `Agrees T`: the words and the tokens fix the value. `Fills T`: every cell of a value is full. |
+
+An empty content says two things. `content_rep T Uninit q ws` says only that
+`ws` has the length of `T`: an empty cell holds words nobody knows.
+`content_fill T Uninit` says that every cell is empty. So `.Uninit` and
+`.Init(v)` are two states, two parts of one cell agree on which it is, and
+only the whole access goes from one to the other.
+
+The types the lemmas are stated over:
+
+- `word A f` is one cell whose word is `f a`: `int`, `ref`, `option_ref`.
+- `erased A` is a value with no cell.
+- `record Ts` is the fields `Ts` in the order they are declared. Its words
+  are the words of its fields, one after the other.
+- `array T n` is `n` times `T`. Its value is the list of the contents of
+  its elements.
+- `token P p` is a token with a part, held in a content: no cell, and
+  `P (q * p)` at the part `q` of the cell. `access_token` and `alloc_token`
+  are the two of memory. `whole_token P` is a token with no part: it is in
+  a content only at the part 1.
+
+**The layout is a parameter.** The language trusts its table of layouts, so
+the model does not compute one. The layout of a record is the list `os` of
+the offsets of its fields, in cells, and a lemma on a record takes it with
+one property, `tiles 0 Ts os`:
+
+- the first field is at offset 0;
+- each next field starts where the one before it ends.
+
+So the fields are apart, inside the record, and cover it. The model has no
+padding: a cell of padding would be a cell no field owns, and mending a
+record from its fields would have to make its access from nothing. For an
+array the model fixes what the language states: element `i` is at
+`i * ty_size T`, and the array takes `n * ty_size T` cells. A `word` is one
+cell. The table of the backend counts bytes and the model counts cells. The
+model speaks of a target as far as each cell of the model is a range of
+bytes of its own.
+
+## The form of a statement
+
+An `extern` of `std/memory.lus` is of one of three kinds, and each kind is
+read one way. In every lemma a binder of the signature that is in the
+program or erased is a variable of the lemma, a token taken is on the left,
+and a token given is on the right. A proof the signature takes, such as
+`inside: Lt(nat(i), n)`, is a hypothesis of the lemma. An equation the
+signature gives, such as `same: Eq(.Init(got), content)`, is in what the
+lemma concludes: the content on the right is written with the value the
+equation names.
+
+- **An instruction** runs. Its lemma is a specification of the steps of the
+  machine it is, for every thread `tid` and every mask `E` that holds
+  `histN`:
+
+  ```
+  tokens taken -∗ (∀ result, tokens given -∗ Φ result) -∗ WP e @ tid; E {{ Φ }}
+  ```
+
+  or the triple `{{{ tokens taken }}} e @ tid; E {{{ result, RET result;
+  tokens given }}}`, which says the same. An instruction on a value of
+  several cells has `loads` or `stores` in the place of the `WP`. The lemma
+  says that the steps are not stuck, so the instruction has no undefined
+  behaviour.
+- **A tracked move** runs no code. Its lemma is an update with no step:
+
+  ```
+  tokens taken ⊢ |={E}=> tokens given
+  ```
+
+  for every mask `E` that holds `memN`. Most are proved as the entailment
+  `tokens taken ⊢ tokens given`, and `forget` as `⊢ |==>`: both are
+  stronger. A cut and its mend are the two directions of one `⊣⊢`.
+- **A tracked fact** takes tokens and gives them back with a fact. Its
+  lemma is an entailment into the fact:
+
+  ```
+  tokens ⊢ ⌜fact⌝
+  ```
+
+  A fact is persistent, so the tokens are kept: `P ⊢ ⌜φ⌝` gives
+  `P ⊢ P ∗ ⌜φ⌝`. `below_frozen` opens an invariant, so it is an update that
+  gives the access back with the fact.
+
+The logic is affine: a lemma may drop a token. So no lemma says that a
+token is not leaked. That is the count of the checker, and a hypothesis of
+an `extern` that is there only to keep a token from being dropped, such as
+`T: * Type` on `set`, is not in its lemma.
+
+## The lemmas
+
+Each `extern` of `std/memory.lus` that speaks of memory, and each form of
+memory the checkers have built in, with the lemma that proves it. `Print
+Assumptions` says "Closed under the global context" of each: see
+`assumptions.v`. The last column is what the lemma asks that the signature
+does not; the section after the table says why.
+
+| Extern | Lemma | File | The lemma asks more |
+|---|---|---|---|
+| `read` | `read` | `instructions.v` | |
+| `move_out` | `move_out` | `instructions.v` | |
+| `write` | `write` | `instructions.v` | |
+| `set` | `set` | `instructions.v` | |
+| `read_at` | `read_at` | `instructions.v` | |
+| `move_out_at` | `move_out_at` | `instructions.v` | |
+| `write_at` | `write_at` | `instructions.v` | |
+| `set_at` | `set_at` | `instructions.v` | |
+| `index` | `index`, with `at_cell` | `instructions.v`, `types.v` | |
+| `slice` | `slice`, with `at_offset` | `instructions.v`, `types.v` | |
+| `at_offset` of an `at_offset` | `at_offset_at_offset` | `access.v` | |
+| `at_cell` of an `at_offset` | `at_cell_at_offset` | `access.v` | |
+| `at_offset(at, 0, n)` is `at` | `at_offset_0` | `access.v` | |
+| `forget` | `forget` | `access.v` | |
+| `forget_at` | `forget_at` | `access.v` | |
+| `spread` | `spread` | `access.v` | |
+| `gather` | `gather` | `access.v` | |
+| `split_part` | `split_part` | `access.v` | `Splits T` |
+| `join_part` | `join_part` | `access.v` | `Splits T` |
+| `cut` | `cut` | `access.v` | |
+| `mend` | `mend` | `access.v` | |
+| `as_cell` | `as_cell` | `access.v` | |
+| `as_array` | `as_array` | `access.v` | |
+| `freeze` | `freeze` | `frozen.v` | |
+| `thaw` | `thaw` | `frozen.v` | `Splits T` |
+| `leak` | `leak` | `heap.v` | |
+| `split_alloc` | `split_alloc` | `heap.v` | |
+| `join_alloc` | `join_alloc` | `heap.v` | |
+| `bounded` | `bounded` | `access.v` | a cell: `0 < ty_size T` |
+| `apart` | `apart` | `access.v` | |
+| `agree` | `agree` | `access.v` | `Agrees T`, `Fills T`, a cell |
+| `below_frozen` | `below_frozen` | `frozen.v` | a cell, and for `same` what `agree` asks |
+| `alloc` | `alloc_spec` | `heap.v` | |
+| `alloc_array` | `alloc_array` | `heap.v` | |
+| `resize_array` | `resize_array` | `heap.v` | |
+| `free` | `free` | `heap.v` | |
+| `free_array` | `free_array` | `heap.v` | |
+| `move_array` | `move_array` | `heap.v` | |
+| the cell of a local | `local_begin`, `local_end` | `builtin.v` | |
+| the address of a field | `field`, with `at_field` | `builtin.v` | |
+| the cut of a record by field, and its mend | `record_cut_mend`, `record_uninit_cut_mend` | `builtin.v` | the layout: `tiles 0 Ts os` |
+| a token inside a content | `access_token_out`, `alloc_token_out`, `whole_token_out` | `builtin.v` | |
+
+Beside these: `at_cell_inj` says that two cells of an array of cells are
+one address only at one index. `read_one` and `store_one` are the read and
+the write of one cell as a triple. `apart_in_array` says that two ranges of
+one array whose parts sum above 1 do not meet, by their two offsets and
+their two lengths. `agree_full` is `agree` of two full contents, with
+`Agrees T` alone, and `agree_array` is `agree` of the contents of two
+arrays. `alloc_whole_alone` says that the whole `Alloc` is never held
+beside a part of it.
+
+### Where a lemma asks more
+
+- **A cell.** An access to no cell is nothing: `unbounded_empty` gives the
+  access to an empty array at every address and at every part. So `bounded`
+  and `below_frozen` are false of an empty array, and `apart` already asks
+  a cell.
+- **`Splits T`.** A content is cut by part when each token it holds has a
+  part. A content that holds a token with no part is in an access only at
+  the part 1 (`whole_token_out`), so there is nothing to cut. `thaw` cuts
+  the part that the invariant keeps, so it asks the same.
+- **`Agrees T` and `Fills T`.** Two parts of one address hold the same
+  words, the same tokens and the same full cells, and nothing more. An
+  erased field is in no cell (`erased_any`), so two parts may name two
+  values for it. And an empty array is an array of empty cells
+  (`spread_gather`): `.Uninit` and `.Init([.Uninit; n])` are two contents of
+  one state.
+
+### Where a lemma asks less
+
+- No lemma asks a hypothesis that only keeps a token from being dropped:
+  `T: * Type` on `set`, `set_at`, `forget` and `forget_at`, the content of
+  the end of a local, `spare` on `resize_array`.
+- The machine adds any offset to an address, so `index` and `slice` do not
+  use the bound they owe, the three laws of addresses hold with no bound,
+  and `forget_at` out of range changes nothing.
+- `Alloc(at, by, part)` is read for `by = heap`.
 
 ## Versions
 

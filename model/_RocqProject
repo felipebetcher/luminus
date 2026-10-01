@@ -14,3 +14,12 @@ theories/invariants/machine.v
 theories/invariants/mutex.v
 theories/invariants/paradox.v
 theories/invariants/weak.v
+theories/machine.v
+theories/types.v
+theories/access.v
+theories/instructions.v
+theories/heap.v
+theories/frozen.v
+theories/builtin.v
+theories/example.v
+theories/assumptions.v
