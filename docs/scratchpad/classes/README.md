@@ -583,9 +583,41 @@ index   (T, n, at: Ref(Array(T, n)), i: u64, within: Le(nat(i), n)) -> (cell: Re
 slice   (T, n, at, from: u64, count: u64, fits) -> (piece: Ref(Array(T, nat(count))), same: Eq(piece, at_offset(at, nat(from), nat(count))))
 eq_ref, address, with_address, expose, from_exposed                                    D43 to D46
 
-tracked, the checker's moves:  forget, forget_at, spread, gather, split_part, join_part, cut, mend, single, whole,
-                               as_bytes, as_value, freeze, thaw, leak
-tracked, the five facts:       bounded, apart, agree, below_frozen, placed
+The checker's moves, each a `tracked function`:
+
+forget     (T: * Type, at: Ref(T), content: Content(T), access: Access(at, content)) -> (access: Access(at, .Uninit))
+forget_at  (T: * Type, n, at: Ref(Array(T, n)), cells, i: Nat, inside: Lt(i, n), access: Access(at, cells))
+           -> (access: Access(at, update(cells, i, .Uninit)))
+spread     (T, n, at: Ref(Array(T, n)), part, access: Access(at, .Uninit, part)) -> (access: Access(at, [.Uninit; n], part))
+gather     the other way
+split_part (T, at, content, p: Part, q: Part, access: Access(at, content, part_sum(p, q)))
+           -> (left: Access(at, content, p), right: Access(at, content, q))
+join_part  (T, at, content, p, q, left: Access(at, content, p), right: Access(at, content, q))
+           -> (access: Access(at, content, part_sum(p, q)))
+cut        (T, n, at: Ref(Array(T, n)), cells, part, k: Nat, within: Le(k, n), access: Access(at, cells, part))
+           -> (left: Access(at_offset(at, 0, k), take(k, cells), part),
+               right: Access(at_offset(at, k, sub(n, k)), drop(k, cells), part))
+mend       (T, n, at, front, back, part, k, within, left: Access(at_offset(at, 0, k), front, part),
+            right: Access(at_offset(at, k, sub(n, k)), back, part)) -> (access: Access(at, append(front, back), part))
+as_cell    (T, at: Ref(Array(T, 1)), content: Content(T), part, access: Access(at, [content], part))
+           -> (access: Access(at_cell(at, 0), content, part))
+as_array   the other way
+freeze     (T, at, content, part, access: Access(at, content, part)) -> (frozen: Frozen(at, content))
+thaw       (T, at, content, frozen: Frozen(at, content)) -> (part: Part, access: Access(at, content, part))
+leak       (T, at, by: Region, part, alloc: Alloc(at, by, part))
+as_bytes, as_value                                                                     D53, step 11
+
+The five facts, each a `tracked function` that gives its tokens back:
+
+bounded      (T, at, content, part, access: Access(at, content, part)) -> (access, fact: PartLe(part, 1))
+apart        (T, a: Ref(T), b: Ref(T), x, y, p, q, above: PartLt(1, part_sum(p, q)), sized: Lt(0, size(T)),
+              left: Access(a, x, p), right: Access(b, y, q)) -> (left, right, fact: Not(Eq(a, b)))
+agree        (T, at, x, y, p, q, left: Access(at, x, p), right: Access(at, y, q)) -> (left, right, fact: Eq(x, y))
+below_frozen (T, at, x, y, part, access: Access(at, x, part), frozen: Frozen(at, y))
+             -> (access, fact: PartLt(part, 1), same: Eq(x, y))
+placed       an access, and that its address is aligned, not null and inside its allocation    step 9
+
+Part:  part_sum(p, q), part_half(p), part_of(outer, inner): 0 function externs to Part;  PartLe(p, q), PartLt(p, q): 0 Type
 
 alloc        (T: 1 Type, state: Heap) -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Alloc(at))))
 alloc_array  (T: 1 Type, state: Heap, count: u64) -> (state, made: Option((at, access: Access(at, [.Uninit; nat(count)]), alloc)))
@@ -603,6 +635,11 @@ exit       (host: Host, status: u64) -> (host)
 open_heap  tracked (host: Host) -> (host, heap: Heap)
 close_heap tracked (host: Host, heap: Heap) -> (host)
 ```
+
+`apart` is given for two cells of one type. For two ranges of one array
+its fact is that the ranges do not meet, in a form 3.1 reads; step 4.8
+states it, from what the model proves. `as_cell` and `as_array` were
+`single` and `whole`: "whole" is the word for part 1.
 
 `Full(content)` is a `0 type` of the prelude with one constructor,
 `.Full(value): Self(.Init(value))`. It is a goal form: the steps of the
@@ -940,7 +977,7 @@ a name by the rule above. The one fixture that writes `Ref (`,
 6. **Parts** (`tokens.rs`): D25; the `Frozen` of D33 by `thaw` before and
    `freeze` after; the string literal.
 7. **Ranges and cells of an array** (`tokens.rs`): D21 and D30 with `cut`,
-   `mend`, `single`, `whole`, `spread`, `gather`.
+   `mend`, `as_cell`, `as_array`, `spread`, `gather`.
 8. **The five facts** (`tokens.rs`): D26, each stated once for each pair of
    addresses.
 9. **`match` and `else`** (`block.rs`, `matching.rs`): every token in scope

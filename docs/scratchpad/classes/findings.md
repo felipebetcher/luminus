@@ -33,6 +33,9 @@ wrong, where, and who found it. It goes when it is fixed.
 - **4.2, 4.8: the `RootMask` of `main`.** D60 and D69 now say it: in scope
   in `main` with no name, and `main` may leave it.
 - **4.2: a `Device` is cut** by field, by range and by part (D59).
+- **4.6, the table of the checker's moves.** `single` and `whole` are now
+  `as_cell` and `as_array`, and each move and each fact has its signature
+  in the README. The table names them and points to `memory.lus`.
 
 ## `docs/lang.md`, waiting
 
