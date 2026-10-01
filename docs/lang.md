@@ -1097,7 +1097,8 @@ message shows the value unification would give: "write `head` here"
 (LUS2021). A token is never a hole: the search finds it, or the call names
 it. A hole whose type is a function into a goal form of section 3 is
 decided under its parameters, which become atoms: `function (n) { _ }` may
-be written `_`. `_` in a pattern ignores a field (section 2.6).
+be written `_`. A hole whose type is `Unit` is `.Unit`. `_` in a pattern
+ignores a field (section 2.6).
 
 **Messages.** A message prints a type as it is written, implicit arguments
 left out: `Vec(items)`. When the two sides of a mismatch would print the
@@ -5622,8 +5623,9 @@ pub extern released_none: tracked function (thread: ThreadId) -> (did: Releases(
 pub extern released_at: tracked function (P: tracked Type, v: View, thread: ThreadId,
                                           did: Releases(v, thread), kept: At(P, v))
     -> (released: Released(P, thread));
-pub extern released_view: tracked function (P: tracked Type, thread: ThreadId, released: Released(P, thread))
-    -> (v: View, saw: In(v), did: Releases(v, thread), kept: At(P, v));
+pub extern released_view: tracked function (P: tracked Type, thread: ThreadId, bound: Nat,
+                                            released: Released(P, thread), mask: Mask(thread, bound))
+    -> (v: View, saw: In(v), did: Releases(v, thread), kept: At(P, v), mask);
 pub extern released_objective: tracked function (P: tracked Type, thread: ThreadId, objective: Objective(P),
                                                  held: P)
     -> (released: Released(P, thread));
@@ -5642,32 +5644,52 @@ pub extern released_unpair: tracked function (P: tracked Type, Q: tracked Type, 
   takes it out of any: `objective` is decided by looking at `P` (section
   3.8).
 - `at_step` runs a tracked function under a stamp. `step` is a lambda for a
-  tracked function type, so it captures no token (section 2.5): what it
-  needs is in `kept`.
+  tracked function type, so it captures no token, and no lambda captures an
+  `In` (section 2.5): what it needs is in `kept`. So `step` holds at every
+  view, and at the view of the stamp, which its thread may not have seen.
+  Nothing fixes `Q` but the call, which writes it.
 - `pending_at` makes what is under a stamp a `Pending`, where the thread
   will have seen the view once it acquires. `released_at` makes it a
   `Released`, where the thread has released the view, and `released_view`
-  gives the view back.
+  gives the view back, with the `In` of it. That `In` is of the thread that
+  runs, so `released_view` takes the `Mask` of its thread and gives it back
+  (below).
 - `In`, `ViewLe`, `Acquires` and `Releases` are facts that no search reads
   (section 4.6): a call gives one by name, `saw = seen`.
+
+**The thread that runs.** Every instruction, and `released_view`, takes the
+`Mask` of its thread at any bound, `mask: Mask(thread, bound)`, and gives it
+back. A thread holds one `Mask` (section 4.8), so the `thread` in the types
+of a call is the thread that runs it: a `Pending` or a `Released` of another
+thread is not turned by this one. The `Mask` is found, as any token is.
 
 **The fences.** A fence is one instruction:
 
 ```
 pub extern fence: function (
     order: const Order,
-    P: tracked Type, Q: tracked Type, thread: ThreadId,
+    P: tracked Type = Unit, Q: tracked Type = Unit, thread: ThreadId, bound: Nat,
     pending: tracked match Reads(order) { .Yes { Pending(P, thread) } .No { Unit } },
     held: tracked match Writes(order) { .Yes { Q } .No { Unit } },
+    mask: Mask(thread, bound),
 ) -> (got: tracked match Reads(order) { .Yes { P } .No { Unit } },
-      released: tracked match Writes(order) { .Yes { Released(Q, thread) } .No { Unit } });
+      released: tracked match Writes(order) { .Yes { Released(Q, thread) } .No { Unit } },
+      mask);
 ```
 
 `fence(.Acquire)` makes what is pending the thread's: it takes one
 `Pending`, and several are paired first. `fence(.Release)` releases what the
 thread holds: a write with no `.Release` after it publishes it.
-`fence(.Sequential)` does both. A binder whose branch is `Unit` takes
-nothing and gives nothing.
+`fence(.Sequential)` does both.
+
+The type of each of the four is a `match` whose branches differ, of a class
+that is not known until the order is, so each writes `tracked`. The order is
+a key, so at a call each is one branch. Where that branch is `Unit` the
+binder holds a fact and nothing is counted: the call leaves it out, and the
+field of the result is not given (sections 1.2 and 2.3). So `fence(order =
+.Acquire, pending = waiting)` takes a `Pending(P, thread)` and gives `got:
+P`, and nothing else. Nothing of that call fixes `Q`, which takes its
+default, `Unit`, as `P` does at `.Release`.
 
 **An atomic cell.** An atomic cell is made from the whole access to a cell
 of a `u64`, and gives it back:
@@ -5742,7 +5764,16 @@ pub extern turn_last: tracked function (
   the cell is read and written by the instructions below only: no access to
   it is left, so it is neither read nor written through one, nor freed. It
   gives a new name, the `Cell`, the whole `Seen`, and `publish` under the
-  view of the first write. `turn` is the `Turn` where the rule says so.
+  view of the first write. `turn` is the `Turn` where the rule says so. A
+  call writes `rule` and `P`.
+- `TurnOf` is what a write of `value` leaves to its thread: the `Turn` where
+  the value is `.Held`, and nothing otherwise. It declares the sort `tracked
+  Type`, which each branch of its `match` is checked against, and a call of
+  it that does not reduce counts as `tracked` (rule 2 of 1.3). Where the
+  rule is a definition, it reduces at a value whose phase is known. Under a
+  rule that is a variable `rule(value)` does not reduce, and what `TurnOf`
+  is comes from a fact: with `Eq(rule(value), .Open)` in scope it is `Unit`
+  (section 3.4).
 - `unshare` takes the `Cell` and the whole `Seen`, and gives the access
   back, with the state in it. The whole `Seen` says that its thread has seen
   every access to the cell: `whole_seen` gives that it has seen the last
@@ -5772,82 +5803,120 @@ Under its rule a cell has one state, the value of its last write:
 **The instructions.** Each takes the `Cell`, a part of the `Seen` and a view
 that the thread has seen, `saw: In(before)`. It gives `now`, the view of the
 thread after it, which is above `before`, with `saw: In(now)` and the part
-of the `Seen` at `now`: `at_elim` makes it the thread's again.
+of the `Seen` at `now`: `at_elim` makes it the thread's again. Each takes
+the `Mask` of its thread and gives it back (above).
+
+Three formers say what an instruction gives by its order. The order is
+closed at every call, so each is one of its two branches there:
+
+```
+pub Did = function (order: Order, released: View, thread: ThreadId) -> Type {
+    match Writes(order) { .No { Releases(released, thread) } .Yes { Unit } }
+};
+
+pub Carries = function (order: Order, released: View, now: View, wrote: View) -> Type {
+    match Writes(order) { .No { ViewLe(released, wrote) } .Yes { ViewLe(now, wrote) } }
+};
+
+pub Acquired = function (order: Order, seen: View, now: View, thread: ThreadId) -> Type {
+    match Reads(order) { .No { Acquires(seen, thread) } .Yes { ViewLe(seen, now) } }
+};
+```
+
+- `Did` is what a write with no `.Release` owes: what its thread released,
+  at its last `fence(.Release)` or at `released_none`. A write with
+  `.Release` owes nothing.
+- `Carries` is what the view of a write, `wrote`, carries: what its thread
+  has seen, `now`, with `.Release`, and what the thread released without.
+- `Acquired` is what a read of a write whose view is `seen` leaves its
+  thread: with `.Acquire` the thread has seen that view, and with no
+  `.Acquire` it will have, once it acquires.
+
+Each declares the sort `Type`, so a call of one is of a class that is not
+known until the order is, and a binder of that type writes `0` (rule 2 of
+1.3).
 
 ```
 pub extern load: function (
     at: Ref(u64), order: const Order,
     id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write,
-    part: Part, thread: ThreadId, before: View,
+    part: Part, thread: ThreadId, bound: Nat, before: View,
     cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before),
+    mask: Mask(thread, bound),
 ) -> (got: u64, r: Write, now: View,
       cell, seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
       wrote: Wrote(id, r, got),
-      read: 0 match Reads(order) {
-          .No { Acquires(view(r), thread) }
-          .Yes { ViewLe(view(r), now) }
-      });
+      read: 0 Acquired(order, view(r), now, thread),
+      mask);
 
 pub extern store: function (
     at: Ref(u64), value: u64, order: const Order,
     id: Name, rule: function (value: u64) -> Phase, old: 0 u64, w: Write,
-    part: Part, thread: ThreadId, before: View, released: View,
+    part: Part, thread: ThreadId, bound: Nat, before: View, released: View,
     cell: Cell(at, id, rule, old, w), seen: Seen(at, id, part), turn: Turn(at, id, w), saw: In(before),
-    did: 0 match Writes(order) { .No { Releases(released, thread) } .Yes { Unit } },
+    did: 0 Did(order, released, thread),
+    mask: Mask(thread, bound),
 ) -> (next: Write, now: View,
       cell: Cell(at, id, rule, value, next), seen: At(Seen(at, id, part), now), saw: In(now),
       turn: At(TurnOf(at, id, rule, value, next), now),
       wrote: Wrote(id, next, value), after: ViewLe(before, now), behind: ViewLe(view(next), now),
-      carries: 0 match Writes(order) {
-          .No { ViewLe(released, view(next)) }
-          .Yes { ViewLe(now, view(next)) }
-      });
+      carries: 0 Carries(order, released, now, view(next)),
+      mask);
+
+pub Exchanged = function (
+    at: Ref(u64), id: Name, rule: function (value: u64) -> Phase, value: u64, w: Write,
+    expected: u64, desired: u64, success: Order, failure: Order,
+    thread: ThreadId, released: View, now: View,
+    found: u64, ok: Dec(Eq(found, expected)),
+) -> Type {
+    match ok {
+        .Yes {
+            (same: Eq(value, expected), next: Write,
+             cell: Cell(at, id, rule, desired, next),
+             above: ViewLe(view(w), view(next)), wrote: Wrote(id, next, desired),
+             turn: At(TurnOf(at, id, rule, desired, next), now),
+             carries: 0 Carries(success, released, now, view(next)),
+             read: 0 Acquired(success, view(next), now, thread))
+        }
+        .No {
+            (r: Write, cell: Cell(at, id, rule, value, w), wrote: Wrote(id, r, found),
+             read: 0 Acquired(failure, view(r), now, thread))
+        }
+    }
+};
 
 pub extern compare_exchange: function (
     at: Ref(u64), expected: u64, desired: u64, success: const Order, failure: const Order,
     id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write,
-    part: Part, thread: ThreadId, before: View, released: View,
+    part: Part, thread: ThreadId, bound: Nat, before: View, released: View,
     open: Eq(rule(expected), .Open),
     cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before),
-    did: 0 match Writes(success) { .No { Releases(released, thread) } .Yes { Unit } },
+    did: 0 Did(success, released, thread),
+    mask: Mask(thread, bound),
 ) -> (found: u64, ok: Dec(Eq(found, expected)), now: View,
       seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
-      outcome: tracked match ok {
-          .Yes { (same: Eq(value, expected), next: Write,
-                  cell: Cell(at, id, rule, desired, next),
-                  above: ViewLe(view(w), view(next)), wrote: Wrote(id, next, desired),
-                  turn: At(TurnOf(at, id, rule, desired, next), now),
-                  carries: 0 match Writes(success) {
-                      .No { ViewLe(released, view(next)) }
-                      .Yes { ViewLe(now, view(next)) }
-                  },
-                  read: 0 match Reads(success) {
-                      .No { Acquires(view(next), thread) }
-                      .Yes { ViewLe(view(next), now) }
-                  }) }
-          .No { (r: Write, cell: Cell(at, id, rule, value, w), wrote: Wrote(id, r, found),
-                 read: 0 match Reads(failure) {
-                     .No { Acquires(view(r), thread) }
-                     .Yes { ViewLe(view(r), now) }
-                 }) }
-      });
+      outcome: tracked Exchanged(at, id, rule, value, w, desired, success, failure,
+                                 thread, released, now, ok),
+      mask);
 
 pub extern fetch_add: function (
     at: Ref(u64), by: u64, order: const Order,
     id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write,
-    part: Part, thread: ThreadId, before: View, released: View,
+    part: Part, thread: ThreadId, bound: Nat, before: View, released: View,
     open: Eq(rule(value), .Open),
     fits: Lt(add(nat(value), nat(by)), pow2(64)),
     cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before),
-    did: 0 match Writes(order) { .No { Releases(released, thread) } .Yes { Unit } },
+    did: 0 Did(order, released, thread),
+    mask: Mask(thread, bound),
 ) -> (old: u64, same: Eq(old, value), new: 0 u64, added: Eq(nat(new), add(nat(value), nat(by))),
       next: Write, now: View,
       cell: Cell(at, id, rule, new, next),
       seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
       above: ViewLe(view(w), view(next)), wrote: Wrote(id, next, new),
       turn: At(TurnOf(at, id, rule, new, next), now),
-      carries: 0 match Writes(order) { .No { ViewLe(released, view(next)) } .Yes { ViewLe(now, view(next)) } },
-      read: 0 match Reads(order) { .No { Acquires(view(next), thread) } .Yes { ViewLe(view(next), now) } });
+      carries: 0 Carries(order, released, now, view(next)),
+      read: 0 Acquired(order, view(next), now, thread),
+      mask);
 ```
 
 - `load` gives the value of some write `r`. With `.Acquire` the thread has
@@ -5859,20 +5928,25 @@ pub extern fetch_add: function (
   value that was there, and `ok`, whether it is the one expected. Where it
   is, the state of the cell was `expected`, the cell holds `desired`, and
   the new write is the last. Where it is not, nothing is written, and
-  `found` is the value of some write `r`. `outcome` is a token whose type is
-  a `match` on `ok`: a `match` on `ok` that runs stands after the invariant
-  is closed (section 4.8), so a tracked function takes the cases before.
+  `found` is the value of some write `r`: `wrote: Wrote(id, r, found)`.
+  `outcome` is a token of the type `Exchanged`, a `match` on `ok`, of a
+  class that is not known until `ok` is: the binder writes `tracked`. A
+  `match` on `ok` that runs stands after the invariant is closed (section
+  4.8), so a tracked function takes the two cases before, and names
+  `Exchanged` in its signature. `found` and `expected` are implicit in
+  `Exchanged`: the type of `ok` fixes them (section 2.3).
 - `fetch_add` is on a cell whose state is `.Open`. It gives the value that
   was there, which is the state, and what a compare and exchange that
   succeeds gives. It owes `fits`, that the sum fits, as `+` does (section
-  2.12). `fetch_sub` is the same with a subtract: it owes `Le(nat(by),
-  nat(value))`, and `nat(new)` is `sub(nat(value), nat(by))`.
+  2.12). `fetch_sub` is the same with a subtract: its `fits` is
+  `Le(nat(by), nat(value))`, and it gives `taken: Eq(nat(new),
+  sub(nat(value), nat(by)))`.
 - The view of the write of a compare and exchange, of an add and of a
   subtract is above the view of the write that it read, at every order:
   `above`. A store does not read, and gives no such fact.
-- Where the order of a write has `.Release`, `did` is a `Unit` and nothing
-  fixes `released`: the call writes `did = .Unit`, and any view for
-  `released`.
+- Where the order of a write has `.Release`, `did` is a `Unit`, which the
+  checker builds: the call leaves it out (section 2.3). Nothing fixes
+  `released` then, and the call writes any view for it.
 
 **What an order moves.** A write publishes what stands under its view: a
 token `At(P, view(next))` is `P` for a thread that has seen the write. What
@@ -5922,7 +5996,29 @@ content has this shape, with `R` what each state guards:
 
 It is objective: a `Cell` is, and an `At` is whatever `R` is. What a state
 guards is under the view of its write, `At(R(value), view(w))`, and not
-`R(value)`: a read with `.Acquire` gives the `In` that takes it out. An
+`R(value)`: a read with `.Acquire` gives the `In` that takes it out.
+
+`R(value)` is a content chosen by the state. It is a `tracked type` with a
+constructor for each case, and in each the fact that says which case it is,
+as `Guarded` of `mutex.lus`, over the rule of its flag:
+
+```
+pub Guarded = tracked type (P: tracked Type, state: u64) {
+    Free(inner: P, zero: Eq(state, 0)),
+    Taken(busy: Eq(rule(state), .Held)),
+};
+```
+
+Held `tracked` it has no tag, and a tracked function takes it apart (rule 5
+of 1.3): the fact of the other case is refuted by what the thread knows of
+the state, and one constructor is left. `was_free` of `mutex.lus` gives the
+`P` from a `Guarded(P, state)` and `Eq(state, 0)` this way. A content chosen
+by the state is not written as a `match` on a call, `match rule(state) {
+.Open { P } .Held { Unit } }`. In a branch of `match rule(state)` the types
+in scope keep `rule(state)` (section 2.6), so the type of the token that is
+held does not reduce there, and nothing takes the `P` out of it.
+
+ An
 instruction stands where the invariant is open. A write goes from `R(old)`
 to `R(new)` by a tracked function, which `at_step` runs under the view of
 the new write. Each thread that uses the cell holds a part of the `Stake` of
@@ -5932,9 +6028,18 @@ has seen the last write, and `unshare` gives the access.
 
 | Use | The rule |
 |---|---|
-| every write is a compare and exchange that succeeds, an add or a subtract: a counter, the count of `arc.lus` | every value is `.Open` |
+| every write is a compare and exchange that succeeds, an add or a subtract: a counter | every value is `.Open` |
+| the same, and nobody writes after the write of one value: the count of `arc.lus`, which ends at 0 | that value is `.Final`, every other value is `.Open` |
 | one writer at a time, which stores: the flag that a thread sets when it ends | every value is `.Held`, or `.Final` at the end |
 | a compare and exchange takes the turn, and a store gives it back: the flag of `mutex.lus` | the free value is `.Open`, the others are `.Held` |
+
+The count of `arc.lus` is `.Final` at 0 and `.Open` elsewhere. The subtract
+of `drop` gives `Wrote(id, next, new)`, and where `new` is 0 `wrote_last`
+says that this write is the last and that the state is 0: the handle that
+left the count at 0 knows that no other is left. `clone` adds one by a
+compare and exchange at `.Relaxed` in a loop, with a checked add, and gives
+`.None` where the count is full: nothing bounds the number of handles, so
+nothing proves `fits` of a `fetch_add`.
 
 ```
 any = function (value: u64) -> atomic.Phase { .Open };
@@ -5950,8 +6055,8 @@ peek = function (at: Ref(u64), id: Name, name: Name, level: Nat, thread: ThreadI
     -> (got: u64, stake, seen, mask) {
     (saw = start) = atomic.in_none();      // In(none)
     invariant.open(handle = shared);       // the content, the `Opened` and `Mask(thread, level)` are in scope
-    (got, saw = here) = atomic.load(at, order = .Relaxed, thread = thread, saw = start);
-                                           // the one atomic instruction: the `Cell` and the `Seen` are found
+    (got, saw = here) = atomic.load(at, order = .Relaxed, saw = start);
+                                           // the one atomic instruction: the `Cell`, the `Seen` and the `Mask` are found
     invariant.close(handle = shared);      // the content is found: the `Cell`, as the load gave it back
     atomic.at_elim(saw = here);            // the part of the `Seen` is the thread's again
     (got)
@@ -6212,22 +6317,22 @@ All of it is `extern` declarations plus definitions. The library is in
 |---|---|
 | `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`, `Eq`, `sym`, `trans`, `cast`, `cong`, `Option`, `Result`, `Dec`, `Maybe`, `Bool`, `NoSize`, `Nat`, `add`, `sub`, `half`, `pow2`, `Le`, `Lt`, `Int` with its functions and orders, `Acc`, `wf_nat`, `Lex`, `wf_lex`, `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, `Content`, `Full`, `contents`, `content_at`, `update`, `Array`, `Splits`, `depth`, `Objective`, lemmas with proofs, `append_take_drop` among them, and the ten lemmas of the content of a piece of an array (section 2.10): `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update` and `update_same`. `std.prelude`, always in scope |
 | `machine.lus` | the integer types `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with the bound of each type; `nat_inj`; the externs that the operators stand for, with their checked forms and the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; `widen` and `narrow`. `std.machine`, always in scope |
-| `memory.lus` | `Ref`, `Part` with its functions and orders, `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write`, `set` and their forms at an index, `read_at`, `move_out_at`, `write_at`, `set_at`; `array_len`, `size`, `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses; `eq_ref`, `address`, `with_address`, `Exposed`, `expose`, `from_exposed`; the moves of the checker and the five facts (section 4.6); `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
+| `memory.lus` | `Ref`, `Part` with its functions and orders, `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write`, `set` and their forms at an index, `read_at`, `move_out_at`, `write_at`, `set_at`; `array_len`, `size`, `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses; `eq_ref`, `address`, `with_address`, `Exposed`, `expose`, `from_exposed`; the moves of the checker and the five facts (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `exit`, `abort`, `open_heap`, `close_heap` |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the `Alloc` of each node, and that the search builds; and `Stack` with `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join` (section 4.2) |
-| `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `RootMask`, `Mask`, `Opened`, and `create`, `open`, `close`, `cancel`, `make_permanent` (section 4.8) |
+| `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `RootMask`, `Mask`, `Above`, `Opened`; `take_mask`, `give_mask`; `Owed`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
 | `ghost.lus` | `Name`, `Algebra`, `Own` with its four moves, `Law`, `Token` (section 4.9) |
 | `prophecy.lus` | `Prophecy` and `new` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
-| `atomic.lus` | `Order`, `Reads`, `Writes`; `View`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub` (section 4.10) |
-| `bytes.lus` | `Byte`, `number`, `piece`, `value`, `to_bytes`, `from_bytes`, `Valid`, `Aligned`, `bytes_of`, `value_at`, the two moves of the checker `as_bytes` and `as_value`, `copy_bytes`, `freeze_bytes`, `Unaligned` (sections 2.10, 3.5 and 4.6) |
+| `atomic.lus` | `Order`, `Reads`, `Writes`; `View`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub` (section 4.10) |
+| `bytes.lus` | `Byte`, `number`, `piece`, `value`, `value_number`; `to_bytes`, `bytes_len`, `content_bytes`, `Valid`, `from_bytes`, `from_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `aligned_bytes`; the three moves of the checker `as_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `freeze_bytes`; `Unaligned`, `unaligned_size`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write` (section 4.2) |
 | `dlist.lus` | a doubly linked list. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
-| `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with the access to the cell that the mutex protects under the view of the write of 0, while the mutex is free. `make`; `lock`, a compare and exchange at `.Acquire` in a loop, which gives the access and the guard, the `Turn` of the flag; `unlock`, which takes the guard and the access, and is a store at `.Release`; `cancel`, which takes the whole `Stake` and the whole `Seen`, and gives the flag back, with the cell where the flag holds 0 (section 4.10) |
-| `arc.lus` | a shared handle over a block of a count and a value. The count is an atomic cell whose every value is `.Open`, in an `.Atomic` invariant with the count of the handles in ghost state. A handle holds a part of the `Stake`, of the `Seen` of the count, of the access to the value and of the `Alloc`. `new`; `clone`, an add at `.Relaxed`; `get`; `drop`, a subtract at `.Release`, and on the last handle a fence at `.Acquire`, a `cancel`, an `unshare` and a `free` (section 4.10) |
+| `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free. `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`; `lock`, a compare and exchange at `.Acquire` in a loop, which gives the `P` and the guard; `unlock`, which takes the guard and the `P`, and is a store at `.Release`; `cancel`, which takes the whole `Stake` and the whole `Seen`, and gives the access to the flag back, with what it guarded; `was_free` and `was_taken`, which take that apart by whether the flag held 0 (section 4.10) |
+| `arc.lus` | a shared handle over a block of a count and a value. The count is an atomic cell whose value 0 is `.Final` and whose every other value is `.Open`, in an `.Atomic` invariant with the count of the handles in ghost state. A handle holds a part of the `Stake`, of the `Seen` of the count, of the access to the value and of the `Alloc`. `new`; `clone`, a compare and exchange at `.Relaxed` in a loop with a checked add, which gives `.None` where the count is full; `get`; `drop`, a subtract at `.Release`, and on the last handle a fence at `.Acquire`, a `cancel`, an `unshare` and a `free` (section 4.10) |
 
 `hello.lus` in `examples/` is a `main` that prints two lines, opens the
 heap, and makes and frees a `Vec`. `binary_search.lus` is binary search
@@ -6399,10 +6504,10 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2016 | an operator cannot be used here | The reason: a type or an erased argument has no statement to put the operator in front of. A type speaks of numbers through `nat`, `int` and the functions of `Nat` and of `Int`. |
 | LUS2017 | a declaration writes bare `Type` | The declaration: "declare the class", `0 Type`, `tracked Type`, `1 Type` or `* Type`. |
 | LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class: `* Heap` and `1 Heap` do not fit, `tracked Heap`, `* u64` and `0 Nat` say nothing, `tracked u64` says "write `0 u64`", `Option(0 Thread(R))` stands inside a larger type. So are `1 function` and `* function`, `0 function` on a function that its result erases already, a binder of a type known to be used once in a `0 function` that does not write `0`, `0` or `tracked` at the head of a result, a mark before `type` that a field used once does not allow, `const` on a value form, on a term of class `0` or inside `const`, `0` on a key, and the type `const T` anywhere but at the head of the type of a binder or of a result. |
-| LUS2019 | a class argument does not fit | The argument, its class, and the class the binder asks for: a `T: * Type` given a type that is not `*`, a `T: 1 Type` given a type that is not in the program, a `P: tracked Type` given one that is. |
+| LUS2019 | a class argument does not fit | The argument, its class, and the class the binder asks for: a `T: * Type` given a type that is not `*`, a `T: 1 Type` given a type that is not in the program, a `P: tracked Type` given one that is. For a `match` where a sort is expected, the branch whose class the sort does not hold (rule 2 of 1.3). |
 | LUS2020 | an entry is not written as the callee asks | The entry and the rule: "missing `name = ...`", "`base` comes before `len`", "`T` is erased; write it after `cap`", "write `name`", "leave it out", "write `.Yes`", "`new` takes its arguments by name: write `cap = 16`", "`le_trans` takes its arguments by position". |
 | LUS2021 | a hole in a runtime position | The hole, and the value unification gives: "write `head` here". A hole stands in an erased position only. A token is never a hole: the search finds it, or the call names it. |
-| LUS2022 | a default on a binder the call cannot leave out | The binder and its type: "`u64` runs; a value that runs is written at the call". At a call, a default that does not fit there: the binder and its value. |
+| LUS2022 | a default on a binder the call cannot leave out | The binder and its type: "`u64` runs; a value that runs is written at the call". At a call, a default that does not fit there: the binder and its value. An implicit binder may have a default (section 2.3). |
 | LUS2023 | a tuple type where a value is expected | The list: "a tuple value writes a field as `name = value`". |
 | LUS2024 | an unknown constructor | The constructor, and the constructors of the type. Where a tuple type is expected, `.None` for one: a tuple type has no constructors. |
 | LUS2025 | a constructor with nothing to give its type | The constructor: write `Type.name`, or declare the type of the binding. |
@@ -6429,7 +6534,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4001 | usage of `name` does not match its type | The path (`vector.buf`), the class of its type, the count that was found, and the branch or exit where it differs, with its line. A token left at a `}` with nowhere to go: an `Alloc` is a leak, a `Thread` was not joined, a `Stake` was neither cancelled nor made permanent. `[e; n]` with `e` of class `1`: `e` is used `n` times. A token given where a value has to exist (rule 6 of 1.3). |
 | LUS4002 | an erased definition is used at runtime | The definition, and the first thing in it that only works erased. An erased or a tracked function used as a value in a position that runs: it has no address. `x = .Uninit;`: a value of an erased type in a position that runs. |
 | LUS4003 | a runtime match on an erased value | The value, its type and the class it is held at, and the constructors that fit its type. In a function that runs, a value that is erased or held `tracked` is taken apart only where at most one constructor fits (rule 5 of 1.3). |
-| LUS4004 | a lambda or a local function captures a runtime variable | The variable, held at `*`, `1` or `tracked`, and where the lambda mentions it. What a lambda needs of the program goes in as explicit state (section 4.5). |
+| LUS4004 | a lambda or a local function captures a runtime variable | The variable, held at `*`, `1` or `tracked`, and where the lambda mentions it. What a lambda needs of the program goes in as explicit state (section 4.5). It is for a lambda that runs: a lambda where an erased value is expected only mentions the variables of the enclosing scope (section 2.5). |
 | LUS4005 | a read of a cell that is not full | The path, and where it was emptied: "`x` is uninit since line 12, where it was moved". When the content is stuck, what it is stuck on. |
 | LUS4006 | a cell that cannot die | The cell and what it holds, at `}`, at `free` or at a write: "`x` holds a `Vec`: it cannot be dropped", "cannot be freed". A write over a full content of class `1` would drop it the same way. |
 | LUS4007 | a write that breaks a later field | The field whose type mentions the one written: "`buf_ok` depends on `buf`: take `vector` apart". |
@@ -6443,14 +6548,14 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4015 | a lend of something that is not a cell of the right kind | The lend and what it stands on: a call, a literal or an operator ("a lend needs an owner"), a value of class `0`, a doubled prefix `ref ref e` or `mut mut e` ("bind it first: `r = ref x; ref r`"), `mut r.deref` of a reader ("`r` is a reader"), `Ref src` of a ghost reader ("`src` is erased and has no address: write `src.deref`"), and `Mut Const T` ("nothing computed is a cell that runtime code writes"). A variable that holds a lend is a cell: `ref r` lends it. |
 | LUS4016 | the `U` of a `mut` does not fit the cell | The two types, and where their layouts differ: "`U` does not fit the cell of `T`". A write `mut x = e` whose `e` has another layout is the same error. |
 | LUS4017 | a lend type names no cell where it must | The result or the field, and its type: a `Ref T` or a `Mut T` whose operand is a type, "name the cell: `-> Ref p.deref`" (section 4.6). |
-| LUS4018 | there is no access here | The request, and where the token went: "there is no access to `b` here: `read_b` went to `spawn` at line 12, and comes back at the `join`". A token of any other type that no candidate answers is the same error. So are a read through an address and a second `free`, after a `free` (section 4.6). |
+| LUS4018 | there is no access here | The request, and where the token went: "there is no access to `b` here: `read_b` went to `spawn` at line 12, and comes back at the `join`". An access to the cell of a local that the result asks: "it went to the `}` of `x`" (section 2.10). A token of any other type that no candidate answers is the same error. So are a read through an address and a second `free`, after a `free` (section 4.6). |
 | LUS4019 | an access is not whole | The address, the part that is asked, and where each part went: "`data` needs part 1: 1/2 is here, 1/2 went to `keep_half` at line 8". The cell of a local whose access is not whole at its `}`. A content that is cut below 1 and holds a token with no part, and a split by part of an access whose type does not split: "the content holds a `Prophecy`" (sections 2.10, 3.7 and 4.6). Any other token that has a part and is asked whole: `unshare` asks the whole `Seen` (section 4.10). |
 | LUS4020 | several tokens answer a request | The request and the candidates that answer it. The call names the one it means: `access = mine`. |
 | LUS4021 | a call that takes or gives a value used once stands where nothing is counted | The call, and where it stands: a type, a binding written `0`, an erased function. A call through a function value that is not known is the same, unless the value is held at `0`. So is a call of an action that runs in the body of a tracked function (rule 6 of 1.3). |
 | LUS4022 | a value that holds tokens is opened outside its module | The request, the content it would open, and the module that sees its constructor: "the access to the buffer is inside a `Vec`, which only `vec.lus` opens". A `tracked` value that the search would open or build outside the module of its constructor is the same error (section 4.6). |
 | LUS4023 | tokens differ where paths meet | The token, and the two paths with what each leaves: the branches of a `match`, or a `self` of a loop against its entry, or an exit against its entry for a captured token that the value of the loop does not take. "Carry it as a state" for a token that a loop changes, and for a local with no address from outside that its body rebinds. "Give it in the value of the branch" for a content that names what only a branch has (sections 2.6 and 2.14). |
-| LUS4024 | more than one instruction while an atomic invariant is open | The statement, and the `open` of the `.Atomic` invariant that is still open there: a second atomic instruction, a call that runs, a `match` on a value in the program, or a loop (section 4.8). |
-| LUS4025 | a mask or an open invariant is stored | The type that mentions a `Mask`, a `RootMask` or an `Opened`, and where it stands: a field of a `type`, the state given to `spawn`, the content of an invariant, the kept part of a `Trade` (section 4.8). |
+| LUS4024 | more than one instruction while an atomic invariant is open | The statement, and the `open` of the `.Atomic` invariant that is still open there: a second atomic instruction, a call that runs, a `match` on a value in the program, or a loop. A statement on an erased or a tracked value is not refused (section 4.8). |
+| LUS4025 | a mask or an open invariant is stored | The type that mentions a `Mask`, a `RootMask`, an `Above` or an `Opened`, and where it stands: a field of a `type`, the state given to `spawn`, the content of an invariant, the kept part of a `Trade` (section 4.8). |
 | LUS5001 | recursion is not structural | The call. The message says to write a `fuel`, or to write a `loop`. |
 | LUS5002 | a call to a loop is not in tail position | The call, and what runs after it. Inside a lambda, `self` is the loop: a label on the enclosing `function` reaches it. |
 | LUS5003 | something that may not end is in an erased position | The `unbounded` loop it comes from. A tracked function that may not end is the same error: a tracked function ends (section 2.8). |
