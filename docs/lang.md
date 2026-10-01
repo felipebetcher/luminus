@@ -10,54 +10,97 @@ them instead of repeating their code. The reasons behind the rules are in
 
 Two layers, and only the first is the language:
 
-- **Core**: what the checker knows. Quantitative type theory (QTT) with the
-  multiplicities `{0, 1, *}`, inductive types, `match`, blocks, definitions.
-  Nothing here has runtime meaning beyond "call a function" and
-  "build or take apart an inductive value".
-- **Assumed**: everything that touches the machine (memory, effects, machine
-  integers) enters as a name with a type and no body, `extern name: T;`. The
-  type is what the checker assumes about it, and it also says what exists
-  when the program runs (section 2.2). Memory is a library: the checker
-  reads from their types that a `Ptr` is used exactly once and that `free`
-  requires the cell it points to to be `.Uninit`. The one fact about memory
-  in the theory is that a record in a cell occupies the cells of its fields
-  (section 2.10).
+- **Core**: what the checker knows. Quantitative type theory (QTT) with four
+  classes, `*`, `1`, `tracked` and `0` (section 1.1), inductive types,
+  `match`, blocks, definitions. Nothing here has runtime meaning beyond
+  "call a function" and "build or take apart an inductive value".
+- **Assumed**: everything that touches the machine (memory, effects,
+  threads, machine integers) enters as a name with a type and no body,
+  `extern name: T;`. The type is what the checker assumes about it, and it
+  also says what exists when the program runs (section 2.2). Memory is a
+  library. An address is a value, a `Ref(T)`. The right to use it is a
+  token, an `Access` or an `Alloc`, which the checker counts and the program
+  does not run (sections 2.10 and 4.6). The checker reads from the types of
+  the externs that a read asks an access of the cell, a write the whole
+  access, and `free` the access, `.Uninit`, with the `Alloc`.
 
 The `extern` declarations are the trust boundary of a program. Everything
-else in the source is checked.
+else in the source is checked. Each `extern` of memory and of concurrency in
+the library is a lemma proved in the model, in `model/`.
 
-The checker is trusted too, and it is more than the rules of section 1.
-Five parts of it are named here: closed `Nat` values computed in binary
+The checker is trusted too, and it is more than the rules of section 1. Its
+trusted parts are named here: closed `Nat` values computed in binary
 (section 2.11), the equations of the externs of `machine.lus` on literals
-(2.15), the rule for a record in a cell (2.10), the checker of arithmetic
-certificates (3.1), and the backend's table of instructions (section 5). A
-search that only proposes, such as the one that finds a certificate or an
-equality proof, is not trusted: what it proposes is checked.
+(2.15), the backend's table of instructions (section 5), and five forms of
+memory and of proof that are built into it:
+
+- the cell of a local: a binder that gives an address and the whole access
+  of its cell, and takes that access back where the cell ends (2.10);
+- the address of a field: from the `Ref` of a record to the `Ref` of one of
+  its fields (2.10);
+- cutting the access of a record by field, and mending it (2.10);
+- the two sorts of decided arithmetic, with the checker of their
+  certificates (3.1);
+- `Valid` and `depth`, judgments on a type, as `NoSize` is (3.3, 3.5, 3.6).
+
+Everything else about memory is an `extern`. What is trusted of bytes is the
+table of layouts, the order of bytes, what LLVM says of `load`, `store`,
+`memcpy` and `freeze`, and IEEE-754 (2.10).
+
+A search that only proposes, such as the one that finds a certificate, an
+equality proof or a token, is not trusted: what it proposes is checked.
 
 ## 1. Core theory
 
-### 1.1 Multiplicities
+### 1.1 Classes
 
-Every type has a multiplicity, called its class: `0`, `1` or `*`. A
-variable has the class of its type wherever it is bound: a parameter, a
-constructor field, a binding, a loop state, a scrutinee, a pattern
-variable, a lambda parameter.
+Every type has a class: `*`, `1`, `tracked` or `0`. A class is two answers.
+Is a value of the type **in the program**: does it have bytes or code when
+the program runs? Is it **used once**: is it counted, with a count that has
+to be 1?
 
-| Class | Name | Meaning |
-|---|---|---|
-| `0` | erased | Exists only for the checker. Never present at runtime. |
-| `1` | owned | Used exactly once at runtime. |
-| `*` | copyable | Used any number of times, including zero. |
+| Class | In the program | Used once | A value of it |
+|---|---|---|---|
+| `*` | yes | no | Is copied: used any number of times, including zero. |
+| `1` | yes | yes | Is used exactly once. |
+| `tracked` | no | yes | Is used exactly once, and is never present at runtime. |
+| `0` | no | no | Exists only for the checker. |
 
-The class comes from the type (rule 2 of 1.3): `u64` is `*`, `Heap` is
-`1`, `Nat` and every proof are `0`. So the types of a signature say what
-exists when the program runs:
-`function (T: 1 Type, items: List(T), vector: Vec(items), index: u64)`
-takes two things at runtime, `vector` and `index`.
+A value of a type of class `tracked` is a **token**. What is of class `0` is
+**erased**.
 
-The checker counts how many times each name is used in a body and compares
-the count with the class of its type. Counts add across the body and
-multiply by the position a use appears in:
+The class comes from the type (rule 2 of 1.3): `u64` and `Ref(u64)` are `*`,
+a `Vec` and a `Thread(R)` are `1`, `Access`, `Alloc` and `Heap` are
+`tracked`, `Nat` and every proof are `0`. A variable is **held** at the
+class of its type wherever it is bound: a parameter, a constructor field, a
+binding, a loop state, a scrutinee, a pattern variable, a lambda parameter.
+A mark on a binder holds it at another class (section 1.2). So the types of
+a signature say what exists when the program runs:
+
+```
+function (T: * Type, vector: Ref(Vec(T = T)), held: 0 Vec(T = T),
+          read: Access(vector, held, part = _), index: u64)
+```
+
+takes two things at runtime, `vector` and `index`, and one token, `read`.
+
+**Counting.** The checker counts the uses of each variable in a body and
+compares the count with the class the variable is held at. A use stands in a
+position, and a position **runs**, **is tracked** or **is erased**:
+
+- It runs where the value is in the program: an argument for a binder held
+  at `*` or `1`, a field in the program of a value in the program, a
+  scrutinee in the program.
+- It is tracked where the value is counted and is not in the program: an
+  argument for a binder held `tracked`, a field or a scrutinee held so.
+- It is erased where nothing is counted: inside a type, an argument for a
+  binder held at `0`, the value of a binding held at `0`, the body of an
+  erased function (section 1.2).
+
+A use in an erased position counts 0. A use in a position that runs or is
+tracked counts 1. A variable that flows into a binder held at `*` is counted
+`*` there (section 2.7). Counts add across the body and multiply by the
+position:
 
 ```
  +  | 0  1  *          x  | 0  1  *
@@ -66,156 +109,228 @@ multiply by the position a use appears in:
  *  | *  *  *          *  | 0  *  *
 ```
 
-A `*` name satisfies any count. An owned name must reach exactly 1. An erased
-name must stay at 0. Not consumed, consumed twice and branches that
-disagree are one error (LUS4001): "usage of `vector` does not match its
-type, which is owned". A name that holds a record is counted field by
-field (section 2.10), so the error may name a path, `vector.buf`.
+A variable held at `*` satisfies any count. One held at `1` or `tracked`
+must reach exactly 1. One held at `0` must stay at 0. Not used, used twice
+and branches that disagree are one error (LUS4001): "usage of `vector` does
+not match its type, which is used once". A name that holds a record is
+counted field by field (section 2.10), so the error may name a path,
+`vector.buf`.
 
-A binder of a type with a size is a cell, and the class is also what a
-read does to its content: a read of a `*` copies, and a read of a `1`
-moves the value out (section 2.10). A `0` binder has no cell.
+The class is also what a read of a cell does to its content: a read of a `*`
+copies, and a read of a `1` moves the value out and leaves the cell
+`.Uninit` (section 2.10).
 
-**Known by the checker.** The class says how many times a value is used at
-runtime. When the value is known is another axis. `0` is not compile-time
-evaluation: a ghost may depend on the input of the program, as the `items`
-of a `Vec` are whatever the program pushed. `const e` is computed by the
-checker, and a key, `name: Const T`, is closed at every call
-(section 2.15):
+**Known by the checker.** The class says whether a value is in the program
+and whether it is counted. When the value is known is another axis. `0` is
+not compile-time evaluation: an erased value may depend on the input of the
+program, as the `items` of a `Vec` are whatever the program pushed. `const
+e` is computed by the checker, and a key, `name: const T`, is closed at
+every call (section 2.15):
 
 | | Class | Known by the checker | Example |
 |---|---|---|---|
 | a constant | `*` | yes | `limit = 4096;`, `const crc_step(crc = 255)` |
-| a ghost | `0` | no | the `items` of a `Vec` |
-| a resource | `1` | no | a `Heap` |
-| a key | the class of its type | in the body; erased at the call | `n: Const u64`, `ord: Const Ord(T)` |
+| an erased value | `0` | no | the `items` of a `Vec` |
+| a token | `tracked` | no | a `Heap` |
+| a resource | `1` | no | a `Thread(R)` |
+| a key | the class of its type | in the body; erased at the call | `n: const u64`, `ord: const Ord(T)` |
 
 ### 1.2 Where marks are written
 
-Marks are inferred nowhere. An owned binding that nothing uses is the
-usage error of 1.1, at the binding.
+Marks are inferred nowhere. A binding held at `1` or `tracked` that nothing
+uses is the usage error of 1.1, at the binding.
 
 A mark is written as a prefix of a type, and only where the type does not
-already say what is meant:
+already say what is meant. Before the type of a binder it says how the
+binder holds the value:
 
-- `0` before the type of a binder that has bits: a variable the checker
-  reasons about and that is not in the running program. `stored: 0 T` in a
-  signature, `x: 0 Option(Heap) = e;` on a binding. That is the whole use
-  of `0` on an existing type. Inside a larger type it is an error: `Option(0 Heap)` is written `0 Option(Heap)`. On the
-  result of a function it is an error too: `0 function` says that.
-- `1` before a type of class `*`: a copyable value that this binder
-  consumes once.
-- A mark before `Type`, `type` or `function`: a set of types (rule 2 of
-  1.3), the class of a `type` (section 2.4), a function type of class `0`
-  (section 2.5).
+- `0`: the binder only mentions the value. It is a variable the checker
+  reasons about, which is neither in the program nor counted: `held: 0 Vec(T
+  = T)` in a signature, `x: 0 Option(Thread(R)) = e;` on a binding.
+- `tracked`: the binder owns the value out of the program. The value is
+  counted and has no bytes. It is written on a type of class `1`, `made:
+  tracked Option(Access(at, value))`; on a `0 type` whose fields may be used
+  once, `nodes: tracked List(Entry)`; and on a type whose class is not
+  known. The fields of a value held so are held as section 2.4 says.
+- `1`: the binder uses a copyable value once. It is written on a type of
+  class `*`. On a type whose class is not known, `x: 1 T` with `T: Type`, it
+  is accepted and checked at each instance: there `T` has to be of class `*`
+  or `1`.
 
-A mark equal to the class the type already has is an error: `1 Heap`,
-`* u64`. So is a mark the type cannot have: `* Heap`. Both are LUS2018.
-Before `type` a mark declares the class, and section 2.4 says when it is
-accepted. Section 4.6 has the table of what each prefix may stand on.
+A mark that changes nothing is an error: `tracked Heap`, `* u64`, `0 Nat`,
+and `tracked u64`, where the message says to write `0 u64`. So is a mark the
+type cannot have: `* Heap`, `1 Heap`. Both are LUS2018.
 
-**What runs and what is erased.** A definition runs or is erased by the
-class of its type (section 2.5):
+A mark stands at the head of the type of a binder. Inside a larger type it
+is an error: `Option(0 Thread(R))` is written `0 Option(Thread(R))`. At the
+head of a result `0` and `tracked` are errors too: `0 function` and `tracked
+function` say that. A field of a result tuple takes a mark as any binder
+does.
 
-- A result of class `0`, or a type: erased. Every binder is ghost, whatever
-  its type: `function (a: u64, b: u64, same: Eq(nat(a), nat(b))) -> Eq(a, b)`,
-  the type of `nat_inj`, writes no mark on `a` and `b`.
-- A result of class `1` or `*`, no result, or a `Mut` parameter: runs.
-- `0 function`: erased, whatever its result.
-- A definition that may not end runs, whatever its result, and so does a
-  binding whose value may not end, whatever its class (section 2.8).
-- A result whose class is not known, a bare `T` with `T: Type`: inferred,
-  as follows.
+A mark before `Type`, `type` or `function` is not a mark of a binder. It
+selects a set of types (rule 2 of 1.3), states the class of a `type`
+(section 2.4), or states the kind of a function (below).
 
-The checker tries such a definition's body in runtime mode. Three kinds of
-error there mean "this only works erased": a `match` on an erased value
-outside rule 5 of 1.3, a mention of an erased definition or of a
-`0 function` that runtime code may not call (section 2.2), and a runtime
-use of a variable of class `0`. When every error found is of these kinds,
-the definition is erased and the errors are dropped. Any other error is
-reported. In a definition that runs by the list above, these three are
-reported where they stand. Everything that passes in runtime mode also
-passes in erased mode, so the result is deterministic. In a cycle of
-forward declarations every definition starts as runtime. When one turns out
-erased, the others are checked again, since a mention of it is now one of
-the three errors. A definition only goes from runtime to erased, so this
-ends.
+| Mark | On | Result |
+|---|---|---|
+| `0` | a type of class `*`, `1` or `tracked`, or of a class not known, at the head of a binder's type | the binder only mentions the value |
+| `0` | a type of class `0` | error: it says nothing |
+| `0` | `const T` | error: a key is erased at the call already (section 2.15) |
+| `tracked` | a type of class `1`; a `0 type` whose fields may be used once; a type of a class not known | the binder owns the value out of the program |
+| `tracked` | a type of class `*` | error: write `0` |
+| `tracked` | a type of class `tracked`, any other type of class `0` | error: it says nothing |
+| `1` | a type of class `*` | a copyable value used once |
+| `1` | a type of a class not known | accepted, and checked at each instance |
+| `1` | a type of class `1` | error: it says nothing |
+| `1` | a type of class `tracked` or `0` | error: the type is not in the program |
+| `*` | any type | error: a type is `*` by itself or cannot be |
+| `0`, `1`, `tracked`, `*` | `Type` | a set of types (rule 2 of 1.3) |
+| `0`, `1`, `tracked`, `*` | `type` | a stated class (section 2.4) |
+| `0`, `tracked` | `function` | an erased function, a tracked function |
+| `1`, `*` | `function` | error: a function that runs writes no mark, and no function is used once |
 
-An erased definition can only be referenced from erased positions; a
-runtime use is reported at the use (LUS4002).
+**Three kinds of function.** A binder is **declared** of the class its type
+and its mark give: `at: Ref(T)` is declared `*`, and `held: 0 Vec(T = T)` is
+declared `0`. A function is erased, is tracked, or runs:
+
+- It **is erased** when it is written `0 function`, or when its result is of
+  class `0` or is a type and no binder is declared of class `1` or
+  `tracked`. An erased function counts nothing: every binder is held at `0`,
+  whatever its type. `function (a: u64, b: u64, same: Eq(nat(a), nat(b))) ->
+  Eq(a, b)`, the type of `nat_inj`, writes no mark on `a` and `b`. A binder
+  of a type of class `1` or `tracked` in a `0 function` writes its `0`
+  (LUS2018).
+- It **is tracked** when it is written `tracked function`. A tracked
+  function emits no code and counts its tokens. Its binders, and the fields
+  of its result, are held as the fields of a value held `tracked` are
+  (section 2.4), with no mark: one declared `*` is held at `0`, and one
+  declared `1` or `tracked` is held `tracked`. It admits any `match` (rule 5
+  of 1.3), and it ends (section 2.8).
+- Otherwise it **runs**. So does a function with a binder declared `1` or
+  `tracked` whose result is a fact, and a function whose result is of a
+  class not known, a bare `T` with `T: Type`, which counts as `1`: `0
+  function` is how such a function is erased, as `nth` is.
+
+A definition that may not end runs, whatever its result, and so does a
+binding whose value may not end, whatever its class (section 2.8).
+
+An erased function is mentioned in erased positions only. A mention in a
+position that runs or is tracked is reported at the mention (LUS4002).
 
 ### 1.3 Rules
 
 1. **Types only see the erased fragment.** Every occurrence inside a type
-   counts 0. An owned value may appear in a type without being consumed; that
+   counts 0. A value used once may appear in a type without being used; that
    occurrence is its "erased shadow": `Vec(snoc(items, item))` mentions the
    `item` that was moved into the vector. In such a position a mark on a
    variable's type is not looked at: `0 u64` and `u64` are not told apart,
    `Eq(item, x)` with `item: 0 u64` and `x: u64` is well typed, and a hole
-   there infers `u64`. Building a value at a ghost type counts its
-   arguments 0: `.Some(value = heap)` at `0 Option(Heap)` does not consume
-   `heap`. A mark is looked at where a value has to exist, a runtime
-   argument, a runtime field, a layout: `lt_u64(a = item, b = x)` with
-   `item: 0 u64` is an error at `item`.
+   there infers `u64`. Building a value in an erased position counts its
+   arguments 0: `.Some(value = thread)` at `0 Option(Thread(R))` does not
+   use `thread`. A mark is looked at where a value has to exist, an argument
+   in the program, a field in the program, a layout: `item < x` with `item:
+   0 u64` is an error at `item`.
 
-   A cell (section 2.10) is its content in an erased position, as a local
-   is its value. A `Ptr` as an erased value has a projection `.deref`, the
-   content of the cell it names, a `Content(T)`: computed when the cell is
-   in scope, stuck otherwise, and equated by facts. Two `Ptr` values with
-   equal contents are still not equal.
-2. **Every type has a class.** Multiplicity is a property of a type, not of
-   a binder. A declared type or former writes its class in the place of
-   `Type` (section 2.2); a `type` has the largest class of its runtime
-   fields, unless a mark before `type` declares it (section 2.4); a tuple
-   type the same (section 2.13); a function type is `0` or `*`
-   (section 2.5); `Type` is `0`. A definition that returns a type gives the
-   class of what it returns. A type variable has the class its sort says:
-   `T: * Type` is `*`, `T: 1 Type` is `1`, `T: 0 Type` is `0`, and
-   `T: Type` is not known and counts as `1`. An application whose head is a
-   variable has the class of the sort that ends the variable's type:
-   `less(a, b)` is `0` with `less: function (a: T, b: T) -> 0 Type`, and
-   counts as `1` with `-> Type`. A call of a definition, a `match` or a
-   projection that does not reduce counts as `1`. The classes of `Ptr`,
-   `Array(T, n)`, `Ref e` and `Mut e -> U` are in sections 2.10 and 4.6.
+   A local is its value in an erased position, and a local with an address
+   is the content of its cell there (section 2.10).
+2. **Every type has a class.** The class is a property of a type, not of a
+   binder.
+
+   - A declared type or former writes its class in the place of `Type`
+     (section 2.2).
+   - A `type` has the class its fields give, unless a mark before `type`
+     states it (section 2.4), and a tuple type the same (section 2.13). It
+     is used once when a field is. It is in the program when a field is, or
+     when it is used once and needs a tag: more than one constructor whose
+     result types unify (section 3.3).
+   - A function type is `*` when the function runs, and `0` when it is
+     erased or tracked (section 2.5).
+   - `Type` is `0`. A definition that returns a type gives the class of what
+     it returns.
+   - A type variable has the class its sort says: `T: * Type` is `*` and `T:
+     0 Type` is `0`. `T: 1 Type` counts as `1`, `T: tracked Type` counts as
+     `tracked`, and `T: Type` is not known and counts as `1`.
+   - An application whose head is a variable has the class of the sort that
+     ends the variable's type: `less(a, b)` is `0` with `less: function (a:
+     T, b: T) -> 0 Type`, and counts as `1` with `-> Type`.
+   - A call of a definition, a `match` or a projection that does not reduce
+     counts as `1`. What is not known counts as `1`.
+   - The classes of `Ref(T)` and `Array(T, n)` are in section 2.10, and
+     those of the tokens of the library in sections 4.2 and 4.6.
 
    The class of an applied type is computed after substitution:
-   `Option(u64)` is `*`, `Option(Heap)` is `1`, `Option(Lt(a, b))` is `0`.
-   There are no multiplicity variables. A generic body is checked at the
-   class its sorts give, and an instance is not counted again; what an
-   instance erases is in section 5.
+   `Option(u64)` is `*`, `Option(Thread(R))` is `1`, `Option(Lt(a, b))` is
+   `0`. `Option(Access(at, value))` is `1`: it is used once, and its two
+   constructors need a tag. Held `tracked` it has none (section 2.4). There
+   are no class variables. A generic body is checked at the class its sorts
+   give, and an instance is not counted again; what an instance erases is in
+   section 5.
 
-   A mark on `Type` selects types. `* Type` is the types of class `*`.
-   `1 Type` is the types of class `1` or `*`. `0 Type` is the types of
-   class `0`, and `Type` is every type. An argument for `T: * Type` must
-   have class `*`, and that is checked at each call (LUS2019): `vec.get`
-   leaves the element it reads in its cell, so it takes `T: * Type`, and
-   at `T = Heap` it fails at the call. Every former that stores a `T` in
-   memory takes `T: 1 Type`, so a cell of a ghost type, a pointer to one
-   and a vector of one are refused where they are written.
+   A mark on `Type` selects types. `* Type` is the types of class `*`. `1
+   Type` is the types of class `1` or `*`: the types in the program.
+   `tracked Type` is the types of class `tracked` or `0`: the types that are
+   not. `0 Type` is the types of class `0`, and `Type` is every type. An
+   argument for a binder of a marked sort must have a class the sort holds,
+   and that is checked at each call (LUS2019): `vec.get` leaves the element
+   it reads in its cell, so it takes `T: * Type`, and at `T = Thread(R)` it
+   fails at the call. `memory.alloc` makes a cell of a `T`, so it takes `T:
+   1 Type`, and a cell of a type that is not in the program is refused where
+   it is asked. `P: tracked Type` says that a `P` has no bytes: the content
+   of an invariant is one (section 4.8).
 3. **Types are erased.** `Type` has class `0`, so every binder of type
    `Type` is erased. No type descriptors at runtime, no `match` on a `Type`.
    Generic code is compiled by monomorphization (section 5). A function may
    return a `Type`; it is then only usable in type positions.
 4. **Proofs are ordinary erased values.** There is no separate universe of
-   propositions. A proposition is an inductive type; a proof is a value of it,
-   always in an erased position.
-5. **Matching with nothing to look at.** In an erased position any `match` is
-   allowed. In a runtime position a `match` on an erased value is allowed only
-   when at most one constructor fits its type by the rules of section 2.6
-   (LUS4003 otherwise). None fitting is the refutation: the `match` has no
-   branch, looks at nothing and compiles to nothing, as `nth` refutes
-   `Lt(n, zero)`. One fitting binds its fields, which are erased, and is no
-   instruction: it compiles to the branch body, so it is no use of the
-   value it looks at. A type with one constructor whose fields are all `0`
-   (a subsingleton) is the common case: `Eq` is the main example, and it is
-   how `cast` works. A type with several constructors is taken apart where
-   its indices leave one: the program first learns which one, from a
-   runtime test and a lemma (`pop` in `chain.lus`, on `Holds`). The same
-   goes for an owned value of a type with no size (section 3.3): it has no
-   tag, so runtime code may take it apart only where exactly one
-   constructor unifies with its type. This rule is about an erased value
-   only: a `match` on a runtime value is a use of it, whatever its
-   constructors (section 2.6).
+   propositions. A proposition is an inductive type; a proof is a value of
+   it, always in an erased position. A value of a type of class `0` that is
+   a proposition is a **fact**.
+5. **Matching with nothing to look at.** In an erased position, and in a
+   tracked function, any `match` is allowed. In a function that runs, a
+   `match` on a value that is not in the program, erased or held `tracked`,
+   is allowed only when at most one constructor fits its type by the rules
+   of section 2.6 (LUS4003 otherwise). None fitting is the refutation: the
+   `match` has no branch, looks at nothing and compiles to nothing, as `nth`
+   refutes `Lt(n, zero)`. One fitting binds its fields, none of which is in
+   the program, and is no instruction: it compiles to the branch body. On an
+   erased value it is no use of the value it looks at; on a value held
+   `tracked` it is the one use of it. A type with one constructor whose
+   fields are all `0` (a subsingleton) is the common case: `Eq` is the main
+   example, and it is how `cast` works. A type with several constructors is
+   taken apart where its indices leave one: the program first learns which
+   one, from a test that runs and a lemma (`pop` in `chain.lus`, on
+   `Holds`). A value held `tracked` has no tag: `Option(Access(at, value))`
+   held so is taken apart, in a function that runs, only where one
+   constructor is left. This rule is about a value that is not in the
+   program: a `match` on a value in the program is a jump on its tag and a
+   use of it, whatever its constructors (section 2.6).
+6. **An action is not a term.** A definition is an **action** when it runs
+   or is tracked and has a binder or a result declared of class `1` or
+   `tracked`, or when its body calls an action or binds a local with an
+   address (section 2.10). The checker works this out, as it works out what
+   may not end (section 2.8); nothing is written on the definition. A
+   declared function is an action by its type alone.
+
+   A call is a **term** only when its callee is no action and every argument
+   that holds a code address is closed (section 2.15) and holds no action.
+   Any other call stands in code only: in a position that runs or is
+   tracked, never in a type, in a binding held at `0` or in an erased
+   function (LUS4021). It never reduces, and what it gives are new values
+   that only its result type speaks of. So two calls of `memory.alloc` with
+   the same arguments are two calls, and their results are two addresses.
+
+   A call through a function value that is not known is no term: it is bound
+   in front of its statement (section 2.7), and its result is a new value. A
+   function that makes such a call still reduces when it is given a known
+   function. With `twice = function (f: function (x: u64) -> u64, n: u64) ->
+   u64 { f(f(n)) }` and `succ` a definition that is no action, `twice(succ,
+   1)` is `3` in a type, and `twice(g, 1)` with `g` a parameter is bound and
+   does not reduce.
+
+   A declared function that runs and neither takes nor gives a value used
+   once is no action: it is a function of its arguments, and equal arguments
+   give equal results. So what is not one takes a token: an effect takes the
+   `Host` (section 4.2).
 
 ### 1.4 Universes
 
@@ -249,29 +364,29 @@ stmt    ::= [pub] name = expr ;                       a definition (top level on
           | [pub] extern name : expr ;                a declaration (top level only)
           | ( field, field, ... ) = expr ;            names from a module (top level with pub; a block without)
           | pattern = expr ;                          a binding (blocks only)
-          | mut name step* = expr ;                   a write to a cell (blocks only)
+          | mut name step* = expr ;                   a write (blocks only)
           | name : expr = expr ;                      a binding with a type (blocks only)
           | pattern = expr else { branch* } ;         a binding with exits (blocks only)
           | expr ;                                    a statement (blocks only)
 block   ::= { stmt* [ expr ] }                        the last expression has no ;
 expr    ::= prefix* operand | expr op expr
-prefix  ::= mark | ref | mut | const                  in this order, each at most once
-mark    ::= 0 | 1 | *
+prefix  ::= mark | const                              in this order, each at most once
+mark    ::= 0 | 1 | tracked | *
 operand ::= primary postfix*                          no postfix after a primary that ends in }
-postfix ::= ( arg, ... ) | . name | . deref | [ expr ]
+postfix ::= ( arg, ... ) | step | . ref
+step    ::= . name | . deref | [ expr ]
 primary ::= Type | self | Self | name | number | string | _ | . Ctor
           | ( binder, ... )                           a tuple type
           | ( arg, ... )                              a tuple value
           | [ expr, ... ] | [ expr ; expr ]           a list or an array value
-          | Ref operand                               the type of a reader
-          | Mut operand [ -> operand ]                the type of a writer
-          | Const operand                             the type of a value the checker computed
           | block
           | [mark] type [name] [ ( binder, ... ) ] { ctor, ... }
-          | [mark] function [name] ( binder, ... ) [ -> expr ] [ block ]
+          | [mark] function [name] ( binder, ... ) [ -> result ] [ block ]
           | function ( field, ... ) block             a lambda
           | match expr { branch* }
           | loop [name] ( state, ... ) [unbounded] block
+result  ::= expr | ( given, ... )                     a tuple type, whatever its first entry
+given   ::= binder | name                             a bare name gives a parameter back
 binder  ::= name : expr [ = expr ]
 arg     ::= expr | name = expr
 field   ::= [pub] pattern | [pub] name = pattern
@@ -280,90 +395,100 @@ state   ::= name [ : expr ] [ = expr ]
 branch  ::= pattern block
 pattern ::= . Ctor [ ( field, ... ) ] | ( field, field, ... ) | name | _
           | pattern as name | name step step*         the last only in a binding
-step    ::= . name | . deref | [ expr ]
-op      ::= < | == | + | - | /
+op      ::= * | / | % | + | - | << | >> | & | ^ | "|" | < | ==
 ```
 
-Punctuation: `;` ends a statement and a definition. The last expression of
-a block has no `;`, and it is the value of the block (section 2.7). A
-definition keeps its `;`, whatever its expression ends in. `,` separates
-the entries of a list: binders, arguments, fields, constructors, states,
-the items of a list literal; one trailing `,` is allowed before the closing
+Punctuation: `;` ends a statement and a definition. The last expression of a
+block has no `;`, and it is the value of the block (section 2.7). A
+definition keeps its `;`, whatever its expression ends in. `,` separates the
+entries of a list: binders, arguments, fields, constructors, states, the
+items of a list literal; one trailing `,` is allowed before the closing
 bracket. `:` introduces a type, and `=` introduces a value or a pattern.
 
 The grammar leaves these to rules:
 
-- **A mark.** `0` and `1` are marks only at the start of a type: a number
-  `0` or `1`, or `*`, is a mark when the next token is a name, `Type`,
-  `type`, `function`, `(`, `Ref`, `Mut`, `Const` or `Self`. Otherwise
-  `0` and `1` are numbers, and `*` is an error.
-- **Prefixes** stand in the order mark, `ref` or `mut`, `const`, each at
-  most once. A prefix binds tighter than an operator and looser than a
-  postfix: `ref x.f[i]` lends the path, and `const f(x) + y` is
-  `{ const f(x) } + y`. What a prefix means on what it stands on is in
-  sections 1.2, 4.6 and 2.15.
-- **`Ref`, `Mut`, `Const`** take one operand, and they nest:
-  `Ref Const Str`, `Const Ref T`, `0 Ref Str`. After `Mut` and its operand,
-  a `->` belongs to the `Mut`. The `->` of a function type follows its
-  `)`, so the two never meet.
+- **A mark.** `tracked` is always a mark. `0`, `1` and `*` are marks only at
+  the start of a type: where an operand starts, a number `0` or `1`, or `*`,
+  is a mark when the next token is a name, `Type`, `type`, `function`, `(`,
+  `const` or `Self`. Otherwise `0` and `1` are numbers. `*` after an operand
+  is the product (section 2.12), and anywhere else it is an error.
+- **Prefixes** stand in the order mark, `const`, each at most once. A prefix
+  binds tighter than an operator and looser than a postfix: `0 Option(T)`
+  marks the applied type, and `const f(x) + y` is `{ const f(x) } + y`. What
+  a prefix means on what it stands on is in sections 1.2 and 2.15.
+- **`const`** before a type is the type of its computed values, and before
+  any other expression it computes it (section 2.15).
 - **`(`.** The first entry decides what a parenthesized list is, by its
   tokens alone. `name :` starts a tuple type, and every entry is then a
-  binder. Anything else starts a tuple value or a pattern, whose entries
-  are arguments or fields. A `:` entry beside an entry without `:` is a
-  syntax error. A list of one entry is a tuple type of one field when the entry
-  has `:`, and a tuple value or a pattern when the entry is `name = expr`
-  or `name = pattern` (section 2.13). One bare entry is an error: `{ e }`
+  binder. Anything else starts a tuple value or a pattern, whose entries are
+  arguments or fields. A `:` entry beside an entry without `:` is a syntax
+  error. A list of one entry is a tuple type of one field when the entry has
+  `:`, and a tuple value or a pattern when the entry is `name = expr` or
+  `name = pattern` (section 2.13). One bare entry is an error: `{ e }`
   groups, and a bare pattern of one entry is written without the
   parentheses. `()` does not exist.
+- **A result.** After `->` a parenthesized list is a tuple type, whatever
+  its first entry. An entry is a binder, or the bare name of a parameter,
+  which is a field of that name with the parameter's type (section 2.5). One
+  bare entry is allowed there: `-> (host)`.
 - **`name =`** at the start of an entry is a label. `==` is another token,
   and a statement never stands inside parentheses.
 - **`.`** where an operand or a pattern is expected starts a constructor.
-  After an operand it is a field step, or the step `.deref` (section
-  2.10).
+  After an operand it is a field step, or one of the steps `.deref` and
+  `.ref` (section 2.10). `.ref` is not a step of a write or of a pattern.
 - **No postfix follows a primary that ends in `}`**: a block, a `match`, a
   `loop`, a `type`, a `function` with a body, a lambda. Its `}` ends the
   operand. So after a branch's `}` the next `.` starts a pattern, and a
-  function that is computed is bound before it is called:
-  `h = compose(f, g); h(x)`.
+  function that is computed is bound before it is called: `h = compose(f,
+  g); h(x)`.
 - **`[`** where an operand is expected starts a list `[a, b]` or an array
   `[e; n]`, both values (section 2.11). After an operand it is an index. A
   pattern never starts with `[`.
 - **`function`.** After `function [name] (`, an entry `name :` starts a
-  binder list, and the function may have `-> T` and a body; without `->` it
-  has no value (section 2.5). `)` then `{` is a lambda with no parameter
-  when there is no label, and a function with no value when there is one.
-  `)` then anything but `->` or `{` is the type `function ()`. Any other
-  first entry starts a lambda, whose body follows. A lambda has no label,
-  and a function type has none.
+  binder list, and the function may have a result after `->` and a body;
+  without `->` it has no value (section 2.5). `)` then `{` is a lambda with
+  no parameter when there is no label, and a function with no value when
+  there is one. `)` then anything but `->` or `{` is the type `function ()`.
+  Any other first entry starts a lambda, whose body follows. A lambda has no
+  label, and a function type has none. `0` or `tracked` before `function`
+  states its kind (section 1.2).
 - **A block** is read statement by statement until its `}`; what is left
-  with no `;` is its last expression. `{ x = f(y) }` is an error: a
-  binding ends with `;`.
+  with no `;` is its last expression. `{ x = f(y) }` is an error: a binding
+  ends with `;`.
 - **A binding against a write.** `pattern = expr ;` is a binding, read by
   the first `=` at the depth of the block, and it only creates names. A
-  statement that starts with `mut` is a write when `=` follows its path
-  (section 2.7), and an expression statement otherwise. A path is not a
-  pattern, alone or nested inside a tuple or a constructor pattern: a
-  write to two paths from one call is a binding and two writes. At the top
-  level a tuple pattern is a pattern on a module (section 2.9), and no
-  other pattern binding stands there. A top-level statement that starts
-  with a name is a definition or a declaration, and a write is for blocks
-  only (LUS0005).
-- **`match`** takes an expression, prefixes included, so `match ref v` and
-  `match mut v` need no rule of their own. A branch is a pattern and a
-  block; `=>` or `,` between branches is an error.
+  statement that starts with `mut` is a write: a path, `=` and a value
+  (section 2.7). `mut` stands nowhere else. A path is not a pattern, alone
+  or nested inside a tuple or a constructor pattern: a write to two paths
+  from one call is a binding and two writes. At the top level a tuple
+  pattern is a pattern on a module (section 2.9), and no other pattern
+  binding stands there. A top-level statement that starts with a name is a
+  definition or a declaration, and a write is for blocks only (LUS0005).
+- **`match`** takes an expression. A branch is a pattern and a block; `=>`
+  or `,` between branches is an error.
+- **Operators** bind in seven levels, from the tightest: `*` `/` `%`; `+`
+  `-`; `<<` `>>`; `&`; `^`; `|`; `<` `==`. The first six are left
+  associative. A comparison does not chain: `a < b < c` is a syntax error. A
+  postfix and a prefix bind tighter than every operator. What an operator
+  owes is section 2.12.
+- **A part.** Where a `Part` is expected, `1` and `m/n` with two numbers are
+  literals. `m/n` there is one literal and no operator, so it stands in a
+  type (section 2.10).
+- **`_`** in place of an expression is a hole (section 2.3), and in a
+  pattern it ignores a field (section 2.6). In the type of a parameter and
+  in a result type it is a binder or a field with no name (section 2.3).
 - **Constructors** are separated by `,`, with a trailing `,` when the list
   breaks lines and none when it fits on one line.
 - **`as`** names the pattern on its left, inside one field. One `as` per
   pattern, and none on the scrutinee.
-- **`pub`** stands before a whole entry of a field list, label included,
-  and only at the top level.
+- **`pub`** stands before a whole entry of a field list, label included, and
+  only at the top level.
 
 **Messages.** Where a rule gives no message, a syntax error is the ordinary
 one, "found `t`, expected ...". These have their own:
 
 | Written | Message |
 |---|---|
-| `const ref e` | write `ref const e` |
 | `(e)` | write `{ e }` |
 | `name : e` in an argument list, a tuple value included | an argument by name is `name = e` |
 | `[a, ..rest]` as a pattern | write `.Cons(a, rest)` |
@@ -382,18 +507,19 @@ with instance search.
 it is ASCII. White space only separates tokens.
 
 - The punctuation is `(` `)` `{` `}` `[` `]` `,` `:` `;` `.` `=` `==` `->`
-  `=>` `*` `<` `+` `-` `/`. `=>` is read as one token and no rule takes
-  it, so it is always a syntax error.
+  `=>` `*` `/` `%` `+` `-` `<<` `>>` `&` `^` `|` `<`. `=>` is read as one
+  token and no rule takes it, so it is always a syntax error.
 - A comment runs from `//` to the end of the line. There is no block
   comment.
 - A name is a letter or `_`, followed by letters, digits and `_`. Names are
-  case-sensitive, `vec` and `Vec` are two names, and case says nothing
-  else: a name is not a type by its first letter. `_` by itself is the hole.
+  case-sensitive, `vec` and `Vec` are two names, and case says nothing else:
+  a name is not a type by its first letter. `_` by itself is the hole.
 - The reserved words are `Type`, `type`, `function`, `match`, `as`, `else`,
-  `loop`, `unbounded`, `pub`, `extern`, `self`, `Self`, `const`, `Const`,
-  `ref`, `Ref`, `mut`, `Mut` and `deref`. None of them can be a name, a
-  field included. `tuple`, `return`, `decreases`, `import` and `axiom` are
-  names.
+  `loop`, `unbounded`, `pub`, `extern`, `self`, `Self`, `const`, `tracked`,
+  `ref`, `mut` and `deref`. None of them can be a name, a field included.
+  `ref` and `deref` stand after a dot only, and `mut` at the head of a write
+  only. `tuple`, `return`, `decreases`, `import` and `axiom` are names, and
+  `Ref` is a name of the library.
 - A number is decimal digits and nothing else: no sign, no separator, no
   other base.
 - A string is between `"` and `"` on one line. The escapes are `\n`, `\t`,
@@ -423,154 +549,182 @@ them any number of times. `pub`, `extern` and a forward declaration are for
 the top level only; a pattern binding and an expression statement are for
 blocks only, but for a pattern on a module (section 2.9).
 
-**Declarations.** `extern name: T;` declares a name with a type and no
-body. The type is what the checker assumes, so every `extern` is the trust
+**Declarations.** `extern name: T;` declares a name with a type and no body.
+The type is what the checker assumes, so every `extern` is the trust
 boundary. The type also says what exists when the program runs:
 
-- a `function` is a call or an instruction: `puts(host, text = "hello")`;
-- a `0 function` produces no code: `open_heap(host)`;
-- a type in the backend's table has that layout: `u64` has eight bytes;
-- any other type has no size: `Heap`.
+- a function that runs is a call or an instruction: `puts(text = "hello")`;
+- a tracked function produces no code: `open_heap()`;
+- an erased function produces nothing, and stands in erased positions only:
+  `nat`;
+- a type of class `*` or `1` has the layout the backend's table gives it:
+  `u64` has eight bytes;
+- a type of class `tracked` or `0` has no bytes: `Heap`, `Region`.
 
-**A `0 function`.** A function type of class `0` is not in the program that
-runs: one written `0 function`, or one whose result is of class `0`
-(section 2.5). A declaration of that type produces nothing, is never a
-symbol, and is never an instruction. It may be called in runtime code only
-when every runtime binder and the result have no size (section 3.3), and
-then the call is nothing: the arguments are counted at their classes,
-tokens move, and no instruction is emitted. `open_heap` reads a `Host` and
-returns a `Heap` this way. In the check of the sizes every parameter of a
-list is a hypothesis for every other one of the list and for the result, whatever
-its order: a call gives every argument of a list at once.
+**Declared functions.** A declared function is of one of the three kinds of
+section 1.2.
 
-When a runtime binder or the result has a size, the function can only be
-mentioned in erased positions, as a lemma or a specification function:
-`nat`, `u64_bound`. A call in runtime code is an error, as for any erased
-definition. A `0 function` used as a value in a runtime position is an
-error: it has no address. In an erased position it is allowed. Both are
-LUS4002.
+One that runs exists at runtime. It is an instruction when the backend's
+table has it, as the externs of `machine.lus` that the operators stand for
+are, and otherwise an external symbol with the C calling convention. Section
+5 states its C prototype, and that one symbol has one C type (LUS6006). When
+it neither takes nor gives a value used once, it is a function of its
+arguments (rule 6 of 1.3).
 
-A `0 function` whose result is of class `1` or `*` was written to run, so
-a runtime binder of it with a size is an error at its declaration
-(LUS6001). It is then read as if it produced no code: the definitions that
-call it are checked against its declared type and report only their own
-errors.
+A declared `tracked function` is not in the program that runs. It produces
+nothing, is never a symbol, and is never an instruction. A call of it is
+nothing at runtime: its arguments are counted, tokens move, and no
+instruction is emitted. `open_heap` takes the `Host` and gives it back with
+a `Heap` this way (section 4.2). It is how the library states what it
+assumes of tokens.
 
-**A `function`.** A declaration of a function type not of class `0` exists
-at runtime. It is an instruction when the backend's table has it
-(`add_u64`), and otherwise an external symbol with the C calling
-convention. Section 5 states its C prototype, and that one symbol has one
-C type (LUS6006).
+A declared erased function is a lemma or a specification function: `nat`,
+`u64_bound`. It is mentioned in erased positions only, as any erased
+function is (section 1.2).
+
+An erased or a tracked function has no address. Used as a value in a
+position that runs, it is an error (LUS4002). In an erased position it is
+allowed.
 
 **Declared types.** A declared type or former writes its class in the place
-of `Type` (rule 2 of 1.3): `extern u64: * Type`, `extern Heap: 1 Type`,
-`extern Region: 0 Type`. Bare `Type` in a declaration is the error "declare
-the class" (LUS2017). `u64` and `Ptr` get their layout from the backend's
-table. Every other declared type has no size: `Heap`, `Host`, `Region`. A
-token and an opaque C type are the same thing: a type the checker knows
-nothing about and none of whose bytes the program handles. A `match` on a
-value of a declared type is an error (LUS2013): it is not an inductive
-type with no constructors.
+of `Type` (rule 2 of 1.3): `extern u64: * Type`, `extern Heap: tracked
+Type`, `extern Region: 0 Type`, `extern Ref: function (T: Type) -> * Type`.
+Bare `Type` in a declaration is the error "declare the class" (LUS2017). The
+class says what the type is:
 
-A type with a size is defined, not declared. Its layout is the C struct of
-the target (section 5), so a C struct that crosses by value is a `type`
-with the same fields in the same order, with a private constructor when it
-is a resource:
+| Declared | What it is | Examples |
+|---|---|---|
+| `* Type` | a layout of the backend's table, copied | `u64`, `Ref(T)` |
+| `1 Type` | a layout of the backend's table, used once | `Array(T, n)` |
+| `tracked Type` | a token: no bytes, used once | `Heap`, `Host`, `Access`, `Alloc` |
+| `0 Type` | no bytes, and not counted | `Region`, `Part`, `Frozen` |
+
+A declared `* Type` or `1 Type` has to be in the backend's table, or it is
+an error at the declaration (LUS6009). A `tracked Type` and a `0 Type` never
+are. A `match` on a value of a declared type is an error (LUS2013): it is
+not an inductive type with no constructors.
+
+A type whose bytes the program handles is defined, not declared. Its layout
+is the C struct of the target (section 5), so a C struct that crosses by
+value is a `type` with the same fields in the same order, with a private
+constructor when it is a resource:
 
 ```
-pub Mutex = 1 type { Mutex(word: u64, owner: u64) };
-pub extern mutex_new: function (host: Ref Host) -> Mutex;
+pub Pipe = 1 type { Pipe(read: u64, write: u64) };
+pub extern pipe_new: function (host: Host) -> (host, made: Pipe);
 ```
 
-An opaque C type is declared with no size and held behind a `Ptr` whose
-identity is the C side's, which owns the memory (section 6). Declaring a
-`function` that returns an opaque type by value is a false prototype, and
-the prototype is part of what an `extern` asserts.
+An opaque C type is a `0 Type`, held behind a `Ref`: the program handles
+none of its bytes. The right to close it is a token of its own (section 6).
+Declaring a function that returns an opaque type by value is a false
+prototype, and the prototype is part of what an `extern` asserts.
 
-One declared type is neither a layout nor a token: `Str`, the bytes of a
-string, ending in a zero byte. `extern Str: * Type` has no size of its own,
-so a `Str` is never a local or a field, and it is held behind `Ref` or
-`Ptr`. `Ref Str` is `const char *`.
+`Str` is the bytes of a string, ending in a zero byte: `extern Str: * Type`.
+The backend's table has it with no size of its own, so a `Str` is never a
+local or a field, and it is held behind a `Ref`. `Ref(Str)` is `char *` in a
+C prototype (section 5).
 
-**Declared values.** A declared value with a size is a symbol, of the class
-of its type: `extern UART0: Ptr(u64, static);` is one, of class `*`
-(section 2.10). A declared value of class `1`, `extern token: Heap;`, is an
-error (LUS2031): it would be a token from nothing. A declared value of
-class `0` is a ghost constant: `extern heap: Region;` is the identity of
+**Declared values.** A declared value of a type in the program is a symbol:
+`extern UART0: Ref(u64);` is the address the linker gives that name, of
+class `*`, and section 4.2 says what gives the right to use it. A declared
+value of class `1` or `tracked`, `extern token: Heap;`, is an error
+(LUS2031): it would be a value used once from nothing. A declared value of
+class `0` is an erased constant: `extern heap: Region;` is the identity of
 the `malloc` allocator.
 
 **What a declaration may not assume.** The assumed types have to be true
 together, because the checker believes them. One shape is always false: a
-declaration whose result is `Empty`. Taking a `Host` does not save it: in
-an erased position every count is 0, so a proof may call it on the erased
-shadow of a token and hold an `Empty`. A function that never returns is
-written as a definition with an `unbounded` loop (`abort` in
-`effects.lus`), which the checker never erases (section 2.8).
+declaration whose result is `Empty`. A function that never returns is
+written as a definition with an `unbounded` loop (`abort` in `effects.lus`),
+which the checker never erases (section 2.8).
 
-**The top level.** There is no runtime variable at the top level, so every
-definition there is the checker's. A definition of a value of class `1` or
-`*` is a value form, `limit = 4096;`, or writes `const`,
-`limit = const { 4000 + 96 };` (section 2.15). A closed computation without
-`const` is an error there as in a body, and so is a `const` that is stuck.
-A definition of class `1` at the top level is an error, as a declared one
-is (LUS2031). A module that hands out a resource writes a function,
-`stdin()`, which gives one value with one owner. A mention of a top-level
+**The top level.** There is no variable of the program at the top level, so
+every definition there is the checker's. A definition of a value of class
+`1` or `*` is a value form, `limit = 4096;`, or writes `const`, `limit =
+const { 4000 + 96 };` (section 2.15). A closed computation without `const`
+is an error there as in a body, and so is a `const` that is stuck. A
+definition of class `1` or `tracked` at the top level is an error, as a
+declared one is (LUS2031). A module that hands out a resource writes a
+function, which gives one value with one owner. A mention of a top-level
 definition that is not a function is its value form: an immediate, never a
 call (section 5).
 
+**A cell of static memory.** A cell of static memory is made by
+`memory.static`, a function the checker runs (section 2.15), in a definition
+at the top level and nowhere else:
+
+```
+pub counter = memory.static(value = 0);
+```
+
+The name is the address of the cell, a `const Ref(u64)` that the linker
+resolves. It is a value like every top-level name: no top-level name is ever
+written. The cell is read as `counter.deref` and written as `mut
+counter.deref = e;`, with the access that section 4.2 gives.
+
 ### 2.3 Application and implicit parameters
 
-**The callee.** A callee is what a list of entries is applied to: a
-function value, a constructor, a `type` or a function whose result is a
-type, a tuple type (for a tuple value or a tuple pattern), and a `loop` at
-its entry and at every `self`. What a call writes is decided by the class
-of the callee's type, read at the declaration (rule 2 of 1.3, with
-`T: Type` counting as `1`). A callee of class `1` or `*` is a **runtime
-callee**. A callee of class `0` is an **erased callee**. `Option(T)` is a
-runtime callee wherever it is used, at `Option(u64)` and at
-`Option(Lt(a, b))` alike. `List` is a `0 type`, so its constructors are
-erased callees. A function whose result is a bare type variable is written
-`0 function` to be an erased callee (section 2.5). A `loop` is a runtime
-callee wherever it stands (section 2.14). A module is neither: every field
-of it is named, in any order (section 2.9). Nothing marks a binder, and a binder has one name.
+**The callee.** A callee is what a list of entries is applied to: a function
+value, a constructor, a `type` or a function whose result is a type, a tuple
+type (for a tuple value or a tuple pattern), and a `loop` at its entry and
+at every `self`. What a call writes is decided by the kind of the callee:
 
-**A runtime callee.** Its binders of class `1` or `*` are **named**, and
-its binders of class `0` are **implicit**.
+- An **erased callee** is an erased function (section 1.2), a type former, a
+  constructor of a type of class `0`, or a tuple of a tuple type of class
+  `0`.
+- A **counted callee** is a function that runs, a tracked function, a
+  constructor of a type that is not of class `0`, a tuple of such a tuple
+  type, or a `loop`.
 
-- A named binder is written `name = e`, or the bare `name` when the value
-  is the variable of that name, or `ref name` or `mut name` when the
-  argument is that lend of the variable of that name. A lend on a path is
-  written by name: `buf = mut vector.buf.deref`. A lend the caller holds
-  already is passed bare, `vector` (section 4.6). `name = name` written out
-  is the error "write `name`". A named binder is never left out: "missing
-  `name = ...`".
-- An implicit binder is left out and found, or written `name = e`. A bare
-  name never fills it, so `k = k` gives it the variable of its own name.
+The class of a type is read at its declaration (rule 2 of 1.3, with `T:
+Type` counting as `1`), whatever the type is applied to. So the constructors
+of `Option(T)` are counted callees wherever they are used, at `Option(u64)`
+and at `Option(Lt(a, b))` alike, and the former `Option` is an erased
+callee. `List` is a `0 type`, so its constructors are erased callees. A
+function whose result is a bare type variable is written `0 function` to be
+an erased callee (section 2.5). A `loop` is a counted callee wherever it
+stands (section 2.14). A module is neither: every field of it is named, in
+any order (section 2.9). Nothing marks a binder, and a binder has one name.
+
+**A counted callee.** A binder is written by the class it is declared of
+(section 1.2), in a tracked function too. A binder declared `1` or `*` is
+**named**. A binder declared `tracked` is **found**: the checker searches
+the tokens in scope for it (section 4.6). A binder declared `0` is
+**implicit**: unification finds it.
+
+- A named binder is written `name = e`, or the bare `name` when the value is
+  the variable of that name. `name = name` written out is the error "write
+  `name`". A named binder is never left out: "missing `name = ...`".
+- A found binder is left out, or written `name = e` where the search has to
+  be told which token is meant: `access = mine`. A bare name never fills it.
+- An implicit binder is left out, or written `name = e`. A bare name never
+  fills it, so `k = k` gives it the variable of its own name.
 - `name = _` and `_` are errors: "leave it out", or write the value.
 - A binder with a default is left out, or written by name.
 - A tuple value or a tuple pattern of one written entry is `name = e` or
-  `name = pattern`, and there `name = name` is allowed:
-  `(got = vector.buf[index])` gives the one runtime field of
-  `(got: T, same: Eq(got, ...))`, the other left out.
+  `name = pattern`, and there `name = name` is allowed: `(got =
+  vector.buf[index])` gives the one named field of `(got: T, same: Eq(got,
+  ...), read)`, the others left out.
 - A constructor whose entries are all left out is written bare, `.Yes`, as
   `.None` is; `.Yes()` is the error "write `.Yes`". A function keeps its
-  parentheses: `wf_nat()`.
+  parentheses: `open_heap()`.
 
 ```
 get = function (
     T: * Type,
-    items: List(T),
-    id: Region,
-    A: 0 Allocator(id),
-    vector: Ref Vec(items, A = A),
+    vector: Ref(Vec(T = T)),
+    held: 0 Vec(T = T),
+    read: Access(vector, held, part = _),
     index: u64,
-    in_bounds: Lt(nat(index), length(items)),
-) -> (got: T, same: Eq(got, nth(items, nat(index), in_bounds))) { ... };
+    in_bounds: Lt(nat(index), length(held.items)),
+) -> (got: T, same: Eq(got, nth(held.items, nat(index), in_bounds)), read) { ... };
 
-(got = found, same = found_eq) = vec.get(ref vector, index = mid);   // T, items, id, A, in_bounds found
-made = vec.new(state = mut heap, cap = 16, T = u64);                 // nothing gives T; A is the default
+(got = found, same = found_eq) = vec.get(vector, index = mid);   // T, held, read and in_bounds are left out
+(made = fresh) = memory.alloc(T = u64);                          // nothing gives T; the Heap is found
+memory.free(at = cell);                                          // the Heap, the access and the Alloc are found
+memory.leak(at = table);                                         // a tracked function names `at`, declared `*`
 .Some(value = x)
-.Yes                                                                 // Dec is `*`; proof is `0`, found by 3.1
+.Yes                                                             // Dec is `*`; proof is `0`, found by 3.1
 .Yes(proof = in_range)
 ```
 
@@ -578,18 +732,18 @@ made = vec.new(state = mut heap, cap = 16, T = u64);                 // nothing 
 whose name occurs in the type of a later binder or in the result type, where
 unification can find it, is **implicit**. An occurrence counts when it is
 bare, or an argument of a constructor, of a `type`, of a declared former, of
-a function type, of a tuple type, of `Ref`, of `Mut`, of `Const` or of
-`Array`, through any depth of those. It never counts under a defined
-function, a projection or an applied variable. Whether a name so occurs is
-read off the text of the signature, never off what the checker inferred.
+a function type, of a tuple type or of `const`, through any depth of those.
+It never counts under a defined function, a projection or an applied
+variable. Whether a name so occurs is read off the text of the signature,
+never off what the checker inferred.
 
 - A positional binder is written by its value, in the order of the
   declaration. `_` in its place asks the checker, for this one call.
 - An implicit binder is left out and found, or written `name = e` after the
   positional entries.
 - A binder with a default is positional too: it is written by its value in
-  its order, or by name, or left out. Once one is left out, every later
-  one is written by name: `Ptr(u64, static)`, `Ptr(Self(id), id)`,
+  its order, or by name, or left out. Once one is left out, every later one
+  is written by name: `Alloc(at, libc)`, `Access(at, value, 1/2)`,
   `Vec(items, A = mine)`.
 - A `type` and a function whose result is a type are erased callees under
   the same rule.
@@ -610,64 +764,100 @@ pow2(64)                                // w occurs nowhere: positional
 Vec(items)                              // T from items, A the default
 Vec(items, mine)                        // A by position
 Vec(items, T = u64)
-Ptr(u64, static)                        // id by position, whole left out
+Access(at, value)                       // T from at, part the default
+Access(at, value, 1/2)                  // part by position
+Alloc(at, libc)                         // by by position
 Eq(a, b)                                // T from a
 Option(u64), List(T), Lt(a, b)          // nothing occurs later
 ```
 
-**Order.** The named entries of a runtime callee, or the positional ones of
+**Order.** The named entries of a counted callee, or the positional ones of
 an erased callee, come first, in the order of the declaration: "`len` comes
-before `buf`". The implicit and defaulted entries that are written come
-after them, in the order of the declaration: "`T` is erased; write it after
-`cap`". A pattern on a runtime value follows the same order (section 2.6).
-A pattern on a module is in any order (section 2.9). An entry not written
-as the callee asks is LUS2020.
+before `buf`". The found, implicit and defaulted entries that are written
+come after them, in the order of the declaration: "`T` is erased; write it
+after `cap`". A pattern follows the same order (section 2.6). A pattern on a
+module is in any order (section 2.9). An entry not written as the callee
+asks is LUS2020.
 
-**What is left out.** A slot the entries do not fill is found by
-unification with the other arguments and the expected type, then, when its
-type is a goal form, by sections 3.1 to 3.3. What is still open is the
-error "cannot infer `name`; write `name = ...`" (LUS2002). A slot that runs
-is never found. Unification finds a binder where it stands as an argument
-of a constructor, of a `type` or of a declared former in the type of
-another argument or in the expected type: `T` and `items` in `Vec(items)`.
-Under a function it does not: a binder `k: 0 u64` of a runtime callee that
-occurs only as `nat(k)` stays open, and the call writes it, `k = 1`.
+**What is left out.** A slot the entries do not fill is found. A found
+binder is answered by the search of section 4.6, and by nothing else. An
+implicit binder is found by unification with the other arguments, with the
+tokens the search found and with the expected type, then, when its type is a
+goal form, by sections 3.1 to 3.3. What is still open is the error "cannot
+infer `name`; write `name = ...`" (LUS2002). A named binder is never found.
+Unification finds a binder where it stands as an argument of a constructor,
+of a `type` or of a declared former in the type of another argument or in
+the expected type: `T` in `Ref(Vec(T = T))`, and `held` in the access that
+answers `read`. Under a function it does not: a binder `k: 0 u64` of a
+counted callee that occurs only as `nat(k)` stays open, and the call writes
+it, `k = 1`.
 
 **Defaults.** A binder written `name: T = e` has a default: a call that
 leaves it out gets `e`. A default goes only on a binder that a call may
-leave out: one of class `0`, a key (section 2.15), or any binder of an
-erased callee, a `type` included. On any other binder it is an error:
-"`u64` runs; a value that runs is written at the call" (LUS2022). `e` is
-elaborated at the declaration under the binders before it, and only those.
-Its type is inferred there, and not checked against the binder's type,
-which may mention binders that only a call fixes. At each call that leaves
-it out, once the other entries are known, `e` is put in and checked against
-the binder's type at that call; one that does not fit is an error at the
-call, which names the binder and its value (LUS2022). `memory.malloc` is an
-`Allocator(heap)`, so `Vec(items)` takes `heap` and `malloc`, and a `Vec`
-of another identity writes its allocator too:
-`Vec(items, id = r, A = mine)`, with `id` by name since it is implicit. The same holds for constructor
-fields, tuple fields, lambda binders and loop states.
+leave out: one declared `0`, a key (section 2.15), or any binder of an
+erased callee, a `type` included. On any other binder it is an error: "`u64`
+runs; a value that runs is written at the call" (LUS2022). `e` is elaborated
+at the declaration under the binders before it, and only those. Its type is
+inferred there, and not checked against the binder's type, which may mention
+binders that only a call fixes. At each call that leaves it out, once the
+other entries are known, `e` is put in and checked against the binder's type
+at that call; one that does not fit is an error at the call, which names the
+binder and its value (LUS2022). `memory.malloc` is an `Allocator(heap)`, so
+`Vec(items)` takes `heap` and `malloc`, and a `Vec` of another identity
+writes its allocator too: `Vec(items, id = r, A = mine)`, with `id` by name
+since it is implicit. The same holds for constructor fields, tuple fields,
+lambda binders and loop states.
 
 A call from inside the definition's own body, through `self`, a label or a
 name of its cycle of forward declarations, that leaves out a binder with a
 default does not get `e`: the checker finds it as it finds an implicit
 binder, or the message says to write it, `fuel = fuel.below(p)`.
 
-**Keys.** A key, `name: Const T`, is written at a call as an implicit
-binder is, and what is found or written has to be closed (section 2.15).
+**Keys.** A key, `name: const T`, is written at a call as an implicit binder
+is, and what is found or written has to be closed (section 2.15).
 
-**Lends.** A `ref` or a `mut` is written on the argument at the call:
-`vec.get(ref vector, index = mid)`, `fill(n = 4, buf = mut p.deref,
-value = 0)`. Which lend a parameter asks is in its type (section 2.5), and
-a lend the caller holds is passed bare (section 4.6). In the parameter list
-`.deref` of a `Mut` parameter is the entry content of the cell it lends,
-and in the result type it is the exit content:
-`fill -> Eq(buf.deref, [value; nat(n)])` says what `fill` leaves there.
+**`_` in a signature.** In the type of a parameter, `_` in the place of an
+argument of class `0` is a binder with no name, new at each occurrence:
+`read: Access(vector, held, part = _)` takes an access of any part, and two
+`_` are two binders. A name in a type always refers to something declared,
+so a binder that is mentioned twice is declared with a name. In a result
+type `_` is a field with no name: `-> (piece: Access(element, _))` gives an
+access whose content the result does not name. In a body `_` is a hole
+(below).
+
+**Some value of a type.** A type former written with no positional argument,
+where it has positional binders, is the type of some value of it, a
+**some-type**: `Vec(T = u64)` is a `Vec` of `u64`, whatever its `items`. A
+bare former where a type is expected is the same: `Stack` is a `Stack` of
+any `items`. Only erased value parameters are left out. A parameter that is
+a type is written, a parameter with a default takes it, and an implicit
+parameter that those fix is found as in any call.
+
+A some-type is a tuple type (section 2.13): the parameters left out, in the
+order of the declaration, then the value. `Vec(T = u64)` is `Vec(items, T =
+u64)` with its `items` before it. When no parameter is left out it is the
+type itself: with `Node = type (id: Region = heap) { ... }`, `Node` is
+`Node(heap)`.
+
+- A value of the full type where the some-type is expected is packed: the
+  parameters left out are read off its type.
+- A path, a pattern or a constructor on a some-type goes through to the
+  value: with `held: 0 Vec(T = T)`, `held.len` is the `len` of the `Vec`,
+  `.Vec(len, cap, buf) = held;` takes it apart, and `.Vec(len = 0, cap,
+  buf)` where a `Vec(T = T)` is expected builds the `Vec` and packs it.
+- A parameter left out is reached by its name: `held.items`. So a `type`
+  whose parameter and field share a name is an error at its declaration
+  (LUS2037, section 2.4).
+
+A `Ref` is written over a some-type, `Ref(Vec(T = u64))`: the parameters
+left out are erased and are no part of what the address points to (section
+2.10).
 
 **Lambdas.** A lambda's parameter list is positional (section 2.5). It lists
-the binders its type does not make implicit, and binds an implicit one by
-name when it needs it: `function (smaller, y = pair) { ... }`.
+the binders a call writes, the named ones of a counted callee or the
+positional ones of an erased one, and binds a found or an implicit one by
+name when it needs it: `function (smaller, y = pair) { ... }`. A found
+binder it does not bind is in scope with no name.
 
 Two lambdas are the same function when their binders are the same, type for
 type, implicit for implicit, key for key, and their bodies are the same
@@ -680,9 +870,10 @@ the same fresh variables.
 where it stands: the expected type in an expression, the matched type in a
 pattern. The type is the former exactly, with no look-through: `.None`
 where `Option(Vec(items))` is expected is `Option.None`, and where a tuple
-type is expected it is an error (LUS2024). The parameters of its `type` are
-never written; they come from the expected type: `.Nil`, never
-`.Nil(u64)`. `.Some(y)` against `Option(?T)` solves `?T` from `y`.
+type is expected it is an error (LUS2024). A some-type is the one tuple type
+a constructor goes through (above). The parameters of its `type` are never
+written; they come from the expected type: `.Nil`, never `.Nil(u64)`.
+`.Some(y)` against `Option(?T)` solves `?T` from `y`.
 
 `Type.name` is the full name of a constructor. It is written where nothing
 gives the type: a binding with no type, an argument whose parameter type is
@@ -705,8 +896,8 @@ eq = same)` the family is known when the type of `content` is compared with
 
 **Unification.** Unification is higher-order pattern unification: an
 unknown applied to distinct bound variables is solved, and any other
-equation waits until the rest fixes it. An unknown that stands for a
-runtime value is solved only by what holds where it stands: an equation
+equation waits until the rest fixes it. An unknown that stands for a value
+in the program is solved only by what holds where it stands: an equation
 made inside a `match` branch that the unknown was made outside of rests on
 what the branch taught, and waits.
 
@@ -729,13 +920,14 @@ that wait on it.
 
 **Holes.** `_` in place of an expression is a hole: the checker finds the
 value as it finds a slot left out, by unification first and then by 3.1 to
-3.3, and a hole that nothing fills is "cannot infer". It stands only where
-nothing runs: a proof, an index, a type, a positional slot of an erased
-callee. In a runtime position it is an error, and the message shows the
-value unification would give: "write `head` here" (LUS2021). A hole whose
-type is a function into a goal form of 3.1 to 3.3 is decided under its
-parameters, which become atoms: `function (n) { _ }` may be written `_`.
-`_` in a pattern ignores a field (section 2.6).
+3.3, and a hole that nothing fills is "cannot infer". It stands in an erased
+position only: a proof, an index, a type, a positional slot of an erased
+callee. In a position that runs or is tracked it is an error, and the
+message shows the value unification would give: "write `head` here"
+(LUS2021). A token is never a hole: the search finds it, or the call names
+it. A hole whose type is a function into a goal form of 3.1 to 3.3 is
+decided under its parameters, which become atoms: `function (n) { _ }` may
+be written `_`. `_` in a pattern ignores a field (section 2.6).
 
 **Messages.** A message prints a type as it is written, implicit arguments
 left out: `Vec(items)`. When the two sides of a mismatch would print the
@@ -781,41 +973,81 @@ type with none (`Empty`) has no values. There is no other construct.
 Constructor names belong to their type (section 2.3), so two types may use
 the same one.
 
-**The class of a `type`.** It is structural: `0` when no constructor has a
-field of class `1` or `*`, otherwise the largest class among those fields,
-where `1` is larger than `*`. A recursive type starts at `0` and is raised
-by its fields, so `Nat` above is `0`. A field whose type is an application
-that does not reduce counts as rule 2 of 1.3 says, so a proposition over a
-relation that is a parameter writes the relation `-> 0 Type`, or is
-declared `0 type`.
+**The class of a `type`.** It is read off the fields of its constructors, as
+the two answers of section 1.1:
 
-A mark before `type` declares the class instead:
+- It is used once when a field is: a field of class `1` or `tracked`.
+- It is in the program when a field is, a field of class `*` or `1`, or when
+  it is used once and needs a tag: it has more than one constructor whose
+  result types unify (section 3.3).
 
-- `0 type` is always accepted and makes every field ghost:
-  `List = 0 type (T: Type) { Nil, Cons(head: T, tail: Self(T)) }` is
-  specification data, whatever `T` is.
-- `1 type` is always accepted: `Fd = 1 type { Fd(raw: u64) }` is a
-  resource made of copyable data, and with its constructor private only
-  its module takes it apart.
-- `* type` is an error (LUS2018) when a field makes the structural class
-  `1`, and is accepted otherwise:
-  `Dec = * type (P: 0 Type) { Yes(proof: P), No(refutation: Not(P)) }` is a
-  tag that runs, though its structural class is `0`.
+So a `type` with no field of class `*`, `1` or `tracked` is `0`, and one
+with a field of class `*` and none used once is `*`. A `Vec`, three words
+and the tokens of its buffer, is `1`. One constructor over tokens and facts
+only is `tracked`. `Option(Access(at, value))` is `1`: its two constructors
+need a tag to be told apart. A recursive type starts at `0` and is raised by
+its fields, so `Nat` above is `0`. A field whose type is an application that
+does not reduce counts as rule 2 of 1.3 says, so a proposition over a
+relation that is a parameter writes the relation `-> 0 Type`, or is declared
+`0 type`.
 
-A field has the class of its type. Taking apart a value of class `m` brings
-each field into scope at `m x c`, with `c` the class of the field's type. So
-a `*` field of an owned value is copyable, and every field of a `0` value
-is erased.
+A mark before `type` states the class instead:
+
+- `0 type` is always accepted: `List = 0 type (T: Type) { Nil, Cons(head: T,
+  tail: Self(T)) }` is specification data, whatever `T` is. The mark sets
+  the class a binder has when nothing is written on it, and such a binder
+  holds every field at `0`. A binder that writes `tracked` holds the fields
+  as the table below says, so a list of tokens is `nodes: tracked
+  List(Entry)`.
+- `tracked type` is a token that a module makes. It has no bytes and no tag,
+  and with its constructor private only its module makes one and takes one
+  apart. `Holds` in `chain.lus` is one: it holds the access and the `Alloc`
+  of every node.
+- `1 type` is always accepted: `Fd = 1 type { Fd(raw: u64) }` is a resource
+  made of copyable data, and with its constructor private only its module
+  takes it apart.
+- `* type` is an error (LUS2018) when a field is used once, and is accepted
+  otherwise: `Dec = * type (P: 0 Type) { Yes(proof: P), No(refutation:
+  Not(P)) }` is a tag that runs, though its fields give the class `0`.
+
+**Taking a value apart.** A field of class `c`, in a value held at `m`, is
+held at this class:
+
+| held at `m` | `c` is `*` | `c` is `1` | `c` is `tracked` | `c` is `0` |
+|---|---|---|---|---|
+| `1` or `*` | `*` | `1` | `tracked` | `0` |
+| `tracked` | `0` | `tracked` | `tracked` | `0` |
+| `0` | `0` | `0` | `0` | `0` |
+
+So a `*` field of a value used once is copyable, a token inside a value in
+the program is a token, and every field of an erased value is erased. In a
+value held `tracked` nothing is in the program: a field of class `*` is only
+mentioned, and a field of class `1` is held `tracked` in its turn, with no
+tag. With
+
+```
+Entry = type { Entry(at: Ref(Node), value: 0 Node, access: Access(at, value), alloc: Alloc(at)) };
+```
+
+an entry of `nodes: tracked List(Entry)` holds its `access` and its `alloc`,
+and only mentions its `at`. Building a value follows the same table: each
+argument of a constructor is counted at the class its field is held at where
+the value is built.
 
 **Constructor fields.** A constructor is a callee, and its entries follow
 the class of its type (section 2.3): `.Some(value = x)` and `.Yes` for a
-runtime type, `.LeStep(rest)` and `.Cons(x, rest)` for a `0 type`. A
-pattern follows the same class (section 2.6).
+type that is not of class `0`, `.LeStep(rest)` and `.Cons(x, rest)` for a `0
+type`. A pattern follows the same class (section 2.6).
 
 **A default on a parameter.** A `type` is an erased callee, so any of its
-parameters may have a default (section 2.3): with
-`A: Allocator(id) = memory.malloc` in the parameters of `Vec`, `Vec(items)`
-is `Vec(items, A = memory.malloc)` (section 4.7).
+parameters may have a default (section 2.3): with `A: Allocator(id) =
+memory.malloc` in the parameters of `Vec`, `Vec(items)` is `Vec(items, A =
+memory.malloc)` (section 4.7).
+
+**Parameters left out.** A former written with no positional argument is the
+type of some value of it (section 2.3). A parameter left out is reached
+through such a value by its name, `held.items`, as a field is. So a
+parameter and a field of one `type` never share a name (LUS2037).
 
 **Positivity.** `Self` may appear in a field only in a strictly positive
 position: as the type of the field, or as the result of a function type,
@@ -829,7 +1061,7 @@ cycle of forward declarations.
 in strictly positive positions, so `List(Self)` is accepted. A declared
 former has no body. It is taken to be strictly positive in its parameters
 of type `Type`, and that is part of what the declaration assumes:
-`Option(Ptr(Self))` is accepted, which is what a linked structure needs.
+`Option(Ref(Self))` is accepted, which is what a linked structure needs.
 `Self` inside any other argument is rejected: with a declared
 `Family: function (F: function (n: Nat) -> 1 Type) -> 1 Type`,
 `Family(function (n) { Self })` is.
@@ -845,12 +1077,14 @@ of type `Type`, and that is part of what the declaration assumes:
 - `function (patterns) { body }` is a lambda, whose parameter types come
   from the expected type.
 - `function (binders) -> T` with no body is a function type.
+- `0 function` and `tracked function` are the same forms with their kind
+  stated (section 1.2).
 
 A `{` after the result type starts the body of the nearest `function`. In
 `function (x: A) -> function (y: B) -> C { ... }` the body is the inner
 function's, and the outer one is a type. To give the outer one a body, its
-result type goes in a block, `function (x: A) -> { function (y: B) -> C }
-{ ... }`, or is a named type.
+result type goes in a block, `function (x: A) -> { function (y: B) -> C } {
+... }`, or is a named type.
 
 Named definitions are the same expression bound to a name:
 
@@ -871,67 +1105,105 @@ A function whose result is a type is a type former: it is unfolded when
 types are compared, it is an erased callee (section 2.3), and it is only
 usable in type positions.
 
-**The class of a function type.** A function type is `0` when its result
-is of class `0` or is a type: such a value is a lemma or a family.
-Otherwise it is `*`: a function value is a code address, always. A function
-type with no `->` is `*`. So is one with a `Mut` parameter, even when its
-result is a fact about what it writes,
-`fill -> Eq(buf.deref, [value; nat(n)])`: it writes, so it runs. A mark
-before `function` declares the class. `0 function` is `0` whatever the
+**The class of a function type.** A function is erased, is tracked, or runs
+(section 1.2). A function type is `*` when the function runs: a function
+value that runs is a code address, always. It is `0` when the function is
+erased or tracked: such a value is a lemma, a family or a move of tokens,
+and nothing of it is in the program. A function type with no `->` runs. A
+mark before `function` states the kind. `0 function` is erased whatever the
 result, and is how a function whose result is a bare type variable is
-erased, as `nth` is (section 2.3). `* function` and `1 function` are errors
-(LUS2018).
+erased, as `nth` is (section 2.3). `tracked function` is tracked. `*
+function` and `1 function` are errors (LUS2018).
 
-A function type carries no mark on its binders. Two function types are the
-same binder for binder, under renaming, as two lambdas are (section 2.3).
+A function type carries the marks of its binders: `function (x: 0 u64) ->
+u64` and `function (x: u64) -> u64` are two types. Two function types are
+the same binder for binder, mark for mark, and of one kind, under renaming,
+as two lambdas are (section 2.3).
 
-**Parameters that lend.** A parameter `p: Ref T` is a reader of a cell of
-the caller's, and `p: Mut T -> U` a writer, which holds a `T` on entry and
-a `U` when the lend ends; `Mut T` alone is `Mut T -> T` (section 4.6). At
-the call the argument is `ref x` or `mut x`, on a variable or on a path,
-with `x` a variable in scope whose cell at that path holds a `T`, or a
-lend the caller holds, passed bare. A missing `ref` or `mut`, the wrong
-one, or an extra one is an error (LUS4009).
-`f(a = ref x, b = ref x)` is two readers of one cell and is allowed.
-`f(a = mut x, b = ref x)`, `f(a = mut x, b = mut x)` and
-`f(a = x, b = ref x)` are errors: a `mut` or a move beside another lend of
-the same cell in one call (LUS4009). After the call the cell holds a `U`,
-with the content the result states, when `p` was `Mut T -> U`, and what it
-held when `p` was `Ref T`, unless the body kept the lend, and then the
-result's type says so. What the body may do with a reader and a writer is
-section 4.6.
+**Tracked functions.** A tracked function takes tokens and gives tokens, and
+emits no code:
 
-**A function with no value.** `function (binders) { body }` without
-`-> T` has no value. Its body has none, and a call of it is a statement:
-`puts(host, text = "hello");`. Binding the result of such a call is an
-error (LUS2027). Such a function runs: its type is not of class `0`.
-`main` is one (section 4.2).
+```
+pub extern open_heap: tracked function (host: Host) -> (host, heap: Heap);
+```
+
+A call of it uses the tokens it takes and brings the ones it gives into
+scope, and is nothing at runtime. Nothing of the program goes in or comes
+out: its binders and the fields of its result are held as section 1.2 says,
+a `*` one only mentioned. It admits any `match` (rule 5 of 1.3), and it ends
+(section 2.8). It is called from a function that runs or from a tracked
+function.
+
+**The result.** Parameters are taken, and the result is what is given back.
+After `->` a parenthesized list is a tuple type, whatever its first entry
+(section 2.13). A bare parameter name in it is a field of that name with the
+parameter's type:
+
+```
+show = function (at: Ref(u64), value: 0 u64, read: Access(at, value, part = _))
+    -> (copy: u64, same: Eq(copy, value), read) {
+    (copy = at.deref)
+};
+```
+
+`read` is taken and given back as it was. Nothing else gives a token back: a
+token that a function takes and does not name in its result is used in the
+body, or it is the usage error of 1.1. A token that comes back changed is a
+field with its new type:
+
+```
+swap = function (a: Ref(u64), b: Ref(u64), x: 0 u64, y: 0 u64,
+                 left: Access(a, x), right: Access(b, y))
+    -> (left: Access(a, y), right: Access(b, x)) {
+    t = a.deref;
+    mut a.deref = b.deref;
+    mut b.deref = t;
+};
+```
+
+The body gives the named fields of the result, and the others are found
+where it ends (section 2.3): `show` writes `copy`, and `same` and `read` are
+found. When the result is a tuple type of class `tracked`, no field of it is
+named and there is nothing to write: the body has no value, as the body of
+`swap`, and the result is found at each of its exits. A call of such a
+function is a statement (section 2.7).
+
+**A function with no value.** `function (binders) { body }` without `-> T`
+gives nothing back. Its body has no value, and a call of it is a statement:
+`memory.free_libc(at = text);`. Binding the result of such a call is an
+error (LUS2027). Such a function runs: its type is not of class `0`. A token
+it takes does not come back.
 
 **Lambdas.** A lambda takes its type from context, and with it whether it
 has a value. Its parameter list is positional: each entry is a name or an
-irrefutable pattern (section 2.7), `function ((total, count), item) { ... }`,
-and the lambda names its binders as it likes. A call through a function
+irrefutable pattern (section 2.7), `function ((total, count), item) { ...
+}`, and the lambda names its binders as it likes. A call through a function
 value writes the names of the type the value has where it is called: in
 `fold = function (f: function (acc: S, item: T) -> S, ...)`, the body writes
-`f(acc, item = x)`, and the caller passes `f = function (total, value) { ... }`.
+`f(acc, item = x)`, and the caller passes `f = function (total, value) { ...
+}`. A call through a function value that is not known is no term (rule 6 of
+1.3).
 
-A lambda captures erased variables only. A mention of a runtime variable of
-the enclosing scope inside a lambda is an error (LUS4004), and a lambda
-captures no lend either. Runtime context goes in as explicit state
+A lambda captures erased variables only. A mention inside a lambda of a
+variable of the enclosing scope held at `*`, `1` or `tracked` is an error
+(LUS4004). What a lambda needs of the program goes in as explicit state
 (section 4.5). So a lambda is a code address, as a named function is, and
-nothing stands behind a function value. A key is not a runtime variable
-(section 2.15), so a lambda may mention one: the definition is compiled
-once per value of its keys, and the lambda with it.
+nothing stands behind a function value. A key is not a variable of the
+program (section 2.15), so a lambda may mention one: the definition is
+compiled once per value of its keys, and the lambda with it.
 
-A lambda binds no `self`. Inside a lambda `self` is the enclosing function,
-`.Acc(function (lower) { self(n1, lower) })` in `acc_below` of the prelude. A lambda's body is never in tail position (section 2.14), so a
-`self` of an enclosing `loop` inside a lambda is an error (LUS5002), and
-the message says to label the enclosing `function` to reach it. A function
-that must recurse on itself is written with a declared type.
+A lambda binds no `self`. Inside a lambda `self` is the innermost enclosing
+`function` or `loop`: in `.Acc(function (lower) { self(n1, lower) })`, in
+`acc_below` of the prelude, it is the enclosing function. A lambda's body is
+never in tail position (section 2.14), so where the innermost one is a
+`loop`, `self` inside the lambda is an error (LUS5002), and the message says
+to label the enclosing `function` to reach it. A function that must recurse
+on itself is written with a declared type.
 
 **Recursion.** A function that calls itself, through `self`, a label or a
 forward declaration, has to end: structurally on a parameter or a written
-`fuel`, or by a measure the checker finds (sections 2.8 and 2.14).
+`fuel`, or by a measure the checker finds (sections 2.8 and 2.14). A tracked
+function ends, whatever it calls (section 2.8).
 
 ### 2.6 `match`
 
@@ -1011,52 +1283,62 @@ says. A branch whose unification stopped has the index equations as its
 hypotheses, and no `Eq(e, .C(fields))`: that one would equate values of two
 different types.
 
-**Usage.** Taking a value apart is one use of it: a `1` scrutinee is
-consumed. A runtime `match` on a runtime value is a use of it whatever its
-constructors: `match t { .Tok { x } }` on `t: 1 Tok` consumes `t`, and a
-runtime value whose fields are all `0` at the instance is still used once
-by the `match` (rule 5 of 1.3 is about an erased value only). Each field
-it binds has the class of its type (section 2.4). A name or a path is
-taken apart as it is. A catch-all branch does not take the value apart:
-its name is the scrutinee itself, and a use of it is a use of the
-scrutinee. Usage counts are computed per branch and every branch must
-agree.
+**Usage.** Taking a value apart is one use of it: a scrutinee held at `1`
+or `tracked` is used. A `match` on a value in the program is a use of it
+whatever its constructors: `match t { .Tok { x } }` on `t: 1 Tok` uses `t`,
+and a value in the program whose fields are all `0` at the instance is
+still used once by the `match` (rule 5 of 1.3 is about a value that is not
+in the program). Each field it binds is held at the class the table of
+section 2.4 gives. A scrutinee that is a call that is no term is bound
+first (section 2.7). A name or a path is taken apart as it is. A catch-all
+branch does not take the value apart: its name is the scrutinee itself, and
+a use of it is a use of the scrutinee. Usage counts are computed per branch
+and every branch must agree.
 
-A `match` with no branches agrees with any usage. Control never gets past
-it, so an owned value still in scope is not lost there: either the
-scrutinee never returns (`match abort(host, status = 1) { }`) or the
-hypotheses are contradictory and this code does not run. A branch that ends
-in such a `match` is a path like any other up to that point: what it reads
-adds to what its path read before it. Only what it leaves unused is
-excused, and only there. A `match` whose every branch ends that way never
-returns itself, and excuses what all of them leave unused.
+A `match` with no branches agrees with any usage and with any tokens.
+Control never gets past it, so a value used once still in scope is not lost
+there: either the scrutinee never returns (`match abort(status = 1) { }`)
+or the hypotheses are contradictory and this code does not run. A branch
+that ends in such a `match` is a path like any other up to that point: what
+it reads adds to what its path read before it. Only what it leaves unused
+is excused, and only there. A `match` whose every branch ends that way
+never returns itself, and excuses what all of them leave unused.
 
-**Lending the scrutinee.** `match ref path` lends the scrutinee to be read:
-its `1` fields bind as readers, its other fields as values, nothing moves,
-and it stays whole. Inside a branch `ref path` may be lent again.
-`match mut path` lends it to be written: the pattern of the branch moves
-out, one by one, the runtime fields it names, which are `.Uninit` until the
-branch writes the whole back with `mut path = .Ctor(...)`, and leaves the
-others in the cell (section 2.10). Without `ref` or `mut`, a `match`
-consumes a `1` scrutinee.
+**Tokens.** The branches of a `match` leave the same tokens. A token leaves
+a branch in one of two ways: at an address in scope outside the branch, or
+in the value of the branch. The first branch that falls through gives the
+tokens the others have to leave: at the end of every other branch each of
+them is asked, as a call asks a found binder (section 4.6). A token that
+one branch leaves and another does not is LUS4023. Where the branches leave
+an access with different contents, the content after the `match` is the
+`match` of the scrutinee over what each branch left, so a later `match` on
+the same scrutinee reads it back. A content that names what only a branch
+has does not leave it: "give it in the value of the branch" (LUS4023). A
+local that the branches rebind has, after the `match`, the value they agree
+on, or the `match` of the scrutinee over what each left. The same holds of
+the branches after `else` in a binding with exits (section 2.7).
 
-**Patterns.** A pattern follows the class of the value it takes apart, as a
-call follows the class of its callee (section 2.3):
+**Patterns.** A pattern takes its form from the class of the constructor's
+type, as a call does from its callee (section 2.3). The class is the one
+the type has at its declaration, not the one the value is held at: a
+pattern on `x: 0 Option(u64)` is `.Some(value = y)`.
 
-- On a runtime value, a named field is `name = pattern`, or the bare
-  `name`, which binds the variable of that name, and an implicit field is
-  left out, or is `name = pattern` after the named ones. `name = _` is an
-  error: leave the field out. A field left out stays in the value, reached
-  by the paths of 2.10. When the value is not a name, it stays in the
-  binding with no name, and a `1` field there is a usage error at the
-  binding.
-- On an erased value, a positional field takes a pattern, and `_` discards
-  it. An implicit field is left out, or is `name = pattern` after the
-  positional ones.
+- For a constructor of a type that is not of class `0`, and for a tuple of
+  such a type, a named field is `name = pattern`, or the bare `name`, which
+  binds the variable of that name. An implicit field is left out, or is
+  `name = pattern` after the named ones. A `tracked` field is left out, and
+  goes into scope with no name, or is `name = pattern`. `name = _` is an
+  error: leave the field out. A named or an implicit field left out stays
+  in the value, reached by the paths of 2.10. When the value is not a name,
+  it stays in the binding with no name, and a field of class `1` there is a
+  usage error at the binding.
+- For a constructor of a type of class `0`, a positional field takes a
+  pattern, and `_` discards it. An implicit field is left out, or is
+  `name = pattern` after the positional ones.
 - A pattern whose entries are all left out is written bare, `.Yes`.
 
 ```
-.Vec(len, cap, buf) = vector;      // len_ok, cap_ok and buf_ok stay in vector
+.Vec(len, cap, buf) = numbers;     // the facts stay in numbers; the tokens of buf go into scope
 .LeStep(rest)                      // k is left out
 .LeStep(rest, k = j)               // k is bound as j
 ```
@@ -1067,9 +1349,8 @@ and `_` still binds nothing. After `.Yes = lower < upper else { ... };` the
 fact `Lt(nat(lower), nat(upper))` is read by every later hole. A field
 whose type is no goal form, a proof of `Acc` or a lemma about `List`, is
 not a hypothesis of 3.1. Left out, it still stays in the value, reached by
-a path, and 3.2 reads it there: `.Vec(buf) = vector;` in `free` of
-`vec.lus` leaves out `buf_ok`, and `vector.buf_ok` still says what `buf`
-holds. A fact outside both is used by name, through a lemma.
+a path, and 3.2 reads it there. A fact outside both is used by name,
+through a lemma.
 
 Patterns may nest, `.Some(value = (got, same = found_eq))`: the core sees
 one level and the surface expands nesting into chained matches. A
@@ -1085,7 +1366,7 @@ only. A bare name in a pattern is always a variable.
 
 A variable or `_` as a whole branch, or as a branch after `else`, is a
 catch-all: it takes the scrutinee as it is, refines no index, and `_`
-needs the scrutinee to be of class `0` or `*`. A catch-all that covers
+needs the scrutinee to be held at `0` or `*`. A catch-all that covers
 exactly one constructor is an error that says which constructor to write
 (LUS2026): "`_` covers only `.None`; write `.None`", or "`other` covers
 only `.Cons`; write `.Cons(_, _) as other`". A catch-all of two or more
@@ -1095,12 +1376,13 @@ constructors is allowed. A `_` on a field is never this error.
 immediately to its left takes apart, refined, within one field:
 `.Cons(_, _) as whole { first(whole) }`, and `(a, b as c)` names `b`. One
 `as` stands on a pattern. It works in a branch, in a binding with exits,
-and nested: `.Some(value = (p, empty = fresh) as parts)`. Using the name is
-one use of every field of the value (section 2.10). So an owned field left
-out of the pattern is used when the value is used through the name; an
-owned field used both through the name and by itself is used twice, and the
-error names the field; a `*` or `0` field may be read both ways. `as` on a
-lent scrutinee names it lent.
+and nested: `.Some(value = (row, col) as place)`. Using the name is one use
+of every field of the value (section 2.10). So a field used once that is
+left out of the pattern is used when the value is used through the name,
+and a `tracked` field left out under `as` stays in the value the name
+holds. A field used once that is used both through the name and by itself
+is used twice, and the error names the field; a `*` or `0` field may be
+read both ways.
 
 ### 2.7 Blocks
 
@@ -1120,91 +1402,108 @@ branch has no value. A `match` used as a value is one whose every branch
 has one, and they agree. A `match` with no branches agrees with both.
 
 A block with no value where a `T` is expected is an error that says to drop
-the `;` of the last expression, or to add one (LUS2012). A block with a
-value where none is expected is an error that says to add a `;`, or a
-`-> T` on the function (LUS2027).
+the `;` of the last expression, or to add one (LUS2012). A tuple type of
+class `tracked` is the exception: no field of it is named, so a block with
+no value stands where one is expected, and its fields are found there
+(section 2.5). A block with a value where none is expected is an error that
+says to add a `;`, or a `-> T` on the function (LUS2027).
 
 `{ x = e; rest }` binds `x` for the rest of the block. The binding is
-transparent: the checker may unfold it. It is not recursive, and it only
-creates: when `x` is already a local or a parameter in scope, `x = e;` is
-the error "`x` already exists: write `mut x = e`" (LUS2032). There is no
-shadowing of a local. A local may take the name of a top-level definition, which it hides for the rest of the
-block. Evaluation order is textual order, and this is the only sequencing
-construct: `puts(host, text = "a"); puts(host, text = "b");` prints `a`
-first.
+transparent: the checker may unfold it. A binding whose value is a call that
+is no term is the exception: its name is a new value, and only the result
+type of the call speaks of it (rule 6 of 1.3). A binding is not recursive,
+and it only creates: when `x` is already a local or a parameter in scope, `x
+= e;` is the error "`x` already exists: write `mut x = e`" (LUS2032). There
+is no shadowing of a local. A local may take the name of a top-level
+definition, which it hides for the rest of the block. Evaluation order is
+textual order, and this is the only sequencing construct: `puts(text = "a");
+puts(text = "b");` prints `a` first.
 
-**Writes.** `mut path = e;` writes the cell the path names (section 2.10):
-`mut count = count + 1;`, `mut buf[i] = 0;`, `mut vector.len = len;`. It
-is the one write there is: the cell lent `mut` for one statement and given
-`e`. So the type of the cell may change when its layout does not
-(LUS4016, section 4.6): `mut x = e` with `e` of another type of the same
-layout leaves `x` of the type of `e`. Through a lend, `.deref` writes the
-cell the lend lends, `mut w.deref = 5;`, and `mut w = e` writes the
-variable `w` itself, which then lends another cell (section 4.6).
+**Writes.** `mut path = e;` is the one write there is. Through an address it
+writes a cell, and asks the whole access of it: `mut p.deref = 7;`, `mut
+buf[i] = 0;`, `mut vector.len = len;`. On a local with an address it writes
+the cell of the local. On any other local it is a rebinding: `mut count =
+count + 1;` gives `count` a new value for the rest of the block. What a
+write asks and what it leaves is section 2.10.
 
-A write inside a `match` branch reaches the enclosing block. After a
-`match` statement a written cell holds, on each path, what its branch left:
-where the branches that fall through leave the same content, that content,
-and otherwise the `match` of the scrutinee over what each branch left, so a
-later `match` on the same scrutinee reads it back. A write inside a `loop`
-body to a variable from outside is a `mut` lend that the body holds for
-the whole loop: after the loop the variable's content is unknown, a fresh
-erased value with no fact, unless it is a state of the loop, which carries
-what the program says of it (section 2.14). A record may be invalid in the
-middle of a change, one field written and the next not yet: a use of it as
-a whole is checked in one go (section 2.10). A move, an argument by name, a
+A write inside a `match` branch reaches the enclosing block: after the
+`match`, what was written holds what its branch left (section 2.6). A write
+inside the body of a `loop` is section 2.14. A record may be invalid in the
+middle of a change, one field written and the next not yet: a use of it as a
+whole is checked in one go (section 2.10). A move, an argument by name, a
 tuple field and a loop state keep `=`: they create, and write nothing.
 
-**Bindings.** A binding may declare its type, `name: T = e;`. A `0` at the
-head of `T` makes the binding erased: `rest: 0 List(u64) = tail;`.
+**Bindings.** A binding may declare its type, `name: T = e;`. A mark at the
+head of `T` is the mark of the binder (section 1.2): `rest: 0 List(u64) =
+tail;` only mentions `tail`, and `nodes: tracked List(Entry) = .Nil;` holds
+a list of tokens.
 
 The value of a binding runs once and is counted once. Its result then
-belongs to the binder, and is used at the class of the binder's type. When
+belongs to the binder, and is used at the class the binder is held at. When
 the value is a variable or a path, that variable flows into the binder and
-is counted at the binder's class by the tables of 1.1: `y: u64 = z` with
-`z: 1 u64` is the usage error of 1.1, `z` used more than once, as
-`plus(z, z)` is, while `n = spend(h)` counts `h` once whatever the class of
-`n`. A binding written `0` whose value may not end runs (section 2.8), and
-an owned value it returns is dropped, which is a usage error at the binding
-(LUS4001).
+is counted at the binder's class by the tables of 1.1: `y: u64 = z` with `z:
+1 u64` is the usage error of 1.1, `z` used more than once, as `plus(z, z)`
+is, while `n = spend(h)` counts `h` once whatever the class of `n`. A
+binding held at `0` whose value is a call that is no term is an error
+(LUS4021). A binding written `0` whose value may not end runs (section 2.8),
+and a value used once that it returns is dropped, which is a usage error at
+the binding (LUS4001).
 
-A statement `e;` discards the value of `e`. A `1` value that nothing else
-uses is a usage error; a `*` or `0` value is dropped. A statement whose
-value is erased and whose type has a goal form of 3.1 leaves that fact in
-scope with no name: `lemma(items);` is the instance of the lemma in scope,
-as `_ = lemma(items);` would be.
+A statement `e;` discards the value of `e`. A value of class `1` that
+nothing else uses is a usage error; a `*` or `0` value is dropped. A
+statement whose value is erased and whose type has a goal form of 3.1 leaves
+that fact in scope with no name: `lemma(items);` is the instance of the
+lemma in scope, as `_ = lemma(items);` would be.
 
-A binding or a statement that computes a closed value of runtime class
+**A statement keeps its tokens.** A call used as a statement puts each
+`tracked` field of its result in scope with no name. So does a call bound
+with a pattern that leaves such fields out (section 2.6). A token with no
+name is found as a named one is (section 4.6):
+
+```
+first: u64 = 1;
+second: u64 = 2;
+swap(a = first.ref, b = second.ref);     // left and right come back with no name: first is 2, second is 1
+(copy = seen) = show(at = first.ref);    // read comes back with no name
+```
+
+**A call that is no term** (rule 6 of 1.3) and that stands inside an
+expression is bound in front of the statement it appears in, left to right,
+under a name the program cannot write, as an operator is (section 2.12). The
+tokens of its result go into scope as those of a statement do. So an action
+may be an argument, the head of a path or the scrutinee of a `match`:
+
+```
+.Some(value = (at = cell)) = memory.alloc(T = u64).made else {
+    .None { ... }
+};                                       // the Heap is back, and the access and the Alloc of cell are in scope
+mut cell.deref = 7;
+```
+
+A binding or a statement that computes a closed value of class `1` or `*`
 writes `const` (section 2.15): `seed = const crc_step(crc = 255);`. A value
 form needs none: `limit = 4096;`.
 
-A lend bound in a block dies, on each path, after the last statement of
-that path that mentions it at runtime, unless a value still alive holds it,
-which its type then says (section 4.6):
+**Patterns in a binding.** A statement may bind a pattern instead of a name.
+Both forms are defined by `match`, so indices refine, the branch hypothesis
+is in scope, and usage and tokens are counted exactly as in 2.6.
 
-```
-r = ref buf.deref;
-a = r[0];
-mut buf[0] = 5;            // r is not mentioned after the line above: buf is not lent
-```
-
-**Patterns in a binding.** A statement may bind a pattern instead of a
-name. Both forms are defined by `match`, so indices refine, the branch
-hypothesis is in scope, and usage is counted exactly as in 2.6.
-
-- **Irrefutable binding.** `pattern = e; rest` is
-  `match e { pattern { rest } }`. It is accepted when exactly one
-  constructor can unify with the type of `e`:
-  `(got = found, same = found_eq) = vec.get(ref vector, index = mid);`,
+- **Irrefutable binding.** `pattern = e; rest` is `match e { pattern { rest
+  } }`. It is accepted when exactly one constructor can unify with the type
+  of `e`: `(got = found, same = found_eq) = vec.get(vector, index = mid);`,
   `.Refl = proof;`.
-- **Binding with exits.** `pattern = e else { branch* }; rest` is
-  `match e { pattern { rest } branch* }`. The branches after `else` cover
-  the other constructors, and each one is a value of the enclosing block:
-  `.Yes = index < count else { .No { .None } };`.
-- **A binding that lends.** `pattern = ref path;` and
-  `pattern = ref path else { branch* };` lend the scrutinee as
-  `match ref path` does (section 2.6): `.Some(value) = ref slot else {
-  .None { ... } };`. `= mut path` lends it as `match mut path` does.
+- **Binding with exits.** `pattern = e else { branch* }; rest` is `match e {
+  pattern { rest } branch* }`. The branches after `else` cover the other
+  constructors, and each one is a value of the enclosing block: `.Yes =
+  index < count else { .No { .None } };`.
+
+**The end of a block.** A token in scope at the `}` of a block leaves the
+block in one of two ways: at an address in scope outside the block, or in
+the value of the block (section 2.6). A token whose type names no address, a
+`Heap`, leaves as it is. A local with an address ends at the `}` of its
+scope, and its access has to be whole and in scope there (section 2.10). A
+value used once that is left at a `}` with nowhere to go is the usage error
+of 1.1 (LUS4001), a token with no name too: an `Alloc` left there is a leak.
 
 The convention: a record whose fields are used one at a time is reached by
 path, a record that ends here is taken apart with a binding, a real decision
@@ -1247,9 +1546,9 @@ finite. It has one constructor, whose field gives an `Acc(Lt, m)` for every
 `m` below `n`, and `wf_nat` proves `Acc(Lt, n)` for every `Nat`. A function
 that takes `fuel: Acc(Lt, m)` and calls itself with `fuel.below(less)`
 recurses structurally on `fuel`. `Acc` has one constructor and only `0`
-fields, so rule 5 of 1.3 lets runtime code take it apart, and nothing of it
-is left at runtime. The fuel is written, as a parameter or a state, or the
-checker infers it (section 2.14).
+fields, so rule 5 of 1.3 lets code that runs take it apart, and nothing of
+it is left at runtime. The fuel is written, as a parameter or a state, or
+the checker infers it (section 2.14).
 
 `Acc(less, x)` is over any type and any order `less`. Two measures, the
 first counting more, are a fuel over pairs:
@@ -1264,11 +1563,11 @@ from outside leaves it out and gets `wf_nat()`, and a self call writes the
 piece (section 2.3):
 
 ```
-walk = function (node: Ref Node, rest: List(u64), fuel: Acc(Lt, length(rest)) = wf_nat()) -> u64 {
-    ... self(node = next, fuel = fuel.below(shorter(tail))) ...   // rest is found from fuel
+log2 = function (n: u64, fuel: Acc(Lt, nat(n)) = wf_nat()) -> u64 {
+    ... self(n = n / 2, fuel = fuel.below(smaller)) ...   // smaller: the half is below n
 };
 
-walk(node = ref first, rest = items);
+log2(n = count);
 ```
 
 A written fuel is part of the function's type. A fuel the checker infers is
@@ -1282,7 +1581,7 @@ its specification.
 loop in it or mentions a definition that may not end. A mention is enough,
 a call is not needed: `apply(spin)` hands `spin` to someone who calls it.
 The checker works this out; nothing is written on the definition. Such a
-definition runs, and runtime code calls it freely. It is opaque to the
+definition runs, and code that runs calls it freely. It is opaque to the
 checker: never unfolded, not allowed in types, never erased, so it cannot
 stand for a proof. The error for such a use names the `unbounded` loop it
 comes from (LUS5003). It never reduces: a `const` that reaches it is stuck
@@ -1291,9 +1590,13 @@ there, and a closed call of it runs as written (section 2.15).
 The same holds for an expression. An `unbounded` loop, or a mention of a
 definition that may not end, is an error in an erased position. A binding
 whose value may not end runs where it is written, whatever the class of its
-type, and an owned value it returns is used like any other (section 2.7).
-So `never: Empty = loop () unbounded { self() };` does not give a proof to
-the lines after it. It runs, and they are never reached.
+type, and a value used once that it returns is used like any other
+(section 2.7). So `never: Empty = loop () unbounded { self() };` does not
+give a proof to the lines after it. It runs, and they are never reached.
+
+**A tracked function ends.** An `unbounded` loop in a tracked function, or a
+mention there of a definition that may not end, is the same error
+(LUS5003). Its recursion is checked as that of any function.
 
 ### 2.9 Modules and visibility
 
@@ -1301,6 +1604,12 @@ A file is a module. `pub` exports a name. On a type, `pub` on the definition
 exports the type only (opaque outside: no construction, no `match`); `pub` on
 a constructor exports that constructor. An exhaustive `match` needs every
 constructor visible, so in practice a module exports all or none.
+
+A value that holds tokens is opened only where its constructor is visible.
+Inside the content of a cell, a `Vec` holds the access of its buffer. That
+token is taken out where it is asked, and put back where the whole is
+asked, in `vec.lus` and nowhere else: outside, the request is LUS4022
+(section 4.6). A client asks a function of the module.
 
 **Roots and paths.** Every root the compiler is given is a directory with a
 name:
@@ -1339,9 +1648,9 @@ has no type: bind it, or reach a field" (LUS1010). A root or a folder is
 the head of a path and is not a value.
 
 In the theory a module is the telescope of its `pub` names in dependency
-order. A field that is a type is `0`, a function is `*`, and no field is
-`1`. A field path on a definition reduces to the field, so `vec.push` is
-`push` of `vec.lus`.
+order. A field that is a type, an erased function or a tracked function is
+`0`, a function that runs is `*`, and no field is used once. A field path on
+a definition reduces to the field, so `vec.push` is `push` of `vec.lus`.
 
 A definition that binds a module, `vec = std.vec;`, is a definition like
 any other: two in one file with one name are an error, a local named `vec`
@@ -1360,8 +1669,8 @@ Every field of a module is named, and the entries go in any order, because
 a module has no layout:
 
 ```
-(Ptr, Heap, alloc, free) = std.memory;
-(join = mend, split) = std.memory;
+(Ref, Access, alloc, free) = std.memory;
+(freeze = pin, leak) = std.memory;
 ```
 
 A bare name binds the field of that name. `name = other` binds the field
@@ -1372,8 +1681,8 @@ that gives the closest field: "`memory` has no `Hepa`" (LUS2011). A name
 that is not `pub` is LUS1005.
 
 `pub` before an entry exports the name the file binds: `(pub Vec, pub new) =
-std.vec;` exports `Vec` and `new`, and `(pub join = mend) = std.memory;`
-exports `mend`. `pub` in a pattern stands at the top level only. A pattern
+std.vec;` exports `Vec` and `new`, and `(pub freeze = pin) = std.memory;`
+exports `pin`. `pub` in a pattern stands at the top level only. A pattern
 on a module is allowed at the top level and wherever a pattern binding is.
 One name is a definition, `max = std.ord.max;`: `(max)`, one bare entry, is
 not a pattern.
@@ -1403,7 +1712,7 @@ not" (LUS1011). A private name whose value is a `pub` name reachable from a
 root is not a private definition, and may stand there: with `Heap =
 std.memory.Heap;`, a `pub` signature of the file may mention `Heap`, and
 the printer prints the `pub` path, `memory.Heap`. A field path through a
-private constructor is allowed: `vector.len` in the `room` of `push`, where
+private constructor is allowed: `held.len` in the `room` of `push`, where
 the type `Vec` is `pub` and the client never writes the path. Every error
 message prints a definition with its module, `bx.Secret`, never bare.
 
