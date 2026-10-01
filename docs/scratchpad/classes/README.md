@@ -159,7 +159,9 @@ step 0 of the plan. The section it goes to is in brackets.
   reduces when it is given a known function. A result of a class not known
   makes no action: `absurd` and `cast` stand in a type. A function held at
   `0` is closed, so a call through it is a term: `Eq(f(a), f(b))` in the
-  type of `cong`. A tracked function calls no action that runs (LUS4021). An `extern` that runs and takes
+  type of `cong`. A tracked function calls no action that runs (LUS4021). A
+  call that is no term is never a closed computation: it is not written
+  `const`, and LUS2028 does not ask it to be. An `extern` that runs and takes
   or gives nothing used once is a function of its arguments: an effect takes
   a token.
 - **D9. Counting** [1.1]. A position runs, is tracked, or is erased. A use
@@ -222,7 +224,9 @@ step 0 of the plan. The section it goes to is in brackets.
   read needs one at that address with any part, and a full content. A write
   needs part 1, and a content that is `.Uninit` or of class `*`. A read of
   class `1` moves out, needs part 1, and leaves `.Uninit`. A content of
-  class `*` is forgotten where `.Uninit` is asked, as today.
+  class `*` is forgotten where `.Uninit` is asked, as today, cell by cell:
+  a request for `[.Uninit; n]` of an array whose cells are full of a class
+  `*` forgets them.
 - **D19. Reading is knowing** [2.10]. The value a read binds is the content
   read, by conversion: the checker takes the equation the read gives apart
   where it binds it. Unification goes under `contents`, which is injective:
@@ -239,11 +243,15 @@ step 0 of the plan. The section it goes to is in brackets.
   content, part)` of the record: what is left of the access when its fields
   are taken, which is its erased fields and its padding. A `tracked` field
   comes out at the cut, not when it is asked. Mending takes the shell and
-  the fields. Where each field holds what it was cut with, it gives back
-  the content of the shell, at any part: no rule of conversion would make a
-  constructor applied to the fields of `held` equal to `held`. Otherwise it
-  needs part 1 and is a use of the whole: the constructor applied to the
-  fields as they are, with its erased fields found or decided. The cell of
+  the fields. Where each field holds what the content of the shell has, it
+  gives back the content of the shell, at any part: no rule of conversion
+  would make a constructor applied to the fields of `held` equal to `held`.
+  A field in the program is compared by its content, and a `tracked` field
+  is a request at the type the content of the shell gives it, by conversion
+  and then by 3.2. Otherwise the mend needs part 1 and is a use of the
+  whole: the constructor applied to the fields as they are, with its erased
+  fields found or decided. Where the content asked is known, it says which
+  of the two is tried; where it is not, the first is tried first. The cell of
   a field whose type mentions other fields, as `buf: Ref(Array(T,
   nat(cap)))` mentions `cap`, has the type of the field with those left
   out, a some-type (D36): it takes a value of the field's type at any value
@@ -288,8 +296,9 @@ step 0 of the plan. The section it goes to is in brackets.
   that is held. Two requests of any part of one access in one call take a
   half each. Parts of one address in scope are joined when more is asked. An access is
   split by part only when every token its content holds has a part:
-  `Splits(T)`, a judgment on the type as `NoSize` is. So an access below
-  part 1 never holds a `Prophecy`.
+  `Splits(T)`, a judgment on the type as `NoSize` is. An `Access` to a cell
+  of `U` splits when `U` does. So an access below part 1 never holds a
+  `Prophecy`, at any depth.
 - **D26. Five facts the checker knows of the tokens the code holds** [4.6].
   It states each itself, by a call it writes of the `tracked function`
   extern of `memory.lus` that assumes it, where a token comes into scope

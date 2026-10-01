@@ -27,18 +27,24 @@ Everything found before the second pass is fixed. Found by it:
   record that holds an address could not say what its bytes are. Rejected:
   a second token, `Bytes(at, bytes, part)`, for which the cut by range, the
   parts, the facts and the search would be stated a second time.
+- **2.10, which mend applies** (D20): the fields are compared with the
+  content of the shell, a `tracked` field as a request by conversion and
+  then 3.2; the content asked says which mend is tried. **3.7**: an
+  `Access` to a cell of `U` splits when `U` does (D25). **2.15**: a call
+  that is no term is no closed computation, so `chain.empty()` is written
+  bare (D8). **4.6, forgetting** is cell by cell (D18).
+- **4.9**: `bound` of `trade.make` has the default 0, and `Lt(depth(Kept),
+  .Succ(bound))` is how "at most `bound`" is written. **3.6, section 6**:
+  `depth` is declared in the prelude. **2.10**: the laws of addresses have
+  no condition. **2.3, 4.6** print `nodes = .Cons(p, item, next)`; the
+  constructor of `Holds` is written bare, its fields found.
 - **`rationale.md`** has no entry for D63, D76, for what follows `->`, and
   for forgetting an array: no reason was given.
 
 ## `docs/scratchpad/classes/lib/`, taken by the next agent that writes it
 
-- **`trade.lus`**: `Trade(Give, Get, bound: Nat = 0)`, and `make` asks the
-  depth of the kept part to be at most `bound` (D75).
-- **`prelude.lus`**: `drop_at` and `drop_one` of `vec.lus` move here, with
-  the lemmas of D21 for the content of a piece and of a mend. `vec.lus`
-  `lend` then spells its ranges as D21 says.
-- **`vec.lus`**: a body may give `(element)` (D10).
-- **`hello.lus`** uses a `Vec` again, as the one of today does.
+- **`vec.lus`, `lend`** ends in `(element = cell)`; it gives `(element)`
+  once the parser reads a bare name in parentheses as a value.
 
 ## `compiler/`, taken by the next agent of the core lane
 
