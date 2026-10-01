@@ -90,6 +90,7 @@ and proves the rules of the library for them.
 | `props.v` | A syntax for the content of an invariant. |
 | `paradox.v` | Why `create` asks for the depth. |
 | `machine.v`, `mutex.v` | A small machine, and the `Mutex` proved safe on it. |
+| `weak.v` | The same logic over the machine of gpfsl, in `iProp`. |
 
 ### The construction
 
