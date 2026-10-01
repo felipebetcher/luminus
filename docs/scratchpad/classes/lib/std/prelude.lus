@@ -131,6 +131,11 @@ pub Maybe = * type (P: 0 Type) {
 
 pub extern NoSize: function (T: Type) -> 0 Type;
 
+// Splits(T) says that every token a T holds has a part, so that a T may be
+// held by two at once: an access to a cell of T is split by part only under it
+// (memory.lus). A hole fills it by looking at T, as it fills NoSize.
+pub extern Splits: function (T: Type) -> 0 Type;
+
 // ---- Natural numbers -------------------------------------------------------
 // Nat is the number the checker reasons with. It is of class `0`: it only ever
 // appears in erased positions. Machine integers live in machine.lus. It is
