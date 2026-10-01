@@ -25,6 +25,9 @@ bytes written. Found by it, and decided in "Where it stands" of the README:
   `size(T)` at a closed `T` is a closed number only where the layouts are
   known, and an atom to the kernel. **2.10**: the tuple a cell and a cut
   give writes no mark on a field that is a token.
+- **2.10, the `escape` example**: the cell ends before the value of the
+  block is given, so an access asked by the result is LUS4018, "went to the
+  `}` of `x`", not LUS4019.
 - **Section 8**: three codes, LUS3007, LUS4026 and LUS4027, with their
   constants, in the commit of the lane that raises them.
 - **3.1, 5, and the forms**: the entries the writers of the arithmetic, the
@@ -121,6 +124,18 @@ bytes written. Found by it, and decided in "Where it stands" of the README:
   of another content, and a mend whose content is ill typed in an erased
   field. The last two are refused by the elaborator's own unification
   today, and by the kernel; the core should refuse them itself.
+- **From the writer of the elaborator's memory.** `Full` is no goal form
+  of `Ctx::ask`, and `content_at(contents(items), nat(i))` is not brought to
+  a constructor, so a read at an index is LUS4005. The class of `A.State`,
+  a field `State: tracked Type` of a key, is not known, so it is no token.
+  `check/erased.rs` raises LUS6001 on `at_cell` and `at_offset`: an erased
+  function that gives an address is fine in the new language; LUS6001 goes
+  where the new library's names are set. A read is bound in front even
+  inside an argument for a `0` binder, where it is a mention. A loop state
+  and a parameter of a function that calls itself are no cells yet.
+  `forget_at` is not written. `.ref` of a constant is LUS2038. The kernel
+  has no rule for a list of contents where an array is expected; the core
+  has one now.
 - **`strict.rs` knows no action.** **Quoting a value bound to a call that
   is no term** writes a new binding.
 - **A field that a pattern binds** is told to evaluation as a variable of

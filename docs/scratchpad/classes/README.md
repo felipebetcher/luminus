@@ -91,12 +91,19 @@ Measured on the tree of this file, in the old language.
   "the same address" will be decided is one function,
   `tokens::same_argument`, and `Ctx::ask` decides a goal where the
   statement stands. Not built: what the branches of a `match` and a loop
-  leave (LUS4023), the search by address, cuts and mends. `lus check` on
-  the library of `lib/` reports 12 errors: five where a `Part` literal or
-  order is asked, three for `const T` on a type the old rule refuses, two
-  in `chain.lus` that follow from `Access` not being checked, one loop that
-  captures the `Host`, one that follows `const`. One was a mistake of the
-  library, fixed.
+  leave (LUS4023), the search by address, cuts and mends. The elaborator has the surface of memory
+  (`lus_elab/src/memory.rs`): the names of `std.memory`, the literals of a
+  `Part`, `.ref` and `.deref`, a local with an address as the cell of a
+  local, reads and writes as calls, reading is knowing, forgetting, a
+  string literal, and the search by address through `Ctx::ask`, with
+  LUS4008. Where cuts, mends, parts, the facts and a `Frozen` plug in is
+  five functions at the end of `memory.rs` that answer LUS9001. `lus check`
+  on the library of `lib/` reaches every file and reports 19 errors: eight
+  for a type with parameters left out (`Ref(Vec(T = T))`), four because
+  the class of `A.State` is not known, two LUS6001 on `at_cell` and
+  `at_offset`, which the new language has no rule for, two for a cut by
+  field and a `Frozen`, two in `binary_search` (`Full` at an index, the
+  content of a local array), one loop that captures the `Host`.
 - The model builds: `opam exec --switch=luminus-model -- make -C model -j`.
   The switch has Rocq 9.2.0 and the development versions of std++, Iris and
   gpfsl that name each other, since gpfsl has no release. iRC11 and what
