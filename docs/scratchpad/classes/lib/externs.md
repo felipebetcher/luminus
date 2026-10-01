@@ -135,9 +135,8 @@ branch on the value loaded, on Arm, POWER and RISC-V (`lang.md` section 5).
   `count_last`, `count_some`, `count_end`, `handle_at`, `handle_of` of
   `arc.lus`; `as_bytes`, `as_value`, `as_uninit` of
   `bytes.lus`.
-- Functions that only the checker runs, since the `Heap` of their result or
-  of their key is `const`: `checker_heap`, `close_checker_heap` of
-  `memory.lus`.
+- Functions that only the checker runs, since their result is `const`:
+  `checker_heap`, `close_checker_heap` of `memory.lus`.
 - Types and values with no bytes: `NoSize`, `Splits`, `Objective` of
   `prelude.lus`; `Part`, `PartLe`, `PartLt`, `Access`, `Frozen`, `Shell`,
   `Region`, `heap`, `libc`, `Heap`, `Alloc`, `Aligned` of `memory.lus`; `Host` of

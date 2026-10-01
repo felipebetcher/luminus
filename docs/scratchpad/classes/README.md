@@ -947,6 +947,7 @@ for its `* ghost` and the changes of D61 to D82; step 1 writes each.
   | LUS3007 | `Objective` fails |
   | LUS4026 | an order that the instruction does not admit |
   | LUS4027 | a local invariant used with the mask of another thread |
+  | LUS4028 | a lambda captures a fact that is not objective |
 
 - Changed text: LUS2018 (`tracked`), LUS2019 (`tracked Type`), LUS2035,
   LUS4005, LUS4006, LUS4008 (two addresses), LUS6005, LUS9006 (the search).

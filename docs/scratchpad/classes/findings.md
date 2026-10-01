@@ -26,33 +26,19 @@ Everything found before the fifth pass is written, but these:
   with no reason in hand: `Self` of 3.7 at all the same parameters, the
   access asked by a result after the cell of a local ended (LUS4018), how a
   token leaves a branch, two constants at one address.
-- **2.15, a function the checker runs** is one whose result is `const`.
-  `close_checker_heap` now takes `heap: const Heap` and gives a `Unit`, so
-  it is no such function by that rule: 4.2 says a closed `Heap` is the
-  checker's, and that a call stands only in what the checker runs
-  (LUS2035). Whether a function with a key of the checker's memory and no
-  `const` result is "a function the checker runs" is not decided.
-- **Rule 2 of 1.3 against the named formers.** `Owed`, `Did`, `Carries` and
-  `Acquired` declare `-> Type`, and their binders write `0`. Every branch of
-  each is of class `0`, so each could declare `-> 0 Type` and its binders
-  write no mark. Written inline, `0 match Writes(order) { .No { Releases(..)
-  } .Yes { Unit } }` is now a mark that says nothing (LUS2018): the `match`
-  has the class its branches share. 2.1 still reads `0 match`, for a `match`
-  whose branches differ.
-- **4.6, `placed`.** The fifth fact is "aligned, not null and inside its
-  allocation". `memory.lus` of `lib/` states `Aligned(T, at)` alone: it has
-  no number of an address, so nothing to say the other two with.
-- **`Aligned` could not move as it was.** It named `Byte`, and `bytes.lus`
-  reaches `memory.lus`. It is now `Aligned(T, at)` over an address of any
-  type, `placed` gives `Aligned(T, at)`, and `aligned_at` became the law
-  `aligned_bytes` of `bytes.lus`, an erased function. 2.10, 4.6 and section
-  6 say so. The model has neither.
-- **Section 6 against `lib/std/memory.lus`**: the row lists `eq_ref`,
-  `address`, `with_address`, `Exposed`, `expose`, `from_exposed` and
-  `static`, which the file does not declare yet.
+- **LUS2018 in section 8** still lists "`const` on a term of class `0`"
+  with no word of the head of a result (2.15).
 
 ## `docs/scratchpad/classes/lib/`, taken by the next agent that writes it
 
+- **`memory.lus`** does not declare `eq_ref`, `address`, `with_address`,
+  `Exposed`, `expose`, `from_exposed` and `static`, which section 6 lists.
+  With `address`, `placed` gives the three facts of 4.6 (aligned, not null,
+  inside its allocation); today it gives `Aligned(T, at)` alone.
+- **`Owed`, `Did`, `Carries` and `Acquired`** declare `-> Type` and their
+  binders write `0`. Every branch of each is of class `0`: each declares
+  `-> 0 Type` and its binders write no mark. `lang.md` 4.8 and 4.10 print
+  them and follow.
 - **`invariant.lus`**: nothing says that a `.Local(thread)` invariant takes
   the `Mask` of that thread.
 - **Every body of `mutex.lus` and `arc.lus`** is one reading of the rules: no
@@ -231,6 +217,8 @@ The library states these, and the model proves another statement or none:
 - **`mutex.lus`**: `Guard` carries `In(view(w))`; `make` takes `Lt(depth(P),
   level)`.
 - **`bytes.lus`**: every extern. The model has no bytes yet.
+- **`placed` and `aligned_bytes`** of `memory.lus` and `bytes.lus`:
+  `Aligned(T, at)` is over an address of any type. The model has neither.
 - **`model/README.md`** lists a `mutex.lus` and an `arc.lus` that the rules
   of the language refuse. The files of `lib/std` are the statement now.
 
