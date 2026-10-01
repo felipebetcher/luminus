@@ -1358,6 +1358,8 @@ pub fn reduce_builtin(
 
 /// The rules of `lang.md` 2.11 for the globals the checker knows: on closed
 /// numbers they compute in binary.
+/// `part_sum`, `part_half` and `part_of` of `memory.lus` compute on the
+/// literals of `Part` the same way (`lang.md` 2.10).
 ///
 /// The arguments are forced first, because `sub(pow2_64, 1)` has a glued
 /// global as its first argument and counting it down in unary would be `2^64`
@@ -1404,7 +1406,49 @@ fn builtin_call(
             _ => None,
         });
     }
+    if builtins.part_sum == Some(id) || builtins.part_of == Some(id) {
+        let [left, right] = args else {
+            return Ok(None);
+        };
+        let Some(left) = part_literal(cx, left, depth)? else {
+            return Ok(None);
+        };
+        let Some(right) = part_literal(cx, right, depth)? else {
+            return Ok(None);
+        };
+        let part = match builtins.part_sum == Some(id) {
+            true => left.add(&right),
+            false => left.times(&right),
+        };
+        return Ok(Some(form_value(FormValue::Part(part))));
+    }
+    if builtins.part_half == Some(id) {
+        let [only] = args else {
+            return Ok(None);
+        };
+        let half = Rational::new(1u32.into(), 2u32.into()).ok_or(CoreError::Malformed)?;
+        return Ok(part_literal(cx, only, depth)?
+            .map(|part| form_value(FormValue::Part(part.times(&half)))));
+    }
     machine_call(cx, id, args, depth)
+}
+
+/// A value as a part literal, when it is one now (`lang.md` 2.10): the
+/// functions of parts compute on literals, as those of `Nat` do on closed
+/// numbers, and a sum, a half and a product of parts above zero is a part
+/// above zero.
+pub(crate) fn part_literal(
+    cx: &Cx,
+    value: &Value,
+    depth: u32,
+) -> Result<Option<Rational>, CoreError> {
+    Ok(match force_at(cx, value.clone(), depth)? {
+        Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &*form {
+            FormValue::Part(part) => Some(part.clone()),
+            _ => None,
+        },
+        _ => None,
+    })
 }
 
 // ---- the equations of the machine externs ----------------------------------

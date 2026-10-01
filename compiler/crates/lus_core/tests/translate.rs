@@ -57,6 +57,17 @@ struct Fixture {
     list: TypeConId,
     /// The term `Nat`.
     nat_ty: TermId,
+    /// The term `Part`, the declared type of `memory.lus`.
+    part_ty: TermId,
+    /// `part_sum`, `part_half` and `part_of`, declared with no body.
+    part_sum: GlobalId,
+    part_half: GlobalId,
+    part_of: GlobalId,
+    /// `PartLe` and `PartLt`, declared type formers.
+    part_le: GlobalId,
+    part_lt: GlobalId,
+    /// `Array`, the declared former of the type of `n` values of a `T`.
+    array: GlobalId,
 }
 
 impl Fixture {
@@ -150,7 +161,42 @@ impl Fixture {
         let item = p.b.binder(Mark::Many, "T", sort);
         let list = p.b.declare_type("List", &[item], &[]);
 
+        // extern Part: 0 Type, with its functions and its orders.
+        let sort = p.b.sort();
+        let part = p.b.declare("Part", sort);
+        let part_ty = p.b.global(part);
+        let one = p.b.binder(Mark::Many, "p", part_ty);
+        let other = p.b.binder(Mark::Many, "q", part_ty);
+        let ty = p.b.pi(&[one, other], part_ty);
+        let part_sum = p.b.declare("part_sum", ty);
+        let ty = p.b.pi(&[one, other], part_ty);
+        let part_of = p.b.declare("part_of", ty);
+        let ty = p.b.pi(&[one], part_ty);
+        let part_half = p.b.declare("part_half", ty);
+        let sort = p.b.sort();
+        let ty = p.b.pi(&[one, other], sort);
+        let part_le = p.b.declare("PartLe", ty);
+        let sort = p.b.sort();
+        let ty = p.b.pi(&[one, other], sort);
+        let part_lt = p.b.declare("PartLt", ty);
+
+        // extern Array: function (T: Type, n: Nat) -> Type;
+        let sort = p.b.sort();
+        let item = p.b.binder(Mark::Many, "T", sort);
+        let length = p.b.binder(Mark::Many, "n", nat_ty);
+        let sort = p.b.sort();
+        let ty = p.b.pi(&[item, length], sort);
+        let array = p.b.declare("Array", ty);
+
         let builtins = p.b.signature.builtins_mut();
+        builtins.part = Some(part);
+        builtins.part_sum = Some(part_sum);
+        builtins.part_half = Some(part_half);
+        builtins.part_of = Some(part_of);
+        builtins.part_le = Some(part_le);
+        builtins.part_lt = Some(part_lt);
+        builtins.array = Some(array);
+        builtins.size = Some(size);
         builtins.sub = Some(sub);
         builtins.half = Some(half);
         builtins.nat_of_u64 = Some(nat_of);
@@ -175,6 +221,13 @@ impl Fixture {
             size,
             list,
             nat_ty,
+            part_ty,
+            part_sum,
+            part_half,
+            part_of,
+            part_le,
+            part_lt,
+            array,
         }
     }
 
@@ -240,6 +293,52 @@ impl Fixture {
     fn size_of_a_type(&mut self) -> TermId {
         let sort = self.p.b.sort();
         self.p.call(self.size, &[sort])
+    }
+
+    /// `size(ty)`.
+    fn size_of(&mut self, ty: TermId) -> TermId {
+        self.p.call(self.size, &[ty])
+    }
+
+    /// `Array(ty, length)`.
+    fn array_of(&mut self, ty: TermId, length: TermId) -> TermId {
+        self.p.call(self.array, &[ty, length])
+    }
+
+    /// The part `numerator/denominator`.
+    fn part(&mut self, numerator: u64, denominator: u64) -> TermId {
+        self.p.b.part(numerator, denominator)
+    }
+
+    /// `part_sum(p, q)`.
+    fn part_sum(&mut self, p: TermId, q: TermId) -> TermId {
+        self.p.call(self.part_sum, &[p, q])
+    }
+
+    /// `part_half(p)`.
+    fn part_half(&mut self, p: TermId) -> TermId {
+        self.p.call(self.part_half, &[p])
+    }
+
+    /// `part_of(outer, inner)`.
+    fn part_of(&mut self, outer: TermId, inner: TermId) -> TermId {
+        self.p.call(self.part_of, &[outer, inner])
+    }
+
+    /// `PartLe(p, q)`.
+    fn part_le(&mut self, p: TermId, q: TermId) -> TermId {
+        self.p.call(self.part_le, &[p, q])
+    }
+
+    /// `PartLt(p, q)`.
+    fn part_lt(&mut self, p: TermId, q: TermId) -> TermId {
+        self.p.call(self.part_lt, &[p, q])
+    }
+
+    /// `Eq(Part, p, q)`.
+    fn eq_part(&mut self, p: TermId, q: TermId) -> TermId {
+        let ty = self.part_ty;
+        self.p.call(self.eq, &[ty, p, q])
     }
 
     /// `List(Nat)`.
@@ -1232,4 +1331,335 @@ fn a_not_of_a_not_is_out_of_the_fragment_and_reads_as_a_sentence() {
         "`Not` of a proposition that is not `Le`, `Lt`, `Eq(Nat, ..)` \
          or `Not` of one of those"
     );
+}
+
+// ---- parts (lang.md 3.1) ------------------------------------------------------
+
+/// The unknowns of the rational sort, by number.
+fn rational(out: &Translated) -> Vec<u32> {
+    out.problem.rational.iter().map(|at| at.0).collect()
+}
+
+/// The facts that are strict, by number.
+fn strict(out: &Translated) -> Vec<u32> {
+    out.problem.strict.iter().copied().collect()
+}
+
+#[test]
+fn a_part_that_is_at_most_a_half_is_one_fact_in_whole_numbers() {
+    // `PartLe(p, 1/2)` is `1/2 - p >= 0`, stated as `1 - 2p >= 0`.
+    let mut f = Fixture::new();
+    let (p, half) = (f.var(0), f.part(1, 2));
+    let hypothesis = f.part_le(p, half);
+    let goal = trivial_goal(&mut f);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 1, goal, &[hypothesis]);
+    assert_eq!(out.kinds, vec![Kind::Part]);
+    assert_eq!(rational(&out), vec![0]);
+    // The hypothesis, the negated goal, and then that the part is above zero.
+    assert_eq!(
+        out.problem.facts,
+        vec![lin(1, &[(0, -2)]), lin(-1, &[]), lin(0, &[(0, 1)])]
+    );
+    assert_eq!(strict(&out), vec![2]);
+    assert_eq!(out.facts, vec![Some(0), None, None]);
+}
+
+#[test]
+fn a_strict_order_of_parts_is_a_strict_fact() {
+    // `PartLt(part_half(p), q)` is `q - p/2 > 0`, stated as `2q - p > 0`.
+    let mut f = Fixture::new();
+    let (p, q) = (f.var(1), f.var(0));
+    let half = f.part_half(p);
+    let hypothesis = f.part_lt(half, q);
+    let goal = trivial_goal(&mut f);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis]);
+    assert_eq!(out.kinds, vec![Kind::Part, Kind::Part]);
+    assert_eq!(
+        out.problem.facts,
+        vec![
+            lin(0, &[(0, -1), (1, 2)]),
+            lin(-1, &[]),
+            lin(0, &[(0, 1)]),
+            lin(0, &[(1, 1)]),
+        ]
+    );
+    assert_eq!(strict(&out), vec![0, 2, 3]);
+}
+
+#[test]
+fn the_not_of_an_order_of_parts_turns_it_around_and_adds_nothing() {
+    // The goal `PartLe(p, q)` is negated to `p - q > 0`, and the goal
+    // `PartLt(p, q)` to `p - q >= 0`: there is no next rational.
+    let mut f = Fixture::new();
+    let (p, q) = (f.var(1), f.var(0));
+    let goal = f.part_le(p, q);
+    let (p, q) = (f.var(1), f.var(0));
+    let other = f.part_lt(p, q);
+    let (p, q) = (f.var(1), f.var(0));
+    let inner = f.part_lt(p, q);
+    let written = f.not(inner);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[]);
+    assert_eq!(out.problem.facts[0], lin(0, &[(0, 1), (1, -1)]));
+    assert_eq!(strict(&out), vec![0, 1, 2]);
+    let out = run(&mut cx, &mut levels, 2, other, &[]);
+    assert_eq!(out.problem.facts[0], lin(0, &[(0, 1), (1, -1)]));
+    assert_eq!(strict(&out), vec![1, 2]);
+    // A written `Not(PartLt(p, q))` as a hypothesis is the same fact.
+    let trivial = out.problem.facts[0].clone();
+    let out = run(&mut cx, &mut levels, 2, written, &[written]);
+    assert_eq!(out.problem.facts[0], trivial);
+    assert_eq!(out.problem.facts[1], lin(0, &[(0, -1), (1, 1)]));
+    assert_eq!(strict(&out), vec![1, 2, 3]);
+}
+
+#[test]
+fn an_equation_between_parts_is_two_facts_and_its_not_is_a_difference() {
+    // `Eq(Part, part_sum(p, q), 1)` is `p + q - 1 >= 0` and its negation.
+    let mut f = Fixture::new();
+    let (p, q, one) = (f.var(1), f.var(0), f.part(1, 1));
+    let sum = f.part_sum(p, q);
+    let hypothesis = f.eq_part(sum, one);
+    let (p, q) = (f.var(1), f.var(0));
+    let inner = f.eq_part(p, q);
+    let differs = f.not(inner);
+    let goal = trivial_goal(&mut f);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis, differs]);
+    assert_eq!(
+        out.problem.facts,
+        vec![
+            lin(-1, &[(0, 1), (1, 1)]),
+            lin(1, &[(0, -1), (1, -1)]),
+            lin(-1, &[]),
+            lin(0, &[(0, 1)]),
+            lin(0, &[(1, 1)]),
+        ]
+    );
+    assert_eq!(strict(&out), vec![3, 4]);
+    assert_eq!(out.problem.differ, vec![lin(0, &[(0, 1), (1, -1)])]);
+    assert_eq!(out.differ_from, vec![Some(1)]);
+}
+
+#[test]
+fn a_fact_over_parts_is_multiplied_by_the_least_common_multiple_and_no_more() {
+    // `PartLe(part_sum(part_of(1/6, p), part_of(q, 1/4)), 2/3)` is
+    // `2/3 - p/6 - q/4 >= 0`, times twelve: `8 - 2p - 3q >= 0`. The common
+    // factor of a fact is left in: `PartLe(part_sum(p, p), 1)` is
+    // `1 - 2p >= 0`, and `PartLe(part_sum(p, p), part_sum(q, q))` stays
+    // `2q - 2p >= 0`.
+    let mut f = Fixture::new();
+    let (p, q) = (f.var(1), f.var(0));
+    let (sixth, fourth, bound) = (f.part(1, 6), f.part(1, 4), f.part(2, 3));
+    let (left, right) = (f.part_of(sixth, p), f.part_of(q, fourth));
+    let sum = f.part_sum(left, right);
+    let first = f.part_le(sum, bound);
+    let (p, again, q, more) = (f.var(1), f.var(1), f.var(0), f.var(0));
+    let (twice_p, twice_q) = (f.part_sum(p, again), f.part_sum(q, more));
+    let second = f.part_le(twice_p, twice_q);
+    let goal = trivial_goal(&mut f);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[first, second]);
+    assert_eq!(out.kinds, vec![Kind::Part, Kind::Part]);
+    assert_eq!(out.problem.facts[0], lin(8, &[(0, -2), (1, -3)]));
+    assert_eq!(out.problem.facts[1], lin(0, &[(0, -2), (1, 2)]));
+}
+
+#[test]
+fn a_product_with_a_literal_is_a_multiple_and_half_of_it_is_the_same_term() {
+    // `Eq(Part, part_of(1/2, p), part_half(p))`: both sides are `p/2`, so the
+    // goal negated is the difference `0`, over the one unknown `p`.
+    let mut f = Fixture::new();
+    let (half, p, again) = (f.part(1, 2), f.var(0), f.var(0));
+    let (left, right) = (f.part_of(half, p), f.part_half(again));
+    let goal = f.eq_part(left, right);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 1, goal, &[]);
+    assert_eq!(out.kinds, vec![Kind::Part]);
+    assert_eq!(out.problem.differ, vec![lin(0, &[])]);
+    assert_eq!(out.problem.facts, vec![lin(0, &[(0, 1)])]);
+    assert_eq!(strict(&out), vec![0]);
+}
+
+#[test]
+fn a_product_of_two_parts_is_one_unknown_and_the_same_product_is_the_same_one() {
+    // `PartLe(part_of(p, q), r)` and `PartLt(r, part_sum(part_of(p, q), q))`:
+    // the product is unknown 0 both times, `r` is 1 and `q` is 2. `p` is met
+    // only inside the product, so it is no unknown at all.
+    let mut f = Fixture::new();
+    let (p, q, r) = (f.var(2), f.var(1), f.var(0));
+    let product = f.part_of(p, q);
+    let first = f.part_le(product, r);
+    let (p, q, r, more) = (f.var(2), f.var(1), f.var(0), f.var(1));
+    let product = f.part_of(p, q);
+    let sum = f.part_sum(product, more);
+    let second = f.part_lt(r, sum);
+    let goal = trivial_goal(&mut f);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 3, goal, &[first, second]);
+    assert_eq!(out.kinds, vec![Kind::Product, Kind::Part, Kind::Part]);
+    assert_eq!(rational(&out), vec![0, 1, 2]);
+    assert_eq!(
+        out.problem.facts,
+        vec![
+            lin(0, &[(0, -1), (1, 1)]),
+            lin(0, &[(0, 1), (1, -1), (2, 1)]),
+            lin(-1, &[]),
+            lin(0, &[(0, 1)]),
+            lin(0, &[(1, 1)]),
+            lin(0, &[(2, 1)]),
+        ]
+    );
+    assert_eq!(strict(&out), vec![1, 3, 4, 5]);
+}
+
+#[test]
+fn the_functions_of_parts_compute_on_literals() {
+    // `part_sum(1/3, 2/3)` is `1`, `part_half(1/2)` is `1/4`, and
+    // `part_of(2/3, 3/4)` is `1/2`: a goal of literals has no unknown, and
+    // its negation is one fact with no unknown.
+    let mut f = Fixture::new();
+    let (third, rest, one) = (f.part(1, 3), f.part(2, 3), f.part(1, 1));
+    let sum = f.part_sum(third, rest);
+    let whole = f.eq_part(sum, one);
+    let (half, fourth) = (f.part(1, 2), f.part(1, 4));
+    let halved = f.part_half(half);
+    let quarter = f.part_le(halved, fourth);
+    let (two_thirds, three_fourths, half) = (f.part(2, 3), f.part(3, 4), f.part(1, 2));
+    let product = f.part_of(two_thirds, three_fourths);
+    let below = f.part_lt(product, half);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 0, whole, &[]);
+    assert_eq!(out.problem.unknowns, 0);
+    assert_eq!(out.problem.differ, vec![lin(0, &[])]);
+    let out = run(&mut cx, &mut levels, 0, quarter, &[]);
+    assert_eq!(out.problem.facts, vec![lin(0, &[])]);
+    assert_eq!(strict(&out), vec![0]);
+    // `PartLt(1/2, 1/2)` negated is `0 >= 0`, which every assignment meets.
+    let out = run(&mut cx, &mut levels, 0, below, &[]);
+    assert_eq!(out.problem.facts, vec![lin(0, &[])]);
+    assert_eq!(strict(&out), Vec::<u32>::new());
+    // The calls themselves are the literals.
+    let literal = |cx: &Cx, term: TermId| match ok(lus_core::eval::force(cx, value(cx, term, 0))) {
+        Value::Rigid(lus_core::value::Head::Form(form), _) => match &*form {
+            lus_core::value::FormValue::Part(part) => part.to_string(),
+            _ => panic!("the form is no part"),
+        },
+        other => panic!("the call did not compute: {other:?}"),
+    };
+    assert_eq!(literal(&cx, sum), "1");
+    assert_eq!(literal(&cx, halved), "1/4");
+    assert_eq!(literal(&cx, product), "1/2");
+}
+
+#[test]
+fn the_facts_that_are_built_in_are_stated_in_the_order_of_the_unknowns() {
+    // `Le(nat(x), n)`, `PartLe(p, 1)`, `Le(nat(y), n)`: the unknowns are
+    // `nat(x)`, `n`, `p`, `nat(y)`, and after the negated goal come the bound
+    // of `nat(x)`, then `p > 0`, then the bound of `nat(y)`.
+    let mut f = Fixture::new();
+    let (x, n) = (f.var(3), f.var(1));
+    let a = f.nat_of(x);
+    let first = f.le(a, n);
+    let (p, one) = (f.var(0), f.part(1, 1));
+    let second = f.part_le(p, one);
+    let (y, n) = (f.var(2), f.var(1));
+    let b = f.nat_of(y);
+    let third = f.le(b, n);
+    let goal = trivial_goal(&mut f);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 4, goal, &[first, second, third]);
+    assert_eq!(
+        out.kinds,
+        vec![Kind::Atom, Kind::Atom, Kind::Part, Kind::Atom]
+    );
+    assert_eq!(rational(&out), vec![2]);
+    assert_eq!(
+        out.problem.facts,
+        vec![
+            lin(0, &[(0, -1), (1, 1)]),
+            lin(1, &[(2, -1)]),
+            lin(0, &[(1, 1), (3, -1)]),
+            lin(-1, &[]),
+            bound(0),
+            lin(0, &[(2, 1)]),
+            bound(3),
+        ]
+    );
+    assert_eq!(strict(&out), vec![5]);
+}
+
+// ---- the size of an array (lang.md 3.1) -----------------------------------------
+
+#[test]
+fn the_size_of_an_array_is_an_atom_with_two_guarded_facts() {
+    // `Lt(0, size(Array(T, n)))`: `size(T)` is unknown 0, `n` is 1 and the
+    // size of the array is 2. When it is above zero so are `n` and
+    // `size(T)`, and when `n` is above zero it is at least `size(T)`.
+    let mut f = Fixture::new();
+    let (ty, n, zero) = (f.var(1), f.var(0), f.p.b.nat_lit(0));
+    let array = f.array_of(ty, n);
+    let size = f.size_of(array);
+    let hypothesis = f.lt(zero, size);
+    let goal = trivial_goal(&mut f);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 2, goal, &[hypothesis]);
+    assert_eq!(out.kinds, vec![Kind::Atom, Kind::Atom, Kind::Atom]);
+    assert_eq!(rational(&out), Vec::<u32>::new());
+    assert_eq!(out.problem.facts, vec![lin(-1, &[(2, 1)]), lin(-1, &[])]);
+    assert_eq!(
+        out.problem.guarded,
+        vec![
+            Guarded {
+                guard: lin(-1, &[(2, 1)]),
+                then: vec![lin(-1, &[(1, 1)]), lin(-1, &[(0, 1)])],
+            },
+            Guarded {
+                guard: lin(-1, &[(1, 1)]),
+                then: vec![lin(0, &[(0, -1), (2, 1)])],
+            },
+        ]
+    );
+}
+
+#[test]
+fn the_size_of_an_array_met_twice_states_its_facts_once() {
+    // An array of arrays: each size is one atom, with its own two facts.
+    let mut f = Fixture::new();
+    let (ty, n, m) = (f.var(2), f.var(1), f.var(0));
+    let inner = f.array_of(ty, n);
+    let outer = f.array_of(inner, m);
+    let (size, zero) = (f.size_of(outer), f.p.b.nat_lit(0));
+    let first = f.lt(zero, size);
+    let (ty, n, m) = (f.var(2), f.var(1), f.var(0));
+    let inner = f.array_of(ty, n);
+    let outer = f.array_of(inner, m);
+    let (size, one) = (f.size_of(outer), f.p.b.nat_lit(1));
+    let second = f.le(one, size);
+    let goal = trivial_goal(&mut f);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 3, goal, &[first, second]);
+    // `size(T)`, `n`, `size(Array(T, n))`, `m`, and the size of the whole.
+    assert_eq!(out.problem.unknowns, 5);
+    assert_eq!(out.problem.guarded.len(), 4);
+    assert_eq!(out.problem.guarded[2].guard, lin(-1, &[(4, 1)]));
+    assert_eq!(
+        out.problem.guarded[2].then,
+        vec![lin(-1, &[(3, 1)]), lin(-1, &[(2, 1)])]
+    );
+}
+
+#[test]
+fn the_size_of_a_type_that_is_no_array_is_an_atom_and_no_more() {
+    let mut f = Fixture::new();
+    let (ty, zero) = (f.var(0), f.p.b.nat_lit(0));
+    let size = f.size_of(ty);
+    let hypothesis = f.lt(zero, size);
+    let goal = trivial_goal(&mut f);
+    let (mut cx, mut levels) = f.take_cx();
+    let out = run(&mut cx, &mut levels, 1, goal, &[hypothesis]);
+    assert_eq!(out.kinds, vec![Kind::Atom]);
+    assert!(out.problem.guarded.is_empty());
 }

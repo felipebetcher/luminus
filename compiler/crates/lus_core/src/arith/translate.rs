@@ -3,7 +3,8 @@
 //!
 //! The problem is the hypotheses **and the negated goal**, so a certificate
 //! that refutes it is what proves the goal. Nothing here searches: it only
-//! reads types and terms as inequalities between unknown natural numbers.
+//! reads types and terms as inequalities between unknown numbers, natural
+//! numbers for a term of type `Nat` and rationals for a term of type `Part`.
 //!
 //! This is part of the trusted checker (`lang.md` section 0): a reading that
 //! says more than the source does would let a false goal be proved. So every
@@ -19,16 +20,28 @@
 //! function type, so it has to be seen before anything is unfolded, exactly as
 //! `lang.md` 3.1 lists it.
 //!
+//! **What a part is.** `PartLe(p, q)` is `q - p >= 0` and `PartLt(p, q)` is
+//! `q - p > 0`, strict: between two rationals there is no next one. `Eq(Part,
+//! p, q)` is two facts. A term of type `Part` is a sum of unknowns with
+//! fractions as coefficients, and a statement over parts is multiplied by the
+//! least common multiple of its denominators before it is stated, so that a
+//! problem holds whole numbers only. An unknown that stands for a part is
+//! above zero, and that is a strict fact of the problem, not a thing the
+//! unknown carries.
+//!
 //! **What a meta is.** The goal is decided last, after unification has fixed
 //! the expected type (`lang.md` 3.1, "When"), and nothing here solves
 //! anything. A metavariable that is still unsolved therefore stands for a
 //! number nobody knows yet, which is an atom like any other.
 
-use crate::arith::linear::{BigInt, Linear, Unknown};
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::arith::linear::{BigInt, Linear, Unknown, gcd};
 use crate::arith::problem::{Guarded, Problem};
+use crate::arith::rational::Rational;
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, Unfolding, force_at, force_at_with};
+use crate::eval::{Cx, Unfolding, apply_at, force_at, force_at_with, global_value, part_literal};
 use crate::ids::{GlobalId, Lvl, Origin, TermId};
 use crate::level::LevelGraph;
 use crate::nat::BigUint;
@@ -41,8 +54,8 @@ use crate::value::{Args, Elim, Head, UnfoldHead, Value};
 pub struct Translated {
     /// The hypotheses and the negated goal.
     pub problem: Problem,
-    /// The value `Unknown(i)` stands for: an atom, or the `sub` or `half`
-    /// call the unknown names.
+    /// The value `Unknown(i)` stands for: an atom, or the `sub`, the `half`
+    /// or the `part_of` call the unknown names.
     pub unknowns: Vec<Value>,
     /// Which rule made each unknown, in the same order. A counterexample is
     /// read out as one line for each atom, so what is an atom is said here
@@ -99,7 +112,7 @@ pub fn translate(
         return Ok(Err(NotInFragment::Goal(why_not(cx, &run.builtins, goal)?)));
     };
     run.assert(cx, &read.negated())?;
-    run.bound_every_nat()?;
+    run.state_built_in()?;
     Ok(Ok(run.finish()?))
 }
 
@@ -118,7 +131,7 @@ pub fn translate_empty(
 ) -> Result<Translated, CoreError> {
     let mut run = Translation::new(cx, levels, depth);
     run.read_hypotheses(cx, hypotheses)?;
-    run.bound_every_nat()?;
+    run.state_built_in()?;
     run.finish()
 }
 
@@ -134,13 +147,19 @@ struct Read {
     negated: bool,
 }
 
-/// How two terms of type `Nat` are compared.
+/// How two terms of type `Nat`, or two of type `Part`, are compared.
 #[derive(Clone, Debug)]
 enum Prop {
     /// `Le(a, b)`, which is `a <= b`.
     Le(Value, Value),
     /// `Eq(Nat, a, b)`.
     Eq(Value, Value),
+    /// `PartLe(p, q)`, which is `p <= q`.
+    PartLe(Value, Value),
+    /// `PartLt(p, q)`, which is `p < q`.
+    PartLt(Value, Value),
+    /// `Eq(Part, p, q)`.
+    PartEq(Value, Value),
 }
 
 impl Read {
@@ -168,6 +187,21 @@ pub enum Kind {
     Sub,
     /// A `half(t)`, which two plain facts describe.
     Half,
+    /// A term of type `Part` that no rule interprets: an unknown of the
+    /// rational sort, above zero, that a counterexample gives a part to.
+    Part,
+    /// A `part_of(p, q)` of two parts that are not literals: one unknown of
+    /// the rational sort, above zero. The problem says nothing of what it is
+    /// a product of.
+    Product,
+}
+
+impl Kind {
+    /// True when an unknown of this kind is of the rational sort
+    /// (`lang.md` 3.1).
+    pub fn is_rational(self) -> bool {
+        matches!(self, Kind::Part | Kind::Product)
+    }
 }
 
 /// One unknown: what it names, and what says two of them are the same.
@@ -196,6 +230,8 @@ struct Translation<'a> {
     named: Vec<Named>,
     /// The facts so far.
     facts: Vec<Linear>,
+    /// The facts that are strict, each by its index in `facts`.
+    strict: BTreeSet<u32>,
     /// Where each fact came from.
     from_each: Vec<Option<u32>>,
     /// The differences so far.
@@ -218,6 +254,7 @@ impl<'a> Translation<'a> {
             builtins: *cx.signature().builtins(),
             named: Vec::new(),
             facts: Vec::new(),
+            strict: BTreeSet::new(),
             from_each: Vec::new(),
             differ: Vec::new(),
             differ_from: Vec::new(),
@@ -235,15 +272,22 @@ impl<'a> Translation<'a> {
     /// and is a failure of the checker and not a problem to search.
     fn finish(self) -> Result<Translated, CoreError> {
         let unknowns = u32::try_from(self.named.len()).map_err(|_| CoreError::TooDeep)?;
-        // Every unknown made here is of the integer sort, and no fact is
-        // strict.
+        let mut rational = BTreeSet::new();
+        for (at, named) in self.named.iter().enumerate() {
+            if named.kind.is_rational() {
+                rational.insert(Unknown(count(at)?));
+            }
+        }
         let problem = Problem {
             unknowns,
+            rational,
             facts: self.facts,
+            strict: self.strict,
             differ: self.differ,
             guarded: self.guarded,
-            ..Problem::new()
         };
+        // A statement over both sorts is refused here too. Well typed terms
+        // give none: a term of type `Nat` is never read as a part.
         problem.check().map_err(|_| CoreError::Malformed)?;
         let mut values = Vec::with_capacity(self.named.len());
         let mut kinds = Vec::with_capacity(self.named.len());
@@ -299,7 +343,22 @@ impl<'a> Translation<'a> {
             negated = true;
             inner = only.clone();
         }
-        let Value::TypeCon(id, args) = force_at(cx, inner, 0)? else {
+        let forced = force_at(cx, inner, 0)?;
+        // The orders of parts are declared and have no body, so the forced
+        // head still names them.
+        if let Some((id, args)) = global_call(&forced)
+            && let [left, right] = args.as_ref()
+        {
+            if self.builtins.part_le == Some(id) {
+                let prop = Prop::PartLe(left.clone(), right.clone());
+                return Ok(Some(Read { prop, negated }));
+            }
+            if self.builtins.part_lt == Some(id) {
+                let prop = Prop::PartLt(left.clone(), right.clone());
+                return Ok(Some(Read { prop, negated }));
+            }
+        }
+        let Value::TypeCon(id, args) = forced else {
             return Ok(None);
         };
         if self.builtins.le == Some(id)
@@ -310,10 +369,15 @@ impl<'a> Translation<'a> {
         }
         if self.builtins.eq == Some(id)
             && let [ty, left, right] = args.as_ref()
-            && is_nat(cx, &self.builtins, ty)?
         {
-            let prop = Prop::Eq(left.clone(), right.clone());
-            return Ok(Some(Read { prop, negated }));
+            if is_nat(cx, &self.builtins, ty)? {
+                let prop = Prop::Eq(left.clone(), right.clone());
+                return Ok(Some(Read { prop, negated }));
+            }
+            if is_part(cx, &self.builtins, ty)? {
+                let prop = Prop::PartEq(left.clone(), right.clone());
+                return Ok(Some(Read { prop, negated }));
+            }
         }
         Ok(None)
     }
@@ -324,6 +388,9 @@ impl<'a> Translation<'a> {
     /// an unknown is a natural number and "not less or equal" is "greater",
     /// which on whole numbers is "greater by at least one". `Eq(Nat, a, b)`
     /// is `a - b >= 0` and `b - a >= 0`, and its `Not` is `a - b != 0`.
+    ///
+    /// Over parts nothing is added to turn an order around: the `Not` of
+    /// `PartLe(p, q)` is `p - q > 0`, and `PartLt(p, q)` is `q - p > 0`.
     fn assert(&mut self, cx: &mut Cx, read: &Read) -> Result<(), CoreError> {
         match (&read.prop, read.negated) {
             (Prop::Le(left, right), false) => {
@@ -344,6 +411,33 @@ impl<'a> Translation<'a> {
                 self.differ.push(minus(&left, &right));
                 self.differ_from.push(self.from);
             }
+            (Prop::PartLe(left, right), false) => {
+                let (left, right) = self.two_parts(cx, left, right)?;
+                self.fact(right.minus(&left).whole());
+            }
+            (Prop::PartLe(left, right), true) => {
+                let (left, right) = self.two_parts(cx, left, right)?;
+                self.strict_fact(left.minus(&right).whole())?;
+            }
+            (Prop::PartLt(left, right), false) => {
+                let (left, right) = self.two_parts(cx, left, right)?;
+                self.strict_fact(right.minus(&left).whole())?;
+            }
+            (Prop::PartLt(left, right), true) => {
+                let (left, right) = self.two_parts(cx, left, right)?;
+                self.fact(left.minus(&right).whole());
+            }
+            (Prop::PartEq(left, right), false) => {
+                let (left, right) = self.two_parts(cx, left, right)?;
+                let difference = left.minus(&right).whole();
+                self.fact(difference.clone());
+                self.fact(difference.negate());
+            }
+            (Prop::PartEq(left, right), true) => {
+                let (left, right) = self.two_parts(cx, left, right)?;
+                self.differ.push(left.minus(&right).whole());
+                self.differ_from.push(self.from);
+            }
         }
         Ok(())
     }
@@ -358,6 +452,25 @@ impl<'a> Translation<'a> {
         let left = self.term(cx, left)?;
         let right = self.term(cx, right)?;
         Ok((left, right))
+    }
+
+    /// Both sides of a proposition over parts, the left one read first.
+    fn two_parts(
+        &mut self,
+        cx: &mut Cx,
+        left: &Value,
+        right: &Value,
+    ) -> Result<(Mix, Mix), CoreError> {
+        let left = self.part_term(cx, left)?;
+        let right = self.part_term(cx, right)?;
+        Ok((left, right))
+    }
+
+    /// A strict fact of whatever is being read now: `term > 0`.
+    fn strict_fact(&mut self, term: Linear) -> Result<(), CoreError> {
+        self.strict.insert(count(self.facts.len())?);
+        self.fact(term);
+        Ok(())
     }
 
     /// A fact of whatever is being read now.
@@ -413,12 +526,30 @@ impl<'a> Translation<'a> {
                         jobs.push(Job::Half(value, args));
                         jobs.push(Job::Read(inner));
                     }
+                    Shape::Sized(call, elem, length) => {
+                        let size = self.builtins.size.ok_or(CoreError::Malformed)?;
+                        let of_one =
+                            apply_at(cx, global_value(cx, size)?, Args::from(vec![elem]), 0)?;
+                        jobs.push(Job::Sized(call));
+                        jobs.push(Job::Read(length));
+                        jobs.push(Job::Read(of_one));
+                    }
                     Shape::Atom(atom) => {
                         let args = vec![atom.clone()];
                         let (unknown, _) = self.name(cx, Kind::Atom, &args, atom)?;
                         done.push(Linear::unknown(unknown));
                     }
                 },
+                Job::Sized(call) => {
+                    let length = done.pop().ok_or(CoreError::Malformed)?;
+                    let of_one = done.pop().ok_or(CoreError::Malformed)?;
+                    let args = vec![call.clone()];
+                    let (unknown, fresh) = self.name(cx, Kind::Atom, &args, call)?;
+                    if fresh {
+                        self.sized(unknown, &length, &of_one);
+                    }
+                    done.push(Linear::unknown(unknown));
+                }
                 Job::Succ => {
                     let inner = done.pop().ok_or(CoreError::Malformed)?;
                     done.push(shifted(&inner, 1));
@@ -464,6 +595,73 @@ impl<'a> Translation<'a> {
             guard: shifted(&minus(right, left), -1),
             then: vec![named.clone(), named.negate()],
         });
+    }
+
+    /// What the size `s` of an `Array(T, n)` is known to be, with `e` the size
+    /// of `T`: above zero exactly when `n` and `e` are (`lang.md` 3.1). When
+    /// `s >= 1`, then `n >= 1` and `e >= 1`. When `n >= 1`, then `s >= e`:
+    /// an array of one cell or more is at least as large as one cell, so it
+    /// has a size when its cell has one. Each is a guard with what holds
+    /// under it, as the two cases of a `sub` are.
+    fn sized(&mut self, unknown: Unknown, length: &Linear, of_one: &Linear) {
+        let size = Linear::unknown(unknown);
+        self.guarded.push(Guarded {
+            guard: shifted(&size, -1),
+            then: vec![shifted(length, -1), shifted(of_one, -1)],
+        });
+        self.guarded.push(Guarded {
+            guard: shifted(length, -1),
+            then: vec![minus(&size, of_one)],
+        });
+    }
+
+    /// A term of type `Part` as a sum of unknowns with fractions as
+    /// coefficients (`lang.md` 3.1). The walk is a stack, as the walk over a
+    /// term of type `Nat` is.
+    fn part_term(&mut self, cx: &mut Cx, value: &Value) -> Result<Mix, CoreError> {
+        let mut jobs = vec![PartJob::Read(value.clone())];
+        let mut done: Vec<Mix> = Vec::new();
+        while let Some(job) = jobs.pop() {
+            if jobs.len() >= MAX_DEPTH as usize {
+                return Err(CoreError::TooDeep);
+            }
+            match job {
+                PartJob::Read(value) => match part_shape(cx, &self.builtins, &value)? {
+                    PartShape::Literal(part) => done.push(Mix::constant(part)),
+                    PartShape::Sum(left, right) => {
+                        jobs.push(PartJob::Sum);
+                        jobs.push(PartJob::Read(right));
+                        jobs.push(PartJob::Read(left));
+                    }
+                    PartShape::Scaled(by, inner) => {
+                        jobs.push(PartJob::Scale(by));
+                        jobs.push(PartJob::Read(inner));
+                    }
+                    PartShape::Product(call, left, right) => {
+                        // The two parts are compared and not read: the
+                        // problem says nothing of what the product is of.
+                        let args = vec![left, right];
+                        let (unknown, _) = self.name(cx, Kind::Product, &args, call)?;
+                        done.push(Mix::unknown(unknown));
+                    }
+                    PartShape::Atom(atom) => {
+                        let args = vec![atom.clone()];
+                        let (unknown, _) = self.name(cx, Kind::Part, &args, atom)?;
+                        done.push(Mix::unknown(unknown));
+                    }
+                },
+                PartJob::Sum => {
+                    let right = done.pop().ok_or(CoreError::Malformed)?;
+                    let left = done.pop().ok_or(CoreError::Malformed)?;
+                    done.push(left.add(&right));
+                }
+                PartJob::Scale(by) => {
+                    let inner = done.pop().ok_or(CoreError::Malformed)?;
+                    done.push(inner.scale(&by));
+                }
+            }
+        }
+        done.pop().ok_or(CoreError::Malformed)
     }
 
     /// What `half(t)` means: `2h <= t <= 2h + 1` (`lang.md` 3.1). Both hold
@@ -553,23 +751,31 @@ impl<'a> Translation<'a> {
         }
     }
 
-    /// `Lt(nat(x), pow2_64)` for every atom `nat(x)`, which `lang.md` 3.1
-    /// lists under "Built in" and `machine.lus` states as the axiom
-    /// `u64_bound`.
+    /// What `lang.md` 3.1 lists under "Built in", stated in the order of the
+    /// unknowns, in one pass.
     ///
-    /// `pow2_64` is `2^64`, so the fact is `nat(x) <= 2^64 - 1`, and that
-    /// bound is the largest machine word.
-    fn bound_every_nat(&mut self) -> Result<(), CoreError> {
-        let mut bounded: Vec<Unknown> = Vec::new();
+    /// For an atom `nat(x)` it is `Lt(nat(x), pow2_64)`, which `machine.lus`
+    /// states as the axiom `u64_bound`. `pow2_64` is `2^64`, so the fact is
+    /// `nat(x) <= 2^64 - 1`, and that bound is the largest machine word.
+    ///
+    /// For a `Part` atom and for a product of two parts it is the strict fact
+    /// `p > 0`: an unknown of the rational sort carries nothing, and a part is
+    /// above zero.
+    fn state_built_in(&mut self) -> Result<(), CoreError> {
+        let mut stated: Vec<(Unknown, Kind)> = Vec::new();
         for (at, named) in self.named.iter().enumerate() {
-            if named.kind == Kind::Atom && named.bounded {
-                let at = u32::try_from(at).map_err(|_| CoreError::TooDeep)?;
-                bounded.push(Unknown(at));
+            if named.kind.is_rational() || (named.kind == Kind::Atom && named.bounded) {
+                stated.push((Unknown(count(at)?), named.kind));
             }
         }
-        for unknown in bounded {
-            let largest = BigInt::from(u64::MAX);
-            self.given_fact(Linear::new(largest, vec![(unknown, BigInt::from(-1))]));
+        for (unknown, kind) in stated {
+            if kind.is_rational() {
+                self.strict.insert(count(self.facts.len())?);
+                self.given_fact(Linear::unknown(unknown));
+            } else {
+                let largest = BigInt::from(u64::MAX);
+                self.given_fact(Linear::new(largest, vec![(unknown, BigInt::from(-1))]));
+            }
         }
         Ok(())
     }
@@ -589,6 +795,162 @@ enum Job {
     Sub(Value, Vec<Value>),
     /// Take the argument of this `half` call and name its result.
     Half(Value, Vec<Value>),
+    /// Take the size of a cell and the length of the array this `size` call
+    /// is of, and name its result.
+    Sized(Value),
+}
+
+/// One step of the walk over a term of type `Part`.
+enum PartJob {
+    /// Read this value and leave what it stands for.
+    Read(Value),
+    /// Take two terms and add them.
+    Sum,
+    /// Take one term and multiply it by this number.
+    Scale(Rational),
+}
+
+/// What a term of type `Part` is, by the table of interpreted heads
+/// (`lang.md` 3.1).
+enum PartShape {
+    /// A literal, `1` or `m/n`.
+    Literal(Rational),
+    /// `part_sum(p, q)`.
+    Sum(Value, Value),
+    /// `part_half(p)`, or `part_of` with a literal on one side: the other
+    /// side times a number.
+    Scaled(Rational, Value),
+    /// `part_of(p, q)` of two parts that are not literals: the call, and its
+    /// two arguments.
+    Product(Value, Value, Value),
+    /// Anything else, which is one unknown.
+    Atom(Value),
+}
+
+/// Which row of the table a term of type `Part` falls in.
+///
+/// A literal is looked for with the term unfolded, since a name can hide
+/// one, as for a term of type `Nat`. A call is read as it was written. The
+/// functions of parts are declared and have no body, and evaluation computes
+/// them on literals (`lang.md` 2.10), so a call that still stands has a side
+/// that is no literal.
+fn part_shape(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<PartShape, CoreError> {
+    let folded = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
+    if let Some(part) = part_literal(cx, &folded, 0)? {
+        return Ok(PartShape::Literal(part));
+    }
+    if let Some((id, args)) = global_call(&folded) {
+        if builtins.part_sum == Some(id)
+            && let [left, right] = args.as_ref()
+        {
+            return Ok(PartShape::Sum(left.clone(), right.clone()));
+        }
+        if builtins.part_half == Some(id)
+            && let [only] = args.as_ref()
+        {
+            let half =
+                Rational::new(BigInt::from(1), BigInt::from(2)).ok_or(CoreError::Malformed)?;
+            return Ok(PartShape::Scaled(half, only.clone()));
+        }
+        if builtins.part_of == Some(id)
+            && let [left, right] = args.as_ref()
+        {
+            if let Some(by) = part_literal(cx, left, 0)? {
+                return Ok(PartShape::Scaled(by, right.clone()));
+            }
+            if let Some(by) = part_literal(cx, right, 0)? {
+                return Ok(PartShape::Scaled(by, left.clone()));
+            }
+            return Ok(PartShape::Product(
+                folded.clone(),
+                left.clone(),
+                right.clone(),
+            ));
+        }
+    }
+    // The atom is kept as it was written, so that a counterexample shows the
+    // name the source gave the part.
+    Ok(PartShape::Atom(folded))
+}
+
+/// A term of type `Part` as it is being read: a constant and a coefficient
+/// for each unknown, all fractions. No coefficient is zero.
+#[derive(Clone, Debug)]
+struct Mix {
+    constant: Rational,
+    terms: BTreeMap<Unknown, Rational>,
+}
+
+impl Mix {
+    /// A number.
+    fn constant(constant: Rational) -> Mix {
+        Mix {
+            constant,
+            terms: BTreeMap::new(),
+        }
+    }
+
+    /// One unknown.
+    fn unknown(unknown: Unknown) -> Mix {
+        Mix {
+            constant: Rational::zero(),
+            terms: BTreeMap::from([(unknown, Rational::one())]),
+        }
+    }
+
+    /// `self + other`.
+    fn add(&self, other: &Mix) -> Mix {
+        let mut terms = self.terms.clone();
+        for (unknown, coefficient) in &other.terms {
+            let sum = terms.entry(*unknown).or_insert_with(Rational::zero);
+            *sum = sum.add(coefficient);
+        }
+        terms.retain(|_, coefficient| !coefficient.is_zero());
+        Mix {
+            constant: self.constant.add(&other.constant),
+            terms,
+        }
+    }
+
+    /// `self * by`.
+    fn scale(&self, by: &Rational) -> Mix {
+        let mut terms: BTreeMap<Unknown, Rational> = self
+            .terms
+            .iter()
+            .map(|(unknown, coefficient)| (*unknown, coefficient.times(by)))
+            .collect();
+        terms.retain(|_, coefficient| !coefficient.is_zero());
+        Mix {
+            constant: self.constant.times(by),
+            terms,
+        }
+    }
+
+    /// `self - other`.
+    fn minus(&self, other: &Mix) -> Mix {
+        self.add(&other.scale(&Rational::one().negate()))
+    }
+
+    /// The term brought to whole coefficients: multiplied by the least
+    /// common multiple of the denominators of its coefficients and of its
+    /// constant, and by nothing else (`lang.md` 3.1). The factor is above
+    /// zero, so a fact keeps its direction and a difference stays one.
+    fn whole(&self) -> Linear {
+        let mut factor = self.constant.denominator().clone();
+        for coefficient in self.terms.values() {
+            let below = coefficient.denominator();
+            factor = &factor / gcd(&factor, below) * below;
+        }
+        let times =
+            |number: &Rational| number.numerator() * BigInt::from(&factor / number.denominator());
+        Linear::new(
+            times(&self.constant),
+            self.terms
+                .iter()
+                .map(|(unknown, coefficient)| (*unknown, times(coefficient)))
+                .collect(),
+        )
+    }
 }
 
 /// What a term of type `Nat` is, by the table of interpreted heads
@@ -604,6 +966,8 @@ enum Shape {
     Sub(Value, Value),
     /// `half(t)`.
     Half(Value),
+    /// `size(Array(T, n))`: the call, then `T` and `n`.
+    Sized(Value, Value, Value),
     /// Anything else, which is one unknown.
     Atom(Value),
 }
@@ -635,6 +999,19 @@ fn shape_of(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreEr
             && let [only] = args.as_ref()
         {
             return Ok(Shape::Half(only.clone()));
+        }
+        // The size of an array is an atom that two guarded facts speak of
+        // (`lang.md` 3.1). The size of any other type is an atom and no more:
+        // the layouts are not known here.
+        if builtins.size == Some(id)
+            && let [ty] = args.as_ref()
+            && let Some(array) = builtins.array
+            && let Value::Rigid(Head::Global(former), spine) = force_at(cx, ty.clone(), 0)?
+            && former == array
+            && let [Elim::App(parts)] = spine.as_slice()
+            && let [elem, length] = parts.as_ref()
+        {
+            return Ok(Shape::Sized(folded.clone(), elem.clone(), length.clone()));
         }
     }
     if let Some(shape) = number_shape(builtins, &force_at(cx, folded.clone(), 0)?) {
@@ -669,6 +1046,15 @@ fn number_shape(builtins: &Builtins, value: &Value) -> Option<Shape> {
 fn is_nat(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
     Ok(match force_at(cx, ty.clone(), 0)? {
         Value::TypeCon(id, args) => builtins.nat == Some(id) && args.is_empty(),
+        _ => false,
+    })
+}
+
+/// True when this type is `Part` of `memory.lus`, the type whose terms are
+/// read as rationals above zero (`lang.md` 3.1).
+pub fn is_part(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
+    Ok(match force_at(cx, ty.clone(), 0)? {
+        Value::Rigid(Head::Global(id), spine) => builtins.part == Some(id) && spine.is_empty(),
         _ => false,
     })
 }
@@ -727,6 +1113,11 @@ fn minus(left: &Linear, right: &Linear) -> Linear {
 /// `term + by`.
 fn shifted(term: &Linear, by: i64) -> Linear {
     term.add(&Linear::constant(BigInt::from(by)))
+}
+
+/// An index of the problem as a number.
+fn count(index: usize) -> Result<u32, CoreError> {
+    u32::try_from(index).map_err(|_| CoreError::TooDeep)
 }
 
 #[cfg(test)]
