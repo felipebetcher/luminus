@@ -61,6 +61,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::check::CheckInfo;
+use lus_core::check::action::binds_a_new_value;
 use lus_core::check::closed;
 use lus_core::check::erased::is_zero_function;
 use lus_core::check::typing::type_of_at;
@@ -77,9 +78,9 @@ use lus_core::term::{FixKind, PiClass, Range, Term};
 use lus_core::value::{Closure, Elim, Env, Head, UnfoldHead, Value};
 
 use super::erase::{
-    Callee, ERASED_MATCH, ERASED_READ, MatchKind, Presence, Scope, call_presences, core_error,
-    erased_scrutinee, let_presence, mark_of, match_kind, open_fields_in, presence,
-    runtime_position_check,
+    Callee, ERASED_MATCH, ERASED_READ, Held, MatchKind, Presence, Scope, call_presences,
+    core_error, definition_runs, erased_scrutinee, held, let_presence, mark_of, match_kind,
+    open_fields_in, presence, runtime_position_check,
 };
 use super::externs::{ExternArg, ExternCall, Externs, Plan, Row};
 use super::facts::{FactsOf, LeafFact, Sized, facts_of, total};
@@ -274,6 +275,9 @@ enum Fact {
         results: Vec<Ty>,
         presences: Vec<Presence>,
     },
+    /// A call of a tracked function through a function value: nothing
+    /// (`lang.md` 5).
+    Tracked,
     /// The address of a function, as a value.
     Address(FuncId),
     /// A lambda or a local function: the function its value is the address
@@ -297,8 +301,14 @@ enum Fact {
     /// A field of a record in memory: the struct and the field, or `None`
     /// when the record is one leaf and the field is at the address itself.
     FieldAddr(Option<(LayoutId, u32)>),
-    /// A binding: what it is at runtime.
-    Let(Presence),
+    /// A binding: what it is at runtime, the class it is held at, and
+    /// whether its value is a call that is no term, which gives its name no
+    /// definition (rule 6 of `lang.md` 1.3).
+    Let {
+        presence: Presence,
+        class: Class,
+        new: bool,
+    },
     /// How a `match` is lowered.
     Kind(MatchKind),
     /// A switch: each branch's constructor and the leaves it takes, the
@@ -1473,6 +1483,11 @@ impl<'a> Lowering<'a> {
         let fail = |error| core_error(origin, error);
         let depth = self.scope.depth();
         let call = matches!(self.cx.store().term(term), Some(Term::App(..)));
+        // A call that is no term never reduces: it runs where it stands,
+        // whatever it is closed over (rule 6 of `lang.md` 1.3).
+        if call && binds_a_new_value(self.cx, self.scope.locals(), term, 0).map_err(fail)? {
+            return Ok(None);
+        }
         if !call {
             let value = self.value_here(term, origin)?;
             let value = force_at_with(self.cx, value, 0, Unfolding::No).map_err(fail)?;
@@ -1630,6 +1645,8 @@ impl<'a> Lowering<'a> {
         match w.env.get(level.0 as usize) {
             Some(Some(leaves)) => Ok(leaves.clone()),
             _ if presence == Some(Presence::Empty) => Ok(Vec::new()),
+            // A token is nothing, wherever it is named (`lang.md` 5).
+            _ if self.scope.tracked(level) => Ok(Vec::new()),
             _ => Err(internal(origin, "a variable whose leaves are not known")),
         }
     }
@@ -1658,7 +1675,7 @@ impl<'a> Lowering<'a> {
             && class_of(self.cx, Locals::closed(), &ty)
                 .map_err(|error| core_error(origin, error))?
                 == Class4::Zero;
-        if nothing || (decl.kind == GlobalKind::Def && self.erased(global)) {
+        if nothing || (decl.kind == GlobalKind::Def && !self.runs(global)) {
             return self.finish_value(w, tail, Vec::new(), origin);
         }
         let body = decl
@@ -1822,7 +1839,8 @@ impl<'a> Lowering<'a> {
     }
 
     /// A call of a global: an instance of a definition, an extern, or a
-    /// `0 function` or an erased definition, which produce nothing.
+    /// `0 function`, an erased definition or a tracked function, which
+    /// produce nothing.
     fn call_global(
         &mut self,
         w: &mut Walk<'_>,
@@ -1857,11 +1875,16 @@ impl<'a> Lowering<'a> {
             _ => None,
         };
         match (kind, head) {
+            // Nothing of the program goes into a tracked function, so no
+            // argument of the call is lowered either (`lang.md` 2.5).
+            (GlobalKind::Extern, _) if no_code && self.tracked_function(global, origin)? => {
+                self.finish_value(w, tail, Vec::new(), origin)
+            }
             (GlobalKind::Extern, _) if no_code => {
                 self.call_nothing(w, global, args, origin, tail, rec)
             }
             (GlobalKind::Extern, _) => self.call_extern(w, global, args, origin, tail, rec),
-            (GlobalKind::Def, _) if self.erased(global) => {
+            (GlobalKind::Def, _) if !self.runs(global) => {
                 self.finish_value(w, tail, Vec::new(), origin)
             }
             (GlobalKind::Def, Some(head)) if !lambda => {
@@ -2174,11 +2197,18 @@ impl<'a> Lowering<'a> {
         rec: u32,
     ) -> Result<Vec<ValueId>, LowerError> {
         let origin = self.origin(term);
-        let (params, results, presences) = if w.planning() {
+        let plan = if w.planning() {
             let ty = self.type_here(head, origin)?;
-            let Value::Pi(pi, _) = ty else {
+            let Value::Pi(pi, class) = ty else {
                 return Err(internal(origin, "a call of a value that is no function"));
             };
+            // A call of a tracked function is nothing, and neither its
+            // callee nor its arguments are in the program (`lang.md` 2.5
+            // and 5).
+            if class == PiClass::Tracked {
+                w.tape.push(Fact::Tracked);
+                return self.finish_value(w, tail, Vec::new(), origin);
+            }
             let depth = self.scope.depth();
             let locals = self.scope.locals();
             let presences =
@@ -2220,9 +2250,11 @@ impl<'a> Lowering<'a> {
                     results,
                     presences,
                 } => (params, results, presences),
+                Fact::Tracked => return self.finish_value(w, tail, Vec::new(), origin),
                 _ => return Err(disagree(origin)),
             }
         };
+        let (params, results, presences) = plan;
         let callee = self.lower(w, head, Tail::No, rec)?;
         if !w.live {
             return Ok(Vec::new());
@@ -2555,6 +2587,14 @@ impl<'a> Lowering<'a> {
                 }
             }
             None => {
+                // A record that is not in the program has no leaf, so
+                // neither has a field of it, whatever its type (`lang.md`
+                // 2.4).
+                let holder = held(self.cx, self.levels, &mut self.scope, base)
+                    .map_err(|error| core_error(origin, error))?;
+                if holder != Held::Program {
+                    return Ok(Fact::Select { start: 0, len: 0 });
+                }
                 let fields = self.record_fields(&ty, origin)?;
                 let above = fields
                     .last()
@@ -2650,7 +2690,10 @@ impl<'a> Lowering<'a> {
     }
 
     /// A binding: its value lowered when it is named at runtime, then the
-    /// body with the name bound to its leaves.
+    /// body with the name bound to its leaves. The value is lowered once,
+    /// here, so a call that is no term is emitted where its statement
+    /// stands and every later mention of the name reads its result (rule 6
+    /// of `lang.md` 1.3).
     fn lower_let(
         &mut self,
         w: &mut Walk<'_>,
@@ -2665,14 +2708,24 @@ impl<'a> Lowering<'a> {
             .let_data(id)
             .ok_or_else(|| internal(origin, "a binding the store does not hold"))?;
         let ty = self.value_here(data.ty, origin)?;
-        let presence = if w.planning() {
-            let (_, presence) =
+        let (presence, class, new) = if w.planning() {
+            let (class, presence) =
                 let_presence(self.cx, self.levels, self.info, &self.scope, id, &ty)?;
-            w.tape.push(Fact::Let(presence));
-            presence
+            let new = binds_a_new_value(self.cx, self.scope.locals(), data.value, 0)
+                .map_err(|error| core_error(origin, error))?;
+            w.tape.push(Fact::Let {
+                presence,
+                class,
+                new,
+            });
+            (presence, class, new)
         } else {
             match w.take(origin)? {
-                Fact::Let(presence) => presence,
+                Fact::Let {
+                    presence,
+                    class,
+                    new,
+                } => (presence, class, new),
                 _ => return Err(disagree(origin)),
             }
         };
@@ -2701,8 +2754,19 @@ impl<'a> Lowering<'a> {
             return Ok(Vec::new());
         }
         let len = self.scope.len();
-        let value = self.value_here(data.value, origin)?;
-        let level = self.scope.define(ty, value, presence);
+        let level = if new {
+            // What such a call gives is a new value that only its type
+            // speaks of: the name has no definition, so nothing unfolds it
+            // into a second call.
+            self.scope.bind(ty, mark_of(class), presence)
+        } else {
+            let value = self.value_here(data.value, origin)?;
+            let level = self.scope.define(ty, value, presence);
+            if class == Class::Tracked {
+                self.scope.track(level);
+            }
+            level
+        };
         self.origins.insert(level.0, origin);
         self.binder_names.insert(level.0, data.name);
         match slot {
@@ -3684,9 +3748,17 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    /// True when the checker found the definition erased (`lang.md` 1.2).
-    fn erased(&self, global: GlobalId) -> bool {
-        self.info.erased.get(global.index() as usize) == Some(&lus_core::check::Kind::Erased)
+    /// True when the checker found that the definition runs: an erased one
+    /// and a tracked one have no code (`lang.md` 1.2).
+    fn runs(&self, global: GlobalId) -> bool {
+        definition_runs(self.info, global)
+    }
+
+    /// True when the type of a global is written `tracked function`
+    /// (`lang.md` 2.5).
+    fn tracked_function(&self, global: GlobalId, origin: Origin) -> Result<bool, LowerError> {
+        let (_, ty) = self.global_pi(global, origin)?;
+        Ok(matches!(ty, Value::Pi(_, PiClass::Tracked)))
     }
 
     fn origin(&self, term: TermId) -> Origin {
