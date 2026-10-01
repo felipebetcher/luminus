@@ -25,3 +25,5 @@ theories/frozen.v
 theories/builtin.v
 theories/example.v
 theories/assumptions.v
+theories/invariants/tokens.v
+theories/threads/mutex.v

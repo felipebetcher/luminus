@@ -151,6 +151,9 @@ Section weak.
     by iApply (monPred_mono with "HΦ").
   Qed.
 
+  Lemma vlwp_value_into tid E Φ e v : IntoVal e v → Φ v ⊢ vlwp tid E e Φ.
+  Proof. intros <-. apply vlwp_value. Qed.
+
   Lemma vlwp_strong_mono tid E e Φ Ψ :
     vlwp tid E e Φ -∗ (∀ v, Φ v ={E}=∗ Ψ v) -∗ vlwp tid E e Ψ.
   Proof.
@@ -348,6 +351,7 @@ Section weak.
 End weak.
 
 Global Typeclasses Opaque vlwp.
+Global Arguments vlwp {_ _ _ _ _} _ _ _%_E _.
 
 (** * Tactics *)
 
