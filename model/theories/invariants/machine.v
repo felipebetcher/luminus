@@ -15,7 +15,7 @@ From iris.proofmode Require Import proofmode.
 From iris.base_logic.lib Require Export gen_heap.
 From iris.program_logic Require Export language ectx_language ectxi_language.
 From iris.program_logic Require Import ectx_lifting lifting.
-From luminus.invariants Require Export logic.
+From luminus.invariants Require Export plain.
 From iris.prelude Require Import options.
 
 Module cell_lang.
@@ -225,7 +225,7 @@ End rules.
 (** * The same machine with invariants by level *)
 
 Section lev_rules.
-  Context `{!cellGS Σ, !levGS Σ code, !Universe Σ code}.
+  Context `{!cellGS Σ, !levGS Σ code, !Universe (iPropI Σ) code}.
   Implicit Types (l n : nat) (E : coPset) (e : expr) (Φ : nat → iProp Σ).
 
   Lemma lwp_load E l dq n Φ :
