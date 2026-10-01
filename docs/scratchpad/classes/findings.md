@@ -47,20 +47,96 @@ bytes written. Found by it, and decided in "Where it stands" of the README:
 - **`rationale.md`** has no entry for `AtomicUpdate`, for "mentions" and for
   the frame mark: no reason was given. It cites `compiler.md` in 8.
 
+Found by the writer of the library of concurrency and bytes, and decided
+in "Where it stands" of the README:
+
+- **2.1, a mark before `match`.** `0 match` does not parse, and 4.8 and 4.10
+  write it twelve times. `match` joins the tokens after which `0` and `1`
+  are marks.
+- **Rule 2 of 1.3, a `match` that is a type.** Where a sort is expected,
+  `-> tracked Type { match .. }`, each branch is checked against the sort.
+  A `match` that does not reduce has the class its branches share, and
+  counts as `1` where they differ. `TurnOf` of 4.10 is refused today
+  (LUS2019).
+- **1.2, a mark on a type of a class not known** is read at each instance.
+  Where the type there is of class `0`, the binder holds a fact and nothing
+  is counted. A hole of type `Unit` is built, so a call leaves out a binder
+  whose type reduces to `Unit`, and its result is dropped. 4.10 says "takes
+  nothing and gives nothing" with no rule behind it.
+- **2.5, what a lambda captures.** A lambda captures no variable whose type
+  is of class `0` and not objective: an `In`, an `Acquires`, a `Releases`.
+  It takes it as a binder. Without the rule a function value carries an
+  `In(v)` to another thread, and `step` of `at_step` uses one under a view
+  its thread has not seen. 3.8 says a function type is objective, and this
+  is what makes it so.
+- **2.5, a lambda where an erased value is expected**, an argument for a
+  binder held at `0` or a type, only mentions the variables of the
+  enclosing scope, of any class. LUS4004 is for a lambda that runs. Today
+  the text says it of a lambda for a tracked function type only, so `P =
+  function (name) { Inside(block, ..) }` in a function that runs is refused
+  by the letter.
+- **2.3, a default on an implicit binder** is what the call gets where
+  nothing fixes the binder. `fence` declares `P` and `Q` with the default
+  `Unit`: under `.Acquire` no type of the call mentions `Q`.
+- **2.3, a some-type.** "Only erased value parameters are left out" does
+  not say that every value parameter of a former is erased there. `Arc(T =
+  T)` with `value: T` and `T: * Type` is a some-type.
+- **2.2, a declaration whose result is `Empty`.** It is always false only
+  with no binder. With binders it says that they never hold together, as
+  `Not` does, and it is how two tokens that exclude each other are stated.
+- **4.8, `RootMask`.** "A `Mask` of any bound comes from the `RootMask` and
+  goes back into it" is not sound: take at `L + 1`, open a `.Local`
+  invariant of level `L`, give the `Mask` back at `L`, take again, open
+  again. `take_mask` gives `Above(thread, bound)` with the `Mask`, and
+  `give_mask` takes both. `Above` is never stored (LUS4025) and is not
+  objective.
+- **4.8, the moves that are not printed**: `take_mask`, `give_mask`,
+  `open_permanent` (`open` with a `Permanent` in place of the `Stake`),
+  `split_stake`, `join_stake`. `Stake(name, part = _)` is `Stake(name, _)`:
+  `part` is positional.
+- **4.8, between `open` and `close`** a statement on an erased or a tracked
+  value may stand, `.Refl = eq;` among them: what is refused is what runs.
+- **4.10, the instructions.** Each takes `bound` and `mask: Mask(thread,
+  bound)` and gives the mask back, `fence` and `released_view` too. The
+  `match` of `fence`, `load` and `store` is on `Reads(order)` or
+  `Writes(order)`. `compare_exchange` at `.No` gives `wrote: Wrote(id, r,
+  found)`.
+- **4.10, a content chosen by the state** is a `tracked type` with a fact
+  for each constructor, and not a `match` on a call: in a branch of `match
+  f(x)` the types in scope keep `f(x)` (section 2.6). Under a rule that is
+  a variable, what `TurnOf` is comes from a fact, `Eq(rule(value), .Open)`.
+- **4.10, the table of rules, and section 6 on `arc.lus`.** The count of
+  `arc.lus` is `.Final` at 0 and `.Open` elsewhere, so the last `drop`
+  learns from `wrote_last` that the state is 0. `clone` is a compare and
+  exchange at `.Relaxed` in a loop with a checked add, and gives `.None`
+  where the count is full: nothing proves `fits` of a `fetch_add`.
+- **4.2**: `close_checker_heap -> const Unit`, with `Unit` of class `0`,
+  is `const` on a term of class `0` (LUS2018). The `const` goes on `heap`.
+- **Bytes.** `from_bytes(bytes, valid)` is called `from_bytes(valid)`:
+  `bytes` is implicit. `as_value` has a second move for bytes that are all
+  `.Uninit`, `as_uninit`. `Unaligned` is `(T: * Type) -> * Type`. `u8` is of
+  `machine.lus`. The names of `bytes.lus` that 2.10 and 3.5 use and section
+  6 does not list: `value_number`, `bytes_len`, `content_bytes`,
+  `from_to_bytes`, `value_at_bytes_of`, `bytes_of_value_at`, `aligned_at`,
+  `numbers`, `unaligned_size`, `unaligned_at`.
+- **Section 6** does not list the new names of `invariant.lus`,
+  `atomic.lus` (`Did`, `Carries`, `Acquired`, `Exchanged`, `TurnOf`) and
+  `mutex.lus` (`rule`, `Guarded`, `Inside`, `Guard`, `was_free`,
+  `was_taken`).
+
 ## `docs/scratchpad/classes/lib/`, taken by the next agent that writes it
 
-- **`vec.lus`, `lend`** ends in `(element = cell)`; the parser now reads
-  `(element)`. **`memory.lus`, the comment of `Shell`** says "holds what it
-  was cut with"; it is "what the content of the shell has".
-- **The listings of `mutex.lus` and `arc.lus` in `model/README.md`** are
-  refused by the rules of the language in many places: a `match` between
-  `open` and `close`; `fill` capturing tokens; `arc` making its invariant
-  at level 0, leaving its `Shell`, cutting below part 1 a content that
-  holds an `Own`, leaving an `Own` after the last `drop`, with no bound on
-  the count; tuple patterns with bare names on erased fields; names bound
-  twice; fields that do not exist; `()` as a value; operators in erased
-  arguments. The files are written from `lang.md` 4.8 and 4.10, with the
-  listings as the sketch.
+- **`bytes.lus`**: `Aligned` and `aligned_at` go to `memory.lus`, where
+  `placed` is declared with them. **`atomic.lus`**: `P` and `Q` of `fence`
+  take the default `Unit`. **`invariant.lus`**: nothing says that a
+  `.Local(thread)` invariant takes the `Mask` of that thread.
+- **Every body of `mutex.lus` and `arc.lus`** is one reading of the rules: no
+  checker has accepted it. No example uses the files of concurrency.
+- **`ghost.lus`** has `Name` only. The count of handles of `arc.lus` is ten
+  private externs (`Count`, `Handle`, `count_new`, `count_clone`,
+  `count_drop`, `count_last`, `count_some`, `count_end`, `handle_at`,
+  `handle_of`); they become definitions over `Own` when `Own` has a
+  statement.
 
 ## `compiler/`, taken by the next agent of the core lane
 
@@ -209,6 +285,30 @@ bytes written. Found by it, and decided in "Where it stands" of the README:
   names the frame mark, a some-type against a tuple written with erased
   fields, the cell type of a dependent field, products of literals.
 
+## `model/`, taken by the next agent that writes it
+
+The library states these, and the model proves another statement or none:
+
+- **`invariant.lus`**: `create` with `Kept` and the `.Sequential` branch of
+  `objective`; `take_mask`, `give_mask` and `Above` (the model has the wand
+  `root_mask_mask`); `open_permanent` (the case `DfracDiscarded` of
+  `open`); `split_stake`, `join_stake`.
+- **`atomic.lus`**: every instruction, `fence` and `released_view` with the
+  `Mask` of the thread; `compare_exchange` giving `found` and `Dec(Eq(found,
+  expected))`, with `Wrote(id, r, found)` at `.No`; `fetch_add` with `fits`
+  and a `u64`; `fetch_sub` as one instruction, with `Le(nat(by),
+  nat(value))`.
+- **`at_step`** under the rule that a lambda captures nothing that is not
+  objective: `step` is an entailment under facts that hold at every view.
+- **`arc.lus`**: the ten externs of the count of handles, over `count_auth`
+  and `count_frag`. The proof of `arc.lus` is not that of `arc.v`: the
+  count is `.Final` at 0, and `clone` is a compare and exchange.
+- **`mutex.lus`**: `Guard` carries `In(view(w))`; `make` takes `Lt(depth(P),
+  level)`.
+- **`bytes.lus`**: every extern. The model has no bytes yet.
+- **`model/README.md`** lists a `mutex.lus` and an `arc.lus` that the rules
+  of the language refuse. The files of `lib/std` are the statement now.
+
 ## `docs/lang.md`, waiting
 
 - **4.9, 4.10.** `Own`'s four moves, `Law`, `prophecy.new`, `AtomicUpdate`,
@@ -217,3 +317,9 @@ bytes written. Found by it, and decided in "Where it stands" of the README:
   `lang.md` follows.
 - **4.8, D67.** How `open` says that a `.Local(thread)` invariant takes the
   `Mask` of that thread is a rule with no type yet.
+- **Bytes of an address.** No function names byte `k` of the number of an
+  address, so `value` of a `piece` and `freeze_bytes` of a piece have no
+  equation. It waits for bytes in the model.
+- **3.8.** A library has no way to state that a token it declares is
+  objective, but two moves, as `handle_at` and `handle_of` of `arc.lus`. It
+  goes when the token is a definition over `Own`.

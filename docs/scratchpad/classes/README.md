@@ -181,6 +181,38 @@ Measured on the tree of this file, in the old language.
     `Dec(Eq(found, expected))`; `fetch_add` owes that the sum fits. The
     model proves the statements before these changes: it has to state a
     thread by one name and prove them again.
+  - The library of concurrency and bytes is written by hand from 4.2, 4.8
+    and 4.10: `ghost.lus`, `invariant.lus`, `atomic.lus`, `threads.lus`,
+    `mutex.lus`, `arc.lus`, `bytes.lus`. Every file parses and every import
+    resolves; no checker has read a body yet. `lus check` on `lib/` reports
+    34 errors with them, 18 before. Writing it found what the text lacks,
+    decided so, each a finding for the next writer of `lang.md`:
+    - `match` joins the tokens after which `0` and `1` are marks. A `match`
+      where a sort is expected is checked branch by branch, and a `match`
+      that does not reduce has the class its branches share.
+    - A mark on a type of a class not known is read at each instance: where
+      the type is of class `0` there, nothing is counted. A hole of type
+      `Unit` is built.
+    - A lambda captures no variable whose type is of class `0` and not
+      objective (an `In`, an `Acquires`, a `Releases`). So a function value
+      is objective, and `step` of `at_step` is closed. The other way,
+      naming the thread in `In` and asking the `Mask` at `at_intro` and
+      `at_elim`, makes every fact objective and puts a mask in every
+      tracked helper; it was not taken.
+    - A lambda where an erased value is expected only mentions what it
+      names, of any class.
+    - An implicit binder may have a default.
+    - A declared function to `Empty` says that its binders never hold
+      together. Only a declared value of type `Empty` is always false.
+    - A `Mask` taken from the `RootMask` comes with `Above(thread, bound)`,
+      and goes back with it: with no record of the bound, an invariant is
+      opened twice.
+    - `clone` of `arc.lus` is a compare and exchange in a loop with a
+      checked add, and can fail: nothing bounds the count, so `fits` of a
+      `fetch_add` has no proof. The language has both instructions; the
+      library proves what it states. The count is `.Final` at 0.
+    - A content chosen by a state is a `tracked type` with a fact for each
+      constructor, not a `match` on a call.
 
 ## Decided, not written yet
 
