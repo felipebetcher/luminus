@@ -1,26 +1,32 @@
 (** [spawn] and [join] of [std/threads.lus].
 
-    The library assumes them. Here they are two programs over [Fork], an
-    atomic flag and an invariant of the kind [.Atomic], and their two
-    signatures are two lemmas.
+    The library assumes them. Here they are two programs over [Fork] and an
+    atomic cell that the two threads share, and their two signatures are
+    two lemmas.
 
     [spawn] makes a block of two cells, a flag and a place for the result,
     and forks a thread that runs the function on the state, stores the
-    result, and then stores 1 in the flag at [.Release]. That write
-    publishes what the function gave: the access to the result and the
-    tokens that come with it. [join] loads the flag at [.Acquire] until it
-    reads 1. It has then seen what that write published, takes it out of
-    the invariant, and loads the result.
+    result, and then stores 1 in the flag at [.Release]. [join] loads the
+    flag at [.Acquire] until it reads 1, loads the result, and frees the
+    block.
+
+    The flag is a cell of [atomics/shared.v]. Its rule: 0 is [Held], by
+    the new thread, which holds the [Turn]; 1 is [Final]. So the load that
+    reads 1 has read the last write, and takes what that write published:
+    the access to the result, what the function gave, and the half of the
+    stake and of the [Seen] that the new thread held. With the two halves
+    [join] cancels the invariant, the flag is a cell that is not atomic
+    again, and the block is freed.
 
     The handle, [Thread(R)], holds a token that is held once. [join] puts
-    it in the invariant in the place of what it takes. So the handle is
-    used once, and what was published is taken once. *)
+    it in the invariant in the place of what it takes. So a handle is
+    joined once ([thread_once]). *)
 
 From iris.algebra Require Import auth.
 From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
 From iris.base_logic.lib Require Import ghost_var.
-From luminus.threads Require Export soundness.
+From luminus.atomics Require Export shared.
 From gpfsl.logic Require Import lifting proofmode new_delete.
 From luminus Require Import builtin.
 From luminus.invariants Require Import world.
@@ -36,76 +42,83 @@ Definition spawn : val :=
 
 Definition join : val :=
   rec: "join" ["h"] :=
-    if: !ᵃᶜ"h" then !("h" +ₗ #1) else "join" ["h"].
+    if: !ᵃᶜ"h" then
+      let: "r" := !("h" +ₗ #1) in
+      delete [ #2; "h"];;
+      "r"
+    else "join" ["h"].
 
 (** A result is one word, of any kind. *)
 Lemma any_inj : Inj (=) (=) (λ v : val, v).
 Proof. by intros ??. Qed.
 Definition CAny : tcode := CWord val (λ v, v) any_inj.
 
+(** The rule of the flag. *)
+Definition join_rule (z : Z) : phase :=
+  match z with 0%Z => Held | _ => Final end.
+
 Section spawn.
   Context `{!memG Σ, !atomicG Σ, !cellG Σ, !levGS Σ code}.
   Local Abbreviation vProp := (vProp Σ).
-  Implicit Types (h : loc) (γ γj : gname) (Q : val → code) (n : name).
-  Implicit Types (ζ : absHist) (tid : thread_id) (l : nat) (Φ : val → vProp).
+  Implicit Types (h : loc) (γ : cell_name) (γj : gname) (Q : val → code).
+  Implicit Types (n : name) (tid : thread_id) (l : nat) (Φ : val → vProp).
   Implicit Types (P : vProp) (run s w : val).
 
   Definition any : type Σ := word val (λ v, v) (Inj0:=any_inj).
 
+  Global Instance once_objective γj : Objective (once γj : vProp).
+  Proof. rewrite /once. apply _. Qed.
+
   (** ** What the invariant holds *)
 
-  (** What a write of 1 published: the access to the result, and what the
+  (** What the write of 1 published: the access to the result, and what the
       family [Q] says comes with the result. *)
   Definition result h Q : code :=
     PExist (λ w : val, PSep (PAtom (TAccess CAny (h >> 1) (Some w) 1)) (Q w)).
 
-  (** What one write of the flag keeps. A write of 1 keeps what it
-      published, or the token of the handle that took it. *)
-  Definition jslot h γj Q (e : time * (val * view)) : code :=
-    POr (PPure (e.2.1 = #0))
-        (PSep (PPure (e.2.1 = #1))
-              (POr (POnce γj) (PMod (At e.2.2) (result h Q)))).
+  (** What the new thread gives up with its last write: its half of the
+      stake, its half of the [Seen], and the result. *)
+  Definition given h γ Q n : code :=
+    PSep (PStake n (DfracOwn (1/2)))
+      (PSep (PAtom (TShare h γ (1/2))) (result h Q)).
 
-  Definition join_inside h γ γj Q : code :=
-    PExist (λ ζ : absHist, PExist (λ Vb : view,
-      PSep (PMod (At Vb) (PAtom (TAtomic h γ ζ ConcurrentWriter)))
-           (PAll (jslot h γj Q <$> map_to_list ζ)))).
+  (** What each value of the flag guards. The flag holds 1 once the thread
+      has ended, and then what the thread gave, or the token of the handle
+      that took it. It holds no other value. *)
+  Definition join_res h γ γj Q n (z : Z) : code :=
+    match z with
+    | 0%Z => PPure True
+    | 1%Z => POr (POnce γj) (given h γ Q n)
+    | _ => PPure False
+    end.
 
-  Definition published h γj Q (vV : val * view) : vProp :=
-    ⌜vV.1 = #0⌝ ∨
-    ⌜vV.1 = #1⌝ ∗ (once γj ∨
-      @{vV.2} ∃ w, access any (h >> 1) (Init w) 1 ∗ interp mask (Q w)).
+  Definition join_inside h γ γj Q n : code :=
+    shared_inside h γ join_rule (join_res h γ γj Q n).
 
-  Lemma join_inside_interp h γ γj Q :
-    interp mask (join_inside h γ γj Q) ⊣⊢
-    ∃ ζ Vb, @{Vb} h at↦{γ} ζ ∗ [∗ map] vV ∈ ζ, published h γj Q vV.
+  Lemma join_res_below h γ γj Q n l z :
+    (∀ w, below (Q w) l) → below (join_res h γ γj Q n z) l.
   Proof.
-    rewrite /join_inside. cbn -[PAll]. f_equiv=> ζ. f_equiv=> Vb. f_equiv.
-    rewrite (all_interp token_interp stamp_interp) big_sepL_fmap.
-    rewrite big_opM_map_to_list. apply big_sepL_proper=> k [t [v V]] _. done.
-  Qed.
-
-  Global Instance join_inside_objective h γ γj Q :
-    Objective (interp mask (join_inside h γ γj Q)).
-  Proof.
-    apply objective_sound. intros ζ Vb. split; [done|].
-    apply all_objective, Forall_fmap, Forall_true=> e. done.
-  Qed.
-
-  Lemma join_inside_below h γ γj Q l :
-    (∀ w, below (Q w) l) → below (join_inside h γ γj Q) l.
-  Proof.
-    intros HQ ζ Vb. split; [done|].
-    apply all_below, Forall_fmap, Forall_true=> e.
-    split; [done|]. split; [done|]. split; [done|]. intros w. split; [done|].
-    apply HQ.
+    intros HQ. destruct z as [|[| |]|]; try done.
+    split; [done|]. split; [done|]. split; [done|]. intros w.
+    split; [done|]. apply HQ.
   Qed.
 
   (** [Thread(R)]: the handle of a thread that gives a result with [Q]. It
-      is no fact: it holds a token that is held once. *)
+      is no fact: it holds a token that is held once, a half of the stake
+      and of the [Seen] of the flag, and the right to free the block. *)
   Definition thread h Q : vProp :=
-    ∃ n γ γj, ⌜fam n = Shared⌝ ∗ invariant n (join_inside h γ γj Q) ∗
-      stake n DfracDiscarded ∗ (∃ ζ, h sn⊒{γ} ζ) ∗ once γj.
+    ∃ n γ γj, ⌜fam n = Shared⌝ ∗ invariant n (join_inside h γ γj Q n) ∗
+      stake n (DfracOwn (1/2)) ∗ aseen h γ (1/2) ∗ once γj ∗ block h 2 1.
+
+  (** A handle is used once: two handles of one thread are not held. *)
+  Lemma thread_once h Q : thread h Q -∗ thread h Q -∗ False.
+  Proof.
+    iIntros "(%n1 & %γ1 & %γj1 & _ & _ & _ & _ & _ & H1)
+             (%n2 & %γ2 & %γj2 & _ & _ & _ & _ & _ & H2)".
+    iCombine "H1 H2" as "H".
+    iDestruct (block_bounded with "H") as %Hq; [lia|].
+    by apply Qp.not_add_le_l in Hq.
+  Qed.
 
   (** ** [spawn] *)
 
@@ -125,7 +138,7 @@ Section spawn.
     iIntros (HQ) "HP Hrun HΦ". vlwp_rec.
     vlwp_bind (new _). iApply vlwp_base; [done|].
     wp_apply (local_begin (record [int; any]) with "[//]"); [done|].
-    iIntros (h) "[Hh _]".
+    iIntros (h) "[Hh Hb]".
     rewrite (record_uninit_cut_mend [int; any] [0; 1]%nat); [|done].
     iDestruct "Hh" as "(_ & Hf & Hr & _)". rewrite shift_lblock_0. vlwp_let.
     vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
@@ -134,15 +147,18 @@ Section spawn.
     (* The flag becomes an atomic cell, and the invariant is made. *)
     iApply (vlwp_tracked _ _ _ _ (S l)); [done|]. iIntros "Hm".
     iMod (once_new (PROP:=vPropI Σ)) as (γj) "Hj".
-    iDestruct (access_int_own with "Hf") as "Hf".
-    iMod (AtomicPtsTo_CON_from_na with "Hf") as (γ t V) "(#HV & #Hsn & Hat)".
-    iDestruct (view_at_intro with "Hat") as (Vb) "[_ Hat]".
-    iMod (create_shared (join_inside h γ γj Q) l (S l) with "[Hat] Hm")
-      as (n) "([%Hn _] & #Hi & Hs & $)"; [by apply join_inside_below|lia| |].
-    { iApply join_inside_interp. iExists {[t := (#0, V)]}, Vb. iFrame "Hat".
-      rewrite big_sepM_singleton. by iLeft. }
-    iMod (make_permanent with "Hs") as "#Hs". iModIntro.
-    vlwp_bind (Fork _). iApply (vlwp_fork with "[HP Hrun Hr]"); [done| |].
+    iMod (shared_create h join_rule (λ n γ, join_res h γ γj Q n) True%I
+            (λ n _, stake n (DfracOwn 1)) 0%Z l (S l) with "Hf [//] Hm")
+      as (n γ) "([%Hn _] & #Hi & Hs & Hsh & [%t Ht] & $)".
+    { intros. by apply join_res_below. }
+    { lia. }
+    { iIntros (n γ) "[_ $]". done. }
+    rewrite -{2}(Qp.div_2 1). iDestruct (stake_split with "Hs") as "[Hs1 Hs2]".
+    iDestruct (aseen_cut _ _ (1/2) (1/2) with "[Hsh]") as "[Hsh1 Hsh2]".
+    { by rewrite Qp.div_2. }
+    iModIntro.
+    vlwp_bind (Fork _).
+    iApply (vlwp_fork with "[HP Hrun Hr Hs2 Hsh2 Ht]"); [done| |].
     { iIntros "!>" (tid' k) "Hroot". vlwp_op.
       vlwp_bind (App (of_val run) _).
       iApply (vlwp_wand with "[HP Hrun Hroot]");
@@ -151,76 +167,67 @@ Section spawn.
       vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
       wp_apply (store_one any _ _ _ _ w w with "[$Hr]"); [done..|].
       iIntros "Hr". vlwp_seq.
-      (* The write of 1 publishes the result at the view of the thread. *)
-      iAssert (∃ w, access any (h >> 1) (Init w) 1 ∗ interp mask (Q w))%I
-        with "[Hr HQ]" as "HR"; [by iExists w; iFrame|].
-      iDestruct (view_at_intro with "HR") as (V1) "[#HV1 HR]".
-      iApply (vlwp_atomic _ _ _ _ (S (level n))); [done|done|]. iIntros "Hm".
-      iDestruct (open_shared with "Hi Hs Hm") as "(Hc & Ho & _ & Hm)";
-        [done|lia|].
-      iDestruct (join_inside_interp with "Hc") as (ζ Vb') "[Hat Hslots]".
-      iModIntro.
-      iApply (AtomicSeen_concurrent_write h γ {[t := (#0, V)]} ζ AcqRel tid' ∅
-                V1 Vb' #1 ⊤ with "[$Hsn $Hat $HV1]"); [done..|].
-      iIntros "!>" (t' V' V'') "(%F & _ & _ & Hat)".
-      destruct F as (_ & Ht' & HV' & _ & _ & HV''). simpl in HV''. subst V''.
-      iDestruct (close_shared _ (join_inside h γ γj Q)
-                   with "[Hat Hslots HR] Ho Hm") as "Hm"; [done| |].
-      { iApply join_inside_interp. iExists _, _. iFrame "Hat".
-        iApply big_sepM_insert; [done|]. iFrame "Hslots".
-        iRight. iSplit; [done|]. iRight.
-        by iApply (view_at_mono_2 with "HR"). }
-      iModIntro. by iFrame "Hm". }
+      (* The write of 1 publishes the result, and the half of the stake
+         and of the [Seen] of this thread. *)
+      iApply (shared_store _ _ _ _ _ _ _ AcqRel 1%Z _ _
+                (access any (h >> 1) (Init w) 1 ∗ interp mask (Q w))%I True%I
+                with "Hi Hs2 Hsh2 Ht [$Hr $HQ]"); [done|done| |].
+      { simpl. iIntros "((Hr & HQ) & Hs & Hsh) !>". iSplitL; [|done].
+        iRight. iFrame "Hs Hsh". iExists w. iFrame. }
+      by iIntros "_ _ _". }
     iIntros "!>". vlwp_seq. iApply vlwp_value_into. iApply "HΦ".
-    iExists n, γ, γj. iFrame "Hi Hs Hj". iSplit; [done|]. by iExists _.
+    iExists n, γ, γj. iFrame "Hi Hs1 Hsh1 Hj". iSplit; [done|].
+    by rewrite /frame.
   Qed.
 
   (** ** [join] *)
 
   (** [join] takes the handle and gives the result with [Q] of it: what
-      the function gave in its thread. The handle is not given back. *)
+      the function gave in its thread. The handle is not given back, and
+      the block of the thread is freed. *)
   Lemma join_spec h Q tid Φ :
     thread h Q -∗ (∀ w, interp mask (Q w) -∗ Φ w) -∗
     vlwp tid ⊤ (join [ #h])%E Φ.
   Proof.
-    iIntros "(%n & %γ & %γj & %Hn & #Hi & #Hs & #[%ζ0 Hsn] & Hj) HΦ".
+    iIntros "(%n & %γ & %γj & %Hn & #Hi & Hs & Hsh & Hj & Hb) HΦ".
     iLöb as "IH". vlwp_rec. vlwp_bind (!ᵃᶜ _)%E.
-    iApply (vlwp_atomic _ _ _ _ (S (level n))); [done|done|]. iIntros "Hm".
-    iDestruct (open_shared with "Hi Hs Hm") as "(Hc & Ho & _ & Hm)";
-      [done|lia|].
-    iDestruct (join_inside_interp with "Hc") as (ζ Vb) "[Hat Hslots]".
-    iDestruct (monPred_in_intro True%I with "[//]") as (V) "[#HV _]".
-    iModIntro.
-    iApply (AtomicSeen_acquire_read h γ ζ ζ0 ConcurrentWriter tid V Vb ⊤
-              with "[$Hsn $Hat $HV]"); [done|].
-    iIntros "!>" (t' v' V' V'' ζ'') "(%F & #HV'' & _ & Hat)".
-    destruct F as ([_ Hζ''] & Ht' & _ & _ & HV').
-    assert (ζ !! t' = Some (v', V')) as Hζt' by by eapply lookup_weaken.
-    iDestruct (big_sepM_delete with "Hslots") as "[Hslot Hslots]"; [done|].
-    iDestruct "Hslot" as "[%Hv|[%Hv [Hj'|HR]]]"; simpl in Hv; subst v'.
-    - (* The thread has not ended: the loop goes on. *)
-      iDestruct (close_shared _ (join_inside h γ γj Q)
-                   with "[Hat Hslots] Ho Hm") as "Hm"; [done| |].
-      { iApply join_inside_interp. iExists _, _. iFrame "Hat".
-        iApply big_sepM_delete; [done|]. iFrame "Hslots". by iLeft. }
-      iModIntro. iFrame "Hm". vlwp_pure (Case _ _).
-      iApply ("IH" with "Hj HΦ").
-    - iDestruct (once_exclusive with "Hj Hj'") as %[].
-    - (* It read the write of 1 at [.Acquire]: it has seen the view that
-         write published at, and takes the result for its token. *)
-      iAssert (⊒V')%I as "#HV'".
-      { iApply (monPred_in_mono with "HV''"). simpl. solve_lat. }
-      iDestruct (view_at_elim with "HV' HR") as (w) "[Hr HQ]".
-      iDestruct (close_shared _ (join_inside h γ γj Q)
-                   with "[Hat Hslots Hj] Ho Hm") as "Hm"; [done| |].
-      { iApply join_inside_interp. iExists _, _. iFrame "Hat".
-        iApply big_sepM_delete; [done|]. iFrame "Hslots".
-        iRight. iSplit; [done|]. by iLeft. }
-      iModIntro. iFrame "Hm". vlwp_pure (Case _ _). vlwp_op.
-      iApply vlwp_base; [done|].
+    iApply (shared_load _ _ _ _ _ _ _ AcqRel _ (once γj)
+              (λ z, ⌜z = 1%Z⌝ ∗ interp mask (given h γ Q n))%I
+              with "Hi Hs Hsh Hj"); [done|done| |].
+    { intros z Hz. destruct z as [|[| |]|]; try done;
+        try (by iIntros "[[] _]").
+      iIntros "[[Hj'|Hg] Hj]".
+      - iDestruct (once_exclusive with "Hj Hj'") as %[].
+      - iModIntro. iSplitL "Hj"; [by iLeft|]. by iFrame. }
+    iIntros (z t' V') "Hs Hsh _ _ Hcase".
+    destruct (decide (join_rule z = Final)) as [Hf|Hf].
+    - (* It read the write of 1 at [.Acquire]: that write is the last, and
+         the thread has seen it. *)
+      simpl. iDestruct "Hcase" as "(-> & Hs' & Hsh' & %w & Hr & HQ)".
+      vlwp_pure (Case _ _). vlwp_op.
+      vlwp_bind (!_)%E. iApply vlwp_base; [done|].
       wp_apply (read_one any with "Hr"); [done..|].
-      iIntros (w') "[%Hw _]". simpl in Hw. simplify_eq.
-      by iApply "HΦ".
+      iIntros (w') "[%Hw Hr]". simpl in Hw. simplify_eq. vlwp_let.
+      (* The two halves of the stake and of the [Seen] end the invariant,
+         and the flag is a cell that is not atomic again. *)
+      iApply vlwp_hist_inv; [done|]. iIntros "#Hinv".
+      iApply (vlwp_tracked _ _ _ _ (S (level n))); [done|]. iIntros "Hm".
+      iAssert (stake n (DfracOwn 1)) with "[Hs Hs']" as "Hs".
+      { rewrite -(Qp.div_2 1) stake_split Qp.div_2. iFrame. }
+      iDestruct (aseen_join _ _ (1/2) (1/2) with "[$Hsh $Hsh']") as "Hsh".
+      rewrite Qp.div_2.
+      iMod (shared_cancel with "Hinv Hi Hs Hsh Hm") as (z) "(Hf & _ & $)";
+        [done|lia|done|].
+      iModIntro.
+      vlwp_bind (delete _). iApply vlwp_base; [done|].
+      iDestruct (access_word_cell with "Hf") as "Hf".
+      iDestruct (access_word_cell with "Hr") as "Hr".
+      wp_apply (delete_spec _ _ h [ #z; w] with "[Hf Hr Hb]"); [done| |].
+      { rewrite cells_cons cells_singleton. iFrame. }
+      iIntros "_". vlwp_seq. iApply vlwp_value_into. by iApply "HΦ".
+    - (* The thread has not ended: the loop goes on. *)
+      assert (z = 0%Z) as -> by by destruct z.
+      vlwp_pure (Case _ _). iApply ("IH" with "Hs Hsh Hcase Hb HΦ").
   Qed.
 End spawn.
 

@@ -21,7 +21,7 @@ From iris.program_logic Require Import lifting ectx_lifting.
 From luminus.invariants Require Export logic.
 From gpfsl.base_logic Require Import history iwp vprop weakestpre base_lifting.
 From gpfsl.lang Require Export notation tactics.
-From gpfsl.logic Require Import lifting.
+From gpfsl.logic Require Import lifting relacq.
 (* Last, so that [mask] is the mask of an invariant. *)
 From luminus.invariants Require Import world.
 #[local] Open Scope nat_scope.
@@ -89,6 +89,22 @@ Section weak.
   Proof.
     iIntros (??) "Hc Hm". iApply (create with "[Hc] Hm"); [done..|].
     by iApply keep_shared_intro.
+  Qed.
+
+  (** [create] of the kind [.Atomic], where the content names its
+      invariant. *)
+  Lemma create_shared_named (c : name → code) (Q : name → vProp) l b :
+    (∀ n, Objective (interp mask (c n))) → (∀ n, below (c n) l) → l < b →
+    mask Shared b -∗
+    (∀ n, ⌜fam n = Shared ∧ level n = l⌝ -∗ stake n (DfracOwn 1) ==∗
+      interp mask (c n) ∗ Q n) ==∗
+    ∃ n, ⌜fam n = Shared ∧ level n = l⌝ ∗ invariant n (c n) ∗ Q n ∗
+         mask Shared b.
+  Proof.
+    iIntros (Hobj ??) "Hm Hfill".
+    iApply (create_named c Q with "Hm"); [done..|].
+    iIntros (n Hn) "Hs". iMod ("Hfill" $! n Hn with "Hs") as "[Hc $]".
+    iModIntro. by iApply keep_shared_intro.
   Qed.
 
   (** [open] of the kind [.Atomic]: the content, at the view of the
@@ -237,6 +253,40 @@ Section weak.
     iDestruct (wp_larger_view_post with "H") as "H".
     iDestruct (wp_seen_post with "s H") as "H"; [done|].
     iApply (iwp_wand with "H"). iIntros ([v 𝓥']) "(? & % & ? & ?)". by iFrame.
+  Qed.
+
+  (** The invariant of the machine's memory is at hand before any step. It
+      is what turns an atomic cell back into a cell that is not atomic. *)
+  Lemma vlwp_hist_inv tid E e Φ :
+    to_val e = None → (⎡hist_inv⎤ -∗ vlwp tid E e Φ) ⊢ vlwp tid E e Φ.
+  Proof.
+    intros He. iStartProof (iProp _). iIntros (V) "H".
+    iIntros (𝓥 Ext) "H𝓥 #s". rewrite monPred_at_wand.
+    rewrite /lwp (wp_unfold (irisGS_gen0:=lev_irisGS)) /wp_pre /=.
+    rewrite /nopro_lang.to_val /= He /=.
+    iIntros (σ1 ns κ κs nt) "[[[oA #Inv] Htime] Hw]".
+    iSpecialize ("H" $! V with "[//] [Inv]"); [by rewrite monPred_at_embed|].
+    iSpecialize ("H" $! 𝓥 Ext with "H𝓥 s").
+    rewrite /lwp (wp_unfold (irisGS_gen0:=lev_irisGS)) /wp_pre /=.
+    rewrite /nopro_lang.to_val /= He /=.
+    iApply ("H" $! σ1 ns κ κs nt with "[$oA $Inv $Htime $Hw]").
+  Qed.
+
+  (** What a thread released is at a view it has seen, and it has released
+      that view. No step is taken. *)
+  Lemma vlwp_rel_revert_view_at P e tid E Φ :
+    △{tid} P ⊢
+    (∀ V, △{tid} (⊒V) -∗ @{V} P -∗ ⊒V -∗ vlwp tid E e Φ) -∗ vlwp tid E e Φ.
+  Proof.
+    iStartProof (iProp _). iIntros (V0) "RP". iIntros (V1 Ext1) "WP".
+    iIntros (𝓥' Ext) "H𝓥 #s". rewrite rel_mod_eq /rel_mod_def /=.
+    iDestruct "RP" as (𝓥) "[HH𝓥 RP]". rewrite view_at_unfold_2.
+    iDestruct (own_lat_auth_max with "H𝓥 HH𝓥") as %Sub.
+    iSpecialize ("WP" $! 𝓥.(rel)).
+    iApply (monPred_mono _ _ _ Ext with "WP [HH𝓥] [RP] [] [//] H𝓥 s").
+    - iExists 𝓥. iFrame "HH𝓥". by iPureIntro.
+    - rewrite view_at_unfold_2. iFrame "RP".
+    - iPureIntro. etrans; by [apply rel_cur|apply cur_mono].
   Qed.
 
   (** ** One atomic instruction while open *)

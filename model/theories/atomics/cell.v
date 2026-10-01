@@ -146,6 +146,13 @@ Section cell.
       + by rewrite /towers /= /tower /=.
   Qed.
 
+  (** The whole access to a cell of one word is that cell of the machine. *)
+  Lemma access_word_cell A (f : A → val) `{!Inj (=) (=) f} l (a : A) :
+    access (word A f) l (Init a) 1 ⊢ cell l 1 (f a).
+  Proof.
+    iIntros "[(%ws & Hl & %Hw) _]". simplify_eq/=. by rewrite cells_singleton.
+  Qed.
+
   (** ** The parts of a [Seen] *)
 
   Lemma aseen_split l γ q1 q2 :
@@ -165,6 +172,13 @@ Section cell.
       + by iApply (AtomicSeen_join with "Hsn1 Hsn2").
   Qed.
 
+  Lemma aseen_cut l γ q1 q2 :
+    aseen l γ (q1 + q2) ⊢ aseen l γ q1 ∗ aseen l γ q2.
+  Proof. by rewrite aseen_split. Qed.
+  Lemma aseen_join l γ q1 q2 :
+    aseen l γ q1 ∗ aseen l γ q2 ⊢ aseen l γ (q1 + q2).
+  Proof. by rewrite aseen_split. Qed.
+
   (** A [Seen] is put at a view the thread has seen, and taken from it. *)
   Lemma aseen_at l γ q : aseen l γ q ⊢ ∃ V, ⊒V ∗ @{V} aseen l γ q.
   Proof. iIntros "H". iDestruct (view_at_intro with "H") as (V) "[$ $]". Qed.
@@ -174,13 +188,15 @@ Section cell.
   (** [aseen]: the whole access to a cell of an integer makes it atomic.
       The one who makes it holds the whole [Seen], and the [Turn] where
       the value is [Held]. *)
-  Lemma cell_make l rule z :
-    access int l (Init z) 1 ==∗
-    ∃ γ t V, acell l γ rule z t V ∗ aseen l γ 1 ∗ ⊒V ∗ wrote l γ t z V ∗
+  Lemma cell_make l rule z (P : vProp) :
+    P -∗ access int l (Init z) 1 ==∗
+    ∃ γ t V, acell l γ rule z t V ∗ aseen l γ 1 ∗ ⊒V ∗ @{V} P ∗
+      wrote l γ t z V ∗
       (if decide (rule z = Held) then turn l γ t else True).
   Proof.
-    rewrite access_int_split. iIntros "(Hl & Hb & Hf)".
-    iMod (AtomicPtsTo_CON_from_na with "Hl") as (γa t V) "(#HV & #Hsn & Hat)".
+    rewrite access_int_split. iIntros "HP (Hl & Hb & Hf)".
+    iMod (AtomicPtsTo_CON_from_na_rel with "HP Hl")
+      as (γa t V) "(#HV & HP & #Hsn & Hat)".
     iDestruct (view_at_intro with "Hat") as (Vb) "[#HVb Hat]".
     iMod (own_alloc (●F (to_latT Vb) ⋅ ◯F (to_latT Vb))) as (γs) "[Ha Hs]";
       [by apply frac_auth_valid|].
@@ -195,17 +211,18 @@ Section cell.
       split; [done|]. by exists z. }
     iModIntro. iExists (CellName γa γs γt), t, V.
     destruct (decide (rule z = Held)) as [Hr|Hr].
-    - iDestruct "Ht" as "[Ht1 Ht2]". iSplitR "Hs Ht2"; [|iSplitL "Hs"].
+    - iDestruct "Ht" as "[Ht1 Ht2]". iSplitR "Hs Ht2 HP"; [|iSplitL "Hs"].
       + iExists _, Vb, Vb. rewrite Hr /turn_part. by iFrame "Hat Ha Ht1 Hb Hf".
       + iExact "Hs".
-      + iSplit; [iExact "HV"|]. iSplit; [iExact "Hwr"|].
-        iSplitL; [iExact "Ht2"|]. by iExists _, _.
-    - iSplitR "Hs"; [|iSplitL "Hs"].
+      + iSplit; [iExact "HV"|]. iSplitL "HP"; [iExact "HP"|].
+        iSplit; [iExact "Hwr"|]. iSplitL; [iExact "Ht2"|]. by iExists _, _.
+    - iSplitR "Hs HP"; [|iSplitL "Hs"].
       + iExists _, Vb, Vb.
         assert (turn_part (rule z) = 1%Qp) as ->; [by destruct (rule z)|].
         by iFrame "Hat Ha Ht Hb Hf".
       + iExact "Hs".
-      + iSplit; [iExact "HV"|]. by iSplit; [iExact "Hwr"|].
+      + iSplit; [iExact "HV"|]. iSplitL "HP"; [iExact "HP"|].
+        by iSplit; [iExact "Hwr"|].
   Qed.
 
   (** The whole [Seen] has seen every access to the cell, and so its last
