@@ -7,8 +7,8 @@ use lus_core::term::PiClass;
 use lus_kernel::Why;
 
 use crate::forms::{
-    self, E, Fm, Local, Point, Resource, TwoCells, block, call, cell, cut, end, field, frame,
-    ghost, half, here, lit, mend, of, plain, tuple_ty, v, whole,
+    self, E, Fm, Local, Point, Proof, Resource, TwoCells, block, call, cell, cut, end, field,
+    frame, ghost, half, here, lit, mend, of, plain, tuple_ty, v, whole,
 };
 
 // ---- the cell of a local ------------------------------------------------------
@@ -146,6 +146,20 @@ fn a_function_that_binds_a_cell_and_is_said_to_be_no_action_is_refused() {
     let body = block(&bindings, end(of("x", 2), of("x", 1)));
     let id = fm.function("quiet", &[], fm.unit(), body);
     fm.refused_for(id, Why::Actions(id));
+}
+
+// ---- a part that is whole by a proof --------------------------------------------
+
+#[test]
+fn a_cast_along_an_equation_of_parts_with_a_wrong_certificate_is_refused() {
+    let (fm, id) = forms::whole_by_proof(Proof::Wrong);
+    fm.refused(id, Why::Evidence);
+}
+
+#[test]
+fn a_cast_along_an_equation_of_parts_that_no_hypothesis_gives_is_refused() {
+    let (fm, id) = forms::whole_by_proof(Proof::NoHypothesis);
+    fm.refused(id, Why::Evidence);
 }
 
 // ---- the address of a field ---------------------------------------------------
