@@ -420,6 +420,22 @@ Section world.
     by apply own_alloc.
   Qed.
 
+  (** ** A token held once *)
+
+  (** The least ghost state a library needs to say that a thing is done
+      once: a token with one holder. The handle of a thread is one. *)
+  Definition once (γ : gname) : PROP := ⎡own γ (DfracOwn 1)⎤.
+
+  Lemma once_new : ⊢@{PROP} |==> ∃ γ, once γ.
+  Proof. apply stake_new. Qed.
+
+  Lemma once_exclusive γ : once γ -∗ once γ -∗ False.
+  Proof.
+    iIntros "H1 H2". iApply (embed_fact with "H1 H2").
+    iIntros "[H1 H2]". iDestruct (own_valid_2 with "H1 H2") as %Hv.
+    by apply dfrac_valid_own_l in Hv.
+  Qed.
+
   (** ** The rules of the library *)
 
   (** [open]. The mask has a bound above the level. It goes down to the
@@ -528,5 +544,13 @@ Section world.
   Qed.
 End world.
 
-Global Typeclasses Opaque invariant stake mask lev levs hole opened closed.
+Global Typeclasses Opaque invariant stake once mask lev levs hole opened closed.
 Global Opaque mask.
+Global Arguments invariant : simpl never.
+Global Arguments stake : simpl never.
+Global Arguments once : simpl never.
+Global Arguments lev : simpl never.
+Global Arguments levs : simpl never.
+Global Arguments hole : simpl never.
+Global Arguments opened : simpl never.
+Global Arguments closed : simpl never.

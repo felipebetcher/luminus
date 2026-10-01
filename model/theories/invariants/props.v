@@ -42,7 +42,8 @@ Inductive prop (atom modal : Type) : Type :=
   | PMod (m : modal) (p : prop atom modal)
   | PMask (f : family) (b : nat)
   | PInv (n : name) (p : prop atom modal)
-  | PStake (n : name) (dq : dfrac).
+  | PStake (n : name) (dq : dfrac)
+  | POnce (γ : gname).
 
 Global Arguments PPure {_ _} _.
 Global Arguments PAtom {_ _} _.
@@ -57,6 +58,7 @@ Global Arguments PMod {_ _} _ _.
 Global Arguments PMask {_ _} _ _.
 Global Arguments PInv {_ _} _ _.
 Global Arguments PStake {_ _} _ _.
+Global Arguments POnce {_ _} _.
 
 Section codes.
   Context {atom modal : Type}.
@@ -82,7 +84,7 @@ Section codes.
       below [l]. *)
   Fixpoint prop_below p (l : nat) : Prop :=
     match p with
-    | PPure _ | PAtom _ | PInv _ _ | PStake _ _ => True
+    | PPure _ | PAtom _ | PInv _ _ | PStake _ _ | POnce _ => True
     | PSep p q | POr p q | PWand p q => prop_below p l ∧ prop_below q l
     | PExist f | PForall f => ∀ a, prop_below (f a) l
     | PPers p | PUpd p | PMod _ p => prop_below p l
@@ -117,6 +119,7 @@ Section interp.
     | PMask f b => M f b
     | PInv n p => invariant n p
     | PStake n dq => stake n dq
+    | POnce γ => once γ
     end.
 
   Lemma prop_interp_local p l M1 M2 :
@@ -125,7 +128,7 @@ Section interp.
   Proof using Type*.
     intros Hp HM.
     induction p as [| |p IHp q IHq|p IHp q IHq|A f IH|A f IH|p IHp q IHq
-                    |p IH|p IH|m p IH|f b|n p IH|n dq]; simpl in *.
+                    |p IH|p IH|m p IH|f b|n p IH|n dq|γ]; simpl in *.
     - done.
     - done.
     - destruct Hp. by rewrite IHp ?IHq.
@@ -137,6 +140,7 @@ Section interp.
     - by rewrite IH.
     - by rewrite IH.
     - by apply HM.
+    - done.
     - done.
     - done.
   Qed.

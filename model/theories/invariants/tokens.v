@@ -113,7 +113,7 @@ Section tokens.
       reaches no mask of one thread. *)
   Fixpoint objective (p : code) : Prop :=
     match p with
-    | PPure _ | PInv _ _ | PStake _ _ | PMod _ _ => True
+    | PPure _ | PInv _ _ | PStake _ _ | POnce _ | PMod _ _ => True
     | PAtom _ => False
     | PSep p p' | POr p p' | PWand p p' => objective p ∧ objective p'
     | PExist f | PForall f => ∀ a, objective (f a)
@@ -126,7 +126,7 @@ Section tokens.
   Lemma objective_sound p : objective p → Objective (interp mask p).
   Proof.
     induction p as [| |p IHp q IHq|p IHp q IHq|A f IH|A f IH|p IHp q IHq
-                    |p IH|p IH|m p IH|f b|n p IH|n dq]; simpl; intros Hp.
+                    |p IH|p IH|m p IH|f b|n p IH|n dq|γ]; simpl; intros Hp.
     - apply _.
     - done.
     - destruct Hp as [?%IHp ?%IHq]. apply _.
@@ -140,6 +140,7 @@ Section tokens.
     - subst f. apply _.
     - rewrite /invariant. apply _.
     - rewrite /stake. apply _.
+    - rewrite /once. apply _.
   Qed.
 
   Lemma all_objective (ps : list code) : Forall objective ps → objective (PAll ps).
