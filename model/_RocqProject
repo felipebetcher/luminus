@@ -9,11 +9,13 @@
 theories/ground.v
 theories/invariants/world.v
 theories/invariants/logic.v
+theories/invariants/plain.v
 theories/invariants/props.v
 theories/invariants/machine.v
 theories/invariants/mutex.v
 theories/invariants/paradox.v
 theories/invariants/weak.v
+theories/invariants/soundness.v
 theories/machine.v
 theories/types.v
 theories/access.v
