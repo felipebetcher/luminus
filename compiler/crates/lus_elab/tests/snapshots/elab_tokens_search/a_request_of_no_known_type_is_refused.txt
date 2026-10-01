@@ -3,6 +3,6 @@ error[LUS2002]: cannot infer: cannot infer `held`; write `held = ...`
   |
 4 |     hold();
   |     ^^^^^^
-  = type: ?0(token)
+  = type: _
   = binder: held
   = write: held = ...

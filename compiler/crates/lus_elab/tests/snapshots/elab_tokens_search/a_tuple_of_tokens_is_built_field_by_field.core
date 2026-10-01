@@ -1,0 +1,3 @@
+keep_both : tracked function (token: Token, other: Other) -> (deal: Deal((token'1: Token, other'1: Other)))
+roles keep_both(token found, other found)
+keep_both = function (token: Token, other: Other) { { stash(Kept = (token: Token, other: Other)): (deal: Deal((token'1: Token, other'1: Other))) = stash((token'1: Token, other'1: Other), (token, other)); (stash(Kept = (token: Token, other: Other)).deal); }; }

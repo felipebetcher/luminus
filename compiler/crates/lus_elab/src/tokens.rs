@@ -285,6 +285,18 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass) -> Elab<Asked> {
         let all: Vec<&Candidate> = yes.iter().chain(unknown.iter()).copied().collect();
         return Err(several_answer(ctx, request, &all));
     }
+    // Where the statement ends, one candidate that no argument rules out is
+    // the only one that can answer: unification says whether it does, as it
+    // finds what the request leaves open under a former (`lang.md` 2.3).
+    if let [only] = unknown.as_slice() {
+        return match take(ctx, request, only) {
+            Ok(()) => Ok(Asked::Taken),
+            Err(ElabError::Mismatch(_)) => {
+                Err(no_token(ctx, request, &asked, &scan, pass == Pass::Last))
+            }
+            Err(other) => Err(other),
+        };
+    }
     if !unknown.is_empty() {
         return Err(cannot_infer(ctx, request));
     }
@@ -1022,10 +1034,40 @@ fn path_text(ctx: &Ctx, root: Lvl, steps: &[(u32, Name)]) -> String {
     text
 }
 
-/// The type a request asks, as a message writes it.
+/// The type a request asks, as a message writes it. An argument that is
+/// still an unknown is written `_`, as a signature writes one it leaves
+/// open (`lang.md` 2.3).
 fn asked_text(ctx: &mut Ctx, asked: &Value) -> String {
     let names = ctx.names();
-    ctx.show(asked, &names)
+    let shown = ctx.show(asked, &names);
+    let mut out = String::with_capacity(shown.len());
+    let mut rest = shown.chars().peekable();
+    while let Some(found) = rest.next() {
+        if found != '?' || !rest.peek().is_some_and(char::is_ascii_digit) {
+            out.push(found);
+            continue;
+        }
+        // An unknown is printed `?n`, applied to the binders it stands
+        // under.
+        while rest.peek().is_some_and(char::is_ascii_digit) {
+            rest.next();
+        }
+        if rest.peek() == Some(&'(') {
+            let mut depth = 0u32;
+            for inner in rest.by_ref() {
+                match inner {
+                    '(' => depth = depth.saturating_add(1),
+                    ')' => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+                if depth == 0 {
+                    break;
+                }
+            }
+        }
+        out.push('_');
+    }
+    out
 }
 
 /// Where a token went: "`made` went to `take` at line 4".

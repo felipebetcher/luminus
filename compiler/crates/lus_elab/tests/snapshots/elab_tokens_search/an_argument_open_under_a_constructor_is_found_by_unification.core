@@ -1,0 +1,3 @@
+next : tracked function (held: Stake(Succ(Zero))) -> Unit
+roles next(held found)
+next = function (held: Stake(Succ(Zero))) { { _: Unit = claim_next(0, held); Unit; }; }

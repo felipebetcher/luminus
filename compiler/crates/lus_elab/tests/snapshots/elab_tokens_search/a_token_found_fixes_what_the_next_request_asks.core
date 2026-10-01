@@ -1,0 +1,3 @@
+pay : tracked function (token: Token, deal: Deal(Token)) -> (other: Other)
+roles pay(token found, deal found)
+pay = function (token: Token, deal: Deal(Token)) { { settle(): (other: Other) = settle(Token, deal, token); (settle().other); }; }

@@ -41,6 +41,9 @@ const MACHINE: &str = "pub extern u64: * Type;\npub extern one: u64;\n";
 
 /// The library of tokens.
 ///
+/// `Deal(Give)` is a token over a type of tokens: `stash` takes a `Kept`
+/// of any such type and `settle` takes a deal and what it asks.
+///
 /// `say` runs and gives back the token it takes, as an effect does. `open`
 /// gives a second token for the first and `close` takes it back. `known`
 /// gives a fact beside the token, `with` takes a tracked function, and
@@ -69,6 +72,7 @@ const TOKENS: &str = "pub extern Token: tracked Type;\n\
      pub pass = tracked function (token: Token) -> (token) { (token) };\n\
      pub extern stake: tracked function (n: 0 Nat) -> (stake: Stake(n));\n\
      pub extern claim: tracked function (n: 0 Nat, stake: Stake(n));\n\
+     pub extern claim_next: tracked function (n: 0 Nat, stake: Stake(.Succ(n)));\n\
      pub Pair = tracked type { pub Pair(token: Token, other: Other) };\n\
      pub extern take_pair: tracked function (pair: Pair);\n\
      pub Holds = tracked type (full: Bool) {\n\
@@ -88,6 +92,10 @@ const TOKENS: &str = "pub extern Token: tracked Type;\n\
      \x20   -> (other: Other);\n\
      pub extern swap: tracked function (token: Token) -> (other: Other);\n\
      pub extern hold: tracked function (T: tracked Type, held: T) -> (held: T);\n\
+     pub extern Deal: function (Give: tracked Type) -> tracked Type;\n\
+     pub extern stash: tracked function (Kept: tracked Type, kept: Kept) -> (deal: Deal(Kept));\n\
+     pub extern settle: tracked function (Give: tracked Type, deal: Deal(Give), give: Give)\n\
+     \x20   -> (other: Other);\n\
      pub extern Frozen: function (n: Nat) -> 0 Type;\n\
      pub extern freeze: tracked function (n: 0 Nat, stake: Stake(n)) -> Frozen(n);\n\
      pub extern peek: function (n: 0 Nat, frozen: Frozen(n), x: u64) -> u64;\n";
@@ -95,6 +103,7 @@ const TOKENS: &str = "pub extern Token: tracked Type;\n\
 /// The names of the library a test writes bare.
 const NAMES: &str = "(Token, Other, Stake, make, make_other, take, both, spend, keep, pass, stake, claim, \
      Pair, take_pair, Holds, take_holds, Sealed, seal, take_sealed, say, open, close, decide, known, \
+     claim_next, Deal, stash, settle, \
      with, swap, hold, Frozen, freeze, peek) = std.tokens;\n\
      (one) = std.machine;\n";
 
@@ -390,6 +399,52 @@ fn an_open_argument_is_found_from_the_token() {
     );
 }
 
+/// An argument that the request leaves open under a constructor is found
+/// by unification with the one candidate that nothing rules out, where the
+/// statement ends (`lang.md` 2.3 and 4.6).
+#[test]
+fn an_argument_open_under_a_constructor_is_found_by_unification() {
+    let out = accepted(
+        "an_argument_open_under_a_constructor_is_found_by_unification",
+        "next = tracked function (held: Stake(.Succ(.Zero))) {\n\
+         \x20   claim_next();\n\
+         };\n",
+    );
+    assert!(out.dump.contains("claim_next(0, held)"), "{}", out.dump);
+}
+
+/// A token that is found fixes what the next request of the same call asks
+/// (`lang.md` 4.6): `settle` writes nothing, the deal in scope gives `Give`,
+/// and the `Token` is found after it.
+#[test]
+fn a_token_found_fixes_what_the_next_request_asks() {
+    let out = accepted(
+        "a_token_found_fixes_what_the_next_request_asks",
+        "pay = tracked function (token: Token, deal: Deal(Token)) -> (other: Other) {\n\
+         \x20   settle();\n\
+         };\n",
+    );
+    assert!(
+        out.dump.contains("settle(Token, deal, token)"),
+        "{}",
+        out.dump
+    );
+}
+
+/// A request for a tuple type of tokens is answered field by field
+/// (`lang.md` 4.6): the checker makes the tuple from the two tokens in
+/// scope.
+#[test]
+fn a_tuple_of_tokens_is_built_field_by_field() {
+    accepted(
+        "a_tuple_of_tokens_is_built_field_by_field",
+        "keep_both = tracked function (token: Token, other: Other)\n\
+         \x20   -> (deal: Deal((token: Token, other: Other))) {\n\
+         \x20   stash(Kept = (token: Token, other: Other));\n\
+         };\n",
+    );
+}
+
 /// Eight builds nested in one request are made (`lang.md` 4.6).
 #[test]
 fn eight_builds_nest_in_one_request() {
@@ -550,6 +605,19 @@ fn a_build_with_a_field_that_nothing_answers_is_refused() {
             .contains("for `other` of the `tokens.Pair` built for `pair`"),
         "{}",
         out.text
+    );
+}
+
+/// A candidate that unification refuses does not answer: `claim_next` asks
+/// a stake above zero, and the one in scope is at zero.
+#[test]
+fn a_candidate_that_does_not_unify_is_no_answer() {
+    refused(
+        "a_candidate_that_does_not_unify_is_no_answer",
+        "LUS4018",
+        "next = tracked function (held: Stake(.Zero)) -> (held) {\n\
+         \x20   claim_next();\n\
+         };\n",
     );
 }
 
