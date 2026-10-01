@@ -152,8 +152,7 @@ fn the_library_declares_its_tokens_and_what_takes_them() {
 
 /// A token is made, passed by its name, and given back by a result that
 /// names the parameter bare (`lang.md` 2.5): the field has the name and the
-/// type of the parameter. The body writes its token by name, since nothing
-/// finds it yet.
+/// type of the parameter. A token may always be written by name.
 #[test]
 fn a_token_is_made_passed_by_name_and_given_back() {
     let out = accepted(
@@ -557,19 +556,18 @@ fn a_top_level_token_is_refused() {
 
 // ---- who is written at a call ------------------------------------------------------
 
-/// A token a call leaves out is asked of the tokens in scope, which is not
-/// built: until then the call writes it by name.
+/// A token a call leaves out is asked of the tokens in scope (`lang.md` 2.3
+/// and 4.6): `pass` writes nothing, and takes the parameter.
 #[test]
-fn a_token_left_out_waits_for_the_search() {
-    let out = refused(
-        "a_token_left_out_waits_for_the_search",
-        "LUS9001",
-        "lost = function (token: Token) -> (token) {\n\
+fn a_token_left_out_is_found() {
+    let out = accepted(
+        "a_token_left_out_is_found",
+        "found = function (token: Token) -> (token) {\n\
          \x20   (token = back) = pass();\n\
          \x20   (token = back)\n\
          };\n",
     );
-    assert!(out.text.contains("write `token = ...`"), "{}", out.text);
+    assert!(out.dump.contains("pass(token)"), "{}", out.dump);
 }
 
 /// A bare name never fills a token (`lang.md` 2.3).

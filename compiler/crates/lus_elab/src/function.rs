@@ -82,6 +82,9 @@ pub struct FunctionSignature {
     /// Whether the function runs: an erased function and a tracked one hold
     /// no binder in the program (`lang.md` 1.2).
     pub runs: bool,
+    /// Whether the function is tracked: it holds a binder declared `1` as a
+    /// token (`lang.md` 1.2).
+    pub tracked: bool,
 }
 
 /// What a walk over the text of a signature looks for: a binder of a
@@ -224,6 +227,7 @@ pub fn infer_function_of_class(
     }
     let base = ctx.depth();
     let ran = ctx.set_body_runs(signature.runs);
+    let around = ctx.enter_body(signature.tracked);
     open_signature(ctx, &signature);
     let result_ty = signature.result_ty.clone();
     // A function's body runs where it is called: nothing changed around it
@@ -234,6 +238,7 @@ pub fn infer_function_of_class(
     let body = check(ctx, body, &result_ty);
     crate::writers::leave(ctx, entered);
     ctx.set_stale(saved);
+    ctx.leave_body(around);
     ctx.set_body_runs(ran);
     // What the value of the body read leaves no statement after it to bind.
     ctx.take_rebinds(0);
@@ -317,6 +322,7 @@ pub fn signature_of_class(
         locals,
         writers,
         runs: callee == Callee::Runtime && class != PiClass::Tracked,
+        tracked: class == PiClass::Tracked,
     })
 }
 

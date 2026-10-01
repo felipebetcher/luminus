@@ -753,6 +753,20 @@ pub fn check_constructor(
     expected: &Value,
 ) -> Elab<TermId> {
     let origin = ctx.origin_of_expr(expr);
+    let written = ctx.args(args);
+    apply_constructor(ctx, origin, ctor, &written, expected)
+}
+
+/// A constructor applied to these entries, against the type its place asks
+/// for. With no entry it is the constructor the search builds, each field
+/// found (`lang.md` 4.6).
+pub fn apply_constructor(
+    ctx: &mut Ctx,
+    origin: Origin,
+    ctor: CtorId,
+    written: &[Arg],
+    expected: &Value,
+) -> Elab<TermId> {
     let Some(decl) = ctx.cx().signature().ctor(ctor).copied() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
@@ -790,7 +804,6 @@ pub fn check_constructor(
         env: env.clone(),
         telescope: decl.fields,
     };
-    let written = ctx.args(args);
     let result_indices = ctx.cx().store().terms(decl.result_indices).to_vec();
     // Between choosing the constructor and checking its fields: the indices of the constructor's
     // result meet the indices of the expected type. `refl` against
@@ -814,7 +827,7 @@ pub fn check_constructor(
         ctx,
         decl.type_con,
         &binders,
-        &written,
+        written,
         origin,
         Some(&mut between),
     )?;

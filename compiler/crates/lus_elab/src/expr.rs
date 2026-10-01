@@ -48,6 +48,7 @@ pub fn check(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
     }
     if let Some((term, found)) = crate::block::bound_part_use(ctx, expr)? {
         let origin = ctx.origin_of_expr(expr);
+        crate::tokens::used(ctx, term, ctx.expr_loc(expr));
         return check_against(ctx, term, &found, expected, origin);
     }
     ctx.note_expected(expr, expected);
@@ -546,6 +547,7 @@ fn class_of_mark(mark: AstMark) -> Class {
 /// Elaborates an expression and works out its type.
 pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
     if let Some(found) = crate::block::bound_part_use(ctx, expr)? {
+        crate::tokens::used(ctx, found.0, ctx.expr_loc(expr));
         return Ok(found);
     }
     match ctx.expr(expr) {
@@ -795,6 +797,8 @@ fn local_value(
     let ty = local.ty.clone();
     let level = local.level;
     let (term, _) = ctx.local_use(at, origin)?;
+    // A token read by its name went here (`lang.md` 4.6).
+    crate::tokens::used(ctx, term, ctx.loc(origin));
     // A record something rebound is no variable any more: it is the
     // fields as they are now, put together again (`lang.md` 2.10).
     if let Some(made) = opened::read_whole(ctx, origin, level, expected)? {
@@ -812,7 +816,9 @@ fn infer_path(ctx: &mut Ctx, expr: ExprId, base: ExprId, field: Ident) -> Elab<(
         let origin = ctx.origin_of_expr(expr);
         return value_of(ctx, origin, resolved, None);
     }
-    path::infer_path(ctx, expr, base, field)
+    let made = path::infer_path(ctx, expr, base, field)?;
+    crate::tokens::used(ctx, made.0, ctx.expr_loc(expr));
+    Ok(made)
 }
 
 /// `base.field` in `check`. A field that holds a record something rebound is
@@ -832,7 +838,9 @@ fn check_path(
         let origin = ctx.origin_of_expr(expr);
         value_of(ctx, origin, resolved, Some(expected))?
     } else {
-        path::check_path(ctx, expr, base, field, expected)?
+        let made = path::check_path(ctx, expr, base, field, expected)?;
+        crate::tokens::used(ctx, made.0, ctx.expr_loc(expr));
+        made
     };
     let origin = ctx.origin_of_expr(expr);
     check_against(ctx, term, &found, expected, origin)

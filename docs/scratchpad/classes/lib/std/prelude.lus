@@ -1184,7 +1184,7 @@ pub mend_range = function (T: Type, from: Nat, count: Nat, items: List(T))
                     }
                 }
                 .Cons(head, tail) {
-                    cong(function (rest) { .Cons(head, rest) }, self(from1, count, tail))
+                    cong(function (rest) { .Cons(head, rest) }, self(from1, count, items = tail))
                 }
             }
         }

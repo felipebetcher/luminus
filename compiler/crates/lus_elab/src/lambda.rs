@@ -50,8 +50,8 @@ pub fn check_lambda(
     // The binders of a lambda for a function type that runs are variables
     // of the program; an erased or a tracked one holds none there
     // (`lang.md` 1.2).
-    let runs = !matches!(forced, Value::Pi(_, PiClass::Tracked))
-        && Callee::of_function(ctx, &forced)? == Callee::Runtime;
+    let tracked = matches!(forced, Value::Pi(_, PiClass::Tracked));
+    let runs = !tracked && Callee::of_function(ctx, &forced)? == Callee::Runtime;
     let Value::Pi(closure, _) = forced else {
         let loc = ctx.expr_loc(expr);
         return Err(ctx.takes_its_type(
@@ -116,7 +116,19 @@ pub fn check_lambda(
     // what the body changed or owes ends with it.
     let aside = ctx.take_rebinds(0);
     let ran = ctx.set_body_runs(runs);
+    let around = ctx.enter_body(tracked);
+    // A lambda for a tracked function type counts its tokens wherever it
+    // stands, though its type is of class `0` (`lang.md` 2.5): its binders
+    // and its body are in a position that is tracked.
+    let stood = match tracked {
+        true => Some(ctx.set_position(crate::ctx::Position::Runtime)),
+        false => None,
+    };
     let made = binders(ctx, &closure, &list, &named, &plain, body, origin);
+    if let Some(stood) = stood {
+        ctx.set_position(stood);
+    }
+    ctx.leave_body(around);
     ctx.set_body_runs(ran);
     ctx.take_rebinds(0);
     ctx.truncate_locals(outer);

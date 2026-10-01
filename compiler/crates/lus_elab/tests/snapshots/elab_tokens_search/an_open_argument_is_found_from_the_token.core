@@ -1,0 +1,3 @@
+any : tracked function (n: 0 Nat, held: Stake(n)) -> Unit
+roles any(n implicit, held found)
+any = function (n: 0 Nat, held: Stake(n)) { { _: Unit = claim(n, held); Unit; }; }

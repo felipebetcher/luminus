@@ -1,0 +1,3 @@
+pinned : function (x: u64, held: Stake(Zero)) -> u64
+roles pinned(x named, held found)
+pinned = function (x: u64, held: Stake(Zero)) { { _: Frozen(0) = freeze(0, held); { y: u64 = peek(0, _, x); peek(0, _, y); }; }; }

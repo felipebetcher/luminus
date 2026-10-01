@@ -1,0 +1,3 @@
+through : function (x: u64, token: Token) -> (got: u64, token'1: Token)
+roles through(x named, token found)
+through = function (x: u64, token: Token) { { keep(x): (got: u64, token'1: Token) = keep(x, token); match keep(x) as _ return (got: u64, token'1: Token) { (y, keep(x).token) with (_: 0 Eq((got: u64, token'1: Token), keep(x), (y, keep(x).token))) => (y, keep(x).token), }; }; }

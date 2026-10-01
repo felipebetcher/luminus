@@ -1,0 +1,8 @@
+error[LUS9006]: a goal or a request taken apart or built more than eight times: `inner`, a `N1`, would be the ninth build nested in one request: write the constructor at the call
+  --> main.lus:14:5
+   |
+14 |     take_deep();
+   |     ^^^^^^^^^^^
+   = binder: inner
+   = request: N1
+   = builds: 8

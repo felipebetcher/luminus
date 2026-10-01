@@ -179,7 +179,12 @@ fn path_base(ctx: &mut Ctx, base: ExprId) -> Elab<(TermId, Value)> {
     {
         return read_path(ctx, base, inner, name, Read::Base);
     }
-    infer(ctx, base)
+    // The base of a path is not used whole: the path is a use of the one
+    // field it reaches (`lang.md` 2.10).
+    let used = ctx.token_uses_len();
+    let made = infer(ctx, base)?;
+    crate::tokens::not_used_whole(ctx, used, made.0);
+    Ok(made)
 }
 
 /// Whether an expression names a module: a name bound to one, a path from a

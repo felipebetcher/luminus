@@ -249,6 +249,10 @@ fn bindings(
         Expr::Binary { .. } => one_operator(ctx, first, bound, expected)?,
         _ => one_call(ctx, first)?,
     };
+    // The binding in front is a statement of its own, and the tokens its
+    // call asks are found where it ends (`lang.md` 2.7 and 4.6).
+    let floor = ctx.request_floor();
+    crate::tokens::settle_statement(ctx, floor)?;
     let inner = bindings(ctx, rest, names, expected, body)?;
     wrap(ctx, &binding, inner)
 }
@@ -339,11 +343,10 @@ fn wrap(ctx: &mut Ctx, binding: &Binding, rest: TermId) -> Elab<TermId> {
 fn one_call(ctx: &mut Ctx, expr: ExprId) -> Elab<Binding> {
     let origin = ctx.origin_of_expr(expr);
     ctx.stand_in_code(expr);
+    let asked = ctx.asked_tokens();
     let (value, result) = crate::expr::infer(ctx, expr)?;
     let ty = ctx.quote(&result)?;
-    let names = ctx.names();
-    let text = ctx.print(value, &names);
-    let name = ctx.made_name(&text);
+    let name = crate::tokens::name_of_call(ctx, expr, value, asked);
     let level = ctx.push_bound(None, name, result.clone(), None);
     ctx.set_bound_part(expr, Some((level, result)));
     Ok(Binding {

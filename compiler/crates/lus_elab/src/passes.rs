@@ -794,12 +794,36 @@ fn message(ctx: &Ctx, error: &CheckError) -> String {
     let Some(path) = value("path") else {
         return String::new();
     };
+    // A token that no name reaches is written as the call that gave it. It
+    // has no binder a reader could look at, so the message says what it is
+    // and where it has to go (`lang.md` 2.7).
+    let nameless = error.data.iter().any(|(key, datum)| {
+        *key == "path" && matches!(datum, Datum::Path(name, _) if !is_written_name(ctx, *name))
+    }) && error
+        .data
+        .iter()
+        .any(|(key, datum)| *key == "mark" && matches!(datum, Datum::Mark(Mark::Tracked)));
     match (value("count"), value("mark")) {
+        (Some(count), Some(_)) if nameless => format!(
+            "`{path}` is a token that has no name, and it is used {count}: a token is used once, by a call that finds it or in the result of the function"
+        ),
         (Some(count), Some(mark)) => {
             format!("`{path}` is used {count}, and its binder says `{mark}`")
         }
         _ => format!("`{path}`"),
     }
+}
+
+/// Whether a name is one a program writes: an identifier. A binding the
+/// checker made is written as the text of what it holds, a call or a path,
+/// which is none.
+fn is_written_name(ctx: &Ctx, name: Name) -> bool {
+    let text = ctx.text_of(name);
+    text != "_"
+        && !text.is_empty()
+        && text
+            .chars()
+            .all(|found| found.is_alphanumeric() || found == '_')
 }
 
 /// One thing an error shows, as text. A term is written under the names of

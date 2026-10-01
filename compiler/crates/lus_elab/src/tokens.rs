@@ -1,0 +1,1360 @@
+//! Tokens: what a body holds, and how a call finds the one each `tracked`
+//! binder asks for (`lang.md` 4.6).
+//!
+//! A token is a value held `tracked`. It is a local, named or not, or a
+//! field of a local that holds a record, at any depth (`lang.md` 2.10). The
+//! scope keeps where each one that was used went, so the search offers no
+//! token twice and LUS4018 says where the one that is asked went.
+//!
+//! A binder declared `tracked` that a call leaves out is a [`Request`]: its
+//! type, with the arguments the call fixes and the others not known yet. A
+//! candidate answers when each argument the request fixes is its own, which
+//! [`same_argument`] decides. Exactly one answers, or it is LUS4020. The
+//! search never guesses and never goes back, and it reads the scope as a
+//! set: the order of the tokens in it decides nothing.
+//!
+//! A request that no candidate answers is built where its type leaves one
+//! constructor, visible here, or is a tuple type: each `tracked` field is a
+//! request in its turn. Where a token in scope holds what is asked and its
+//! type leaves one constructor, that token is taken apart in front of the
+//! statement, as a pattern binding would ([`Opening`]). Anything else is
+//! LUS4018, or LUS4022 where the constructor is not visible.
+//!
+//! A request is asked where its call ends. One that the tokens in scope do
+//! not settle while its type still mentions an unknown waits for the end of
+//! its statement, and is asked there for the last time.
+//!
+//! The usage of a token is counted by the passes over the core, as that of
+//! any variable is (`lang.md` 1.1). What is kept here only says which tokens
+//! the search may still give.
+
+use std::rc::Rc;
+
+use lus_core::class::Class4;
+use lus_core::error::CoreError;
+use lus_core::ids::{CtorId, Lvl, MetaId, Name, Origin, TermId, TypeConId};
+use lus_core::term::{Binder, Role, Term, Written};
+use lus_core::value::{Elim, Head, Value};
+use lus_diag::codes;
+use lus_diag::diagnostic::{Data, Diagnostic};
+use lus_diag::span::Loc;
+
+use crate::call::{Binders, match_tuple};
+use crate::ctx::{Ctx, LocalKind, Position, TokenUse};
+use crate::error::{Elab, ElabError};
+use crate::hypotheses::line_of;
+
+/// How many builds one request nests (`lang.md` 4.6). More is LUS9006.
+pub const MAX_BUILDS: u32 = 8;
+
+/// How deep the fields of a local are looked into. A path a program writes
+/// is far shorter, and a type that holds itself would have no end.
+const MAX_FIELDS: u32 = 16;
+
+/// A binder declared `tracked` that a call, a constructor or a tuple value
+/// leaves out (`lang.md` 4.6), or an implicit binder of a fact that the
+/// search reads.
+#[derive(Clone)]
+pub struct Request {
+    /// The name of the binder.
+    pub name: String,
+    /// What asks: the name of the callee, when it has one.
+    pub callee: Option<String>,
+    /// The type that is asked, with what the call fixes and what it leaves
+    /// open.
+    pub ty: Value,
+    /// The unknown that stands for the token until it is found.
+    pub stands_for: Value,
+    /// The node of the core that stands where the token goes. It is written
+    /// again as the path of the token, so that its one use stands at the
+    /// call.
+    pub node: TermId,
+    /// The call.
+    pub origin: Origin,
+    /// How many locals were in scope where the request was made: a token
+    /// that came into scope after it is no candidate.
+    pub limit: usize,
+    /// The depth the node stands at.
+    pub depth: Lvl,
+    /// How many builds the request is nested in.
+    pub builds: u32,
+    /// The request whose value this one is a field of, when the checker
+    /// builds that value.
+    pub within: Option<String>,
+    /// The unknowns of the binders that the call itself leaves out. An
+    /// argument of the request that is one of them is open: only the token
+    /// that is found fixes it. Any other unknown is one the statement still
+    /// fixes.
+    pub own: Rc<[MetaId]>,
+    /// True for a fact that the search reads: finding one uses nothing.
+    pub fact: bool,
+}
+
+/// A token in scope that a request needs taken apart: its type leaves
+/// exactly one constructor, by its indices, as rule 5 of `lang.md` 1.3
+/// counts them, and a field of that constructor is what the request asks
+/// (`lang.md` 4.6).
+#[derive(Clone)]
+pub struct Opening {
+    /// The local the path of the token starts at.
+    pub root: Lvl,
+    /// The fields of the path, from the local inwards.
+    pub steps: Vec<(u32, Name)>,
+    /// The one constructor that fits.
+    pub ctor: CtorId,
+    /// The request that asks for it.
+    pub at: Origin,
+    /// The error of the request where nothing opens the token.
+    pub otherwise: Diagnostic,
+}
+
+/// How a value in scope holds what the search looks at.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Held {
+    /// Held `tracked`: the value is a token, and so is each field of it that
+    /// may be used once (the table of `lang.md` 2.4).
+    Tracked,
+    /// Held in the program: a record there is its fields (`lang.md` 2.10),
+    /// and a `tracked` field of it is a token.
+    Program,
+}
+
+/// One value in scope that may answer a request.
+#[derive(Clone)]
+struct Candidate {
+    /// The local its path starts at.
+    root: Lvl,
+    /// The fields of the path, from the local inwards.
+    steps: Vec<(u32, Name)>,
+    /// The value, as unification reads it.
+    value: Value,
+    /// Its type.
+    ty: Value,
+    /// Where it went, when it was used.
+    used: Option<TokenUse>,
+}
+
+/// A token in scope whose fields the search does not reach by a path: its
+/// constructor is not visible here, or its type has more constructors than
+/// one, of which its indices may leave one.
+#[derive(Clone)]
+struct Whole {
+    /// The token.
+    at: Candidate,
+    /// Its type former.
+    type_con: TypeConId,
+}
+
+/// What the scope holds for one request.
+#[derive(Default)]
+struct Scan {
+    /// The tokens, used or not.
+    candidates: Vec<Candidate>,
+    /// The tokens that no path goes into.
+    wholes: Vec<Whole>,
+}
+
+/// Whether a candidate answers a request.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Answer {
+    /// Every argument the request fixes is the candidate's own.
+    Yes,
+    /// One argument is another.
+    No,
+    /// One argument still mentions an unknown that the statement fixes.
+    Unknown,
+}
+
+impl Answer {
+    /// Both hold.
+    fn and(self, other: Answer) -> Answer {
+        match (self, other) {
+            (Answer::No, _) | (_, Answer::No) => Answer::No,
+            (Answer::Unknown, _) | (_, Answer::Unknown) => Answer::Unknown,
+            (Answer::Yes, Answer::Yes) => Answer::Yes,
+        }
+    }
+}
+
+/// When a request is asked.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Pass {
+    /// Where its call ends, for the requests that one candidate answers.
+    Unique,
+    /// Where its call ends, after those.
+    Rest,
+    /// Where its statement ends: nothing more will be known.
+    Last,
+}
+
+/// What asking a request gave.
+enum Asked {
+    /// It is answered.
+    Taken,
+    /// It waits for the end of its statement.
+    Waits,
+}
+
+// ---- where a request is asked --------------------------------------------------
+
+/// Asks the requests made since `from`, where the call that made them ends
+/// (`lang.md` 4.6): the ones that exactly one candidate answers are taken
+/// first, and the others are asked again after them. One that still
+/// mentions an unknown waits for the end of its statement.
+pub fn settle_call(ctx: &mut Ctx, from: usize) -> Elab<()> {
+    settle(ctx, from, false)
+}
+
+/// Asks the requests that wait, where their statement ends: what the
+/// statement fixes is fixed, so each is answered here or is an error.
+pub fn settle_statement(ctx: &mut Ctx, from: usize) -> Elab<()> {
+    settle(ctx, from, true)
+}
+
+fn settle(ctx: &mut Ctx, from: usize, last: bool) -> Elab<()> {
+    if ctx.requests_len() <= from {
+        return Ok(());
+    }
+    // Taking one token may fix what another request asks, so the requests
+    // that one candidate answers are taken until none is left.
+    loop {
+        let mut taken = false;
+        for request in ctx.take_requests(from) {
+            match ask(ctx, &request, Pass::Unique)? {
+                Asked::Taken => taken = true,
+                Asked::Waits => ctx.push_request(request),
+            }
+        }
+        if !taken {
+            break;
+        }
+    }
+    let pass = match last {
+        true => Pass::Last,
+        false => Pass::Rest,
+    };
+    for request in ctx.take_requests(from) {
+        match ask(ctx, &request, pass)? {
+            Asked::Taken => {}
+            Asked::Waits => ctx.push_request(request),
+        }
+    }
+    Ok(())
+}
+
+/// Asks one request of the tokens in scope.
+fn ask(ctx: &mut Ctx, request: &Request, pass: Pass) -> Elab<Asked> {
+    let asked = ctx.force(&request.ty)?;
+    if let Value::Flex(..) = asked {
+        return match pass {
+            Pass::Last if request.fact => Ok(Asked::Taken),
+            Pass::Last => Err(cannot_infer(ctx, request)),
+            _ => Ok(Asked::Waits),
+        };
+    }
+    let scan = scan(ctx, request)?;
+    let mut yes: Vec<&Candidate> = Vec::new();
+    let mut unknown: Vec<&Candidate> = Vec::new();
+    for candidate in scan.candidates.iter().filter(|one| one.used.is_none()) {
+        match answers(ctx, request, &asked, &candidate.ty, pass == Pass::Last)? {
+            Answer::Yes => yes.push(candidate),
+            Answer::Unknown => unknown.push(candidate),
+            Answer::No => {}
+        }
+    }
+    if let ([only], true) = (yes.as_slice(), unknown.is_empty()) {
+        take(ctx, request, only)?;
+        return Ok(Asked::Taken);
+    }
+    if pass == Pass::Unique {
+        return Ok(Asked::Waits);
+    }
+    if request.fact {
+        return fact(ctx, request, &yes, &unknown, pass);
+    }
+    // A candidate that may answer once an unknown is fixed says nothing
+    // before the statement ends.
+    if pass == Pass::Rest && !unknown.is_empty() {
+        return Ok(Asked::Waits);
+    }
+    let waits = pass == Pass::Rest && mentions_an_unknown(ctx, request, &asked)?;
+    if yes.len() > 1 || (!yes.is_empty() && !unknown.is_empty()) {
+        if waits {
+            return Ok(Asked::Waits);
+        }
+        let all: Vec<&Candidate> = yes.iter().chain(unknown.iter()).copied().collect();
+        return Err(several_answer(ctx, request, &all));
+    }
+    // Where the statement ends, one candidate that no argument rules out is
+    // the only one that can answer: unification says whether it does, as it
+    // finds what the request leaves open under a former (`lang.md` 2.3).
+    if let [only] = unknown.as_slice() {
+        return match take(ctx, request, only) {
+            Ok(()) => Ok(Asked::Taken),
+            Err(ElabError::Mismatch(_)) => {
+                Err(no_token(ctx, request, &asked, &scan, pass == Pass::Last))
+            }
+            Err(other) => Err(other),
+        };
+    }
+    if !unknown.is_empty() {
+        return Err(cannot_infer(ctx, request));
+    }
+    // No candidate answers: the request is built where its type allows it
+    // (`lang.md` 4.6).
+    match build(ctx, request, &asked, pass)? {
+        Built::Made => return Ok(Asked::Taken),
+        Built::Waits => return Ok(Asked::Waits),
+        Built::Closed(type_con) => {
+            return Err(built_outside(ctx, request, type_con));
+        }
+        Built::No => {}
+    }
+    if waits {
+        return Ok(Asked::Waits);
+    }
+    let none = no_token(ctx, request, &asked, &scan, pass == Pass::Last);
+    Err(inside_a_token(ctx, request, &asked, &scan, none)?)
+}
+
+/// A fact that the search reads, where more or fewer than one candidate
+/// answers. A fact is copied and says the same whichever proof of it is
+/// read, so the first that answers is taken. One that nothing answers stays
+/// an unknown, as an implicit binder that nothing fixes does
+/// (`lang.md` 2.3): a fact is never built.
+fn fact(
+    ctx: &mut Ctx,
+    request: &Request,
+    yes: &[&Candidate],
+    unknown: &[&Candidate],
+    pass: Pass,
+) -> Elab<Asked> {
+    if pass != Pass::Last && !unknown.is_empty() {
+        return Ok(Asked::Waits);
+    }
+    if let Some(first) = yes.first() {
+        take(ctx, request, first)?;
+    }
+    Ok(Asked::Taken)
+}
+
+/// Whether the type a request asks mentions an unknown that the rest of the
+/// statement may still fix.
+fn mentions_an_unknown(ctx: &mut Ctx, request: &Request, asked: &Value) -> Elab<bool> {
+    let depth = ctx.depth();
+    let (cx, _) = ctx.core_mut();
+    let metas = crate::unify::mentioned_metas(cx, depth, asked)?;
+    Ok(metas.iter().any(|meta| !request.own.contains(meta)))
+}
+
+// ---- the candidates ------------------------------------------------------------
+
+/// The path a term is: the local it starts at and the fields it goes
+/// through. A name bound to a path is that path.
+pub fn path_of(ctx: &Ctx, term: TermId) -> Option<(Lvl, Vec<u32>)> {
+    let (root, fields) = chain_of(ctx, term, 0)?;
+    Some(through_aliases(ctx, root, fields))
+}
+
+/// The variable a term starts at and the fields it projects, when it is a
+/// path.
+fn chain_of(ctx: &Ctx, term: TermId, rec: u32) -> Option<(Lvl, Vec<u32>)> {
+    if rec >= crate::path::MAX_PATH {
+        return None;
+    }
+    match ctx.cx().store().term(term)? {
+        Term::Var(ix) => Some((Lvl::of_index(ctx.depth(), ix)?, Vec::new())),
+        Term::Proj(base, number, _) => {
+            let (root, mut fields) = chain_of(ctx, base, rec.saturating_add(1))?;
+            fields.push(number);
+            Some((root, fields))
+        }
+        _ => None,
+    }
+}
+
+/// A path read through the names that are bound to a path: `y.f` with
+/// `y = x.g;` is `x.g.f`.
+fn through_aliases(ctx: &Ctx, root: Lvl, fields: Vec<u32>) -> (Lvl, Vec<u32>) {
+    let mut root = root;
+    let mut fields = fields;
+    // A binding names a local bound before it, so the walk ends.
+    for _ in 0..crate::path::MAX_PATH {
+        let Some(local) = ctx.local_at(root) else {
+            break;
+        };
+        let LocalKind::Defined(value) = &local.kind else {
+            break;
+        };
+        let Some((inner, mut before)) = path_of_value(value) else {
+            break;
+        };
+        before.extend(fields);
+        root = inner;
+        fields = before;
+    }
+    (root, fields)
+}
+
+/// The path a value is, when it is a variable under projections.
+fn path_of_value(value: &Value) -> Option<(Lvl, Vec<u32>)> {
+    let Value::Rigid(Head::Var(level), spine) = value else {
+        return None;
+    };
+    let mut fields = Vec::with_capacity(spine.len());
+    for elim in spine {
+        match elim {
+            Elim::Proj(number, _) => fields.push(*number),
+            _ => return None,
+        }
+    }
+    Some((*level, fields))
+}
+
+/// Says that the path a term is was used where the program runs, when the
+/// term is a path: a token, or a value that holds tokens, went there.
+pub fn used(ctx: &mut Ctx, term: TermId, at: Loc) {
+    if ctx.position() != Position::Runtime {
+        return;
+    }
+    let Some((root, fields)) = path_of(ctx, term) else {
+        return;
+    };
+    note_use(ctx, root, fields, at, None);
+}
+
+/// Takes back the use of a path that was noted since `from`, where the
+/// path turned out to be the base of a longer one: `v.f` is a use of that
+/// one field and of no other (`lang.md` 2.10).
+pub fn not_used_whole(ctx: &mut Ctx, from: usize, term: TermId) {
+    let Some((root, fields)) = path_of(ctx, term) else {
+        return;
+    };
+    let mut since = ctx.take_token_uses(from);
+    since.retain(|one| one.root != root || one.fields != fields);
+    for one in since {
+        ctx.note_token_use(one);
+    }
+}
+
+/// Notes one use, once. A function captures no token, so what its body
+/// mentions of the scope around it is no use of it (`lang.md` 2.5).
+fn note_use(ctx: &mut Ctx, root: Lvl, fields: Vec<u32>, at: Loc, by: Option<String>) {
+    let first = ctx.body_first();
+    let outside = ctx
+        .locals()
+        .iter()
+        .take(first)
+        .any(|local| local.kind.binds() && local.level == root);
+    if outside {
+        return;
+    }
+    // Only a token, or a value that may hold one, is looked for again.
+    if !ctx
+        .local_at(root)
+        .is_some_and(|local| local.tracked || local.once)
+    {
+        return;
+    }
+    let known = ctx
+        .token_uses()
+        .iter()
+        .any(|one| one.root == root && one.fields == fields && one.at == at);
+    if known {
+        return;
+    }
+    ctx.note_token_use(TokenUse {
+        root,
+        fields,
+        at,
+        by,
+    });
+}
+
+/// Says that a `match` or a pattern takes the value at a path apart: that
+/// is the one use of it (`lang.md` 2.6).
+pub fn taken_apart(ctx: &mut Ctx, root: Lvl, fields: &[u32], at: Loc) {
+    let (root, fields) = through_aliases(ctx, root, fields.to_vec());
+    note_use(ctx, root, fields, at, None);
+}
+
+/// How the value at a path is held: `tracked`, in the program, or neither,
+/// which is `None`. The local is read at its own flag and each field by the
+/// table of `lang.md` 2.4.
+pub fn held_at(ctx: &mut Ctx, root: Lvl, fields: &[u32]) -> Elab<Option<Held>> {
+    let (root, fields) = through_aliases(ctx, root, fields.to_vec());
+    let Some(local) = ctx.local_at(root).cloned() else {
+        return Ok(None);
+    };
+    let Some(mut held) = held_of_local(&local) else {
+        return Ok(None);
+    };
+    let mut value = Value::var(root);
+    let mut ty = local.ty.clone();
+    for number in fields {
+        let forced = ctx.force(&ty)?;
+        let Some(binders) = record_binders(ctx, &forced) else {
+            return Ok(None);
+        };
+        let Some(found) = crate::path::fields_of(ctx, &forced, &value)? else {
+            return Ok(None);
+        };
+        let at = number as usize;
+        let (Some(binder), Some(field)) = (binders.get(at), found.get(at)) else {
+            return Ok(None);
+        };
+        let Some(inner) = held_in(ctx, held, binder.written, &field.ty)? else {
+            return Ok(None);
+        };
+        held = inner;
+        value = lus_core::eval::project(ctx.cx(), value, field.number, field.name)?;
+        ty = field.ty.clone();
+    }
+    Ok(Some(held))
+}
+
+/// How a local holds its value, for the search: `None` for one that only
+/// mentions it, or that holds nothing used once.
+fn held_of_local(local: &crate::ctx::Local) -> Option<Held> {
+    if local.tracked {
+        return Some(Held::Tracked);
+    }
+    if local.key || local.twin_of.is_some() {
+        return None;
+    }
+    local.once.then_some(Held::Program)
+}
+
+/// How a field is held in a value held so (the table of `lang.md` 2.4), for
+/// the search: `None` for a field that holds no token.
+pub fn held_in(ctx: &Ctx, holder: Held, written: Written, ty: &Value) -> Elab<Option<Held>> {
+    if written == Written::Ghost {
+        return Ok(None);
+    }
+    Ok(match holder {
+        Held::Tracked => crate::roles::held_once(ctx, ty)?.then_some(Held::Tracked),
+        Held::Program => match crate::roles::class_here(ctx, ty)? {
+            _ if written == Written::Tracked => Some(Held::Tracked),
+            Class4::Tracked => Some(Held::Tracked),
+            Class4::One | Class4::Unknown => Some(Held::Program),
+            Class4::Zero | Class4::Many => None,
+        },
+    })
+}
+
+/// The binders of the fields a path reaches in a value of this type: a
+/// tuple type, or a type with one constructor, visible here, that refines
+/// no index (`lang.md` 2.10).
+fn record_binders(ctx: &Ctx, forced: &Value) -> Option<Vec<Binder>> {
+    let telescope = match forced {
+        Value::TupleTy(closure, _) => closure.telescope,
+        Value::TypeCon(type_con, _) => {
+            let ctor = crate::path::the_one_constructor(ctx, *type_con)?;
+            let decl = ctx.cx().signature().ctor(ctor)?;
+            if !decl.result_indices.is_empty() {
+                return None;
+            }
+            decl.fields
+        }
+        _ => return None,
+    };
+    Some(ctx.cx().store().telescope(telescope)?.to_vec())
+}
+
+/// Whether the body being elaborated holds a token, or a value that may
+/// hold one, in scope: only then may a request need one taken apart.
+pub fn holds_any(ctx: &Ctx) -> bool {
+    ctx.locals()
+        .iter()
+        .skip(ctx.body_first())
+        .any(|local| local.kind.binds() && held_of_local(local).is_some())
+}
+
+/// Everything in scope that a request may look at: the tokens below its
+/// limit and after the binders of the function body it stands in, which
+/// captures none (`lang.md` 2.5). For a fact, every value in scope.
+fn scan(ctx: &mut Ctx, request: &Request) -> Elab<Scan> {
+    let mut out = Scan::default();
+    let first = match request.fact {
+        true => 0,
+        false => ctx.body_first(),
+    };
+    let limit = request.limit.min(ctx.locals_len());
+    for at in first..limit {
+        let Some(local) = ctx.local(at).cloned() else {
+            continue;
+        };
+        if !local.kind.binds() {
+            continue;
+        }
+        let value = match &local.kind {
+            LocalKind::Bound => Value::var(local.level),
+            // A name bound to a path is that path, which its own local
+            // gives.
+            LocalKind::Defined(value) => match path_of_value(value) {
+                Some(_) => continue,
+                None => value.clone(),
+            },
+            _ => continue,
+        };
+        let held = match request.fact {
+            true => None,
+            false => match held_of_local(&local) {
+                Some(held) => Some(held),
+                None => continue,
+            },
+        };
+        let node = Candidate {
+            root: local.level,
+            steps: Vec::new(),
+            value,
+            ty: local.ty.clone(),
+            used: None,
+        };
+        walk(ctx, node, held, &mut out, 0)?;
+    }
+    for candidate in out.candidates.iter_mut() {
+        candidate.used = use_of(ctx, candidate);
+    }
+    for whole in out.wholes.iter_mut() {
+        whole.at.used = use_of(ctx, &whole.at);
+    }
+    Ok(out)
+}
+
+/// Where a candidate went, when a use covers its path.
+fn use_of(ctx: &Ctx, candidate: &Candidate) -> Option<TokenUse> {
+    let fields: Vec<u32> = candidate.steps.iter().map(|(number, _)| *number).collect();
+    ctx.token_uses()
+        .iter()
+        .find(|used| used.covers(candidate.root, &fields))
+        .cloned()
+}
+
+/// One value of the scope and the fields under it. `held` is how the value
+/// is held, and `None` where a fact is looked for, which every value may
+/// be.
+fn walk(ctx: &mut Ctx, node: Candidate, held: Option<Held>, out: &mut Scan, rec: u32) -> Elab<()> {
+    if rec >= MAX_FIELDS {
+        return Ok(());
+    }
+    let forced = ctx.force(&node.ty)?;
+    if held != Some(Held::Program) {
+        out.candidates.push(node.clone());
+    }
+    let Some(binders) = record_binders(ctx, &forced) else {
+        if let (Some(Held::Tracked), Value::TypeCon(type_con, _)) = (held, &forced) {
+            out.wholes.push(Whole {
+                at: node,
+                type_con: *type_con,
+            });
+        }
+        return Ok(());
+    };
+    let Some(fields) = crate::path::fields_of(ctx, &forced, &node.value)? else {
+        return Ok(());
+    };
+    for (binder, field) in binders.iter().zip(fields) {
+        let inner = match held {
+            Some(held) => match held_in(ctx, held, binder.written, &field.ty)? {
+                Some(inner) => Some(inner),
+                None => continue,
+            },
+            None => None,
+        };
+        let value =
+            lus_core::eval::project(ctx.cx(), node.value.clone(), field.number, field.name)?;
+        let mut steps = node.steps.clone();
+        steps.push((field.number, field.name));
+        let next = Candidate {
+            root: node.root,
+            steps,
+            value,
+            ty: field.ty,
+            used: None,
+        };
+        walk(ctx, next, inner, out, rec.saturating_add(1))?;
+    }
+    Ok(())
+}
+
+/// The name of the binding that holds what a call gives, where the program
+/// wrote none: the call as the core writes it, which no program can write
+/// as a name (`lang.md` 2.7). A call that asked a token since `asked` is
+/// named by its text in the source: the core writes the token it found,
+/// which is itself named by the call before it, and so on down the body.
+pub fn name_of_call(
+    ctx: &mut Ctx,
+    expr: lus_syntax::ast::ExprId,
+    term: TermId,
+    asked: u32,
+) -> Name {
+    if ctx.asked_tokens() != asked {
+        let loc = ctx.expr_loc(expr);
+        let text = ctx.session().sources.text(loc.file);
+        if let Some(found) = text.get(loc.span.start as usize..loc.span.end as usize) {
+            let words: Vec<&str> = found.split_whitespace().collect();
+            return ctx.made_name(&words.join(" "));
+        }
+    }
+    let names = ctx.names();
+    let text = ctx.print(term, &names);
+    ctx.made_name(&text)
+}
+
+/// Whether a value of this type holds a token where it stands in the
+/// program: it is one, or it is a record with a field that is one.
+pub fn gives_tokens(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
+    if crate::roles::class_here(ctx, ty)? == Class4::Tracked {
+        return Ok(true);
+    }
+    let forced = ctx.force(ty)?;
+    let Some(binders) = record_binders(ctx, &forced) else {
+        return Ok(false);
+    };
+    Ok(binders
+        .iter()
+        .any(|binder| binder.written == Written::Tracked || binder.role == Role::Found))
+}
+
+/// The value of a body with no value, where its result is a tuple type
+/// whose fields are all found: each `tracked` field is a request at this
+/// exit, and each erased one is found as an implicit binder is
+/// (`lang.md` 2.5 and 2.7). `None` for any other type.
+pub fn found_result(ctx: &mut Ctx, origin: Origin, expected: &Value) -> Elab<Option<TermId>> {
+    let Value::TupleTy(closure, class) = ctx.force(expected)? else {
+        return Ok(None);
+    };
+    let binders = ctx
+        .cx()
+        .store()
+        .telescope(closure.telescope)
+        .ok_or(CoreError::BadId)?;
+    let found = binders
+        .iter()
+        .all(|binder| matches!(binder.role, Role::Found | Role::Implicit | Role::Defaulted));
+    if !found || !binders.iter().any(|binder| binder.role == Role::Found) {
+        return Ok(None);
+    }
+    let matched = match_tuple(ctx, class, &Binders::of(&closure), &[], origin, false)?;
+    let ty = ctx.quote(expected)?;
+    let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
+    Ok(Some(ctx.add(Term::Tuple(ty, range), origin)))
+}
+
+// ---- whether a candidate answers -----------------------------------------------
+
+/// Whether a candidate of type `held` answers a request for `asked`: it has
+/// the type former of the request, and each argument that the request fixes
+/// is its own (`lang.md` 4.6). `last` is true where the statement ends: an
+/// argument that is still a bare unknown there is open.
+fn answers(
+    ctx: &mut Ctx,
+    request: &Request,
+    asked: &Value,
+    held: &Value,
+    last: bool,
+) -> Elab<Answer> {
+    let held = ctx.force(held)?;
+    match (asked, &held) {
+        (Value::TypeCon(one, left), Value::TypeCon(other, right)) => {
+            if one != other || left.len() != right.len() {
+                return Ok(Answer::No);
+            }
+            arguments(ctx, request, left, right, last)
+        }
+        (Value::Rigid(Head::Global(one), left), Value::Rigid(Head::Global(other), right)) => {
+            if one != other {
+                return Ok(Answer::No);
+            }
+            match (left.as_slice(), right.as_slice()) {
+                ([], []) => Ok(Answer::Yes),
+                ([Elim::App(left)], [Elim::App(right)]) if left.len() == right.len() => {
+                    arguments(ctx, request, left, right, last)
+                }
+                _ => whole(ctx, asked, &held),
+            }
+        }
+        (_, Value::Flex(..)) => Ok(Answer::Unknown),
+        _ => whole(ctx, asked, &held),
+    }
+}
+
+/// Two types with no former to read arguments off, compared whole.
+fn whole(ctx: &mut Ctx, asked: &Value, held: &Value) -> Elab<Answer> {
+    if crate::call::converts_as_is(ctx, asked, held)? {
+        return Ok(Answer::Yes);
+    }
+    let known =
+        crate::equal_types::is_known(ctx, asked)? && crate::equal_types::is_known(ctx, held)?;
+    Ok(match known {
+        true => Answer::No,
+        false => Answer::Unknown,
+    })
+}
+
+/// The arguments of one former, pair by pair.
+fn arguments(
+    ctx: &mut Ctx,
+    request: &Request,
+    asked: &[Value],
+    held: &[Value],
+    last: bool,
+) -> Elab<Answer> {
+    let mut found = Answer::Yes;
+    for (asked, held) in asked.iter().zip(held) {
+        found = found.and(same_argument(ctx, request, asked, held, last)?);
+        if found == Answer::No {
+            break;
+        }
+    }
+    Ok(found)
+}
+
+/// Whether an argument of a request is the candidate's own.
+///
+/// An argument that the request leaves open, an unknown of a binder that
+/// its own call leaves out, is found from the candidate, so any candidate
+/// has it. An argument that the request fixes is the candidate's own when
+/// the two convert. It is the one place that says two arguments are the
+/// same, an address among them (`lang.md` 4.6).
+pub fn same_argument(
+    ctx: &mut Ctx,
+    request: &Request,
+    asked: &Value,
+    held: &Value,
+    last: bool,
+) -> Elab<Answer> {
+    let asked = ctx.force(asked)?;
+    if let Value::Flex(meta, _) = &asked {
+        return Ok(match last || request.own.contains(meta) {
+            true => Answer::Yes,
+            false => Answer::Unknown,
+        });
+    }
+    if crate::call::converts_as_is(ctx, &asked, held)? {
+        return Ok(Answer::Yes);
+    }
+    let known =
+        crate::equal_types::is_known(ctx, &asked)? && crate::equal_types::is_known(ctx, held)?;
+    Ok(match known {
+        true => Answer::No,
+        false => Answer::Unknown,
+    })
+}
+
+// ---- taking and building -------------------------------------------------------
+
+/// Gives a request the one candidate that answers it. What the request
+/// leaves open is found by unification with the candidate, and the token is
+/// used where the call stands (`lang.md` 4.6).
+fn take(ctx: &mut Ctx, request: &Request, candidate: &Candidate) -> Elab<()> {
+    ctx.unify(request.origin, &candidate.ty, &request.ty)?;
+    ctx.unify(request.origin, &candidate.value, &request.stands_for)?;
+    // The node is written where the call stands. A request answered deeper,
+    // at the end of its statement, keeps its unknown, which now stands for
+    // the path.
+    if ctx.depth() == request.depth
+        && let Some(ix) = candidate.root.to_index(request.depth)
+    {
+        let mut node = Term::Var(ix);
+        for (number, name) in &candidate.steps {
+            let base = ctx.add(node, request.origin);
+            node = Term::Proj(base, *number, *name);
+        }
+        ctx.cx_mut()
+            .store_mut()
+            .overwrite(request.node, node, request.origin);
+    }
+    if !request.fact {
+        let fields = candidate.steps.iter().map(|(number, _)| *number).collect();
+        let at = ctx.loc(request.origin);
+        note_use(ctx, candidate.root, fields, at, request.callee.clone());
+    }
+    Ok(())
+}
+
+/// What building a request gave.
+enum Built {
+    /// The value is built, and stands for the request.
+    Made,
+    /// Its type leaves no one constructor to build, or a field that a call
+    /// has to write.
+    No,
+    /// Its indices still mention an unknown.
+    Waits,
+    /// Its one constructor is not visible here.
+    Closed(TypeConId),
+}
+
+/// Builds the value a request asks, where no candidate answers it and its
+/// type leaves exactly one constructor, visible here, or is a tuple type
+/// (`lang.md` 4.6). Each `tracked` field is a request in its turn, asked of
+/// the candidates first, and each erased field is found as an implicit
+/// binder is.
+fn build(ctx: &mut Ctx, request: &Request, asked: &Value, pass: Pass) -> Elab<Built> {
+    let found_only = |binders: &[Binder]| {
+        binders
+            .iter()
+            .all(|binder| matches!(binder.role, Role::Found | Role::Implicit | Role::Defaulted))
+    };
+    let plan = match asked {
+        Value::TupleTy(closure, class) => {
+            let binders = ctx
+                .cx()
+                .store()
+                .telescope(closure.telescope)
+                .ok_or(CoreError::BadId)?
+                .to_vec();
+            if !found_only(&binders) {
+                return Ok(Built::No);
+            }
+            Plan::Tuple(closure.clone(), *class)
+        }
+        Value::TypeCon(type_con, args) => {
+            let fits = match fitting(ctx, *type_con, args, request.origin) {
+                Ok(fits) => fits,
+                // An index that is still an unknown says nothing yet.
+                Err(_) if pass != Pass::Last => return Ok(Built::Waits),
+                Err(_) => return Ok(Built::No),
+            };
+            let [only] = fits.as_slice() else {
+                return Ok(Built::No);
+            };
+            let binders = ctx
+                .cx()
+                .signature()
+                .ctor(*only)
+                .and_then(|decl| ctx.cx().store().telescope(decl.fields))
+                .ok_or(CoreError::BadId)?
+                .to_vec();
+            if !found_only(&binders) {
+                return Ok(Built::No);
+            }
+            if !ctx.ctor_is_visible(*type_con, *only) {
+                return Ok(Built::Closed(*type_con));
+            }
+            Plan::Ctor(*only)
+        }
+        _ => return Ok(Built::No),
+    };
+    if request.builds >= MAX_BUILDS {
+        return Err(built_too_deep(ctx, request));
+    }
+    let was = ctx.set_builds(request.builds.saturating_add(1));
+    let shown = asked_text(ctx, asked);
+    ctx.start_building(format!("the `{shown}` built for `{}`", request.name));
+    let mark = ctx.requests_len();
+    let made: Elab<TermId> = (|ctx: &mut Ctx| {
+        let term = match &plan {
+            Plan::Tuple(closure, class) => {
+                let matched = match_tuple(
+                    ctx,
+                    *class,
+                    &Binders::of(closure),
+                    &[],
+                    request.origin,
+                    false,
+                )?;
+                let ty = ctx.quote(asked)?;
+                let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
+                ctx.add(Term::Tuple(ty, range), request.origin)
+            }
+            Plan::Ctor(ctor) => {
+                crate::inductive::apply_constructor(ctx, request.origin, *ctor, &[], asked)?
+            }
+        };
+        // Nothing more will be known of a field of a value the checker
+        // builds: each is answered here.
+        settle(ctx, mark, true)?;
+        Ok(term)
+    })(ctx);
+    ctx.end_building();
+    ctx.set_builds(was);
+    let term = made?;
+    let value = ctx.eval(term)?;
+    ctx.unify(request.origin, &value, &request.stands_for)?;
+    if ctx.depth() == request.depth
+        && let Some(node) = ctx.cx().store().term(term)
+    {
+        ctx.cx_mut()
+            .store_mut()
+            .overwrite(request.node, node, request.origin);
+    }
+    Ok(Built::Made)
+}
+
+/// What a request is built as.
+enum Plan {
+    /// A tuple of this type.
+    Tuple(lus_core::value::Closure, Option<lus_core::ids::Class>),
+    /// The one constructor that fits.
+    Ctor(CtorId),
+}
+
+/// The constructors of a type that fit its indices, as rule 5 of
+/// `lang.md` 1.3 counts them.
+fn fitting(
+    ctx: &mut Ctx,
+    type_con: TypeConId,
+    args: &[Value],
+    origin: Origin,
+) -> Elab<Vec<CtorId>> {
+    let Some(decl) = ctx.cx().signature().type_con(type_con).cloned() else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let arity = ctx.cx().store().telescope_len(decl.params) as usize;
+    if args.len() < arity {
+        return Err(ElabError::Core(CoreError::Malformed));
+    }
+    let params: Vec<Value> = args.iter().take(arity).cloned().collect();
+    let indices: Vec<Value> = args.iter().skip(arity).cloned().collect();
+    let mut fits = Vec::new();
+    for ctor in &decl.ctors {
+        if crate::matching::fits(ctx, *ctor, &params, &indices, origin)? {
+            fits.push(*ctor);
+        }
+    }
+    Ok(fits)
+}
+
+// ---- the errors ----------------------------------------------------------------
+
+/// A path as a message writes it: the name of its local, or what stands for
+/// one that has none, and its fields.
+fn path_text(ctx: &Ctx, root: Lvl, steps: &[(u32, Name)]) -> String {
+    let mut text = match ctx.local_at(root) {
+        Some(local) => ctx.text_of(local.name),
+        None => "_".to_string(),
+    };
+    for (_, name) in steps {
+        text.push('.');
+        text.push_str(&ctx.text_of(*name));
+    }
+    text
+}
+
+/// The type a request asks, as a message writes it. An argument that is
+/// still an unknown is written `_`, as a signature writes one it leaves
+/// open (`lang.md` 2.3).
+fn asked_text(ctx: &mut Ctx, asked: &Value) -> String {
+    let names = ctx.names();
+    let shown = ctx.show(asked, &names);
+    let mut out = String::with_capacity(shown.len());
+    let mut rest = shown.chars().peekable();
+    while let Some(found) = rest.next() {
+        if found != '?' || !rest.peek().is_some_and(char::is_ascii_digit) {
+            out.push(found);
+            continue;
+        }
+        // An unknown is printed `?n`, applied to the binders it stands
+        // under.
+        while rest.peek().is_some_and(char::is_ascii_digit) {
+            rest.next();
+        }
+        if rest.peek() == Some(&'(') {
+            let mut depth = 0u32;
+            for inner in rest.by_ref() {
+                match inner {
+                    '(' => depth = depth.saturating_add(1),
+                    ')' => depth = depth.saturating_sub(1),
+                    _ => {}
+                }
+                if depth == 0 {
+                    break;
+                }
+            }
+        }
+        out.push('_');
+    }
+    out
+}
+
+/// Where a token went: "`made` went to `take` at line 4".
+fn went_text(ctx: &Ctx, candidate: &Candidate, used: &TokenUse) -> String {
+    let text = path_text(ctx, candidate.root, &candidate.steps);
+    let line = line_of(ctx, used.at);
+    match &used.by {
+        Some(by) => format!("`{text}` went to `{by}` at line {line}"),
+        None => format!("`{text}` was used at line {line}"),
+    }
+}
+
+/// LUS4018: no candidate answers a request, with where each token that
+/// would have answered it went (`lang.md` 4.6).
+fn no_token(ctx: &mut Ctx, request: &Request, asked: &Value, scan: &Scan, last: bool) -> ElabError {
+    let mut went = Vec::new();
+    for candidate in &scan.candidates {
+        let Some(used) = &candidate.used else {
+            continue;
+        };
+        if let Ok(Answer::Yes) = answers(ctx, request, asked, &candidate.ty, last) {
+            went.push(went_text(ctx, candidate, used));
+        }
+    }
+    let ty = asked_text(ctx, asked);
+    let loc = ctx.loc(request.origin);
+    let name = &request.name;
+    // A field of a value the checker builds is named with that value.
+    let asks = match &request.within {
+        Some(within) => format!("`{name}` of {within}"),
+        None => format!("`{name}`"),
+    };
+    let message = match went.is_empty() {
+        true => format!("no `{ty}` is in scope for {asks}"),
+        false => format!("no `{ty}` is in scope for {asks}: {}", went.join(", ")),
+    };
+    let mut diagnostic = Diagnostic::new(codes::NO_ACCESS_HERE, loc, message)
+        .with_data("binder", Data::str(name))
+        .with_data("request", Data::str(ty));
+    if !went.is_empty() {
+        diagnostic = diagnostic.with_data(
+            "went",
+            Data::List(went.into_iter().map(Data::Str).collect()),
+        );
+    }
+    ElabError::of(diagnostic)
+}
+
+/// LUS4020: several candidates answer a request (`lang.md` 4.6). The call
+/// names the one it means.
+fn several_answer(ctx: &mut Ctx, request: &Request, candidates: &[&Candidate]) -> ElabError {
+    let texts: Vec<String> = candidates
+        .iter()
+        .map(|one| path_text(ctx, one.root, &one.steps))
+        .collect();
+    let asked = request.ty.clone();
+    let ty = asked_text(ctx, &asked);
+    let loc = ctx.loc(request.origin);
+    let name = &request.name;
+    let listed: Vec<String> = texts.iter().map(|text| format!("`{text}`")).collect();
+    ElabError::of(
+        Diagnostic::new(
+            codes::SEVERAL_TOKENS_ANSWER,
+            loc,
+            format!(
+                "{} are each a `{ty}`: write `{name} = ...` to say which one `{name}` takes",
+                listed.join(", ")
+            ),
+        )
+        .with_data("binder", Data::str(name))
+        .with_data("request", Data::str(ty))
+        .with_data(
+            "candidates",
+            Data::List(texts.into_iter().map(Data::Str).collect()),
+        ),
+    )
+}
+
+/// LUS2002: a request whose type still mentions an unknown where its
+/// statement ends (`lang.md` 4.6).
+fn cannot_infer(ctx: &mut Ctx, request: &Request) -> ElabError {
+    let asked = request.ty.clone();
+    let ty = asked_text(ctx, &asked);
+    let loc = ctx.loc(request.origin);
+    let name = &request.name;
+    ElabError::of(
+        Diagnostic::new(
+            codes::CANNOT_INFER,
+            loc,
+            format!("cannot infer `{name}`; write `{name} = ...`"),
+        )
+        .with_data("type", Data::str(ty))
+        .with_data("binder", Data::str(name))
+        .with_data("write", Data::str(format!("{name} = ..."))),
+    )
+}
+
+/// The file of the module that declares a type, as a message names it:
+/// `vec.lus`.
+fn module_file(ctx: &Ctx, type_con: TypeConId) -> String {
+    let name = ctx
+        .type_info(type_con)
+        .map(|info| ctx.session().name_of(info.module))
+        .unwrap_or("");
+    let last = name.rsplit('.').next().unwrap_or(name);
+    format!("{last}.lus")
+}
+
+/// The name of a type former.
+fn former_text(ctx: &Ctx, type_con: TypeConId) -> String {
+    ctx.cx()
+        .signature()
+        .type_con(type_con)
+        .map(|decl| ctx.text_of(decl.name))
+        .unwrap_or_default()
+}
+
+/// LUS4022 for a request that only a build would answer, of a type whose
+/// constructor is not visible here (`lang.md` 4.6).
+fn built_outside(ctx: &mut Ctx, request: &Request, type_con: TypeConId) -> ElabError {
+    let asked = request.ty.clone();
+    let ty = asked_text(ctx, &asked);
+    let loc = ctx.loc(request.origin);
+    let file = module_file(ctx, type_con);
+    let name = &request.name;
+    ElabError::of(
+        Diagnostic::new(
+            codes::OPENED_OUTSIDE_ITS_MODULE,
+            loc,
+            format!(
+                "no `{ty}` is in scope for `{name}`, and only `{file}` builds one from its fields"
+            ),
+        )
+        .with_data("binder", Data::str(name))
+        .with_data("request", Data::str(ty))
+        .with_data("module", Data::str(file)),
+    )
+}
+
+/// What a request that no candidate answers is, when a token in scope
+/// holds what it asks: the token is taken apart where its one constructor is
+/// visible, and it is LUS4022 where it is not (`lang.md` 4.6). With no such
+/// token it is `none`, the error of a request nothing answers.
+fn inside_a_token(
+    ctx: &mut Ctx,
+    request: &Request,
+    asked: &Value,
+    scan: &Scan,
+    none: ElabError,
+) -> Elab<ElabError> {
+    for whole in scan.wholes.iter().filter(|one| one.at.used.is_none()) {
+        let Value::TypeCon(_, args) = ctx.force(&whole.at.ty)? else {
+            continue;
+        };
+        // An index that is still an unknown leaves no one constructor.
+        let Ok(fits) = fitting(ctx, whole.type_con, &args, request.origin) else {
+            continue;
+        };
+        let [only] = fits.as_slice() else {
+            continue;
+        };
+        if !holds_the_former(ctx, *only, asked, 0) {
+            continue;
+        }
+        if ctx.ctor_is_visible(whole.type_con, *only) {
+            let ElabError::Plain(otherwise) = none else {
+                return Ok(none);
+            };
+            return Ok(ElabError::Open(Box::new(Opening {
+                root: whole.at.root,
+                steps: whole.at.steps.clone(),
+                ctor: *only,
+                at: request.origin,
+                otherwise: *otherwise,
+            })));
+        }
+        let ty = asked_text(ctx, asked);
+        let loc = ctx.loc(request.origin);
+        let text = path_text(ctx, whole.at.root, &whole.at.steps);
+        let former = former_text(ctx, whole.type_con);
+        let file = module_file(ctx, whole.type_con);
+        let name = &request.name;
+        return Ok(ElabError::of(
+            Diagnostic::new(
+                codes::OPENED_OUTSIDE_ITS_MODULE,
+                loc,
+                format!(
+                    "the `{ty}` that `{name}` asks is inside `{text}`, a `{former}`, which only `{file}` opens"
+                ),
+            )
+            .with_data("binder", Data::str(name))
+            .with_data("request", Data::str(ty))
+            .with_data("content", Data::str(text))
+            .with_data("module", Data::str(file)),
+        ));
+    }
+    Ok(none)
+}
+
+/// Whether a field of a constructor has the type former a request asks, as
+/// its declaration writes it, or holds a value that has one.
+fn holds_the_former(ctx: &Ctx, ctor: CtorId, asked: &Value, rec: u32) -> bool {
+    if rec >= MAX_BUILDS {
+        return false;
+    }
+    let Some(decl) = ctx.cx().signature().ctor(ctor) else {
+        return false;
+    };
+    let Some(fields) = ctx.cx().store().telescope(decl.fields) else {
+        return false;
+    };
+    let store = ctx.cx().store();
+    fields.iter().any(|field| {
+        let head = match store.term(field.ty) {
+            Some(Term::App(head, _)) => store.term(head),
+            other => other,
+        };
+        match (head, asked) {
+            (Some(Term::TypeCon(one)), Value::TypeCon(other, _)) if one == *other => true,
+            (Some(Term::Global(one)), Value::Rigid(Head::Global(other), _)) => one == *other,
+            (Some(Term::TypeCon(inner)), _) => {
+                ctx.cx().signature().type_con(inner).is_some_and(|decl| {
+                    decl.ctors
+                        .iter()
+                        .any(|ctor| holds_the_former(ctx, *ctor, asked, rec.saturating_add(1)))
+                })
+            }
+            _ => false,
+        }
+    })
+}
+
+/// Takes a token in scope apart with the one constructor its type leaves,
+/// around what `body` makes: its fields come into scope with no name, and
+/// that is the one use of it, as a pattern binding is (`lang.md` 4.6).
+pub fn open(
+    ctx: &mut Ctx,
+    opening: &Opening,
+    expected: &Value,
+    body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
+) -> Elab<TermId> {
+    let Some(ix) = opening.root.to_index(ctx.depth()) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let Some(local) = ctx.local_at(opening.root).cloned() else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let mut term = ctx.add(Term::Var(ix), opening.at);
+    let mut value = Value::var(opening.root);
+    let mut ty = local.ty.clone();
+    for (number, name) in &opening.steps {
+        let forced = ctx.force(&ty)?;
+        let found = crate::path::fields_of(ctx, &forced, &value)?
+            .and_then(|fields| fields.into_iter().find(|field| field.number == *number))
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        term = ctx.add(Term::Proj(term, *number, *name), opening.at);
+        value = lus_core::eval::project(ctx.cx(), value, *number, *name)?;
+        ty = found.ty;
+    }
+    let text = path_text(ctx, opening.root, &opening.steps);
+    crate::matching::open_token(
+        ctx,
+        (term, &ty, &text),
+        opening.ctor,
+        opening.at,
+        expected,
+        body,
+    )
+}
+
+/// LUS9006: a request nested in more builds than the checker makes
+/// (`lang.md` 4.6).
+fn built_too_deep(ctx: &mut Ctx, request: &Request) -> ElabError {
+    let asked = request.ty.clone();
+    let ty = asked_text(ctx, &asked);
+    let loc = ctx.loc(request.origin);
+    let name = &request.name;
+    ElabError::of(
+        Diagnostic::new(
+            codes::CONTENT_SPLIT_TOO_OFTEN,
+            loc,
+            format!(
+                "`{name}`, a `{ty}`, would be the ninth build nested in one request: write the constructor at the call"
+            ),
+        )
+        .with_data("binder", Data::str(name))
+        .with_data("request", Data::str(ty))
+        .with_data("builds", Data::str(MAX_BUILDS.to_string())),
+    )
+}

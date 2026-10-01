@@ -1,0 +1,29 @@
+N1 : Type
+N1 = N1
+N2 : Type
+N2 = N2
+N3 : Type
+N3 = N3
+N4 : Type
+N4 = N4
+N5 : Type
+N5 = N5
+N6 : Type
+N6 = N6
+N7 : Type
+N7 = N7
+N8 : Type
+N8 = N8
+extern take_deep : tracked function (deep: N8) -> Unit
+roles take_deep(deep found)
+deep : tracked function (token: Token) -> Unit
+roles deep(token found)
+deep = function (token: Token) { { _: Unit = take_deep(N8(N7(N6(N5(N4(N3(N2(N1(token))))))))); Unit; }; }
+roles N1.N1(token found)
+roles N2.N2(inner found)
+roles N3.N3(inner found)
+roles N4.N4(inner found)
+roles N5.N5(inner found)
+roles N6.N6(inner found)
+roles N7.N7(inner found)
+roles N8.N8(inner found)

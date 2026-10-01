@@ -1,0 +1,9 @@
+drain : tracked function (holds: Holds(True)) -> Unit
+roles drain(holds found)
+drain = function (holds: Holds(True)) { match holds as _ return Unit { Full(holds.token) with (_: 0 Eq(Holds(True), holds, Full(holds.token))) => { _'1: Unit = take(holds.token); Unit; }, }; }
+Kept : Type
+Kept = Kept
+unpack : function (kept: Kept) -> u64
+roles unpack(kept named)
+unpack = function (kept: Kept) { match kept.holds as _ return u64 { Full(kept.holds.token) with (_: 0 Eq(Holds(True), kept.holds, Full(kept.holds.token))) => { _'1: Unit = take(kept.holds.token); kept.count; }, }; }
+roles Kept.Kept(count named, holds found)

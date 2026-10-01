@@ -39,6 +39,7 @@ pub fn infer_fix(ctx: &mut Ctx, expr: ExprId, id: FunctionId) -> Elab<(TermId, V
     let pi = ctx.eval(signature.pi)?;
     let base = ctx.depth();
     let ran = ctx.set_body_runs(signature.runs);
+    let around = ctx.enter_body(signature.tracked);
     open_signature(ctx, &signature);
     let name = match data.label {
         Some(label) => ctx.name(label.sym),
@@ -58,6 +59,7 @@ pub fn infer_fix(ctx: &mut Ctx, expr: ExprId, id: FunctionId) -> Elab<(TermId, V
     let entered = crate::writers::enter(ctx, base, &signature.writers, &result_ty, body);
     let made = check(ctx, body, &result_ty);
     crate::writers::leave(ctx, entered);
+    ctx.leave_body(around);
     ctx.set_body_runs(ran);
     ctx.truncate_locals(outer);
     let body = made?;

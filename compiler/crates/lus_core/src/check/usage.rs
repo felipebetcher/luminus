@@ -922,7 +922,13 @@ impl<'a> Walk<'a> {
                         kind: Some(ErasedKind::ErasedPath),
                     });
                 }
-                let uses = Uses::once(Count::of(scale), path.origin, &[]);
+                // A path the checker wrote, as the token a call found, is
+                // used where the nearest place of the source stands.
+                let at = match path.origin.is_checker() {
+                    true => self.standing,
+                    false => path.origin,
+                };
+                let uses = Uses::once(Count::of(scale), at, &[]);
                 let fields: Vec<u32> = path.fields.iter().map(|(number, _)| *number).collect();
                 match self.slots.get_mut(level.0 as usize) {
                     Some(slot) => slot.tree.add_at(&fields, &uses, rec),

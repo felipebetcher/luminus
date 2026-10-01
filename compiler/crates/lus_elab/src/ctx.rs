@@ -289,9 +289,28 @@ pub struct Local {
     /// no key (`lang.md` 2.15). Evaluation is told of each, since a function
     /// value stuck on one is not closed (rule 6 of `lang.md` 1.3).
     pub in_program: bool,
+    /// True for a value held `tracked`: a token, which the search of
+    /// `lang.md` 4.6 finds by its type. One with no name says where it came
+    /// from by its `anonymous` origin, or by its name, which is then the
+    /// call that gave it.
+    pub tracked: bool,
+    /// True for a value held at `1`, or at a class that is not known: when
+    /// it is a record, a `tracked` field of it is a token (`lang.md` 2.10).
+    pub once: bool,
     /// The environment as it was before this local. Leaving a scope puts it
     /// back, which costs one pointer copy.
     env_before: Env,
+}
+
+/// How a binder holds its value where it comes into scope.
+#[derive(Clone, Copy, Default)]
+struct Holding {
+    /// It is a variable of the program.
+    in_program: bool,
+    /// It is a token.
+    tracked: bool,
+    /// It is used once and is no token.
+    once: bool,
 }
 
 /// Everything about where a term stands: the names in scope, the environment
@@ -309,6 +328,36 @@ pub struct Scope {
     defs: SavedDefs,
     position: Position,
     erased_as: ErasedAs,
+    /// Where each token of the scope that was used went (`lang.md` 4.6).
+    uses: Vec<TokenUse>,
+}
+
+/// One use of a token in scope, or of a value that holds tokens: the path
+/// that was used and where it went (`lang.md` 4.6). The search offers no
+/// path that one of these covers, and LUS4018 says where the token went.
+#[derive(Clone, Debug)]
+pub struct TokenUse {
+    /// The local the path starts at.
+    pub root: Lvl,
+    /// The fields of the path, by number, from the local inwards.
+    pub fields: Vec<u32>,
+    /// Where the use stands.
+    pub at: Loc,
+    /// What took it, when a call or a constructor did.
+    pub by: Option<String>,
+}
+
+impl TokenUse {
+    /// Whether this use leaves nothing of that path: it used the path, a
+    /// value that holds it, or a part of it.
+    pub fn covers(&self, root: Lvl, fields: &[u32]) -> bool {
+        self.root == root
+            && self
+                .fields
+                .iter()
+                .zip(fields)
+                .all(|(used, asked)| used == asked)
+    }
 }
 
 /// A `const e` of the definition being elaborated (`lang.md` 2.15). The
@@ -446,6 +495,9 @@ pub struct HoleSite {
     /// One sentence for each limit that kept the scope from being read
     /// whole, which the error of an undecided hole carries.
     pub limits: Vec<String>,
+    /// Where each token of the scope that was used went by then
+    /// (`lang.md` 4.6).
+    pub uses: Vec<TokenUse>,
 }
 
 /// What `lus_elab` knows about one constructor that the core does not
@@ -557,6 +609,9 @@ pub struct Checkpoint {
     operators: BTreeMap<ExprId, Lvl>,
     absent: BTreeMap<ItemRef, ()>,
     replaced: usize,
+    /// The requests that wait are taken out when they are answered, so they
+    /// are kept whole.
+    requests: Vec<crate::tokens::Request>,
 }
 
 /// An expression of the source, by its module and its place in the tree,
@@ -656,6 +711,35 @@ pub struct Ctx<'s> {
     /// runs: a tracked function and an erased one hold no binder in the
     /// program (`lang.md` 1.2).
     body_runs: bool,
+    /// Whether the body being elaborated is the body of a tracked function,
+    /// which holds every binder declared `1` as a token (`lang.md` 1.2).
+    body_tracked: bool,
+    /// How many locals were in scope where the innermost function body
+    /// starts: a function captures no token, so the search looks at the
+    /// locals after these (`lang.md` 2.5).
+    body_first: usize,
+    /// Where each token in scope that was used went (`lang.md` 4.6).
+    token_uses: Vec<TokenUse>,
+    /// The requests for a token that wait for the end of their statement
+    /// (`lang.md` 4.6).
+    requests: Vec<crate::tokens::Request>,
+    /// How many builds the request being answered is nested in
+    /// (`lang.md` 4.6).
+    builds: u32,
+    /// The requests being built, outermost first, as an error about one of
+    /// their fields names them.
+    building: Vec<String>,
+    /// How many tokens calls asked so far. A call that asks one is named by
+    /// its text where a binding with no name holds what it gives.
+    asked_tokens: u32,
+    /// Where the requests of the block being elaborated start: the ones
+    /// before it belong to the statement around the block.
+    request_floor: usize,
+    /// The uses each branch of the `match`es being elaborated made of the
+    /// tokens around it, innermost last (`lang.md` 2.6).
+    branch_uses: Vec<Vec<TokenUse>>,
+    /// The declared facts that the search reads (`lang.md` 4.6).
+    read_facts: Vec<GlobalId>,
     /// Where the parameters of the signature whose result is being read
     /// stand among the locals (`lang.md` 2.5).
     parameters: Option<(usize, usize)>,
@@ -750,6 +834,16 @@ impl<'s> Ctx<'s> {
             inside_const: 0,
             erased_as: ErasedAs::Type,
             body_runs: true,
+            body_tracked: false,
+            body_first: 0,
+            token_uses: Vec::new(),
+            requests: Vec::new(),
+            builds: 0,
+            building: Vec::new(),
+            asked_tokens: 0,
+            request_floor: 0,
+            branch_uses: Vec::new(),
+            read_facts: Vec::new(),
             parameters: None,
             left_out: BTreeMap::new(),
             operators: BTreeMap::new(),
@@ -1130,7 +1224,11 @@ impl<'s> Ctx<'s> {
         mark: Option<Mark>,
     ) -> Lvl {
         let level = self.depth;
-        let in_program = self.holds_in_program(&ty, mark);
+        let Holding {
+            in_program,
+            tracked,
+            once,
+        } = self.holding(&ty, mark);
         self.push(Local {
             sym,
             name,
@@ -1144,23 +1242,37 @@ impl<'s> Ctx<'s> {
             stated: None,
             lent: false,
             in_program,
+            tracked,
+            once,
             env_before: self.env.clone(),
         });
         level
     }
 
-    /// Whether a binder that comes into scope here is a variable of the
-    /// program: it stands where the program runs, in a function that runs,
-    /// and it is held at `1` or `*` (`lang.md` 1.1 and 2.15). An erased
-    /// position and an erased function hold every binder at `0`, and a
-    /// tracked function holds none in the program (`lang.md` 1.2). A type
-    /// whose class is not known yet counts as `1`.
-    fn holds_in_program(&self, ty: &Value, mark: Option<Mark>) -> bool {
-        if self.position == Position::Erased || !self.body_runs {
-            return false;
+    /// How a binder that comes into scope here holds its value
+    /// (`lang.md` 1.1 and 1.2).
+    ///
+    /// It is a variable of the program when it stands where the program
+    /// runs, in a function that runs, and is held at `1` or `*`
+    /// (`lang.md` 2.15). It is a token when it is declared `tracked`, by its
+    /// mark or by the class of its type, and a tracked function holds a
+    /// binder declared `1` so too. An erased position and an erased function
+    /// hold every binder at `0`. A type whose class is not known yet counts
+    /// as `1`.
+    fn holding(&self, ty: &Value, mark: Option<Mark>) -> Holding {
+        let none = Holding::default();
+        if self.position == Position::Erased || mark == Some(Mark::Erased) {
+            return none;
         }
-        if matches!(mark, Some(Mark::Erased | Mark::Tracked)) {
-            return false;
+        let token = Holding {
+            tracked: true,
+            ..none
+        };
+        if mark == Some(Mark::Tracked) {
+            return token;
+        }
+        if !self.body_runs && !self.body_tracked {
+            return none;
         }
         let types: Vec<Value> = self
             .locals
@@ -1168,8 +1280,20 @@ impl<'s> Ctx<'s> {
             .filter(|local| local.kind.binds())
             .map(|local| local.ty.clone())
             .collect();
-        let class = lus_core::class::class_of(&self.cx, ClassLocals::Types(&types), ty);
-        !matches!(class, Ok(Class4::Zero | Class4::Tracked))
+        match lus_core::class::class_of(&self.cx, ClassLocals::Types(&types), ty) {
+            Ok(Class4::Zero) => none,
+            Ok(Class4::Tracked) => token,
+            Ok(Class4::One | Class4::Unknown) if self.body_tracked => token,
+            Ok(Class4::One | Class4::Unknown) => Holding {
+                in_program: self.body_runs,
+                once: true,
+                ..none
+            },
+            Ok(Class4::Many) | Err(_) => Holding {
+                in_program: self.body_runs,
+                ..none
+            },
+        }
     }
 
     /// Says whether the body being elaborated is the body of a function
@@ -1214,6 +1338,7 @@ impl<'s> Ctx<'s> {
         value: Value,
     ) -> Lvl {
         let level = self.depth;
+        let Holding { tracked, once, .. } = self.holding(&ty, None);
         self.push(Local {
             sym,
             name,
@@ -1227,6 +1352,8 @@ impl<'s> Ctx<'s> {
             stated: None,
             lent: false,
             in_program: false,
+            tracked,
+            once,
             env_before: self.env.clone(),
         });
         level
@@ -1254,6 +1381,8 @@ impl<'s> Ctx<'s> {
             stated: None,
             lent: false,
             in_program: false,
+            tracked: false,
+            once: false,
             env_before: self.env.clone(),
         });
         level
@@ -1283,6 +1412,8 @@ impl<'s> Ctx<'s> {
             stated: None,
             lent: false,
             in_program: false,
+            tracked: false,
+            once: false,
             env_before: self.env.clone(),
         });
         level
@@ -1305,6 +1436,8 @@ impl<'s> Ctx<'s> {
             stated: None,
             lent: false,
             in_program: false,
+            tracked: false,
+            once: false,
             env_before: self.env.clone(),
         });
     }
@@ -1556,6 +1689,10 @@ impl<'s> Ctx<'s> {
         self.locals.truncate(len);
         self.names = None;
         self.cx.leave_program(self.depth);
+        // A use of a local that is gone says nothing of the one that takes
+        // its level next.
+        let depth = self.depth;
+        self.token_uses.retain(|used| used.root < depth);
     }
 
     /// The scope as it stands here.
@@ -1568,6 +1705,7 @@ impl<'s> Ctx<'s> {
             defs: self.cx.save_defs(),
             position: self.position,
             erased_as: self.erased_as,
+            uses: self.token_uses.clone(),
         }
     }
 
@@ -1581,6 +1719,7 @@ impl<'s> Ctx<'s> {
         self.depth = scope.depth;
         self.position = scope.position;
         self.erased_as = scope.erased_as;
+        self.token_uses = scope.uses;
         self.cx.swap_defs(scope.defs);
         self.names = None;
         self.tell_program();
@@ -1591,10 +1730,225 @@ impl<'s> Ctx<'s> {
     pub fn clear_locals(&mut self) {
         self.locals.clear();
         self.opened.clear();
+        self.token_uses.clear();
+        self.requests.clear();
+        self.builds = 0;
+        self.building.clear();
+        self.request_floor = 0;
+        self.branch_uses.clear();
         self.env = Env::empty();
         self.depth = Lvl(0);
         self.names = None;
         self.cx.leave_program(Lvl(0));
+    }
+
+    // ---- the tokens --------------------------------------------------------
+
+    /// Says that the body being elaborated is, or is not, the body of a
+    /// tracked function, and that its binders start after the locals in
+    /// scope here. It gives what was said before, which the caller puts
+    /// back with [`Ctx::leave_body`].
+    pub fn enter_body(&mut self, tracked: bool) -> (bool, usize) {
+        let was = (self.body_tracked, self.body_first);
+        self.body_tracked = tracked;
+        self.body_first = self.locals.len();
+        was
+    }
+
+    /// Puts back what [`Ctx::enter_body`] gave.
+    pub fn leave_body(&mut self, (tracked, first): (bool, usize)) {
+        self.body_tracked = tracked;
+        self.body_first = first;
+    }
+
+    /// How many locals were in scope where the innermost function body
+    /// starts. The search looks at the ones after them (`lang.md` 2.5).
+    pub fn body_first(&self) -> usize {
+        self.body_first
+    }
+
+    /// Says how the local at a level holds its value, for the search: as a
+    /// token, as a value used once that may hold one, or as neither. A field
+    /// that a pattern binds is held as the value it comes out of holds it
+    /// (the table of `lang.md` 2.4).
+    pub fn set_held(&mut self, level: Lvl, tracked: bool, once: bool) {
+        if let Some(local) = self
+            .locals
+            .iter_mut()
+            .rev()
+            .find(|local| local.kind.binds() && local.level == level)
+        {
+            local.tracked = tracked;
+            local.once = once;
+        }
+    }
+
+    /// The local that binds a level.
+    pub fn local_at(&self, level: Lvl) -> Option<&Local> {
+        self.locals
+            .iter()
+            .rev()
+            .find(|local| local.kind.binds() && local.level == level)
+    }
+
+    /// Says where a token, or a value that holds tokens, went.
+    pub fn note_token_use(&mut self, used: TokenUse) {
+        self.token_uses.push(used);
+    }
+
+    /// Where each token of the scope that was used went, oldest first.
+    pub fn token_uses(&self) -> &[TokenUse] {
+        &self.token_uses
+    }
+
+    /// How many uses are noted: where a branch starts noting its own.
+    pub fn token_uses_len(&self) -> usize {
+        self.token_uses.len()
+    }
+
+    /// Takes out the uses noted since `from`: what one branch used, which
+    /// the branch after it does not see (`lang.md` 2.6).
+    pub fn take_token_uses(&mut self, from: usize) -> Vec<TokenUse> {
+        if from >= self.token_uses.len() {
+            return Vec::new();
+        }
+        self.token_uses.split_off(from)
+    }
+
+    /// Says who took the tokens used since `from`: the call or the
+    /// constructor whose binder they were written for.
+    pub fn token_uses_went_to(&mut self, from: usize, by: &str) {
+        for used in self.token_uses.iter_mut().skip(from) {
+            if used.by.is_none() {
+                used.by = Some(by.to_string());
+            }
+        }
+    }
+
+    /// Keeps a request for a token that waits for the end of its statement
+    /// (`lang.md` 4.6).
+    pub fn push_request(&mut self, request: crate::tokens::Request) {
+        self.requests.push(request);
+    }
+
+    /// Counts one more token that a call asked.
+    pub fn count_asked_token(&mut self) {
+        self.asked_tokens = self.asked_tokens.saturating_add(1);
+    }
+
+    /// How many tokens calls asked so far.
+    pub fn asked_tokens(&self) -> u32 {
+        self.asked_tokens
+    }
+
+    /// How many requests wait: where a statement or a block starts making
+    /// its own.
+    pub fn requests_len(&self) -> usize {
+        self.requests.len()
+    }
+
+    /// Takes out the requests made since `from`.
+    pub fn take_requests(&mut self, from: usize) -> Vec<crate::tokens::Request> {
+        if from >= self.requests.len() {
+            return Vec::new();
+        }
+        self.requests.split_off(from)
+    }
+
+    /// Where the requests of the block being elaborated start.
+    pub fn request_floor(&self) -> usize {
+        self.request_floor
+    }
+
+    /// Says where the requests of the block being elaborated start, and
+    /// gives what was said before, which the caller puts back.
+    pub fn set_request_floor(&mut self, floor: usize) -> usize {
+        std::mem::replace(&mut self.request_floor, floor)
+    }
+
+    /// Starts a `match`: each of its branches notes what it used of the
+    /// tokens around it apart from the others.
+    pub fn enter_branches(&mut self) {
+        self.branch_uses.push(Vec::new());
+    }
+
+    /// Ends one branch that started with `from` uses noted: what it used is
+    /// set aside, so that the branch after it starts as this one did
+    /// (`lang.md` 2.6).
+    pub fn leave_branch_uses(&mut self, from: usize) {
+        let own = self.take_token_uses(from);
+        match self.branch_uses.last_mut() {
+            Some(kept) => kept.extend(own),
+            None => self.token_uses.extend(own),
+        }
+    }
+
+    /// Ends a `match`: the branches use the same tokens, so what any of them
+    /// used is used after it (`lang.md` 2.6).
+    pub fn leave_branches(&mut self) {
+        let Some(kept) = self.branch_uses.pop() else {
+            return;
+        };
+        // What a branch used of its own locals ended with it.
+        let depth = self.depth;
+        for used in kept.into_iter().filter(|used| used.root < depth) {
+            let known = self
+                .token_uses
+                .iter()
+                .any(|one| one.root == used.root && one.fields == used.fields);
+            if !known {
+                self.token_uses.push(used);
+            }
+        }
+    }
+
+    /// Says that a declared type is a fact that the search reads
+    /// (`lang.md` 4.6).
+    pub fn note_read_fact(&mut self, global: GlobalId) {
+        if !self.read_facts.contains(&global) {
+            self.read_facts.push(global);
+        }
+    }
+
+    /// Whether a type is a fact that the search reads: a `Frozen`, an
+    /// `Invariant`, a `Permanent` or an `Exposed` (`lang.md` 4.6).
+    pub fn reads_fact(&self, ty: &Value) -> Elab<bool> {
+        if self.read_facts.is_empty() {
+            return Ok(false);
+        }
+        Ok(match self.force(ty)? {
+            Value::Rigid(lus_core::value::Head::Global(global), _) => {
+                self.read_facts.contains(&global)
+            }
+            _ => false,
+        })
+    }
+
+    /// How many builds the request being answered is nested in.
+    pub fn builds(&self) -> u32 {
+        self.builds
+    }
+
+    /// Sets how many builds the request being answered is nested in, and
+    /// gives what it was.
+    pub fn set_builds(&mut self, builds: u32) -> u32 {
+        std::mem::replace(&mut self.builds, builds)
+    }
+
+    /// Starts building the value of a request, named as an error about one
+    /// of its fields names it.
+    pub fn start_building(&mut self, what: String) {
+        self.building.push(what);
+    }
+
+    /// Ends the innermost build.
+    pub fn end_building(&mut self) {
+        self.building.pop();
+    }
+
+    /// The request whose value is being built, when one is.
+    pub fn building(&self) -> Option<&str> {
+        self.building.last().map(String::as_str)
     }
 
     // ---- what a rebind opens -----------------------------------------------
@@ -2061,6 +2415,7 @@ impl<'s> Ctx<'s> {
             hypotheses: Vec::new(),
             asked_by: None,
             limits: Vec::new(),
+            uses: self.token_uses.clone(),
         };
         if decides {
             site.defs_at = crate::hypotheses::refinements(self, &site);
@@ -2102,6 +2457,7 @@ impl<'s> Ctx<'s> {
             defs: SavedDefs::default(),
             position: self.position,
             erased_as: self.erased_as,
+            uses: Vec::new(),
         });
         let base = self.meta_base;
         let Ctx {
@@ -2406,6 +2762,8 @@ impl<'s> Ctx<'s> {
     /// proof hole is left open, and what is left is the first error
     /// before reporting any remaining hole.
     pub fn end_of_definition(&mut self) -> Elab<()> {
+        // A request that no statement ended is asked for the last time.
+        crate::tokens::settle_statement(self, 0)?;
         // The order is what `lang.md` 3.4 asks for: the equations that wait
         // are tried again and the pinned step of 2.3 is taken first, because
         // what they fix is what tells a cast whether its two types are known;
@@ -2805,6 +3163,7 @@ impl<'s> Ctx<'s> {
             operators: self.operators.clone(),
             absent: self.absent.clone(),
             replaced: self.replaced.len(),
+            requests: self.requests.clone(),
         }
     }
 
@@ -2846,7 +3205,9 @@ impl<'s> Ctx<'s> {
             operators,
             absent,
             replaced,
+            requests,
         } = checkpoint;
+        self.requests = requests;
         self.module = module;
         self.statement = statement;
         self.cx.store_mut().rewind(store);
@@ -2862,7 +3223,9 @@ impl<'s> Ctx<'s> {
             defs,
             position,
             erased_as,
+            uses,
         } = scope;
+        self.token_uses = uses;
         self.erased_as = erased_as;
         self.locals = locals;
         self.opened = opened;
@@ -2911,6 +3274,7 @@ impl<'s> Ctx<'s> {
         let type_cons = self.cx.signature().type_con_count();
         self.globals.retain(|_, global| global.index() < globals);
         self.items.retain(|global, _| global.index() < globals);
+        self.read_facts.retain(|global| global.index() < globals);
         self.types
             .retain(|type_con, _| type_con.index() < type_cons);
         self.type_items

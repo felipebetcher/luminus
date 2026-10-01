@@ -223,6 +223,12 @@ pub fn in_scope(ctx: &mut Ctx, site: &HoleSite) -> InScope {
         // to its fields.
         if let Some(origin) = local.anonymous {
             if decides_a_hole(ctx.cx(), &local.ty, 0).is_none() {
+                // What a call used as a statement gives stays in scope, and
+                // each fact of it is a hypothesis (`lang.md` 2.7), listed
+                // by the call and the field.
+                if let Anonymous::Statement(at) = origin {
+                    facts_of_a_statement(ctx, site, &mut found, &local, at);
+                }
                 continue;
             }
             let Some((term, value)) = root_of(ctx, site, &local) else {
@@ -266,6 +272,39 @@ pub fn in_scope(ctx: &mut Ctx, site: &HoleSite) -> InScope {
         gather(ctx, site, &mut found, (term, &value, &local.ty), text, 0);
     }
     found
+}
+
+/// The facts among the fields of what a statement left in scope with no
+/// name: each field of a goal form is a hypothesis, named by the statement.
+fn facts_of_a_statement(ctx: &mut Ctx, site: &HoleSite, out: &mut InScope, local: &Local, at: Loc) {
+    let Some((term, value)) = root_of(ctx, site, local) else {
+        return;
+    };
+    let Ok(forced) = ctx.force(&local.ty) else {
+        return;
+    };
+    let Ok(Some(fields)) = fields_of(ctx, &forced, &value) else {
+        return;
+    };
+    for field in fields {
+        if decides_a_hole(ctx.cx(), &field.ty, 0).is_none() {
+            continue;
+        }
+        let Some((term, field_ty)) = field_place(ctx, site, term, &value, &field) else {
+            continue;
+        };
+        let Ok(field_value) = ctx.eval(term) else {
+            continue;
+        };
+        let text = origin_text(
+            ctx,
+            Anonymous::Operator {
+                field: field.name,
+                at,
+            },
+        );
+        gather(ctx, site, out, (term, &field_value, &field_ty), text, 0);
+    }
 }
 
 /// The erased read of the cell a twin stands for, its value and the type it

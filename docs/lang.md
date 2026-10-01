@@ -5717,7 +5717,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data. It is a defect of the compiler. A hole of 3.1 that passes the compiler's budget of work is refused under this code too: it says nothing about the program. |
 | LUS9004 | `ref const` of this content has no emitter yet | The `ref const e`. Only a string literal is emitted. |
 | LUS9005 | the evaluation of a `const` was cut short | The `const`, and the limit: 10,000,000 steps. |
-| LUS9006 | a goal or a request split more than eight times | The goal, and the indices whose equality was not decided; or the request, and the scrutinees its address is stuck on; or the request, and the builds nested in it, when they are more than eight (section 4.6). Eight is a limit of the compiler; a lemma, a test that decides the indices, or a `match` on a scrutinee removes a split, and a constructor written at the call removes a build. |
+| LUS9006 | a goal or a request taken apart or built more than eight times | The goal, and the indices whose equality was not decided; or the request, and the scrutinees its address is stuck on; or the request, and the builds nested in it, when they are more than eight (section 4.6). Eight is a limit of the compiler; a lemma, a test that decides the indices, or a `match` on a scrutinee removes a split, and a constructor written at the call removes a build. |
 
 A failed hole also says what asked for it: the program wrote `_`, an operator
 left it (with the operator), a loop owes the decrease of its measure, or the
