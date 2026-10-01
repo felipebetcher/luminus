@@ -340,7 +340,9 @@ Bytes need `u8`, so the integers of `rationale.md` 2.12 enter `lang.md`.
 - **D47. One type per width and sign** [2.11, 6]: `u8`, `u16`, `u32`, `u64`,
   `i8`, `i16`, `i32`, `i64`, each a declared `* Type` of the backend's
   table. No implicit conversion: `widen` is free, `narrow` takes a proof or
-  is checked.
+  is checked. `-` right before a number, where an operand starts, is part
+  of the literal, for a signed type and for `Int`: `-1`. There is no unary
+  minus: `0 - x` owes that it fits, as any difference does.
 - **D48. `Int`** is the integers of specification in the prelude, beside
   `Nat`. `nat(x)` is the value of an unsigned word, `int(x)` of a signed
   one. 3.1 reads `Int` as it reads `Nat`, with no "at least zero", and
