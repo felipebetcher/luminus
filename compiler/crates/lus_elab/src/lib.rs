@@ -39,6 +39,7 @@ pub mod loops;
 pub mod matching;
 pub mod measure;
 pub mod measure_search;
+pub mod meets;
 pub mod memory;
 pub mod names;
 pub mod opened;

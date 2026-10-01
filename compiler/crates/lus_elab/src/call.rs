@@ -1974,9 +1974,12 @@ fn given(
 /// one written `0`, a key, and one whose type is of class `0` (`lang.md`
 /// 1.1). The caller puts back what this gives.
 fn position_of(ctx: &mut Ctx, binder: Binder, ty: &Value) -> Elab<Position> {
+    // A binder written `tracked` holds a token whatever the class of its
+    // type: its argument is counted (`lang.md` 1.2).
+    let tracked = binder.written == lus_core::term::Written::Tracked;
     let erased = binder.written == lus_core::term::Written::Ghost
         || binder.key
-        || crate::roles::class_here(ctx, ty)? == lus_core::class::Class4::Zero;
+        || (!tracked && crate::roles::class_here(ctx, ty)? == lus_core::class::Class4::Zero);
     Ok(if erased {
         ctx.set_erased(ErasedAs::Argument)
     } else {

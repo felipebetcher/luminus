@@ -1,0 +1,3 @@
+turns : function (n: Count, x: u64, token: Token) -> (token'1: Token)
+roles turns(n named, x named, token found)
+turns = function (n: Count, x: u64, token: Token) { { n'1: Count = n; { token'1: Token = token; (loop _(n'2: Count, token'2: Token) -> (token'3: Token) { match n'2 as _'1 return (token'3: Token) { Done with (_'1: 0 Eq(Count, n'2, Done)) => { say(x): (token'3: Token) = say(token'2, x); (say(x).token); }, More(rest) with (_'1: 0 Eq(Count, n'2, More(rest))) => _(rest, token'2), }; })(n'1, token'1); }; }; }

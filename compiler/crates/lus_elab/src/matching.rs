@@ -2569,6 +2569,9 @@ fn body_of(
     for stale in before {
         ctx.note_stale(stale);
     }
+    // A branch that is held to what the branches leave ends at each
+    // expression in tail position of its body (`lang.md` 2.6).
+    let path = crate::meets::enter_path(ctx, case.body, expected);
     let made = match crate::block::enter_branch(ctx, case.body, expected) {
         Ok(Some(value)) => {
             let made = branch_body(ctx, shape, case, &value, rest);
@@ -2577,6 +2580,14 @@ fn body_of(
         }
         Ok(None) => branch_body(ctx, shape, case, expected, rest),
         Err(error) => Err(error),
+    };
+    let made = match path {
+        Ok(true) => {
+            crate::meets::leave_path(ctx);
+            made
+        }
+        Ok(false) => made,
+        Err(error) => made.and(Err(error)),
     };
     // The tokens this branch used are still there for the next one.
     ctx.leave_branch_uses(used);

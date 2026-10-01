@@ -1,0 +1,3 @@
+each : function (n: Count, x: u64, token: Token) -> (token'1: Token)
+roles each(n named, x named, token found)
+each = function (n: Count, x: u64, token: Token) { { _: (_: Unit, token'1: Token) = { n'1: Count = n; { token'1: Token = token; (loop _(n'2: Count, token'2: Token) -> (_: Unit, token'3: Token) { match n'2 as _'1 return (_'2: Unit, token'3: Token) { Done with (_'1: 0 Eq(Count, n'2, Done)) => { _'2: Unit = Unit; (_'2, token'2); }, More(rest) with (_'1: 0 Eq(Count, n'2, More(rest))) => { say(x): (token'3: Token) = say(token'2, x); _(rest, say(x).token); }, }; })(n'1, token'1); }; }; { _'1: Unit = _._; { say(x): (token'1: Token) = say(_.token, x); (say(x).token); }; }; }; }

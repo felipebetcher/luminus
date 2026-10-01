@@ -1,0 +1,9 @@
+error[LUS4023]: tokens differ where paths meet: this branch leaves `slot` with the content `rest`, which names what only the branch has: give it in the value of the branch
+ --> main.lus:6:21
+  |
+6 |         .Succ(rest) { fill(value = rest); }
+  |                     ^^^^^^^^^^^^^^^^^^^^^^^
+  = token: slot
+  = type: tokens.Slot(0, Uninit)
+  = content: rest
+  = fix: give it in the value of the branch

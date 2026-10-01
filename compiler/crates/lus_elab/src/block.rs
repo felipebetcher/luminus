@@ -331,32 +331,64 @@ fn in_front(
     // local and twin from outside that any branch changes, as it leaves
     // them (`lang.md` 2.6 and 2.7).
     let mut asked = expected.clone();
+    let mut carried = None;
+    // Whether the branches are held to the tokens the first one leaves
+    // (`lang.md` 2.6).
+    let mut meets = false;
     if let Expr::Match { branches, .. } = ctx.expr(block) {
-        let carried = match_changes(ctx, block, &expected)?;
-        if carried.is_empty() {
+        let bodies: Vec<ExprId> = ctx.ast().map_or(Vec::new(), |ast| {
+            ast.branches(branches).iter().map(|one| one.body).collect()
+        });
+        let (changed, mut found) = match_changes(ctx, block, &bodies, &expected)?;
+        if let Some(found) = found.as_mut() {
+            crate::meets::contents_by_branch(ctx, block, found)?;
+        }
+        let leaving = found
+            .as_ref()
+            .map_or(Vec::new(), |found| found.leaving.clone());
+        if changed.is_empty() && leaving.is_empty() {
             ctx.rewind(checkpoint);
             ctx.changes_back(changes);
-            return body(ctx);
+            // Nothing leaves the branches beside their value: each is still
+            // held to leave what the first one does.
+            let Some(found) = found else {
+                return body(ctx);
+            };
+            crate::meets::start_branches(ctx, bodies, found, Vec::new(), false);
+            let made = body(ctx);
+            crate::meets::end_branches(ctx);
+            return made;
         }
         let first = ctx.quote(&expected)?;
-        let tuple_ty = crate::loops::carried_tuple(ctx, first, &carried, origin)?;
+        let tuple_ty = crate::loops::carried_tuple(ctx, first, &changed, &leaving, origin)?;
         asked = ctx.eval(tuple_ty)?;
         frame.made = Some(Tupled {
             ty: asked.clone(),
-            fields: carried.iter().map(crate::loops::Carried::rebind).collect(),
+            fields: changed.iter().map(crate::loops::Carried::rebind).collect(),
         });
-        frame.branches = ctx.ast().map_or(Vec::new(), |ast| {
-            ast.branches(branches).iter().map(|one| one.body).collect()
-        });
-        frame.fixed = Some(carried);
+        match found {
+            // Each end of a branch gives the tuple: its value, what it
+            // changed, and the tokens it leaves.
+            Some(found) => {
+                crate::meets::start_branches(ctx, bodies, found, changed.clone(), true);
+                meets = true;
+            }
+            None => {
+                frame.branches = bodies;
+                frame.fixed = Some(changed.clone());
+            }
+        }
+        carried = Some(changed);
     }
-    let carried = frame.fixed.clone();
     let pending = ctx.changes_mark().0;
     ctx.tuple_frames().push(frame);
     let made = match shape {
         Some((stmts, tail)) => check_block(ctx, block, stmts, tail, &expected),
         None => check(ctx, block, &asked),
     };
+    if meets {
+        crate::meets::end_branches(ctx);
+    }
     let mut frame = ctx.tuple_frames().pop();
     if let Some(frame) = frame.as_mut() {
         agreed(ctx, frame)?;
@@ -391,9 +423,11 @@ fn in_front(
     let locals = ctx.locals_len();
     // What a loop leaves is opaque: after it, a local or a cell it changed
     // has no fact (`lang.md` 2.14 "Writes").
+    // A `match` or a block that runs an action gives a new value, which
+    // only its type speaks of (rule 6 of `lang.md` 1.3).
     let tuple = match ctx.expr(block) {
         Expr::Loop(_) => ctx.push_bound(None, crate::twins::HIDDEN, ty, None),
-        _ => ctx.push_defined(None, crate::twins::HIDDEN, ty, value),
+        _ => bring(ctx, None, crate::twins::HIDDEN, ty, term, value)?,
     };
     ctx.set_block_value(block, Some((tuple, expected)));
     let mut rebinds = Vec::with_capacity(fields.len());
@@ -509,23 +543,67 @@ fn agreed(ctx: &mut Ctx, frame: &mut TupleFrame) -> Elab<()> {
 
 /// The locals and twins from outside a `match` that its branches change, found
 /// by elaborating it once and undoing that (`lang.md` 2.7 and 2.10).
+///
+/// The same walk finds the tokens the branches leave (`lang.md` 2.6), where
+/// there is a token to leave: one in scope where the `match` starts, or one
+/// that a branch brings into scope. A `match` with neither is walked as it
+/// was before there were tokens.
 fn match_changes(
     ctx: &mut Ctx,
     block: ExprId,
+    bodies: &[ExprId],
     expected: &Value,
-) -> Elab<Vec<crate::loops::Carried>> {
+) -> Elab<(Vec<crate::loops::Carried>, Option<crate::meets::Found>)> {
+    let around = crate::meets::tokens_around(ctx)?;
+    let (carried, found, made) = match_walk(ctx, block, bodies, expected, around)?;
+    if around || !made {
+        return Ok((carried, found));
+    }
+    let (carried, found, _) = match_walk(ctx, block, bodies, expected, true)?;
+    Ok((carried, found))
+}
+
+/// One walk of a `match` that is then undone: the locals and twins it
+/// changes, what its branches leave when `probes` asks, and whether it
+/// brought a token into scope.
+fn match_walk(
+    ctx: &mut Ctx,
+    block: ExprId,
+    bodies: &[ExprId],
+    expected: &Value,
+    probes: bool,
+) -> Elab<(
+    Vec<crate::loops::Carried>,
+    Option<crate::meets::Found>,
+    bool,
+)> {
     let checkpoint = ctx.checkpoint();
     let marks = ctx.changes_mark();
     let depth = ctx.depth();
+    let tokens = ctx.tokens_made();
+    if probes {
+        crate::meets::start_probe(ctx, bodies.to_vec())?;
+    }
     let made = check(ctx, block, expected);
+    let found = match probes {
+        true => crate::meets::end_probe(ctx),
+        false => None,
+    };
     let changes = ctx.take_rebinds(marks.0);
     let carried = match made {
         Ok(_) => crate::loops::carried_changes(ctx, depth, &[], &changes),
         Err(_) => Ok(Vec::new()),
     };
+    let brought = ctx.tokens_made() != tokens;
     ctx.rewind(checkpoint);
     ctx.changes_back(marks);
-    carried
+    // A walk that failed says nothing: the `match` is elaborated where it
+    // stands, and gives its error there.
+    let found = match made.is_ok() {
+        true => found,
+        false => None,
+    };
+    Ok((carried?, found, brought))
 }
 
 /// Enters the body of a branch of a `match` whose branches leave a tuple:
@@ -776,8 +854,8 @@ fn is_a_stale_read(error: &ElabError) -> bool {
 }
 
 /// A type as it stands once every unknown in it is solved, when it is made
-/// of type formers, constructors, numbers, globals and locals below
-/// `depth` only: such a value outlives the run that found it.
+/// of type formers, constructors, numbers, globals, and locals below `depth`
+/// and their fields only: such a value outlives the run that found it.
 pub(crate) fn settled(ctx: &mut Ctx, ty: &Value, depth: Lvl, rec: u32) -> Elab<Option<Value>> {
     use lus_core::value::{Elim, Head};
     if rec > 64 {
@@ -803,8 +881,13 @@ pub(crate) fn settled(ctx: &mut Ctx, ty: &Value, depth: Lvl, rec: u32) -> Elab<O
             }
             let mut made = Vec::with_capacity(spine.len());
             for elim in spine {
-                let Elim::App(list) = elim else {
-                    return Ok(None);
+                let list = match elim {
+                    Elim::App(list) => list,
+                    Elim::Proj(number, name) => {
+                        made.push(Elim::Proj(*number, *name));
+                        continue;
+                    }
+                    _ => return Ok(None),
                 };
                 match settled_all(ctx, list, depth, rec)? {
                     Some(list) => made.push(Elim::App(list.into())),
@@ -1125,7 +1208,7 @@ fn branch_tuple(
         terms.push(crate::loops::carried_now(ctx, one, origin)?);
     }
     let first = ctx.quote(expected)?;
-    let tuple_ty = crate::loops::carried_tuple(ctx, first, fixed, origin)?;
+    let tuple_ty = crate::loops::carried_tuple(ctx, first, fixed, &[], origin)?;
     let mut left = Vec::with_capacity(fixed.len());
     for term in terms.iter().skip(1) {
         left.push(ctx.eval(*term)?);
@@ -1522,7 +1605,7 @@ fn statements_in_scope(
             // block gives what it gives (`lang.md` 2.10).
             return crate::memory::end_cells(ctx, block, &mut |ctx| {
                 let mut unit = |ctx: &mut Ctx, expected: &Value| no_value(ctx, block, expected);
-                if let Some(made) = crate::loops::exit_no_value(ctx, block, &mut unit)? {
+                if let Some(made) = crate::loops::exit_no_value(ctx, block, expected, &mut unit)? {
                     return Ok(made);
                 }
                 if let Some(made) = crate::writers::exit_no_value(ctx, block, &mut unit)? {
@@ -1735,7 +1818,12 @@ fn block_has_no_value(ctx: &mut Ctx, block: ExprId, expected: &Value) -> ElabErr
 /// Where the place asks for no value, an expression that has one is LUS2027
 /// (`lang.md` 2.7). A `match`, a `loop`, a block and a constructor are checked
 /// against `Unit` and answer for their own parts.
-fn tail_value(ctx: &mut Ctx, tail: ExprId, expected: &Value) -> Elab<TermId> {
+pub(crate) fn tail_value(ctx: &mut Ctx, tail: ExprId, expected: &Value) -> Elab<TermId> {
+    // The end of a path is asked what the path leaves, whatever the place
+    // asks of its value (`lang.md` 2.6 and 2.14).
+    if let Some(term) = crate::loops::exit_leaf(ctx, tail, expected)? {
+        return Ok(term);
+    }
     if !asks_for_no_value(ctx, expected)? {
         return check(ctx, tail, expected);
     }
