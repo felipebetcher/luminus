@@ -33,6 +33,16 @@ wrong, where, and who found it. It goes when it is fixed.
 - **4.2, 4.8: the `RootMask` of `main`.** D60 and D69 now say it: in scope
   in `main` with no name, and `main` may leave it.
 - **4.2: a `Device` is cut** by field, by range and by part (D59).
+- **4.8, the signatures.** `create`, `open`, `close`, `cancel`,
+  `make_permanent` are a table in prose. The model has proved them for
+  `.Atomic` (`model/README.md`, "Invariants by level"): write each whole,
+  from D64, D65 and D71, with `create` and `cancel` taking a `Mask`,
+  `Opened(name, kind, thread, bound)`, and the content at the lowest level
+  of 1.4. `rationale.md` 4.8 says PulseCore cannot hold an invariant of its
+  own level; here the fact of any invariant may be held, and what is
+  refused is a content that reaches a mask of its level or above.
+- **4.9, `Trade`.** It is a `tracked type` with a `bound`; D75 now has it a
+  declared type with `trade.make` and `trade.use`. 3.6 follows.
 - **4.6, the table of the checker's moves.** `single` and `whole` are now
   `as_cell` and `as_array`, and each move and each fact has its signature
   in the README. The table names them and points to `memory.lus`.
@@ -43,10 +53,6 @@ wrong, where, and who found it. It goes when it is fixed.
   "cells of `u8`", which cannot hold a piece of an address, and `Byte` with
   three constructors. It is written again from D51 to D53 once the owner
   settles what a cell of bytes is.
-- **4.8, `open`, `close`, `cancel`.** They are a table in prose. D64 and
-  D65 now give `Opened` the thread and the bound, and give `cancel` a
-  `Mask`. The signatures are written when the model of invariants by level
-  reports, since it may change them again.
 - **4.9, 4.10.** `Own`'s four moves, `Law`, `prophecy.new`, `AtomicUpdate`,
   the atomic instructions, `Pending`, `At`, `Seen` are rules and tables
   with no signature. The library files of those steps write them, and

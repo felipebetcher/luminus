@@ -227,6 +227,18 @@ abstract", `rationale.md` says so too, or leaves the number out.
   counts in the depth.
   - Rejected: a level written by hand with the rule of one more for each
     nesting.
+- **What the model found** (`model/README.md`, "Invariants by level").
+  The content is a code, not any proposition: that is how two owners agree
+  on it with no later. `create` and `cancel` take a mask, because the
+  content goes into and comes out of the world the mask owns. Without the
+  premise on depth the rules prove `False`: the model has that proof. Tried
+  and set aside: a tower of signatures, which cannot sit beside the
+  invariants of Iris that the logic of weak memory needs; later credits,
+  since the library opens and closes any number of times between two
+  instructions. Reported by the writer of the model and not checked against
+  the sources: the stratified scheme is of the first PulseCore paper, and
+  the one of PLDI 2025 has a later; Nola (Matsushita and Tsukada, PLDI
+  2025) keeps propositions with no later by storing syntax.
 - **D66, checked at every statement while the invariant is open.** Verus
   checked this where the invariant is closed, and that was wrong
   (VerusBelt): code that never closes it is never checked.
@@ -237,8 +249,10 @@ abstract", `rationale.md` says so too, or leaves the number out.
   `Law` is a record of the library over them, so a new kind of ghost state
   adds nothing to trust. It is the ghost state of Iris, which is what the
   model proves.
-- **D75, `Trade` keeps its resource in a field.** The automation of magic
-  wands in Viper was unsound.
+- **D75, `Trade` keeps its resource, and names how it is used.** The
+  automation of magic wands in Viper was unsound. Rejected: a `tracked
+  type` of the library with the kept type as a field. A field that is a
+  type puts it one level up, and it could not be kept in an invariant.
 
 ## Atomics and memory orders (D77 to D82)
 

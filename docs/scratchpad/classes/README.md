@@ -62,6 +62,12 @@ Measured on the tree of this file, in the old language.
   without a later, and its `counterexamples.v` proves the later is needed
   for an invariant over any proposition: the invariants by level of D68 and
   D71 are built in the model, not taken from Iris.
+- Invariants by level are proved for the kind `.Atomic`, in
+  `model/theories/invariants/`: the rules, soundness, and the mutex on a
+  small machine, with no axiom. Not done: the lift to the propositions of
+  weak memory, where a content has to be objective; `fork` of gpfsl; the
+  kinds `.Local` and `.Sequential`; `Own`, prophecies, `AtomicUpdate`; a
+  `Trade` whose function takes a mask.
 
 ## Decided, not written yet
 
@@ -451,9 +457,13 @@ Bytes need `u8`, so the integers of `rationale.md` 2.12 enter `lang.md`.
   `Permanent(name)` is a fact. `Mask(thread, bound)` and `Opened(name,
   kind, thread, bound)` are `tracked Type`s: an `Opened` records the mask
   its `open` took, so `close` gives that one back and no other. `P` is a
-  `tracked Type`.
+  `tracked Type` at the lowest level of 1.4: no field of it is a type. The
+  model stores the content as a code, a piece of syntax with a meaning, and
+  no code binds a code.
 - **D65. `create`, `open`, `close`, `cancel`, `make_permanent`** are tracked
-  externs. `open` takes any part of the `Stake`, or the `Permanent`, and a
+  externs. `create` takes the content and a `Mask` whose bound is above the
+  level, which it gives back: the content goes into the part of the world
+  that mask owns. `open` takes any part of the `Stake`, or the `Permanent`, and a
   `Mask` whose bound is above the level; it gives the content, an `Opened`
   and the `Mask` at the level. `close` takes them back, with the fact `Invariant`
   that says what the content is. `cancel` takes the whole `Stake`, the
@@ -478,9 +488,13 @@ Bytes need `u8`, so the integers of `rationale.md` 2.12 enter `lang.md`.
   name, as the access of a static cell is, and the function a thread runs
   takes its own and gives it back.
 - **D70. Only `make_permanent` makes an invariant last for ever.**
-- **D71. No later modality.** Levels keep an invariant from holding itself.
-  PulseCore has this scheme, proved; what it cannot write, an invariant that
-  holds an invariant of its own level, is refused.
+- **D71. No later modality.** A content reaches only masks below its level,
+  so a function kept in an invariant never opens that invariant, nor one of
+  its level or above. The model proves the rules with this premise, and
+  proves `False` from them without it. An invariant may hold the fact of an
+  invariant of any level, its own included: the fact reaches no mask. Two
+  invariants of one level are never open together, and invariants open from
+  the higher level to the lower.
 
 ### Ghost state, prophecies, `Trade`
 
@@ -499,11 +513,14 @@ Bytes need `u8`, so the integers of `rationale.md` 2.12 enter `lang.md`.
   .Cons(v, rest))` and gives `Prophecy(name, rest)` resolves `v` to the
   value it reads. A prophecy is resolved with a value that runs, or with an
   erased value that reads no prophecy.
-- **D75. `Trade(Give, Get)`** is a `tracked type` of the library: a kept
-  part of some `tracked Type` and a tracked function from the kept part and
-  a `Give` to a `Get`. It is used once and is not cut by part. `lend` of
-  `vec.lus` gives the access of one element and the `Trade` that takes it
-  back for the access of the vector.
+- **D75. `Trade(Give, Get)`** is a declared `tracked Type` of `trade.lus`,
+  with two tracked externs. `trade.make` takes a kept part of some `tracked
+  Type` and a tracked function from the kept part and a `Give` to a `Get`.
+  `trade.use` takes the `Trade` and a `Give` and gives the `Get`. The kept
+  part is no field: a field that is a type would put a `Trade` one level
+  up, out of the content of an invariant. It is used once and is not cut by
+  part. `lend` of `vec.lus` gives the access of one element and the `Trade`
+  that takes it back for the access of the vector.
 - **D76. `AtomicUpdate`** is such a package for a specification that is
   atomic: looked at any number of times, then given up or confirmed once.
 
