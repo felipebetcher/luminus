@@ -53,6 +53,18 @@
 //! stack. The heap and the host are tokens, and a lend of a token is no
 //! leaf.
 //!
+//! **Where an address is a `Ref`** (`lang.md` 2.10 and 5), the library the
+//! signature holds declares `Ref`, and the table is the one of that library:
+//! the right to use an address is a token, which is no argument at all.
+//! `read` and `move_out` are a load of each leaf of `T`, `write` and `set` a
+//! store of each, and their forms at an index the same at the address of
+//! cell `i`, marked in bounds since the call owes `Lt(nat(i), n)`. `index`
+//! and `slice` are that address alone, which may be one past the end. The
+//! allocators give one word, the address or zero, and `resize_array` gives
+//! nothing back on failure: the caller holds the address still. `split`,
+//! `join` and `whole` are not of that library, where cutting an access is
+//! the checker's.
+//!
 //! **Variants.** A decision (`Dec`), an `Option` and a `Result` are the
 //! variants that the table of leaves makes for the result type at this call,
 //! so a value of the result is the same variant everywhere in the program.
@@ -81,9 +93,10 @@ use lus_core::signature::GlobalKind;
 use lus_core::term::LendKind;
 use lus_core::value::{Head, Value};
 
-use super::LowerError;
+use super::body::memory::{Access, LeafPaths, leaf_paths};
 use super::erase::Presence;
 use super::leaves::{LeafError, Leaves};
+use super::{LowerError, NoLayout};
 use crate::rir::build::{BuildError, Builder, FunctionBuilder, is_name};
 use crate::rir::{BlockId, CArg, CType, CtorDef, End, Lay, Op, SymbolId, Ty, ValueId, VariantId};
 
@@ -131,6 +144,28 @@ pub enum Row {
     MoveArray,
     /// `alloca(T, count)`: an array on the stack.
     Alloca,
+    /// `read(T, at, ..)`: a load of each leaf of `T`.
+    Read,
+    /// `move_out(T, at, ..)`: a load of each leaf of `T`.
+    MoveOut,
+    /// `write(T, at, _, value)`: a store of each leaf of `T`.
+    Write,
+    /// `set(T, at, _, _, value)`: a store of each leaf of `T`.
+    Set,
+    /// `read_at(T, n, at, _, _, i, ..)`: a load at the address of cell `i`.
+    ReadAt,
+    /// `move_out_at(T, n, at, _, i, ..)`: a load at the address of cell `i`.
+    MoveOutAt,
+    /// `write_at(T, n, at, _, i, .., value)`: a store at the address of cell
+    /// `i`.
+    WriteAt,
+    /// `set_at(T, n, at, _, i, .., value)`: a store at the address of cell
+    /// `i`.
+    SetAt,
+    /// `index(T, n, at, i, _)`: the address of cell `i`.
+    Index,
+    /// `slice(T, n, at, from, count, _)`: the address of cell `from`.
+    Slice,
     /// `puts(host, text)`: the C symbol `puts`.
     Puts,
     /// `exit(host, status)`: the C symbol `exit`, and the block ends.
@@ -139,7 +174,7 @@ pub enum Row {
 
 impl Row {
     /// Every row, in order.
-    pub const ALL: [Row; 20] = [
+    pub const ALL: [Row; 30] = [
         Row::LtU64,
         Row::EqU64,
         Row::AddU64,
@@ -158,6 +193,16 @@ impl Row {
         Row::Whole,
         Row::MoveArray,
         Row::Alloca,
+        Row::Read,
+        Row::MoveOut,
+        Row::Write,
+        Row::Set,
+        Row::ReadAt,
+        Row::MoveOutAt,
+        Row::WriteAt,
+        Row::SetAt,
+        Row::Index,
+        Row::Slice,
         Row::Puts,
         Row::Exit,
     ];
@@ -183,13 +228,25 @@ impl Row {
             Row::Whole => "memory.whole",
             Row::MoveArray => "memory.move_array",
             Row::Alloca => "memory.alloca",
+            Row::Read => "memory.read",
+            Row::MoveOut => "memory.move_out",
+            Row::Write => "memory.write",
+            Row::Set => "memory.set",
+            Row::ReadAt => "memory.read_at",
+            Row::MoveOutAt => "memory.move_out_at",
+            Row::WriteAt => "memory.write_at",
+            Row::SetAt => "memory.set_at",
+            Row::Index => "memory.index",
+            Row::Slice => "memory.slice",
             Row::Puts => "effects.puts",
             Row::Exit => "effects.exit",
         }
     }
 
-    /// How many binders the extern has, erased ones included.
-    pub fn arity(self) -> usize {
+    /// How many binders the extern has, erased ones and tokens included.
+    /// `refs` says the library is the one where an address is a `Ref`, whose
+    /// externs of memory take their tokens one by one (`std/memory.lus`).
+    pub fn arity(self, refs: bool) -> usize {
         match self {
             Row::HalfU64 => 1,
             Row::LtU64
@@ -198,38 +255,67 @@ impl Row {
             | Row::AddU64Checked
             | Row::Alloc
             | Row::Alloca
-            | Row::Puts
             | Row::Exit => 2,
-            Row::AddU64 | Row::SubU64 | Row::AllocArray | Row::FreeLibc => 3,
-            Row::Free | Row::Whole => 4,
-            Row::FreeArray => 5,
-            Row::Resize => 6,
+            Row::AddU64 | Row::SubU64 | Row::AllocArray => 3,
+            Row::Puts if refs => 5,
+            Row::Puts => 2,
+            Row::FreeLibc if refs => 4,
+            Row::FreeLibc => 3,
+            Row::Free if refs => 5,
+            Row::Free | Row::Whole | Row::Write => 4,
+            Row::FreeArray if refs => 6,
+            Row::FreeArray | Row::MoveOut | Row::Set | Row::Index => 5,
+            Row::Resize if refs => 9,
+            Row::Resize | Row::Read | Row::Slice => 6,
             Row::Split => 7,
-            Row::Join => 8,
-            Row::MoveArray => 9,
+            Row::Join | Row::MoveOutAt | Row::SetAt => 8,
+            Row::MoveArray | Row::ReadAt | Row::WriteAt => 9,
         }
     }
 
-    /// True for the operators the signature names through its `Builtins`.
-    fn builtin(self, cx: &Cx, id: GlobalId) -> bool {
+    /// True for a row of the library the signature holds: the reads, the
+    /// writes and the addresses of cells are of the library where an address
+    /// is a `Ref`, and `split`, `join` and `whole` of the other.
+    pub fn in_library(self, refs: bool) -> bool {
+        match self {
+            Row::Read
+            | Row::MoveOut
+            | Row::Write
+            | Row::Set
+            | Row::ReadAt
+            | Row::MoveOutAt
+            | Row::WriteAt
+            | Row::SetAt
+            | Row::Index
+            | Row::Slice => refs,
+            Row::Split | Row::Join | Row::Whole => !refs,
+            _ => true,
+        }
+    }
+
+    /// The global the signature names for the row through its `Builtins`:
+    /// the operators, and what a path through an address stands for
+    /// (`lang.md` 2.10). `None` for a row found by its qualified name.
+    fn builtin(self, cx: &Cx) -> Option<Option<GlobalId>> {
         let builtins = cx.signature().builtins();
-        let named = match self {
+        Some(match self {
             Row::LtU64 => builtins.lt_u64,
             Row::EqU64 => builtins.eq_u64,
             Row::AddU64 => builtins.add_u64,
             Row::SubU64 => builtins.sub_u64,
             Row::HalfU64 => builtins.half_u64,
-            _ => return false,
-        };
-        named == Some(id)
-    }
-
-    /// True for the rows found through `Builtins` and never by name.
-    fn has_builtin(self) -> bool {
-        matches!(
-            self,
-            Row::LtU64 | Row::EqU64 | Row::AddU64 | Row::SubU64 | Row::HalfU64
-        )
+            Row::Read => builtins.read,
+            Row::MoveOut => builtins.move_out,
+            Row::Write => builtins.write,
+            Row::Set => builtins.set,
+            Row::ReadAt => builtins.read_at,
+            Row::MoveOutAt => builtins.move_out_at,
+            Row::WriteAt => builtins.write_at,
+            Row::SetAt => builtins.set_at,
+            Row::Index => builtins.index,
+            Row::Slice => builtins.slice,
+            _ => return None,
+        })
     }
 }
 
@@ -280,6 +366,9 @@ pub struct Lowered {
 pub struct Externs {
     /// The externs of the library, by their global.
     rows: BTreeMap<GlobalId, Row>,
+    /// The library declares `Ref`: an address is a value and the right to
+    /// use it a token (`lang.md` 2.10).
+    refs: bool,
     /// Every C symbol declared, by its name.
     symbols: BTreeMap<String, SymbolId>,
     /// The result of a checked operation: constructor 0 holds the value,
@@ -326,6 +415,7 @@ impl Externs {
     /// `global_name` gives the qualified name of a global, `module.name`.
     pub fn new(cx: &Cx, global_name: &dyn Fn(GlobalId) -> String) -> Externs {
         let signature = cx.signature();
+        let refs = signature.builtins().ref_type.is_some();
         let mut rows = BTreeMap::new();
         for index in 0..signature.global_count() {
             let id = GlobalId::new(index);
@@ -335,19 +425,21 @@ impl Externs {
             if !is_extern {
                 continue;
             }
-            let found = Row::ALL.iter().copied().find(|row| {
-                if row.has_builtin() {
-                    row.builtin(cx, id)
-                } else {
-                    global_name(id) == row.qualified_name()
-                }
-            });
+            let found = Row::ALL
+                .iter()
+                .copied()
+                .filter(|row| row.in_library(refs))
+                .find(|row| match row.builtin(cx) {
+                    Some(named) => named == Some(id),
+                    None => global_name(id) == row.qualified_name(),
+                });
             if let Some(row) = found {
                 rows.insert(id, row);
             }
         }
         Externs {
             rows,
+            refs,
             ..Externs::default()
         }
     }
@@ -404,7 +496,7 @@ impl Externs {
         };
         let kind = match self.row(call.extern_id) {
             Some(row) => {
-                if call.args.len() != row.arity() {
+                if call.args.len() != row.arity(self.refs) {
                     return Err(
                         ask.internal("a call of an extern with the wrong number of arguments")
                     );
@@ -423,7 +515,20 @@ impl Externs {
 
     /// The plan of a row of the table.
     fn plan_row(&mut self, ask: &mut Ask<'_, '_>, row: Row) -> Result<Kind, LowerError> {
+        let refs = self.refs;
         Ok(match row {
+            Row::Read | Row::MoveOut => ask.load(1, None)?,
+            Row::ReadAt => ask.load(2, Some(5))?,
+            Row::MoveOutAt => ask.load(2, Some(4))?,
+            Row::Write => ask.store(1, None, 3)?,
+            Row::Set => ask.store(1, None, 4)?,
+            Row::WriteAt => ask.store(2, Some(4), 8)?,
+            Row::SetAt => ask.store(2, Some(4), 7)?,
+            Row::Index | Row::Slice => Kind::Cell {
+                at: 2,
+                index: 3,
+                of: ask.cell_lay()?,
+            },
             Row::LtU64 => Kind::Less {
                 a: 0,
                 b: 1,
@@ -469,14 +574,21 @@ impl Externs {
             }
             Row::Resize => Kind::Resize(Resize {
                 buf: 3,
-                count: 4,
+                count: if refs { 5 } else { 4 },
                 lay: ask.element_lay()?,
                 malloc: self.fixed(ask, Fixed::Malloc)?,
                 realloc: self.fixed(ask, Fixed::Realloc)?,
                 free: self.fixed(ask, Fixed::Free)?,
                 test: self.test(ask)?,
                 checked: self.checked(ask)?,
-                answer: ask.result()?,
+                // Where an address is a `Ref`, the error holds the tokens
+                // of the block that stays and no address.
+                answer: if refs {
+                    ask.answer(Ty::Ptr)?
+                } else {
+                    ask.result()?
+                },
+                gives_back: !refs,
             }),
             Row::Free | Row::FreeArray | Row::FreeLibc => Kind::Free {
                 ptr: match row {
@@ -751,6 +863,56 @@ impl Ask<'_, '_> {
         self.lay_of(&element).map(Some)
     }
 
+    /// What a cell of `T` holds in memory, read from the shape of `T` alone,
+    /// or `None` when `T` has no size and a cell of it takes no byte.
+    fn cell_lay(&mut self) -> Result<Option<Lay>, LowerError> {
+        let element = self.element()?;
+        let found = self
+            .leaves
+            .lay_of(self.cx, self.levels, self.names, self.call.depth, &element);
+        match found {
+            Ok(lay) => Ok(Some(lay)),
+            Err(LeafError::NoLayout(NoLayout::NoSize)) => Ok(None),
+            Err(error) => Err(self.leaf_error(error, &element)),
+        }
+    }
+
+    /// Where each leaf of a value of `T` sits in a cell of it: none when
+    /// `T` has no size.
+    fn cell_paths(&mut self, lay: Option<&Lay>) -> Result<LeafPaths, LowerError> {
+        match lay {
+            Some(lay) => leaf_paths(self.leaves, lay, self.call.origin),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// A read of a cell of `T` at the address in argument `at`, or at cell
+    /// `index` of the array there.
+    fn load(&mut self, at: usize, index: Option<usize>) -> Result<Kind, LowerError> {
+        let of = self.cell_lay()?;
+        let paths = self.cell_paths(of.as_ref())?;
+        Ok(Kind::Load {
+            at,
+            index,
+            of,
+            paths,
+        })
+    }
+
+    /// A write of argument `value` into a cell of `T` at the address in
+    /// argument `at`, or at cell `index` of the array there.
+    fn store(&mut self, at: usize, index: Option<usize>, value: usize) -> Result<Kind, LowerError> {
+        let of = self.cell_lay()?;
+        let paths = self.cell_paths(of.as_ref())?;
+        Ok(Kind::Store {
+            at,
+            index,
+            value,
+            of,
+            paths,
+        })
+    }
+
     /// The decision variant of the call's result: a `Dec` is one leaf.
     fn decision(&mut self) -> Result<VariantId, LowerError> {
         let result = self.call.result.clone();
@@ -880,8 +1042,11 @@ struct Resize {
     free: SymbolId,
     test: VariantId,
     checked: VariantId,
-    /// The `Result`: `Ok` with the new address, `Error` with the old one.
+    /// The `Result`: `Ok` with the new address, `Error` with the old one
+    /// when it gives it back.
     answer: Answer,
+    /// The error holds the address of the block that stays.
+    gives_back: bool,
 }
 
 /// What a call of an extern lowers to, decided with every id it needs.
@@ -965,6 +1130,29 @@ enum Kind {
         status: usize,
         exit: SymbolId,
     },
+    /// A load of each leaf of a cell, at an address or at a cell of the
+    /// array there.
+    Load {
+        at: usize,
+        index: Option<usize>,
+        /// What the cell holds, or `None` when it has no size.
+        of: Option<Lay>,
+        paths: LeafPaths,
+    },
+    /// A store of each leaf of a value into a cell.
+    Store {
+        at: usize,
+        index: Option<usize>,
+        value: usize,
+        of: Option<Lay>,
+        paths: LeafPaths,
+    },
+    /// The address of a cell of an array.
+    Cell {
+        at: usize,
+        index: usize,
+        of: Option<Lay>,
+    },
     Symbol {
         symbol: SymbolId,
         /// Each argument that crosses, with its C type.
@@ -1046,6 +1234,53 @@ impl Plan {
                 answer,
             } => out.add_checked(at, *a, *b, *checked, *answer)?,
             Kind::Same { from } => value(vec![out.one(*from)?]),
+            Kind::Load {
+                at: base,
+                index,
+                of,
+                paths,
+            } => {
+                let cell = out.cell(*base, *index, of.as_ref())?;
+                let mut leaves = Vec::with_capacity(paths.len());
+                for (path, ty) in paths {
+                    let from = out.leaf_address(cell, path)?;
+                    leaves.push(out.value(Op::Load {
+                        from,
+                        ty: *ty,
+                        volatile: false,
+                    })?);
+                }
+                value(leaves)
+            }
+            Kind::Store {
+                at: base,
+                index,
+                value: written,
+                of,
+                paths,
+            } => {
+                let cell = out.cell(*base, *index, of.as_ref())?;
+                let leaves = out.arg(*written)?.to_vec();
+                if leaves.len() != paths.len() {
+                    return Err(
+                        out.internal("a value stored with other leaves than its cell holds")
+                    );
+                }
+                for ((path, _), leaf) in paths.iter().zip(leaves) {
+                    let to = out.leaf_address(cell, path)?;
+                    out.op(Op::Store {
+                        to,
+                        value: leaf,
+                        volatile: false,
+                    })?;
+                }
+                value(Vec::new())
+            }
+            Kind::Cell {
+                at: base,
+                index,
+                of,
+            } => value(vec![out.cell(*base, Some(*index), of.as_ref())?]),
             Kind::Alloc(alloc) => out.alloc(at, alloc)?,
             Kind::Resize(resize) => out.resize(at, resize)?,
             Kind::Free { ptr, free } => {
@@ -1227,6 +1462,56 @@ impl Emit<'_, '_, '_> {
         self.function.end(end).map_err(|error| self.built(error))
     }
 
+    /// The address of the cell an instruction works on: the address in
+    /// argument `at`, or of cell `index` of the array there. The index is in
+    /// bounds or one past the end, which the call owes (`lang.md` 2.10).
+    fn cell(
+        &mut self,
+        at: usize,
+        index: Option<usize>,
+        of: Option<&Lay>,
+    ) -> Result<ValueId, LowerError> {
+        let base = self.one(at)?;
+        match (index, of) {
+            (Some(index), Some(of)) => {
+                let index = self.one(index)?;
+                self.value(Op::ElemAddr {
+                    base,
+                    of: of.clone(),
+                    index,
+                    in_bounds: true,
+                })
+            }
+            // A cell of no size takes no byte, so every cell of the array
+            // is at its base.
+            _ => Ok(base),
+        }
+    }
+
+    /// The address of one leaf of a cell, from the address of the cell.
+    fn leaf_address(&mut self, cell: ValueId, path: &[Access]) -> Result<ValueId, LowerError> {
+        let mut at = cell;
+        for access in path {
+            at = match access {
+                Access::Field(of, field) => self.value(Op::FieldAddr {
+                    base: at,
+                    of: *of,
+                    field: *field,
+                })?,
+                Access::Elem(of, index) => {
+                    let index = self.value(Op::ConstI64(*index))?;
+                    self.value(Op::ElemAddr {
+                        base: at,
+                        of: of.clone(),
+                        index,
+                        in_bounds: true,
+                    })?
+                }
+            };
+        }
+        Ok(at)
+    }
+
     /// `add_u64_checked`: the checked sum, then a switch that makes the
     /// program's `Result` of it, and a block where both meet.
     fn add_checked(
@@ -1375,6 +1660,7 @@ impl Emit<'_, '_, '_> {
             test,
             checked,
             answer,
+            gives_back,
         } = plan.clone();
         let (buf, count) = (self.one(buf)?, self.one(count)?);
         let (fits, bytes) = self.block_of_one(Ty::I64)?;
@@ -1436,7 +1722,8 @@ impl Emit<'_, '_, '_> {
         self.at(got)?;
         self.make(answer.variant, answer.held, vec![address], join)?;
         self.at(failed)?;
-        self.make(answer.variant, answer.empty, vec![buf], join)?;
+        let kept = if gives_back { vec![buf] } else { Vec::new() };
+        self.make(answer.variant, answer.empty, kept, join)?;
         self.at(join)?;
         Ok(Lowered {
             leaves: result,
