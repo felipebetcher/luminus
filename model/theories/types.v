@@ -1,15 +1,59 @@
 (** The reading of the types of memory.
 
     A type of the language is read as a count of cells, a relation between
-    a value, a part and the words of those cells, and which of the cells a
-    value fills. A content is empty or holds a value. An access is a run of
-    cells, what the content says of their words, and which are full. *)
+    a value, a part and the words of those cells, which of the cells a
+    value fills, and the erased part of a value: what the value names and
+    no word holds. A content is empty or holds a value. An access is a run
+    of cells, what the content says of their words, which are full, and the
+    erased part of the content. *)
 
 From iris.bi Require Import fractional.
 From iris.proofmode Require Import proofmode.
 From gpfsl.logic Require Import lifting proofmode.
 From luminus Require Export machine.
 From iris.prelude Require Import options.
+
+(** * Lists *)
+
+Lemma fmap_plus_0 (xs : list nat) : plus 0 <$> xs = xs.
+Proof. induction xs as [|x xs IH]; [done|]. by rewrite fmap_cons IH. Qed.
+
+Lemma fmap_plus_S (k : nat) (xs : list nat) :
+  plus k <$> (S <$> xs) = plus (S k) <$> xs.
+Proof.
+  rewrite -list_fmap_compose. apply list_fmap_ext. intros _ x _. simpl. lia.
+Qed.
+
+(** A list of marks is not itself with more added to each. *)
+Lemma fmap_plus_S_ne (k : nat) (xs : list nat) :
+  xs ≠ [] → xs ≠ plus (S k) <$> xs.
+Proof. destruct xs as [|x xs]; [done|]. intros _ [= ? _]. lia. Qed.
+
+(** One value added on top of each list. *)
+Definition tops {A} (t : A) (gs : list (list A)) : list (list A) :=
+  (λ g, g ++ [t]) <$> gs.
+
+Lemma tops_inj {A} (t1 t2 : A) gs1 gs2 :
+  tops t1 gs1 = tops t2 gs2 → gs1 = gs2 ∧ (gs1 ≠ [] → t1 = t2).
+Proof.
+  revert gs2. induction gs1 as [|g1 gs1 IH]; intros [|g2 gs2] Heq;
+    simplify_eq/=; [done|].
+  destruct (IH _ H0) as [-> _].
+  apply app_inj_tail in H as [-> ->]. done.
+Qed.
+
+Lemma tops_heights {A} (t : A) gs : length <$> tops t gs = S <$> (length <$> gs).
+Proof.
+  rewrite /tops -!list_fmap_compose. apply list_fmap_ext. intros _ g _.
+  rewrite /= length_app /=. lia.
+Qed.
+
+Lemma blanks_heights {A} (hs : list nat) :
+  length <$> ((λ h, replicate h (@blank A)) <$> hs) = hs.
+Proof.
+  induction hs as [|h hs IH]; [done|].
+  by rewrite !fmap_cons length_replicate IH.
+Qed.
 
 Section types.
   Context `{!memG Σ}.
@@ -22,16 +66,45 @@ Section types.
       field, erased or not. [ty_size] is its length in cells. [ty_rep v q ws]
       says that [ws] are the words of [v] in the program, and holds the part
       [q] of every token [v] holds. A value held by the program, in
-      registers, is its words with [ty_rep v 1]. [ty_fill v] says, cell by
-      cell, whether [v] fills the cell: a value fills its cells, but for
-      an array, whose value has an empty cell where its element is empty. *)
+      registers, is its words with [ty_rep v 1].
+
+      [ty_fill v] is the mark of each cell: a value fills its cells, but
+      for an array, whose value has an empty cell where its element is
+      empty. [ty_empty] is the marks of the cells when the content is
+      empty.
+
+      [ty_ghost v] is the erased part of [v], cell by cell and level by
+      level, and [ty_heights] is how many levels each cell has. [ty_code v]
+      is the erased part of [v] as one value. It is read for a type of no
+      cell, which has no level to keep it: the record around it keeps it.
+
+      Three laws. No value marks its cells as an empty content does, or as
+      an empty array around it does. A value is known from its words, its
+      tokens, its marks and its erased part. Two parts of the tokens of a
+      value join. *)
   Record type := Ty {
     ty_car : Type;
     ty_size : nat;
     ty_rep : ty_car → Qp → list val → vProp;
-    ty_fill : ty_car → list bool;
+    ty_fill : ty_car → list nat;
+    ty_empty : list nat;
+    ty_heights : list nat;
+    ty_ghost : ty_car → list (list erasure);
+    ty_code : ty_car → erasure;
     ty_rep_size v q ws : ty_rep v q ws ⊢ ⌜length ws = ty_size⌝;
     ty_fill_size v q ws : ty_rep v q ws ⊢ ⌜length (ty_fill v) = ty_size⌝;
+    ty_empty_size : length ty_empty = ty_size;
+    ty_heights_size : length ty_heights = ty_size;
+    ty_ghost_heights v q ws :
+      ty_rep v q ws ⊢ ⌜length <$> ty_ghost v = ty_heights⌝;
+    ty_fill_mark v q ws :
+      ty_rep v q ws ⊢
+      ⌜(0 < ty_size)%nat → ∀ k : nat, ty_fill v ≠ plus k <$> ty_empty⌝;
+    ty_agree v1 v2 q1 q2 ws :
+      ty_rep v1 q1 ws -∗ ty_rep v2 q2 ws -∗
+      ⌜ty_fill v1 = ty_fill v2 → ty_ghost v1 = ty_ghost v2 →
+       (ty_size = O → ty_code v1 = ty_code v2) → v1 = v2⌝;
+    ty_join v p q ws : ty_rep v p ws -∗ ty_rep v q ws -∗ ty_rep v (p + q) ws;
     ty_rep_timeless v q ws : Timeless (ty_rep v q ws);
   }.
   Global Existing Instance ty_rep_timeless.
@@ -43,18 +116,10 @@ Section types.
     copy_part v q q' ws : ty_rep T v q ws ⊢ ty_rep T v q' ws;
   }.
 
-  (** A type whose tokens all have a part. An access to it is cut by
-      part. *)
+  (** [Splits(T)]: every token a value of the type holds has a part. An
+      access to it is cut by part. *)
   Class Splits (T : type) :=
     #[global] splits v ws :: Fractional (λ q, ty_rep T v q ws).
-
-  (** A type whose value is known from its words and its tokens. *)
-  Class Agrees (T : type) :=
-    agrees v1 v2 q1 q2 ws : ty_rep T v1 q1 ws -∗ ty_rep T v2 q2 ws -∗ ⌜v1 = v2⌝.
-
-  (** A type whose values fill every cell: it holds no array. *)
-  Class Fills (T : type) :=
-    fills_all v : ty_fill T v = replicate (ty_size T) true.
 
   Global Instance copy_splits T : Copy T → Splits T.
   Proof.
@@ -62,6 +127,12 @@ Section types.
     - iIntros "#H". iSplit; by iApply (copy_part with "H").
     - iIntros "[#H _]". by iApply (copy_part with "H").
   Qed.
+
+  (** A family of tokens whose parts join. *)
+  Class Joins (P : Qp → vProp) := joins p q : P p -∗ P q -∗ P (p + q)%Qp.
+
+  Global Instance fractional_joins P : Fractional P → Joins P.
+  Proof. intros HP p q. rewrite HP. iIntros "$ $". Qed.
 
   (** * A content and an access *)
 
@@ -80,23 +151,41 @@ Section types.
     | Init v => ty_rep T v q ws
     end.
 
-  (** Which cells a content fills. An empty content fills none. *)
-  Definition content_fill T (c : content T) : list bool :=
+  (** The marks of the cells of a content. *)
+  Definition content_fill T (c : content T) : list nat :=
     match c with
-    | Uninit => replicate (ty_size T) false
+    | Uninit => ty_empty T
     | Init v => ty_fill T v
     end.
 
-  (** The part [q] of a run of cells at [l], whose words satisfy [A] and
-      whose flags are [bs]. *)
-  Definition owned l q (A : list val → vProp) (bs : list bool) : vProp :=
-    (∃ ws, cells l q ws ∗ A ws) ∗ fills l q bs.
+  (** The erased part of a content. An empty content has none: every level
+      is blank. *)
+  Definition content_ghost T (c : content T) : list (list erasure) :=
+    match c with
+    | Uninit => (λ h, replicate h blank) <$> ty_heights T
+    | Init v => ty_ghost T v
+    end.
+
+  (** A content as one erased value. *)
+  Definition content_code T (c : content T) : erasure :=
+    match c with
+    | Uninit => GenNode 0 []
+    | Init v => GenNode 1 [ty_code T v]
+    end.
+
+  (** The part [q] of a run of cells at [l], whose words satisfy [A],
+      whose marks are [bs] and whose erased part is [gs]. *)
+  Definition owned l q (A : list val → vProp) (bs : list nat)
+      (gs : list (list erasure)) : vProp :=
+    (∃ ws, cells l q ws ∗ A ws) ∗ fills l q bs ∗ towers l q gs.
 
   (** [Access(at, content, part)]: the part [q] of the cells of [T] at
       [l], with the words the content says, the part [q] of every token
-      the content holds, and the cells full where the content fills them. *)
+      the content holds, the cells full where the content fills them, and
+      the part [q] of the erased part of the content. Any part reads the
+      erased part, and only the whole changes it. *)
   Definition access T l (c : content T) q : vProp :=
-    owned l q (content_rep T c q) (content_fill T c).
+    owned l q (content_rep T c q) (content_fill T c) (content_ghost T c).
 
   (** [Alloc(at, part)], by the heap: the part [q] of the right to free
       the block that starts at [l]. *)
@@ -122,47 +211,129 @@ Section types.
     content_rep T c q ws ⊢ ⌜length (content_fill T c) = ty_size T⌝.
   Proof.
     destruct c; simpl; [|apply ty_fill_size].
-    iIntros "_". by rewrite length_replicate.
+    iIntros "_". by rewrite ty_empty_size.
   Qed.
+
+  Lemma content_ghost_heights T c q ws :
+    content_rep T c q ws ⊢ ⌜length <$> content_ghost T c = ty_heights T⌝.
+  Proof.
+    destruct c; simpl; [|apply ty_ghost_heights].
+    iIntros "_". by rewrite blanks_heights.
+  Qed.
+
+  Lemma content_ghost_size T c q ws :
+    content_rep T c q ws ⊢ ⌜length (content_ghost T c) = ty_size T⌝.
+  Proof.
+    rewrite content_ghost_heights. iIntros (Heq). iPureIntro.
+    by rewrite -(ty_heights_size T) -Heq length_fmap.
+  Qed.
+
+  (** A content is known from the words of its cell, its tokens, its marks
+      and its erased part. *)
+  Lemma content_agree T (c1 c2 : content T) q1 q2 ws :
+    content_rep T c1 q1 ws -∗ content_rep T c2 q2 ws -∗
+    ⌜content_fill T c1 = content_fill T c2 →
+     content_ghost T c1 = content_ghost T c2 →
+     (ty_size T = O → content_code T c1 = content_code T c2) → c1 = c2⌝.
+  Proof.
+    destruct c1 as [|v1], c2 as [|v2]; simpl.
+    - by iIntros "_ _ !%".
+    - iIntros "_ H". iDestruct (ty_fill_mark with "H") as %Hm. iPureIntro.
+      intros Hf _ Hc. destruct (decide (ty_size T = O)) as [Hs|Hs].
+      { by specialize (Hc Hs). }
+      exfalso. apply (Hm ltac:(lia) O). by rewrite fmap_plus_0.
+    - iIntros "H _". iDestruct (ty_fill_mark with "H") as %Hm. iPureIntro.
+      intros Hf _ Hc. destruct (decide (ty_size T = O)) as [Hs|Hs].
+      { by specialize (Hc Hs). }
+      exfalso. apply (Hm ltac:(lia) O). by rewrite fmap_plus_0.
+    - iIntros "H1 H2". iDestruct (ty_agree with "H1 H2") as %Ha. iPureIntro.
+      intros Hf Hg Hc. f_equal. apply Ha; [done..|].
+      intros Hs. specialize (Hc Hs). by simplify_eq.
+  Qed.
+
+  Lemma content_join T (c : content T) p q ws :
+    content_rep T c p ws -∗ content_rep T c q ws -∗ content_rep T c (p + q) ws.
+  Proof. destruct c; simpl; [by iIntros "$ _"|apply ty_join]. Qed.
 
   (** Two runs of cells side by side. Every access to a record or to an
       array is cut and mended by this. *)
-  Lemma owned_split l q (A B : list val → vProp) bs1 bs2 (n : nat) :
+  Lemma owned_split l q (A B : list val → vProp) bs1 bs2 gs1 gs2 (n : nat) :
     (∀ ws, A ws ⊢ ⌜length ws = n⌝) →
     (∀ ws, A ws ⊢ ⌜length bs1 = n⌝) →
+    (∀ ws, A ws ⊢ ⌜length gs1 = n⌝) →
     owned l q (λ ws, ∃ ws1 ws2, ⌜ws = ws1 ++ ws2⌝ ∗ A ws1 ∗ B ws2)%I
-      (bs1 ++ bs2) ⊣⊢
-    owned l q A bs1 ∗ owned (l >> n) q B bs2.
+      (bs1 ++ bs2) (gs1 ++ gs2) ⊣⊢
+    owned l q A bs1 gs1 ∗ owned (l >> n) q B bs2 gs2.
   Proof.
-    intros HA HA'. rewrite /owned fills_app. iSplit.
-    - iIntros "[(%ws & Hl & %ws1 & %ws2 & -> & HA & HB) [Hf1 Hf2]]".
+    intros HA HA' HA''. rewrite /owned fills_app towers_app. iSplit.
+    - iIntros "[(%ws & Hl & %ws1 & %ws2 & -> & HA & HB) [[Hf1 Hf2] [Hg1 Hg2]]]".
       iDestruct (HA with "HA") as %<-. iDestruct (HA' with "HA") as %->.
+      iDestruct (HA'' with "HA") as %->.
       rewrite cells_app. iDestruct "Hl" as "[H1 H2]". iFrame.
-    - iIntros "[[(%ws1 & H1 & HA) Hf1] [(%ws2 & H2 & HB) Hf2]]".
+    - iIntros "[[(%ws1 & H1 & HA) [Hf1 Hg1]] [(%ws2 & H2 & HB) [Hf2 Hg2]]]".
       iDestruct (HA with "HA") as %<-. iDestruct (HA' with "HA") as %->.
-      iFrame "Hf1 Hf2". iExists (ws1 ++ ws2). rewrite cells_app. by iFrame.
+      iDestruct (HA'' with "HA") as %->.
+      iFrame "Hf1 Hf2 Hg1 Hg2". iExists (ws1 ++ ws2). rewrite cells_app.
+      by iFrame.
   Qed.
+
+  (** [join_part]: two accesses at one address with one content are one
+      access, of the sum of their parts. It asks nothing of the type. *)
+  Lemma join_part T l (c : content T) p q :
+    access T l c p ∗ access T l c q ⊢ access T l c (p + q).
+  Proof.
+    iIntros "[[(%ws1 & H1 & Hc1) [Hf1 Hg1]] [(%ws2 & H2 & Hc2) [Hf2 Hg2]]]".
+    iDestruct (content_rep_size with "Hc1") as %?.
+    iDestruct (content_rep_size with "Hc2") as %?.
+    iDestruct (cells_agree with "H1 H2") as %<-; [congruence|].
+    iCombine "Hf1 Hf2" as "$". iCombine "Hg1 Hg2" as "$".
+    iExists ws1. iCombine "H1 H2" as "$".
+    iApply (content_join with "Hc1 Hc2").
+  Qed.
+
+  Global Instance access_joins T l (c : content T) : Joins (access T l c).
+  Proof. intros p q. iIntros "H1 H2". iApply join_part. iFrame. Qed.
 
   (** * Words *)
 
   (** A type of one cell whose value is its word: a machine integer, an
-      address. *)
-  Program Definition word (A : Type) (f : A → val) : type := {|
+      address. A value fills its cell, and it has no erased part. *)
+  Local Obligation Tactic := idtac.
+
+  Program Definition word (A : Type) (f : A → val) `{!Inj (=) (=) f} : type := {|
     ty_car := A;
     ty_size := 1;
     ty_rep a q ws := ⌜ws = [f a]⌝%I;
-    ty_fill _ := [true];
+    ty_fill _ := [0%nat];
+    ty_empty := [1%nat];
+    ty_heights := [0%nat];
+    ty_ghost _ := [[]];
+    ty_code _ := blank;
   |}.
-  Next Obligation. by iIntros (A f a q ws ->). Qed.
-  Next Obligation. by iIntros (A f a q ws ->). Qed.
+  Next Obligation. by iIntros (A f ? a q ws ->). Qed.
+  Next Obligation. by iIntros (A f ? a q ws ->). Qed.
+  Next Obligation. done. Qed.
+  Next Obligation. done. Qed.
+  Next Obligation. by iIntros (A f ? a q ws ->). Qed.
+  Next Obligation.
+    iIntros (A f ? a q ws ->). iPureIntro. intros _ k [= ?]. lia.
+  Qed.
+  Next Obligation.
+    iIntros (A f ? a1 a2 q1 q2 ws -> [= ?%(inj f)]). by iPureIntro.
+  Qed.
+  Next Obligation. by iIntros (A f ? a p q ws) "$ _". Qed.
+  Solve All Obligations with (intros; apply _).
 
-  Global Instance word_fills A f : Fills (word A f).
-  Proof. done. Qed.
-
-  Global Instance word_copy A f : Copy (word A f).
+  Global Instance word_copy A f `{!Inj (=) (=) f} : Copy (word A f).
   Proof. split; [apply _|done]. Qed.
-  Global Instance word_agrees A f : Inj (=) (=) f → Agrees (word A f).
-  Proof. iIntros (? a1 a2 q1 q2 ws -> [= ?%(inj f)]). done. Qed.
+
+  Local Instance int_inj : Inj (=) (=) (λ z : Z, #z).
+  Proof. by intros ?? [= ?]. Qed.
+  Local Instance ref_inj : Inj (=) (=) (λ l : loc, #l).
+  Proof. by intros ?? [= ?]. Qed.
+  Local Instance option_ref_inj :
+    Inj (=) (=) (λ o : option loc, match o with None => #0 | Some l => #l end).
+  Proof. intros [?|] [?|] ?; by simplify_eq. Qed.
 
   (** A machine integer. *)
   Definition int : type := word Z (λ z, #z).
@@ -172,66 +343,102 @@ Section types.
   Definition option_ref : type :=
     word (option loc) (λ o, match o with None => #0 | Some l => #l end).
 
-  Global Instance int_agrees : Agrees int.
-  Proof. apply word_agrees. by intros ?? [= ?]. Qed.
-  Global Instance ref_agrees : Agrees ref.
-  Proof. apply word_agrees. by intros ?? [= ?]. Qed.
-  Global Instance option_ref_agrees : Agrees option_ref.
-  Proof. apply word_agrees. intros [?|] [?|] ?; by simplify_eq. Qed.
-
-  (** An erased field: a value the content names and no cell holds. *)
-  Program Definition erased (A : Type) : type := {|
+  (** An erased field: a value the content names and no cell holds. [f]
+      says which erased value it is. *)
+  Program Definition erased (A : Type) (f : A → erasure) `{!Inj (=) (=) f} :
+      type := {|
     ty_car := A;
     ty_size := 0;
     ty_rep a q ws := ⌜ws = []⌝%I;
     ty_fill _ := [];
+    ty_empty := [];
+    ty_heights := [];
+    ty_ghost _ := [];
+    ty_code := f;
   |}.
-  Next Obligation. by iIntros (A a q ws ->). Qed.
-  Next Obligation. by iIntros (A a q ws ->). Qed.
+  Next Obligation. by iIntros (A f ? a q ws ->). Qed.
+  Next Obligation. by iIntros (A f ? a q ws ->). Qed.
+  Next Obligation. done. Qed.
+  Next Obligation. done. Qed.
+  Next Obligation. by iIntros (A f ? a q ws ->). Qed.
+  Next Obligation. iIntros (A f ? a q ws ->). iPureIntro. simpl. lia. Qed.
+  Next Obligation.
+    iIntros (A f ? a1 a2 q1 q2 ws -> _). iPureIntro. intros _ _ Hc.
+    by apply (inj f), Hc.
+  Qed.
+  Next Obligation. by iIntros (A f ? a p q ws) "$ _". Qed.
+  Solve All Obligations with (intros; apply _).
 
-  Global Instance erased_fills A : Fills (erased A).
-  Proof. done. Qed.
-
-  Global Instance erased_copy A : Copy (erased A).
+  Global Instance erased_copy A f `{!Inj (=) (=) f} : Copy (erased A f).
   Proof. split; [apply _|done]. Qed.
+
+  Local Instance gen_leaf_inj : Inj (=) (=) (@GenLeaf mem_atom).
+  Proof. by intros ?? [= ?]. Qed.
+
+  (** An erased atom. *)
+  Definition erased_atom : type := erased mem_atom GenLeaf.
 
   (** * Tokens *)
 
   (** A token with a part, as a type: no cell, and the part of the cell
-      scales the part of the token. *)
-  Program Definition token (P : Qp → vProp) `{!∀ q, Timeless (P q)} (p : Qp) :
-      type := {|
+      scales the part of the token. [Stake] and [Device] are read this
+      way, as [Access] and [Alloc] are below. *)
+  Program Definition token (P : Qp → vProp) `{!∀ q, Timeless (P q)}
+      `{!Joins P} (p : Qp) : type := {|
     ty_car := unit;
     ty_size := 0;
     ty_rep _ q ws := (⌜ws = []⌝ ∗ P (q * p)%Qp)%I;
     ty_fill _ := [];
+    ty_empty := [];
+    ty_heights := [];
+    ty_ghost _ := [];
+    ty_code _ := blank;
   |}.
-  Next Obligation. by iIntros (P ? p [] q ws) "[-> _]". Qed.
-  Next Obligation. by iIntros (P ? p [] q ws) "_". Qed.
+  Next Obligation. by iIntros (P ?? p [] q ws) "[-> _]". Qed.
+  Next Obligation. by iIntros (P ?? p [] q ws) "_". Qed.
+  Next Obligation. done. Qed.
+  Next Obligation. done. Qed.
+  Next Obligation. by iIntros (P ?? p [] q ws) "_". Qed.
+  Next Obligation. iIntros (P ?? p [] q ws) "_". iPureIntro. simpl. lia. Qed.
+  Next Obligation. iIntros (P ?? p [] [] q1 q2 ws) "_ _". by iPureIntro. Qed.
+  Next Obligation.
+    iIntros (P ? HP p [] q1 q2 ws) "[$ H1] [_ H2]".
+    rewrite Qp.mul_add_distr_r. iApply (HP with "H1 H2").
+  Qed.
+  Solve All Obligations with (intros; apply _).
 
-  Global Instance token_fills P `{!∀ q, Timeless (P q)} p : Fills (token P p).
-  Proof. done. Qed.
-
-  Global Instance token_splits P `{!∀ q, Timeless (P q)} p :
+  Global Instance token_splits P `{!∀ q, Timeless (P q)} `{!Joins P} p :
     Fractional P → Splits (token P p).
   Proof.
     intros HP [] ws q1 q2. rewrite /= Qp.mul_add_distr_r HP. iSplit.
     - iIntros "[#$ [$ $]]".
     - iIntros "[[$ $] [_ $]]".
   Qed.
-  Global Instance token_agrees P `{!∀ q, Timeless (P q)} p : Agrees (token P p).
-  Proof. intros [] [] ???. by iIntros "_ _". Qed.
 
   (** A token with no part, as a type. It is in a content only when the
       access is whole. *)
   Program Definition whole_token (P : vProp) `{!Timeless P} : type := {|
     ty_car := unit;
     ty_size := 0;
-    ty_rep _ q ws := (⌜ws = []⌝ ∗ ⌜q = 1%Qp⌝ ∗ P)%I;
+    ty_rep _ q ws := (⌜ws = []⌝ ∗ ⌜(1 ≤ q)%Qp⌝ ∗ P)%I;
     ty_fill _ := [];
+    ty_empty := [];
+    ty_heights := [];
+    ty_ghost _ := [];
+    ty_code _ := blank;
   |}.
   Next Obligation. by iIntros (P ? [] q ws) "[-> _]". Qed.
   Next Obligation. by iIntros (P ? [] q ws) "_". Qed.
+  Next Obligation. done. Qed.
+  Next Obligation. done. Qed.
+  Next Obligation. by iIntros (P ? [] q ws) "_". Qed.
+  Next Obligation. iIntros (P ? [] q ws) "_". iPureIntro. simpl. lia. Qed.
+  Next Obligation. iIntros (P ? [] [] q1 q2 ws) "_ _". by iPureIntro. Qed.
+  Next Obligation.
+    iIntros (P ? [] p q ws) "($ & %Hp & $) _". iPureIntro.
+    etrans; [exact Hp|]. apply Qp.le_add_l.
+  Qed.
+  Solve All Obligations with (intros; apply _).
 
   (** * A record *)
 
@@ -259,6 +466,45 @@ Section types.
         ty_rep T vs.1 q ws1 ∗ fields_rep Ts vs.2 q ws2)%I
     end.
 
+  (** A record fills the cells its fields fill. *)
+  Fixpoint fields_fill (Ts : list type) : fields Ts → list nat :=
+    match Ts with
+    | [] => λ _, []
+    | T :: Ts => λ vs, ty_fill T vs.1 ++ fields_fill Ts vs.2
+    end.
+
+  (** An empty record is its fields, empty. *)
+  Fixpoint fields_empty (Ts : list type) : list nat :=
+    match Ts with
+    | [] => []
+    | T :: Ts => ty_empty T ++ fields_empty Ts
+    end.
+
+  Fixpoint fields_heights (Ts : list type) : list nat :=
+    match Ts with
+    | [] => []
+    | T :: Ts => ty_heights T ++ fields_heights Ts
+    end.
+
+  (** The erased parts of the fields, on the cells of each. *)
+  Fixpoint fields_ghost (Ts : list type) : fields Ts → list (list erasure) :=
+    match Ts with
+    | [] => λ _, []
+    | T :: Ts => λ vs, ty_ghost T vs.1 ++ fields_ghost Ts vs.2
+    end.
+
+  (** The fields as erased values. An erased field is there whole. *)
+  Fixpoint fields_codes (Ts : list type) : fields Ts → list erasure :=
+    match Ts with
+    | [] => λ _, []
+    | T :: Ts => λ vs, ty_code T vs.1 :: fields_codes Ts vs.2
+    end.
+
+  (** What a record keeps above its fields: on each of its cells, one
+      level more, which holds the fields as erased values. *)
+  Definition fields_top (Ts : list type) (vs : fields Ts) : erasure :=
+    GenNode 1 (fields_codes Ts vs).
+
   Lemma fields_rep_size Ts vs q ws :
     fields_rep Ts vs q ws ⊢ ⌜length ws = fields_size Ts⌝.
   Proof.
@@ -274,13 +520,6 @@ Section types.
     Timeless (fields_rep Ts vs q ws).
   Proof. revert vs ws. induction Ts; intros; apply _. Qed.
 
-  (** A record fills the cells its fields fill. *)
-  Fixpoint fields_fill (Ts : list type) : fields Ts → list bool :=
-    match Ts with
-    | [] => λ _, []
-    | T :: Ts => λ vs, ty_fill T vs.1 ++ fields_fill Ts vs.2
-    end.
-
   Lemma fields_fill_size Ts vs q ws :
     fields_rep Ts vs q ws ⊢ ⌜length (fields_fill Ts vs) = fields_size Ts⌝.
   Proof.
@@ -292,21 +531,127 @@ Section types.
       rewrite length_app. lia.
   Qed.
 
+  Lemma fields_empty_size Ts : length (fields_empty Ts) = fields_size Ts.
+  Proof.
+    induction Ts as [|T Ts IH]; [done|].
+    by rewrite /= length_app ty_empty_size IH.
+  Qed.
+
+  Lemma fields_heights_size Ts : length (fields_heights Ts) = fields_size Ts.
+  Proof.
+    induction Ts as [|T Ts IH]; [done|].
+    by rewrite /= length_app ty_heights_size IH.
+  Qed.
+
+  Lemma fields_ghost_heights Ts vs q ws :
+    fields_rep Ts vs q ws ⊢
+    ⌜length <$> fields_ghost Ts vs = fields_heights Ts⌝.
+  Proof.
+    revert vs ws. induction Ts as [|T Ts IH]; intros vs ws; simpl.
+    - by iIntros (->).
+    - iIntros "(%ws1 & %ws2 & -> & H1 & H2)".
+      iDestruct (ty_ghost_heights with "H1") as %?.
+      iDestruct (IH with "H2") as %?. iPureIntro.
+      rewrite fmap_app. congruence.
+  Qed.
+
+  Lemma fields_ghost_size Ts vs q ws :
+    fields_rep Ts vs q ws ⊢ ⌜length (fields_ghost Ts vs) = fields_size Ts⌝.
+  Proof.
+    rewrite fields_ghost_heights. iIntros (Heq). iPureIntro.
+    by rewrite -(fields_heights_size Ts) -Heq length_fmap.
+  Qed.
+
+  Lemma fields_fill_mark Ts vs q ws :
+    fields_rep Ts vs q ws ⊢
+    ⌜(0 < fields_size Ts)%nat →
+     ∀ k : nat, fields_fill Ts vs ≠ plus k <$> fields_empty Ts⌝.
+  Proof.
+    revert vs ws. induction Ts as [|T Ts IH]; intros vs ws; simpl.
+    { iIntros (->). iPureIntro. lia. }
+    iIntros "(%ws1 & %ws2 & -> & H1 & H2)".
+    iDestruct (ty_fill_size with "H1") as %Hf.
+    iDestruct (ty_fill_mark with "H1") as %Hm.
+    iDestruct (IH with "H2") as %Hms. iPureIntro.
+    intros Hs k. rewrite fmap_app. intros [H1 H2]%app_inj_1; last first.
+    { by rewrite Hf length_fmap ty_empty_size. }
+    destruct (decide (0 < ty_size T)%nat) as [?|?].
+    - by apply (Hm ltac:(done) k).
+    - apply (Hms ltac:(lia) k). done.
+  Qed.
+
+  Lemma fields_agree Ts vs1 vs2 q1 q2 ws :
+    fields_rep Ts vs1 q1 ws -∗ fields_rep Ts vs2 q2 ws -∗
+    ⌜fields_fill Ts vs1 = fields_fill Ts vs2 →
+     fields_ghost Ts vs1 = fields_ghost Ts vs2 →
+     fields_codes Ts vs1 = fields_codes Ts vs2 → vs1 = vs2⌝.
+  Proof.
+    revert vs1 vs2 ws. induction Ts as [|T Ts IH]; intros vs1 vs2 ws; simpl.
+    { destruct vs1, vs2. by iIntros "_ _ !%". }
+    destruct vs1 as [v1 vs1], vs2 as [v2 vs2]; simpl.
+    iIntros "(%ws1 & %ws2 & -> & H1 & H2) (%ws1' & %ws2' & %Heq & H1' & H2')".
+    iDestruct (ty_rep_size with "H1") as %?.
+    iDestruct (ty_rep_size with "H1'") as %?.
+    apply app_inj_1 in Heq as [<- <-]; [|congruence].
+    iDestruct (ty_fill_size with "H1") as %?.
+    iDestruct (ty_fill_size with "H1'") as %?.
+    iDestruct (ty_ghost_heights with "H1") as %Hg1.
+    iDestruct (ty_ghost_heights with "H1'") as %Hg2.
+    iDestruct (ty_agree with "H1 H1'") as %Ha.
+    iDestruct (IH with "H2 H2'") as %Has. iPureIntro.
+    intros [Hf Hfs]%app_inj_1 Hg [= Hc Hcs]; [|congruence].
+    apply app_inj_1 in Hg as [Hg Hgs]; last first.
+    { rewrite -(length_fmap length (ty_ghost T v1)) Hg1 -Hg2.
+      by rewrite length_fmap. }
+    f_equal; [by apply Ha|by apply Has].
+  Qed.
+
+  Lemma fields_join Ts vs p q ws :
+    fields_rep Ts vs p ws -∗ fields_rep Ts vs q ws -∗
+    fields_rep Ts vs (p + q) ws.
+  Proof.
+    revert vs ws. induction Ts as [|T Ts IH]; intros vs ws; simpl.
+    { by iIntros "$ _". }
+    iIntros "(%ws1 & %ws2 & -> & H1 & H2) (%ws1' & %ws2' & %Heq & H1' & H2')".
+    iDestruct (ty_rep_size with "H1") as %?.
+    iDestruct (ty_rep_size with "H1'") as %?.
+    apply app_inj_1 in Heq as [<- <-]; [|congruence].
+    iExists _, _. iSplit; [done|].
+    iSplitL "H1 H1'"; [iApply (ty_join with "H1 H1'")|iApply (IH with "H2 H2'")].
+  Qed.
+
   Program Definition record (Ts : list type) : type := {|
     ty_car := fields Ts;
     ty_size := fields_size Ts;
     ty_rep := fields_rep Ts;
     ty_fill := fields_fill Ts;
+    ty_empty := fields_empty Ts;
+    ty_heights := S <$> fields_heights Ts;
+    ty_ghost vs := tops (fields_top Ts vs) (fields_ghost Ts vs);
+    ty_code := fields_top Ts;
   |}.
-  Next Obligation. apply fields_rep_size. Qed.
-  Next Obligation. apply fields_fill_size. Qed.
-
-  Global Instance record_fills Ts : TCForall Fills Ts → Fills (record Ts).
-  Proof.
-    intros HTs vs. revert vs. induction HTs as [|T Ts HT ? IH]; intros vs;
-      simpl; [done|].
-    rewrite replicate_add. f_equal; [apply HT|apply IH].
+  Next Obligation. intros. apply fields_rep_size. Qed.
+  Next Obligation. intros. apply fields_fill_size. Qed.
+  Next Obligation. intros. apply fields_empty_size. Qed.
+  Next Obligation. intros. by rewrite length_fmap fields_heights_size. Qed.
+  Next Obligation.
+    intros Ts vs q ws. rewrite /= fields_ghost_heights. iIntros (<-).
+    by rewrite tops_heights.
   Qed.
+  Next Obligation. intros. apply fields_fill_mark. Qed.
+  Next Obligation.
+    intros Ts vs1 vs2 q1 q2 ws. simpl. iIntros "H1 H2".
+    iDestruct (fields_ghost_size with "H1") as %Hlen.
+    iDestruct (fields_agree with "H1 H2") as %Ha. iPureIntro.
+    intros Hf [Hg Ht]%tops_inj Hc. apply Ha; [done..|].
+    destruct (decide (fields_size Ts = O)) as [Hs|Hs].
+    - specialize (Hc Hs). rewrite /fields_top in Hc. by simplify_eq.
+    - assert (fields_ghost Ts vs1 ≠ []) as Hne.
+      { intros Hnil. rewrite Hnil in Hlen. simpl in Hlen. lia. }
+      specialize (Ht Hne). rewrite /fields_top in Ht. by simplify_eq.
+  Qed.
+  Next Obligation. intros. apply fields_join. Qed.
+  Solve All Obligations with (intros; apply _).
 
   Global Instance record_copy Ts : TCForall Copy Ts → Copy (record Ts).
   Proof.
@@ -335,19 +680,6 @@ Section types.
       apply app_inj_1 in Heq as [<- <-]; [|congruence].
       iExists _, _. iSplit; [done|].
       iSplitL "H1 H1'"; [iApply splits|iApply IH]; iFrame.
-  Qed.
-
-  Global Instance record_agrees Ts : TCForall Agrees Ts → Agrees (record Ts).
-  Proof.
-    intros HTs. induction HTs as [|T Ts HT ? IH]; intros vs1 vs2 q1 q2 ws.
-    { destruct vs1, vs2. by iIntros "_ _". }
-    destruct vs1 as [v1 vs1], vs2 as [v2 vs2]; simpl.
-    iIntros "(%ws1 & %ws2 & -> & H1 & H2) (%ws1' & %ws2' & %Heq & H1' & H2')".
-    iDestruct (ty_rep_size with "H1") as %?.
-    iDestruct (ty_rep_size with "H1'") as %?.
-    apply app_inj_1 in Heq as [<- <-]; [|congruence].
-    iDestruct (HT with "H1 H1'") as %->.
-    by iDestruct (IH with "H2 H2'") as %->.
   Qed.
 
   (** The layout of a record is the offset of each of its fields, in
@@ -404,6 +736,37 @@ Section types.
         content_rep T c q ws1 ∗ array_rep T cs q ws2
     end.
 
+  (** An array fills the cells its full elements fill. *)
+  Fixpoint array_fill (T : type) (cs : list (content T)) : list nat :=
+    match cs with
+    | [] => []
+    | c :: cs => content_fill T c ++ array_fill T cs
+    end.
+
+  (** The marks of [n] empty elements. An array that is empty as a whole
+      has one more on each cell: [.Uninit] and [[.Uninit; n]] are two
+      contents, and the marks tell them apart. *)
+  Fixpoint array_empty (T : type) (n : nat) : list nat :=
+    match n with
+    | O => []
+    | S n => ty_empty T ++ array_empty T n
+    end.
+
+  Fixpoint array_heights (T : type) (n : nat) : list nat :=
+    match n with
+    | O => []
+    | S n => ty_heights T ++ array_heights T n
+    end.
+
+  (** An array keeps nothing above its elements: its erased part is
+      theirs. *)
+  Fixpoint array_ghost (T : type) (cs : list (content T)) :
+      list (list erasure) :=
+    match cs with
+    | [] => []
+    | c :: cs => content_ghost T c ++ array_ghost T cs
+    end.
+
   Lemma array_rep_size T cs q ws :
     array_rep T cs q ws ⊢ ⌜length ws = (length cs * ty_size T)%nat⌝.
   Proof.
@@ -418,13 +781,6 @@ Section types.
   Global Instance array_rep_timeless T cs q ws : Timeless (array_rep T cs q ws).
   Proof. revert ws. induction cs; intros; apply _. Qed.
 
-  (** An array fills the cells its full elements fill. *)
-  Fixpoint array_fill (T : type) (cs : list (content T)) : list bool :=
-    match cs with
-    | [] => []
-    | c :: cs => content_fill T c ++ array_fill T cs
-    end.
-
   Lemma array_fill_size T cs q ws :
     array_rep T cs q ws ⊢
     ⌜length (array_fill T cs) = (length cs * ty_size T)%nat⌝.
@@ -437,12 +793,127 @@ Section types.
       rewrite length_app. lia.
   Qed.
 
+  Lemma array_empty_size T n : length (array_empty T n) = (n * ty_size T)%nat.
+  Proof.
+    induction n as [|n IH]; [done|].
+    by rewrite /= length_app ty_empty_size IH.
+  Qed.
+
+  Lemma array_heights_size T n :
+    length (array_heights T n) = (n * ty_size T)%nat.
+  Proof.
+    induction n as [|n IH]; [done|].
+    by rewrite /= length_app ty_heights_size IH.
+  Qed.
+
+  Lemma array_ghost_heights T cs q ws :
+    array_rep T cs q ws ⊢
+    ⌜length <$> array_ghost T cs = array_heights T (length cs)⌝.
+  Proof.
+    revert ws. induction cs as [|c cs IH]; intros ws; simpl.
+    - by iIntros (->).
+    - iIntros "(%ws1 & %ws2 & -> & H1 & H2)".
+      iDestruct (content_ghost_heights with "H1") as %?.
+      iDestruct (IH with "H2") as %?. iPureIntro.
+      rewrite fmap_app. congruence.
+  Qed.
+
+  (** [n] empty elements, spelled one by one. *)
+  Lemma array_fill_uninit T n :
+    array_fill T (replicate n Uninit) = array_empty T n.
+  Proof. induction n as [|n IH]; [done|]. by rewrite /= IH. Qed.
+
+  Lemma array_ghost_uninit T n :
+    array_ghost T (replicate n Uninit) =
+    (λ h, replicate h blank) <$> array_heights T n.
+  Proof.
+    induction n as [|n IH]; [done|]. by rewrite /= IH fmap_app.
+  Qed.
+
+  Lemma array_rep_uninit T n q ws :
+    length ws = (n * ty_size T)%nat → ⊢ array_rep T (replicate n Uninit) q ws.
+  Proof.
+    revert ws. induction n as [|n IH]; intros ws Hlen; simpl.
+    { destruct ws; [by iPureIntro|done]. }
+    iExists (take (ty_size T) ws), (drop (ty_size T) ws).
+    rewrite take_drop. iSplit; [done|]. iSplit.
+    - iPureIntro. rewrite length_take. simpl in Hlen. lia.
+    - iApply IH. rewrite length_drop. simpl in Hlen. lia.
+  Qed.
+
+  Lemma array_fill_mark T cs q ws :
+    array_rep T cs q ws ⊢
+    ⌜(0 < length cs * ty_size T)%nat →
+     ∀ k : nat, array_fill T cs ≠ plus k <$> (S <$> array_empty T (length cs))⌝.
+  Proof.
+    destruct cs as [|c cs]; simpl.
+    { iIntros (->). iPureIntro. lia. }
+    iIntros "(%ws1 & %ws2 & -> & H1 & _)".
+    iDestruct (content_fill_size with "H1") as %Hf.
+    iAssert ⌜(0 < ty_size T)%nat →
+      ∀ k : nat, content_fill T c ≠ plus (S k) <$> ty_empty T⌝%I as %Hm.
+    { destruct c as [|v]; simpl.
+      - iPureIntro. intros ? k. apply fmap_plus_S_ne.
+        intros Hnil. pose proof (ty_empty_size T) as Hs.
+        rewrite Hnil in Hs. simpl in Hs. lia.
+      - iDestruct (ty_fill_mark with "H1") as %Hm. iPureIntro.
+        intros Hpos k. exact (Hm Hpos (S k)). }
+    iPureIntro. intros Hs k. rewrite fmap_plus_S fmap_app.
+    intros [H1 _]%app_inj_1; last first.
+    { by rewrite Hf length_fmap ty_empty_size. }
+    apply (Hm ltac:(lia) k). done.
+  Qed.
+
+  Lemma array_agree T cs1 cs2 q1 q2 ws :
+    array_rep T cs1 q1 ws -∗ array_rep T cs2 q2 ws -∗
+    ⌜length cs1 = length cs2 →
+     array_fill T cs1 = array_fill T cs2 →
+     array_ghost T cs1 = array_ghost T cs2 →
+     (ty_size T = O → content_code T <$> cs1 = content_code T <$> cs2) →
+     cs1 = cs2⌝.
+  Proof.
+    revert cs2 ws. induction cs1 as [|c1 cs1 IH]; intros [|c2 cs2] ws; simpl;
+      try by iIntros "_ _ !%".
+    iIntros "(%ws1 & %ws2 & -> & H1 & H2) (%ws1' & %ws2' & %Heq & H1' & H2')".
+    iDestruct (content_rep_size with "H1") as %?.
+    iDestruct (content_rep_size with "H1'") as %?.
+    apply app_inj_1 in Heq as [<- <-]; [|congruence].
+    iDestruct (content_fill_size with "H1") as %?.
+    iDestruct (content_fill_size with "H1'") as %?.
+    iDestruct (content_ghost_size with "H1") as %?.
+    iDestruct (content_ghost_size with "H1'") as %?.
+    iDestruct (content_agree with "H1 H1'") as %Ha.
+    iDestruct (IH with "H2 H2'") as %Has. iPureIntro.
+    intros [= Hlen] [Hf Hfs]%app_inj_1 [Hg Hgs]%app_inj_1 Hc; [|congruence..].
+    f_equal.
+    - apply Ha; [done..|]. intros Hs. specialize (Hc Hs). by simplify_eq.
+    - apply Has; [done..|]. intros Hs. specialize (Hc Hs). by simplify_eq.
+  Qed.
+
+  Lemma array_join T cs p q ws :
+    array_rep T cs p ws -∗ array_rep T cs q ws -∗ array_rep T cs (p + q) ws.
+  Proof.
+    revert ws. induction cs as [|c cs IH]; intros ws; simpl.
+    { by iIntros "$ _". }
+    iIntros "(%ws1 & %ws2 & -> & H1 & H2) (%ws1' & %ws2' & %Heq & H1' & H2')".
+    iDestruct (content_rep_size with "H1") as %?.
+    iDestruct (content_rep_size with "H1'") as %?.
+    apply app_inj_1 in Heq as [<- <-]; [|congruence].
+    iExists _, _. iSplit; [done|]. iSplitL "H1 H1'".
+    - iApply (content_join with "H1 H1'").
+    - iApply (IH with "H2 H2'").
+  Qed.
+
   (** [Array(T, n)]: [n] times [T], with nothing between two elements. *)
   Program Definition array (T : type) (n : nat) : type := {|
     ty_car := list (content T);
     ty_size := n * ty_size T;
     ty_rep cs q ws := (⌜length cs = n⌝ ∗ array_rep T cs q ws)%I;
     ty_fill := array_fill T;
+    ty_empty := S <$> array_empty T n;
+    ty_heights := array_heights T n;
+    ty_ghost := array_ghost T;
+    ty_code cs := GenNode 0 (content_code T <$> cs);
   |}.
   Next Obligation.
     iIntros (T n cs q ws) "[<- H]". iApply (array_rep_size with "H").
@@ -450,6 +921,24 @@ Section types.
   Next Obligation.
     iIntros (T n cs q ws) "[<- H]". iApply (array_fill_size with "H").
   Qed.
+  Next Obligation. intros. by rewrite length_fmap array_empty_size. Qed.
+  Next Obligation. intros. apply array_heights_size. Qed.
+  Next Obligation.
+    iIntros (T n cs q ws) "[<- H]". iApply (array_ghost_heights with "H").
+  Qed.
+  Next Obligation.
+    iIntros (T n cs q ws) "[<- H]". iApply (array_fill_mark with "H").
+  Qed.
+  Next Obligation.
+    iIntros (T n cs1 cs2 q1 q2 ws) "[<- H1] [%Hlen H2]". simpl.
+    iDestruct (array_agree with "H1 H2") as %Ha. iPureIntro.
+    intros Hf Hg Hc. apply Ha; [done..|]. intros Hs.
+    rewrite Hs Nat.mul_0_r in Hc. specialize (Hc eq_refl). by simplify_eq.
+  Qed.
+  Next Obligation.
+    iIntros (T n cs p q ws) "[$ H1] [_ H2]". iApply (array_join with "H1 H2").
+  Qed.
+  Solve All Obligations with (intros; apply _).
 
   Global Instance array_splits T n : Splits T → Splits (array T n).
   Proof.
@@ -465,13 +954,7 @@ Section types.
           with "[H1]" as "[H1 H1']".
         { destruct c; simpl; [by iDestruct "H1" as "#$"|by iApply splits]. }
         iSplitL "H1 H2"; iExists _, _; by iFrame.
-      - iIntros "[(%ws1 & %ws2 & -> & H1 & H2) (%ws1' & %ws2' & %Heq & H1' & H2')]".
-        iDestruct (content_rep_size with "H1") as %?.
-        iDestruct (content_rep_size with "H1'") as %?.
-        apply app_inj_1 in Heq as [<- <-]; [|congruence].
-        iExists _, _. iSplit; [done|]. iSplitL "H1 H1'".
-        + destruct c; simpl; [done|]. iApply splits. iFrame.
-        + iApply IH. iFrame. }
+      - iIntros "[H H']". iApply (array_join T (c :: cs) with "H H'"). }
     iSplit.
     - iIntros "[#$ [$ $]]".
     - iIntros "[[$ $] [_ $]]".
@@ -489,12 +972,16 @@ Section types.
   (** A field of type [Access(at, content, part)]. *)
   Definition access_token T l (c : content T) (p : Qp) : type :=
     token (access T l c) p.
+
+  Global Instance alloc_fractional T l : Fractional (alloc T l).
+  Proof. intros p q. apply block_fractional. Qed.
+
   (** A field of type [Alloc(at, part)]. *)
   Definition alloc_token T l (p : Qp) : type := token (alloc T l) p.
 End types.
 
-Global Arguments type : clear implicits.
-Global Arguments content {_} _.
-Global Arguments Uninit {_ _}.
-Global Arguments Init {_ _} & _.
+Global Arguments type _ {_}.
+Global Arguments content {_ _} _.
+Global Arguments Uninit {_ _ _}.
+Global Arguments Init {_ _ _} & _.
 Global Typeclasses Opaque owned access alloc heap.

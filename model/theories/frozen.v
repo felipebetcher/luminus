@@ -35,7 +35,9 @@ Section frozen.
   Qed.
 
   (** [thaw]: the fact gives some part of the access. The access it gives
-      is frozen again, or kept: either way the whole never comes back. *)
+      is frozen again, or kept: either way the whole never comes back. It
+      cuts the part that is kept, so it asks a content that is cut by
+      part. *)
   Lemma thaw T E l (c : content T) :
     ↑memN ⊆ E → Splits T →
     frozen T l c ⊢ |={E}=> ∃ q, access T l c q.
@@ -61,8 +63,8 @@ Section frozen.
     eapply Qp.lt_le_trans; [|exact Hle]. apply Qp.lt_add_r.
   Qed.
 
-  (** [below_frozen]: where a cell is frozen, every part held of it is
-      below 1. So nobody writes it and nobody frees it. *)
+  (** Where a cell is frozen, every part held of it is below 1. So nobody
+      writes it and nobody frees it. *)
   Lemma below_frozen_part T E l (c c' : content T) q :
     ↑memN ⊆ E → (0 < ty_size T)%nat →
     frozen T l c -∗ access T l c' q ={E}=∗ access T l c' q ∗ ⌜(q < 1)%Qp⌝.
@@ -76,14 +78,14 @@ Section frozen.
     iModIntro. by iFrame.
   Qed.
 
-  (** [below_frozen]: the part is below 1, and the access holds what was
-      frozen. The second is said where [agree] is. *)
+  (** [below_frozen]: where a cell is frozen, every part held of it is
+      below 1 and holds what was frozen. *)
   Lemma below_frozen T E l (x y : content T) q :
-    ↑memN ⊆ E → Agrees T → Fills T → (0 < ty_size T)%nat →
+    ↑memN ⊆ E → (0 < ty_size T)%nat →
     frozen T l y -∗ access T l x q ={E}=∗
     access T l x q ∗ ⌜(q < 1)%Qp⌝ ∗ ⌜x = y⌝.
   Proof.
-    iIntros (????) "(%V & #HV & #Hinv) Hl".
+    iIntros (??) "(%V & #HV & #Hinv) Hl".
     iMod (inv_acc_timeless with "Hinv") as "[(%q0 & H) Hclose]"; [done|].
     iAssert ⌜(q < 1)%Qp ∧ x = y⌝%I as %[??].
     { iDestruct (view_at_elim with "HV H") as "H".
@@ -94,7 +96,7 @@ Section frozen.
   Qed.
 
   (** A frozen array of no cell says nothing of a part: the whole access
-      is still there beside the fact. *)
+      is still there beside the fact. So [below_frozen] asks a cell. *)
   Lemma frozen_empty T E l :
     ⊢ |={E}=> frozen (array T 0) l (Init []) ∗
               access (array T 0) l (Init []) 1.
