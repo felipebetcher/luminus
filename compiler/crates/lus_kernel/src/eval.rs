@@ -396,9 +396,13 @@ fn type_con_arity(kernel: &Kernel, id: TypeConId) -> Option<usize> {
 
 /// The stuck value `value` with `rest` waiting after its spine, as `apply`,
 /// `project` and `take_apart` would leave it one by one; `None` when the
-/// value is not stuck, or is a loop with no state that a call of nothing
-/// gives back as it is.
+/// value is not stuck, is a loop with no state that a call of nothing
+/// gives back as it is, or is an action about to be called, whose call is a
+/// new value.
 fn push_all(kernel: &Kernel, value: &Value, rest: &[Elim]) -> Option<Value> {
+    if matches!(rest.first(), Some(Elim::App(_))) && is_bare_action(kernel, value) {
+        return None;
+    }
     let grow = |spine: &Spine| {
         let mut spine = spine.clone();
         spine.extend(rest.iter().cloned());
@@ -498,11 +502,30 @@ pub fn apply(
         {
             Ok(fun.clone())
         }
+        // A call of an action never reduces, and what it gives is a new
+        // value that only its result type speaks of: two calls with the same
+        // arguments are two calls (rule 6 of `lang.md` 1.3).
+        _ if is_bare_action(kernel, fun) => new_value(kernel, at),
         _ => match push_elim(fun, Elim::App(args)) {
             Some(value) => Ok(value),
             None => Err(kernel.refuse(at, Why::Malformed)),
         },
     }
+}
+
+/// True when `value` is an action with nothing waiting on it: the next call
+/// of it is no term (rule 6 of `lang.md` 1.3).
+fn is_bare_action(kernel: &Kernel, value: &Value) -> bool {
+    matches!(
+        value.kind(),
+        ValueKind::Global(id, spine) if spine.is_empty() && kernel.signature.is_action(*id)
+    )
+}
+
+/// A value no other value is: a variable of the kernel's own, which no
+/// context and no closure holds. It is what a call that is no term gives.
+pub(crate) fn new_value(kernel: &mut Kernel, at: Origin) -> Result<Value, Refusal> {
+    Ok(Value::var(placeholders(kernel, 1, at)?))
 }
 
 /// True when the `Fix` is a loop with no binder: the term stands for the
@@ -1261,11 +1284,15 @@ pub fn reducible(kernel: &Kernel, value: &Value) -> bool {
 }
 
 /// True when a call of this global unfolds to its body: a transparent
-/// definition that has one.
+/// definition that has one and is no action, whose call is no term (rule 6
+/// of `lang.md` 1.3).
 pub fn unfoldable(kernel: &Kernel, id: GlobalId) -> bool {
-    kernel.signature.global(id).is_some_and(|decl| {
-        decl.kind == GlobalKind::Def && decl.unfold == Unfold::Transparent && decl.body.is_some()
-    })
+    !kernel.signature.is_action(id)
+        && kernel.signature.global(id).is_some_and(|decl| {
+            decl.kind == GlobalKind::Def
+                && decl.unfold == Unfold::Transparent
+                && decl.body.is_some()
+        })
 }
 
 /// The weak head normal form of `term` under `env`, from the cache when this
@@ -1317,12 +1344,15 @@ fn unfold_head(kernel: &mut Kernel, value: Value) -> Result<Value, Refusal> {
 
 /// A call of a transparent global with a body, unfolded once; `None` when the
 /// global has no body to unfold (an `extern`, an `axiom`, or what may not
-/// end).
+/// end) or is an action, which never unfolds.
 fn unfold_global(
     kernel: &mut Kernel,
     id: GlobalId,
     spine: &[Elim],
 ) -> Result<Option<Value>, Refusal> {
+    if kernel.signature.is_action(id) {
+        return Ok(None);
+    }
     let Some(decl) = kernel.signature.global(id) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };

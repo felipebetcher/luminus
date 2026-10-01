@@ -788,11 +788,13 @@ impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
     }
 
     /// The body of a global that reduces: a transparent definition with a
-    /// body that may end (`lang.md` 2.8, 2.15).
+    /// body that may end and that is no action, which never reduces
+    /// (`lang.md` 2.8, 2.15, rule 6 of 1.3).
     fn body(&self, id: GlobalId) -> Option<TermId> {
         let decl = self.kernel.signature.global(id)?;
         let reduces = decl.kind == GlobalKind::Def
             && decl.unfold == Unfold::Transparent
+            && !self.kernel.signature.is_action(id)
             && !self.may_not_end(id);
         if reduces { decl.body } else { None }
     }

@@ -6,13 +6,16 @@
 //! mark at the head of a binder's type, a type given for `c Type`, and the
 //! class written in front of a `type` (`lang.md` 1.2, 1.3, 2.4).
 //!
-//! Typing does say what each position is, erased or runtime, and the context
-//! carries it down the walk: a type, the argument of an erased binder, the
-//! motive of a `match` and the goal of a hole are erased (`lang.md` 1.3).
+//! Typing does say what each position is, and the context carries it down the
+//! walk: a type, the argument of an erased binder, the motive of a `match` and
+//! the goal of a hole are erased, and what a binder held `tracked` is given is
+//! tracked (`lang.md` 1.1, 1.3). It says which calls are terms, and refuses a
+//! call that is none where no code is (rule 6 of 1.3).
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use lus_core::check::Kind;
 use lus_core::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, Lvl, MatchId};
 use lus_core::ids::{Origin, PlaceId, TelescopeId, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
@@ -21,7 +24,7 @@ use lus_core::term::{Binder, FixKind, LendKind, PiClass, Range, SortClass, Term,
 use crate::eval::{self, binder_type, binders, enter, eval, leave, open, whnf, whnf_term};
 use crate::level::Level;
 use crate::value::{Closure, Elim, Env, PlaceValue, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, arith, cells, class, ending, matching, size, strict};
+use crate::{Kernel, Refusal, Why, action, arith, cells, class, ending, matching, size, strict};
 
 /// One local in scope: its type, and its value when it is defined, as a
 /// `let` is or as a `match` defines the variables its unification bound
@@ -34,14 +37,18 @@ pub struct Local {
     pub definition: Option<Value>,
 }
 
-/// Whether a position is erased or runtime (`lang.md` 1.3). A type, the
-/// argument of an erased binder, the motive of a `match`, the goal of a hole
-/// are erased; the rest is as the position around it is.
+/// Whether a position runs, is tracked or is erased (`lang.md` 1.1). A type,
+/// the argument of an erased binder, the motive of a `match`, the goal of a
+/// hole are erased; what a binder held `tracked` is given is tracked, and so
+/// is the body of a tracked function; the rest is as the position around it
+/// is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Position {
     /// What runs.
     #[default]
     Runtime,
+    /// What is counted and is not in the program.
+    Tracked,
     /// What only the checker sees.
     Erased,
 }
@@ -80,6 +87,12 @@ pub struct Context {
     /// Whether a branch of an enclosing `match` gave each local its
     /// definition, the first bound first.
     refined: Vec<bool>,
+    /// True inside the body of a tracked function, which emits no code and
+    /// ends (`lang.md` 2.5, 2.8).
+    tracked_function: bool,
+    /// The kind of the function type that the function about to be typed is
+    /// checked against, when it is written where one is expected.
+    opens: Option<Kind>,
 }
 
 impl Context {
@@ -151,6 +164,8 @@ impl Context {
             position: self.position,
             closedness,
             refined,
+            tracked_function: self.tracked_function,
+            opens: None,
         }
     }
 
@@ -266,14 +281,61 @@ impl Context {
         self.with_position(Position::Erased)
     }
 
-    /// The position of an argument given to a binder that counts at `class`:
-    /// erased when the binder is, and as this one is otherwise.
+    /// The position of what is given to a binder held at `class` (`lang.md`
+    /// 1.1, 2.4): erased when the binder is, tracked when the binder is held
+    /// `tracked`, and as this one is otherwise. In a tracked position nothing
+    /// is in the program, so what a binder of class `*` is given there is
+    /// only mentioned.
     pub fn under(&self, class: Class) -> Self {
-        match class {
-            Class::Tracked => unreachable!("the kernel does not read `tracked`"),
-            Class::Zero => self.erased(),
-            Class::One | Class::Many => self.clone(),
+        match (self.position, class) {
+            (_, Class::Zero) | (Position::Tracked, Class::Many) => self.erased(),
+            (Position::Runtime, Class::Tracked) => self.with_position(Position::Tracked),
+            _ => self.clone(),
         }
+    }
+
+    /// The class a value built in this position is held at (`lang.md` 2.4):
+    /// its fields are held as the fields of a value of that class are.
+    pub fn holding(&self) -> Class {
+        match self.position {
+            Position::Runtime => Class::One,
+            Position::Tracked => Class::Tracked,
+            Position::Erased => Class::Zero,
+        }
+    }
+
+    /// True inside the body of a tracked function.
+    pub fn in_tracked_function(&self) -> bool {
+        self.tracked_function
+    }
+
+    /// The same locals, as the body of a tracked function stands: in a
+    /// tracked position, where no code is (`lang.md` 2.5).
+    pub fn tracked_function(&self) -> Self {
+        Context {
+            position: Position::Tracked,
+            tracked_function: true,
+            ..self.clone()
+        }
+    }
+
+    /// The same locals, with the kind of function type that the function
+    /// about to be typed is checked against.
+    fn opening(&self, kind: Option<Kind>) -> Self {
+        Context {
+            opens: kind,
+            ..self.clone()
+        }
+    }
+
+    /// The same locals, with the local at `lvl` standing to the rule of
+    /// closed terms as `closedness` says.
+    pub(crate) fn with_closedness(&self, lvl: Lvl, closedness: Closedness) -> Self {
+        let mut cx = self.clone();
+        if let Some(slot) = cx.closedness.get_mut(lvl.0 as usize) {
+            *slot = closedness;
+        }
+        cx
     }
 }
 
@@ -340,8 +402,12 @@ fn type_of_term(
             if class == PiClass::Runs && !has_mut_binder(kernel, telescope, at)? {
                 return Err(kernel.refuse(at, Why::Class));
             }
-            let (inner, mut levels) = open_telescope(kernel, cx, telescope, at)?;
+            let (inner, mut levels) = open_telescope(kernel, cx, telescope, Kind::Runs, at)?;
+            let inner = held_by_kind(kernel, cx, &inner, term)?;
             levels.push((is_type(kernel, &inner.erased(), body)?, place(kernel, body)));
+            if class == PiClass::Zero {
+                zero_function(kernel, cx, &inner, term, telescope, at)?;
+            }
             Ok(sort_above(kernel, &levels, at))
         }
         Term::Lam(telescope, body) => lam_type(kernel, cx, telescope, body, at),
@@ -356,7 +422,7 @@ fn type_of_term(
             // The self name binds nothing in the core: a field that names an
             // earlier one through it is that field's variable (`lang.md`
             // 2.13), so the telescope is an ordinary one.
-            let (_, levels) = open_telescope(kernel, cx, telescope, at)?;
+            let (_, levels) = open_telescope(kernel, cx, telescope, Kind::Runs, at)?;
             Ok(sort_above(kernel, &levels, at))
         }
         Term::Tuple(ty, fields) => tuple_type(kernel, cx, ty, fields, at),
@@ -401,7 +467,22 @@ pub fn check(
     if cells::array_value(kernel, cx, term, expected)? {
         return Ok(());
     }
-    let found = type_of(kernel, cx, term)?;
+    let found = match written_function(kernel, term) {
+        true => {
+            // A function written where a function type is expected is of the
+            // kind of that type: its binders are held as that kind holds
+            // them, and the body of a tracked one counts its tokens wherever
+            // the function stands (`lang.md` 1.2, 2.5).
+            let kind = class::kind_of_function(kernel, cx, expected)?;
+            if kind == Some(Kind::Tracked) {
+                kernel
+                    .tracked_functions
+                    .push((kernel.global, term, cx.clone()));
+            }
+            type_of(kernel, &cx.opening(kind), term)?
+        }
+        false => type_of(kernel, cx, term)?,
+    };
     let found = function_class(kernel, term, found, expected)?;
     let at = place(kernel, term);
     if !fits(kernel, cx.depth(), &found, expected, at)? {
@@ -484,6 +565,103 @@ fn class_fits_step(
         }
         _ => Ok(()),
     }
+}
+
+/// True when `term` is a function written in place: a lambda or a local
+/// function, and no loop.
+fn written_function(kernel: &Kernel, term: TermId) -> bool {
+    match kernel.store.term(term) {
+        Some(Term::Lam(..)) => true,
+        Some(Term::Fix(id)) => {
+            kernel.store.fix_data(id).map(|data| data.kind) == Some(FixKind::Function)
+        }
+        _ => false,
+    }
+}
+
+/// What `0 function` asks of the function type `term` of `cx`, whose binders
+/// are those of `telescope` and stand in `inner` (`lang.md` 1.2). The mark
+/// says nothing on a function that its result erases already. An erased
+/// function holds every binder at `0`, so a binder of a type of a class known
+/// to be `1` or `tracked` writes its `0`: with nothing written the function
+/// would seem to take what it only mentions. While the signature says that
+/// only tokens act, a `0 function` still moves what it takes, and neither is
+/// asked: both speak of the function that holds every binder at `0`.
+fn zero_function(
+    kernel: &mut Kernel,
+    cx: &Context,
+    inner: &Context,
+    term: TermId,
+    telescope: TelescopeId,
+    at: Origin,
+) -> Result<(), Refusal> {
+    if !kernel.signature.resources_act() {
+        return Ok(());
+    }
+    let ty = eval(kernel, cx.env(), term)?;
+    if class::erased_unwritten(kernel, cx, &ty)? {
+        return Err(kernel.refuse(at, Why::Class));
+    }
+    let Some(list) = kernel.store.telescope(telescope) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    for (binder, level) in list.iter().zip(cx.depth().0..) {
+        if binder.written != Written::None {
+            continue;
+        }
+        let Some(binder_ty) = inner.at_level(Lvl(level)).map(|local| local.ty.clone()) else {
+            return Err(kernel.refuse(at, Why::Malformed));
+        };
+        let class = class::class_of(kernel, inner, &binder_ty)?;
+        if class::acts(kernel, class) {
+            return Err(kernel.refuse_at(binder.ty, Why::Class));
+        }
+    }
+    Ok(())
+}
+
+/// The context `inner`, which stands under the binders of the function type
+/// `term` of `cx`, with each binder standing to the rule of closed terms as
+/// the kind of the function type holds it (`lang.md` 1.2): every binder of an
+/// erased function is held at `0`, and so is a binder of a tracked function
+/// declared `*`. A binder held at `0` is closed, so a call through it is a
+/// term (rule 6 of 1.3). Only the rules that speak of a function value that
+/// is not known read it, so while the signature leaves those off nothing is
+/// asked.
+fn held_by_kind(
+    kernel: &mut Kernel,
+    cx: &Context,
+    inner: &Context,
+    term: TermId,
+) -> Result<Context, Refusal> {
+    if !kernel.signature.resources_act() {
+        return Ok(inner.clone());
+    }
+    // The result of the type is not typed yet. A type that cannot be read is
+    // refused where its result is typed, so here it only counts as one that
+    // runs.
+    let kind = eval(kernel, cx.env(), term)
+        .and_then(|ty| class::kind_of_function(kernel, cx, &ty))
+        .unwrap_or(None);
+    let mut held = inner.clone();
+    for level in cx.depth().0..inner.depth().0 {
+        let lvl = Lvl(level);
+        if held.closedness(lvl) != Closedness::ByType {
+            continue;
+        }
+        let closed = match kind {
+            Some(Kind::Erased) => true,
+            Some(Kind::Tracked) => match held.at_level(lvl).map(|local| local.ty.clone()) {
+                Some(ty) => class::class_of(kernel, &held, &ty)? == class::Class4::Many,
+                None => false,
+            },
+            Some(Kind::Runs) | None => false,
+        };
+        if closed {
+            held = held.with_closedness(lvl, Closedness::Closed);
+        }
+    }
+    Ok(held)
 }
 
 /// The type of a function written in place, a lambda or a local function,
@@ -571,11 +749,15 @@ fn sort_above(kernel: &mut Kernel, levels: &[(Level, Origin)], at: Origin) -> Va
 /// Goes under the binders of a telescope: each binder's type is a type under
 /// the ones before it, in an erased position, and fits what is written at its
 /// head (`lang.md` 1.2). It gives the context with the binders in scope, in
-/// the position of `cx`, and the level of each type.
+/// the position of `cx`, and the level of each type. `kind` is the kind of
+/// the function whose binders they are: an erased function holds every
+/// binder at `0`, and a tracked one those declared `*`, and a binder held at
+/// `0` is no runtime variable.
 fn open_telescope(
     kernel: &mut Kernel,
     cx: &Context,
     telescope: TelescopeId,
+    kind: Kind,
     at: Origin,
 ) -> Result<(Context, Vec<(Level, Origin)>), Refusal> {
     let Some(list) = kernel.store.telescope(telescope) else {
@@ -596,9 +778,14 @@ fn open_telescope(
             place(kernel, binder.ty),
         )?;
         // A key and a ghost are no runtime variables (`lang.md` 2.15).
+        let held_at_zero = match kind {
+            Kind::Runs => false,
+            Kind::Erased => true,
+            Kind::Tracked => class::counting(kernel, &inner, binder.written, &ty)? == Class::Many,
+        };
         let closedness = if binder.key {
             Closedness::Key
-        } else if binder.written == Written::Ghost {
+        } else if binder.written == Written::Ghost || held_at_zero {
             Closedness::Closed
         } else {
             Closedness::ByType
@@ -723,7 +910,13 @@ fn lam_type(
     body: TermId,
     at: Origin,
 ) -> Result<Value, Refusal> {
-    let (inner, _) = open_telescope(kernel, cx, telescope, at)?;
+    let kind = cx.opens.unwrap_or(Kind::Runs);
+    let cx = &cx.opening(None);
+    let (inner, _) = open_telescope(kernel, cx, telescope, kind, at)?;
+    let inner = match kind {
+        Kind::Tracked => inner.tracked_function(),
+        Kind::Runs | Kind::Erased => inner,
+    };
     let body_ty = type_of(kernel, &inner, body)?;
     let base = cx.depth().0;
     let count = inner.depth().0.saturating_sub(base);
@@ -752,6 +945,14 @@ fn lam_type(
 /// are arguments (`Why::Arity` else), each argument checks against its
 /// binder's type with the earlier arguments in it, and the type is the result
 /// at the arguments.
+///
+/// Each argument stands in the position its binder is held at (`lang.md` 1.1,
+/// 1.2): a tracked function holds its binders as the fields of a value held
+/// `tracked` are, and an erased one holds every binder at `0`. A constructor
+/// takes each field at the class it is held at where the value is built
+/// (2.4). A call that is no term is refused in an erased position, and a call
+/// of what runs in the body of a tracked function, which emits no code (rule
+/// 6 of 1.3, 2.5).
 fn app_type(
     kernel: &mut Kernel,
     cx: &Context,
@@ -783,14 +984,47 @@ fn app_type(
     if list.len() != args.len() {
         return Err(kernel.refuse(at, Why::Arity));
     }
+    let callee = match store.term(fun) {
+        Some(Term::Ctor(_)) => Callee::Builds,
+        Some(Term::TypeCon(_) | Term::Decided(_)) => Callee::Other,
+        _ => Callee::Function,
+    };
+    // The kind of the function called. A tracked one is written so. Whether
+    // any other is erased or runs is read off its whole type, and only where
+    // a rule asks: while the signature says that only tokens act, a `0
+    // function` still takes each argument at the class of its binder, and
+    // only a tracked function has to call nothing that runs.
+    let counted = cx.position() != Position::Erased;
+    let kind = match (callee, fun_ty.kind()) {
+        (Callee::Function, ValueKind::Pi(_, _, PiClass::Tracked)) => Some(Kind::Tracked),
+        (Callee::Function, _)
+            if kernel.signature.resources_act() || (counted && cx.in_tracked_function()) =>
+        {
+            class::kind_of_function(kernel, cx, &fun_ty)?
+        }
+        _ => None,
+    };
+    let holder = match kind {
+        Some(Kind::Tracked) => cx.under(Class::Tracked),
+        Some(Kind::Erased) if kernel.signature.resources_act() => cx.erased(),
+        _ => cx.clone(),
+    };
     let mut values = Vec::with_capacity(args.len());
     for (binder, &arg) in list.iter().zip(args) {
         let expected = binder_type(kernel, telescope, binder, &values)?;
         // A key is erased at the call, but its value is used where the
         // callee uses the key at runtime, so the argument stands in the
         // position of the class of its type (`lang.md` 2.15).
-        let class = class::counting(kernel, cx, binder.written, &expected)?;
-        check(kernel, &cx.under(class), arg, &expected)?;
+        let class = match callee {
+            Callee::Builds => {
+                class::field_held(kernel, cx, cx.holding(), binder.written, &expected)?
+            }
+            Callee::Function | Callee::Other => {
+                class::counting(kernel, cx, binder.written, &expected)?
+            }
+        };
+        let arg_cx = holder.under(class);
+        check(kernel, &arg_cx, arg, &expected)?;
         // What a key is given in code that runs is closed, and computed as
         // `const` is: a value form, or a `const` that carries one
         // (`lang.md` 2.3, 2.15). A token has no value form, so it is never
@@ -804,12 +1038,33 @@ fn app_type(
                 return Err(kernel.refuse_at(arg, Why::Const));
             }
         }
-        values.push(eval(kernel, cx.env(), arg)?);
+        values.push(action::value_of(kernel, &arg_cx, arg)?);
     }
     if let Some(id) = hole {
         arith::check_evidence_at(kernel, cx, id, &values, place(kernel, fun))?;
     }
+    if callee == Callee::Function {
+        // A tracked function emits no code, so what it calls where a use is
+        // counted is tracked too (`lang.md` 2.5).
+        if kind == Some(Kind::Runs) && counted && cx.in_tracked_function() {
+            return Err(kernel.refuse(at, Why::Action));
+        }
+        if !counted && !action::is_term(kernel, cx, fun, args)? {
+            return Err(kernel.refuse(at, Why::Action));
+        }
+    }
     eval::open_call(kernel, telescope, closure, &values, at)
+}
+
+/// What a call calls, for the positions of its arguments.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Callee {
+    /// A constructor: the call builds a value.
+    Builds,
+    /// A function.
+    Function,
+    /// A type former or a decided hole: nothing of it runs.
+    Other,
 }
 
 /// The proof an equation of a machine extern gives, applied to `args`
@@ -862,9 +1117,13 @@ fn let_type(kernel: &mut Kernel, cx: &Context, id: LetId, at: Origin) -> Result<
     is_type(kernel, &cx.erased(), data.ty)?;
     let ty = eval(kernel, cx.env(), data.ty)?;
     class::check_written(kernel, cx, data.written, &ty, place(kernel, data.ty))?;
+    if data.written != Written::Ghost && action::is_action_call(kernel, cx, data.value)? {
+        kernel.code_bindings.insert(id);
+    }
     let class = binding_scale(kernel, cx, data.written, &ty, data.value)?;
-    check(kernel, &cx.under(class), data.value, &ty)?;
-    let value = eval(kernel, cx.env(), data.value)?;
+    let value_cx = cx.under(class);
+    check(kernel, &value_cx, data.value, &ty)?;
+    let value = action::value_of(kernel, &value_cx, data.value)?;
     let local = Local {
         ty,
         definition: Some(value),
@@ -889,7 +1148,10 @@ fn let_type(kernel: &mut Kernel, cx: &Context, id: LetId, at: Origin) -> Result<
 /// at the binder's class. A binding of class `0` does not run, so its value
 /// stands in an erased position, unless the value may not end or is a call
 /// that writes a cell: such a binding runs where it is written whatever its
-/// class (1.2, 2.5, 2.8).
+/// class (1.2, 2.5, 2.8). So does a binding with nothing written whose value
+/// is a call that is no term: the call stands in code whatever the class of
+/// what it gives, as `pinned = memory.freeze(at = table);` does (rule 6 of
+/// 1.3). Written `0`, the binding is erased, and the call is refused there.
 pub fn binding_scale(
     kernel: &mut Kernel,
     cx: &Context,
@@ -897,10 +1159,36 @@ pub fn binding_scale(
     ty: &Value,
     value: TermId,
 ) -> Result<Class, Refusal> {
-    let class = class::counting(kernel, cx, written, ty)?;
+    let tracked = cx.position() == Position::Tracked;
+    binding_scale_in(kernel, cx, tracked, None, written, ty, value)
+}
+
+/// The scale of [`binding_scale`], for a binding that stands in a tracked
+/// position when `tracked` says so: nothing is in the program there, so a
+/// binder declared `*` is held at `0` (`lang.md` 2.4). `in_code` says whether
+/// the value is a call that is no term, when the caller knows it.
+pub fn binding_scale_in(
+    kernel: &mut Kernel,
+    cx: &Context,
+    tracked: bool,
+    in_code: Option<bool>,
+    written: lus_core::term::Written,
+    ty: &Value,
+    value: TermId,
+) -> Result<Class, Refusal> {
+    let declared = class::counting(kernel, cx, written, ty)?;
+    let class = match tracked {
+        true => class::held(Class::Tracked, declared),
+        false => declared,
+    };
     if class == Class::Zero {
+        let in_code = written != Written::Ghost
+            && match in_code {
+                Some(known) => known,
+                None => action::is_action_call(kernel, cx, value)?,
+            };
         return Ok(
-            if may_not_end(kernel, value) || writes(kernel, cx, value)? {
+            if in_code || may_not_end(kernel, value) || writes(kernel, cx, value)? {
                 Class::One
             } else {
                 Class::Zero
@@ -952,8 +1240,8 @@ pub(crate) fn writes(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<
         return Ok(false);
     };
     match class {
-        PiClass::Tracked => unreachable!("the kernel does not read `tracked`"),
-        PiClass::Zero => Ok(false),
+        // A tracked function emits no code, so it writes no cell.
+        PiClass::Zero | PiClass::Tracked => Ok(false),
         PiClass::Runs => Ok(true),
         PiClass::Computed => lends_to_write(kernel, telescope),
     }
@@ -1338,9 +1626,12 @@ fn tuple_type(
     let mut env = telescope.env.clone();
     for (binder, &field) in list.iter().zip(fields) {
         let expected = eval(kernel, &env, binder.ty)?;
-        let class = class::counting(kernel, cx, binder.written, &expected)?;
-        check(kernel, &cx.under(class), field, &expected)?;
-        let value = eval(kernel, cx.env(), field)?;
+        // Each field is taken at the class it is held at where the tuple is
+        // built (`lang.md` 2.4).
+        let class = class::field_held(kernel, cx, cx.holding(), binder.written, &expected)?;
+        let field_cx = cx.under(class);
+        check(kernel, &field_cx, field, &expected)?;
+        let value = action::value_of(kernel, &field_cx, field)?;
         let local = match store.term(field) {
             Some(Term::Var(ix)) if binder.twin_of.is_none() => {
                 Lvl::of_index(Lvl(cx.env().len()), ix)
@@ -1707,15 +1998,34 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
         return Err(kernel.refuse(at, Why::Malformed));
     };
     ending::loop_in(kernel, cx, data.unfold, at)?;
-    let (inner, _) = open_telescope(kernel, cx, data.telescope, at)?;
+    // A local function is of the kind of the type it is checked against. A
+    // loop is of the kind of the function it stands in.
+    let kind = match (data.kind, cx.opens) {
+        (FixKind::Function, Some(kind)) => kind,
+        (FixKind::Loop, _) if cx.in_tracked_function() => Kind::Tracked,
+        _ => Kind::Runs,
+    };
+    let function = data.kind == FixKind::Function;
+    let cx = &cx.opening(None);
+    let (inner, _) = open_telescope(kernel, cx, data.telescope, kind, at)?;
+    let inner = match kind {
+        Kind::Tracked if function => inner.tracked_function(),
+        _ => inner,
+    };
     is_type(kernel, &inner.erased(), data.result)?;
+    // What stands in a tracked function is tracked: its own name, and the
+    // name of a loop in it, are called as a tracked function is.
+    let pi_class = match kind {
+        Kind::Tracked => PiClass::Tracked,
+        Kind::Runs | Kind::Erased => PiClass::Computed,
+    };
     let pi = Value::new(ValueKind::Pi(
         Telescope::of_term(cx.env().clone(), data.telescope),
         Closure::Term {
             env: cx.env().clone(),
             term: data.result,
         },
-        PiClass::Computed,
+        pi_class,
     ));
     let result = eval(kernel, inner.env(), data.result)?;
     // A local function captures no runtime variable (`lang.md` 2.5), so its
@@ -1768,7 +2078,8 @@ fn decided_goal(kernel: &mut Kernel, id: DecidedId, at: Origin) -> Result<Value,
 /// Checks one global: its type is a type in the empty context, and its body,
 /// when it has one, checks against its type. A definition with no body is
 /// `Why::NoBody`. The body stands in an erased position when the table of
-/// erased definitions says the global is erased.
+/// kinds says the global is erased, and as the body of a tracked function
+/// when it says the global is tracked.
 pub fn check_global(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();
@@ -1790,9 +2101,11 @@ fn check_global_parts(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> 
         };
     };
     let ty = eval(kernel, &Env::new(), decl.ty)?;
-    let erased =
-        kernel.info.erased.get(id.index() as usize) == Some(&lus_core::check::Kind::Erased);
-    let body_cx = if erased { cx.erased() } else { cx };
+    let body_cx = match kernel.info.erased.get(id.index() as usize) {
+        Some(Kind::Erased) => cx.erased(),
+        Some(Kind::Tracked) => cx.tracked_function(),
+        Some(Kind::Runs) | None => cx,
+    };
     check(kernel, &body_cx, body, &ty)
 }
 
@@ -1814,14 +2127,15 @@ fn check_type_con_parts(kernel: &mut Kernel, id: TypeConId) -> Result<(), Refusa
     let (params, indices, level) = (decl.params, decl.indices, decl.level);
     let ctors = decl.ctors.clone();
     let cx = Context::new().erased();
-    let (after_params, _) = open_telescope(kernel, &cx, params, Origin::CHECKER)?;
-    open_telescope(kernel, &after_params, indices, Origin::CHECKER)?;
+    let (after_params, _) = open_telescope(kernel, &cx, params, Kind::Runs, Origin::CHECKER)?;
+    open_telescope(kernel, &after_params, indices, Kind::Runs, Origin::CHECKER)?;
     let top = kernel.levels.of_core(level);
     for ctor in ctors {
         let Some(fields) = kernel.signature.ctor(ctor).map(|decl| decl.fields) else {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
-        let (_, levels) = open_telescope(kernel, &after_params, fields, Origin::CHECKER)?;
+        let (_, levels) =
+            open_telescope(kernel, &after_params, fields, Kind::Runs, Origin::CHECKER)?;
         for (field, from) in levels {
             kernel.levels.at_most(field, top, kernel.global, from);
         }
@@ -1849,8 +2163,14 @@ fn check_ctor_parts(kernel: &mut Kernel, id: CtorId) -> Result<(), Refusal> {
     };
     let (params, indices) = (owner.params, owner.indices);
     let cx = Context::new().erased();
-    let (after_params, _) = open_telescope(kernel, &cx, params, Origin::CHECKER)?;
-    let (after_fields, _) = open_telescope(kernel, &after_params, decl.fields, Origin::CHECKER)?;
+    let (after_params, _) = open_telescope(kernel, &cx, params, Kind::Runs, Origin::CHECKER)?;
+    let (after_fields, _) = open_telescope(
+        kernel,
+        &after_params,
+        decl.fields,
+        Kind::Runs,
+        Origin::CHECKER,
+    )?;
     let Some(index_binders) = store.telescope(indices) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };

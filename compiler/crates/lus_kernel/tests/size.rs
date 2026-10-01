@@ -4,6 +4,10 @@
 #[path = "refuse/fixture.rs"]
 mod fixture;
 
+#[allow(dead_code)]
+#[path = "refuse/tokens.rs"]
+mod tokens;
+
 use fixture::Fx;
 use lus_core::ids::{Mark, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
@@ -309,4 +313,84 @@ fn a_fact_about_a_family_counts_for_the_members_it_matches() {
     let fact = fx.call(fx.no_size, &[any]);
     let loose = fx.b.pi(&[s, t], fact);
     assert!(!flat(&fx, member, &[loose]));
+}
+
+// ---- a token has no size ------------------------------------------------------------
+
+/// Whether the type `ty` of the fixture of the four classes has no size,
+/// under locals of the types `scope`, the first bound first.
+fn token_flat(tk: &tokens::Tk, scope: &[TermId], ty: TermId) -> bool {
+    let info = tk.info();
+    let mut kernel = Kernel::new(&tk.t.b.store, &tk.t.b.signature, &info);
+    let mut cx = Context::new();
+    let answer = (|| {
+        for &local in scope {
+            let ty = eval(&mut kernel, cx.env(), local)?;
+            cx = cx.push(Local {
+                ty,
+                definition: None,
+            });
+        }
+        let ty = eval(&mut kernel, cx.env(), ty)?;
+        no_size(&mut kernel, &cx, &ty, &[])
+    })();
+    match answer {
+        Ok(answer) => answer,
+        Err(refusal) => panic!("the judgment refused with {refusal:?}"),
+    }
+}
+
+/// A value of a type of class `tracked` is never present when the program
+/// runs: a declared token, a record of a token and a fact, and a `tracked
+/// type`, which has no tag whatever its constructors (`lang.md` 2.4, 3.3).
+#[test]
+fn a_tracked_value_has_no_size() {
+    let mut tk = tokens::Tk::new();
+    let (heap, holds) = (tk.t.heap_ty, tk.t.holds_ty);
+    assert!(token_flat(&tk, &[], heap));
+    assert!(token_flat(&tk, &[], holds));
+    // Either = tracked type { Left(heap: Heap), Right(heap: Heap) };
+    let either =
+        tk.t.b
+            .declare_type_of("Either", &[], &[], Some(lus_core::ids::Class::Tracked));
+    let field = tk.plain("heap", heap);
+    let _ = tk.t.b.declare_ctor(either, "Left", &[field], &[]);
+    let _ = tk.t.b.declare_ctor(either, "Right", &[field], &[]);
+    let either = tk.t.b.type_con(either);
+    assert!(token_flat(&tk, &[], either));
+    // A tuple of a token and a fact has no field in the program.
+    let fact = tk.t.fact_ty;
+    let a = tk.plain("a", heap);
+    let b = tk.plain("b", fact);
+    let pair = tk.t.b.tuple_ty(&[a, b]);
+    assert!(token_flat(&tk, &[], pair));
+}
+
+/// A token beside bytes is in the program, and so is a token under two
+/// constructors that a tag tells apart: `Entry` has the size of its word,
+/// and `Option(Heap)` that of its tag.
+#[test]
+fn a_token_beside_bytes_or_under_a_tag_has_a_size() {
+    let mut tk = tokens::Tk::new();
+    let (heap, entry) = (tk.t.heap_ty, tk.t.entry_ty);
+    assert!(!token_flat(&tk, &[], entry));
+    let option = tk.t.option_of(heap);
+    assert!(!token_flat(&tk, &[], option));
+}
+
+/// A type variable whose sort is `tracked Type` has no size, and one whose
+/// sort is `Type`, `1 Type` or `* Type` counts as having one.
+#[test]
+fn a_type_variable_of_a_tracked_sort_has_no_size() {
+    for (sort, flat) in [
+        (SortClass::Tracked, true),
+        (SortClass::Any, false),
+        (SortClass::One, false),
+        (SortClass::Many, false),
+    ] {
+        let mut tk = tokens::Tk::new();
+        let sort_term = tk.t.b.sort_of(sort);
+        let variable = tk.var(0);
+        assert_eq!(token_flat(&tk, &[sort_term], variable), flat, "{sort:?}");
+    }
 }

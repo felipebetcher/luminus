@@ -1,0 +1,289 @@
+//! Actions (rule 6 of `lang.md` 1.3). A definition is an action when it runs
+//! or is tracked and takes or gives a value used once, or when its body calls
+//! an action. A call of one is no term: it never reduces, and what it gives
+//! is a new value that only its result type speaks of. The signature carries
+//! the table of actions, since evaluation reads it; the table is checked
+//! here, entry by entry, as the table of what may not end is.
+//!
+//! A call is a term only when its callee is no action and every argument
+//! that holds a code address is closed and holds no action. Typing asks here
+//! which calls are terms, and refuses the others where no code is.
+//!
+//! Two of these rules speak of what the program holds once and of a function
+//! value that is not known. They are read only where the signature says that
+//! whatever is held once acts as a token does.
+
+use std::collections::BTreeSet;
+
+use lus_core::check::Kind;
+use lus_core::ids::{Class, GlobalId, Origin, TermId};
+use lus_core::term::{FixKind, Term};
+
+use crate::eval::{binder_type, binders, eval, whnf};
+use crate::typing::{self, Context};
+use crate::value::{Env, Value, ValueKind};
+use crate::{Kernel, Refusal, Why, class, ending};
+
+/// Checks the entry of the global `id` in the table of actions
+/// (`Why::Actions`). The table is the least one closed under the rule: an
+/// entry is true when the type of its definition makes it an action, or when
+/// its body calls a true entry. So a cycle of definitions that call each
+/// other is a cycle of actions only when one of them has a reason of its
+/// own.
+pub fn check_action(
+    kernel: &mut Kernel,
+    cycles: &ending::Cycles,
+    id: GlobalId,
+) -> Result<(), Refusal> {
+    kernel.global = id;
+    let Some(decl) = kernel.signature.global(id).copied() else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let place = decl.body.unwrap_or(decl.ty);
+    let given = kernel.signature.is_action(id);
+    let expected = is_action(kernel, cycles, id)?;
+    if given == expected {
+        Ok(())
+    } else {
+        Err(kernel.refuse_at(place, Why::Actions(id)))
+    }
+}
+
+/// Whether the rule makes `id` an action, with the table read for every
+/// global outside the cycle of `id`.
+fn is_action(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Result<bool, Refusal> {
+    let cycle: Vec<GlobalId> = match cycles.cycle(id) {
+        [] => vec![id],
+        members => members.to_vec(),
+    };
+    // What each member calls, and the members with a reason of their own.
+    let mut calls: Vec<(GlobalId, BTreeSet<GlobalId>)> = Vec::with_capacity(cycle.len());
+    let mut actions: BTreeSet<GlobalId> = BTreeSet::new();
+    for &member in &cycle {
+        let called = called_by(kernel, member)?;
+        let outside = called
+            .iter()
+            .any(|callee| !cycle.contains(callee) && kernel.signature.is_action(*callee));
+        if outside || acts_by_type(kernel, member)? {
+            actions.insert(member);
+        }
+        calls.push((member, called));
+    }
+    // A member that calls an action of the cycle is one, until nothing
+    // changes.
+    loop {
+        let more: Vec<GlobalId> = calls
+            .iter()
+            .filter(|(member, called)| {
+                !actions.contains(member) && called.iter().any(|callee| actions.contains(callee))
+            })
+            .map(|(member, _)| *member)
+            .collect();
+        if more.is_empty() {
+            return Ok(actions.contains(&id));
+        }
+        actions.extend(more);
+    }
+}
+
+/// True when the type of the global `id` makes it an action: it runs or is
+/// tracked, and a binder or its result is declared of a class known to be
+/// `1` or `tracked`. A declared function is an action by its type alone.
+fn acts_by_type(kernel: &mut Kernel, id: GlobalId) -> Result<bool, Refusal> {
+    let Some(decl) = kernel.signature.global(id).copied() else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let ty = eval(kernel, &Env::new(), decl.ty)?;
+    if kind_of(kernel, id, &ty)? == Kind::Erased {
+        return Ok(false);
+    }
+    class::takes_or_gives_once(kernel, &ty)
+}
+
+/// The kind of the global `id` of type `ty` (`lang.md` 1.2, 2.8): what may
+/// not end runs, a definition written `0 T` is erased, and any other is as
+/// its type says. Where the type leaves it open, the table of kinds says it.
+pub(crate) fn kind_of(kernel: &mut Kernel, id: GlobalId, ty: &Value) -> Result<Kind, Refusal> {
+    let entry = id.index() as usize;
+    if kernel.info.may_not_end.get(entry) == Some(&true) {
+        return Ok(Kind::Runs);
+    }
+    if kernel.signature.is_ghost(id) {
+        return Ok(Kind::Erased);
+    }
+    Ok(match class::kind_by_type(kernel, ty)? {
+        Some(kind) => kind,
+        None => kernel.info.erased.get(entry).copied().unwrap_or_default(),
+    })
+}
+
+/// The globals the body of `id` calls: each global that stands as the head
+/// of a call somewhere in the body. A declaration calls nothing.
+fn called_by(kernel: &Kernel, id: GlobalId) -> Result<BTreeSet<GlobalId>, Refusal> {
+    let store = kernel.store;
+    let mut called = BTreeSet::new();
+    let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
+        return Ok(called);
+    };
+    let mut seen: BTreeSet<TermId> = BTreeSet::new();
+    let mut todo = vec![body];
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let Some(term) = store.term(at) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        if let Term::App(head, _) = term
+            && let Some(Term::Global(callee)) = store.term(head)
+        {
+            called.insert(callee);
+        }
+        let Some(parts) = ending::parts(store, kernel.signature, term) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        todo.extend(
+            parts
+                .iter()
+                .filter(|part| part.edge != ending::Edge::Closed)
+                .map(|part| part.term),
+        );
+    }
+    Ok(called)
+}
+
+/// True when a part of `term` names an action: a function value made of it
+/// may be one.
+fn holds_action(kernel: &Kernel, term: TermId) -> bool {
+    let store = kernel.store;
+    let mut seen: BTreeSet<TermId> = BTreeSet::new();
+    let mut todo = vec![term];
+    while let Some(at) = todo.pop() {
+        if !seen.insert(at) {
+            continue;
+        }
+        let Some(node) = store.term(at) else {
+            return true;
+        };
+        if let Term::Global(id) = node
+            && kernel.signature.is_action(id)
+        {
+            return true;
+        }
+        match ending::parts(store, kernel.signature, node) {
+            Some(parts) => todo.extend(
+                parts
+                    .iter()
+                    .filter(|part| part.edge != ending::Edge::Closed)
+                    .map(|part| part.term),
+            ),
+            None => return true,
+        }
+    }
+    false
+}
+
+/// True when no call of this program can be anything but a term: the
+/// signature holds no action, and it leaves off the rules that speak of a
+/// function value that is not known.
+fn all_terms(kernel: &Kernel) -> bool {
+    !kernel.signature.has_actions() && !kernel.signature.resources_act()
+}
+
+/// True when the call of `fun` with `args`, typed already in `cx`, is a term
+/// (rule 6 of `lang.md` 1.3): its callee is no action, and every argument
+/// that holds a code address is closed and holds no action. A call through a
+/// function value that is not known is no term; a function held at `0` is
+/// closed, so a call through it is one. A constructor, a type former and a
+/// decided hole run nothing.
+pub(crate) fn is_term(
+    kernel: &mut Kernel,
+    cx: &Context,
+    fun: TermId,
+    args: &[TermId],
+) -> Result<bool, Refusal> {
+    if all_terms(kernel) {
+        return Ok(true);
+    }
+    let store = kernel.store;
+    let strict = kernel.signature.resources_act();
+    match store.term(fun) {
+        Some(Term::Ctor(_) | Term::TypeCon(_) | Term::Decided(_)) => return Ok(true),
+        Some(Term::Global(id)) => {
+            if kernel.signature.is_action(id) {
+                return Ok(false);
+            }
+        }
+        // A function written where it is called is known. A loop runs where
+        // it is written, and its name is called in its own body only.
+        Some(Term::Lam(..)) => {
+            if holds_action(kernel, fun) {
+                return Ok(false);
+            }
+        }
+        Some(Term::Fix(id)) if store.fix_data(id).map(|data| data.kind) == Some(FixKind::Loop) => {
+            return Ok(true);
+        }
+        _ => {
+            if holds_action(kernel, fun) {
+                return Ok(false);
+            }
+            if strict && !typing::is_closed(kernel, cx, fun)? {
+                return Ok(false);
+            }
+        }
+    }
+    // The head was typed where the call stands, so reading its type again
+    // refuses nothing new.
+    let fun_ty = typing::type_of(kernel, cx, fun)?;
+    let fun_ty = whnf(kernel, &fun_ty)?;
+    let ValueKind::Pi(telescope, _, _) = fun_ty.kind() else {
+        return Ok(true);
+    };
+    let list = binders(kernel, telescope, Origin::CHECKER)?;
+    let mut values = Vec::with_capacity(args.len());
+    for (binder, &arg) in list.iter().zip(args) {
+        let ty = binder_type(kernel, telescope, binder, &values)?;
+        let class = class::counting(kernel, cx, binder.written, &ty)?;
+        let in_program = matches!(class, Class::One | Class::Many);
+        if in_program && class::holds_code(kernel, cx, &ty)? {
+            if holds_action(kernel, arg) {
+                return Ok(false);
+            }
+            if strict && !typing::is_closed(kernel, cx, arg)? {
+                return Ok(false);
+            }
+        }
+        values.push(eval(kernel, cx.env(), arg)?);
+    }
+    Ok(true)
+}
+
+/// True when `term` is a call that is no term.
+pub(crate) fn is_action_call(
+    kernel: &mut Kernel,
+    cx: &Context,
+    term: TermId,
+) -> Result<bool, Refusal> {
+    if all_terms(kernel) {
+        return Ok(false);
+    }
+    let Some(Term::App(fun, args)) = kernel.store.term(term) else {
+        return Ok(false);
+    };
+    let args = kernel.store.terms(args);
+    Ok(!is_term(kernel, cx, fun, args)?)
+}
+
+/// The value of `term`, typed already in `cx`. A call that is no term never
+/// reduces and gives a new value each time it stands (rule 6 of `lang.md`
+/// 1.3): a variable no other value shares, so two such calls are never the
+/// same value, whatever their arguments. Any other term is what it
+/// evaluates to.
+pub(crate) fn value_of(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<Value, Refusal> {
+    if is_action_call(kernel, cx, term)? {
+        let at = kernel.store.origin(term).unwrap_or(Origin::CHECKER);
+        return crate::eval::new_value(kernel, at);
+    }
+    eval(kernel, cx.env(), term)
+}

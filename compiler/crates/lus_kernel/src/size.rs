@@ -1,5 +1,6 @@
 //! Whether a type has a size (`lang.md` 3.3): a field occupies a cell when
-//! its class is not `0` and its type has a size (2.10).
+//! it is in the program and its type has a size (2.10). A token, a value of
+//! a type of class `tracked`, has none.
 
 use std::collections::BTreeMap;
 
@@ -37,15 +38,18 @@ pub fn in_table(kernel: &Kernel, id: GlobalId) -> bool {
 }
 
 /// True when a field or a binder of type `ty`, with `written` at the head of
-/// its type, is not in the program that runs: its class is `0`
-/// (`lang.md` 1.1).
+/// its type, is not in the program that runs: it is held at `0` or
+/// `tracked` (`lang.md` 1.1).
 pub fn is_erased(
     kernel: &mut Kernel,
     cx: &Context,
     binder: &Binder,
     ty: &Value,
 ) -> Result<bool, Refusal> {
-    Ok(class::counting(kernel, cx, binder.written, ty)? == Class::Zero)
+    Ok(matches!(
+        class::counting(kernel, cx, binder.written, ty)?,
+        Class::Zero | Class::Tracked
+    ))
 }
 
 /// True when the type is `Str`, the bytes of a string.
@@ -88,6 +92,17 @@ fn judge_type(
 ) -> Result<bool, Refusal> {
     let depth = cx.depth();
     let normal = whnf(kernel, ty)?;
+    // A token has no size: a type of class `tracked`, and a type variable
+    // whose sort is `tracked Type`, which holds only types that are not in
+    // the program (`lang.md` 3.3).
+    if matches!(normal.kind(), ValueKind::Var(..) | ValueKind::TypeCon(..))
+        && matches!(
+            class::class_of(kernel, cx, &normal)?,
+            class::Class4::Tracked | class::Class4::Absent
+        )
+    {
+        return Ok(true);
+    }
     let by_rules = match normal.kind() {
         // A declared type has a size when it is in the backend's table, and
         // none otherwise: the global itself, or applied to arguments
@@ -243,7 +258,7 @@ fn type_con_rule(
 /// Whether the result types of two constructors unify, as `lang.md` 2.6 asks
 /// it, with the fields of both as the only variables. An equation left open
 /// counts as "may unify".
-fn may_unify(
+pub(crate) fn may_unify(
     kernel: &mut Kernel,
     depth: Lvl,
     params: &[Value],

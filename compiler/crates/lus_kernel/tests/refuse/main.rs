@@ -9,6 +9,7 @@
 //! A wrong core never comes out of the elaborator on purpose, so these terms
 //! are the only place the refusals are seen.
 
+mod actions;
 mod cells;
 mod constant;
 mod contents;
@@ -19,6 +20,8 @@ mod levels;
 mod marks;
 mod matching;
 mod positivity;
+#[allow(dead_code)]
+mod tokens;
 mod typing;
 
 use lus_core::check::CheckInfo;

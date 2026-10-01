@@ -64,9 +64,13 @@ fn check_body(kernel: &mut Kernel, id: GlobalId, cycle: &[GlobalId]) -> Result<(
     let Some(body) = decl.body else {
         return Ok(());
     };
-    if kernel.info.erased.get(id.index() as usize) == Some(&lus_core::check::Kind::Erased)
-        || kernel.signature.is_ghost(id)
-    {
+    // An erased definition and a tracked function run nothing, so no cell is
+    // read or written in them (`lang.md` 1.2).
+    let runs = matches!(
+        kernel.info.erased.get(id.index() as usize),
+        Some(lus_core::check::Kind::Runs) | None
+    );
+    if !runs || kernel.signature.is_ghost(id) {
         return Ok(());
     }
     let mut walk = Walk {
