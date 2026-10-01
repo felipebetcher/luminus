@@ -1,0 +1,31 @@
+// hello.lus
+// A whole program.
+//
+// main takes the host and gives it back, and so does every effect: the order
+// of the effects is the order of the lines (lang.md 4.2). No call writes the
+// host. It is a token, found where it is asked, and it comes back into scope
+// with no name. The heap is opened from the host, found by what allocates and
+// frees, and closed at the end.
+
+(Host, puts, open_heap, close_heap) = std.effects;
+memory = std.memory;
+
+main = function (host: Host) -> (host) {
+    // A string literal is the address of its bytes, and they are read through
+    // the fact that nobody writes them (lang.md 2.11).
+    puts(text = "hello");
+    puts(text = "world");
+    open_heap();
+    // No memory: there is nothing to free, so the program says so and ends.
+    .Some(value = (at = cell)) = memory.alloc(T = u64).made else {
+        .None {
+            puts(text = "out of memory");
+            close_heap();
+        }
+    };
+    // cell: Ref(u64), with Access(cell, .Uninit) and Alloc(cell) in scope. A
+    // cell that holds nothing may be freed, and without the `free` the Alloc
+    // is left at the `}`, which is an error (lang.md 2.7).
+    memory.free(at = cell);
+    close_heap();
+};
