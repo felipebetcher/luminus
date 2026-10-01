@@ -77,12 +77,30 @@ Measured on the tree of this file, in the old language.
   widths and padding, a prophecy variable, `fetch_add` and a
   compare-and-exchange that gives the old value. A read of an empty cell is
   no stuck state of this machine; the logic excludes it.
-- Invariants by level are proved for the kind `.Atomic`, in
-  `model/theories/invariants/`: the rules, soundness, and the mutex on a
-  small machine, with no axiom. Not done: the lift to the propositions of
-  weak memory, where a content has to be objective; `fork` of gpfsl; the
-  kinds `.Local` and `.Sequential`; `Own`, prophecies, `AtomicUpdate`; a
-  `Trade` whose function takes a mask.
+- Invariants by level are proved over the machine of weak memory, with no
+  later and no axiom, in `model/theories/invariants/` and `threads/`:
+  `.Atomic` and `.Local`, `fork`, the mutex with a compare-and-exchange at
+  `.Acquire` and a store at `.Release`, `spawn` and `join` as programs, and
+  `soundness_invariants`, one theorem for memory, invariants and threads.
+  What it asks of the language, each to be written into the entries when
+  the model of atomics has stated the externs of `atomic.lus`:
+  - The content of an `.Atomic` invariant is objective (D80 says so). An
+    `Access` is not, so it enters as `At(Access(..), w)`. The `Mutex` of the
+    proposal holds its accesses bare and is refused as written.
+  - An atomic cell is every write it had. The content of the mutex speaks
+    of each write of 0 with no write after it, not of one state.
+  - `lock`, `unlock` and `join` take one fact more: that the thread has
+    seen the cell. It is copied, crosses `spawn`, and is not objective.
+  - A `.Local` invariant takes any content and stays open across any number
+    of instructions. Its masks and those of `.Atomic` are two families, and
+    "never two of one level open together" holds in each.
+  - A move on an `.Atomic` invariant stands before an expression that still
+    has a step, or after its last.
+  - Not proved: `join` freeing its block; a handle used twice refuted as a
+    lemma; `cancel` of a mutex; the "last write is the state" reading.
+  - Not built: `.Sequential`, `Own` over an algebra, prophecies (the
+    machine has none), the codes of `Pending` and `fence`, codes of record
+    types.
 
 ## Decided, not written yet
 
