@@ -681,7 +681,10 @@ fn of_type(
     expected: &Value,
     rec: u32,
 ) -> Result<(), CoreError> {
-    if let Some(fits) = array_literal(cx, levels, locals, term, expected, rec)? {
+    let contents = cx.signature().builtins().ref_type.is_some();
+    if let Some(fits) = array_literal(cx, levels, locals, term, expected, rec)?
+        && (fits || !contents)
+    {
         return if fits {
             Ok(())
         } else {
@@ -690,11 +693,37 @@ fn of_type(
     }
     let found = type_of_at(cx, levels, locals, term, rec)?;
     let depth = locals.depth();
-    if same(cx, levels, depth, &found, expected, rec)? {
+    if same(cx, levels, depth, &found, expected, rec)?
+        || (contents && is_content_of_array(cx, levels, depth, &found, expected, rec)?)
+    {
         Ok(())
     } else {
         Err(CoreError::Malformed)
     }
+}
+
+/// Whether `found` is the type of the content of an array of type
+/// `expected`: an `Array(T, n)` in an erased position is the list of the
+/// contents of its cells, a `List(Content(T))` (`lang.md` 2.10). Such a list
+/// is of class `0`, so it stands for an array in no position that runs.
+fn is_content_of_array(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    found: &Value,
+    expected: &Value,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let Value::Array(parts) = force_at(cx, expected.clone(), rec)? else {
+        return Ok(false);
+    };
+    let builtins = *cx.signature().builtins();
+    let (Some(list), Some(content)) = (builtins.list, builtins.content) else {
+        return Ok(false);
+    };
+    let cell = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
+    let cells = Value::TypeCon(list, Rc::from(vec![cell]));
+    same(cx, levels, depth, found, &cells, rec)
 }
 
 /// Whether a list literal fits an array type: `[a, b]` fits `[T; n]` when

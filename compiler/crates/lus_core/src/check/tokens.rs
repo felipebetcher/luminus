@@ -9,7 +9,7 @@
 //! is `CoreError::BadId`, a declaration the core does not hold.
 //!
 //! **The cell of a local.** `Cell(T)` gives the tuple `(at: Ref(T), access:
-//! Access(T, at, .Uninit, 1), frame: Frame(at))`: the address of a new cell
+//! Access(T, at, .Uninit, 1), frame: Frame(at))`, with no mark written: the address of a new cell
 //! of `T`, the whole access to it, empty, and its frame mark. `End(frame,
 //! access)` takes the frame mark of the cell at `at` and an `Access(T, at,
 //! content, 1)` whose content may die: it is `.Uninit`, or `T` is of class
@@ -813,28 +813,34 @@ impl At<'_> {
 
     /// A tuple type of tokens whose types do not mention each other. Each
     /// type is a value the closure holds, and each binder names the one
-    /// that stands for it.
-    fn tokens(&mut self, fields: Vec<(Name, Value)>) -> Value {
+    /// that stands for it. A field whose type is a token already writes no
+    /// mark: `tracked` there would change nothing (`lang.md` 1.2). One of
+    /// any other class is held `tracked`, and says so.
+    fn tokens(&mut self, fields: Vec<(Name, Value)>) -> Result<Value, CoreError> {
         let last = count(fields.len()).saturating_sub(1);
         let add = |cx: &mut Cx, term| cx.store_mut().add(term, Origin::CHECKER);
         // Under the binders before it, the type of binder `i` is the value
         // `i` places past the first, which is always this index.
         let ty = add(self.cx, Term::Var(Ix(last)));
-        let binders: Vec<Binder> = fields
-            .iter()
-            .map(|(name, _)| Binder::new(*name, ty, Written::Tracked, false))
-            .collect();
+        let mut binders: Vec<Binder> = Vec::with_capacity(fields.len());
+        for (name, field) in &fields {
+            let written = match self.class(field)? {
+                Class4::Tracked => Written::None,
+                _ => Written::Tracked,
+            };
+            binders.push(Binder::new(*name, ty, written, false));
+        }
         let telescope = self.cx.store_mut().add_telescope(&binders);
         let body = add(self.cx, Term::TupleTy(telescope, None));
         let env = Env::empty().extend(fields.into_iter().map(|(_, ty)| ty));
-        Value::TupleTy(
+        Ok(Value::TupleTy(
             Closure {
                 env,
                 telescope,
                 body,
             },
             None,
-        )
+        ))
     }
 
     // ---- the rules ------------------------------------------------------------------
@@ -879,8 +885,10 @@ impl At<'_> {
         let frame_ty = add(self.cx, Term::Form(frame_ty));
         let binders = [
             Binder::new(NO_NAME, at_ty, Written::None, false),
-            Binder::new(NO_NAME, access_ty, Written::Tracked, false),
-            Binder::new(NO_NAME, frame_ty, Written::Tracked, false),
+            // An `Access` and a frame mark are tokens by their types, so
+            // neither writes a mark (`lang.md` 1.2).
+            Binder::new(NO_NAME, access_ty, Written::None, false),
+            Binder::new(NO_NAME, frame_ty, Written::None, false),
         ];
         let telescope = self.cx.store_mut().add_telescope(&binders);
         let body = add(self.cx, Term::TupleTy(telescope, None));
@@ -968,7 +976,7 @@ impl At<'_> {
             let (Piece::Cell { name, .. } | Piece::Token { name, .. }) = piece;
             fields.push((*name, self.piece_type(piece, &whole.part)?));
         }
-        Ok(Ok(self.tokens(fields)))
+        self.tokens(fields).map(Ok)
     }
 
     /// `Mend(content, shell, fields)`: the access to the record, holding
