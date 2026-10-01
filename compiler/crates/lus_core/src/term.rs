@@ -315,6 +315,9 @@ pub enum Role {
     Named,
     /// Left out and inferred.
     Implicit,
+    /// Left out and found among the tokens in scope, or given by its name:
+    /// a binder declared `tracked` of a counted callee.
+    Found,
     /// Given by its position.
     Positional,
     /// Left out, and then its default stands for it.

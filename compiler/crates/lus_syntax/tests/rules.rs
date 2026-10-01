@@ -269,21 +269,21 @@ fn a_list_of_one_entry_by_name_is_a_tuple_value() {
 }
 
 #[test]
-fn a_list_of_one_bare_entry_or_none_is_an_error() {
-    syntax(
-        "a = (x);",
-        "a list of one entry is not a value: write `{ x }`",
-    );
-    syntax(
-        "a = (x,);",
-        "a list of one entry is not a value: write `{ x }`",
-    );
+fn one_bare_name_is_a_tuple_value_and_any_other_entry_alone_is_an_error() {
+    // `(name)` is the tuple whose field `name` is the variable `name`.
+    same("a = (x);", "(def a (tuple (arg (name x))))");
+    same("a = (x,);", "(def a (tuple (arg (name x))))");
+    // Nothing else groups: `{ e }` does.
+    let message = "a list of one entry is not a value: write `{ x }`";
+    syntax("a = (1);", message);
+    syntax("a = (f(x));", message);
+    syntax("a = (x.y,);", message);
     syntax("a = ();", "there is no empty tuple");
 }
 
 #[test]
 fn the_error_of_a_list_covers_its_parentheses() {
-    let diag = only_error("a = (x);");
+    let diag = only_error("a = (1);");
     assert_eq!((diag.loc.span.start, diag.loc.span.end), (4, 7));
     let diag = only_error("a = ();");
     assert_eq!((diag.loc.span.start, diag.loc.span.end), (4, 6));
@@ -1109,9 +1109,11 @@ fn a_tuple_type_of_one_field_is_legal() {
         &in_block("(x = p) = q;"),
         "(def f (lambda (body (block (let (tuple (field_pat x (name p))) (name q))))))",
     );
-    // `(e)` and `()` stay errors.
+    // One bare name is the field of that name; any other `(e)`, and `()`,
+    // stay errors.
+    same("a = (e);", "(def a (tuple (arg (name e))))");
     syntax(
-        "a = (e);",
+        "a = (1);",
         "a list of one entry is not a value: write `{ x }`",
     );
     syntax("a = ();", "there is no empty tuple");
@@ -1356,10 +1358,8 @@ fn ref_is_a_name_before_five_tokens_and_after_a_dot() {
     syntax("a = Ref;", "found `;`, expected an expression");
     syntax("a = [Ref];", "found `]`, expected an expression");
     // `Mut` and `Const` are words everywhere.
-    syntax(
-        "a = Mut(T);",
-        "a list of one entry is not a value: write `{ x }`",
-    );
+    // Its operand there is one bare name in parentheses, a tuple value.
+    same("a = Mut(T);", "(def a (Mut (tuple (arg (name T)))))");
     syntax(
         "(Mut, Const) = std.memory;",
         "found `Mut`, expected a pattern",
@@ -1438,16 +1438,22 @@ fn a_tuple_type_has_a_bare_entry_nowhere_else() {
         "f: function () -> 0 (a, b);",
         "(def f (type (function (result (mark 0 (tuple (arg (name a)) (arg (name b))))))))",
     );
-    syntax(
+    // In a block one bare name is a value, the field of its name, and a
+    // binder beside a bare entry is still an error.
+    same(
         "f: function () -> { (a) };",
-        "a list of one entry is not a value: write `{ x }`",
+        "(def f (type (function (result (tuple (arg (name a)))))))",
+    );
+    syntax(
+        "f: function () -> { (a: A, b) };",
+        "`:` and `=` in one list",
     );
 }
 
 // ---- one entry in parentheses ----------------------------------------------------
 
 #[test]
-fn one_entry_binds_a_field_in_a_pattern_and_groups_nothing_in_a_value() {
+fn one_entry_binds_a_field_in_a_pattern_and_is_the_field_of_its_name_in_a_value() {
     same(
         &in_block("(got) = f(x);"),
         "(def f (lambda (body (block (let (tuple (field_pat (name got))) (call (name f) (arg (name x))))))))",
@@ -1456,11 +1462,24 @@ fn one_entry_binds_a_field_in_a_pattern_and_groups_nothing_in_a_value() {
         &in_block("(got = found) = f(x);"),
         "(def f (lambda (body (block (let (tuple (field_pat got (name found))) (call (name f) (arg (name x))))))))",
     );
+    // In a value one bare name is the tuple whose field of that name is
+    // the variable.
+    same(
+        &in_block("x = (got);"),
+        "(def f (lambda (body (block (let (name x) (tuple (arg (name got))))))))",
+    );
+    same(
+        &in_block("(got)"),
+        "(def f (lambda (body (block (tail (tuple (arg (name got))))))))",
+    );
+    same(
+        &in_block("(got) == f(x);"),
+        "(def f (lambda (body (block (expr (binary == (tuple (arg (name got))) (call (name f) (arg (name x)))))))))",
+    );
+    // Nothing groups: any other entry alone is an error.
     let message = "a list of one entry is not a value: write `{ x }`";
-    syntax(&in_block("x = (got);"), message);
-    syntax(&in_block("(got);"), message);
-    syntax(&in_block("(got)"), message);
-    syntax(&in_block("(got) == f(x);"), message);
+    syntax(&in_block("x = (f(got));"), message);
+    syntax(&in_block("(1)"), message);
 }
 
 #[test]

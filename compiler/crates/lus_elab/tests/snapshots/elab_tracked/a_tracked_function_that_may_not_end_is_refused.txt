@@ -1,0 +1,5 @@
+error[LUS5003]: something that may not end is in an erased position
+ --> main.lus:3:5
+  |
+3 |     loop (token: Token = token) unbounded { self(token = token) }
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

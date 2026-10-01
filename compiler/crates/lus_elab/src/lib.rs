@@ -57,7 +57,7 @@ pub mod twins;
 pub mod unify;
 pub mod writers;
 
-pub use ctx::{Ctx, Local, LocalKind, Opened, OpenedField, Position, SelfFunction};
+pub use ctx::{Ctx, ErasedAs, Local, LocalKind, Opened, OpenedField, Position, SelfFunction};
 pub use error::{Elab, ElabError, NotCheckedBecause};
 pub use expr::{check, infer};
 pub use files::{DiskFiles, Files, ReadError};

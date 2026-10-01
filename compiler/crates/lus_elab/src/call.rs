@@ -18,7 +18,7 @@ use lus_diag::span::Loc;
 use lus_syntax::ast::{Arg, Expr, ExprId, Range};
 use lus_syntax::intern::Symbol;
 
-use crate::ctx::{ClassCheck, Ctx, LeftOut, LocalKind, Position};
+use crate::ctx::{ClassCheck, Ctx, ErasedAs, LeftOut, LocalKind, Position};
 use crate::equal_types::{self, Settle, Settled};
 use crate::error::{Elab, ElabError};
 use crate::expr::{Owed, check, check_result, infer, owed_cast};
@@ -197,7 +197,8 @@ fn call(
     }
     let written = ctx.args(args);
     let mut binders = Binders::of(&closure);
-    let mut callee_kind = Callee::of_class(crate::roles::class_here(ctx, &fun_ty)?);
+    let forced = ctx.force(&fun_ty)?;
+    let mut callee_kind = Callee::of_function(ctx, &forced)?;
     // A definition that may not end runs, whatever its result, and is never
     // erased (`lang.md` 2.2 and 2.8): `abort` at `Empty` names its runtime
     // binders as any runtime callee does.
@@ -215,7 +216,7 @@ fn call(
         callee: Some(callee_kind),
         name: callee_name(ctx, callee),
         inside: from_inside(ctx, callee, fun),
-        one_entry: false,
+        one_entry: OneEntry::No,
     };
     // Whether the result type differs from the one the place asks for at an
     // argument of one and the same former, which is a cast of `lang.md` 3.4
@@ -257,6 +258,7 @@ fn call(
         Some((elem, len)) => ctx.add(Term::Array(elem, len), origin),
         None => ctx.add(Term::App(fun, range), origin),
     };
+    in_code(ctx, expr, term)?;
     let result = match expected {
         Some(expected) => {
             if differs.get() != Owed::Nothing {
@@ -268,6 +270,50 @@ fn call(
         None => ctx.close(&closure, &matched.values)?,
     };
     Ok((term, result))
+}
+
+/// A call that is no term stands in code, where a binding holds the new
+/// value it gives (`lang.md` 2.7 and rule 6 of 1.3). A call of an action by
+/// its name is bound in front of its statement before it is read, and the
+/// value a statement binds itself is bound by the statement. Any other call
+/// that turns out to be no term, one that is given an action or that runs
+/// one in an argument, has no binding of its own yet, which is LUS9001. In
+/// an erased position such a call is LUS4021.
+fn in_code(ctx: &mut Ctx, expr: ExprId, term: TermId) -> Elab<()> {
+    let erased = ctx.position() == Position::Erased;
+    if !erased && ctx.stands_in_code(expr) {
+        return Ok(());
+    }
+    if !lus_core::eval::gives_a_new_value(ctx.cx(), ctx.env(), term, 0)? {
+        return Ok(());
+    }
+    if erased {
+        return Err(action_not_in_code(ctx, expr));
+    }
+    Err(ElabError::not_built_yet(
+        ctx.expr_loc(expr),
+        "a call that is no term inside an expression, where it does not name an action as its callee: bind it first, `x = f(...);`",
+    ))
+}
+
+/// LUS4021: a call that is no term written where nothing is counted, with
+/// the call and where it stands (rule 6 of `lang.md` 1.3).
+pub(crate) fn action_not_in_code(ctx: &mut Ctx, expr: ExprId) -> ElabError {
+    let loc = ctx.expr_loc(expr);
+    let call = source_of(ctx, expr).unwrap_or_default();
+    let call = call.split_whitespace().collect::<Vec<&str>>().join(" ");
+    let stands = ctx.erased_as().text();
+    ElabError::of(
+        Diagnostic::new(
+            codes::ACTION_WHERE_NOTHING_IS_COUNTED,
+            loc,
+            format!(
+                "`{call}` stands in {stands}: a call that is no term stands in code only; bind it where the program runs, and name what it gives"
+            ),
+        )
+        .with_data("call", Data::str(call))
+        .with_data("where", Data::str(stands)),
+    )
 }
 
 /// `.Yes()`: a constructor whose entries are all left out is written bare,
@@ -407,9 +453,22 @@ pub struct Call {
     /// a label or a name of its cycle of forward declarations. A binder with
     /// a default it leaves out is asked of the checker (`lang.md` 2.3).
     pub inside: bool,
-    /// True for a tuple of one written entry, where `name = name` is allowed
-    /// since a bare `(name)` is a grouping (`lang.md` 2.3).
-    pub one_entry: bool,
+    /// Whether the entries are the one entry of a tuple value, and how it is
+    /// written (`lang.md` 2.3 and 2.13).
+    pub one_entry: OneEntry,
+}
+
+/// The one entry of a tuple value. It gives one field of the tuple, of any
+/// role, and the others are left out.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum OneEntry {
+    /// The entries are no tuple value of one entry.
+    #[default]
+    No,
+    /// `(name)`: the field `name` is the variable `name`.
+    Bare,
+    /// `(name = e)`. `(name = name)` there is written `(name)`.
+    Named,
 }
 
 /// Matches the fields of a constructor to its entries. What they write is
@@ -449,12 +508,15 @@ pub fn match_tuple(
     binders: &Binders,
     args: &[Arg],
     origin: Origin,
+    bare: bool,
 ) -> Elab<Matched> {
     let call = Call {
         callee: class.map(|class| Callee::of_class(class.into())),
-        // `(got = e)` is the one tuple of one entry, since `(e)` is a
-        // grouping (`lang.md` 2.3).
-        one_entry: args.len() == 1,
+        one_entry: match (args.len() == 1, bare) {
+            (true, true) => OneEntry::Bare,
+            (true, false) => OneEntry::Named,
+            (false, _) => OneEntry::No,
+        },
         ..Call::default()
     };
     match_entries(ctx, binders, args, origin, "this tuple", &call, None)
@@ -511,13 +573,12 @@ pub fn match_entries(
         let ty = reread(ctx, ty)?;
         first_types.push(ty.clone());
         let left_out = plan.given.get(at).copied().flatten().is_none();
-        let asked = left_out
-            && (binder.role == Role::Implicit || (binder.role == Role::Defaulted && call.inside));
+        let asked = left_out && is_asked(binder, call);
         // A binder the checker finds is erased: of a runtime callee it is of
         // class `0` or a key, and an erased callee's are all erased
         // (`lang.md` 2.3). Its class may still wait on an unknown here.
         let was = match asked {
-            true => ctx.set_position(Position::Erased),
+            true => ctx.set_erased(ErasedAs::Argument),
             false => position_of(ctx, *binder, &ty)?,
         };
         // A cell is found where the call stands, a binding among the locals
@@ -632,9 +693,7 @@ pub fn match_entries(
     // other entries fixed what they fix, is decided by 3.1 to 3.3 as a hole
     // is (`lang.md` 2.3).
     for (at, binder) in list.iter().enumerate() {
-        let asked =
-            binder.role == Role::Implicit || (binder.role == Role::Defaulted && call.inside);
-        if !asked || plan.given.get(at).copied().flatten().is_some() {
+        if !is_asked(binder, call) || plan.given.get(at).copied().flatten().is_some() {
             continue;
         }
         let Some(meta) = metas.get(at) else {
@@ -709,6 +768,18 @@ pub fn match_entries(
     })
 }
 
+/// Whether a binder a call leaves out is asked of the checker: an implicit
+/// one, a default left out inside its own definition, and a positional
+/// field beside the one entry of a tuple value (`lang.md` 2.3 and 2.13).
+fn is_asked(binder: &Binder, call: &Call) -> bool {
+    match binder.role {
+        Role::Implicit => true,
+        Role::Defaulted => call.inside,
+        Role::Positional => call.one_entry != OneEntry::No,
+        Role::Named | Role::Found => false,
+    }
+}
+
 /// A hole, written `_` or left out, whose type was read before the other
 /// entries fixed a binder its type goes through to a cell: read now, that
 /// cell is the one of the local the binder was given, whose twin the caller
@@ -726,9 +797,7 @@ fn stale_holes(
         let written = given.get(at).copied().flatten();
         let hole = match written {
             Some(written) => matches!(ctx.expr(written.expr), Expr::Hole),
-            None => {
-                binder.role == Role::Implicit || (binder.role == Role::Defaulted && call.inside)
-            }
+            None => is_asked(binder, call),
         };
         if !hole {
             continue;
@@ -882,13 +951,15 @@ fn read_entries(
     what: &str,
     call: &Call,
 ) -> Elab<Plan> {
-    let kind =
-        call.callee.unwrap_or_else(
-            || match list.iter().any(|binder| binder.role == Role::Named) {
-                true => Callee::Runtime,
-                false => Callee::Erased,
-            },
-        );
+    let kind = call.callee.unwrap_or_else(|| {
+        let counted = list
+            .iter()
+            .any(|binder| matches!(binder.role, Role::Named | Role::Found));
+        match counted {
+            true => Callee::Runtime,
+            false => Callee::Erased,
+        }
+    });
     let callee = match &call.name {
         Some(name) => format!("`{name}`"),
         None => what.to_string(),
@@ -917,7 +988,21 @@ fn read_entries(
             };
             let twice = plan.given.get(at).copied().flatten().is_some();
             let role = list.get(at).map_or(Role::Named, |binder| binder.role);
+            let pun = matches!(ctx.expr(arg.value), Expr::Name(value) if value.sym == name.sym);
+            // The one entry of a tuple value gives a field of any role, and
+            // the variable of its name is written `(name)` (`lang.md` 2.13).
+            if pun && call.one_entry == OneEntry::Named {
+                return Err(entry_error(
+                    loc,
+                    &text,
+                    format!("write `({text})`: one bare name is the field of its name"),
+                    "write the name",
+                ));
+            }
             match (kind, role) {
+                // The one entry of a tuple value names its field on a tuple
+                // of class `0` too (`lang.md` 2.13).
+                (Callee::Erased, Role::Positional) if call.one_entry != OneEntry::No => {}
                 (Callee::Erased, Role::Positional) => {
                     return Err(entry_error(
                         loc,
@@ -929,9 +1014,7 @@ fn read_entries(
                     ));
                 }
                 (_, Role::Named) | (Callee::Runtime, Role::Positional) => {
-                    let pun =
-                        matches!(ctx.expr(arg.value), Expr::Name(value) if value.sym == name.sym);
-                    if pun && !call.one_entry {
+                    if pun && call.one_entry == OneEntry::No {
                         return Err(entry_error(
                             loc,
                             &text,
@@ -943,7 +1026,7 @@ fn read_entries(
                         plan.runtime_holes.push((at, arg.value));
                     }
                 }
-                (Callee::Runtime, Role::Implicit | Role::Defaulted) if is_hole => {
+                (Callee::Runtime, Role::Implicit | Role::Defaulted | Role::Found) if is_hole => {
                     return Err(entry_error(
                         loc,
                         &text,
@@ -1000,13 +1083,17 @@ fn read_entries(
                         }
                         order.push((at, false, loc));
                     }
-                    Some((_, sym)) => {
+                    Some((at, sym)) => {
                         let text = ctx.text(sym).to_string();
+                        let what = match list.get(at).map(|binder| binder.role) {
+                            Some(Role::Found) => "a token",
+                            _ => "erased",
+                        };
                         return Err(entry_error(
                             loc,
                             &text,
                             format!(
-                                "`{text}` is erased, and a bare name never fills it: write `{text} = {text}`"
+                                "`{text}` is {what}, and a bare name never fills it: write `{text} = {text}`"
                             ),
                             "by name",
                         ));
@@ -1085,15 +1172,31 @@ fn read_entries(
                     "missing",
                 ));
             }
+            // The other fields of a tuple value of one entry are found
+            // (`lang.md` 2.13).
+            Role::Positional if call.one_entry != OneEntry::No => {}
             Role::Positional => {
                 let found = args.iter().filter(|arg| arg.name.is_none()).count();
                 let loc = ctx.loc(origin);
                 return Err(wrong_count(ctx, loc, list, found, what, "argument"));
             }
+            // A token left out is asked of the tokens in scope
+            // (`lang.md` 2.3 and 4.6).
+            Role::Found => return Err(token_left_out(ctx, origin, binder)),
             Role::Implicit | Role::Defaulted => {}
         }
     }
     Ok(plan)
+}
+
+/// LUS9001 for a token a call leaves out: the search of `lang.md` 4.6
+/// answers it, and until it is built the call writes the token by name.
+fn token_left_out(ctx: &Ctx, origin: Origin, binder: &Binder) -> ElabError {
+    let name = ctx.text_of(binder.name);
+    ElabError::not_built_yet(
+        ctx.loc(origin),
+        &format!("the search for the token `{name}`, which is left out: write `{name} = ...`"),
+    )
 }
 
 /// The order of the entries (`lang.md` 2.3): the named or positional ones
@@ -1122,11 +1225,15 @@ fn check_order(ctx: &Ctx, list: &[Binder], order: &[(usize, bool, Loc)], kind: C
         let left_out = *by_name && may_leave_out(*at);
         match (left_out, first_left_out) {
             (false, Some(erased)) => {
+                let what = match list.get(erased).map(|binder| binder.role) {
+                    Some(Role::Found) => "a token",
+                    _ => "erased",
+                };
                 let erased = name_of(erased);
                 return Err(entry_error(
                     *loc,
                     &erased,
-                    format!("`{erased}` is erased; write it after `{name}`"),
+                    format!("`{erased}` is {what}; write it after `{name}`"),
                     "order",
                 ));
             }
@@ -1604,7 +1711,7 @@ fn position_of(ctx: &mut Ctx, binder: Binder, ty: &Value) -> Elab<Position> {
         || binder.key
         || crate::roles::class_here(ctx, ty)? == lus_core::class::Class4::Zero;
     Ok(if erased {
-        ctx.set_position(Position::Erased)
+        ctx.set_erased(ErasedAs::Argument)
     } else {
         ctx.position()
     })

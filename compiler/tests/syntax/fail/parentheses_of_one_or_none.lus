@@ -1,7 +1,8 @@
 // parentheses_of_one_or_none.lus
-// A tuple value has two entries or one by name (lang.md 2.1). `(e)` does not
-// group: `{ e }` does. One entry without a name and no entry at all are two
-// errors, each on the line of its statement.
+// A tuple value has two entries, one by name, or one bare name, which is the
+// field of that name (lang.md 2.1). `(e)` does not group: `{ e }` does. Any
+// other entry alone and no entry at all are two errors, each on the line of
+// its statement.
 
-grouped = (a);        //~ ERROR LUS0001 a list of one entry is not a value: write `{ x }`
+grouped = (f(a));     //~ ERROR LUS0001 a list of one entry is not a value: write `{ x }`
 nothing = ();         //~ ERROR LUS0001 there is no empty tuple

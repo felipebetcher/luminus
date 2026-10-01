@@ -1,0 +1,698 @@
+//! The fourth class, `tracked`, and the rule that an action is not a term
+//! (`lang.md` 1.1 to 1.3, 2.3 to 2.8 and 2.13), from source.
+//!
+//! Every test runs over one small library, the module `std.tokens`: a
+//! declared `tracked Type` with a function that makes one and functions that
+//! take one, a defined `tracked function`, a `tracked type`, and a `0 type`
+//! that a binder holds `tracked`.
+//!
+//! A program that passes leaves the dump of its core beside this file, and a
+//! program that is refused leaves the text of its error: the code, the
+//! message, the place and what the row of the code shows.
+
+mod elab_lib;
+
+use std::path::PathBuf;
+
+use lus_diag::text::render_text;
+use lus_elab::{dump, passes, top};
+use lus_testkit::{repo_root, snapshot};
+
+/// The prelude, as the library writes it.
+const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
+     pub Unit = * type { pub Unit };\n\
+     pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };\n";
+
+/// The machine: `u64` and one value of it.
+const MACHINE: &str = "pub extern u64: * Type;\npub extern one: u64;\n";
+
+/// The library of tokens.
+///
+/// `Token` is a declared type of class `tracked`. `make` gives one and
+/// `take` uses one up, both tracked, so neither is anything at runtime.
+/// `freeze` is tracked and gives a fact. `spend` runs and takes a token.
+/// `pass` is a tracked function with a body. `Box` is a `tracked type`,
+/// whose `seal` is of class `*`. `List` is a `0 type`, which a binder holds
+/// `tracked` to hold tokens in it. `Access` is a token over two erased
+/// values, and `Two` is a type of two constructors and no field.
+const TOKENS: &str = "pub extern Token: tracked Type;\n\
+     pub extern Fact: 0 Type;\n\
+     pub extern Part: 0 Type;\n\
+     pub extern Access: function (at: u64, part: Part) -> tracked Type;\n\
+     pub extern make: tracked function () -> (token: Token);\n\
+     pub extern take: tracked function (token: Token);\n\
+     pub extern freeze: tracked function (token: Token) -> Fact;\n\
+     pub extern spend: function (token: Token, x: u64) -> u64;\n\
+     pub pass = tracked function (token: Token) -> (token) { (token) };\n\
+     pub Box = tracked type { pub Box(token: Token, seal: u64) };\n\
+     pub List = 0 type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };\n\
+     pub Two = type { pub Left, pub Right };\n";
+
+/// The names of the library a test writes bare.
+const NAMES: &str =
+    "(Token, Fact, Part, Access, make, take, freeze, spend, pass, Box, List, Two) = std.tokens;\n";
+
+/// What one run left.
+struct Out {
+    /// The code of each error, the ones of the elaborator and then the ones
+    /// of the passes over the core.
+    codes: Vec<String>,
+    /// The errors as a reader sees them, in the same order.
+    text: String,
+    /// The dump of the core of `main.lus`.
+    dump: String,
+    /// The dump of the core of the library.
+    library: String,
+}
+
+/// Elaborates one file over the library and runs the passes over its core.
+fn run(text: &str) -> Out {
+    let main = format!("{NAMES}{text}");
+    let session = elab_lib::session(&[
+        ("lib/prelude.lus", PRELUDE),
+        ("lib/machine.lus", MACHINE),
+        ("lib/tokens.lus", TOKENS),
+        ("main.lus", &main),
+    ]);
+    let phase_one: Vec<String> = session
+        .diagnostics()
+        .iter()
+        .map(|diag| render_text(diag, &session.sources))
+        .collect();
+    assert!(phase_one.is_empty(), "phase 1 reported {phase_one:?}");
+    let mut run = top::elaborate(&session);
+    let printed = |module: &str, run: &mut top::Elaboration| match session.module_by_name(module) {
+        Some(module) => dump::print_module(run, module),
+        None => String::new(),
+    };
+    let dump = printed("main", &mut run);
+    let library = printed("std.tokens", &mut run);
+    let mut diagnostics = run.diagnostics().to_vec();
+    diagnostics.extend(passes::run(&mut run));
+    Out {
+        codes: diagnostics
+            .iter()
+            .map(|diag| diag.code.to_string())
+            .collect(),
+        text: diagnostics
+            .iter()
+            .map(|diag| render_text(diag, &session.sources))
+            .collect::<Vec<String>>()
+            .join("\n"),
+        dump,
+        library,
+    }
+}
+
+/// Where the snapshots of this file live.
+fn snapshot_path(name: &str) -> PathBuf {
+    repo_root()
+        .join("compiler/crates/lus_elab/tests/snapshots/elab_tracked")
+        .join(name)
+}
+
+/// A program that elaborates and that every pass accepts. Its core is the
+/// snapshot `name.core`.
+fn accepted(name: &str, text: &str) -> Out {
+    let out = run(text);
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    snapshot(&snapshot_path(&format!("{name}.core")), &out.dump);
+    out
+}
+
+/// A program with one error, of that code. What the error prints is the
+/// snapshot `name.txt`.
+fn refused(name: &str, code: &str, text: &str) -> Out {
+    let out = run(text);
+    assert_eq!(out.codes, vec![code.to_string()], "{}", out.text);
+    snapshot(&snapshot_path(&format!("{name}.txt")), &out.text);
+    out
+}
+
+// ---- the library --------------------------------------------------------------
+
+/// The library elaborates, and its roles are what a call writes (`lang.md`
+/// 2.3): a binder declared `tracked` is found, one declared `*` is named in
+/// a tracked function too, and one of class `0` is implicit.
+#[test]
+fn the_library_declares_its_tokens_and_what_takes_them() {
+    let out = run("");
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    snapshot(&snapshot_path("library.core"), &out.library);
+    assert!(out.library.contains("extern Token : tracked Type"));
+    assert!(out.library.contains("roles take(token found)"));
+    assert!(out.library.contains("roles spend(token found, x named)"));
+    assert!(
+        out.library
+            .contains("roles Box.Box(token found, seal named)")
+    );
+}
+
+// ---- what passes ----------------------------------------------------------------
+
+/// A token is made, passed by its name, and given back by a result that
+/// names the parameter bare (`lang.md` 2.5): the field has the name and the
+/// type of the parameter. The body writes its token by name, since nothing
+/// finds it yet.
+#[test]
+fn a_token_is_made_passed_by_name_and_given_back() {
+    let out = accepted(
+        "a_token_is_made_passed_by_name_and_given_back",
+        "keep = function (x: u64, token: Token) -> (got: u64, token) {\n\
+         \x20   (got = x, token = token)\n\
+         };\n\
+         whole = function (x: u64) -> u64 {\n\
+         \x20   (token = made) = make();\n\
+         \x20   (got = y, token = kept) = keep(x, token = made);\n\
+         \x20   take(token = kept);\n\
+         \x20   y\n\
+         };\n",
+    );
+    assert!(
+        out.dump
+            .contains("keep : function (x: u64, token: Token) -> (got: u64, token'1: Token)"),
+        "{}",
+        out.dump
+    );
+}
+
+/// A pattern takes the token out of a `tracked type`, and a constructor puts
+/// one in: the named field first, the token after it by its name
+/// (`lang.md` 2.3 and 2.6).
+#[test]
+fn a_token_is_taken_out_of_a_tracked_type_by_a_pattern() {
+    accepted(
+        "a_token_is_taken_out_of_a_tracked_type_by_a_pattern",
+        "unbox = tracked function (box: Box) -> (token: Token) {\n\
+         \x20   .Box(token = inside) = box;\n\
+         \x20   (token = inside)\n\
+         };\n\
+         rebox = tracked function (token: Token, seal: u64) -> (box: Box) {\n\
+         \x20   (box = .Box(seal, token = token))\n\
+         };\n",
+    );
+}
+
+/// A `0 type` that a binder holds `tracked` is taken apart with its fields
+/// held as their own classes say (the table of `lang.md` 2.4): the head of a
+/// list of tokens is a token, and the tail holds the rest.
+#[test]
+fn a_zero_type_held_tracked_is_taken_apart() {
+    accepted(
+        "a_zero_type_held_tracked_is_taken_apart",
+        "drain = tracked function (tokens: tracked List(Token)) {\n\
+         \x20   match tokens {\n\
+         \x20       .Nil { }\n\
+         \x20       .Cons(head, tail) { take(token = head); self(tokens = tail); }\n\
+         \x20   }\n\
+         };\n",
+    );
+}
+
+/// The head of a list held `tracked` is a token, so one that nothing uses is
+/// the usage error (`lang.md` 1.1 and 2.4).
+#[test]
+fn a_field_of_a_zero_type_held_tracked_is_used_once() {
+    refused(
+        "a_field_of_a_zero_type_held_tracked_is_used_once",
+        "LUS4001",
+        "leak = tracked function (tokens: tracked List(Token)) {\n\
+         \x20   match tokens {\n\
+         \x20       .Nil { }\n\
+         \x20       .Cons(head, tail) { self(tokens = tail); }\n\
+         \x20   }\n\
+         };\n",
+    );
+}
+
+/// A field of class `*` of a value held `tracked` is held at `0`: nothing of
+/// the value is in the program (the table of `lang.md` 2.4). So a use of it
+/// where the program runs is the usage error.
+#[test]
+fn a_copyable_field_of_a_tracked_type_is_only_mentioned() {
+    refused(
+        "a_copyable_field_of_a_tracked_type_is_only_mentioned",
+        "LUS4001",
+        "peek = function (box: Box) -> u64 {\n\
+         \x20   .Box(seal, token = inside) = box;\n\
+         \x20   take(token = inside);\n\
+         \x20   seal\n\
+         };\n",
+    );
+}
+
+/// A tracked function admits any `match` (rule 5 of `lang.md` 1.3): `Two`
+/// has two constructors and nothing in the program, and a tracked function
+/// takes it apart.
+#[test]
+fn a_tracked_function_admits_a_match_on_what_is_not_in_the_program() {
+    accepted(
+        "a_tracked_function_admits_a_match_on_what_is_not_in_the_program",
+        "choose = tracked function (which: Two, token: Token) -> (token) {\n\
+         \x20   match which { .Left { (token) } .Right { (token) } }\n\
+         };\n",
+    );
+}
+
+/// The same `match` in a function that runs is LUS4003: a value that is not
+/// in the program has no tag to jump on.
+#[test]
+fn a_function_that_runs_cannot_have_that_match() {
+    refused(
+        "a_function_that_runs_cannot_have_that_match",
+        "LUS4003",
+        "choose = function (which: Two, token: Token) -> (token) {\n\
+         \x20   match which { .Left { (token) } .Right { (token) } }\n\
+         };\n",
+    );
+}
+
+/// A lambda for a tracked function type lists the binders a call would
+/// write, none here, and binds the token it is given by name (`lang.md`
+/// 2.3). Its type is of class `0`, so the binder that takes it is implicit,
+/// and a call through it is nothing at runtime.
+#[test]
+fn a_lambda_stands_for_a_tracked_function_type() {
+    accepted(
+        "a_lambda_stands_for_a_tracked_function_type",
+        "apply = function (f: tracked function (token: Token) -> (token), token: Token) -> (token) {\n\
+         \x20   (token = f(token = token).token)\n\
+         };\n\
+         uses = function (token: Token) -> (token) {\n\
+         \x20   (token = back) = apply(f = function (token = inside) { (token = inside) }, token = token);\n\
+         \x20   (token = back)\n\
+         };\n",
+    );
+}
+
+/// A lambda for a tracked function type counts its tokens, and what it
+/// mentions from outside is erased there: one that gives back the token of
+/// the function around it leaves its own unused.
+#[test]
+fn a_tracked_lambda_counts_the_token_it_is_given() {
+    refused(
+        "a_tracked_lambda_counts_the_token_it_is_given",
+        "LUS4001",
+        "apply = function (f: tracked function (token: Token) -> (token), token: Token) -> (token) {\n\
+         \x20   (token = f(token = token).token)\n\
+         };\n\
+         uses = function (token: Token) -> (token) {\n\
+         \x20   (token = back) = apply(f = function () { (token) }, token = token);\n\
+         \x20   (token = back)\n\
+         };\n",
+    );
+}
+
+/// A tuple pattern of one bare entry binds the field of that name and leaves
+/// the others out (`lang.md` 2.13): in a binding, on a tuple of class `0`
+/// too, and on a module. `as` names the whole value of a plain binding.
+#[test]
+fn a_pattern_of_one_bare_entry_binds_the_field_of_that_name() {
+    accepted(
+        "a_pattern_of_one_bare_entry_binds_the_field_of_that_name",
+        "Is = type (x: u64) { Is };\n\
+         pair = function (x: u64) -> (got: u64, same: Eq(got, x)) { (got = x, same = .Refl) };\n\
+         first = function (x: u64) -> u64 { (got) = pair(x); got };\n\
+         facts = function (x: u64) -> 0 (a: Is(x), b: Is(x)) { (.Is, .Is) };\n\
+         second = function (x: u64) -> Is(x) { (b) = facts(x = x); b };\n\
+         named = function (x: u64) -> u64 { (got, same = held) as both = pair(x); got };\n\
+         local = function (token: Token) -> (token) { (take) = std.tokens; (token) };\n",
+    );
+}
+
+/// The one bare name of a pattern that names no field is LUS2011, with the
+/// closest field.
+#[test]
+fn a_pattern_of_one_bare_entry_that_names_no_field_is_refused() {
+    refused(
+        "a_pattern_of_one_bare_entry_that_names_no_field_is_refused",
+        "LUS2011",
+        "pair = function (x: u64) -> (got: u64, same: Eq(got, x)) { (got = x, same = .Refl) };\n\
+         first = function (x: u64) -> u64 { (gto) = pair(x); x };\n",
+    );
+}
+
+/// `(name)` is the tuple whose field `name` is the variable `name`, where a
+/// tuple with a field of that name is expected (`lang.md` 2.13).
+#[test]
+fn one_bare_name_in_parentheses_is_the_field_of_that_name() {
+    accepted(
+        "one_bare_name_in_parentheses_is_the_field_of_that_name",
+        "body = function (x: u64) -> (got: u64) { got = x; (got) };\n",
+    );
+}
+
+/// Anywhere else `(name)` would be a grouping, and a block groups.
+#[test]
+fn one_bare_name_in_parentheses_groups_nothing() {
+    refused(
+        "one_bare_name_in_parentheses_groups_nothing",
+        "LUS0001",
+        "group = function (x: u64) -> u64 { (x) };\n",
+    );
+}
+
+/// `(name = name)` in a tuple value of one entry is written `(name)`.
+#[test]
+fn a_tuple_of_one_entry_writes_the_variable_of_its_name_bare() {
+    refused(
+        "a_tuple_of_one_entry_writes_the_variable_of_its_name_bare",
+        "LUS2020",
+        "body = function (x: u64) -> (got: u64) { got = x; (got = got) };\n",
+    );
+}
+
+/// A call of an action is no term, so it is bound in front of its statement,
+/// left to right (`lang.md` 2.7): as an argument, as the head of a path and
+/// as the scrutinee of a `match`. The binding has the text of the call for
+/// its name, which no program writes.
+#[test]
+fn a_call_of_an_action_inside_an_expression_is_bound_in_front() {
+    let out = accepted(
+        "a_call_of_an_action_inside_an_expression_is_bound_in_front",
+        "argument = function (x: u64) -> u64 { spend(x, token = make().token) };\n\
+         scrutinee = function (x: u64) -> u64 {\n\
+         \x20   match make() { (token = held) { spend(x, token = held) } }\n\
+         };\n",
+    );
+    assert!(
+        out.dump
+            .contains("{ tokens.make(): (token: Token) = make();"),
+        "{}",
+        out.dump
+    );
+}
+
+/// A binding with no mark whose value is a call that is no term is a call in
+/// code, whatever the class of what it gives (`lang.md` 2.7): `freeze` is
+/// tracked and gives a fact, and the binding uses the token.
+#[test]
+fn a_binding_of_a_tracked_call_that_gives_a_fact_is_a_call_in_code() {
+    accepted(
+        "a_binding_of_a_tracked_call_that_gives_a_fact_is_a_call_in_code",
+        "frozen = function (token: Token, x: u64) -> u64 {\n\
+         \x20   pinned = freeze(token = token);\n\
+         \x20   x\n\
+         };\n",
+    );
+}
+
+/// `_` in the place of an argument of a parameter's type is a binder with no
+/// name, which a call finds by unification, and in a result type it is a
+/// field with no name (`lang.md` 2.3).
+#[test]
+fn an_underscore_in_a_signature_is_a_binder_or_a_field_with_no_name() {
+    let out = accepted(
+        "an_underscore_in_a_signature_is_a_binder_or_a_field_with_no_name",
+        "read = function (at: u64, access: Access(at, _)) -> (got: u64, access) {\n\
+         \x20   (got = at, access = access)\n\
+         };\n\
+         twice = function (at: u64, part: Part, access: Access(at, part))\n\
+         \x20   -> (got: u64, access: Access(at, part)) {\n\
+         \x20   (got = first, access = back) = read(at, access = access);\n\
+         \x20   (got = first, access = back)\n\
+         };\n\
+         some = function (at: u64, part: Part, access: Access(at, part)) -> (piece: Access(at, _)) {\n\
+         \x20   (piece = access)\n\
+         };\n",
+    );
+    assert!(
+        out.dump
+            .contains("roles read(at named, _ implicit, access found)"),
+        "{}",
+        out.dump
+    );
+}
+
+/// A state of a loop is held `tracked` as any binder is (`lang.md` 1.2), and
+/// its first value holds its tokens the same way.
+#[test]
+fn a_state_of_a_loop_is_held_tracked() {
+    accepted(
+        "a_state_of_a_loop_is_held_tracked",
+        "held = function (n: u64, token: Token) -> (token) {\n\
+         \x20   loop (left: u64 = n, tokens: tracked List(Token) = .Cons(token, .Nil)) unbounded {\n\
+         \x20       self(left, tokens = tokens)\n\
+         \x20   }\n\
+         };\n",
+    );
+}
+
+// ---- the count ------------------------------------------------------------------
+
+/// A token is used exactly once (`lang.md` 1.1): twice is LUS4001.
+#[test]
+fn a_token_used_twice_is_refused() {
+    refused(
+        "a_token_used_twice_is_refused",
+        "LUS4001",
+        "twice = function (token: Token) -> (token) {\n\
+         \x20   take(token = token);\n\
+         \x20   (token)\n\
+         };\n",
+    );
+}
+
+/// And not at all is LUS4001 too.
+#[test]
+fn a_token_dropped_is_refused() {
+    refused(
+        "a_token_dropped_is_refused",
+        "LUS4001",
+        "dropped = function (token: Token, x: u64) -> u64 { x };\n",
+    );
+}
+
+// ---- marks and sorts --------------------------------------------------------------
+
+/// `tracked` on a type of class `*` is LUS2018, and the message says to
+/// write `0` (the table of `lang.md` 1.2).
+#[test]
+fn tracked_on_a_copyable_type_says_to_write_zero() {
+    let out = refused(
+        "tracked_on_a_copyable_type_says_to_write_zero",
+        "LUS2018",
+        "extern held: function (x: tracked u64) -> u64;\n",
+    );
+    assert!(out.text.contains("write `0 u64`"), "{}", out.text);
+}
+
+/// `tracked` on a type of class `tracked` changes nothing: LUS2018.
+#[test]
+fn tracked_on_a_token_type_says_nothing() {
+    refused(
+        "tracked_on_a_token_type_says_nothing",
+        "LUS2018",
+        "extern held: function (x: tracked Token) -> u64;\n",
+    );
+}
+
+/// `*` on a token type is LUS2018: a type is `*` by itself or cannot be.
+#[test]
+fn many_on_a_token_type_is_refused() {
+    refused(
+        "many_on_a_token_type_is_refused",
+        "LUS2018",
+        "extern held: function (x: * Token) -> u64;\n",
+    );
+}
+
+/// `1` on a token type is LUS2018: the type is not in the program.
+#[test]
+fn one_on_a_token_type_is_refused() {
+    refused(
+        "one_on_a_token_type_is_refused",
+        "LUS2018",
+        "extern held: function (x: 1 Token) -> u64;\n",
+    );
+}
+
+/// `tracked` on a state of a loop follows the same table.
+#[test]
+fn tracked_on_a_copyable_state_is_refused() {
+    refused(
+        "tracked_on_a_copyable_state_is_refused",
+        "LUS2018",
+        "spin = function (n: u64) -> u64 {\n\
+         \x20   loop (left: tracked u64 = n) unbounded { self(left = left) }\n\
+         };\n",
+    );
+}
+
+/// An argument for a binder of a marked sort has a class the sort holds
+/// (rule 2 of `lang.md` 1.3): `u64` is in the program, so it is no `P:
+/// tracked Type`, and a token type is.
+#[test]
+fn an_argument_of_the_wrong_sort_is_refused() {
+    refused(
+        "an_argument_of_the_wrong_sort_is_refused",
+        "LUS2019",
+        "Holder = type (P: tracked Type) { Holder(inside: 0 P) };\n\
+         extern fits: Holder(Token);\n\
+         extern wrong: Holder(u64);\n",
+    );
+}
+
+/// A default goes only on a binder a call may leave out by itself: a token
+/// is found or written, never defaulted (`lang.md` 2.3).
+#[test]
+fn a_default_on_a_token_is_refused() {
+    refused(
+        "a_default_on_a_token_is_refused",
+        "LUS2022",
+        "extern both: function (first: Token, second: Token = first) -> u64;\n",
+    );
+}
+
+/// A top-level value of a class that is used once would be a resource from
+/// nothing at each mention (`lang.md` 2.2).
+#[test]
+fn a_top_level_token_is_refused() {
+    refused(
+        "a_top_level_token_is_refused",
+        "LUS2031",
+        "extern spare: Token;\n",
+    );
+}
+
+// ---- who is written at a call ------------------------------------------------------
+
+/// A token a call leaves out is asked of the tokens in scope, which is not
+/// built: until then the call writes it by name.
+#[test]
+fn a_token_left_out_waits_for_the_search() {
+    let out = refused(
+        "a_token_left_out_waits_for_the_search",
+        "LUS9001",
+        "lost = function (token: Token) -> (token) {\n\
+         \x20   (token = back) = pass();\n\
+         \x20   (token = back)\n\
+         };\n",
+    );
+    assert!(out.text.contains("write `token = ...`"), "{}", out.text);
+}
+
+/// A bare name never fills a token (`lang.md` 2.3).
+#[test]
+fn a_bare_name_never_fills_a_token() {
+    refused(
+        "a_bare_name_never_fills_a_token",
+        "LUS2020",
+        "bare = function (token: Token, x: u64) -> u64 { spend(x, token) };\n",
+    );
+}
+
+/// The named entries come first, and a token after them.
+#[test]
+fn a_token_is_written_after_the_named_entries() {
+    refused(
+        "a_token_is_written_after_the_named_entries",
+        "LUS2020",
+        "order = function (token: Token, x: u64) -> u64 { spend(token = token, x) };\n",
+    );
+}
+
+// ---- a result names what comes back ---------------------------------------------------
+
+/// A bare entry of a result that names no parameter is LUS2036.
+#[test]
+fn a_bare_result_entry_that_names_no_parameter_is_refused() {
+    refused(
+        "a_bare_result_entry_that_names_no_parameter_is_refused",
+        "LUS2036",
+        "back = function (token: Token) -> (other) { (other = token) };\n",
+    );
+}
+
+// ---- an action is not a term ------------------------------------------------------------
+
+/// A call of an action in a type is LUS4021 (rule 6 of `lang.md` 1.3).
+#[test]
+fn a_call_of_an_action_in_a_type_is_refused() {
+    let out = refused(
+        "a_call_of_an_action_in_a_type_is_refused",
+        "LUS4021",
+        "Is = type (x: u64) { Is };\n\
+         typed = function (token: Token, y: u64) -> (token) {\n\
+         \x20   proof: Is(spend(x = y, token = token)) = .Is;\n\
+         \x20   (token)\n\
+         };\n",
+    );
+    assert!(out.text.contains("stands in a type"), "{}", out.text);
+}
+
+/// The same in a binding written `0`.
+#[test]
+fn a_call_of_an_action_in_a_binding_written_zero_is_refused() {
+    let out = refused(
+        "a_call_of_an_action_in_a_binding_written_zero_is_refused",
+        "LUS4021",
+        "ghost = function (token: Token, y: u64) -> u64 {\n\
+         \x20   x: 0 u64 = spend(x = y, token = token);\n\
+         \x20   y\n\
+         };\n",
+    );
+    assert!(
+        out.text.contains("stands in a binding written `0`"),
+        "{}",
+        out.text
+    );
+}
+
+/// And as an argument for a binder held at `0`: no binding in front of the
+/// statement makes such a call run.
+#[test]
+fn a_call_of_an_action_in_an_erased_argument_is_refused() {
+    let out = refused(
+        "a_call_of_an_action_in_an_erased_argument_is_refused",
+        "LUS4021",
+        "show = function (x: 0 u64, y: u64) -> u64 { y };\n\
+         given = function (token: Token, y: u64) -> u64 {\n\
+         \x20   show(y, x = spend(x = y, token = token))\n\
+         };\n",
+    );
+    assert!(
+        out.text
+            .contains("stands in an argument for a binder held at `0`"),
+        "{}",
+        out.text
+    );
+}
+
+/// A tracked function emits no code, so it calls no action that runs.
+#[test]
+fn a_tracked_function_that_calls_an_action_that_runs_is_refused() {
+    refused(
+        "a_tracked_function_that_calls_an_action_that_runs_is_refused",
+        "LUS4021",
+        "runs = tracked function (token: Token, y: u64) {\n\
+         \x20   z = spend(x = y, token = token);\n\
+         };\n",
+    );
+}
+
+/// A tracked function ends (`lang.md` 2.8): an `unbounded` loop in it is
+/// LUS5003.
+#[test]
+fn a_tracked_function_that_may_not_end_is_refused() {
+    refused(
+        "a_tracked_function_that_may_not_end_is_refused",
+        "LUS5003",
+        "spins = tracked function (token: Token) -> (token) {\n\
+         \x20   loop (token: Token = token) unbounded { self(token = token) }\n\
+         };\n",
+    );
+}
+
+/// A call that is no term is no closed computation: it is never written
+/// `const`, whatever its arguments are (`lang.md` 2.15).
+#[test]
+fn a_closed_call_of_an_action_is_written_bare() {
+    accepted(
+        "a_closed_call_of_an_action_is_written_bare",
+        "fresh = function () -> u64 {\n\
+         \x20   (token = made) = make();\n\
+         \x20   spend(x = one, token = made)\n\
+         };\n",
+    );
+}

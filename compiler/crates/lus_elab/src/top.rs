@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::check::CheckInfo;
+use lus_core::check::action::fill_actions;
 use lus_core::check::closed::Table;
 use lus_core::check::recursion::{self, Unproved};
 use lus_core::class::{Class4, Locals, class_of, fits};
@@ -408,7 +409,22 @@ fn once(run: &mut Elaboration, attempt: &Attempt) -> Elab<()> {
             define(&mut run.ctx, &mut run.closed, attempt, declared, value)
         }
     };
-    made.and_then(|()| zonk_new_types(&mut run.ctx, attempt.first_new_type))
+    made.and_then(|()| zonk_new_types(&mut run.ctx, attempt.first_new_type))?;
+    actions_of(run, attempt.item)
+}
+
+/// Says whether the definition an item made is an action, by its type or by
+/// what its body runs (rule 6 of `lang.md` 1.3). Evaluation never unfolds an
+/// action, and a call of one is bound in front of its statement, so every
+/// definition elaborated after this one has to know. A definition of a cycle
+/// of forward declarations is asked alone here, with the others as they
+/// stand; the passes over the core ask the cycle as a whole.
+fn actions_of(run: &mut Elaboration, item: ItemRef) -> Elab<()> {
+    let Some(global) = run.ctx.global_of_item(item) else {
+        return Ok(());
+    };
+    fill_actions(run.ctx.cx_mut(), &[global], &mut run.check)?;
+    Ok(())
 }
 
 /// Whether an error is a limit of the checker and no verdict on the program.
@@ -548,7 +564,7 @@ fn bare_type(ctx: &Ctx, ty: ExprId) -> Elab<()> {
                 return Err(ElabError::of(Diagnostic::new(
                     codes::DECLARATION_WRITES_BARE_TYPE,
                     loc,
-                    "declare the class: `0 Type`, `1 Type` or `* Type`",
+                    "declare the class: `0 Type`, `1 Type`, `tracked Type` or `* Type`",
                 )));
             }
             Expr::Function(id) => match ast.function(id).and_then(|data| data.result) {
@@ -556,7 +572,7 @@ fn bare_type(ctx: &Ctx, ty: ExprId) -> Elab<()> {
                 None => return Ok(()),
             },
             Expr::Marked {
-                mark: Mark::Zero,
+                mark: Mark::Zero | Mark::Tracked,
                 inner,
             } if matches!(ast.expr(inner), Expr::Function(_)) => {
                 at = inner;
@@ -581,22 +597,23 @@ fn value_kind(ctx: &mut Ctx, ty: TermId, kind: GlobalKind, loc: Loc) -> Elab<Glo
         return Ok(kind);
     }
     match roles::class_here(ctx, &value)? {
-        Class4::One => Err(value_of_class_one(ctx, &value, loc)),
+        class @ (Class4::One | Class4::Tracked) => Err(value_used_once(ctx, &value, class, loc)),
         Class4::Zero | Class4::Many | Class4::Unknown => Ok(kind),
-        Class4::Tracked => unreachable!("the elaborator writes no `tracked`"),
     }
 }
 
-/// LUS2031: a declared or top-level value of class `1` (`lang.md` 2.2).
-fn value_of_class_one(ctx: &mut Ctx, ty: &Value, loc: Loc) -> ElabError {
+/// LUS2031: a declared or top-level value of a class that is used once, `1`
+/// or `tracked` (`lang.md` 2.2).
+fn value_used_once(ctx: &mut Ctx, ty: &Value, class: Class4, loc: Loc) -> ElabError {
     let names = ctx.names();
     let text = ctx.show(ty, &names);
+    let class = roles::class_text(class);
     ElabError::of(
         Diagnostic::new(
             codes::TOP_LEVEL_VALUE_OF_CLASS_ONE,
             loc,
             format!(
-                "a top-level value of `{text}`, of class `1`, would be a fresh resource at each mention: write a function that gives it"
+                "a top-level value of `{text}`, of class `{class}`, would be a fresh resource at each mention: write a function that gives it"
             ),
         )
         .with_data("type", Data::str(text)),
@@ -772,9 +789,10 @@ fn define(
     // Every mention of a top-level name is its value, so a value of class
     // `1` there would be a resource from nothing (`lang.md` 2.2).
     let ty = crate::expr::global_type(ctx, global)?;
-    if roles::class_here(ctx, &ty)? == Class4::One {
+    let class = roles::class_here(ctx, &ty)?;
+    if matches!(class, Class4::One | Class4::Tracked) {
         let loc = ctx.definition_loc();
-        return Err(value_of_class_one(ctx, &ty, loc));
+        return Err(value_used_once(ctx, &ty, class, loc));
     }
     for written in declared.into_iter().chain([value]) {
         mark_checker_function(ctx, global, written)?;
@@ -918,10 +936,11 @@ fn elaborate_value(
     let function = match ctx.expr(value) {
         Expr::Function(id) => Some((id, PiClass::Computed)),
         Expr::Marked {
-            mark: Mark::Zero,
+            mark: mark @ (Mark::Zero | Mark::Tracked),
             inner,
         } => match ctx.expr(inner) {
-            Expr::Function(id) => Some((id, PiClass::Zero)),
+            Expr::Function(id) if mark == Mark::Zero => Some((id, PiClass::Zero)),
+            Expr::Function(id) => Some((id, PiClass::Tracked)),
             _ => None,
         },
         _ => None,
@@ -959,11 +978,15 @@ fn definition_type(ctx: &mut Ctx, written: ExprId) -> Elab<(TermId, bool)> {
     let (ty, mark) = function::binding_type(ctx, written)?;
     match mark {
         Written::None => Ok((ty, false)),
-        Written::Tracked => unreachable!("the elaborator writes no `tracked`"),
         Written::Once => {
             let value = ctx.eval(ty)?;
             let loc = ctx.definition_loc();
-            Err(value_of_class_one(ctx, &value, loc))
+            Err(value_used_once(ctx, &value, Class4::One, loc))
+        }
+        Written::Tracked => {
+            let value = ctx.eval(ty)?;
+            let loc = ctx.definition_loc();
+            Err(value_used_once(ctx, &value, Class4::Tracked, loc))
         }
         Written::Ghost => Ok((ty, true)),
     }

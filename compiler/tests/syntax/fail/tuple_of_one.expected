@@ -1,7 +1,7 @@
 error[LUS0001]: syntax error: a list of one entry is not a value: write `{ x }`
- --> compiler/tests/syntax/fail/tuple_of_one.lus:6:10
+ --> compiler/tests/syntax/fail/tuple_of_one.lus:7:10
   |
-6 | single = (a,);   //~ ERROR LUS0001
+7 | single = (1,);   //~ ERROR LUS0001
   |          ^^^^
   = found: `)`
 1 error

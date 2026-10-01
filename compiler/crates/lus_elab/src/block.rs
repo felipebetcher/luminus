@@ -25,7 +25,7 @@ use lus_diag::span::{Loc, Span};
 use lus_syntax::ast::{Ast, BinOp, Expr, ExprId, Ident, NodeId, Pat, Range, Stmt, StmtId};
 use lus_syntax::intern::Symbol;
 
-use crate::ctx::{Ctx, Position, Stale, StaleKind, StaleWhat};
+use crate::ctx::{Ctx, ErasedAs, Position, Stale, StaleKind, StaleWhat};
 use crate::error::{Elab, ElabError};
 use crate::expr::{check, check_against, infer};
 use crate::hoist;
@@ -589,6 +589,12 @@ pub fn bound_part_use(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value
     let Some((level, ty)) = ctx.bound_part(expr) else {
         return Ok(None);
     };
+    // A call that is no term stands in code only: one written in an erased
+    // argument runs nowhere, though a binding in front of the statement
+    // holds it (rule 6 of `lang.md` 1.3).
+    if ctx.position() == Position::Erased && ctx.stands_in_code(expr) {
+        return Err(crate::call::action_not_in_code(ctx, expr));
+    }
     let origin = ctx.origin_of_expr(expr);
     let ix = level
         .to_index(ctx.depth())
@@ -768,7 +774,7 @@ fn is_a_stale_read(error: &ElabError) -> bool {
 /// A type as it stands once every unknown in it is solved, when it is made
 /// of type formers, constructors, numbers, globals and locals below
 /// `depth` only: such a value outlives the run that found it.
-fn settled(ctx: &mut Ctx, ty: &Value, depth: Lvl, rec: u32) -> Elab<Option<Value>> {
+pub(crate) fn settled(ctx: &mut Ctx, ty: &Value, depth: Lvl, rec: u32) -> Elab<Option<Value>> {
     use lus_core::value::{Elim, Head};
     if rec > 64 {
         return Ok(None);
@@ -855,7 +861,7 @@ fn bind_in_order(
     let ty_term = ctx.quote(&found)?;
     let value = ctx.eval(term)?;
     let locals = ctx.locals_len();
-    let level = ctx.push_defined(None, crate::twins::HIDDEN, found.clone(), value);
+    let level = bring(ctx, None, crate::twins::HIDDEN, found.clone(), term, value)?;
     ctx.set_bound_part(first, Some((level, found)));
     let made = bind_in_order(ctx, rest, (nested, ty), (roots, done), body);
     ctx.set_bound_part(first, None);
@@ -1506,7 +1512,9 @@ fn statements(
             })
         })
     };
-    let mut body = |ctx: &mut Ctx| hoist::point(ctx, &roots, names, Some(expected), &mut inner);
+    let own = own_value(ctx, stmt);
+    let mut body =
+        |ctx: &mut Ctx| hoist::point_of(ctx, &roots, names, own, Some(expected), &mut inner);
     let mut bounded = |ctx: &mut Ctx| crate::places::bounds_before(ctx, &runs, origin, &mut body);
     let target = match ctx.stmt(stmt) {
         Stmt::Write { target, .. } => Some(target),
@@ -1770,6 +1778,49 @@ fn operator_binding(ctx: &Ctx, stmt: StmtId) -> Option<(ExprId, Ident)> {
     }
 }
 
+/// The value a statement binds itself: the whole value of `x = e;`, of
+/// `mut x = e;` and of `e;`. A call of an action there is the binding of
+/// the source (`lang.md` 2.7). The value of a binding with a pattern or
+/// with exits is the scrutinee of a `match`, which is a path, so a call
+/// there is bound in front like any other.
+fn own_value(ctx: &Ctx, stmt: StmtId) -> Option<ExprId> {
+    match ctx.stmt(stmt) {
+        Stmt::Let {
+            pat,
+            value,
+            exits: None,
+            ..
+        } => match ctx.pat(pat) {
+            Pat::Name(_) => Some(value),
+            _ => None,
+        },
+        Stmt::Write { target, value } => match ctx.expr(target) {
+            Expr::Name(_) => Some(value),
+            _ => None,
+        },
+        Stmt::Expr(value) => Some(value),
+        _ => None,
+    }
+}
+
+/// Brings the value of a binding into scope. A binding is transparent: its
+/// name stands for its value. One whose value is a call that is no term has
+/// no definition: its name is a new value, which only the result type of the
+/// call speaks of (`lang.md` 2.7 and rule 6 of 1.3).
+pub(crate) fn bring(
+    ctx: &mut Ctx,
+    sym: Option<Symbol>,
+    name: lus_core::ids::Name,
+    ty: Value,
+    term: TermId,
+    made: Value,
+) -> Elab<Lvl> {
+    if lus_core::eval::gives_a_new_value(ctx.cx(), ctx.env(), term, 0)? {
+        return Ok(ctx.push_bound(sym, name, ty, None));
+    }
+    Ok(ctx.push_defined(sym, name, ty, made))
+}
+
 /// The expressions of a statement that a hoist point covers. The declared type
 /// of a binding is not one of them: it stands in an erased position, where an
 /// operator is LUS2016.
@@ -1857,8 +1908,14 @@ fn one_statement(
             if crate::twins::is_memory(&made) {
                 ctx.push_bound(Some(bound.sym), text, scrutinee_ty, None);
             } else {
-                let level =
-                    ctx.push_defined(Some(bound.sym), text, scrutinee_ty.clone(), made.clone());
+                let level = bring(
+                    ctx,
+                    Some(bound.sym),
+                    text,
+                    scrutinee_ty.clone(),
+                    scrutinee,
+                    made.clone(),
+                )?;
                 if written != Written::Ghost {
                     local_array_twin(ctx, level, &scrutinee_ty, made)?;
                 }
@@ -1944,7 +2001,7 @@ fn one_statement(
             let text = ctx.name(base.sym);
             let ty = ctx.quote(&scrutinee_ty)?;
             let made = ctx.eval(scrutinee)?;
-            ctx.push_defined(Some(base.sym), text, scrutinee_ty, made);
+            bring(ctx, Some(base.sym), text, scrutinee_ty, scrutinee, made)?;
             let body = statements(ctx, block, rest, tail, expected)?;
             Ok(binding_term(
                 ctx,
@@ -2128,7 +2185,7 @@ fn fact_of_statement(
     let ty_term = ctx.quote(&ty)?;
     let made = ctx.eval(term)?;
     let name = ctx.no_name();
-    ctx.push_defined(None, name, ty, made);
+    bring(ctx, None, name, ty, term, made)?;
     let at = ctx.expr_loc(expr);
     ctx.set_anonymous(Anonymous::Statement(at));
     let body = rest(ctx)?;
@@ -2183,7 +2240,7 @@ fn binding(ctx: &mut Ctx, ty: Option<ExprId>, value: ExprId) -> Elab<(TermId, Va
     let (ty, written) = crate::function::binding_type(ctx, declared)?;
     let ty = ctx.eval(ty)?;
     let was = match written {
-        Written::Ghost => Some(ctx.set_position(Position::Erased)),
+        Written::Ghost => Some(ctx.set_erased(ErasedAs::Binding)),
         _ => None,
     };
     let term = check(ctx, value, &ty);

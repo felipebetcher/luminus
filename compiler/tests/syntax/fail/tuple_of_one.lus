@@ -1,6 +1,7 @@
 // tuple_of_one.lus
-// There is no tuple of one, and parentheses do not group (lang.md 2.1), so a
-// lone entry with a final comma is an error. The whole parenthesized form is
-// on one line, so the error is on that line.
+// A tuple of one entry writes it by name, or is one bare name (lang.md 2.1),
+// and parentheses do not group, so any other lone entry is an error, with a
+// final comma too. The whole parenthesized form is on one line, so the error
+// is on that line.
 
-single = (a,);   //~ ERROR LUS0001
+single = (1,);   //~ ERROR LUS0001

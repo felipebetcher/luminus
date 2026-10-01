@@ -1,0 +1,9 @@
+read : function (at: u64, _: 0 Part, access: Access(at, _)) -> (got: u64, access'1: Access(at, _))
+roles read(at named, _ implicit, access found)
+read = function (at: u64, _: 0 Part, access: Access(at, _)) { (at, access); }
+twice : function (at: u64, part: Part, access: Access(at, part)) -> (got: u64, access'1: Access(at, part))
+roles twice(at named, part implicit, access found)
+twice = function (at: u64, part: Part, access: Access(at, part)) { { read(at, access = access): (got: u64, access'1: Access(at, part)) = read(at, part, access); match read(at, access = access) as _ return (got: u64, access'1: Access(at, part)) { (first, back) with (_: 0 Eq((got: u64, access'1: Access(at, part)), read(at, access = access), (first, back))) => (first, back), }; }; }
+some : function (at: u64, part: Part, access: Access(at, part)) -> (_: 0 Part, piece: Access(at, _))
+roles some(at named, part implicit, access found)
+some = function (at: u64, part: Part, access: Access(at, part)) { (part, access); }

@@ -1,0 +1,3 @@
+frozen : function (token: Token, x: u64) -> u64
+roles frozen(token found, x named)
+frozen = function (token: Token, x: u64) { { pinned: Fact = freeze(token); x; }; }

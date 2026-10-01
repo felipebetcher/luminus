@@ -1,0 +1,7 @@
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: this prefix does not fit `tokens.Token`, of class `tracked`: a type is `*` by itself or cannot be
+ --> main.lus:2:27
+  |
+2 | extern held: function (x: * Token) -> u64;
+  |                           ^^^^^^^
+  = type: tokens.Token
+  = class: tracked

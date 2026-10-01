@@ -1,0 +1,7 @@
+error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: `spend(x = y, token = token)` stands in a binding written `0`: a call that is no term stands in code only; bind it where the program runs, and name what it gives
+ --> main.lus:3:16
+  |
+3 |     x: 0 u64 = spend(x = y, token = token);
+  |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = call: spend(x = y, token = token)
+  = where: a binding written `0`

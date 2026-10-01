@@ -23,6 +23,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use lus_core::check::action::fill_actions;
 use lus_core::check::ends::fill_may_not_end;
 use lus_core::check::typing::Locals;
 use lus_core::check::{
@@ -151,9 +152,9 @@ fn globals_of(run: &mut Elaboration, module: &Declared, found: &mut Vec<Found>) 
     }
 }
 
-/// The three passes of one group, in the order they need each other: what a
-/// recursive call is allowed to be, then the table of what may not end, then
-/// the count of the uses, which reads that table.
+/// The passes of one group, in the order they need each other: what a
+/// recursive call is allowed to be, then the table of what may not end and
+/// the table of actions, then the count of the uses, which reads both.
 fn one_group(run: &mut Elaboration, group: &[GlobalId], found: &mut Vec<Found>) {
     let member = group.first().and_then(|id| run.ctx().item_of_global(*id));
     let at = item_loc(run.ctx(), member);
@@ -175,6 +176,19 @@ fn one_group(run: &mut Elaboration, group: &[GlobalId], found: &mut Vec<Found>) 
         let cx = ctx.cx();
         let filled = fill_may_not_end(cx.store(), cx.signature(), group, info);
         if let Err(error) = filled {
+            found.push(Found {
+                item: member,
+                at,
+                what: Refused::Fault(error),
+            });
+        }
+    }
+    // Which members of the group are actions (rule 6 of `lang.md` 1.3). A
+    // cycle is asked as a whole: one member is an action by what another
+    // runs.
+    {
+        let (ctx, info) = run.checking();
+        if let Err(error) = fill_actions(ctx.cx_mut(), group, info) {
             found.push(Found {
                 item: member,
                 at,
@@ -723,7 +737,7 @@ fn code_of(code: CheckCode) -> Code {
         CheckCode::WriterLeftEmpty => codes::MUT_LEAVES_WHAT_IT_DID_NOT_PROMISE,
         CheckCode::CellUsedWhileLent => codes::CELL_USED_WHILE_LENT,
         CheckCode::LeavesItsFrame => codes::LEAVES_ITS_FRAME,
-        CheckCode::ActionNotInCode => unreachable!("the elaborator writes no `tracked`"),
+        CheckCode::ActionNotInCode => codes::ACTION_WHERE_NOTHING_IS_COUNTED,
         CheckCode::NotStructural => codes::RECURSION_NOT_STRUCTURAL,
         CheckCode::NotInTailPosition => codes::LOOP_NAME_NOT_IN_TAIL_POSITION,
         CheckCode::MayNotEndInErasedPosition => codes::MAY_NOT_END_IN_ERASED_POSITION,
@@ -736,8 +750,9 @@ fn code_of(code: CheckCode) -> Code {
 /// The one line an error says, after the title of its row. The title of
 /// LUS4001 writes `name` for the path, so that error says which path it is
 /// about and what did not fit. LUS6001 says which binder has a size and why.
-/// The other rows say the whole of it already, so their data and their notes
-/// are all there is to add.
+/// LUS4021 says what is called, and LUS2018 of a pass which binder of a
+/// `0 function` is used once. The other rows say the whole of it already, so
+/// their data and their notes are all there is to add.
 fn message(ctx: &Ctx, error: &CheckError) -> String {
     let value = |key: &str| {
         error
@@ -751,6 +766,22 @@ fn message(ctx: &Ctx, error: &CheckError) -> String {
         return match value("parameter") {
             Some(name) => format!("the parameter `{name}` has a size: {why}"),
             None => format!("the result has a size: {why}"),
+        };
+    }
+    // The call is named by what it calls, and the note says where it stands
+    // (rule 6 of `lang.md` 1.3).
+    if error.code == CheckCode::ActionNotInCode {
+        return match value("definition") {
+            Some(name) => format!("a call of `{name}`, which is no term"),
+            None => "a call through a function value that is not known".to_string(),
+        };
+    }
+    if error.code == CheckCode::MarkMissing {
+        return match (value("binder"), value("class")) {
+            (Some(name), Some(class)) => {
+                format!("`{name}` is of class `{class}` in a `0 function`")
+            }
+            _ => String::new(),
         };
     }
     if error.code != CheckCode::Usage {

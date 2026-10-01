@@ -6,6 +6,6 @@
 
 take: function (a: A, b);                        //~ ERROR LUS0001 found `)`, expected `:`
 Pair = (a: A, b);                                //~ ERROR LUS0001 `:` and `=` in one list
-give: function (a: A) -> { (a) };                //~ ERROR LUS0001 a list of one entry is not a value: write `{ x }`
+give: function (a: A) -> { (a: A, b) };          //~ ERROR LUS0001 `:` and `=` in one list
 none: function () -> ();                         //~ ERROR LUS0001 there is no empty tuple
 named: function (a: A) -> (a = 1);               //~ ERROR LUS0001 found `=`, expected `:`

@@ -1,0 +1,6 @@
+error[LUS0001]: syntax error: a list of one entry is not a value: write `{ x }`; `(x)` is a tuple only where one with a field `x` is expected
+ --> main.lus:2:36
+  |
+2 | group = function (x: u64) -> u64 { (x) };
+  |                                    ^^^
+  = found: (x)

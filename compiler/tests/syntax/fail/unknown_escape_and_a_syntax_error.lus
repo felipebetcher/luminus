@@ -6,4 +6,4 @@
 // the tuple of one on the line below.
 
 greeting = "a\qb";   //~ ERROR LUS0004
-single = (a,);       //~ ERROR LUS0001
+single = (1,);       //~ ERROR LUS0001

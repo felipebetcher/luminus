@@ -184,7 +184,8 @@ fn type_def(
             &binders,
             global,
             level,
-            class == Some(Class::Zero),
+            // A type that is not in the program holds no cell.
+            matches!(class, Some(Class::Zero | Class::Tracked)),
         )?);
     }
     if base.0 > 0 {

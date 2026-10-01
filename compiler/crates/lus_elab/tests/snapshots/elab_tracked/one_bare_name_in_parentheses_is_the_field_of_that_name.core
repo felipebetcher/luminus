@@ -1,0 +1,3 @@
+body : function (x: u64) -> (got: u64)
+roles body(x named)
+body = function (x: u64) { { got: u64 = x; (got); }; }

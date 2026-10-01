@@ -1,0 +1,7 @@
+error[LUS4021]: a call that takes or gives a value used once stands where nothing is counted: `spend(x = y, token = token)` stands in a type: a call that is no term stands in code only; bind it where the program runs, and name what it gives
+ --> main.lus:4:15
+  |
+4 |     proof: Is(spend(x = y, token = token)) = .Is;
+  |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = call: spend(x = y, token = token)
+  = where: a type

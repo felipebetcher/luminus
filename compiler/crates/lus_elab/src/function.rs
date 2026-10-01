@@ -79,6 +79,9 @@ pub struct FunctionSignature {
     /// The writers whose out twins head the result, in order (`lang.md`
     /// 2.3): the body leaves each at every exit.
     pub writers: Vec<crate::writers::ExitWriter>,
+    /// Whether the function runs: an erased function and a tracked one hold
+    /// no binder in the program (`lang.md` 1.2).
+    pub runs: bool,
 }
 
 /// What a walk over the text of a signature looks for: a binder of a
@@ -220,6 +223,7 @@ pub fn infer_function_of_class(
         );
     }
     let base = ctx.depth();
+    let ran = ctx.set_body_runs(signature.runs);
     open_signature(ctx, &signature);
     let result_ty = signature.result_ty.clone();
     // A function's body runs where it is called: nothing changed around it
@@ -230,6 +234,7 @@ pub fn infer_function_of_class(
     let body = check(ctx, body, &result_ty);
     crate::writers::leave(ctx, entered);
     ctx.set_stale(saved);
+    ctx.set_body_runs(ran);
     // What the value of the body read leaves no statement after it to bind.
     ctx.take_rebinds(0);
     let body = body?;
@@ -260,16 +265,33 @@ pub fn signature_of_class(
     let origin = ctx.origin_of_expr(expr);
     let list = ctx.binders(data.params);
     let outer = ctx.locals_len();
+    let around = ctx.env().clone();
     let level = ctx.fresh_level();
     let was = ctx.set_position(Position::Erased);
+    // The binders are no part of a result that is being read around them.
+    let outside = ctx.set_parameters(None);
     let made = binders_and_result(ctx, expr, &list, data.result, level, written);
+    ctx.set_parameters(outside);
     ctx.set_position(was);
     let (mut binders, entries, locals, result, result_ty, class, pending, hidden, writers) = made?;
     let callee = match class {
         PiClass::Zero => Callee::Erased,
-        PiClass::Runs => Callee::Runtime,
-        PiClass::Computed => Callee::of_class(roles::class_here(ctx, &result_ty)?),
-        PiClass::Tracked => unreachable!("the elaborator writes no `tracked`"),
+        // A tracked function is a counted callee, as one that runs is
+        // (`lang.md` 2.3).
+        PiClass::Runs | PiClass::Tracked => Callee::Runtime,
+        // A function runs by its result or by a binder declared used once
+        // (`lang.md` 1.2), which the class of its type says. The roles are
+        // no part of that class, so the type is read once before it has
+        // them.
+        PiClass::Computed => match roles::class_here(ctx, &result_ty)? {
+            Class4::Zero => {
+                let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
+                let pi = ctx.add(Term::Pi(telescope, result, class), origin);
+                let value = ctx.eval_in(&around, pi)?;
+                Callee::of_class(roles::class_here(ctx, &value)?)
+            }
+            other => Callee::of_class(other),
+        },
     };
     let found = roles::findable(ctx, &binders, &[result]);
     roles::assign(ctx, callee, &mut binders, &entries, &found)?;
@@ -294,6 +316,7 @@ pub fn signature_of_class(
         outer,
         locals,
         writers,
+        runs: callee == Callee::Runtime && class != PiClass::Tracked,
     })
 }
 
@@ -324,6 +347,7 @@ fn binders_and_result(
 ) -> Elab<Signed> {
     let origin = ctx.origin_of_expr(expr);
     let first = ctx.depth();
+    let from = ctx.locals_len();
     let mut binders = Vec::with_capacity(list.len());
     let mut entries = Vec::with_capacity(list.len());
     let mut locals = Vec::with_capacity(list.len());
@@ -371,7 +395,26 @@ fn binders_and_result(
                 ty: place_ty,
             });
         }
-        let made = elab_binder_waiting(ctx, binder, Some(level));
+        // Each `_` in the place of an argument of the parameter's type is a
+        // binder with no name in front of the parameter, which the call
+        // finds by unification (`lang.md` 2.3).
+        let made = elab_binder_naming(ctx, binder, Some(level), &mut |_, nameless, ty| {
+            hidden.push(binders.len());
+            locals.push(SignatureLocal {
+                sym: None,
+                name: nameless.name,
+                ty: ty.clone(),
+                mark: Mark::Erased,
+                twin_of: None,
+                stated: None,
+            });
+            binders.push(nameless);
+            entries.push(Entry {
+                class: lus_core::class::Class4::Zero,
+                default_at: None,
+                ty,
+            });
+        });
         if !lends.is_empty() {
             let mut table = ctx.swap_operators(std::collections::BTreeMap::new());
             for lend in &lends {
@@ -428,9 +471,39 @@ fn binders_and_result(
     {
         return Err(crate::lends::names_no_cell(ctx, *lend));
     }
+    // A bare entry of the result names one of the parameters, which stand
+    // from here among the locals (`lang.md` 2.5).
+    let around = ctx.set_parameters(Some((from, ctx.locals_len())));
+    let read = result_type(ctx, expr, list, &params, written_result, of_result, first);
+    ctx.set_parameters(around);
+    let (result, writers) = read?;
+    ctx.level_le(of_result, level, origin)?;
+    let result_ty = ctx.eval(result)?;
+    // A function type with a `mut` parameter writes, so it runs even when
+    // its result is a fact about what it wrote (`lang.md` 2.5).
+    let class = match written {
+        PiClass::Computed if writes => PiClass::Runs,
+        other => other,
+    };
+    Ok((
+        binders, entries, locals, result, result_ty, class, pending, hidden, writers,
+    ))
+}
+
+/// The result of a signature, with its binders in scope, and the writers
+/// whose out twins head it.
+fn result_type(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    list: &[AstBinder],
+    params: &[Lvl],
+    written_result: Option<ExprId>,
+    of_result: LevelId,
+    first: Lvl,
+) -> Elab<(TermId, Vec<crate::writers::ExitWriter>)> {
     // Each writer leaves a content in its cell: its out twin heads the
     // result (`lang.md` 2.3 and 4.6).
-    let found = crate::writers::writers_of(ctx, list, &params)?;
+    let found = crate::writers::writers_of(ctx, list, params)?;
     let mut writers = Vec::with_capacity(found.len());
     let with_twins = match found.is_empty() {
         true => None,
@@ -470,17 +543,7 @@ fn binders_and_result(
             None => unit_type(ctx, expr)?,
         },
     };
-    ctx.level_le(of_result, level, origin)?;
-    let result_ty = ctx.eval(result)?;
-    // A function type with a `mut` parameter writes, so it runs even when
-    // its result is a fact about what it wrote (`lang.md` 2.5).
-    let class = match written {
-        PiClass::Computed if writes => PiClass::Runs,
-        other => other,
-    };
-    Ok((
-        binders, entries, locals, result, result_ty, class, pending, hidden, writers,
-    ))
+    Ok((result, writers))
 }
 
 /// Brings the binders of a signature back into scope, as they were.
@@ -650,6 +713,11 @@ pub fn elab_binder_waiting(
     let Some(ast) = ctx.ast() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
+    // A bare entry of the tuple type of a result has the type of the
+    // parameter of its name (`lang.md` 2.5).
+    if let Expr::Given = ast.expr(written.ty) {
+        return given_binder(ctx, written, within);
+    }
     let prefix = read_prefix(ast, written.ty);
     before_the_type(ctx, &prefix)?;
     let here = ctx.origin_of_expr(written.ty);
@@ -720,6 +788,204 @@ pub fn elab_binder_waiting(
         writes: matches!(prefix.lend, Some((true, _))),
         pending,
     })
+}
+
+/// The same, where `_` in the place of an argument of the binder's type is
+/// a binder with no name, new at each occurrence (`lang.md` 2.3): each one is
+/// brought into scope in front of the binder, erased, and handed to
+/// `nameless` with its type, and the `_` is that variable.
+///
+/// The type of a `_` is the type its place asks for, which is known only
+/// once the type around it is read. So the binder's type is read once for
+/// each `_`, to hear that type, and taken back; then once more with every
+/// `_` bound. A type that names an unknown, or a variable the type itself
+/// binds, is no type a binder in front can have.
+pub fn elab_binder_naming(
+    ctx: &mut Ctx,
+    written: &AstBinder,
+    within: Option<LevelId>,
+    nameless: &mut dyn FnMut(&mut Ctx, Binder, Value),
+) -> Elab<MadeBinder> {
+    let holes = match ctx.ast() {
+        Some(ast) => {
+            let mut found = Vec::new();
+            argument_holes(ast, written.ty, &mut found, 0);
+            found
+        }
+        None => Vec::new(),
+    };
+    let mut bound: Vec<ExprId> = Vec::with_capacity(holes.len());
+    let mut failed = None;
+    for hole in &holes {
+        let depth = ctx.depth();
+        let checkpoint = ctx.checkpoint();
+        let wanted = ctx.want_types(&[*hole]);
+        let read = elab_binder_waiting(ctx, written, within);
+        let heard = ctx.heard_types(&[*hole], wanted);
+        let ty = match heard.first() {
+            Some((_, ty)) => crate::block::settled(ctx, ty, depth, 0),
+            None => Ok(None),
+        };
+        ctx.rewind(checkpoint);
+        let ty = match (read, ty) {
+            (Err(error), _) | (_, Err(error)) => {
+                failed = Some(error);
+                break;
+            }
+            (Ok(_), Ok(Some(ty))) => ty,
+            (Ok(_), Ok(None)) => {
+                failed = Some(ElabError::cannot_infer(
+                    ctx.expr_loc(*hole),
+                    "the type of this `_` is not known where its binder would stand: declare a binder with a name",
+                ));
+                break;
+            }
+        };
+        let term = ctx.quote(&ty)?;
+        let name = ctx.no_name();
+        let level = ctx.push_bound(None, name, ty.clone(), Some(Mark::Erased));
+        ctx.set_bound_part(*hole, Some((level, ty.clone())));
+        bound.push(*hole);
+        nameless(
+            ctx,
+            Binder {
+                name,
+                ty: term,
+                written: Written::Ghost,
+                implicit: true,
+                role: Role::Implicit,
+                key: false,
+                default: None,
+                twin_of: None,
+            },
+            ty,
+        );
+    }
+    let made = match failed {
+        Some(error) => Err(error),
+        None => elab_binder_waiting(ctx, written, within),
+    };
+    for hole in bound {
+        ctx.set_bound_part(hole, None);
+    }
+    made
+}
+
+/// The `_` that stand in the place of an argument in a written type, in the
+/// order they are written, through the arguments of the calls it is made
+/// of. A function type, a tuple type, a `type` and a block bind names of
+/// their own, so the walk stops there.
+fn argument_holes(ast: &Ast, expr: ExprId, found: &mut Vec<ExprId>, depth: u32) {
+    if depth >= MAX_WALK {
+        return;
+    }
+    let next = depth.saturating_add(1);
+    match *ast.expr(expr) {
+        Expr::Marked { inner, .. } | Expr::ConstType(inner) => {
+            argument_holes(ast, inner, found, next);
+        }
+        Expr::Call { args, .. } => {
+            for arg in ast.args(args) {
+                match ast.expr(arg.value) {
+                    Expr::Hole => found.push(arg.value),
+                    _ => argument_holes(ast, arg.value, found, next),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A bare entry of the tuple type of a result, `read` in `-> (got: T,
+/// read)`: a field of that name with the type and the mark of the parameter
+/// of that name (`lang.md` 2.5). A parameter stands among the locals where
+/// the signature said its parameters do, so a field of the tuple is none. A
+/// name that is no parameter is LUS2036.
+fn given_binder(ctx: &mut Ctx, written: &AstBinder, within: Option<LevelId>) -> Elab<MadeBinder> {
+    let sym = written.name.sym;
+    let parameter = ctx.parameters().and_then(|(from, to)| {
+        ctx.locals()
+            .get(from..to)?
+            .iter()
+            .rev()
+            .find(|local| local.sym == Some(sym) && local.kind.binds())
+            .cloned()
+    });
+    let Some(parameter) = parameter else {
+        let text = ctx.text(sym).to_string();
+        let loc = ctx.loc_of_span(written.name.span);
+        return Err(no_such_parameter(loc, &text));
+    };
+    let value = parameter.ty.clone();
+    let ty = ctx.quote(&value)?;
+    // The field is a type at the level of the parameter's, which is at most
+    // the level of the whole (`lang.md` 1.4).
+    if let Some(level) = within {
+        let origin = ctx.origin_of_span(written.name.span);
+        let depth = ctx.depth();
+        let mut locals = ctx.scope_locals();
+        let (cx, levels) = ctx.core_mut();
+        let zonked = zonk(cx, depth, ty)?;
+        let sort = lus_core::check::typing::type_of(cx, levels, &mut locals, zonked)?;
+        if let Value::Sort(of_field, _) = ctx.force(&sort)? {
+            ctx.level_le(of_field, level, origin)?;
+        }
+    }
+    let written_mark = match parameter.mark {
+        Some(mark) => Written::from_mark(mark),
+        None => Written::None,
+    };
+    let class = roles::class_here(ctx, &value)?;
+    Ok(MadeBinder {
+        binder: Binder {
+            name: ctx.name(sym),
+            ty,
+            written: written_mark,
+            implicit: false,
+            role: Role::Positional,
+            key: false,
+            default: None,
+            twin_of: None,
+        },
+        value: value.clone(),
+        entry: Entry {
+            class: roles::effective(written_mark, class),
+            default_at: None,
+            ty: value,
+        },
+        writes: false,
+        pending: None,
+    })
+}
+
+/// LUS2036: a bare entry of a result that names no parameter of the
+/// function (`lang.md` 2.5).
+fn no_such_parameter(loc: lus_diag::span::Loc, text: &str) -> ElabError {
+    ElabError::of(
+        Diagnostic::new(
+            codes::TUPLE_VALUE_WHERE_A_TYPE_IS_EXPECTED,
+            loc,
+            format!(
+                "`{text}` is no parameter of this function: a bare entry of a result gives a parameter back, and any other field is `{text}: T`"
+            ),
+        )
+        .with_data("name", Data::str(text)),
+    )
+}
+
+/// LUS2036 for the type of a bare entry read where no binder of a result
+/// stands. The parser writes one only as the type of such a binder
+/// (`lang.md` 2.1), so no source reaches this.
+pub fn bare_entry_out_of_place(ctx: &Ctx, expr: ExprId) -> ElabError {
+    let loc = ctx.expr_loc(expr);
+    let text = ctx
+        .session()
+        .sources
+        .text(loc.file)
+        .get(loc.span.start as usize..loc.span.end as usize)
+        .unwrap_or("")
+        .to_string();
+    no_such_parameter(loc, &text)
 }
 
 /// The declared type of a binding, of a block or of the top level, and the
@@ -799,14 +1065,19 @@ fn before_the_type(ctx: &mut Ctx, prefix: &Prefix) -> Elab<()> {
             // `u64` (`lang.md` 4.6).
             AstMark::One if !writes => return Ok(()),
             AstMark::One => "a `mut` lend is used once already: the `1` says nothing",
-            AstMark::Tracked => return Err(tracked_not_built_yet(ctx, at)),
+            AstMark::Tracked => "a lend is an address, which is in the program: write `0`",
             AstMark::Many => "a lend is `*` by itself or cannot be",
         };
         return Err(plain_prefix_error(ctx, at, why));
     }
-    // `0 (a: T, ...)` is part of the tuple type and never reaches here; any
-    // other mark before a tuple type is refused (`lang.md` 2.13).
-    if prefix.key.is_none() && matches!(ast.expr(prefix.ty), Expr::TupleType(_)) {
+    // `0 (a: T, ...)` is part of the tuple type and never reaches here.
+    // `tracked` holds a tuple out of the program as it holds any type, by
+    // the class of the tuple (`lang.md` 1.2). Any other mark before a tuple
+    // type is refused (`lang.md` 2.13).
+    if prefix.key.is_none()
+        && mark != AstMark::Tracked
+        && matches!(ast.expr(prefix.ty), Expr::TupleType(_))
+    {
         return Err(plain_prefix_error(ctx, at, crate::expr::TUPLE_CLASS));
     }
     if prefix.key.is_some() && mark == AstMark::Zero {
@@ -819,15 +1090,12 @@ fn before_the_type(ctx: &mut Ctx, prefix: &Prefix) -> Elab<()> {
     Ok(())
 }
 
-/// LUS9001 for the mark `tracked`, which the checker does not read yet.
-pub fn tracked_not_built_yet(ctx: &Ctx, at: ExprId) -> ElabError {
-    ElabError::not_built_yet(ctx.expr_loc(at), "the mark `tracked`")
-}
-
 /// What the mark at the head of a binder's type writes, once the class of
-/// the type is known (`lang.md` 1.2 and 4.6): `0` fits every type, `1` fits a
-/// type of class `*`, and `*` fits no type but `Type` and `type`.
-fn mark_on(ctx: &mut Ctx, prefix: &Prefix, ty: &Value, class: Class4) -> Elab<Written> {
+/// the type is known (the table of `lang.md` 1.2): `0` fits every type, `1`
+/// fits a type of class `*`, `tracked` fits a type of class `1` and a
+/// `0 type` whose fields may be used once, and `*` fits no type but `Type`
+/// and `type`. A type of a class not known takes `1` and `tracked`.
+pub fn mark_on(ctx: &mut Ctx, prefix: &Prefix, ty: &Value, class: Class4) -> Elab<Written> {
     let Some((mark, at)) = prefix.mark else {
         return Ok(Written::None);
     };
@@ -837,7 +1105,13 @@ fn mark_on(ctx: &mut Ctx, prefix: &Prefix, ty: &Value, class: Class4) -> Elab<Wr
             // A type whose class is not known counts as `1`, and at an
             // instance of class `*` the mark consumes it once.
             Class4::Many | Class4::Unknown => Ok(Written::Once),
-            Class4::Tracked => unreachable!("the elaborator writes no `tracked`"),
+            Class4::Tracked => Err(prefix_error(
+                ctx,
+                at,
+                ty,
+                class,
+                "a token is not in the program, and it is used once already",
+            )),
             Class4::One => Err(prefix_error(ctx, at, ty, class, "the `1` says nothing")),
             Class4::Zero => Err(prefix_error(
                 ctx,
@@ -847,7 +1121,35 @@ fn mark_on(ctx: &mut Ctx, prefix: &Prefix, ty: &Value, class: Class4) -> Elab<Wr
                 "an erased value is never used once",
             )),
         },
-        AstMark::Tracked => Err(tracked_not_built_yet(ctx, at)),
+        AstMark::Tracked => match class {
+            Class4::One | Class4::Unknown => Ok(Written::Tracked),
+            Class4::Many => {
+                let names = ctx.names();
+                let text = ctx.show(ty, &names);
+                let why = format!(
+                    "a copyable value out of the program is only mentioned: write `0 {text}`"
+                );
+                Err(prefix_error(ctx, at, ty, class, &why))
+            }
+            Class4::Tracked => Err(prefix_error(
+                ctx,
+                at,
+                ty,
+                class,
+                "the `tracked` says nothing",
+            )),
+            // A `0 type` sets the class a binder has with nothing written,
+            // and held `tracked` its fields are held as their own classes
+            // say (`lang.md` 2.4).
+            Class4::Zero if roles::held_once(ctx, ty)? => Ok(Written::Tracked),
+            Class4::Zero => Err(prefix_error(
+                ctx,
+                at,
+                ty,
+                class,
+                "the `tracked` says nothing: no field of an erased value is used once",
+            )),
+        },
         AstMark::Many => {
             let why = if class == Class4::Many {
                 "the `*` says nothing"

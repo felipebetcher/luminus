@@ -534,7 +534,7 @@ fn a_writing_call_inside_an_expression_runs_before_its_statement() {
         "pub bump = function (v: Mut u64) -> (old: u64) {
     old = v.deref;
     mut v.deref = 3;
-    (old = old)
+    (old)
 };
 pub f = function (x: u64) -> u64 {
     y: Option((old: u64)) = .Some(value = bump(v = mut x));

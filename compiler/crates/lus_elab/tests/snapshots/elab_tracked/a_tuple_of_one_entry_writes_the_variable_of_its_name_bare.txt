@@ -1,0 +1,7 @@
+error[LUS2020]: an entry is not written as the callee asks: write `(got)`: one bare name is the field of its name
+ --> main.lus:2:52
+  |
+2 | body = function (x: u64) -> (got: u64) { got = x; (got = got) };
+  |                                                    ^^^
+  = entry: got
+  = rule: write the name

@@ -1,0 +1,7 @@
+error[LUS2020]: an entry is not written as the callee asks: `token` is a token, and a bare name never fills it: write `token = token`
+ --> main.lus:2:58
+  |
+2 | bare = function (token: Token, x: u64) -> u64 { spend(x, token) };
+  |                                                          ^^^^^
+  = entry: token
+  = rule: by name

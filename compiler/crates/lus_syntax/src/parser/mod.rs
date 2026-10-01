@@ -424,7 +424,7 @@ mod tests {
 
     #[test]
     fn an_unknown_escape_does_not_silence_the_parser() {
-        assert_eq!(codes_of("x = \"a\\q\";\ny = (b);\n"), vec![4, 1]);
+        assert_eq!(codes_of("x = \"a\\q\";\ny = (1);\n"), vec![4, 1]);
     }
 
     #[test]

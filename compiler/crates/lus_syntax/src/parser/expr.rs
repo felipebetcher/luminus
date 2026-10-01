@@ -375,6 +375,8 @@ impl Parser<'_> {
 
     /// `(` as a primary. The first entry decides: `name :` starts a tuple type,
     /// anything else a tuple value. Parentheses never group: `{ e }` does.
+    /// One bare name, `(name)`, is the tuple value whose field `name` is the
+    /// variable `name` (`lang.md` 2.13); any other entry alone is an error.
     fn parentheses(&mut self) -> Parsed<ExprId> {
         self.nested(|parser| {
             let open = parser.bump().span;
@@ -393,6 +395,7 @@ impl Parser<'_> {
             let span = open.join(parser.last_span());
             if let [only] = args.as_slice()
                 && only.name.is_none()
+                && !matches!(parser.builder.expr(only.value), Expr::Name(_))
             {
                 let found = TokenKind::RParen.describe();
                 let message = "a list of one entry is not a value: write `{ x }`";

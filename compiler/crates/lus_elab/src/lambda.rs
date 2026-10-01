@@ -11,7 +11,7 @@
 
 use lus_core::error::CoreError;
 use lus_core::ids::{Origin, TelescopeId, TermId};
-use lus_core::term::{Binder, Role, Term};
+use lus_core::term::{Binder, PiClass, Role, Term};
 use lus_core::value::{Closure, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -23,6 +23,7 @@ use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
 use crate::expr::check;
 use crate::pattern;
+use crate::roles::Callee;
 
 /// One parameter of a lambda that is a pattern and not a name: the variable it
 /// binds, its type, and what to take it apart with.
@@ -45,7 +46,13 @@ pub fn check_lambda(
     expected: &Value,
 ) -> Elab<TermId> {
     let origin = ctx.origin_of_expr(expr);
-    let Value::Pi(closure, _) = ctx.force(expected)? else {
+    let forced = ctx.force(expected)?;
+    // The binders of a lambda for a function type that runs are variables
+    // of the program; an erased or a tracked one holds none there
+    // (`lang.md` 1.2).
+    let runs = !matches!(forced, Value::Pi(_, PiClass::Tracked))
+        && Callee::of_function(ctx, &forced)? == Callee::Runtime;
+    let Value::Pi(closure, _) = forced else {
         let loc = ctx.expr_loc(expr);
         return Err(ctx.takes_its_type(
             loc,
@@ -108,7 +115,9 @@ pub fn check_lambda(
     // (`lang.md` 2.5), so every cell its body changes is its own, and
     // what the body changed or owes ends with it.
     let aside = ctx.take_rebinds(0);
+    let ran = ctx.set_body_runs(runs);
     let made = binders(ctx, &closure, &list, &named, &plain, body, origin);
+    ctx.set_body_runs(ran);
     ctx.take_rebinds(0);
     ctx.truncate_locals(outer);
     for rebind in aside {
@@ -210,7 +219,7 @@ fn take_apart(
 /// Whether a call through the type leaves the binder out, so that a lambda
 /// binds it by name and not by its place in the list (`lang.md` 2.3).
 fn left_out(binder: &Binder) -> bool {
-    matches!(binder.role, Role::Implicit | Role::Defaulted)
+    matches!(binder.role, Role::Implicit | Role::Defaulted | Role::Found)
 }
 
 /// LUS2009: a name that is no binder the lambda may bind by name, with the
