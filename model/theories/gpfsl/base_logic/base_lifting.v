@@ -41,10 +41,117 @@ Section base_lifting.
 
 Context `{!noprolG Σ}.
 
+(** * Lifting from the steps of memory *)
+(** An expression that is neither a new prophecy nor a [Resolve] takes the
+    steps of memory, which nobody sees from outside and which leave the
+    prophecies as they are. So its rule is proved over the state of the
+    memory alone. These are the lifting lemmas of Iris, stated so. *)
+Local Notation base_reducible := nopro_lang.mem_reducible.
+
+Lemma wp_lift_atomic_mem_step_fupd {s E1 E2}
+    {Φ : nopro_lang.val → iProp Σ} (e1 : nopro_lang.expr)
+    `{!nopro_lang.MemExpr e1} :
+  language.to_val e1 = None →
+  (∀ (σ1 : state) ns (κ : list Empty_set) (κs : list observation) (nt : nat),
+    hist_interp σ1 ∗ time_interp ns ={E1}=∗
+    ⌜base_reducible e1 σ1⌝ ∗
+    ∀ e2 σ2 efs, ⌜nopro_lang.base_step e1 σ1 κ e2 σ2 efs⌝ -∗ £ 1 ={E1}[E2]▷=∗
+      (hist_interp σ2 ∗ time_interp (S ns)) ∗
+      from_option Φ False (language.to_val e2) ∗
+      [∗ list] ef ∈ efs, WP ef @ s; ⊤ {{ fork_post }})
+  ⊢ WP e1 @ s; E1 {{ Φ }}.
+Proof.
+  iIntros (?) "H". iApply wp_lift_atomic_base_step_fupd; [done|].
+  iIntros ([σ1 ps] ns κ κs nt) "(Hσ & Ht & Hp)".
+  iMod ("H" $! σ1 ns [] κs nt with "[$Hσ $Ht]") as "[%Hred H]". iModIntro.
+  iSplit. { iPureIntro. by apply nopro_lang.mem_reducible_reducible. }
+  iIntros (e2 [σ2 ps2] efs Hstep) "Hcred".
+  apply nopro_lang.mem_expr_step in Hstep as (-> & Hu & Hstep); [|done].
+  simpl in *. subst ps2.
+  iMod ("H" $! e2 σ2 efs with "[//] Hcred") as "H".
+  iIntros "!> !>". iMod "H" as "([$ $] & $ & $)". by iFrame.
+Qed.
+
+Lemma wp_lift_atomic_mem_step {s E}
+    {Φ : nopro_lang.val → iProp Σ} (e1 : nopro_lang.expr)
+    `{!nopro_lang.MemExpr e1} :
+  language.to_val e1 = None →
+  (∀ (σ1 : state) ns (κ : list Empty_set) (κs : list observation) (nt : nat),
+    hist_interp σ1 ∗ time_interp ns ={E}=∗
+    ⌜base_reducible e1 σ1⌝ ∗
+    ▷ ∀ e2 σ2 efs, ⌜nopro_lang.base_step e1 σ1 κ e2 σ2 efs⌝ -∗ £ 1 ={E}=∗
+      (hist_interp σ2 ∗ time_interp (S ns)) ∗
+      from_option Φ False (language.to_val e2) ∗
+      [∗ list] ef ∈ efs, WP ef @ s; ⊤ {{ fork_post }})
+  ⊢ WP e1 @ s; E {{ Φ }}.
+Proof.
+  iIntros (?) "H". iApply wp_lift_atomic_mem_step_fupd; [done|].
+  iIntros (σ1 ns κ κs nt) "Hσ1". iMod ("H" $! σ1 ns κ κs nt with "Hσ1") as "[$ H]".
+  iModIntro. iIntros (e2 σ2 efs Hstep) "Hcred". iModIntro. iNext.
+  by iApply ("H" with "[//] Hcred").
+Qed.
+
+Lemma wp_lift_atomic_mem_step_no_fork_fupd {s E1 E2}
+    {Φ : nopro_lang.val → iProp Σ} (e1 : nopro_lang.expr)
+    `{!nopro_lang.MemExpr e1} :
+  language.to_val e1 = None →
+  (∀ (σ1 : state) ns (κ : list Empty_set) (κs : list observation) (nt : nat),
+    hist_interp σ1 ∗ time_interp ns ={E1}=∗
+    ⌜base_reducible e1 σ1⌝ ∗
+    ∀ e2 σ2 efs, ⌜nopro_lang.base_step e1 σ1 κ e2 σ2 efs⌝ -∗ £ 1 ={E1}[E2]▷=∗
+      ⌜efs = []⌝ ∗ (hist_interp σ2 ∗ time_interp (S ns)) ∗
+      from_option Φ False (language.to_val e2))
+  ⊢ WP e1 @ s; E1 {{ Φ }}.
+Proof.
+  iIntros (?) "H". iApply wp_lift_atomic_mem_step_fupd; [done|].
+  iIntros (σ1 ns κ κs nt) "Hσ1". iMod ("H" $! σ1 ns κ κs nt with "Hσ1") as "[$ H]".
+  iModIntro. iIntros (v2 σ2 efs Hstep) "Hcred".
+  iMod ("H" $! v2 σ2 efs with "[# //] Hcred") as "H".
+  iIntros "!> !>". iMod "H" as "(-> & ? & ?) /=". by iFrame.
+Qed.
+
+Lemma wp_lift_atomic_mem_step_no_fork {s E}
+    {Φ : nopro_lang.val → iProp Σ} (e1 : nopro_lang.expr)
+    `{!nopro_lang.MemExpr e1} :
+  language.to_val e1 = None →
+  (∀ (σ1 : state) ns (κ : list Empty_set) (κs : list observation) (nt : nat),
+    hist_interp σ1 ∗ time_interp ns ={E}=∗
+    ⌜base_reducible e1 σ1⌝ ∗
+    ▷ ∀ e2 σ2 efs, ⌜nopro_lang.base_step e1 σ1 κ e2 σ2 efs⌝ -∗ £ 1 ={E}=∗
+      ⌜efs = []⌝ ∗ (hist_interp σ2 ∗ time_interp (S ns)) ∗
+      from_option Φ False (language.to_val e2))
+  ⊢ WP e1 @ s; E {{ Φ }}.
+Proof.
+  iIntros (?) "H". iApply wp_lift_atomic_mem_step; [done|].
+  iIntros (σ1 ns κ κs nt) "Hσ1". iMod ("H" $! σ1 ns κ κs nt with "Hσ1") as "[$ H]".
+  iModIntro. iNext. iIntros (v2 σ2 efs Hstep) "Hcred".
+  iMod ("H" $! v2 σ2 efs with "[//] Hcred") as "(-> & ? & ?) /=". by iFrame.
+Qed.
+
+Lemma wp_lift_pure_det_mem_step_no_fork' {s E}
+    {Φ : nopro_lang.val → iProp Σ} (e1 e2 : nopro_lang.expr)
+    `{!nopro_lang.MemExpr e1} :
+  language.to_val e1 = None →
+  (∀ σ1, base_reducible e1 σ1) →
+  (∀ σ1 κ e2' σ2 efs',
+    nopro_lang.base_step e1 σ1 κ e2' σ2 efs' →
+    κ = [] ∧ σ2 = σ1 ∧ e2' = e2 ∧ efs' = []) →
+  ▷ (£ 1 -∗ WP e2 @ s; E {{ Φ }}) ⊢ WP e1 @ s; E {{ Φ }}.
+Proof.
+  intros ? Hred Hdet. apply wp_lift_pure_det_base_step_no_fork'; [done|..].
+  - intros [σ1 ps]. by apply nopro_lang.mem_reducible_reducible.
+  - intros [σ1 ps] κ e2' [σ2 ps2] efs' Hstep.
+    apply nopro_lang.mem_expr_step in Hstep as (-> & Hu & Hstep); [|done].
+    simpl in *. subst ps2.
+    by destruct (Hdet _ _ _ _ _ Hstep) as (_ & -> & -> & ->).
+Qed.
+
 (* Pure steps *)
 
 Local Ltac solve_exec_safe :=
-  intros; destruct_and?; subst; eexists _, _, []; do 2 econstructor;
+  intros; destruct_and?; subst;
+  lazymatch goal with |- base_reducible_no_obs _ ?ρ => destruct ρ end;
+  eexists _, _, []; do 3 econstructor;
   simpl; eauto with lia.
 Local Ltac solve_exec_puredet :=
   simpl; intros; destruct_and?; inv_base_step; inv_bin_op_eval;
@@ -127,7 +234,7 @@ Lemma iwp_nd_int E 𝓥 :
     NdInt at 𝓥 @ E
   {{{ (z : Z), RET #z at 𝓥; seen 𝓥 }}}.
 Proof.
-  iIntros (Φ) ">seen HΦ". iApply wp_lift_atomic_base_step_no_fork; auto.
+  iIntros (Φ) ">seen HΦ". iApply wp_lift_atomic_mem_step_no_fork; auto.
   iIntros (σ1 ? κ κs ?) "[Hσ Htime] !>". iSplit.
   - iPureIntro. eexists [], (#0 at 𝓥)%E, σ1, [].
     econstructor; [apply NdIntS|constructor].
@@ -146,7 +253,7 @@ Lemma iwp_alloc E n 𝓥:
       ∗ (l ↦∗ repeat #☠ (Z.to_nat n)
       ∗ [∗ list] i ∈ seq 0 (Z.to_nat n), meta_token (l >> i) ⊤) 𝓥'.(cur) }}}.
 Proof.
-  iIntros (SUB ? Φ) ">Seen HΦ". iApply wp_lift_atomic_base_step_no_fork; auto.
+  iIntros (SUB ? Φ) ">Seen HΦ". iApply wp_lift_atomic_mem_step_no_fork; auto.
   iIntros (σ1 ? κ κs ?) "[Hσ Htime]".
   iMod (hist_interp_seen_wf _ _ _ SUB with "Hσ Seen") as "[Hσ [%WF %HC]]".
   iModIntro. iSplit; [iPureIntro|iNext].
@@ -221,7 +328,7 @@ Lemma iwp_free E (n : Z) (l: loc) 𝓥 :
   {{{ 𝓥', RET #☠ at 𝓥'; ⌜𝓥 ⊑ 𝓥'⌝ ∗ seen 𝓥' }}}.
 Proof.
   iIntros (SUB ? Φ) "(>Seen & >Hmt & >Hf) HΦ".
-  iApply wp_lift_atomic_base_step_no_fork; auto.
+  iApply wp_lift_atomic_mem_step_no_fork; auto.
   iIntros (σ1 ? κ κs ?) "[Hσ Htime]".
   (* accessing hist_ctx *)
   iMod (hist_interp_open _ _ SUB with "Hσ") as "[Hσ HClose]".
@@ -304,7 +411,7 @@ Lemma iwp_read l q C rs ws o E Va 𝓥 :
               else ∀ Vna, na_local l rs Vna → na_local l (rs ∪ {[tr]}) (join Vna 𝓥'.(cur)))⌝ }}}.
 Proof.
   iIntros (ALLOC DRF NASGL SUB Φ) "(>seen & >hist & ana & Haw) HΦ".
-  iApply wp_lift_atomic_base_step_no_fork; first auto.
+  iApply wp_lift_atomic_mem_step_no_fork; first auto.
   iIntros (σ1 ? κ κs ?) "[Hσ Htime]".
   (* accessing hist_ctx *)
   iMod (hist_interp_open _ _ SUB with "Hσ") as "[Hσ HClose]".
@@ -455,7 +562,7 @@ Lemma iwp_write l (v: val) C Va rs ws o E 𝓥:
             ∧ write_helper 𝓥 o l t ∅ m.(mrel) 𝓥'⌝ }}}.
 Proof.
   iIntros (ALLOC NA AT NASGL SUB Φ) "(>seen & >hist & na & aw & ar) HΦ".
-  iApply wp_lift_atomic_base_step_no_fork; first auto.
+  iApply wp_lift_atomic_mem_step_no_fork; first auto.
   iIntros (σ1 ? κ κs ?) "[Hσ Htime]".
   (* accessing hist_ctx *)
   iMod (hist_interp_open _ _ SUB with "Hσ") as "[Hσ HClose]".
@@ -651,7 +758,7 @@ Lemma iwp_cas l vr vw orf or ow C q
   -∗ WP CAS #l #vr vw orf or ow at 𝓥 @ E {{ Φ }}.
 Proof.
   iIntros ">seen >hist ar na aw HΦ".
-  iApply wp_lift_atomic_base_step_no_fork_fupd; first auto.
+  iApply wp_lift_atomic_mem_step_no_fork_fupd; first auto.
   iIntros (σ1 ? κ κs ?) "[Hσ Htime]".
   (* accessing hist_ctx *)
   iMod (hist_interp_open _ _ SUB with "Hσ") as "[Hσ HClose]".
@@ -845,7 +952,7 @@ Lemma iwp_rmw l op (zw : Z) or ow C q
   -∗ WP Rmw op #l #zw or ow at 𝓥 @ E {{ Φ }}.
 Proof.
   iIntros ">seen >hist ar na aw HΦ".
-  iApply wp_lift_atomic_base_step_no_fork_fupd; first auto.
+  iApply wp_lift_atomic_mem_step_no_fork_fupd; first auto.
   iIntros (σ1 ? κ κs ?) "[Hσ Htime]".
   (* accessing hist_ctx *)
   iMod (hist_interp_open _ _ SUB with "Hσ") as "[Hσ HClose]".
@@ -897,7 +1004,7 @@ Lemma iwp_acq_fence E 𝓥 (SUB: ↑histN ⊆ E) :
     FenceAcq at 𝓥 @ E
   {{{ 𝓥', RET #☠ at 𝓥'; seen 𝓥' ∗ ⌜𝓥 ⊑ 𝓥' ∧ 𝓥'.(cur) = 𝓥'.(acq)⌝ }}}.
 Proof.
-  iIntros (Φ) ">seen HΦ". iApply wp_lift_atomic_base_step_no_fork; auto.
+  iIntros (Φ) ">seen HΦ". iApply wp_lift_atomic_mem_step_no_fork; auto.
   iIntros (σ1 ? κ κs ?) "[Hσ Htime] !>". iSplit.
   - iPureIntro. destruct (acq_fence_base_step σ1 𝓥) as [σ2 [𝓥2 STEP]].
     econstructor. do 3 eexists. exact STEP.
@@ -931,7 +1038,7 @@ Lemma iwp_rel_fence E 𝓥 (SUB: ↑histN ⊆ E) :
     FenceRel at 𝓥 @ E
   {{{ 𝓥', RET #☠ at 𝓥'; seen 𝓥' ∗ ⌜𝓥 ⊑ 𝓥' ∧ 𝓥'.(rel) = 𝓥'.(cur)⌝}}}.
 Proof.
-  iIntros (Φ) "seen HΦ". iApply wp_lift_atomic_base_step_no_fork; auto.
+  iIntros (Φ) "seen HΦ". iApply wp_lift_atomic_mem_step_no_fork; auto.
   iIntros (σ1 ? κ κs ?) "[Hσ Htime] !>". iSplit.
   - iPureIntro. destruct (rel_fence_base_step σ1 𝓥) as [σ2 [𝓥2 STEP]].
     econstructor. do 3 eexists. exact STEP.
@@ -965,7 +1072,7 @@ Lemma iwp_sc_fence E 𝓥 𝓢 (SUB: ↑histN ⊆ E) :
   {{{ 𝓢' 𝓥', RET #☠ at 𝓥';
     seen 𝓥' ∗ sc_view 𝓢' ∗ ⌜𝓥 ⊑ 𝓥' ∧ ∃ 𝓢0, 𝓢 ⊑ 𝓢0 ∧ sc_fence_helper 𝓥 𝓢0 𝓥' 𝓢'⌝}}}.
 Proof.
-  iIntros (Φ) "[>seen >SC] HΦ". iApply wp_lift_atomic_base_step_no_fork; auto.
+  iIntros (Φ) "[>seen >SC] HΦ". iApply wp_lift_atomic_mem_step_no_fork; auto.
   iIntros (σ1 ? κ κs ?) "[Hσ Htime] !>". iSplit.
   - iPureIntro. destruct (sc_fence_base_step σ1 𝓥) as [σ2 [𝓥2 STEP]].
     econstructor. do 3 eexists. exact STEP.
@@ -1004,7 +1111,7 @@ Lemma iwp_sc_fence' E 𝓥 (SUB: ↑histN ⊆ E) :
   {{{ 𝓢' 𝓥', RET #☠ at 𝓥';
     seen 𝓥' ∗ sc_view 𝓢' ∗ ⌜𝓥 ⊑ 𝓥' ∧ ∃ 𝓢0, sc_fence_helper 𝓥 𝓢0 𝓥' 𝓢'⌝}}}.
 Proof.
-  iIntros (Φ) "seen HΦ". iApply wp_lift_atomic_base_step_no_fork; auto.
+  iIntros (Φ) "seen HΦ". iApply wp_lift_atomic_mem_step_no_fork; auto.
   iIntros (σ1 ? κ κs n) "[Hσ Htime] !>". iSplit.
   - iPureIntro. destruct (sc_fence_base_step σ1 𝓥) as [σ2 [𝓥2 STEP]].
     econstructor. do 3 eexists. exact STEP.
@@ -1037,5 +1144,52 @@ Proof.
 Qed.
 
 (* TODO: add syscall to the language *)
+
+(** * Prophecies *)
+
+(** A new prophecy: the machine gives a name it has not given, and the logic
+    gives the values that the steps to come resolve that name with. *)
+Lemma iwp_new_proph E 𝓥 :
+  {{{ True }}}
+    NewProph at 𝓥 @ E
+  {{{ (p : proph_id) pvs, RET #(Z.pos p) at 𝓥; proph p pvs }}}.
+Proof.
+  iIntros (Φ) "_ HΦ". iApply wp_lift_atomic_base_step_no_fork; auto.
+  iIntros ([σ1 ps] ns κ κs nt) "(Hσ & Ht & Hp) !>". iSplit.
+  - iPureIntro. destruct (exist_fresh ps) as [p Hp].
+    eexists [], _, _, []. by apply (nopro_lang.new_proph_step _ _ _ p).
+  - iNext. iIntros (e2 σ2 efs Hstep) "_". inv_base_step.
+    iMod (proph_map_new_proph with "Hp") as "[Hp Hpr]"; [done|].
+    iMod (time_interp_step with "Ht") as "Ht".
+    iModIntro. iSplit; [done|]. iFrame "Hσ Ht Hp". by iApply "HΦ".
+Qed.
+
+(** An instruction of memory under a [Resolve] takes its one step, and the
+    prophecy is resolved with the value the instruction gave and with [w]:
+    that pair was the first of the values the prophecy held. *)
+Lemma iwp_resolve E e (Φ : nopro_lang.val → iProp Σ) (p : proph_id) (w : val)
+    pvs 𝓥 :
+  atomic_instr e → to_val e = None →
+  proph p pvs -∗
+  WP e at 𝓥 @ E {{ r, ∀ pvs', ⌜pvs = (nopro_lang.val_val r, w) :: pvs'⌝ -∗
+                      proph p pvs' -∗ Φ r }} -∗
+  WP Resolve e #(Z.pos p) w at 𝓥 @ E {{ Φ }}.
+Proof.
+  iIntros (Hi He) "Hp WPe".
+  rewrite !wp_unfold /wp_pre /= /nopro_lang.to_val /= He /=.
+  iIntros (ρ1 ns κ κs nt) "Hσ".
+  iMod ("WPe" $! ρ1 ns [] (κ ++ κs) nt with "Hσ") as "[%Hred WPe]". iModIntro.
+  iSplit. { iPureIntro. by apply resolve_reducible. }
+  iIntros (e2 ρ2 efs Hstep) "Hcred".
+  apply resolve_prim_step in Hstep as (v & 𝓥' & -> & -> & Hstep).
+  iMod ("WPe" $! _ ρ2 efs with "[//] Hcred") as "WPe".
+  iIntros "!> !>". iMod "WPe". iModIntro.
+  iApply (step_fupdN_wand with "WPe"). iIntros ">((Hσ & Ht & Hκ) & WPe & $)".
+  iMod (proph_map_resolve_proph p (v, w) κs with "[$Hκ $Hp]")
+    as (pvs' ->) "[Hκ Hp]".
+  iFrame "Hσ Ht Hκ".
+  rewrite !wp_unfold /wp_pre /= /nopro_lang.to_val /= to_of_val /=.
+  iMod "WPe". iModIntro. by iApply ("WPe" with "[//] Hp").
+Qed.
 
 End base_lifting.

@@ -63,6 +63,21 @@ Proof.
   by iMod ("HClose" with "Hσ'") as "$".
 Qed.
 
+(** The same of a step of the machine: a step of memory, a new prophecy,
+    which changes no view, or a step of memory under a [Resolve]. *)
+Lemma hist_interp_proph_step_seen
+  e e' efs 𝓥 𝓥' (ρ ρ' : pstate) κs E
+  (IN: 𝓥 ∈ ρ.(mem)) (WF: Wf (pst ρ)) (SUB: ↑histN ⊆ E) :
+  nopro_lang.proph_step (e at 𝓥)%E ρ κs (e' at 𝓥')%E ρ' efs →
+  hist_interp ρ' -∗ seen 𝓥 ={E}=∗
+  hist_interp ρ' ∗ seen 𝓥' ∗ ([∗ list] ef ∈ efs, seen ef.(nopro_lang.expr_view)).
+Proof.
+  inversion 1; subst; simpl in *.
+  - by eapply hist_interp_base_step_seen.
+  - iIntros "$ #$". by iModIntro.
+  - by eapply hist_interp_base_step_seen.
+Qed.
+
 Lemma wp_larger_view_post E e (Φ: nopro_lang.val → iProp Σ) 𝓥 :
   WP e at 𝓥 @ E {{ Φ }} -∗
   WP e at 𝓥 @ E {{ λ v𝓥', ⌜𝓥 ⊑ (nopro_lang.of_val v𝓥').(nopro_lang.expr_view)⌝ ∗ Φ v𝓥' }}%V.
@@ -70,7 +85,7 @@ Proof.
   iLöb as "IH" forall (e 𝓥). iIntros "WP".
   rewrite !wp_unfold /wp_pre /= /nopro_lang.to_val /=.
   destruct (to_val e) as [v|] eqn:EQe; simpl; [by iSplitL ""|].
-  iIntros (σ ns κs _ n) "Hσ". iMod ("WP" $! σ ns κs κs n with "Hσ") as "[$ WP]".
+  iIntros (σ ns κ κs n) "Hσ". iMod ("WP" $! σ ns κ κs n with "Hσ") as "[$ WP]".
   iIntros "!>" (e' σ' efs [K [e_ ?] [e_' 𝓥'] He1'%eq_sym He2'%eq_sym STEP]) "Hlc".
   iMod ("WP" $! e' σ' efs with "[%] [$]") as "WP". { by econstructor. }
   iIntros "!> !>". iApply (step_fupdN_wand with "WP").
@@ -79,7 +94,7 @@ Proof.
   iModIntro. iFrame "Hσ Hefs". iSpecialize ("IH" $! _ _ with "WP").
   iApply (wp_wand with "IH"); [done..|]. iIntros (?) "(% & $)". iPureIntro.
   etrans.
-  + apply (nopro_lang.base_step_tview_sqsubseteq _ _ _ _ _ _ _ _ STEP). + done.
+  + apply (nopro_lang.proph_step_tview_sqsubseteq _ _ _ _ _ _ _ _ STEP). + done.
 Qed.
 
 Lemma wp_larger_view_post_inv E e (Φ: nopro_lang.val → iProp Σ) 𝓥 :
@@ -90,7 +105,7 @@ Proof.
   rewrite !wp_unfold /wp_pre /= /nopro_lang.to_val /=.
   destruct (to_val e) as [v|] eqn:EQe; simpl.
   { by iMod ("WP" with "[//]") as "$". }
-  iIntros (σ ns κs _ n) "Hσ". iMod ("WP" $! σ ns κs κs n with "Hσ") as "[$ WP]".
+  iIntros (σ ns κ κs n) "Hσ". iMod ("WP" $! σ ns κ κs n with "Hσ") as "[$ WP]".
   iIntros "!>" (e' σ' efs [K [e_ ?] [e_' 𝓥'] He1'%eq_sym He2'%eq_sym STEP]) "Hlc".
   iMod ("WP" $! e' σ' efs with "[%] [$]") as "WP". { by econstructor. }
   iIntros "!> !>". iApply (step_fupdN_wand with "WP").
@@ -100,7 +115,7 @@ Proof.
   iApply "IH". iApply (wp_wand with "WP").
   iIntros (?) "HV". iIntros (Le). iApply "HV". iPureIntro.
   etrans; last exact Le.
-  by apply (nopro_lang.base_step_tview_sqsubseteq _ _ _ _ _ _ _ _ STEP).
+  by apply (nopro_lang.proph_step_tview_sqsubseteq _ _ _ _ _ _ _ _ STEP).
 Qed.
 
 Lemma wp_seen_post E e (Φ: nopro_lang.val → iProp Σ) 𝓥 (SUB: ↑histN ⊆ E) :
@@ -111,16 +126,16 @@ Proof.
   iLöb as "IH" forall (e 𝓥). iIntros "#Hs WP".
   rewrite !wp_unfold /wp_pre /= /nopro_lang.to_val /=.
   destruct (to_val e) as [v|] eqn:EQe; simpl; [by iFrame "Hs"|].
-  iIntros (σ ns κs' _ n) "Hσ".
+  iIntros (σ ns κ κs' n) "Hσ".
   iDestruct "Hσ" as "[Hσ Htime]".
   iMod (hist_interp_seen_wf _ _ _ SUB with "Hσ Hs") as "[Hσ [%WFm %INV]]".
-  iMod ("WP" $! σ ns κs' κs' n with "[$Hσ $Htime]") as "[$ WP]". iModIntro.
+  iMod ("WP" $! σ ns κ κs' n with "[$Hσ $Htime]") as "[$ WP]". iModIntro.
   iIntros (e' σ' efs [K [e_ ?] [e_' 𝓥'] He1'%eq_sym He2'%eq_sym STEP]) "Hlc".
   iMod ("WP" $! e' σ' efs with "[%] [$]") as "WP". { by econstructor. }
   iIntros "!> !>". iApply (step_fupdN_wand with "WP").
   iIntros ">([Hσ' Htime'] & WP & Hefs)".
   rewrite /= -!fill_base_nopro in He1', He2'. inversion He1'. subst.
-  iMod (hist_interp_base_step_seen _ _ _ _ _ _ _ _ _ INV WFm SUB STEP with "Hσ' Hs")
+  iMod (hist_interp_proph_step_seen _ _ _ _ _ _ _ _ _ INV WFm SUB STEP with "Hσ' Hs")
     as "(Hσ' & #Hs' & _)".
   iModIntro. iFrame "Hσ' Htime' Hefs".
   by iApply "IH".
@@ -135,16 +150,16 @@ Proof.
   rewrite !wp_unfold /wp_pre /= /nopro_lang.to_val /=.
   destruct (to_val e) as [v|] eqn:EQe; simpl.
   { by iMod ("WP" with "Hs") as "$". }
-  iIntros (σ ns κs' _ n) "Hσ".
+  iIntros (σ ns κ κs' n) "Hσ".
   iDestruct "Hσ" as "[Hσ Htime]".
   iMod (hist_interp_seen_wf _ _ _ SUB with "Hσ Hs") as "[Hσ [%WFm %INV]]".
-  iMod ("WP" $! σ ns κs' κs' n with "[$Hσ $Htime]") as "[$ WP]". iModIntro.
+  iMod ("WP" $! σ ns κ κs' n with "[$Hσ $Htime]") as "[$ WP]". iModIntro.
   iIntros (e' σ' efs [K [e_ ?] [e_' 𝓥'] He1'%eq_sym He2'%eq_sym STEP]) "Hlc".
   iMod ("WP" $! e' σ' efs with "[%] [$]") as "WP". { by econstructor. }
   iIntros "!> !>". iApply (step_fupdN_wand with "WP").
   iIntros ">([Hσ' Htime'] & WP & Hefs)".
   rewrite /= -!fill_base_nopro in He1', He2'. inversion He1'. subst.
-  iMod (hist_interp_base_step_seen _ _ _ _ _ _ _ _ _ INV WFm SUB STEP with "Hσ' Hs")
+  iMod (hist_interp_proph_step_seen _ _ _ _ _ _ _ _ _ INV WFm SUB STEP with "Hσ' Hs")
     as "(Hσ' & #Hs' & _)".
   iModIntro. iFrame "Hσ' Htime' Hefs".
   by iApply ("IH" with "Hs' WP").
@@ -240,7 +255,7 @@ Lemma iwp_step_fupdN_time_receipt n m E1 E2 (e : nopro_lang.expr) (P : iProp Σ)
 Proof.
   iIntros (???) "#TIME #Hn H".
   iApply (wp_step_fupdN (S (n + m)) _ _ E2)=>//. iSplit.
-  - iIntros "* [_ Ht]". iMod (time_receipt_le with "TIME Ht Hn [H]") as "[% ?]"=>//.
+  - iIntros "* [_ [Ht _]]". iMod (time_receipt_le with "TIME Ht Hn [H]") as "[% ?]"=>//.
     + iDestruct "H" as "[$ _]".
     + iApply fupd_mask_weaken; [|iIntros "_ !> !% /="; lia]; set_solver+.
   - iDestruct "H" as "[_ $]".
@@ -265,15 +280,15 @@ Lemma iwp_cumulative_time_receipt E (e : nopro_lang.expr) (Φ : nopro_lang.val �
   WP e @ E {{ Φ }}.
 Proof.
   rewrite !wp_unfold /wp_pre /=. iIntros (-> ?) "#TIME Hwp".
-  iIntros (σ ns κ κs nt) "[Hσ Ht]".
+  iIntros (σ ns κ κs nt) "[Hσ [Ht Hp]]".
   iMod (step_cumulative_time_receipt with "TIME Ht") as "[Ht Hclose]"=>//.
-  iMod ("Hwp" $! σ ns κ [] 0%nat with "[$Hσ $Ht]") as "[$ Hwp]".
+  iMod ("Hwp" $! σ ns κ κs nt with "[$Hσ $Ht $Hp]") as "[$ Hwp]".
   iIntros "!>" (e2 σ2 efs stp) "H£".
   iMod ("Hwp" $! e2 σ2 efs stp with "H£") as "Hwp".
   iIntros "!> !>". iApply (step_fupdN_wand with "Hwp").
-  iIntros ">([Hσ Ht] & Hwp & Hefs)".
+  iIntros ">([Hσ [Ht Hp]] & Hwp & Hefs)".
   iMod ("Hclose" with "Ht") as "[Ht Hreceipt]".
-  iModIntro. iFrame "Hσ Ht Hefs".
+  iModIntro. iFrame "Hσ Ht Hp Hefs".
   iApply (wp_wand with "[Hwp]"); [iApply (wp_mask_mono with "Hwp"); set_solver|].
   iIntros (v) "H". by iApply "H".
 Qed.
@@ -296,11 +311,11 @@ Proof.
   move => NV. iStartProof (iProp _). iIntros (V) "WP".
   rewrite monPred_at_wand /= wp_eq /wp_def /=. iIntros (?) "Ext own s".
   rewrite wp_unfold /wp_pre /= /nopro_lang.to_val NV /=.
-  iIntros (σ1 ns κs _ n) "int". iDestruct "int" as "[[oA #Inv] Htime]".
+  iIntros (σ1 ns κ κs n) "int". iDestruct "int" as "[[oA #Inv] Htime]".
   iCombine "oA Inv" as "int".
   iSpecialize ("WP" $! V with "[] Inv Ext own s"); [done..|].
   rewrite !wp_unfold /wp_pre /= /nopro_lang.to_val NV /=.
-  by iApply ("WP" $! σ1 ns κs κs n with "[$int $Htime]").
+  by iApply ("WP" $! σ1 ns κ κs n with "[$int $Htime]").
 Qed.
 End WeakestPre.
 

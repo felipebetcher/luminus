@@ -21,7 +21,7 @@ Local Existing Instances
   .
 
 Class noprolGpreS (Σ : gFunctors) : Set := NoprolG {
-  noprolGpreS_ownPG : ownPGpreS nopro_lang Σ;
+  noprolGpreS_ownPG : ownPGpreS nopro_mem_lang Σ;
   noprolGpreS_histG : gen_heapGpreS loc (option cell) Σ;
   (* for ownership of block deallocations *)
   noprolGpreS_freeable : inG Σ (authR hist_freeableUR);
@@ -35,14 +35,21 @@ Class noprolGpreS (Σ : gFunctors) : Set := NoprolG {
   noprolGpreS_tview : inG Σ (authR (latUR tview_Lat));
   (* for time receipts *)
   noprolGpreS_time : timePreG Σ;
+  (* for the prophecies *)
+  noprolGpreS_proph : proph_mapGpreS proph_id (val * val) Σ;
 }.
-
 Local Existing Instances
   noprolGpreS_ownPG noprolGpreS_histG noprolGpreS_freeable noprolGpreS_read
-  noprolGpreS_na_view noprolGpreS_at_write noprolGpreS_tview noprolGpreS_time.
+  noprolGpreS_na_view noprolGpreS_at_write noprolGpreS_tview noprolGpreS_time
+  noprolGpreS_proph.
+(* As in [history.v]: the state of the memory is owned as the state of the
+   language of memory, and the instance is not found from the type alone. *)
+Local Instance noprolGpreS_state_inG `{!noprolGpreS Σ} :
+  inG Σ (excl_authR stateO) := @ownPPre_state_inG nopro_mem_lang Σ _.
 
 Definition noprolΣ : gFunctors := #[
-    ownPΣ nopro_lang ;
+    ownPΣ nopro_mem_lang ;
+    proph_mapΣ proph_id (val * val);
     timeΣ;
     gen_heapΣ loc (option cell);
     GFunctor (authR hist_freeableUR);
@@ -56,11 +63,11 @@ Global Instance subG_noprolGpreS {Σ} : subG noprolΣ Σ → noprolGpreS Σ.
 Proof. solve_inG. Qed.
 
 Implicit Type (φ : val → Prop) (tid : thread_id).
-Lemma noprol_adequacy Σ `{!noprolGpreS Σ} e (σ : state) 𝓥 φ :
+Lemma noprol_adequacy Σ `{!noprolGpreS Σ} e (σ : state) ps 𝓥 φ :
   Wf σ →
   𝓥 ∈ σ.(mem) →
   (∀ `{noprolG Σ} tid, ⎡ time_ctx ⎤ -∗ WP e @ tid; ⊤ {{ v, ⌜φ v⌝ }}) →
-  adequate NotStuck (e at 𝓥) σ (λ v _, φ v).
+  adequate NotStuck (e at 𝓥) (mkPState σ ps) (λ v _, φ v).
 Proof.
   intros WFσ H𝓥 Hwp. apply adequate_alt.
   intros t2 σ2 [n [κs Hsteps]]%erased_steps_nsteps.
@@ -83,13 +90,14 @@ Proof.
   iMod (own_alloc (●E σ ⋅ ◯E σ)) as (hist_phys_name) "[HAσ HNσ]".
   { by apply excl_auth_valid. }
   iMod (time_init ⊤) as (TIMEG) "[#TIME Htime]"; [done|].
+  iMod (proph_map_init κs ps) as (PROPHG) "[Hproph _]".
   set HISTPREG := {| histGpreS_hist := HEAPG |}.
   set HISTG := HistGS Σ _ hist_freeable_name
                       hist_atwrite_name hist_atread_name hist_naread_name
                       hist_sc_name hist_gtime_name.
-  set OWNPG := OwnPGS _ _ _ _ hist_phys_name.
-  set NOPROLG := NoProLG _ _ _ _.
-  iAssert (hist_ctx σ) with "[- hV2 HAσ HNσ TIME Htime]" as "CTX".
+  set OWNPG := OwnPGS nopro_mem_lang _ _ _ hist_phys_name.
+  set NOPROLG := NoProLG _ _ _ _ PROPHG.
+  iAssert (hist_ctx σ) with "[- hV2 HAσ HNσ TIME Htime Hproph]" as "CTX".
   { iExists _, _,_. iFrame. iPureIntro.
     split; [done|split; [done|split;[apply H𝓥|done]]]. }
   iMod (own_alloc (● to_latT 𝓥)) as (tid) "tid".
@@ -103,8 +111,8 @@ Proof.
           (@fork_post _ nopro_lang Σ NoprolIrisG),
           (@state_interp_mono _ nopro_lang Σ NoprolIrisG).
   simpl.
-  iSplitL "HAσ Htime".
-  - rewrite /hist_interp /=. iFrame "HAσ Htime HInv".
+  iSplitL "HAσ Htime Hproph".
+  - rewrite /hist_interp /=. iFrame "HAσ Htime HInv Hproph".
   - iSplitL "hV2 TIME tid".
     + iSplitL "hV2 tid"; last done.
       iDestruct (Hwp _ tid with "TIME") as "H".
@@ -119,11 +127,11 @@ Proof.
       iSplit; [|done]. iIntros (v2 t2'' [= -> <-]). by rewrite nopro_lang.to_of_val.
 Qed.
 
-Lemma noprol_adequacy_no_time Σ `{!noprolGpreS Σ} e (σ : state) 𝓥 φ :
+Lemma noprol_adequacy_no_time Σ `{!noprolGpreS Σ} e (σ : state) ps 𝓥 φ :
   Wf σ →
   𝓥 ∈ σ.(mem) →
   (∀ `{noprolG Σ} tid, ⊢ WP e @ tid; ⊤ {{ v, ⌜φ v⌝ }}) →
-  adequate NotStuck (e at 𝓥) σ (λ v _, φ v).
+  adequate NotStuck (e at 𝓥) (mkPState σ ps) (λ v _, φ v).
 Proof.
   intros ?? Hwp. eapply noprol_adequacy; [done..|].
   intros HG tid. iIntros "_". by iApply Hwp.
@@ -131,7 +139,7 @@ Qed.
 
 Lemma noprol_adequacy' Σ `{!noprolGpreS Σ} e φ:
   (∀ `{noprolG Σ} tid, ⎡ time_ctx ⎤ -∗ WP e @ tid; ⊤ {{ v, ⌜φ v⌝ }}) →
-  adequate NotStuck (e at init_tview) (mkGB ∅ ∅ ∅) (λ v _, φ v).
+  adequate NotStuck (e at init_tview) (mkPState (mkGB ∅ ∅ ∅) ∅) (λ v _, φ v).
 Proof.
   intros. eapply noprol_adequacy=>//. split=>//. split=> l /=.
   - destruct (memory_loc_not_elem_of_dom (VAL := val) l ∅) as [EQ _].
@@ -142,7 +150,7 @@ Qed.
 
 Lemma noprol_adequacy_no_time' Σ `{!noprolGpreS Σ} e φ:
   (∀ `{noprolG Σ} tid, ⊢ WP e @ tid; ⊤ {{ v, ⌜φ v⌝ }}) →
-  adequate NotStuck (e at init_tview) (mkGB ∅ ∅ ∅) (λ v _, φ v).
+  adequate NotStuck (e at init_tview) (mkPState (mkGB ∅ ∅ ∅) ∅) (λ v _, φ v).
 Proof.
   intros. eapply noprol_adequacy_no_time=>//. split=>//. split=> l /=.
   - destruct (memory_loc_not_elem_of_dom (VAL := val) l ∅) as [EQ _].

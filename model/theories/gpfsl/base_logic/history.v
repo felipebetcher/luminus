@@ -10,6 +10,7 @@ From iris.bi Require Import big_op fractional.
 From iris.proofmode Require Export proofmode.
 From iris.base_logic.lib Require Export own.
 From iris.base_logic.lib Require Import gen_heap invariants.
+From iris.base_logic.lib Require Export proph_map.
 From iris.program_logic Require Import ownp.
 
 From gpfsl.algebra Require Export lattice_cmra.
@@ -159,13 +160,21 @@ Notation "† l … n" := (hist_freeable l 1 n) (at level 20) : bi_scope.
 (* Final bit of ghost state: we also need [ownPGS] for invariants ([invGS])
   and [ownP]. *)
 Class noprolG Σ := NoProLG {
-  noprolG_ownpG : ownPGS nopro_lang Σ;
+  noprolG_ownpG : ownPGS nopro_mem_lang Σ;
   noprolG_histG : histGS Σ;
   noprolG_timeG : timeGS Σ;
+  (* for the prophecies *)
+  noprolG_prophG : proph_mapGS proph_id (val * val) Σ;
 }.
 #[local] Existing Instance noprolG_ownpG.
 #[global] Existing Instance noprolG_histG.
 #[global] Existing Instance noprolG_timeG.
+#[global] Existing Instance noprolG_prophG.
+(* The state of the memory is owned as the state of the language of memory.
+   The machine has one more thing in its state, the names of its prophecies,
+   so the instance is named here: it is not found from the type alone. *)
+#[local] Instance noprolG_state_inG `{!noprolG Σ} :
+  inG Σ (excl_authR stateO) := @ownP_inG nopro_mem_lang Σ _.
 
 (** [hist_inv_content] is a trick to allow access to [hist_ctx] even without WP.
   In particular, this allows [hist_ctx_hist_drop_singleton] to be used without a
@@ -186,12 +195,16 @@ Definition hist_interp `{!noprolG Σ} σ : iProp Σ :=
 
 Global Program Instance noprolG_irisG `{!noprolG Σ} : irisGS nopro_lang Σ := {
   iris_invGS := ownP_invG;
-  state_interp σ ns _ _ := (hist_interp σ ∗ time_interp ns)%I;
+  (* The state of the memory, and the prophecies: what the steps to come
+     resolve each name with. *)
+  state_interp ρ ns κs _ :=
+    (hist_interp ρ.(pst) ∗ time_interp ns ∗
+     proph_map_interp κs ρ.(used_proph))%I;
   num_laters_per_step n := n;
   fork_post := (λ _, True)%I;
 }.
 Next Obligation.
-  intros. iIntros "[$ Htime]".
+  intros. iIntros "[$ [Htime $]]".
   by iMod (time_interp_step with "Htime") as "$".
 Qed.
 

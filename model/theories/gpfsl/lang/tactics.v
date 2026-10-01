@@ -36,6 +36,8 @@ Inductive expr :=
 | FenceRel
 | FenceSC
 | Rmw (op : bin_op) (e1 e2 : expr) (or ow : memOrder)
+| NewProph
+| Resolve (e0 e1 e2 : expr)
 .
 
 Fixpoint to_expr (e : expr) : base.expr :=
@@ -60,6 +62,8 @@ Fixpoint to_expr (e : expr) : base.expr :=
   | FenceRel => base.FenceRel
   | FenceSC => base.FenceSC
   | Rmw op e1 e2 or ow => base.Rmw op (to_expr e1) (to_expr e2) or ow
+  | NewProph => base.NewProph
+  | Resolve e0 e1 e2 => base.Resolve (to_expr e0) (to_expr e1) (to_expr e2)
   end.
 
 Ltac of_expr e :=
@@ -90,6 +94,10 @@ Ltac of_expr e :=
   | base.FenceSC => constr:(FenceSC)
   | base.Rmw ?op ?e1 ?e2 ?or ?ow =>
      let e1 := of_expr e1 in let e2 := of_expr e2 in constr:(Rmw op e1 e2 or ow)
+  | base.NewProph => constr:(NewProph)
+  | base.Resolve ?e0 ?e1 ?e2 =>
+     let e0 := of_expr e0 in let e1 := of_expr e1 in let e2 := of_expr e2 in
+     constr:(Resolve e0 e1 e2)
   | @nil base.expr => constr:(@nil expr)
   | @cons base.expr ?e ?el =>
     let e := of_expr e in let el := of_expr el in constr:(e::el)
@@ -100,14 +108,15 @@ Ltac of_expr e :=
 
 Fixpoint is_closed (X : list string) (e : expr) : bool :=
   match e with
-  | Val _ | ClosedExpr _ | Lit _ | NdInt | FenceAcq | FenceRel | FenceSC => true
+  | Val _ | ClosedExpr _ | Lit _ | NdInt | FenceAcq | FenceRel | FenceSC
+  | NewProph => true
   | Var x => bool_decide (x ∈ X)
   | Rec f xl e => is_closed (f :b: xl +b+ X) e
   | UnOp _ e | Fork e | Read _ e | Alloc e => is_closed X e
   | BinOp _ e1 e2 | Write _ e1 e2 | Free e1 e2 | Rmw _ e1 e2 _ _ =>
      is_closed X e1 && is_closed X e2
   | App e el | Case e el => is_closed X e && forallb (is_closed X) el
-  | CAS e0 e1 e2 _ _ _ =>
+  | CAS e0 e1 e2 _ _ _ | Resolve e0 e1 e2 =>
      is_closed X e0 && is_closed X e1 && is_closed X e2
   end.
 
@@ -165,6 +174,8 @@ Fixpoint subst (x : string) (es : expr) (e : expr)  : expr :=
   | FenceRel => FenceRel
   | FenceSC => FenceSC
   | Rmw op e1 e2 or ow => Rmw op (subst x es e1) (subst x es e2) or ow
+  | NewProph => NewProph
+  | Resolve e0 e1 e2 => Resolve (subst x es e0) (subst x es e1) (subst x es e2)
   end.
 
 Lemma to_expr_subst x er e :
@@ -176,7 +187,7 @@ Proof.
   - rename select (list expr) into el. induction el=>//=. f_equal; auto.
 Qed.
 
-Definition is_atomic (e : expr) :=
+Definition is_atomic_instr (e : expr) :=
   match e with
   | Read NonAtomic _ | Write NonAtomic _ _  => false
   | Read _ e | Alloc e => bool_decide (is_Some (to_val e))
@@ -188,11 +199,28 @@ Definition is_atomic (e : expr) :=
   | _ => false
   end.
 
-Lemma is_atomic_correct e :
-  is_atomic e → Atomic (to_expr e).
+Lemma is_atomic_instr_correct e :
+  is_atomic_instr e → atomic_instr (to_expr e).
 Proof.
   destruct e=>//=; try case_match;
   naive_solver eauto using base.as_val_is_Some, to_val_is_Some, bool_decide_spec.
+Qed.
+
+Definition is_atomic (e : expr) :=
+  match e with
+  | NewProph => true
+  | Resolve e0 e1 e2 =>
+     is_atomic_instr e0 && bool_decide (is_Some (to_val e1) ∧ is_Some (to_val e2))
+  | _ => is_atomic_instr e
+  end.
+
+Lemma is_atomic_correct e :
+  is_atomic e → Atomic (to_expr e).
+Proof.
+  destruct e; try done; try (by apply is_atomic_instr_correct).
+  rewrite /= andb_True bool_decide_spec. intros [H0 [H1 H2]].
+  split; [by apply is_atomic_instr_correct|].
+  split; eauto using base.as_val_is_Some, to_val_is_Some.
 Qed.
 End W.
 
@@ -237,6 +265,9 @@ Ltac solve_atomic :=
      apply W.is_atomic_correct; vm_compute; exact I
   end.
 Global Hint Extern 10 (Atomic _) => solve_atomic : typeclass_instances.
+
+(* An expression whose head is neither a new prophecy nor a [Resolve]. *)
+Global Hint Extern 0 (nopro_lang.MemExpr _) => exact I : typeclass_instances.
 
 (** Substitution *)
 Ltac simpl_subst :=
@@ -293,6 +324,9 @@ Ltac reshape_expr e tac :=
   | Rmw ?op ?e1 ?e2 ?or ?ow =>
     reshape_val e1 ltac:(fun v1 => go (RmwRCtx op or ow v1 :: K) e2)
   | Rmw ?op ?e1 ?e2 ?or ?ow => go (RmwLCtx op or ow e2 :: K) e1
+  | Resolve ?e0 ?e1 ?e2 =>
+    reshape_val e2 ltac:(fun v2 => go (ResolveMCtx e0 v2 :: K) e1)
+  | Resolve ?e0 ?e1 ?e2 => go (ResolveRCtx e0 e1 :: K) e2
   end
   in go (@nil ectx_item) e.
 
@@ -307,6 +341,9 @@ Ltac inv_base_step :=
      and can thus better be avoided. *)
      inversion H ; subst; clear H
   | H : nopro_lang.base_step ?e _ _ _ _ _ |- _ =>
+     try (is_var e; fail 1);
+     inversion H ; subst; clear H
+  | H : nopro_lang.proph_step ?e _ _ _ _ _ |- _ =>
      try (is_var e; fail 1);
      inversion H ; subst; clear H
   | H : _ <$> _ = [] |- _ => apply fmap_nil_inv in H; subst

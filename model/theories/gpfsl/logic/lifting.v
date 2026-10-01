@@ -73,7 +73,7 @@ Lemma wp_fork tid e E (SUB: ↑histN ⊆ E) :
 Proof.
   rewrite wp_eq /wp_def /=. iStartProof (iProp _). iIntros (Φ V).
   iIntros "WP" (??) "HΦ". iIntros (𝓥 ?) "H𝓥 #s".
-  iApply wp_lift_atomic_base_step; eauto.
+  iApply wp_lift_atomic_mem_step; eauto.
   iIntros (σ1 ????) "[Hσ Htime] !>". iSplit.
   - iPureIntro. destruct (fork_base_step e σ1 𝓥) as [σ2 [𝓥2 STEP]].
     econstructor. do 3 eexists. exact STEP.
@@ -388,7 +388,7 @@ Proof.
   rewrite /= -!fill_base_nopro in He1', He2'. inversion He1'. clear He1'. subst.
   have Eq: e_ = FenceRel ∧ K = [] by apply fill_base_constructor; [left|].
   destruct Eq. subst e_ K; simpl.
-  have Ext': 𝓥 ⊑ 𝓥2 by eapply nopro_lang.base_step_tview_sqsubseteq.
+  have Ext': 𝓥 ⊑ 𝓥2 by eapply nopro_lang.proph_step_tview_sqsubseteq.
   iIntros "!> !>". iApply (step_fupdN_wand with "WP").
   iIntros ">(Hstate & WP & Hefs)".
   iDestruct (wp_larger_view_post with "WP") as "WP".
@@ -460,7 +460,7 @@ Proof.
   rewrite /= -!fill_base_nopro in He1', He2'. inversion He1'. clear He1'. subst.
   have Eq: e_ = FenceAcq ∧ K = [] by apply fill_base_constructor; [right;left|].
   destruct Eq. subst e_ K; simpl.
-  have Ext': 𝓥' ⊑ 𝓥2. { by eapply nopro_lang.base_step_tview_sqsubseteq. }
+  have Ext': 𝓥' ⊑ 𝓥2. { by eapply nopro_lang.proph_step_tview_sqsubseteq. }
   iIntros "!> !>". iApply (step_fupdN_wand with "WP").
   iIntros ">(Hstate & WP & Hefs)".
   iDestruct (wp_larger_view_post with "WP") as "WP".
@@ -517,7 +517,7 @@ Proof.
   rewrite /= -!fill_base_nopro in He1', He2'. inversion He1'. clear He1'. subst.
   have Eq: e_ = FenceSC ∧ K = [] by apply fill_base_constructor; [right;right|].
   destruct Eq. subst e_ K; simpl.
-  have Ext': 𝓥 ⊑ 𝓥2 by eapply nopro_lang.base_step_tview_sqsubseteq.
+  have Ext': 𝓥 ⊑ 𝓥2 by eapply nopro_lang.proph_step_tview_sqsubseteq.
   iIntros "!> !>". iApply (step_fupdN_wand with "WP").
   iIntros ">(Hstate & WP & Hefs)".
   iDestruct (wp_larger_view_post with "WP") as "WP".
@@ -577,7 +577,7 @@ Proof.
   rewrite /= -!fill_base_nopro in He1', He2'. inversion He1'. clear He1'. subst.
   have Eq: e_ = FenceSC ∧ K = [] by apply fill_base_constructor; [right;right|].
   destruct Eq. subst e_ K; simpl.
-  have Ext': 𝓥' ⊑ 𝓥2. { by eapply nopro_lang.base_step_tview_sqsubseteq. }
+  have Ext': 𝓥' ⊑ 𝓥2. { by eapply nopro_lang.proph_step_tview_sqsubseteq. }
   iIntros "!> !>". iApply (step_fupdN_wand with "WP").
   iIntros ">(Hstate & WP & Hefs)".
   iDestruct (wp_larger_view_post with "WP") as "WP".
@@ -627,12 +627,12 @@ Proof.
   iIntros (Hl1 Hl2 Hpost). iStartProof (iProp _).
   iIntros (?) "HP". rewrite wp_eq /wp_def. iIntros (𝓥 ->) "H𝓥 _".
   destruct (bool_decide_reflect (l1 = l2)) as [->|].
-  - iApply wp_lift_pure_det_base_step_no_fork'; [done| | |].
+  - iApply wp_lift_pure_det_mem_step_no_fork'; [done| | |].
     + repeat intro. eexists _, _, _, []; repeat constructor.
     + intros. by inv_base_step; inv_bin_op_eval; inv_lit.
     + iPoseProof (Hpost with "HP") as "?".
       iIntros "!> _". iApply iwp_value. iFrame.
-  - iApply wp_lift_atomic_base_step_no_fork; subst=>//.
+  - iApply wp_lift_atomic_mem_step_no_fork; subst=>//.
     iIntros (σ1 ? κ κs ?) "[Hσ1 Htime] !>". inv_base_step.
     iSplitR.
     { iPureIntro. eexists _, _, _, []. constructor; [|by simpl].
@@ -712,5 +712,38 @@ Qed.
 (* NOTES: for other lemmas, look for the iProp version (iwp_) in base_lifting. *)
 
 (* TODO: add syscall to the language *)
+
+(** * Prophecies *)
+
+(** A new prophecy. Its name is the thread's, and what it holds does not
+    depend on what a thread has seen. *)
+Lemma wp_new_proph tid E :
+  {{{ True }}}
+    NewProph @ tid; E
+  {{{ (p : proph_id) pvs, RET #(Z.pos p); ⎡ proph p pvs ⎤ }}}.
+Proof. (* in iProp *)
+  iIntros (Φ). iStartProof (iProp _). iIntros (?) "_". iIntros (V ?) "Post".
+  rewrite wp_eq /wp_def. iIntros (𝓥 ?) "H𝓥 s".
+  iApply iwp_new_proph; [done|].
+  iNext. iIntros (p pvs) "Hp". iFrame "H𝓥".
+  by iApply ("Post" $! p pvs).
+Qed.
+
+(** An instruction of memory under a [Resolve]: its rule, and the prophecy
+    resolved with the value it gave and with [w]. *)
+Lemma wp_resolve tid E e (Φ : val → vProp Σ) (p : proph_id) (w : val) pvs :
+  atomic_instr e → to_val e = None →
+  ⎡ proph p pvs ⎤ -∗
+  WP e @ tid; E {{ r, ∀ pvs', ⌜pvs = (r, w) :: pvs'⌝ -∗
+                    ⎡ proph p pvs' ⎤ -∗ Φ r }} -∗
+  WP Resolve e #(Z.pos p) w @ tid; E {{ Φ }}.
+Proof. (* in iProp *)
+  iIntros (Hi He). iStartProof (iProp _). iIntros (V) "Hp". iIntros (V' ?) "WP".
+  rewrite wp_eq /wp_def /=. iIntros (𝓥 ?) "H𝓥 s".
+  iApply (iwp_resolve with "Hp"); [done..|].
+  iSpecialize ("WP" $! 𝓥 with "[//] H𝓥 s").
+  iApply (iwp_wand with "WP"). iIntros ([r 𝓥']) "[$ H]". iIntros (pvs' ->) "Hp".
+  by iApply ("H" $! pvs' with "[//]").
+Qed.
 
 End lifting.

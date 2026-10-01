@@ -91,6 +91,13 @@ other files of `logic/` are not used and not copied.
 | `lang/tactics.v` | `Rmw` in the reified expressions and in `reshape_expr`. |
 | `base_logic/base_lifting.v` | `iwp_cas` gives the value read. New: `rmw_base_reducible`, `iwp_rmw`. |
 | `logic/atomic_ops.v` | The twelve rules of a compare-and-exchange give the value read. New: `AtomicSeen_RMWX_later`, `AtomicSeen_CON_RMW`. |
+| `lang/lang.v` | Prophecies: the expressions `NewProph` and `Resolve e0 e1 e2`, the two contexts of a `Resolve`, the state `pstate` and the observations, the step `proph_step` of the machine over the step of memory, and `Atomic` over `atomic_instr`. The language of Iris is now that of `proph_step`; `nopro_mem_lang` is the language of the steps of memory. |
+| `lang/tactics.v` | `NewProph` and `Resolve` in the reified expressions, in `reshape_expr` and in `inv_base_step`. |
+| `base_logic/history.v` | The ghost state has the prophecies (`noprolG_prophG`), and the state interpretation holds `proph_map_interp`. The state of the memory is owned as the state of `nopro_mem_lang`. |
+| `base_logic/weakestpre.v` | The five lemmas that unfold the weakest precondition carry the prophecies along. New: `hist_interp_proph_step_seen`. |
+| `base_logic/base_lifting.v` | New: the lifting lemmas of Iris over the steps of memory (`wp_lift_atomic_mem_step` and four more), which every base rule now goes through, and `iwp_new_proph`, `iwp_resolve`. |
+| `base_logic/adequacy.v` | The machine starts from a state with its set of prophecy names, and the ghost state of the prophecies is made. |
+| `logic/lifting.v` | The rules that read a step call the lifting over the steps of memory. New: `wp_new_proph`, `wp_resolve`. |
 
 Every other file is the file of gpfsl with its imports renamed.
 
@@ -107,6 +114,28 @@ expected.
 **The compare-and-exchange.** `CAS #l #e #d orf or ow` gives the value of
 the write it read. It wrote where that value is `e`. On integers the
 program finds whether it succeeded by comparing the two.
+
+**Prophecies.** The state of the machine is the state of the memory and
+the set of the names of prophecies it gave. A step is seen from outside as
+a list of observations, each a name and two values.
+
+- `NewProph` gives a name the machine has not given, as an integer.
+- `Resolve e #p w` takes the one step of `e`, which is an instruction of
+  memory whose operands are values: a load, a store, a
+  compare-and-exchange or an update in place with an order, an
+  allocation, a free, a fence, a fork. The step is seen as the name `p`
+  with the value `e` gave and `w`. `e` is not evaluated in a context: it
+  is an instruction already.
+- Every other step is a step of memory, as before, seen as nothing.
+
+The step of memory is the relation gpfsl had, unchanged, and the step of
+the machine is these three cases over it (`proph_step`). So the base rule
+of each instruction is proved over the state of the memory alone, as it
+was, and one lemma lifts it (`wp_lift_atomic_mem_step_fupd`): a step of
+memory resolves nothing. The logic keeps, beside the state, the values
+that the steps to come resolve each name with (`proph_map_interp`, of
+Iris). `iwp_resolve` is the rule of HeapLang for its `Resolve`, proved for
+this machine.
 
 What the machine still lacks is in the last section of "Atomics", and in
 "What it costs" below.
@@ -487,7 +516,7 @@ from the `Heap` alone. Such a proof has the lemmas of the model and the
 rules of the logic, and nothing of the state of the machine.
 
 `safe e φ` says: start the machine with the one thread `e`, which has seen
-nothing, and a memory with no cell. After any number of steps of any of its
+nothing, a memory with no cell, and no prophecy. After any number of steps of any of its
 threads, in any order, no thread is stuck: each is a value or has a step.
 And where the first thread has ended, its value satisfies `φ`.
 
@@ -746,13 +775,13 @@ so `soundness_memory` gives `soundness` back from this theorem: the one
 statement covers both.
 
 It stands on `vlwp_adequacy`, in `invariants/soundness.v`, which is the
-same for any universe of codes, any well formed state `σ` and any view `𝓥`
-in it:
+same for any universe of codes, any well formed state `σ` of the memory,
+any view `𝓥` in it, and any set `ps` of names of prophecies already given:
 
 ```
 (∀ `{!noprolG Σ, !levGS Σ code} tid,
    ⎡time_ctx⎤ -∗ closed (Thread 0) -∗ vlwp tid ⊤ e (λ v, ⌜φ v⌝)) →
-adequate NotStuck (e at 𝓥) σ (λ v _, φ v)
+adequate NotStuck (e at 𝓥) (mkPState σ ps) (λ v _, φ v)
 ```
 
 Its proof is the soundness of `lwp`, with the state of the logic of gpfsl
@@ -957,6 +986,7 @@ written against those statements and proved.
 | `arc.v` | `Arc`, and a program proved safe. |
 | `counter.v` | A counter at `.Relaxed`, and a program proved safe. |
 | `window.v` | An invariant of each kind under one `Mask`, on a program proved safe. |
+| `prophecy.v` | `Prophecy`, `prophecy.new`, an atomic instruction that resolves one, and a program proved safe. |
 | `assumptions.v` | `Print Assumptions` on each lemma of the tables below. |
 
 `Print Assumptions` says "Closed under the global context" of each lemma
@@ -1914,6 +1944,51 @@ What is proved:
 `count_auth` and `count_frag` of `cell.v`, a count of units with the sum
 of their parts. `fetch_add` and `fetch_sub` are one instruction each.
 
+### `prophecy.lus`
+
+```
+// prophecy.lus
+
+// Prophecy(name, values): the values the prophecy `name` will be resolved
+// with, in order. Each is the value an atomic instruction gave, with the
+// value its resolve carried.
+pub extern Prophecy: function (V: Type, name: Name, values: List(V)) -> tracked Type;
+
+pub extern new: function () -> (name: Name, values: 0 List(V), prophecy: Prophecy(V, name, values));
+```
+
+| The library | The model, in `prophecy.v` |
+|---|---|
+| `Prophecy(name, values)` | `prophecy p pvs`: `⎡proph p pvs⎤`, with `pvs` a list of pairs of words |
+| `prophecy.new` | `prophecy_new`, on the instruction `NewProph` |
+| an atomic extern that takes `Prophecy(name, .Cons(v, rest))` and gives `Prophecy(name, rest)` | `prophecy_resolve`, and `prophecy_resolve_atomic` where an invariant of kind `.Atomic` is open: the rule of the instruction, with `v` its result |
+| a `Prophecy` is held once | `prophecy_once` |
+| a `Prophecy` does not depend on what a thread has seen | `prophecy_objective` |
+
+`prophecy_resolve` takes the rule of the instruction as it is, a weakest
+precondition of `e`, and gives the weakest precondition of `Resolve e #p
+w`: what the instruction gives, and `values = (result, w) :: rest` with
+the prophecy at `rest`. `read_instr`, `write_instr`, `cas_instr` and
+`rmw_instr` say that a load, a store, a compare-and-exchange and an update
+in place are such instructions, so each lemma of `cell.v` is resolved so.
+
+`foresee_safe`: a program makes a prophecy, and resolves it with the value
+a load of a cell gives. Its proof holds that value before the load. No
+thread is ever stuck, and the program gives 7.
+
+Where it differs from `lang.md` 4.9:
+
+- **`prophecy.new` is an instruction here**, `NewProph`, and so is the
+  resolve. The library has them tracked, with no code. The machine of the
+  model is the program with its prophecies still in it. That a program
+  with them erased has the same runs is not proved here. Iris proves it for
+  HeapLang.
+- **A prophecy is resolved by an instruction that is one step.** The value
+  it is resolved with is the value the instruction gives, and one more
+  word `w`, which the program holds. An erased value that is not one word
+  has no place in the `Resolve` of the machine.
+- **The values of a prophecy are words**, and not values of any type `V`.
+
 ### Where a statement differs from `lang.md`
 
 - **The cell in a content is a `Cell`, not an `Access`.** An atomic cell is
@@ -1953,6 +2028,7 @@ of their parts. `fetch_add` and `fetch_sub` are one instruction each.
   `.Sequential` that reads the last write.
 - `Own` over any algebra: the model has the count of handles, a token held
   once, and the stake.
-- Prophecies: the machine has none.
+- The erasure of prophecies: that a program with `NewProph` and `Resolve`
+  taken out has the same runs.
 - A width for an integer: `fetch_add` adds integers.
 - A cell of another type than one integer.

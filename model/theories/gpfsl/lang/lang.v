@@ -65,7 +65,12 @@ Module base.
   | Free (e1 e2 : expr)
   (* An update in place: it reads the cell, writes the result of [op] on what
      it read and [e2], and gives what it read. *)
-  | Rmw (op : bin_op) (e1 e2 : expr) (or ow : memOrder).
+  | Rmw (op : bin_op) (e1 e2 : expr) (or ow : memOrder)
+  (* Prophecies. [NewProph] gives the name of a new prophecy. [Resolve e0 e1
+     e2] runs the one step of the instruction [e0], and resolves the prophecy
+     whose name is [e1] with the value [e0] gives and with [e2]. *)
+  | NewProph
+  | Resolve (e0 e1 e2 : expr).
 
   Bind Scope expr_scope with expr.
   Delimit Scope expr_scope with E.
@@ -82,17 +87,19 @@ Module base.
   #[global] Arguments Alloc _%_E.
   #[global] Arguments Free _%_E _%_E.
   #[global] Arguments Rmw _ _%_E _%_E _ _.
+  #[global] Arguments Resolve _%_E _%_E _%_E.
 
   Fixpoint is_closed (X : list string) (e : expr) : bool :=
     match e with
     | Var x => bool_decide (x ∈ X)
-    | Lit _ | NdInt | FenceAcq | FenceRel | FenceSC => true
+    | Lit _ | NdInt | FenceAcq | FenceRel | FenceSC | NewProph => true
     | Rec f xl e => is_closed (f :b: xl +b+ X) e
     | BinOp _ e1 e2 | Write _ e1 e2 | Free e1 e2 | Rmw _ e1 e2 _ _ =>
       is_closed X e1 && is_closed X e2
     | App e el | Case e el => is_closed X e && forallb (is_closed X) el
     | UnOp _ e | Read _ e | Fork e | Alloc e => is_closed X e
-    | CAS e0 e1 e2 _ _ _ => is_closed X e0 && is_closed X e1 && is_closed X e2
+    | CAS e0 e1 e2 _ _ _ | Resolve e0 e1 e2 =>
+      is_closed X e0 && is_closed X e1 && is_closed X e2
     end.
 
   Class Closed (X : list string) (e : expr) := closed : is_closed X e.
@@ -140,7 +147,11 @@ Module base.
   | FreeRCtx (v1 : val)
   | CaseCtx (el : list expr)
   | RmwLCtx (op : bin_op) (or ow : memOrder) (e2 : expr)
-  | RmwRCtx (op : bin_op) (or ow : memOrder) (v1 : val).
+  | RmwRCtx (op : bin_op) (or ow : memOrder) (v1 : val)
+  (* The instruction under a [Resolve] is not evaluated in a context: it is
+     an instruction already, and it takes its one step with the [Resolve]. *)
+  | ResolveMCtx (e0 : expr) (vr : val)
+  | ResolveRCtx (e0 e1 : expr).
 
   Definition fill_item (Ki : ectx_item) (e : expr) : expr :=
     match Ki with
@@ -161,6 +172,8 @@ Module base.
     | CaseCtx el => Case e el
     | RmwLCtx op or ow e2 => Rmw op e e2 or ow
     | RmwRCtx op or ow v1 => Rmw op (of_val v1) e or ow
+    | ResolveMCtx e0 vr => Resolve e0 e (of_val vr)
+    | ResolveRCtx e0 e1 => Resolve e0 e1 e
     end.
 
   Definition fill (K : list ectx_item) (e : expr) : expr := foldl (flip fill_item) e K.
@@ -184,6 +197,8 @@ Module base.
     | Alloc e => Alloc (subst x es e)
     | Free e1 e2 => Free (subst x es e1) (subst x es e2)
     | Rmw op e1 e2 or ow => Rmw op (subst x es e1) (subst x es e2) or ow
+    | NewProph => NewProph
+    | Resolve e0 e1 e2 => Resolve (subst x es e0) (subst x es e1) (subst x es e2)
     | FenceAcq => FenceAcq
     | FenceRel => FenceRel
     | FenceSC => FenceSC
@@ -488,8 +503,8 @@ Module base.
     to_val e1 = None → to_val e2 = None →
     fill_item Ki1 e1 = fill_item Ki2 e2 → Ki1 = Ki2.
   Proof.
-    destruct Ki1 as [| | | |v1 vl1 el1| | | | | | | | | | | |],
-             Ki2 as [| | | |v2 vl2 el2| | | | | | | | | | | |];
+    destruct Ki1 as [| | | |v1 vl1 el1| | | | | | | | | | | | | |],
+             Ki2 as [| | | |v2 vl2 el2| | | | | | | | | | | | | |];
     intros He1 He2 EQ; try discriminate; simplify_eq/=;
       repeat match goal with
       | H : to_val (of_val _) = None |- _ => by rewrite to_of_val in H
@@ -628,6 +643,9 @@ Module base.
     | Rmw op e1 e2 or ow, Rmw op' e1' e2' or' ow' =>
       bool_decide (op = op') && bool_decide (or = or') && bool_decide (ow = ow') &&
       expr_beq e1 e1' && expr_beq e2 e2'
+    | NewProph, NewProph => true
+    | Resolve e0 e1 e2, Resolve e0' e1' e2' =>
+      expr_beq e0 e0' && expr_beq e1 e1' && expr_beq e2 e2'
     | FenceAcq, FenceAcq | FenceRel, FenceRel | FenceSC, FenceSC => true
     | _, _ => false
     end.
@@ -635,8 +653,8 @@ Module base.
   Lemma expr_beq_correct (e1 e2 : expr) : expr_beq e1 e2 ↔ e1 = e2.
   Proof.
     revert e1 e2; fix FIX 1;
-      intros  [| |? el1| | | | |? el1| | | | | | | | | |]
-              [| |? el2| | | | |? el2| | | | | | | | | |]; simpl; try done;
+      intros  [| |? el1| | | | |? el1| | | | | | | | | | | |]
+              [| |? el2| | | | |? el2| | | | | | | | | | | |]; simpl; try done;
     rewrite ?andb_True ?bool_decide_spec ?FIX;
     try (split; intro; [destruct_and?|split_and?]; congruence).
     - match goal with |- context [?F el1 el2] => assert (F el1 el2 ↔ el1 = el2) end.
@@ -683,6 +701,8 @@ Module base.
        | Rmw op e1 e2 or ow =>
          GenNode 17 [GenLeaf $ inr $ inl $ inr op; go e1; go e2;
                      GenLeaf $ inr $ inr or; GenLeaf $ inr $ inr ow]
+       | NewProph => GenNode 18 []
+       | Resolve e0 e1 e2 => GenNode 19 [go e0; go e1; go e2]
        end)
       (fix go t := match t with
        | GenNode 0 [GenLeaf (inl (inl (inl x)))] => Var x
@@ -708,6 +728,8 @@ Module base.
        | GenNode 17 [GenLeaf (inr (inl (inr op))); e1; e2;
                      GenLeaf (inr (inr or)); GenLeaf (inr (inr ow))] =>
          Rmw op (go e1) (go e2) or ow
+       | GenNode 18 [] => NewProph
+       | GenNode 19 [e0; e1; e2] => Resolve (go e0) (go e1) (go e2)
        | _ => Lit LitPoison
        end) _).
     fix FIX 1. intros []; f_equal=>//; revert select (list expr); clear -FIX.
@@ -741,7 +763,8 @@ Module base.
     rewrite /AsVal /=; eauto.
   Qed.
 
-  Class Atomic (e : expr) := atomic :
+  (* An instruction of memory that is one step. *)
+  Definition atomic_instr (e : expr) : Prop :=
     match e with
     | Read NonAtomic _ | Write NonAtomic _ _  => False
     | Read _ e | Alloc e => is_Some (to_val e)
@@ -751,6 +774,16 @@ Module base.
       is_Some (to_val e0) ∧ is_Some (to_val e1) ∧ is_Some (to_val e2)
     | Fork _ | FenceRel | FenceAcq | FenceSC => True
     | _ => False
+    end.
+
+  (* One step: an instruction of memory, a new prophecy, or an instruction
+     of memory under a [Resolve]. *)
+  Class Atomic (e : expr) := atomic :
+    match e with
+    | NewProph => True
+    | Resolve e0 e1 e2 =>
+      atomic_instr e0 ∧ is_Some (to_val e1) ∧ is_Some (to_val e2)
+    | _ => atomic_instr e
     end.
 
 End base.
@@ -783,10 +816,25 @@ Notation tview_Lat := (@tview_Lat loc lblock_loc).
 
 Definition state := @global loc lblock_loc val.
 
+(** Prophecies. The name of a prophecy is a positive number, which the
+    program holds as an integer. A step that resolves one is seen from
+    outside as the name with the two values it was resolved with. The
+    machine keeps the names it gave. *)
+Definition proph_id := positive.
+Definition observation : Type := proph_id * (val * val).
+(* The coercion goes to the record of ORC11 and not to its name [state]: a
+   coercion is found by the head of the type that is expected. *)
+Record pstate := mkPState {
+  pst :> @global loc lblock_loc val;
+  used_proph : gset proph_id
+}.
+
 Implicit Type (σ : state) (M: memory) (C: cell).
 
 Global Instance state_Inhabited : Inhabited state.
 Proof. do 2!econstructor; exact: inhabitant. Qed.
+Global Instance pstate_Inhabited : Inhabited pstate.
+Proof. econstructor. exact (mkPState inhabitant ∅). Qed.
 
 Canonical Structure stateO := leibnizO state.
 
@@ -902,11 +950,85 @@ Module nopro_lang.
 
   (** Closed expressions *)
 
-  Lemma nopro_ectxi_lang_mixin :
+  Lemma nopro_mem_ectxi_lang_mixin :
     EctxiLanguageMixin of_val to_val fill_item base_step.
   Proof.
     split; eauto using to_of_val, of_to_val, val_stuck, fill_item_val,
       fill_item_no_val_inj, base_ctx_step_val with typeclass_instances.
+  Qed.
+
+  (** The step of the machine: a step of memory, which no one sees from
+      outside, a new prophecy, or a step of memory under a [Resolve]. *)
+  Inductive proph_step :
+    expr → pstate → list observation → expr → pstate → list expr → Prop :=
+  | mem_step e σ κ e' σ' efs ps
+      (MemStep : base_step e σ κ e' σ' efs)
+    : proph_step e (mkPState σ ps) [] e' (mkPState σ' ps) efs
+  | new_proph_step 𝓥 σ ps (p : proph_id)
+      (Fresh : p ∉ ps)
+    : proph_step (mkExpr NewProph 𝓥) (mkPState σ ps) []
+                 (mkExpr (Lit $ LitInt $ Z.pos p) 𝓥) (mkPState σ ({[p]} ∪ ps)) []
+  | resolve_step e0 (p : proph_id) w v 𝓥 𝓥' σ σ' κ ps efs
+      (MemStep : base_step (mkExpr e0 𝓥) σ κ (mkExpr (base.of_val v) 𝓥') σ' efs)
+    : proph_step
+        (mkExpr (Resolve e0 (Lit $ LitInt $ Z.pos p) (base.of_val w)) 𝓥)
+        (mkPState σ ps) [(p, (v, w))]
+        (mkExpr (base.of_val v) 𝓥') (mkPState σ' ps) efs.
+
+  Lemma proph_step_tview_sqsubseteq e 𝓥 (σ : pstate) κs e' 𝓥' (σ' : pstate) ef
+    (STEP: proph_step (mkExpr e 𝓥) σ κs (mkExpr e' 𝓥') σ' ef) :
+    𝓥 ⊑ 𝓥'.
+  Proof.
+    inversion STEP; subst; [|done|];
+      by eapply base_step_tview_sqsubseteq.
+  Qed.
+
+  Lemma proph_val_stuck (σ1 : pstate) e1 κs (σ2 : pstate) e2 ef :
+    proph_step e1 σ1 κs e2 σ2 ef → to_val e1 = None.
+  Proof. inversion 1; subst; [by eapply val_stuck|done..]. Qed.
+
+  Lemma proph_base_ctx_step_val Ki e (σ : pstate) κs e2 (σ2 : pstate) ef :
+    proph_step (fill_item Ki e) σ κs e2 σ2 ef → is_Some (to_val e).
+  Proof.
+    destruct e as [e 𝓥e].
+    inversion 1 as [| |e0 p w v 𝓥 𝓥' ????? MemStep EqE]; subst.
+    - by eapply (base_ctx_step_val Ki (mkExpr e 𝓥e)).
+    - destruct Ki; done.
+    - apply fmap_is_Some. simpl in *.
+      destruct Ki; try done; simplify_eq/=;
+        [by eexists|by rewrite base.to_of_val].
+  Qed.
+
+  Lemma nopro_ectxi_lang_mixin :
+    EctxiLanguageMixin of_val to_val fill_item proph_step.
+  Proof.
+    split; eauto using to_of_val, of_to_val, proph_val_stuck, fill_item_val,
+      fill_item_no_val_inj, proph_base_ctx_step_val with typeclass_instances.
+  Qed.
+
+  (** An expression has a step of memory. *)
+  Definition mem_reducible (e : expr) (σ : state) : Prop :=
+    ∃ κ e' σ' efs, base_step e σ κ e' σ' efs.
+
+  (** An expression that is neither a new prophecy nor a [Resolve]: its
+      steps are steps of memory. *)
+  Class MemExpr (e : expr) := mem_expr :
+    match expr_expr e with NewProph | Resolve _ _ _ => False | _ => True end.
+
+  Lemma mem_reducible_reducible e σ ps :
+    mem_reducible e σ →
+    ∃ κ e' (ρ : pstate) efs, proph_step e (mkPState σ ps) κ e' ρ efs.
+  Proof.
+    intros (κ & e' & σ' & efs & STEP). exists [], e', (mkPState σ' ps), efs.
+    by econstructor.
+  Qed.
+
+  Lemma mem_expr_step e `{!MemExpr e} (σ : pstate) κ e' (σ' : pstate) efs :
+    proph_step e σ κ e' σ' efs →
+    κ = [] ∧ used_proph σ' = used_proph σ ∧ base_step e σ [] e' σ' efs.
+  Proof.
+    inversion 1 as [?? κ0| |]; subst; [|done..].
+    by destruct κ0 as [|[]].
   Qed.
 End nopro_lang.
 
@@ -915,23 +1037,119 @@ Notation mkVal := nopro_lang.mkVal.
 Coercion nopro_lang.expr_expr : nopro_lang.expr >-> expr.
 Coercion nopro_lang.val_val : nopro_lang.val >-> val.
 
+(* The language whose steps are the steps of memory alone. It is not the
+   machine: it is what the ghost state of the memory is stated over. *)
+Definition nopro_mem_ectxi_lang :=
+  EctxiLanguage nopro_lang.nopro_mem_ectxi_lang_mixin.
+Definition nopro_mem_lang : language :=
+  LanguageOfEctx (EctxLanguageOfEctxi nopro_mem_ectxi_lang).
+
 Canonical Structure nopro_ectxi_lang := EctxiLanguage nopro_lang.nopro_ectxi_lang_mixin.
 Canonical Structure nopro_ectx_lang := EctxLanguageOfEctxi nopro_ectxi_lang.
 Canonical Structure nopro_lang := LanguageOfEctx nopro_ectx_lang.
 
 (* Lemmas about the language. *)
-Global Instance base_atomic_atomic e 𝓥 :
-  Atomic e → language.Atomic WeaklyAtomic (nopro_lang.mkExpr e 𝓥).
+Lemma atomic_instr_mem_step e 𝓥 σ κs e' 𝓥' σ' ef :
+  atomic_instr e →
+  nopro_lang.base_step (mkExpr e 𝓥) σ κs (mkExpr e' 𝓥') σ' ef →
+  is_Some (to_val e').
 Proof.
-  intros He. apply strongly_atomic_atomic, ectx_language_atomic.
+  intros He STEP.
+  destruct e=>//=; repeat (case_match; try done);
+  inversion STEP;
+    lazymatch goal with [ X : base_step _ _ _ _ _ _ |- _] => inversion X end;
+    rewrite ?to_of_val; eauto.
+Qed.
+
+Lemma base_atomic_strongly_atomic e 𝓥 :
+  Atomic e → language.Atomic StronglyAtomic (nopro_lang.mkExpr e 𝓥).
+Proof.
+  intros He. apply ectx_language_atomic.
   - intros σ κs [e' 𝓥'] σ' ef. cbn. move => STEP. apply/fmap_is_Some.
-    destruct e=>//=; repeat (case_match; try done);
-    inversion STEP;
-      lazymatch goal with [ X : base_step _ _ _ _ _ _ |- _] => inversion X end;
-      rewrite ?to_of_val; eauto.
+    inversion STEP; subst.
+    + assert (atomic_instr e) as Hi.
+      { destruct e; try exact He; exfalso; inversion MemStep;
+          lazymatch goal with [ X : base_step _ _ _ _ _ _ |- _] =>
+            inversion X end. }
+      exact (atomic_instr_mem_step _ _ _ _ _ _ _ _ Hi MemStep).
+    + by eexists.
+    + by rewrite to_of_val.
   - apply ectxi_language_sub_redexes_are_values=> /= Ki [e' ?] Hfill.
     apply/fmap_is_Some. revert He. inversion Hfill as [Hfill']; subst; clear Hfill.
     destruct Ki, e'=>//=; try case_match; naive_solver.
+Qed.
+
+Global Instance base_atomic_atomic e 𝓥 :
+  Atomic e → language.Atomic WeaklyAtomic (nopro_lang.mkExpr e 𝓥).
+Proof. intros. by apply strongly_atomic_atomic, base_atomic_strongly_atomic. Qed.
+
+(** An instruction of memory under a [Resolve] takes its step there, and the
+    step is seen as the value it gave and the value of the [Resolve]. *)
+Lemma atomic_instr_sub_redexes e 𝓥 :
+  atomic_instr e → sub_redexes_are_values (mkExpr e 𝓥).
+Proof.
+  intros He.
+  apply ectxi_language_sub_redexes_are_values=> /= Ki [e' ?] Hfill.
+  apply/fmap_is_Some. revert He. inversion Hfill as [Hfill']; subst; clear Hfill.
+  destruct Ki, e'=>//=; try case_match; naive_solver.
+Qed.
+
+Lemma atomic_instr_proph_step e 𝓥 (ρ : pstate) κ e2 (ρ2 : pstate) efs :
+  atomic_instr e →
+  nopro_lang.proph_step (mkExpr e 𝓥) ρ κ e2 ρ2 efs →
+  ∃ σ σ' ps v 𝓥' κ0, ρ = mkPState σ ps ∧ ρ2 = mkPState σ' ps ∧ κ = [] ∧
+    e2 = mkExpr (of_val v) 𝓥' ∧
+    nopro_lang.base_step (mkExpr e 𝓥) σ κ0 (mkExpr (of_val v) 𝓥') σ' efs.
+Proof.
+  intros He STEP. inversion STEP as [?? κ0 [e' 𝓥'] ??? MemStep| |]; subst.
+  - destruct (atomic_instr_mem_step _ _ _ _ _ _ _ _ He MemStep) as [v Hv].
+    apply of_to_val in Hv as <-. by eexists _, _, _, v, 𝓥', κ0.
+  - done.
+  - done.
+Qed.
+
+Lemma resolve_reducible e (p : proph_id) w 𝓥 (ρ : pstate) :
+  atomic_instr e →
+  language.reducible (mkExpr e 𝓥) ρ →
+  language.reducible
+    (mkExpr (Resolve e (Lit $ LitInt $ Z.pos p) (of_val w)) 𝓥) ρ.
+Proof.
+  intros He Hred.
+  apply (prim_base_reducible (mkExpr e 𝓥)) in Hred;
+    [|by apply atomic_instr_sub_redexes].
+  destruct Hred as (κ & e2 & ρ2 & efs & STEP).
+  apply atomic_instr_proph_step in STEP
+    as (σ & σ' & ps & v & 𝓥' & κ0 & -> & -> & -> & -> & MemStep); [|done].
+  eexists [(p, (v, w))], (mkExpr (of_val v) 𝓥'), (mkPState σ' ps), efs.
+  apply (base_prim_step
+    (mkExpr (Resolve e (Lit $ LitInt $ Z.pos p) (of_val w)) 𝓥)).
+  by econstructor.
+Qed.
+
+Lemma resolve_prim_step e (p : proph_id) w 𝓥 (ρ : pstate) κ e2 (ρ2 : pstate) efs :
+  language.prim_step
+    (mkExpr (Resolve e (Lit $ LitInt $ Z.pos p) (of_val w)) 𝓥) ρ κ e2 ρ2 efs →
+  ∃ v 𝓥', κ = [(p, (v, w))] ∧ e2 = mkExpr (of_val v) 𝓥' ∧
+    language.prim_step (mkExpr e 𝓥) ρ [] (mkExpr (of_val v) 𝓥') ρ2 efs.
+Proof.
+  intros [K e1' e2' Heq1 Heq2 STEP].
+  assert (K = []) as ->.
+  { eapply (ectxi_language_sub_redexes_are_values
+      (mkExpr (Resolve e (Lit $ LitInt $ Z.pos p) (of_val w)) 𝓥)); [|done|].
+    - intros Ki [e' ?] Hfill. apply/fmap_is_Some.
+      inversion Hfill as [Hfill']; subst; clear Hfill.
+      destruct Ki; simplify_eq/=; [by eexists|by rewrite to_of_val].
+    - by eapply (val_base_stuck e1'). }
+  simpl in *. subst e1' e2.
+  inversion STEP as [?? κ0 ???? MemStep| |???? 𝓥0 𝓥' ????? MemStep]; subst.
+  - exfalso. inversion MemStep;
+      lazymatch goal with [ X : base_step _ _ _ _ _ _ |- _] => inversion X end.
+  - repeat match goal with
+      | H : of_val _ = of_val _ |- _ => apply (inj of_val) in H; subst
+      end.
+    eexists _, 𝓥'. do 2 (split; [done|]).
+    apply (base_prim_step (mkExpr e 𝓥)).
+    by econstructor.
 Qed.
 
 Lemma fill_base_nopro (K : list nopro_lang.ectx_item) e 𝓥 :

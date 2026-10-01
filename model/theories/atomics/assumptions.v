@@ -2,7 +2,7 @@
     global context": no axiom, and nothing admitted. *)
 
 From luminus.atomics Require Import cell views shared masks mutex arc counter.
-From luminus.atomics Require Import window.
+From luminus.atomics Require Import window prophecy.
 From luminus.threads Require Import spawn.
 From luminus.invariants Require Import world.
 
@@ -111,6 +111,14 @@ Print Assumptions counter_client_safe.
 
 (** An invariant of each kind under one [Mask]. *)
 Print Assumptions window_client_safe.
+
+(** Prophecies: a new one, and an atomic instruction that resolves one. *)
+Print Assumptions prophecy_new.
+Print Assumptions prophecy_resolve.
+Print Assumptions prophecy_resolve_atomic.
+Print Assumptions prophecy_once.
+Print Assumptions resolve_atomic.
+Print Assumptions foresee_safe.
 
 (** Threads: [join] frees its block, and a handle is joined once. *)
 Print Assumptions spawn_spec.

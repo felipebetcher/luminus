@@ -56,10 +56,11 @@ Proof. solve_inG. Qed.
 Definition memG_of A Σ `{!memGpreS A Σ} (Hn : noprolG Σ) : memG Σ :=
   {| mem_atom := A; mem_noprolG := Hn |}.
 
-(** The machine starts with one thread, which has seen nothing, and with a
-    memory that holds no cell. *)
+(** The machine starts with one thread, which has seen nothing, with a
+    memory that holds no cell, and with no prophecy. *)
 Definition start (e : expr) : nopro_lang.expr := (e at init_tview)%E.
-Definition empty_memory : language.state nopro_lang := mkGB ∅ ∅ ∅.
+Definition empty_memory : language.state nopro_lang :=
+  mkPState (mkGB ∅ ∅ ∅) ∅.
 
 (** A thread is not stuck: it is a value, or the machine has a step for
     it. *)
@@ -109,7 +110,9 @@ Lemma load_no_cell_stuck (l : loc) 𝓥 :
   stuck (Λ := nopro_lang) (!#l at 𝓥)%E empty_memory.
 Proof.
   split; [done|]. apply prim_base_irreducible.
-  - intros κ e' σ' efs Hstep. inversion Hstep as
+  - intros κ e' σ' efs Hstep.
+    inversion Hstep as [??????? MemStep| |]; simplify_eq.
+    inversion MemStep as
       [????? BaseStep|????????????? ExprStep PStep]; simplify_eq.
     + inversion BaseStep.
     + inversion ExprStep; simplify_eq. inversion PStep as
@@ -124,7 +127,9 @@ Lemma free_no_cell_stuck (l : loc) (n : Z) 𝓥 :
   stuck (Λ := nopro_lang) (Free #n #l at 𝓥)%E empty_memory.
 Proof.
   split; [done|]. apply prim_base_irreducible.
-  - intros κ e' σ' efs Hstep. inversion Hstep as
+  - intros κ e' σ' efs Hstep.
+    inversion Hstep as [??????? MemStep| |]; simplify_eq.
+    inversion MemStep as
       [????? BaseStep|????????????? ExprStep PStep]; simplify_eq.
     + inversion BaseStep.
     + inversion ExprStep; simplify_eq.
