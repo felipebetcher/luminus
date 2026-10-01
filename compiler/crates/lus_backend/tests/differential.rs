@@ -31,7 +31,9 @@
 //! value that is taken further is the fuel of a measure: a `match` whose
 //! one branch is `acc` on a stuck proof takes that branch, as the lowering
 //! does under rule 5 of `lang.md` 1.3, since the proofs that `below` is
-//! applied to are decided holes and nothing computes on them.
+//! applied to are decided holes and nothing computes on them. What a binding
+//! of a call that is no term names is the answer of that call, computed once
+//! (rule 6 of `lang.md` 1.3).
 //!
 //! `answer` takes `start` rather than nothing, so that its body has a value
 //! to work on; a call with no argument computes like any other (`lang.md`
@@ -1204,7 +1206,13 @@ fn identity(head: &Head, spine: &Spine) -> Vec<usize> {
         Head::Decided(id) => vec![4, id.index() as usize],
         // A stuck memory operation is shared behind its `Rc`.
         Head::Memory(stuck) => vec![8, std::rc::Rc::as_ptr(stuck) as usize],
-        Head::Bound(..) => unreachable!("the backend lowers no `tracked`"),
+        // A binding and the environment it was read in: two bindings are two
+        // values, and one binding in two turns of a loop is two too.
+        Head::Bound(id, env) => {
+            let mut key = vec![9, id.index() as usize];
+            key.extend(env_key(env));
+            key
+        }
     };
     for elim in spine {
         match elim {
@@ -1360,6 +1368,22 @@ impl<'a> Machine<'a> {
             {
                 let answer = self.compute(op, args)?;
                 value = self.resume(answer, rest)?;
+                continue;
+            }
+            // What a binding of a call that is no term names is what that
+            // call gives (rule 6 of `lang.md` 1.3). The call is computed
+            // once: its answer is kept under the identity of the binding
+            // alone, which every field and `match` on it reads.
+            if let Head::Bound(id, env) = &head {
+                let answer = if spine.is_empty() {
+                    let data = self.cx.store().let_data(*id).ok_or("no binding")?;
+                    let called =
+                        eval(self.cx, env, data.value).map_err(|error| format!("{error:?}"))?;
+                    self.whnf(called)?
+                } else {
+                    self.whnf(Value::Rigid(head.clone(), Spine::new()))?
+                };
+                value = self.resume(answer, &spine)?;
                 continue;
             }
             // The fuel of a `decreases`: `acc` has one branch and no field that

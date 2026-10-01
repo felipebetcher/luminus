@@ -21,6 +21,13 @@
 //! (`host` in `puts(ref host, text)`) but holds no leaf. Only the third kind
 //! exists: a runtime class and a type with a size.
 //!
+//! **A token is erased, and still named.** A binder held `tracked` is not in
+//! the program (`lang.md` 1.1), so it is erased exactly as one held at `0`
+//! is. The checker counts it all the same, so the body names it where a
+//! token goes: such a mention is nothing, and no error. The scope keeps
+//! which erased binders are held `tracked` for that, and for a `match`: a
+//! value held `tracked` has no tag, whatever its type (`lang.md` 2.4).
+//!
 //! **The size of a field is asked above every field.** The size judgment
 //! opens fresh variables from the depth it is given. The fields of a branch
 //! may be defined by what the branch teaches, so a fresh variable at the
@@ -28,12 +35,14 @@
 //! branch, of a constructor and of a tuple type is therefore asked at the
 //! depth above all of them, and so is every binder of a signature.
 
-use lus_core::check::CheckInfo;
+use lus_core::check::action::binds_a_new_value;
 use lus_core::check::ends::runtime_may_not_end_at;
 use lus_core::check::nosize::no_size;
 use lus_core::check::typing::{
-    Entered, Locals, class_above, class_at, enter_branch_at, leave_branch, type_of_at,
+    Entered, Locals, class_above, class_at, enter_branch_at, field_type_at, held_at, leave_branch,
+    type_of_at,
 };
+use lus_core::check::{CheckInfo, Kind};
 use lus_core::class::{self, Class4, class_of};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, close_body, eval, force};
@@ -42,8 +51,8 @@ use lus_core::ids::{TelescopeId, TermId};
 use lus_core::index_unify::{Indices, unify_indices_at};
 use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, BranchData, MatchData, SortClass, Term, Written};
-use lus_core::value::{Closure, Env, Value};
+use lus_core::term::{Binder, BranchData, MatchData, PiClass, SortClass, Term, Written};
+use lus_core::value::{Closure, Elim, Env, Head, Value};
 
 use super::types::{PLACEHOLDER, TypeKeys};
 use super::{Instance, InstanceArg, LowerError};
@@ -62,9 +71,10 @@ pub const ERASED_READ: &str = "a generic body reads a binder that this instance 
 /// What a binder is at runtime.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Presence {
-    /// Nothing: it is written `0`, or its type is of class `0` at the
-    /// instance, which a type and a family of types are (`lang.md` 1.3 rule
-    /// 3). No runtime position names it.
+    /// Nothing: it is written `0` or `tracked`, or its type is of class `0`
+    /// or `tracked` at the instance; a type and a family of types are of
+    /// class `0` (`lang.md` 1.3 rule 3). No runtime position names one held
+    /// at `0`, and a mention of one held `tracked` is nothing.
     Erased,
     /// Named at runtime, and nothing to hold: a runtime class on a type with
     /// no size (`lang.md` 3.3). It lowers to no leaf.
@@ -100,6 +110,40 @@ pub enum MatchKind {
     OneOf(CtorId),
 }
 
+/// Where a value is held, as far as the lowering reads it: the three rows of
+/// the table of `lang.md` 2.4.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Held {
+    /// At `1` or `*`: the value is in the program.
+    Program,
+    /// `tracked`: the value is a token, or a value whose tokens are counted
+    /// and whose bytes are not there. It has no tag.
+    Tracked,
+    /// At `0`: the value exists only for the checker.
+    Erased,
+}
+
+impl Held {
+    /// The row of a class.
+    pub fn of(class: Class) -> Held {
+        match class {
+            Class::One | Class::Many => Held::Program,
+            Class::Tracked => Held::Tracked,
+            Class::Zero => Held::Erased,
+        }
+    }
+
+    /// A class of the row. `1` and `*` hold a field of a class that is known
+    /// alike, so `1` stands for both.
+    fn class(self) -> Class {
+        match self {
+            Held::Program => Class::One,
+            Held::Tracked => Class::Tracked,
+            Held::Erased => Class::Zero,
+        }
+    }
+}
+
 /// One binder of a [`Scope`], beside what the typing context holds of it.
 #[derive(Clone, Debug)]
 struct Slot {
@@ -107,6 +151,8 @@ struct Slot {
     /// How many times a variable may be used at runtime, the class of its
     /// type. A binding has none.
     mark: Option<Mark>,
+    /// True when the binder is held `tracked` (`lang.md` 1.1).
+    tracked: bool,
 }
 
 /// The binders a term of an instance stands under: their types and values as
@@ -171,12 +217,40 @@ impl Scope {
         self.slots.get(level.0 as usize)?.mark
     }
 
+    /// True when the binder at a level is held `tracked`: a mention of it
+    /// where a token goes is nothing (`lang.md` 5).
+    pub fn tracked(&self, level: Lvl) -> bool {
+        self.slots
+            .get(level.0 as usize)
+            .is_some_and(|slot| slot.tracked)
+    }
+
+    /// Says that the binding at a level is held `tracked`. A variable says
+    /// it by its mark.
+    pub fn track(&mut self, level: Lvl) {
+        if let Some(slot) = self.slots.get_mut(level.0 as usize) {
+            slot.tracked = true;
+        }
+    }
+
+    /// Where the binder at a level holds its value, or `None` when no binder
+    /// is there.
+    pub fn held(&self, level: Lvl) -> Option<Held> {
+        let slot = self.slots.get(level.0 as usize)?;
+        Some(match slot.presence {
+            _ if slot.tracked => Held::Tracked,
+            Presence::Erased => Held::Erased,
+            Presence::Empty | Presence::Leaves => Held::Program,
+        })
+    }
+
     /// Brings a variable into scope and gives its level: a parameter, a
     /// state of a loop, the self name of a local function.
     pub fn bind(&mut self, ty: Value, mark: Mark, presence: Presence) -> Lvl {
         self.slots.push(Slot {
             presence,
             mark: Some(mark),
+            tracked: mark == Mark::Tracked,
         });
         self.locals.push_bound(ty)
     }
@@ -187,6 +261,7 @@ impl Scope {
         self.slots.push(Slot {
             presence,
             mark: None,
+            tracked: false,
         });
         self.locals.push_defined(ty, value)
     }
@@ -200,7 +275,9 @@ impl Scope {
     /// Goes into one branch of a `match`: its fields come into scope, each
     /// with what it is at runtime, then its hypotheses, which are erased,
     /// and what the branch teaches about the indices is in force until
-    /// [`Scope::leave_branch`] (`lang.md` 2.6).
+    /// [`Scope::leave_branch`] (`lang.md` 2.6). A field is held as the table
+    /// of `lang.md` 2.4 says: at its own class when the scrutinee is in the
+    /// program, and out of the program when the scrutinee is.
     pub fn enter_branch(
         &mut self,
         cx: &mut Cx,
@@ -209,21 +286,33 @@ impl Scope {
         branch: &BranchData,
     ) -> Result<Entered, LowerError> {
         let origin = origin_of(cx, branch.body);
+        let holder =
+            held(cx, levels, self, data.scrutinee).map_err(|error| core_error(origin, error))?;
         let entered = enter_branch_at(cx, levels, &mut self.locals, *data, *branch, 0)
             .map_err(|error| core_error(origin, error))?;
         // Above every field of the branch, since a field's own level may be
         // defined by what the branch teaches (see the module's header).
         let above = self.locals.depth();
-        for &(level, class) in &entered.fields {
+        for (&(level, class), &written) in entered.fields.iter().zip(entered.marks.iter()) {
             let ty = self.locals.ty(level).cloned();
-            let presence = match ty {
-                Some(ty) => presence_of_class(cx, levels, above, class, &ty),
+            let found = match ty {
+                Some(ty) => {
+                    let class = match holder {
+                        Held::Program => Ok(class),
+                        _ => held_at(cx, &self.locals, holder.class(), written, &ty),
+                    };
+                    class.and_then(|class| {
+                        let presence = presence_of_class(cx, levels, above, class, &ty)?;
+                        Ok((class, presence))
+                    })
+                }
                 None => Err(CoreError::BadId),
             };
-            match presence {
-                Ok(presence) => self.slots.push(Slot {
+            match found {
+                Ok((class, presence)) => self.slots.push(Slot {
                     presence,
                     mark: Some(mark_of(class)),
+                    tracked: class == Class::Tracked,
                 }),
                 Err(error) => {
                     self.leave_branch(cx, entered);
@@ -238,6 +327,7 @@ impl Scope {
             self.slots.push(Slot {
                 presence: Presence::Erased,
                 mark: Some(Mark::Erased),
+                tracked: false,
             });
         }
         Ok(entered)
@@ -336,6 +426,7 @@ impl Scope {
             if let Some(slot) = scope.slots.get_mut(at) {
                 slot.presence = presence;
                 slot.mark = Some(mark_of(class));
+                slot.tracked = class == Class::Tracked;
             }
         }
         let result = eval(cx, &env, closure.body).map_err(fail)?;
@@ -356,12 +447,13 @@ impl Scope {
 // ---- the judgments -----------------------------------------------------------
 
 /// Whether a global exists at runtime: whether it produces code or data
-/// (`lang.md` 2.2 and 5). A definition exists when the checker did not find
-/// it erased (`lang.md` 1.2). A declaration exists when it is a symbol, a
-/// function type that is not of class `0`, or a data symbol, a value of
-/// class `*` whose type has a size. A `0 function`, a family, a declared
-/// type and a ghost constant do not, and neither does a global the
-/// signature does not hold.
+/// (`lang.md` 2.2 and 5). A definition exists when the checker found that it
+/// runs: one it found erased or tracked does not (`lang.md` 1.2). A
+/// declaration exists when it is a symbol, a function type that is not of
+/// class `0`, or a data symbol, a value of class `*` whose type has a size.
+/// A `0 function`, a `tracked function`, a family, a declared type and a
+/// ghost constant do not, and neither does a global the signature does not
+/// hold.
 pub fn global_exists(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -372,9 +464,7 @@ pub fn global_exists(
         return Ok(false);
     };
     match decl.kind {
-        GlobalKind::Def => {
-            Ok(info.erased.get(id.index() as usize) != Some(&lus_core::check::Kind::Erased))
-        }
+        GlobalKind::Def => Ok(definition_runs(info, id)),
         GlobalKind::Extern => {
             let origin = origin_of(cx, decl.ty);
             let fail = |error| core_error(origin, error);
@@ -392,12 +482,24 @@ pub fn global_exists(
     }
 }
 
+/// Whether a definition runs: the checker found it neither erased nor
+/// tracked (`lang.md` 1.2). Only one that runs has a symbol and a body, and
+/// a call of any other is nothing (`lang.md` 5). A definition the checker
+/// said nothing of runs.
+pub fn definition_runs(info: &CheckInfo, id: GlobalId) -> bool {
+    match info.erased.get(id.index() as usize) {
+        Some(Kind::Erased | Kind::Tracked) => false,
+        Some(Kind::Runs) | None => true,
+    }
+}
+
 /// The class and the presence of a binder written `written` whose type `ty`
 /// stands under the binders of `locals` and then under variables whose types
 /// are `above`: the rule every other judgment of this file is read from. A
-/// binder is erased when it is written `0` or its type is of class `0` at
-/// the instance, which a type and a family of types are; otherwise it is
-/// empty when its type has no size and has leaves when it has one. The size
+/// binder is erased when it is written `0` or `tracked`, or its type is of
+/// class `0` or `tracked` at the instance; a type and a family of types are
+/// of class `0`. Otherwise it is empty when its type has no size and has
+/// leaves when it has one. The size
 /// is asked of `lang.md` 3.3 with no hypothesis, since at an instance the
 /// rules decide it.
 pub fn presence(
@@ -419,7 +521,7 @@ pub fn presence(
 /// how many times a variable may be used.
 pub fn mark_of(class: Class) -> Mark {
     match class {
-        Class::Tracked => unreachable!("the backend lowers no `tracked`"),
+        Class::Tracked => Mark::Tracked,
         Class::Zero => Mark::Erased,
         Class::One => Mark::One,
         Class::Many => Mark::Many,
@@ -428,6 +530,7 @@ pub fn mark_of(class: Class) -> Mark {
 
 /// Whether a binder of a telescope exists at runtime: its class at the
 /// instance is `1` or `*`, and its type, evaluated in the scope, has a size.
+/// A binder held `tracked` does not (`lang.md` 5).
 pub fn binder_exists(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -538,7 +641,9 @@ fn open_with(
     for (ty, written, level) in opened {
         let binds_type = is_type_or_family(cx, above, &ty)?;
         let class = match written {
-            Written::Tracked => unreachable!("the backend lowers no `tracked`"),
+            // `tracked T` owns the value out of the program, whatever the
+            // class of `T` (`lang.md` 1.2).
+            Written::Tracked => Class::Tracked,
             Written::Ghost => Class::Zero,
             Written::Once => Class::One,
             Written::None => class_of(cx, class::Locals::Lookup(above, &lookup), &ty)?.counts_as(),
@@ -650,6 +755,13 @@ pub fn let_exists(
 /// type in the scope and the mark written on it. A binding of class `0`
 /// whose value may not end runs where it is written all the same (`lang.md`
 /// 2.8): it counts as `1`, and it is empty or has leaves by its size.
+///
+/// A binding out of the program whose value is a call that is no term is
+/// empty: the call stands in code whatever the class of what it gives (rule
+/// 6 of `lang.md` 1.3), so it is lowered once, where it stands, and nothing
+/// of its result is kept. A call of a tracked function is nothing, and what
+/// it binds is held as the fields of a value held `tracked` are, whatever
+/// its type (`lang.md` 2.5): the binding is erased.
 pub fn let_presence(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -665,6 +777,23 @@ pub fn let_presence(
     let origin = origin_of(cx, data.value);
     let fail = |error| core_error(origin, error);
     let class = class_at(cx, scope.locals(), data.written, ty).map_err(fail)?;
+    if calls_tracked(cx, levels, scope, data.value).map_err(fail)? {
+        let class = match class.used_once() {
+            true => Class::Tracked,
+            false => Class::Zero,
+        };
+        return Ok((class, Presence::Erased));
+    }
+    if !class.in_program() && stands_in_code(cx, scope, data.value).map_err(fail)? {
+        return match class {
+            Class::Tracked => Ok((class, Presence::Empty)),
+            _ => {
+                let presence =
+                    presence_of_class(cx, levels, scope.depth(), Class::One, ty).map_err(fail)?;
+                Ok((Class::One, presence))
+            }
+        };
+    }
     let runs = class == Class::Zero
         && runtime_may_not_end_at(cx.store(), cx.signature(), info, data.value, 0)
             .map_err(fail)?
@@ -674,12 +803,126 @@ pub fn let_presence(
     Ok((class, presence))
 }
 
+/// Whether a term is a call of a tracked function: of a global or of a
+/// function value whose type is written `tracked function` (`lang.md` 2.5).
+/// Such a call takes tokens and gives tokens, and is nothing at runtime.
+fn calls_tracked(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    scope: &Scope,
+    term: TermId,
+) -> Result<bool, CoreError> {
+    let Some(Term::App(fun, _)) = cx.store().term(term) else {
+        return Ok(false);
+    };
+    let ty = match cx.store().term(fun) {
+        Some(Term::Global(id)) => {
+            let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
+            eval(cx, &Env::empty(), decl.ty)?
+        }
+        // A constructor builds a value, and a `loop` and a local function
+        // run.
+        Some(Term::Ctor(_) | Term::Fix(_)) => return Ok(false),
+        _ => {
+            let mut locals = scope.locals().clone();
+            type_of_at(cx, levels, &mut locals, fun, 0)?
+        }
+    };
+    Ok(matches!(force(cx, ty)?, Value::Pi(_, PiClass::Tracked)))
+}
+
+/// Whether the value of a binding stands in code: it is a call that is no
+/// term, by the core's own test, or a call through a function value that a
+/// variable of the program holds, which is no term either (rule 6 of
+/// `lang.md` 1.3). The scope knows which variables the program holds.
+fn stands_in_code(cx: &Cx, scope: &Scope, value: TermId) -> Result<bool, CoreError> {
+    if binds_a_new_value(cx, scope.locals(), value, 0)? {
+        return Ok(true);
+    }
+    let Some(Term::App(fun, _)) = cx.store().term(value) else {
+        return Ok(false);
+    };
+    if !matches!(cx.store().term(fun), Some(Term::Var(_) | Term::Proj(..))) {
+        return Ok(false);
+    }
+    let callee = force(cx, eval(cx, scope.env(), fun)?)?;
+    Ok(match callee {
+        Value::Rigid(Head::Var(level), spine) => {
+            scope.held(level) == Some(Held::Program)
+                && spine.iter().all(|elim| matches!(elim, Elim::Proj(..)))
+        }
+        _ => false,
+    })
+}
+
+/// Where the value of a path is held (`lang.md` 2.4): a variable where its
+/// binder holds it, a field where the table says a value held as its record
+/// is holds a field of that class, and anything else where the class of its
+/// type says. A field through an address is an address, read by its type.
+pub fn held(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    scope: &mut Scope,
+    term: TermId,
+) -> Result<Held, CoreError> {
+    held_at_depth(cx, levels, scope, term, 0)
+}
+
+fn held_at_depth(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    scope: &mut Scope,
+    term: TermId,
+    rec: u32,
+) -> Result<Held, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    match cx.store().term(term).ok_or(CoreError::BadId)? {
+        Term::Var(ix) => Lvl::of_index(scope.depth(), ix)
+            .and_then(|level| scope.held(level))
+            .ok_or(CoreError::BadId),
+        Term::Proj(base, field, _) => {
+            let holder = held_at_depth(cx, levels, scope, base, next)?;
+            if holder == Held::Erased {
+                return Ok(Held::Erased);
+            }
+            let base_ty = type_of_at(cx, levels, &mut scope.locals, base, next)?;
+            let base_ty = force(cx, base_ty)?;
+            if !matches!(base_ty, Value::TupleTy(..) | Value::TypeCon(..)) {
+                return held_by_type(cx, levels, scope, term, next);
+            }
+            let value = eval(cx, scope.env(), base)?;
+            let (written, ty) = field_type_at(cx, &value, &base_ty, field, next)?;
+            let class = held_at(cx, &scope.locals, holder.class(), written, &ty)?;
+            Ok(Held::of(class))
+        }
+        _ => held_by_type(cx, levels, scope, term, next),
+    }
+}
+
+/// Where a value that is no path is held: where the class of its type says.
+fn held_by_type(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    scope: &mut Scope,
+    term: TermId,
+    rec: u32,
+) -> Result<Held, CoreError> {
+    let ty = type_of_at(cx, levels, &mut scope.locals, term, rec)?;
+    let class = class_at(cx, &scope.locals, Written::None, &ty)?;
+    Ok(Held::of(class))
+}
+
 /// How a `match` in a runtime position is lowered, its scrutinee's type read
 /// in the scope (`lang.md` 1.3 rule 5 and section 5).
 ///
 /// A match with no branch is `Refuted`. A tuple, or a type of one
 /// constructor, is `OneBranch`. A type of several constructors with a size is
-/// `Switch`. With no size, index unification says which constructor fits
+/// `Switch`, when the scrutinee is in the program: a value held `tracked`
+/// has no tag, whatever its type (`lang.md` 2.4). With no size, or no tag,
+/// index unification says which constructor fits
 /// the scrutinee's type: exactly one must, and that is `OneOf`. Any other
 /// answer is an error of the compiler, since the checker let the match stand
 /// only on that condition, except for a match of one arm, which is lowered as
@@ -697,12 +940,17 @@ pub fn match_kind(
     }
     let ty = type_of_at(cx, levels, &mut scope.locals, data.scrutinee, 0).map_err(fail)?;
     let forced = force(cx, ty).map_err(fail)?;
+    // A value held `tracked` is taken apart with no tag to read: the checker
+    // let the match stand only where at most one constructor fits (`lang.md`
+    // 1.3 rule 5).
+    let tracked = held(cx, levels, scope, data.scrutinee).map_err(fail)? == Held::Tracked;
     // A scrutinee in an erased binding holds nothing to read, so the checker
     // let the match stand only when its type has no size (`lang.md` 1.3 rule
     // 5). A generic body is checked once for every instance, and a binder it
     // reads may be erased at one whose type argument is of class `0`: that
     // instance is refused (`lang.md` 5).
-    if erased_scrutinee(cx, scope, data.scrutinee)
+    if !tracked
+        && erased_scrutinee(cx, scope, data.scrutinee)
         && !no_size(cx, levels, scope.depth(), &forced, &[], &[])
             .map_err(fail)?
             .is_yes()
@@ -725,8 +973,11 @@ pub fn match_kind(
         _ => {}
     }
     let depth = scope.depth();
-    let answer = no_size(cx, levels, depth, &forced, &[], &[]).map_err(fail)?;
-    if !answer.is_yes() {
+    if !tracked
+        && !no_size(cx, levels, depth, &forced, &[], &[])
+            .map_err(fail)?
+            .is_yes()
+    {
         return Ok(MatchKind::Switch);
     }
     let arity = cx.store().telescope_len(params_id) as usize;
@@ -755,7 +1006,7 @@ pub fn match_kind(
         _ => {
             return Err(internal(
                 origin,
-                "two constructors fit a match on a value of no size",
+                "two constructors fit a match on a value with no tag",
             ));
         }
     };
@@ -769,8 +1020,9 @@ pub fn match_kind(
 
 /// Checks the two promises the elaborator makes about a term the lowering
 /// lowers (`lang.md` 5): it is no unknown, and a variable names a binder that
-/// runtime code may name. It looks at the one node; the lowering calls it on
-/// each node it lowers.
+/// runtime code may name. A binder held `tracked` is one: the body names it
+/// where a token goes, and the mention is nothing. It looks at the one node;
+/// the lowering calls it on each node it lowers.
 pub fn runtime_position_check(cx: &Cx, scope: &Scope, term: TermId) -> Result<(), LowerError> {
     let origin = origin_of(cx, term);
     let node = cx
@@ -784,6 +1036,7 @@ pub fn runtime_position_check(cx: &Cx, scope: &Scope, term: TermId) -> Result<()
                 .ok_or(internal(origin, "a variable past its scope"))?;
             match scope.presence(level) {
                 Some(Presence::Leaves | Presence::Empty) => Ok(()),
+                Some(Presence::Erased) if scope.tracked(level) => Ok(()),
                 // The checker refuses an erased variable in a runtime
                 // position, so this is a binder a generic body reads that its
                 // instance erases (`lang.md` 5).
@@ -808,8 +1061,9 @@ pub fn runtime_position_check(cx: &Cx, scope: &Scope, term: TermId) -> Result<()
 // ---- helpers -----------------------------------------------------------------
 
 /// The rule itself, from the class the binder counts at, with the core's
-/// own error. A type or a family is of class `0` already; it is asked again
-/// so that no type ever reaches the table of leaves.
+/// own error: what is held at `0` or `tracked` is not in the program
+/// (`lang.md` 1.1 and 5). A type or a family is of class `0` already; it is
+/// asked again so that no type ever reaches the table of leaves.
 fn presence_of_class(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -817,7 +1071,7 @@ fn presence_of_class(
     class: Class,
     ty: &Value,
 ) -> Result<Presence, CoreError> {
-    if class == Class::Zero {
+    if !class.in_program() {
         return Ok(Presence::Erased);
     }
     let forced = force(cx, ty.clone())?;

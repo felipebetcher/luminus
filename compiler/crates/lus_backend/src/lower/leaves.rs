@@ -8,8 +8,16 @@
 //! type is not `Type` or a family, and its type has a size (`lang.md` 3.3),
 //! judged with the parameters of the type given and the fields before it as
 //! variables. Only a field that exists has leaves; the others are gone at
-//! runtime (`lang.md` 5: "`0` fields and fields of no size have no
-//! representation").
+//! runtime (`lang.md` 5: a field held at `0` or `tracked` and a field of no
+//! size have no representation). So a tuple of an address and its two
+//! tokens is the address.
+//!
+//! **The tag.** A type of two constructors or more that has a size is a
+//! variant, whatever its fields: `Option` of a token is used once and needs
+//! a tag to tell `.None` from `.Some`, so it is in the program and is one
+//! leaf, a variant none of whose constructors holds a leaf (`lang.md` 3.3
+//! and rule 2 of 1.3). The same type in a binder held `tracked` is never
+//! asked here: it has no tag there (`lang.md` 2.4).
 //!
 //! **The shapes with no layout** (`lang.md` 5): a type stuck on an erased
 //! value; a runtime field whose type mentions a `Type` or a family that the
@@ -1038,9 +1046,10 @@ fn stuck(ask: &mut Ask<'_>, depth: Lvl, forced: &Value) -> Result<Option<NoLayou
         Head::Var(_) if spine.is_empty() => return Ok(Some(NoLayout::TypeInAField)),
         // A memory operation that erased evaluation leaves as it is, the
         // content `p.val` of a cell, is an erased value like a variable, and a
-        // type that waits on one is stuck on it (`lang.md` 2.10).
-        Head::Var(_) | Head::Fix(..) | Head::Decided(_) | Head::Memory(_) => true,
-        Head::Bound(..) => unreachable!("the backend lowers no `tracked`"),
+        // type that waits on one is stuck on it (`lang.md` 2.10). So is what
+        // a binding of a call that is no term names: a new value that never
+        // unfolds (rule 6 of `lang.md` 1.3).
+        Head::Var(_) | Head::Fix(..) | Head::Decided(_) | Head::Memory(_) | Head::Bound(..) => true,
         Head::Global(id) => {
             let decl = ask.cx.signature().global(*id).ok_or(CoreError::BadId)?;
             waits || decl.kind == GlobalKind::Def
