@@ -74,9 +74,11 @@ Measured on the tree of this file, in the old language.
   (a `Ref` is one word, the cell of a local a slot, the address of a slot
   is returned, stored and passed to a tail call, built by clang at `-O0`
   and `-O2`); a goal about parts is read as a problem of the rational sort,
-  with 5,000 random goals checked. The elaborator reads no literal of
-  `Part` and registers only the part names of `std.memory`; the backend's
-  `main` is still the old one.
+  with 5,000 random goals checked. The backend takes `main = function (host: Host) -> (host)`
+  where the new library is set, lets the address of an `alloca` go where
+  any address goes, and emits read-only static data for every value form,
+  each built by clang at `-O0` and `-O2`. `.ref` of a constant has no form
+  in the core yet, so no body reaches that data.
 - The forms of memory are in the core (step 3, its first half): the cell
   of a local with its frame mark, the address of a field, the cut and the
   mend with the shell, `Splits`, `Full`, the string literal, a `Part`

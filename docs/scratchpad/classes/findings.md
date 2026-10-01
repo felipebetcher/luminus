@@ -161,18 +161,20 @@ bytes written. Found by it, and decided in "Where it stands" of the README:
 
 ## `compiler/`, taken by the next agent of the backend lane
 
-- **LUS6008 and a `tracked` instance.** Section 5 refuses a body that reads
-  a binder erased at an instance of class `0` or `tracked`. A mention of a
-  token is nothing, so it fires for class `0` only.
-- **A `match` on an erased value of a sized type with one constructor** is
-  still `ERASED_MATCH`; rule 5 of 1.3 allows it.
-- **No source test of the backend runs**: most wait for lends, so the arm
-  of the differential test for a call that is no term is not exercised.
-- **`memory.alloca`** gives a plain `Ref`, and the verifier of the runtime
-  IR still refuses the address of an `alloca` in a `return`, a store or a
-  tail call. **`main_of`** takes only the old `main`. **`plan_field`**
-  repeats the core's rule for seeing through a some-type, which is private
-  in `check/tokens.rs`.
+- **`.ref` of a constant has no form in the core** (a string literal has
+  three: `Term::Str`, `Form::Bytes`, `Form::Frozen`). The backend emits
+  static data for every value form, reached today only through
+  `lower_entries`, a stand-in. The join is one arm in `form()` of
+  `lower/body/memory.rs`. The address of a field or an element inside a
+  constant is not built. LUS9004 is still raised at its two old sites.
+- **No source test of the backend runs**: the elaborator does not yet give
+  a whole program of the new library.
+- **`Row::LtU64` and `Row::AddU64`** are found through `Builtins` only;
+  the text form of the runtime IR puts a constant on one line and the
+  reader refuses lines over 65,536 bytes; the check of the new `main` does
+  not look at how a token binder is marked.
+- **Two constants with equal values share an address** (`Builder::data`);
+  `lang.md` 2.15 does not say.
 
 ## `compiler/`, taken by the next agent of the kernel lane
 
