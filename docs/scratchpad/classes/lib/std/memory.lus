@@ -482,11 +482,12 @@ pub Allocator = * type (id: Region) {
 pub malloc: Allocator(heap) = .Allocator(alloc, alloc_array, resize = resize_array, free, free_array);
 
 // The state of malloc in the checker's memory. Both run in the checker only:
-// their results are `const`, and a Heap of the checker never reaches the
+// the Heap is `const` in both, the result of the first and the key of the
+// second, and a Heap of the checker never reaches the
 // program, so everything allocated under it is freed before the value that
 // was computed leaves (lang.md 2.15).
 pub extern checker_heap: function () -> const Heap;
-pub extern close_checker_heap: function (heap: Heap) -> const Unit;
+pub extern close_checker_heap: function (heap: const Heap) -> Unit;
 
 // ---- The stack -------------------------------------------------------------
 // An array in the frame whose length arrives when the program runs is C99's

@@ -2571,13 +2571,13 @@ a value in the program: it is read, written, copied and forgotten as any value
 of class `*` is. What it is differs from a `u8`: a `Byte` is a number, or one
 byte of an address.
 
-- `bytes.number(n)`, with `n: u8`, is the byte that is the number `n`. It runs,
-  and it is nothing at runtime (section 5).
+- `bytes.number(n)`, with `n: u8` of `machine.lus`, is the byte that is the
+  number `n`. It runs, and it is nothing at runtime (section 5).
 - `bytes.piece(of, k)` is byte `k` of the address `of`. It is erased: it names
   a byte in a content.
 - `bytes.value(b)` is the number of any `Byte`, a `u8`: `n` for
-  `bytes.number(n)`, and for a piece that byte of the number of its address. It
-  exposes nothing.
+  `bytes.number(n)`, which the law `value_number` states, and for a piece that
+  byte of the number of its address. It exposes nothing.
 - There is no arithmetic on a `Byte`: no operator takes one (section 2.12).
 - A byte that nothing defined is no `Byte`: it is the content `.Uninit` of its
   cell, as for every cell, and it is not read (LUS4005). So the bytes of memory
@@ -2589,30 +2589,36 @@ byte of an address.
   or is `.Uninit`, and it holds no piece of an address.
 - `to_bytes(value)`, with `value: T`, is the bytes that the value is: a list
   of `size(T)` contents of `Byte`, with `.Uninit` for each byte of padding. It
-  is erased, and it is always there. `size` is of `memory.lus` (above). The
-  bytes of a content `.Uninit` are `[.Uninit; size(T)]`.
-- `from_bytes(bytes, valid)` is the value of `T` that those bytes are. It is
-  erased, and asks `valid: Valid(T, bytes)`, a goal form that the checker
-  decides by looking at `T` (section 3.5).
+  is erased, and it is always there. `size` is of `memory.lus` (above), and
+  the law `bytes_len` says that the list has `size(T)` entries.
+  `content_bytes(content)` is the bytes of the content of a cell: `to_bytes`
+  of its value, and `[.Uninit; size(T)]` where the content is `.Uninit`.
+- `from_bytes(valid)`, with `valid: Valid(T, bytes)`, is the value of `T` that
+  the bytes are. It is erased. `bytes` is implicit: it is found from the type
+  of `valid`, a goal form that the checker decides by looking at `T` (section
+  3.5), so a call writes the proof or a hole, `from_bytes(_, bytes = raw)`.
+  The law `from_to_bytes` says that `from_bytes` of the bytes of a value is
+  that value.
 - An access to a cell is an access to its bytes. `bytes_of(at)`, with `at:
   Ref(T)`, is a `Ref(Array(Byte, size(T)))`: the address of the bytes of the
   cell, which is the same address. The access to the cell at `at` is an access
-  at `bytes_of(at)`, at the same part, whose content is the bytes of the
+  at `bytes_of(at)`, at the same part, whose content is `content_bytes` of the
   content of the cell. It is an `Access` as any other: it is cut by range,
   split by part and found by the search, with no rule of its own (section
   4.6).
-- `Aligned(T, raw)` of `bytes.lus` is a fact: the address `raw` is aligned for
-  `T`. `placed` gives it of the address of an access (section 4.6), and
-  `bytes_of` keeps it: `Aligned(T, bytes_of(at))` holds where `at` is aligned
-  for `T`.
+- `Aligned(T, at)` of `memory.lus` is a fact: the address `at` is aligned for
+  `T`, whatever the type that `at` points to. `placed` gives it of the address
+  of an access (section 4.6), and `bytes_of` keeps it: the law `aligned_bytes`
+  gives `Aligned(T, bytes_of(at))` from `Aligned(T, at)`.
 - `value_at(raw)`, with `raw: Ref(Array(Byte, size(T)))`, is a `Ref(T)` at the
   same address. An access at `raw` whose content is `bytes` is an access to a
   cell of `T` at `value_at(raw)` when `Valid(T, bytes)` and `Aligned(T, raw)`
-  hold, and its content is then `from_bytes(bytes, valid)`. Bytes that are all
+  hold, and its content is then `from_bytes(valid)`. Bytes that are all
   `.Uninit` are an access to the cell with the content `.Uninit` again, and owe
   no `Valid`.
-- `value_at(bytes_of(at))` is `at`, and `bytes_of(value_at(raw))` is `raw`.
-  Neither function takes a token, so each is a function of its argument, and
+- `value_at(bytes_of(at))` is `at`, and `bytes_of(value_at(raw))` is `raw`: the
+  laws `value_at_bytes_of` and `bytes_of_value_at`. Neither function takes a
+  token, so each is a function of its argument, and
   each gives the word it was given (section 5). The checker goes from the
   access to a cell to the access to its bytes, and back, where bytes or the
   value are asked (section 4.6).
@@ -2629,13 +2635,16 @@ byte of an address.
 - `freeze_bytes` is a load, a `freeze` and a store, over a `Ref(Array(Byte,
   n))`. A byte that nothing defined becomes some number, which stays. A number
   stays. A piece of an address becomes that byte of its number. What it leaves
-  is numbers.
-- `Unaligned(T)` is `T` at alignment 1, for packed data: the same bytes, at any
-  address.
+  is numbers: `numbers(values)` is the bytes that a list of `u8` is, and the
+  content it leaves is `contents(numbers(values))` for some `values`.
+- `Unaligned(T)`, with `T: * Type`, is `T` at alignment 1, for packed data: the
+  same bytes, at any address. It is of class `*`. The law `unaligned_size`
+  says that it has the size of `T`, and `unaligned_at` that every address is
+  aligned for it.
 - A union is a cell of bytes, read with `from_bytes` and written with
   `to_bytes`. There is no union type.
 
-`bytes.lus` declares these. What is trusted of them is the table of layouts,
+`bytes.lus` declares these, but for `Aligned`. What is trusted of them is the table of layouts,
 the order of bytes of the target, what LLVM says of `load`, `store`, `memcpy`
 and `freeze`, and IEEE-754.
 
@@ -3356,7 +3365,8 @@ the layouts of the target (section 5). The allocators of `memory.lus`, `alloc`,
 read and a write, have equations there, as the externs of `machine.lus` have on
 literals, so `Vec`, and an allocator written in Luminus, run there unchanged.
 `memory.checker_heap` is a function the checker runs that gives the `Heap` of
-the checker's `malloc`, and `memory.close_checker_heap` takes it back. Tokens
+the checker's `malloc`, and `memory.close_checker_heap` takes it back, as a
+key (section 4.2). Tokens
 move and are counted as in any code, and a materialized value holds no token,
 so every allocation made there is freed before the value leaves. An `extern`
 with no equation is stuck there, and so is a term that asks for the number of
@@ -4435,8 +4445,8 @@ pub extern join: function (R: Type, thread: Thread(R)) -> R;
   objective too. A `Thread(R)` is of class `1`: it is joined, once, or held in
   a field that carries the obligation, and never dropped. There is no
   detached thread.
-- The type of the state mentions no `Mask`, no `RootMask` and no `Opened`
-  (section 4.8).
+- The type of the state mentions no `Mask`, no `RootMask`, no `Above` and no
+  `Opened` (section 4.8).
 - Each `Host` is one sequence of effects, and between two there is no order
   until a `join`, a mutex or a channel gives one.
 
@@ -4486,12 +4496,15 @@ comes from two functions of `memory.lus` that the checker runs:
 
 ```
 pub extern checker_heap: function () -> const Heap;
-pub extern close_checker_heap: function (heap: Heap) -> const Unit;
+pub extern close_checker_heap: function (heap: const Heap) -> Unit;
 ```
 
 `checker_heap` gives the state of the checker's `malloc`, and
-`close_checker_heap` takes it back. Both have a `const` result, so both run
-in the checker and nowhere else, and the `Heap` they speak of never reaches
+`close_checker_heap` takes it back. The first has a `const` result, so it is
+a function the checker runs (section 2.15). The second takes the `Heap` as a
+key: a `Heap` that is closed is one of the checker's memory, so a call of it
+stands only in what the checker runs (LUS2035). Its result is a `Unit`, of
+class `0`, which takes no `const`. So the `Heap` they speak of never reaches
 code that runs.
 
 ### 4.3 Copyable data
@@ -4833,7 +4846,7 @@ used gives no fact. From there on the facts are hypotheses of 3.1 and of
 | `apart`, `apart_ranges` | two accesses whose parts sum above 1, on ranges that are not empty | 2. Their ranges are apart. So two whole accesses to two cells are at two addresses: `Not(Eq(a, b))`. |
 | `agree` | two accesses at one address | 3. They hold the same content: `Eq(x, y)`. |
 | `below_frozen` | an access and the `Frozen` of its cell | 4. The part is below 1, `PartLt(part, 1)`, and the access holds what the `Frozen` says. |
-| `placed` | an access | 5. Its address is aligned for its type, is not null, and is inside its allocation. |
+| `placed` | an access | 5. Its address is aligned for its type, `Aligned(T, at)`, is not null, and is inside its allocation. |
 
 The first four are facts of a cell that is not empty. Each of their
 declarations takes `sized: Lt(0, size(T))`, and the checker states the fact
@@ -4914,20 +4927,24 @@ by a `Frozen`: it is LUS4018.
 Where a request asks the bytes of a cell, an access at `bytes_of(at)` or at
 a range of it, and the access to the cell at `at` is held, the checker gives
 the bytes for it, at the same part, by `as_bytes` of `bytes.lus`. What they
-hold is `to_bytes` of the content of the cell, and `[.Uninit; size(T)]`
-where the content is `.Uninit`. Where a request asks the cell, an access at
-`value_at(raw)`, and the access at `raw` is held, `as_value` gives the
-access to the cell. It owes `Valid(T, bytes)` (section 3.5) and
-`Aligned(T, raw)`, and the content is then `from_bytes(bytes, valid)`. Where
-the bytes are all `.Uninit` it owes no `Valid`, and the content is
-`.Uninit`. Both are moves of the checker, as a cut is, and neither is code.
+hold is `content_bytes` of the content of the cell: `to_bytes` of its value,
+and `[.Uninit; size(T)]` where the content is `.Uninit`. Where a request asks
+the cell, an access at `value_at(raw)`, and the access at `raw` is held,
+`as_value` gives the access to the cell. It owes `Valid(T, bytes)` (section
+3.5) and `Aligned(T, raw)`, and the content is then `from_bytes(valid)`.
+Where the bytes are all `.Uninit` the move is `as_uninit`: it owes
+`Aligned(T, raw)` and no `Valid`, and the content is `.Uninit`. The three are
+moves of the checker, as a cut is, and none is code. Where it goes from a
+cell to its bytes the checker states `aligned_bytes`, so the way back finds
+its `Aligned`.
 The access to the bytes of a cell is the access to an array of `Byte`: it
 is cut by range, split by part and found by its address as any access is,
 with no rule of its own.
 
 **The moves of the checker.** Each thing the checker does to a token is a
 call that it writes of a `tracked function` declared in `memory.lus`, in
-`bytes.lus` for the two that go between a cell and its bytes, and in
+`bytes.lus` for the three that go between a cell and its bytes, in
+`invariant.lus` for the two of a `Stake` and for `open_permanent`, and in
 `atomic.lus` for the two of a `Seen`. So the kernel
 counts it as any call, and what the library assumes of memory is in the
 types of those declarations (section 0). The cell of a local, the
@@ -4940,15 +4957,18 @@ built in, and are no declaration.
 | `spread`, `gather` | goes between the content `.Uninit` of an array and `[.Uninit; n]`, with the whole access only (section 2.10) |
 | `split_part`, `join_part` | splits an access by part, under `Splits(T)`, and joins two parts |
 | `split_alloc`, `join_alloc` | splits an `Alloc` by part, and joins two parts |
+| `split_stake`, `join_stake` | splits a `Stake` by part, and joins two parts. These two are of `invariant.lus` (section 4.8) |
+| `open_permanent` | opens an invariant with its `Permanent`, where no `Stake` answers. It is of `invariant.lus` (section 4.8) |
 | `split_seen`, `join_seen` | splits a `Seen` by part, and joins two parts. These two are of `atomic.lus` (section 4.10) |
 | `cut`, `mend` | cuts an access to an array by range, and mends it |
 | `as_cell`, `as_array` | goes between the access to an array of one cell and the access to that cell |
-| `as_bytes`, `as_value` | goes between the access to a cell and the access to its bytes. These two are of `bytes.lus` |
+| `as_bytes`, `as_value`, `as_uninit` | goes between the access to a cell and the access to its bytes. These three are of `bytes.lus` |
 | `freeze`, `thaw` | makes a `Frozen`, and reads through one |
 | `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen`, `placed` | states the five facts |
 | `offset_of_offset`, `cell_of_offset`, `offset_whole` | states the laws of addresses where it cuts (section 2.10). These three are erased functions |
 
-`memory.lus`, `bytes.lus` and `atomic.lus` have the signature of each. A
+`memory.lus`, `bytes.lus`, `invariant.lus` and `atomic.lus` have the signature
+of each. A
 `Shell` is made and taken by the cut and the mend of a record, which are
 built in: no declaration gives one.
 
