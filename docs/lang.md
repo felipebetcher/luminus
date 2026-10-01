@@ -3473,9 +3473,12 @@ rational sort, stands for a rational, and a `Part` is one that is above zero.
   least zero": its literals, the negative ones included, and its functions that
   mirror those of `Nat` are interpreted, its difference is not truncated, and
   any other term of type `Int` is an atom, `int(x)`. `size(T)` at a closed `T`
-  is a closed number, and an atom otherwise (section 2.10). `size(Array(T,
-  n))` is above zero exactly when `n` and `size(T)` are: `Lt(0, size(Array(T,
-  n)))` is read as `Lt(0, n)` and `Lt(0, size(T))`. Of `Part`, the
+  is a closed number where the layouts of the target are known, and an atom
+  otherwise (section 2.10). The kernel knows no layout: to it every `size(T)`
+  is an atom. `size(Array(T, n))` is above zero exactly when `n` and `size(T)`
+  are: `Lt(0, size(Array(T, n)))` is read as `Lt(0, n)` and `Lt(0, size(T))`.
+  A `size(Array(T, n))` that is met twice is one unknown, and its facts are
+  stated once. Of `Part`, the
   literals, `part_sum`, `part_half`, and `part_of` with a literal on one side
   are interpreted. A `part_of` of two parts that are not literals is one
   unknown. Any other term of type `Part` is an atom. A fact over parts is
@@ -3558,7 +3561,8 @@ An unknown has a number, from zero, and one of two sorts. An unknown of the
 integer sort stands for a natural number. An unknown of the rational sort
 stands for a rational, of either sign. A `Part` atom is an unknown of the
 rational sort. So is a `part_of` of two parts that are not literals: the
-problem says nothing of what it is a product of.
+problem says nothing of what it is a product of, and its two arguments are
+not read. They give no unknown and no fact.
 
 A term is a constant and a coefficient for each unknown it names. The constant
 and the coefficients are whole numbers, in both sorts. A written term names
@@ -3574,12 +3578,14 @@ unknown of the integer sort: over integers `a < b` is the fact `b - a - 1 >=
 A fact over parts is brought to whole coefficients before it is stated. It is
 multiplied by the least common multiple of the denominators of its coefficients
 and its constant, and by nothing else. `PartLe(p, 1/2)` is `1 - 2p >= 0`.
-`PartLt(part_half(p), q)` is `2q - p > 0`. An `Eq` between parts is two facts
+`PartLt(part_half(p), q)` is `2q - p > 0`. `Not(PartLe(p, q))` is `p - q > 0`,
+and `Not(PartLt(p, q))` is `p - q >= 0`. An `Eq` between parts is two facts
 that are not strict, `t >= 0` and `-t >= 0`.
 
 A difference is a term `t` and means `t != 0`. It names unknowns of one sort
 only, and exists in both sorts. `Not(Eq(a, b))` is the difference `a - b`, over
-`Nat` and over `Part`.
+`Nat` and over `Part`. A difference over parts is brought to whole
+coefficients as a fact is.
 
 A guarded fact is a guard `g` and a list of terms, and means: when `g >= 0`,
 every term of the list is at least zero. It exists over integers only: no term
@@ -3608,7 +3614,7 @@ A refused problem has no proof and no counterexample. It is a fault of the
 compiler.
 
 **Numbering.** Unknowns are numbered from zero in the order the reading first
-meets them. Facts are numbered from zero in the order they are stated, strict
+meets them. The two sides of an order over parts are read left, then right. Facts are numbered from zero in the order they are stated, strict
 or not, in one list. Differences are numbered from zero in their own list, and
 guarded facts in theirs. The facts `p > 0` are stated where the bounds of the
 atoms `nat(x)` are stated, in the order of the unknowns.
