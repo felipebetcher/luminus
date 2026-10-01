@@ -1003,6 +1003,100 @@ fn a_branch_of_a_former_that_is_not_of_its_sort_is_refused() {
     }
 }
 
+/// `pick = function (b: Bool) -> <sort> Type { match b { Yes => u64, No => u64
+/// } };` and `drop = function (b: Bool, x: pick(b)) -> u64 { 0 };`: the call
+/// `pick(b)` does not reduce, and has the class of the sort `pick` declares
+/// (rule 2 of `lang.md` 1.3). `x` is used by nothing.
+fn unused_of_a_call_that_waits(sort: SortClass) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let bool_ty = tk.bool_ty();
+    let b = tk.plain("b", bool_ty);
+    let sort = tk.t.b.sort_of(sort);
+    let scrutinee = tk.var(0);
+    let motive = tk.t.b.sort();
+    let body = tk.by_cases(scrutinee, motive, u64, u64);
+    let pick = tk.function("pick", &[b], sort, body, Kind::Erased);
+    let chosen = tk.var(0);
+    let held = tk.call(pick, &[chosen]);
+    let x = tk.plain("x", held);
+    let body = tk.lit(0);
+    let drop = tk.function("drop", &[b, x], u64, body, Kind::Runs);
+    (tk, drop)
+}
+
+#[test]
+fn a_value_of_a_call_that_waits_is_held_at_the_class_of_the_sort_declared() {
+    // `-> * Type`: a copyable value, which nothing has to use.
+    unused_of_a_call_that_waits(SortClass::Many).0.accepted();
+    // `-> Type`: not known, so it counts as `1`, and is left unused.
+    let (tk, drop) = unused_of_a_call_that_waits(SortClass::Any);
+    tk.refused_for(drop, Why::Marks);
+    let (tk, drop) = unused_of_a_call_that_waits(SortClass::One);
+    tk.refused_for(drop, Why::Marks);
+}
+
+/// `drop = function (b: Bool, x: match b { Yes => u64, No => <no> }) -> u64 {
+/// 0 };`: the `match` does not reduce, and has the class its branches share;
+/// where they differ it counts as `1` (rule 2 of `lang.md` 1.3).
+fn unused_of_a_match_that_waits(no: TermId) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let bool_ty = tk.bool_ty();
+    let b = tk.plain("b", bool_ty);
+    let scrutinee = tk.var(0);
+    let motive = tk.t.b.sort();
+    let held = tk.by_cases(scrutinee, motive, u64, no);
+    let x = tk.plain("x", held);
+    let body = tk.lit(0);
+    let drop = tk.function("drop", &[b, x], u64, body, Kind::Runs);
+    (tk, drop)
+}
+
+#[test]
+fn a_value_of_a_match_that_waits_is_held_at_the_class_its_branches_share() {
+    let t = Tk::new().t;
+    unused_of_a_match_that_waits(t.u64_ty).0.accepted();
+    // `u64` and `Thread` differ.
+    let (tk, drop) = unused_of_a_match_that_waits(t.thread_ty);
+    tk.refused_for(drop, Why::Marks);
+    // `u64` and `Fact` differ too: neither has to be used, and the `match`
+    // still counts as `1`.
+    let (tk, drop) = unused_of_a_match_that_waits(t.fact_ty);
+    tk.refused_for(drop, Why::Marks);
+}
+
+/// `Family = type { Family(State: <sort> Type) };` and `drop = function (A: 0
+/// Family, s: A.State) -> u64 { 0 };`: the projection does not reduce, and
+/// has the class the sort of the field says (rule 2 of `lang.md` 1.3, 4.7).
+fn unused_of_a_projection(sort: SortClass) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let u64 = tk.t.u64_ty;
+    let sort = tk.t.b.sort_of(sort);
+    let state = tk.plain("State", sort);
+    let family = tk.t.b.declare_type("Family", &[], &[]);
+    let _ = tk.t.b.declare_ctor(family, "Family", &[state], &[]);
+    let family_ty = tk.t.b.type_con(family);
+    let a = tk.ghost("A", family_ty);
+    let instance = tk.var(0);
+    let held = tk.t.b.proj(instance, 0, "State");
+    let s = tk.plain("s", held);
+    let body = tk.lit(0);
+    let drop = tk.function("drop", &[a, s], u64, body, Kind::Runs);
+    (tk, drop)
+}
+
+#[test]
+fn a_value_of_a_projection_to_a_marked_sort_is_held_at_the_class_of_the_sort() {
+    unused_of_a_projection(SortClass::Many).0.accepted();
+    unused_of_a_projection(SortClass::Zero).0.accepted();
+    // `State: tracked Type` counts as `tracked`: a token left unused.
+    let (tk, drop) = unused_of_a_projection(SortClass::Tracked);
+    tk.refused_for(drop, Why::Marks);
+    let (tk, drop) = unused_of_a_projection(SortClass::Any);
+    tk.refused_for(drop, Why::Marks);
+}
+
 /// `pick = function (a: Bool, b: Bool) -> tracked Type { match a { Yes =>
 /// Heap, No => match b { Yes => Fact, No => <inner> } } };`: a branch that
 /// is a `match` is checked the same way, branch by branch.
