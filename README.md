@@ -16,6 +16,7 @@ are erased before codegen. The target writer is a language model.
 | `std/` | the standard library in `.lus`: `prelude` and `machine`, always in scope, then `memory`, `effects`, `ord`, `vec` and `chain`, a linked stack |
 | `examples/` | whole programs: `hello.lus`, and `binary_search.lus` next to the C program it is measured against |
 | `compiler/` | the compiler `lus`, a Cargo workspace; its tests in `compiler/tests/` |
+| `model/` | the model in Rocq over Iris that proves what `std/` assumes of memory and of concurrency; `model/README.md` has the versions and the build |
 
 ## Running the checker
 

@@ -1,0 +1,9 @@
+-Q theories luminus
+# Iris and gpfsl override notations locally; scopes cannot express that.
+-arg -w -arg -notation-overridden
+-arg -w -arg -notation-incompatible-prefix
+# Non-canonical projections make unification fail across Iris
+# (https://github.com/coq/coq/issues/6294).
+-arg -w -arg -redundant-canonical-projection
+
+theories/ground.v

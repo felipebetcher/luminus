@@ -1,1 +1,16 @@
 /.claude/worktrees/
+
+# What a build of Rocq writes
+*.vo
+*.vos
+*.vok
+*.vio
+*.glob
+*.v.d
+.*.aux
+.lia.cache
+.nia.cache
+.coq-native/
+Makefile.coq
+Makefile.coq.conf
+.Makefile.coq.d
