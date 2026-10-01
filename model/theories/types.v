@@ -1,9 +1,9 @@
 (** The reading of the types of memory.
 
-    A type of the language is read as a count of cells and a relation
-    between a value, a part and the words of those cells. A content is
-    empty or holds a value. An access is a run of cells and what the
-    content says of their words. *)
+    A type of the language is read as a count of cells, a relation between
+    a value, a part and the words of those cells, and which of the cells a
+    value fills. A content is empty or holds a value. An access is a run of
+    cells, what the content says of their words, and which are full. *)
 
 From iris.bi Require Import fractional.
 From iris.proofmode Require Import proofmode.
@@ -22,12 +22,16 @@ Section types.
       field, erased or not. [ty_size] is its length in cells. [ty_rep v q ws]
       says that [ws] are the words of [v] in the program, and holds the part
       [q] of every token [v] holds. A value held by the program, in
-      registers, is its words with [ty_rep v 1]. *)
+      registers, is its words with [ty_rep v 1]. [ty_fill v] says, cell by
+      cell, whether [v] fills the cell: a value fills its cells, but for
+      an array, whose value has an empty cell where its element is empty. *)
   Record type := Ty {
     ty_car : Type;
     ty_size : nat;
     ty_rep : ty_car → Qp → list val → vProp;
+    ty_fill : ty_car → list bool;
     ty_rep_size v q ws : ty_rep v q ws ⊢ ⌜length ws = ty_size⌝;
+    ty_fill_size v q ws : ty_rep v q ws ⊢ ⌜length (ty_fill v) = ty_size⌝;
     ty_rep_timeless v q ws : Timeless (ty_rep v q ws);
   }.
   Global Existing Instance ty_rep_timeless.
@@ -47,6 +51,10 @@ Section types.
   (** A type whose value is known from its words and its tokens. *)
   Class Agrees (T : type) :=
     agrees v1 v2 q1 q2 ws : ty_rep T v1 q1 ws -∗ ty_rep T v2 q2 ws -∗ ⌜v1 = v2⌝.
+
+  (** A type whose values fill every cell: it holds no array. *)
+  Class Fills (T : type) :=
+    fills_all v : ty_fill T v = replicate (ty_size T) true.
 
   Global Instance copy_splits T : Copy T → Splits T.
   Proof.
@@ -72,11 +80,23 @@ Section types.
     | Init v => ty_rep T v q ws
     end.
 
+  (** Which cells a content fills. An empty content fills none. *)
+  Definition content_fill T (c : content T) : list bool :=
+    match c with
+    | Uninit => replicate (ty_size T) false
+    | Init v => ty_fill T v
+    end.
+
+  (** The part [q] of a run of cells at [l], whose words satisfy [A] and
+      whose flags are [bs]. *)
+  Definition owned l q (A : list val → vProp) (bs : list bool) : vProp :=
+    (∃ ws, cells l q ws ∗ A ws) ∗ fills l q bs.
+
   (** [Access(at, content, part)]: the part [q] of the cells of [T] at
-      [l], with the words the content says, and the part [q] of every token
-      the content holds. *)
+      [l], with the words the content says, the part [q] of every token
+      the content holds, and the cells full where the content fills them. *)
   Definition access T l (c : content T) q : vProp :=
-    ∃ ws, cells l q ws ∗ content_rep T c q ws.
+    owned l q (content_rep T c q) (content_fill T c).
 
   (** [Alloc(at, part)], by the heap: the part [q] of the right to free
       the block that starts at [l]. *)
@@ -98,20 +118,29 @@ Section types.
     content_rep T c q ws ⊢ ⌜length ws = ty_size T⌝.
   Proof. destruct c; [done|apply ty_rep_size]. Qed.
 
-  (** Two runs of words side by side. Every access to a record or to an
-      array is cut and mended by this. *)
-  Lemma cells_split l q (A B : list val → vProp) (n : nat) :
-    (∀ ws, A ws ⊢ ⌜length ws = n⌝) →
-    (∃ ws, cells l q ws ∗ ∃ ws1 ws2, ⌜ws = ws1 ++ ws2⌝ ∗ A ws1 ∗ B ws2) ⊣⊢
-    (∃ ws1, cells l q ws1 ∗ A ws1) ∗ (∃ ws2, cells (l >> n) q ws2 ∗ B ws2).
+  Lemma content_fill_size T c q ws :
+    content_rep T c q ws ⊢ ⌜length (content_fill T c) = ty_size T⌝.
   Proof.
-    intros HA. iSplit.
-    - iIntros "(%ws & Hl & %ws1 & %ws2 & -> & HA & HB)".
-      iDestruct (HA with "HA") as %<-. rewrite cells_app.
-      iDestruct "Hl" as "[H1 H2]". iSplitL "H1 HA"; iExists _; iFrame.
-    - iIntros "[(%ws1 & H1 & HA) (%ws2 & H2 & HB)]".
-      iDestruct (HA with "HA") as %<-.
-      iExists (ws1 ++ ws2). rewrite cells_app. by iFrame.
+    destruct c; simpl; [|apply ty_fill_size].
+    iIntros "_". by rewrite length_replicate.
+  Qed.
+
+  (** Two runs of cells side by side. Every access to a record or to an
+      array is cut and mended by this. *)
+  Lemma owned_split l q (A B : list val → vProp) bs1 bs2 (n : nat) :
+    (∀ ws, A ws ⊢ ⌜length ws = n⌝) →
+    (∀ ws, A ws ⊢ ⌜length bs1 = n⌝) →
+    owned l q (λ ws, ∃ ws1 ws2, ⌜ws = ws1 ++ ws2⌝ ∗ A ws1 ∗ B ws2)%I
+      (bs1 ++ bs2) ⊣⊢
+    owned l q A bs1 ∗ owned (l >> n) q B bs2.
+  Proof.
+    intros HA HA'. rewrite /owned fills_app. iSplit.
+    - iIntros "[(%ws & Hl & %ws1 & %ws2 & -> & HA & HB) [Hf1 Hf2]]".
+      iDestruct (HA with "HA") as %<-. iDestruct (HA' with "HA") as %->.
+      rewrite cells_app. iDestruct "Hl" as "[H1 H2]". iFrame.
+    - iIntros "[[(%ws1 & H1 & HA) Hf1] [(%ws2 & H2 & HB) Hf2]]".
+      iDestruct (HA with "HA") as %<-. iDestruct (HA' with "HA") as %->.
+      iFrame "Hf1 Hf2". iExists (ws1 ++ ws2). rewrite cells_app. by iFrame.
   Qed.
 
   (** * Words *)
@@ -122,8 +151,13 @@ Section types.
     ty_car := A;
     ty_size := 1;
     ty_rep a q ws := ⌜ws = [f a]⌝%I;
+    ty_fill _ := [true];
   |}.
   Next Obligation. by iIntros (A f a q ws ->). Qed.
+  Next Obligation. by iIntros (A f a q ws ->). Qed.
+
+  Global Instance word_fills A f : Fills (word A f).
+  Proof. done. Qed.
 
   Global Instance word_copy A f : Copy (word A f).
   Proof. split; [apply _|done]. Qed.
@@ -150,8 +184,13 @@ Section types.
     ty_car := A;
     ty_size := 0;
     ty_rep a q ws := ⌜ws = []⌝%I;
+    ty_fill _ := [];
   |}.
   Next Obligation. by iIntros (A a q ws ->). Qed.
+  Next Obligation. by iIntros (A a q ws ->). Qed.
+
+  Global Instance erased_fills A : Fills (erased A).
+  Proof. done. Qed.
 
   Global Instance erased_copy A : Copy (erased A).
   Proof. split; [apply _|done]. Qed.
@@ -165,8 +204,13 @@ Section types.
     ty_car := unit;
     ty_size := 0;
     ty_rep _ q ws := (⌜ws = []⌝ ∗ P (q * p)%Qp)%I;
+    ty_fill _ := [];
   |}.
   Next Obligation. by iIntros (P ? p [] q ws) "[-> _]". Qed.
+  Next Obligation. by iIntros (P ? p [] q ws) "_". Qed.
+
+  Global Instance token_fills P `{!∀ q, Timeless (P q)} p : Fills (token P p).
+  Proof. done. Qed.
 
   Global Instance token_splits P `{!∀ q, Timeless (P q)} p :
     Fractional P → Splits (token P p).
@@ -184,8 +228,10 @@ Section types.
     ty_car := unit;
     ty_size := 0;
     ty_rep _ q ws := (⌜ws = []⌝ ∗ ⌜q = 1%Qp⌝ ∗ P)%I;
+    ty_fill _ := [];
   |}.
   Next Obligation. by iIntros (P ? [] q ws) "[-> _]". Qed.
+  Next Obligation. by iIntros (P ? [] q ws) "_". Qed.
 
   (** * A record *)
 
@@ -228,12 +274,39 @@ Section types.
     Timeless (fields_rep Ts vs q ws).
   Proof. revert vs ws. induction Ts; intros; apply _. Qed.
 
+  (** A record fills the cells its fields fill. *)
+  Fixpoint fields_fill (Ts : list type) : fields Ts → list bool :=
+    match Ts with
+    | [] => λ _, []
+    | T :: Ts => λ vs, ty_fill T vs.1 ++ fields_fill Ts vs.2
+    end.
+
+  Lemma fields_fill_size Ts vs q ws :
+    fields_rep Ts vs q ws ⊢ ⌜length (fields_fill Ts vs) = fields_size Ts⌝.
+  Proof.
+    revert vs ws. induction Ts as [|T Ts IH]; intros vs ws; simpl.
+    - by iIntros (->).
+    - iIntros "(%ws1 & %ws2 & -> & H1 & H2)".
+      iDestruct (ty_fill_size with "H1") as %?.
+      iDestruct (IH with "H2") as %?. iPureIntro.
+      rewrite length_app. lia.
+  Qed.
+
   Program Definition record (Ts : list type) : type := {|
     ty_car := fields Ts;
     ty_size := fields_size Ts;
     ty_rep := fields_rep Ts;
+    ty_fill := fields_fill Ts;
   |}.
   Next Obligation. apply fields_rep_size. Qed.
+  Next Obligation. apply fields_fill_size. Qed.
+
+  Global Instance record_fills Ts : TCForall Fills Ts → Fills (record Ts).
+  Proof.
+    intros HTs vs. revert vs. induction HTs as [|T Ts HT ? IH]; intros vs;
+      simpl; [done|].
+    rewrite replicate_add. f_equal; [apply HT|apply IH].
+  Qed.
 
   Global Instance record_copy Ts : TCForall Copy Ts → Copy (record Ts).
   Proof.
@@ -345,14 +418,37 @@ Section types.
   Global Instance array_rep_timeless T cs q ws : Timeless (array_rep T cs q ws).
   Proof. revert ws. induction cs; intros; apply _. Qed.
 
+  (** An array fills the cells its full elements fill. *)
+  Fixpoint array_fill (T : type) (cs : list (content T)) : list bool :=
+    match cs with
+    | [] => []
+    | c :: cs => content_fill T c ++ array_fill T cs
+    end.
+
+  Lemma array_fill_size T cs q ws :
+    array_rep T cs q ws ⊢
+    ⌜length (array_fill T cs) = (length cs * ty_size T)%nat⌝.
+  Proof.
+    revert ws. induction cs as [|c cs IH]; intros ws; simpl.
+    - by iIntros (->).
+    - iIntros "(%ws1 & %ws2 & -> & H1 & H2)".
+      iDestruct (content_fill_size with "H1") as %?.
+      iDestruct (IH with "H2") as %?. iPureIntro.
+      rewrite length_app. lia.
+  Qed.
+
   (** [Array(T, n)]: [n] times [T], with nothing between two elements. *)
   Program Definition array (T : type) (n : nat) : type := {|
     ty_car := list (content T);
     ty_size := n * ty_size T;
     ty_rep cs q ws := (⌜length cs = n⌝ ∗ array_rep T cs q ws)%I;
+    ty_fill := array_fill T;
   |}.
   Next Obligation.
     iIntros (T n cs q ws) "[<- H]". iApply (array_rep_size with "H").
+  Qed.
+  Next Obligation.
+    iIntros (T n cs q ws) "[<- H]". iApply (array_fill_size with "H").
   Qed.
 
   Global Instance array_splits T n : Splits T → Splits (array T n).
@@ -401,4 +497,4 @@ Global Arguments type : clear implicits.
 Global Arguments content {_} _.
 Global Arguments Uninit {_ _}.
 Global Arguments Init {_ _} & _.
-Global Typeclasses Opaque access alloc heap.
+Global Typeclasses Opaque owned access alloc heap.

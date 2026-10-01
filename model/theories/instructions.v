@@ -15,7 +15,7 @@ Section instructions.
   Context `{!memG Σ}.
   Local Abbreviation vProp := (vProp Σ).
   Implicit Types (T : type Σ) (l : loc) (q : Qp) (ws : list val) (n i : nat).
-  Local Typeclasses Transparent access.
+  Local Typeclasses Transparent access owned.
 
   (** * A cell *)
 
@@ -26,11 +26,11 @@ Section instructions.
     (∀ ws, ty_rep T v 1 ws -∗ access T l (Init v) q -∗ Φ ws) -∗
     loads tid E l (ty_size T) Φ.
   Proof.
-    iIntros (??) "(%ws & Hl & #Hv) Post".
+    iIntros (??) "[(%ws & Hl & #Hv) Hf] Post".
     iDestruct (ty_rep_size with "Hv") as %<-.
-    iApply (loads_spec with "Hl"); [done|]. iIntros "Hl".
-    iApply ("Post" with "[] [Hl]"); [by iApply copy_part|].
-    iExists ws. by iFrame.
+    iApply (loads_spec with "Hl"); [done|]. iIntros "Hl !>".
+    iApply ("Post" with "[] [Hl Hf]"); [by iApply copy_part|].
+    iFrame "Hf". iExists ws. by iFrame.
   Qed.
 
   (** [take]: the whole access and a full content. The value moves out
@@ -41,10 +41,13 @@ Section instructions.
     (∀ ws, ty_rep T v 1 ws -∗ access T l Uninit 1 -∗ Φ ws) -∗
     loads tid E l (ty_size T) Φ.
   Proof.
-    iIntros (?) "(%ws & Hl & Hv) Post".
-    iDestruct (ty_rep_size with "Hv") as %Hlen. rewrite -Hlen.
+    iIntros (?) "[(%ws & Hl & Hv) Hf] Post".
+    iDestruct (ty_rep_size with "Hv") as %Hlen.
+    iDestruct (ty_fill_size with "Hv") as %Hfill. rewrite -{1}Hlen.
     iApply (loads_spec with "Hl"); [done|]. iIntros "Hl".
-    iApply ("Post" with "Hv"). iExists ws. by iFrame.
+    iMod (fills_update _ _ (replicate (ty_size T) false) with "Hf") as "Hf".
+    { by rewrite length_replicate. }
+    iModIntro. iApply ("Post" with "Hv"). iFrame "Hf". iExists ws. by iFrame.
   Qed.
 
   (** A store of a value over any content. What the cell held is
@@ -55,11 +58,14 @@ Section instructions.
     (access T l (Init v) 1 -∗ Φ) -∗
     stores tid E l ws Φ.
   Proof.
-    iIntros (?) "(%ws0 & Hl & Hc) Hv Post".
+    iIntros (?) "[(%ws0 & Hl & Hc) Hf] Hv Post".
     iDestruct (content_rep_size with "Hc") as %?.
+    iDestruct (content_fill_size with "Hc") as %?.
     iDestruct (ty_rep_size with "Hv") as %?.
+    iDestruct (ty_fill_size with "Hv") as %?.
     iApply (stores_spec with "Hl"); [done|congruence|]. iIntros "Hl".
-    iApply "Post". iExists ws. iFrame.
+    iMod (fills_update _ _ (ty_fill T v) with "Hf") as "Hf"; [congruence|].
+    iModIntro. iApply "Post". iFrame "Hf". iExists ws. iFrame.
   Qed.
 
   (** [write]: the whole access to an empty cell. *)
@@ -85,12 +91,12 @@ Section instructions.
       !#l @ tid; E
     {{{ w, RET w; ty_rep T v 1 [w] ∗ access T l (Init v) q }}}.
   Proof.
-    iIntros (?? HT Φ) "(%ws & Hl & #Hv) Post".
+    iIntros (?? HT Φ) "[(%ws & Hl & #Hv) Hf] Post".
     iDestruct (ty_rep_size with "Hv") as %Hlen. rewrite HT in Hlen.
     destruct ws as [|w [|??]]; simplify_eq/=. rewrite cells_singleton.
     iApply (load_spec with "Hl"); [done|]. iIntros "!> Hl". iApply "Post".
-    iSplit; [by iApply copy_part|]. iExists [w]. rewrite cells_singleton.
-    by iFrame.
+    iSplit; [by iApply copy_part|]. iFrame "Hf". iExists [w].
+    rewrite cells_singleton. by iFrame.
   Qed.
 
   Lemma store_one T tid E l (c : content T) v w :
@@ -99,11 +105,16 @@ Section instructions.
       #l <- w @ tid; E
     {{{ RET #☠; access T l (Init v) 1 }}}.
   Proof.
-    iIntros (? Φ) "[(%ws & Hl & Hc) Hv] Post".
+    iIntros (? Φ) "[[(%ws & Hl & Hc) Hf] Hv] Post".
     iDestruct (content_rep_size with "Hc") as %Hlen.
+    iDestruct (content_fill_size with "Hc") as %?.
+    iDestruct (ty_fill_size with "Hv") as %?.
     iDestruct (ty_rep_size with "Hv") as %Hlen'. rewrite -Hlen' in Hlen.
     destruct ws as [|w0 [|??]]; simplify_eq/=. rewrite cells_singleton.
-    iApply (store_spec with "Hl"); [done|]. iIntros "!> Hl". iApply "Post".
+    iApply wp_fupd.
+    iApply (store_spec with "Hl"); [done|]. iIntros "!> Hl".
+    iMod (fills_update _ _ (ty_fill T v) with "Hf") as "Hf"; [congruence|].
+    iModIntro. iApply "Post". iFrame "Hf".
     iExists [w]. rewrite cells_singleton. iFrame.
   Qed.
 

@@ -1,6 +1,7 @@
 (** The tracked moves and the tracked facts of [std/memory.lus] that speak
     of an access alone. A move is an entailment from the tokens taken to
-    the tokens given. A fact is an entailment from the tokens into a
+    the tokens given, or an update of ghost state where a cell goes from
+    full to empty. A fact is an entailment from the tokens into a
     persistent proposition, so the tokens are kept. *)
 
 From iris.bi Require Import fractional.
@@ -13,7 +14,7 @@ Section access.
   Context `{!memG Σ}.
   Local Abbreviation vProp := (vProp Σ).
   Implicit Types (T : type Σ) (l : loc) (q : Qp) (ws : list val) (n i : nat).
-  Local Typeclasses Transparent access.
+  Local Typeclasses Transparent access owned.
 
   (** A fact keeps its tokens. *)
   Lemma fact_keeps (P : vProp) (φ : Prop) : (P ⊢ ⌜φ⌝) → P ⊢ P ∗ ⌜φ⌝.
@@ -55,14 +56,21 @@ Section access.
 
   (** * Empty cells *)
 
+  Lemma owned_proper l q (A B : list val → vProp) bs :
+    (∀ ws, A ws ⊣⊢ B ws) → owned l q A bs ⊣⊢ owned l q B bs.
+  Proof. intros HAB. rewrite /owned. by setoid_rewrite HAB. Qed.
+
   Lemma uninit_split l q (n1 n2 : nat) :
-    (∃ ws, cells l q ws ∗ ⌜length ws = (n1 + n2)%nat⌝) ⊣⊢
-    (∃ ws1, cells l q ws1 ∗ ⌜length ws1 = n1⌝) ∗
-    (∃ ws2, cells (l >> n1) q ws2 ∗ ⌜length ws2 = n2⌝).
+    owned l q (λ ws, ⌜length ws = (n1 + n2)%nat⌝)%I
+      (replicate (n1 + n2) false) ⊣⊢
+    owned l q (λ ws, ⌜length ws = n1⌝)%I (replicate n1 false) ∗
+    owned (l >> n1) q (λ ws, ⌜length ws = n2⌝)%I (replicate n2 false).
   Proof.
-    rewrite -(cells_split l q (λ ws, ⌜length ws = n1⌝)%I
-      (λ ws, ⌜length ws = n2⌝)%I n1); [|done].
-    f_equiv. intros ws. f_equiv. iSplit.
+    rewrite replicate_add
+      -(owned_split l q (λ ws, ⌜length ws = n1⌝)%I
+          (λ ws, ⌜length ws = n2⌝)%I _ _ n1); [|done|].
+    2: { iIntros (ws) "_". by rewrite length_replicate. }
+    apply owned_proper. intros ws. iSplit.
     - iIntros (Hlen). iExists (take n1 ws), (drop n1 ws).
       rewrite take_drop length_take length_drop. iPureIntro.
       split; [done|lia].
@@ -74,18 +82,24 @@ Section access.
       at every part. This is why the facts below ask a cell. *)
   Lemma access_empty T l q : ty_size T = O → ⊢ access T l Uninit q.
   Proof.
-    intros HT. iExists []. rewrite cells_nil /= HT. done.
+    intros HT. rewrite /access /owned /= HT fills_nil. iSplit; [|done].
+    iExists []. by rewrite cells_nil.
   Qed.
 
   (** * [forget] *)
 
-  (** The value goes and the cell stays. The words are still in the cell:
-      an empty cell is one whose words nobody knows. The model has it at
-      every part; the library asks the whole. *)
-  Lemma forget T l (c : content T) q : access T l c q ⊢ access T l Uninit q.
+  (** The value goes and the cell stays: its words are still there, and it
+      is empty. It asks the whole access, as a write does. A part below 1
+      cannot forget: the other parts still say that the cell is full. *)
+  Lemma forget T l (c : content T) :
+    access T l c 1 ⊢ |==> access T l Uninit 1.
   Proof.
-    iIntros "(%ws & Hl & Hc)". iDestruct (content_rep_size with "Hc") as %?.
-    iExists ws. by iFrame.
+    iIntros "[(%ws & Hl & Hc) Hf]".
+    iDestruct (content_rep_size with "Hc") as %?.
+    iDestruct (content_fill_size with "Hc") as %?.
+    iMod (fills_update _ _ (replicate (ty_size T) false) with "Hf") as "Hf".
+    { by rewrite length_replicate. }
+    iModIntro. iFrame "Hf". iExists ws. by iFrame.
   Qed.
 
   (** * [split_part] and [join_part] *)
@@ -104,12 +118,15 @@ Section access.
     access T l c (p + q) ⊣⊢ access T l c p ∗ access T l c q.
   Proof.
     intros HT. iSplit.
-    - iIntros "(%ws & [H1 H2] & Hc)". rewrite (content_rep_split _ _ _ _ _ HT).
-      iDestruct "Hc" as "[Hc1 Hc2]". iSplitL "H1 Hc1"; iExists ws; iFrame.
-    - iIntros "[(%ws1 & H1 & Hc1) (%ws2 & H2 & Hc2)]".
+    - iIntros "[(%ws & [H1 H2] & Hc) [Hf1 Hf2]]".
+      rewrite (content_rep_split _ _ _ _ _ HT).
+      iDestruct "Hc" as "[Hc1 Hc2]".
+      iSplitL "H1 Hc1 Hf1"; iFrame; iExists ws; iFrame.
+    - iIntros "[[(%ws1 & H1 & Hc1) Hf1] [(%ws2 & H2 & Hc2) Hf2]]".
       iDestruct (content_rep_size with "Hc1") as %?.
       iDestruct (content_rep_size with "Hc2") as %?.
       iDestruct (cells_agree with "H1 H2") as %<-; [congruence|].
+      iCombine "Hf1 Hf2" as "$".
       iExists ws1. rewrite (content_rep_split _ _ _ _ _ HT).
       iCombine "H1 H2" as "$". iFrame.
   Qed.
@@ -127,10 +144,11 @@ Section access.
     access T l Uninit (p + q) ⊣⊢ access T l Uninit p ∗ access T l Uninit q.
   Proof.
     iSplit.
-    - iIntros "(%ws & [H1 H2] & %)". iSplitL "H1"; iExists ws; by iFrame.
-    - iIntros "[(%ws1 & H1 & %) (%ws2 & H2 & %)]".
+    - iIntros "[(%ws & [H1 H2] & %) [Hf1 Hf2]]".
+      iSplitL "H1 Hf1"; by iFrame.
+    - iIntros "[[(%ws1 & H1 & %) Hf1] [(%ws2 & H2 & %) Hf2]]".
       iDestruct (cells_agree with "H1 H2") as %<-; [simpl in *; congruence|].
-      iExists ws1. iCombine "H1 H2" as "$". done.
+      iCombine "Hf1 Hf2" as "$". iExists ws1. iCombine "H1 H2" as "$". done.
   Qed.
 
   (** * Arrays *)
@@ -138,11 +156,12 @@ Section access.
   (** The length of the content of an array is the length of the array. *)
   Lemma array_len T n l (cs : list (content T)) q :
     access (array T n) l (Init cs) q ⊢ ⌜length cs = n⌝.
-  Proof. iIntros "(%ws & _ & % & _)". done. Qed.
+  Proof. iIntros "[(%ws & _ & % & _) _]". done. Qed.
 
   Lemma array_nil T l q : access (array T 0) l (Init []) q ⊣⊢ True.
   Proof.
-    iSplit; [by auto|]. iIntros "_". iExists []. rewrite cells_nil /=. done.
+    iSplit; [by auto|]. iIntros "_". rewrite /access /owned /= fills_nil.
+    iSplit; [|done]. iExists []. by rewrite cells_nil.
   Qed.
 
   Lemma array_cons T n l (c : content T) cs q :
@@ -150,10 +169,10 @@ Section access.
     access T l c q ∗ access (array T n) (l >> ty_size T) (Init cs) q.
   Proof.
     rewrite /access.
-    rewrite -(cells_split l q (content_rep T c q)
-      (λ ws, ⌜length cs = n⌝ ∗ array_rep T cs q ws)%I (ty_size T));
-      [|apply content_rep_size].
-    f_equiv. intros ws. f_equiv. simpl. iSplit.
+    rewrite -(owned_split l q (content_rep T c q)
+      (λ ws, ⌜length cs = n⌝ ∗ array_rep T cs q ws)%I _ _ (ty_size T));
+      [|apply content_rep_size|apply content_fill_size].
+    apply owned_proper. intros ws. simpl. iSplit.
     - iIntros "(% & %ws1 & %ws2 & -> & H1 & H2)". iExists ws1, ws2. iFrame.
       iPureIntro. split; [done|]. lia.
     - iIntros "(%ws1 & %ws2 & -> & H1 & <- & H2)". iSplit; [done|].
@@ -268,14 +287,14 @@ Section access.
   Qed.
 
   (** [forget_at]: one element of an array forgotten. *)
-  Lemma forget_at T n l (cs : list (content T)) q i :
-    access (array T n) l (Init cs) q ⊢
-    access (array T n) l (Init (<[i := Uninit]> cs)) q.
+  Lemma forget_at T n l (cs : list (content T)) i :
+    access (array T n) l (Init cs) 1 ⊢
+    |==> access (array T n) l (Init (<[i := Uninit]> cs)) 1.
   Proof.
     iIntros "H". destruct (cs !! i) as [c|] eqn:Hi; last first.
-    { by rewrite list_insert_ge; [|by apply lookup_ge_None]. }
+    { by rewrite list_insert_ge; [iModIntro|by apply lookup_ge_None]. }
     iDestruct (array_acc with "H") as "[Hi Hclose]"; [done|].
-    iApply "Hclose". by iApply forget.
+    iMod (forget with "Hi") as "Hi". iModIntro. by iApply "Hclose".
   Qed.
 
   (** * The facts *)
@@ -284,7 +303,7 @@ Section access.
   Lemma bounded T l (c : content T) q :
     (0 < ty_size T)%nat → access T l c q ⊢ ⌜(q ≤ 1)%Qp⌝.
   Proof.
-    iIntros (?) "(%ws & Hl & Hc)".
+    iIntros (?) "[(%ws & Hl & Hc) _]".
     iDestruct (content_rep_size with "Hc") as %?.
     destruct ws as [|w ws]; [simpl in *; lia|].
     rewrite cells_cons. iDestruct "Hl" as "[Hl _]".
@@ -307,7 +326,7 @@ Section access.
     access T1 l1 c1 q1 -∗ access T2 l2 c2 q2 -∗
     ⌜apart_cells l1 (ty_size T1) l2 (ty_size T2)⌝.
   Proof.
-    iIntros (Hq) "(%ws1 & H1 & Hc1) (%ws2 & H2 & Hc2)".
+    iIntros (Hq) "[(%ws1 & H1 & Hc1) _] [(%ws2 & H2 & Hc2) _]".
     iDestruct (content_rep_size with "Hc1") as %Hn1.
     iDestruct (content_rep_size with "Hc2") as %Hn2.
     iIntros (i j Hi Hj Heq).
@@ -356,30 +375,54 @@ Section access.
     rewrite !shift_lblock_assoc. f_equal. nia.
   Qed.
 
-  (** [agree]: two parts of one address hold the same content. It is said
-      of two full contents, at a type whose value is known from its words
-      and its tokens. *)
-  Lemma agree T l v1 v2 q1 q2 :
+  (** Two parts of one address that are both full hold the same value, at
+      a type whose value is known from its words and its tokens. *)
+  Lemma agree_full T l v1 v2 q1 q2 :
     Agrees T →
     access T l (Init v1) q1 -∗ access T l (Init v2) q2 -∗ ⌜v1 = v2⌝.
   Proof.
-    iIntros (HT) "(%ws1 & H1 & Hc1) (%ws2 & H2 & Hc2)".
+    iIntros (HT) "[(%ws1 & H1 & Hc1) _] [(%ws2 & H2 & Hc2) _]".
     iDestruct (ty_rep_size with "Hc1") as %?.
     iDestruct (ty_rep_size with "Hc2") as %?.
     iDestruct (cells_agree with "H1 H2") as %<-; [congruence|].
     iApply (HT with "Hc1 Hc2").
   Qed.
 
-  (** The same of two arrays, element by element. *)
-  Lemma agree_at T n l (cs1 cs2 : list (content T)) q1 q2 i v1 v2 :
-    Agrees T → cs1 !! i = Some (Init v1) → cs2 !! i = Some (Init v2) →
-    access (array T n) l (Init cs1) q1 -∗ access (array T n) l (Init cs2) q2 -∗
-    ⌜v1 = v2⌝.
+  (** [agree]: two parts of one address hold the same content. It is said
+      of a cell that is not empty, at a type whose value is known from its
+      words and its tokens and fills its cells. There the two contents are
+      both empty, or both full of one value. *)
+  Lemma agree T l (c1 c2 : content T) q1 q2 :
+    Agrees T → Fills T → (0 < ty_size T)%nat →
+    access T l c1 q1 -∗ access T l c2 q2 -∗ ⌜c1 = c2⌝.
   Proof.
-    iIntros (???) "H1 H2".
-    iDestruct (array_acc with "H1") as "[H1 _]"; [done|].
-    iDestruct (array_acc with "H2") as "[H2 _]"; [done|].
-    iApply (agree with "H1 H2").
+    iIntros (HT HF ?) "H1 H2".
+    destruct c1 as [|v1], c2 as [|v2]; [done| | |].
+    3: { by iDestruct (agree_full with "H1 H2") as %->. }
+    all: iDestruct "H1" as "[(%ws1 & _ & Hc1) Hf1]";
+      iDestruct "H2" as "[(%ws2 & _ & Hc2) Hf2]";
+      iDestruct (content_fill_size with "Hc1") as %?;
+      iDestruct (content_fill_size with "Hc2") as %?;
+      iDestruct (fills_agree with "Hf1 Hf2") as %Heq; [congruence|];
+      exfalso; simpl in Heq; rewrite HF in Heq;
+      destruct (ty_size T); [lia|done].
+  Qed.
+
+  (** The same of two arrays of such cells: their contents are one list. *)
+  Lemma agree_array T n l (cs1 cs2 : list (content T)) q1 q2 :
+    Agrees T → Fills T → (0 < ty_size T)%nat →
+    access (array T n) l (Init cs1) q1 -∗ access (array T n) l (Init cs2) q2 -∗
+    ⌜cs1 = cs2⌝.
+  Proof.
+    intros HT HF ?. revert n l cs2.
+    induction cs1 as [|c1 cs1 IH]; intros n l cs2; iIntros "H1 H2";
+      iDestruct (array_len with "H1") as %<-;
+      iDestruct (array_len with "H2") as %Hlen;
+      destruct cs2 as [|c2 cs2]; simplify_eq/=; [done|].
+    rewrite !array_cons. iDestruct "H1" as "[Ha H1]".
+    iDestruct "H2" as "[Hb H2]".
+    iDestruct (agree with "Ha Hb") as %->; [done|].
+    by iDestruct (IH with "H1 H2") as %->.
   Qed.
 
   (** Each cell of an access is inside an allocation, and the address of
@@ -388,7 +431,7 @@ Section access.
     access T l c q ⊢
     ⌜#l ≠ #0⌝ ∗ [∗ list] k ∈ seq 0 (ty_size T), in_block (l >> k).
   Proof.
-    iIntros "(%ws & Hl & Hc)". iSplit; [done|].
+    iIntros "[(%ws & Hl & Hc) _]". iSplit; [done|].
     iDestruct (content_rep_size with "Hc") as %<-.
     iApply big_sepL_forall. iIntros (k ? [-> ?]%lookup_seq).
     by iApply (cells_in_block with "Hl").

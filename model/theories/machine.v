@@ -7,14 +7,15 @@
     behaviour.
 
     This file adds to it what the library of Luminus speaks of: a cell that
-    knows the allocation it is in, a run of cells, the loads and the stores
-    of a value of several cells, and the right to free a block with a
-    part. *)
+    knows the allocation it is in, a run of cells, whether a cell is full
+    or empty, the loads and the stores of a value of several cells, and the
+    right to free a block with a part. *)
 
 From stdpp Require Import namespaces.
 From iris.algebra Require Import auth frac excl.
 From iris.bi Require Import fractional.
 From iris.proofmode Require Import proofmode.
+From iris.base_logic.lib Require Import ghost_var.
 From gpfsl.base_logic Require Import meta_data.
 From gpfsl.logic Require Import lifting proofmode new_delete.
 From iris.prelude Require Import options.
@@ -30,6 +31,7 @@ Definition shareUR : ucmra := optionUR (prodR fracR (optionR (exclR unitO))).
 Class memG Σ := MemG {
   #[global] mem_noprolG :: noprolG Σ;
   #[global] mem_shareG :: inG Σ (authR shareUR);
+  #[global] mem_fillG :: ghost_varG Σ bool;
 }.
 
 Definition share_full : shareUR := Some (1%Qp, Some (Excl ())).
@@ -68,10 +70,11 @@ Section cells.
   (** * A cell and its allocation *)
 
   (** Every cell an allocation makes is marked, for ever, with the first
-      cell of the allocation and its length. So a cell says where it is. *)
+      cell of the allocation and its length. So a cell says where it is.
+      The mark also names the ghost state of the block and of the cell. *)
   Definition in_block c : vProp :=
-    ∃ (base : loc) (n : nat) (γ : gname),
-      meta c memN (base, n, γ) ∗
+    ∃ (base : loc) (n : nat) (γ γc : gname),
+      meta c memN (base, n, γ, γc) ∗
       ⌜c.1 = base.1 ∧ (base.2 ≤ c.2 < base.2 + n)%Z⌝.
 
   (** The part [q] of the cell [c], which holds the word [w]. *)
@@ -172,7 +175,97 @@ Section cells.
     rewrite /cells /own_loc_na_vec. apply big_sepL_mono. iIntros (???) "[$ _]".
   Qed.
 
-  (** * Steps *)
+  (** * Full and empty *)
+
+  (** A cell is full or empty. This is no state of the machine: a value
+      that moves out of a cell leaves its word there. It is ghost state,
+      one flag for each cell, held by part as the cell is. The whole part
+      changes it. *)
+  Definition fill c q (b : bool) : vProp :=
+    ∃ (base : loc) (n : nat) (γ γc : gname),
+      meta c memN (base, n, γ, γc) ∗ ⎡ghost_var γc (DfracOwn q) b⎤.
+
+  (** The flags of a run of cells from [l]. *)
+  Definition fills l q (bs : list bool) : vProp :=
+    [∗ list] i ↦ b ∈ bs, fill (l >> i) q b.
+
+  Global Instance fill_timeless c q b : Timeless (fill c q b).
+  Proof. apply _. Qed.
+  Global Instance fills_timeless l q bs : Timeless (fills l q bs).
+  Proof. apply _. Qed.
+
+  Global Instance fill_fractional c b : Fractional (λ q, fill c q b).
+  Proof.
+    intros p q. rewrite /fill. iSplit.
+    - iIntros "(%base & %n & %γ & %γc & #Hm & [H1 H2])".
+      iSplitL "H1"; iExists base, n, γ, γc; by iFrame.
+    - iIntros "[(%base & %n & %γ & %γc & #Hm & H1) (% & % & % & % & Hm' & H2)]".
+      iDestruct (meta_agree with "Hm Hm'") as %[= <- <- <- <-].
+      iExists base, n, γ, γc. iFrame "Hm". iCombine "H1 H2" as "$".
+  Qed.
+  Global Instance fill_as_fractional c q b :
+    AsFractional (fill c q b) (λ q, fill c q b) q.
+  Proof. split; [done|apply _]. Qed.
+  Global Instance fills_fractional l bs : Fractional (λ q, fills l q bs).
+  Proof. apply _. Qed.
+  Global Instance fills_as_fractional l q bs :
+    AsFractional (fills l q bs) (λ q, fills l q bs) q.
+  Proof. split; [done|apply _]. Qed.
+
+  Lemma fills_nil l q : fills l q [] ⊣⊢ True.
+  Proof. by rewrite /fills big_sepL_nil bi.True_emp. Qed.
+
+  Lemma fills_cons l q b bs :
+    fills l q (b :: bs) ⊣⊢ fill l q b ∗ fills (l >> 1) q bs.
+  Proof.
+    rewrite /fills big_sepL_cons shift_lblock_0.
+    do 2 f_equiv. intros ?. by rewrite shift_lblock_assoc.
+  Qed.
+
+  Lemma fills_app l q bs1 bs2 :
+    fills l q (bs1 ++ bs2) ⊣⊢ fills l q bs1 ∗ fills (l >> length bs1) q bs2.
+  Proof.
+    rewrite /fills big_sepL_app. do 2 f_equiv. intros ?.
+    by rewrite shift_lblock_assoc.
+  Qed.
+
+  (** Two parts of one cell say the same of it. *)
+  Lemma fill_agree c q1 q2 b1 b2 : fill c q1 b1 -∗ fill c q2 b2 -∗ ⌜b1 = b2⌝.
+  Proof.
+    iIntros "(%base & %n & %γ & %γc & #Hm & H1) (% & % & % & % & Hm' & H2)".
+    iDestruct (meta_agree with "Hm Hm'") as %[= <- <- <- <-].
+    by iCombine "H1 H2" gives %[_ ?].
+  Qed.
+
+  Lemma fills_agree l q1 q2 bs1 bs2 :
+    length bs1 = length bs2 →
+    fills l q1 bs1 -∗ fills l q2 bs2 -∗ ⌜bs1 = bs2⌝.
+  Proof.
+    revert l bs2. induction bs1 as [|b1 bs1 IH]; intros l [|b2 bs2] ?;
+      simplify_eq/=; [by auto|].
+    rewrite !fills_cons. iIntros "[H1 Hs1] [H2 Hs2]".
+    iDestruct (fill_agree with "H1 H2") as %->.
+    by iDestruct (IH with "Hs1 Hs2") as %->.
+  Qed.
+
+  (** The whole part of a cell fills it and empties it. *)
+  Lemma fill_update c b b' : fill c 1 b ⊢ |==> fill c 1 b'.
+  Proof.
+    iIntros "(%base & %n & %γ & %γc & #Hm & H)".
+    iExists base, n, γ, γc. iFrame "Hm". iRevert "H". iApply bi.entails_wand.
+    rewrite -embed_bupd. apply embed_mono, bi.wand_entails, ghost_var_update.
+  Qed.
+
+  Lemma fills_update l bs bs' :
+    length bs = length bs' → fills l 1 bs ⊢ |==> fills l 1 bs'.
+  Proof.
+    revert l bs'. induction bs as [|b bs IH]; intros l [|b' bs'] ?;
+      simplify_eq/=; [by auto|].
+    rewrite !fills_cons. iIntros "[H Hs]".
+    iMod (fill_update _ _ b' with "H") as "$". by iApply IH.
+  Qed.
+
+  (** * Loads and stores *)
 
   (** A load asks any part of the cell and leaves it. *)
   Lemma load_spec tid E c q w :
@@ -202,24 +295,25 @@ Section cells.
   (** A value of several cells is loaded cell by cell, in order. The
       language of the machine has no tuple, so the loads are not one
       expression: [loads l n Φ] says that the [n] loads from [l], each run
-      to its end before the next, give words that satisfy [Φ]. With one
-      cell it is the load. *)
+      to its end before the next, give words that satisfy [Φ] after an
+      update of ghost state. With one cell it is the load. *)
   Fixpoint loads tid E l n (Φ : list val → vProp) : vProp :=
     match n with
-    | O => Φ []
+    | O => |={E}=> Φ []
     | S n => WP !#l @ tid; E {{ w, loads tid E (l >> 1) n (λ ws, Φ (w :: ws)) }}
     end.
 
   (** The stores of the words [ws] from [l], in order. *)
   Fixpoint stores tid E l ws (Φ : vProp) : vProp :=
     match ws with
-    | [] => Φ
+    | [] => |={E}=> Φ
     | w :: ws => WP #l <- w @ tid; E {{ _, stores tid E (l >> 1) ws Φ }}
     end.
 
   Lemma loads_spec tid E l q ws Φ :
     ↑histN ⊆ E →
-    cells l q ws -∗ (cells l q ws -∗ Φ ws) -∗ loads tid E l (length ws) Φ.
+    cells l q ws -∗ (cells l q ws ={E}=∗ Φ ws) -∗
+    loads tid E l (length ws) Φ.
   Proof.
     intros ?. revert l Φ. induction ws as [|w ws IH]; intros l Φ; simpl.
     { iIntros "H Post". by iApply "Post". }
@@ -230,7 +324,7 @@ Section cells.
 
   Lemma stores_spec tid E l ws ws' Φ :
     ↑histN ⊆ E → length ws = length ws' →
-    cells l 1 ws -∗ (cells l 1 ws' -∗ Φ) -∗ stores tid E l ws' Φ.
+    cells l 1 ws -∗ (cells l 1 ws' ={E}=∗ Φ) -∗ stores tid E l ws' Φ.
   Proof.
     intros ?. revert l ws. induction ws' as [|w' ws' IH]; intros l [|w ws] ?;
       simplify_eq/=.
@@ -275,7 +369,7 @@ Section cells.
     match n with
     | O => True
     | S _ =>
-      ∃ γ, meta l memN (l, n, γ) ∗ ⎡own γ (●□ share_full)⎤ ∗
+      ∃ γ, (∃ γc : gname, meta l memN (l, n, γ, γc)) ∗ ⎡own γ (●□ share_full)⎤ ∗
         ∃ b : bool, ⎡own γ (◯ share q b)⎤ ∗ if b then ⎡†l…n⎤ else True
     end%I.
 
@@ -315,7 +409,8 @@ Section cells.
       iSplitL "Hp Hf"; iExists γ; iFrame "#"; [iExists b|iExists false];
         iFrame.
     - iIntros "[(%γ & #Hm & #Ha & %b1 & H1 & Hf1) (%γ' & Hm' & _ & %b2 & H2 & Hf2)]".
-      iDestruct (meta_agree with "Hm Hm'") as %[= <-].
+      iDestruct "Hm" as (γc) "Hm0". iDestruct "Hm'" as (γc') "Hm'".
+      iDestruct (meta_agree with "Hm0 Hm'") as %[= <- <-].
       iCombine "H1 H2" gives %Hv.
       rewrite -auth_frag_op auth_frag_valid in Hv. apply share_valid_2 in Hv.
       iExists γ. iFrame "#". destruct b1, b2; simpl in *.
@@ -351,39 +446,50 @@ Section cells.
     - by apply Qp.lt_le_incl, frac_included.
   Qed.
 
-  (** An allocation of [n] cells. The cells hold poison, and each is marked
-      with its block. *)
+  (** An allocation of [n] cells. The cells hold poison, each is marked
+      with its block, and each is empty. *)
   Lemma new_spec tid E n :
     ↑histN ⊆ E →
     {{{ True }}}
       new [ #n ] @ tid; E
-    {{{ l, RET #l; cells l 1 (replicate n #☠) ∗ block l n 1 }}}.
+    {{{ l, RET #l;
+        cells l 1 (replicate n #☠) ∗ fills l 1 (replicate n false) ∗
+        block l n 1 }}}.
   Proof.
     iIntros (? Φ) "_ Post". iApply wp_fupd.
     wp_apply (wp_new with "[//]"); [done|lia|].
     iIntros (l) "(Hf & Hl & Hm)". rewrite Nat2Z.id.
     destruct n as [|n].
-    { iApply "Post". by rewrite /= cells_nil. }
+    { iApply "Post". by rewrite /= cells_nil fills_nil. }
     iDestruct "Hf" as "[Hf|%]"; [|done].
     iMod (own_alloc (●□ share_full ⋅ ◯ share 1 true)) as (γ) "[Ha Hs]".
     { by apply auth_both_dfrac_valid_discrete. }
-    iAssert (|==> [∗ list] i ∈ seq 0 (S n), meta (l >> i) memN (l, S n, γ))%I
-      with "[Hm]" as ">#Hm".
+    iAssert (|==> [∗ list] i ∈ seq 0 (S n),
+      (∃ γc : gname, meta (l >> i) memN (l, S n, γ, γc)) ∗
+      in_block (l >> i) ∗ fill (l >> i) 1 false)%I with "[Hm]" as ">Hm".
     { iApply big_sepL_bupd. iApply (big_sepL_impl with "Hm").
-      iIntros "!>" (???) "Hm". by iApply (meta_set with "Hm"). }
-    iApply "Post". iModIntro. iSplitL "Hl".
+      iIntros "!>" (i ? [-> ?]%lookup_seq) "Hm".
+      iMod (ghost_var_alloc false) as (γc) "Hc".
+      iMod (meta_set _ _ (l, S n, γ, γc) memN with "Hm") as "#Hm"; [done|].
+      iModIntro. iSplit; [by iExists γc|]. iSplitR.
+      - iExists l, (S n), γ, γc. iFrame "Hm". iPureIntro. simpl. lia.
+      - iExists l, (S n), γ, γc. by iFrame. }
+    rewrite !big_sepL_sep. iDestruct "Hm" as "(#Hm & #Hb & Hc)".
+    iApply "Post". iModIntro. iSplitL "Hl"; [|iSplitL "Hc"].
     - assert (repeat #☠ (S n) = replicate (S n) #☠) as ->.
       { generalize (S n). intros k. induction k; simpl; congruence. }
-      iAssert ([∗ list] i ↦ _ ∈ replicate (S n) #☠,
-        meta (l >> i) memN (l, S n, γ))%I as "Hm'".
-      { by rewrite (big_sepL_seq (λ i, meta (l >> i) memN (l, S n, γ)))
-          length_replicate. }
+      iAssert ([∗ list] i ↦ _ ∈ replicate (S n) #☠, in_block (l >> i))%I
+        as "Hb'".
+      { by rewrite (big_sepL_seq (λ i, in_block (l >> i))) length_replicate. }
       rewrite /cells /own_loc_na_vec.
-      iCombine "Hl Hm'" as "H". rewrite -big_sepL_sep.
-      iApply (big_sepL_impl with "H"). iIntros "!>" (i w Hi) "[$ Hi]".
-      iExists l, (S n), γ. iFrame "Hi". iPureIntro.
-      apply lookup_lt_Some in Hi. rewrite length_replicate in Hi.
-      split; [done|]. simpl. lia.
+      iCombine "Hl Hb'" as "H". rewrite -big_sepL_sep.
+      iApply (big_sepL_impl with "H"). by iIntros "!>" (i w Hi) "[$ $]".
+    - iAssert ([∗ list] i ↦ _ ∈ replicate (S n) false, fill (l >> i) 1 false)%I
+        with "[Hc]" as "Hc".
+      { by rewrite (big_sepL_seq (λ i, fill (l >> i) 1 false))
+          length_replicate. }
+      iApply (big_sepL_impl with "Hc").
+      by iIntros "!>" (i b [-> _]%lookup_replicate) "$".
     - iExists γ. iSplit.
       { iDestruct (big_sepL_lookup _ _ O with "Hm") as "H0"; [done|].
         by rewrite shift_lblock_0. }
@@ -410,7 +516,8 @@ Section cells.
     {{{ True }}}
       alloc_cells [ #n ] @ tid; E
     {{{ w, RET w;
-        ⌜w = #0⌝ ∨ ∃ l, ⌜w = #l⌝ ∗ cells l 1 (replicate n #☠) ∗ block l n 1 }}}.
+        ⌜w = #0⌝ ∨ ∃ l, ⌜w = #l⌝ ∗ cells l 1 (replicate n #☠) ∗
+          fills l 1 (replicate n false) ∗ block l n 1 }}}.
   Proof.
     iIntros (? Φ) "_ Post". wp_lam. wp_nd_int z. wp_op.
     case_bool_decide; wp_if.
@@ -420,4 +527,4 @@ Section cells.
   Qed.
 End cells.
 
-Global Typeclasses Opaque cell cells block in_block.
+Global Typeclasses Opaque cell cells fill fills block in_block.

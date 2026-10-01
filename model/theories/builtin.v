@@ -13,7 +13,7 @@ Section builtin.
   Local Abbreviation vProp := (vProp Σ).
   Implicit Types (T : type Σ) (Ts : list (type Σ)) (l : loc) (q : Qp).
   Implicit Types (o : nat) (os : list nat).
-  Local Typeclasses Transparent access alloc.
+  Local Typeclasses Transparent access owned alloc.
 
   (** * The cell of a local *)
 
@@ -30,8 +30,8 @@ Section builtin.
     {{{ l, RET #l; access T l Uninit 1 ∗ frame T l }}}.
   Proof.
     iIntros (? Φ) "_ Post". wp_apply (new_spec with "[//]"); [done|].
-    iIntros (l) "[Hl Hb]". iApply "Post". rewrite cells_poison_access.
-    iFrame.
+    iIntros (l) "(Hl & Hf & Hb)". iApply "Post".
+    iDestruct (cells_poison_access with "[$Hl $Hf]") as "$". iFrame.
   Qed.
 
   (** The end of the cell takes the access back, whole, with the frame
@@ -65,8 +65,9 @@ Section builtin.
   Lemma record_nil l (c : content (record [])) q :
     access (record []) l c q ⊣⊢ True.
   Proof.
-    iSplit; [by auto|]. iIntros "_". iExists []. rewrite cells_nil.
-    by destruct c.
+    iSplit; [by auto|]. iIntros "_". rewrite /access /owned.
+    iSplitL; [|by destruct c; rewrite /= fills_nil].
+    iExists []. rewrite cells_nil. by destruct c.
   Qed.
 
   Lemma record_cons T Ts l v vs q :
@@ -74,8 +75,8 @@ Section builtin.
     access T l (Init v) q ∗ access (record Ts) (l >> ty_size T) (Init vs) q.
   Proof.
     rewrite /access.
-    by rewrite -(cells_split l q (ty_rep T v q) (fields_rep Ts vs q)
-      (ty_size T)); [|apply ty_rep_size].
+    by rewrite -(owned_split l q (ty_rep T v q) (fields_rep Ts vs q) _ _
+      (ty_size T)); [|apply ty_rep_size|apply ty_fill_size].
   Qed.
 
   Lemma record_uninit_cons T Ts l q :
@@ -132,9 +133,9 @@ Section builtin.
   Lemma token_out (P : Qp → vProp) `{!∀ q, Timeless (P q)} p l q :
     access (token P p) l (Init ()) q ⊣⊢ P (q * p)%Qp.
   Proof.
-    iSplit.
-    - iIntros "(%ws & _ & _ & $)".
-    - iIntros "H". iExists []. rewrite cells_nil /=. by iFrame.
+    rewrite /access /owned /= fills_nil. iSplit.
+    - iIntros "[(%ws & _ & _ & $) _]".
+    - iIntros "H". iSplit; [|done]. iExists []. rewrite cells_nil. by iFrame.
   Qed.
 
   (** An [Access] inside a content. *)
@@ -152,9 +153,9 @@ Section builtin.
   Lemma whole_token_out (P : vProp) `{!Timeless P} l q :
     access (whole_token P) l (Init ()) q ⊣⊢ ⌜q = 1%Qp⌝ ∗ P.
   Proof.
-    iSplit.
-    - iIntros "(%ws & _ & _ & $)".
-    - iIntros "H". iExists []. rewrite cells_nil /=. by iFrame.
+    rewrite /access /owned /= fills_nil. iSplit.
+    - iIntros "[(%ws & _ & _ & $) _]".
+    - iIntros "H". iSplit; [|done]. iExists []. rewrite cells_nil. by iFrame.
   Qed.
 
   (** An access is cut by part when its content is. So a content that

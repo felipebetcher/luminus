@@ -14,7 +14,7 @@ Section frozen.
   Context `{!memG Σ}.
   Local Abbreviation vProp := (vProp Σ).
   Implicit Types (T : type Σ) (l : loc) (q : Qp).
-  Local Typeclasses Transparent access.
+  Local Typeclasses Transparent access owned.
 
   (** [Frozen(at, content)]. *)
   Definition frozen T l (c : content T) : vProp :=
@@ -52,7 +52,7 @@ Section frozen.
     (0 < ty_size T)%nat →
     access T l c q0 -∗ access T l c' q -∗ ⌜(q < 1)%Qp⌝.
   Proof.
-    iIntros (?) "(%ws0 & H0 & Hc0) (%ws & H & Hc)".
+    iIntros (?) "[(%ws0 & H0 & Hc0) _] [(%ws & H & Hc) _]".
     iDestruct (content_rep_size with "Hc0") as %?.
     iDestruct (content_rep_size with "Hc") as %?.
     destruct ws0 as [|w0 ws0], ws as [|w ws]; simpl in *; try lia.
@@ -77,13 +77,13 @@ Section frozen.
   Qed.
 
   (** [below_frozen]: the part is below 1, and the access holds what was
-      frozen. The second is said of two full contents, as [agree] is. *)
-  Lemma below_frozen T E l x y q :
-    ↑memN ⊆ E → (0 < ty_size T)%nat → Agrees T →
-    frozen T l (Init y) -∗ access T l (Init x) q ={E}=∗
-    access T l (Init x) q ∗ ⌜(q < 1)%Qp⌝ ∗ ⌜x = y⌝.
+      frozen. The second is said where [agree] is. *)
+  Lemma below_frozen T E l (x y : content T) q :
+    ↑memN ⊆ E → Agrees T → Fills T → (0 < ty_size T)%nat →
+    frozen T l y -∗ access T l x q ={E}=∗
+    access T l x q ∗ ⌜(q < 1)%Qp⌝ ∗ ⌜x = y⌝.
   Proof.
-    iIntros (???) "(%V & #HV & #Hinv) Hl".
+    iIntros (????) "(%V & #HV & #Hinv) Hl".
     iMod (inv_acc_timeless with "Hinv") as "[(%q0 & H) Hclose]"; [done|].
     iAssert ⌜(q < 1)%Qp ∧ x = y⌝%I as %[??].
     { iDestruct (view_at_elim with "HV H") as "H".

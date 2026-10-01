@@ -15,13 +15,14 @@ Section heap.
   Context `{!memG Σ}.
   Local Abbreviation vProp := (vProp Σ).
   Implicit Types (T : type Σ) (l : loc) (q : Qp) (ws : list val) (n i : nat).
-  Local Typeclasses Transparent access alloc heap.
+  Local Typeclasses Transparent access owned alloc heap.
 
   (** A new block is an access to an empty cell, whole. *)
   Lemma cells_poison_access T l :
-    cells l 1 (replicate (ty_size T) #☠) ⊢ access T l Uninit 1.
+    cells l 1 (replicate (ty_size T) #☠) ∗
+    fills l 1 (replicate (ty_size T) false) ⊢ access T l Uninit 1.
   Proof.
-    iIntros "Hl". iExists _. iFrame. by rewrite /= length_replicate.
+    iIntros "[Hl $]". iExists _. iFrame. by rewrite /= length_replicate.
   Qed.
 
   (** [alloc]: [.None], or an address with the whole access to its empty
@@ -34,9 +35,11 @@ Section heap.
         (⌜w = #0⌝ ∨ ∃ l, ⌜w = #l⌝ ∗ access T l Uninit 1 ∗ alloc T l 1) }}}.
   Proof.
     iIntros (? Φ) "_ Post". wp_apply (alloc_cells_spec with "[//]"); [done|].
-    iIntros (w) "[->|(%l & -> & Hl & Hb)]"; iApply "Post"; iSplit; try done.
+    iIntros (w) "[->|(%l & -> & Hl & Hf & Hb)]"; iApply "Post"; iSplit;
+      try done.
     - by iLeft.
-    - iRight. iExists l. rewrite cells_poison_access. by iFrame.
+    - iRight. iExists l.
+      iDestruct (cells_poison_access with "[$Hl $Hf]") as "$". by iFrame.
   Qed.
 
   (** [alloc_array]: the same for [count] empty cells of [T]. *)
@@ -64,7 +67,7 @@ Section heap.
       delete [ #(ty_size T); #l ] @ tid; E
     {{{ RET #☠; heap }}}.
   Proof.
-    iIntros (? Φ) "(_ & (%ws & Hl & Hc) & Hb) Post".
+    iIntros (? Φ) "(_ & [(%ws & Hl & Hc) _] & Hb) Post".
     iDestruct (content_rep_size with "Hc") as %Hlen. rewrite /alloc -Hlen.
     wp_apply (delete_spec with "[$Hl $Hb]"); [done..|]. iIntros "_".
     by iApply "Post".
@@ -98,14 +101,21 @@ Section heap.
         access (array T n) src (Init (replicate n Uninit)) 1 ∗
         access (array T n) dst (Init cs) 1 }}}.
   Proof.
-    iIntros (? Φ) "[(%ws & Hs & Hc) (%ws' & Hd & Hc')] Post".
+    iIntros (? Φ) "[[(%ws & Hs & Hc) Hfs] [(%ws' & Hd & Hc') Hfd]] Post".
     iDestruct (ty_rep_size with "Hc") as %Hlen.
-    iDestruct (ty_rep_size with "Hc'") as %Hlen'. simpl in *.
-    rewrite -Hlen.
+    iDestruct (ty_rep_size with "Hc'") as %Hlen'.
+    iDestruct (ty_fill_size with "Hc") as %Hfill.
+    iDestruct (ty_fill_size with "Hc'") as %Hfill'. simpl in *.
+    rewrite -Hlen. iApply wp_fupd.
     wp_apply (copy_spec with "[$Hs $Hd]"); [done|congruence|].
-    iIntros "[Hs Hd]". iApply "Post". iSplitL "Hs".
-    - iApply spread. iExists ws. by iFrame.
-    - iExists ws. iFrame.
+    iIntros "[Hs Hd]".
+    iMod (fills_update _ _ (array_fill T cs) with "Hfd") as "Hfd";
+      [congruence|].
+    iMod (fills_update _ _ (replicate (n * ty_size T) false) with "Hfs")
+      as "Hfs"; [by rewrite length_replicate|].
+    iModIntro. iApply "Post". iSplitL "Hs Hfs".
+    - iApply spread. iFrame "Hfs". iExists ws. by iFrame.
+    - iFrame "Hfd". iExists ws. iFrame.
   Qed.
 
   (** [resize_array]: the array at another count. When the allocator
@@ -129,9 +139,10 @@ Section heap.
     case_bool_decide; wp_if.
     { iApply "Post". iSplit; [done|]. iLeft. by iFrame. }
     iDestruct (array_len with "Hl") as %Hn.
-    wp_apply (new_spec with "[//]"); [done|]. iIntros (to) "[Hto Hbto]".
-    wp_let.
-    iDestruct (cells_poison_access (array T count) with "Hto") as "Hto".
+    wp_apply (new_spec with "[//]"); [done|].
+    iIntros (to) "(Hto & Hfto & Hbto)". wp_let.
+    iDestruct (cells_poison_access (array T count) with "[$Hto $Hfto]")
+      as "Hto".
     set (m := (n `min` count)%nat).
     rewrite spread. iDestruct (cut _ _ _ _ _ m with "Hto") as "[Hto Hrest]";
       [lia|].
