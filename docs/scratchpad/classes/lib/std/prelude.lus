@@ -661,7 +661,7 @@ pub append_take_drop = function (T: Type, count: Nat, items: List(T))
             match items {
                 .Nil { .Refl }
                 .Cons(head, tail) {
-                    cong(function (rest) { .Cons(head, rest) }, self(count1, tail))
+                    cong(function (rest) { .Cons(head, rest) }, self(count1, items = tail))
                 }
             }
         }

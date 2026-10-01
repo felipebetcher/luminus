@@ -1,0 +1,633 @@
+// memory.lus
+// Memory as a library. prelude.lus and machine.lus are in scope.
+//
+// An address is a value, a `Ref(T)`: one word, copied as a u64 is. The right to
+// use it is a token, which the checker counts and the program does not run
+// (lang.md 2.10). An `Access(at, content, part)` is the right to read and write
+// the cell at `at`, and says what the cell holds. An `Alloc(at, by)` is the
+// right to free it. A call never writes a token: the checker finds it by its
+// address (lang.md 4.6).
+//
+// Everything here is `extern` but `Allocator` and `malloc`. The types say what
+// the checker assumes of each, and what exists when the program runs:
+//   a function that runs   a read, a write, an address inside an array, an
+//                          allocator: an instruction of the backend's table
+//   a tracked function     a move of the checker, or a fact it states: it takes
+//                          tokens and gives tokens, and is no code
+//   an erased function     at_cell, at_offset, array_len, size and the
+//                          functions of Part: named in types only
+//   a type                 Ref is one word; Access, Alloc and Heap are tokens;
+//                          Part, Region and Frozen have no bytes and are not
+//                          counted
+//
+// What the backend does with each extern that runs (lang.md section 5):
+//   a load         read, take, read_at, take_at
+//   a store        write, set, write_at, set_at
+//   an addition    index, slice
+//   a call to C    alloc, alloc_array (malloc), resize_array (realloc),
+//                  free, free_array and free_libc (free), move_array (memmove)
+//   the frame      alloca grows it, and its block saves and restores the stack
+//   the checker    checker_heap and close_checker_heap run in the checker only;
+//                  under const the allocators, the reads and the writes have
+//                  equations there (lang.md 2.15)
+// The loads, the stores, index, slice, alloc, alloc_array, resize_array and
+// move_array need the size of T. The backend fills it in after
+// monomorphization.
+
+// `take` below is the read that moves a value out of its cell, and from its
+// declaration on it hides the `take` of the prelude, the first items of a list.
+// The types of this file that cut a list say `prelude.take`.
+prelude = std.prelude;
+
+// ---- Addresses -------------------------------------------------------------
+// One word, the address of a cell of T, never null: Option(Ref(T)) is one word
+// too, with .None the zero. It is of class `*` whatever T is. A Ref gives no
+// right: a read or a write through it asks an access to its cell. The checker
+// and the backend know it by name, for the address of a local and of a field
+// (lang.md 2.10).
+
+pub extern Ref: function (T: Type) -> * Type;
+
+// ---- Parts -----------------------------------------------------------------
+// A part is a positive rational: how much of a right a token is. Where a Part
+// is expected, `1` and `m/n` are its literals. Any part of an access reads, and
+// part 1, the whole, writes, moves out and ends the cell. An equation and an
+// order between parts are decided by the checker, which interprets the three
+// functions (lang.md 3.1).
+
+pub extern Part: 0 Type;
+
+// The sum of two parts, the half of a part, and the product of two: the part
+// `inner` of a token held inside a content whose access has part `outer`.
+pub extern part_sum: function (p: Part, q: Part) -> Part;
+pub extern part_half: function (p: Part) -> Part;
+pub extern part_of: function (outer: Part, inner: Part) -> Part;
+
+pub extern PartLe: function (p: Part, q: Part) -> 0 Type;
+pub extern PartLt: function (p: Part, q: Part) -> 0 Type;
+
+// ---- The access to a cell --------------------------------------------------
+// Access(at, content, part) is a token: it is used once, and it has no bytes.
+// `content` is what the cell holds, .Uninit or a value, and for an array the
+// list of the contents of its cells. Access(at, content) is the whole access.
+
+pub extern Access: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1)
+    -> tracked Type;
+
+// Frozen(at, content) is a fact: the cell at `at` holds `content`, and a part of
+// its access is gone for good, so nobody writes the cell, moves out of it or
+// ends it. It is copied as any fact is, and it answers a request that only
+// reads (lang.md 4.6). `freeze` and `thaw` below make one and read through one.
+pub extern Frozen: function (T: Type, at: Ref(T), content: Content(T)) -> 0 Type;
+
+// ---- Reads and writes ------------------------------------------------------
+// `p.deref` and `p.f` where a value is expected are calls of `read` or of
+// `take`, and `mut p.deref = e;` is a call of `write` or of `set`, as an
+// operator is a call of an extern of machine.lus (lang.md 2.10). Each is one
+// load or one store. The call names `at`, and `value` for a write: the access
+// is found, and what comes back goes into scope with no name.
+//
+// A read gives the value and the equation between it and the content, which
+// the checker takes apart where it binds the value: the value read is the
+// content, by conversion. `full` is decided by the checker (lang.md 3.1).
+
+// A read at a type of class `*`. It copies: any part of the access reads, and
+// the access comes back as it was.
+pub extern read: function (
+    T: * Type,
+    at: Ref(T),
+    content: Content(T),
+    part: Part,
+    full: Full(content),
+    access: Access(at, content, part),
+) -> (got: T, same: Eq(.Init(got), content), access);
+
+// A read at any other type. The value moves out, so it asks the whole access
+// and leaves the cell .Uninit.
+pub extern take: function (
+    T: 1 Type,
+    at: Ref(T),
+    content: Content(T),
+    full: Full(content),
+    access: Access(at, content),
+) -> (got: T, same: Eq(.Init(got), content), access: Access(at, .Uninit));
+
+// A write over .Uninit. Nothing is dropped: there was nothing in the cell.
+pub extern write: function (T: 1 Type, at: Ref(T), access: Access(at, .Uninit), value: T)
+    -> (access: Access(at, value));
+
+// A write over a content of class `*`, which needs nothing to end.
+pub extern set: function (
+    T: * Type,
+    at: Ref(T),
+    content: Content(T),
+    access: Access(at, content),
+    value: T,
+) -> (access: Access(at, value));
+
+// The content of an array Array(T, n) is n cells long. It is the one equation
+// of an array the checker takes on trust (lang.md 2.10). `a` is erased, so it
+// is the content of the array, a List(Content(T)).
+pub extern array_len: 0 function (T: Type, n: Nat, a: 0 Array(T, n)) -> Eq(length(a), n);
+
+// The same four at an index: `x[i]` where a value is expected, and
+// `mut x[i] = e;`. Each takes the access to the array, owes `inside`, and
+// leaves `update` in the content. One load or one store at the offset of `i`
+// cells.
+pub extern read_at: function (
+    T: * Type,
+    n: Nat,
+    at: Ref(Array(T, n)),
+    cells: List(Content(T)),
+    part: Part,
+    i: u64,
+    inside: Lt(nat(i), n),
+    full: Full(content_at(cells, nat(i))),
+    access: Access(at, cells, part),
+) -> (got: T, same: Eq(.Init(got), content_at(cells, nat(i))), access);
+
+pub extern take_at: function (
+    T: 1 Type,
+    n: Nat,
+    at: Ref(Array(T, n)),
+    cells: List(Content(T)),
+    i: u64,
+    inside: Lt(nat(i), n),
+    full: Full(content_at(cells, nat(i))),
+    access: Access(at, cells),
+) -> (
+    got: T,
+    same: Eq(.Init(got), content_at(cells, nat(i))),
+    access: Access(at, update(cells, nat(i), .Uninit)),
+);
+
+// `empty` says of the cell at `i` what `write` asks of its access: nothing is
+// in it, so nothing is dropped.
+pub extern write_at: function (
+    T: 1 Type,
+    n: Nat,
+    at: Ref(Array(T, n)),
+    cells: List(Content(T)),
+    i: u64,
+    inside: Lt(nat(i), n),
+    empty: Eq(content_at(cells, nat(i)), .Uninit),
+    access: Access(at, cells),
+    value: T,
+) -> (access: Access(at, update(cells, nat(i), value)));
+
+pub extern set_at: function (
+    T: * Type,
+    n: Nat,
+    at: Ref(Array(T, n)),
+    cells: List(Content(T)),
+    i: u64,
+    inside: Lt(nat(i), n),
+    access: Access(at, cells),
+    value: T,
+) -> (access: Access(at, update(cells, nat(i), value)));
+
+// ---- Addresses inside an array ---------------------------------------------
+// There is no `+` on a Ref. at_cell and at_offset name the address of one cell
+// and of a range of an array, in types. index and slice make them: each is one
+// addition, takes no token, and so is a function of its arguments. `x[i].ref`
+// is `index(at = x.ref, i).cell`. `within` allows the address one past the end:
+// it is an address, and no access is at it. `count` of at_offset occurs in its
+// result, so a call gives it by name, or leaves it to the expected type.
+
+pub extern at_cell: 0 function (T: Type, n: Nat, at: Ref(Array(T, n)), i: Nat) -> Ref(T);
+
+pub extern at_offset: 0 function (T: Type, n: Nat, at: Ref(Array(T, n)), from: Nat, count: Nat)
+    -> Ref(Array(T, count));
+
+pub extern index: function (T: Type, n: Nat, at: Ref(Array(T, n)), i: u64, within: Le(nat(i), n))
+    -> (cell: Ref(T), same: Eq(cell, at_cell(at, nat(i))));
+
+pub extern slice: function (
+    T: Type,
+    n: Nat,
+    at: Ref(Array(T, n)),
+    from: u64,
+    count: u64,
+    fits: Le(add(nat(from), nat(count)), n),
+) -> (
+    piece: Ref(Array(T, nat(count))),
+    same: Eq(piece, at_offset(at, nat(from), count = nat(count))),
+);
+
+// ---- The right to free -----------------------------------------------------
+// An identity names who gave a piece of memory, so that only its own `free`
+// takes it back. It is erased, and nobody builds one: it is a declared
+// constant, so two allocators never have the same one by accident.
+
+pub extern Region: 0 Type;
+
+// The identity of the `malloc` allocator, and its state: a token that
+// allocating and freeing take and give back. `open_heap` of effects.lus gives
+// one for the Host.
+pub extern heap: Region;
+pub extern Heap: tracked Type;
+
+// The identity of memory that C allocated and that C's `free` takes back.
+// Nothing allocates in it from Luminus, so it has a `free` and no instance.
+pub extern libc: Region;
+
+// Alloc(at, by, part) is the right to free the allocation at `at`, which `by`
+// gave. It is a token apart from the access, and it has a part as an access
+// has. Alloc(at) is the whole one, of `heap`, and only the whole one frees.
+pub extern Alloc: function (T: Type, at: Ref(T), by: Region = heap, part: Part = 1)
+    -> tracked Type;
+
+// Gives an Alloc up, of any region and of any part. Nobody holds the whole
+// Alloc again, so the allocation is never freed: a leak is written, by name
+// (lang.md 4.2).
+pub extern leak: tracked function (
+    T: Type,
+    at: Ref(T),
+    by: Region,
+    part: Part,
+    alloc: Alloc(at, by, part),
+);
+
+// ---- The C allocator -------------------------------------------------------
+// Each takes the Heap and gives it back as `state`, and a call names only what
+// is in the program: `memory.alloc(T = u64)`, `memory.free(at = cell)`.
+//
+// alloc and alloc_array give fresh cells, .Uninit, each with its whole access
+// and its Alloc. `.None` is what a null from malloc becomes, and it also covers
+// a count whose size in bytes does not fit in 64 bits. In the program `made` is
+// one word, the address or zero.
+
+pub extern alloc: function (T: 1 Type, state: Heap)
+    -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Alloc(at))));
+
+pub extern alloc_array: function (T: 1 Type, state: Heap, count: u64)
+    -> (
+        state,
+        made: Option((
+            at: Ref(Array(T, nat(count))),
+            access: Access(at, [.Uninit; nat(count)]),
+            alloc: Alloc(at),
+        )),
+    );
+
+// realloc. It asks the cells it may drop .Uninit, and gives a block of `count`
+// cells at an address `to`, with the prefix that was kept and the cells that
+// were added .Uninit. When it cannot, the access and the Alloc of `at` come
+// back as they were, and the caller decides.
+pub extern resize_array: function (
+    T: 1 Type,
+    n: Nat,
+    state: Heap,
+    at: Ref(Array(T, n)),
+    cells: List(Content(T)),
+    count: u64,
+    spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
+    access: Access(at, cells),
+    alloc: Alloc(at),
+) -> (
+    state,
+    made: Result(
+        (
+            to: Ref(Array(T, nat(count))),
+            access: Access(
+                to,
+                append(prelude.take(nat(count), cells), [.Uninit; sub(nat(count), n)]),
+            ),
+            alloc: Alloc(to),
+        ),
+        (access: Access(at, cells), alloc: Alloc(at)),
+    ),
+);
+
+// free takes the three back: the address, the whole access with the content
+// .Uninit, and the whole Alloc. A content of class `*` is forgotten where
+// .Uninit is asked, so a cell of copyable data is freed as it is, and a cell
+// that holds a value used once is not freed. free_array asks every cell of its
+// array .Uninit.
+pub extern free: function (
+    T: 1 Type,
+    state: Heap,
+    at: Ref(T),
+    access: Access(at, .Uninit),
+    alloc: Alloc(at),
+) -> (state);
+
+pub extern free_array: function (
+    T: 1 Type,
+    n: Nat,
+    state: Heap,
+    at: Ref(Array(T, n)),
+    access: Access(at, [.Uninit; n]),
+    alloc: Alloc(at),
+) -> (state);
+
+// C's `free`, for memory that an `extern` of C gave with an Alloc(at, libc).
+// It takes no Heap: the memory is not malloc's to count.
+pub extern free_libc: function (
+    T: 1 Type,
+    at: Ref(T),
+    access: Access(at, .Uninit),
+    alloc: Alloc(at, libc),
+);
+
+// memmove of `count` cells into an array that is .Uninit, so nothing in the
+// target is overwritten. It leaves the source .Uninit: the values moved. The
+// two arrays are whole arrays or ranges that `slice` gave.
+pub extern move_array: function (
+    T: 1 Type,
+    n: Nat,
+    count: u64,
+    same: Eq(nat(count), n),
+    cells: List(Content(T)),
+    source: Ref(Array(T, n)),
+    target: Ref(Array(T, n)),
+    from: Access(source, cells),
+    to: Access(target, [.Uninit; n]),
+) -> (from: Access(source, [.Uninit; n]), to: Access(target, cells));
+
+// ---- Allocators ------------------------------------------------------------
+// An allocator is a record of five functions over a state, indexed by the
+// identity that the Alloc of each of its cells carries (lang.md 4.7). The state
+// is a token, taken and given back by each operation. A function that allocates
+// takes the instance as a key, `A: const Allocator(id)`, so every call through
+// it is direct, and its state as a token, `state: A.State`, which is found at
+// the call.
+//
+// The five have the types of the externs above, with `State` in the place of
+// Heap and `id` on every Alloc. An Alloc(at, id) says which allocator gave the
+// cell, so only an Allocator(id) takes it back.
+
+pub Allocator = * type (id: Region) {
+    pub Allocator(
+        State: tracked Type,
+        alloc: function (T: 1 Type, state: State)
+            -> (
+                state,
+                made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Alloc(at, id))),
+            ),
+        alloc_array: function (T: 1 Type, state: State, count: u64)
+            -> (
+                state,
+                made: Option((
+                    at: Ref(Array(T, nat(count))),
+                    access: Access(at, [.Uninit; nat(count)]),
+                    alloc: Alloc(at, id),
+                )),
+            ),
+        resize: function (
+            T: 1 Type,
+            n: Nat,
+            state: State,
+            at: Ref(Array(T, n)),
+            cells: List(Content(T)),
+            count: u64,
+            spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
+            access: Access(at, cells),
+            alloc: Alloc(at, id),
+        ) -> (
+            state,
+            made: Result(
+                (
+                    to: Ref(Array(T, nat(count))),
+                    access: Access(
+                        to,
+                        append(prelude.take(nat(count), cells), [.Uninit; sub(nat(count), n)]),
+                    ),
+                    alloc: Alloc(to, id),
+                ),
+                (access: Access(at, cells), alloc: Alloc(at, id)),
+            ),
+        ),
+        free: function (
+            T: 1 Type,
+            state: State,
+            at: Ref(T),
+            access: Access(at, .Uninit),
+            alloc: Alloc(at, id),
+        ) -> (state),
+        free_array: function (
+            T: 1 Type,
+            n: Nat,
+            state: State,
+            at: Ref(Array(T, n)),
+            access: Access(at, [.Uninit; n]),
+            alloc: Alloc(at, id),
+        ) -> (state),
+    ),
+};
+
+// The one instance of the library. Its state is Heap, found from the type of
+// `alloc`, and its identity is `heap`.
+pub malloc: Allocator(heap) = .Allocator(alloc, alloc_array, resize = resize_array, free, free_array);
+
+// The state of malloc in the checker's memory. Both run in the checker only:
+// their results are `const`, and a Heap of the checker never reaches the
+// program, so everything allocated under it is freed before the value that
+// was computed leaves (lang.md 2.15).
+pub extern checker_heap: function () -> const Heap;
+pub extern close_checker_heap: function (heap: Heap) -> const Unit;
+
+// ---- The stack -------------------------------------------------------------
+// An array in the frame whose length arrives when the program runs is C99's
+// variable-length array. Its cell is the cell of a local with an address: it
+// comes with its whole access and with no Alloc, since nothing frees it, and it
+// ends at the `}` of the block that called alloca, where the access has to be
+// whole and in scope (lang.md 4.2). Inside a loop body it is an error: the
+// frame would grow at every turn.
+
+pub extern alloca: function (T: 1 Type, count: u64)
+    -> (at: Ref(Array(T, nat(count))), access: Access(at, [.Uninit; nat(count)]));
+
+// ---- The moves of the checker ----------------------------------------------
+// The checker cuts a token that covers what a request asks, and mends the
+// pieces that together cover it (lang.md 4.6). Each thing it does to a token is
+// a call that it writes of one of the tracked functions below, so what the
+// library assumes of memory is in their types. None is code, and a program has
+// no need to call one. The cell of a local, the address of a field and the cut
+// of a record by field are built into the checker, and are no declaration.
+
+// A content of class `*` needs nothing to end, so it may be forgotten where
+// .Uninit is asked: before a `free`, at the end of a cell. It is a change of
+// the content, as a write is, and not an equation.
+pub extern forget: tracked function (
+    T: * Type,
+    at: Ref(T),
+    content: Content(T),
+    access: Access(at, content),
+) -> (access: Access(at, .Uninit));
+
+pub extern forget_at: tracked function (
+    T: * Type,
+    n: Nat,
+    at: Ref(Array(T, n)),
+    cells: List(Content(T)),
+    i: Nat,
+    inside: Lt(i, n),
+    access: Access(at, cells),
+) -> (access: Access(at, update(cells, i, .Uninit)));
+
+// An array that is .Uninit is n cells that are .Uninit, and back.
+pub extern spread: tracked function (
+    T: Type,
+    n: Nat,
+    at: Ref(Array(T, n)),
+    part: Part,
+    access: Access(at, .Uninit, part),
+) -> (access: Access(at, [.Uninit; n], part));
+
+pub extern gather: tracked function (
+    T: Type,
+    n: Nat,
+    at: Ref(Array(T, n)),
+    part: Part,
+    access: Access(at, [.Uninit; n], part),
+) -> (access: Access(at, .Uninit, part));
+
+// By part: an access is split into two at the same address, with the same
+// content, whose parts sum to its part, and two are joined into one.
+pub extern split_part: tracked function (
+    T: Type,
+    at: Ref(T),
+    content: Content(T),
+    p: Part,
+    q: Part,
+    access: Access(at, content, part_sum(p, q)),
+) -> (left: Access(at, content, p), right: Access(at, content, q));
+
+pub extern join_part: tracked function (
+    T: Type,
+    at: Ref(T),
+    content: Content(T),
+    p: Part,
+    q: Part,
+    left: Access(at, content, p),
+    right: Access(at, content, q),
+) -> (access: Access(at, content, part_sum(p, q)));
+
+// By range: an access to an array is cut at `k` into the accesses to its first
+// `k` cells and to the rest, whose contents are the `take` and the `drop` of
+// its content, and mended from them. This is the iterated separating
+// conjunction of ATS's array_v, stated once.
+pub extern cut: tracked function (
+    T: Type,
+    n: Nat,
+    at: Ref(Array(T, n)),
+    cells: List(Content(T)),
+    part: Part,
+    k: Nat,
+    within: Le(k, n),
+    access: Access(at, cells, part),
+) -> (
+    left: Access(at_offset(at, 0, count = k), prelude.take(k, cells), part),
+    right: Access(at_offset(at, k, count = sub(n, k)), drop(k, cells), part),
+);
+
+pub extern mend: tracked function (
+    T: Type,
+    n: Nat,
+    at: Ref(Array(T, n)),
+    front: List(Content(T)),
+    back: List(Content(T)),
+    part: Part,
+    k: Nat,
+    within: Le(k, n),
+    left: Access(at_offset(at, 0, count = k), front, part),
+    right: Access(at_offset(at, k, count = sub(n, k)), back, part),
+) -> (access: Access(at, append(front, back), part));
+
+// By cell: the access to an array of one cell is the access to that cell, and
+// back.
+pub extern as_cell: tracked function (
+    T: Type,
+    at: Ref(Array(T, 1)),
+    content: Content(T),
+    part: Part,
+    access: Access(at, [content], part),
+) -> (access: Access(at_cell(at, 0), content, part));
+
+pub extern as_array: tracked function (
+    T: Type,
+    at: Ref(Array(T, 1)),
+    content: Content(T),
+    part: Part,
+    access: Access(at_cell(at, 0), content, part),
+) -> (access: Access(at, [content], part));
+
+// freeze takes any part of an access and gives the fact. That part never comes
+// back. thaw reads through the fact: it gives an access of some part with the
+// content of the Frozen, which `below_frozen` says is below 1. A program calls
+// freeze by name, `memory.freeze(at = table)`; the checker calls both around a
+// request that only reads and that a Frozen answers (lang.md 4.6).
+pub extern freeze: tracked function (
+    T: Type,
+    at: Ref(T),
+    content: Content(T),
+    part: Part,
+    access: Access(at, content, part),
+) -> (frozen: Frozen(at, content));
+
+pub extern thaw: tracked function (
+    T: Type,
+    at: Ref(T),
+    content: Content(T),
+    frozen: Frozen(at, content),
+) -> (part: Part, access: Access(at, content, part));
+
+// ---- What the checker knows of the tokens it holds --------------------------
+// The checker states each fact itself, where a token comes into scope beside
+// the others: it writes a call of the tracked function that assumes the fact.
+// The call takes the tokens and gives them back with the fact, so it is counted
+// as any call is, and a token that was used gives no fact. A fact is never
+// stated from a binder held at `0` (lang.md 4.6).
+
+// The size of a T in bytes, by its layout (lang.md section 5).
+pub extern size: function (T: Type) -> Nat;
+
+// The part of an access is at most 1.
+pub extern bounded: tracked function (
+    T: Type,
+    at: Ref(T),
+    content: Content(T),
+    part: Part,
+    access: Access(at, content, part),
+) -> (access, fact: PartLe(part, 1));
+
+// Two accesses whose parts sum above 1 are at two addresses. A cell of no size
+// is at any address, so the fact is for a type that has a size.
+pub extern apart: tracked function (
+    T: Type,
+    a: Ref(T),
+    b: Ref(T),
+    x: Content(T),
+    y: Content(T),
+    p: Part,
+    q: Part,
+    above: PartLt(1, part_sum(p, q)),
+    sized: Lt(0, size(T)),
+    left: Access(a, x, p),
+    right: Access(b, y, q),
+) -> (left, right, fact: Not(Eq(a, b)));
+
+// Two accesses at one address hold the same content.
+pub extern agree: tracked function (
+    T: Type,
+    at: Ref(T),
+    x: Content(T),
+    y: Content(T),
+    p: Part,
+    q: Part,
+    left: Access(at, x, p),
+    right: Access(at, y, q),
+) -> (left, right, fact: Eq(x, y));
+
+// Where a cell is frozen, every access to it is below 1 and holds what the
+// Frozen says.
+pub extern below_frozen: tracked function (
+    T: Type,
+    at: Ref(T),
+    x: Content(T),
+    y: Content(T),
+    part: Part,
+    access: Access(at, x, part),
+    frozen: Frozen(at, y),
+) -> (access, fact: PartLt(part, 1), same: Eq(x, y));
