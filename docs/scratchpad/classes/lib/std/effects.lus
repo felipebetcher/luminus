@@ -1,0 +1,71 @@
+// effects.lus
+// The host, and what opens from it.
+//
+// Host is the right to do anything observable. It is a token: it is used once,
+// and it has no bytes. main takes it and gives it back, and so does every
+// effect, so the order of two effects is in their types: the second takes the
+// Host that the first gave (lang.md 4.2). A call never writes the Host: it is
+// found, and it comes back into scope with no name. A declared function that
+// runs and takes no token is a function of its arguments, which the checker
+// may evaluate (lang.md 1.3, rule 6).
+//
+// The program defines main with this type; see hello.lus.
+//   main = function (host: Host) -> (host) { ... };
+
+(Ref, Part, Access, Heap) = std.memory;
+
+pub extern Host: tracked Type;
+
+// The bytes of a string, ending in a zero byte. It has no size of its own, so
+// it is never a local or a field: it is held behind a Ref, and Ref(Str) is
+// `char *` in C. A string literal is a Ref(Str), the address of its bytes in
+// read-only static data, and Frozen(literal, bytes) holds of it (lang.md 2.11).
+pub extern Str: * Type;
+
+// Reads the string through an access of any part, which it gives back. For a
+// literal the Frozen of the literal answers, so `puts(text = "hello");` names
+// no access (lang.md 4.6).
+pub extern puts: function (
+    host: Host,
+    text: Ref(Str),
+    bytes: 0 Str,
+    part: Part,
+    read: Access(text, bytes, part),
+) -> (host, read);
+
+// Memory is a token opened from the Host. There is one allocator behind every
+// Heap, so opening two is harmless, and neither function is code: both only
+// move tokens. `open_heap();` puts a Heap in scope, with no name. close_heap
+// does not have to count what is still allocated: an Alloc is used once, and
+// only a `free` or a `leak` takes one, so a main that returns has freed every
+// cell it allocated, or leaked it by name.
+pub extern open_heap: tracked function (host: Host) -> (host, heap: Heap);
+pub extern close_heap: tracked function (host: Host, heap: Heap) -> (host);
+
+// ---- Stopping --------------------------------------------------------------
+// `exit` ends the process with a status. Its type says that it gives the Host
+// back, because a declaration that returned Empty would be an assumption of
+// falsehood (lang.md 2.2).
+//
+// `abort` is the honest version. It is a definition, and its loop is unbounded,
+// so it may not end, and the checker never erases such a definition or lets it
+// stand for a proof (lang.md 2.8). It only gives an Empty where it really runs.
+// It takes the Host and does not give it back. What runs is one call to exit.
+// The loop is never taken twice.
+//
+//   .Some(value = cell) = found else { .None { match abort(status = 1) { } } };
+//
+// A match with no branches agrees with any usage and with any tokens (lang.md
+// 2.6), so the values used once and the tokens in scope at that point are not
+// an error. No cleanup runs: the process is gone.
+
+pub extern exit: function (host: Host, status: u64) -> (host);
+
+// The Host is captured by the loop: exit takes it and gives it back, so it is
+// at the `self` what it was at the entry (lang.md 2.14).
+pub abort = function (host: Host, status: u64) -> Empty {
+    loop () unbounded {
+        exit(status);
+        self()
+    }
+};
