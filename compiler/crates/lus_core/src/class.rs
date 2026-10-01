@@ -230,6 +230,17 @@ pub fn class_held_tracked(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Cla
     Ok(found.base)
 }
 
+/// Whether a value of the type may hold a code address: the type is a
+/// function type that runs, or a tuple type, a `type` or an array with a
+/// field in the program that may hold one (`lang.md` 2.5). A type variable
+/// and a declared type hold none that is known. It is what rule 6 of
+/// `lang.md` 1.3 reads to know which arguments of a call have to be closed.
+pub fn holds_code_address(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<bool, CoreError> {
+    let mut walk = Walk::new(cx, locals, None);
+    let mut seen = Vec::new();
+    walk.holds_code(ty.clone(), &mut seen, 0)
+}
+
 /// The class formula of a type former: its declared class, or the
 /// structural one. It is computed once and kept in the signature until a
 /// former changes.
@@ -714,6 +725,96 @@ impl<'a, 'f> Walk<'a, 'f> {
         }
     }
 
+    /// Whether a value of the type may hold a code address. `seen` are the
+    /// formers the walk stands inside, so that a type that mentions itself
+    /// is read once.
+    fn holds_code(
+        &mut self,
+        ty: Value,
+        seen: &mut Vec<TypeConId>,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        match force_at(self.cx, ty, rec)? {
+            // A function value that runs is a code address, always.
+            Value::Pi(closure, class) => {
+                Ok(self.function(&closure, class, next)? == Sym::constant(Class4::Many))
+            }
+            Value::TupleTy(closure, _) => {
+                let binders = self
+                    .cx
+                    .store()
+                    .telescope(closure.telescope)
+                    .ok_or(CoreError::BadId)?
+                    .to_vec();
+                let mut pushed = 0;
+                let found = self.fields_hold_code(&binders, closure.env, &mut pushed, seen, next);
+                self.close(pushed);
+                found
+            }
+            Value::TypeCon(id, args) => {
+                if seen.contains(&id) {
+                    return Ok(false);
+                }
+                let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+                let params = self.cx.store().telescope_len(decl.params) as usize;
+                let ctors = decl.ctors.clone();
+                let Some(given) = args.get(..params) else {
+                    return Ok(false);
+                };
+                seen.push(id);
+                let mut found = false;
+                for ctor in ctors {
+                    let fields = self
+                        .cx
+                        .signature()
+                        .ctor(ctor)
+                        .and_then(|decl| self.cx.store().telescope(decl.fields))
+                        .ok_or(CoreError::BadId)?
+                        .to_vec();
+                    let env = Env::empty().extend(given.iter().cloned());
+                    let mut pushed = 0;
+                    let held = self.fields_hold_code(&fields, env, &mut pushed, seen, next);
+                    self.close(pushed);
+                    if held? {
+                        found = true;
+                        break;
+                    }
+                }
+                seen.pop();
+                Ok(found)
+            }
+            Value::Array(parts) => self.holds_code(parts.0.clone(), seen, next),
+            _ => Ok(false),
+        }
+    }
+
+    /// Whether a field of a run of fields may hold a code address. A field
+    /// written `0` or `tracked` is not in the program, and holds none.
+    fn fields_hold_code(
+        &mut self,
+        binders: &[Binder],
+        mut env: Env,
+        pushed: &mut usize,
+        seen: &mut Vec<TypeConId>,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
+        for binder in binders {
+            let ty = eval_at(self.cx, &env, binder.ty, rec)?;
+            let in_program = !matches!(binder.written, Written::Ghost | Written::Tracked);
+            if in_program && self.holds_code(ty.clone(), seen, rec)? {
+                return Ok(true);
+            }
+            env = env.push(Value::var(self.level()));
+            self.inner.push(ty);
+            *pushed = pushed.saturating_add(1);
+        }
+        Ok(false)
+    }
+
     /// A function type: its written kind, or `0` when its result is of
     /// class `0` or a sort and no binder is declared used once, and `*`
     /// otherwise (`lang.md` 1.2). A result that waits on a parameter of the
@@ -1100,7 +1201,9 @@ impl<'a, 'f> Walk<'a, 'f> {
                 }
             }
             Head::Global(id) => self.global(id, spine, rec),
-            Head::Fix(..) | Head::Decided(_) | Head::Memory(_) => Ok(self.taken(Class4::One)),
+            Head::Fix(..) | Head::Decided(_) | Head::Memory(_) | Head::Bound(..) => {
+                Ok(self.taken(Class4::One))
+            }
         }
     }
 

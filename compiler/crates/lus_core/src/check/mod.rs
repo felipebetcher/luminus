@@ -1,10 +1,11 @@
 //! The passes over the core: typing of terms, positivity, recursion,
-//! what may not end, usage, erased definitions, lends, contents.
+//! what may not end, actions, usage, erased definitions, lends, contents.
 //!
 //! A pass reads core terms and nothing else, and never changes one. What it
 //! infers goes into [`CheckInfo`]. What it refuses is a [`CheckError`], which
 //! is data: `lus_elab` knows spans and names and makes the diagnostic.
 
+pub mod action;
 pub mod closed;
 pub mod contents;
 pub mod count;
@@ -36,6 +37,9 @@ pub struct CheckInfo {
     pub erased: Vec<Kind>,
     /// Whether each global may not end, by `GlobalId`.
     pub may_not_end: Vec<bool>,
+    /// Whether each global is an action, by `GlobalId` (rule 6 of
+    /// `lang.md` 1.3).
+    pub action: Vec<bool>,
     /// For each type former, by `TypeConId`, whether each of its parameters is
     /// only used strictly positively.
     pub positive_params: Vec<Vec<bool>>,
@@ -84,6 +88,9 @@ pub enum CheckCode {
     CellUsedWhileLent,
     /// LUS4013: a lend of a local leaves its frame.
     LeavesItsFrame,
+    /// LUS4021: a call that is no term stands where no code is: in a type,
+    /// in an erased position, in an erased function.
+    ActionNotInCode,
     /// LUS5001: recursion is not structural.
     NotStructural,
     /// LUS5002: the loop name is not in tail position.
@@ -115,6 +122,7 @@ impl CheckCode {
             CheckCode::WriterLeftEmpty => 4011,
             CheckCode::CellUsedWhileLent => 4012,
             CheckCode::LeavesItsFrame => 4013,
+            CheckCode::ActionNotInCode => 4021,
             CheckCode::NotStructural => 5001,
             CheckCode::NotInTailPosition => 5002,
             CheckCode::MayNotEndInErasedPosition => 5003,
@@ -208,6 +216,7 @@ mod tests {
         assert_eq!(CheckCode::MarkMissing.number(), 2018);
         assert_eq!(CheckCode::Usage.number(), 4001);
         assert_eq!(CheckCode::CapturesARuntimeVariable.number(), 4004);
+        assert_eq!(CheckCode::ActionNotInCode.number(), 4021);
         assert_eq!(CheckCode::NotStrictlyPositive.number(), 5004);
         assert_eq!(CheckCode::HandlesAValueWithASize.number(), 6001);
         assert_eq!(CheckCode::NotBuiltYet.number(), 9001);

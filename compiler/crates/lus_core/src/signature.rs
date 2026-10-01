@@ -318,6 +318,14 @@ pub struct Signature {
     /// The functions whose result is `Const U`: they run in the checker at
     /// every call (`lang.md` 2.15).
     checker_runs: BTreeSet<GlobalId>,
+    /// The actions: a call of one is no term, so evaluation never unfolds
+    /// it (rule 6 of `lang.md` 1.3).
+    actions: BTreeSet<GlobalId>,
+    /// For each global whose type is a function type, which of its binders
+    /// may hold a code address: the arguments a call is read at to know
+    /// whether it is a term. Computed the first time a call asks, and
+    /// emptied with the class formulas, which it reads.
+    code_binders: Vec<OnceLock<Vec<bool>>>,
 }
 
 impl Signature {
@@ -332,6 +340,7 @@ impl Signature {
     pub fn add_global(&mut self, decl: GlobalDecl) -> GlobalId {
         let id = GlobalId::new(count(self.globals.len()));
         self.globals.push(decl);
+        self.code_binders.push(OnceLock::new());
         id
     }
 
@@ -410,6 +419,49 @@ impl Signature {
     /// True when the global is a function whose result is `Const U`.
     pub fn runs_in_checker(&self, id: GlobalId) -> bool {
         self.checker_runs.contains(&id)
+    }
+
+    /// Makes a global an action: a call of it is no term, and evaluation
+    /// never unfolds it (rule 6 of `lang.md` 1.3). Whoever works out the
+    /// table of actions says so here, since evaluation reads the signature
+    /// and no table of a pass. A rewind to before the declaration takes it
+    /// back with the global.
+    pub fn set_action(&mut self, id: GlobalId) -> Result<(), CoreError> {
+        if self.globals.get(id.index() as usize).is_none() {
+            return Err(CoreError::BadId);
+        }
+        self.actions.insert(id);
+        Ok(())
+    }
+
+    /// True when the global is an action.
+    pub fn is_action(&self, id: GlobalId) -> bool {
+        self.actions.contains(&id)
+    }
+
+    /// True when the signature holds an action. With none, every call of a
+    /// definition whose arguments are closed is a term.
+    pub fn has_actions(&self) -> bool {
+        !self.actions.is_empty()
+    }
+
+    /// Which binders of a global may hold a code address, when a call asked
+    /// since the last change to the declarations.
+    pub fn code_binders(&self, id: GlobalId) -> Option<&[bool]> {
+        Some(
+            self.code_binders
+                .get(id.index() as usize)?
+                .get()?
+                .as_slice(),
+        )
+    }
+
+    /// Keeps which binders of a global may hold a code address. It takes a
+    /// shared borrow, as [`Signature::keep_class_formula`] does.
+    pub fn keep_code_binders(&self, id: GlobalId, binders: Vec<bool>) {
+        if let Some(cell) = self.code_binders.get(id.index() as usize) {
+            let _ = cell.set(binders);
+        }
     }
 
     /// How many globals the signature holds.
@@ -559,6 +611,11 @@ impl Signature {
         self.held_formulas.clear();
         self.held_formulas
             .resize_with(self.type_cons.len(), OnceLock::new);
+        // Whether a binder holds a code address is read off the class of
+        // its type.
+        self.code_binders.clear();
+        self.code_binders
+            .resize_with(self.globals.len(), OnceLock::new);
     }
 
     // ---- what acts ---------------------------------------------------------
@@ -649,6 +706,8 @@ impl Signature {
         self.ghosts
             .retain(|id| (id.index() as usize) < mark.globals);
         self.checker_runs
+            .retain(|id| (id.index() as usize) < mark.globals);
+        self.actions
             .retain(|id| (id.index() as usize) < mark.globals);
         self.type_cons.truncate(mark.type_cons);
         self.ctors.truncate(mark.ctors);
@@ -1049,5 +1108,61 @@ mod tests {
             signature.set_runs_in_checker(GlobalId::new(3)),
             Err(CoreError::BadId)
         );
+        assert_eq!(
+            signature.set_action(GlobalId::new(3)),
+            Err(CoreError::BadId)
+        );
+    }
+
+    #[test]
+    fn an_action_is_marked_and_a_rewind_takes_the_mark_back() {
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let ty = a_term(&mut store);
+        let declare = |signature: &mut Signature| {
+            signature.add_global(GlobalDecl {
+                name: Name(1),
+                ty,
+                body: None,
+                unfold: Unfold::Transparent,
+                kind: GlobalKind::Extern,
+            })
+        };
+        let plain = declare(&mut signature);
+        assert!(!signature.has_actions());
+        let mark = signature.mark();
+        let acts = declare(&mut signature);
+        assert_eq!(signature.set_action(acts), Ok(()));
+        assert!(signature.is_action(acts));
+        assert!(!signature.is_action(plain));
+        assert!(signature.has_actions());
+        signature.rewind(mark);
+        let again = declare(&mut signature);
+        assert_eq!(again, acts);
+        assert!(!signature.is_action(again));
+        assert!(!signature.has_actions());
+    }
+
+    #[test]
+    fn what_holds_a_code_address_is_kept_until_a_declaration_changes() {
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let ty = a_term(&mut store);
+        let id = signature.add_global(GlobalDecl {
+            name: Name(1),
+            ty,
+            body: None,
+            unfold: Unfold::Transparent,
+            kind: GlobalKind::Def,
+        });
+        assert_eq!(signature.code_binders(id), None);
+        signature.keep_code_binders(id, vec![true, false]);
+        assert_eq!(signature.code_binders(id), Some(&[true, false][..]));
+        // Whether a binder declared `1` makes a function run changes the
+        // class of a function type, and with it which binders hold a code
+        // address.
+        signature.set_resources_act(true);
+        assert_eq!(signature.code_binders(id), None);
+        assert!(signature.resources_act());
     }
 }

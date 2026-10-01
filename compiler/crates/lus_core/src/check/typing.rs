@@ -359,15 +359,15 @@ pub fn type_of_at(
             let data = cx.store().let_data(id).ok_or(CoreError::BadId)?;
             let env = locals.env().clone();
             let ty = eval_at(cx, &env, data.ty, next)?;
-            let value = eval_at(cx, &env, data.value, next)?;
             if let Some(place) = data.twin_of {
                 twin_key_apart(cx, levels, locals, place, next)?;
             }
             let here = locals.len();
-            let made = locals
-                .push_defined_twin(cx, ty, value, data.twin_of, next)
+            let bound = (ty, data.written, data.value);
+            let made = push_let(cx, locals, bound, data.twin_of, next)
                 .and_then(|_| type_of_at(cx, levels, locals, data.body, next));
             locals.truncate(here);
+            cx.leave_program(locals.depth());
             made
         }
         // A tuple carries the term of its type, so that its type is read off
@@ -440,6 +440,32 @@ pub fn type_of_at(
     }
 }
 
+/// Brings a binding into scope, with its value as its definition. A binding
+/// whose value is a call that is no term has none: its name is a new value
+/// that only its type speaks of, and nothing unfolds it (`lang.md` 2.7 and
+/// rule 6 of 1.3). The value is a term under the binders of `locals`.
+pub fn push_let(
+    cx: &mut Cx,
+    locals: &mut Locals,
+    (ty, written, value): (Value, Written, TermId),
+    twin_of: Option<Place>,
+    rec: u32,
+) -> Result<Lvl, CoreError> {
+    if super::action::binds_a_new_value(cx, locals, value, rec)? {
+        // What it names is in the program unless the binding holds it out
+        // of it, and then a function it holds is not known (`lang.md` 2.15).
+        let held = class_at(cx, locals, written, &ty)?;
+        let level = locals.push_bound_twin(cx, ty, twin_of, rec)?;
+        if held.in_program() {
+            cx.hold_in_program(level);
+        }
+        return Ok(level);
+    }
+    let env = locals.env().clone();
+    let value = eval_at(cx, &env, value, rec)?;
+    locals.push_defined_twin(cx, ty, value, twin_of, rec)
+}
+
 /// The value of a global that a builtin names: the type of a `u64` or of a
 /// string literal. It is what evaluating that name would give, so a declared
 /// type former is stuck and a definition is glued to its body.
@@ -465,6 +491,7 @@ fn lam_type(
     let here = locals.len();
     let made = lam_result(cx, levels, locals, telescope, body, rec);
     locals.truncate(here);
+    cx.leave_program(locals.depth());
     let result = made?;
     let pi = cx.store_mut().add(
         Term::Pi(telescope, result, PiClass::Computed),
@@ -494,7 +521,13 @@ fn lam_result(
         if let Some(place) = binder.twin_of {
             twin_key_apart(cx, levels, locals, place, rec)?;
         }
-        locals.push_bound_twin(cx, ty, binder.twin_of, rec)?;
+        // A binder declared `1` or `*` that is no key is a variable of the
+        // program: a function it holds is not known (`lang.md` 2.15).
+        let held = class_at(cx, locals, binder.written, &ty)?;
+        let level = locals.push_bound_twin(cx, ty, binder.twin_of, rec)?;
+        if held.in_program() && !binder.key {
+            cx.hold_in_program(level);
+        }
     }
     let result = type_of_at(cx, levels, locals, body, rec)?;
     let depth = locals.depth();

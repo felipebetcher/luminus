@@ -21,6 +21,15 @@
 //! held `tracked` is: one declared `*` at `0`, one declared `1` or `tracked`
 //! at `tracked`. It admits any `match`, and it ends.
 //!
+//! A call that is no term stands in code only (rule 6 of `lang.md` 1.3). One
+//! in an erased position is LUS4021. A binding whose value is one has no
+//! definition, and with no mark written it is a call in code whatever the
+//! class of what it gives: the call is counted where a statement is, and
+//! only its result is held at the class of the binding. The walk says which
+//! variables are in the program as it goes under their binders
+//! (`Cx::hold_in_program`), since a function value one of them holds is not
+//! known.
+//!
 //! Three of the errors mean "this only works erased" (`lang.md` 1.2). They
 //! carry an [`ErasedKind`], because they are dropped when the whole
 //! definition is found to be erased and reported when it is not.
@@ -45,6 +54,7 @@
 //! through every call into `typing` and `ends`, so a term nested past
 //! `MAX_DEPTH` is `CoreError::TooDeep` and never a deep stack.
 
+use super::action::{binds_a_new_value, call_in_erased};
 use super::count::{Count, How, Limit, Tree, Uses, class_times, held_in};
 use super::ends::{global_may_not_end, runtime_may_not_end_at, term_may_not_end_at};
 use super::erased::is_zero_function;
@@ -122,6 +132,16 @@ const NOT_IN_PROGRAM: &str = "a value held `tracked` is not in the program: it s
 const TRACKED_HAS_NO_TAG: &str = "a value held `tracked` has no tag to tell its constructors \
      apart: a function that runs may take it apart only where one constructor fits its type";
 
+/// What LUS4021 says of a call that is no term where no code is (rule 6 of
+/// `lang.md` 1.3).
+const CODE_ONLY: &str = "a call that is no term stands in code only: bind it where the program \
+     runs, and name what it gives";
+
+/// What LUS4021 says of an action that runs called from a tracked function
+/// (`lang.md` 1.2).
+const NO_CODE_HERE: &str = "a tracked function emits no code, so nothing in it runs an action: \
+     it calls tracked functions only";
+
 /// What LUS4004 says (`lang.md` 2.5 and 4.5).
 const PASS_AS_STATE: &str = "a function value is a code address and holds nothing: pass it as \
      state, an argument the function takes and gives back";
@@ -192,8 +212,12 @@ fn check_typed(
     if let Some(ty) = declared {
         walk.expected = Some(eval_at(walk.cx, &Env::empty(), ty, 0)?);
     }
-    walk.count(body, Class::Many, 0)?;
+    let counted = walk.count(body, Class::Many, 0);
     let mut errors = walk.errors;
+    // The walk says which variables are in the program as it goes under
+    // their binders; none is left in scope when it is done.
+    cx.leave_program(Lvl(0));
+    counted?;
     // The rule of lends reads the uses as counted, so it runs on a body whose
     // count holds (`lang.md` 4.6).
     if errors.is_empty() {
@@ -344,6 +368,11 @@ impl<'a> Walk<'a> {
     ) -> Result<Lvl, CoreError> {
         let writer = is_writer(self.cx, &ty, rec)?;
         let level = self.locals.push_bound_twin(self.cx, ty, twin_of, rec)?;
+        // A binder held at `1` or `*` is a variable of the program: a
+        // function it holds is not known (`lang.md` 2.15).
+        if class.in_program() {
+            self.cx.hold_in_program(level);
+        }
         self.slots.push(Slot {
             tree: Tree::new(),
             class,
@@ -383,6 +412,7 @@ impl<'a> Walk<'a> {
     fn shrink(&mut self, len: usize) {
         self.locals.truncate(len);
         self.slots.truncate(len);
+        self.cx.leave_program(Lvl(count(len)));
     }
 
     /// Takes what the first `width` binders hold and leaves them empty, which
@@ -612,6 +642,22 @@ impl<'a> Walk<'a> {
                 kind: None,
             });
         }
+        // A call that is no term stands in code only (rule 6 of `lang.md`
+        // 1.3).
+        if let Some(found) = call_in_erased(self.cx, &self.locals, term, rec)? {
+            let at = match found.origin.is_checker() {
+                true => fallback,
+                false => found.origin,
+            };
+            let mut error = CheckError::new(at, CheckCode::ActionNotInCode);
+            if let Some(id) = found.callee {
+                error = error.with(DEFINITION, Datum::Global(id));
+            }
+            self.push_error(UsageError {
+                error: error.note(CODE_ONLY),
+                kind: None,
+            });
+        }
         Ok(())
     }
 
@@ -816,6 +862,7 @@ impl<'a> Walk<'a> {
             Term::Global(id) => {
                 let origin = self.origin_of(fun);
                 self.mention(id, scale, origin);
+                self.runs_in_no_code(id, origin)?;
             }
             _ => {
                 self.count(fun, scale, rec)?;
@@ -861,6 +908,28 @@ impl<'a> Walk<'a> {
             self.count_as(*arg, position, &binder.ty, rec)?;
         }
         Ok(Flow::Normal)
+    }
+
+    /// A call, in a tracked function, of an action that runs: nothing would
+    /// run it, since a tracked function emits no code (`lang.md` 1.2). A
+    /// call of a tracked function is nothing at runtime, and a call that is
+    /// a term is only mentioned there.
+    fn runs_in_no_code(&mut self, id: GlobalId, origin: Origin) -> Result<(), CoreError> {
+        if !self.tracked || !self.cx.signature().is_action(id) {
+            return Ok(());
+        }
+        let ty = self.cx.signature().global(id).ok_or(CoreError::BadId)?.ty;
+        let ty = eval_at(self.cx, &Env::empty(), ty, 0)?;
+        if matches!(force_at(self.cx, ty, 0)?, Value::Pi(_, PiClass::Tracked)) {
+            return Ok(());
+        }
+        self.push_error(UsageError {
+            error: CheckError::new(origin, CheckCode::ActionNotInCode)
+                .with(DEFINITION, Datum::Global(id))
+                .note(NO_CODE_HERE),
+            kind: None,
+        });
+        Ok(())
     }
 
     /// The position of an argument of a constructor or of a field of a
@@ -1100,8 +1169,14 @@ impl<'a> Walk<'a> {
         self.erased_position_at(data.ty, origin, rec)?;
         let env = self.locals.env().clone();
         let ty = eval_at(self.cx, &env, data.ty, rec)?;
-        let value = eval_at(self.cx, &env, data.value, rec)?;
         let class = self.held(data.written, &ty)?;
+        // A value that is a call that is no term gives a new value: the
+        // binding has no definition (rule 6 of `lang.md` 1.3).
+        let new = binds_a_new_value(self.cx, &self.locals, data.value, rec)?;
+        let value = match new {
+            true => None,
+            false => Some(eval_at(self.cx, &env, data.value, rec)?),
+        };
 
         // Only what runs counts: a loop in an erased position of the value is
         // LUS5003, found when the value is counted, and no reason to run it.
@@ -1123,6 +1198,15 @@ impl<'a> Walk<'a> {
         let (at, kept) = match (runs_erased, flows) {
             (true, _) => (Class::One, Class::One),
             (false, true) => (class, class),
+            // A call that is no term stands in code whatever the class of
+            // what it gives: the call is counted where a statement is, and
+            // only its result is held at the class of the binding. Written
+            // `0`, the binding is an erased position, and the call is
+            // refused there.
+            (false, false) if new && data.written == Written::None => match self.tracked {
+                true => (Class::Tracked, class),
+                false => (Class::One, class),
+            },
             (false, false) => match class {
                 Class::Zero | Class::Tracked => (class, class),
                 Class::One | Class::Many => (Class::One, class),
@@ -1131,7 +1215,11 @@ impl<'a> Walk<'a> {
 
         let here = self.locals.len();
         let declared = ty.clone();
-        self.push_binding((ty, value), data.twin_of, (class, data.name, origin), rec)?;
+        let binder = (class, data.name, origin);
+        match value {
+            Some(value) => self.push_binding((ty, value), data.twin_of, binder, rec)?,
+            None => self.push_binder(ty, data.twin_of, binder, rec)?,
+        };
         let flow = self.count(data.body, scale, rec)?;
         // A binding the rest of the block never reaches is dropped in a body
         // control never gets past, which `lang.md` 2.6 excuses.
@@ -1553,7 +1641,11 @@ impl<'a> Walk<'a> {
             let ty = eval_at(self.cx, &env, binder.ty, rec)?;
             let class = self.held(binder.written, &ty)?;
             let stands = self.binder_origin(binder.ty, origin);
-            self.push_binder(ty, binder.twin_of, (class, binder.name, stands), rec)?;
+            let level = self.push_binder(ty, binder.twin_of, (class, binder.name, stands), rec)?;
+            // A key is no variable of the program (`lang.md` 2.15).
+            if binder.key {
+                self.cx.leave_program(level);
+            }
             classes.push(class);
         }
         Ok(classes)
@@ -1826,6 +1918,9 @@ impl<'a> Walk<'a> {
                 Some(written) => held_at(self.cx, &self.locals, taking.class, *written, &ty)?,
                 None => held_in(taking.class, *field_class),
             };
+            if class.in_program() {
+                self.cx.hold_in_program(*level);
+            }
             self.slots.push(Slot {
                 tree: Tree::new(),
                 class,
@@ -1872,6 +1967,7 @@ impl<'a> Walk<'a> {
         }
         self.slots.truncate(width);
         leave_branch(self.cx, &mut self.locals, entered);
+        self.cx.leave_program(Lvl(count(width)));
         let delta = self.take_trees(width);
         self.put_trees(saved);
         Ok((delta, flow))

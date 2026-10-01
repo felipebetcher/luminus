@@ -723,6 +723,7 @@ fn code_of(code: CheckCode) -> Code {
         CheckCode::WriterLeftEmpty => codes::MUT_LEAVES_WHAT_IT_DID_NOT_PROMISE,
         CheckCode::CellUsedWhileLent => codes::CELL_USED_WHILE_LENT,
         CheckCode::LeavesItsFrame => codes::LEAVES_ITS_FRAME,
+        CheckCode::ActionNotInCode => unreachable!("the elaborator writes no `tracked`"),
         CheckCode::NotStructural => codes::RECURSION_NOT_STRUCTURAL,
         CheckCode::NotInTailPosition => codes::LOOP_NAME_NOT_IN_TAIL_POSITION,
         CheckCode::MayNotEndInErasedPosition => codes::MAY_NOT_END_IN_ERASED_POSITION,

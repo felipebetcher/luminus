@@ -366,7 +366,7 @@ pub(crate) fn occurs(
         Value::Rigid(Head::Global(_) | Head::Decided(_), spine) => {
             in_spine(cx, level, depth, &spine, next)
         }
-        Value::Rigid(Head::Fix(_, env), spine) => {
+        Value::Rigid(Head::Fix(_, env) | Head::Bound(_, env), spine) => {
             let captured = in_values(cx, level, depth, &values_of(&env), false, next)?;
             Ok(captured.and(in_spine(cx, level, depth, &spine, next)?))
         }

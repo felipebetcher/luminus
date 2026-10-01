@@ -24,7 +24,7 @@ use std::rc::Rc;
 
 use crate::error::CoreError;
 use crate::eval::{Cx, DefStamp};
-use crate::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LevelId, Lvl, MatchId};
+use crate::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, LevelId, Lvl, MatchId};
 use crate::ids::{MetaId, Name, StrId, TelescopeId, TermId, TypeConId};
 use crate::nat::BigUint;
 use crate::term::{LendKind, PiClass, SortClass};
@@ -356,6 +356,11 @@ pub enum Head {
     Decided(DecidedId),
     /// A memory operation, which erased evaluation leaves as it is.
     Memory(Rc<MemoryHead>),
+    /// What a binding whose value is a call that is no term names: a new
+    /// value that only its type speaks of (rule 6 of `lang.md` 1.3). It is
+    /// the binding and the environment it was read in, so two bindings are
+    /// two values whatever they call, and it never unfolds.
+    Bound(LetId, Env),
 }
 
 /// What a glued value would unfold to if someone asked. A variable with a

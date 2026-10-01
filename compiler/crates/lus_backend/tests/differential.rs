@@ -1204,6 +1204,7 @@ fn identity(head: &Head, spine: &Spine) -> Vec<usize> {
         Head::Decided(id) => vec![4, id.index() as usize],
         // A stuck memory operation is shared behind its `Rc`.
         Head::Memory(stuck) => vec![8, std::rc::Rc::as_ptr(stuck) as usize],
+        Head::Bound(..) => unreachable!("the backend lowers no `tracked`"),
     };
     for elim in spine {
         match elim {

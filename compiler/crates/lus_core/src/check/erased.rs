@@ -35,8 +35,10 @@
 //! turn, so the globals of one cycle are counted again until nothing changes.
 //! A definition only goes from not erased to erased, which is why this ends.
 
+use super::action::call_in_erased;
 use super::ends::global_may_not_end;
 use super::nosize::{SizeReason, is_hypothesis};
+use super::typing::Locals;
 use super::usage::{UsageError, check_body, check_global};
 use super::{CheckCode, CheckError, CheckInfo, Datum, Kind};
 use crate::class::{self, Class4, class_of, known_class_of};
@@ -74,6 +76,11 @@ const A_GHOST_CONSTANT: &str = "a ghost constant";
 /// (`lang.md` 1.2).
 const WRITE_ZERO: &str = "a `0 function` counts nothing, so it takes nothing that is used once: \
      write `0` on the binder, which then only mentions the value";
+
+/// What LUS4021 says of a call that is no term in an erased function (rule
+/// 6 of `lang.md` 1.3).
+const IN_AN_ERASED_FUNCTION: &str = "an erased function runs nothing, so no call that is no \
+     term stands in it";
 
 /// What LUS6001 says of a `0 function` written to run (`lang.md` 2.2).
 const HANDLES_A_SIZE: &str = "a `0 function` produces no code, so no value that occupies \
@@ -249,9 +256,12 @@ pub fn check_group(
     let mut reported = Vec::with_capacity(members.len());
     for (at, member) in members.iter().enumerate() {
         // The errors of a definition that turned out erased are dropped
-        // (`lang.md` 1.2).
+        // (`lang.md` 1.2). A call that is no term in its body is not one of
+        // them: it stands in code only (rule 6 of `lang.md` 1.3).
         if erased_global(info, member.id) {
-            reported.push((member.id, member.own.clone()));
+            let mut own = member.own.clone();
+            own.extend(action_in_erased(cx, member.id)?);
+            reported.push((member.id, own));
             continue;
         }
         let found = refused.get(at).ok_or(CoreError::BadId)?.clone();
@@ -263,6 +273,24 @@ pub fn check_group(
         reported.push((member.id, errors));
     }
     Ok(reported)
+}
+
+/// LUS4021 for the first call that is no term in the body of an erased
+/// definition: nothing runs there (rule 6 of `lang.md` 1.3).
+fn action_in_erased(cx: &Cx, id: GlobalId) -> Result<Option<CheckError>, CoreError> {
+    let Some(body) = cx.signature().global(id).ok_or(CoreError::BadId)?.body else {
+        return Ok(None);
+    };
+    // An erased function holds every binder at `0`, so no variable of the
+    // program is in scope.
+    let Some(found) = call_in_erased(cx, &Locals::new(), body, 0)? else {
+        return Ok(None);
+    };
+    let mut error = CheckError::new(found.origin, CheckCode::ActionNotInCode);
+    if let Some(callee) = found.callee {
+        error = error.with("definition", Datum::Global(callee));
+    }
+    Ok(Some(error.note(IN_AN_ERASED_FUNCTION)))
 }
 
 /// Whether the global is a function with no code: its type is a function
@@ -498,13 +526,18 @@ fn by_type(cx: &Cx, ty: TermId) -> Result<ByType, CoreError> {
     Err(CoreError::TooDeep)
 }
 
+/// Whether the type of a definition makes it erased (`lang.md` 1.2).
+pub(super) fn erased_by_type(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
+    Ok(matches!(by_type(cx, ty)?, ByType::Erased(_)))
+}
+
 /// The class a binder is declared of, when that class is used once and the
 /// declaration counts: `tracked` always, and `1` where whatever the program
 /// holds once acts (`lang.md` 1.2). Only a class that is known is declared:
 /// the mark of the binder, or the class of its type with no variable
 /// deciding it. `types` are the types of the variables the binder stands
 /// under.
-fn used_once(
+pub(super) fn used_once(
     cx: &Cx,
     types: &[Value],
     written: Written,

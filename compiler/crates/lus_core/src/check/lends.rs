@@ -1726,6 +1726,9 @@ impl Walk<'_> {
                         self.env_cites(&env, out, seen, next)?;
                         self.fix_cites(id, &env, out, seen, next)?;
                     }
+                    // What a binding with no definition names cites what
+                    // the binding stands under.
+                    Head::Bound(_, env) => self.env_cites(&env, out, seen, next)?,
                     Head::Memory(waits) => {
                         for one in waits.values() {
                             self.stuck_cites(&one, out, seen, next)?;
