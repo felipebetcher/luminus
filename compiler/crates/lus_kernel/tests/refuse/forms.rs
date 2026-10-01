@@ -10,6 +10,7 @@
 
 use std::collections::BTreeMap;
 
+use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_core::check::{CheckInfo, Kind};
 use lus_core::ids::{CtorId, GlobalId, Origin, TermId, TypeConId};
 use lus_core::store::Evidence;
@@ -42,6 +43,17 @@ pub enum E {
     Tuple(Box<E>, Vec<E>),
     /// `name: ty = value; body`.
     Let(String, Box<E>, Box<E>, Box<E>),
+    /// A function type: its binders, each as a binder of a tuple type is
+    /// written, and its result under them.
+    Pi(Vec<(String, Written, E)>, Box<E>),
+    /// A function: its binders and its body under them.
+    Lam(Vec<(String, Written, E)>, Box<E>),
+    /// A `match` on a value of a declared type: the scrutinee and its type,
+    /// the motive, and for each constructor, which has no field, what the
+    /// scrutinee is in its branch and the body. The body stands under the
+    /// hypothesis of its branch, that the scrutinee is that value
+    /// (`lang.md` 2.6).
+    Match(Box<E>, Box<E>, TypeConId, Box<E>, Vec<(CtorId, E, E)>),
     /// The cell of a local of that type.
     Cell(Box<E>),
     /// The type of the frame mark of the cell at that address.
@@ -404,6 +416,46 @@ impl Fm {
                 scope.truncate(scope.len() - 1);
                 self.c.b.let_in(name, ty, value, body)
             }
+            E::Pi(list, result) | E::Lam(list, result) => {
+                let depth = scope.len();
+                let list: Vec<Param> = list
+                    .iter()
+                    .map(|(name, written, ty)| (name.as_str(), *written, ty.clone()))
+                    .collect();
+                let binders = self.binders(scope, &list);
+                let under = self.term(scope, result);
+                scope.truncate(depth);
+                match e {
+                    E::Pi(..) => self.c.b.pi(&binders, under),
+                    _ => self.c.b.lam(&binders, under),
+                }
+            }
+            E::Match(scrutinee, ty, type_con, motive, branches) => {
+                let scrutinee_term = self.term(scope, scrutinee);
+                // The motive stands under the scrutinee, which it does not
+                // name here.
+                scope.push("#scrutinee");
+                let motive = self.term(scope, motive);
+                scope.truncate(scope.len() - 1);
+                let mut bodies = Vec::with_capacity(branches.len());
+                let mut facts = Vec::with_capacity(branches.len());
+                for (ctor, taken, body) in branches {
+                    let fact = self.eq((**ty).clone(), (**scrutinee).clone(), taken.clone());
+                    facts.push(self.term(scope, &fact));
+                    scope.push("#same");
+                    bodies.push((*ctor, self.term(scope, body)));
+                    scope.truncate(scope.len() - 1);
+                }
+                let mut matched = self
+                    .c
+                    .b
+                    .match_on(scrutinee_term, *type_con, motive, &bodies);
+                for (number, fact) in facts.into_iter().enumerate() {
+                    let same = self.c.b.erased("#same", fact);
+                    matched = self.c.b.with_hypotheses(matched, number, &[same]);
+                }
+                matched
+            }
             E::Cell(ty) => {
                 let ty = self.term(scope, ty);
                 self.c.b.cell_of(ty)
@@ -607,8 +659,26 @@ impl Fm {
         evidence: Evidence,
         origin: Option<Origin>,
     ) -> E {
+        self.decided_from(locals, &[], goal, evidence, origin)
+    }
+
+    /// The same, of a hole that read those hypotheses: each a term under
+    /// the locals, whose type is the fact.
+    pub fn decided_from(
+        &mut self,
+        locals: &[Param],
+        hypotheses: &[E],
+        goal: E,
+        evidence: Evidence,
+        origin: Option<Origin>,
+    ) -> E {
         let mut scope = Scope::new();
         let binders = self.binders(&mut scope, locals);
+        let hypotheses: Vec<TermId> = hypotheses
+            .iter()
+            .map(|hypothesis| self.term(&mut scope, hypothesis))
+            .collect();
+        let hypotheses = self.c.b.store.add_terms(&hypotheses);
         let goal = self.term(&mut scope, &goal);
         let goal = match binders.as_slice() {
             [] => goal,
@@ -617,7 +687,7 @@ impl Fm {
         let certificate = Some(self.c.b.store.add_evidence(evidence));
         let id = self.c.b.store.add_decided(DecidedData {
             goal,
-            hypotheses: lus_core::term::Range::empty(),
+            hypotheses,
             certificate,
         });
         let node = lus_core::term::Term::Decided(id);
@@ -703,6 +773,51 @@ impl Fm {
         self.kinds.insert(id, Kind::Tracked);
         self.action(id);
         id
+    }
+
+    /// `extern PartLe: function (p: Part, q: Part) -> 0 Type`, the order of
+    /// parts, known to the checker by its name (`lang.md` 2.10).
+    pub fn part_le(&mut self) -> GlobalId {
+        let part = E::Closed(self.c.part_ty);
+        let zero = E::Closed(self.c.b.sort_of(SortClass::Zero));
+        let binders = [plain("p", part.clone()), plain("q", part)];
+        let id = self.declare("PartLe", &binders, zero, PiClass::Computed);
+        self.c.b.signature.builtins_mut().part_le = Some(id);
+        id
+    }
+
+    /// ```text
+    /// cast = function (T: Type, from: 0 T, to: 0 T, Family: function (x: T) -> Type,
+    ///                  value: Family(from), eq: 0 Eq(from, to)) -> Family(to) {
+    ///     match eq { .Refl { value } }
+    /// };
+    /// ```
+    /// Transport along a proof of an equation (`lang.md` section 3).
+    pub fn cast(&mut self) -> GlobalId {
+        let sort = E::Closed(self.c.b.sort());
+        let any = E::Closed(self.c.b.sort());
+        let family = E::Pi(
+            vec![("x".to_string(), Written::None, v("T"))],
+            Box::new(any),
+        );
+        let params = [
+            plain("T", sort),
+            ghost("from", v("T")),
+            ghost("to", v("T")),
+            plain("Family", family),
+            plain("value", call(v("Family"), &[v("from")])),
+            ghost("eq", self.eq(v("T"), v("from"), v("to"))),
+        ];
+        let result = call(v("Family"), &[v("to")]);
+        let proved = self.eq(v("T"), v("from"), v("to"));
+        let body = E::Match(
+            Box::new(v("eq")),
+            Box::new(proved),
+            self.c.eq,
+            Box::new(result.clone()),
+            vec![(self.c.refl, self.refl(v("T"), v("from")), v("value"))],
+        );
+        self.function("cast", &params, result, body)
     }
 
     /// `extern NoSize: function (T: Type) -> 0 Type`, known to the checker
@@ -1375,6 +1490,104 @@ pub fn keeper(part: E) -> (Fm, GlobalId) {
     let bindings = [("c", pieces, here(cut(v("access"))))];
     let body = block(&bindings, mend(old, of("c", 0), &[of("c", 1), of("c", 2)]));
     let id = fm.acting("keeper", &params, whole_access, body);
+    (fm, id)
+}
+
+/// What the hole of [`whole_by_proof`] is decided with.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Proof {
+    /// The certificate that refutes the negated goal.
+    Right,
+    /// A certificate that names the two facts in the other order.
+    Wrong,
+    /// No hypothesis is given to the hole: the certificate names facts the
+    /// problem does not have.
+    NoHypothesis,
+}
+
+/// The certificate the hole of [`whole_by_proof`] is decided with.
+pub fn proof_of_whole(how: Proof) -> Certificate {
+    let (up, down) = match how {
+        Proof::Wrong => (FactRef::Problem(1), FactRef::Problem(0)),
+        Proof::Right | Proof::NoHypothesis => (FactRef::Problem(0), FactRef::Problem(1)),
+    };
+    Certificate::End(EndAt::Differ {
+        differ: 0,
+        up,
+        down,
+    })
+}
+
+/// ```text
+/// whole = function (p: Ref(Keeper), old: 0 Keeper, q: 0 Part,
+///                   most: 0 PartLe(1, q), least: 0 PartLe(q, 1),
+///                   access: Access(p, old, q)) -> Access(p, old, 1) {
+///     all: Access(p, old, 1) = cast(q, 1, function (x) { Access(p, old, x) }, access, _);
+///     c = cut(all);
+///     mend(old, c.shell, c.n, c.heap)
+/// };
+/// ```
+/// A `Keeper` holds a token with no part, so its access is cut only when
+/// it is whole. The part `q` is the whole by the two orders, and the hole of
+/// `Eq(q, 1)` is decided from them: its problem is `q - 1 >= 0`,
+/// `1 - q >= 0`, the difference `q - 1` and `q > 0` (`lang.md` 3.1), and
+/// its certificate ends at the difference with the two facts in hand.
+pub fn whole_by_proof(how: Proof) -> (Fm, GlobalId) {
+    let mut fm = Fm::new();
+    let part_le = fm.part_le();
+    let cast = fm.cast();
+    let u = fm.u64();
+    let part = E::Closed(fm.c.part_ty);
+    let ty = E::Con(fm.keeper);
+    let old = fm.init(ty.clone(), v("old"));
+    let le = |p: E, q: E| call(E::Global(part_le), &[p, q]);
+    let locals = [
+        ghost("q", part.clone()),
+        ghost("most", le(whole(), v("q"))),
+        ghost("least", le(v("q"), whole())),
+    ];
+    let certificate = proof_of_whole(how);
+    let hypotheses = match how {
+        Proof::NoHypothesis => Vec::new(),
+        Proof::Right | Proof::Wrong => vec![v("most"), v("least")],
+    };
+    let goal = fm.eq(part.clone(), v("q"), whole());
+    let hole = fm.decided_from(
+        &locals,
+        &hypotheses,
+        goal,
+        Evidence::Arithmetic(certificate),
+        Some(HERE),
+    );
+    let proof = call(hole, &[v("q"), v("most"), v("least")]);
+    let family = E::Lam(
+        vec![("x".to_string(), Written::None, part.clone())],
+        Box::new(fm.access(ty.clone(), v("p"), old.clone(), v("x"))),
+    );
+    let all = fm.access(ty.clone(), v("p"), old.clone(), whole());
+    let moved = call(
+        E::Global(cast),
+        &[part, v("q"), whole(), family, v("access"), proof],
+    );
+    let pieces = tuple_ty(&[
+        ("#shell", fm.shell(ty.clone(), v("p"), old.clone(), whole())),
+        (
+            "#n",
+            fm.access(
+                u.clone(),
+                field(v("p"), 0),
+                fm.init(u, of("old", 0)),
+                whole(),
+            ),
+        ),
+        ("#heap", E::Global(fm.heap_token)),
+    ]);
+    let mut params = vec![plain("p", fm.ref_of(ty.clone())), ghost("old", ty.clone())];
+    params.extend(locals.iter().cloned());
+    params.push(plain("access", fm.access(ty, v("p"), old.clone(), v("q"))));
+    let bindings = [("all", all.clone(), moved), ("c", pieces, cut(v("all")))];
+    let body = block(&bindings, mend(old, of("c", 0), &[of("c", 1), of("c", 2)]));
+    let id = fm.acting("whole", &params, all, body);
     (fm, id)
 }
 

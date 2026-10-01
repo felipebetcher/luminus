@@ -8,7 +8,8 @@
 mod forms;
 
 use forms::{
-    E, Fm, Local, Point, Resource, TwoCells, block, call, field, frame, half, plain, v, whole,
+    E, Fm, Local, Point, Proof, Resource, TwoCells, block, call, field, frame, half, plain, v,
+    whole,
 };
 use lus_core::store::Evidence;
 use lus_core::term::{SortClass, Written};
@@ -87,6 +88,11 @@ fn a_token_with_no_part_comes_out_of_a_whole_access() {
 #[test]
 fn a_cell_of_a_some_type_is_cut_to_the_fields_of_its_value() {
     forms::through().0.accepted();
+}
+
+#[test]
+fn an_access_cast_along_an_equation_of_parts_proved_by_a_certificate_is_cut_as_a_whole() {
+    forms::whole_by_proof(Proof::Right).0.accepted();
 }
 
 #[test]

@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
-use lus_core::arith::linear::Linear;
+use lus_core::arith::linear::{Linear, Unknown};
 use lus_core::arith::problem;
 use lus_core::arith::rational::Rational;
 use lus_core::ids::{DecidedId, Lvl, Origin};
@@ -79,6 +79,27 @@ pub fn check_evidence_at(
         at,
     };
     prove(kernel, &scope, &opened.conclusion, &evidence)
+}
+
+/// The problem the kernel reads `goal` as in `cx` under `hypotheses`, the
+/// types of the facts in scope there, written as the data a certificate is
+/// found for (`lang.md` 3.1): the unknowns, the facts, the differences and
+/// the guarded facts, numbered as a certificate of a hole of that goal names
+/// them. `None` when the goal is not of the fragment.
+pub fn problem_of(
+    kernel: &mut Kernel,
+    cx: &Context,
+    goal: &Value,
+    hypotheses: &[Value],
+) -> Result<Option<problem::Problem>, Refusal> {
+    let scope = Scope {
+        depth: cx.depth(),
+        cx: cx.clone(),
+        hypotheses: hypotheses.to_vec(),
+        known: hypotheses.to_vec(),
+        at: Origin::CHECKER,
+    };
+    Ok(translate(kernel, &scope, goal)?.map(|problem| problem.stated()))
 }
 
 /// What every goal of one hole is proved under.
@@ -241,8 +262,9 @@ fn prove_goal(
             };
             match refutes(&problem, certificate) {
                 Checked::Refuted => Ok(()),
-                // The translation states unknowns of the integer sort alone,
-                // so no problem it makes is unfit.
+                // The translation states each fact over one sort, a strict
+                // fact over parts alone, and a guarded fact over integers
+                // alone, so no problem it makes is unfit.
                 Checked::Wrong | Checked::Unfit => Err(refused),
                 Checked::TooDeep => Err(kernel.refuse(scope.at, Why::Limit)),
             }
@@ -427,14 +449,7 @@ impl Ratio {
     /// `top / bottom` with the common factor taken out, for `bottom` above
     /// zero. The factor is then at least one, and zero comes out as `0/1`.
     fn lowest(top: BigInt, bottom: BigInt) -> Ratio {
-        let mut factor = top.magnitude().clone();
-        let mut rest = bottom.magnitude().clone();
-        while rest != BigUint::ZERO {
-            let next = &factor % &rest;
-            factor = rest;
-            rest = next;
-        }
-        let factor = BigInt::from(factor);
+        let factor = BigInt::from(common_factor(top.magnitude(), bottom.magnitude()));
         Ratio {
             top: top / &factor,
             bottom: bottom / &factor,
@@ -480,6 +495,19 @@ impl Ratio {
     }
 }
 
+/// The greatest number that divides both, which is the other one when one
+/// is zero.
+fn common_factor(left: &BigUint, right: &BigUint) -> BigUint {
+    let mut factor = left.clone();
+    let mut rest = right.clone();
+    while rest != BigUint::ZERO {
+        let next = &factor % &rest;
+        factor = rest;
+        rest = next;
+    }
+    factor
+}
+
 /// A term whose constant and coefficients are exact fractions, with no zero
 /// coefficient: the term of a fact of the rational sort (`lang.md` 3.1).
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -498,6 +526,33 @@ impl Frac {
 
     fn zero() -> Frac {
         Frac::constant(Ratio::whole(BigInt::ZERO))
+    }
+
+    fn unknown(unknown: u32) -> Frac {
+        Frac {
+            constant: Ratio::whole(BigInt::ZERO),
+            terms: BTreeMap::from([(unknown, Ratio::whole(BigInt::from(1u32)))]),
+        }
+    }
+
+    /// The term brought to whole numbers: multiplied by the least common
+    /// multiple of the denominators of its constant and its coefficients,
+    /// and by nothing else (`lang.md` 3.1).
+    fn whole(&self) -> Lin {
+        let mut multiple = BigInt::from(1u32);
+        for ratio in std::iter::once(&self.constant).chain(self.terms.values()) {
+            let shared = common_factor(multiple.magnitude(), ratio.bottom.magnitude());
+            multiple = &multiple * &ratio.bottom / BigInt::from(shared);
+        }
+        let scaled = |ratio: &Ratio| &ratio.top * &multiple / &ratio.bottom;
+        Lin {
+            constant: scaled(&self.constant),
+            terms: self
+                .terms
+                .iter()
+                .map(|(unknown, coefficient)| (*unknown, scaled(coefficient)))
+                .collect(),
+        }
     }
 
     /// A term of whole numbers, as the same term of fractions.
@@ -599,6 +654,37 @@ impl Problem {
             differ: read(&stated.differ)?,
             guarded,
         })
+    }
+
+    /// The problem as the data `lus_core` writes one in.
+    fn stated(&self) -> problem::Problem {
+        let written = |term: &Lin| Linear {
+            constant: term.constant.clone(),
+            terms: term
+                .terms
+                .iter()
+                .map(|(unknown, coefficient)| (Unknown(*unknown), coefficient.clone()))
+                .collect(),
+        };
+        problem::Problem {
+            unknowns: self.unknowns,
+            rational: self
+                .rational
+                .iter()
+                .map(|unknown| Unknown(*unknown))
+                .collect(),
+            facts: self.facts.iter().map(written).collect(),
+            strict: self.strict.clone(),
+            differ: self.differ.iter().map(written).collect(),
+            guarded: self
+                .guarded
+                .iter()
+                .map(|statement| problem::Guarded {
+                    guard: written(&statement.guard),
+                    then: statement.then.iter().map(written).collect(),
+                })
+                .collect(),
+        }
     }
 
     fn names_rational(&self, term: &Lin) -> bool {
@@ -716,24 +802,38 @@ impl Held {
     }
 }
 
-/// A proposition of the fragment, over values of type `Nat`.
+/// A proposition of the fragment, over values of type `Nat` or over values
+/// of type `Part`.
 enum Prop {
     /// `Le(a, b)`: `b - a >= 0`.
     Le(Value, Value),
     /// `Eq(Nat, a, b)`.
     Eq(Value, Value),
+    /// `PartLe(p, q)`: `q - p >= 0`.
+    PartLe(Value, Value),
+    /// `PartLt(p, q)`: `q - p > 0`.
+    PartLt(Value, Value),
+    /// `Eq(Part, p, q)`.
+    PartEq(Value, Value),
     /// `Not` of one of those.
     Not(Box<Prop>),
 }
 
 /// What each unknown of a problem stands for.
 enum Kind {
-    /// A value the fragment does not interpret, compared by conversion.
+    /// A value of type `Nat` the fragment does not interpret, compared by
+    /// conversion.
     Atom(Value),
     /// `sub(a, b)`, truncated.
     Sub(Value, Value),
     /// `half(t)`.
     Half(Value),
+    /// A value of type `Part` the fragment does not interpret, compared by
+    /// conversion.
+    Part(Value),
+    /// `part_of(outer, inner)` of two parts that are not literals: the
+    /// product, which the problem says nothing more of.
+    Product(Value, Value),
 }
 
 /// The problem of a goal under the hypotheses of a hole, as the translation
@@ -748,6 +848,15 @@ enum Kind {
 /// `nat(x)` comes after every other fact, in the order the atoms were met,
 /// even when the bound was learned later, on a merge. `Eq(a, b)` is
 /// `a - b >= 0` and then `b - a >= 0`.
+///
+/// A part that is not read and a product of two parts are unknowns of the
+/// rational sort, numbered as they are met like the others. Each has the
+/// strict fact that it is above zero, stated in the same last pass as the
+/// bounds: one walk over the unknowns in the order of their numbers, which
+/// states for each the bound or the strict fact it has. A fact over parts is
+/// stated in whole numbers. The unknown of `size(Array(T, n))` is numbered
+/// after the unknowns of `size(T)` and then those of `n`, and its two
+/// guarded facts go to `guarded` when it is numbered.
 struct Translation {
     problem: Problem,
     kinds: Vec<Kind>,
@@ -783,20 +892,30 @@ fn translate(kernel: &mut Kernel, scope: &Scope, goal: &Value) -> Result<Option<
         work.state(kernel, &negated)?;
     }
     let top = (BigInt::from(1u32) << 64u32) - 1u32;
-    // Unknowns are numbered as the atoms are met, so their order is the
-    // order the atoms were met.
-    work.bounded.sort_unstable();
-    for &unknown in &work.bounded {
-        let bound = Lin::constant(top.clone()).minus(&Lin::unknown(unknown));
-        work.problem.facts.push(bound);
+    // Unknowns are numbered as they are met, so their order is the order
+    // they were met.
+    for (number, kind) in work.kinds.iter().enumerate() {
+        let unknown = unknown_number(number);
+        match kind {
+            Kind::Part(_) | Kind::Product(..) => {
+                let fact = unknown_number(work.problem.facts.len());
+                work.problem.strict.insert(fact);
+                work.problem.facts.push(Lin::unknown(unknown));
+            }
+            Kind::Atom(_) if work.bounded.contains(&unknown) => {
+                let bound = Lin::constant(top.clone()).minus(&Lin::unknown(unknown));
+                work.problem.facts.push(bound);
+            }
+            Kind::Atom(_) | Kind::Sub(..) | Kind::Half(_) => {}
+        }
     }
     work.problem.unknowns = u32::try_from(work.kinds.len()).unwrap_or(u32::MAX);
     Ok(Some(work.problem))
 }
 
 /// Reads a type as a proposition of the fragment: `Le`, `Lt`, `Eq` at
-/// `Nat`, and `Not` of one of those. An `Eq` at another type, and its `Not`,
-/// state no fact: the atoms they identify reach the hole as hypotheses
+/// `Nat`, `PartLe`, `PartLt`, `Eq` at `Part`, and `Not` of one of those. An
+/// `Eq` at another type, and its `Not`, state no fact: the atoms they identify reach the hole as hypotheses
 /// `Eq(Nat, nat(a), nat(b))` with their proofs (`lang.md` 3.1, 3.2).
 fn proposition(kernel: &mut Kernel, ty: &Value) -> Result<Option<Prop>, Refusal> {
     enter(kernel, Origin::CHECKER)?;
@@ -831,11 +950,31 @@ fn read_proposition(kernel: &mut Kernel, ty: &Value) -> Result<Option<Prop>, Ref
                     ValueKind::TypeCon(nat, _) if Some(*nat) == builtins.nat => {
                         Some(Prop::Eq(a.clone(), b.clone()))
                     }
+                    ValueKind::Global(part, spine)
+                        if Some(*part) == builtins.part && spine.is_empty() =>
+                    {
+                        Some(Prop::PartEq(a.clone(), b.clone()))
+                    }
                     _ => None,
                 }
             }
             _ => None,
         },
+        // The orders of parts are declared with no body (`lang.md` 2.10).
+        ValueKind::Global(id, spine)
+            if Some(*id) == builtins.part_le || Some(*id) == builtins.part_lt =>
+        {
+            match spine.as_slice() {
+                [Elim::App(args)] => match args.as_slice() {
+                    [p, q] if Some(*id) == builtins.part_le => {
+                        Some(Prop::PartLe(p.clone(), q.clone()))
+                    }
+                    [p, q] => Some(Prop::PartLt(p.clone(), q.clone())),
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
         // `Not(P)` computes to a function from `P` to a type with no
         // constructor.
         ValueKind::Pi(..) => match negation(kernel, &normal)? {
@@ -854,8 +993,29 @@ impl Translation {
     /// States a proposition as facts: `Le(a, b)` is `b - a >= 0`, `Eq` is
     /// two of those, `Not(Le(a, b))` is `a - b - 1 >= 0`, and `Not(Eq(a, b))`
     /// is `a - b != 0`.
+    ///
+    /// Over parts nothing is added to make an order strict: `PartLt(p, q)`
+    /// is the strict fact `q - p > 0`, `Not(PartLe(p, q))` is `p - q > 0`,
+    /// and `Not(PartLt(p, q))` is `p - q >= 0`. `Eq(p, q)` is `t >= 0` and
+    /// then `-t >= 0`, with `t` the whole term of `p - q`. The two sides are
+    /// read as they are written, `p` and then `q`, whichever is taken from
+    /// the other.
     fn state(&mut self, kernel: &mut Kernel, prop: &Prop) -> Result<(), Refusal> {
         match prop {
+            Prop::PartLe(p, q) => {
+                let (p, q) = (self.part(kernel, p)?, self.part(kernel, q)?);
+                self.problem.facts.push(q.minus(&p).whole());
+            }
+            Prop::PartLt(p, q) => {
+                let (p, q) = (self.part(kernel, p)?, self.part(kernel, q)?);
+                self.strict(q.minus(&p).whole());
+            }
+            Prop::PartEq(p, q) => {
+                let (p, q) = (self.part(kernel, p)?, self.part(kernel, q)?);
+                let fact = p.minus(&q).whole();
+                self.problem.facts.push(fact.clone());
+                self.problem.facts.push(Lin::default().minus(&fact));
+            }
             Prop::Le(a, b) => {
                 let (a, b) = (self.term(kernel, a)?, self.term(kernel, b)?);
                 self.problem.facts.push(b.minus(&a));
@@ -874,10 +1034,127 @@ impl Translation {
                     let (a, b) = (self.term(kernel, a)?, self.term(kernel, b)?);
                     self.problem.differ.push(a.minus(&b));
                 }
+                Prop::PartLe(p, q) => {
+                    let (p, q) = (self.part(kernel, p)?, self.part(kernel, q)?);
+                    self.strict(p.minus(&q).whole());
+                }
+                Prop::PartLt(p, q) => {
+                    let (p, q) = (self.part(kernel, p)?, self.part(kernel, q)?);
+                    self.problem.facts.push(p.minus(&q).whole());
+                }
+                Prop::PartEq(p, q) => {
+                    let (p, q) = (self.part(kernel, p)?, self.part(kernel, q)?);
+                    self.problem.differ.push(p.minus(&q).whole());
+                }
                 Prop::Not(_) => {}
             },
         }
         Ok(())
+    }
+
+    /// States `fact` as a strict fact.
+    fn strict(&mut self, fact: Lin) {
+        let number = unknown_number(self.problem.facts.len());
+        self.problem.strict.insert(number);
+        self.problem.facts.push(fact);
+    }
+
+    /// A value of type `Part` as a term over rationals: a literal is its
+    /// fraction, `part_sum` the sum, `part_half` the half, and `part_of`
+    /// with a literal on one side the multiple of the other side. A
+    /// `part_of` of two parts that are not literals is one unknown, and
+    /// anything else is an atom (`lang.md` 3.1).
+    fn part(&mut self, kernel: &mut Kernel, value: &Value) -> Result<Frac, Refusal> {
+        enter(kernel, Origin::CHECKER)?;
+        let found = self.read_part(kernel, value);
+        leave(kernel);
+        found
+    }
+
+    fn read_part(&mut self, kernel: &mut Kernel, value: &Value) -> Result<Frac, Refusal> {
+        let builtins = *kernel.signature.builtins();
+        // The functions over parts have no body, so a call of one stays as
+        // it is written unless its arguments are literals, and then it is
+        // the literal they compute to.
+        let normal = whnf(kernel, value)?;
+        match normal.kind() {
+            ValueKind::Part(top, bottom) => {
+                if let Some(literal) = literal(top, bottom) {
+                    return Ok(Frac::constant(literal));
+                }
+            }
+            ValueKind::Global(id, spine) => {
+                if let [Elim::App(args)] = spine.as_slice() {
+                    let id = Some(*id);
+                    match args.as_slice() {
+                        [p, q] if id == builtins.part_sum => {
+                            let p = self.part(kernel, p)?;
+                            let q = self.part(kernel, q)?;
+                            return Ok(p.plus(&q));
+                        }
+                        [of] if id == builtins.part_half => {
+                            let of = self.part(kernel, of)?;
+                            let half = Ratio::lowest(BigInt::from(1u32), BigInt::from(2u32));
+                            return Ok(of.times(&half));
+                        }
+                        [outer, inner] if id == builtins.part_of => {
+                            return self.product(kernel, outer, inner);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        for (number, kind) in self.kinds.iter().enumerate() {
+            if let Kind::Part(earlier) = kind
+                && crate::conv::conv(kernel, self.depth, earlier, &normal)?
+            {
+                return Ok(Frac::unknown(unknown_number(number)));
+            }
+        }
+        Ok(Frac::unknown(self.fresh_part(Kind::Part(normal))))
+    }
+
+    /// `part_of(outer, inner)`: with a literal on one side, the other side
+    /// times it. Otherwise one unknown, the one of an earlier product of
+    /// arguments convertible with these, in this order, or a new one. The
+    /// arguments of a product that is an unknown are not read: the problem
+    /// says nothing of what it is a product of (`lang.md` 3.1).
+    fn product(
+        &mut self,
+        kernel: &mut Kernel,
+        outer: &Value,
+        inner: &Value,
+    ) -> Result<Frac, Refusal> {
+        let left = whnf(kernel, outer)?;
+        if let ValueKind::Part(top, bottom) = left.kind()
+            && let Some(by) = literal(top, bottom)
+        {
+            return Ok(self.part(kernel, inner)?.times(&by));
+        }
+        let right = whnf(kernel, inner)?;
+        if let ValueKind::Part(top, bottom) = right.kind()
+            && let Some(by) = literal(top, bottom)
+        {
+            return Ok(self.part(kernel, outer)?.times(&by));
+        }
+        for (number, kind) in self.kinds.iter().enumerate() {
+            if let Kind::Product(first, second) = kind
+                && crate::conv::conv(kernel, self.depth, first, &left)?
+                && crate::conv::conv(kernel, self.depth, second, &right)?
+            {
+                return Ok(Frac::unknown(unknown_number(number)));
+            }
+        }
+        Ok(Frac::unknown(self.fresh_part(Kind::Product(left, right))))
+    }
+
+    /// A new unknown of the rational sort.
+    fn fresh_part(&mut self, kind: Kind) -> u32 {
+        let unknown = self.fresh(kind);
+        self.problem.rational.insert(unknown);
+        unknown
     }
 
     /// A value of type `Nat` as a linear term: literals, `zero`, `succ`,
@@ -913,6 +1190,7 @@ impl Translation {
                         }
                         [a, b] if id == builtins.sub => return self.sub(kernel, a, b),
                         [of] if id == builtins.half => return self.half(kernel, of),
+                        [of] if id == builtins.size => return self.size(kernel, value, of),
                         [machine] if id == builtins.nat_of_u64 => {
                             let machine = whnf(kernel, machine)?;
                             if let ValueKind::U64(number) = machine.kind() {
@@ -934,8 +1212,59 @@ impl Translation {
             ValueKind::Ctor(id, _) if Some(*id) == builtins.succ || Some(*id) == builtins.zero => {
                 self.term(kernel, &normal)
             }
+            // What computes to a call of `size` has the facts of that call.
+            ValueKind::Global(id, spine)
+                if Some(*id) == builtins.size
+                    && matches!(spine.as_slice(), [Elim::App(args)] if args.len() == 1) =>
+            {
+                self.term(kernel, &normal)
+            }
             _ => self.atom(kernel, value, false),
         }
+    }
+
+    /// `size(of)`, written as `value`: an atom. The size of an array is
+    /// above zero exactly when its length and the size of its element are
+    /// (`lang.md` 2.10, 3.1). So with `e` the term of `size(T)`, the unknown
+    /// `s` of `size(Array(T, n))` has two guarded facts: `s - 1 >= 0` gives
+    /// `n - 1 >= 0` and `e - 1 >= 0`, and then `n - 1 >= 0` gives
+    /// `s - e >= 0`.
+    ///
+    /// `size(T)` is read first and `n` after it, so their unknowns are
+    /// numbered before `s`, even when `s` is an earlier atom.
+    fn size(&mut self, kernel: &mut Kernel, value: &Value, of: &Value) -> Result<Lin, Refusal> {
+        let builtins = *kernel.signature.builtins();
+        let Some(size) = builtins.size else {
+            return self.atom(kernel, value, false);
+        };
+        let measured = whnf(kernel, of)?;
+        let (elem, len) = match measured.kind() {
+            ValueKind::Array(elem, len) => (elem.clone(), len.clone()),
+            ValueKind::Global(id, spine) if Some(*id) == builtins.array => match spine.as_slice() {
+                [Elim::App(args)] => match args.as_slice() {
+                    [elem, len] => (elem.clone(), len.clone()),
+                    _ => return self.atom(kernel, value, false),
+                },
+                _ => return self.atom(kernel, value, false),
+            },
+            _ => return self.atom(kernel, value, false),
+        };
+        let of_elem = Value::new(ValueKind::Global(size, vec![Elim::App(vec![elem])]));
+        let e = self.term(kernel, &of_elem)?;
+        let n = self.term(kernel, &len)?;
+        let before = self.kinds.len();
+        let s = self.atom(kernel, value, false)?;
+        if self.kinds.len() > before {
+            self.problem.guarded.push(Guarded {
+                guard: s.shifted(-1),
+                then: vec![n.shifted(-1), e.shifted(-1)],
+            });
+            self.problem.guarded.push(Guarded {
+                guard: n.shifted(-1),
+                then: vec![s.minus(&e)],
+            });
+        }
+        Ok(s)
     }
 
     /// The unknown of an atom: the one of an earlier atom it converts with, or
@@ -1038,6 +1367,12 @@ impl Translation {
 
 fn unknown_number(index: usize) -> u32 {
     u32::try_from(index).unwrap_or(u32::MAX)
+}
+
+/// The fraction of a `Part` literal, or `None` when its denominator is
+/// zero, which no literal has (`lang.md` 2.11).
+fn literal(top: &BigUint, bottom: &BigUint) -> Option<Ratio> {
+    Ratio::new(BigInt::from(top.clone()), BigInt::from(bottom.clone()))
 }
 
 // ---- the certificate ------------------------------------------------------------
@@ -1283,7 +1618,6 @@ fn floor_div(value: &BigInt, by: &BigInt) -> BigInt {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lus_core::arith::linear::Unknown;
 
     fn lin(constant: i64, terms: &[(u32, i64)]) -> Lin {
         Lin {
