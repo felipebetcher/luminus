@@ -4,11 +4,17 @@
 //! checker of certificates; the goal `Empty` has no negation, and its
 //! certificate is run on the hypotheses alone. A `Lex` case owes what it
 //! says (2.8), and a `NoSize` goal holds by the judgment of 3.3.
+//!
+//! The checker of certificates reads both sorts of unknown (3.1). Over
+//! rationals it multiplies and adds exact fractions of its own, and never
+//! rounds.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_core::arith::linear::Linear;
+use lus_core::arith::problem;
+use lus_core::arith::rational::Rational;
 use lus_core::ids::{DecidedId, Lvl, Origin};
 use lus_core::store::{Evidence, LexCase};
 use num_bigint::{BigInt, BigUint};
@@ -234,7 +240,9 @@ fn prove_goal(
             };
             match refutes(&problem, certificate) {
                 Checked::Refuted => Ok(()),
-                Checked::Wrong => Err(refused),
+                // The translation states unknowns of the integer sort alone,
+                // so no problem it makes is unfit.
+                Checked::Wrong | Checked::Unfit => Err(refused),
                 Checked::TooDeep => Err(kernel.refuse(scope.at, Why::Limit)),
             }
         }
@@ -382,6 +390,153 @@ impl Lin {
     }
 }
 
+// ---- exact fractions ------------------------------------------------------------
+
+/// A whole number over a whole number above zero, in lowest terms, so that
+/// two fractions that are the same number are the same value. It is what a
+/// step over rationals multiplies and adds (`lang.md` 3.1): nothing rounds.
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Ratio {
+    top: BigInt,
+    bottom: BigInt,
+}
+
+impl Ratio {
+    /// `top / bottom`, or `None` when `bottom` is zero.
+    fn new(top: BigInt, bottom: BigInt) -> Option<Ratio> {
+        if bottom == BigInt::ZERO {
+            return None;
+        }
+        if bottom < BigInt::ZERO {
+            return Some(Ratio::lowest(-top, -bottom));
+        }
+        Some(Ratio::lowest(top, bottom))
+    }
+
+    /// `top / bottom` with the common factor taken out, for `bottom` above
+    /// zero. The factor is then at least one, and zero comes out as `0/1`.
+    fn lowest(top: BigInt, bottom: BigInt) -> Ratio {
+        let mut factor = top.magnitude().clone();
+        let mut rest = bottom.magnitude().clone();
+        while rest != BigUint::ZERO {
+            let next = &factor % &rest;
+            factor = rest;
+            rest = next;
+        }
+        let factor = BigInt::from(factor);
+        Ratio {
+            top: top / &factor,
+            bottom: bottom / &factor,
+        }
+    }
+
+    fn whole(value: BigInt) -> Ratio {
+        Ratio {
+            top: value,
+            bottom: BigInt::from(1u32),
+        }
+    }
+
+    /// The number a certificate writes, read by its two whole numbers.
+    fn of(written: &Rational) -> Option<Ratio> {
+        Ratio::new(
+            written.numerator().clone(),
+            BigInt::from(written.denominator().clone()),
+        )
+    }
+
+    fn plus(&self, other: &Ratio) -> Ratio {
+        Ratio::lowest(
+            &self.top * &other.bottom + &other.top * &self.bottom,
+            &self.bottom * &other.bottom,
+        )
+    }
+
+    fn times(&self, other: &Ratio) -> Ratio {
+        Ratio::lowest(&self.top * &other.top, &self.bottom * &other.bottom)
+    }
+
+    fn is_zero(&self) -> bool {
+        self.top == BigInt::ZERO
+    }
+
+    fn is_positive(&self) -> bool {
+        self.top > BigInt::ZERO
+    }
+
+    fn is_negative(&self) -> bool {
+        self.top < BigInt::ZERO
+    }
+}
+
+/// A term whose constant and coefficients are exact fractions, with no zero
+/// coefficient: the term of a fact of the rational sort (`lang.md` 3.1).
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct Frac {
+    constant: Ratio,
+    terms: BTreeMap<u32, Ratio>,
+}
+
+impl Frac {
+    fn constant(value: Ratio) -> Frac {
+        Frac {
+            constant: value,
+            terms: BTreeMap::new(),
+        }
+    }
+
+    fn zero() -> Frac {
+        Frac::constant(Ratio::whole(BigInt::ZERO))
+    }
+
+    /// A term of whole numbers, as the same term of fractions.
+    fn of(term: &Lin) -> Frac {
+        Frac {
+            constant: Ratio::whole(term.constant.clone()),
+            terms: term
+                .terms
+                .iter()
+                .map(|(unknown, coefficient)| (*unknown, Ratio::whole(coefficient.clone())))
+                .collect(),
+        }
+    }
+
+    fn plus(&self, other: &Frac) -> Frac {
+        let mut sum = self.clone();
+        sum.constant = sum.constant.plus(&other.constant);
+        for (unknown, coefficient) in &other.terms {
+            let total = match sum.terms.get(unknown) {
+                Some(earlier) => earlier.plus(coefficient),
+                None => coefficient.clone(),
+            };
+            if total.is_zero() {
+                sum.terms.remove(unknown);
+            } else {
+                sum.terms.insert(*unknown, total);
+            }
+        }
+        sum
+    }
+
+    fn times(&self, by: &Ratio) -> Frac {
+        if by.is_zero() {
+            return Frac::zero();
+        }
+        Frac {
+            constant: self.constant.times(by),
+            terms: self
+                .terms
+                .iter()
+                .map(|(unknown, coefficient)| (*unknown, coefficient.times(by)))
+                .collect(),
+        }
+    }
+
+    fn minus(&self, other: &Frac) -> Frac {
+        self.plus(&other.times(&Ratio::whole(BigInt::from(-1))))
+    }
+}
+
 // ---- problems -----------------------------------------------------------------
 
 /// Facts that hold only when a guard does.
@@ -391,16 +546,163 @@ struct Guarded {
     then: Vec<Lin>,
 }
 
-/// The hypotheses of a hole and the negation of its goal, over unknown
-/// natural numbers (`lang.md` 3.1).
+/// The hypotheses of a hole and the negation of its goal, over unknowns of
+/// two sorts (`lang.md` 3.1). An unknown of the integer sort stands for a
+/// natural number and carries `x >= 0`; one of the rational sort stands for a
+/// rational and carries nothing.
 #[derive(Clone, Debug, Default)]
 struct Problem {
     unknowns: u32,
-    /// Each means `t >= 0`.
+    /// The unknowns of the rational sort. Every other one is of the integer
+    /// sort.
+    rational: BTreeSet<u32>,
+    /// Each means `t >= 0`, or `t > 0` when `strict` names it.
     facts: Vec<Lin>,
+    /// The facts that are strict, each by its number.
+    strict: BTreeSet<u32>,
     /// Each means `t != 0`.
     differ: Vec<Lin>,
     guarded: Vec<Guarded>,
+}
+
+impl Problem {
+    /// A problem `lus_core` states, read as data: every term in normal form
+    /// over the unknowns the problem has, or `None`.
+    fn of(stated: &problem::Problem) -> Option<Problem> {
+        let unknowns = stated.unknowns;
+        let read = |terms: &[Linear]| -> Option<Vec<Lin>> {
+            terms.iter().map(|term| Lin::of(term, unknowns)).collect()
+        };
+        let mut guarded = Vec::new();
+        for statement in &stated.guarded {
+            guarded.push(Guarded {
+                guard: Lin::of(&statement.guard, unknowns)?,
+                then: read(&statement.then)?,
+            });
+        }
+        Some(Problem {
+            unknowns,
+            rational: stated.rational.iter().map(|unknown| unknown.0).collect(),
+            facts: read(&stated.facts)?,
+            strict: stated.strict.clone(),
+            differ: read(&stated.differ)?,
+            guarded,
+        })
+    }
+
+    fn names_rational(&self, term: &Lin) -> bool {
+        term.terms
+            .keys()
+            .any(|unknown| self.rational.contains(unknown))
+    }
+
+    fn names_integer(&self, term: &Lin) -> bool {
+        term.terms
+            .keys()
+            .any(|unknown| !self.rational.contains(unknown))
+    }
+
+    /// True when the problem is one a certificate may be run on
+    /// (`lang.md` 3.1). Every term names unknowns the problem has. A fact
+    /// and a difference name unknowns of one sort. A strict fact names no
+    /// unknown of the integer sort: over integers `a < b` is
+    /// `b - a - 1 >= 0`. A guarded fact names no unknown of the rational
+    /// sort. A sort given to an unknown the problem does not have, and a
+    /// strictness given to a fact it does not have, do not fit either.
+    fn fits(&self) -> bool {
+        let known = |term: &Lin| term.terms.keys().all(|unknown| *unknown < self.unknowns);
+        let one_sort = |term: &Lin| !(self.names_integer(term) && self.names_rational(term));
+        let integer = |term: &Lin| known(term) && !self.names_rational(term);
+        self.rational.iter().all(|unknown| *unknown < self.unknowns)
+            && self
+                .strict
+                .iter()
+                .all(|fact| (*fact as usize) < self.facts.len())
+            && self
+                .facts
+                .iter()
+                .chain(&self.differ)
+                .all(|term| known(term) && one_sort(term))
+            && self
+                .strict
+                .iter()
+                .filter_map(|fact| self.facts.get(*fact as usize))
+                .all(|term| !self.names_integer(term))
+            && self
+                .guarded
+                .iter()
+                .all(|statement| integer(&statement.guard) && statement.then.iter().all(integer))
+    }
+
+    /// The fact `reference` names, when it is in scope (`lang.md` 3.1). A
+    /// fact of the problem is of the rational sort when it is strict or
+    /// names an unknown of that sort, and of the integer sort otherwise.
+    /// Only an unknown of the integer sort has an `x >= 0`.
+    fn held(&self, derived: &[Held], reference: &FactRef) -> Option<Held> {
+        match reference {
+            FactRef::Problem(index) => {
+                let term = self.facts.get(*index as usize)?;
+                let strict = self.strict.contains(index);
+                if strict || self.names_rational(term) {
+                    Some(Held::Rational {
+                        term: Frac::of(term),
+                        strict,
+                    })
+                } else {
+                    Some(Held::Integer(term.clone()))
+                }
+            }
+            FactRef::NonNegative(unknown) => {
+                let integer = unknown.0 < self.unknowns && !self.rational.contains(&unknown.0);
+                integer.then(|| Held::Integer(Lin::unknown(unknown.0)))
+            }
+            FactRef::Derived(index) => derived.get(*index as usize).cloned(),
+        }
+    }
+
+    /// What a step over integers reads: a fact of the integer sort and no
+    /// other.
+    fn whole(&self, derived: &[Held], reference: &FactRef) -> Option<Lin> {
+        match self.held(derived, reference)? {
+            Held::Integer(term) => Some(term),
+            Held::Rational { .. } => None,
+        }
+    }
+
+    /// What a step over rationals reads, with its strictness: a fact of the
+    /// rational sort, and a fact of the problem that has no unknown. A
+    /// derived fact of the integer sort is not read, even with no unknown.
+    fn exact(&self, derived: &[Held], reference: &FactRef) -> Option<(Frac, bool)> {
+        match self.held(derived, reference)? {
+            Held::Rational { term, strict } => Some((term, strict)),
+            Held::Integer(term)
+                if matches!(reference, FactRef::Problem(_)) && term.terms.is_empty() =>
+            {
+                Some((Frac::of(&term), false))
+            }
+            Held::Integer(_) => None,
+        }
+    }
+}
+
+/// The sort of a fact in hand, with its term (`lang.md` 3.1).
+#[derive(Clone, Debug)]
+enum Held {
+    /// Of the integer sort: whole numbers, and never strict.
+    Integer(Lin),
+    /// Of the rational sort: it may be strict, and a derived one may have
+    /// fractions.
+    Rational { term: Frac, strict: bool },
+}
+
+impl Held {
+    /// The term and the strictness, whatever the sort: what an end reads.
+    fn read(self) -> (Frac, bool) {
+        match self {
+            Held::Integer(term) => (Frac::of(&term), false),
+            Held::Rational { term, strict } => (term, strict),
+        }
+    }
 }
 
 /// A proposition of the fragment, over values of type `Nat`.
@@ -735,48 +1037,61 @@ const MAX_CERTIFICATE_DEPTH: usize = eval::MAX_DEPTH as usize;
 
 /// What reading a certificate against a problem ends with.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Checked {
+pub enum Checked {
     /// Every branch ends at a fact that cannot hold.
     Refuted,
     /// A step is not sound, or a branch does not end where it says.
     Wrong,
     /// The certificate nests deeper than the kernel reads.
     TooDeep,
+    /// The problem is refused before any step: it has no proof and no
+    /// counterexample (`lang.md` 3.1).
+    Unfit,
+}
+
+/// Runs `certificate` on a problem `lus_core` states. The problem is read
+/// as data, and what it has to be before any step is checked here.
+pub fn check_certificate(stated: &problem::Problem, certificate: &Certificate) -> Checked {
+    match Problem::of(stated) {
+        Some(problem) => refutes(&problem, certificate),
+        None => Checked::Unfit,
+    }
 }
 
 /// Runs `certificate` on `problem`: every branch has to end at a fact that
-/// cannot hold (`lang.md` 3.1). Each step makes a fact from facts in hand:
-/// `Add` sums facts times natural numbers; `Divide` divides a fact by a
-/// common factor of its coefficients and rounds the constant down; `Split`
-/// cuts on `t <= at` or `t >= at + 1`; `Use` takes the facts of a guarded
-/// fact whose guard is in hand; `End` closes a branch at a constant below
-/// zero, or at a term a `differ` says is not zero and two facts pin to zero.
-/// The walk keeps its own stack.
+/// cannot hold (`lang.md` 3.1). Each step makes a fact from facts in hand,
+/// and reads only facts of its own sort.
+///
+/// Over integers: `Add` sums facts times natural numbers; `Divide` divides a
+/// fact by a common factor of its coefficients and rounds the constant down;
+/// `Split` cuts on `t <= at` or `t >= at + 1`; `Use` takes the facts of a
+/// guarded fact whose guard is in hand. Over rationals: `AddRational` sums
+/// facts times fractions that are not below zero, and the sum is strict when
+/// a fact with a multiplier above zero is; `SplitRational` cuts on `t <= at`
+/// or `t > at`. No step over rationals rounds.
+///
+/// `End` closes a branch at a constant below zero, at a strict fact whose
+/// constant is not above zero, or at a term a `differ` says is not zero and
+/// two facts pin to zero. The walk keeps its own stack.
 fn refutes(problem: &Problem, certificate: &Certificate) -> Checked {
-    let mut stack: Vec<(&Certificate, Vec<Lin>, usize)> = vec![(certificate, Vec::new(), 0)];
+    if !problem.fits() {
+        return Checked::Unfit;
+    }
+    let mut stack: Vec<(&Certificate, Vec<Held>, usize)> = vec![(certificate, Vec::new(), 0)];
     while let Some((step, mut derived, depth)) = stack.pop() {
         if depth > MAX_CERTIFICATE_DEPTH {
             return Checked::TooDeep;
         }
-        let fact = |derived: &[Lin], reference: &FactRef| -> Option<Lin> {
-            match reference {
-                FactRef::Problem(index) => problem.facts.get(*index as usize).cloned(),
-                FactRef::NonNegative(unknown) => {
-                    (unknown.0 < problem.unknowns).then(|| Lin::unknown(unknown.0))
-                }
-                FactRef::Derived(index) => derived.get(*index as usize).cloned(),
-            }
-        };
         match step {
             Certificate::Add { parts, then } => {
                 let mut sum = Lin::default();
                 for (reference, by) in parts {
-                    let Some(part) = fact(&derived, reference) else {
+                    let Some(part) = problem.whole(&derived, reference) else {
                         return Checked::Wrong;
                     };
                     sum = sum.plus(&part.times(&BigInt::from(by.clone())));
                 }
-                derived.push(sum);
+                derived.push(Held::Integer(sum));
                 stack.push((then, derived, depth + 1));
             }
             Certificate::Divide {
@@ -784,13 +1099,13 @@ fn refutes(problem: &Problem, certificate: &Certificate) -> Checked {
                 by,
                 then,
             } => {
-                let Some(part) = fact(&derived, reference) else {
+                let Some(part) = problem.whole(&derived, reference) else {
                     return Checked::Wrong;
                 };
                 let Some(divided) = divide(&part, by) else {
                     return Checked::Wrong;
                 };
-                derived.push(divided);
+                derived.push(Held::Integer(divided));
                 stack.push((then, derived, depth + 1));
             }
             Certificate::Split {
@@ -802,11 +1117,67 @@ fn refutes(problem: &Problem, certificate: &Certificate) -> Checked {
                 let Some(term) = Lin::of(term, problem.unknowns) else {
                     return Checked::Wrong;
                 };
+                if problem.names_rational(&term) {
+                    return Checked::Wrong;
+                }
                 let at = Lin::constant(at.clone());
                 let mut below = derived.clone();
-                below.push(at.minus(&term));
+                below.push(Held::Integer(at.minus(&term)));
                 let mut above = derived;
-                above.push(term.minus(&at).shifted(-1));
+                above.push(Held::Integer(term.minus(&at).shifted(-1)));
+                stack.push((high, above, depth + 1));
+                stack.push((low, below, depth + 1));
+            }
+            Certificate::AddRational { parts, then } => {
+                let mut sum = Frac::zero();
+                let mut strict = false;
+                for (reference, by) in parts {
+                    let Some(by) = Ratio::of(by) else {
+                        return Checked::Wrong;
+                    };
+                    if by.is_negative() {
+                        return Checked::Wrong;
+                    }
+                    let Some((part, part_strict)) = problem.exact(&derived, reference) else {
+                        return Checked::Wrong;
+                    };
+                    // A fact times zero adds nothing, and no strictness.
+                    if by.is_positive() {
+                        sum = sum.plus(&part.times(&by));
+                        strict |= part_strict;
+                    }
+                }
+                derived.push(Held::Rational { term: sum, strict });
+                stack.push((then, derived, depth + 1));
+            }
+            Certificate::SplitRational {
+                term,
+                at,
+                low,
+                high,
+            } => {
+                let Some(term) = Lin::of(term, problem.unknowns) else {
+                    return Checked::Wrong;
+                };
+                if problem.names_integer(&term) {
+                    return Checked::Wrong;
+                }
+                let Some(at) = Ratio::of(at) else {
+                    return Checked::Wrong;
+                };
+                let term = Frac::of(&term);
+                let at = Frac::constant(at);
+                // Nothing is added to `at`: above it is `t - at > 0`.
+                let mut below = derived.clone();
+                below.push(Held::Rational {
+                    term: at.minus(&term),
+                    strict: false,
+                });
+                let mut above = derived;
+                above.push(Held::Rational {
+                    term: term.minus(&at),
+                    strict: true,
+                });
                 stack.push((high, above, depth + 1));
                 stack.push((low, below, depth + 1));
             }
@@ -818,20 +1189,32 @@ fn refutes(problem: &Problem, certificate: &Certificate) -> Checked {
                 let Some(statement) = problem.guarded.get(*guarded as usize) else {
                     return Checked::Wrong;
                 };
-                let Some(in_hand) = fact(&derived, guard) else {
+                let Some(in_hand) = problem.whole(&derived, guard) else {
                     return Checked::Wrong;
                 };
                 if in_hand != statement.guard {
                     return Checked::Wrong;
                 }
-                derived.extend(statement.then.iter().cloned());
+                derived.extend(statement.then.iter().cloned().map(Held::Integer));
                 stack.push((then, derived, depth + 1));
             }
             Certificate::End(EndAt::Negative(reference)) => {
-                let Some(last) = fact(&derived, reference) else {
+                let Some(last) = problem.held(&derived, reference) else {
                     return Checked::Wrong;
                 };
-                if !last.terms.is_empty() || last.constant >= BigInt::ZERO {
+                let (last, _) = last.read();
+                if !last.terms.is_empty() || !last.constant.is_negative() {
+                    return Checked::Wrong;
+                }
+            }
+            // `0 < 0`: only a strict fact cannot hold at zero, and only a
+            // fact of the rational sort is strict.
+            Certificate::End(EndAt::NotPositive(reference)) => {
+                let Some(Held::Rational { term, strict }) = problem.held(&derived, reference)
+                else {
+                    return Checked::Wrong;
+                };
+                if !strict || !term.terms.is_empty() || term.constant.is_positive() {
                     return Checked::Wrong;
                 }
             }
@@ -839,20 +1222,17 @@ fn refutes(problem: &Problem, certificate: &Certificate) -> Checked {
                 let Some(term) = problem.differ.get(*differ as usize) else {
                     return Checked::Wrong;
                 };
-                let (Some(up), Some(down)) = (fact(&derived, up), fact(&derived, down)) else {
+                let (Some(up), Some(down)) =
+                    (problem.held(&derived, up), problem.held(&derived, down))
+                else {
                     return Checked::Wrong;
                 };
-                let negated = Lin::default().minus(term);
-                if up != *term || down != negated {
+                let term = Frac::of(term);
+                let negated = Frac::zero().minus(&term);
+                if up.read().0 != term || down.read().0 != negated {
                     return Checked::Wrong;
                 }
             }
-            // The steps over rationals (`lang.md` 3.1). No problem read here
-            // has a rational unknown, so a certificate with one of them
-            // proves nothing.
-            Certificate::AddRational { .. }
-            | Certificate::SplitRational { .. }
-            | Certificate::End(EndAt::NotPositive(_)) => return Checked::Wrong,
         }
     }
     Checked::Refuted
@@ -1016,11 +1396,11 @@ mod tests {
         let problem = Problem {
             unknowns: 1,
             facts: vec![lin(0, &[(0, 1)]), lin(-1, &[])],
-            differ: Vec::new(),
             guarded: vec![Guarded {
                 guard: lin(0, &[(0, 1)]),
                 then: vec![lin(-1, &[])],
             }],
+            ..Problem::default()
         };
         let right = Certificate::Use {
             guarded: 0,
@@ -1043,7 +1423,7 @@ mod tests {
             unknowns: 2,
             facts: vec![lin(0, &[(0, 1), (1, -1)]), lin(0, &[(0, -1), (1, 1)])],
             differ: vec![lin(0, &[(0, 1), (1, -1)])],
-            guarded: Vec::new(),
+            ..Problem::default()
         };
         let right = Certificate::End(EndAt::Differ {
             differ: 0,
@@ -1057,6 +1437,65 @@ mod tests {
             down: FactRef::Problem(0),
         });
         assert_eq!(refutes(&problem, &swapped), Checked::Wrong);
+    }
+
+    fn ratio(top: i64, bottom: i64) -> Option<Ratio> {
+        Ratio::new(BigInt::from(top), BigInt::from(bottom))
+    }
+
+    #[test]
+    fn a_fraction_is_kept_in_lowest_terms_with_the_sign_on_top() {
+        assert_eq!(ratio(2, 4), ratio(1, 2));
+        assert_eq!(ratio(1, -2), ratio(-1, 2));
+        assert_eq!(ratio(-3, -6), ratio(1, 2));
+        assert_eq!(ratio(0, -5), Some(Ratio::whole(BigInt::ZERO)));
+        assert_eq!(ratio(6, 3), Some(Ratio::whole(BigInt::from(2))));
+        assert_eq!(ratio(1, 0), None);
+    }
+
+    #[test]
+    fn fractions_add_and_multiply_exactly() {
+        let (Some(third), Some(sixth), Some(half)) = (ratio(1, 3), ratio(1, 6), ratio(1, 2)) else {
+            panic!("a fraction over a number above zero");
+        };
+        assert_eq!(third.plus(&sixth), half);
+        assert_eq!(Some(third.times(&half)), ratio(1, 6));
+        let minus_third = third.times(&Ratio::whole(BigInt::from(-1)));
+        assert!(minus_third.is_negative());
+        assert!(third.plus(&minus_third).is_zero());
+        assert!(!third.plus(&minus_third).is_positive());
+    }
+
+    #[test]
+    fn a_coefficient_that_comes_to_zero_leaves_the_term() {
+        let (Some(third), Some(minus_third)) = (ratio(1, 3), ratio(-1, 3)) else {
+            panic!("a fraction over a number above zero");
+        };
+        // 3p - q, a third of it, and q/3 - 1.
+        let first = Frac::of(&lin(0, &[(0, 3), (1, -1)])).times(&third);
+        assert_eq!(first.terms.get(&1), Some(&minus_third));
+        let second = Frac::of(&lin(-3, &[(1, 1)])).times(&third);
+        assert_eq!(first.plus(&second), Frac::of(&lin(-1, &[(0, 1)])));
+    }
+
+    #[test]
+    fn a_problem_of_the_integer_sort_alone_fits() {
+        let problem = Problem {
+            unknowns: 1,
+            facts: vec![lin(0, &[(0, 1)])],
+            ..Problem::default()
+        };
+        assert!(problem.fits());
+        let strict = Problem {
+            strict: BTreeSet::from([0]),
+            ..problem.clone()
+        };
+        assert!(!strict.fits());
+        let past = Problem {
+            facts: vec![lin(0, &[(1, 1)])],
+            ..problem
+        };
+        assert!(!past.fits());
     }
 
     #[test]
