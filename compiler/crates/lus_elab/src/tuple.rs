@@ -13,13 +13,13 @@ use lus_core::term::{Binder, Role, SortClass, Term};
 use lus_core::value::Value;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
-use lus_syntax::ast::{Arg, Binder as AstBinder, ExprId, Range};
+use lus_syntax::ast::{Arg, Binder as AstBinder, Expr, ExprId, Ident, Range};
 
 use crate::call::{Binders, match_tuple};
 use crate::ctx::{Ctx, Position};
 use crate::error::{Elab, ElabError};
 use crate::expr::check_against;
-use crate::function::elab_binder;
+use crate::function::{elab_binder, elab_binder_naming};
 use crate::roles::{self, Callee, Entry};
 
 /// `(fields)`: a telescope.
@@ -98,8 +98,30 @@ fn fields(
     let mut binders: Vec<Binder> = Vec::with_capacity(written.len());
     let mut entries = Vec::with_capacity(written.len());
     let mut hidden = Vec::new();
+    // In the tuple type of a result, `_` in a field's type is a field with
+    // no name in front of it, which the value finds by unification
+    // (`lang.md` 2.3).
+    let of_result = ctx.parameters().is_some();
     for field in written {
-        let made = elab_binder(ctx, field, Some(level))?;
+        let made = match of_result {
+            true => {
+                let mut made =
+                    elab_binder_naming(ctx, field, Some(level), &mut |_, nameless, ty| {
+                        hidden.push(binders.len());
+                        binders.push(nameless);
+                        entries.push(Entry {
+                            class: Class4::Zero,
+                            default_at: None,
+                            ty,
+                        });
+                    })?;
+                match made.pending.take() {
+                    Some(error) => return Err(error),
+                    None => made,
+                }
+            }
+            false => elab_binder(ctx, field, Some(level))?,
+        };
         let mark = made.mark();
         // A later field names this one bare, and a field hides an outer name
         // of the same text from here to the end of the tuple (`lang.md` 2.13).
@@ -138,7 +160,31 @@ pub fn check_tuple(
     expected: &Value,
 ) -> Elab<TermId> {
     let origin = ctx.origin_of_expr(expr);
-    let Value::TupleTy(closure, class) = ctx.force(expected)? else {
+    let forced = ctx.force(expected)?;
+    let mut written = ctx.args(elems);
+    // `(name)` is the tuple whose field `name` is the variable `name`, where
+    // a tuple with a field of that name is expected. Anywhere else it would
+    // be a grouping, and a block groups (`lang.md` 2.1 and 2.13).
+    let bare = one_bare_name(ctx, &written);
+    if let Some(name) = bare {
+        let field = match &forced {
+            Value::TupleTy(closure, _) => {
+                let wanted = ctx.name(name.sym);
+                ctx.cx()
+                    .store()
+                    .telescope(closure.telescope)
+                    .is_some_and(|fields| fields.iter().any(|field| field.name == wanted))
+            }
+            _ => false,
+        };
+        if !field {
+            return Err(grouping(ctx, expr, name));
+        }
+        if let Some(only) = written.first_mut() {
+            only.name = Some(name);
+        }
+    }
+    let Value::TupleTy(closure, class) = forced else {
         // A tuple takes its marks and its field types from the type its place
         // asks for, so anything else leaves it without one (`lang.md` 2.13).
         let loc = ctx.expr_loc(expr);
@@ -149,14 +195,44 @@ pub fn check_tuple(
             expected,
         ));
     };
-    let written = ctx.args(elems);
     let binders = Binders::of(&closure);
-    let matched = match_tuple(ctx, class, &binders, &written, origin)?;
+    let matched = match_tuple(ctx, class, &binders, &written, origin, bare.is_some())?;
     // Every core term has a type that can be read off it, so the tuple keeps
     // the type it was checked against, as it was written.
     let ty = ctx.quote(expected)?;
     let range = ctx.cx_mut().store_mut().add_terms(&matched.terms);
     Ok(ctx.add(Term::Tuple(ty, range), origin))
+}
+
+/// The name of a tuple value written `(name)`: one entry, bare, that is a
+/// name.
+pub fn one_bare_name(ctx: &Ctx, written: &[Arg]) -> Option<Ident> {
+    let [only] = written else {
+        return None;
+    };
+    if only.name.is_some() {
+        return None;
+    }
+    match ctx.expr(only.value) {
+        Expr::Name(name) => Some(name),
+        _ => None,
+    }
+}
+
+/// LUS0001: `(name)` where no tuple with a field of that name is expected.
+/// Parentheses never group (`lang.md` 2.1).
+pub fn grouping(ctx: &Ctx, expr: ExprId, name: Ident) -> ElabError {
+    let text = ctx.text(name.sym);
+    ElabError::of(
+        Diagnostic::new(
+            codes::SYNTAX_ERROR,
+            ctx.expr_loc(expr),
+            format!(
+                "a list of one entry is not a value: write `{{ {text} }}`; `({text})` is a tuple only where one with a field `{text}` is expected"
+            ),
+        )
+        .with_data("found", Data::str(format!("({text})"))),
+    )
 }
 
 /// `(name: T, ...)` against the type its place asks for. A list of binders is

@@ -2908,9 +2908,29 @@ pub(crate) fn match_fields(
             crate::roles::Callee::of_class(class) == crate::roles::Callee::Runtime
         }
         // A tuple type gave its fields their roles by its own class.
-        Shown::Tuple => binders.iter().any(|binder| binder.role == Role::Named),
+        Shown::Tuple => binders
+            .iter()
+            .any(|binder| matches!(binder.role, Role::Named | Role::Found)),
     };
     let mut slots: Vec<Option<PatId>> = vec![None; binders.len()];
+    // A tuple pattern of one bare name binds the field of that name, of any
+    // role, on a tuple of any class, and leaves the others out
+    // (`lang.md` 2.13).
+    if alone
+        && let [only] = written
+        && only.name.is_none()
+        && let Pat::Name(name) = ctx.pat(only.pat)
+        && matches!(shown, Shown::Tuple)
+    {
+        let text = ctx.name(name.sym);
+        let Some(at) = binders.iter().position(|binder| binder.name == text) else {
+            return Err(no_field_of_that_name(ctx, name, binders));
+        };
+        if let Some(slot) = slots.get_mut(at) {
+            *slot = Some(only.pat);
+        }
+        return Ok(slots);
+    }
     // Of an erased value a field with a default is positional too: written in
     // its place, by name, or left out (`lang.md` 2.3).
     let mut positional = binders
@@ -3007,6 +3027,32 @@ pub(crate) fn match_fields(
         return Err(wrong_count(ctx, pat, binders, plain, shown));
     }
     Ok(slots)
+}
+
+/// LUS2011: the one bare name of a tuple pattern names no field of the
+/// tuple, with its fields, the closest first (`lang.md` 2.13).
+fn no_field_of_that_name(ctx: &mut Ctx, name: Ident, binders: &[Binder]) -> ElabError {
+    let text = ctx.text(name.sym).to_string();
+    let fields: Vec<String> = binders
+        .iter()
+        .filter(|binder| binder.twin_of.is_none())
+        .map(|binder| ctx.text_of(binder.name))
+        .filter(|field| field != "_")
+        .collect();
+    let ordered = crate::path::nearest_first(&text, &fields);
+    let loc = ctx.loc_of_span(name.span);
+    let message = match ordered.first() {
+        Some(closest) => format!("this tuple has no field `{text}`: the closest is `{closest}`"),
+        None => format!("this tuple has no field `{text}`"),
+    };
+    ElabError::of(
+        Diagnostic::new(codes::NO_SUCH_FIELD, loc, message)
+            .with_data("name", Data::str(text))
+            .with_data(
+                "fields",
+                Data::List(ordered.into_iter().map(Data::Str).collect()),
+            ),
+    )
 }
 
 /// LUS2020: a bare name on a runtime value that names no field. It is the pun

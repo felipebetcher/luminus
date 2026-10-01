@@ -1,0 +1,7 @@
+error[LUS2011]: a value has no such field: this tuple has no field `gto`: the closest is `got`
+ --> main.lus:3:37
+  |
+3 | first = function (x: u64) -> u64 { (gto) = pair(x); x };
+  |                                     ^^^
+  = name: gto
+  = fields: got, same

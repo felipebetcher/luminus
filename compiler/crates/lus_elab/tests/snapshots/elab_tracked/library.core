@@ -1,0 +1,28 @@
+extern Token : tracked Type
+extern Fact : 0 Type
+extern Part : 0 Type
+extern Access : function (at: u64, part: Part) -> tracked Type
+roles Access(at positional, part positional)
+extern make : tracked function () -> (token: Token)
+roles make()
+extern take : tracked function (token: Token) -> Unit
+roles take(token found)
+extern freeze : tracked function (token: Token) -> Fact
+roles freeze(token found)
+extern spend : function (token: Token, x: u64) -> u64
+roles spend(token found, x named)
+pass : tracked function (token: Token) -> (token'1: Token)
+roles pass(token found)
+pass = function (token: Token) { (token); }
+Box : Type
+Box = Box
+List : function (T: Type) -> Type
+roles List(T positional)
+List = function (T: Type) { List(T); }
+Two : Type
+Two = Two
+roles Box.Box(token found, seal named)
+roles List.Nil()
+roles List.Cons(head positional, tail positional)
+roles Two.Left()
+roles Two.Right()

@@ -9,7 +9,7 @@ pub set = function (v: Mut u64) -> Eq(v.deref, .Init(3)) {
 pub swap_in = function (T: * Type, x: Mut T, v: T) -> (old: T) {
     old = x.deref;
     mut x.deref = v;
-    (old = old)
+    (old)
 };
 
 pub Box = type (n: Nat) { pub Box(v: u64) };

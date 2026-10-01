@@ -20,8 +20,8 @@ use std::collections::BTreeMap;
 
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, apply_spine, close_body, eval_at, force_at, open_telescope};
-use lus_core::ids::{FixId, Ix, Lvl, MatchId, MetaId, Origin, PlaceId, TelescopeId, TermId};
-use lus_core::term::{Binder, BranchData, FixData, LendKind, MatchData, Place, Term};
+use lus_core::ids::{FixId, Ix, LetId, Lvl, MatchId, MetaId, Origin, PlaceId, TelescopeId, TermId};
+use lus_core::term::{Binder, BranchData, FixData, LendKind, LetData, MatchData, Place, Term};
 use lus_core::value::{Closure, Elim, Env, Head, MemoryHead, PlaceValue, Spine, UnfoldHead, Value};
 
 /// Why a renaming could not go on. Neither is an error yet.
@@ -175,8 +175,10 @@ impl Rename {
                 let base = self.fix(cx, depth, id, &env, next)?;
                 self.spine(cx, depth, base, spine, next)
             }
-            Value::Rigid(Head::Bound(..), _) => {
-                unreachable!("the elaborator writes no `tracked`")
+            Value::Rigid(Head::Bound(id, env), spine) => {
+                let (id, env) = (*id, env.clone());
+                let base = self.bound(cx, depth, id, &env, next)?;
+                self.spine(cx, depth, base, spine, next)
             }
             Value::Flex(meta, spine) => {
                 // A solved meta stands for its solution, as it does everywhere
@@ -473,6 +475,37 @@ impl Rename {
 
     /// A local function, built again over a fresh variable for each of its
     /// binders and one for itself.
+    /// What a binding with no definition names (rule 6 of `lang.md` 1.3),
+    /// written again as that binding around its own name, as quoting writes
+    /// it: the type and the value are read where the binding was made.
+    fn bound(
+        &self,
+        cx: &mut Cx,
+        depth: Lvl,
+        id: LetId,
+        made_in: &Env,
+        rec: u32,
+    ) -> Result<TermId, RenameError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep.into());
+        }
+        let next = rec.saturating_add(1);
+        let data = cx.store().let_data(id).ok_or(CoreError::BadId)?;
+        let ty = eval_at(cx, made_in, data.ty, rec)?;
+        let ty = self.value(cx, depth, &ty, next)?;
+        let value = eval_at(cx, made_in, data.value, rec)?;
+        let value = self.value(cx, depth, &value, next)?;
+        let body = add(cx, Term::Var(Ix(0)));
+        let made = cx.store_mut().add_let(LetData {
+            ty,
+            value,
+            body,
+            twin_of: None,
+            ..data
+        });
+        Ok(add(cx, Term::Let(made)))
+    }
+
     fn fix(
         &self,
         cx: &mut Cx,

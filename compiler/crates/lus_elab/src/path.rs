@@ -442,7 +442,7 @@ fn no_such_field_named(
 
 /// Every field of the type, with the ones nearest to the name that was written
 /// in front and the rest in declaration order.
-fn nearest_first(written: &str, fields: &[String]) -> Vec<String> {
+pub(crate) fn nearest_first(written: &str, fields: &[String]) -> Vec<String> {
     let borrowed: Vec<&str> = fields.iter().map(String::as_str).collect();
     let mut ordered = closest(written, &borrowed);
     for field in fields {

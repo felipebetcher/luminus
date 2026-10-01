@@ -1,0 +1,6 @@
+unbox : tracked function (box: Box) -> (token: Token)
+roles unbox(box found)
+unbox = function (box: Box) { match box as _ return (token: Token) { Box(inside, box.seal) with (_: 0 Eq(Box, box, Box(inside, box.seal))) => (inside), }; }
+rebox : tracked function (token: Token, seal: u64) -> (box: Box)
+roles rebox(token found, seal named)
+rebox = function (token: Token, seal: u64) { (Box(token, seal)); }

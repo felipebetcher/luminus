@@ -1,0 +1,7 @@
+error[LUS4003]: a runtime match on an erased value
+ --> main.lus:3:5
+  |
+3 |     match which { .Left { (token) } .Right { (token) } }
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = value: which
+  = type: Two

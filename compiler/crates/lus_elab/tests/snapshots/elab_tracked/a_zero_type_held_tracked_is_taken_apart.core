@@ -1,0 +1,3 @@
+drain : tracked function (tokens: tracked List(Token)) -> Unit
+roles drain(tokens found)
+drain = function (tokens: tracked List(Token)) { match tokens as _ return Unit { Nil with (_: 0 Eq(List(Token), tokens, Nil(Token))) => Unit, Cons(head, tail) with (_: 0 Eq(List(Token), tokens, Cons(Token, head, tail))) => { _'1: Unit = take(head); { _'2: Unit = drain(tail); Unit; }; }, }; }

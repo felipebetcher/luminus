@@ -1,0 +1,8 @@
+error[LUS4001]: usage of `name` does not match its type: `token` is used 0 times, and its binder says `tracked`
+ --> main.lus:2:28
+  |
+2 | dropped = function (token: Token, x: u64) -> u64 { x };
+  |                            ^^^^^
+  = path: token
+  = mark: tracked
+  = count: 0 times

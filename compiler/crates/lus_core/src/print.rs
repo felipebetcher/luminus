@@ -849,6 +849,9 @@ impl<'a> Printer<'a> {
                 Role::Positional => Shown::ByValue,
                 Role::Implicit if revealed => Shown::After(slot.name),
                 Role::Implicit => Shown::Hidden,
+                // A token is shown by its name: which one a call uses is
+                // what a reader of the call looks for.
+                Role::Found => Shown::After(slot.name),
                 Role::Defaulted => {
                     let earlier = texts.get(..position).unwrap_or(&[]);
                     if !revealed && self.is_default(slot, earlier, text) {
@@ -1274,7 +1277,7 @@ impl<'a> Printer<'a> {
                 Role::Positional => in_place.push(text),
                 Role::Named | Role::Defaulted if text == declared => in_place.push(text),
                 Role::Named | Role::Defaulted => in_place.push(format!("{declared} = {text}")),
-                Role::Implicit => after.push(format!("{declared} = {text}")),
+                Role::Implicit | Role::Found => after.push(format!("{declared} = {text}")),
             }
         }
         in_place.extend(after);

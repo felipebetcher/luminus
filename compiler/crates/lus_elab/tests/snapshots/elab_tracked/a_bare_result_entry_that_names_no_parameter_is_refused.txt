@@ -1,0 +1,6 @@
+error[LUS2036]: a tuple value where a type is expected: `other` is no parameter of this function: a bare entry of a result gives a parameter back, and any other field is `other: T`
+ --> main.lus:2:36
+  |
+2 | back = function (token: Token) -> (other) { (other = token) };
+  |                                    ^^^^^
+  = name: other

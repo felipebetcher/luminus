@@ -6,10 +6,11 @@
 //! it keeps the map from an `Origin` back to the place in the source that an
 //! error points at.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use lus_core::check::typing::Locals;
+use lus_core::class::{Class4, Locals as ClassLocals};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, SavedDefs, close_body, eval, force};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TypeConId};
@@ -60,6 +61,29 @@ pub enum Position {
     /// Inside a type, inside the argument of an erased binder, or inside the
     /// measure of a fuel.
     Erased,
+}
+
+/// Why a term stands in an erased position, as an error about a call that
+/// stands in code only says it (rule 6 of `lang.md` 1.3).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ErasedAs {
+    /// Inside a type.
+    Type,
+    /// The value of a binding written `0`.
+    Binding,
+    /// An argument for a binder held at `0`.
+    Argument,
+}
+
+impl ErasedAs {
+    /// Where the term stands, as a message writes it.
+    pub fn text(self) -> &'static str {
+        match self {
+            ErasedAs::Type => "a type",
+            ErasedAs::Binding => "a binding written `0`",
+            ErasedAs::Argument => "an argument for a binder held at `0`",
+        }
+    }
 }
 
 impl Position {
@@ -261,6 +285,10 @@ pub struct Local {
     /// cell, so an unknown made after it takes it as an argument
     /// (`lang.md` 4.6).
     pub lent: bool,
+    /// True for a variable of the program: a binder held at `1` or `*` and
+    /// no key (`lang.md` 2.15). Evaluation is told of each, since a function
+    /// value stuck on one is not closed (rule 6 of `lang.md` 1.3).
+    pub in_program: bool,
     /// The environment as it was before this local. Leaving a scope puts it
     /// back, which costs one pointer copy.
     env_before: Env,
@@ -280,6 +308,7 @@ pub struct Scope {
     depth: Lvl,
     defs: SavedDefs,
     position: Position,
+    erased_as: ErasedAs,
 }
 
 /// A `const e` of the definition being elaborated (`lang.md` 2.15). The
@@ -611,6 +640,15 @@ pub struct Ctx<'s> {
     key_sites: Vec<KeySite>,
     /// How many `const` the expression being elaborated stands inside.
     inside_const: u32,
+    /// Why the position is erased, where it is.
+    erased_as: ErasedAs,
+    /// Whether the body being elaborated is the body of a function that
+    /// runs: a tracked function and an erased one hold no binder in the
+    /// program (`lang.md` 1.2).
+    body_runs: bool,
+    /// Where the parameters of the signature whose result is being read
+    /// stand among the locals (`lang.md` 2.5).
+    parameters: Option<(usize, usize)>,
     /// The binders calls left out, by the metavariable that stands for each.
     left_out: BTreeMap<MetaId, LeftOut>,
     operators: BTreeMap<ExprId, Lvl>,
@@ -623,6 +661,11 @@ pub struct Ctx<'s> {
     /// Blocks deeper in a statement whose type a caller waits to hear: the
     /// type each was last checked against.
     wanted: BTreeMap<ExprId, Option<Value>>,
+    /// The calls of the statement being elaborated that stand in code: the
+    /// value a binding or a statement binds itself, and each call bound in
+    /// front of the statement (`lang.md` 2.7). A call that is no term stands
+    /// nowhere else (rule 6 of `lang.md` 1.3).
+    in_code: BTreeSet<ExprId>,
     /// The blocks being elaborated whose changes leave them in a tuple
     /// beside their value, innermost last.
     tuple_frames: Vec<crate::block::TupleFrame>,
@@ -692,11 +735,15 @@ impl<'s> Ctx<'s> {
             const_sites: Vec::new(),
             key_sites: Vec::new(),
             inside_const: 0,
+            erased_as: ErasedAs::Type,
+            body_runs: true,
+            parameters: None,
             left_out: BTreeMap::new(),
             operators: BTreeMap::new(),
             block_values: BTreeMap::new(),
             bound_parts: BTreeMap::new(),
             wanted: BTreeMap::new(),
+            in_code: BTreeSet::new(),
             tuple_frames: Vec::new(),
             exit_frames: Vec::new(),
             writers: crate::writers::State::default(),
@@ -1070,6 +1117,7 @@ impl<'s> Ctx<'s> {
         mark: Option<Mark>,
     ) -> Lvl {
         let level = self.depth;
+        let in_program = self.holds_in_program(&ty, mark);
         self.push(Local {
             sym,
             name,
@@ -1082,9 +1130,65 @@ impl<'s> Ctx<'s> {
             twin_of: None,
             stated: None,
             lent: false,
+            in_program,
             env_before: self.env.clone(),
         });
         level
+    }
+
+    /// Whether a binder that comes into scope here is a variable of the
+    /// program: it stands where the program runs, in a function that runs,
+    /// and it is held at `1` or `*` (`lang.md` 1.1 and 2.15). An erased
+    /// position and an erased function hold every binder at `0`, and a
+    /// tracked function holds none in the program (`lang.md` 1.2). A type
+    /// whose class is not known yet counts as `1`.
+    fn holds_in_program(&self, ty: &Value, mark: Option<Mark>) -> bool {
+        if self.position == Position::Erased || !self.body_runs {
+            return false;
+        }
+        if matches!(mark, Some(Mark::Erased | Mark::Tracked)) {
+            return false;
+        }
+        let types: Vec<Value> = self
+            .locals
+            .iter()
+            .filter(|local| local.kind.binds())
+            .map(|local| local.ty.clone())
+            .collect();
+        let class = lus_core::class::class_of(&self.cx, ClassLocals::Types(&types), ty);
+        !matches!(class, Ok(Class4::Zero | Class4::Tracked))
+    }
+
+    /// Says whether the body being elaborated is the body of a function
+    /// that runs, and gives what was said before, which the caller puts
+    /// back.
+    pub fn set_body_runs(&mut self, runs: bool) -> bool {
+        std::mem::replace(&mut self.body_runs, runs)
+    }
+
+    /// Says where the parameters of the signature whose result is being read
+    /// stand among the locals, from the first to past the last, and gives
+    /// what was said before, which the caller puts back. A bare entry of the
+    /// tuple type of a result names one of them (`lang.md` 2.5).
+    pub fn set_parameters(&mut self, range: Option<(usize, usize)>) -> Option<(usize, usize)> {
+        std::mem::replace(&mut self.parameters, range)
+    }
+
+    /// Where the parameters of the signature whose result is being read
+    /// stand among the locals, when a result is being read.
+    pub fn parameters(&self) -> Option<(usize, usize)> {
+        self.parameters
+    }
+
+    /// Tells evaluation again which variables in scope are variables of the
+    /// program, after the scope changed as a whole.
+    fn tell_program(&mut self) {
+        self.cx.leave_program(Lvl(0));
+        for local in &self.locals {
+            if local.in_program {
+                self.cx.hold_in_program(local.level);
+            }
+        }
     }
 
     /// Brings a transparent binding into scope and gives its level. The
@@ -1109,6 +1213,7 @@ impl<'s> Ctx<'s> {
             twin_of: None,
             stated: None,
             lent: false,
+            in_program: false,
             env_before: self.env.clone(),
         });
         level
@@ -1135,6 +1240,7 @@ impl<'s> Ctx<'s> {
             twin_of: None,
             stated: None,
             lent: false,
+            in_program: false,
             env_before: self.env.clone(),
         });
         level
@@ -1163,6 +1269,7 @@ impl<'s> Ctx<'s> {
             twin_of: None,
             stated: None,
             lent: false,
+            in_program: false,
             env_before: self.env.clone(),
         });
         level
@@ -1184,6 +1291,7 @@ impl<'s> Ctx<'s> {
             twin_of: None,
             stated: None,
             lent: false,
+            in_program: false,
             env_before: self.env.clone(),
         });
     }
@@ -1434,6 +1542,7 @@ impl<'s> Ctx<'s> {
         }
         self.locals.truncate(len);
         self.names = None;
+        self.cx.leave_program(self.depth);
     }
 
     /// The scope as it stands here.
@@ -1445,6 +1554,7 @@ impl<'s> Ctx<'s> {
             depth: self.depth,
             defs: self.cx.save_defs(),
             position: self.position,
+            erased_as: self.erased_as,
         }
     }
 
@@ -1457,8 +1567,10 @@ impl<'s> Ctx<'s> {
         self.env = scope.env;
         self.depth = scope.depth;
         self.position = scope.position;
+        self.erased_as = scope.erased_as;
         self.cx.swap_defs(scope.defs);
         self.names = None;
+        self.tell_program();
         was
     }
 
@@ -1469,6 +1581,7 @@ impl<'s> Ctx<'s> {
         self.env = Env::empty();
         self.depth = Lvl(0);
         self.names = None;
+        self.cx.leave_program(Lvl(0));
     }
 
     // ---- what a rebind opens -----------------------------------------------
@@ -1562,6 +1675,22 @@ impl<'s> Ctx<'s> {
     /// The local a part of a statement bound in front of it is.
     pub fn bound_part(&self, expr: ExprId) -> Option<(Lvl, Value)> {
         self.bound_parts.get(&expr).cloned()
+    }
+
+    /// Says that a call stands in code: a binding holds what it gives.
+    pub fn stand_in_code(&mut self, call: ExprId) {
+        self.in_code.insert(call);
+    }
+
+    /// Takes back what [`Ctx::stand_in_code`] said, once the statement the
+    /// call stands in is elaborated.
+    pub fn leave_code(&mut self, call: ExprId) {
+        self.in_code.remove(&call);
+    }
+
+    /// Whether a call stands in code, where a binding holds what it gives.
+    pub fn stands_in_code(&self, call: ExprId) -> bool {
+        self.in_code.contains(&call)
     }
 
     /// Asks to hear the types these expressions are checked against, and
@@ -1685,6 +1814,9 @@ impl<'s> Ctx<'s> {
             };
             self.env = self.env.push(value);
             self.depth = Lvl(self.depth.0.saturating_add(1));
+            if local.in_program {
+                self.cx.hold_in_program(local.level);
+            }
         }
         self.locals.push(local);
         self.names = None;
@@ -1700,7 +1832,27 @@ impl<'s> Ctx<'s> {
     /// Goes into another position and gives back the one that was, which the
     /// caller puts back.
     pub fn set_position(&mut self, position: Position) -> Position {
+        // What makes a position erased with nothing said is a type.
+        if position == Position::Erased && self.position == Position::Runtime {
+            self.erased_as = ErasedAs::Type;
+        }
         std::mem::replace(&mut self.position, position)
+    }
+
+    /// Goes into an erased position that is no type, a binding written `0`
+    /// or an argument for a binder held at `0`, and gives back the position
+    /// that was, which the caller puts back. Inside an erased position the
+    /// reason it is erased stays the outer one.
+    pub fn set_erased(&mut self, why: ErasedAs) -> Position {
+        if self.position == Position::Runtime {
+            self.erased_as = why;
+        }
+        std::mem::replace(&mut self.position, Position::Erased)
+    }
+
+    /// Why the position is erased, where it is.
+    pub fn erased_as(&self) -> ErasedAs {
+        self.erased_as
     }
 
     // ---- metavariables -----------------------------------------------------
@@ -2208,6 +2360,9 @@ impl<'s> Ctx<'s> {
             .find(|local| local.level == level)
         {
             local.key = true;
+            // A key is closed, though it is a variable (`lang.md` 2.15).
+            local.in_program = false;
+            self.tell_program();
         }
     }
 
@@ -2566,7 +2721,9 @@ impl<'s> Ctx<'s> {
             depth,
             defs,
             position,
+            erased_as,
         } = scope;
+        self.erased_as = erased_as;
         self.locals = locals;
         self.opened = opened;
         self.env = env;
@@ -2574,6 +2731,7 @@ impl<'s> Ctx<'s> {
         self.position = position;
         self.cx.swap_defs(defs);
         self.names = None;
+        self.tell_program();
         // Origin `n` is the site at `n - 1`, so the ones kept are those up to
         // the number of sites there were.
         self.origins.truncate(origins);
@@ -2657,6 +2815,9 @@ impl<'s> Ctx<'s> {
     pub fn begin_definition(&mut self, definition: Definition) {
         self.clear_locals();
         self.position = Position::Runtime;
+        self.body_runs = true;
+        self.parameters = None;
+        self.in_code.clear();
         // The unknowns of a definition are one range of ids, and a reader
         // counts them from its first: an edit somewhere else in the run then
         // leaves the numbers this one shows where they were.
@@ -2700,6 +2861,14 @@ impl<'s> Ctx<'s> {
     /// Declares a global and links it to the item that writes it.
     pub fn declare_global(&mut self, item: Option<ItemRef>, decl: GlobalDecl) -> GlobalId {
         let global = self.cx.signature_mut().add_global(decl);
+        // A function that takes or gives a token is an action by its type
+        // alone (rule 6 of `lang.md` 1.3), and a call of it is no term from
+        // here on: in its own body, and in whatever is elaborated after it.
+        // A type that is not read yet says nothing; the definition is asked
+        // again once it is whole.
+        if lus_core::check::action::action_by_type(&self.cx, decl.ty).unwrap_or(false) {
+            let _ = self.cx.signature_mut().set_action(global);
+        }
         if let Some(item) = item {
             if let Some(was) = self.globals.insert(item, global) {
                 self.replaced.push(Replaced::Global(item, was));

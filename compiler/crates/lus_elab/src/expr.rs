@@ -481,8 +481,8 @@ fn sort_of_class(ctx: &mut Ctx, expr: ExprId, class: SortClass) -> Elab<(TermId,
 fn sort_class(mark: AstMark) -> SortClass {
     match mark {
         AstMark::Zero => SortClass::Zero,
-        // `marked` refuses `tracked` before it asks for a class.
-        AstMark::One | AstMark::Tracked => SortClass::One,
+        AstMark::One => SortClass::One,
+        AstMark::Tracked => SortClass::Tracked,
         AstMark::Many => SortClass::Many,
     }
 }
@@ -497,10 +497,6 @@ pub const TUPLE_CLASS: &str =
 /// tuple type, or LUS2018 (`lang.md` 4.6).
 fn marked(ctx: &mut Ctx, expr: ExprId, mark: AstMark, inner: ExprId) -> Elab<(TermId, Value)> {
     match (mark, ctx.expr(inner)) {
-        (AstMark::Tracked, _) => Err(ElabError::not_built_yet(
-            ctx.expr_loc(expr),
-            "the mark `tracked`",
-        )),
         (_, Expr::Type) => sort_of_class(ctx, expr, sort_class(mark)),
         (_, Expr::TypeDef(id)) => {
             inductive::infer_type_def_of_class(ctx, expr, id, Some(class_of_mark(mark)))
@@ -508,10 +504,13 @@ fn marked(ctx: &mut Ctx, expr: ExprId, mark: AstMark, inner: ExprId) -> Elab<(Te
         (AstMark::Zero, Expr::Function(id)) => {
             function::infer_function_of_class(ctx, expr, id, SelfAs::Local, PiClass::Zero)
         }
+        (AstMark::Tracked, Expr::Function(id)) => {
+            function::infer_function_of_class(ctx, expr, id, SelfAs::Local, PiClass::Tracked)
+        }
         (_, Expr::Function(_)) => Err(function::plain_prefix_error(
             ctx,
             expr,
-            "a function type is `*` already, and no function is used once: write `function` or `0 function`",
+            "a function type is `*` already, and no function is used once: write `function`, `0 function` or `tracked function`",
         )),
         (AstMark::Zero, Expr::TupleType(binders)) => {
             tuple::infer_tuple_type_of_class(ctx, expr, binders, Some(Class::Zero))
@@ -529,8 +528,8 @@ fn marked(ctx: &mut Ctx, expr: ExprId, mark: AstMark, inner: ExprId) -> Elab<(Te
 fn class_of_mark(mark: AstMark) -> Class {
     match mark {
         AstMark::Zero => Class::Zero,
-        // `marked` refuses `tracked` before it asks for a class.
-        AstMark::One | AstMark::Tracked => Class::One,
+        AstMark::One => Class::One,
+        AstMark::Tracked => Class::Tracked,
         AstMark::Many => Class::Many,
     }
 }
@@ -605,18 +604,21 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
             ctx.expr_loc(expr),
             "the step `.ref`",
         )),
-        Expr::Given => Err(ElabError::not_built_yet(
-            ctx.expr_loc(expr),
-            "a bare name in the tuple type of a result",
-        )),
+        // The type of a bare entry of a result is read with its binder.
+        Expr::Given => Err(function::bare_entry_out_of_place(ctx, expr)),
         Expr::Lambda { .. } => Err(ElabError::cannot_infer(
             ctx.expr_loc(expr),
             "a lambda takes its type from where it is used",
         )),
-        Expr::Tuple(_) => Err(ElabError::cannot_infer(
-            ctx.expr_loc(expr),
-            "a tuple takes its type from where it is used",
-        )),
+        // `(name)` with no tuple type around it would be a grouping, and a
+        // block groups (`lang.md` 2.1).
+        Expr::Tuple(elems) => match tuple::one_bare_name(ctx, &ctx.args(elems)) {
+            Some(name) => Err(tuple::grouping(ctx, expr, name)),
+            None => Err(ElabError::cannot_infer(
+                ctx.expr_loc(expr),
+                "a tuple takes its type from where it is used",
+            )),
+        },
         // Operators and loops are handled by their dedicated modules.
         Expr::Binary { .. } => operator::binary(ctx, expr, None),
         Expr::Str(_) => operator::string(ctx, expr, None),

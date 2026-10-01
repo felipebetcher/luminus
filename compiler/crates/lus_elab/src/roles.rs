@@ -3,12 +3,13 @@
 //! The role is decided once, where a telescope is written, from the class of
 //! the callee's type read at the declaration. A runtime callee names its
 //! binders of class `1` or `*` and leaves out its binders of class `0`, its
-//! ghosts and its keys. An erased callee takes its binders by position,
+//! ghosts and its keys; a binder declared `tracked` is found among the
+//! tokens in scope, or written by name. An erased callee takes its binders by position,
 //! except the ones that occur findably in a later binder's type or in the
 //! result, which it leaves out. A binder with a default is left out or
 //! written by name.
 
-use lus_core::class::{Class4, Locals, class_of};
+use lus_core::class::{Class4, Locals, class_held_tracked, class_of};
 use lus_core::ids::{Class, Ix, PlaceId, TelescopeId, TermId, TypeConId};
 use lus_core::nat::BigUint;
 use lus_core::signature::GlobalDecl;
@@ -24,10 +25,12 @@ use crate::error::{Elab, ElabError};
 /// How deep the walks over terms go. The parser stops at a nesting of 256.
 const MAX_WALK: u32 = 512;
 
-/// Whether what a list of entries is applied to runs (`lang.md` 2.3).
+/// Whether what a list of entries is applied to is counted (`lang.md` 2.3).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Callee {
-    /// A callee of class `1` or `*`: its runtime binders are named.
+    /// A counted callee: a function that runs or is tracked, a constructor
+    /// or a tuple of a type that is not of class `0`, a `loop`. Its binders
+    /// declared `1` or `*` are named, and its tokens found.
     Runtime,
     /// A callee of class `0`: its binders are positional.
     Erased,
@@ -35,13 +38,22 @@ pub enum Callee {
 
 impl Callee {
     /// The callee a type of this class makes. A class that is not known
-    /// counts as `1`, which runs.
+    /// counts as `1`, which runs, and a type of tokens is not of class `0`.
     pub fn of_class(class: Class4) -> Callee {
         match class {
             Class4::Zero => Callee::Erased,
-            Class4::One | Class4::Many | Class4::Unknown => Callee::Runtime,
-            Class4::Tracked => unreachable!("the elaborator writes no `tracked`"),
+            Class4::One | Class4::Many | Class4::Unknown | Class4::Tracked => Callee::Runtime,
         }
+    }
+
+    /// The callee a function of this type is: a tracked function is a
+    /// counted callee though its type is of class `0`, and any other is what
+    /// the class of its type says (`lang.md` 2.3 and 2.5).
+    pub fn of_function(ctx: &Ctx, ty: &Value) -> Elab<Callee> {
+        if let Value::Pi(_, PiClass::Tracked) = ty {
+            return Ok(Callee::Runtime);
+        }
+        Ok(Callee::of_class(class_here(ctx, ty)?))
     }
 }
 
@@ -66,14 +78,32 @@ pub fn class_here(ctx: &Ctx, ty: &Value) -> Elab<Class4> {
     Ok(class_of(ctx.cx(), Locals::Types(&types), ty)?)
 }
 
-/// The class a binder counts at: a written `0` is `0`, a written `1` is `1`,
-/// and otherwise the class of its type.
+/// Whether a type of class `0` holds something used once when a binder
+/// holds it `tracked`: a `0 type` whose fields may be used once
+/// (`lang.md` 1.2 and 2.4).
+pub fn held_once(ctx: &Ctx, ty: &Value) -> Elab<bool> {
+    let types: Vec<Value> = ctx
+        .locals()
+        .iter()
+        .filter(|local| local.kind.binds())
+        .map(|local| local.ty.clone())
+        .collect();
+    let held = class_held_tracked(ctx.cx(), Locals::Types(&types), ty)?;
+    Ok(matches!(
+        held,
+        Class4::One | Class4::Tracked | Class4::Unknown
+    ))
+}
+
+/// The class a binder is declared of: a written `0` is `0`, a written `1`
+/// is `1`, a written `tracked` is `tracked`, and otherwise the class of its
+/// type (`lang.md` 1.2).
 pub fn effective(written: Written, class: Class4) -> Class4 {
     match written {
         Written::Ghost => Class4::Zero,
         Written::Once => Class4::One,
         Written::None => class,
-        Written::Tracked => unreachable!("the elaborator writes no `tracked`"),
+        Written::Tracked => Class4::Tracked,
     }
 }
 
@@ -95,11 +125,15 @@ pub fn assign(
             Callee::Runtime => binder.key || entry.class == Class4::Zero,
             Callee::Erased => found,
         };
+        // A token of a counted callee is found by the search, and nothing
+        // else answers it (`lang.md` 2.3).
+        let token = callee == Callee::Runtime && !binder.key && entry.class == Class4::Tracked;
         let role = match (callee, entry.default_at) {
             (Callee::Runtime, Some(loc)) if !left_out => {
-                return Err(default_that_runs(ctx, loc, binder, &entry.ty));
+                return Err(default_that_runs(ctx, loc, binder, &entry.ty, token));
             }
             (_, Some(_)) => Role::Defaulted,
+            (_, None) if token => Role::Found,
             (_, None) if left_out => Role::Implicit,
             (Callee::Runtime, None) => Role::Named,
             (Callee::Erased, None) => Role::Positional,
@@ -146,18 +180,26 @@ pub fn runtime_roles(
 }
 
 /// LUS2022: a default on a binder the call cannot leave out (`lang.md` 2.3).
-fn default_that_runs(ctx: &mut Ctx, loc: Loc, binder: &Binder, ty: &Value) -> ElabError {
+fn default_that_runs(
+    ctx: &mut Ctx,
+    loc: Loc,
+    binder: &Binder,
+    ty: &Value,
+    token: bool,
+) -> ElabError {
     let names = ctx.names();
     let text = ctx.show(ty, &names);
     let name = ctx.text_of(binder.name);
+    let message = match token {
+        true => {
+            format!("`{text}` is a token; a token is found where the call stands, or written there")
+        }
+        false => format!("`{text}` runs; a value that runs is written at the call"),
+    };
     ElabError::of(
-        Diagnostic::new(
-            codes::DEFAULT_THE_CALL_CANNOT_LEAVE_OUT,
-            loc,
-            format!("`{text}` runs; a value that runs is written at the call"),
-        )
-        .with_data("binder", Data::str(name))
-        .with_data("type", Data::str(text)),
+        Diagnostic::new(codes::DEFAULT_THE_CALL_CANNOT_LEAVE_OUT, loc, message)
+            .with_data("binder", Data::str(name))
+            .with_data("type", Data::str(text)),
     )
 }
 
@@ -504,6 +546,8 @@ fn function_type_again(
         .telescope(telescope)
         .ok_or(lus_core::error::CoreError::BadId)?
         .to_vec();
+    let whole = ctx.eval_in(env, term)?;
+    let around = types;
     let mut env = env.clone();
     let mut types = types.to_vec();
     let mut entries = Vec::with_capacity(binders.len());
@@ -525,11 +569,17 @@ fn function_type_again(
     }
     let callee = match class {
         PiClass::Zero => Callee::Erased,
-        PiClass::Runs => Callee::Runtime,
-        PiClass::Tracked => unreachable!("the elaborator writes no `tracked`"),
+        PiClass::Runs | PiClass::Tracked => Callee::Runtime,
         PiClass::Computed => {
             let result_ty = ctx.eval_in(&env, result)?;
-            Callee::of_class(class_of(ctx.cx(), Locals::Types(&types), &result_ty)?)
+            match class_of(ctx.cx(), Locals::Types(&types), &result_ty)? {
+                // A binder declared used once makes it run all the same,
+                // which the class of the whole type says (`lang.md` 1.2).
+                Class4::Zero => {
+                    Callee::of_class(class_of(ctx.cx(), Locals::Types(around), &whole)?)
+                }
+                other => Callee::of_class(other),
+            }
         }
     };
     let found = findable(ctx, &binders, &[result]);
@@ -615,6 +665,7 @@ fn line(ctx: &Ctx, out: &mut String, name: &str, telescope: TelescopeId) {
             let role = match binder.role {
                 Role::Named => "named",
                 Role::Implicit => "implicit",
+                Role::Found => "found",
                 Role::Positional => "positional",
                 Role::Defaulted => "defaulted",
             };

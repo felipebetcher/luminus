@@ -986,10 +986,13 @@ fn a_global_scrutinee_is_a_path_and_gets_no_binding() {
 
 #[test]
 fn an_index_the_checker_has_not_worked_out_is_cannot_infer() {
-    // The length of the vector is a hole, so index unification meets an
-    // unknown. What cannot be decided is the unknown, not the constructor
-    // (lang.md 2.6).
-    let source = "f = function (T: Type, v: Vec(T, _)) -> Nat {\n\
+    // The length of the vector is a hole of the body, which nothing fills,
+    // so index unification meets an unknown. What cannot be decided is the
+    // unknown, not the constructor (lang.md 2.6). In the type of a parameter
+    // `_` would be a binder with no name, and no unknown (lang.md 2.3).
+    let source = "extern some: function (T: Type, n: Nat) -> Vec(T, n);\n\
+                  f = function (T: Type) -> Nat {\n\
+                  \x20   v: Vec(T, _) = some();\n\
                   \x20   match v {\n\
                   \x20       .Nil { 0 }\n\
                   \x20       .Cons(head, tail) { 1 }\n\
@@ -1005,7 +1008,7 @@ fn an_index_the_checker_has_not_worked_out_is_cannot_infer() {
         out.only().message
     );
     assert_eq!(out.field("waiting").len(), 1);
-    assert_eq!(out.line(source), 2, "the marker is at the scrutinee");
+    assert_eq!(out.line(source), 4, "the marker is at the scrutinee");
 }
 
 // ---- the failing files ------------------------------------------------------

@@ -187,11 +187,21 @@ fn loop_pass(
             Some(written) => {
                 // The prefix at the head of a state's type is what it
                 // writes, as on any binder (`lang.md` 1.2 and 2.14).
+                let whole = written;
                 let (mark, written) = state_prefix(ctx, written)?;
                 open_binders(ctx, &base, &declared)?;
                 let made = a_type(ctx, written, level, origin).and_then(|ty| {
                     let value = ctx.eval(ty)?;
-                    Ok((ty, crate::roles::class_here(ctx, &value)?))
+                    let class = crate::roles::class_here(ctx, &value)?;
+                    // `tracked` fits the types the table of `lang.md` 1.2
+                    // gives it, on a state as on any binder.
+                    if mark == Written::Tracked
+                        && let Some(ast) = ctx.ast()
+                    {
+                        let prefix = function::read_prefix(ast, whole);
+                        function::mark_on(ctx, &prefix, &value, class)?;
+                    }
+                    Ok((ty, class))
                 });
                 ctx.truncate_locals(outer);
                 let (ty, class) = made?;
@@ -240,7 +250,12 @@ fn loop_pass(
             ty: at_firsts,
             ty_term: let_ty,
             value: value.clone(),
-            written: Written::None,
+            // A first value held `tracked` holds its tokens as the state
+            // does (`lang.md` 2.4).
+            written: match written {
+                Written::Tracked => Written::Tracked,
+                _ => Written::None,
+            },
         });
         firsts.push(first);
         first_values.push(value);
@@ -250,6 +265,8 @@ fn loop_pass(
         let mut binder = Binder::new(name, ty, written, class == Class4::Zero);
         binder.role = match class {
             Class4::Zero => Role::Implicit,
+            // A token is found, or given by name (`lang.md` 2.3).
+            Class4::Tracked => Role::Found,
             _ => Role::Named,
         };
         declared.push(Declared {
@@ -1549,7 +1566,7 @@ fn state_arguments(
         },
         name: None,
         inside: true,
-        one_entry: false,
+        one_entry: crate::call::OneEntry::No,
     };
     call::match_entries(
         ctx,
@@ -1899,7 +1916,7 @@ fn state_prefix(ctx: &Ctx, written: ExprId) -> Elab<(Written, ExprId)> {
     match mark {
         AstMark::Zero => Ok((Written::Ghost, prefix.ty)),
         AstMark::One => Ok((Written::Once, prefix.ty)),
-        AstMark::Tracked => Err(function::tracked_not_built_yet(ctx, at)),
+        AstMark::Tracked => Ok((Written::Tracked, prefix.ty)),
         AstMark::Many => Err(function::plain_prefix_error(
             ctx,
             at,

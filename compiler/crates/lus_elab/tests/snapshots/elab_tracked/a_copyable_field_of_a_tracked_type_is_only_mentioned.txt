@@ -1,0 +1,8 @@
+error[LUS4001]: usage of `name` does not match its type: `seal` is used once, and its binder says `0`
+ --> main.lus:5:5
+  |
+5 |     seal
+  |     ^^^^
+  = path: seal
+  = mark: 0
+  = count: once

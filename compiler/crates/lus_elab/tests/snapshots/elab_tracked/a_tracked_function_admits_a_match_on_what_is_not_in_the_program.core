@@ -1,0 +1,3 @@
+choose : tracked function (which: Two, token: Token) -> (token'1: Token)
+roles choose(which implicit, token found)
+choose = function (which: Two, token: Token) { match which as _ return (token'1: Token) { Left with (_: 0 Eq(Two, which, Left)) => (token), Right with (_: 0 Eq(Two, which, Right)) => (token), }; }

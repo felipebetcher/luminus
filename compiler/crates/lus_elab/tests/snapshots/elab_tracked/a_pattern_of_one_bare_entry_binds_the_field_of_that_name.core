@@ -1,0 +1,22 @@
+Is : function (x: u64) -> Type
+roles Is(x positional)
+Is = function (x: u64) { Is(x); }
+pair : function (x: u64) -> (got: u64, same: Eq(u64, got, x))
+roles pair(x named)
+pair = function (x: u64) { (x, Refl(u64, x)); }
+first : function (x: u64) -> u64
+roles first(x named)
+first = function (x: u64) { { pair(x): (got: u64, same: Eq(u64, got, x)) = pair(x); match pair(x) as _ return u64 { (got, same) with (_: 0 Eq((got'1: u64, same'1: Eq(u64, got'1, x)), pair(x), (got, same))) => got, }; }; }
+facts : function (x: u64) -> 0 (a: Is(x), b: Is(x))
+roles facts(x implicit)
+facts = function (x: u64) { (Is(x), Is(x)); }
+second : function (x: u64) -> Is(x)
+roles second(x implicit)
+second = function (x: u64) { { facts(): 0 (a: Is(x), b: Is(x)) = facts(x); match facts() as _ return Is(x) { (a, b) with (_: 0 Eq(0 (a'1: Is(x), b'1: Is(x)), facts(x), (a, b))) => b, }; }; }
+named : function (x: u64) -> u64
+roles named(x named)
+named = function (x: u64) { { pair(x): (got: u64, same: Eq(u64, got, x)) = pair(x); match pair(x) as _ return u64 { (got, held) with (_: 0 Eq((got'1: u64, same: Eq(u64, got'1, x)), pair(x), (got, held))) => got, }; }; }
+local : function (token: Token) -> (token'1: Token)
+roles local(token found)
+local = function (token: Token) { (token); }
+roles Is.Is()

@@ -1,0 +1,8 @@
+error[LUS2019]: a class argument does not fit: `u64` is of class `*`, and a type of `tracked Type` stands here
+ --> main.lus:4:22
+  |
+4 | extern wrong: Holder(u64);
+  |                      ^^^
+  = argument: u64
+  = class: *
+  = wanted: tracked

@@ -1,0 +1,3 @@
+held : function (n: u64, token: Token) -> (token'1: Token)
+roles held(n named, token found)
+held = function (n: u64, token: Token) { { left: u64 = n; { tokens: tracked List(Token) = Cons(Token, token, Nil(Token)); (loop _(left'1: u64, tokens'1: tracked List(Token)) -> (token'1: Token) unbounded { _(left'1, tokens'1); })(left, tokens); }; }; }

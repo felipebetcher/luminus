@@ -1,0 +1,6 @@
+error[LUS9001]: this compiler cannot check this yet: the search for the token `token`, which is left out: write `token = ...`
+ --> main.lus:3:22
+  |
+3 |     (token = back) = pass();
+  |                      ^^^^^^
+  = what: the search for the token `token`, which is left out: write `token = ...`
