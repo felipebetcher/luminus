@@ -1,0 +1,725 @@
+// atomic.lus
+// Cells that several threads read and write at once, each with one
+// instruction. prelude.lus and machine.lus are in scope.
+//
+// An atomic cell is a cell of a u64. A thread reads and writes it with the
+// instructions below, each at a memory order, and with nothing else: the
+// access to the cell is gone while the cell is atomic (lang.md 4.10).
+//
+// What the types say when the program runs:
+//   a function that runs   load, store, compare_exchange, fetch_add, fetch_sub
+//                          and fence: one instruction of the target each, for
+//                          its order (lang.md section 5)
+//   a tracked function     a move of tokens between views, the making and the
+//                          ending of an atomic cell: no code
+//   a type                 Cell, Seen, Turn, At, Pending and Released are
+//                          tokens; View, Write and the facts have no bytes and
+//                          are not counted
+//
+// A call names what is in the program, `at` and the values, and writes the
+// order, which is a key: it is closed at every call, and it chooses the
+// instruction. An order that its instruction does not admit is an error at the
+// call. The tokens are found. A fact about views is no token and no goal that
+// the checker decides, so a call gives it by name: `saw = seen`.
+//
+// Every instruction, and `released_view`, takes the Mask of its thread and
+// gives it back. A thread holds one Mask, so the `thread` in the types of a
+// call is the thread that runs it: a Pending or a Released of another thread
+// is not turned here.
+
+(Name) = std.ghost;
+(Ref, Part, part_sum, Access) = std.memory;
+(ThreadId, Mask) = std.invariant;
+
+// ---- Orders ----------------------------------------------------------------
+// The orders of C11: .AcquireRelease is acq_rel and .Sequential is seq_cst.
+//   load              .Relaxed, .Acquire, .Sequential
+//   store             .Relaxed, .Release, .Sequential
+//   compare_exchange  `success`: any order; `failure`: .Relaxed, .Acquire,
+//                     .Sequential
+//   fetch_add, fetch_sub   any order
+//   fence             .Acquire, .Release, .Sequential
+
+pub Order = 0 type { pub Relaxed, pub Acquire, pub Release, pub AcquireRelease, pub Sequential };
+
+// Whether a read at that order acquires, and whether a write at that order
+// releases. On an instruction .Sequential gives what .Acquire gives of a read
+// and what .Release gives of a write.
+pub Reads = function (order: Order) -> Bool {
+    match order {
+        .Relaxed { .No }
+        .Release { .No }
+        .Acquire { .Yes }
+        .AcquireRelease { .Yes }
+        .Sequential { .Yes }
+    }
+};
+
+pub Writes = function (order: Order) -> Bool {
+    match order {
+        .Relaxed { .No }
+        .Acquire { .No }
+        .Release { .Yes }
+        .AcquireRelease { .Yes }
+        .Sequential { .Yes }
+    }
+};
+
+// ---- What a thread has seen --------------------------------------------------
+// A view is a set of writes. What a thread has seen is a view, and it only
+// grows. A token that is not objective is true of what its thread has seen: an
+// access says what its cell holds for a thread that has seen the writes to it
+// (lang.md 3.8).
+//
+//   In(v)                   a fact of the thread that holds it: it has seen `v`
+//   ViewLe(a, b)            a fact: every write of `a` is in `b`
+//   At(P, v)                a token: P, as a thread that has seen `v` holds it.
+//                           It is objective, whatever P is
+//   Pending(P, thread)      a token: P, once the thread acquires
+//   Released(P, thread)     a token: P, at what the thread released
+//   Acquires(v, thread)     a fact: the thread will have seen `v` once it
+//                           acquires
+//   Releases(v, thread)     a fact: the thread has released `v`
+
+pub extern View: 0 Type;
+pub extern none: View;
+pub extern join: function (a: View, b: View) -> View;
+pub extern ViewLe: function (a: View, b: View) -> 0 Type;
+pub extern In: function (v: View) -> 0 Type;
+pub extern Acquires: function (v: View, thread: ThreadId) -> 0 Type;
+pub extern Releases: function (v: View, thread: ThreadId) -> 0 Type;
+pub extern At: function (P: tracked Type, v: View) -> tracked Type;
+pub extern Pending: function (P: tracked Type, thread: ThreadId) -> tracked Type;
+pub extern Released: function (P: tracked Type, thread: ThreadId) -> tracked Type;
+
+pub extern le_refl: tracked function (a: View) -> (le: ViewLe(a, a));
+pub extern le_trans: tracked function (
+    a: View,
+    b: View,
+    c: View,
+    left: ViewLe(a, b),
+    right: ViewLe(b, c),
+) -> (le: ViewLe(a, c));
+
+pub extern in_none: tracked function () -> (saw: In(none));
+pub extern in_mono: tracked function (a: View, b: View, le: ViewLe(a, b), saw: In(b))
+    -> (saw: In(a));
+pub extern in_join: tracked function (a: View, b: View, left: In(a), right: In(b))
+    -> (saw: In(join(a, b)));
+
+// at_intro puts a token under a stamp, at a view that the thread has seen.
+// at_elim takes it out, for a thread that has seen the view. at_mono moves a
+// stamp to a larger view.
+pub extern at_intro: tracked function (P: tracked Type, held: P)
+    -> (v: View, saw: In(v), kept: At(P, v));
+pub extern at_elim: tracked function (P: tracked Type, v: View, saw: In(v), kept: At(P, v))
+    -> (held: P);
+pub extern at_mono: tracked function (
+    P: tracked Type,
+    a: View,
+    b: View,
+    le: ViewLe(a, b),
+    kept: At(P, a),
+) -> (kept: At(P, b));
+
+pub extern at_pair: tracked function (
+    P: tracked Type,
+    Q: tracked Type,
+    v: View,
+    left: At(P, v),
+    right: At(Q, v),
+) -> (kept: At((left: P, right: Q), v));
+
+pub extern at_unpair: tracked function (
+    P: tracked Type,
+    Q: tracked Type,
+    v: View,
+    kept: At((left: P, right: Q), v),
+) -> (left: At(P, v), right: At(Q, v));
+
+// What is objective goes under any stamp, and comes out of any. `objective` is
+// decided by looking at P (lang.md 3.8).
+pub extern at_plain: tracked function (P: tracked Type, v: View, objective: Objective(P), held: P)
+    -> (kept: At(P, v));
+pub extern at_objective: tracked function (
+    P: tracked Type,
+    v: View,
+    objective: Objective(P),
+    kept: At(P, v),
+) -> (held: P);
+
+// Runs a tracked function under a stamp. `step` is written at the call, a
+// lambda, and captures no token: what it needs is in `kept`. Nothing fixes `Q`
+// but the call, so it writes it.
+pub extern at_step: tracked function (
+    P: tracked Type,
+    Q: tracked Type,
+    v: View,
+    kept: At(P, v),
+    step: tracked function (held: P) -> (got: Q),
+) -> (kept: At(Q, v));
+
+// What is under a stamp is pending for a thread that will have seen the view
+// once it acquires. What is objective is taken with no fence.
+pub extern pending_at: tracked function (
+    P: tracked Type,
+    v: View,
+    thread: ThreadId,
+    will: Acquires(v, thread),
+    kept: At(P, v),
+) -> (pending: Pending(P, thread));
+
+pub extern pending_objective: tracked function (
+    P: tracked Type,
+    thread: ThreadId,
+    objective: Objective(P),
+    pending: Pending(P, thread),
+) -> (held: P);
+
+pub extern pending_pair: tracked function (
+    P: tracked Type,
+    Q: tracked Type,
+    thread: ThreadId,
+    left: Pending(P, thread),
+    right: Pending(Q, thread),
+) -> (pending: Pending((left: P, right: Q), thread));
+
+pub extern pending_unpair: tracked function (
+    P: tracked Type,
+    Q: tracked Type,
+    thread: ThreadId,
+    pending: Pending((left: P, right: Q), thread),
+) -> (left: Pending(P, thread), right: Pending(Q, thread));
+
+// What is under a stamp is released where the thread has released the view.
+// What is objective is released with no fence. released_view gives the view
+// back, which the thread has seen: it is of the thread that runs, so it takes
+// the Mask.
+pub extern released_none: tracked function (thread: ThreadId) -> (did: Releases(none, thread));
+
+pub extern released_at: tracked function (
+    P: tracked Type,
+    v: View,
+    thread: ThreadId,
+    did: Releases(v, thread),
+    kept: At(P, v),
+) -> (released: Released(P, thread));
+
+pub extern released_view: tracked function (
+    P: tracked Type,
+    thread: ThreadId,
+    bound: Nat,
+    released: Released(P, thread),
+    mask: Mask(thread, bound),
+) -> (v: View, saw: In(v), did: Releases(v, thread), kept: At(P, v), mask);
+
+pub extern released_objective: tracked function (
+    P: tracked Type,
+    thread: ThreadId,
+    objective: Objective(P),
+    held: P,
+) -> (released: Released(P, thread));
+
+pub extern released_pair: tracked function (
+    P: tracked Type,
+    Q: tracked Type,
+    thread: ThreadId,
+    left: Released(P, thread),
+    right: Released(Q, thread),
+) -> (released: Released((left: P, right: Q), thread));
+
+pub extern released_unpair: tracked function (
+    P: tracked Type,
+    Q: tracked Type,
+    thread: ThreadId,
+    released: Released((left: P, right: Q), thread),
+) -> (left: Released(P, thread), right: Released(Q, thread));
+
+// ---- The fences ------------------------------------------------------------
+// One instruction. fence(.Acquire) makes what is pending the thread's: it
+// takes one Pending, and several are paired first. fence(.Release) releases
+// what the thread holds: a write with no .Release after it publishes it.
+// fence(.Sequential) does both. A binder whose branch is Unit takes nothing
+// and gives nothing, and nothing fixes its `P` or its `Q`: the call writes
+// `Q = Unit` at .Acquire, and `P = Unit` at .Release.
+
+pub extern fence: function (
+    order: const Order,
+    P: tracked Type,
+    Q: tracked Type,
+    thread: ThreadId,
+    bound: Nat,
+    pending: tracked match Reads(order) { .Yes { Pending(P, thread) } .No { Unit } },
+    held: tracked match Writes(order) { .Yes { Q } .No { Unit } },
+    mask: Mask(thread, bound),
+) -> (
+    got: tracked match Reads(order) { .Yes { P } .No { Unit } },
+    released: tracked match Writes(order) { .Yes { Released(Q, thread) } .No { Unit } },
+    mask,
+);
+
+// ---- An atomic cell --------------------------------------------------------
+// The rule of a cell gives each value a phase, which says who writes next:
+//   .Open    any thread, by a compare and exchange that expects this value,
+//            by an add or by a subtract
+//   .Held    the holder of the Turn, by a store. A write that leaves a .Held
+//            value gives the Turn to its thread
+//   .Final   nobody
+// Under its rule a cell has one state, the value of its last write.
+
+pub Phase = 0 type { pub Open, pub Held, pub Final };
+
+// A write of an atomic cell, and its view: what its thread had seen when it
+// wrote, as far as its order says.
+pub extern Write: 0 Type;
+pub extern view: function (w: Write) -> View;
+
+// Cell(at, id, rule, value, w) is a token: the cell at `at` is atomic, and its
+// last write, `w`, wrote `value`, the state of the cell. `id` is the name of
+// the cell. It is objective, so it is what the content of an invariant holds of
+// a cell that threads share.
+pub extern Cell: function (
+    at: Ref(u64),
+    id: Name,
+    rule: function (value: u64) -> Phase,
+    value: u64,
+    w: Write,
+) -> tracked Type;
+
+// Seen(at, id, part) is a token with a part: the thread has seen the cell, and
+// every access that was made through this part. Every instruction takes a
+// part of it and gives it back. It is not objective.
+pub extern Seen: function (at: Ref(u64), id: Name, part: Part) -> tracked Type;
+
+// Turn(at, id, w) is a token: `w` is the last write, its thread has seen it,
+// and nobody else writes next. It is held once, and it is not objective.
+pub extern Turn: function (at: Ref(u64), id: Name, w: Write) -> tracked Type;
+
+// Wrote(id, w, value) is a fact: the write `w` of the cell `id` wrote `value`.
+// It is objective.
+pub extern Wrote: function (id: Name, w: Write, value: u64) -> 0 Type;
+
+// What a write of `value` leaves to its thread: the Turn where the value is
+// .Held, and nothing otherwise.
+pub TurnOf = function (
+    at: Ref(u64),
+    id: Name,
+    rule: function (value: u64) -> Phase,
+    value: u64,
+    w: Write,
+) -> tracked Type {
+    match rule(value) {
+        .Held { Turn(at, id, w) }
+        .Open { Unit }
+        .Final { Unit }
+    }
+};
+
+// Makes a cell atomic. It takes the whole access to the cell, so from here the
+// cell is read and written by the instructions below only: it is neither read
+// nor written through an access, nor freed. It gives a new name, the Cell, the
+// whole Seen, and `publish` under the view of the first write, which the
+// thread has seen. A call writes `rule` and `P`.
+pub extern share: tracked function (
+    at: Ref(u64),
+    value: 0 u64,
+    rule: function (value: u64) -> Phase,
+    P: tracked Type,
+    access: Access(at, value),
+    publish: P,
+) -> (
+    id: Name,
+    w: Write,
+    cell: Cell(at, id, rule, value, w),
+    seen: Seen(at, id, 1),
+    saw: In(view(w)),
+    published: At(P, view(w)),
+    wrote: Wrote(id, w, value),
+    turn: TurnOf(at, id, rule, value, w),
+);
+
+// Ends an atomic cell: the Cell and the whole Seen give the access back, with
+// the state in it. The whole Seen says that its thread has seen every access
+// to the cell.
+pub extern unshare: tracked function (
+    at: Ref(u64),
+    id: Name,
+    rule: function (value: u64) -> Phase,
+    value: 0 u64,
+    w: Write,
+    cell: Cell(at, id, rule, value, w),
+    seen: Seen(at, id, 1),
+) -> (access: Access(at, value));
+
+// By part, as an access is: a Seen is split into two of the same cell whose
+// parts sum to its part, and two are joined into one. They are moves of the
+// checker (lang.md 4.6).
+pub extern split_seen: tracked function (
+    at: Ref(u64),
+    id: Name,
+    p: Part,
+    q: Part,
+    seen: Seen(at, id, part_sum(p, q)),
+) -> (left: Seen(at, id, p), right: Seen(at, id, q));
+
+pub extern join_seen: tracked function (
+    at: Ref(u64),
+    id: Name,
+    p: Part,
+    q: Part,
+    left: Seen(at, id, p),
+    right: Seen(at, id, q),
+) -> (seen: Seen(at, id, part_sum(p, q)));
+
+// The whole Seen has seen the last write.
+pub extern whole_seen: tracked function (
+    at: Ref(u64),
+    id: Name,
+    rule: function (value: u64) -> Phase,
+    value: 0 u64,
+    w: Write,
+    cell: Cell(at, id, rule, value, w),
+    seen: Seen(at, id, 1),
+) -> (cell, seen, saw: In(view(w)));
+
+// A load gives the value of some write, which need not be the last. A write of
+// a .Final value is the last, and its value is the state.
+pub extern wrote_last: tracked function (
+    at: Ref(u64),
+    id: Name,
+    rule: function (value: u64) -> Phase,
+    value: 0 u64,
+    w: Write,
+    r: Write,
+    got: 0 u64,
+    cell: Cell(at, id, rule, value, w),
+    wrote: Wrote(id, r, got),
+) -> (
+    cell,
+    fact: function (final: Eq(rule(got), .Final)) -> (same: Eq(r, w), value: Eq(got, value)),
+);
+
+// A Turn is of the last write, whose value is .Held.
+pub extern turn_last: tracked function (
+    at: Ref(u64),
+    id: Name,
+    rule: function (value: u64) -> Phase,
+    value: 0 u64,
+    w: Write,
+    r: Write,
+    cell: Cell(at, id, rule, value, w),
+    turn: Turn(at, id, r),
+) -> (cell, turn, same: Eq(r, w), held: Eq(rule(value), .Held));
+
+// ---- What an order gives ---------------------------------------------------
+// The facts of an instruction that depend on its order. The order is closed at
+// every call, so each of these is one of its two branches there. Each is a
+// `match`, of a class that is not known until then: a binder of that type
+// writes `0`.
+
+// What a write with no .Release owes: what its thread released, at its last
+// fence(.Release) or at `released_none`. A write with .Release owes nothing:
+// the call writes `did = .Unit`, and any view for `released`.
+pub Did = function (order: Order, released: View, thread: ThreadId) -> Type {
+    match Writes(order) {
+        .No { Releases(released, thread) }
+        .Yes { Unit }
+    }
+};
+
+// What the view of a write, `wrote`, carries. With .Release it is what its
+// thread has seen, `now`: the thread publishes a token as it holds it. With no
+// .Release it is what the thread released.
+pub Carries = function (order: Order, released: View, now: View, wrote: View) -> Type {
+    match Writes(order) {
+        .No { ViewLe(released, wrote) }
+        .Yes { ViewLe(now, wrote) }
+    }
+};
+
+// What a read of a write whose view is `seen` leaves its thread. With .Acquire
+// the thread has seen that view. With no .Acquire it will have, once it
+// acquires.
+pub Acquired = function (order: Order, seen: View, now: View, thread: ThreadId) -> Type {
+    match Reads(order) {
+        .No { Acquires(seen, thread) }
+        .Yes { ViewLe(seen, now) }
+    }
+};
+
+// ---- The instructions ------------------------------------------------------
+// Each takes the Cell, a part of the Seen and a view that the thread has seen,
+// `saw: In(before)`. It gives `now`, the view of the thread after it, which is
+// above `before`, with `saw: In(now)` and the part of the Seen at `now`:
+// `at_elim` makes it the thread's again. A cell that threads share is in the
+// content of an .Atomic invariant, and an instruction stands where that
+// invariant is open: one instruction, among calls of tracked functions.
+
+// A load. It gives the value of some write `r`, and not the state of the cell.
+pub extern load: function (
+    at: Ref(u64),
+    order: const Order,
+    id: Name,
+    rule: function (value: u64) -> Phase,
+    value: 0 u64,
+    w: Write,
+    part: Part,
+    thread: ThreadId,
+    bound: Nat,
+    before: View,
+    cell: Cell(at, id, rule, value, w),
+    seen: Seen(at, id, part),
+    saw: In(before),
+    mask: Mask(thread, bound),
+) -> (
+    got: u64,
+    r: Write,
+    now: View,
+    cell,
+    seen: At(Seen(at, id, part), now),
+    saw: In(now),
+    after: ViewLe(before, now),
+    wrote: Wrote(id, r, got),
+    read: 0 Acquired(order, view(r), now, thread),
+    mask,
+);
+
+// A store, by the holder of the Turn. The new write, `next`, is the last. A
+// store does not read: its write does not carry the view of the write before
+// it, and what the old value guarded stays under its old stamp.
+pub extern store: function (
+    at: Ref(u64),
+    value: u64,
+    order: const Order,
+    id: Name,
+    rule: function (value: u64) -> Phase,
+    old: 0 u64,
+    w: Write,
+    part: Part,
+    thread: ThreadId,
+    bound: Nat,
+    before: View,
+    released: View,
+    cell: Cell(at, id, rule, old, w),
+    seen: Seen(at, id, part),
+    turn: Turn(at, id, w),
+    saw: In(before),
+    did: 0 Did(order, released, thread),
+    mask: Mask(thread, bound),
+) -> (
+    next: Write,
+    now: View,
+    cell: Cell(at, id, rule, value, next),
+    seen: At(Seen(at, id, part), now),
+    saw: In(now),
+    turn: At(TurnOf(at, id, rule, value, next), now),
+    wrote: Wrote(id, next, value),
+    after: ViewLe(before, now),
+    behind: ViewLe(view(next), now),
+    carries: 0 Carries(order, released, now, view(next)),
+    mask,
+);
+
+// What a compare and exchange leaves, by whether it found the value expected.
+// Where it did, the state of the cell was `expected`, the cell holds
+// `desired`, and the new write, `next`, is the last: its view is above the
+// view of the write that it read, at every order. Where it did not, nothing is
+// written, and `found` is the value of some write `r`.
+//
+// It is a token whose type is a `match` on `ok`: a binder of that type writes
+// `tracked`. A `match` on `ok` that runs stands after the invariant is closed,
+// so a tracked function takes the two cases before: it names this type in its
+// signature.
+pub Exchanged = function (
+    at: Ref(u64),
+    id: Name,
+    rule: function (value: u64) -> Phase,
+    value: u64,
+    w: Write,
+    expected: u64,
+    desired: u64,
+    success: Order,
+    failure: Order,
+    thread: ThreadId,
+    released: View,
+    now: View,
+    found: u64,
+    ok: Dec(Eq(found, expected)),
+) -> Type {
+    match ok {
+        .Yes {
+            (
+                same: Eq(value, expected),
+                next: Write,
+                cell: Cell(at, id, rule, desired, next),
+                above: ViewLe(view(w), view(next)),
+                wrote: Wrote(id, next, desired),
+                turn: At(TurnOf(at, id, rule, desired, next), now),
+                carries: 0 Carries(success, released, now, view(next)),
+                read: 0 Acquired(success, view(next), now, thread),
+            )
+        }
+        .No {
+            (
+                r: Write,
+                cell: Cell(at, id, rule, value, w),
+                wrote: Wrote(id, r, found),
+                read: 0 Acquired(failure, view(r), now, thread),
+            )
+        }
+    }
+};
+
+// A compare and exchange, from an .Open value: `open`. It gives `found`, the
+// value that was there, and `ok`, whether it is the one expected.
+pub extern compare_exchange: function (
+    at: Ref(u64),
+    expected: u64,
+    desired: u64,
+    success: const Order,
+    failure: const Order,
+    id: Name,
+    rule: function (value: u64) -> Phase,
+    value: 0 u64,
+    w: Write,
+    part: Part,
+    thread: ThreadId,
+    bound: Nat,
+    before: View,
+    released: View,
+    open: Eq(rule(expected), .Open),
+    cell: Cell(at, id, rule, value, w),
+    seen: Seen(at, id, part),
+    saw: In(before),
+    did: 0 Did(success, released, thread),
+    mask: Mask(thread, bound),
+) -> (
+    found: u64,
+    ok: Dec(Eq(found, expected)),
+    now: View,
+    seen: At(Seen(at, id, part), now),
+    saw: In(now),
+    after: ViewLe(before, now),
+    outcome: tracked Exchanged(
+        at,
+        id,
+        rule,
+        value,
+        w,
+        desired,
+        success,
+        failure,
+        thread,
+        released,
+        now,
+        ok,
+    ),
+    mask,
+);
+
+// An add in place, on a cell whose state is .Open. It gives the value that was
+// there, which is the state, and what a compare and exchange that succeeds
+// gives. `fits` says that the sum fits, as `+` owes.
+pub extern fetch_add: function (
+    at: Ref(u64),
+    by: u64,
+    order: const Order,
+    id: Name,
+    rule: function (value: u64) -> Phase,
+    value: 0 u64,
+    w: Write,
+    part: Part,
+    thread: ThreadId,
+    bound: Nat,
+    before: View,
+    released: View,
+    open: Eq(rule(value), .Open),
+    fits: Lt(add(nat(value), nat(by)), pow2(64)),
+    cell: Cell(at, id, rule, value, w),
+    seen: Seen(at, id, part),
+    saw: In(before),
+    did: 0 Did(order, released, thread),
+    mask: Mask(thread, bound),
+) -> (
+    old: u64,
+    same: Eq(old, value),
+    new: 0 u64,
+    added: Eq(nat(new), add(nat(value), nat(by))),
+    next: Write,
+    now: View,
+    cell: Cell(at, id, rule, new, next),
+    seen: At(Seen(at, id, part), now),
+    saw: In(now),
+    after: ViewLe(before, now),
+    above: ViewLe(view(w), view(next)),
+    wrote: Wrote(id, next, new),
+    turn: At(TurnOf(at, id, rule, new, next), now),
+    carries: 0 Carries(order, released, now, view(next)),
+    read: 0 Acquired(order, view(next), now, thread),
+    mask,
+);
+
+// A subtract in place: fetch_add with a difference. `fits` says that the state
+// is at least `by`, as `-` owes.
+pub extern fetch_sub: function (
+    at: Ref(u64),
+    by: u64,
+    order: const Order,
+    id: Name,
+    rule: function (value: u64) -> Phase,
+    value: 0 u64,
+    w: Write,
+    part: Part,
+    thread: ThreadId,
+    bound: Nat,
+    before: View,
+    released: View,
+    open: Eq(rule(value), .Open),
+    fits: Le(nat(by), nat(value)),
+    cell: Cell(at, id, rule, value, w),
+    seen: Seen(at, id, part),
+    saw: In(before),
+    did: 0 Did(order, released, thread),
+    mask: Mask(thread, bound),
+) -> (
+    old: u64,
+    same: Eq(old, value),
+    new: 0 u64,
+    taken: Eq(nat(new), sub(nat(value), nat(by))),
+    next: Write,
+    now: View,
+    cell: Cell(at, id, rule, new, next),
+    seen: At(Seen(at, id, part), now),
+    saw: In(now),
+    after: ViewLe(before, now),
+    above: ViewLe(view(w), view(next)),
+    wrote: Wrote(id, next, new),
+    turn: At(TurnOf(at, id, rule, new, next), now),
+    carries: 0 Carries(order, released, now, view(next)),
+    read: 0 Acquired(order, view(next), now, thread),
+    mask,
+);
+
+// ---- What an order moves ---------------------------------------------------
+// A write publishes what stands under its view: At(P, view(next)) is P for a
+// thread that has seen the write.
+//
+// A write with .Release carries what its thread has seen. So the thread
+// publishes a token as it holds it: `at_intro` puts it under a view that the
+// thread has seen, the instruction takes that view as `before`, and `at_mono`
+// moves the stamp to the view of the write. A write with no .Release carries
+// what its thread released: a Released(P, thread), and nothing that the thread
+// got after its last fence.
+//
+// A read with .Acquire leaves its thread having seen the view of the write
+// that it read: `in_mono` gives the In of that view, and `at_elim` takes out
+// what the write published. A read with no .Acquire gives an Acquires:
+// `pending_at` makes what the write published a Pending, and fence(.Acquire)
+// makes it the thread's.
+//
+// What is objective needs no order: `at_plain` and `at_objective` put it under
+// any stamp and take it out of any.
+//
+// A compare and exchange, an add and a subtract move what the old state
+// guarded: their write carries the view of the write that they read, `above`.
+// A store carries no such view.
