@@ -139,7 +139,11 @@ step 0 of the plan. The section it goes to is in brackets.
   binder is found by the search (D28) or written `name = e`. A `0` binder is
   found by unification or written `name = e`, as today. An erased function
   and a type former are positional, as today. A pattern follows the same
-  rule: a `tracked` field left out goes into scope with no name.
+  rule: a `tracked` field left out goes into scope with no name. A tuple
+  pattern of one bare entry binds the field of that name and leaves the
+  others out: `(got) = f(..)` on a result `(got: T, ...)`, and `(max) =
+  std.ord;` on a module. As a value, `(e)` is still the error that says to
+  write `{ e }`.
 - **D11. A statement keeps its tokens** [2.7]. A call used as a statement,
   or bound with a pattern that leaves fields out, puts each `tracked` field
   of its result in scope with no name.

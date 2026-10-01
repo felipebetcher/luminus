@@ -88,6 +88,12 @@ abstract", `rationale.md` says so too, or leaves the number out.
 
 - **D10, a `tracked` binder is found.** The address is already written at
   the call. Naming the token again says nothing the address did not.
+- **D10, `(got) = f(..)`.** A call most often gives one value in the
+  program beside tokens and facts that are found. So the pattern of one
+  field is the common one, and `(got = found)` makes the writer invent a
+  second name. Nothing groups in a pattern, so `(name)` there is not
+  ambiguous. Rejected: keeping it an error in a pattern because `(e)` is
+  one in a value.
 - **D13, a result names what comes back.** "Parameters are taken, results
   are given back" is one rule for every value.
   - Rejected: a token comes back unless said otherwise, as in Mezzo. It
