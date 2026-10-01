@@ -209,7 +209,7 @@ fn a_module_and_a_definition_that_are_not_checked_come_in_module_order() {
     // definition of its own that leaves no type behind. The order of the
     // modules is `broken`, `main`, `middle`: a module comes after the ones it
     // reaches, and the rest is the order of the paths.
-    write(&dir.join("broken.lus"), "x = (a,);\n");
+    write(&dir.join("broken.lus"), "x = (1,);\n");
     write(&dir.join("middle.lus"), "broken = case.broken;\n");
     write(
         &dir.join("main.lus"),

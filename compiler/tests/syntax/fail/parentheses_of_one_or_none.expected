@@ -1,14 +1,14 @@
 error[LUS0001]: syntax error: a list of one entry is not a value: write `{ x }`
- --> compiler/tests/syntax/fail/parentheses_of_one_or_none.lus:6:11
+ --> compiler/tests/syntax/fail/parentheses_of_one_or_none.lus:7:11
   |
-6 | grouped = (a);        //~ ERROR LUS0001 a list of one entry is not a value: write `{ x }`
-  |           ^^^
+7 | grouped = (f(a));     //~ ERROR LUS0001 a list of one entry is not a value: write `{ x }`
+  |           ^^^^^^
   = found: `)`
 
 error[LUS0001]: syntax error: there is no empty tuple
- --> compiler/tests/syntax/fail/parentheses_of_one_or_none.lus:7:11
+ --> compiler/tests/syntax/fail/parentheses_of_one_or_none.lus:8:11
   |
-7 | nothing = ();         //~ ERROR LUS0001 there is no empty tuple
+8 | nothing = ();         //~ ERROR LUS0001 there is no empty tuple
   |           ^^
   = found: `)`
 2 errors

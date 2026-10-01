@@ -40,7 +40,7 @@ fn lines(source: &str) -> Vec<usize> {
 #[test]
 fn a_bad_list_costs_its_statement_only() {
     let source =
-        "f = function () {\n    a = (x);\n    c = ();\n    d = (e, g: T);\n    h = 1;\n    h\n};\n";
+        "f = function () {\n    a = (1);\n    c = ();\n    d = (e, g: T);\n    h = 1;\n    h\n};\n";
     let (tree, diags) = run(source);
     assert_eq!(codes(source), vec![1, 1, 1], "{diags:?}");
     assert_eq!(lines(source), vec![2, 3, 4]);

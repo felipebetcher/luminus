@@ -7,7 +7,7 @@ error[LUS0004]: an unknown escape in a string
 error[LUS0001]: syntax error: a list of one entry is not a value: write `{ x }`
  --> compiler/tests/syntax/fail/unknown_escape_and_a_syntax_error.lus:9:10
   |
-9 | single = (a,);       //~ ERROR LUS0001
+9 | single = (1,);       //~ ERROR LUS0001
   |          ^^^^
   = found: `)`
 2 errors

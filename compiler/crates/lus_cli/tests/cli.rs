@@ -620,7 +620,7 @@ fn the_count_of_errors_is_the_last_line_of_a_text_run() {
 
     // One error is `1 error`, and the count is the last line of standard
     // error while the errors themselves go to standard output.
-    write(&dir.join("one.lus"), "x = (a,);\n".as_bytes());
+    write(&dir.join("one.lus"), "x = (1,);\n".as_bytes());
     let one = dir.join("one.lus").to_string_lossy().into_owned();
     let (status, out, err) = call(&["check", &one]);
     assert_eq!(status, 1);

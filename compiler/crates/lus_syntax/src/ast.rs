@@ -285,7 +285,8 @@ pub enum Expr {
     /// a function a binder may be a bare name, whose type is then
     /// [`Expr::Given`].
     TupleType(Range<Binder>),
-    /// `(e, ...)`, a tuple value of two elements or more.
+    /// `(e, ...)`, a tuple value: two entries or more, one entry by name, or
+    /// one bare name, which is the field of that name.
     Tuple(Range<Arg>),
     /// `[e, ...]`, a list.
     List(Range<ExprId>),
@@ -1076,6 +1077,12 @@ impl AstBuilder {
     /// parser reads what one entry of a list turned out to be.
     pub fn pat(&self, id: PatId) -> &Pat {
         self.ast.pat(id)
+    }
+
+    /// The expression `id`, as it was given to [`Self::add_expr`], for the
+    /// same reading of one entry of a list.
+    pub fn expr(&self, id: ExprId) -> &Expr {
+        self.ast.expr(id)
     }
 
     /// All of the statement `id`, as it was given to [`Self::add_stmt`].
