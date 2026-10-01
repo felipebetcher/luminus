@@ -44,6 +44,11 @@ impl<'a> Parser<'a> {
         self.token(self.at).span
     }
 
+    /// The span of the token `ahead` tokens after the one the parser is on.
+    pub(crate) fn span_ahead(&self, ahead: usize) -> Span {
+        self.token(self.at.saturating_add(ahead)).span
+    }
+
     /// True when the parser is on a token of that kind.
     pub(crate) fn at_kind(&self, kind: TokenKind) -> bool {
         self.peek() == kind

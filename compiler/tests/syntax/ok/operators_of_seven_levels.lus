@@ -1,0 +1,17 @@
+// operators_of_seven_levels.lus
+// The operators bind in seven levels, from the tightest: `*` `/` `%`; `+`
+// `-`; `<<` `>>`; `&`; `^`; `|`; `<` `==` (lang.md 2.1). The first six are
+// left associative, and a comparison does not chain. So `product` is
+// `((a * b) / c) % d`, and `all` is `a | (b ^ (c & (d << (e + (f * g)))))`.
+
+product = a * b / c % d;
+sum = a + b * c - d;
+shift = a << n + 1 >> m;
+masked = a & b << 2;
+flipped = a ^ b & c;
+joined = a | b ^ c;
+all = a | b ^ c & d << e + f * g;
+below = a | b < c;
+zero = a & mask == 0;
+half = { upper - lower } / 2;
+part = Access(at, value, part = 1/2);

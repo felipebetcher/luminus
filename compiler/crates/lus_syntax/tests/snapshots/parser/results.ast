@@ -1,0 +1,79 @@
+(def main
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)))
+    (body
+      (block
+        (expr
+          (call
+            (name puts)
+            (arg text
+              (str "hello"))))))))
+(def show
+  (function
+    (binder at
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name u64)))))
+    (binder value
+      (type
+        (mark 0
+          (name u64))))
+    (binder read
+      (type
+        (call
+          (name Access)
+          (arg
+            (name at))
+          (arg
+            (name value))
+          (arg part
+            (hole)))))
+    (result
+      (tuple_type
+        (binder copy
+          (type
+            (name u64)))
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (name copy))
+              (arg
+                (name value)))))
+        (given read)))
+    (body
+      (block
+        (tail
+          (tuple
+            (arg copy
+              (deref
+                (name at)))))))))
+(def both
+  (type
+    (function
+      (binder a
+        (type
+          (name A)))
+      (binder b
+        (type
+          (name B)))
+      (result
+        (tuple_type
+          (given a)
+          (given b))))))
+(def one
+  (type
+    (function
+      (result
+        (tuple_type
+          (binder x
+            (type
+              (name T))))))))

@@ -102,7 +102,7 @@ fn every_cut_of_a_program_returns() {
 /// [`TokenKind::ALL`]: the words that used to be reserved, names, the marks
 /// and other numbers, strings, a character that starts no token, a `>`, a
 /// marker, and a few pairs that the grammar reads together.
-const EXTRA: [&str; 22] = [
+const EXTRA: [&str; 26] = [
     ">",
     "tuple",
     "return",
@@ -124,6 +124,10 @@ const EXTRA: [&str; 22] = [
     ".Some",
     "x =",
     "std.vec",
+    "-1",
+    ".ref",
+    "Ref(",
+    "-> (",
     "\n",
 ];
 

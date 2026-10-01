@@ -1,0 +1,85 @@
+(def product
+  (binary %
+    (binary /
+      (binary *
+        (name a)
+        (name b))
+      (name c))
+    (name d)))
+(def sum
+  (binary -
+    (binary +
+      (name a)
+      (binary *
+        (name b)
+        (name c)))
+    (name d)))
+(def shift
+  (binary >>
+    (binary <<
+      (name a)
+      (binary +
+        (name n)
+        (number 1)))
+    (name m)))
+(def masked
+  (binary &
+    (name a)
+    (binary <<
+      (name b)
+      (number 2))))
+(def flipped
+  (binary ^
+    (name a)
+    (binary &
+      (name b)
+      (name c))))
+(def joined
+  (binary |
+    (name a)
+    (binary ^
+      (name b)
+      (name c))))
+(def all
+  (binary |
+    (name a)
+    (binary ^
+      (name b)
+      (binary &
+        (name c)
+        (binary <<
+          (name d)
+          (binary +
+            (name e)
+            (binary *
+              (name f)
+              (name g))))))))
+(def below
+  (binary <
+    (binary |
+      (name a)
+      (name b))
+    (name c)))
+(def zero
+  (binary ==
+    (binary &
+      (name a)
+      (name mask))
+    (number 0)))
+(def half
+  (binary /
+    (binary -
+      (name upper)
+      (name lower))
+    (number 2)))
+(def part
+  (call
+    (name Access)
+    (arg
+      (name at))
+    (arg
+      (name value))
+    (arg part
+      (binary /
+        (number 1)
+        (number 2)))))

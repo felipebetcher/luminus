@@ -125,11 +125,22 @@ impl Lexer<'_> {
                 b';' => self.punctuation(TokenKind::Semi, 1),
                 b'.' => self.punctuation(TokenKind::Dot, 1),
                 b'*' => self.punctuation(TokenKind::Star, 1),
-                b'<' => self.punctuation(TokenKind::Lt, 1),
                 b'+' => self.punctuation(TokenKind::Plus, 1),
+                b'%' => self.punctuation(TokenKind::Percent, 1),
+                b'&' => self.punctuation(TokenKind::Amp, 1),
+                b'^' => self.punctuation(TokenKind::Caret, 1),
+                b'|' => self.punctuation(TokenKind::Pipe, 1),
                 // A `//` was taken for a comment already, so this is a slash.
                 b'/' => self.punctuation(TokenKind::Slash, 1),
                 // The longest token wins.
+                b'<' => match self.byte(self.at + 1) {
+                    Some(b'<') => self.punctuation(TokenKind::Shl, 2),
+                    _ => self.punctuation(TokenKind::Lt, 1),
+                },
+                // One `>` alone is no token: there is no such comparison.
+                b'>' if self.byte(self.at + 1) == Some(b'>') => {
+                    self.punctuation(TokenKind::Shr, 2);
+                }
                 b'=' => match self.byte(self.at + 1) {
                     Some(b'=') => self.punctuation(TokenKind::EqEq, 2),
                     Some(b'>') => self.punctuation(TokenKind::FatArrow, 2),
@@ -361,6 +372,10 @@ fn starts_a_token(c: char) -> bool {
             | '<'
             | '+'
             | '/'
+            | '%'
+            | '&'
+            | '^'
+            | '|'
             | '"'
             | '_'
     ) || c.is_ascii_alphanumeric()
@@ -430,7 +445,7 @@ mod tests {
     #[test]
     fn every_punctuation_has_its_kind() {
         assert_eq!(
-            clean("( ) { } [ ] , : ; . = == -> => * < + - /"),
+            clean("( ) { } [ ] , : ; . = == -> => * < + - / % << >> & ^ |"),
             vec![
                 TokenKind::LParen,
                 TokenKind::RParen,
@@ -451,6 +466,12 @@ mod tests {
                 TokenKind::Plus,
                 TokenKind::Minus,
                 TokenKind::Slash,
+                TokenKind::Percent,
+                TokenKind::Shl,
+                TokenKind::Shr,
+                TokenKind::Amp,
+                TokenKind::Caret,
+                TokenKind::Pipe,
             ]
         );
     }
@@ -483,6 +504,48 @@ mod tests {
         assert_eq!(
             clean("a=b"),
             vec![TokenKind::Name, TokenKind::Eq, TokenKind::Name]
+        );
+        assert_eq!(
+            clean("a<<b"),
+            vec![TokenKind::Name, TokenKind::Shl, TokenKind::Name]
+        );
+        assert_eq!(
+            clean("a>>b"),
+            vec![TokenKind::Name, TokenKind::Shr, TokenKind::Name]
+        );
+        assert_eq!(
+            clean("a<b"),
+            vec![TokenKind::Name, TokenKind::Lt, TokenKind::Name]
+        );
+        // A third `<` is a token of its own, and a third `>` is none.
+        assert_eq!(
+            clean("a<<<b"),
+            vec![
+                TokenKind::Name,
+                TokenKind::Shl,
+                TokenKind::Lt,
+                TokenKind::Name
+            ]
+        );
+        assert_eq!(
+            kinds("a>>>b"),
+            vec![
+                TokenKind::Name,
+                TokenKind::Shr,
+                TokenKind::Error,
+                TokenKind::Name
+            ]
+        );
+    }
+
+    #[test]
+    fn a_minus_before_a_number_is_a_token_of_its_own() {
+        // Whether `-` is part of a literal depends on where it stands, which
+        // is the parser's to say (`lang.md` 2.1).
+        assert_eq!(clean("-1"), vec![TokenKind::Minus, TokenKind::Number]);
+        assert_eq!(
+            clean("a -1"),
+            vec![TokenKind::Name, TokenKind::Minus, TokenKind::Number]
         );
     }
 
@@ -529,6 +592,7 @@ mod tests {
             ("self", TokenKind::KwSelf),
             ("Self", TokenKind::KwSelfType),
             ("const", TokenKind::KwConst),
+            ("tracked", TokenKind::KwTracked),
             ("ref", TokenKind::KwRef),
             ("mut", TokenKind::KwMut),
             ("Const", TokenKind::KwConstType),
@@ -611,9 +675,7 @@ mod tests {
     }
 
     #[test]
-    fn an_ampersand_and_a_greater_than_start_no_token() {
-        assert_eq!(kinds("&x"), vec![TokenKind::Error, TokenKind::Name]);
-        assert_eq!(errors("&x"), vec![(2, Span::new(0, 1))]);
+    fn one_greater_than_starts_no_token() {
         assert_eq!(
             kinds("a > b"),
             vec![TokenKind::Name, TokenKind::Error, TokenKind::Name,]

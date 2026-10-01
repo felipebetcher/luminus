@@ -1,0 +1,122 @@
+(extern (pub) fill
+  (type
+    (function
+      (binder buffer
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name u64))
+                (arg
+                  (number 2)))))))
+      (binder count
+        (type
+          (name u64)))
+      (binder value
+        (type
+          (name u64))))))
+(def swap
+  (function
+    (binder a
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name u64)))))
+    (binder b
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name u64)))))
+    (body
+      (block
+        (let
+          (name t)
+          (deref
+            (name a)))
+        (write
+          (deref
+            (name a))
+          (deref
+            (name b)))
+        (write
+          (deref
+            (name b))
+          (name t))))))
+(def run
+  (function
+    (binder point
+      (type
+        (name Point)))
+    (binder buffer
+      (type
+        (call
+          (name Array)
+          (arg
+            (name u64))
+          (arg
+            (number 2)))))
+    (binder p
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name Point)))))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (name x)
+          (address_of
+            (path
+              (name point)
+              x)))
+        (let
+          (name cell)
+          (address_of
+            (index
+              (name buffer)
+              (number 1))))
+        (expr
+          (call
+            (name swap)
+            (arg a
+              (name x))
+            (arg b
+              (name cell))))
+        (expr
+          (call
+            (name fill)
+            (arg buffer
+              (address_of
+                (name buffer)))
+            (arg count
+              (number 2))
+            (arg value
+              (number 7))))
+        (let
+          (name same)
+          (address_of
+            (deref
+              (name p))))
+        (write
+          (path
+            (deref
+              (name p))
+            x)
+          (deref
+            (name cell)))
+        (let
+          (name field)
+          (address_of
+            (path
+              (name p)
+              x)))
+        (tail
+          (deref
+            (name field)))))))

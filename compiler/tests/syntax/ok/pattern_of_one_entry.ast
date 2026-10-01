@@ -1,0 +1,94 @@
+(let
+  (tuple
+    (field_pat
+      (name Ref)))
+  (path
+    (name std)
+    memory))
+(let
+  (tuple
+    (field_pat (pub) alloc
+      (name make)))
+  (path
+    (name std)
+    memory))
+(def find
+  (function
+    (binder vector
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name Vec)))))
+    (binder mid
+      (type
+        (name u64)))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name got)))
+          (call
+            (path
+              (name vec)
+              get)
+            (arg
+              (name vector))
+            (arg index
+              (name mid))))
+        (let
+          (tuple
+            (field_pat got
+              (name found)))
+          (call
+            (path
+              (name vec)
+              get)
+            (arg
+              (name vector))
+            (arg index
+              (name mid))))
+        (let
+          (ctor Some
+            (fields
+              (field_pat value
+                (tuple
+                  (field_pat at
+                    (name cell))))))
+          (path
+            (call
+              (name make)
+              (arg T
+                (name u64)))
+            made)
+          (else
+            (branch
+              (ctor None)
+              (block
+                (tail
+                  (number 0))))))
+        (let
+          (as range
+            (tuple
+              (field_pat
+                (name low))
+              (field_pat
+                (name high))))
+          (call
+            (name bounds)
+            (arg
+              (name vector))))
+        (let
+          (as whole
+            (tuple
+              (field_pat
+                (name first))))
+          (call
+            (name head)
+            (arg
+              (name vector))))
+        (tail
+          (name got))))))

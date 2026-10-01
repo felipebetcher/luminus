@@ -1,0 +1,30 @@
+(def low
+  (type
+    (name i8))
+  (number -128))
+(def less
+  (binary -
+    (name x)
+    (number 1)))
+(def same
+  (binary -
+    (name x)
+    (number 1)))
+(def more
+  (binary -
+    (name x)
+    (number -1)))
+(def call
+  (call
+    (name clamp)
+    (arg
+      (number -1))
+    (arg low
+      (number -128))
+    (arg high
+      (number 127))))
+(def items
+  (list
+    (number -1)
+    (number 0)
+    (number 1)))

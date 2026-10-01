@@ -1,0 +1,24 @@
+// ref_and_deref_steps.lus
+// After an operand a dot is a field step, or one of the steps `.deref` and
+// `.ref` (lang.md 2.1). `.ref` gives the address of a place, and `.deref`
+// the cell an address points to. A write takes `.deref` among its steps and
+// never `.ref`, which stands in its value.
+
+pub extern fill: function (buffer: Ref(Array(u64, 2)), count: u64, value: u64);
+
+swap = function (a: Ref(u64), b: Ref(u64)) {
+    t = a.deref;
+    mut a.deref = b.deref;
+    mut b.deref = t;
+};
+
+run = function (point: Point, buffer: Array(u64, 2), p: Ref(Point)) -> u64 {
+    x = point.x.ref;
+    cell = buffer[1].ref;
+    swap(a = x, b = cell);
+    fill(buffer = buffer.ref, count = 2, value = 7);
+    same = p.deref.ref;
+    mut p.deref.x = cell.deref;
+    field = p.x.ref;
+    field.deref
+};

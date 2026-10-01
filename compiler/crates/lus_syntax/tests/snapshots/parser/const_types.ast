@@ -1,0 +1,37 @@
+(def max
+  (function
+    (binder T
+      (type
+        (mark *
+          (type))))
+    (binder ord
+      (type
+        (const
+          (call
+            (name Ord)
+            (arg
+              (name T))))))
+    (binder a
+      (type
+        (name T)))
+    (binder b
+      (type
+        (name T)))
+    (result
+      (name T))
+    (body
+      (block
+        (tail
+          (name a))))))
+(extern (pub) checker_heap
+  (type
+    (function
+      (result
+        (const
+          (name Heap))))))
+(def table
+  (const
+    (call
+      (name crc_table)
+      (arg poly
+        (number 79764919)))))

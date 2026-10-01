@@ -1,0 +1,11 @@
+// negative_literals.lus
+// `-` right before a number, where an operand starts, is part of the literal
+// (lang.md 2.1 and 2.11). After an operand `-` is the difference, with or
+// without a space, so `x -1` is `x - 1`.
+
+low: i8 = -128;
+less = x - 1;
+same = x -1;
+more = x - -1;
+call = clamp(-1, low = -128, high = 127);
+items = [-1, 0, 1];

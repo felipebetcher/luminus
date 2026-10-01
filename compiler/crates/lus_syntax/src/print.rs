@@ -11,11 +11,12 @@
 //!   `(mut ...)`, a key `(const ...)`, a constructor `(ctor Name ...)`, and
 //!   `self` and `Self` are `(self_fn)` and `(self_type)`. The three types
 //!   keep their capital: `(Ref ...)`, `(Mut ... (to ...))` and `(Const ...)`.
-//!   The step `.deref` is `(deref ...)` and a write is `(write target
-//!   value)`.
+//!   The step `.deref` is `(deref ...)`, the step `.ref` is `(address_of
+//!   ...)` and a write is `(write target value)`.
 //! - Children come in source order.
 //! - An atom is a name as it is written, a number as its digits, a string as
-//!   its literal, a mark (`0`, `1` or `*`), an operator, or one of the two
+//!   its literal with its `-` when it is negative, a mark (`0`, `1`,
+//!   `tracked` or `*`), an operator, or one of the two
 //!   words `(pub)` and `(unbounded)`. An atom is written on the head line of
 //!   its node while no child has taken a line of its own, and on a line of its
 //!   own after that. So the field of a path comes under its base.
@@ -24,6 +25,8 @@
 //!   `(type ...)`, `(default ...)`, `(result ...)`, `(body ...)`,
 //!   `(tail ...)`, `(to ...)`, `(else ...)`, `(params ...)`, `(fields ...)`
 //!   and `(pub)`. A label is a level, so its content is on the next line.
+//! - A bare entry of the tuple type of a result is `(given NAME)`, where a
+//!   binder would be.
 //! - A constructor pattern written with parentheses prints `(fields ...)`
 //!   even when they are empty, so that `.Yes()` is told from `.Yes`.
 //! - An argument of a call and an element of a tuple are the same node: `(arg
@@ -253,6 +256,13 @@ impl<'a> Printer<'a> {
                 self.word(digits);
                 self.close();
             }
+            Expr::Negative(digits) => {
+                self.open("number");
+                let digits = self.sym(digits);
+                self.out.push_str(" -");
+                self.out.push_str(digits);
+                self.close();
+            }
             Expr::Str(span) => {
                 self.open("str");
                 let literal = self.text.get(span.range()).unwrap_or("");
@@ -277,6 +287,10 @@ impl<'a> Printer<'a> {
                 self.close();
             }
             Expr::Deref(inner) => self.wrap(level, "deref", inner),
+            Expr::AddressOf(inner) => self.wrap(level, "address_of", inner),
+            // Its binder prints it with the name. Anywhere else no parse
+            // makes one.
+            Expr::Given => self.leaf("given"),
             Expr::Path { base, field } => {
                 self.open("path");
                 self.child(level + 1, base);
@@ -432,8 +446,13 @@ impl<'a> Printer<'a> {
         }
     }
 
-    /// One binder: its name, its type and its default.
+    /// One binder: its name, its type and its default. A bare entry of a
+    /// result has its name only.
     fn binder(&mut self, level: usize, binder: Binder) {
+        if matches!(self.ast.expr(binder.ty), Expr::Given) {
+            self.named("given", binder.name);
+            return;
+        }
         self.open("binder");
         self.ident(binder.name);
         self.labelled(level + 1, "type", binder.ty);
@@ -553,6 +572,7 @@ fn mark(mark: Mark) -> &'static str {
     match mark {
         Mark::Zero => "0",
         Mark::One => "1",
+        Mark::Tracked => "tracked",
         Mark::Many => "*",
     }
 }
@@ -562,7 +582,14 @@ fn operator(op: BinOp) -> &'static str {
     match op {
         BinOp::Add => "+",
         BinOp::Sub => "-",
+        BinOp::Mul => "*",
         BinOp::Div => "/",
+        BinOp::Rem => "%",
+        BinOp::Shl => "<<",
+        BinOp::Shr => ">>",
+        BinOp::BitAnd => "&",
+        BinOp::BitXor => "^",
+        BinOp::BitOr => "|",
         BinOp::Lt => "<",
         BinOp::EqEq => "==",
     }
@@ -833,6 +860,73 @@ mod tests {
     }
 
     #[test]
+    fn the_tracked_mark_a_negative_literal_and_an_address() {
+        // [tracked T, -7, v.ref]
+        let mut t = Tree::new();
+        let inner = t.name("T");
+        let tracked = t.expr(Expr::Marked {
+            mark: Mark::Tracked,
+            inner,
+        });
+        let digits = t.interner.intern("7");
+        let negative = t.expr(Expr::Negative(digits));
+        let v = t.name("v");
+        let address = t.expr(Expr::AddressOf(v));
+        let elems = t.builder.add_expr_list(&[tracked, negative, address]);
+        let list = t.expr(Expr::List(elems));
+        assert_eq!(
+            t.print_value(list),
+            "\
+(def x
+  (list
+    (mark tracked
+      (name T))
+    (number -7)
+    (address_of
+      (name v))))
+"
+        );
+    }
+
+    #[test]
+    fn a_bare_entry_of_a_result_prints_its_name() {
+        // function (read: A) -> (got: T, read)
+        let mut t = Tree::new();
+        let a = t.name("A");
+        let read = t.binder("read", a, None);
+        let params = t.builder.add_binders(&[read]);
+        let ty = t.name("T");
+        let got = t.binder("got", ty, None);
+        let given = t.expr(Expr::Given);
+        let given = t.binder("read", given, None);
+        let fields = t.builder.add_binders(&[got, given]);
+        let result = t.expr(Expr::TupleType(fields));
+        let data = t.builder.add_function(FunctionData {
+            label: None,
+            params,
+            result: Some(result),
+            body: None,
+        });
+        let function = t.expr(Expr::Function(data));
+        assert_eq!(
+            t.print_value(function),
+            "\
+(def x
+  (function
+    (binder read
+      (type
+        (name A)))
+    (result
+      (tuple_type
+        (binder got
+          (type
+            (name T)))
+        (given read)))))
+"
+        );
+    }
+
+    #[test]
     fn paths_indexes_calls_and_operators() {
         // f(v.len, to = xs[i]) < 2
         let mut t = Tree::new();
@@ -889,7 +983,14 @@ mod tests {
         for (op, text) in [
             (BinOp::Add, "+"),
             (BinOp::Sub, "-"),
+            (BinOp::Mul, "*"),
             (BinOp::Div, "/"),
+            (BinOp::Rem, "%"),
+            (BinOp::Shl, "<<"),
+            (BinOp::Shr, ">>"),
+            (BinOp::BitAnd, "&"),
+            (BinOp::BitXor, "^"),
+            (BinOp::BitOr, "|"),
             (BinOp::Lt, "<"),
             (BinOp::EqEq, "=="),
         ] {

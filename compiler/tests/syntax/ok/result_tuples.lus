@@ -1,0 +1,24 @@
+// result_tuples.lus
+// After `->` a parenthesized list is a tuple type, whatever its first entry
+// (lang.md 2.1). An entry is a binder, or the bare name of a parameter, which
+// is a field of that name with the parameter's type (lang.md 2.5). One bare
+// entry is allowed there.
+
+pub extern close: function (host: Host, heap: Heap) -> (host);
+pub extern split: function (a: A, b: B) -> (a, b);
+
+main = function (host: Host) -> (host) {
+    puts(text = "hello");
+};
+
+show = function (at: Ref(u64), value: 0 u64, read: Access(at, value, part = _))
+    -> (copy: u64, same: Eq(copy, value), read) {
+    (copy = at.deref)
+};
+
+push = function (state: State, item: u64) -> (
+    state,
+    pushed: Result(Stack, (item: u64)),
+) {
+    (pushed = .Error(reason = (item = item)))
+};

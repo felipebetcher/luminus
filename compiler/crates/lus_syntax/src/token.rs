@@ -62,6 +62,18 @@ pub enum TokenKind {
     Minus,
     /// `/`
     Slash,
+    /// `%`
+    Percent,
+    /// `<<`
+    Shl,
+    /// `>>`
+    Shr,
+    /// `&`
+    Amp,
+    /// `^`
+    Caret,
+    /// `|`
+    Pipe,
     /// `Type`, the type of types.
     KwType,
     /// `type`, an inductive type.
@@ -88,13 +100,16 @@ pub enum TokenKind {
     KwSelfType,
     /// `const`
     KwConst,
+    /// `tracked`, the mark of what is owned out of the program.
+    KwTracked,
     /// `ref`
     KwRef,
     /// `mut`
     KwMut,
     /// `Const`, the type of a value the checker computed.
     KwConstType,
-    /// `Ref`, the type of a reader.
+    /// `Ref`, the type of a reader. Where the word is the name of the library
+    /// the parser makes it a `Name` before it reads the file.
     KwRefType,
     /// `Mut`, the type of a writer.
     KwMutType,
@@ -115,7 +130,7 @@ pub enum TokenKind {
 }
 
 /// The reserved words of `lang.md` 2.1, each with the token it makes.
-const RESERVED: [(&str, TokenKind); 19] = [
+const RESERVED: [(&str, TokenKind); 20] = [
     ("Type", TokenKind::KwType),
     ("type", TokenKind::KwTypeDef),
     ("function", TokenKind::KwFunction),
@@ -129,6 +144,7 @@ const RESERVED: [(&str, TokenKind); 19] = [
     ("self", TokenKind::KwSelf),
     ("Self", TokenKind::KwSelfType),
     ("const", TokenKind::KwConst),
+    ("tracked", TokenKind::KwTracked),
     ("ref", TokenKind::KwRef),
     ("mut", TokenKind::KwMut),
     ("Const", TokenKind::KwConstType),
@@ -141,7 +157,7 @@ impl TokenKind {
     /// Every kind, in the order they are declared. The tests that must
     /// cover every token (the lexer's, the robustness test's texts) read
     /// this one table, so that a kind added here reaches all of them.
-    pub const ALL: [TokenKind; 44] = [
+    pub const ALL: [TokenKind; 51] = [
         TokenKind::LParen,
         TokenKind::RParen,
         TokenKind::LBrace,
@@ -161,6 +177,12 @@ impl TokenKind {
         TokenKind::Plus,
         TokenKind::Minus,
         TokenKind::Slash,
+        TokenKind::Percent,
+        TokenKind::Shl,
+        TokenKind::Shr,
+        TokenKind::Amp,
+        TokenKind::Caret,
+        TokenKind::Pipe,
         TokenKind::KwType,
         TokenKind::KwTypeDef,
         TokenKind::KwFunction,
@@ -174,6 +196,7 @@ impl TokenKind {
         TokenKind::KwSelf,
         TokenKind::KwSelfType,
         TokenKind::KwConst,
+        TokenKind::KwTracked,
         TokenKind::KwRef,
         TokenKind::KwMut,
         TokenKind::KwConstType,
@@ -220,6 +243,12 @@ impl TokenKind {
             TokenKind::Plus => "+",
             TokenKind::Minus => "-",
             TokenKind::Slash => "/",
+            TokenKind::Percent => "%",
+            TokenKind::Shl => "<<",
+            TokenKind::Shr => ">>",
+            TokenKind::Amp => "&",
+            TokenKind::Caret => "^",
+            TokenKind::Pipe => "|",
             TokenKind::Underscore => "_",
             TokenKind::Name
             | TokenKind::Number
@@ -266,6 +295,12 @@ impl TokenKind {
             TokenKind::Plus => "`+`",
             TokenKind::Minus => "`-`",
             TokenKind::Slash => "`/`",
+            TokenKind::Percent => "`%`",
+            TokenKind::Shl => "`<<`",
+            TokenKind::Shr => "`>>`",
+            TokenKind::Amp => "`&`",
+            TokenKind::Caret => "`^`",
+            TokenKind::Pipe => "`|`",
             TokenKind::Underscore => "`_`",
             TokenKind::KwType => "`Type`",
             TokenKind::KwTypeDef => "`type`",
@@ -280,6 +315,7 @@ impl TokenKind {
             TokenKind::KwSelf => "`self`",
             TokenKind::KwSelfType => "`Self`",
             TokenKind::KwConst => "`const`",
+            TokenKind::KwTracked => "`tracked`",
             TokenKind::KwRef => "`ref`",
             TokenKind::KwMut => "`mut`",
             TokenKind::KwConstType => "`Const`",
@@ -315,6 +351,7 @@ mod tests {
         assert_eq!(TokenKind::reserved("self"), Some(TokenKind::KwSelf));
         assert_eq!(TokenKind::reserved("Self"), Some(TokenKind::KwSelfType));
         assert_eq!(TokenKind::reserved("mut"), Some(TokenKind::KwMut));
+        assert_eq!(TokenKind::reserved("tracked"), Some(TokenKind::KwTracked));
     }
 
     #[test]

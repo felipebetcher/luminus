@@ -456,6 +456,16 @@ fn extern_of(ctx: &Ctx, op: BinOp, at: Loc) -> Elab<GlobalId> {
         BinOp::Div => (builtins.half_u64, "half_u64", "`/ 2`"),
         BinOp::Lt => (builtins.lt_u64, "lt_u64", "`<`"),
         BinOp::EqEq => (builtins.eq_u64, "eq_u64", "`==`"),
+        BinOp::Mul
+        | BinOp::Rem
+        | BinOp::Shl
+        | BinOp::Shr
+        | BinOp::BitAnd
+        | BinOp::BitXor
+        | BinOp::BitOr => {
+            let what = "the operators `*`, `%`, `<<`, `>>`, `&`, `^` and `|`";
+            return Err(ElabError::not_built_yet(at, what));
+        }
     };
     found.ok_or_else(|| {
         let note = format!("{written} is `{name}` of the module `machine`");

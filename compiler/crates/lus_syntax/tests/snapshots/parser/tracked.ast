@@ -1,0 +1,58 @@
+(def a
+  (mark tracked
+    (type)))
+(def Entry
+  (mark tracked
+    (type_def
+      (ctor_decl Entry
+        (fields
+          (binder at
+            (type
+              (call
+                (name Ref)
+                (arg
+                  (name u64)))))
+          (binder held
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name at))
+                (arg
+                  (number 0))))))))))
+(extern (pub) open_heap
+  (type
+    (mark tracked
+      (function
+        (binder host
+          (type
+            (name Host)))
+        (result
+          (tuple_type
+            (given host)
+            (binder heap
+              (type
+                (name Heap)))))))))
+(def f
+  (function
+    (binder made
+      (type
+        (mark tracked
+          (call
+            (name Option)
+            (arg
+              (call
+                (name Access)
+                (arg
+                  (name at))
+                (arg
+                  (name value))))))))
+    (binder nodes
+      (type
+        (mark tracked
+          (call
+            (name List)
+            (arg
+              (name Entry))))))
+    (body
+      (block))))

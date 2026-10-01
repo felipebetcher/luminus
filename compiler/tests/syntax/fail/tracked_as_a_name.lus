@@ -1,0 +1,12 @@
+// tracked_as_a_name.lus
+// `tracked` is a reserved word and always a mark (lang.md 2.1). It is no
+// name: not of a definition, of a binding, of a field or of a parameter.
+
+tracked = 1;   //~ ERROR LUS0001 found `tracked`, expected a statement
+
+keep = function (count: u64) -> u64 {
+    tracked = count;   //~ ERROR LUS0001 found `tracked`, expected a pattern
+    count.tracked      //~ ERROR LUS0001 found `tracked`, expected a name
+};
+
+Held = type { Held(tracked: u64) };   //~ ERROR LUS0001 found `tracked`, expected a name

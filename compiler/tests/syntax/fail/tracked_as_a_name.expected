@@ -1,0 +1,32 @@
+error[LUS0001]: syntax error: found `tracked`, expected a statement
+ --> compiler/tests/syntax/fail/tracked_as_a_name.lus:5:1
+  |
+5 | tracked = 1;   //~ ERROR LUS0001 found `tracked`, expected a statement
+  | ^^^^^^^
+  = found: `tracked`
+  = expected: a statement
+
+error[LUS0001]: syntax error: found `tracked`, expected a pattern
+ --> compiler/tests/syntax/fail/tracked_as_a_name.lus:8:5
+  |
+8 |     tracked = count;   //~ ERROR LUS0001 found `tracked`, expected a pattern
+  |     ^^^^^^^
+  = found: `tracked`
+  = expected: a pattern
+
+error[LUS0001]: syntax error: found `tracked`, expected a name
+ --> compiler/tests/syntax/fail/tracked_as_a_name.lus:9:11
+  |
+9 |     count.tracked      //~ ERROR LUS0001 found `tracked`, expected a name
+  |           ^^^^^^^
+  = found: `tracked`
+  = expected: a name
+
+error[LUS0001]: syntax error: found `tracked`, expected a name
+  --> compiler/tests/syntax/fail/tracked_as_a_name.lus:12:20
+   |
+12 | Held = type { Held(tracked: u64) };   //~ ERROR LUS0001 found `tracked`, expected a name
+   |                    ^^^^^^^
+   = found: `tracked`
+   = expected: a name
+4 errors

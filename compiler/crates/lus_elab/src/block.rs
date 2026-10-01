@@ -1759,6 +1759,14 @@ fn operator_binding(ctx: &Ctx, stmt: StmtId) -> Option<(ExprId, Ident)> {
     match op {
         BinOp::Add | BinOp::Sub | BinOp::Div => Some((value, name)),
         BinOp::Lt | BinOp::EqEq => None,
+        // Not read yet: `hoist::extern_of` refuses them where they stand.
+        BinOp::Mul
+        | BinOp::Rem
+        | BinOp::Shl
+        | BinOp::Shr
+        | BinOp::BitAnd
+        | BinOp::BitXor
+        | BinOp::BitOr => None,
     }
 }
 

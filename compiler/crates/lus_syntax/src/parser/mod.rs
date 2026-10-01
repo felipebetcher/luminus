@@ -60,6 +60,7 @@ const A_CONSTRUCTOR: &str = "a constructor";
 /// diagnostics are its own only; otherwise the parser's follow them.
 pub fn parse(file: FileId, text: &str, interner: &mut Interner) -> (Ast, Vec<Diagnostic>) {
     let (mut tokens, mut diags) = lex(file, text);
+    name_the_library_ref(&mut tokens);
     // An error at the end of the file sits at the end of the last token, not
     // at the end of the text, so that nothing is ever reported on a line past
     // the last line the file has.
@@ -89,6 +90,39 @@ pub fn parse(file: FileId, text: &str, interner: &mut Interner) -> (Ast, Vec<Dia
         diags.append(&mut parser.diags);
     }
     (parser.builder.finish(top), diags)
+}
+
+/// Makes a name of each `Ref` that is the name of the library and not the
+/// word of the type of a reader. The word takes an operand, and none starts
+/// with `:`, `,`, `)` or `=`; before a `(` it is the name too, applied, and
+/// so it is after a dot, where no word stands.
+fn name_the_library_ref(tokens: &mut [Token]) {
+    for index in 0..tokens.len() {
+        let Some(token) = tokens.get(index) else {
+            continue;
+        };
+        if token.kind != TokenKind::KwRefType {
+            continue;
+        }
+        let before = index.checked_sub(1).and_then(|at| tokens.get(at));
+        let after = tokens.get(index + 1);
+        let after_a_dot = before.is_some_and(|token| token.kind == TokenKind::Dot);
+        let before_no_operand = after.is_some_and(|token| {
+            matches!(
+                token.kind,
+                TokenKind::LParen
+                    | TokenKind::Colon
+                    | TokenKind::Comma
+                    | TokenKind::RParen
+                    | TokenKind::Eq
+            )
+        });
+        if (after_a_dot || before_no_operand)
+            && let Some(token) = tokens.get_mut(index)
+        {
+            token.kind = TokenKind::Name;
+        }
+    }
 }
 
 /// True for the two errors of the lexer that leave a token the language has no
