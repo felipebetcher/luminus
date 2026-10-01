@@ -112,6 +112,8 @@ array, whose value has an empty cell where its element is empty.
 | `Ref(T)` | a location. Its word is never the word of zero, and `Option(Ref(T))` is one word, zero for `.None`. |
 | `Content(T)` | `content T`: `Uninit` or `Init v` |
 | `Part` | `Qp`, the positive rationals. `part_sum` is `+`, `part_of` is `*`. |
+| `size(T)` | `ty_size T`, counted in cells and not in bytes. The library reads one thing of it, whether it is zero, and a type takes no cell when it takes no byte. |
+| `at_cell(at, i)`, `at_offset(at, from, count)` | `at_cell T l i` and `at_offset T l from`: `l >> (i * ty_size T)`. The count of a range is in its type only. |
 | `Access(at, content, part)` | `access T l c q`: `(∃ ws, cells l q ws ∗ content_rep T c q ws) ∗ fills l q (content_fill T c)` |
 | `Alloc(at, by = heap, part)` | `alloc T l q`: `block l (ty_size T) q` |
 | `Frozen(at, content)` | `frozen T l c`: `∃ V, ⊒V ∗ inv memN (∃ q, @{V} access T l c q)`, an invariant that keeps some part of the access for ever |
@@ -217,15 +219,18 @@ does not; the section after the table says why.
 | Extern | Lemma | File | The lemma asks more |
 |---|---|---|---|
 | `read` | `read` | `instructions.v` | |
-| `take` | `take` | `instructions.v` | |
+| `move_out` | `move_out` | `instructions.v` | |
 | `write` | `write` | `instructions.v` | |
 | `set` | `set` | `instructions.v` | |
 | `read_at` | `read_at` | `instructions.v` | |
-| `take_at` | `take_at` | `instructions.v` | |
+| `move_out_at` | `move_out_at` | `instructions.v` | |
 | `write_at` | `write_at` | `instructions.v` | |
 | `set_at` | `set_at` | `instructions.v` | |
 | `index` | `index`, with `at_cell` | `instructions.v`, `types.v` | |
 | `slice` | `slice`, with `at_offset` | `instructions.v`, `types.v` | |
+| `at_offset` of an `at_offset` | `at_offset_at_offset` | `access.v` | |
+| `at_cell` of an `at_offset` | `at_cell_at_offset` | `access.v` | |
+| `at_offset(at, 0, n)` is `at` | `at_offset_0` | `access.v` | |
 | `forget` | `forget` | `access.v` | |
 | `forget_at` | `forget_at` | `access.v` | |
 | `spread` | `spread` | `access.v` | |
@@ -239,6 +244,8 @@ does not; the section after the table says why.
 | `freeze` | `freeze` | `frozen.v` | |
 | `thaw` | `thaw` | `frozen.v` | `Splits T` |
 | `leak` | `leak` | `heap.v` | |
+| `split_alloc` | `split_alloc` | `heap.v` | |
+| `join_alloc` | `join_alloc` | `heap.v` | |
 | `bounded` | `bounded` | `access.v` | a cell: `0 < ty_size T` |
 | `apart` | `apart` | `access.v` | |
 | `agree` | `agree` | `access.v` | `Agrees T`, `Fills T`, a cell |
@@ -254,12 +261,14 @@ does not; the section after the table says why.
 | the cut of a record by field, and its mend | `record_cut_mend`, `record_uninit_cut_mend` | `builtin.v` | the layout: `tiles 0 Ts os` |
 | a token inside a content | `access_token_out`, `alloc_token_out`, `whole_token_out` | `builtin.v` | |
 
-Beside these: `apart_in_array` says that two ranges of one array whose
-parts sum above 1 do not meet, by their two offsets and their two lengths.
-`agree_full` is `agree` of two full contents, with `Agrees T` alone, and
-`agree_array` is `agree` of the contents of two arrays. `alloc_split_join`
-cuts an `Alloc` by part, and `alloc_whole_alone` says that the whole `Alloc`
-is never held beside a part of it.
+Beside these: `at_cell_inj` says that two cells of an array of cells are
+one address only at one index. `read_one` and `store_one` are the read and
+the write of one cell as a triple. `apart_in_array` says that two ranges of
+one array whose parts sum above 1 do not meet, by their two offsets and
+their two lengths. `agree_full` is `agree` of two full contents, with
+`Agrees T` alone, and `agree_array` is `agree` of the contents of two
+arrays. `alloc_whole_alone` says that the whole `Alloc` is never held
+beside a part of it.
 
 ### Where a lemma asks more
 
@@ -269,7 +278,8 @@ is never held beside a part of it.
   a cell.
 - **`Splits T`.** A content is cut by part when each token it holds has a
   part. A content that holds a token with no part is in an access only at
-  the part 1 (`whole_token_out`), so there is nothing to cut.
+  the part 1 (`whole_token_out`), so there is nothing to cut. `thaw` cuts
+  the part that the invariant keeps, so it asks the same.
 - **`Agrees T` and `Fills T`.** Two parts of one address hold the same
   words, the same tokens and the same full cells, and nothing more. An
   erased field is in no cell (`erased_any`), so two parts may name two
@@ -283,7 +293,8 @@ is never held beside a part of it.
   `T: * Type` on `set`, `set_at`, `forget` and `forget_at`, the content of
   the end of a local, `spare` on `resize_array`.
 - The machine adds any offset to an address, so `index` and `slice` do not
-  use the bound they owe, and `forget_at` out of range changes nothing.
+  use the bound they owe, the three laws of addresses hold with no bound,
+  and `forget_at` out of range changes nothing.
 - `Alloc(at, by, part)` is read for `by = heap`.
 
 ## Versions

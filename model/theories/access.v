@@ -22,19 +22,27 @@ Section access.
 
   (** * Addresses inside an array *)
 
-  (** The equations of [at_cell] and [at_offset]. *)
+  (** The laws of [at_cell] and [at_offset]. An address is a block and an
+      offset, and each of the two adds to the offset. So the laws are
+      equations of sums, and none of them needs a bound: the bounds the
+      library writes on them keep an address inside its array, which the
+      machine does not ask of an addition. *)
   Lemma at_cell_0 T l : at_cell T l 0 = l.
   Proof. by rewrite /at_cell /= shift_lblock_0. Qed.
 
+  (** The range that starts at the first cell of an array is at the
+      address of the array. *)
   Lemma at_offset_0 T l : at_offset T l 0 = l.
   Proof. by rewrite /at_offset /= shift_lblock_0. Qed.
 
+  (** A cell of a range of an array is a cell of the array. *)
   Lemma at_cell_at_offset T l from i :
     at_cell T (at_offset T l from) i = at_cell T l (from + i).
   Proof.
     rewrite /at_cell /at_offset shift_lblock_assoc. f_equal. lia.
   Qed.
 
+  (** A range of a range of an array is a range of the array. *)
   Lemma at_offset_at_offset T l from from' :
     at_offset T (at_offset T l from) from' = at_offset T l (from + from').
   Proof. apply at_cell_at_offset. Qed.

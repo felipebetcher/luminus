@@ -33,9 +33,9 @@ Section instructions.
     iFrame "Hf". iExists ws. by iFrame.
   Qed.
 
-  (** [take]: the whole access and a full content. The value moves out
+  (** [move_out]: the whole access and a full content. The value moves out
       with its tokens, and the cell is left empty. *)
-  Lemma take T tid E l v (Φ : list val → vProp) :
+  Lemma move_out T tid E l v (Φ : list val → vProp) :
     ↑histN ⊆ E →
     access T l (Init v) 1 -∗
     (∀ ws, ty_rep T v 1 ws -∗ access T l Uninit 1 -∗ Φ ws) -∗
@@ -135,8 +135,8 @@ Section instructions.
     by rewrite list_insert_id.
   Qed.
 
-  (** [take_at]: the cell [i] is left empty. *)
-  Lemma take_at T tid E n l (cs : list (content T)) i v
+  (** [move_out_at]: the cell [i] is left empty. *)
+  Lemma move_out_at T tid E n l (cs : list (content T)) i v
       (Φ : list val → vProp) :
     ↑histN ⊆ E → cs !! i = Some (Init v) →
     access (array T n) l (Init cs) 1 -∗
@@ -146,7 +146,7 @@ Section instructions.
   Proof.
     iIntros (? Hi) "H Post".
     iDestruct (array_acc with "H") as "[Hi Hclose]"; [done|].
-    iApply (take with "Hi"); [done|]. iIntros (ws) "Hv Hi".
+    iApply (move_out with "Hi"); [done|]. iIntros (ws) "Hv Hi".
     iApply ("Post" with "Hv"). by iApply "Hclose".
   Qed.
 

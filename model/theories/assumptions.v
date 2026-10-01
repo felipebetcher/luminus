@@ -6,11 +6,11 @@ From luminus Require Import instructions heap frozen builtin example.
 
 (** The reads and the writes. *)
 Print Assumptions read.
-Print Assumptions take.
+Print Assumptions move_out.
 Print Assumptions write.
 Print Assumptions set.
 Print Assumptions read_at.
-Print Assumptions take_at.
+Print Assumptions move_out_at.
 Print Assumptions write_at.
 Print Assumptions set_at.
 
@@ -18,6 +18,7 @@ Print Assumptions set_at.
 Print Assumptions index.
 Print Assumptions slice.
 Print Assumptions at_cell_at_offset.
+Print Assumptions at_offset_0.
 Print Assumptions at_offset_at_offset.
 
 (** The tracked moves. *)
@@ -52,7 +53,8 @@ Print Assumptions resize_array.
 Print Assumptions free.
 Print Assumptions free_array.
 Print Assumptions move_array.
-Print Assumptions alloc_split_join.
+Print Assumptions split_alloc.
+Print Assumptions join_alloc.
 Print Assumptions alloc_whole_alone.
 
 (** The forms the checkers have built in. *)

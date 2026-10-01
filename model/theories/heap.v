@@ -178,6 +178,13 @@ Section heap.
     alloc T l (p + q) ⊣⊢ alloc T l p ∗ alloc T l q.
   Proof. apply alloc_fractional. Qed.
 
+  (** [split_alloc] and [join_alloc]. *)
+  Lemma split_alloc T l p q : alloc T l (p + q) ⊢ alloc T l p ∗ alloc T l q.
+  Proof. by rewrite alloc_split_join. Qed.
+
+  Lemma join_alloc T l p q : alloc T l p ∗ alloc T l q ⊢ alloc T l (p + q).
+  Proof. by rewrite alloc_split_join. Qed.
+
   (** A part of the right to free is a piece of the whole and nothing
       more: no instruction asks it. What it says is that nobody else holds
       the whole, so the block is not freed while the part is held. *)
