@@ -7,3 +7,5 @@
 -arg -w -arg -redundant-canonical-projection
 
 theories/ground.v
+theories/machine.v
+theories/types.v
