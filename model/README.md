@@ -1625,7 +1625,7 @@ pub unlock = function (
     (next, now, cell, seen, after, carries) =
         atomic.store(at = flag, value = 0, order = .Release, before = v);
     // after and carries: `v` is below view(next), so the data is at view(next).
-    (kept) = atomic.at_mono(kept = kept, le = trans(after, carries));
+    (kept) = atomic.at_mono(kept = kept, le = atomic.le_trans(left = after, right = carries));
     invariant.close(handle = shared, inside = (state = 0, w = next, cell = cell, held = kept));
     atomic.at_elim(kept = seen);
 };
