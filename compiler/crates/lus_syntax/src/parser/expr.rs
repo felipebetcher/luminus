@@ -14,20 +14,34 @@ use crate::token::TokenKind;
 /// How tightly an operator holds its two sides. The left power decides
 /// whether the loop takes the operator, and the right one what its right side
 /// may hold, so a left associative operator has the higher power on its right.
+/// The seven levels are those of `lang.md` 2.1.
 fn power(op: BinOp) -> (u8, u8) {
     match op {
         BinOp::Lt | BinOp::EqEq => (1, 2),
-        BinOp::Add | BinOp::Sub => (3, 4),
-        BinOp::Div => (5, 6),
+        BinOp::BitOr => (3, 4),
+        BinOp::BitXor => (5, 6),
+        BinOp::BitAnd => (7, 8),
+        BinOp::Shl | BinOp::Shr => (9, 10),
+        BinOp::Add | BinOp::Sub => (11, 12),
+        BinOp::Mul | BinOp::Div | BinOp::Rem => (13, 14),
     }
 }
 
-/// The operator a token writes, when it writes one.
+/// The operator a token writes after an operand, when it writes one. There
+/// `*` is the product and `-` the difference; where an operand starts they
+/// are a mark and the sign of a literal.
 fn operator(kind: TokenKind) -> Option<BinOp> {
     match kind {
         TokenKind::Plus => Some(BinOp::Add),
         TokenKind::Minus => Some(BinOp::Sub),
+        TokenKind::Star => Some(BinOp::Mul),
         TokenKind::Slash => Some(BinOp::Div),
+        TokenKind::Percent => Some(BinOp::Rem),
+        TokenKind::Shl => Some(BinOp::Shl),
+        TokenKind::Shr => Some(BinOp::Shr),
+        TokenKind::Amp => Some(BinOp::BitAnd),
+        TokenKind::Caret => Some(BinOp::BitXor),
+        TokenKind::Pipe => Some(BinOp::BitOr),
         TokenKind::Lt => Some(BinOp::Lt),
         TokenKind::EqEq => Some(BinOp::EqEq),
         _ => None,
@@ -49,6 +63,7 @@ fn a_mark_goes_before(kind: TokenKind) -> bool {
             | TokenKind::KwTypeDef
             | TokenKind::KwFunction
             | TokenKind::LParen
+            | TokenKind::KwConst
             | TokenKind::KwRefType
             | TokenKind::KwMutType
             | TokenKind::KwConstType
@@ -59,7 +74,7 @@ fn a_mark_goes_before(kind: TokenKind) -> bool {
 /// One prefix of an operand.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Prefix {
-    /// `0`, `1` or `*`.
+    /// `0`, `1`, `tracked` or `*`.
     Mark(Mark),
     /// `ref`
     Ref,
@@ -85,6 +100,7 @@ impl Prefix {
         match self {
             Prefix::Mark(Mark::Zero) => "0",
             Prefix::Mark(Mark::One) => "1",
+            Prefix::Mark(Mark::Tracked) => "tracked",
             Prefix::Mark(Mark::Many) => "*",
             Prefix::Ref => "ref",
             Prefix::Mut => "mut",
@@ -141,9 +157,10 @@ impl Parser<'_> {
 
     /// The prefix the parser is on, when it is on one. A number is a mark
     /// only when it is `0` or `1` and the next token may carry a mark, and so
-    /// is `*`.
+    /// is `*`. `tracked` is always a mark.
     fn prefix_here(&self) -> Option<Prefix> {
         match self.peek() {
+            TokenKind::KwTracked => Some(Prefix::Mark(Mark::Tracked)),
             TokenKind::KwRef => Some(Prefix::Ref),
             TokenKind::KwMut => Some(Prefix::Mut),
             TokenKind::KwConst => Some(Prefix::Const),
@@ -199,8 +216,8 @@ impl Parser<'_> {
         Ok(self.builder.add_expr(Expr::Mut { inner }, span))
     }
 
-    /// A primary and every `( args )`, `. name` and `[ index ]` after it. No
-    /// postfix follows a primary that ends in `}`, so that a `.` after a
+    /// A primary and every `( args )`, `. name`, `. deref`, `. ref` and
+    /// `[ index ]` after it. No postfix follows a primary that ends in `}`, so that a `.` after a
     /// block starts what comes next.
     fn operand(&mut self) -> Parsed<ExprId> {
         let mut expr = self.primary()?;
@@ -231,6 +248,12 @@ impl Parser<'_> {
                     let end = self.bump().span;
                     let span = self.builder.expr_span(expr).join(end);
                     expr = self.builder.add_expr(Expr::Deref(expr), span);
+                }
+                TokenKind::Dot if self.peek_ahead(1) == TokenKind::KwRef => {
+                    self.bump();
+                    let end = self.bump().span;
+                    let span = self.builder.expr_span(expr).join(end);
+                    expr = self.builder.add_expr(Expr::AddressOf(expr), span);
                 }
                 TokenKind::Dot => {
                     self.bump();
@@ -281,6 +304,15 @@ impl Parser<'_> {
                 let digits = self.interner.intern(digits);
                 Ok(self.builder.add_expr(Expr::Number(digits), span))
             }
+            TokenKind::Minus if self.at_a_negative_literal() => {
+                let sign = self.bump().span;
+                let span = self.bump().span;
+                let digits = self.text_of(span);
+                let digits = self.interner.intern(digits);
+                Ok(self
+                    .builder
+                    .add_expr(Expr::Negative(digits), sign.join(span)))
+            }
             TokenKind::Str => {
                 let span = self.bump().span;
                 Ok(self.builder.add_expr(Expr::Str(span), span))
@@ -305,6 +337,14 @@ impl Parser<'_> {
             }
             _ => Err(self.syntax_error(&[AN_EXPRESSION])),
         }
+    }
+
+    /// True on a `-` with a number right after it, nothing between: where an
+    /// operand starts the two are one negative literal (`lang.md` 2.1).
+    fn at_a_negative_literal(&self) -> bool {
+        self.at_kind(TokenKind::Minus)
+            && self.peek_ahead(1) == TokenKind::Number
+            && self.here().end == self.span_ahead(1).start
     }
 
     /// `Ref operand`, `Mut operand [-> operand]` and `Const operand`. They
@@ -595,7 +635,7 @@ impl Parser<'_> {
     fn function_with_params(&mut self, start: Span, label: Option<Ident>) -> Parsed<ExprId> {
         let params = self.binder_list()?;
         let result = if self.eat(TokenKind::Arrow).is_some() {
-            Some(self.expression()?)
+            Some(self.result()?)
         } else {
             None
         };
@@ -619,6 +659,43 @@ impl Parser<'_> {
         let id = self.builder.add_function(data);
         let span = start.join(self.last_span());
         Ok(self.builder.add_expr(Expr::Function(id), span))
+    }
+
+    /// What stands after the `->` of a function. A parenthesized list is a
+    /// tuple type there, whatever its first entry, and one bare entry is
+    /// allowed (`lang.md` 2.1). Anything else is an expression.
+    fn result(&mut self) -> Parsed<ExprId> {
+        if !self.at_kind(TokenKind::LParen) {
+            return self.expression();
+        }
+        self.nested(|parser| {
+            let open = parser.bump().span;
+            if parser.at_kind(TokenKind::RParen) {
+                let span = open.join(parser.here());
+                let found = parser.found();
+                return Err(parser.syntax_message(span, &found, "there is no empty tuple"));
+            }
+            let binders = parser.comma_list(TokenKind::RParen, Self::given)?;
+            let span = open.join(parser.last_span());
+            let binders = parser.builder.add_binders(&binders);
+            Ok(parser.builder.add_expr(Expr::TupleType(binders), span))
+        })
+    }
+
+    /// One entry of the tuple type of a result: a binder, or the bare name of
+    /// a parameter, which is a field of that name with the parameter's type.
+    fn given(&mut self) -> Parsed<Binder> {
+        let bare = matches!(self.peek_ahead(1), TokenKind::Comma | TokenKind::RParen);
+        if !(bare && self.at_kind(TokenKind::Name)) {
+            return self.binder();
+        }
+        let name = self.name()?;
+        let ty = self.builder.add_expr(Expr::Given, name.span);
+        Ok(Binder {
+            name,
+            ty,
+            default: None,
+        })
     }
 
     /// `function (fields) { body }`, whose parameter types come from the

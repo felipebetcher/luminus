@@ -523,6 +523,9 @@ impl Walk<'_, '_> {
             | Expr::MutType { .. }
             | Expr::ConstType(_)
             | Expr::Deref(_)
+            | Expr::AddressOf(_)
+            | Expr::Negative(_)
+            | Expr::Given
             | Expr::Index { .. }
             | Expr::List(_)
             | Expr::Repeat { .. } => {}
@@ -712,7 +715,8 @@ impl Walk<'_, '_> {
             | Expr::Const(inner)
             | Expr::RefType(inner)
             | Expr::ConstType(inner)
-            | Expr::Deref(inner) => self.calls_in_expr(inner, next),
+            | Expr::Deref(inner)
+            | Expr::AddressOf(inner) => self.calls_in_expr(inner, next),
             Expr::Mut { inner, .. } | Expr::MutType { inner, .. } => {
                 self.calls_in_expr(inner, next)
             }
@@ -737,6 +741,8 @@ impl Walk<'_, '_> {
             | Expr::Name(_)
             | Expr::Ctor(_)
             | Expr::Number(_)
+            | Expr::Negative(_)
+            | Expr::Given
             | Expr::Str(_) => false,
         }
     }

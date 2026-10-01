@@ -1899,6 +1899,7 @@ fn state_prefix(ctx: &Ctx, written: ExprId) -> Elab<(Written, ExprId)> {
     match mark {
         AstMark::Zero => Ok((Written::Ghost, prefix.ty)),
         AstMark::One => Ok((Written::Once, prefix.ty)),
+        AstMark::Tracked => Err(function::tracked_not_built_yet(ctx, at)),
         AstMark::Many => Err(function::plain_prefix_error(
             ctx,
             at,

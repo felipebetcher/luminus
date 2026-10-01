@@ -727,9 +727,9 @@ fn a_name_from_a_module_and_an_item_of_one_name_are_reported_at_the_item() {
         &[("src/one.lus", "pub size = Type;\n")],
         "(size) = src.one;\nsize = Type;\n",
     );
-    // `(size)` is one bare entry, which is no pattern (`(size = size)` is),
-    // so the first statement is a syntax error and nothing else is read.
-    assert_eq!(codes(&session), vec!["LUS0001"]);
+    // `(size)` is a pattern of one entry, which takes the field of that name
+    // (`lang.md` 2.13), so it is reported as a longer pattern is.
+    assert_eq!(codes(&session), vec!["LUS1007"]);
     let session = with(
         &[("src/one.lus", "pub size = Type;\npub other = Type;\n")],
         "(size, other) = src.one;\nsize = Type;\n",

@@ -798,6 +798,7 @@ fn before_the_type(ctx: &mut Ctx, prefix: &Prefix) -> Elab<()> {
             // `u64` (`lang.md` 4.6).
             AstMark::One if !writes => return Ok(()),
             AstMark::One => "a `mut` lend is used once already: the `1` says nothing",
+            AstMark::Tracked => return Err(tracked_not_built_yet(ctx, at)),
             AstMark::Many => "a lend is `*` by itself or cannot be",
         };
         return Err(plain_prefix_error(ctx, at, why));
@@ -815,6 +816,11 @@ fn before_the_type(ctx: &mut Ctx, prefix: &Prefix) -> Elab<()> {
         ));
     }
     Ok(())
+}
+
+/// LUS9001 for the mark `tracked`, which the checker does not read yet.
+pub fn tracked_not_built_yet(ctx: &Ctx, at: ExprId) -> ElabError {
+    ElabError::not_built_yet(ctx.expr_loc(at), "the mark `tracked`")
 }
 
 /// What the mark at the head of a binder's type writes, once the class of
@@ -839,6 +845,7 @@ fn mark_on(ctx: &mut Ctx, prefix: &Prefix, ty: &Value, class: Class4) -> Elab<Wr
                 "an erased value is never used once",
             )),
         },
+        AstMark::Tracked => Err(tracked_not_built_yet(ctx, at)),
         AstMark::Many => {
             let why = if class == Class4::Many {
                 "the `*` says nothing"
@@ -1123,7 +1130,8 @@ fn mentions(ast: &Ast, expr: ExprId, looking: Looking, depth: u32) -> bool {
         | Expr::RefType(inner)
         | Expr::ConstType(inner)
         | Expr::Mut { inner }
-        | Expr::Deref(inner) => mentions(ast, inner, looking, next),
+        | Expr::Deref(inner)
+        | Expr::AddressOf(inner) => mentions(ast, inner, looking, next),
         Expr::MutType { inner, to } => {
             mentions(ast, inner, looking, next)
                 || to.is_some_and(|to| mentions(ast, to, looking, next))
@@ -1234,6 +1242,8 @@ fn mentions(ast: &Ast, expr: ExprId, looking: Looking, depth: u32) -> bool {
         | Expr::Hole
         | Expr::Ctor(_)
         | Expr::Number(_)
+        | Expr::Negative(_)
+        | Expr::Given
         | Expr::Str(_) => false,
     }
 }
