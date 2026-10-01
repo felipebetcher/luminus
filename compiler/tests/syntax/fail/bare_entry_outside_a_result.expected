@@ -1,0 +1,37 @@
+error[LUS0001]: syntax error: found `)`, expected `:`
+ --> compiler/tests/syntax/fail/bare_entry_outside_a_result.lus:7:24
+  |
+7 | take: function (a: A, b);                        //~ ERROR LUS0001 found `)`, expected `:`
+  |                        ^
+  = found: `)`
+  = expected: `:`
+
+error[LUS0001]: syntax error: `:` and `=` in one list
+ --> compiler/tests/syntax/fail/bare_entry_outside_a_result.lus:8:15
+  |
+8 | Pair = (a: A, b);                                //~ ERROR LUS0001 `:` and `=` in one list
+  |               ^
+  = found: `b`
+
+error[LUS0001]: syntax error: a list of one entry is not a value: write `{ x }`
+ --> compiler/tests/syntax/fail/bare_entry_outside_a_result.lus:9:28
+  |
+9 | give: function (a: A) -> { (a) };                //~ ERROR LUS0001 a list of one entry is not a value: write `{ x }`
+  |                            ^^^
+  = found: `)`
+
+error[LUS0001]: syntax error: there is no empty tuple
+  --> compiler/tests/syntax/fail/bare_entry_outside_a_result.lus:10:22
+   |
+10 | none: function () -> ();                         //~ ERROR LUS0001 there is no empty tuple
+   |                      ^^
+   = found: `)`
+
+error[LUS0001]: syntax error: found `=`, expected `:`
+  --> compiler/tests/syntax/fail/bare_entry_outside_a_result.lus:11:30
+   |
+11 | named: function (a: A) -> (a = 1);               //~ ERROR LUS0001 found `=`, expected `:`
+   |                              ^
+   = found: `=`
+   = expected: `:`
+5 errors

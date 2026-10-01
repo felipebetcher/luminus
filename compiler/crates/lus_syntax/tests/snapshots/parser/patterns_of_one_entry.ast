@@ -1,0 +1,70 @@
+(let
+  (tuple
+    (field_pat
+      (name Ref)))
+  (path
+    (name std)
+    memory))
+(let
+  (tuple
+    (field_pat (pub) read
+      (name rd)))
+  (path
+    (name std)
+    memory))
+(def f
+  (lambda
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name got)))
+          (call
+            (path
+              (name vec)
+              get)
+            (arg
+              (name vector))
+            (arg index
+              (name mid))))
+        (let
+          (tuple
+            (field_pat got
+              (name found)))
+          (call
+            (path
+              (name vec)
+              get)
+            (arg
+              (name vector))
+            (arg index
+              (name mid))))
+        (let
+          (ctor Some
+            (fields
+              (field_pat value
+                (tuple
+                  (field_pat at
+                    (name cell))))))
+          (path
+            (call
+              (name alloc)
+              (arg T
+                (name u64)))
+            made)
+          (else
+            (branch
+              (ctor None)
+              (block))))
+        (let
+          (as pair
+            (tuple
+              (field_pat
+                (name a))
+              (field_pat
+                (name b))))
+          (call
+            (name split)
+            (arg
+              (name x))))))))

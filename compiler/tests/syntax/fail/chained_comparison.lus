@@ -1,5 +1,8 @@
 // chained_comparison.lus
-// `<` and `==` have no associativity (lang.md 2.1), so a second `<` at the
-// same level is the unexpected token and the error is on its line.
+// `<` and `==` have no associativity (lang.md 2.1), so a second comparison
+// at the same level is the unexpected token and the error is on its line,
+// whichever of the two it is and whatever binds tighter stands between.
 
 compared = a < b < c;   //~ ERROR LUS0001
+mixed = a == b < c;     //~ ERROR LUS0001
+under = a | b < c & d == e;   //~ ERROR LUS0001

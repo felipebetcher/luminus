@@ -1,0 +1,14 @@
+// marks_numbers_and_products.lus
+// Where an operand starts, `0`, `1` and `*` are marks when a name, `Type`,
+// `type`, `function`, `(`, `const` or `Self` follows (lang.md 2.1).
+// Otherwise `0` and `1` are numbers, and `*` after an operand is the product.
+
+x: * Type;
+erased: 0 Type;
+once = 1 Vec(u64);
+key = function (n: 0 const u64, T: * Type) -> u64 { n };
+product = a * b;
+scaled = 1 * n;
+none = 0 * 1;
+call = f(* T, 0 U, 1 * n, 1);
+marked = 1 T * 0 U;

@@ -1,0 +1,54 @@
+(def a
+  (address_of
+    (name x)))
+(def b
+  (address_of
+    (path
+      (name point)
+      x)))
+(def c
+  (address_of
+    (index
+      (name buffer)
+      (name i))))
+(def d
+  (address_of
+    (deref
+      (name p))))
+(def e
+  (index
+    (address_of
+      (name table))
+    (name i)))
+(def f
+  (function
+    (binder at
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name u64)))))
+    (binder old
+      (type
+        (Ref
+          (name u64))))
+    (body
+      (block
+        (write
+          (deref
+            (name at))
+          (deref
+            (name old)))
+        (let
+          (name r)
+          (ref
+            (name at)))
+        (expr
+          (call
+            (name swap)
+            (arg a
+              (address_of
+                (name first)))
+            (arg b
+              (address_of
+                (name second)))))))))

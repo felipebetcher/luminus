@@ -1,0 +1,16 @@
+error[LUS0001]: syntax error: found `ref`, expected a name
+ --> compiler/tests/syntax/fail/ref_step_in_a_write.lus:7:11
+  |
+7 |     mut x.ref = p;     //~ ERROR LUS0001 found `ref`, expected a name
+  |           ^^^
+  = found: `ref`
+  = expected: a name
+
+error[LUS0001]: syntax error: found `ref`, expected a name
+ --> compiler/tests/syntax/fail/ref_step_in_a_write.lus:8:13
+  |
+8 |     mut x.y.ref = p;   //~ ERROR LUS0001 found `ref`, expected a name
+  |             ^^^
+  = found: `ref`
+  = expected: a name
+2 errors

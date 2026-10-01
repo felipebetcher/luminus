@@ -1,7 +1,21 @@
 error[LUS0001]: syntax error: `<` and `==` do not chain
- --> compiler/tests/syntax/fail/chained_comparison.lus:5:18
+ --> compiler/tests/syntax/fail/chained_comparison.lus:6:18
   |
-5 | compared = a < b < c;   //~ ERROR LUS0001
+6 | compared = a < b < c;   //~ ERROR LUS0001
   |                  ^
   = found: `<`
-1 error
+
+error[LUS0001]: syntax error: `<` and `==` do not chain
+ --> compiler/tests/syntax/fail/chained_comparison.lus:7:16
+  |
+7 | mixed = a == b < c;     //~ ERROR LUS0001
+  |                ^
+  = found: `<`
+
+error[LUS0001]: syntax error: `<` and `==` do not chain
+ --> compiler/tests/syntax/fail/chained_comparison.lus:8:23
+  |
+8 | under = a | b < c & d == e;   //~ ERROR LUS0001
+  |                       ^^
+  = found: `==`
+3 errors

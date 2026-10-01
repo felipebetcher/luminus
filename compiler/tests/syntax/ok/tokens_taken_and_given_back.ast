@@ -1,0 +1,289 @@
+(let
+  (tuple
+    (field_pat
+      (name Ref))
+    (field_pat
+      (name Access))
+    (field_pat
+      (name Alloc))
+    (field_pat
+      (name Region))
+    (field_pat
+      (name Allocator)))
+  (path
+    (name std)
+    memory))
+(let
+  (tuple
+    (field_pat
+      (name Host))
+    (field_pat
+      (name puts)))
+  (path
+    (name std)
+    effects))
+(extern (pub) Heap
+  (type
+    (mark tracked
+      (type))))
+(extern (pub) open_heap
+  (type
+    (mark tracked
+      (function
+        (binder host
+          (type
+            (name Host)))
+        (result
+          (tuple_type
+            (given host)
+            (binder heap
+              (type
+                (name Heap)))))))))
+(extern (pub) checker_heap
+  (type
+    (function
+      (result
+        (const
+          (name Heap))))))
+(def Node
+  (type_def
+    (label Node)
+    (ctor_decl Node
+      (fields
+        (binder item
+          (type
+            (name u64)))
+        (binder next
+          (type
+            (call
+              (name Option)
+              (arg
+                (call
+                  (name Ref)
+                  (arg
+                    (name Node)))))))))))
+(def (pub) Stack
+  (mark tracked
+    (type_def
+      (label Stack)
+      (params
+        (binder items
+          (type
+            (call
+              (name List)
+              (arg
+                (name u64)))))
+        (binder id
+          (type
+            (name Region))))
+      (ctor_decl Empty
+        (type
+          (call
+            (name Stack)
+            (arg
+              (ctor Nil))
+            (arg
+              (name id)))))
+      (ctor_decl Full
+        (fields
+          (binder head
+            (type
+              (call
+                (name Ref)
+                (arg
+                  (name Node)))))
+          (binder rest
+            (type
+              (call
+                (name Stack)
+                (arg
+                  (name items))
+                (arg
+                  (name id)))))
+          (binder held
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name head))
+                (arg
+                  (call
+                    (ctor Init)
+                    (arg
+                      (call
+                        (ctor Node)
+                        (arg
+                          (name item))
+                        (arg
+                          (name next)))))))))
+          (binder owned
+            (type
+              (call
+                (name Alloc)
+                (arg
+                  (name head))))))
+        (type
+          (call
+            (name Stack)
+            (arg
+              (call
+                (ctor Cons)
+                (arg
+                  (name item))
+                (arg
+                  (name items))))
+            (arg
+              (name id))))))))
+(def (pub) push
+  (function
+    (binder items
+      (type
+        (mark 0
+          (call
+            (name List)
+            (arg
+              (name u64))))))
+    (binder id
+      (type
+        (name Region)))
+    (binder A
+      (type
+        (const
+          (call
+            (name Allocator)
+            (arg
+              (name id))))))
+    (binder state
+      (type
+        (path
+          (name A)
+          State)))
+    (binder stack
+      (type
+        (call
+          (name Stack)
+          (arg
+            (name items))
+          (arg
+            (name id)))))
+    (binder item
+      (type
+        (name u64)))
+    (result
+      (tuple_type
+        (given state)
+        (binder pushed
+          (type
+            (call
+              (name Result)
+              (arg
+                (call
+                  (name Stack)
+                  (arg
+                    (call
+                      (ctor Cons)
+                      (arg
+                        (name item))
+                      (arg
+                        (name items))))
+                  (arg
+                    (name id))))
+              (arg
+                (tuple_type
+                  (binder stack
+                    (type
+                      (call
+                        (name Stack)
+                        (arg
+                          (name items))
+                        (arg
+                          (name id)))))
+                  (binder item
+                    (type
+                      (name u64))))))))))
+    (body
+      (block
+        (let
+          (ctor Some
+            (fields
+              (field_pat value
+                (tuple
+                  (field_pat at
+                    (name p))))))
+          (path
+            (call
+              (path
+                (name A)
+                alloc)
+              (arg T
+                (name Node)))
+            made)
+          (else
+            (branch
+              (ctor None)
+              (block
+                (tail
+                  (tuple
+                    (arg pushed
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (tuple
+                            (arg
+                              (name stack))
+                            (arg
+                              (name item))))))))))))
+        (write
+          (deref
+            (name p))
+          (call
+            (ctor Node)
+            (arg
+              (name item))
+            (arg next
+              (name head))))
+        (tail
+          (tuple
+            (arg pushed
+              (call
+                (ctor Ok)
+                (arg value
+                  (call
+                    (ctor Full)
+                    (arg head
+                      (name p))))))))))))
+(def main
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)))
+    (body
+      (block
+        (expr
+          (call
+            (name puts)
+            (arg text
+              (str "hello"))))
+        (expr
+          (call
+            (name open_heap)))
+        (let
+          (name count)
+          (type
+            (name u64))
+          (number 0))
+        (let
+          (tuple
+            (field_pat
+              (name copy)))
+          (call
+            (name show)
+            (arg at
+              (address_of
+                (name count)))))
+        (expr
+          (call
+            (name close_heap)))))))

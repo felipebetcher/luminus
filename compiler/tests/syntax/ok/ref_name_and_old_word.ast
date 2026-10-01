@@ -1,0 +1,81 @@
+(extern (pub) Ref
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (result
+        (mark *
+          (type))))))
+(let
+  (tuple
+    (field_pat
+      (name Access))
+    (field_pat
+      (name Ref)))
+  (path
+    (name std)
+    memory))
+(def memory
+  (path
+    (name std)
+    memory))
+(def both
+  (function
+    (binder new
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name u64)))))
+    (binder old
+      (type
+        (Ref
+          (name u64))))
+    (binder far
+      (type
+        (call
+          (path
+            (name memory)
+            Ref)
+          (arg
+            (name u64)))))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (name at)
+          (type
+            (call
+              (name Ref)
+              (arg
+                (name u64))))
+          (name new))
+        (let
+          (name lent)
+          (type
+            (Ref
+              (name u64)))
+          (ref
+            (name old)))
+        (let
+          (name here)
+          (address_of
+            (name new)))
+        (let
+          (name wide)
+          (type
+            (Ref
+              (tuple_type
+                (binder low
+                  (type
+                    (name u64)))
+                (binder high
+                  (type
+                    (name u64))))))
+          (ref
+            (name pair)))
+        (tail
+          (deref
+            (name at)))))))

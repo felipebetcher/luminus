@@ -1,0 +1,50 @@
+// tokens_taken_and_given_back.lus
+// A small program in the forms a library of tokens uses (lang.md 2.1): a
+// tracked function and a tracked type, `const` before the type of a key,
+// results that give a parameter back, patterns of one entry, and the steps
+// `.ref` and `.deref`.
+
+(Ref, Access, Alloc, Region, Allocator) = std.memory;
+(Host, puts) = std.effects;
+
+pub extern Heap: tracked Type;
+pub extern open_heap: tracked function (host: Host) -> (host, heap: Heap);
+pub extern checker_heap: function () -> const Heap;
+
+Node = type Node { Node(item: u64, next: Option(Ref(Node))) };
+
+pub Stack = tracked type Stack(items: List(u64), id: Region) {
+    Empty: Stack(.Nil, id),
+    Full(
+        head: Ref(Node),
+        rest: Stack(items, id),
+        held: Access(head, .Init(.Node(item, next))),
+        owned: Alloc(head),
+    ): Stack(.Cons(item, items), id),
+};
+
+pub push = function (
+    items: 0 List(u64),
+    id: Region,
+    A: const Allocator(id),
+    state: A.State,
+    stack: Stack(items, id),
+    item: u64,
+) -> (
+    state,
+    pushed: Result(Stack(.Cons(item, items), id), (stack: Stack(items, id), item: u64)),
+) {
+    .Some(value = (at = p)) = A.alloc(T = Node).made else {
+        .None { (pushed = .Error(reason = (stack, item))) }
+    };
+    mut p.deref = .Node(item, next = head);
+    (pushed = .Ok(value = .Full(head = p)))
+};
+
+main = function (host: Host) -> (host) {
+    puts(text = "hello");
+    open_heap();
+    count: u64 = 0;
+    (copy) = show(at = count.ref);
+    close_heap();
+};
