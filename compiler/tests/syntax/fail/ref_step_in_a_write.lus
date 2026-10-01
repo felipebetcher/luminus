@@ -1,0 +1,10 @@
+// ref_step_in_a_write.lus
+// `.ref` is a postfix after an operand, and not a step of a write (lang.md
+// 2.1): a write goes to a cell, and `.ref` gives an address. The steps of a
+// write are a field, `.deref` and an index.
+
+store = function (x: Point, p: Ref(u64)) {
+    mut x.ref = p;     //~ ERROR LUS0001 found `ref`, expected a name
+    mut x.y.ref = p;   //~ ERROR LUS0001 found `ref`, expected a name
+    mut p.deref = 1;
+};

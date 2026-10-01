@@ -34,6 +34,7 @@ impl Class4 {
     /// The answer that is this class.
     pub fn of(class: Class) -> Class4 {
         match class {
+            Class::Tracked => unreachable!("the kernel does not read `tracked`"),
             Class::Zero => Class4::Zero,
             Class::One => Class4::One,
             Class::Many => Class4::Many,
@@ -73,6 +74,7 @@ impl Class4 {
 pub fn fits(class: Class4, sort: SortClass) -> bool {
     match sort {
         SortClass::Any => true,
+        SortClass::Tracked => unreachable!("the kernel does not read `tracked`"),
         SortClass::Zero => class == Class4::Zero,
         SortClass::One => matches!(class, Class4::One | Class4::Many | Class4::Unknown),
         SortClass::Many => class == Class4::Many,
@@ -85,6 +87,7 @@ pub fn fits(class: Class4, sort: SortClass) -> bool {
 fn of_sort(sort: SortClass) -> Class4 {
     match sort {
         SortClass::Any => Class4::Unknown,
+        SortClass::Tracked => unreachable!("the kernel does not read `tracked`"),
         SortClass::Zero => Class4::Zero,
         SortClass::One => Class4::One,
         SortClass::Many => Class4::Many,
@@ -101,6 +104,7 @@ pub fn counting(
     ty: &Value,
 ) -> Result<Class, Refusal> {
     match written {
+        Written::Tracked => unreachable!("the kernel does not read `tracked`"),
         Written::Ghost => Ok(Class::Zero),
         Written::Once => Ok(Class::One),
         Written::None => Ok(class_of(kernel, cx, ty)?.counted()),
@@ -158,6 +162,7 @@ pub fn erased_by_type(kernel: &mut Kernel, ty: &Value) -> Result<Option<bool>, R
             });
         };
         match class {
+            PiClass::Tracked => unreachable!("the kernel does not read `tracked`"),
             PiClass::Zero => return Ok(Some(true)),
             PiClass::Runs => return Ok(Some(false)),
             PiClass::Computed => {
@@ -235,6 +240,7 @@ pub fn check_declared(kernel: &mut Kernel, id: TypeConId) -> Result<(), Refusal>
             let env = crate::value::Env::new().extend(&values);
             let ty = crate::eval::eval(walk.kernel, &env, binder.ty)?;
             let class = match binder.written {
+                Written::Tracked => unreachable!("the kernel does not read `tracked`"),
                 Written::Ghost => Class4::Zero,
                 Written::Once => Class4::One,
                 Written::None => {
@@ -312,6 +318,7 @@ impl Walk<'_, '_> {
             // A type never exists at runtime (`lang.md` 1.3, rule 3).
             ValueKind::Sort(..) => Ok(Class4::Zero),
             ValueKind::Pi(telescope, closure, class) => match class {
+                PiClass::Tracked => unreachable!("the kernel does not read `tracked`"),
                 PiClass::Zero => Ok(Class4::Zero),
                 PiClass::Runs => Ok(Class4::Many),
                 // A function that writes a cell runs, whatever it gives.
@@ -405,6 +412,7 @@ impl Walk<'_, '_> {
     /// value used once is owned.
     fn field(&mut self, cx: &Context, binder: &Binder, ty: &Value) -> Result<Class4, Refusal> {
         match binder.written {
+            Written::Tracked => unreachable!("the kernel does not read `tracked`"),
             Written::Ghost => Ok(Class4::Zero),
             Written::Once => Ok(Class4::One),
             Written::None => self.class_of(cx, ty),
@@ -661,6 +669,7 @@ impl Walk<'_, '_> {
                     binder.ty,
                 )?;
                 let part = match binder.written {
+                    Written::Tracked => unreachable!("the kernel does not read `tracked`"),
                     Written::Ghost => Formula::Constant(Class4::Zero),
                     Written::Once => Formula::Constant(Class4::One),
                     Written::None => self.formula_of(&inner, &ty, count)?,
@@ -730,6 +739,7 @@ impl Walk<'_, '_> {
                 for binder in &list {
                     let field = binder_type(self.kernel, telescope, binder, &vars)?;
                     parts.push(match binder.written {
+                        Written::Tracked => unreachable!("the kernel does not read `tracked`"),
                         Written::Ghost => Formula::Constant(Class4::Zero),
                         Written::Once => Formula::Constant(Class4::One),
                         Written::None => self.formula_of(&inner, &field, params)?,

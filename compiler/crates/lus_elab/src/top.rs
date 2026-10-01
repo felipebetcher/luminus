@@ -583,6 +583,7 @@ fn value_kind(ctx: &mut Ctx, ty: TermId, kind: GlobalKind, loc: Loc) -> Elab<Glo
     match roles::class_here(ctx, &value)? {
         Class4::One => Err(value_of_class_one(ctx, &value, loc)),
         Class4::Zero | Class4::Many | Class4::Unknown => Ok(kind),
+        Class4::Tracked => unreachable!("the elaborator writes no `tracked`"),
     }
 }
 
@@ -958,6 +959,7 @@ fn definition_type(ctx: &mut Ctx, written: ExprId) -> Elab<(TermId, bool)> {
     let (ty, mark) = function::binding_type(ctx, written)?;
     match mark {
         Written::None => Ok((ty, false)),
+        Written::Tracked => unreachable!("the elaborator writes no `tracked`"),
         Written::Once => {
             let value = ctx.eval(ty)?;
             let loc = ctx.definition_loc();

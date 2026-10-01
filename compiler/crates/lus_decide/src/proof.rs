@@ -30,7 +30,8 @@
 //! (`lang.md` 3.2), so the table of those positions is read once for each head,
 //! off the telescope the signature holds. At every other position the
 //! application node is made with `congruent: false`, and equal arguments there
-//! merge nothing.
+//! merge nothing. A call that is no term is no function of its arguments
+//! (rule 6 of `lang.md` 1.3), so congruence is taken at none of them.
 //!
 //! Nothing here is trusted. A term it builds has the type of its goal, and the
 //! checker reads it like any other term.
@@ -40,7 +41,7 @@ use std::rc::Rc;
 use lus_core::check::typing::{Locals, type_of_at};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::{CoreError, MAX_DEPTH};
-use lus_core::eval::{Cx, Unfolding, force_at_with};
+use lus_core::eval::{Cx, Unfolding, call_is_term, force_at_with};
 use lus_core::ids::{
     CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TelescopeId, TermId, TypeConId,
 };
@@ -296,6 +297,13 @@ impl Currying<'_> {
         };
         let (head, kind, args) = split(&forced);
         let leaf = terms.number(self.cx, self.levels, self.depth, &head, kind)?;
+        // A call that is no term gives a new value each time (rule 6 of
+        // `lang.md` 1.3): two of them with equal arguments are not one
+        // value, so congruence is taken at none of its arguments.
+        let term = match kind {
+            HeadKind::Global(id) => call_is_term(self.cx, id, &args, rec)?,
+            HeadKind::Ctor(_) | HeadKind::TypeCon(_) | HeadKind::Opaque => true,
+        };
         let mut node = closure.node(Shape::Const(leaf));
         for (at, argument) in args.iter().enumerate() {
             if node == Node::NONE {
@@ -305,7 +313,7 @@ impl Currying<'_> {
             node = closure.node(Shape::Apply {
                 fun: node,
                 arg,
-                congruent: terms.congruent(leaf, at),
+                congruent: term && terms.congruent(leaf, at),
             });
         }
         if node == Node::NONE {

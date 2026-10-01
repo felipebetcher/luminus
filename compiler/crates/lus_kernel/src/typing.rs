@@ -270,6 +270,7 @@ impl Context {
     /// erased when the binder is, and as this one is otherwise.
     pub fn under(&self, class: Class) -> Self {
         match class {
+            Class::Tracked => unreachable!("the kernel does not read `tracked`"),
             Class::Zero => self.erased(),
             Class::One | Class::Many => self.clone(),
         }
@@ -951,6 +952,7 @@ pub(crate) fn writes(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<
         return Ok(false);
     };
     match class {
+        PiClass::Tracked => unreachable!("the kernel does not read `tracked`"),
         PiClass::Zero => Ok(false),
         PiClass::Runs => Ok(true),
         PiClass::Computed => lends_to_write(kernel, telescope),
@@ -1788,7 +1790,8 @@ fn check_global_parts(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> 
         };
     };
     let ty = eval(kernel, &Env::new(), decl.ty)?;
-    let erased = kernel.info.erased.get(id.index() as usize) == Some(&true);
+    let erased =
+        kernel.info.erased.get(id.index() as usize) == Some(&lus_core::check::Kind::Erased);
     let body_cx = if erased { cx.erased() } else { cx };
     check(kernel, &body_cx, body, &ty)
 }

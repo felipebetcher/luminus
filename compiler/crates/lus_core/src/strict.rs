@@ -36,7 +36,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use crate::class::{Class4, ClassFormula, Locals, class_of};
+use crate::class::{ClassFormula, Locals, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{self, Cx, force, open_telescope, reduce_builtin};
 use crate::ids::{
@@ -493,7 +493,7 @@ impl<'c, 's> Run<'c, 's> {
     /// True when a value of the type `ty` is erased.
     fn erased_value(&self, ty: &Value) -> Result<bool, Stop> {
         let class = class_of(self.cx, Locals::Types(self.scope.types), ty)?;
-        Ok(class == Class4::Zero)
+        Ok(!class.counts_as().in_program())
     }
 
     /// True when a global of the type `ty` is erased, kept for each global:
@@ -504,7 +504,9 @@ impl<'c, 's> Run<'c, 's> {
             return Ok(erased);
         }
         let erased = self.cx.signature().is_ghost(id)
-            || class_of(self.cx, Locals::closed(), ty)? == Class4::Zero;
+            || !class_of(self.cx, Locals::closed(), ty)?
+                .counts_as()
+                .in_program();
         self.erased_globals.insert(id, erased);
         Ok(erased)
     }
@@ -544,7 +546,7 @@ impl<'c, 's> Run<'c, 's> {
                 (Some(class), _) | (None, Some(&ClassFormula::Constant(class))) => Some(class),
                 _ => None,
             };
-            Ok(class.map(|class| class == crate::ids::Class::Zero))
+            Ok(class.map(|class| !class.in_program()))
         };
         match node {
             Term::Sort(..) => Ok(Some(true)),
@@ -568,9 +570,9 @@ impl<'c, 's> Run<'c, 's> {
                 }
                 _ => Ok(None),
             },
-            Term::Pi(_, _, PiClass::Zero) => Ok(Some(true)),
+            Term::Pi(_, _, PiClass::Zero | PiClass::Tracked) => Ok(Some(true)),
             Term::Pi(_, _, PiClass::Runs) => Ok(Some(false)),
-            Term::TupleTy(_, Some(class)) => Ok(Some(class == crate::ids::Class::Zero)),
+            Term::TupleTy(_, Some(class)) => Ok(Some(!class.in_program())),
             Term::TupleTy(telescope, None) => {
                 let binders = store.telescope(telescope).ok_or(CoreError::BadId)?.to_vec();
                 // The class of a tuple type is the largest of its fields, so
@@ -578,7 +580,9 @@ impl<'c, 's> Run<'c, 's> {
                 let mut unknown = false;
                 for binder in binders {
                     let field = match binder.written {
-                        Written::Ghost => Some(true),
+                        // A token is not in the program, so nothing of it
+                        // is there to run.
+                        Written::Ghost | Written::Tracked => Some(true),
                         Written::Once => Some(false),
                         Written::None => {
                             self.erased_by_head_at(binder.ty, rec.saturating_add(1))?
@@ -597,7 +601,7 @@ impl<'c, 's> Run<'c, 's> {
             Term::Global(_) => {
                 let value = eval::eval(self.cx, &Env::empty(), ty)?;
                 let class = class_of(self.cx, Locals::closed(), &value)?;
-                Ok(Some(class == Class4::Zero))
+                Ok(Some(!class.counts_as().in_program()))
             }
             _ => Ok(None),
         }

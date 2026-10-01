@@ -95,8 +95,10 @@ impl Parser<'_> {
         }
     }
 
-    /// `( field, field, ... )`, or one field bound by name. A bare field alone
-    /// is written without the parentheses, and there is no empty tuple.
+    /// `( field, field, ... )`. One entry alone is `(name = pattern)` or
+    /// `(name)`, which binds the field of that name (`lang.md` 2.1). Nothing
+    /// groups in a pattern, so any other pattern alone is written without
+    /// the parentheses, and there is no empty tuple.
     fn tuple_pattern(&mut self, place: PatPlace) -> Parsed<PatId> {
         self.nested(|parser| {
             let open = parser.bump().span;
@@ -111,9 +113,11 @@ impl Parser<'_> {
             let span = open.join(close);
             if let [only] = fields.as_slice()
                 && only.name.is_none()
+                && !matches!(parser.builder.pat(only.pat), Pat::Name(_))
             {
                 let found = TokenKind::RParen.describe();
-                let message = "no pattern of one entry: write the pattern bare";
+                let message =
+                    "a pattern of one entry is `(name)` or `(name = pattern)`: write this one bare";
                 return Err(parser.syntax_message(span, found, message));
             }
             let fields = parser.builder.add_field_pats(&fields);

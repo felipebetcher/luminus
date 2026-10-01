@@ -393,6 +393,7 @@ fn starts_an_expression(kind: TokenKind) -> bool {
             | TokenKind::KwRef
             | TokenKind::KwMut
             | TokenKind::KwConst
+            | TokenKind::KwTracked
             | TokenKind::KwRefType
             | TokenKind::KwMutType
             | TokenKind::KwConstType
@@ -401,6 +402,7 @@ fn starts_an_expression(kind: TokenKind) -> bool {
             | TokenKind::Number
             | TokenKind::Str
             | TokenKind::Star
+            | TokenKind::Minus
             | TokenKind::Dot
             | TokenKind::LParen
             | TokenKind::LBracket

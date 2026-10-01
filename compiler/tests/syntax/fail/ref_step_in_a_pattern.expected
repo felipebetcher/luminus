@@ -1,0 +1,14 @@
+error[LUS0001]: syntax error: a path is not a pattern: a write is `mut x.f = e`
+ --> compiler/tests/syntax/fail/ref_step_in_a_pattern.lus:6:6
+  |
+6 |     x.ref = p;        //~ ERROR LUS0001 a path is not a pattern: a write is `mut x.f = e`
+  |      ^
+  = found: `.`
+
+error[LUS0001]: syntax error: a path is not a pattern: a write is `mut x.f = e`
+ --> compiler/tests/syntax/fail/ref_step_in_a_pattern.lus:7:10
+  |
+7 |     (a, x.ref) = p;   //~ ERROR LUS0001 a path is not a pattern: a write is `mut x.f = e`
+  |          ^
+  = found: `.`
+2 errors

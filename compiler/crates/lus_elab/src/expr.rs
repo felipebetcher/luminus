@@ -481,7 +481,8 @@ fn sort_of_class(ctx: &mut Ctx, expr: ExprId, class: SortClass) -> Elab<(TermId,
 fn sort_class(mark: AstMark) -> SortClass {
     match mark {
         AstMark::Zero => SortClass::Zero,
-        AstMark::One => SortClass::One,
+        // `marked` refuses `tracked` before it asks for a class.
+        AstMark::One | AstMark::Tracked => SortClass::One,
         AstMark::Many => SortClass::Many,
     }
 }
@@ -496,6 +497,10 @@ pub const TUPLE_CLASS: &str =
 /// tuple type, or LUS2018 (`lang.md` 4.6).
 fn marked(ctx: &mut Ctx, expr: ExprId, mark: AstMark, inner: ExprId) -> Elab<(TermId, Value)> {
     match (mark, ctx.expr(inner)) {
+        (AstMark::Tracked, _) => Err(ElabError::not_built_yet(
+            ctx.expr_loc(expr),
+            "the mark `tracked`",
+        )),
         (_, Expr::Type) => sort_of_class(ctx, expr, sort_class(mark)),
         (_, Expr::TypeDef(id)) => {
             inductive::infer_type_def_of_class(ctx, expr, id, Some(class_of_mark(mark)))
@@ -524,7 +529,8 @@ fn marked(ctx: &mut Ctx, expr: ExprId, mark: AstMark, inner: ExprId) -> Elab<(Te
 fn class_of_mark(mark: AstMark) -> Class {
     match mark {
         AstMark::Zero => Class::Zero,
-        AstMark::One => Class::One,
+        // `marked` refuses `tracked` before it asks for a class.
+        AstMark::One | AstMark::Tracked => Class::One,
         AstMark::Many => Class::Many,
     }
 }
@@ -590,6 +596,18 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
         Expr::Number(_) => Err(ElabError::cannot_infer(
             ctx.expr_loc(expr),
             "a literal takes its type from where it is used",
+        )),
+        Expr::Negative(_) => Err(ElabError::not_built_yet(
+            ctx.expr_loc(expr),
+            "a negative literal",
+        )),
+        Expr::AddressOf(_) => Err(ElabError::not_built_yet(
+            ctx.expr_loc(expr),
+            "the step `.ref`",
+        )),
+        Expr::Given => Err(ElabError::not_built_yet(
+            ctx.expr_loc(expr),
+            "a bare name in the tuple type of a result",
         )),
         Expr::Lambda { .. } => Err(ElabError::cannot_infer(
             ctx.expr_loc(expr),

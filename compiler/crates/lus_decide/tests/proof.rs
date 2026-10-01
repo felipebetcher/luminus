@@ -944,6 +944,52 @@ fn a_dependent_position_with_two_equal_arguments_merges_nothing() {
     assert_eq!(fixture.proof(&mut closure, &terms, left, right), Ok(None));
 }
 
+/// A call that is no term gives a new value each time (rule 6 of `lang.md`
+/// 1.3): two calls of one action with equal arguments are two values, so
+/// congruence is taken at none of its arguments and nothing proves them
+/// equal.
+#[test]
+fn two_calls_of_an_action_with_equal_arguments_merge_nothing() {
+    let mut fixture = Fixture::new();
+    let f = fixture.f;
+    assert_eq!(fixture.cx.signature_mut().set_action(f), Ok(()));
+    let mut closure = Closure::new();
+    let mut terms = Terms::new();
+    // f(b) and f(c), with `b` and `c` equal.
+    let (b, c) = (fixture.var(local::B), fixture.var(local::C));
+    let left = fixture.f_of(b);
+    let right = fixture.f_of(c);
+    let left = fixture.node(&mut closure, &mut terms, left);
+    let right = fixture.node(&mut closure, &mut terms, right);
+    assert_eq!(flags(&closure, left), vec![false]);
+    let b = fixture.local(local::B);
+    let c = fixture.local(local::C);
+    let b = fixture.curry(&mut closure, &mut terms, &b);
+    let c = fixture.curry(&mut closure, &mut terms, &c);
+    closure.merge(b, c, why::BC);
+    assert!(closure.same(b, c));
+    assert!(!closure.same(left, right));
+    assert_eq!(fixture.proof(&mut closure, &terms, left, right), Ok(None));
+
+    // The same function, no action, is one of its arguments: the two calls
+    // merge.
+    let mut fixture = Fixture::new();
+    let mut closure = Closure::new();
+    let mut terms = Terms::new();
+    let (b, c) = (fixture.var(local::B), fixture.var(local::C));
+    let left = fixture.f_of(b);
+    let right = fixture.f_of(c);
+    let left = fixture.node(&mut closure, &mut terms, left);
+    let right = fixture.node(&mut closure, &mut terms, right);
+    assert_eq!(flags(&closure, left), vec![true]);
+    let b = fixture.local(local::B);
+    let c = fixture.local(local::C);
+    let b = fixture.curry(&mut closure, &mut terms, &b);
+    let c = fixture.curry(&mut closure, &mut terms, &c);
+    closure.merge(b, c, why::BC);
+    assert!(closure.same(left, right));
+}
+
 #[test]
 fn a_step_in_the_middle_read_backwards_is_turned_with_sym() {
     let mut fixture = Fixture::new();

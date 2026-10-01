@@ -11,7 +11,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The trusted parts of the checker are listed.** "`extern` is the only trust boundary" is true of a program and silent about the checker. Its parts that are believed are named, and a reader should not have to find that out. The equations of the machine externs are in both evaluators, the checker's and the kernel's, so they are believed as binary `Nat` is.
 
-**Memory is a library, not a part of the theory.** The checker reads off the types of the externs that a read asks an access and that `free` takes the `Alloc`. It is the design of Verus, whose permissions are `tracked`, and of ATS, views. A token is the counting the theory already does, and the search that finds one only proposes, as the search of 3.1 does. What the checker knows of memory by itself is five forms, and everything else is an `extern`.
+**Memory is a library, not a part of the theory.** The checker reads off the types of the externs that a read asks an access and that `free` takes the `Alloc`. It is the design of Verus, whose permissions are `tracked`, and of ATS, views. A token is the counting the theory already does, and the search that finds one only proposes, as the search of 3.1 does. What the checker knows of memory by itself is five forms, and everything else is an `extern`. The model refuted three of the externs as they were first stated, each by a derivation of `False`, and the rules that replace them are in 2.10 and 4.6.
 
 **Each `extern` of memory and of concurrency is a lemma proved in a model.** Each is a sentence the checker believes, and if two of them disagree the checker proves anything. In Verus a rule of invariants stayed wrong for years. The model is in Rocq with Iris, where fractions, ghost state, prophecies and the weak memory orders are proved. Invariants by level are not, and are built in the model after PulseCore. Rejected: Lean, where almost none of it exists; F\*, which has the invariants by level and not the weak orders; no model.
 
@@ -41,13 +41,19 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A function is erased, is tracked, or runs, and its text says which.** The result and the binders say it in one place, so an "only works erased" error in a function that runs is reported where it stands. A tracked function is a kind of its own: `freeze` counts the token it takes and `nth` counts nothing, and one word for both would hide which. Rejected: the kind inferred for every definition, where a function that returns a `u64` and calls a lemma at runtime turns erased without a word, then its caller, and so on up to `main`. `0 function` says "erased" where the result is a bare `T`, as for `nth`.
 
-**A function with a binder used once is never erased by its result, and a `0 function` writes `0` on a token.** An erased function counts nothing, so a token it took would be taken where nothing is counted. In Verus a permission taken that way proved `false` (4.6).
+**A function with a binder known to be used once is never erased by its result, and a `0 function` writes `0` on a token.** An erased function counts nothing, so a token it took would be taken where nothing is counted. In Verus a permission taken that way proved `false` (4.6).
+
+**A binder of a class not known does not make a function run.** `sym` and `trans` are lemmas over any `T`. Read with "what is not known counts as `1`", `a: T` would make each of them run, and no proof could call them. An erased function holds every binder at `0`, so at an instance where `T` is a token it only mentions it, and nothing is taken where nothing is counted. Rejected: `0 function` on every lemma over a type variable, a mark on the common case.
+
+**`0 function` on a function that its result erases already is an error.** One spelling for each thing, as for a mark that changes nothing.
 
 **A binder may be `0` or `tracked`; a result and a type inside a larger type may not.** A proof needs an erased binding, and a list of tokens a tracked one. A mark on a result would be a second spelling of `0 function` and of `tracked function`, and `Option(0 Heap)` says nothing that `0 Option(Heap)` does not.
 
 **`tracked` on a binder holds a value out of the program, and a mark that changes nothing is an error.** The class of a type says what a value of it is where nothing else is said, and the position decides the rest: `Entry` holds `at: Ref(Node)`, which is in the program, and inside the `List(Entry)` of a header nothing of it is. One spelling for each thing: `tracked u64` is `0 u64`.
 
 **`1` before a type of a class not known is checked at each instance.** The class of an applied type is computed after substitution (1.1), so the instance is where the mark can be checked.
+
+**In a `tracked type` and in a tracked function, `0` may be written on a binder of a type of class `*`.** The binder is held at `0` with the mark and without it, so the mark changes no class. It changes how a call is written: declared `0`, the binder is found by unification, where it would be named. So it is not the mark that changes nothing, and it is no error.
 
 ### 1.3 Rules
 
@@ -63,7 +69,13 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`tracked Type` is the types that are not in the program.** `P: tracked Type` says that a `P` has no bytes, with no `NoSize(P)` proof to pass.
 
-**An action is not a term.** In a type or in a binding held at `0` nothing is counted. So a lemma that takes two accesses could be called there with one token twice: `apart(a = t, b = t)` proves that an address differs from itself. And if a call of `alloc` were a term, two calls with equal arguments would be one term, with two whole accesses of one address. ATS, and the theory of Krishnaswami, Pradic and Benton, avoid both by construction: a type mentions specification terms only. A declared function that runs and takes no token is a function of its arguments, so what is not one takes a token: `expose`, `device.read`. Rejected: every call through a code address opaque; the rule is exact instead, so `twice(succ, 1)` still reduces in a type.
+**An action is not a term.** In a type or in a binding written `0` nothing is counted. So a lemma that takes two accesses could be called there with one token twice: `apart(a = t, b = t)` proves that an address differs from itself. And if a call of `alloc` were a term, two calls with equal arguments would be one term, with two whole accesses of one address. ATS, and the theory of Krishnaswami, Pradic and Benton, avoid both by construction: a type mentions specification terms only. A declared function that runs and takes no token is a function of its arguments, so what is not one takes a token: `expose`, `device.read`. Rejected: every call through a code address opaque; the rule is exact instead, so `twice(succ, 1)` still reduces in a type.
+
+**What makes an action is a class known to be `1` or `tracked`, and the class of what a call gives does not matter.** `absurd` and `cast` give a bare `T` and a `Family(to)`. Read with "what is not known counts as `1`" both would be actions, and a `cast` could stand in no type, where it is used most. Neither takes a token, so neither can be given one twice. And the rule is about where a call stands, not about what it gives: `memory.freeze` takes an access and gives a fact, so `pinned = memory.freeze(at = table);` is a call in code, which counts its access, though `pinned` is of class `0`. Rejected: "a binding held at `0`" as the place an action may not stand, which refuses that line.
+
+**A function value held at `0` is closed, so a call through it is a term.** `cong` of the prelude states `Eq(f(a), f(b))` over any `f: 0 function (x: A) -> B`. With every call through a function value that is not known read as no term, that type could not be written: building the checker showed it.
+
+**A tracked function calls no action that runs, and a token is no argument where a value has to exist.** A tracked function emits no code (1.2), so a call that runs has nowhere to run in it. A token is not in the program, so where a binder asks a value of the program there is nothing of the token to pass: it is the usage error, at the argument.
 
 ### 1.4 Universes
 
@@ -113,7 +125,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A token is found, not named.** The address is already written at the call. Naming the token again says nothing the address did not. Where two tokens answer, the call names the one it means.
 
-**An erased callee leaves out a binder that occurs later, where unification can find it.** The cost is a scan of the signature, and one shape of proof positional here and implicit there. The alternative is `nth(_, items, index, in_bounds)` in every type, which Coq's `Set Implicit Arguments` and Agda's `{}` were made to avoid. An occurrence under a defined function, a projection or an applied variable does not count, so no binder is implicit and never inferable. The rule reads the text of the signature, not what the checker did.
+**An erased callee leaves out a binder that occurs later, where unification can find it.** The cost is a scan of the signature, and one shape of proof positional here and implicit there. The alternative is `nth(_, items, index, in_bounds)` in every type, which Coq's `Set Implicit Arguments` and Agda's `{}` were made to avoid. An occurrence under a defined function, a declared function that is no former, a projection or an applied variable does not count: unification finds nothing through `nat(x)` or `at_cell(at, i)`, so no binder is implicit and never inferable. So `count` of `at_offset`, which occurs bare in its result type, is implicit, and `from` is not. The rule reads the text of the signature, not what the checker did.
 
 **Type formers follow the same rule.** A type former is an erased function, and an exception for it would be the only one. `Vec(items)` finds `T` from `items`, as `Eq a b` finds `α` in Lean.
 
@@ -138,6 +150,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **A hole never runs.** A hole that runs can hide work, use a value used once that no line names, and become another value under a changed signature while the call reads the same. No systems language infers a value that runs: Rust has `_` in types and patterns only, Haskell's is a typed hole, and Scala's implicits and Haskell's dictionaries show the cost. Agda, Coq and Lean fill `_` anywhere, and there what runs is not the point. A token is no hole either: the search finds it by its address and never guesses (4.6). Rejected: a hole in the program filled by unification alone.
 
 **`_` in a signature is a binder with no name.** A binder used more than once is declared, and a name in a type always refers to something declared. Rejected: implicit binders with no mark.
+
+**Unification goes under `contents`.** `contents` is injective, so the equation has one solution and nothing is guessed. A signature writes the content of an array of full cells as `items`, which is `contents(items)` (2.10). Under the rule that nothing is found through a function, `items` was never found from the access that answers, and every call wrote it: writing `binary_search.lus` over an array showed it.
 
 **A former with no positional argument is the type of some value of it.** A `Ref` names a layout, and the erased parameters of a type are no part of it: `Ref(Vec(T = u64))`. An element of a container needs the same type: without it every `Vec` inside a `Vec` of `Vec` would have the same `items`. Rejected: `T` by position, `Vec(T)`, an exception to this section, where the reader has to know which formers fall under it and the full form then repeats what `items` says; two `Ref` types being equal when their layouts are, when the full type is in the access.
 
@@ -187,6 +201,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A lambda may mention a key.** A key has one value per copy of the definition, so nothing is captured. Refusing it makes `ord.less` unusable in a lambda, the case keys exist for.
 
+**A lambda for a tracked function type mentions what is outside erased.** A tracked function emits no code and holds a binder declared `*` at `0` (1.2). A mention there of a `*` variable from outside is the same: nothing of it runs, so nothing is captured. Without it the `step` of a `Trade` in `lend` of `vec.lus`, which speaks of the address of the vector and of its element, could not be written as a lambda.
+
 **A lambda binds no `self`.** A lambda does not recurse, and every lambda of the library wants the enclosing function, as in `acc_below`. So `self` in a lambda is what it is around the lambda: the innermost `function` or `loop`.
 
 **A lambda's parameter list is positional, and a call through a value writes the names of its type.** The lambda has its types from context and names its binders as it likes. The call is to a counted callee, whose names are those of the value's type.
@@ -208,6 +224,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **A later index equation of two types is dropped.** `Eq` relates values of one type, so `t: Tag(add(a, b))` against `.T(m): Tag(.Succ(m))` cannot be stated, and dropping a hypothesis is sound. Rejected: refusing the `match`; a heterogeneous equality for this case alone.
 
 **`pattern as name` names the whole value a pattern takes apart.** The name comes after the pattern, as in OCaml, Gleam and Python, for "consistent data flow from left to right" (PEP 635). It is sound by 2.10: the name is one use of every field. Rust removed bindings after `@` before 1.0 and restored them in 1.56, once a value was never moved into two bindings, and GHC's `@`-patterns "are not linear". Rejected: `@`, which reads less plainly; `as` at the head of a `match`, which names the value unrefined, as `x = e; match x` does, and reads as Coq's motive; `name = pattern`, which inside a list is a field taken apart, and Erlang chains `Whole = {A, B} = f()` only because `=` is its only match operator.
+
+**`as` stands in any pattern, that of a plain binding included.** A binding with a pattern is defined by `match` (2.7), so what stands in a branch stands in it.
 
 **A branch is `pattern { stmt* }`.** Every other body is a block after a head. Rejected: `=>`, and a separator between branches.
 
@@ -243,7 +261,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **Order is textual.** A block runs its statements in the order they are written. An effect takes the `Host` and gives it back (4.2), so the types say the same order.
 
-**A statement keeps its tokens.** A result gives back every token the call took and did not use (2.5). If a statement dropped them, every call would be a pattern binding that names tokens, which a later call finds by their type anyway.
+**A statement keeps what its call gives: its tokens and its facts.** A result gives back every token the call took and did not use (2.5). If a statement dropped them, every call would be a pattern binding that names tokens, which a later call finds by their type anyway. A fact is kept the same way: one that 3.1 reads is a hypothesis, as a fact matched by `_` is (3.1), and a `Frozen`, an `Invariant`, a `Permanent` or an `Exposed` is what the search reads in the place of a token that is gone or shared (4.6), so it is found as a token is.
 
 **A call that is no term is bound in front of its statement.** It never reduces and its result is a new value (1.3), so it cannot stay inside a term. Binding it first, left to right, is what an operator already does (2.12), and lets an action stand as an argument or a scrutinee.
 
@@ -327,6 +345,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The content of an array is the list of the contents of its cells.** An array is filled and emptied one cell at a time, so its content says which cells are full, and a read or a write at an index leaves `update` in it. `.Uninit` for the whole array is the list of `.Uninit`, and the checker goes from one to the other, so `alloc_array` and `free_array` speak of the list and a local array of the whole. An access to it is cut by range and by cell where a range or a cell is asked (4.6).
 
+**The content of a piece of an array is spelled one way, whatever cuts made it.** A request that fixes a content compares it by conversion and then by 3.2 (4.6), and no rule about `List` is built in (3.2). A range cut twice, or a cell cut out of a range, would hold one content under two spellings that only a lemma makes equal, and `lend` of `vec.lus` first carried those lemmas by hand. So the checker spells each piece one way, by `take`, `drop` and `content_at` of the content of the array, and calls the lemmas of the prelude that say so itself, as it states the laws of addresses.
+
 **A `*` content is `.Uninit` where `.Uninit` is asked.** A `*` content may be forgotten, so `free` needs no write first. It is a step of the checker, never the equation `Eq(.Init(v), .Uninit)`, which would prove `Empty`.
 
 **A record in a cell is forgotten field by field.** A record in a cell is its fields in cells, so `pop` of `chain.lus` frees a node with its `*` field `item` still in it. Rejected: reading `item` out first, a load that nothing uses.
@@ -337,7 +357,21 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A record may be invalid in the middle of a change.** A field is written while the others stand, and the record is checked where the whole is asked: in a cell, where its access is mended, and in a local, where it is used whole. Rejected: a write that has to leave every later field well typed, after which a change of two fields that depend on each other takes the record apart and builds it again.
 
-**A token inside a shared content comes out at its part, and only when it has one.** The tokens of a `Vec` are used by following the written path, with the part of the outer access: a reader of the `Vec` reads its buffer. A token with no part cannot be cut, so below 1 it stays in: two holders of a part of the cell would each hold it.
+**A token inside a shared content comes out at its part, and only when it has one.** The tokens of a `Vec` are used by following the written path, with the part of the outer access: a reader of the `Vec` reads its buffer. Four tokens have a part: an `Access`, an `Alloc`, a `Stake` and a `Device`. A token with no part cannot be cut, so below 1 it stays in: two holders of a part of the cell would each hold it.
+
+**An access is split by part only when every token its content holds has a part.** Otherwise two holders of a part of one cell would each hold a `Prophecy`, which is used once. `Splits(T)` says it of the type, so it is asked once, where the access is split, and an access of a part below 1 never holds such a token (3.7).
+
+**The cut of a record gives its shell, and a mend of fields that hold what they were cut with gives back the content of the shell.** The shell is what is left of the access when its fields are taken: the erased fields and the padding. Without it the mend chose the erased fields again each time. Two holders of two parts of one record could each mend with other erased fields, and `agree` (4.6) would then prove two different values equal: the model has that derivation of `False`. So below part 1 the mend gives back the content of the shell and no other. It does so at part 1 too, where no field changed: no rule of conversion makes a constructor applied to the fields of `held` equal to `held` (below), so with the mend always a use of the whole, a function that only read, as `get` of `vec.lus`, could not give its access back as `Access(vector, held)`. Writing `vec.lus` showed it. Where a field changed, the mend asks part 1: nobody else holds a part, so the erased fields are found or decided where the whole is asked, and a field is still written while the others stand. Rejected: a mend that finds the erased fields at any part.
+
+**The cell of a field whose type mentions other fields has a some-type.** In a `Vec`, `buf: Ref(Array(T, nat(cap)))` mentions `cap`. With the cell of `buf` at that type, and no write changing the type of a cell, `mut vector.buf = to;` in `grow` was refused: the new block has another length. Writing `vec.lus` showed that the rule could not be written as it stood. So the cell leaves the other fields out, as a cell of `Vec(T = u64)` leaves `items` out: it takes the field's type at any value of them, and the fields are checked against each other where the record is mended, which is where a record is checked (below).
+
+**A `tracked` field comes out at the cut, not where it is asked.** The cut leaves the shell, which is the erased fields and the padding and holds no token. So after a cut the tokens of the content are in scope with the accesses to the fields, and the mend takes them back.
+
+**The checker goes between `.Uninit` and `[.Uninit; n]` with the whole access only.** With a part, one half of an access could be spelled each way, and `agree` would give `Eq(.Uninit, .Init(..))`, which is false: the model derived `False` from `spread` at any part. With the whole access nobody holds the other spelling.
+
+**The read that moves a value out is `move_out`.** Rejected: `take`, which hides the list function `take` of the prelude, the one that the cut of an array by range is stated with.
+
+**The laws of addresses are declared, and the checker states them where it cuts.** A range of a range and a cell of a range are addresses inside the array, and `at_offset` and `at_cell` are declared, so nothing computes that. Three equations say it. The checker states them itself, as it states the facts of the tokens (4.6), since it is the one that cuts.
 
 **No record update form.** `mut v.field = e;` followed by `v` says the same, with no special rule for a listed field that is used once.
 
@@ -361,7 +395,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **One integer type for each width and sign, and no implicit conversion.** Bytes need `u8`. C's promotions are a known source of bugs, and Zig, Rust, Austral and Verus have none (2.12).
 
-**`-` before a number is part of the literal, and there is no unary minus.** A negative constant is then a value form and owes nothing. The negation of a variable is a difference, `0 - x`, and owes that it fits as any difference does: the least value of a signed type has no negation.
+**`-` before a number is part of the literal, and there is no unary minus.** A negative constant is then a value form and owes nothing. The negation of a variable is a difference, `0 - x`, and owes that it fits as any difference does: the least value of a signed type has no negation. The `-` stands right before the digits, with no white space: after an operand `-` is the difference, so `x -1` is one, and `-` then a space where an operand starts would be the unary minus there is not.
 
 **`[a, b]` and `[e; n]` are typed by the expected type, and `[e; n]` needs `e` copyable or `.Uninit`.** One literal serves `List` and `Array`, as a number serves `Nat` and `u64`. `n` copies of a value of class `1` would be `n` copies of one resource.
 
@@ -393,6 +427,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`{ e }` groups, and `(e)` in a value is an error.** `(` opens a list and nothing else. Rejected: `(e)` as grouping, which Rust has beside `{ e }`, a third reading of `(`.
 
+**As a value, `(name)` is the tuple whose field `name` is the variable `name`.** A bare name is the pun on a named binder (2.3), and a tuple value of several entries writes it: `(got, stack = rest)`. A tuple of one written entry was the one place that had to write `name = name`. Where a tuple with that field is expected `(name)` has one reading, and it is a list, not a grouping: any other `(e)` stays the error.
+
 **A tuple pattern of one entry, `(name)`, binds the field of that name.** A call most often gives one value in the program beside tokens and facts that are found, so the pattern of one field is the common one, and `(got = found)` makes the writer invent a second name for it. Nothing groups in a pattern, so `(name)` there has one reading. Rejected: keeping `(name)` an error in a pattern because `(e)` is one in a value.
 
 **A tuple of one field exists, and its value is written by name.** Code that builds tuple types from a `List(Type)` trips at one otherwise: Haskell added `Solo` (base 4.15) for generic code and Template Haskell, Rust has `(T,)`, with trait impls over tuples that start at one, and Python `(x,)`. A named field does not touch grouping. Rejected: no tuple of one; `(x: T)` equal to `T`, two spellings of one type, which is also why `()` stays out.
@@ -409,7 +445,11 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A loop captures a token it leaves as it found it, and a token that changes is a state.** A loop invariant is the rule that weighs most on a writer. VeriFast, Pulse and Viper frame by themselves what the loop invariant does not cite. CN and Verus have the writer repeat it, and CN documents the confusing errors that follow. So only what changes is written, and it is written where every other invariant is: in the type of a state.
 
+**At an exit the value of the loop is made first, and takes the captured tokens it names.** With a captured token asked at every exit as it was at the entry, a loop that is the last expression of a function whose result names that token asked it twice: once for the exit, and once for the field of the result. `serve` of 2.14 is such a loop, and writing the library showed it. So the value comes first, and only a captured token that it does not take is asked as it was at the entry.
+
 **A state is taken, and leaves the loop only in its value.** A state is a parameter, and parameters are taken (2.5). A token that the loop changed is then in the type of its value, where the code after the loop reads what it holds.
+
+**A loop with no exit fits any tokens.** Control never gets past it, so no token has to leave it, as none has to leave a `match` with no branch (2.6). So `abort` takes the `Host` and gives `Empty`: the `Host` that `exit` gives back at each turn has nowhere to go and owes nothing.
 
 **A write in the body to a local from outside is carried as a state.** The next turn starts from the states, so a value rebound in the body would be lost at the `self` with no word. What changes from turn to turn is in the state list, for a value as for a token.
 
@@ -477,9 +517,15 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The checker decides linear arithmetic; nothing else is automated.** Bounds and overflow are most of what machine code proves, and the fragment is decidable: a proof or a counterexample, never a timeout. It is erased, so it hides nothing that runs.
 
-**The arithmetic procedure emits a certificate, and a small checker verifies it.** A certificate is sums, divisions and case splits over big integers, and needs no unary derivation about `2^64`, which cannot be written down. The search is thousands of lines and the certificate checker a page, so the trusted part shrinks by that much, as in Rocq's `lia`. Rejected: trusting the whole procedure.
+**The arithmetic procedure emits a certificate, and a small checker verifies it.** A certificate is sums, divisions and case splits over big integers and exact fractions, and needs no unary derivation about `2^64`, which cannot be written down. The search is thousands of lines and the certificate checker a page, so the trusted part shrinks by that much, as in Rocq's `lia`. Rejected: trusting the whole procedure.
 
 **Parts are a second sort, linear arithmetic over the rationals.** A part is a rational (2.10), and a token held inside a shared value has the product of two parts. Over the rationals the procedure is complete with no rounding, so a certificate there has no rounding step, and one that rounds a rational is refused. A product of two parts that are not literals is one unknown, as a product of two integers is outside the fragment. The cost is a second sort in the trusted checker of certificates, and it is taken.
+
+**The problem and its certificate are stated to the letter, and each sentence reads one way.** The second checker is written from the reference and not from the first (8). Where the text reads two ways, the two accept different certificates. So the text says what a term is as it is written, what sort a fact with no unknown has, what a step and an end may read, and where the depth starts. A certificate that names a fact it does not read is refused even where it multiplies it by zero: what a step may read is then one rule, with no case on the multiplier.
+
+**That a part is above zero is a fact of the problem, with a number.** An unknown of the integer sort carries `x >= 0`, since every such unknown is a natural number. An unknown of the rational sort carries nothing: a product of two parts and a difference of two parts are rationals too, and a derived fact may be of either sign. So the bound is stated for each `Part` atom and each product, as any fact is.
+
+**A fact over parts is multiplied by the least common multiple of its denominators, and by nothing else.** The terms of a problem then have whole coefficients in both sorts, and two readers of one fact state the same term.
 
 **`Int` is read as `Nat` is.** A signed word has a value below zero, so its specification is an integer with no "at least zero". `pow2(w)` is a closed number, so the bound of every width is a literal to the procedure.
 
@@ -511,7 +557,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **One normalization step for the content of an array, the exception to "no rule about `List`".** It is McCarthy's read-over-write, which every verifier decides by a case on `i = j`; without it every store needs one lemma per earlier store. The lists are the checker's own, the step asks 3.1 as the closure already does, and each step is a lemma of the prelude, so only the length of an array is trusted. The step decides whether a cell may be read and leaves its value stuck on an undecided index, so a swap needs no `match i == j`. Each undecided split doubles the work, so more than eight in one content is LUS9006: a limit of the compiler that says nothing about the program, that a lemma or a test repairs, and that is not a third outcome of 3.1.
 
-**"The same address" is proved, and so is "apart".** Guessing apart lets a holder of a part see a write. Guessing the same refuses a swap that the arithmetic proves safe. So an address that is neither is an error with the counterexample. Rejected: comparing addresses by conversion only, with a fact used by taking it apart by hand; it is why the checker decides such a goal where the statement stands (4.6).
+**"The same address" is proved, and so is "apart".** Guessing apart lets a holder of a part see a write. Guessing the same refuses a swap that the arithmetic proves safe. So where no candidate is proved at the address asked, one that is neither is an error with the counterexample. Rejected: comparing addresses by conversion only, with a fact used by taking it apart by hand; it is why the checker decides such a goal where the statement stands (4.6).
 
 ### 3.3 No size
 
@@ -539,7 +585,13 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 ### 3.6 Depth
 
-**The level of an invariant is above the depth of its content, and the checker computes the depth.** Levels keep an invariant from holding itself. PulseCore has this scheme, mechanized; what it gives up is an invariant that holds one of its own level. Verus avoids the paradox by having no closure in erased code. A `Trade` is one, so it counts in the depth. Rejected: a level written by hand, with the rule of one more for each nesting.
+**The level of an invariant is above the depth of its content, and the checker computes the depth.** Levels keep a content from opening the invariant that holds it. PulseCore has a scheme by levels, mechanized. Verus avoids the paradox by having no closure in erased code. A `Trade` is one, so it counts in the depth. Without the premise on depth the rules prove `False`: the model has that proof, so the premise is needed and not only enough. Rejected: a level written by hand, with the rule of one more for each nesting.
+
+**The fact of an invariant reaches no `Mask`, whatever its level.** The depth is the largest bound of a `Mask` that a type reaches, and a fact takes no mask. So an invariant may hold the fact of an invariant of any level, its own included (4.8).
+
+### 3.7 `Splits`
+
+**`Splits` is a judgment on a type, decided as `NoSize` is.** Whether a content holds a token with no part depends on its type and on nothing the program proves. A generic declaration cannot look at its `T`, so it takes the fact as a parameter, as it takes the depth (3.6). The reason of the rule is in 2.10.
 
 ## 4. Resources
 
@@ -571,13 +623,15 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`alloca` is a local with an address whose length runs.** A local `Array(T, n)` needs `n` known, because the frame does; `alloca` is C99's variable-length array. Its cell ends with its block, as the cell of a local does, so it has an access and no `Alloc`. Rust has no stable `alloca` and Linux removed every VLA, for stack overflow without warning; no stack bound is promised here outside recursion. The frame never grows in a loop. Rejected: the stack as an `Allocator`, which would lie about `free` and `.None`.
 
-**The access to a cell of static memory and the `Device` of a declared value are in scope in `main`.** No declared or top-level value is used once (2.2), so a token of the program starts where the program does. A `Device` has the design of a cell of static memory: the name is an address, a value, and the right to use it is a token.
+**The access to a cell of static memory, the `Device` of a declared value and the `RootMask` of the first thread are in scope in `main`.** No declared or top-level value is used once (2.2), so a token of the program starts where the program does. A `Device` has the design of a cell of static memory: the name is an address, a value, and the right to use it is a token. The type of that `RootMask` names its thread, and nobody builds a `ThreadId`, so the first thread is a declared one, `invariant.first`.
 
-**A `Device` is a token.** A volatile read is no function of its arguments, so it takes a token (1.3). A value read has no fact, since the hardware changes the cell.
+**A `Device` is a token.** A volatile read is no function of its arguments, so it takes a token (1.3). A value read has no fact, since the hardware changes the cell. It is cut by field, by range and by part as an access is, so a block of registers is one record.
 
-**`main` may leave the accesses of static cells and the `Device`s.** Nothing ends static memory or a register, so nothing takes their tokens back.
+**`main` may leave the accesses of static cells, the `Device`s and its `RootMask`.** Nothing ends static memory or a register, so nothing takes their tokens back. The `RootMask` is in scope with no name, as they are, and it ends with the thread: `main` has the one type of LUS6005, which names no mask.
 
 **A thread gets a `Host` of its own.** Its function runs after the call returned. What a thread may do is what `main` may. Between two `Host`s there is no order until a `join`, a mutex or a channel gives one; Iris's `spawn` and `join` are this. Rejected: a smaller type for what a thread may do, a list of what it may not, which nobody has.
+
+**No variable of a thread.** What a thread owns goes in the state it is spawned with, and nothing needs more.
 
 **The result type of `spawn` is a family over the state.** Otherwise an access that comes back does not speak of the address that went in.
 
@@ -605,6 +659,10 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A token is found by its type, and an access by its address.** The address is already written at the call (2.3). CN started with tokens found by the syntax of the path, found it brittle, and moved to a lookup by address with no backtracking. VeriFast needs a predicate to be precise before it merges fractions: so the address is the input, and the content and the part are outputs. The search only proposes, as the search of 3.1 does, and what it proposes is counted as any use is (0).
 
+**A candidate proved at the address answers, whatever is known of the others.** A token at the address is the right to it. The earlier rule stopped at any candidate that was neither the same nor apart, and so refused a request beside a token that answered it: in `grow` of `vec.lus` two accesses to blocks of a `T` of no known size are in scope, and nothing proves them apart. LUS4008 is for where none is proved the same.
+
+**A request that fixes a content fails as an equality does.** The address chose the candidate, so the token is there, and what differs is what the cell holds. The two contents are what the writer has to see, and LUS3002 shows them.
+
 **A request is answered where its statement stands.** "The same address" is a proof by 3.2 and 3.1 (3.2), and the tokens that one statement leaves are what the request of the next one sees. So such a goal is decided at that point, with the hypotheses in scope there, and not at the end of the definition.
 
 **The requests that one candidate answers go first.** Steel does this: the candidates that are unique first, the ambiguous ones delayed.
@@ -615,11 +673,17 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A token inside a content is taken out only where the constructor is visible.** The module that sees the constructor owes the proof when the value is whole again. So a client cannot write through an address into the buffer of a `Vec`; it asks `lend`, which gives a `Trade` (4.9).
 
+**The search opens a `tracked` value whose type leaves one constructor, and builds one.** Opening and closing are the checker's (above), and a token that a module makes is opened and closed as a content is. Where the indices leave one constructor there is nothing to choose, so the search still never guesses: it is the test of rule 5 of 1.3. Where they leave several, a choice would be a guess, so the program writes the `match`, or the constructor as the argument of the found binder. Writing `chain.lus` showed that a found binder filled by a constructor had no rule. More than eight builds nested is LUS9006, a limit of the compiler as the other splits of a request are.
+
 **An address that is a `match` is answered under each case.** A function that gives back one of two addresses says which in a fact of its result, and the access is found by case. It is what a lifetime on a result says in Rust, with nothing added to the types.
+
+**The first four facts are of a cell that is not empty.** An access to no cell holds at any part, at any address and with any content. The model derived `False` from the facts as they were first stated: from `alloc_array(count = 0)` and a cut at 0, `bounded` gave `PartLe(2, 1)`, and `below_frozen` failed on an empty range the same way. So each of the four takes `Lt(0, size(T))`. 3.1 knows that `size(Array(T, n))` is above zero exactly when `n` and `size(T)` are: without it `Lt(0, size(Array(T, n)))` is an atom at a `T` that is not closed, and none of the four facts is stated of an access to an array of such a `T`.
+
+**Two ranges of one array whose parts sum above 1 do not meet, in a form 3.1 reads.** `apart` is of two cells of one type. For two ranges the fact is a guarded one: where one range starts before the other ends, it ends before the other starts. It is what lets the search prove two pieces of one array apart with the arithmetic it has (3.2).
 
 **The five facts are stated by the checker, by a call.** The call is of an `extern` that takes the tokens and gives them back with the fact. The kernel counts it as any call, so a token that was used gives no fact. A fact is never stated from a binder held at `0`: in Verus (pull request 1516) `is_disjoint` took a permission as `ghost`, which is copyable there, and proved `false`. Rejected: the facts as lemmas that the writer calls.
 
-**`Frozen` is the part that nobody gets back.** It is the discarded fraction of Iris: nobody joins the whole access again, so nobody writes or frees. Rejected: `Frozen` built on an invariant.
+**`Frozen` is the part that nobody gets back.** It is the discarded fraction of Iris: nobody joins the whole access again, so nobody writes or frees. Reading through one is a split by part, so it asks `Splits` as a split does (2.10). Rejected: `Frozen` built on an invariant.
 
 **The checker goes between a cell and its bytes.** It is a cut like the others: the writer asks the bytes or the value, and `Valid` is decided where the value is asked (3.5).
 
@@ -647,7 +711,19 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The kind says who opens an invariant.** An `.Atomic` invariant is open for one atomic instruction, so any thread opens it. A `.Local(thread)` invariant has no such rule, so only the `Mask` of its thread opens it.
 
-**No later modality: levels keep an invariant from holding itself.** PulseCore has this scheme, mechanized. What it cannot write, an invariant that holds an invariant of its own level, is refused (3.6).
+**No later modality: a content reaches only masks below its level.** So a function kept in an invariant never opens that invariant, nor one of its level or above. The model proves the rules with this premise, and proves `False` from them without it (3.6). Iris needs the later because its invariant holds any proposition, so the type of propositions is stored inside itself. Here an invariant holds a code, a piece of syntax with a meaning, and no code binds a code: that is how two holders agree on the content with no later. Tried in the model and set aside: a tower of signatures, which cannot sit beside the invariants of Iris that the logic of weak memory needs; later credits, since the library opens and closes any number of times between two instructions.
+
+**An invariant may hold the fact of an invariant of any level, its own included.** The fact holds the code of a content and not its meaning, so it reaches no mask. The stratified logic of PulseCore stores the meaning, one universe down, and so cannot hold the fact of an invariant in an invariant of the same level. What is refused here is a content that reaches a `Mask` of its level or above. The price: two invariants of one level are never open together, and invariants open from the higher level to the lower.
+
+**The content is a `tracked Type` at the lowest level: no field of it is a type.** The model stores the content as a code, and the type of codes is fixed before the logic is. A field that is a type would need a code that binds a code.
+
+**`create` and `cancel` take a `Mask` whose bound is above the level, and give it back.** The content goes into, or comes out of, the part of the world that the mask owns. With the mask at the level, as it is while the invariant is open, `cancel` has no such mask: an invariant that is open is not cancelled. The model proved the rules in this form.
+
+**An `Opened` records the mask that its `open` took.** `close` then gives that mask back and no other. Without the bound in the `Opened`, `close` would give a `Mask` of a bound that nothing ties to the one that went in.
+
+**`close` and `cancel` take the fact.** The fact says what the content is: the `Opened` and the `Stake` name the invariant, and not its `P`.
+
+**A `Permanent` answers the request of `open` for a `Stake`.** It is the `Stake` that nobody gets back, as a `Frozen` is the access that nobody gets back (4.6), so it is read the same way.
 
 **The rule of an open atomic invariant is checked at every statement while it is open.** Verus checked this where the invariant is closed, and that was wrong (VerusBelt): code that never closes it is never checked.
 
@@ -661,13 +737,17 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A prophecy is resolved with a value that runs, or with an erased value that reads no prophecy.** An erased value that reads a prophecy may depend on what the prophecy resolves to, and resolving with it would be a circle.
 
-**`Trade` keeps its resource in a field.** The automation of magic wands in Viper was unsound. A field is counted as any token is, and nothing is searched for. `Trade` and `AtomicUpdate` are types of the library, so neither adds to what is assumed.
+**`Trade` keeps its resource, and names how it is used.** The automation of magic wands in Viper was unsound. Here nothing is searched for: `trade.make` takes the kept part and the function that uses it, and `trade.use` runs that function, once. Rejected: a `tracked type` of the library with the kept type as a field. A field that is a type puts the `Trade` one level up, and it could not be kept in an invariant (4.8). So `Trade` is declared, with two tracked externs, and the kept part is no field.
 
-**A `Trade` shows the depth of what it keeps.** A `Trade` is a closure in erased code, so it counts in the depth of a type (3.6). Its kept part is behind its constructor, so a parameter of the `Trade` bounds it, and the depth is read off the type.
+**`step` and `trade.use` give a tuple, `(get: Get)`.** A token that is found has no name, and no expression names it, so a body could not give a bare `Get` as its value. A field of a result of class `tracked` is found where the body ends (2.5).
+
+**A `Trade` shows the depth of what it keeps.** A `Trade` is a closure in erased code, so it counts in the depth of a type (3.6). Its kept part is not in its type, so a parameter of the `Trade` bounds it, which `trade.make` owes, and the depth is read off the type.
 
 ### 4.10 Atomics
 
 **The rules of the memory orders are those of iRC11 and Compass.** No production verifier supports weak memory orders. iRC11 and Compass are proved over Iris, and `Pending`, `At` and the history of `fence(.Sequential)` are theirs. Rejected: `.Relaxed` moving a `Stake`.
+
+**A `.Relaxed` write does not move a `Frozen`.** A `Frozen` speaks of what its thread has seen: the content it names is the one that thread read. A relaxed read gives no such sight to the thread that receives. The model found the earlier rule, a `Frozen` moved as any fact is, false. A `Frozen` goes to a thread through `spawn`.
 
 **The order is a key.** It chooses the instruction (5), so it is closed at every call.
 

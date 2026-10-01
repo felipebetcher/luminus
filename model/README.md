@@ -10,15 +10,16 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | File | What it holds |
 |---|---|
 | `ground.v` | One small lemma against each thing the model stands on. If it builds, the toolchain is whole. |
-| `machine.v` | The machine: a cell, a run of cells, a load, a store, an allocation, a free. |
+| `machine.v` | The machine: a cell, a run of cells, a load, a store, an allocation, a free, and the ghost state of a cell. |
 | `types.v` | The reading of a type, of a content, of `Access`, `Alloc` and `Heap`. |
 | `access.v` | The tracked moves and the tracked facts of an access. |
 | `instructions.v` | The reads and the writes, and the addresses inside an array. |
 | `heap.v` | The allocator, and the part of an `Alloc`. |
 | `frozen.v` | `Frozen`, with `freeze`, `thaw` and `below_frozen`. |
-| `builtin.v` | The cell of a local, the address of a field, the cut of a record by field. |
-| `example.v` | Two small programs proved with the lemmas and nothing else. |
-| `assumptions.v` | `Print Assumptions` on each lemma of the table below. |
+| `builtin.v` | The cell of a local, the address of a field, the cut of a record by field with its shell, and its mend. |
+| `adequacy.v` | Soundness: a program proved with the lemmas has no undefined behaviour. |
+| `example.v` | Two small programs proved with the lemmas and nothing else, and safe by soundness. |
+| `assumptions.v` | `Print Assumptions` on each lemma of the tables below. |
 
 ## The machine
 
@@ -42,15 +43,23 @@ it.
 
 In the logic, `l ↦{q} w` is the part `q` of the cell `l`, which holds `w`.
 Any part loads; the part 1 stores. `†l…n` is the right to free the block of
-`n` cells at `l`. `machine.v` builds four things on them:
+`n` cells at `l`. `machine.v` builds five things on them:
 
 - `cell l q w` is `l ↦{q} w` with a mark that never goes: the cell is inside
   an allocation, whose first cell and length the mark names. `cells l q ws`
   is a run of cells from `l`, one for each word of `ws`.
-- `fill l q b` is the part `q` of one flag for each cell: the cell is full
-  or empty. It is ghost state and no state of the machine: a value that
-  moves out of a cell leaves its word there. Two parts of a flag agree, and
-  the whole part changes it. `fills l q bs` is the flags of a run.
+- `fill l q b` is the part `q` of one mark for each cell. It is ghost state
+  and no state of the machine: a value that moves out of a cell leaves its
+  word there. The mark is a number. 0 is a full cell. A number above 0 is an
+  empty cell, and says how the content spells it: 1 for an empty cell, and
+  one more for each array around it that is empty as a whole. Two parts of
+  a mark agree, and the whole part changes it. `fills l q bs` is the marks
+  of a run.
+- `tower c q o xs` is the part `q` of the erased part of the cell `c`: one
+  erased value at each level from `o`, those of `xs`. An erased value is a
+  tree over the atoms `mem_atom`, a type the program fixes. Two parts of a
+  level agree, and the whole part changes it. `towers l q gs` is the towers
+  of a run, each from level 0. A new cell has every level, blank.
 - `block l n q` is the part `q` of the right to free. The token of the
   machine is not cut by part, so the parts are counted in ghost state, and
   the whole is the token.
@@ -92,20 +101,32 @@ Iris would be smaller, and would be thrown away at the first weak order.
 ## The reading of each type
 
 A type of the language is a `type`: a set of values, a count of cells, a
-relation, and which cells a value fills.
+relation, the marks of the cells, and the erased part of a value.
 
 ```
-ty_car  : Type                           the values, as a content names them
-ty_size : nat                            the cells it takes
-ty_rep  : ty_car → Qp → list val → vProp
-ty_fill : ty_car → list bool
+ty_car     : Type                           the values, as a content names them
+ty_size    : nat                            the cells it takes
+ty_rep     : ty_car → Qp → list val → vProp
+ty_fill    : ty_car → list nat              the mark of each cell of a value
+ty_empty   : list nat                       the mark of each cell, empty
+ty_heights : list nat                       the levels of each cell
+ty_ghost   : ty_car → list (list erasure)   the erased part, by cell and level
+ty_code    : ty_car → erasure               the erased part, as one value
 ```
 
 `ty_rep v q ws` says that `ws` are the words of `v` in the program, and
 holds the part `q` of every token `v` holds. An erased field is in the value
 and has no word. A token in the value has no word and is in `ty_rep`.
-`ty_fill v` is one flag for each cell: a value fills its cells, but for an
+`ty_fill v` is one mark for each cell: a value fills its cells, but for an
 array, whose value has an empty cell where its element is empty.
+
+A type has three laws, and every lemma below holds of every `type`:
+
+- `ty_fill_mark`: no value marks its cells as the empty content does, nor
+  as an empty array around it does.
+- `ty_agree`: a value is known from its words, its tokens, its marks and
+  its erased part. `ty_code` is read only for a type of no cell.
+- `ty_join`: two parts of the tokens of a value join.
 
 | The language | The model |
 |---|---|
@@ -114,33 +135,54 @@ array, whose value has an empty cell where its element is empty.
 | `Part` | `Qp`, the positive rationals. `part_sum` is `+`, `part_of` is `*`. |
 | `size(T)` | `ty_size T`, counted in cells and not in bytes. The library reads one thing of it, whether it is zero, and a type takes no cell when it takes no byte. |
 | `at_cell(at, i)`, `at_offset(at, from, count)` | `at_cell T l i` and `at_offset T l from`: `l >> (i * ty_size T)`. The count of a range is in its type only. |
-| `Access(at, content, part)` | `access T l c q`: `(∃ ws, cells l q ws ∗ content_rep T c q ws) ∗ fills l q (content_fill T c)` |
+| `Access(at, content, part)` | `access T l c q`: the part `q` of the cells at `l` with the words the content says, of the tokens the content holds, of the marks `content_fill T c`, and of the towers `content_ghost T c` |
+| `Shell(at, content, part)` | `shell Ts l c q`: on each cell of the record, the part `q` of the level above the levels of its field, which holds the fields of `c` as erased values |
 | `Alloc(at, by = heap, part)` | `alloc T l q`: `block l (ty_size T) q` |
 | `Frozen(at, content)` | `frozen T l c`: `∃ V, ⊒V ∗ inv memN (∃ q, @{V} access T l c q)`, an invariant that keeps some part of the access for ever |
 | `Heap` | `True`. The allocator of the machine keeps nothing. |
 | a value of `T` held by the program | its words `ws`, with `ty_rep v 1 ws` |
 | `T: * Type` | `Copy T`: `ty_rep` is persistent and no part changes it |
-| a content cut by part | `Splits T`: `ty_rep` is fractional in the part |
-| a value known from its cell | `Agrees T`: the words and the tokens fix the value. `Fills T`: every cell of a value is full. |
+| `Splits(T)` | `Splits T`: `ty_rep` is fractional in the part |
 
-An empty content says two things. `content_rep T Uninit q ws` says only that
-`ws` has the length of `T`: an empty cell holds words nobody knows.
-`content_fill T Uninit` says that every cell is empty. So `.Uninit` and
+An empty content says three things. `content_rep T Uninit q ws` says only
+that `ws` has the length of `T`: an empty cell holds words nobody knows.
+`content_fill T Uninit` is `ty_empty T`: every cell is marked empty.
+`content_ghost T Uninit` is blank at every level. So `.Uninit` and
 `.Init(v)` are two states, two parts of one cell agree on which it is, and
 only the whole access goes from one to the other.
 
+**The erased part.** A content names more than the words of its cells: an
+erased field of a record, and whether an empty array is `.Uninit` or
+`[.Uninit; n]`. Two accesses at one address agree on all of it (`agree`), so
+it is kept in ghost state with the part of the access: any part reads it,
+the whole changes it.
+
+- A record keeps its fields as erased values at one level above the levels
+  of its fields, on each of its cells. Cells nest, the first cell of a
+  record is the first cell of its first field, so a cell has a level for
+  each record around it.
+- An array keeps nothing of its own. Its erased part is that of its
+  elements, so an array of one cell is that cell, and an array is its
+  ranges. What tells `.Uninit` from `[.Uninit; n]` is the mark of each
+  cell, which is one more under an array that is empty as a whole.
+- A type of no cell has no level. Its erased part is in the record around
+  it. Alone, it is in no access: `erased_any`.
+
 The types the lemmas are stated over:
 
-- `word A f` is one cell whose word is `f a`: `int`, `ref`, `option_ref`.
-- `erased A` is a value with no cell.
+- `word A f` is one cell whose word is `f a`, with `f` injective: `int`,
+  `ref`, `option_ref`.
+- `erased A f` is a value with no cell. `f` is the erased value it is.
 - `record Ts` is the fields `Ts` in the order they are declared. Its words
   are the words of its fields, one after the other.
 - `array T n` is `n` times `T`. Its value is the list of the contents of
   its elements.
 - `token P p` is a token with a part, held in a content: no cell, and
-  `P (q * p)` at the part `q` of the cell. `access_token` and `alloc_token`
-  are the two of memory. `whole_token P` is a token with no part: it is in
-  a content only at the part 1.
+  `P (q * p)` at the part `q` of the cell. `P` is any family whose parts
+  join. `access_token` and `alloc_token` are the two of memory, and `Stake`
+  and `Device` are read the same way, by a family that is fractional.
+  `whole_token P` is a token with no part: it is in a content only at a
+  part that is not below 1.
 
 **The layout is a parameter.** The language trusts its table of layouts, so
 the model does not compute one. The layout of a record is the list `os` of
@@ -151,13 +193,12 @@ one property, `tiles 0 Ts os`:
 - each next field starts where the one before it ends.
 
 So the fields are apart, inside the record, and cover it. The model has no
-padding: a cell of padding would be a cell no field owns, and mending a
-record from its fields would have to make its access from nothing. For an
-array the model fixes what the language states: element `i` is at
-`i * ty_size T`, and the array takes `n * ty_size T` cells. A `word` is one
-cell. The table of the backend counts bytes and the model counts cells. The
-model speaks of a target as far as each cell of the model is a range of
-bytes of its own.
+padding: the machine has no byte, and a cell is a word of a field. So the
+shell of the model is the erased fields alone. For an array the model fixes
+what the language states: element `i` is at `i * ty_size T`, and the array
+takes `n * ty_size T` cells. A `word` is one cell. The table of the backend
+counts bytes and the model counts cells. The model speaks of a target as
+far as each cell of the model is a range of bytes of its own.
 
 ## The form of a statement
 
@@ -190,8 +231,9 @@ equation names.
   ```
 
   for every mask `E` that holds `memN`. Most are proved as the entailment
-  `tokens taken ⊢ tokens given`, and `forget` as `⊢ |==>`: both are
-  stronger. A cut and its mend are the two directions of one `⊣⊢`.
+  `tokens taken ⊢ tokens given`, and the moves of the whole access that
+  change its marks or its erased part as `⊢ |==>`: both are stronger. A cut
+  and its mend are the two directions of one `⊣⊢`.
 - **A tracked fact** takes tokens and gives them back with a fact. Its
   lemma is an entailment into the fact:
 
@@ -203,99 +245,193 @@ equation names.
   `P ⊢ P ∗ ⌜φ⌝`. `below_frozen` opens an invariant, so it is an update that
   gives the access back with the fact.
 
-The logic is affine: a lemma may drop a token. So no lemma says that a
-token is not leaked. That is the count of the checker, and a hypothesis of
-an `extern` that is there only to keep a token from being dropped, such as
-`T: * Type` on `set`, is not in its lemma.
+A lemma has the premises of its signature, all of them and no other. The
+logic is affine: a lemma may drop a token. So a premise that is there only
+to keep a token from being dropped is in the lemma and is not used. The
+same of a bound that keeps an address inside its array: the machine adds
+any offset. The table says which.
 
 ## The lemmas
 
 Each `extern` of `std/memory.lus` that speaks of memory, and each form of
 memory the checkers have built in, with the lemma that proves it. `Print
 Assumptions` says "Closed under the global context" of each: see
-`assumptions.v`. The last column is what the lemma asks that the signature
-does not; the section after the table says why.
+`assumptions.v`. Every lemma is its signature. The last column names a
+premise of the signature that the proof does not use.
 
-| Extern | Lemma | File | The lemma asks more |
+| Extern | Lemma | File | Not used |
 |---|---|---|---|
 | `read` | `read` | `instructions.v` | |
 | `move_out` | `move_out` | `instructions.v` | |
 | `write` | `write` | `instructions.v` | |
-| `set` | `set` | `instructions.v` | |
-| `read_at` | `read_at` | `instructions.v` | |
-| `move_out_at` | `move_out_at` | `instructions.v` | |
-| `write_at` | `write_at` | `instructions.v` | |
-| `set_at` | `set_at` | `instructions.v` | |
-| `index` | `index`, with `at_cell` | `instructions.v`, `types.v` | |
-| `slice` | `slice`, with `at_offset` | `instructions.v`, `types.v` | |
-| `at_offset` of an `at_offset` | `at_offset_at_offset` | `access.v` | |
-| `at_cell` of an `at_offset` | `at_cell_at_offset` | `access.v` | |
-| `at_offset(at, 0, n)` is `at` | `at_offset_0` | `access.v` | |
-| `forget` | `forget` | `access.v` | |
-| `forget_at` | `forget_at` | `access.v` | |
+| `set` | `set` | `instructions.v` | `T: * Type` |
+| `read_at` | `read_at` | `instructions.v` | `inside` |
+| `move_out_at` | `move_out_at` | `instructions.v` | `inside` |
+| `write_at` | `write_at` | `instructions.v` | `empty` |
+| `set_at` | `set_at` | `instructions.v` | `T: * Type` |
+| `index` | `index`, with `at_cell` | `instructions.v`, `types.v` | `within` |
+| `slice` | `slice`, with `at_offset` | `instructions.v`, `types.v` | `fits` |
+| `offset_of_offset` | `at_offset_at_offset` | `access.v` | |
+| `cell_of_offset` | `at_cell_at_offset` | `access.v` | |
+| `offset_whole` | `at_offset_0` | `access.v` | |
+| `forget` | `forget` | `access.v` | `T: * Type` |
+| `forget_at` | `forget_at` | `access.v` | `T: * Type` |
 | `spread` | `spread` | `access.v` | |
 | `gather` | `gather` | `access.v` | |
-| `split_part` | `split_part` | `access.v` | `Splits T` |
-| `join_part` | `join_part` | `access.v` | `Splits T` |
+| `split_part` | `split_part` | `access.v` | |
+| `join_part` | `join_part` | `types.v` | |
 | `cut` | `cut` | `access.v` | |
 | `mend` | `mend` | `access.v` | |
 | `as_cell` | `as_cell` | `access.v` | |
 | `as_array` | `as_array` | `access.v` | |
 | `freeze` | `freeze` | `frozen.v` | |
-| `thaw` | `thaw` | `frozen.v` | `Splits T` |
+| `thaw` | `thaw` | `frozen.v` | |
 | `leak` | `leak` | `heap.v` | |
 | `split_alloc` | `split_alloc` | `heap.v` | |
 | `join_alloc` | `join_alloc` | `heap.v` | |
-| `bounded` | `bounded` | `access.v` | a cell: `0 < ty_size T` |
+| `bounded` | `bounded` | `access.v` | |
 | `apart` | `apart` | `access.v` | |
-| `agree` | `agree` | `access.v` | `Agrees T`, `Fills T`, a cell |
-| `below_frozen` | `below_frozen` | `frozen.v` | a cell, and for `same` what `agree` asks |
+| `apart_ranges` | `apart_ranges` | `access.v` | |
+| `agree` | `agree` | `access.v` | |
+| `below_frozen` | `below_frozen` | `frozen.v` | |
+| `size` of an array | `array_sized` | `access.v` | |
 | `alloc` | `alloc_spec` | `heap.v` | |
 | `alloc_array` | `alloc_array` | `heap.v` | |
-| `resize_array` | `resize_array` | `heap.v` | |
+| `resize_array` | `resize_array` | `heap.v` | `spare` |
 | `free` | `free` | `heap.v` | |
 | `free_array` | `free_array` | `heap.v` | |
 | `move_array` | `move_array` | `heap.v` | |
-| the cell of a local | `local_begin`, `local_end` | `builtin.v` | |
+| `alloca` | `alloca`, ended by `local_end` | `builtin.v` | |
+| the cell of a local | `local_begin`, `local_end` | `builtin.v` | the content of the end |
 | the address of a field | `field`, with `at_field` | `builtin.v` | |
-| the cut of a record by field, and its mend | `record_cut_mend`, `record_uninit_cut_mend` | `builtin.v` | the layout: `tiles 0 Ts os` |
-| a token inside a content | `access_token_out`, `alloc_token_out`, `whole_token_out` | `builtin.v` | |
+| the cut of a record by field | `record_cut_mend`, `record_uninit_cut_mend`, left to right | `builtin.v` | |
+| the tokens of a record, at its cut | `accesses_token`, `accesses_whole_token`, `accesses_erased` | `builtin.v` | |
+| the mend, where each field holds what it was cut with | `record_cut_mend`, `record_uninit_cut_mend`, right to left | `builtin.v` | |
+| the mend at part 1 | `record_mend_whole`, `record_uninit_mend_whole` | `builtin.v` | |
+| a token inside a content | `token_out`, `access_token_out`, `alloc_token_out`, `whole_token_out` | `builtin.v` | |
+| a piece of an array | `piece`, `piece_same`, `cell_piece` | `access.v` | |
+
+The lemmas on a record take the layout: `tiles 0 Ts os`.
+
+What each row says, where the name does not:
+
+- **`spread` and `gather`** take the whole access and are updates: they
+  change the mark of each cell.
+- **`split_part` and `thaw`** take `Splits T`. `join_part` takes nothing of
+  the type.
+- **`bounded`, `apart`, `agree` and `below_frozen`** take a cell,
+  `0 < ty_size T`. `apart_ranges` takes two ranges of one array that are
+  not empty, of a type that takes a cell, and gives: from `j < i + m`
+  follows `j + k ≤ i`.
+- **`agree`** holds at every type that takes a cell: two accesses at one
+  address have one content, with its erased fields and with the way an
+  empty array is spelled.
+- **The cut of a record** gives its shell, one access for each field, and
+  through them each token the record holds: a token with a part at its part
+  scaled by the part of the record, a token with no part as itself and only
+  where the record is whole. An erased field gives nothing: the shell keeps
+  it.
+- **The mend** takes the shell and the fields. Where the fields are those
+  of the content of the shell, it gives that content back, at any part,
+  part 1 too. Else it takes part 1, and gives the constructor applied to
+  the fields as they are, with any erased fields.
+- **A piece of an array.** `piece` is `cut` twice and `mend` twice with the
+  laws of addresses: the piece of `count` cells from `from` is at
+  `at_offset T l from` with the content `take count (drop from cs)`, and
+  put back with the content `r` it gives `take from cs ++ r ++ drop (from +
+  count) cs`, which is `cs` when `r` is what was cut (`piece_same`).
+  `cell_piece` is the piece of one cell with `as_cell` and `as_array`: the
+  cell `i` is at `at_cell T l i` with the content `cs !! i`, and put back
+  with `c'` it gives `<[i := c']> cs`.
 
 Beside these: `at_cell_inj` says that two cells of an array of cells are
 one address only at one index. `read_one` and `store_one` are the read and
-the write of one cell as a triple. `apart_in_array` says that two ranges of
-one array whose parts sum above 1 do not meet, by their two offsets and
-their two lengths. `agree_full` is `agree` of two full contents, with
-`Agrees T` alone, and `agree_array` is `agree` of the contents of two
-arrays. `alloc_whole_alone` says that the whole `Alloc` is never held
-beside a part of it.
+the write of one cell as a triple. `access_update` is the whole access
+going to another content of the same words. `shell_split` and `shell_agree`
+say that a shell is cut by part and that two parts of it name the same
+erased fields. `whole_token_not_below` says that no access below part 1
+holds a token with no part. `alloc_whole_alone` says that the whole `Alloc`
+is never held beside a part of it.
 
-### Where a lemma asks more
+### Why a statement asks what it asks
+
+Each of these is a lemma, and each shows that a premise is needed.
 
 - **A cell.** An access to no cell is nothing: `unbounded_empty` gives the
-  access to an empty array at every address and at every part. So `bounded`
-  and `below_frozen` are false of an empty array, and `apart` already asks
-  a cell.
-- **`Splits T`.** A content is cut by part when each token it holds has a
-  part. A content that holds a token with no part is in an access only at
-  the part 1 (`whole_token_out`), so there is nothing to cut. `thaw` cuts
-  the part that the invariant keeps, so it asks the same.
-- **`Agrees T` and `Fills T`.** Two parts of one address hold the same
-  words, the same tokens and the same full cells, and nothing more. An
-  erased field is in no cell (`erased_any`), so two parts may name two
-  values for it. And an empty array is an array of empty cells
-  (`spread_gather`): `.Uninit` and `.Init([.Uninit; n])` are two contents of
-  one state.
+  access to an empty array at every address and at every part, and
+  `frozen_empty` gives its whole access beside its `Frozen`. So `bounded`
+  and `below_frozen` are false of an empty array. `disagree_empty` and
+  `erased_any` name any erased value in a cell of no size, so `agree` is
+  false there too.
+- **The mend below part 1 compares the fields.** `shell_stale` cuts a whole
+  record and writes a field: the shell still names the content of the cut.
+  That is sound at part 1, where the mend does not read the content of the
+  shell. `mend_unchecked_false` proves `False` from a mend that would give
+  back the content of a shell without asking that the fields are those of
+  that content: the stale shell and the field are cut by part, one half is
+  mended, and it disagrees with the other half of the field.
+- **`Splits T`.** A content that holds a token with no part is in an access
+  only where the part is not below 1 (`whole_token_out`), so there is
+  nothing to cut.
 
-### Where a lemma asks less
+### What a lemma says less than its signature
 
-- No lemma asks a hypothesis that only keeps a token from being dropped:
-  `T: * Type` on `set`, `set_at`, `forget` and `forget_at`, the content of
-  the end of a local, `spare` on `resize_array`.
-- The machine adds any offset to an address, so `index` and `slice` do not
-  use the bound they owe, the three laws of addresses hold with no bound,
-  and `forget_at` out of range changes nothing.
-- `Alloc(at, by, part)` is read for `by = heap`.
+- `Alloc(at, by, part)` is read for `by = heap`. `free_libc` has no lemma.
+- `join_part` of two whole accesses to a cell of no size, whose content
+  holds a token with no part, gives one access at part 2 with one content:
+  one of the two tokens is dropped. The logic does not see it. The count of
+  the checker does, if it ever proves the two addresses equal.
+- `address`, `with_address`, `expose`, `from_exposed`, `eq_ref` and the
+  alignment of `placed` have no lemma: an address of the machine has no
+  number. `access_in_block` is the rest of `placed`: the address of an
+  access is not the zero, and each of its cells is inside an allocation.
+
+## Soundness
+
+`adequacy.v` ties the lemmas to the machine.
+
+```
+Theorem soundness (A : Type) (e : expr) (φ : val → Prop) :
+  (∀ Σ (Hm : memG Σ), mem_atom = A →
+    ∀ tid, heap -∗ WP e @ tid; ⊤ {{ v, ⌜φ v⌝ }}) →
+  safe e φ.
+```
+
+The premise is a proof of the program: for every signature that has the
+model, with the erased atoms `A`, the program has a weakest precondition
+from the `Heap` alone. Such a proof has the lemmas of the model and the
+rules of the logic, and nothing of the state of the machine.
+
+`safe e φ` says: start the machine with the one thread `e`, which has seen
+nothing, and a memory with no cell. After any number of steps of any of its
+threads, in any order, no thread is stuck: each is a value or has a step.
+And where the first thread has ended, its value satisfies `φ`.
+
+A stuck thread is undefined behaviour. On this machine it is:
+
+- a load, a store or a free of a cell that no allocation made, or of a cell
+  of a block that was freed: use after free and double free.
+  `load_no_cell_stuck` and `free_no_cell_stuck` are two of these steps the
+  machine does not have;
+- a load that is not atomic and races with a store, and a store or a free
+  that races with any access;
+- an operator, a branch or a call on poison: the word of a cell that was
+  never written is used;
+- an operator on words it is not defined on.
+
+A cell that a value moved out of still holds its word, so the machine does
+not see that it is empty. That no program reads such a cell is what the
+logic says: `read` and `move_out` ask a full content, and no lemma gives one
+for a cell that is empty.
+
+The proof is the adequacy theorem of gpfsl, `noprol_adequacy_no_time'`, at
+the signature `memΣ A`: the ghost state of the machine, the shares of the
+right to free, the marks, and the towers. The model allocates no ghost
+state before the program runs: every name is kept in the mark of a cell,
+which an allocation sets.
+
+`one_cell_safe` and `two_fields_safe` in `example.v` are the theorem used
+on the two programs.
 
 ## Versions
 

@@ -1,0 +1,24 @@
+error[LUS0001]: syntax error: found `-`, expected an expression
+ --> compiler/tests/syntax/fail/unary_minus.lus:7:9
+  |
+7 |     a = -x;        //~ ERROR LUS0001 found `-`, expected an expression
+  |         ^
+  = found: `-`
+  = expected: an expression
+
+error[LUS0001]: syntax error: found `-`, expected an expression
+ --> compiler/tests/syntax/fail/unary_minus.lus:8:9
+  |
+8 |     b = - 1;       //~ ERROR LUS0001 found `-`, expected an expression
+  |         ^
+  = found: `-`
+  = expected: an expression
+
+error[LUS0001]: syntax error: found `-`, expected an expression
+ --> compiler/tests/syntax/fail/unary_minus.lus:9:9
+  |
+9 |     c = -{ x };    //~ ERROR LUS0001 found `-`, expected an expression
+  |         ^
+  = found: `-`
+  = expected: an expression
+3 errors

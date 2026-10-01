@@ -1,10 +1,11 @@
 //! The passes over the core: typing of terms, positivity, recursion,
-//! what may not end, usage, erased definitions, lends, contents.
+//! what may not end, actions, usage, erased definitions, lends, contents.
 //!
 //! A pass reads core terms and nothing else, and never changes one. What it
 //! infers goes into [`CheckInfo`]. What it refuses is a [`CheckError`], which
 //! is data: `lus_elab` knows spans and names and makes the diagnostic.
 
+pub mod action;
 pub mod closed;
 pub mod contents;
 pub mod count;
@@ -31,18 +32,37 @@ pub struct CheckInfo {
     /// The classes of the state of each loop, by `FixId`, as the marks they
     /// stand for. Empty for a function.
     pub loop_marks: Vec<Vec<Mark>>,
-    /// Whether each global only works erased, by `GlobalId`.
-    pub erased: Vec<bool>,
+    /// The kind of each global, by `GlobalId`: whether it only works erased,
+    /// is tracked, or runs (`lang.md` 1.2).
+    pub erased: Vec<Kind>,
     /// Whether each global may not end, by `GlobalId`.
     pub may_not_end: Vec<bool>,
+    /// Whether each global is an action, by `GlobalId` (rule 6 of
+    /// `lang.md` 1.3).
+    pub action: Vec<bool>,
     /// For each type former, by `TypeConId`, whether each of its parameters is
     /// only used strictly positively.
     pub positive_params: Vec<Vec<bool>>,
 }
 
+/// The three kinds of a definition (`lang.md` 1.2).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
+pub enum Kind {
+    /// It runs: it has code, and its uses are counted.
+    #[default]
+    Runs,
+    /// It is tracked: it emits no code and counts its tokens.
+    Tracked,
+    /// It is erased: it only works erased, and counts nothing.
+    Erased,
+}
+
 /// Which row of `lang.md` section 8 an error of a pass is.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum CheckCode {
+    /// LUS2018: a mark that is missing. A binder of a type of class `1` or
+    /// `tracked` in a `0 function` writes its `0`.
+    MarkMissing,
     /// LUS4001: usage does not match the class of the type.
     Usage,
     /// LUS4002: an erased definition is used at runtime, or a `0 function`
@@ -68,6 +88,9 @@ pub enum CheckCode {
     CellUsedWhileLent,
     /// LUS4013: a lend of a local leaves its frame.
     LeavesItsFrame,
+    /// LUS4021: a call that is no term stands where no code is: in a type,
+    /// in an erased position, in an erased function.
+    ActionNotInCode,
     /// LUS5001: recursion is not structural.
     NotStructural,
     /// LUS5002: the loop name is not in tail position.
@@ -87,6 +110,7 @@ impl CheckCode {
     /// The number of the code, as `lang.md` section 8 and `lus_diag` have it.
     pub fn number(self) -> u16 {
         match self {
+            CheckCode::MarkMissing => 2018,
             CheckCode::Usage => 4001,
             CheckCode::ErasedDefinitionAtRuntime => 4002,
             CheckCode::RuntimeMatchOnErased => 4003,
@@ -98,6 +122,7 @@ impl CheckCode {
             CheckCode::WriterLeftEmpty => 4011,
             CheckCode::CellUsedWhileLent => 4012,
             CheckCode::LeavesItsFrame => 4013,
+            CheckCode::ActionNotInCode => 4021,
             CheckCode::NotStructural => 5001,
             CheckCode::NotInTailPosition => 5002,
             CheckCode::MayNotEndInErasedPosition => 5003,
@@ -188,8 +213,10 @@ mod tests {
 
     #[test]
     fn a_code_has_the_number_of_its_row() {
+        assert_eq!(CheckCode::MarkMissing.number(), 2018);
         assert_eq!(CheckCode::Usage.number(), 4001);
         assert_eq!(CheckCode::CapturesARuntimeVariable.number(), 4004);
+        assert_eq!(CheckCode::ActionNotInCode.number(), 4021);
         assert_eq!(CheckCode::NotStrictlyPositive.number(), 5004);
         assert_eq!(CheckCode::HandlesAValueWithASize.number(), 6001);
         assert_eq!(CheckCode::NotBuiltYet.number(), 9001);

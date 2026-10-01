@@ -218,8 +218,8 @@ pub struct DecidedData {
     pub certificate: Option<CertificateId>,
 }
 
-/// Which types a `Sort` admits (`lang.md` 1.4). A class on `Type` selects
-/// types and restates nothing: `Option(u64)` has type `Type` and is a member
+/// Which types a `Sort` admits (rule 2 of `lang.md` 1.3, and 1.4). A class
+/// on `Type` selects types and restates nothing: `Option(u64)` has type `Type` and is a member
 /// of `* Type`, which `class::fits` decides and conversion never does.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum SortClass {
@@ -232,6 +232,9 @@ pub enum SortClass {
     One,
     /// `* Type`: the types of class `*`.
     Many,
+    /// `tracked Type`: the types of class `tracked` or `0`, the types that
+    /// are not in the program.
+    Tracked,
 }
 
 impl SortClass {
@@ -243,21 +246,27 @@ impl SortClass {
             SortClass::Zero => "0",
             SortClass::One => "1",
             SortClass::Many => "*",
+            SortClass::Tracked => "tracked",
         }
     }
 }
 
-/// How a function type has its class (`lang.md` 1.1).
+/// How a function type has its class, which is the kind of the function
+/// (`lang.md` 1.2 and 2.5).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum PiClass {
-    /// From its result: `0` when the result is of class `0` or a sort, `*`
-    /// otherwise, since a function value is a code address.
+    /// From its binders and its result: `0` when the result is of class `0`
+    /// or a sort and no binder is declared used once, `*` otherwise, since a
+    /// function value that runs is a code address.
     Computed,
     /// Written `0 function`: erased whatever its result.
     Zero,
     /// A function type with a `mut` parameter: it writes, so it runs even
     /// when its result is a fact about what it wrote.
     Runs,
+    /// Written `tracked function`: it takes tokens and gives tokens, and
+    /// emits no code. Its type is of class `0`.
+    Tracked,
 }
 
 /// The mark written at the head of a binder's type, when one was.
@@ -269,6 +278,9 @@ pub enum Written {
     Ghost,
     /// `1 T`: a value of a copyable type used exactly once.
     Once,
+    /// `tracked T`: the binder owns the value out of the program. The value
+    /// is counted and has no bits (`lang.md` 1.2).
+    Tracked,
 }
 
 impl Written {
@@ -279,6 +291,7 @@ impl Written {
             Mark::Erased => Written::Ghost,
             Mark::One => Written::Once,
             Mark::Many => Written::None,
+            Mark::Tracked => Written::Tracked,
         }
     }
 
@@ -289,6 +302,7 @@ impl Written {
             Written::Ghost => Mark::Erased,
             Written::Once => Mark::One,
             Written::None => Mark::Many,
+            Written::Tracked => Mark::Tracked,
         }
     }
 }
@@ -503,9 +517,10 @@ mod tests {
 
     #[test]
     fn a_written_mark_and_an_inferred_one_stand_for_each_other() {
-        for mark in [Mark::Erased, Mark::One, Mark::Many] {
+        for mark in [Mark::Erased, Mark::One, Mark::Many, Mark::Tracked] {
             assert_eq!(Written::from_mark(mark).to_mark(), mark);
         }
+        assert_eq!(Written::from_mark(Mark::Tracked), Written::Tracked);
         assert_eq!(Written::from_mark(Mark::Erased), Written::Ghost);
         assert_eq!(Written::from_mark(Mark::One), Written::Once);
         assert_eq!(Written::from_mark(Mark::Many), Written::None);
@@ -536,6 +551,7 @@ mod tests {
         assert_eq!(SortClass::Zero.as_str(), "0");
         assert_eq!(SortClass::One.as_str(), "1");
         assert_eq!(SortClass::Many.as_str(), "*");
+        assert_eq!(SortClass::Tracked.as_str(), "tracked");
     }
 
     #[test]

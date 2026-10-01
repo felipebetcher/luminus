@@ -2,14 +2,16 @@
 //! `lus_core::testing`: one test for each rule, and the fixed point of the
 //! structural class over recursive and mutually recursive formers.
 
-use lus_core::class::{Class4, ClassFormula, Locals, class_of, fits, formula, structural};
+use lus_core::class::{
+    Class4, ClassFormula, Locals, class_held_tracked, class_of, fits, formula, structural,
+};
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, FixId, GlobalId, LevelId, Lvl, Mark, Origin, TermId, TypeConId};
 use lus_core::meta::MetaMode;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{PiClass, SortClass, Unfold, Written};
-use lus_core::testing::Builder;
+use lus_core::testing::{Builder, Tokens};
 use lus_core::value::{Env, Head, Spine, Value};
 
 /// The value, or a test that fails saying why.
@@ -136,6 +138,7 @@ fn a_sort_is_zero_whatever_types_it_admits() {
         SortClass::Zero,
         SortClass::One,
         SortClass::Many,
+        SortClass::Tracked,
     ] {
         let mut f = Fixture::new();
         let sort = f.b.sort_of(class);
@@ -202,6 +205,8 @@ fn a_function_type_whose_result_is_a_variable_of_a_classed_sort_is_a_function() 
         (SortClass::One, Class4::Many),
         (SortClass::Any, Class4::Many),
         (SortClass::Zero, Class4::Zero),
+        // A function that gives a token runs.
+        (SortClass::Tracked, Class4::Many),
     ] {
         let mut f = Fixture::new();
         let sort = f.b.sort_of(class);
@@ -436,6 +441,7 @@ fn a_parameter_of_a_classed_sort_has_the_class_of_the_sort() {
         (SortClass::Many, ClassFormula::Constant(Class::Many)),
         (SortClass::Zero, ClassFormula::Constant(Class::Zero)),
         (SortClass::One, ClassFormula::Param(0)),
+        (SortClass::Tracked, ClassFormula::Param(0)),
     ] {
         let mut f = Fixture::new();
         let sort_ty = f.b.sort_of(sort);
@@ -625,14 +631,12 @@ fn mutually_recursive_formers_are_computed_together() {
     let cx = b.take_cx();
     // `Forest` holds a `T` only through `Tree`.
     assert_eq!(closed_class(&cx, of_heap), Class4::One);
-    assert_eq!(
-        cx.signature().class_formula(forest),
-        Some(&ClassFormula::Param(0))
-    );
-    assert_eq!(
-        cx.signature().class_formula(tree),
-        Some(&ClassFormula::Param(0))
-    );
+    // `Forest` tells its two constructors apart by a tag, so a `Tree` of
+    // tokens holds one, and is in the program for it (`lang.md` 2.4). What
+    // the fields of `Forest` give has that `Tree` in it.
+    let tagged = ClassFormula::Tag(Box::new(ClassFormula::Param(0)));
+    assert_eq!(cx.signature().class_formula(forest), Some(&tagged));
+    assert_eq!(cx.signature().class_formula(tree), Some(&tagged));
 }
 
 #[test]
@@ -675,6 +679,7 @@ fn a_variable_has_the_class_of_the_sort_that_ends_its_type() {
         (SortClass::Many, Class4::Many),
         (SortClass::One, Class4::One),
         (SortClass::Zero, Class4::Zero),
+        (SortClass::Tracked, Class4::Tracked),
         (SortClass::Any, Class4::Unknown),
     ] {
         let mut b = Builder::new();
@@ -1032,4 +1037,404 @@ fn a_field_of_an_unsolved_type_is_not_kept() {
     let solution = ok(eval(&cx, &Env::empty(), word_ty));
     ok(cx.metas_mut().solve(meta, solution));
     assert_eq!(closed_class(&cx, ty), Class4::Many);
+}
+
+// ---- the fourth class ----------------------------------------------------------
+
+/// The four types of the fixture of tokens, one of each class, in the order
+/// `*`, `1`, `tracked`, `0`.
+fn one_of_each(t: &Tokens) -> [(TermId, Class); 4] {
+    [
+        (t.u64_ty, Class::Many),
+        (t.thread_ty, Class::One),
+        (t.heap_ty, Class::Tracked),
+        (t.fact_ty, Class::Zero),
+    ]
+}
+
+#[test]
+fn a_declared_type_of_each_sort_has_the_class_of_that_sort() {
+    let mut t = Tokens::new();
+    let types = one_of_each(&t);
+    let cx = t.b.take_cx();
+    for (ty, class) in types {
+        assert_eq!(closed_class(&cx, ty), Class4::from(class));
+    }
+}
+
+/// The two answers of `lang.md` 1.1, on a record of two fields, for every
+/// pair of classes: it is used once when a field is, and in the program when
+/// a field is.
+#[test]
+fn a_record_has_the_class_its_fields_give_answer_by_answer() {
+    let mut t = Tokens::new();
+    let types = one_of_each(&t);
+    let mut records = Vec::new();
+    for (left, left_class) in types {
+        for (right, right_class) in types {
+            let record = t.b.declare_type("Record", &[], &[]);
+            let first = t.b.written(Written::None, "first", left);
+            let second = t.b.written(Written::None, "second", right);
+            t.b.declare_ctor(record, "record", &[first, second], &[]);
+            let ty = t.b.type_con(record);
+            records.push((ty, left_class, right_class));
+        }
+    }
+    let cx = t.b.take_cx();
+    for (ty, left, right) in records {
+        let expected = Class::of(
+            left.in_program() || right.in_program(),
+            left.used_once() || right.used_once(),
+        );
+        assert_eq!(
+            closed_class(&cx, ty),
+            Class4::from(expected),
+            "{left:?} and {right:?}"
+        );
+    }
+}
+
+#[test]
+fn one_constructor_over_tokens_and_facts_is_tracked() {
+    let mut t = Tokens::new();
+    let (holds, entry) = (t.holds_ty, t.entry_ty);
+    let cx = t.b.take_cx();
+    assert_eq!(closed_class(&cx, holds), Class4::Tracked);
+    // Bytes beside the token: three words and the tokens of a buffer are `1`.
+    assert_eq!(closed_class(&cx, entry), Class4::One);
+}
+
+/// The tag rule of `lang.md` 2.4: `Option` of a token is used once and tells
+/// its two constructors apart by a tag, so it is in the program.
+#[test]
+fn a_token_under_two_constructors_needs_a_tag_and_is_one() {
+    let mut t = Tokens::new();
+    let expected = [Class4::Many, Class4::One, Class4::One, Class4::Zero];
+    let types = one_of_each(&t);
+    let options: Vec<TermId> = types.iter().map(|(ty, _)| t.option_of(*ty)).collect();
+    let option = t.option;
+    let cx = t.b.take_cx();
+    for (ty, expected) in options.iter().zip(expected) {
+        assert_eq!(closed_class(&cx, *ty), expected);
+    }
+    // What the fields give waits on the argument; the tag is read where the
+    // former is applied.
+    assert_eq!(ok(formula(&cx, option)), ClassFormula::Param(0));
+}
+
+/// `Slot = type (n: Nat) { Free(heap: Heap): Self(zero), Held(k: Nat, heap:
+/// Heap): Self(succ(k)) }`, or with `Held` giving `Self(k)` when `apart` is
+/// not set.
+fn slot(t: &mut Tokens, apart: bool) -> TermId {
+    let nat = t.b.declare_type("Nat", &[], &[]);
+    let nat_ty = t.b.type_con(nat);
+    let zero = t.b.declare_ctor(nat, "Zero", &[], &[]);
+    let pred = t.b.written(Written::None, "pred", nat_ty);
+    let succ = t.b.declare_ctor(nat, "Succ", &[pred], &[]);
+    let n = t.b.erased("n", nat_ty);
+    let slot = t.b.declare_type("Slot", &[], &[n]);
+    let heap = t.b.written(Written::None, "heap", t.heap_ty);
+    let free_at = t.b.ctor(zero);
+    t.b.declare_ctor(slot, "Free", &[heap], &[free_at]);
+    let k = t.b.erased("k", nat_ty);
+    let heap = t.b.written(Written::None, "heap", t.heap_ty);
+    // The result stands under [k, heap]: `k` is index 1.
+    let k_var = t.b.var(1);
+    let held_at = match apart {
+        true => {
+            let head = t.b.ctor(succ);
+            t.b.app(head, &[k_var])
+        }
+        false => k_var,
+    };
+    t.b.declare_ctor(slot, "Held", &[k, heap], &[held_at]);
+    let head = t.b.type_con(slot);
+    let at = t.b.ctor(zero);
+    t.b.app(head, &[at])
+}
+
+#[test]
+fn two_constructors_that_an_index_tells_apart_need_no_tag() {
+    let mut t = Tokens::new();
+    let ty = slot(&mut t, true);
+    let cx = t.b.take_cx();
+    assert_eq!(closed_class(&cx, ty), Class4::Tracked);
+}
+
+#[test]
+fn two_constructors_whose_results_may_unify_need_a_tag() {
+    let mut t = Tokens::new();
+    let ty = slot(&mut t, false);
+    let cx = t.b.take_cx();
+    assert_eq!(closed_class(&cx, ty), Class4::One);
+}
+
+#[test]
+fn a_tuple_type_has_the_class_its_fields_give_and_needs_no_tag() {
+    let mut t = Tokens::new();
+    let heap = t.b.written(Written::None, "heap", t.heap_ty);
+    let fact = t.b.written(Written::None, "fact", t.fact_ty);
+    let tokens = t.b.tuple_ty(&[heap, fact]);
+    let heap = t.b.written(Written::None, "heap", t.heap_ty);
+    let at = t.b.written(Written::None, "at", t.u64_ty);
+    let mixed = t.b.tuple_ty(&[heap, at]);
+    // `tracked u64` adds `tracked`, whatever the class of `u64`.
+    let owned = t.b.tracked("owned", t.u64_ty);
+    let marked = t.b.tuple_ty(&[owned]);
+    let at = t.b.written(Written::None, "at", t.u64_ty);
+    let stated = t.b.tuple_ty_of(&[at], Some(Class::Tracked));
+    let cx = t.b.take_cx();
+    assert_eq!(closed_class(&cx, tokens), Class4::Tracked);
+    assert_eq!(closed_class(&cx, mixed), Class4::One);
+    assert_eq!(closed_class(&cx, marked), Class4::Tracked);
+    assert_eq!(closed_class(&cx, stated), Class4::Tracked);
+}
+
+#[test]
+fn a_type_former_declared_tracked_is_tracked_whatever_its_fields() {
+    let mut t = Tokens::new();
+    let token = t.b.declare_type_of("Token", &[], &[], Some(Class::Tracked));
+    let at = t.b.written(Written::None, "at", t.u64_ty);
+    t.b.declare_ctor(token, "token", &[at], &[]);
+    let ty = t.b.type_con(token);
+    let cx = t.b.take_cx();
+    assert_eq!(closed_class(&cx, ty), Class4::Tracked);
+}
+
+/// The three kinds of function type (`lang.md` 1.2 and 2.5): a tracked one
+/// and an erased one are of class `0`, and one that runs is `*`.
+#[test]
+fn a_function_type_is_zero_when_it_is_erased_or_tracked_and_many_when_it_runs() {
+    let mut t = Tokens::new();
+    let heap = t.b.written(Written::None, "heap", t.heap_ty);
+    let tracked = t.b.tracked_pi(&[heap], t.heap_ty);
+    let x = t.b.written(Written::None, "x", t.u64_ty);
+    let lemma = t.b.pi(&[x], t.fact_ty);
+    // A binder declared `tracked` makes a function with a fact for a result
+    // run: it takes a token.
+    let heap = t.b.written(Written::None, "heap", t.heap_ty);
+    let takes = t.b.pi(&[heap], t.fact_ty);
+    let owned = t.b.tracked("owned", t.u64_ty);
+    let marked = t.b.pi(&[owned], t.fact_ty);
+    // Written `0`, the binder only mentions the token.
+    let shadow = t.b.written(Written::Ghost, "heap", t.heap_ty);
+    let mentions = t.b.pi(&[shadow], t.fact_ty);
+    // A function that gives a token runs.
+    let x = t.b.written(Written::None, "x", t.u64_ty);
+    let gives = t.b.pi(&[x], t.heap_ty);
+    let cx = t.b.take_cx();
+    assert_eq!(closed_class(&cx, tracked), Class4::Zero);
+    assert_eq!(closed_class(&cx, lemma), Class4::Zero);
+    assert_eq!(closed_class(&cx, takes), Class4::Many);
+    assert_eq!(closed_class(&cx, marked), Class4::Many);
+    assert_eq!(closed_class(&cx, mentions), Class4::Zero);
+    assert_eq!(closed_class(&cx, gives), Class4::Many);
+}
+
+/// "Declared of class `1` or `tracked`" is a class that is known
+/// (`lang.md` 1.2): a binder whose type is a variable is not declared used
+/// once, whatever the sort of the variable, so a lemma generic in `T` is
+/// erased.
+#[test]
+fn a_binder_of_a_class_that_is_not_known_does_not_make_a_function_run() {
+    for acts in [false, true] {
+        for sort in [SortClass::Any, SortClass::One, SortClass::Tracked] {
+            let mut t = Tokens::new();
+            t.b.signature.set_resources_act(acts);
+            // function (T: <sort>, a: T, made: Option(T)) -> Fact
+            let sort_ty = t.b.sort_of(sort);
+            let param = t.b.erased("T", sort_ty);
+            let t_var = t.b.var(0);
+            let a = t.b.written(Written::None, "a", t_var);
+            let t_var = t.b.var(1);
+            let option = t.option_of(t_var);
+            let made = t.b.written(Written::None, "made", option);
+            let generic = t.b.pi(&[param, a, made], t.fact_ty);
+            assert_eq!(
+                {
+                    let cx = t.b.take_cx();
+                    closed_class(&cx, generic)
+                },
+                Class4::Zero,
+                "{sort:?}, acts: {acts}"
+            );
+        }
+    }
+    // A type that holds a token beside the variable is known to be used
+    // once: function (T: Type, both: (first: T, heap: Heap)) -> Fact.
+    let mut t = Tokens::new();
+    let sort_ty = t.b.sort();
+    let param = t.b.erased("T", sort_ty);
+    let t_var = t.b.var(0);
+    let first = t.b.written(Written::None, "first", t_var);
+    let heap = t.b.written(Written::None, "heap", t.heap_ty);
+    let pair = t.b.tuple_ty(&[first, heap]);
+    let both = t.b.written(Written::None, "both", pair);
+    let takes = t.b.pi(&[param, both], t.fact_ty);
+    let cx = t.b.take_cx();
+    assert_eq!(closed_class(&cx, takes), Class4::Many);
+}
+
+/// A binder declared `1` makes a function with a fact for a result run where
+/// whatever the program holds once acts, and not where it does not.
+#[test]
+fn a_binder_declared_one_makes_a_function_run_only_where_resources_act() {
+    for (acts, expected) in [(false, Class4::Zero), (true, Class4::Many)] {
+        let mut t = Tokens::new();
+        t.b.signature.set_resources_act(acts);
+        let thread = t.b.written(Written::None, "thread", t.thread_ty);
+        let takes = t.b.pi(&[thread], t.fact_ty);
+        let once = t.b.written(Written::Once, "n", t.u64_ty);
+        let marked = t.b.pi(&[once], t.fact_ty);
+        let cx = t.b.take_cx();
+        assert_eq!(closed_class(&cx, takes), expected, "acts: {acts}");
+        assert_eq!(closed_class(&cx, marked), expected, "acts: {acts}");
+    }
+}
+
+/// `Taker = type (R: Type) { taker(f: function (x: R) -> Fact) }`: the field
+/// is a function that runs at an argument used once.
+#[test]
+fn a_function_field_runs_where_its_binder_is_used_once() {
+    for acts in [false, true] {
+        let mut t = Tokens::new();
+        t.b.signature.set_resources_act(acts);
+        let sort = t.b.sort();
+        let r = t.b.erased("R", sort);
+        let taker = t.b.declare_type("Taker", &[r], &[]);
+        let r_var = t.b.var(0);
+        let x = t.b.written(Written::None, "x", r_var);
+        let function = t.b.pi(&[x], t.fact_ty);
+        let field = t.b.written(Written::None, "f", function);
+        t.b.declare_ctor(taker, "taker", &[field], &[]);
+        let types = one_of_each(&t);
+        let applied: Vec<TermId> = types
+            .iter()
+            .map(|(ty, _)| {
+                let head = t.b.type_con(taker);
+                t.b.app(head, &[*ty])
+            })
+            .collect();
+        let cx = t.b.take_cx();
+        assert_eq!(
+            ok(formula(&cx, taker)),
+            ClassFormula::Takes(Box::new(ClassFormula::Param(0)))
+        );
+        let of_thread = match acts {
+            true => Class4::Many,
+            false => Class4::Zero,
+        };
+        let expected = [Class4::Zero, of_thread, Class4::Many, Class4::Zero];
+        for (ty, expected) in applied.iter().zip(expected) {
+            assert_eq!(closed_class(&cx, *ty), expected, "acts: {acts}");
+        }
+    }
+}
+
+/// At an argument that is a variable the binder is of no known class, so
+/// the function is erased there, whatever the sort of the variable.
+#[test]
+fn a_function_field_at_a_variable_takes_nothing_that_is_known() {
+    let mut t = Tokens::new();
+    t.b.signature.set_resources_act(true);
+    let sort = t.b.sort();
+    let r = t.b.erased("R", sort);
+    let taker = t.b.declare_type("Taker", &[r], &[]);
+    let r_var = t.b.var(0);
+    let x = t.b.written(Written::None, "x", r_var);
+    let function = t.b.pi(&[x], t.fact_ty);
+    let field = t.b.written(Written::None, "f", function);
+    t.b.declare_ctor(taker, "taker", &[field], &[]);
+    let head = t.b.type_con(taker);
+    let variable = t.b.var(0);
+    let applied = t.b.app(head, &[variable]);
+    let tracked = t.b.sort_of(SortClass::Tracked);
+    let one = t.b.sort_of(SortClass::One);
+    let cx = t.b.take_cx();
+    assert_eq!(open_class(&cx, &[tracked], applied), Class4::Zero);
+    assert_eq!(open_class(&cx, &[one], applied), Class4::Zero);
+}
+
+#[test]
+fn a_variable_of_a_tracked_sort_counts_as_tracked() {
+    let mut t = Tokens::new();
+    let sort = t.b.sort_of(SortClass::Tracked);
+    let ty = t.b.var(0);
+    // F: function (x: u64) -> tracked Type, applied.
+    let x = t.b.written(Written::None, "x", t.u64_ty);
+    let ends = t.b.sort_of(SortClass::Tracked);
+    let family = t.b.pi(&[x], ends);
+    let head = t.b.var(0);
+    let one = t.b.u64_lit(1);
+    let applied = t.b.app(head, &[one]);
+    let cx = t.b.take_cx();
+    assert_eq!(open_class(&cx, &[sort], ty), Class4::Tracked);
+    assert_eq!(open_class(&cx, &[family], applied), Class4::Tracked);
+}
+
+#[test]
+fn a_parameter_of_a_tracked_sort_waits_on_its_argument() {
+    // `tracked Type` holds the types of class `tracked` and of class `0`, so
+    // `type Cell(T: tracked Type) { cell(value: T) }` is the class of `T`.
+    let mut t = Tokens::new();
+    let sort = t.b.sort_of(SortClass::Tracked);
+    let param = t.b.erased("T", sort);
+    let cell = t.b.declare_type("Cell", &[param], &[]);
+    let t_var = t.b.var(0);
+    let value = t.b.written(Written::None, "value", t_var);
+    t.b.declare_ctor(cell, "cell", &[value], &[]);
+    let head = t.b.type_con(cell);
+    let of_heap = t.b.app(head, &[t.heap_ty]);
+    let head = t.b.type_con(cell);
+    let of_fact = t.b.app(head, &[t.fact_ty]);
+    let cx = t.b.take_cx();
+    assert_eq!(ok(formula(&cx, cell)), ClassFormula::Param(0));
+    assert_eq!(closed_class(&cx, of_heap), Class4::Tracked);
+    assert_eq!(closed_class(&cx, of_fact), Class4::Zero);
+}
+
+#[test]
+fn a_tracked_sort_holds_tokens_and_facts_and_nothing_in_the_program() {
+    let mut t = Tokens::new();
+    let types = one_of_each(&t);
+    let option = t.option_of(t.heap_ty);
+    let cx = t.b.take_cx();
+    let fitting = [false, false, true, true];
+    for ((ty, _), fitting) in types.iter().zip(fitting) {
+        assert_eq!(fits(closed_class(&cx, *ty), SortClass::Tracked), fitting);
+    }
+    // The tag of `Option(Heap)` is in the program.
+    assert!(!fits(closed_class(&cx, option), SortClass::Tracked));
+    assert!(fits(closed_class(&cx, option), SortClass::One));
+}
+
+/// A `0 type` states the class of a binder with nothing written. A value
+/// held `tracked` reads it by its fields (`lang.md` 2.4), at every depth.
+#[test]
+fn a_zero_type_is_what_its_fields_give_to_a_value_held_tracked() {
+    let mut t = Tokens::new();
+    let types = one_of_each(&t);
+    let lists: Vec<TermId> = types.iter().map(|(ty, _)| t.list_of(*ty)).collect();
+    let tokens = t.list_of(t.heap_ty);
+    let nested = t.option_of(tokens);
+    let list = t.list;
+    let cx = t.b.take_cx();
+    let held = |ty: TermId| {
+        let value = ok(eval(&cx, &Env::empty(), ty));
+        ok(class_held_tracked(&cx, Locals::closed(), &value))
+    };
+    // `Nil` and `Cons` are told apart by a tag, so a list of tokens is `1`.
+    let expected = [Class4::Many, Class4::One, Class4::One, Class4::Zero];
+    for (ty, expected) in lists.iter().zip(expected) {
+        assert_eq!(closed_class(&cx, *ty), Class4::Zero);
+        assert_eq!(held(*ty), expected);
+    }
+    assert_eq!(closed_class(&cx, nested), Class4::Zero);
+    assert_eq!(held(nested), Class4::One);
+    // The two readings are kept apart.
+    assert_eq!(cx.signature().class_formula(list), None);
+    assert_eq!(
+        cx.signature().held_formula(list),
+        Some(&ClassFormula::Param(0))
+    );
 }

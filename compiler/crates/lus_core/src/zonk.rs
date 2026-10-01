@@ -714,6 +714,7 @@ fn unsolved_in_value(cx: &Cx, value: &Value, rec: u32) -> Option<MetaId> {
             let inside = match head {
                 Head::Var(_) | Head::Global(_) => None,
                 Head::Fix(id, env) => unsolved_in_closed_fix(cx, *id, env, next),
+                Head::Bound(_, env) => unsolved_in_env(cx, env, next),
                 // The goal is a term of this store, and `zonk` goes into it,
                 // so what is left open there is left open here.
                 Head::Decided(id) => cx

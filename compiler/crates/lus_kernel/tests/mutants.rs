@@ -815,6 +815,7 @@ fn upward(mark: Mark) -> Option<Mark> {
         Mark::Erased => Some(Mark::One),
         Mark::One => Some(Mark::Many),
         Mark::Many => None,
+        Mark::Tracked => unreachable!("the kernel does not read `tracked`"),
     }
 }
 

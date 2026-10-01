@@ -3686,11 +3686,7 @@ impl<'a> Lowering<'a> {
 
     /// True when the checker found the definition erased (`lang.md` 1.2).
     fn erased(&self, global: GlobalId) -> bool {
-        self.info
-            .erased
-            .get(global.index() as usize)
-            .copied()
-            .unwrap_or(false)
+        self.info.erased.get(global.index() as usize) == Some(&lus_core::check::Kind::Erased)
     }
 
     fn origin(&self, term: TermId) -> Origin {

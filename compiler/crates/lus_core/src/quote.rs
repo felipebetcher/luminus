@@ -22,8 +22,8 @@
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::open_telescope;
 use crate::eval::{Cx, apply_spine, bind_fields, close_body, ctor_binders, eval_at, force_at};
-use crate::ids::{FixId, Lvl, MatchId, Origin, PlaceId, TelescopeId, TermId};
-use crate::term::{Binder, BranchData, FixData, LendKind, MatchData, Place, Term};
+use crate::ids::{FixId, Ix, LetId, Lvl, MatchId, Origin, PlaceId, TelescopeId, TermId};
+use crate::term::{Binder, BranchData, FixData, LendKind, LetData, MatchData, Place, Term};
 use crate::value::{Closure, Elim, Env, Head, MemoryHead, PlaceValue, Spine, UnfoldHead, Value};
 
 /// How much of a glued value a quoted term shows.
@@ -72,6 +72,7 @@ pub fn quote_at(
                 // it stood there and nothing is built again.
                 Head::Decided(id) => add(cx, Term::Decided(*id)),
                 Head::Memory(stuck) => quote_memory(cx, depth, stuck, mode, next)?,
+                Head::Bound(id, env) => quote_bound(cx, depth, *id, &env.clone(), mode, next)?,
             };
             quote_spine(cx, depth, base, spine, mode, next)
         }
@@ -504,6 +505,38 @@ fn cells_at_levels(
 /// and one for itself. Its telescope and its result are not under the
 /// function; its body is, after the binders, and there the function is index
 /// zero.
+/// What a binding with no definition names, written back out: the binding
+/// with its name as its body, `{ name = call; name }`. It is a binding of
+/// its own, so a term read back names a value of its own too, and never the
+/// one it was written from.
+fn quote_bound(
+    cx: &mut Cx,
+    depth: Lvl,
+    id: LetId,
+    made_in: &Env,
+    mode: QuoteMode,
+    rec: u32,
+) -> Result<TermId, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    let data = cx.store().let_data(id).ok_or(CoreError::BadId)?;
+    let ty = eval_at(cx, made_in, data.ty, next)?;
+    let ty = quote_at(cx, depth, &ty, mode, next)?;
+    let value = eval_at(cx, made_in, data.value, next)?;
+    let value = quote_at(cx, depth, &value, mode, next)?;
+    let body = add(cx, Term::Var(Ix(0)));
+    let made = cx.store_mut().add_let(LetData {
+        ty,
+        value,
+        body,
+        twin_of: None,
+        ..data
+    });
+    Ok(add(cx, Term::Let(made)))
+}
+
 fn quote_fix(
     cx: &mut Cx,
     depth: Lvl,

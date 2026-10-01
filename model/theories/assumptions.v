@@ -1,8 +1,8 @@
-(** What each lemma of the table of [README.md] stands on. A build prints,
+(** What each lemma of the tables of [README.md] stands on. A build prints,
     for each of them, "Closed under the global context": nothing is
     assumed, and no proof is left open. *)
 
-From luminus Require Import instructions heap frozen builtin example.
+From luminus Require Import instructions heap frozen builtin adequacy example.
 
 (** The reads and the writes. *)
 Print Assumptions read.
@@ -36,13 +36,17 @@ Print Assumptions freeze.
 Print Assumptions thaw.
 Print Assumptions leak.
 
+(** A piece of an array, and the size of an array. *)
+Print Assumptions piece.
+Print Assumptions piece_same.
+Print Assumptions cell_piece.
+Print Assumptions array_sized.
+
 (** The tracked facts. *)
 Print Assumptions bounded.
 Print Assumptions apart.
-Print Assumptions apart_in_array.
+Print Assumptions apart_ranges.
 Print Assumptions agree.
-Print Assumptions agree_full.
-Print Assumptions agree_array.
 Print Assumptions below_frozen.
 Print Assumptions below_frozen_part.
 
@@ -60,19 +64,36 @@ Print Assumptions alloc_whole_alone.
 (** The forms the checkers have built in. *)
 Print Assumptions local_begin.
 Print Assumptions local_end.
+Print Assumptions alloca.
 Print Assumptions field.
 Print Assumptions record_cut_mend.
 Print Assumptions record_uninit_cut_mend.
+Print Assumptions record_mend_whole.
+Print Assumptions record_uninit_mend_whole.
+Print Assumptions shell_split.
+Print Assumptions shell_agree.
+Print Assumptions token_out.
 Print Assumptions access_token_out.
 Print Assumptions alloc_token_out.
 Print Assumptions whole_token_out.
+Print Assumptions whole_token_not_below.
+Print Assumptions accesses_token.
+Print Assumptions accesses_whole_token.
+Print Assumptions accesses_erased.
 
-(** What the written statements miss. *)
+(** What a statement must ask. *)
 Print Assumptions unbounded_empty.
 Print Assumptions frozen_empty.
-Print Assumptions spread_gather.
+Print Assumptions disagree_empty.
 Print Assumptions erased_any.
+Print Assumptions shell_stale.
+Print Assumptions mend_unchecked_false.
 
-(** The two programs. *)
+(** Soundness, and the two programs. *)
+Print Assumptions soundness.
+Print Assumptions load_no_cell_stuck.
+Print Assumptions free_no_cell_stuck.
 Print Assumptions one_cell_spec.
 Print Assumptions two_fields_spec.
+Print Assumptions one_cell_safe.
+Print Assumptions two_fields_safe.

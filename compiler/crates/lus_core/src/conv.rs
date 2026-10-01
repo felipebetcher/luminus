@@ -842,6 +842,15 @@ impl Conversion<'_> {
                     (*right_id, right_env),
                 )
             }
+            // What a binding with no definition names is one value only as
+            // that binding, read under the same values. Two bindings are two
+            // values, whatever they call (rule 6 of `lang.md` 1.3).
+            (Head::Bound(left_id, left_env), Head::Bound(right_id, right_env))
+                if left_id == right_id =>
+            {
+                let (bare_left, bare_right) = (bare(left), bare(right));
+                self.envs(at, (&bare_left, &bare_right), left_env, right_env)
+            }
             _ => {
                 let (left, right) = (bare(left), bare(right));
                 Ok(self.different(&left, &right))

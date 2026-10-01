@@ -1726,6 +1726,9 @@ impl Walk<'_> {
                         self.env_cites(&env, out, seen, next)?;
                         self.fix_cites(id, &env, out, seen, next)?;
                     }
+                    // What a binding with no definition names cites what
+                    // the binding stands under.
+                    Head::Bound(_, env) => self.env_cites(&env, out, seen, next)?,
                     Head::Memory(waits) => {
                         for one in waits.values() {
                             self.stuck_cites(&one, out, seen, next)?;
@@ -2270,7 +2273,8 @@ impl Walk<'_> {
             _ => Vec::new(),
         };
         match class {
-            Class::Zero => return Ok(()),
+            // A token has no bytes, so a use of it reads and moves no cell.
+            Class::Zero | Class::Tracked => return Ok(()),
             Class::Many => {
                 let one = std::slice::from_ref(&cell);
                 self.rule(one, Access::Read, "read", origin, &holder, rec)?;

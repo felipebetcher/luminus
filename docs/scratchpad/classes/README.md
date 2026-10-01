@@ -64,16 +64,19 @@ Measured on the tree of this file, in the old language.
   D71 are built in the model, not taken from Iris.
 - The memory of the model stands on the language and the logic of gpfsl,
   unchanged, so nothing is proved twice when the weak orders come. Every
-  extern of memory in the list of step 3 has its lemma, 57 of them with no
-  axiom, in 34 s. The model refuted three externs as first written, each
-  by a derivation of `False`: `bounded` and `below_frozen` on an empty
-  range, and `agree` across `spread`. D20, D21, D25 and D26 hold the
-  corrections. Its lemmas are still of the first statements: no shell, and
-  `agree` under conditions on the type. What the ground lacks, each to be
-  added to the machine with its base rules proved again: a number for an
-  address, bytes and widths, a prophecy variable, `fetch_add` and a
-  compare-and-exchange that gives the old value. Not done: the tie to the
-  adequacy theorem of gpfsl.
+  extern of memory of `memory.lus` has its lemma with the premises of the
+  extern and no other, and so have the cell of a local, the address of a
+  field and the cut and mend of a record with its shell: 76 statements with
+  no axiom, in about 2 minutes. `soundness` in `adequacy.v` says a program
+  proved with them, from an empty memory, never has a stuck thread: no use
+  after free, no double free, no race on a cell that is not atomic. The
+  first pass refuted three externs as first written, and the second showed
+  that a mend below part 1 has to compare the fields; D20, D21, D25 and D26
+  hold the corrections. What the ground lacks, each to be added to the
+  machine with its base rules proved again: a number for an address, bytes,
+  widths and padding, a prophecy variable, `fetch_add` and a
+  compare-and-exchange that gives the old value. A read of an empty cell is
+  no stuck state of this machine; the logic excludes it.
 - Invariants by level are proved for the kind `.Atomic`, in
   `model/theories/invariants/`: the rules, soundness, and the mutex on a
   small machine, with no axiom. Not done: the lift to the propositions of
@@ -112,6 +115,9 @@ step 0 of the plan. The section it goes to is in brackets.
   T` owns it out of the program: on a type of class `1`, on a `0 type` whose
   fields may be used once, on a type not known. `1 T` uses a `*` once. A
   mark that changes nothing is LUS2018: `tracked u64` says "write `0 u64`".
+  In a `tracked type` and a `tracked function`, `0` on a binder of a type of
+  class `*` is allowed: the binder is held at `0` either way, and the mark
+  makes it found by unification where it would be named.
 - **D6. Taking a value apart** [2.4]. A field of class `c`, in a value held
   at `m`, is held at this class:
 
@@ -134,7 +140,10 @@ step 0 of the plan. The section it goes to is in brackets.
   is written `0` (LUS2018). A tracked function emits no code, counts its
   tokens, admits any `match`, and ends. Its binders are held as row
   `tracked` of D6, with no mark. A function type is of class `0` when the
-  function is erased or tracked, and `*` when it runs.
+  function is erased or tracked, and `*` when it runs. A lambda for a
+  tracked function type lists the binders a call would write, `function ()
+  { .. }` when all are found, and what it mentions from outside is erased
+  there.
 - **D8. An action is not a term** [1.3, new rule 6]. A definition is an
   action when it runs or is tracked and has a binder or a result declared of
   a class known to be `1` or `tracked`; or when its body calls an action or binds a local
@@ -148,7 +157,9 @@ step 0 of the plan. The section it goes to is in brackets.
   values that only its result type speaks of. So a call through a function
   value not known is bound this way, and a function that makes one still
   reduces when it is given a known function. A result of a class not known
-  makes no action: `absurd` and `cast` stand in a type. An `extern` that runs and takes
+  makes no action: `absurd` and `cast` stand in a type. A function held at
+  `0` is closed, so a call through it is a term: `Eq(f(a), f(b))` in the
+  type of `cong`. A tracked function calls no action that runs (LUS4021). An `extern` that runs and takes
   or gives nothing used once is a function of its arguments: an effect takes
   a token.
 - **D9. Counting** [1.1]. A position runs, is tracked, or is erased. A use
@@ -163,10 +174,13 @@ step 0 of the plan. The section it goes to is in brackets.
   binder is found by the search (D28) or written `name = e`. A `0` binder is
   found by unification or written `name = e`, as today. An erased function
   and a type former are positional, as today. A pattern follows the same
-  rule: a `tracked` field left out goes into scope with no name. A tuple
+  rule: a `tracked` field left out goes into scope with no name. `as`
+  stands in any pattern, a plain binding included. A tuple
   pattern of one bare entry binds the field of that name and leaves the
   others out: `(got) = f(..)` on a result `(got: T, ...)`, and `(max) =
-  std.ord;` on a module. As a value, `(e)` is still the error that says to
+  std.ord;` on a module. As a value, `(name)` is the tuple whose field `name` is
+  the variable `name`, where a tuple with that field is expected: `(element)`
+  as the value of a body. Any other `(e)` is still the error that says to
   write `{ e }`.
 - **D11. A statement keeps what its call gives** [2.7]. A call used as a
   statement, or bound with a pattern that leaves fields out, puts each
@@ -211,7 +225,10 @@ step 0 of the plan. The section it goes to is in brackets.
   class `*` is forgotten where `.Uninit` is asked, as today.
 - **D19. Reading is knowing** [2.10]. The value a read binds is the content
   read, by conversion: the checker takes the equation the read gives apart
-  where it binds it.
+  where it binds it. Unification goes under `contents`, which is injective:
+  `contents(x)` against `contents(y)` gives `x` as `y`, and against a list
+  whose cells are all `.Init` gives `x` as the list of their values. So
+  `items` is found from an `Access(values, items)`.
 - **D20. A record in a cell is its fields in cells** [2.10]. An access to a
   record whose constructor is visible is cut into one access for each field
   in the program, at the same part, and mended from them. A `tracked` field
@@ -220,11 +237,17 @@ step 0 of the plan. The section it goes to is in brackets.
   have a part, at its part scaled by the part of the cell; a content that holds any other token is not cut below 1
   (LUS4019: "the content holds a `Prophecy`"). The cut gives one token more, the `Shell(at,
   content, part)` of the record: what is left of the access when its fields
-  are taken, which is its erased fields and its padding. Mending takes the
-  shell and the fields. At part 1 it is a use of the whole: the constructor
-  applied to the fields as they are, with its erased fields found or
-  decided. Below part 1 it gives back the content of the shell and no
-  other: the erased fields of a shared record are not chosen again. A field may be written while the others stand:
+  are taken, which is its erased fields and its padding. A `tracked` field
+  comes out at the cut, not when it is asked. Mending takes the shell and
+  the fields. Where each field holds what it was cut with, it gives back
+  the content of the shell, at any part: no rule of conversion would make a
+  constructor applied to the fields of `held` equal to `held`. Otherwise it
+  needs part 1 and is a use of the whole: the constructor applied to the
+  fields as they are, with its erased fields found or decided. The cell of
+  a field whose type mentions other fields, as `buf: Ref(Array(T,
+  nat(cap)))` mentions `cap`, has the type of the field with those left
+  out, a some-type (D36): it takes a value of the field's type at any value
+  of the others, and the mend checks the fields against each other. A field may be written while the others stand:
   the whole is checked where it is asked, and LUS4007 is retired. An
   `.Uninit` record is cut into `.Uninit` fields and mended from them.
 - **D21. An array in a cell** [2.10]. The content of an `Array(T, n)` is
@@ -232,7 +255,14 @@ step 0 of the plan. The section it goes to is in brackets.
   to the other, with the whole access only: two parts never spell one
   content two ways. A read or a write at an index leaves `update` in the
   content, as today. An access to an array is cut at an index into two
-  ranges, and one cell of it is taken as a cell.
+  ranges, and one cell of it is taken as a cell. The content of a piece is
+  spelled one way, whatever cuts made it: the range of `count` cells from
+  `from` holds `take(count, drop(from, cells))`, the front `take(k, cells)`,
+  the back `drop(k, cells)`, and one cell `content_at(cells, i)`. Mended,
+  the pieces as they were cut give `cells`; with one cell changed,
+  `update(cells, i, c)`; with a range changed to `r`, `append(take(from,
+  cells), append(r, drop(add(from, count), cells)))`. The lemmas that say
+  so are proved in the prelude, and the checker calls them.
 - **D22. `Alloc(at, by, part)`** [4.2] is the right to free, a `tracked
   Type`. It has a part, as an access has, so a value that holds one is cut
   below 1 (D20); `Alloc(at)` is part 1, and only part 1 frees. `alloc`
@@ -265,7 +295,9 @@ step 0 of the plan. The section it goes to is in brackets.
   extern of `memory.lus` that assumes it, where a token comes into scope
   beside the others. Never from a `0` binder. The first four are of a cell
   that is not empty, `Lt(0, size(T))`: an access to no cell holds at any
-  part, at any address, with any content.
+  part, at any address, with any content. `size(T)` is a closed number for
+  a closed type, and 3.1 knows that `size(Array(T, n))` is above zero
+  exactly when `n` and `size(T)` are.
   1. The part of an access held is at most 1.
   2. Two accesses whose parts sum above 1, on ranges that are not empty, are
      on ranges apart. So two accesses of part 1 are at two addresses.
@@ -289,8 +321,10 @@ step 0 of the plan. The section it goes to is in brackets.
   scope does not matter.
 - **D28. For an `Access` the address is the input** [4.6], and content and
   part are found by unification. "The same address" is a proof by 3.2, with
-  3.1 for the indices and the ranges in it. A candidate whose address is
-  neither proved the same nor proved apart is LUS4008, with the
+  3.1 for the indices and the ranges in it. A candidate proved at the address
+  answers, whatever is known of the others: a token at the address is the
+  right to it. Where none is proved the same, a candidate whose address is
+  not proved apart is LUS4008, with the
   counterexample: "I do not know that `p` is `q`: `p = 16`, `q = 24`".
 - **D29. Where the search runs** [4.6, 5]. Where the statement stands, with
   the hypotheses in scope there: 3.1 and 3.2 are asked at that point and not
@@ -303,7 +337,16 @@ step 0 of the plan. The section it goes to is in brackets.
   less is LUS4019, with where each part went.
 - **D31. Opening** [4.6, 2.9]. A token inside the content of a cell is taken
   out where it is asked, only where the constructor of that content is
-  visible (LUS4022). It is put back where the whole is asked, by D20.
+  visible (LUS4022). It is put back where the whole is asked, by D20. The
+  same holds of a `tracked` value in scope whose type leaves exactly one
+  constructor, by its indices, as rule 5 of 1.3 counts them: its `tracked`
+  fields are candidates, and where a request for such a type has no
+  candidate the search builds the one constructor that fits, each field
+  asked of the candidates first. A tuple is built the same way. A type
+  whose indices leave several constructors is neither opened nor built: the
+  program writes the `match`, or `name = .Ctor(..)`, which is a valid
+  argument for a found binder. More than eight builds nested in one request
+  is LUS9006.
 - **D32. An address that is a `match`** [4.6]. A request whose address is
   stuck on the scrutinee of a `match` is answered under each constructor of
   the scrutinee, as 3.1 splits a `sub`, and the tokens come back as a
@@ -324,8 +367,11 @@ step 0 of the plan. The section it goes to is in brackets.
   content that names what only a branch has is LUS4023: "give it in the
   value of the branch".
 - **D35. A loop captures a token it leaves as it found it** [2.14]. A token
-  from outside that is no state has, at every `self` and at every exit, the
-  type it had at the entry (LUS4023: "carry it as a state"). A token that
+  from outside that is no state has, at every `self`, the type it had at the
+  entry (LUS4023: "carry it as a state"). At an exit the value of the loop
+  is made first, and finds its `tracked` fields among the tokens in scope,
+  the captured ones included; a captured token the value does not take has
+  the type it had at the entry. Every exit takes the same ones. A token that
   changes is a state with no start value, found at the entry and at every
   `self`. A state is taken, as a parameter is: it leaves the loop only in
   the loop's value.
@@ -510,8 +556,8 @@ Bytes need `u8`, so the integers of `rationale.md` 2.12 enter `lang.md`.
 - **D69. `Mask`, `RootMask` and `Opened` are never stored** [4.8]: no field,
   no state given to `spawn`, no content of an invariant or of a `Trade` has
   a type of the library that mentions one (LUS4025); a result gives one
-  back. The `RootMask` of the first thread is in scope in `main` with no
-  name, as the access of a static cell is, and the function a thread runs
+  back. The `RootMask` of the first thread, `RootMask(invariant.first)`
+  with `first` a declared `ThreadId`, is in scope in `main` with no name, as the access of a static cell is, and the function a thread runs
   takes its own and gives it back.
 - **D70. Only `make_permanent` makes an invariant last for ever.**
 - **D71. No later modality.** A content reaches only masks below its level,
@@ -539,14 +585,16 @@ Bytes need `u8`, so the integers of `rationale.md` 2.12 enter `lang.md`.
   .Cons(v, rest))` and gives `Prophecy(name, rest)` resolves `v` to the
   value it reads. A prophecy is resolved with a value that runs, or with an
   erased value that reads no prophecy.
-- **D75. `Trade(Give, Get)`** is a declared `tracked Type` of `trade.lus`,
-  with two tracked externs. `trade.make` takes a kept part of some `tracked
-  Type` and a tracked function from the kept part and a `Give` to a `Get`.
-  `trade.use` takes the `Trade` and a `Give` and gives the `Get`. The kept
-  part is no field: a field that is a type would put a `Trade` one level
-  up, out of the content of an invariant. It is used once and is not cut by
-  part. `lend` of `vec.lus` gives the access of one element and the `Trade`
-  that takes it back for the access of the vector.
+- **D75. `Trade(Give, Get, bound)`** is a declared `tracked Type` of
+  `trade.lus`, with two tracked externs. `trade.make` takes a kept part of
+  some `tracked Type`, whose depth is at most `bound`, and a tracked
+  function from the kept part and a `Give` to a `Get`. `trade.use` takes
+  the `Trade` and a `Give` and gives the `Get`. `bound` is 0 when not
+  written, and the depth of a `Trade` is what `Give` and `Get` reach, and
+  `bound`. The kept part is no field: a field that is a type would put a
+  `Trade` one level up, out of the content of an invariant. It is used once
+  and is not cut by part. `lend` of `vec.lus` gives the access of one
+  element and the `Trade` that takes it back for the access of the vector.
 - **D76. `AtomicUpdate`** is such a package for a specification that is
   atomic: looked at any number of times, then given up or confirmed once.
 

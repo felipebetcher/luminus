@@ -1,0 +1,19 @@
+// pattern_of_one_entry.lus
+// A tuple pattern of one entry is `(name)` or `(name = pattern)`, and binds
+// the field of that name (lang.md 2.1 and 2.13). It stands in a binding, in
+// a pattern on a module and inside another pattern. `as` names the pattern on
+// its left in a binding as in a branch.
+
+(Ref) = std.memory;
+(pub alloc = make) = std.memory;
+
+find = function (vector: Ref(Vec), mid: u64) -> u64 {
+    (got) = vec.get(vector, index = mid);
+    (got = found) = vec.get(vector, index = mid);
+    .Some(value = (at = cell)) = make(T = u64).made else {
+        .None { 0 }
+    };
+    (low, high) as range = bounds(vector);
+    (first) as whole = head(vector);
+    got
+};

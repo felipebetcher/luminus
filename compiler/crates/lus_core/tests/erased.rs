@@ -12,12 +12,16 @@
 //!
 //! "No size" is the driver's answer (lang.md 3.3), so the fixture gives one:
 //! `Heap` is a token with no size, and every other type has one.
+//!
+//! The last part is the three kinds of `lang.md` 1.2 on the fixture of
+//! tokens, where `Heap` is declared `tracked Type`: a definition is erased,
+//! is tracked, or runs.
 
 use lus_core::check::ends::fill_may_not_end;
 use lus_core::check::erased::check_group;
 use lus_core::check::nosize::{SizeReason, covers};
 use lus_core::check::typing::{Locals, callee_binders_at};
-use lus_core::check::{CheckCode, CheckError, CheckInfo, Datum};
+use lus_core::check::{CheckCode, CheckError, CheckInfo, Datum, Kind};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, eval_at};
 use lus_core::ids::{Class, CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TermId, TypeConId};
@@ -27,7 +31,7 @@ use lus_core::term::{
     Binder, BranchData, FixData, FixKind, LetData, MatchData, PiClass, SortClass, Term, Unfold,
     Written,
 };
-use lus_core::testing::Builder;
+use lus_core::testing::{Builder, Tokens};
 use lus_core::value::{Env, Head, Value};
 
 // ---- making terms with origins ----------------------------------------------
@@ -425,11 +429,16 @@ impl Run {
 
     /// Whether the table says the global only works erased.
     fn erased(&self, id: GlobalId) -> bool {
+        self.kind(id) == Kind::Erased
+    }
+
+    /// The kind the table has for the global: one it does not reach runs.
+    fn kind(&self, id: GlobalId) -> Kind {
         self.info
             .erased
             .get(id.index() as usize)
             .copied()
-            .unwrap_or(false)
+            .unwrap_or_default()
     }
 
     /// Fills what may not end for one group, as the driver does before this
@@ -1685,4 +1694,400 @@ fn a_mark_that_is_no_prefix_of_a_parameter_is_read_from_its_type() {
     let mut run = Run::of(s);
     let answer = run.check(&[take]);
     assert_eq!(only(&answer, take).code, CheckCode::HandlesAValueWithASize);
+}
+
+// ---- the three kinds ---------------------------------------------------------
+
+/// What the pass answers for one group of the fixture of tokens, and the
+/// tables it wrote. Nothing has a size there: the tests are about kinds.
+fn kinds(t: &mut Tokens, group: &[GlobalId]) -> (Vec<(GlobalId, Vec<CheckError>)>, CheckInfo) {
+    let mut levels = t.b.level_graph();
+    let mut cx = t.b.take_cx();
+    let mut info = CheckInfo::default();
+    ok(fill_may_not_end(
+        cx.store(),
+        cx.signature(),
+        group,
+        &mut info,
+    ));
+    let no_size =
+        |_: &mut Cx, _: &mut LevelGraph, _: Lvl, _: &Value, _: &[Value]| Ok(None::<SizeReason>);
+    let answer = ok(check_group(
+        &mut cx,
+        &mut levels,
+        &mut info,
+        group,
+        &no_size,
+    ));
+    (answer, info)
+}
+
+/// The kind the table has for a global.
+fn kind_of(info: &CheckInfo, id: GlobalId) -> Kind {
+    info.erased
+        .get(id.index() as usize)
+        .copied()
+        .unwrap_or_default()
+}
+
+/// `extern freeze: tracked function (heap: Heap) -> Fact;`
+fn freeze(t: &mut Tokens) -> GlobalId {
+    let heap = t.b.written(Written::None, "heap", t.heap_ty);
+    let ty = t.b.tracked_pi(&[heap], t.fact_ty);
+    t.b.declare("freeze", ty)
+}
+
+/// The three kinds of `lang.md` 1.2, one definition of each way to be of
+/// each kind.
+#[test]
+fn a_definition_is_erased_tracked_or_runs_by_its_type() {
+    let mut t = Tokens::new();
+    let freeze = freeze(&mut t);
+    let x = t.b.written(Written::None, "x", t.u64_ty);
+    let prove_ty = t.b.pi(&[x], t.fact_ty);
+    let prove = t.b.declare("prove", prove_ty);
+    let x = t.b.written(Written::None, "x", t.u64_ty);
+    let mint_ty = t.b.pi(&[x], t.heap_ty);
+    let mint = t.b.declare("mint", mint_ty);
+    let mut defined = Vec::new();
+
+    // function (x: u64) -> Fact { prove(x) }: a fact for a result.
+    let x = t.b.written(Written::None, "x", t.u64_ty);
+    let ty = t.b.pi(&[x], t.fact_ty);
+    let arg = t.b.var(0);
+    let body = t.call(prove, &[arg]);
+    let body = t.b.lam(&[x], body);
+    defined.push((t.b.define("lemma", ty, body), Kind::Erased));
+
+    // 0 function (x: u64) -> u64 { x }: written so.
+    let x = t.b.written(Written::None, "x", t.u64_ty);
+    let ty = t.b.pi_of(&[x], t.u64_ty, PiClass::Zero);
+    let body = t.b.var(0);
+    let body = t.b.lam(&[x], body);
+    defined.push((t.b.define("shadow", ty, body), Kind::Erased));
+
+    // tracked function (heap: Heap, at: u64) -> Heap { renew(heap, at) }
+    let heap = t.b.written(Written::None, "heap", t.heap_ty);
+    let at = t.b.written(Written::None, "at", t.u64_ty);
+    let ty = t.b.tracked_pi(&[heap, at], t.heap_ty);
+    let taken = t.b.var(1);
+    let mentioned = t.b.var(0);
+    let body = t.call(t.renew, &[taken, mentioned]);
+    let body = t.b.lam(&[heap, at], body);
+    defined.push((t.b.define("again", ty, body), Kind::Tracked));
+
+    // function (a: u64) -> u64 { plus(a, a) }: bytes for a result.
+    let a = t.b.written(Written::None, "a", t.u64_ty);
+    let ty = t.b.pi(&[a], t.u64_ty);
+    let left = t.b.var(0);
+    let right = t.b.var(0);
+    let body = t.call(t.plus, &[left, right]);
+    let body = t.b.lam(&[a], body);
+    defined.push((t.b.define("double", ty, body), Kind::Runs));
+
+    // function (x: u64) -> Heap { mint(x) }: a token for a result.
+    let x = t.b.written(Written::None, "x", t.u64_ty);
+    let ty = t.b.pi(&[x], t.heap_ty);
+    let arg = t.b.var(0);
+    let body = t.call(mint, &[arg]);
+    let body = t.b.lam(&[x], body);
+    defined.push((t.b.define("made", ty, body), Kind::Runs));
+
+    // function (heap: Heap) -> Fact { freeze(heap) }: a fact for a result,
+    // and a binder declared `tracked`, so it takes a token and runs.
+    let heap = t.b.written(Written::None, "heap", t.heap_ty);
+    let ty = t.b.pi(&[heap], t.fact_ty);
+    let taken = t.b.var(0);
+    let body = t.call(freeze, &[taken]);
+    let body = t.b.lam(&[heap], body);
+    defined.push((t.b.define("pinned", ty, body), Kind::Runs));
+
+    let group: Vec<GlobalId> = defined.iter().map(|(id, _)| *id).collect();
+    let mut found = Vec::new();
+    let mut levels = t.b.level_graph();
+    let mut cx = t.b.take_cx();
+    let mut info = CheckInfo::default();
+    let no_size =
+        |_: &mut Cx, _: &mut LevelGraph, _: Lvl, _: &Value, _: &[Value]| Ok(None::<SizeReason>);
+    for id in &group {
+        let answer = ok(check_group(
+            &mut cx,
+            &mut levels,
+            &mut info,
+            &[*id],
+            &no_size,
+        ));
+        assert!(errors_of(&answer, *id).is_empty(), "{answer:#?}");
+        found.push(kind_of(&info, *id));
+    }
+    let expected: Vec<Kind> = defined.iter().map(|(_, kind)| *kind).collect();
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn a_declared_tracked_function_is_tracked() {
+    let mut t = Tokens::new();
+    let (renew, join) = (t.renew, t.join);
+    let (answer, info) = kinds(&mut t, &[renew, join]);
+    assert_eq!(kind_of(&info, renew), Kind::Tracked);
+    assert_eq!(kind_of(&info, join), Kind::Tracked);
+    assert!(errors_of(&answer, renew).is_empty());
+}
+
+/// A tracked function counts its tokens (`lang.md` 1.2): one it takes and
+/// does not give back is the usage error.
+#[test]
+fn a_tracked_function_that_drops_a_token_is_refused() {
+    // tracked function (heap: Heap, spare: Heap) -> Heap { heap }
+    let mut t = Tokens::new();
+    let heap = t.b.written(Written::None, "heap", t.heap_ty);
+    let spare_ty = {
+        let Some(Term::Global(id)) = t.b.store.term(t.heap_ty) else {
+            panic!("the fixture holds `Heap` as a global");
+        };
+        global_at(&mut t.b, id, 7)
+    };
+    let spare = t.b.written(Written::None, "spare", spare_ty);
+    let ty = t.b.tracked_pi(&[heap, spare], t.heap_ty);
+    let body = t.b.var(1);
+    let body = t.b.lam(&[heap, spare], body);
+    let keep = t.b.define("keep", ty, body);
+    let (answer, info) = kinds(&mut t, &[keep]);
+    assert_eq!(kind_of(&info, keep), Kind::Tracked);
+    let error = only(&answer, keep);
+    assert_eq!(error.code, CheckCode::Usage);
+    assert_eq!(error.origin, Origin(7));
+    assert!(error.data.contains(&("mark", Datum::Mark(Mark::Tracked))));
+    assert!(error.data.contains(&("count", Datum::Text("0 times"))));
+}
+
+/// A binder declared `1` makes a function with a fact for a result run where
+/// whatever the program holds once acts (`lang.md` 1.2). Where it does not,
+/// the function is erased and counts nothing, as before.
+#[test]
+fn a_resource_for_a_fact_runs_only_where_resources_act() {
+    for (acts, kind) in [(false, Kind::Erased), (true, Kind::Runs)] {
+        // extern retire: function (thread: Thread) -> Fact;
+        // function (thread: Thread) -> Fact { retire(thread) }
+        let mut t = Tokens::new();
+        t.b.signature.set_resources_act(acts);
+        let thread = t.b.written(Written::None, "thread", t.thread_ty);
+        let retire_ty = t.b.pi(&[thread], t.fact_ty);
+        let retire = t.b.declare("retire", retire_ty);
+        let thread = t.b.written(Written::None, "thread", t.thread_ty);
+        let ty = t.b.pi(&[thread], t.fact_ty);
+        let taken = t.b.var(0);
+        let body = t.call(retire, &[taken]);
+        let body = t.b.lam(&[thread], body);
+        let done = t.b.define("done", ty, body);
+        let (answer, info) = kinds(&mut t, &[done]);
+        assert_eq!(kind_of(&info, done), kind, "acts: {acts}");
+        assert!(errors_of(&answer, done).is_empty(), "acts: {acts}");
+    }
+}
+
+/// `0 function (<binder>) -> u64 { size }`, with the type of the binder at
+/// origin 7. Its result is of class `*`, so only the `0` erases it.
+fn zero_function(t: &mut Tokens, written: Written, ty: TermId) -> GlobalId {
+    let size = t.b.declare("size", t.u64_ty);
+    let ty = match t.b.store.term(ty) {
+        Some(Term::Global(id)) => global_at(&mut t.b, id, 7),
+        _ => ty,
+    };
+    let binder = t.b.written(written, "held", ty);
+    let ty = t.b.pi_of(&[binder], t.u64_ty, PiClass::Zero);
+    let body = t.b.global(size);
+    let body = t.b.lam(&[binder], body);
+    t.b.define("shadow", ty, body)
+}
+
+/// A binder of a type of class `1` or `tracked` in a `0 function` writes its
+/// `0` (`lang.md` 1.2), where whatever the program holds once acts.
+#[test]
+fn a_token_in_a_binder_of_a_zero_function_with_no_mark_is_refused() {
+    for (class, mark) in [
+        (SortClass::Tracked, Mark::Tracked),
+        (SortClass::One, Mark::One),
+    ] {
+        let mut t = Tokens::new();
+        t.b.signature.set_resources_act(true);
+        let ty = match class {
+            SortClass::Tracked => t.heap_ty,
+            _ => t.thread_ty,
+        };
+        let shadow = zero_function(&mut t, Written::None, ty);
+        let (answer, info) = kinds(&mut t, &[shadow]);
+        assert_eq!(kind_of(&info, shadow), Kind::Erased);
+        let error = only(&answer, shadow);
+        assert_eq!(error.code, CheckCode::MarkMissing);
+        assert_eq!(error.code.number(), 2018);
+        assert_eq!(error.origin, Origin(7));
+        assert_eq!(keys(error), ["binder", "class"]);
+        assert!(error.data.contains(&("class", Datum::Mark(mark))));
+        assert_eq!(error.notes.len(), 1);
+    }
+}
+
+#[test]
+fn a_token_in_a_binder_of_a_zero_function_written_zero_is_accepted() {
+    let mut t = Tokens::new();
+    t.b.signature.set_resources_act(true);
+    let ty = t.heap_ty;
+    let shadow = zero_function(&mut t, Written::Ghost, ty);
+    let (answer, info) = kinds(&mut t, &[shadow]);
+    assert_eq!(kind_of(&info, shadow), Kind::Erased);
+    assert!(errors_of(&answer, shadow).is_empty());
+}
+
+/// Where what the program holds once does not act, a `0 function` holds
+/// every binder at `0` with nothing written.
+#[test]
+fn a_zero_function_holds_a_token_with_no_mark_where_resources_do_not_act() {
+    let mut t = Tokens::new();
+    let ty = t.heap_ty;
+    let shadow = zero_function(&mut t, Written::None, ty);
+    let (answer, info) = kinds(&mut t, &[shadow]);
+    assert_eq!(kind_of(&info, shadow), Kind::Erased);
+    assert!(errors_of(&answer, shadow).is_empty());
+}
+
+/// A binder whose class is not known and one of class `*` or `0` are not
+/// declared used once: nothing is owed for them.
+#[test]
+fn a_binder_of_a_zero_function_that_is_not_used_once_needs_no_mark() {
+    for ty in [SortClass::Many, SortClass::Zero, SortClass::Any] {
+        let mut t = Tokens::new();
+        t.b.signature.set_resources_act(true);
+        let binder_ty = match ty {
+            SortClass::Many => t.u64_ty,
+            SortClass::Zero => t.fact_ty,
+            _ => {
+                let sort = t.b.sort();
+                let open = t.b.declare("Open", sort);
+                t.b.global(open)
+            }
+        };
+        let shadow = zero_function(&mut t, Written::None, binder_ty);
+        let (answer, _) = kinds(&mut t, &[shadow]);
+        assert!(errors_of(&answer, shadow).is_empty(), "{ty:?}");
+    }
+}
+
+/// A tracked function ends (`lang.md` 2.8): an `unbounded` loop in it is
+/// LUS5003, and it is tracked all the same.
+#[test]
+fn a_tracked_function_that_may_not_end_is_refused() {
+    // tracked function (heap: Heap) -> Heap {
+    //     never: u64 = loop () unbounded { self() };
+    //     heap
+    // }
+    let mut t = Tokens::new();
+    let heap = t.b.written(Written::None, "heap", t.heap_ty);
+    let ty = t.b.tracked_pi(&[heap], t.heap_ty);
+    let itself = t.b.var(0);
+    let name = t.b.name("spin");
+    let telescope = t.b.telescope(&[]);
+    let spin = t.b.store.add_fix(FixData {
+        name,
+        kind: FixKind::Loop,
+        telescope,
+        result: t.u64_ty,
+        body: itself,
+        unfold: Unfold::Opaque,
+    });
+    let spin = t.b.add_at(Term::Fix(spin), Origin(9));
+    let rest = t.b.var(1);
+    let num = t.u64_ty;
+    let body = t.b.let_in("never", num, spin, rest);
+    let body = t.b.lam(&[heap], body);
+    let stuck = t.b.define("stuck", ty, body);
+    let (answer, info) = kinds(&mut t, &[stuck]);
+    assert_eq!(info.may_not_end.get(stuck.index() as usize), Some(&true));
+    assert_eq!(kind_of(&info, stuck), Kind::Tracked);
+    let error = only(&answer, stuck);
+    assert_eq!(error.code, CheckCode::MayNotEndInErasedPosition);
+    assert_eq!(error.origin, Origin(9));
+}
+
+/// An erased function is mentioned in erased positions only (`lang.md`
+/// 1.2): a mention in a tracked position is LUS4002, as one where the
+/// program runs is.
+#[test]
+fn an_erased_definition_mentioned_in_a_tracked_position_is_refused() {
+    // mint: 0 function (x: u64) -> Heap = function (x) { make(x) };
+    // tracked function (heap: Heap, at: u64) -> Heap { join(heap, mint(at)) }
+    let mut t = Tokens::new();
+    let x = t.b.written(Written::None, "x", t.u64_ty);
+    let make_ty = t.b.pi(&[x], t.heap_ty);
+    let make = t.b.declare("make", make_ty);
+    let x = t.b.written(Written::None, "x", t.u64_ty);
+    let mint_ty = t.b.pi_of(&[x], t.heap_ty, PiClass::Zero);
+    let arg = t.b.var(0);
+    let body = t.call(make, &[arg]);
+    let body = t.b.lam(&[x], body);
+    let mint = t.b.define("mint", mint_ty, body);
+    let heap = t.b.written(Written::None, "heap", t.heap_ty);
+    let at = t.b.written(Written::None, "at", t.u64_ty);
+    let ty = t.b.tracked_pi(&[heap, at], t.heap_ty);
+    let taken = t.b.var(1);
+    let head = global_at(&mut t.b, mint, 5);
+    let arg = t.b.var(0);
+    let minted = t.b.app(head, &[arg]);
+    let body = t.call(t.join, &[taken, minted]);
+    let body = t.b.lam(&[heap, at], body);
+    let both = t.b.define("both", ty, body);
+    let mut levels = t.b.level_graph();
+    let mut cx = t.b.take_cx();
+    let mut info = CheckInfo::default();
+    let no_size =
+        |_: &mut Cx, _: &mut LevelGraph, _: Lvl, _: &Value, _: &[Value]| Ok(None::<SizeReason>);
+    let first = ok(check_group(
+        &mut cx,
+        &mut levels,
+        &mut info,
+        &[mint],
+        &no_size,
+    ));
+    assert!(errors_of(&first, mint).is_empty());
+    assert_eq!(kind_of(&info, mint), Kind::Erased);
+    let answer = ok(check_group(
+        &mut cx,
+        &mut levels,
+        &mut info,
+        &[both],
+        &no_size,
+    ));
+    assert_eq!(kind_of(&info, both), Kind::Tracked);
+    let error = only(&answer, both);
+    assert_eq!(error.code, CheckCode::ErasedDefinitionAtRuntime);
+    assert_eq!(error.origin, Origin(5));
+}
+
+/// A lemma generic in `T` is erased (`lang.md` 1.2): a binder `a: T` is of
+/// no class that is known, whatever the sort of `T`, so it does not make the
+/// function run, and every binder of it is held at `0`.
+#[test]
+fn a_lemma_generic_in_its_type_is_erased() {
+    for acts in [false, true] {
+        for sort in [SortClass::Any, SortClass::One, SortClass::Tracked] {
+            // extern given: Fact;
+            // function (T: <sort>, a: T, b: T) -> Fact { given }
+            let mut t = Tokens::new();
+            t.b.signature.set_resources_act(acts);
+            let given = t.b.declare("given", t.fact_ty);
+            let sort_ty = t.b.sort_of(sort);
+            let param = t.b.erased("T", sort_ty);
+            let t_var = t.b.var(0);
+            let a = t.b.written(Written::None, "a", t_var);
+            let t_var = t.b.var(1);
+            let b = t.b.written(Written::None, "b", t_var);
+            let ty = t.b.pi(&[param, a, b], t.fact_ty);
+            let body = t.b.global(given);
+            let body = t.b.lam(&[param, a, b], body);
+            let lemma = t.b.define("lemma", ty, body);
+            let (answer, info) = kinds(&mut t, &[lemma]);
+            assert_eq!(kind_of(&info, lemma), Kind::Erased, "{sort:?}, {acts}");
+            assert!(errors_of(&answer, lemma).is_empty());
+        }
+    }
 }

@@ -269,6 +269,7 @@ pub fn signature_of_class(
         PiClass::Zero => Callee::Erased,
         PiClass::Runs => Callee::Runtime,
         PiClass::Computed => Callee::of_class(roles::class_here(ctx, &result_ty)?),
+        PiClass::Tracked => unreachable!("the elaborator writes no `tracked`"),
     };
     let found = roles::findable(ctx, &binders, &[result]);
     roles::assign(ctx, callee, &mut binders, &entries, &found)?;
@@ -798,6 +799,7 @@ fn before_the_type(ctx: &mut Ctx, prefix: &Prefix) -> Elab<()> {
             // `u64` (`lang.md` 4.6).
             AstMark::One if !writes => return Ok(()),
             AstMark::One => "a `mut` lend is used once already: the `1` says nothing",
+            AstMark::Tracked => return Err(tracked_not_built_yet(ctx, at)),
             AstMark::Many => "a lend is `*` by itself or cannot be",
         };
         return Err(plain_prefix_error(ctx, at, why));
@@ -817,6 +819,11 @@ fn before_the_type(ctx: &mut Ctx, prefix: &Prefix) -> Elab<()> {
     Ok(())
 }
 
+/// LUS9001 for the mark `tracked`, which the checker does not read yet.
+pub fn tracked_not_built_yet(ctx: &Ctx, at: ExprId) -> ElabError {
+    ElabError::not_built_yet(ctx.expr_loc(at), "the mark `tracked`")
+}
+
 /// What the mark at the head of a binder's type writes, once the class of
 /// the type is known (`lang.md` 1.2 and 4.6): `0` fits every type, `1` fits a
 /// type of class `*`, and `*` fits no type but `Type` and `type`.
@@ -830,6 +837,7 @@ fn mark_on(ctx: &mut Ctx, prefix: &Prefix, ty: &Value, class: Class4) -> Elab<Wr
             // A type whose class is not known counts as `1`, and at an
             // instance of class `*` the mark consumes it once.
             Class4::Many | Class4::Unknown => Ok(Written::Once),
+            Class4::Tracked => unreachable!("the elaborator writes no `tracked`"),
             Class4::One => Err(prefix_error(ctx, at, ty, class, "the `1` says nothing")),
             Class4::Zero => Err(prefix_error(
                 ctx,
@@ -839,6 +847,7 @@ fn mark_on(ctx: &mut Ctx, prefix: &Prefix, ty: &Value, class: Class4) -> Elab<Wr
                 "an erased value is never used once",
             )),
         },
+        AstMark::Tracked => Err(tracked_not_built_yet(ctx, at)),
         AstMark::Many => {
             let why = if class == Class4::Many {
                 "the `*` says nothing"
@@ -1123,7 +1132,8 @@ fn mentions(ast: &Ast, expr: ExprId, looking: Looking, depth: u32) -> bool {
         | Expr::RefType(inner)
         | Expr::ConstType(inner)
         | Expr::Mut { inner }
-        | Expr::Deref(inner) => mentions(ast, inner, looking, next),
+        | Expr::Deref(inner)
+        | Expr::AddressOf(inner) => mentions(ast, inner, looking, next),
         Expr::MutType { inner, to } => {
             mentions(ast, inner, looking, next)
                 || to.is_some_and(|to| mentions(ast, to, looking, next))
@@ -1234,6 +1244,8 @@ fn mentions(ast: &Ast, expr: ExprId, looking: Looking, depth: u32) -> bool {
         | Expr::Hole
         | Expr::Ctor(_)
         | Expr::Number(_)
+        | Expr::Negative(_)
+        | Expr::Given
         | Expr::Str(_) => false,
     }
 }

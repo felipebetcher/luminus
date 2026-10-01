@@ -1,0 +1,199 @@
+// binary_search.lus
+// The Luminus version of binary_search.c.
+//
+// It follows the Rust file line by line: a half-open range [lower, upper), the
+// same midpoint, the same three-way test. The C file uses a closed range with
+// signed indices, which a u64 cannot do: `j = k - 1` underflows when k is 0.
+// The loop is a `loop` (lang.md 2.14): going around is a call to `self` with
+// the new state, so in shape it is the C file's bsearch_r, and it compiles to
+// the jump of the C file's bsearch.
+//
+// The search is generic: any T with an order, which it takes as a key, so it is
+// compiled once per order and its comparisons are direct calls (lang.md 4.7).
+// At u64 it is the same code as a search written for u64.
+//
+// As in the C file, the array is behind an address and its length is a number
+// beside it. The right to read it is a token, a part of the access to the
+// array, which the search takes and gives back (lang.md 2.10). It is not in
+// the program, so the search receives what bsearch receives: an address, a
+// length and a key.
+//
+// What the type says, that the other two do not:
+//   - every read is inside the array, and no check runs to make sure;
+//   - lower + (upper - lower) / 2 does not overflow, and neither does mid + 1.
+//     Neither is checked at runtime and neither wraps: `+` compiles only with
+//     the proof, and the checker finds it;
+//   - an index that comes back is in bounds and holds the key;
+//   - the array is as it was: the access comes back with the same content;
+//   - the loop ends. Writing `mid` where `mid + 1` is, the classic way to hang
+//     a binary search, does not compile: the error is lower = 0, upper = 1.
+// What it does not say: that .None means the key is absent. That needs the
+// array sorted, which the search asks for and does not use yet.
+
+ord = std.ord;
+Ord = std.ord.Ord;
+(Ref, Access) = std.memory;
+(Host, puts, exit) = std.effects;
+
+// ---- Specification ---------------------------------------------------------
+
+// items[index] is key.
+pub Holds = type (T: Type, items: List(T), key: T, index: u64) {
+    pub Holds(
+        in_bounds: Lt(nat(index), length(items)),
+        same: Eq(nth(items, nat(index), in_bounds), key),
+    ),
+};
+
+// Option<usize> in the Rust file, -1 or an index in the C file.
+pub Found = function (T: Type, items: List(T), key: T) -> Type {
+    Option((index: u64, holds: Holds(items, key, index)))
+};
+
+// No item is below the one before it, by `less`. Equal items may follow each
+// other.
+pub Sorted = 0 type (T: Type, less: function (a: T, b: T) -> 0 Type, items: List(T)) {
+    pub Nil: Self(less, .Nil),
+    pub One(item: T): Self(less, .Cons(item, .Nil)),
+    pub Step(
+        first: T,
+        second: T,
+        rest: List(T),
+        in_order: Not(less(second, first)),
+        tail: Self(less, .Cons(second, rest)),
+    ): Self(less, .Cons(first, .Cons(second, rest))),
+};
+
+// ---- The loop --------------------------------------------------------------
+// `values` is the address of the array, and `read` a part of the access to it,
+// which says that its cells hold `items`. Any part reads, and the access comes
+// back as it was taken. `count` is the length as a number that runs.
+//
+// The state is the two ends of the range and one fact: upper <= length. Nothing
+// is needed about `lower`: lower < upper comes from the test at the top of each
+// turn. `values`, `items` and `key` do not change, so the body reads them from
+// outside. `read` is captured too: a read takes it and gives it back, so it is
+// at every `self` and at every exit what it was at the entry, and no state
+// carries it (lang.md 2.14). So the loop gives what was found and nothing
+// else. `lower` has its type written because `0` alone could be a Nat.
+//
+// There are no lemmas. The three operators in the midpoint leave their equations
+// in scope, and the holes use them with the fact of the test and `upper_ok`:
+//   upper - lower       needs lower <= upper
+//   lower + ... / 2     needs the sum below 2^64: it is below upper
+//   the read at mid     mid < upper <= length
+//   mid + 1             mid < upper < 2^64
+//
+// The value read is the content of its cell, by conversion (lang.md 2.10): the
+// content at `mid` is the item of `items` at that index, so `probe` is that
+// item, and the proof that `eq` gives is the one `Holds` asks.
+//
+// The loop recurses on no parameter, so the checker finds the measure itself,
+// the width of the range, from the test that leaves (lang.md 2.14). Each
+// turn owes "the new width is below this one", and the checker decides it:
+//   left    mid - lower is half the width, and the width is not zero
+//   right   mid + 1 is above lower and not above upper
+
+pub binary_search = function (
+    T: * Type,
+    items: List(T),
+    values: Ref(Array(T, length(items))),
+    read: Access(values, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), length(items)),
+    key: T,
+    ord: const Ord(T),
+    sorted: Sorted(ord.less, items),
+) -> (found: Found(items, key), read) {
+    place: Found(items, key) = loop (
+        lower: u64 = 0,
+        upper = count,
+        upper_ok: Le(nat(upper), length(items)),
+    ) {
+        .Yes = lower < upper else {
+            .No { .None }
+        };
+        mid = lower + { upper - lower } / 2;
+        probe = values[mid];
+        match ord.eq(a = probe, b = key) {
+            .Yes(proof = same) {
+                .Some(value = (index = mid, holds = .Holds(_, same)))
+            }
+            .No {
+                match ord.lt(a = key, b = probe) {
+                    .Yes { self(lower, upper = mid) }
+                    .No { self(lower = mid + 1, upper) }
+                }
+            }
+        }
+    };
+    // `read` is in scope as it was taken, and the result finds it here.
+    (found = place)
+};
+
+// ---- A program -------------------------------------------------------------
+// The main of binary_search.c: an array in the frame with the numbers of its
+// array, and the two searches, for 2 and for 5.
+//
+// The C array is {-31, 0, 1, 2, 2, 4, 65, 83, 99, 782}. A u64 cannot hold -31,
+// so the array holds the nine numbers from 0 to 782, in the same order.
+// Shifting all ten by 31 would keep the count, but then the keys would move
+// too, and the program would search for 33 and 36 and not for 2 and 5.
+//
+// Nothing here prints a number, so the status carries one: the index at which
+// the search found 2, or 9, which no index of nine numbers is, when it did not.
+// The search halves [0, 9) at 4, where 4 is above 2, then [0, 4) at 2, where 2
+// is. It prints `2 is found` and `5 is not found`, and exits with 2.
+
+main = function (host: Host) -> (host) {
+    // An array is a local with an address: it lives in the frame, and its
+    // whole access is in scope from here, with no name (lang.md 2.10). Each
+    // search takes all of it and gives it back, so it is whole at the `}`,
+    // where the cell ends.
+    numbers: Array(u64, 9) = [0, 1, 2, 2, 4, 65, 83, 99, 782];
+    // The numbers are in order: each step compares two literals, which the
+    // checker decides. `items` of the search is found from this type.
+    in_order: Sorted(ord.of_u64.less, [0, 1, 2, 2, 4, 65, 83, 99, 782]) =
+        .Step(_, .Step(_, .Step(_, .Step(_, .Step(_, .Step(_, .Step(_, .Step(_, .One))))))));
+    (found = two) = binary_search(
+        values = numbers.ref,
+        count = 9,
+        key = 2,
+        ord = ord.of_u64,
+        sorted = in_order,
+    );
+    status: u64 = match two {
+        .Some(value = place) {
+            puts(text = "2 is found");
+            place.index
+        }
+        .None {
+            puts(text = "2 is not found");
+            9
+        }
+    };
+    (found = five) = binary_search(
+        values = numbers.ref,
+        count = 9,
+        key = 5,
+        ord = ord.of_u64,
+        sorted = in_order,
+    );
+    match five {
+        .Some { puts(text = "5 is found"); }
+        .None { puts(text = "5 is not found"); }
+    };
+    exit(status);
+};
+
+// ---- What the backend sees -------------------------------------------------
+// One turn of the loop is: compare, subtract, shift, add, load, compare, compare,
+// and on one side an increment, then a jump to the top. There is no bounds
+// check and no overflow check. The operators are instructions, not calls
+// (lang.md section 5), and so is the read: one load at the offset of `mid`
+// cells from `values`, which is one address that does not change and stays in
+// a register. The comparisons of the order are direct calls to the two
+// functions of the instance, one compare each at u64, and inlining them is the
+// optimizer's job, as it is for a small function in C. `read` is a token: it
+// is in no register and no frame, and finding it is no instruction. Found is a
+// tag and an index. Holds, Sorted, the measure and every proof are gone.

@@ -175,6 +175,9 @@ impl Rename {
                 let base = self.fix(cx, depth, id, &env, next)?;
                 self.spine(cx, depth, base, spine, next)
             }
+            Value::Rigid(Head::Bound(..), _) => {
+                unreachable!("the elaborator writes no `tracked`")
+            }
             Value::Flex(meta, spine) => {
                 // A solved meta stands for its solution, as it does everywhere
                 // elsewhere.

@@ -153,6 +153,8 @@ pub enum Mark {
     Zero,
     /// `1`
     One,
+    /// `tracked`
+    Tracked,
     /// `*`
     Many,
 }
@@ -164,8 +166,22 @@ pub enum BinOp {
     Add,
     /// `-`
     Sub,
+    /// `*`
+    Mul,
     /// `/`
     Div,
+    /// `%`
+    Rem,
+    /// `<<`
+    Shl,
+    /// `>>`
+    Shr,
+    /// `&`
+    BitAnd,
+    /// `^`
+    BitXor,
+    /// `|`
+    BitOr,
     /// `<`
     Lt,
     /// `==`
@@ -187,13 +203,16 @@ pub enum Expr {
     Name(Ident),
     /// A number, as its digits were written.
     Number(Symbol),
+    /// `-digits`, a negative literal: the digits after the `-`, as they were
+    /// written.
+    Negative(Symbol),
     /// A string, as its literal was written, quotes included.
     Str(Span),
     /// `_`, a hole the checker fills.
     Hole,
     /// `.Name`, a constructor looked up in the type the context expects.
     Ctor(Ident),
-    /// `0 e`, `1 e` or `* e`.
+    /// `0 e`, `1 e`, `tracked e` or `* e`.
     Marked {
         /// The mark.
         mark: Mark,
@@ -207,7 +226,8 @@ pub enum Expr {
         /// What it is written on.
         inner: ExprId,
     },
-    /// `const e`.
+    /// `const e`: the value the checker computes, and before a type the type
+    /// of its computed values.
     Const(ExprId),
     /// `Ref e`, the type of a reader. The operand is a type or a cell.
     RefType(ExprId),
@@ -224,6 +244,13 @@ pub enum Expr {
     /// `base.deref`: the cell a `Ptr` or a lend points to. In the target of
     /// a write it is a step like a field or an index.
     Deref(ExprId),
+    /// `base.ref`: the address of the place `base` names. It is no step of
+    /// the target of a write.
+    AddressOf(ExprId),
+    /// A bare entry of the tuple type of a result, `read` in `-> (got: T,
+    /// read)`, where the type of its binder would be: the type of the
+    /// parameter of the binder's name.
+    Given,
     /// `base.field`.
     Path {
         /// What the field is taken from.
@@ -254,7 +281,9 @@ pub enum Expr {
         /// The right side.
         rhs: ExprId,
     },
-    /// `(name: T, ...)`, a tuple type of two fields or more.
+    /// `(name: T, ...)`, a tuple type of one field or more. After the `->` of
+    /// a function a binder may be a bare name, whose type is then
+    /// [`Expr::Given`].
     TupleType(Range<Binder>),
     /// `(e, ...)`, a tuple value of two elements or more.
     Tuple(Range<Arg>),
@@ -421,7 +450,8 @@ pub enum Pat {
         /// from `.Yes`.
         parens: bool,
     },
-    /// `(field, field, ...)`, a tuple pattern of two fields or more.
+    /// `(field, field, ...)`, a tuple pattern. One field alone is bound by
+    /// name, `(name = pattern)`, or is a bare name, `(name)`.
     Tuple(Range<FieldPat>),
     /// `pat as name`.
     As {
@@ -757,8 +787,10 @@ impl Ast {
             | Expr::SelfType
             | Expr::Name(_)
             | Expr::Number(_)
+            | Expr::Negative(_)
             | Expr::Str(_)
             | Expr::Hole
+            | Expr::Given
             | Expr::Ctor(_) => {}
             Expr::Marked { inner, .. }
             | Expr::Ref(inner)
@@ -766,7 +798,8 @@ impl Ast {
             | Expr::RefType(inner)
             | Expr::ConstType(inner)
             | Expr::Mut { inner }
-            | Expr::Deref(inner) => out.expr(inner),
+            | Expr::Deref(inner)
+            | Expr::AddressOf(inner) => out.expr(inner),
             Expr::MutType { inner, to } => {
                 out.expr(inner);
                 out.opt_expr(to);
@@ -1039,6 +1072,12 @@ impl AstBuilder {
         self.ast.pat_span(id)
     }
 
+    /// The pattern `id`, as it was given to [`Self::add_pat`]. It is how the
+    /// parser reads what one entry of a list turned out to be.
+    pub fn pat(&self, id: PatId) -> &Pat {
+        self.ast.pat(id)
+    }
+
     /// All of the statement `id`, as it was given to [`Self::add_stmt`].
     pub fn stmt_span(&self, id: StmtId) -> Span {
         self.ast.stmt_span(id)
@@ -1224,6 +1263,7 @@ mod tests {
                 Expr::SelfType => "Self",
                 Expr::Name(_) => "name",
                 Expr::Number(_) => "number",
+                Expr::Negative(_) => "negative",
                 Expr::Str(_) => "str",
                 Expr::Hole => "hole",
                 Expr::Ctor(_) => "ctor",
@@ -1235,6 +1275,8 @@ mod tests {
                 Expr::MutType { .. } => "mut type",
                 Expr::ConstType(_) => "const type",
                 Expr::Deref(_) => "deref",
+                Expr::AddressOf(_) => "address of",
+                Expr::Given => "given",
                 Expr::Path { .. } => "path",
                 Expr::Index { .. } => "index",
                 Expr::Call { .. } => "call",
@@ -1268,7 +1310,7 @@ mod tests {
     }
 
     /// Every kind `kind` can give, but the missing step.
-    const KINDS: [&str; 49] = [
+    const KINDS: [&str; 52] = [
         "stmt error",
         "def",
         "extern",
@@ -1281,6 +1323,7 @@ mod tests {
         "Self",
         "name",
         "number",
+        "negative",
         "str",
         "hole",
         "ctor",
@@ -1292,6 +1335,8 @@ mod tests {
         "mut type",
         "const type",
         "deref",
+        "address of",
+        "given",
         "path",
         "index",
         "call",
@@ -1411,7 +1456,13 @@ mod tests {
         // Tuples, lists and arrays.
         let a = t.binder("a", false);
         let b = t.binder("b", true);
-        let fields = t.builder.add_binders(&[a, b]);
+        let given = t.ident("c");
+        let given = Binder {
+            name: given,
+            ty: t.expr(Expr::Given),
+            default: None,
+        };
+        let fields = t.builder.add_binders(&[a, b, given]);
         let tuple_type = t.expr(Expr::TupleType(fields));
         let args = t.builder.add_args(&[
             Arg {
@@ -1528,7 +1579,9 @@ mod tests {
             body: lambda_body,
         });
         let state_ty = t.name("u64");
-        let state_start = t.expr(Expr::Hole);
+        let state_start = t.interner.intern("1");
+        let state_start = t.expr(Expr::Negative(state_start));
+        let state_start = t.expr(Expr::AddressOf(state_start));
         let state_name = t.ident("k");
         let states = t.builder.add_loop_states(&[LoopState {
             name: state_name,

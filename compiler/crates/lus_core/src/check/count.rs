@@ -1,8 +1,15 @@
 //! Counts and the tree of uses of one variable (`lang.md` 1.1).
 //!
 //! Nothing here holds a term or a context. It is the arithmetic of `lang.md`
-//! 1.1 — the two tables and what a binder takes — and the shape that carries a
-//! count for a variable and for each field of it that a path reached.
+//! 1.1 — the two tables and what a binder takes — the table of what a value
+//! held at a class holds its fields at (`lang.md` 2.4), and the shape that
+//! carries a count for a variable and for each field of it that a path
+//! reached.
+//!
+//! A position is written as a class (`lang.md` 1.1): `0` is erased and counts
+//! nothing, `1` runs, `tracked` is tracked, and `*` is a position whose value
+//! is copied, so that a use in it counts `*`. A use in a position that runs
+//! or is tracked counts 1.
 //!
 //! A [`Tree`] keeps totals, not increments: [`Tree::rest`] is the count of
 //! every field of the node that no path reached, and a field that a path did
@@ -44,13 +51,14 @@ impl Count {
     }
 
     /// The `x` table of `lang.md` 1.1: this count inside a position of that
-    /// class. An excused count stays excused, since the path it stands on
-    /// still never returns, whatever position it stands in.
+    /// class. A position that is tracked counts as one that runs does. An
+    /// excused count stays excused, since the path it stands on still never
+    /// returns, whatever position it stands in.
     pub fn times(self, class: Class) -> Count {
         match (self, class) {
             (Count::Excused, _) => Count::Excused,
             (Count::Zero, _) | (_, Class::Zero) => Count::Zero,
-            (Count::One, Class::One) => Count::One,
+            (Count::One, Class::One | Class::Tracked) => Count::One,
             _ => Count::Many,
         }
     }
@@ -75,8 +83,8 @@ impl Count {
     }
 
     /// Whether a variable of that limit takes this count: `0` needs `Zero`,
-    /// `1` needs `One`, at most one takes `Zero` or `One`, and `*` takes any
-    /// (`lang.md` 1.1).
+    /// `1` and `tracked` need `One`, at most one takes `Zero` or `One`, and
+    /// `*` takes any (`lang.md` 1.1).
     pub fn fits(self, limit: Limit) -> bool {
         if self == Count::Excused {
             return true;
@@ -120,24 +128,50 @@ impl std::ops::Add for Count {
     }
 }
 
-/// The `x` table of `lang.md` 1.1 on two classes. The class of a path is the
-/// class of its variable times the class of every field on the way
-/// (`lang.md` 2.4).
+/// The `x` table of `lang.md` 1.1 on two positions: the position of what
+/// stands at `right` inside `left`. Nothing is counted inside an erased
+/// position, a position that runs once leaves the other as it is, and a
+/// tracked position inside a tracked one is tracked. Any other pair is
+/// counted `*`, whether or not it is in the program: a count of `*` fits
+/// only what is held at `*`.
 pub fn class_times(left: Class, right: Class) -> Class {
     match (left, right) {
         (Class::Zero, _) | (_, Class::Zero) => Class::Zero,
-        (Class::One, Class::One) => Class::One,
+        (Class::One, other) | (other, Class::One) => other,
+        (Class::Tracked, Class::Tracked) => Class::Tracked,
         _ => Class::Many,
     }
 }
 
-/// How many uses a variable takes: the class of its type, or at most one,
+/// The table of `lang.md` 2.4: the class a field of class `field` is held at
+/// in a value held at `holder`. A value in the program holds each field at
+/// the field's own class, a value held `tracked` holds nothing in the
+/// program, so a `*` field of it is only mentioned and a `1` field is held
+/// `tracked` in its turn, and every field of an erased value is erased.
+/// Building a value follows the same table.
+///
+/// One cell is not the table's. A value held at `*` holds a field of class
+/// `1` at `*`: no type of class `*` has a field that is known to be used
+/// once, so such a field is one whose class is not known where it is read,
+/// which counts as `1`, in a type that states `*`. `Dec(less(a, b))` with
+/// `less` a field of a record is one: its `proof` is copied with the tag.
+pub fn held_in(holder: Class, field: Class) -> Class {
+    match (holder, field) {
+        (Class::Zero, _) | (_, Class::Zero) => Class::Zero,
+        (Class::Many, Class::One) => Class::Many,
+        (Class::One | Class::Many, field) => field,
+        (Class::Tracked, Class::Many) => Class::Zero,
+        (Class::Tracked, Class::One | Class::Tracked) => Class::Tracked,
+    }
+}
+
+/// How many uses a variable takes: the class it is held at, or at most one,
 /// which is what a writer asks of the cell it lends (`lang.md` 4.6).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Limit {
     /// Never used at runtime: class `0`.
     Zero,
-    /// Used exactly once: class `1`.
+    /// Used exactly once: class `1`, and class `tracked`.
     One,
     /// Used once or never.
     AtMostOne,
@@ -149,7 +183,7 @@ impl From<Class> for Limit {
     fn from(class: Class) -> Limit {
         match class {
             Class::Zero => Limit::Zero,
-            Class::One => Limit::One,
+            Class::One | Class::Tracked => Limit::One,
             Class::Many => Limit::Many,
         }
     }
@@ -640,7 +674,7 @@ impl Tree {
         // A mention in an erased position is no runtime mention.
         let touched = match class {
             Class::Zero => None,
-            Class::One | Class::Many => self.touched,
+            Class::One | Class::Many | Class::Tracked => self.touched,
         };
         Ok(Tree {
             rest: self.rest.times(class, notes),
@@ -706,7 +740,7 @@ mod tests {
     /// returns (`lang.md` 2.6). Every table below has a row and a column for
     /// each, and its first three rows and columns are those of `lang.md` 1.1.
     const COUNTS: [Count; 4] = [Count::Zero, Count::One, Count::Many, Count::Excused];
-    const CLASSES: [Class; 3] = [Class::Zero, Class::One, Class::Many];
+    const CLASSES: [Class; 4] = [Class::Zero, Class::One, Class::Many, Class::Tracked];
 
     /// Reads a table of counts over every pair of counts.
     fn check_table(table: [[Count; 4]; 4], put: fn(Count, Count) -> Count, what: &str) {
@@ -735,16 +769,17 @@ mod tests {
         check_table(table, |left, right| left + right, "+");
     }
 
-    /// The `x` table of `lang.md` 1.1, every pair. An excused count stays
-    /// excused in any position.
+    /// The `x` table of `lang.md` 1.1, every pair, and a tracked position,
+    /// which counts as one that runs. An excused count stays excused in any
+    /// position.
     #[test]
     fn a_count_in_a_position_multiplies_by_the_table() {
         use Count::{Excused, Many, One, Zero};
         let table = [
-            [Zero, Zero, Zero],
-            [Zero, One, Many],
-            [Zero, Many, Many],
-            [Excused, Excused, Excused],
+            [Zero, Zero, Zero, Zero],
+            [Zero, One, Many, One],
+            [Zero, Many, Many, Many],
+            [Excused, Excused, Excused, Excused],
         ];
         for (row, count) in COUNTS.iter().enumerate() {
             for (column, class) in CLASSES.iter().enumerate() {
@@ -757,13 +792,16 @@ mod tests {
         }
     }
 
-    /// The same table on two classes, every pair.
+    /// The same table on two positions, every pair. A tracked position
+    /// stays tracked inside one that runs once or is tracked, and is counted
+    /// `*` inside one that is.
     #[test]
     fn classes_multiply_by_the_table() {
         let table = [
-            [Class::Zero, Class::Zero, Class::Zero],
-            [Class::Zero, Class::One, Class::Many],
-            [Class::Zero, Class::Many, Class::Many],
+            [Class::Zero, Class::Zero, Class::Zero, Class::Zero],
+            [Class::Zero, Class::One, Class::Many, Class::Tracked],
+            [Class::Zero, Class::Many, Class::Many, Class::Many],
+            [Class::Zero, Class::Tracked, Class::Many, Class::Tracked],
         ];
         for (row, left) in CLASSES.iter().enumerate() {
             for (column, right) in CLASSES.iter().enumerate() {
@@ -776,15 +814,45 @@ mod tests {
         }
     }
 
+    /// The table of `lang.md` 2.4, every pair: the rows are the class the
+    /// value is held at, the columns the class of the field. A field of
+    /// class `1` in a value held at `*` is one whose class is not known,
+    /// and is held at `*`.
+    #[test]
+    fn a_field_is_held_by_the_table() {
+        use Class::{Many, One, Tracked, Zero};
+        let held = [Many, One, Tracked, Zero];
+        let fields = [Many, One, Tracked, Zero];
+        let table = [
+            [Many, Many, Tracked, Zero],
+            [Many, One, Tracked, Zero],
+            [Zero, Tracked, Tracked, Zero],
+            [Zero, Zero, Zero, Zero],
+        ];
+        for (row, holder) in held.iter().enumerate() {
+            for (column, field) in fields.iter().enumerate() {
+                assert_eq!(
+                    Some(held_in(*holder, *field)),
+                    table.get(row).and_then(|row| row.get(column)).copied(),
+                    "a field of class {field:?} in a value held {holder:?}"
+                );
+            }
+        }
+    }
+
+    /// A use in an erased position counts 0, and one in a position that runs
+    /// or is tracked counts 1 (`lang.md` 1.1).
     #[test]
     fn one_use_at_a_scale_is_the_row_of_one() {
         assert_eq!(Count::of(Class::Zero), Count::Zero);
         assert_eq!(Count::of(Class::One), Count::One);
         assert_eq!(Count::of(Class::Many), Count::Many);
+        assert_eq!(Count::of(Class::Tracked), Count::One);
     }
 
     /// What each limit takes, and an excused count that every limit takes.
-    /// At most one takes what `0` and `1` take together.
+    /// At most one takes what `0` and `1` take together. A variable held
+    /// `tracked` has the limit of one held at `1`: it reaches exactly 1.
     #[test]
     fn a_variable_takes_the_counts_of_its_limit_and_no_other() {
         let fitting = [
@@ -810,6 +878,7 @@ mod tests {
         assert_eq!(Limit::from(Class::Zero), Limit::Zero);
         assert_eq!(Limit::from(Class::One), Limit::One);
         assert_eq!(Limit::from(Class::Many), Limit::Many);
+        assert_eq!(Limit::from(Class::Tracked), Limit::One);
     }
 
     /// The join of `lang.md` 1.1 and 2.6: the same count stays, two that

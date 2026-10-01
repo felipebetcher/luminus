@@ -4,7 +4,11 @@
     A read of a type of several cells is its loads, and a write its
     stores. The words a read gives are the value [got]: they come with
     [ty_rep v 1], and the access given back is written with [v], which is
-    the equation [same] of the signature. *)
+    the equation [same] of the signature.
+
+    A premise of a signature that the machine does not need is in the lemma
+    and is not used: the class [*] of a type that is written over, the
+    bound of an index. *)
 
 From iris.proofmode Require Import proofmode.
 From gpfsl.logic Require Import lifting proofmode.
@@ -33,6 +37,46 @@ Section instructions.
     iFrame "Hf". iExists ws. by iFrame.
   Qed.
 
+  (** The whole access to a full cell is its cells and its value. The
+      cells come back as an access to an empty cell: the value moved out
+      with its tokens, and its erased part goes. *)
+  Lemma access_take T l v :
+    access T l (Init v) 1 ⊢
+    ∃ ws, cells l 1 ws ∗ ty_rep T v 1 ws ∗
+      (cells l 1 ws ==∗ access T l Uninit 1).
+  Proof.
+    iIntros "[(%ws & Hl & Hv) [Hf Hg]]". iExists ws. iFrame "Hl".
+    iDestruct (ty_rep_size with "Hv") as %Hlen.
+    iDestruct (ty_fill_size with "Hv") as %Hfill.
+    iDestruct (ty_ghost_heights with "Hv") as %Hg. iFrame "Hv".
+    iIntros "Hl".
+    iMod (fills_update _ _ (ty_empty T) with "Hf") as "$".
+    { by rewrite ty_empty_size. }
+    iMod (towers_update _ _ (content_ghost T Uninit) with "Hg") as "$".
+    { by rewrite /= blanks_heights. }
+    iModIntro. iExists ws. by iFrame.
+  Qed.
+
+  (** The whole access to a cell is its cells, with any content. The cells
+      come back with the words of a value as an access to that value: its
+      marks and its erased part are set. *)
+  Lemma access_put T l (c : content T) :
+    access T l c 1 ⊢
+    ∃ ws0, cells l 1 ws0 ∗ ⌜length ws0 = ty_size T⌝ ∗
+      (∀ ws v, cells l 1 ws -∗ ty_rep T v 1 ws ==∗ access T l (Init v) 1).
+  Proof.
+    iIntros "[(%ws0 & Hl & Hc) [Hf Hg]]". iExists ws0. iFrame "Hl".
+    iDestruct (content_rep_size with "Hc") as %?.
+    iDestruct (content_fill_size with "Hc") as %?.
+    iDestruct (content_ghost_heights with "Hc") as %?.
+    iSplit; [done|]. iIntros (ws v) "Hl Hv".
+    iDestruct (ty_fill_size with "Hv") as %?.
+    iDestruct (ty_ghost_heights with "Hv") as %?.
+    iMod (fills_update _ _ (ty_fill T v) with "Hf") as "$"; [congruence|].
+    iMod (towers_update _ _ (ty_ghost T v) with "Hg") as "$"; [congruence|].
+    iModIntro. iExists ws. iFrame.
+  Qed.
+
   (** [move_out]: the whole access and a full content. The value moves out
       with its tokens, and the cell is left empty. *)
   Lemma move_out T tid E l v (Φ : list val → vProp) :
@@ -41,13 +85,12 @@ Section instructions.
     (∀ ws, ty_rep T v 1 ws -∗ access T l Uninit 1 -∗ Φ ws) -∗
     loads tid E l (ty_size T) Φ.
   Proof.
-    iIntros (?) "[(%ws & Hl & Hv) Hf] Post".
-    iDestruct (ty_rep_size with "Hv") as %Hlen.
-    iDestruct (ty_fill_size with "Hv") as %Hfill. rewrite -{1}Hlen.
+    iIntros (?) "H Post".
+    iDestruct (access_take with "H") as (ws) "(Hl & Hv & Hclose)".
+    iDestruct (ty_rep_size with "Hv") as %<-.
     iApply (loads_spec with "Hl"); [done|]. iIntros "Hl".
-    iMod (fills_update _ _ (replicate (ty_size T) false) with "Hf") as "Hf".
-    { by rewrite length_replicate. }
-    iModIntro. iApply ("Post" with "Hv"). iFrame "Hf". iExists ws. by iFrame.
+    iMod ("Hclose" with "Hl") as "H". iModIntro.
+    iApply ("Post" with "Hv H").
   Qed.
 
   (** A store of a value over any content. What the cell held is
@@ -58,14 +101,11 @@ Section instructions.
     (access T l (Init v) 1 -∗ Φ) -∗
     stores tid E l ws Φ.
   Proof.
-    iIntros (?) "[(%ws0 & Hl & Hc) Hf] Hv Post".
-    iDestruct (content_rep_size with "Hc") as %?.
-    iDestruct (content_fill_size with "Hc") as %?.
+    iIntros (?) "H Hv Post".
+    iDestruct (access_put with "H") as (ws0) "(Hl & % & Hclose)".
     iDestruct (ty_rep_size with "Hv") as %?.
-    iDestruct (ty_fill_size with "Hv") as %?.
     iApply (stores_spec with "Hl"); [done|congruence|]. iIntros "Hl".
-    iMod (fills_update _ _ (ty_fill T v) with "Hf") as "Hf"; [congruence|].
-    iModIntro. iApply "Post". iFrame "Hf". iExists ws. iFrame.
+    iMod ("Hclose" with "Hl Hv") as "H". iModIntro. by iApply "Post".
   Qed.
 
   (** [write]: the whole access to an empty cell. *)
@@ -76,13 +116,14 @@ Section instructions.
     stores tid E l ws Φ.
   Proof. apply store. Qed.
 
-  (** [set]: the whole access, over any content. *)
+  (** [set]: the whole access, over a content of class [*]. The class is
+      not used: the machine stores over any content. *)
   Lemma set T tid E l (c : content T) v ws (Φ : vProp) :
-    ↑histN ⊆ E →
+    ↑histN ⊆ E → Copy T →
     access T l c 1 -∗ ty_rep T v 1 ws -∗
     (access T l (Init v) 1 -∗ Φ) -∗
     stores tid E l ws Φ.
-  Proof. apply store. Qed.
+  Proof. intros ? _. by apply store. Qed.
 
   (** With one cell the loads are one load and the stores one store. *)
   Lemma read_one T tid E l v q :
@@ -105,17 +146,15 @@ Section instructions.
       #l <- w @ tid; E
     {{{ RET #☠; access T l (Init v) 1 }}}.
   Proof.
-    iIntros (? Φ) "[[(%ws & Hl & Hc) Hf] Hv] Post".
-    iDestruct (content_rep_size with "Hc") as %Hlen.
-    iDestruct (content_fill_size with "Hc") as %?.
-    iDestruct (ty_fill_size with "Hv") as %?.
+    iIntros (? Φ) "[H Hv] Post".
+    iDestruct (access_put with "H") as (ws) "(Hl & %Hlen & Hclose)".
     iDestruct (ty_rep_size with "Hv") as %Hlen'. rewrite -Hlen' in Hlen.
     destruct ws as [|w0 [|??]]; simplify_eq/=. rewrite cells_singleton.
     iApply wp_fupd.
     iApply (store_spec with "Hl"); [done|]. iIntros "!> Hl".
-    iMod (fills_update _ _ (ty_fill T v) with "Hf") as "Hf"; [congruence|].
-    iModIntro. iApply "Post". iFrame "Hf".
-    iExists [w]. rewrite cells_singleton. iFrame.
+    iMod ("Hclose" $! [w] with "[Hl] Hv") as "H".
+    { by rewrite cells_singleton. }
+    iModIntro. by iApply "Post".
   Qed.
 
   (** * A cell of an array *)
@@ -123,12 +162,12 @@ Section instructions.
   (** [read_at]. *)
   Lemma read_at T tid E n l (cs : list (content T)) q i v
       (Φ : list val → vProp) :
-    ↑histN ⊆ E → Copy T → cs !! i = Some (Init v) →
+    ↑histN ⊆ E → Copy T → (i < n)%nat → cs !! i = Some (Init v) →
     access (array T n) l (Init cs) q -∗
     (∀ ws, ty_rep T v 1 ws -∗ access (array T n) l (Init cs) q -∗ Φ ws) -∗
     loads tid E (at_cell T l i) (ty_size T) Φ.
   Proof.
-    iIntros (?? Hi) "H Post".
+    iIntros (?? _ Hi) "H Post".
     iDestruct (array_acc with "H") as "[Hi Hclose]"; [done|].
     iApply (read with "Hi"); [done|]. iIntros (ws) "Hv Hi".
     iApply ("Post" with "Hv"). iSpecialize ("Hclose" with "Hi").
@@ -138,13 +177,13 @@ Section instructions.
   (** [move_out_at]: the cell [i] is left empty. *)
   Lemma move_out_at T tid E n l (cs : list (content T)) i v
       (Φ : list val → vProp) :
-    ↑histN ⊆ E → cs !! i = Some (Init v) →
+    ↑histN ⊆ E → (i < n)%nat → cs !! i = Some (Init v) →
     access (array T n) l (Init cs) 1 -∗
     (∀ ws, ty_rep T v 1 ws -∗
       access (array T n) l (Init (<[i := Uninit]> cs)) 1 -∗ Φ ws) -∗
     loads tid E (at_cell T l i) (ty_size T) Φ.
   Proof.
-    iIntros (? Hi) "H Post".
+    iIntros (? _ Hi) "H Post".
     iDestruct (array_acc with "H") as "[Hi Hclose]"; [done|].
     iApply (move_out with "Hi"); [done|]. iIntros (ws) "Hv Hi".
     iApply ("Post" with "Hv"). by iApply "Hclose".
@@ -174,28 +213,29 @@ Section instructions.
 
   (** [set_at]. *)
   Lemma set_at T tid E n l (cs : list (content T)) i v ws (Φ : vProp) :
-    ↑histN ⊆ E → (i < n)%nat →
+    ↑histN ⊆ E → Copy T → (i < n)%nat →
     access (array T n) l (Init cs) 1 -∗ ty_rep T v 1 ws -∗
     (access (array T n) l (Init (<[i := Init v]> cs)) 1 -∗ Φ) -∗
     stores tid E (at_cell T l i) ws Φ.
-  Proof. apply store_at. Qed.
+  Proof. intros ? _. by apply store_at. Qed.
 
   (** * Addresses inside an array *)
 
-  (** [index]: the address of the cell [i]. It is an addition. The bound
-      the signature owes is not used: the machine adds any offset. *)
-  Lemma index T tid E l i :
-    ↑histN ⊆ E →
+  (** [index]: the address of the cell [i] of an array of [n]. It is an
+      addition. The bound is not used: the machine adds any offset. *)
+  Lemma index T n tid E l i :
+    ↑histN ⊆ E → (i ≤ n)%nat →
     {{{ True }}}
       #l +ₗ #(i * ty_size T)%nat @ tid; E
     {{{ RET #(at_cell T l i); True }}}.
-  Proof. apply offset_spec. Qed.
+  Proof. intros ? _. by apply offset_spec. Qed.
 
-  (** [slice]: the address of the range that starts at the cell [from]. *)
-  Lemma slice T tid E l from :
-    ↑histN ⊆ E →
+  (** [slice]: the address of the range of [count] cells that starts at
+      the cell [from] of an array of [n]. The bound is not used. *)
+  Lemma slice T n tid E l from count :
+    ↑histN ⊆ E → (from + count ≤ n)%nat →
     {{{ True }}}
       #l +ₗ #(from * ty_size T)%nat @ tid; E
     {{{ RET #(at_offset T l from); True }}}.
-  Proof. apply offset_spec. Qed.
+  Proof. intros ? _. by apply offset_spec. Qed.
 End instructions.

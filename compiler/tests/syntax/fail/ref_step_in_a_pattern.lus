@@ -1,0 +1,8 @@
+// ref_step_in_a_pattern.lus
+// `.ref` is not a step of a pattern (lang.md 2.1): a path is not a pattern,
+// alone or nested, whatever its steps are.
+
+store = function (x: Point, p: Ref(u64)) {
+    x.ref = p;        //~ ERROR LUS0001 a path is not a pattern: a write is `mut x.f = e`
+    (a, x.ref) = p;   //~ ERROR LUS0001 a path is not a pattern: a write is `mut x.f = e`
+};

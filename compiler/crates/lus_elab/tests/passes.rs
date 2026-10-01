@@ -368,7 +368,8 @@ fn lines_of(
         .iter()
         .map(|(start, name, global)| {
             let at = global.index() as usize;
-            let word = match run.check_info().erased.get(at).copied().unwrap_or(false) {
+            let erased = run.check_info().erased.get(at) == Some(&lus_core::check::Kind::Erased);
+            let word = match erased {
                 true => "erased",
                 false => "not erased",
             };

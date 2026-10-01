@@ -1,0 +1,26 @@
+(def a
+  (number -1))
+(def b
+  (binary -
+    (name x)
+    (number 1)))
+(def c
+  (binary -
+    (name x)
+    (number 1)))
+(def d
+  (binary -
+    (name x)
+    (number -1)))
+(def e
+  (call
+    (name f)
+    (arg
+      (number -1))
+    (arg low
+      (number -128))))
+(def g
+  (list
+    (number -1)
+    (number 0)
+    (number 1)))

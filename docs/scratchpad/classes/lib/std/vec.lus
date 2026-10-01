@@ -1,0 +1,463 @@
+// vec.lus
+// A growable array.
+//
+// Vec(items) is indexed by the list of elements it holds, so push leaves a
+// Vec(snoc(items, item)) and get returns "the element at index, and a proof that
+// it is nth(items, index)". At runtime a Vec is three words: len, cap and the
+// address of its block. The index, the two tokens and the two facts are not in
+// the program.
+//
+// The allocator is in the type: `A` defaults to malloc, and a Vec of another
+// allocator is another type, by the identity `id` its block carries. The
+// functions that allocate or free take the instance as a key and its state as
+// a token; the others only mention it in types and take it erased (lang.md
+// 4.7).
+//
+// The block is at `buf`, a Ref(Array(T, nat(cap))). The Vec holds the access to
+// it, `buf_access`, whose content says what the block holds: the items, full,
+// then cap - len empty cells. It holds the Alloc of the block too, so a Vec is
+// used once, and whoever has the Vec has its block.
+//
+// A function that works on a Vec where it is takes its address, `vector`, and
+// the access to its cell. `held` is the Vec that the cell holds. The type of
+// the address leaves `items` out, since it is no part of the three words, and
+// `held.items` names it (lang.md 2.3). A call writes the address and nothing
+// else of the three:
+//
+//   (got) = vec.get(vector = numbers.ref, index = 2);
+//   vec.push(vector = numbers.ref, item = 7);
+//
+// A function that only reads takes any part of the access and gives it back as
+// it took it. A function that writes takes the whole access, and gives it back
+// with the Vec that the cell holds then, `after`, whose type says what its
+// items are.
+//
+// A read of an element is one load, checked against the content of
+// `buf_access` by the steps of lang.md 3.1. A write is to one field, or to one
+// cell of the block: the access to the Vec is cut by field, the access to the
+// block comes out of it, and the Vec is whole again where the access to it is
+// given back. There the constructor is applied to the fields as they are then,
+// and a lemma of the prelude in scope says that the block holds what the new
+// items ask. Cutting and mending are nothing at runtime. Only this file can do
+// that, because only this file sees the constructor (lang.md 2.9, 4.6).
+
+memory = std.memory;
+trade = std.trade;
+(Ref, Region, Access, Alloc, Shell, Allocator, at_cell, at_offset) = std.memory;
+(Trade) = std.trade;
+
+// ---- The type --------------------------------------------------------------
+// The type is exported, the constructor is not: outside this file a Vec is only
+// made by `new` and ended by `free`. `id` is found from the type of `A`.
+
+pub Vec = type (T: 1 Type, items: List(T), id: Region, A: Allocator(id) = memory.malloc) {
+    Vec(
+        len: u64,
+        cap: u64,
+        buf: Ref(Array(T, nat(cap))),
+        buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
+        alloc: Alloc(buf, id),
+        len_ok: Eq(nat(len), length(items)),
+        cap_ok: Le(nat(len), nat(cap)),
+    ),
+};
+
+// ---- new -------------------------------------------------------------------
+// Allocation can fail, so `new` can: `.None` means no memory. The Vec comes by
+// value: its owner keeps it in a local, and passes `numbers.ref`.
+
+pub new = function (
+    T: 1 Type,
+    id: Region,
+    A: const Allocator(id) = memory.malloc,
+    state: A.State,
+    cap: u64,
+) -> (state, made: Option(Vec(.Nil, T = T, A = A))) {
+    .Some(value = (at = buf)) = A.alloc_array(count = cap, T = T).made else {
+        .None { (made = .None) }
+    };
+    // The access to the block and its Alloc are in scope, and the constructor
+    // finds them. The block is cap empty cells. The constructor wants .Nil
+    // followed by cap - 0 empty cells, which computes to the same list.
+    (made = .Some(value = .Vec(len = 0, cap, buf)))
+};
+
+// ---- size ------------------------------------------------------------------
+// The constructor is private, so the length leaves through a function. It comes
+// with the fact that it is the length of the items. One load.
+
+pub size = function (
+    T: 1 Type,
+    id: Region,
+    A: 0 Allocator(id),
+    vector: Ref(Vec(T = T, A = A)),
+    held: 0 Vec(T = T, A = A),
+    read: Access(vector, held, part = _),
+) -> (count: u64, same: Eq(nat(count), length(held.items)), read) {
+    (count = vector.len, same = held.len_ok)
+};
+
+// ---- get and set -----------------------------------------------------------
+// Only for copyable T: a read leaves the element in its cell. No bounds check
+// at runtime: it became the erased `in_bounds`, which the caller obtained from
+// an earlier comparison or from a hole.
+//
+// The address of the block is read through `read`, and the element through the
+// access to the block, which comes out of `held` at the part of `read` and goes
+// back where `read` is given back.
+
+pub get = function (
+    T: * Type,
+    id: Region,
+    A: 0 Allocator(id),
+    vector: Ref(Vec(T = T, A = A)),
+    held: 0 Vec(T = T, A = A),
+    read: Access(vector, held, part = _),
+    index: u64,
+    in_bounds: Lt(nat(index), length(held.items)),
+) -> (got: T, same: Eq(got, nth(held.items, nat(index), in_bounds)), read) {
+    // The cell at `index` is inside the items, so it holds their element there,
+    // under the bound the checker decided for it. nth does not depend on the
+    // bound, and this says so for `in_bounds`.
+    any_bound = nth_same(held.items, nat(index), in_bounds, _);
+    (got = vector.buf[index])
+};
+
+// One store, after the load of the address of the block. The new content of the
+// block is the old one with the cell written, and set_nth_append says that it
+// is the new items followed by the same spare cells: what `after` asks of its
+// block.
+pub set = function (
+    T: * Type,
+    id: Region,
+    A: 0 Allocator(id),
+    vector: Ref(Vec(T = T, A = A)),
+    held: 0 Vec(T = T, A = A),
+    access: Access(vector, held),
+    index: u64,
+    value: T,
+    in_bounds: Lt(nat(index), length(held.items)),
+) -> (
+    after: 0 Vec(set_nth(held.items, nat(index), value), A = A),
+    access: Access(vector, after),
+) {
+    mut vector.buf[index] = value;
+    same_len = length_set_nth(held.items, nat(index), value);
+    stored = set_nth_append(
+        held.items,
+        [.Uninit; sub(nat(held.cap), nat(held.len))],
+        nat(index),
+        value,
+        in_bounds,
+    );
+};
+
+// ---- grow and push ---------------------------------------------------------
+// `grow` makes room for one more element, and says so in its result; `push`
+// asks for that room and cannot fail. A caller that knows there is room gives
+// the proof to `push` directly.
+//
+//   match vec.grow(vector = numbers.ref).room {
+//       .Yes { vec.push(vector = numbers.ref, item = 7); }
+//       .No { ... }
+//   }
+//
+// When the block is full, grow asks the allocator to resize it in place to
+// 2 * cap + 1 cells, so a Vec made with cap 0 grows too. When the allocator
+// cannot, it gives the access to the block and its Alloc back as they were, and
+// grow allocates a new block, moves the old one into its first cap cells and
+// frees the old one. Every way out before the move leaves the Vec as it was.
+//
+// The items do not change, and the type of `after` says so. `room` is a Maybe
+// and not an Option: an Option of a proof is erased, and the caller tests this
+// one at runtime.
+//
+// Every exit gives `room` and nothing else. The state of the allocator and the
+// access to the Vec are found there, and at each exit the Vec is mended from
+// its fields as that path left them.
+
+pub grow = function (
+    T: 1 Type,
+    id: Region,
+    A: const Allocator(id),
+    state: A.State,
+    vector: Ref(Vec(T = T, A = A)),
+    held: 0 Vec(T = T, A = A),
+    access: Access(vector, held),
+) -> (
+    state,
+    after: 0 Vec(held.items, A = A),
+    access: Access(vector, after),
+    room: Maybe(Lt(nat(after.len), nat(after.cap))),
+) {
+    len = vector.len;
+    cap = vector.cap;
+    .No = len < cap else {
+        .Yes { (room = .Yes) }
+    };
+    // The double is checked: nothing bounds cap. The one after it is not: an
+    // even number below 2^64 is at most 2^64 - 2.
+    .Ok(value = (sum = double)) = add_u64_checked(a = cap, b = cap) else {
+        .Error { (room = .No) }
+    };
+    bigger = double + 1;
+    // What the block holds. The facts below are about lists, which arithmetic
+    // does not reach: each is an instance of a prelude lemma, and the checker
+    // chains them by equality.
+    cells = append(contents(held.items), [.Uninit; sub(nat(cap), nat(len))]);
+    // Resizing to more cells drops none: what lies past the end of the content
+    // is nothing, and the empty cells asked for are none.
+    nothing_dropped = drop_past(cells, .Uninit, _, n = nat(bigger));
+    // What resize keeps is the whole content, and the cells that a bigger block
+    // adds join the empty ones the content already ends with.
+    all_kept = take_past(_, list = cells, n = nat(bigger));
+    regrouped = append_assoc(
+        contents(held.items),
+        [.Uninit; sub(nat(cap), nat(len))],
+        [.Uninit; sub(nat(bigger), nat(cap))],
+    );
+    joined = replicate_split(
+        .Uninit,
+        _,
+        T = Content(T),
+        count = sub(nat(bigger), nat(len)),
+        first = sub(nat(cap), nat(len)),
+    );
+    buf = vector.buf;
+    match A.resize(at = buf, count = bigger).made {
+        .Ok(value = (to)) {
+            // The capacity is written before the address: the type of `buf`
+            // names `cap`. The Vec is checked as a whole where it is mended.
+            mut vector.cap = bigger;
+            mut vector.buf = to;
+            (room = .Yes)
+        }
+        .Error(reason = (access = old_access)) {
+            .Some(value = (at = fresh)) = A.alloc_array(count = bigger, T = T).made else {
+                .None { (room = .No) }
+            };
+            // The new block is cut at cap: its first cap cells are empty, and
+            // take the old block; the others stay empty.
+            fresh_front = take_replicate(.Uninit, _, T = Content(T), m = nat(cap), n = nat(bigger));
+            fresh_back = drop_replicate(nat(cap), nat(bigger), .Uninit, T = Content(T));
+            (piece = front, same = front_at) = memory.slice(at = fresh, from = 0, count = cap);
+            // Two accesses to cap cells of T are in scope here, the old block
+            // and the front of the new one, and nothing says of a T of no size
+            // that they are at two addresses. So the old one goes by name.
+            (from = emptied) = memory.move_array(
+                count = cap,
+                source = buf,
+                target = front,
+                from = old_access,
+            );
+            A.free_array(at = buf, access = emptied);
+            mut vector.cap = bigger;
+            mut vector.buf = fresh;
+            (room = .Yes)
+        }
+    }
+};
+
+// There is room: a store and an increment, between the loads of `len` and of
+// the address of the block and the store of `len`. The increment has no
+// overflow check: len < cap and cap < 2^64 give len + 1 < 2^64, and the hole of
+// `+` sees both. The cell at `len` is the first empty one, so the store drops
+// nothing, and snoc_spare says what the block holds after it.
+pub push = function (
+    T: 1 Type,
+    id: Region,
+    A: 0 Allocator(id),
+    vector: Ref(Vec(T = T, A = A)),
+    held: 0 Vec(T = T, A = A),
+    access: Access(vector, held),
+    item: T,
+    room: Lt(nat(held.len), nat(held.cap)),
+) -> (
+    after: 0 Vec(snoc(held.items, item), A = A),
+    access: Access(vector, after),
+) {
+    len = vector.len;
+    mut vector.buf[len] = item;
+    len1 = len + 1;
+    mut vector.len = len1;
+    grown = length_append(held.items, .Cons(item, .Nil));
+    filled = snoc_spare(
+        held.items,
+        item,
+        _,
+        spare = sub(nat(held.cap), nat(len)),
+        rest = sub(nat(held.cap), nat(len1)),
+    );
+};
+
+// ---- clear and free --------------------------------------------------------
+// Only for copyable T: the elements need nothing to end, so their cells are
+// forgotten and count as empty (lang.md 2.10). One store, to `len`: where the
+// Vec is mended with no items, its block is asked empty.
+
+pub clear = function (
+    T: * Type,
+    id: Region,
+    A: 0 Allocator(id),
+    vector: Ref(Vec(T = T, A = A)),
+    held: 0 Vec(T = T, A = A),
+    access: Access(vector, held),
+) -> (
+    after: 0 Vec(.Nil, T = T, A = A),
+    access: Access(vector, after),
+) {
+    mut vector.len = 0;
+};
+
+// Only an empty Vec is freed: the elements might be resources themselves. It is
+// taken by value. The pattern puts the access to its block and its Alloc in
+// scope. The block is .Nil followed by cap - len empty cells, and `len_ok`
+// says that len is 0: cap empty cells, which is what `free_array` wants.
+pub free = function (
+    T: 1 Type,
+    id: Region,
+    A: const Allocator(id),
+    state: A.State,
+    vector: Vec(.Nil, T = T, A = A),
+) -> (state) {
+    .Vec(buf) = vector;
+    A.free_array(at = buf);
+};
+
+// ---- lend ------------------------------------------------------------------
+// The address of one element, with the access to it, for a caller that reads
+// or writes the element in place or passes its address on. The access to the
+// Vec goes: while an element is lent nobody reads the Vec, pushes to it or
+// frees it. It comes back through `back`, a Trade that takes the access to the
+// element, with the element it held, and gives the access to the Vec as it was
+// (lang.md 4.9).
+//
+//   (element) = vec.lend(vector = numbers.ref, index = 0);
+//   first = element.deref;
+//   trade.use();                   // `piece` goes, and the access to `numbers` is back
+//
+// What the trade keeps is the Vec with one cell of its block missing.
+
+// Two facts about a list of contents that a cut around one cell needs. The
+// tail of a list from `i` on is the cell at `i` and the tail after it.
+drop_at = function (T: Type, c: List(Content(T)), i: Nat, inside: Lt(i, length(c)))
+    -> Eq(drop(i, c), .Cons(content_at(c, i), drop(.Succ(i), c))) {
+    match c {
+        .Nil { match inside { } }
+        .Cons(_, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) { self(tail, i1, lt_pred(_, _, inside)) }
+            }
+        }
+    }
+};
+
+// Dropping one more is dropping the next.
+drop_one = function (T: Type, i: Nat, c: List(T)) -> Eq(drop(1, drop(i, c)), drop(.Succ(i), c)) {
+    match i {
+        .Zero { .Refl }
+        .Succ(i1) {
+            match c {
+                .Nil { .Refl }
+                .Cons(_, tail) { self(i1, tail) }
+            }
+        }
+    }
+};
+
+// What `lend` keeps while the element at `index` is lent: the access to the
+// Vec, cut. The cells of its three fields and its shell (lang.md 2.10); the
+// block before the element and the block after it, holding `front` and `back`;
+// and the Alloc of the block. `whole` says that `front`, the element and `back`
+// are what the block of `held` holds, so that the Vec is mended as it was when
+// the element comes back. `front` and `back` are found from the two accesses.
+Rest = function (
+    T: 1 Type,
+    id: Region,
+    A: Allocator(id),
+    vector: Ref(Vec(T = T, A = A)),
+    held: 0 Vec(T = T, A = A),
+    index: Nat,
+    item: 0 T,
+) -> tracked Type {
+    (
+        front: List(Content(T)),
+        back: List(Content(T)),
+        whole: Eq(
+            append(front, .Cons(item, back)),
+            append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))]),
+        ),
+        len_cell: Access(vector.len.ref, held.len),
+        cap_cell: Access(vector.cap.ref, held.cap),
+        buf_cell: Access(vector.buf.ref, held.buf),
+        shell: Shell(vector, held),
+        before: Access(at_offset(held.buf, 0, count = index), front),
+        after: Access(
+            at_offset(held.buf, .Succ(index), count = sub(nat(held.cap), .Succ(index))),
+            back,
+        ),
+        alloc: Alloc(held.buf, id),
+    )
+};
+
+// One load and one addition. The trade is nothing at runtime.
+pub lend = function (
+    T: 1 Type,
+    id: Region,
+    A: 0 Allocator(id),
+    vector: Ref(Vec(T = T, A = A)),
+    held: 0 Vec(T = T, A = A),
+    access: Access(vector, held),
+    index: u64,
+    in_bounds: Lt(nat(index), length(held.items)),
+) -> (
+    element: Ref(T),
+    same: Eq(element, at_cell(held.buf, nat(index))),
+    piece: Access(element, nth(held.items, nat(index), in_bounds)),
+    back: Trade(Access(element, nth(held.items, nat(index), in_bounds)), Access(vector, held)),
+) {
+    buf = vector.buf;
+    (cell, same = cell_at) = memory.index(at = buf, i = index);
+    item: 0 T = nth(held.items, nat(index), in_bounds);
+    cells = append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))]);
+    // The cell at `index` holds the item, as in `get`. The block is what is
+    // before the cell, the cell, and what is after it: `whole` of the kept
+    // part is decided from these.
+    any_bound = nth_same(held.items, nat(index), in_bounds, _);
+    halves = append_take_drop(nat(index), items = cells);
+    at_index = drop_at(cells, nat(index), _);
+    after_it = drop_one(nat(index), cells);
+    // The kept part is found field by field: the access to the block is cut
+    // before the cell and after it, and the cell stays in scope. `step` mends
+    // the block from the two ranges and the cell that comes back, and the Vec
+    // from its fields and its shell. It mentions erased variables only.
+    trade.make(
+        Give = Access(cell, item),
+        Get = Access(vector, held),
+        Kept = Rest(vector, held, nat(index), item),
+        step = function (kept = rest) {
+            regrouped = append_assoc(rest.front, [item], rest.back);
+        },
+    );
+    // `piece` is the cell that was left, and `back` the trade just made.
+    (element = cell, same = cell_at)
+};
+
+// ---- What the backend sees -------------------------------------------------
+// Vec is { len, cap, buf }. The access to the block, its Alloc and the two
+// facts are absent, and so is every access that a function takes and gives
+// back: a function here receives the address of the Vec, and what it names of
+// an index, a value or an item.
+// size(v) is one load. get(v, i) is two: buf, then buf + i * size_of(T).
+// set(v, i, x) is a load of buf and one store. push(v, x) is the loads of len
+// and buf, a store to the block, an increment and a store to len. Cutting the
+// access by field and mending it is nothing.
+// grow(v) is the loads of len and cap and a compare, then a checked add, the
+// load of buf and a call to realloc, and when that fails a malloc, a memmove of
+// cap cells and a free; then the stores of cap and buf. slice at 0 is the
+// address it was given.
+// clear(v) is one store. free(v) is one call to free. A Vec cannot be forgotten
+// (it is of class `1`) and cannot be freed with elements inside: the type wants
+// .Nil.
+// lend(v, i) is a load of buf and one addition. make and use are nothing.
