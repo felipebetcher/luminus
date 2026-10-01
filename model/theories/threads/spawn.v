@@ -44,7 +44,7 @@ Proof. by intros ??. Qed.
 Definition CAny : tcode := CWord val (λ v, v) any_inj.
 
 Section spawn.
-  Context `{!memG Σ, !atomicG Σ, !levGS Σ code}.
+  Context `{!memG Σ, !atomicG Σ, !cellG Σ, !levGS Σ code}.
   Local Abbreviation vProp := (vProp Σ).
   Implicit Types (h : loc) (γ γj : gname) (Q : val → code) (n : name).
   Implicit Types (ζ : absHist) (tid : thread_id) (l : nat) (Φ : val → vProp).
@@ -241,7 +241,7 @@ Definition par_client : expr :=
   !"d" + "r".
 
 Section client.
-  Context `{!memG Σ, !atomicG Σ, !levGS Σ code}.
+  Context `{!memG Σ, !atomicG Σ, !cellG Σ, !levGS Σ code}.
   Implicit Types (data : loc) (tid : thread_id).
 
   (** The family of the result over the state [data]: the result is 1, and
@@ -289,6 +289,6 @@ End client.
 (** No thread of the program is ever stuck, and its result is 2. *)
 Theorem par_client_safe : safe par_client (λ v, v = #2).
 Proof.
-  apply (soundness_invariants Empty_set). iIntros (Σ Hm Ha Hl _ tid) "_ _".
+  apply (soundness_invariants Empty_set). iIntros (Σ Hm Ha Hc Hl _ tid) "_ _".
   iApply par_client_spec.
 Qed.

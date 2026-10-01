@@ -26,6 +26,7 @@ theories/builtin.v
 theories/adequacy.v
 theories/example.v
 theories/assumptions.v
+theories/atomics/cell.v
 theories/invariants/tokens.v
 theories/threads/soundness.v
 theories/threads/mutex.v

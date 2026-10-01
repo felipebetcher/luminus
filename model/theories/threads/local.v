@@ -108,7 +108,7 @@ Definition local_client : expr :=
   !"d".
 
 Section client.
-  Context `{!memG Σ, !atomicG Σ, !levGS Σ code}.
+  Context `{!memG Σ, !atomicG Σ, !cellG Σ, !levGS Σ code}.
   Implicit Types (data : loc) (n : name) (tid : thread_id) (k : nat).
 
   (** The whole access to a cell of an integer, with no stamp: a content
@@ -175,7 +175,7 @@ End client.
 (** No thread of the program is ever stuck. *)
 Theorem local_client_safe : safe local_client (λ _, True).
 Proof.
-  apply (soundness_invariants Empty_set). iIntros (Σ Hm Ha Hl _ tid) "_ Hroot".
+  apply (soundness_invariants Empty_set). iIntros (Σ Hm Ha Hc Hl _ tid) "_ Hroot".
   iApply (vlwp_wand with "[Hroot]"); [by iApply local_client_spec|].
   by iIntros (v) "_".
 Qed.
