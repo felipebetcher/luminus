@@ -9,10 +9,12 @@
     This file adds to it what the library of Luminus speaks of: a cell that
     knows the allocation it is in, a run of cells, whether a cell is full
     or empty, the loads and the stores of a value of several cells, and the
-    right to free a block with a part. *)
+    right to free a block with a part, and the erased part of what a cell
+    holds. *)
 
-From stdpp Require Import namespaces.
-From iris.algebra Require Import auth frac excl.
+From stdpp Require Import namespaces countable.
+From iris.algebra Require Import auth frac excl functions.
+From iris.algebra.lib Require Import dfrac_agree.
 From iris.bi Require Import fractional.
 From iris.proofmode Require Import proofmode.
 From iris.base_logic.lib Require Import ghost_var.
@@ -28,11 +30,26 @@ Definition memN : namespace := nroot .@ "luminus" .@ "memory".
     share whose flag is set keeps the token of the machine. *)
 Definition shareUR : ucmra := optionUR (prodR fracR (optionR (exclR unitO))).
 
+(** The ghost state of the erased part of a content. An erased value is a
+    tree over the atoms [A], and a cell has one of them at each level: a
+    function from the level to a part of a tree. *)
+Definition towerUR (A : Type) : ucmra :=
+  discrete_funUR (λ _ : nat, optionUR (dfrac_agreeR (leibnizO (gen_tree A)))).
+
+(** [mem_atom] is the type of the erased values that are no tree of other
+    erased values. A program fixes it: the sum of the erased types it
+    names. *)
 Class memG Σ := MemG {
+  mem_atom : Type;
   #[global] mem_noprolG :: noprolG Σ;
   #[global] mem_shareG :: inG Σ (authR shareUR);
-  #[global] mem_fillG :: ghost_varG Σ bool;
+  #[global] mem_fillG :: ghost_varG Σ nat;
+  #[global] mem_towerG :: inG Σ (towerUR mem_atom);
 }.
+
+(** An erased value, and the one that says nothing. *)
+Abbreviation erasure := (gen_tree mem_atom).
+Definition blank {A} : gen_tree A := GenNode 0 [].
 
 Definition share_full : shareUR := Some (1%Qp, Some (Excl ())).
 Definition share (q : Qp) (b : bool) : shareUR :=
@@ -73,8 +90,8 @@ Section cells.
       cell of the allocation and its length. So a cell says where it is.
       The mark also names the ghost state of the block and of the cell. *)
   Definition in_block c : vProp :=
-    ∃ (base : loc) (n : nat) (γ γc : gname),
-      meta c memN (base, n, γ, γc) ∗
+    ∃ (base : loc) (n : nat) (γ γc γt : gname),
+      meta c memN (base, n, γ, γc, γt) ∗
       ⌜c.1 = base.1 ∧ (base.2 ≤ c.2 < base.2 + n)%Z⌝.
 
   (** The part [q] of the cell [c], which holds the word [w]. *)
@@ -179,14 +196,16 @@ Section cells.
 
   (** A cell is full or empty. This is no state of the machine: a value
       that moves out of a cell leaves its word there. It is ghost state,
-      one flag for each cell, held by part as the cell is. The whole part
-      changes it. *)
-  Definition fill c q (b : bool) : vProp :=
-    ∃ (base : loc) (n : nat) (γ γc : gname),
-      meta c memN (base, n, γ, γc) ∗ ⎡ghost_var γc (DfracOwn q) b⎤.
+      one mark for each cell, held by part as the cell is. The whole part
+      changes it. The mark is a number: 0 is full, and a number above 0 is
+      empty and says how the content spells it: 1 for an empty cell, one
+      more for each array that is empty as a whole around it. *)
+  Definition fill c q (b : nat) : vProp :=
+    ∃ (base : loc) (n : nat) (γ γc γt : gname),
+      meta c memN (base, n, γ, γc, γt) ∗ ⎡ghost_var γc (DfracOwn q) b⎤.
 
-  (** The flags of a run of cells from [l]. *)
-  Definition fills l q (bs : list bool) : vProp :=
+  (** The marks of a run of cells from [l]. *)
+  Definition fills l q (bs : list nat) : vProp :=
     [∗ list] i ↦ b ∈ bs, fill (l >> i) q b.
 
   Global Instance fill_timeless c q b : Timeless (fill c q b).
@@ -197,11 +216,12 @@ Section cells.
   Global Instance fill_fractional c b : Fractional (λ q, fill c q b).
   Proof.
     intros p q. rewrite /fill. iSplit.
-    - iIntros "(%base & %n & %γ & %γc & #Hm & [H1 H2])".
-      iSplitL "H1"; iExists base, n, γ, γc; by iFrame.
-    - iIntros "[(%base & %n & %γ & %γc & #Hm & H1) (% & % & % & % & Hm' & H2)]".
-      iDestruct (meta_agree with "Hm Hm'") as %[= <- <- <- <-].
-      iExists base, n, γ, γc. iFrame "Hm". iCombine "H1 H2" as "$".
+    - iIntros "(%base & %n & %γ & %γc & %γt & #Hm & [H1 H2])".
+      iSplitL "H1"; iExists base, n, γ, γc, γt; by iFrame.
+    - iIntros "[(%base & %n & %γ & %γc & %γt & #Hm & H1) H2]".
+      iDestruct "H2" as "(% & % & % & % & % & Hm' & H2)".
+      iDestruct (meta_agree with "Hm Hm'") as %[= <- <- <- <- <-].
+      iExists base, n, γ, γc, γt. iFrame "Hm". iCombine "H1 H2" as "$".
   Qed.
   Global Instance fill_as_fractional c q b :
     AsFractional (fill c q b) (λ q, fill c q b) q.
@@ -232,8 +252,9 @@ Section cells.
   (** Two parts of one cell say the same of it. *)
   Lemma fill_agree c q1 q2 b1 b2 : fill c q1 b1 -∗ fill c q2 b2 -∗ ⌜b1 = b2⌝.
   Proof.
-    iIntros "(%base & %n & %γ & %γc & #Hm & H1) (% & % & % & % & Hm' & H2)".
-    iDestruct (meta_agree with "Hm Hm'") as %[= <- <- <- <-].
+    iIntros "(%base & %n & %γ & %γc & %γt & #Hm & H1) H2".
+    iDestruct "H2" as "(% & % & % & % & % & Hm' & H2)".
+    iDestruct (meta_agree with "Hm Hm'") as %[= <- <- <- <- <-].
     by iCombine "H1 H2" gives %[_ ?].
   Qed.
 
@@ -251,8 +272,9 @@ Section cells.
   (** The whole part of a cell fills it and empties it. *)
   Lemma fill_update c b b' : fill c 1 b ⊢ |==> fill c 1 b'.
   Proof.
-    iIntros "(%base & %n & %γ & %γc & #Hm & H)".
-    iExists base, n, γ, γc. iFrame "Hm". iRevert "H". iApply bi.entails_wand.
+    iIntros "(%base & %n & %γ & %γc & %γt & #Hm & H)".
+    iExists base, n, γ, γc, γt. iFrame "Hm". iRevert "H".
+    iApply bi.entails_wand.
     rewrite -embed_bupd. apply embed_mono, bi.wand_entails, ghost_var_update.
   Qed.
 
@@ -263,6 +285,225 @@ Section cells.
       simplify_eq/=; [by auto|].
     rewrite !fills_cons. iIntros "[H Hs]".
     iMod (fill_update _ _ b' with "H") as "$". by iApply IH.
+  Qed.
+
+  (** * The erased part of what a cell holds *)
+
+  (** A content names more than the words of its cell: an erased field, and
+      how an empty array is spelled. No word holds that, so it is ghost
+      state, held by part as the cell is: any part reads it, and the whole
+      part changes it.
+
+      Cells nest: the first cell of a record is the first cell of its first
+      field. So a cell has one erased value at each level, and an access
+      holds the levels from 0 up to the height of its type. A record holds
+      one level more than its fields do. *)
+  Definition level (k : nat) q (x : erasure) : towerUR mem_atom :=
+    discrete_fun_singleton k (Some (to_frac_agree (A:=leibnizO erasure) q x)).
+
+  (** The levels from [k] up, whole, each one blank. *)
+  Definition rest_ra (k : nat) : towerUR mem_atom :=
+    λ j, if decide (k ≤ j)%nat
+         then Some (to_frac_agree (A:=leibnizO erasure) 1 blank) else None.
+
+  (** The part [q] of the level [k] of the cell [c], which holds [x]. *)
+  Definition frame c (k : nat) q (x : erasure) : vProp :=
+    ∃ (base : loc) (n : nat) (γ γc γt : gname),
+      meta c memN (base, n, γ, γc, γt) ∗ ⎡own γt (level k q x)⎤.
+
+  (** The levels of [c] from [o], one for each value of [xs]. *)
+  Definition tower c q (o : nat) (xs : list erasure) : vProp :=
+    [∗ list] j ↦ x ∈ xs, frame c (o + j) q x.
+
+  (** Every level of [c] from [k] up, whole and blank: what a new cell has
+      from level 0. *)
+  Definition rest c (k : nat) : vProp :=
+    ∃ (base : loc) (n : nat) (γ γc γt : gname),
+      meta c memN (base, n, γ, γc, γt) ∗ ⎡own γt (rest_ra k)⎤.
+
+  (** The towers of a run of cells from [l], all from level 0. *)
+  Definition towers l q (gs : list (list erasure)) : vProp :=
+    [∗ list] i ↦ g ∈ gs, tower (l >> i) q 0 g.
+
+  (** The whole of every level of [n] cells from [l]. *)
+  Definition rests l (n : nat) : vProp :=
+    [∗ list] i ∈ seq 0 n, rest (l >> i) 0.
+
+  Global Instance frame_timeless c k q x : Timeless (frame c k q x).
+  Proof. apply _. Qed.
+  Global Instance tower_timeless c q o xs : Timeless (tower c q o xs).
+  Proof. apply _. Qed.
+  Global Instance towers_timeless l q gs : Timeless (towers l q gs).
+  Proof. apply _. Qed.
+  Global Instance rest_timeless c k : Timeless (rest c k).
+  Proof. apply _. Qed.
+
+  Lemma level_op k p q x : level k (p + q) x ≡ level k p x ⋅ level k q x.
+  Proof.
+    intros j. rewrite discrete_fun_lookup_op /level.
+    destruct (decide (j = k)) as [->|].
+    - by rewrite !discrete_fun_lookup_singleton -Some_op frac_agree_op.
+    - by rewrite !discrete_fun_lookup_singleton_ne.
+  Qed.
+
+  Global Instance frame_fractional c k x : Fractional (λ q, frame c k q x).
+  Proof.
+    intros p q. rewrite /frame. iSplit.
+    - iIntros "(%base & %n & %γ & %γc & %γt & #Hm & H)".
+      rewrite level_op own_op embed_sep. iDestruct "H" as "[H1 H2]".
+      iSplitL "H1"; iExists base, n, γ, γc, γt; by iFrame.
+    - iIntros "[(%base & %n & %γ & %γc & %γt & #Hm & H1) H2]".
+      iDestruct "H2" as "(% & % & % & % & % & Hm' & H2)".
+      iDestruct (meta_agree with "Hm Hm'") as %[= <- <- <- <- <-].
+      iExists base, n, γ, γc, γt. iFrame "Hm".
+      rewrite level_op own_op embed_sep. iFrame.
+  Qed.
+  Global Instance frame_as_fractional c k q x :
+    AsFractional (frame c k q x) (λ q, frame c k q x) q.
+  Proof. split; [done|apply _]. Qed.
+  Global Instance tower_fractional c o xs : Fractional (λ q, tower c q o xs).
+  Proof. apply _. Qed.
+  Global Instance tower_as_fractional c q o xs :
+    AsFractional (tower c q o xs) (λ q, tower c q o xs) q.
+  Proof. split; [done|apply _]. Qed.
+  Global Instance towers_fractional l gs : Fractional (λ q, towers l q gs).
+  Proof. apply _. Qed.
+  Global Instance towers_as_fractional l q gs :
+    AsFractional (towers l q gs) (λ q, towers l q gs) q.
+  Proof. split; [done|apply _]. Qed.
+
+  (** Two parts of one level hold one value. *)
+  Lemma frame_agree c k q1 q2 x1 x2 :
+    frame c k q1 x1 -∗ frame c k q2 x2 -∗ ⌜x1 = x2⌝.
+  Proof.
+    iIntros "(%base & %n & %γ & %γc & %γt & #Hm & H1) H2".
+    iDestruct "H2" as "(% & % & % & % & % & Hm' & H2)".
+    iDestruct (meta_agree with "Hm Hm'") as %[= <- <- <- <- <-].
+    iCombine "H1 H2" gives %Hv. iPureIntro. revert Hv.
+    rewrite /level discrete_fun_singleton_op discrete_fun_singleton_valid
+      -Some_op Some_valid.
+    by intros [_ ?]%frac_agree_op_valid_L.
+  Qed.
+
+  (** The whole of a level changes it. *)
+  Lemma frame_update c k x x' : frame c k 1 x ⊢ |==> frame c k 1 x'.
+  Proof.
+    iIntros "(%base & %n & %γ & %γc & %γt & #Hm & H)".
+    iExists base, n, γ, γc, γt. iFrame "Hm". iRevert "H".
+    iApply bi.entails_wand. rewrite -embed_bupd.
+    apply embed_mono, own_update.
+    apply discrete_fun_singleton_update, option_update.
+    by apply cmra_update_exclusive.
+  Qed.
+
+  Lemma tower_nil c q o : tower c q o [] ⊣⊢ True.
+  Proof. by rewrite /tower big_sepL_nil bi.True_emp. Qed.
+
+  Lemma tower_cons c q o x xs :
+    tower c q o (x :: xs) ⊣⊢ frame c o q x ∗ tower c q (S o) xs.
+  Proof.
+    rewrite /tower big_sepL_cons Nat.add_0_r. do 2 f_equiv. intros ?.
+    by rewrite Nat.add_succ_r.
+  Qed.
+
+  (** A tower is cut at a level: what is below, and what is above. *)
+  Lemma tower_app c q o xs ys :
+    tower c q o (xs ++ ys) ⊣⊢ tower c q o xs ∗ tower c q (o + length xs) ys.
+  Proof.
+    rewrite /tower big_sepL_app. do 2 f_equiv. intros ?.
+    by rewrite Nat.add_assoc.
+  Qed.
+
+  Lemma tower_agree c q1 q2 o xs1 xs2 :
+    length xs1 = length xs2 →
+    tower c q1 o xs1 -∗ tower c q2 o xs2 -∗ ⌜xs1 = xs2⌝.
+  Proof.
+    revert o xs2. induction xs1 as [|x1 xs1 IH]; intros o [|x2 xs2] ?;
+      simplify_eq/=; [by auto|].
+    rewrite !tower_cons. iIntros "[H1 Hs1] [H2 Hs2]".
+    iDestruct (frame_agree with "H1 H2") as %->.
+    by iDestruct (IH with "Hs1 Hs2") as %->.
+  Qed.
+
+  Lemma tower_update c o xs xs' :
+    length xs = length xs' → tower c 1 o xs ⊢ |==> tower c 1 o xs'.
+  Proof.
+    revert o xs'. induction xs as [|x xs IH]; intros o [|x' xs'] ?;
+      simplify_eq/=; [by auto|].
+    rewrite !tower_cons. iIntros "[H Hs]".
+    iMod (frame_update _ _ _ x' with "H") as "$". by iApply IH.
+  Qed.
+
+  (** The levels of a new cell, as many as a type asks. The levels above
+      are dropped: nothing holds them. *)
+  Lemma rest_tower c k (h : nat) : rest c k ⊢ tower c 1 k (replicate h blank).
+  Proof.
+    revert k. induction h as [|h IH]; intros k; simpl.
+    { rewrite tower_nil. by iIntros "_". }
+    rewrite tower_cons.
+    iIntros "(%base & %n & %γ & %γc & %γt & #Hm & H)".
+    assert (rest_ra k ≡ level k 1 blank ⋅ rest_ra (S k)) as ->.
+    { intros j. rewrite discrete_fun_lookup_op /level /rest_ra.
+      destruct (decide (j = k)) as [->|].
+      - rewrite discrete_fun_lookup_singleton decide_True; [|done].
+        by rewrite decide_False; [|lia].
+      - rewrite discrete_fun_lookup_singleton_ne; [|done]. rewrite left_id.
+        destruct (decide (k ≤ j)%nat), (decide (S k ≤ j)%nat); done || lia. }
+    rewrite own_op embed_sep. iDestruct "H" as "[H1 H2]". iSplitL "H1".
+    { iExists base, n, γ, γc, γt. by iFrame. }
+    iApply IH. iExists base, n, γ, γc, γt. by iFrame.
+  Qed.
+
+  Lemma towers_nil l q : towers l q [] ⊣⊢ True.
+  Proof. by rewrite /towers big_sepL_nil bi.True_emp. Qed.
+
+  Lemma towers_cons l q g gs :
+    towers l q (g :: gs) ⊣⊢ tower l q 0 g ∗ towers (l >> 1) q gs.
+  Proof.
+    rewrite /towers big_sepL_cons shift_lblock_0.
+    do 2 f_equiv. intros ?. by rewrite shift_lblock_assoc.
+  Qed.
+
+  Lemma towers_app l q gs1 gs2 :
+    towers l q (gs1 ++ gs2) ⊣⊢
+    towers l q gs1 ∗ towers (l >> length gs1) q gs2.
+  Proof.
+    rewrite /towers big_sepL_app. do 2 f_equiv. intros ?.
+    by rewrite shift_lblock_assoc.
+  Qed.
+
+  (** Two parts of the towers of one run, of the same heights, hold the
+      same values. *)
+  Lemma towers_agree l q1 q2 gs1 gs2 :
+    length <$> gs1 = length <$> gs2 →
+    towers l q1 gs1 -∗ towers l q2 gs2 -∗ ⌜gs1 = gs2⌝.
+  Proof.
+    revert l gs2. induction gs1 as [|g1 gs1 IH]; intros l [|g2 gs2] ?;
+      simplify_eq/=; [by auto|].
+    rewrite !towers_cons. iIntros "[H1 Hs1] [H2 Hs2]".
+    iDestruct (tower_agree with "H1 H2") as %->; [done|].
+    by iDestruct (IH with "Hs1 Hs2") as %->.
+  Qed.
+
+  (** The whole of the towers of a run changes them, and keeps their
+      heights. *)
+  Lemma towers_update l gs gs' :
+    length <$> gs = length <$> gs' →
+    towers l 1 gs ⊢ |==> towers l 1 gs'.
+  Proof.
+    revert l gs'. induction gs as [|g gs IH]; intros l [|g' gs'] ?;
+      simplify_eq/=; [by auto|].
+    rewrite !towers_cons. iIntros "[H Hs]".
+    iMod (tower_update _ _ _ g' with "H") as "$"; [done|]. by iApply IH.
+  Qed.
+
+  (** The levels of new cells, as high as [hs] says. *)
+  Lemma rests_towers l (hs : list nat) :
+    rests l (length hs) ⊢ towers l 1 ((λ h, replicate h blank) <$> hs).
+  Proof.
+    rewrite /rests /towers big_sepL_fmap.
+    rewrite -(big_sepL_seq (λ i, rest (l >> i) 0)).
+    apply big_sepL_mono. intros i h _. apply rest_tower.
   Qed.
 
   (** * Loads and stores *)
@@ -369,7 +610,8 @@ Section cells.
     match n with
     | O => True
     | S _ =>
-      ∃ γ, (∃ γc : gname, meta l memN (l, n, γ, γc)) ∗ ⎡own γ (●□ share_full)⎤ ∗
+      ∃ γ, (∃ γc γt : gname, meta l memN (l, n, γ, γc, γt)) ∗
+        ⎡own γ (●□ share_full)⎤ ∗
         ∃ b : bool, ⎡own γ (◯ share q b)⎤ ∗ if b then ⎡†l…n⎤ else True
     end%I.
 
@@ -409,8 +651,8 @@ Section cells.
       iSplitL "Hp Hf"; iExists γ; iFrame "#"; [iExists b|iExists false];
         iFrame.
     - iIntros "[(%γ & #Hm & #Ha & %b1 & H1 & Hf1) (%γ' & Hm' & _ & %b2 & H2 & Hf2)]".
-      iDestruct "Hm" as (γc) "Hm0". iDestruct "Hm'" as (γc') "Hm'".
-      iDestruct (meta_agree with "Hm0 Hm'") as %[= <- <-].
+      iDestruct "Hm" as (γc γt) "Hm0". iDestruct "Hm'" as (γc' γt') "Hm'".
+      iDestruct (meta_agree with "Hm0 Hm'") as %[= <- <- <-].
       iCombine "H1 H2" gives %Hv.
       rewrite -auth_frag_op auth_frag_valid in Hv. apply share_valid_2 in Hv.
       iExists γ. iFrame "#". destruct b1, b2; simpl in *.
@@ -447,35 +689,41 @@ Section cells.
   Qed.
 
   (** An allocation of [n] cells. The cells hold poison, each is marked
-      with its block, and each is empty. *)
+      with its block, each has a mark that the whole part sets, and each
+      has every level of its erased part. *)
   Lemma new_spec tid E n :
     ↑histN ⊆ E →
     {{{ True }}}
       new [ #n ] @ tid; E
     {{{ l, RET #l;
-        cells l 1 (replicate n #☠) ∗ fills l 1 (replicate n false) ∗
-        block l n 1 }}}.
+        cells l 1 (replicate n #☠) ∗ fills l 1 (replicate n 0%nat) ∗
+        rests l n ∗ block l n 1 }}}.
   Proof.
     iIntros (? Φ) "_ Post". iApply wp_fupd.
     wp_apply (wp_new with "[//]"); [done|lia|].
     iIntros (l) "(Hf & Hl & Hm)". rewrite Nat2Z.id.
     destruct n as [|n].
-    { iApply "Post". by rewrite /= cells_nil fills_nil. }
+    { iApply "Post". by rewrite /rests /= cells_nil fills_nil. }
     iDestruct "Hf" as "[Hf|%]"; [|done].
     iMod (own_alloc (●□ share_full ⋅ ◯ share 1 true)) as (γ) "[Ha Hs]".
     { by apply auth_both_dfrac_valid_discrete. }
     iAssert (|==> [∗ list] i ∈ seq 0 (S n),
-      (∃ γc : gname, meta (l >> i) memN (l, S n, γ, γc)) ∗
-      in_block (l >> i) ∗ fill (l >> i) 1 false)%I with "[Hm]" as ">Hm".
+      (∃ γc γt : gname, meta (l >> i) memN (l, S n, γ, γc, γt)) ∗
+      in_block (l >> i) ∗ fill (l >> i) 1 0%nat ∗ rest (l >> i) 0)%I
+      with "[Hm]" as ">Hm".
     { iApply big_sepL_bupd. iApply (big_sepL_impl with "Hm").
       iIntros "!>" (i ? [-> ?]%lookup_seq) "Hm".
-      iMod (ghost_var_alloc false) as (γc) "Hc".
-      iMod (meta_set _ _ (l, S n, γ, γc) memN with "Hm") as "#Hm"; [done|].
-      iModIntro. iSplit; [by iExists γc|]. iSplitR.
-      - iExists l, (S n), γ, γc. iFrame "Hm". iPureIntro. simpl. lia.
-      - iExists l, (S n), γ, γc. by iFrame. }
-    rewrite !big_sepL_sep. iDestruct "Hm" as "(#Hm & #Hb & Hc)".
-    iApply "Post". iModIntro. iSplitL "Hl"; [|iSplitL "Hc"].
+      iMod (ghost_var_alloc 0%nat) as (γc) "Hc".
+      iMod (own_alloc (rest_ra 0)) as (γt) "Ht".
+      { intros j. rewrite /rest_ra. by case_decide. }
+      iMod (meta_set _ _ (l, S n, γ, γc, γt) memN with "Hm") as "#Hm";
+        [done|].
+      iModIntro. iSplit; [by iExists γc, γt|]. iSplitR; [|iSplitL "Hc"].
+      - iExists l, (S n), γ, γc, γt. iFrame "Hm". iPureIntro. simpl. lia.
+      - iExists l, (S n), γ, γc, γt. by iFrame.
+      - iExists l, (S n), γ, γc, γt. by iFrame. }
+    rewrite !big_sepL_sep. iDestruct "Hm" as "(#Hm & #Hb & Hc & Ht)".
+    iApply "Post". iModIntro. iSplitL "Hl"; [|iSplitL "Hc"; [|iSplitL "Ht"]].
     - assert (repeat #☠ (S n) = replicate (S n) #☠) as ->.
       { generalize (S n). intros k. induction k; simpl; congruence. }
       iAssert ([∗ list] i ↦ _ ∈ replicate (S n) #☠, in_block (l >> i))%I
@@ -484,12 +732,13 @@ Section cells.
       rewrite /cells /own_loc_na_vec.
       iCombine "Hl Hb'" as "H". rewrite -big_sepL_sep.
       iApply (big_sepL_impl with "H"). by iIntros "!>" (i w Hi) "[$ $]".
-    - iAssert ([∗ list] i ↦ _ ∈ replicate (S n) false, fill (l >> i) 1 false)%I
-        with "[Hc]" as "Hc".
-      { by rewrite (big_sepL_seq (λ i, fill (l >> i) 1 false))
+    - iAssert ([∗ list] i ↦ _ ∈ replicate (S n) 0%nat,
+        fill (l >> i) 1 0%nat)%I with "[Hc]" as "Hc".
+      { by rewrite (big_sepL_seq (λ i, fill (l >> i) 1 0%nat))
           length_replicate. }
       iApply (big_sepL_impl with "Hc").
       by iIntros "!>" (i b [-> _]%lookup_replicate) "$".
+    - done.
     - iExists γ. iSplit.
       { iDestruct (big_sepL_lookup _ _ O with "Hm") as "H0"; [done|].
         by rewrite shift_lblock_0. }
@@ -517,7 +766,7 @@ Section cells.
       alloc_cells [ #n ] @ tid; E
     {{{ w, RET w;
         ⌜w = #0⌝ ∨ ∃ l, ⌜w = #l⌝ ∗ cells l 1 (replicate n #☠) ∗
-          fills l 1 (replicate n false) ∗ block l n 1 }}}.
+          fills l 1 (replicate n 0%nat) ∗ rests l n ∗ block l n 1 }}}.
   Proof.
     iIntros (? Φ) "_ Post". wp_lam. wp_nd_int z. wp_op.
     case_bool_decide; wp_if.
@@ -528,3 +777,4 @@ Section cells.
 End cells.
 
 Global Typeclasses Opaque cell cells fill fills block in_block.
+Global Typeclasses Opaque frame tower towers rest rests.

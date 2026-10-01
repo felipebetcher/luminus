@@ -21,5 +21,6 @@ theories/instructions.v
 theories/heap.v
 theories/frozen.v
 theories/builtin.v
+theories/adequacy.v
 theories/example.v
 theories/assumptions.v
