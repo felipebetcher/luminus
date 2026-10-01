@@ -899,7 +899,7 @@ pub drop = function (
         .Yes(proof = is_last) {
             // The subtract did not acquire: what its write holds is pending.
             (pending = waiting) = atomic.pending_at(will = acquires, kept = out_at);
-            (got = out) = atomic.fence(order = .Acquire, Q = Unit, pending = waiting);
+            (got = out) = atomic.fence(order = .Acquire, pending = waiting);
             claim(last = is_last, got = out);
             (inside = (state = final, held = stale)) = invariant.cancel(handle = fact);
             // The whole Seen has seen the last write of the count.

@@ -17,17 +17,17 @@
 //                          or the eight bits they are given, and are no
 //                          instruction; copy_bytes is memcpy; freeze_bytes is
 //                          a load, a `freeze` and a store (lang.md section 5)
-//   a tracked function     a move of the checker, or a fact it states: no code
+//   a tracked function     a move of the checker: no code
 //   an erased function     piece, to_bytes, from_bytes and the laws: named in
 //                          types and in proofs only
 //   a type                 Byte is one byte, and Unaligned(T) is T at
-//                          alignment 1; Valid and Aligned have no bytes
+//                          alignment 1; Valid has no bytes
 //
 // What is trusted of this is the table of layouts, the order of bytes of the
 // target, what LLVM says of `load`, `store`, `memcpy` and `freeze`, and
 // IEEE-754.
 
-(Ref, Part, Access, size) = std.memory;
+(Ref, Part, Access, size, Aligned) = std.memory;
 
 // ---- A byte ----------------------------------------------------------------
 // One byte of memory, a declared type of the backend's table, as u8 is. It is
@@ -101,18 +101,12 @@ pub extern value_at_bytes_of: function (T: Type, at: Ref(T))
 pub extern bytes_of_value_at: function (T: Type, raw: Ref(Array(Byte, size(T))))
     -> Eq(bytes_of(at = value_at(raw, T = T)), raw);
 
-// Aligned(T, raw) is a fact: the address `raw` is aligned for T. The address
-// of an access is: the checker states it where it goes from a cell to its
-// bytes, as it states the facts of memory.lus (lang.md 4.6).
-pub extern Aligned: function (T: Type, raw: Ref(Array(Byte, size(T)))) -> 0 Type;
-
-pub extern aligned_at: tracked function (
-    T: Type,
-    at: Ref(T),
-    content: Content(T),
-    part: Part,
-    access: Access(at, content, part),
-) -> (access, fact: Aligned(T, bytes_of(at)));
+// The bytes of a cell are at the address of the cell, so they are aligned for
+// its type where the cell is. `placed` of memory.lus gives the fact of the
+// address of an access, and the checker states this one where it goes from a
+// cell to its bytes (lang.md 4.6).
+pub extern aligned_bytes: function (T: Type, at: Ref(T), aligned: Aligned(T, at))
+    -> Aligned(T, bytes_of(at));
 
 // ---- The moves of the checker ----------------------------------------------
 // Where a request asks the bytes of a cell, an access at bytes_of(at) or at a

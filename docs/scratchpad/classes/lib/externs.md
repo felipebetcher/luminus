@@ -117,11 +117,11 @@ branch on the value loaded, on Arm, POWER and RISC-V (`lang.md` section 5).
   `offset_whole`, `size` of `memory.lus`; `join`, `view` of `atomic.lus`;
   `piece`, `value_number`, `to_bytes`, `bytes_len`, `from_bytes`,
   `from_to_bytes`, `value_at_bytes_of`, `bytes_of_value_at`,
-  `unaligned_size`, `unaligned_at` of `bytes.lus`.
+  `aligned_bytes`, `unaligned_size`, `unaligned_at` of `bytes.lus`.
 - Tracked functions: `leak`, `split_alloc`, `join_alloc`, `forget`,
   `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `cut`, `mend`,
   `as_cell`, `as_array`, `freeze`, `thaw`, `bounded`, `apart`,
-  `apart_ranges`, `agree`, `below_frozen` of `memory.lus`; `open_heap`,
+  `apart_ranges`, `agree`, `below_frozen`, `placed` of `memory.lus`; `open_heap`,
   `close_heap` of `effects.lus`; `make`, `use` of `trade.lus`; `take_mask`,
   `give_mask`, `split_stake`, `join_stake`, `create`, `open`,
   `open_permanent`, `close`, `cancel`, `make_permanent` of `invariant.lus`;
@@ -133,19 +133,19 @@ branch on the value loaded, on Arm, POWER and RISC-V (`lang.md` section 5).
   `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`,
   `turn_last` of `atomic.lus`; `count_new`, `count_clone`, `count_drop`,
   `count_last`, `count_some`, `count_end`, `handle_at`, `handle_of` of
-  `arc.lus`; `aligned_at`, `as_bytes`, `as_value`, `as_uninit` of
+  `arc.lus`; `as_bytes`, `as_value`, `as_uninit` of
   `bytes.lus`.
 - Functions that only the checker runs, since their result is `const`:
   `checker_heap`, `close_checker_heap` of `memory.lus`.
 - Types and values with no bytes: `NoSize`, `Splits`, `Objective` of
   `prelude.lus`; `Part`, `PartLe`, `PartLt`, `Access`, `Frozen`, `Shell`,
-  `Region`, `heap`, `libc`, `Heap`, `Alloc` of `memory.lus`; `Host` of
+  `Region`, `heap`, `libc`, `Heap`, `Alloc`, `Aligned` of `memory.lus`; `Host` of
   `effects.lus`; `Trade` of `trade.lus`; `Name` of `ghost.lus`; `ThreadId`,
   `first`, `Invariant`, `Stake`, `Permanent`, `RootMask`, `Mask`, `Above`,
   `Opened` of `invariant.lus`; `View`, `none`, `ViewLe`, `In`, `Acquires`,
   `Releases`, `At`, `Pending`, `Released`, `Write`, `Cell`, `Seen`, `Turn`,
-  `Wrote` of `atomic.lus`; `Count`, `Handle` of `arc.lus`; `Valid`, `Aligned`
-  of `bytes.lus`.
+  `Wrote` of `atomic.lus`; `Count`, `Handle` of `arc.lus`; `Valid` of
+  `bytes.lus`.
 
 `ord.lus`, `prelude.lus`, `trade.lus`, `ghost.lus`, `invariant.lus`,
 `mutex.lus` and `arc.lus` declare no function that runs. What `mutex.lus` and

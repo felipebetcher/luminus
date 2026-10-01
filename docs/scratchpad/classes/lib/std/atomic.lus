@@ -240,13 +240,13 @@ pub extern released_unpair: tracked function (
 // takes one Pending, and several are paired first. fence(.Release) releases
 // what the thread holds: a write with no .Release after it publishes it.
 // fence(.Sequential) does both. A binder whose branch is Unit takes nothing
-// and gives nothing, and nothing fixes its `P` or its `Q`: the call writes
-// `Q = Unit` at .Acquire, and `P = Unit` at .Release.
+// and gives nothing: the call leaves it out. Nothing of the call fixes its `P`
+// or its `Q` then, so each has the default Unit.
 
 pub extern fence: function (
     order: const Order,
-    P: tracked Type,
-    Q: tracked Type,
+    P: tracked Type = Unit,
+    Q: tracked Type = Unit,
     thread: ThreadId,
     bound: Nat,
     pending: tracked match Reads(order) { .Yes { Pending(P, thread) } .No { Unit } },
@@ -419,7 +419,7 @@ pub extern turn_last: tracked function (
 
 // What a write with no .Release owes: what its thread released, at its last
 // fence(.Release) or at `released_none`. A write with .Release owes nothing:
-// the call writes `did = .Unit`, and any view for `released`.
+// the call leaves `did` out, and writes any view for `released`.
 pub Did = function (order: Order, released: View, thread: ThreadId) -> Type {
     match Writes(order) {
         .No { Releases(released, thread) }

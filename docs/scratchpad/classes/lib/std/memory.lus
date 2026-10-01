@@ -649,9 +649,9 @@ pub extern thaw: tracked function (
 // as any call is, and a token that was used gives no fact. A fact is never
 // stated from a binder held at `0` (lang.md 4.6).
 //
-// Each fact is of a cell that is not empty, `sized`. A cell of no size is at
-// any address, so an access to it holds at any part and with any content, and
-// nothing follows from holding one.
+// Each of the first four facts is of a cell that is not empty, `sized`. A cell
+// of no size is at any address, so an access to it holds at any part and with
+// any content, and none of the four follows from holding one.
 
 // The size of a T in bytes, by its layout (lang.md section 5).
 pub extern size: function (T: Type) -> Nat;
@@ -730,3 +730,20 @@ pub extern below_frozen: tracked function (
     access: Access(at, x, part),
     frozen: Frozen(at, y),
 ) -> (access, fact: PartLt(part, 1), same: Eq(x, y));
+
+// Aligned(T, at) is a fact: the address `at` is aligned for T. `at` is an
+// address of any type: the bytes of a cell are at the address of the cell
+// (bytes.lus).
+pub extern Aligned: function (T: Type, U: Type, at: Ref(U)) -> 0 Type;
+
+// The address of an access is aligned for its type. It asks no `sized`: a cell
+// of no size is at an aligned address too. That the address is not null and is
+// inside its allocation is stated with the numbers of addresses, which this
+// file does not declare yet (lang.md 4.6).
+pub extern placed: tracked function (
+    T: Type,
+    at: Ref(T),
+    content: Content(T),
+    part: Part,
+    access: Access(at, content, part),
+) -> (access, fact: Aligned(T, at));

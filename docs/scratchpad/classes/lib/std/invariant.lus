@@ -127,7 +127,7 @@ pub extern join_stake: tracked function (
 // What `create` and `close` owe of a content, by the kind of the invariant:
 // the fact `Q` where any thread opens it, and nothing where one thread does.
 // Where the kind is known the type is `Q`, which the checker decides, or Unit,
-// which a call writes as `objective = .Unit`.
+// which the checker builds: a call leaves `objective` out.
 pub Owed = function (kind: Kind, Q: 0 Type) -> Type {
     match kind {
         .Atomic { Q }
@@ -158,8 +158,7 @@ pub Owed = function (kind: Kind, Q: 0 Type) -> Type {
 // that the level is above the depth of the content at every name, and the
 // checker decides it by looking at `P` (lang.md 3.6). `objective` says that a
 // content that any thread opens does not depend on what a thread has seen
-// (lang.md 3.8); where the kind is .Local nothing is owed, and the call writes
-// `objective = .Unit`.
+// (lang.md 3.8); where the kind is .Local nothing is owed.
 pub extern create: tracked function (
     P: function (name: Name) -> tracked Type,
     Left: function (name: Name) -> tracked Type,
