@@ -56,7 +56,11 @@ Measured on the tree of this file, in the old language.
   the address of a dead slot through `musttail` and `ret`, and keeps a
   branch written in assembly after a relaxed load, at `-O0` and `-O2` on
   arm64.
-- Step 3 is in but for the kernel's half, which is being written: the
+- Step 3 is in. The kernel checks the forms of memory by their rules,
+  written from `lang.md` and the lemmas of the model, with 48 refusals and
+  three mutants; a second reader found three unsound acceptances in it,
+  fixed with a test each. It does not yet read a goal about parts, and no
+  test runs the two checkers on the same form. The
   backend lowers the forms of memory and has the rows of the new library
   (a `Ref` is one word, the cell of a local a slot, the address of a slot
   is returned, stored and passed to a tail call, built by clang at `-O0`

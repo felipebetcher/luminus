@@ -32,6 +32,15 @@ Everything found before the third pass is fixed. Found by it:
   kernel numbers a goal from this text. **5**: a read or a write of a
   record is one load or store for each leaf; the cell of a local of a type
   with no size is a slot of no byte, with an address.
+- **From the kernel's writer, on the forms** (0, 2.10, 3.7): what the end
+  of a cell gives (`Unit`); what a cut gives of a `tracked` field when the
+  content is `.Uninit` (nothing); the order of the tuple that is the cell
+  type of a field that mentions others (parameters left out in the order
+  they are declared, then fields in order, each `0`, then the field);
+  `Self` in 3.7 is the former at all the same parameters, value parameters
+  too, since one can choose a field's type; a part is whole when it is `1`
+  by conversion, or by a proof the elaborator casts along; a tuple type is
+  a record for a cut.
 - **Section 8, LUS2031**: its title says "class `1`" and it is raised for
   `tracked` too. The title changes in the elaborator's lane, with its
   constant.
@@ -175,6 +184,20 @@ Found by the writer of the search:
   tail call. **`main_of`** takes only the old `main`. **`plan_field`**
   repeats the core's rule for seeing through a some-type, which is private
   in `check/tokens.rs`.
+
+## `compiler/`, taken by the next agent of the kernel lane
+
+- **A cell, a cut, or the address of a dependent field** is typed only
+  where its place states the type; as the direct body of a function, a
+  scrutinee or a call head it is refused as malformed. The elaborator has
+  to bind each. **The old passes of lends and contents** still walk bodies
+  with forms. **The frame mark** is told by its place only in typing; the
+  marks walk is looser. **The core carries no visibility**, so the kernel
+  cuts any type of one constructor; LUS4022 is the elaborator's alone.
+- **No test runs the two checkers on the same form.** Where they are most
+  likely to differ: what `End` gives, the fields a cut gives, how the body
+  names the frame mark, a some-type against a tuple written with erased
+  fields, the cell type of a dependent field, products of literals.
 
 ## `docs/lang.md`, waiting
 
