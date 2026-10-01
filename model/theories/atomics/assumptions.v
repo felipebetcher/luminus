@@ -2,6 +2,7 @@
     global context": no axiom, and nothing admitted. *)
 
 From luminus.atomics Require Import cell views shared masks mutex arc counter.
+From luminus.atomics Require Import window.
 From luminus.threads Require Import spawn.
 From luminus.invariants Require Import world.
 
@@ -20,6 +21,9 @@ Print Assumptions turn_exclusive.
 Print Assumptions cell_load.
 Print Assumptions cell_store.
 Print Assumptions cell_cas.
+Print Assumptions read_atomic.
+Print Assumptions write_atomic.
+Print Assumptions cas_atomic.
 
 (** Views, [At], [Pending], [Released], and the fences. *)
 Print Assumptions view_le_refl.
@@ -59,6 +63,10 @@ Print Assumptions world.create_named.
 Print Assumptions create_shared_named.
 Print Assumptions world.opened_not_whole.
 Print Assumptions vlwp_hist_inv.
+Print Assumptions world.stake_split.
+Print Assumptions block_objective.
+Print Assumptions stake_objective.
+Print Assumptions once_objective.
 Print Assumptions create_atomic.
 Print Assumptions open_atomic.
 Print Assumptions close_atomic.
@@ -89,12 +97,17 @@ Print Assumptions arc_new_spec.
 Print Assumptions arc_clone_spec.
 Print Assumptions arc_get_spec.
 Print Assumptions arc_drop_spec.
+Print Assumptions arc_step_clone.
+Print Assumptions arc_step_drop.
 Print Assumptions arc_client_safe.
 
 (** The counter. *)
-Print Assumptions bump_spec.
-Print Assumptions peek_spec.
+Print Assumptions counter.bump_spec.
+Print Assumptions counter.peek_spec.
 Print Assumptions counter_client_safe.
+
+(** An invariant of each kind under one [Mask]. *)
+Print Assumptions window_client_safe.
 
 (** Threads: [join] frees its block, and a handle is joined once. *)
 Print Assumptions spawn_spec.

@@ -38,5 +38,6 @@ theories/threads/spawn.v
 theories/atomics/mutex.v
 theories/atomics/arc.v
 theories/atomics/counter.v
+theories/atomics/window.v
 theories/atomics/assumptions.v
 theories/threads/assumptions.v

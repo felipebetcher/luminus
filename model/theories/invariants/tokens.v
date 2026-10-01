@@ -70,7 +70,8 @@ Inductive token : Type :=
 (** The tokens that do not depend on what a thread has seen. *)
 Definition token_objective (a : token) : Prop :=
   match a with
-  | TCell _ _ _ _ _ _ | TWrote _ _ _ _ _ | TCount _ _ | THandle _ _ => True
+  | TAlloc _ _ _ | TCell _ _ _ _ _ _ | TWrote _ _ _ _ _ | TCount _ _
+  | THandle _ _ => True
   | _ => False
   end.
 
@@ -133,6 +134,16 @@ Section tokens.
 
   (** * What a content has to be *)
 
+  (** The right to free does not depend on what a thread has seen. What
+      does is the access to the cells, which a free asks too. *)
+  Global Instance block_objective l n q : Objective (block l n q).
+  Proof.
+    rewrite /block. destruct n; [apply _|].
+    apply exists_objective=> γ. apply sep_objective; [apply _|].
+    apply sep_objective; [apply _|]. apply exists_objective=> b.
+    destruct b; apply _.
+  Qed.
+
   (** A code is objective when every token of it that depends on what a
       thread has seen is under a stamp, and it reaches no mask of one
       thread. *)
@@ -153,7 +164,7 @@ Section tokens.
     induction p as [| |p IHp q IHq|p IHp q IHq|A f IH|A f IH|p IHp q IHq
                     |p IH|p IH|m p IH|f b|n p IH|n dq|γ]; simpl; intros Hp.
     - apply _.
-    - destruct a; try done; rewrite /= /count_auth /count_frag; apply _.
+    - destruct a; try done; rewrite /= /alloc /count_auth /count_frag; apply _.
     - destruct Hp as [?%IHp ?%IHq]. apply _.
     - destruct Hp as [?%IHp ?%IHq]. apply _.
     - apply exists_objective=> a. by apply IH.

@@ -638,8 +638,8 @@ The tokens of memory are codes in `tokens.v`: `TAccess T l c q` is
 `TIn`. The tokens of `std/atomic.lus` are there too: `TCell`, `TShare`,
 `TTurn` and `TWrote` (section "Atomics"), and `TCount` and `THandle`, a
 count of handles. `TCell`, `TWrote`, `TCount` and `THandle` do not depend
-on what a thread has seen, and need no stamp. The stamps are `At V` and
-`Obj`.
+on what a thread has seen, and need no stamp, and neither does `TAlloc`.
+The stamps are `At V` and `Obj`.
 
 **Soundness.** `threads/soundness.v` states it in the form of `soundness`
 above, for memory and invariants together:
@@ -811,7 +811,10 @@ so the thread has then seen the view of the write and the stamp comes off.
 `unlock` stores at `.Release`: its write carries the view of the thread,
 and so the data the thread holds. Any thread that holds the data may
 unlock, and two such stores leave two writes of 0 that each hold a data:
-the last write is not the state. `client_safe`: two threads add one to a
+the last write is not the state. Its `lock` and `unlock` take one fact
+beside the invariant, `mutex_seen`: the thread has seen a write of the
+flag. A cell of the library carries that in its `Seen`. `client_safe`: two
+threads add one to a
 cell by a load and a store that are not atomic, a third reads it, and no
 thread is ever stuck. With no mutex the two stores race, and a race is
 stuck.
@@ -869,6 +872,7 @@ written against those statements and proved.
 | `mutex.v` | The `Mutex`, with its `cancel`, and a program proved safe. |
 | `arc.v` | `Arc`, and a program proved safe. |
 | `counter.v` | A counter at `.Relaxed`, and a program proved safe. |
+| `window.v` | An invariant of each kind under one `Mask`, on a program proved safe. |
 | `assumptions.v` | `Print Assumptions` on each lemma of the tables below. |
 
 `Print Assumptions` says "Closed under the global context" of each lemma
@@ -924,9 +928,10 @@ A view is a set of writes. Four readings, and two facts of a thread:
 | `Objective(P)` | `Objective P`, and `objective c` on a code: `P` does not depend on what a thread has seen. |
 
 `At(P, v)` is objective whatever `P` is. A fact of an invariant, a
-`Stake`, a `Permanent`, a token of ghost state, a `Cell` and a `Wrote` are
-objective. An `Access`, an `Alloc`, a `Frozen`, an `In`, a `Seen`, a `Turn`
-and a `Mask` of one thread are not.
+`Stake`, a `Permanent`, a token of ghost state, an `Alloc`, a `Cell` and a
+`Wrote` are objective. An `Access`, a `Frozen`, an `In`, a `Seen`, a `Turn`
+and a `Mask` of one thread are not. `token_objective` and `objective`, in
+`invariants/tokens.v`, are that check on a code.
 
 | Extern | Lemma | File |
 |---|---|---|
@@ -1342,7 +1347,8 @@ What a lemma says less than its signature, or otherwise:
 
 ### `invariant.lus` and `threads.lus`
 
-The types are those of `lang.md` 4.8 and 4.2. Three statements change.
+The types are those of `lang.md` 4.8 and 4.2. Two statements change,
+those of `create` and of `close`.
 
 ```
 // invariant.lus
@@ -1446,6 +1452,14 @@ A tracked move on an `.Atomic` invariant has no instruction of its own, but
 it stands at a step of its thread: before an expression that still has a
 step to take, or with one atomic instruction.
 
+`window_client_safe`, in `window.v`, is the reading on a program. A thread
+makes an invariant of each kind with the `Mask` it took from its
+`RootMask`. It opens its `.Local` invariant, and while that one is open it
+loads a shared counter at `.Relaxed`, with `open`, `load` and `close` on
+the `.Atomic` invariant of the counter in one step, and then stores in its
+own cell, with a store that is not atomic. The proof calls `cell_load` and
+the lemmas of `masks.v`, and nothing of `shared.v`.
+
 **`spawn` and `join`.** The section "Threads" says what the two lemmas
 state. `spawn` never gives the state back, the result is one word, and
 there is no `Host` in the model.
@@ -1472,8 +1486,8 @@ step: tracked function (held: R(old), give: Give, stake: Stake(name, part), seen
 ```
 
 which captures nothing and is run at the view of the new write, by
-`at_step`. What an order moves is read off where `Give` and `Get` stand at
-that view:
+`at_step`. The step of a store has no `held` to take. What an order moves
+is read off where `Give` and `Get` stand at that view:
 
 | | The write has `.Release` | It has not |
 |---|---|---|
@@ -1792,10 +1806,13 @@ What is proved:
   step takes every part. They are pending. After `fence(.Acquire)` the
   thread holds the whole stake and the whole `Seen`, cancels the
   invariant, and frees the block.
-- Without the fence the proof stops at `cancel`: the stake is pending. And
-  it would stop at `unshare` whatever the stake is: the parts of the
-  `Seen` that the other handles left are pending, and the whole `Seen` is
-  what says the thread has seen every access to the count.
+- Without the fence the proof stops at `unshare` and at `free`: the parts
+  of the `Seen` and of the access that the other handles left are
+  pending, and the whole `Seen` is what says the thread has seen every
+  access to the count. It does not stop at `cancel`: a `Stake` is
+  objective, so the parts of the stake are the thread's with no fence
+  (`pending_objective`). `cancel` then gives a `Cell` that the thread
+  cannot turn back into a cell that is not atomic.
 - `arc_client_safe`: two threads share a value through two handles, read
   it and drop them. No thread is ever stuck, the block is freed once, and
   the result is the value.
@@ -1818,13 +1835,17 @@ of their parts. `fetch_add` and `fetch_sub` are the loops of `shared.v`.
 - **Every instruction takes a part of the `Seen`.** It is the token that
   says the thread has seen the cell. It is not a fact: the whole of it
   ends the cell.
-- **A `Stake` is objective.** It is ghost state, so `.Relaxed` moves it.
-  What `.Relaxed` does not move is what depends on what a thread has
-  seen: an `Access`, an `Alloc`, a `Frozen`, an `In`, a `Seen`, a `Turn`.
+- **A `Stake` is objective**, and so is an `Alloc`. They are ghost state
+  and the token of a block, so `.Relaxed` moves them. What `.Relaxed`
+  does not move is what depends on what a thread has seen: an `Access`,
+  a `Frozen`, an `In`, a `Seen`, a `Turn`.
 - **`unlock` asks the guard.** With one state, the store of `unlock` is by
   the thread that locked.
 - **`cancel` gives the content, and the content is stamped.** The thread
   takes it out with the whole `Seen`, which has seen the last write.
+- **The fence of `Arc` is owed by `unshare` and `free`, not by `cancel`.**
+  With no `fence(.Acquire)` the last handle still holds the whole stake.
+  What it lacks is the whole `Seen` and the whole access.
 - **`create` gives the name to the content.** `Arc` and `join` keep parts
   of the stake of an invariant in its own content.
 - **`compare_exchange` gives a boolean**, and `fetch_add` is a loop.
