@@ -15,10 +15,13 @@ mod constant;
 mod contents;
 mod ending;
 mod fixture;
+#[allow(dead_code)]
+mod forms;
 mod lends;
 mod levels;
 mod marks;
 mod matching;
+mod memory;
 mod positivity;
 #[allow(dead_code)]
 mod tokens;

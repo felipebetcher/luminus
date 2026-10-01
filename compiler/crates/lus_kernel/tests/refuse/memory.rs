@@ -1,0 +1,523 @@
+//! The built-in forms of memory (`lang.md` 0, 2.10, 2.11, 3.7): each rule
+//! of a form, broken once. The program with the rule kept is accepted beside
+//! the other programs that keep them.
+
+use lus_core::store::Evidence;
+use lus_core::term::PiClass;
+use lus_kernel::Why;
+
+use crate::forms::{
+    self, E, Fm, Local, Point, Resource, TwoCells, block, call, cell, cut, end, field, frame,
+    ghost, half, here, lit, mend, of, plain, tuple_ty, v, whole,
+};
+
+// ---- the cell of a local ------------------------------------------------------
+
+#[test]
+fn a_read_with_an_access_already_used_is_refused() {
+    let (fm, id) = forms::local(Local::AccessUsedAgain);
+    fm.refused(id, Why::Marks);
+}
+
+#[test]
+fn a_read_of_a_cell_that_is_empty_is_refused() {
+    // `Full(content)` is proved by `.Full(value)`, which is a proof only of
+    // a content that is `.Init(value)`.
+    let (fm, id) = forms::local(Local::ReadEmpty);
+    fm.refused(id, Why::Mismatch);
+}
+
+#[test]
+fn the_end_of_a_cell_at_a_part_below_1_is_refused() {
+    let (fm, id) = forms::local(Local::EndedBelowWhole);
+    fm.refused(id, Why::Whole);
+}
+
+#[test]
+fn the_end_of_a_cell_that_holds_a_resource_is_refused() {
+    let (fm, id) = forms::resource(Resource::Left);
+    fm.refused(id, Why::Dies);
+}
+
+#[test]
+fn a_frame_mark_used_outside_an_end_is_refused() {
+    let (fm, id) = forms::local(Local::MarkOutsideAnEnd);
+    fm.refused(id, Why::FrameMark);
+}
+
+#[test]
+fn a_frame_mark_used_twice_is_refused() {
+    let (fm, id) = forms::local(Local::MarkUsedTwice);
+    fm.refused(id, Why::Marks);
+}
+
+#[test]
+fn a_frame_mark_dropped_is_refused() {
+    let (fm, id) = forms::local(Local::MarkDropped);
+    fm.refused_for(id, Why::Marks);
+}
+
+#[test]
+fn an_end_with_the_access_of_another_cell_is_refused() {
+    let (fm, id) = forms::two_cells(TwoCells::AccessOfTheOther);
+    fm.refused(id, Why::Mismatch);
+}
+
+#[test]
+fn an_end_with_a_frame_mark_that_no_cell_gave_is_refused() {
+    // end = function (at: Ref(u64), mark: Frame(at), access: Access(at, .Uninit)) -> Unit {
+    //     end(mark, access)
+    // };
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let params = [
+        plain("at", fm.ref_of(u.clone())),
+        plain("mark", frame(v("at"))),
+        plain(
+            "access",
+            fm.access(u.clone(), v("at"), fm.uninit(u), whole()),
+        ),
+    ];
+    let body = end(here(v("mark")), v("access"));
+    let id = fm.acting("end", &params, fm.unit(), body);
+    fm.refused(id, Why::FrameMark);
+}
+
+#[test]
+fn the_binder_of_a_cell_used_whole_is_refused() {
+    // The frame mark would leave with the tuple.
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let cell_ty = fm.cell_ty(u.clone());
+    let bindings = [
+        ("x", cell_ty.clone(), cell(u)),
+        ("y", cell_ty, here(v("x"))),
+    ];
+    let body = block(&bindings, end(of("y", 2), of("y", 1)));
+    let id = fm.acting("whole", &[], fm.unit(), body);
+    fm.refused(id, Why::FrameMark);
+}
+
+#[test]
+fn a_cell_that_no_binding_binds_is_refused() {
+    // The cell is given to a function, with its frame mark.
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let cell_ty = fm.cell_ty(u.clone());
+    let take = fm.declare(
+        "take",
+        &[plain("made", cell_ty)],
+        fm.unit(),
+        PiClass::Computed,
+    );
+    let body = call(E::Global(take), &[here(cell(u))]);
+    let id = fm.acting("give", &[], fm.unit(), body);
+    fm.refused(id, Why::Malformed);
+}
+
+#[test]
+fn a_cell_of_a_type_that_is_not_in_the_program_is_refused() {
+    let mut fm = Fm::new();
+    let part = E::Closed(fm.c.part_ty);
+    let bindings = [("x", fm.cell_ty(part.clone()), here(cell(part)))];
+    let body = block(&bindings, end(of("x", 2), of("x", 1)));
+    let id = fm.acting("erased", &[], fm.unit(), body);
+    fm.refused(id, Why::Cell);
+}
+
+#[test]
+fn a_cell_bound_in_an_erased_function_is_refused() {
+    // same = function (n: u64) -> Eq(n, n) { x = cell(u64); .Refl };
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let bindings = [("x", fm.cell_ty(u.clone()), here(cell(u.clone())))];
+    let body = block(&bindings, fm.refl(u.clone(), v("n")));
+    let result = fm.eq(u.clone(), v("n"), v("n"));
+    let id = fm.lemma("same", &[plain("n", u)], result, body);
+    fm.action(id);
+    fm.refused(id, Why::Action);
+}
+
+#[test]
+fn a_function_that_binds_a_cell_and_is_said_to_be_no_action_is_refused() {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let bindings = [("x", fm.cell_ty(u.clone()), cell(u))];
+    let body = block(&bindings, end(of("x", 2), of("x", 1)));
+    let id = fm.function("quiet", &[], fm.unit(), body);
+    fm.refused_for(id, Why::Actions(id));
+}
+
+// ---- the address of a field ---------------------------------------------------
+
+/// `address = function (at: Ref(u64), p: Ref(Held(at))) -> Ref(u64) { p.<field>.ref };`
+fn address(number: u32) -> (Fm, lus_core::ids::GlobalId) {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let held = call(E::Con(fm.held), &[v("at")]);
+    let params = [
+        plain("at", fm.ref_of(u.clone())),
+        plain("p", fm.ref_of(held)),
+    ];
+    let body = here(field(v("p"), number));
+    let id = fm.function("address", &params, fm.ref_of(u), body);
+    (fm, id)
+}
+
+#[test]
+fn the_address_of_an_erased_field_is_refused() {
+    address(0).0.accepted();
+    let (fm, id) = address(1);
+    fm.refused(id, Why::Cell);
+}
+
+#[test]
+fn the_address_of_a_tracked_field_is_refused() {
+    let (fm, id) = address(2);
+    fm.refused(id, Why::Cell);
+}
+
+#[test]
+fn the_address_of_a_field_that_the_record_has_not_is_refused() {
+    let (fm, id) = address(3);
+    fm.refused(id, Why::Cell);
+}
+
+#[test]
+fn the_address_of_a_field_of_what_is_no_record_is_refused() {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let params = [plain("p", fm.ref_of(u.clone()))];
+    let id = fm.function("inside", &params, fm.ref_of(u), here(field(v("p"), 0)));
+    fm.refused(id, Why::Cell);
+}
+
+#[test]
+fn the_cell_of_a_field_that_mentions_another_is_not_a_cell_of_the_field_alone() {
+    // data = function (p: Ref(Buf), cap: u64) -> Ref(Rows(cap)) { p.data.ref };
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let params = [plain("p", fm.ref_of(E::Con(fm.buf))), plain("cap", u)];
+    let result = fm.ref_of(call(E::Global(fm.rows), &[v("cap")]));
+    let bindings = [("at", result.clone(), here(field(v("p"), 1)))];
+    let id = fm.function("data", &params, result, block(&bindings, v("at")));
+    fm.refused(id, Why::Mismatch);
+}
+
+// ---- the cut and the mend -----------------------------------------------------
+
+#[test]
+fn a_mend_with_its_pieces_in_another_order_is_refused() {
+    let (fm, id) = forms::point(whole(), Point::PiecesSwapped);
+    fm.refused(id, Why::Mend);
+}
+
+#[test]
+fn a_mend_with_the_access_of_one_field_for_another_is_refused() {
+    let (fm, id) = forms::point(whole(), Point::OneFieldTwice);
+    fm.refused(id, Why::Mend);
+}
+
+#[test]
+fn a_mend_with_a_field_at_another_part_than_the_shell_is_refused() {
+    let (fm, id) = forms::point(half(), Point::AnotherPart);
+    fm.refused(id, Why::Mend);
+    let (fm, id) = forms::point(whole(), Point::AnotherPart);
+    fm.refused(id, Why::Mend);
+}
+
+#[test]
+fn a_mend_below_part_1_with_a_field_that_holds_another_content_is_refused() {
+    // The content named is the one of the shell, and a field holds another.
+    let (fm, id) = forms::point(half(), Point::AnotherContent);
+    fm.refused(id, Why::Mend);
+    // The content named is the one the fields hold, and the shell has
+    // another: only the whole access changes what a record holds.
+    let (fm, id) = forms::point(half(), Point::AnotherWhole);
+    fm.refused(id, Why::Whole);
+    let (fm, id) = forms::point(v("q"), Point::AnotherWhole);
+    fm.refused(id, Why::Whole);
+}
+
+#[test]
+fn a_mend_whose_dependent_fields_do_not_agree_is_refused() {
+    let (fm, id) = forms::grow(false);
+    fm.refused(id, Why::Mend);
+}
+
+#[test]
+fn a_mend_whose_content_is_ill_typed_in_an_erased_field_is_refused() {
+    let (fm, id) = forms::tagged(6);
+    fm.refused(id, Why::Mismatch);
+}
+
+/// ```text
+/// stuck = function (p: Ref(Point), held: 0 Content(Point), access: Access(p, held))
+///     -> Access(p, held) {
+///     c = cut(access);
+///     mend(held, c.shell)
+/// };
+/// ```
+#[test]
+fn a_cut_of_a_content_that_is_neither_empty_nor_full_is_refused() {
+    let mut fm = Fm::new();
+    let ty = E::Con(fm.point);
+    let whole_access = fm.access(ty.clone(), v("p"), v("held"), whole());
+    let params = [
+        plain("p", fm.ref_of(ty.clone())),
+        ghost("held", fm.content(ty.clone())),
+        plain("access", whole_access.clone()),
+    ];
+    let pieces = tuple_ty(&[("#shell", fm.shell(ty, v("p"), v("held"), whole()))]);
+    let bindings = [("c", pieces, here(cut(v("access"))))];
+    let body = block(&bindings, mend(v("held"), of("c", 0), &[]));
+    let id = fm.acting("stuck", &params, whole_access, body);
+    fm.refused(id, Why::Cut);
+}
+
+#[test]
+fn a_cut_of_an_access_to_what_is_no_record_is_refused() {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let whole_access = fm.access(u.clone(), v("p"), fm.uninit(u.clone()), whole());
+    let params = [
+        plain("p", fm.ref_of(u.clone())),
+        plain("access", whole_access.clone()),
+    ];
+    let shell = fm.shell(u.clone(), v("p"), fm.uninit(u.clone()), whole());
+    let bindings = [("c", tuple_ty(&[("#shell", shell)]), here(cut(v("access"))))];
+    let body = block(&bindings, mend(fm.uninit(u), of("c", 0), &[]));
+    let id = fm.acting("word", &params, whole_access, body);
+    fm.refused(id, Why::Cut);
+}
+
+#[test]
+fn a_cut_below_part_1_of_a_content_that_holds_a_token_with_no_part_is_refused() {
+    let (fm, id) = forms::keeper(half());
+    fm.refused(id, Why::NoPart);
+    let (fm, id) = forms::keeper(v("q"));
+    fm.refused(id, Why::NoPart);
+}
+
+#[test]
+fn a_tracked_field_that_comes_out_below_part_1_at_its_own_part_is_refused() {
+    let (fm, id) = forms::open(half(), whole());
+    fm.refused(id, Why::Mismatch);
+}
+
+#[test]
+fn a_cut_bound_in_an_erased_binding_is_refused() {
+    // same = function (p: Ref(Point), old: 0 Point, access: 0 Access(p, old)) -> Eq(p, p) {
+    //     c = cut(access); .Refl
+    // };
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let ty = E::Con(fm.point);
+    let old = fm.init(ty.clone(), v("old"));
+    let piece = |fm: &Fm, number| {
+        fm.access(
+            u.clone(),
+            field(v("p"), number),
+            fm.init(u.clone(), of("old", number)),
+            whole(),
+        )
+    };
+    let pieces = tuple_ty(&[
+        ("#shell", fm.shell(ty.clone(), v("p"), old.clone(), whole())),
+        ("#x", piece(&fm, 0)),
+        ("#y", piece(&fm, 1)),
+    ]);
+    let address = fm.ref_of(ty.clone());
+    let params = [
+        plain("p", address.clone()),
+        ghost("old", ty.clone()),
+        ghost("access", fm.access(ty, v("p"), old, whole())),
+    ];
+    let bindings = [("c", pieces, here(cut(v("access"))))];
+    let body = block(&bindings, fm.refl(address.clone(), v("p")));
+    let result = fm.eq(address, v("p"), v("p"));
+    let id = fm.lemma("same", &params, result, body);
+    fm.refused(id, Why::Action);
+}
+
+// ---- parts ---------------------------------------------------------------------
+
+/// `id = function (p: Ref(u64), held: 0 Content(u64), access: Access(p, held, <taken>))
+///     -> Access(p, held, <given>) { access };`
+fn parts(taken: E, given: E) -> (Fm, lus_core::ids::GlobalId) {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let params = [
+        plain("p", fm.ref_of(u.clone())),
+        ghost("held", fm.content(u.clone())),
+        plain("access", fm.access(u.clone(), v("p"), v("held"), taken)),
+    ];
+    let result = fm.access(u, v("p"), v("held"), given);
+    let id = fm.acting("id", &params, result, here(v("access")));
+    (fm, id)
+}
+
+#[test]
+fn a_part_literal_with_a_zero_is_refused() {
+    let (fm, id) = parts(here(E::Part(0, 2)), half());
+    fm.refused(id, Why::Malformed);
+    let (fm, id) = parts(here(E::Part(2, 0)), half());
+    fm.refused(id, Why::Malformed);
+}
+
+#[test]
+fn two_part_literals_are_one_part_only_when_their_fractions_are_equal() {
+    parts(E::Part(2, 4), half()).0.accepted();
+    parts(E::Part(3, 3), whole()).0.accepted();
+    let (fm, id) = parts(E::Part(2, 3), half());
+    fm.refused_for(id, Why::Mismatch);
+}
+
+#[test]
+fn the_sum_the_half_and_the_product_of_two_literals_are_literals() {
+    let fm = Fm::new();
+    let sum = call(E::Global(fm.part_sum), &[E::Part(1, 4), E::Part(1, 4)]);
+    let product = call(E::Global(fm.c.part_of), &[half(), half()]);
+    parts(sum.clone(), half()).0.accepted();
+    parts(product.clone(), E::Part(1, 4)).0.accepted();
+    let (fm, id) = parts(sum, E::Part(1, 4));
+    fm.refused_for(id, Why::Mismatch);
+    let (fm, id) = parts(product, half());
+    fm.refused_for(id, Why::Mismatch);
+}
+
+// ---- `Splits` ------------------------------------------------------------------
+
+/// `claim: Splits(ty) = _;`, decided by looking at `ty`.
+fn claim(ty: impl Fn(&Fm) -> E) -> (Fm, lus_core::ids::GlobalId) {
+    let mut fm = Fm::new();
+    let ty = ty(&fm);
+    let hole = fm.splits(ty.clone(), Some(forms::HERE));
+    let goal = call(E::Global(fm.c.splits), &[ty]);
+    let id = fm.fact("claim", goal, hole);
+    (fm, id)
+}
+
+#[test]
+fn splits_claimed_of_a_type_that_holds_a_token_with_no_part_is_refused() {
+    claim(|fm| E::Con(fm.point)).0.accepted();
+    claim(|fm| E::Con(fm.buf)).0.accepted();
+    let (fm, id) = claim(|fm| E::Con(fm.keeper));
+    fm.refused(id, Why::Evidence);
+    let (fm, id) = claim(|fm| E::Global(fm.heap_token));
+    fm.refused(id, Why::Evidence);
+}
+
+#[test]
+fn splits_of_an_access_is_splits_of_what_its_cell_holds() {
+    // An access to a cell of `Keeper`, whose content holds a `Heap`.
+    let (fm, id) = claim(|fm| {
+        tuple_ty(&[
+            ("#at", fm.ref_of(E::Con(fm.keeper))),
+            ("#held", fm.content(E::Con(fm.keeper))),
+            (
+                "#access",
+                fm.access(E::Con(fm.keeper), v("#at"), v("#held"), whole()),
+            ),
+        ])
+    });
+    fm.refused(id, Why::Evidence);
+    claim(|fm| {
+        tuple_ty(&[
+            ("#at", fm.ref_of(E::Con(fm.point))),
+            ("#held", fm.content(E::Con(fm.point))),
+            (
+                "#access",
+                fm.access(E::Con(fm.point), v("#at"), v("#held"), whole()),
+            ),
+        ])
+    })
+    .0
+    .accepted();
+}
+
+#[test]
+fn splits_of_a_type_variable_is_decided_only_by_its_sort_or_a_fact_in_scope() {
+    // generic = function (T: <sort>) -> Splits(T) { _ };
+    let generic = |sort: lus_core::term::SortClass| {
+        let mut fm = Fm::new();
+        let sort = E::Closed(fm.c.b.sort_of(sort));
+        let goal = call(E::Global(fm.c.splits), &[v("T")]);
+        let locals = [plain("T", sort)];
+        let hole = fm.decided(&locals, goal.clone(), Evidence::Splits, Some(forms::HERE));
+        let body = call(hole, &[v("T")]);
+        let id = fm.lemma("generic", &locals, goal, body);
+        (fm, id)
+    };
+    generic(lus_core::term::SortClass::Many).0.accepted();
+    generic(lus_core::term::SortClass::Zero).0.accepted();
+    let (fm, id) = generic(lus_core::term::SortClass::Any);
+    fm.refused_for(id, Why::Evidence);
+    let (fm, id) = generic(lus_core::term::SortClass::Tracked);
+    fm.refused_for(id, Why::Evidence);
+}
+
+// ---- a string literal ----------------------------------------------------------
+
+#[test]
+fn the_fact_of_one_string_literal_is_no_fact_of_another() {
+    let mut fm = Fm::new();
+    let text = E::Closed(fm.c.str_ty);
+    let frozen = |fm: &Fm, literal: &str, bytes: &str| {
+        let content = fm.init(text.clone(), E::Bytes(bytes.to_string()));
+        call(
+            E::Global(fm.c.frozen),
+            &[text.clone(), E::Str(literal.to_string()), content],
+        )
+    };
+    let goal = frozen(&fm, "hello", "hello");
+    fm.fact("kept", goal, E::Frozen("hello".to_string()));
+    fm.accepted();
+    let goal = frozen(&fm, "hello", "world");
+    let id = fm.fact("bytes", goal, here(E::Frozen("hello".to_string())));
+    fm.refused(id, Why::Mismatch);
+}
+
+#[test]
+fn the_bytes_of_a_string_literal_are_no_address() {
+    let mut fm = Fm::new();
+    let text = E::Closed(fm.c.str_ty);
+    let id = fm.fact(
+        "bytes",
+        fm.ref_of(text),
+        here(E::Bytes("hello".to_string())),
+    );
+    fm.refused(id, Why::Mismatch);
+}
+
+#[test]
+fn a_literal_that_is_no_part_stands_for_no_part() {
+    let (fm, id) = parts(here(lit(1)), whole());
+    fm.refused(id, Why::Mismatch);
+}
+
+// ---- sizes ---------------------------------------------------------------------
+
+#[test]
+fn an_address_has_a_size_whatever_it_points_to() {
+    // word: NoSize(Ref(Heap)) = _;
+    let mut fm = Fm::new();
+    let no_size = fm.no_size();
+    let goal = call(E::Global(no_size), &[fm.ref_of(E::Global(fm.heap_token))]);
+    let hole = fm.decided(&[], goal.clone(), Evidence::NoSize, Some(forms::HERE));
+    let id = fm.fact("word", goal, hole);
+    fm.refused(id, Why::Evidence);
+}
+
+// ---- a tracked function --------------------------------------------------------
+
+#[test]
+fn a_cell_bound_in_a_tracked_function_is_refused() {
+    // A tracked function emits no code, and has no frame.
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let bindings = [("x", fm.cell_ty(u.clone()), here(cell(u)))];
+    let body = block(&bindings, end(of("x", 2), of("x", 1)));
+    let id = fm.tracked("framed", &[], fm.unit(), body);
+    fm.refused(id, Why::Action);
+}
