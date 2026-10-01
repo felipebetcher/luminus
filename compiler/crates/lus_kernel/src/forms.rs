@@ -19,14 +19,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::ids::{Class, GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, CELL_FRAME, Form, Range, SortClass, Term, Written};
+use lus_core::term::{Binder, CELL_FRAME, Form, Place, Range, SortClass, Term, Written};
 use num_bigint::BigUint;
 
 use crate::class::{self, Class4};
 use crate::conv::conv;
 use crate::eval::{self, binder_type, binders, enter, eval, fresh, leave, whnf};
 use crate::typing::{self, Closedness, Context, Local, Position, check, type_of};
-use crate::value::{Elim, Env, Telescope, Value, ValueKind};
+use crate::value::{Elim, Env, FIRST_PLACEHOLDER, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, ending, size};
 
 // ---- the names the forms are read against ------------------------------------
@@ -813,7 +813,12 @@ pub(crate) fn type_of_form(
         Form::End(frame, access) => end_type(kernel, cx, frame, access, at),
         Form::Field(record, field, _) => field_type(kernel, cx, record, field, None, at),
         Form::Mend(content, parts) => mend_type(kernel, cx, content, parts, at),
+        // The literal is its bytes in an erased position only: in code it
+        // is the address of them (`lang.md` 2.11).
         Form::Bytes(_) => {
+            if cx.position() != Position::Erased {
+                return Err(kernel.refuse(at, Why::ErasedUse));
+            }
             let text = named(kernel, builtins.str_type, at)?;
             Ok(Value::new(ValueKind::Global(text, Vec::new())))
         }
@@ -974,6 +979,9 @@ fn end_type(
 
 /// True when `term` is the frame mark of a cell bound in scope: the field
 /// [`CELL_FRAME`] of a variable that a binding of the cell of a local binds.
+/// Such a variable stands for a value the form made, and typing knows the
+/// binding by its value. A walk that reads the term again, in a context
+/// that keeps the value and not the binding, is answered by the value.
 fn is_frame_mark(kernel: &Kernel, cx: &Context, term: TermId) -> bool {
     let store = kernel.store;
     let Some(Term::Proj(base, CELL_FRAME, _)) = store.term(term) else {
@@ -985,9 +993,14 @@ fn is_frame_mark(kernel: &Kernel, cx: &Context, term: TermId) -> bool {
     let Some(lvl) = Lvl::of_index(cx.depth(), ix) else {
         return false;
     };
+    let made = cx
+        .at_level(lvl)
+        .and_then(|local| local.definition.as_ref())
+        .and_then(level_of)
+        .is_some_and(|made| made.0 >= FIRST_PLACEHOLDER);
     match cx.closedness(lvl) {
-        Closedness::As(value, _) => matches!(form_of(kernel, value), Some(Form::Cell(_))),
-        _ => false,
+        Closedness::As(value, _) => made && matches!(form_of(kernel, value), Some(Form::Cell(_))),
+        _ => made,
     }
 }
 
@@ -1009,6 +1022,13 @@ pub(crate) fn frame_mark_ends(kernel: &Kernel, body: TermId) -> Result<(), Refus
             return Err(kernel.refuse_at(term, Why::Malformed));
         };
         let is_binder = |part: TermId| store.term(part) == Some(Term::Var(Ix(binder)));
+        // A place that starts from the binder names it as a variable does.
+        if places_of(kernel, node)
+            .into_iter()
+            .any(|(place, under)| place_names(kernel, place, binder.saturating_add(under)))
+        {
+            return Err(kernel.refuse_at(term, Why::FrameMark));
+        }
         match node {
             Term::Var(ix) if ix.0 == binder => {
                 return Err(kernel.refuse_at(term, Why::FrameMark));
@@ -1050,6 +1070,67 @@ pub(crate) fn frame_mark_ends(kernel: &Kernel, body: TermId) -> Result<(), Refus
         }
     }
     Ok(())
+}
+
+/// The places a term holds itself, each with the number of binders of the
+/// term it stands under: the place of a memory term, and the place a
+/// binding or a binder is the twin of.
+fn places_of(kernel: &Kernel, node: Term) -> Vec<(Place, u32)> {
+    let store = kernel.store;
+    let stored = |id| {
+        store
+            .place(id)
+            .map(|place| (place, 0))
+            .into_iter()
+            .collect()
+    };
+    let twins = |id| -> Vec<(Place, u32)> {
+        let list = store.telescope(id).unwrap_or(&[]);
+        (0u32..)
+            .zip(list)
+            .filter_map(|(under, binder)| binder.twin_of.map(|place| (place, under)))
+            .collect()
+    };
+    match node {
+        Term::Ref(_, place)
+        | Term::Mut(_, place)
+        | Term::Lend(_, place)
+        | Term::Read(place)
+        | Term::Val(place)
+        | Term::Place(place)
+        | Term::Write(place, _) => stored(place),
+        Term::Let(id) => store
+            .let_data(id)
+            .and_then(|data| data.twin_of)
+            .map(|place| (place, 0))
+            .into_iter()
+            .collect(),
+        Term::Pi(id, ..) | Term::Lam(id, _) | Term::TupleTy(id, _) => twins(id),
+        Term::Fix(id) => store
+            .fix_data(id)
+            .map(|data| twins(data.telescope))
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// True when a place starts from the variable of index `binder`. The terms
+/// a place holds, an index or a computed place, are parts of its term and
+/// are walked with them.
+fn place_names(kernel: &Kernel, place: Place, binder: u32) -> bool {
+    let mut current = place;
+    loop {
+        current = match current {
+            Place::Cell(ix) | Place::Abstract(ix) => return ix.0 == binder,
+            Place::Val(inner) | Place::Proj(inner, ..) | Place::Index(inner, _) => {
+                match kernel.store.place(inner) {
+                    Some(inner) => inner,
+                    None => return true,
+                }
+            }
+            Place::Term(_) | Place::Static => return false,
+        };
+    }
 }
 
 /// The address of a field (`lang.md` 2.10): from the `Ref` of a record to
@@ -1143,7 +1224,9 @@ fn check_cut(
     for (number, (binder, piece)) in fields.iter().zip(&cut.pieces).enumerate() {
         let earlier = vars.get(..=number).unwrap_or(&[]);
         let given = binder_type(kernel, &telescope, binder, earlier)?;
-        if !fits(kernel, under, &cut, piece, &given, at)? {
+        let mut named = BTreeSet::new();
+        occurring(kernel, &given, (cx.depth(), under), under, &mut named)?;
+        if !named.is_empty() || !fits(kernel, under, &cut, piece, &given, at)? {
             return Err(kernel.refuse(at, Why::Mismatch));
         }
     }
@@ -1225,8 +1308,7 @@ pub(crate) fn splits(
     judge(kernel, cx, ty, known, &mut assumed)
 }
 
-/// A type former being looked at, with the parameters that make `Self`: the
-/// ones that are types or families of types.
+/// A type former being looked at, with the parameters that make `Self`.
 struct Assumed {
     type_con: TypeConId,
     params: Vec<Option<Value>>,
@@ -1361,13 +1443,10 @@ fn type_con(
         return Ok(None);
     }
     let params = args.get(..param_binders.len()).unwrap_or(&[]).to_vec();
-    let mut key = Vec::with_capacity(params.len());
-    for (at, binder) in param_binders.iter().enumerate() {
-        let before = params.get(..at).unwrap_or(&[]);
-        let ty = eval(kernel, &Env::new().extend(before), binder.ty)?;
-        let keeps = size::of_types(kernel, depth, &ty)?;
-        key.push(keeps.then(|| params.get(at).cloned()).flatten());
-    }
+    // A value parameter may choose the type of a field, and with it the
+    // tokens a content holds, so `Self` is the former at these very
+    // parameters, every one of them.
+    let key: Vec<Option<Value>> = params.iter().cloned().map(Some).collect();
     for entry in assumed.iter() {
         if entry.type_con == id && size::same_key(kernel, depth, &entry.params, &key)? {
             return Ok(Some(true));

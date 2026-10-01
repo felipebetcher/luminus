@@ -521,3 +521,49 @@ fn a_cell_bound_in_a_tracked_function_is_refused() {
     let id = fm.tracked("framed", &[], fm.unit(), body);
     fm.refused(id, Why::Action);
 }
+
+// ---- names by place, value parameters, bytes in code ----------------------------
+
+#[test]
+fn the_binder_of_a_cell_read_as_a_place_is_refused() {
+    // leak = function () -> <what a cell gives> { x = cell(u64); <x, read whole> };
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let cell_ty = fm.cell_ty(u.clone());
+    let bindings = [("x", cell_ty.clone(), cell(u))];
+    let body = block(&bindings, here(E::ReadCell("x".to_string())));
+    let id = fm.acting("leak", &[], cell_ty, body);
+    fm.refused(id, Why::FrameMark);
+}
+
+#[test]
+fn splits_reads_a_type_again_where_a_value_parameter_differs() {
+    // Foo = type (p: (T: Type)) { Foo(x: p.T, next: Foo((Heap))) };
+    // claim: Splits(Foo((u64))) = _;
+    let mut fm = Fm::new();
+    let sort = E::Closed(fm.c.b.sort());
+    let pack = tuple_ty(&[("#T", sort)]);
+    let own = lus_core::ids::TypeConId::new(fm.c.b.signature.type_con_count());
+    let of_type = |ty: E| call(E::Con(own), &[forms::tuple(pack.clone(), &[ty])]);
+    let (foo, _) = fm.record(
+        "Foo",
+        &[ghost("p", pack.clone())],
+        &[
+            plain("x", of("p", 0)),
+            plain("next", of_type(E::Global(fm.heap_token))),
+        ],
+    );
+    assert_eq!(foo, own);
+    let goal = call(E::Global(fm.c.splits), &[of_type(fm.u64())]);
+    let hole = fm.splits(of_type(fm.u64()), Some(forms::HERE));
+    let id = fm.fact("claim", goal, hole);
+    fm.refused(id, Why::Evidence);
+}
+
+#[test]
+fn the_bytes_of_a_string_literal_in_code_are_refused() {
+    let mut fm = Fm::new();
+    let text = E::Closed(fm.c.str_ty);
+    let id = fm.function("bytes", &[], text, here(E::Bytes("hello".to_string())));
+    fm.refused(id, Why::ErasedUse);
+}
