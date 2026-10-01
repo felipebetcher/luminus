@@ -187,36 +187,4 @@ Section instructions.
       #l +ₗ #(from * ty_size T)%nat @ tid; E
     {{{ RET #(at_offset T l from); True }}}.
   Proof. apply offset_spec. Qed.
-
-  (** The equations of the two. *)
-  Lemma at_cell_0 T l : at_cell T l 0 = l.
-  Proof. by rewrite /at_cell /= shift_lblock_0. Qed.
-
-  Lemma at_offset_0 T l : at_offset T l 0 = l.
-  Proof. by rewrite /at_offset /= shift_lblock_0. Qed.
-
-  Lemma at_cell_at_offset T l from i :
-    at_cell T (at_offset T l from) i = at_cell T l (from + i).
-  Proof.
-    rewrite /at_cell /at_offset shift_lblock_assoc. f_equal. lia.
-  Qed.
-
-  Lemma at_offset_at_offset T l from from' :
-    at_offset T (at_offset T l from) from' = at_offset T l (from + from').
-  Proof. apply at_cell_at_offset. Qed.
-
-  (** The first cell of a range is the cell of the array at its start. *)
-  Lemma at_offset_cell T l from : at_offset T l from = at_cell T l from.
-  Proof. done. Qed.
-
-  (** An address stays in its allocation. *)
-  Lemma at_cell_block T l i : (at_cell T l i).1 = l.1.
-  Proof. done. Qed.
-
-  (** Two cells of an array of cells are one address only at one index. *)
-  Lemma at_cell_inj T l i j :
-    (0 < ty_size T)%nat → at_cell T l i = at_cell T l j → i = j.
-  Proof.
-    rewrite /at_cell. intros ? Heq%(inj (l >>)). nia.
-  Qed.
 End instructions.

@@ -19,6 +19,40 @@ Section access.
   Lemma fact_keeps (P : vProp) (φ : Prop) : (P ⊢ ⌜φ⌝) → P ⊢ P ∗ ⌜φ⌝.
   Proof. iIntros (HP) "H". iDestruct (HP with "H") as %?. by iFrame. Qed.
 
+  (** * Addresses inside an array *)
+
+  (** The equations of [at_cell] and [at_offset]. *)
+  Lemma at_cell_0 T l : at_cell T l 0 = l.
+  Proof. by rewrite /at_cell /= shift_lblock_0. Qed.
+
+  Lemma at_offset_0 T l : at_offset T l 0 = l.
+  Proof. by rewrite /at_offset /= shift_lblock_0. Qed.
+
+  Lemma at_cell_at_offset T l from i :
+    at_cell T (at_offset T l from) i = at_cell T l (from + i).
+  Proof.
+    rewrite /at_cell /at_offset shift_lblock_assoc. f_equal. lia.
+  Qed.
+
+  Lemma at_offset_at_offset T l from from' :
+    at_offset T (at_offset T l from) from' = at_offset T l (from + from').
+  Proof. apply at_cell_at_offset. Qed.
+
+  (** The first cell of a range is the cell of the array at its start. *)
+  Lemma at_offset_cell T l from : at_offset T l from = at_cell T l from.
+  Proof. done. Qed.
+
+  (** An address stays in its allocation. *)
+  Lemma at_cell_block T l i : (at_cell T l i).1 = l.1.
+  Proof. done. Qed.
+
+  (** Two cells of an array of cells are one address only at one index. *)
+  Lemma at_cell_inj T l i j :
+    (0 < ty_size T)%nat → at_cell T l i = at_cell T l j → i = j.
+  Proof.
+    rewrite /at_cell. intros ? Heq%(inj (l >>)). nia.
+  Qed.
+
   (** * Empty cells *)
 
   Lemma uninit_split l q (n1 n2 : nat) :
@@ -46,10 +80,11 @@ Section access.
   (** * [forget] *)
 
   (** The value goes and the cell stays. The words are still in the cell:
-      an empty cell is one whose words nobody knows. *)
-  Lemma forget T l v q : access T l (Init v) q ⊢ access T l Uninit q.
+      an empty cell is one whose words nobody knows. The model has it at
+      every part; the library asks the whole. *)
+  Lemma forget T l (c : content T) q : access T l c q ⊢ access T l Uninit q.
   Proof.
-    iIntros "(%ws & Hl & Hv)". iDestruct (ty_rep_size with "Hv") as %?.
+    iIntros "(%ws & Hl & Hc)". iDestruct (content_rep_size with "Hc") as %?.
     iExists ws. by iFrame.
   Qed.
 
@@ -151,20 +186,20 @@ Section access.
     access (array T n) l Uninit q.
   Proof. by rewrite spread_gather. Qed.
 
-  (** [single] and [whole]: an array of one cell is that cell. *)
-  Lemma single_whole T l (c : content T) q :
+  (** [as_cell] and [as_array]: an array of one cell is that cell. *)
+  Lemma as_cell_array T l (c : content T) q :
     access (array T 1) l (Init [c]) q ⊣⊢ access T (at_cell T l 0) c q.
   Proof.
     by rewrite array_cons array_nil right_id /at_cell /= shift_lblock_0.
   Qed.
 
-  Lemma single T l (c : content T) q :
+  Lemma as_cell T l (c : content T) q :
     access (array T 1) l (Init [c]) q ⊢ access T (at_cell T l 0) c q.
-  Proof. by rewrite single_whole. Qed.
+  Proof. by rewrite as_cell_array. Qed.
 
-  Lemma whole T l (c : content T) q :
+  Lemma as_array T l (c : content T) q :
     access T (at_cell T l 0) c q ⊢ access (array T 1) l (Init [c]) q.
-  Proof. by rewrite single_whole. Qed.
+  Proof. by rewrite as_cell_array. Qed.
 
   (** [cut] and [mend]: an array is two ranges side by side. *)
   Lemma array_app T l (cs1 cs2 : list (content T)) q :
@@ -182,30 +217,34 @@ Section access.
     access (array T n) l (Init cs) q ⊢ access (array T m) l (Init cs') q.
   Proof. by intros -> ->. Qed.
 
-  Lemma cut T n l (cs : list (content T)) q i :
-    (i ≤ n)%nat →
+  Lemma cut T n l (cs : list (content T)) q k :
+    (k ≤ n)%nat →
     access (array T n) l (Init cs) q ⊢
-    access (array T i) l (Init (take i cs)) q ∗
-    access (array T (n - i)) (at_offset T l i) (Init (drop i cs)) q.
+    access (array T k) (at_offset T l 0) (Init (take k cs)) q ∗
+    access (array T (n - k)) (at_offset T l k) (Init (drop k cs)) q.
   Proof.
     iIntros (?) "H". iDestruct (array_len with "H") as %Hn.
-    iDestruct (array_eq _ _ (length (take i cs) + length (drop i cs)) _ _
-      (take i cs ++ drop i cs) with "H") as "H".
+    iDestruct (array_eq _ _ (length (take k cs) + length (drop k cs)) _ _
+      (take k cs ++ drop k cs) with "H") as "H".
     { rewrite length_take length_drop. lia. }
     { by rewrite take_drop. }
-    assert (length (take i cs) = i) as Hi by (rewrite length_take; lia).
-    rewrite array_app Hi. iDestruct "H" as "[H1 H2]". iSplitL "H1".
+    assert (length (take k cs) = k) as Hk by (rewrite length_take; lia).
+    rewrite array_app Hk /at_offset /= shift_lblock_0.
+    iDestruct "H" as "[H1 H2]". iSplitL "H1".
     - by iApply (array_eq with "H1").
     - iApply (array_eq with "H2"); [rewrite length_drop; lia|done].
   Qed.
 
-  Lemma mend T m n l (cs1 cs2 : list (content T)) q :
-    access (array T m) l (Init cs1) q ∗
-    access (array T n) (at_offset T l m) (Init cs2) q ⊢
-    access (array T (m + n)) l (Init (cs1 ++ cs2)) q.
+  Lemma mend T n l (front back : list (content T)) q k :
+    (k ≤ n)%nat →
+    access (array T k) (at_offset T l 0) (Init front) q ∗
+    access (array T (n - k)) (at_offset T l k) (Init back) q ⊢
+    access (array T n) l (Init (front ++ back)) q.
   Proof.
-    iIntros "[H1 H2]". iDestruct (array_len with "H1") as %<-.
-    iDestruct (array_len with "H2") as %<-. rewrite array_app. iFrame.
+    iIntros (?) "[H1 H2]". iDestruct (array_len with "H1") as %Hk.
+    iDestruct (array_len with "H2") as %Hn.
+    iApply (array_eq _ (length front + length back)); [lia|done|].
+    rewrite array_app Hk Hn /at_offset /= shift_lblock_0. iFrame.
   Qed.
 
   (** One element of an array, taken as a cell and put back with any
@@ -236,7 +275,7 @@ Section access.
     iIntros "H". destruct (cs !! i) as [c|] eqn:Hi; last first.
     { by rewrite list_insert_ge; [|by apply lookup_ge_None]. }
     iDestruct (array_acc with "H") as "[Hi Hclose]"; [done|].
-    iApply "Hclose". destruct c; [done|by iApply forget].
+    iApply "Hclose". by iApply forget.
   Qed.
 
   (** * The facts *)
@@ -252,15 +291,21 @@ Section access.
     iApply (cell_bounded with "Hl").
   Qed.
 
-  (** Two ranges of cells are apart when no cell is in both. *)
-  Definition apart_ranges l1 (n1 : nat) l2 (n2 : nat) : Prop :=
+  (** No part bounds an access to no cell: an empty array is there at
+      every part. So [bounded] is false of it. *)
+  Lemma unbounded_empty T l q : ⊢ access (array T 0) l (Init []) q.
+  Proof. by iApply array_nil. Qed.
+
+  (** Two runs of cells are apart when no cell is in both. *)
+  Definition apart_cells l1 (n1 : nat) l2 (n2 : nat) : Prop :=
     ∀ i j : nat, (i < n1)%nat → (j < n2)%nat → l1 >> i ≠ l2 >> j.
 
-  (** [apart]: two accesses whose parts sum above 1 are on ranges apart. *)
-  Lemma apart T1 T2 l1 l2 (c1 : content T1) (c2 : content T2) q1 q2 :
+  (** Two accesses whose parts sum above 1 share no cell, whatever their
+      types. *)
+  Lemma apart_any T1 T2 l1 l2 (c1 : content T1) (c2 : content T2) q1 q2 :
     (1 < q1 + q2)%Qp →
     access T1 l1 c1 q1 -∗ access T2 l2 c2 q2 -∗
-    ⌜apart_ranges l1 (ty_size T1) l2 (ty_size T2)⌝.
+    ⌜apart_cells l1 (ty_size T1) l2 (ty_size T2)⌝.
   Proof.
     iIntros (Hq) "(%ws1 & H1 & Hc1) (%ws2 & H2 & Hc2)".
     iDestruct (content_rep_size with "Hc1") as %Hn1.
@@ -273,13 +318,42 @@ Section access.
     by apply Qp.lt_nge in Hq.
   Qed.
 
-  (** So two such accesses to cells are at two addresses. *)
-  Lemma apart_ne T1 T2 l1 l2 (c1 : content T1) (c2 : content T2) q1 q2 :
-    (1 < q1 + q2)%Qp → (0 < ty_size T1)%nat → (0 < ty_size T2)%nat →
-    access T1 l1 c1 q1 -∗ access T2 l2 c2 q2 -∗ ⌜l1 ≠ l2⌝.
+  (** [apart]: two accesses to cells of one type whose parts sum above 1
+      are at two addresses. *)
+  Lemma apart T l1 l2 (c1 c2 : content T) q1 q2 :
+    (1 < q1 + q2)%Qp → (0 < ty_size T)%nat →
+    access T l1 c1 q1 -∗ access T l2 c2 q2 -∗ ⌜l1 ≠ l2⌝.
   Proof.
-    iIntros (???) "H1 H2". iDestruct (apart with "H1 H2") as %Ha; [done|].
+    iIntros (??) "H1 H2". iDestruct (apart_any with "H1 H2") as %Ha; [done|].
     iPureIntro. intros ->. by apply (Ha O O).
+  Qed.
+
+  (** Two ranges of one array, of [m1] elements from [o1] and of [m2]
+      elements from [o2], do not meet: one is empty, or one ends where the
+      other starts or before. *)
+  Definition apart_ranges (o1 m1 o2 m2 : nat) : Prop :=
+    m1 = O ∨ m2 = O ∨ (o1 + m1 ≤ o2)%nat ∨ (o2 + m2 ≤ o1)%nat.
+
+  (** Two accesses to two ranges of one array whose parts sum above 1 are
+      on ranges that do not meet. *)
+  Lemma apart_in_array T l o1 m1 o2 m2
+      (c1 : content (array T m1)) (c2 : content (array T m2)) q1 q2 :
+    (1 < q1 + q2)%Qp → (0 < ty_size T)%nat →
+    access (array T m1) (at_offset T l o1) c1 q1 -∗
+    access (array T m2) (at_offset T l o2) c2 q2 -∗
+    ⌜apart_ranges o1 m1 o2 m2⌝.
+  Proof.
+    iIntros (??) "H1 H2". iDestruct (apart_any with "H1 H2") as %Ha; [done|].
+    iPureIntro. rewrite /apart_ranges.
+    destruct (decide (m1 = O)) as [|?]; [by auto|].
+    destruct (decide (m2 = O)) as [|?]; [by auto|].
+    destruct (decide (o1 + m1 ≤ o2)%nat) as [|?]; [by auto|].
+    destruct (decide (o2 + m2 ≤ o1)%nat) as [|?]; [by auto|].
+    exfalso. simpl in Ha. rewrite /at_offset in Ha.
+    (* The element [e] is in both ranges. *)
+    set (e := (o1 `max` o2)%nat).
+    apply (Ha ((e - o1) * ty_size T) ((e - o2) * ty_size T))%nat; [nia..|].
+    rewrite !shift_lblock_assoc. f_equal. nia.
   Qed.
 
   (** [agree]: two parts of one address hold the same content. It is said
@@ -308,9 +382,9 @@ Section access.
     iApply (agree with "H1 H2").
   Qed.
 
-  (** [placed]: the address of an access is not the zero, and each of its
-      cells is inside an allocation. *)
-  Lemma placed T l (c : content T) q :
+  (** Each cell of an access is inside an allocation, and the address of
+      an access is not the zero. *)
+  Lemma access_in_block T l (c : content T) q :
     access T l c q ⊢
     ⌜#l ≠ #0⌝ ∗ [∗ list] k ∈ seq 0 (ty_size T), in_block (l >> k).
   Proof.

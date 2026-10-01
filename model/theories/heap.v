@@ -136,16 +136,18 @@ Section heap.
     rewrite spread. iDestruct (cut _ _ _ _ _ m with "Hto") as "[Hto Hrest]";
       [lia|].
     iDestruct (cut _ _ _ _ _ m with "Hl") as "[Hl Hlrest]"; [lia|].
+    rewrite !at_offset_0.
     rewrite take_replicate drop_replicate Nat.min_l; [|lia].
     wp_apply (move_array with "[$Hl $Hto]"); [done|]. iIntros "[Hl Hto]".
     wp_seq.
-    iDestruct (mend with "[$Hl $Hlrest]") as "Hl".
-    wp_apply (free_any (array T n) with "[Hl $Hb]"); [done| |].
-    { iApply (array_eq with "Hl"); [lia|done]. }
+    iDestruct (mend _ n _ _ _ _ m with "[Hl $Hlrest]") as "Hl"; [lia| |].
+    { by rewrite at_offset_0. }
+    wp_apply (free_any (array T n) with "[$Hl $Hb]"); [done..|].
     iIntros "_". wp_seq. iApply "Post". iSplit; [done|]. iRight.
     iExists to. iSplit; [done|]. iFrame "Hbto".
-    iDestruct (mend with "[$Hto $Hrest]") as "Hto".
-    iApply (array_eq with "Hto"); [lia|]. f_equal.
+    iDestruct (mend _ count _ _ _ _ m with "[Hto $Hrest]") as "Hto"; [lia| |].
+    { by rewrite at_offset_0. }
+    iApply (array_eq with "Hto"); [done|]. f_equal.
     - subst m. destruct (Nat.min_spec n count) as [[? ->]|[? ->]]; [|done].
       rewrite !take_ge //; lia.
     - f_equal. lia.
@@ -164,4 +166,19 @@ Section heap.
   Lemma alloc_split_join T l p q :
     alloc T l (p + q) ⊣⊢ alloc T l p ∗ alloc T l q.
   Proof. apply alloc_fractional. Qed.
+
+  (** A part of the right to free is a piece of the whole and nothing
+      more: no instruction asks it. What it says is that nobody else holds
+      the whole, so the block is not freed while the part is held. *)
+  Lemma alloc_bounded T l q :
+    (0 < ty_size T)%nat → alloc T l q ⊢ ⌜(q ≤ 1)%Qp⌝.
+  Proof. apply block_bounded. Qed.
+
+  Lemma alloc_whole_alone T l q :
+    (0 < ty_size T)%nat → alloc T l 1 -∗ alloc T l q -∗ False.
+  Proof.
+    iIntros (?) "H1 H2". iCombine "H1 H2" as "H".
+    iDestruct (alloc_bounded with "H") as %Hle; [done|].
+    by apply Qp.not_add_le_l in Hle.
+  Qed.
 End heap.

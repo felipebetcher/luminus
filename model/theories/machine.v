@@ -339,6 +339,18 @@ Section cells.
     apply share_full_included in Hi. by apply Qp.lt_strict in Hi.
   Qed.
 
+  (** A share of the right to free a block is at most the whole. *)
+  Lemma block_bounded l n q : (0 < n)%nat → block l n q ⊢ ⌜(q ≤ 1)%Qp⌝.
+  Proof.
+    destruct n as [|n]; [lia|]. intros _. rewrite /block.
+    iIntros "(%γ & _ & Ha & %b & Hs & _)".
+    iCombine "Ha Hs" gives %(_ & Hi & _)%auth_both_dfrac_valid_discrete.
+    iPureIntro. revert Hi. rewrite /share /share_full Some_included.
+    intros [[Hq _]|[Hq _]%pair_included]; simpl in *.
+    - by rewrite Hq.
+    - by apply Qp.lt_le_incl, frac_included.
+  Qed.
+
   (** An allocation of [n] cells. The cells hold poison, and each is marked
       with its block. *)
   Lemma new_spec tid E n :
