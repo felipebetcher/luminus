@@ -62,6 +62,14 @@
 //!            | "elemaddr" [ "inbounds" ] VALUE "," lay "," VALUE
 //!            | "load" [ "volatile" ] VALUE ":" ty
 //!            | "store" [ "volatile" ] VALUE "," VALUE
+//!            | "atomicload" order VALUE               an atomic cell of an `i64`
+//!            | "atomicstore" order VALUE "," VALUE
+//!            | "atomicexchange" order order VALUE "," VALUE "," VALUE ":" NAME
+//!                                                     the order when the value is
+//!                                                     the one expected, then when
+//!                                                     it is not
+//!            | ("atomicadd" | "atomicsub") order VALUE "," VALUE
+//!            | "fence" order
 //!            | "slot" lay                             a stack slot of the function
 //!            | "alloca" lay "," VALUE                 an array on the stack
 //!            | "call" NAME "(" [ VALUE {"," VALUE} ] ")"
@@ -69,6 +77,7 @@
 //!                         ":" "(" [ ty {"," ty} ] ")" "->" "(" [ ty {"," ty} ] ")"
 //!            | "callsymbol" NAME "(" [ carg {"," carg} ] ")"
 //! carg     ::= VALUE | NAME "{" [ VALUE {"," VALUE} ] "}"   a struct layout
+//! order    ::= "relaxed" | "acquire" | "release" | "acqrel" | "seqcst"
 //!
 //! end      ::= "jump" BLOCK "(" [ VALUE {"," VALUE} ] ")"
 //!            | "switch" VALUE "{" [ arm {"," arm} ] "}"
@@ -126,7 +135,7 @@ use std::collections::BTreeMap;
 use super::verify::VARIANT_DEPTH_LIMIT;
 use super::{
     Block, CArg, CType, CtorDef, DataDef, DataId, Datum, End, FuncId, Function, FunctionFacts,
-    Inst, Lay, LayoutId, LeavesError, Op, ParamFacts, Program, StringId, StructDef, Symbol,
+    Inst, Lay, LayoutId, LeavesError, Op, Order, ParamFacts, Program, StringId, StructDef, Symbol,
     SymbolId, Ty, ValueId, VariantDef, VariantId,
 };
 
@@ -781,6 +790,30 @@ enum RawOp {
         value: Tagged,
         volatile: bool,
     },
+    AtomicLoad {
+        from: Tagged,
+        order: Order,
+    },
+    AtomicStore {
+        to: Tagged,
+        value: Tagged,
+        order: Order,
+    },
+    AtomicExchange {
+        at: Tagged,
+        expected: Tagged,
+        desired: Tagged,
+        success: Order,
+        failure: Order,
+        dec: Named,
+    },
+    AtomicArith {
+        sub: bool,
+        at: Tagged,
+        by: Tagged,
+        order: Order,
+    },
+    Fence(Order),
     Slot(RawTyAt),
     Alloca {
         of: RawTyAt,
@@ -1391,6 +1424,44 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
                 volatile,
             })
         }
+        "atomicload" => {
+            let order = read_order(line)?;
+            Ok(RawOp::AtomicLoad {
+                from: line.tagged('v', "a value")?,
+                order,
+            })
+        }
+        "atomicstore" => {
+            let order = read_order(line)?;
+            let to = line.tagged('v', "a value")?;
+            line.punct(",")?;
+            Ok(RawOp::AtomicStore {
+                to,
+                value: line.tagged('v', "a value")?,
+                order,
+            })
+        }
+        "atomicexchange" => {
+            let success = read_order(line)?;
+            let failure = read_order(line)?;
+            let at = line.tagged('v', "a value")?;
+            line.punct(",")?;
+            let expected = line.tagged('v', "a value")?;
+            line.punct(",")?;
+            let desired = line.tagged('v', "a value")?;
+            line.punct(":")?;
+            Ok(RawOp::AtomicExchange {
+                at,
+                expected,
+                desired,
+                success,
+                failure,
+                dec: line.named()?,
+            })
+        }
+        "atomicadd" => read_atomic_arith(line, false),
+        "atomicsub" => read_atomic_arith(line, true),
+        "fence" => Ok(RawOp::Fence(read_order(line)?)),
         "slot" => Ok(RawOp::Slot(read_ty(line)?)),
         "alloca" => {
             let of = read_ty(line)?;
@@ -1426,6 +1497,28 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         }
         other => Err(error(pos, format!("`{other}` is no instruction"))),
     }
+}
+
+/// The memory order of an atomic instruction.
+fn read_order(line: &mut Line) -> Result<Order, TextError> {
+    let pos = line.pos();
+    let word = line
+        .word()
+        .map_err(|_| error(pos, "a memory order was expected here"))?;
+    Order::of_text(&word).ok_or_else(|| error(pos, format!("`{word}` is no memory order")))
+}
+
+/// `atomicadd` and `atomicsub`: an order, the cell and the operand.
+fn read_atomic_arith(line: &mut Line, sub: bool) -> Result<RawOp, TextError> {
+    let order = read_order(line)?;
+    let at = line.tagged('v', "a value")?;
+    line.punct(",")?;
+    Ok(RawOp::AtomicArith {
+        sub,
+        at,
+        by: line.tagged('v', "a value")?,
+        order,
+    })
 }
 
 /// `add`, `sub` and `mul`, plain, `nowrap` or `checked`.
@@ -2326,6 +2419,47 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
             value: body.value(*value, errors)?,
             volatile: *volatile,
         },
+        RawOp::AtomicLoad { from, order } => Op::AtomicLoad {
+            from: body.value(*from, errors)?,
+            order: *order,
+        },
+        RawOp::AtomicStore { to, value, order } => Op::AtomicStore {
+            to: body.value(*to, errors)?,
+            value: body.value(*value, errors)?,
+            order: *order,
+        },
+        RawOp::AtomicExchange {
+            at,
+            expected,
+            desired,
+            success,
+            failure,
+            dec,
+        } => Op::AtomicExchange {
+            at: body.value(*at, errors)?,
+            expected: body.value(*expected, errors)?,
+            desired: body.value(*desired, errors)?,
+            success: *success,
+            failure: *failure,
+            dec: find(&body.names.variants, dec, "variant", errors)?,
+        },
+        RawOp::AtomicArith { sub, at, by, order } => {
+            let at = body.value(*at, errors)?;
+            let by = body.value(*by, errors)?;
+            match sub {
+                true => Op::AtomicSub {
+                    at,
+                    by,
+                    order: *order,
+                },
+                false => Op::AtomicAdd {
+                    at,
+                    by,
+                    order: *order,
+                },
+            }
+        }
+        RawOp::Fence(order) => Op::Fence { order: *order },
         RawOp::Slot(at) => Op::Slot(resolve_lay(at, body.names, errors)?),
         RawOp::Alloca { of, count } => Op::Alloca {
             of: resolve_lay(of, body.names, errors)?,

@@ -73,6 +73,82 @@ pub enum Ty {
     Variant(VariantId),
 }
 
+/// The memory order of an atomic instruction: the orders of C11 (`lang.md`
+/// 4.10).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Order {
+    /// `relaxed`.
+    Relaxed,
+    /// `acquire`.
+    Acquire,
+    /// `release`.
+    Release,
+    /// `acq_rel`.
+    AcquireRelease,
+    /// `seq_cst`.
+    Sequential,
+}
+
+impl Order {
+    /// Every order, in the order `lang.md` 4.10 declares them.
+    pub const ALL: [Order; 5] = [
+        Order::Relaxed,
+        Order::Acquire,
+        Order::Release,
+        Order::AcquireRelease,
+        Order::Sequential,
+    ];
+
+    /// How the text form writes it.
+    pub fn text(self) -> &'static str {
+        match self {
+            Order::Relaxed => "relaxed",
+            Order::Acquire => "acquire",
+            Order::Release => "release",
+            Order::AcquireRelease => "acqrel",
+            Order::Sequential => "seqcst",
+        }
+    }
+
+    /// The order the text form writes so, if it is one.
+    pub fn of_text(text: &str) -> Option<Order> {
+        Order::ALL.into_iter().find(|order| order.text() == text)
+    }
+
+    /// True when a read at this order acquires: `Reads` of `lang.md` 4.10.
+    pub fn acquires(self) -> bool {
+        matches!(
+            self,
+            Order::Acquire | Order::AcquireRelease | Order::Sequential
+        )
+    }
+
+    /// True when a write at this order releases: `Writes` of `lang.md` 4.10.
+    pub fn releases(self) -> bool {
+        matches!(
+            self,
+            Order::Release | Order::AcquireRelease | Order::Sequential
+        )
+    }
+
+    /// True for an order of a load, and of the read of a compare and exchange
+    /// that found another value: one that releases nothing.
+    pub fn of_a_read(self) -> bool {
+        matches!(self, Order::Relaxed | Order::Acquire | Order::Sequential)
+    }
+
+    /// True for an order of a store: one that acquires nothing.
+    pub fn of_a_write(self) -> bool {
+        matches!(self, Order::Relaxed | Order::Release | Order::Sequential)
+    }
+
+    /// True for an order of a fence: every one but `relaxed`, which orders
+    /// nothing.
+    pub fn of_a_fence(self) -> bool {
+        self != Order::Relaxed
+    }
+}
+
 /// A type with two constructors or more. It is a value, made by `Make` and
 /// taken apart by the `Switch` that ends a block.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -425,6 +501,66 @@ pub enum Op {
         value: ValueId,
         /// The write is one the machine does, every time and in order.
         volatile: bool,
+    },
+    /// Reads the `i64` of an atomic cell, in one instruction (`lang.md` 4.10
+    /// and 5).
+    AtomicLoad {
+        /// The address of the cell.
+        from: ValueId,
+        /// `relaxed`, `acquire` or `seqcst`.
+        order: Order,
+    },
+    /// Writes the `i64` of an atomic cell, in one instruction.
+    AtomicStore {
+        /// The address of the cell.
+        to: ValueId,
+        /// What is written, an `i64`.
+        value: ValueId,
+        /// `relaxed`, `release` or `seqcst`.
+        order: Order,
+    },
+    /// One compare and exchange on an atomic cell: `desired` is written
+    /// whenever the cell holds `expected`. It gives the `i64` that was there,
+    /// then whether it was the one expected: constructor 0 when it was.
+    AtomicExchange {
+        /// The address of the cell.
+        at: ValueId,
+        /// The value the cell is expected to hold, an `i64`.
+        expected: ValueId,
+        /// The value written when it does, an `i64`.
+        desired: ValueId,
+        /// The order when the value is the one expected.
+        success: Order,
+        /// The order of the read when it is not: `relaxed`, `acquire` or
+        /// `seqcst`.
+        failure: Order,
+        /// The variant it gives back beside the value.
+        dec: VariantId,
+    },
+    /// Adds to the `i64` of an atomic cell in place, in one instruction, and
+    /// gives the value that was there. The sum wraps.
+    AtomicAdd {
+        /// The address of the cell.
+        at: ValueId,
+        /// What is added, an `i64`.
+        by: ValueId,
+        /// Any order.
+        order: Order,
+    },
+    /// Subtracts from the `i64` of an atomic cell in place, in one
+    /// instruction, and gives the value that was there. The difference wraps.
+    AtomicSub {
+        /// The address of the cell.
+        at: ValueId,
+        /// What is subtracted, an `i64`.
+        by: ValueId,
+        /// Any order.
+        order: Order,
+    },
+    /// A fence: `acquire`, `release`, `acqrel` or `seqcst`.
+    Fence {
+        /// The order.
+        order: Order,
     },
     /// The address of a stack slot of the function, for a local with an
     /// address. The slot lives until the function returns, and one op always
@@ -901,6 +1037,9 @@ impl Program {
             }
             Op::Load { ty, .. } => one(*ty),
             Op::Store { .. } => Some(Vec::new()),
+            Op::AtomicLoad { .. } | Op::AtomicAdd { .. } | Op::AtomicSub { .. } => one(Ty::I64),
+            Op::AtomicStore { .. } | Op::Fence { .. } => Some(Vec::new()),
+            Op::AtomicExchange { dec, .. } => Some(vec![Ty::I64, Ty::Variant(*dec)]),
             Op::Call { func, .. } => self.function(*func).map(|func| func.results.clone()),
             Op::CallCode { results, .. } => Some(results.clone()),
             Op::CallSymbol { symbol, .. } => match self.symbol(*symbol)?.result {

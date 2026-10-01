@@ -27,6 +27,7 @@ use crate::abi::{
     struct_parameters, struct_result, words_stay_whole, words_type,
 };
 use crate::layout::{Layouts, Target};
+use crate::llvm::atomic::{branch_on_read, order_text};
 use crate::llvm::facts::{
     function_attributes, parameter_attributes, proof_facts_written, result_address,
 };
@@ -43,8 +44,8 @@ use crate::llvm::{EmitError, EmitOptions};
 use crate::rir::build::is_name;
 use crate::rir::verify::{Dominators, successors};
 use crate::rir::{
-    Block, BlockId, CArg, CType, End, FuncId, Function, Inst, Lay, Op, Program, Symbol, SymbolId,
-    Ty, ValueId, VariantId,
+    Block, BlockId, CArg, CType, End, FuncId, Function, Inst, Lay, Op, Order, Program, Symbol,
+    SymbolId, Ty, ValueId, VariantId,
 };
 
 /// What the module gathers while its functions are written: everything that is
@@ -629,6 +630,58 @@ impl<'a> Func<'a> {
                 value,
                 volatile,
             } => self.store(out, number, inst, (*to, *value), *volatile),
+            Op::AtomicLoad { from, order } => {
+                let result = self.one_result(inst)?;
+                self.wants(*from, Ty::Ptr, "atomicload")?;
+                let from = self.operand(*from)?;
+                let _ = writeln!(
+                    out,
+                    "  %v{result} = load atomic i64, ptr {from} {}, align 8",
+                    order_text(*order)
+                );
+                if !order.acquires() {
+                    branch_on_read(out, self.layouts.target(), &format!("%v{result}"));
+                }
+                Ok(())
+            }
+            Op::AtomicStore { to, value, order } => {
+                self.no_result(inst, "atomicstore")?;
+                self.wants(*to, Ty::Ptr, "atomicstore")?;
+                self.wants(*value, Ty::I64, "atomicstore")?;
+                let to = self.operand(*to)?;
+                let value = self.operand(*value)?;
+                let _ = writeln!(
+                    out,
+                    "  store atomic i64 {value}, ptr {to} {}, align 8",
+                    order_text(*order)
+                );
+                Ok(())
+            }
+            Op::AtomicExchange {
+                at,
+                expected,
+                desired,
+                success,
+                failure,
+                dec,
+            } => self.atomic_exchange(
+                out,
+                inst,
+                (*at, *expected, *desired),
+                (*success, *failure),
+                *dec,
+            ),
+            Op::AtomicAdd { at, by, order } => {
+                self.atomic_arith(out, inst, "add", *at, *by, *order)
+            }
+            Op::AtomicSub { at, by, order } => {
+                self.atomic_arith(out, inst, "sub", *at, *by, *order)
+            }
+            Op::Fence { order } => {
+                self.no_result(inst, "fence")?;
+                let _ = writeln!(out, "  fence {}", order_text(*order));
+                Ok(())
+            }
             // The entry block made it.
             Op::Slot(_) => self.one_result(inst).map(|_| ()),
             Op::Alloca { of, count } => {
@@ -731,6 +784,84 @@ impl<'a> Func<'a> {
             (&left, &right),
             (&sum, &tag),
         );
+        Ok(())
+    }
+
+    /// One compare and exchange. LLVM gives the value found and whether it
+    /// exchanged; constructor 0 is the one it exchanged for and its value is
+    /// 0, so the bit is turned around. The strong form is the one written: it
+    /// exchanges whenever the value is the one expected (`lang.md` 5).
+    fn atomic_exchange(
+        &mut self,
+        out: &mut String,
+        inst: &Inst,
+        (at, expected, desired): (ValueId, ValueId, ValueId),
+        (success, failure): (Order, Order),
+        dec: VariantId,
+    ) -> Result<(), EmitError> {
+        let [found, exchanged] = inst.results.as_slice() else {
+            return Err(self.broken(format!(
+                "this atomicexchange defines two values and {} are named",
+                inst.results.len()
+            )));
+        };
+        let def = variant_def(self.program, dec)?;
+        if variant_kind(def) != VariantKind::Bit {
+            return Err(self.broken(format!(
+                "the variant `{}` is not two constructors without a field",
+                def.name
+            )));
+        }
+        self.wants(at, Ty::Ptr, "atomicexchange")?;
+        self.wants(expected, Ty::I64, "atomicexchange")?;
+        self.wants(desired, Ty::I64, "atomicexchange")?;
+        let (at, expected, desired) = (
+            self.operand(at)?,
+            self.operand(expected)?,
+            self.operand(desired)?,
+        );
+        let (found, exchanged) = (found.index(), exchanged.index());
+        let pair = self.names.take();
+        let bit = self.names.take();
+        let _ = writeln!(
+            out,
+            "  {pair} = cmpxchg ptr {at}, i64 {expected}, i64 {desired} {} {}, align 8",
+            order_text(success),
+            order_text(failure)
+        );
+        let _ = writeln!(out, "  %v{found} = extractvalue {{ i64, i1 }} {pair}, 0");
+        let _ = writeln!(out, "  {bit} = extractvalue {{ i64, i1 }} {pair}, 1");
+        let _ = writeln!(out, "  %v{exchanged} = xor i1 {bit}, true");
+        // The value found was read at one order or the other.
+        if !success.acquires() || !failure.acquires() {
+            branch_on_read(out, self.layouts.target(), &format!("%v{found}"));
+        }
+        Ok(())
+    }
+
+    /// An add or a subtract in place, which gives the value that was there.
+    fn atomic_arith(
+        &mut self,
+        out: &mut String,
+        inst: &Inst,
+        kind: &str,
+        at: ValueId,
+        by: ValueId,
+        order: Order,
+    ) -> Result<(), EmitError> {
+        let result = self.one_result(inst)?;
+        self.wants(at, Ty::Ptr, "atomicrmw")?;
+        self.wants(by, Ty::I64, "atomicrmw")?;
+        let at = self.operand(at)?;
+        let by = self.operand(by)?;
+        let _ = writeln!(
+            out,
+            "  %v{result} = atomicrmw {kind} ptr {at}, i64 {by} {}, align 8",
+            order_text(order)
+        );
+        if !order.acquires() {
+            branch_on_read(out, self.layouts.target(), &format!("%v{result}"));
+        }
         Ok(())
     }
 
@@ -1808,6 +1939,17 @@ impl<'a> Func<'a> {
             )));
         }
         Ok(())
+    }
+
+    /// Says that an instruction that defines nothing names no value.
+    fn no_result(&self, inst: &Inst, what: &str) -> Result<(), EmitError> {
+        if inst.results.is_empty() {
+            return Ok(());
+        }
+        Err(self.broken(format!(
+            "this {what} defines {} values and it defines none",
+            inst.results.len()
+        )))
     }
 
     /// The number of the one value an instruction defines.

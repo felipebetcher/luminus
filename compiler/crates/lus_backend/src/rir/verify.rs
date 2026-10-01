@@ -23,6 +23,11 @@
 //! | `elemaddr` | a `ptr` base, any layout, an `i64` index |
 //! | `load` | a `ptr` |
 //! | `store` | a `ptr`, and any value |
+//! | `atomicload` | a `ptr`; an order of a read: `relaxed`, `acquire` or `seqcst` |
+//! | `atomicstore` | a `ptr` and an `i64`; an order of a write: `relaxed`, `release` or `seqcst` |
+//! | `atomicexchange` | a `ptr` and two `i64`; any order when the value is the one expected, an order of a read when it is not; the same variant as `less` |
+//! | `atomicadd`, `atomicsub` | a `ptr` and an `i64`; any order |
+//! | `fence` | any order but `relaxed` |
 //! | `slot` | a layout the program has |
 //! | `alloca` | a layout the program has, an `i64` count |
 //! | `call` | one argument for each parameter of the callee, of its type |
@@ -82,7 +87,7 @@ use std::fmt;
 
 use super::{
     BlockId, CArg, CType, DataId, Datum, End, FuncId, Function, Lay, LayoutId, LeavesError, Op,
-    Program, StringId, SymbolId, Ty, ValueId, VariantDef, VariantId,
+    Order, Program, StringId, SymbolId, Ty, ValueId, VariantDef, VariantId,
 };
 
 /// How deep one variant may nest inside another. The variant itself is level
@@ -230,6 +235,8 @@ pub enum RirErrorKind {
     NotAnOption(VariantId),
     /// A shift by 64 or more, which no machine word has.
     ShiftTooFar(u8),
+    /// An atomic instruction at an order it does not admit (`lang.md` 4.10).
+    OrderNotAdmitted(Order),
     /// A `switch` names one constructor twice.
     CtorTwice {
         /// The variant being taken apart.
@@ -1420,6 +1427,44 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
             body.read(*to, address, site, errors);
             body.read(*value, None, site, errors);
         }
+        Op::AtomicLoad { from, order } => {
+            body.read(*from, address, site, errors);
+            if !order.of_a_read() {
+                report(errors, at, RirErrorKind::OrderNotAdmitted(*order));
+            }
+        }
+        Op::AtomicStore { to, value, order } => {
+            body.read(*to, address, site, errors);
+            body.read(*value, int, site, errors);
+            if !order.of_a_write() {
+                report(errors, at, RirErrorKind::OrderNotAdmitted(*order));
+            }
+        }
+        Op::AtomicExchange {
+            at: cell,
+            expected,
+            desired,
+            failure,
+            dec,
+            ..
+        } => {
+            body.read(*cell, address, site, errors);
+            body.read(*expected, int, site, errors);
+            body.read(*desired, int, site, errors);
+            if !failure.of_a_read() {
+                report(errors, at, RirErrorKind::OrderNotAdmitted(*failure));
+            }
+            check_decision(body, *dec, site, errors);
+        }
+        Op::AtomicAdd { at: cell, by, .. } | Op::AtomicSub { at: cell, by, .. } => {
+            body.read(*cell, address, site, errors);
+            body.read(*by, int, site, errors);
+        }
+        Op::Fence { order } => {
+            if !order.of_a_fence() {
+                report(errors, at, RirErrorKind::OrderNotAdmitted(*order));
+            }
+        }
         Op::Call { func, args } => {
             let Some(callee) = body.program.function(*func) else {
                 report(errors, at, RirErrorKind::UnknownFunction(*func));
@@ -2040,6 +2085,11 @@ fn write_kind(
         RirErrorKind::ShiftTooFar(by) => {
             write!(out, "a shift by {by} leaves nothing of a 64 bit word")
         }
+        RirErrorKind::OrderNotAdmitted(order) => write!(
+            out,
+            "this instruction does not admit the order `{}`",
+            order.text()
+        ),
         RirErrorKind::CtorTwice { variant, ctor } => write!(
             out,
             "this switch names the constructor {} of the variant {} twice",

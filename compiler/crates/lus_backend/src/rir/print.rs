@@ -339,6 +339,58 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
                 value_text(*value)
             );
         }
+        Op::AtomicLoad { from, order } => {
+            let _ = write!(out, "atomicload {} {}", order.text(), value_text(*from));
+        }
+        Op::AtomicStore { to, value, order } => {
+            let _ = write!(
+                out,
+                "atomicstore {} {}, {}",
+                order.text(),
+                value_text(*to),
+                value_text(*value)
+            );
+        }
+        Op::AtomicExchange {
+            at,
+            expected,
+            desired,
+            success,
+            failure,
+            dec,
+        } => {
+            let _ = write!(
+                out,
+                "atomicexchange {} {} {}, {}, {} : {}",
+                success.text(),
+                failure.text(),
+                value_text(*at),
+                value_text(*expected),
+                value_text(*desired),
+                ty_text(program, Ty::Variant(*dec))
+            );
+        }
+        Op::AtomicAdd { at, by, order } => {
+            let _ = write!(
+                out,
+                "atomicadd {} {}, {}",
+                order.text(),
+                value_text(*at),
+                value_text(*by)
+            );
+        }
+        Op::AtomicSub { at, by, order } => {
+            let _ = write!(
+                out,
+                "atomicsub {} {}, {}",
+                order.text(),
+                value_text(*at),
+                value_text(*by)
+            );
+        }
+        Op::Fence { order } => {
+            let _ = write!(out, "fence {}", order.text());
+        }
         Op::Slot(lay) => {
             let _ = write!(out, "slot {}", lay_text(program, lay));
         }

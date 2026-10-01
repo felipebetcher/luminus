@@ -7,6 +7,7 @@
 //! `callsymbol` that hands a struct over or takes one back crosses in the C
 //! ABI of [`crate::abi`].
 
+pub mod atomic;
 pub mod data;
 pub mod facts;
 pub mod func;

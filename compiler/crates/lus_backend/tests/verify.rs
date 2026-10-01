@@ -14,8 +14,8 @@ use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::verify::{CPlace, Count, RirError, RirErrorKind, Want, verify};
 use lus_backend::rir::{
     Block, BlockId, CArg, CType, CtorDef, DataDef, DataId, Datum, End, FuncId, Function,
-    FunctionFacts, Inst, Lay, LayoutId, Op, ParamFacts, Program, StringId, Symbol, SymbolId, Ty,
-    ValueId, VariantDef, VariantId,
+    FunctionFacts, Inst, Lay, LayoutId, Op, Order, ParamFacts, Program, StringId, Symbol, SymbolId,
+    Ty, ValueId, VariantDef, VariantId,
 };
 
 // ---- helpers --------------------------------------------------------------
@@ -1044,6 +1044,101 @@ fn a_shift_stays_inside_a_word() {
         at(Some(0), Some(0), Some(0), RirErrorKind::ShiftTooFar(64))
     );
     clean(&around("    v2 = shr v0, 63\n"));
+}
+
+#[test]
+fn an_atomic_instruction_is_at_an_order_it_admits() {
+    let refused = |inst: &str, order: Order| {
+        assert_eq!(
+            one_around(inst),
+            at(
+                Some(0),
+                Some(0),
+                Some(0),
+                RirErrorKind::OrderNotAdmitted(order)
+            ),
+            "{inst}"
+        );
+    };
+    // A load releases nothing, a store acquires nothing, and so the read of
+    // an exchange that found another value; a fence orders something.
+    refused("    v2 = atomicload release v1\n", Order::Release);
+    refused("    v2 = atomicload acqrel v1\n", Order::AcquireRelease);
+    refused("    atomicstore acquire v1, v0\n", Order::Acquire);
+    refused("    atomicstore acqrel v1, v0\n", Order::AcquireRelease);
+    refused(
+        "    v2, v3 = atomicexchange seqcst release v1, v0, v0 : Dec\n",
+        Order::Release,
+    );
+    refused("    fence relaxed\n", Order::Relaxed);
+    // Every order an instruction admits, each value under a number of its
+    // own.
+    let mut every = String::new();
+    let mut next = 10u32;
+    let mut value = || {
+        next += 1;
+        next
+    };
+    for order in ["relaxed", "acquire", "seqcst"] {
+        every.push_str(&format!("    v{} = atomicload {order} v1\n", value()));
+    }
+    for order in ["relaxed", "release", "seqcst"] {
+        every.push_str(&format!("    atomicstore {order} v1, v0\n"));
+    }
+    for order in Order::ALL {
+        let order = order.text();
+        let (found, ok) = (value(), value());
+        every.push_str(&format!(
+            "    v{found}, v{ok} = atomicexchange {order} relaxed v1, v0, v0 : Dec\n"
+        ));
+        every.push_str(&format!("    v{} = atomicadd {order} v1, v0\n", value()));
+        every.push_str(&format!("    v{} = atomicsub {order} v1, v0\n", value()));
+    }
+    for order in ["acquire", "release", "acqrel", "seqcst"] {
+        every.push_str(&format!("    fence {order}\n"));
+    }
+    clean(&around(&every));
+}
+
+#[test]
+fn an_atomic_instruction_is_on_an_address_and_machine_words() {
+    let wrong = |value: u32, want: Ty, got: Ty| {
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::WrongType {
+                value: ValueId::new(value),
+                want: Want::Is(want),
+                got,
+            },
+        )
+    };
+    assert_eq!(
+        one_around("    v2 = atomicload seqcst v0\n"),
+        wrong(0, Ty::Ptr, Ty::I64)
+    );
+    assert_eq!(
+        one_around("    atomicstore seqcst v1, v1\n"),
+        wrong(1, Ty::I64, Ty::Ptr)
+    );
+    assert_eq!(
+        one_around("    v2 = atomicadd seqcst v1, v1\n"),
+        wrong(1, Ty::I64, Ty::Ptr)
+    );
+    assert_eq!(
+        one_around("    v2, v3 = atomicexchange seqcst seqcst v1, v0, v1 : Dec\n"),
+        wrong(1, Ty::I64, Ty::Ptr)
+    );
+    assert_eq!(
+        one_around("    v2, v3 = atomicexchange seqcst seqcst v1, v0, v0 : OptionI64\n"),
+        at(
+            Some(0),
+            Some(0),
+            Some(0),
+            RirErrorKind::NotADecision(VariantId::new(1))
+        )
+    );
 }
 
 #[test]

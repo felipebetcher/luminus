@@ -55,6 +55,16 @@ impl Target {
         })
     }
 
+    /// True when the machine may do a load after a store that comes later in
+    /// the program. Arm does; x86 keeps every load before the stores that
+    /// follow it (`lang.md` 5).
+    pub fn loads_pass_stores(self) -> bool {
+        match self {
+            Target::Arm64Apple => true,
+            Target::X8664Linux => false,
+        }
+    }
+
     /// One machine word: what the tag of a variant in memory takes.
     pub fn word(self) -> SizeAlign {
         match self {

@@ -78,6 +78,15 @@
 //! and nothing for an erased binder or a lend of a token (`lang.md` 5). C
 //! has one prototype for a name, so two of one symbol are refused.
 //!
+//! **Atomics** (`lang.md` 4.10 and 5). `load`, `store`, `compare_exchange`,
+//! `fetch_add`, `fetch_sub` and `fence` of `atomic.lus` are one instruction
+//! each on the cell of a `u64` at `at`. The order is a key: nothing is
+//! passed, and its value at the call, closed at every instance, is the order
+//! of the instruction. The cell, the part of the `Seen`, the turn and the
+//! mask are tokens, and the views and the facts are erased, so `load` gives
+//! one word and `compare_exchange` the word that was there and the tag of
+//! its `Dec`.
+//!
 //! **Facts.** `add_u64`, `sub_u64` and `succ_u64` carry `no_wrap`: the erased
 //! argument of each is a proof that the result fits (`lang.md` 2.12). The
 //! address of `right` in `split` is in bounds, since `at` is at most the
@@ -98,7 +107,9 @@ use super::erase::Presence;
 use super::leaves::{LeafError, Leaves};
 use super::{LowerError, NoLayout};
 use crate::rir::build::{BuildError, Builder, FunctionBuilder, is_name};
-use crate::rir::{BlockId, CArg, CType, CtorDef, End, Lay, Op, SymbolId, Ty, ValueId, VariantId};
+use crate::rir::{
+    BlockId, CArg, CType, CtorDef, End, Lay, Op, Order, SymbolId, Ty, ValueId, VariantId,
+};
 
 /// One extern of the table: an instruction of `lang.md` 5, or one of the
 /// symbols of the library that the backend declares itself.
@@ -170,11 +181,24 @@ pub enum Row {
     Puts,
     /// `exit(host, status)`: the C symbol `exit`, and the block ends.
     Exit,
+    /// `load(at, order, ..)` of `atomic.lus`: `AtomicLoad`.
+    AtomicLoad,
+    /// `store(at, value, order, ..)` of `atomic.lus`: `AtomicStore`.
+    AtomicStore,
+    /// `compare_exchange(at, expected, desired, success, failure, ..)` of
+    /// `atomic.lus`: `AtomicExchange`.
+    AtomicCompareExchange,
+    /// `fetch_add(at, by, order, ..)` of `atomic.lus`: `AtomicAdd`.
+    AtomicFetchAdd,
+    /// `fetch_sub(at, by, order, ..)` of `atomic.lus`: `AtomicSub`.
+    AtomicFetchSub,
+    /// `fence(order, ..)` of `atomic.lus`: `Fence`.
+    AtomicFence,
 }
 
 impl Row {
     /// Every row, in order.
-    pub const ALL: [Row; 30] = [
+    pub const ALL: [Row; 36] = [
         Row::LtU64,
         Row::EqU64,
         Row::AddU64,
@@ -205,6 +229,12 @@ impl Row {
         Row::Slice,
         Row::Puts,
         Row::Exit,
+        Row::AtomicLoad,
+        Row::AtomicStore,
+        Row::AtomicCompareExchange,
+        Row::AtomicFetchAdd,
+        Row::AtomicFetchSub,
+        Row::AtomicFence,
     ];
 
     /// The qualified name of the extern in the library.
@@ -240,6 +270,12 @@ impl Row {
             Row::Slice => "memory.slice",
             Row::Puts => "effects.puts",
             Row::Exit => "effects.exit",
+            Row::AtomicLoad => "atomic.load",
+            Row::AtomicStore => "atomic.store",
+            Row::AtomicCompareExchange => "atomic.compare_exchange",
+            Row::AtomicFetchAdd => "atomic.fetch_add",
+            Row::AtomicFetchSub => "atomic.fetch_sub",
+            Row::AtomicFence => "atomic.fence",
         }
     }
 
@@ -270,12 +306,18 @@ impl Row {
             Row::Split => 7,
             Row::Join | Row::MoveOutAt | Row::SetAt => 8,
             Row::MoveArray | Row::ReadAt | Row::WriteAt => 9,
+            Row::AtomicFence => 8,
+            Row::AtomicLoad => 14,
+            Row::AtomicStore => 18,
+            Row::AtomicFetchAdd | Row::AtomicFetchSub => 19,
+            Row::AtomicCompareExchange => 20,
         }
     }
 
     /// True for a row of the library the signature holds: the reads, the
-    /// writes and the addresses of cells are of the library where an address
-    /// is a `Ref`, and `split`, `join` and `whole` of the other.
+    /// writes, the addresses of cells and the atomic instructions are of the
+    /// library where an address is a `Ref`, and `split`, `join` and `whole`
+    /// of the other.
     pub fn in_library(self, refs: bool) -> bool {
         match self {
             Row::Read
@@ -287,7 +329,13 @@ impl Row {
             | Row::WriteAt
             | Row::SetAt
             | Row::Index
-            | Row::Slice => refs,
+            | Row::Slice
+            | Row::AtomicLoad
+            | Row::AtomicStore
+            | Row::AtomicCompareExchange
+            | Row::AtomicFetchAdd
+            | Row::AtomicFetchSub
+            | Row::AtomicFence => refs,
             Row::Split | Row::Join | Row::Whole => !refs,
             _ => true,
         }
@@ -624,6 +672,32 @@ impl Externs {
                 status: 1,
                 exit: self.fixed(ask, Fixed::Exit)?,
             },
+            Row::AtomicLoad => Kind::AtomicLoad {
+                at: 0,
+                order: ask.order(1, Order::of_a_read)?,
+            },
+            Row::AtomicStore => Kind::AtomicStore {
+                at: 0,
+                value: 1,
+                order: ask.order(2, Order::of_a_write)?,
+            },
+            Row::AtomicCompareExchange => Kind::AtomicExchange {
+                at: 0,
+                expected: 1,
+                desired: 2,
+                success: ask.order(3, |_| true)?,
+                failure: ask.order(4, Order::of_a_read)?,
+                dec: ask.found_and_decision()?,
+            },
+            Row::AtomicFetchAdd | Row::AtomicFetchSub => Kind::AtomicArith {
+                sub: row == Row::AtomicFetchSub,
+                at: 0,
+                by: 1,
+                order: ask.order(2, |_| true)?,
+            },
+            Row::AtomicFence => Kind::Fence {
+                order: ask.order(0, Order::of_a_fence)?,
+            },
         })
     }
 
@@ -922,6 +996,57 @@ impl Ask<'_, '_> {
         }
     }
 
+    /// The result of `compare_exchange`: the word found, then its `Dec`,
+    /// which is one tag.
+    fn found_and_decision(&mut self) -> Result<VariantId, LowerError> {
+        let result = self.call.result.clone();
+        match self.leaves_of(&result)?.as_slice() {
+            [Ty::I64, Ty::Variant(id)] => Ok(*id),
+            _ => {
+                Err(self
+                    .internal("the result of a compare and exchange is not a word and one variant"))
+            }
+        }
+    }
+
+    /// The order a key of the call names: a constructor of `Order` of
+    /// `atomic.lus`, closed at every instance (`lang.md` 2.15 and 4.10). The
+    /// checker refuses an order its instruction does not admit, so one that
+    /// reaches here is a defect.
+    fn order(&mut self, index: usize, admits: fn(Order) -> bool) -> Result<Order, LowerError> {
+        let value = self
+            .call
+            .args
+            .get(index)
+            .and_then(|arg| arg.value.clone())
+            .ok_or_else(|| self.internal("the order of an atomic instruction is not given"))?;
+        let forced = force(self.cx, value)
+            .map_err(|_| self.internal("the order of an atomic instruction is no value"))?;
+        let Value::Ctor(ctor, fields) = forced else {
+            return Err(
+                self.internal("the order of an atomic instruction is not closed at its instance")
+            );
+        };
+        let name = self
+            .cx
+            .signature()
+            .ctor(ctor)
+            .map(|decl| (self.names)(decl.name))
+            .ok_or_else(|| self.internal("an order names a constructor the signature lacks"))?;
+        let order = match name.as_str() {
+            "Relaxed" => Order::Relaxed,
+            "Acquire" => Order::Acquire,
+            "Release" => Order::Release,
+            "AcquireRelease" => Order::AcquireRelease,
+            "Sequential" => Order::Sequential,
+            _ => return Err(self.internal("the order of an atomic instruction is no `Order`")),
+        };
+        if !fields.is_empty() || !admits(order) {
+            return Err(self.internal("an atomic instruction at an order it does not admit"));
+        }
+        Ok(order)
+    }
+
     /// The variant of the call's result that holds one leaf of type `held`
     /// in one constructor and nothing in the other: the `some` of an
     /// `Option`, the `Ok` of a `Result` whose error is a proof.
@@ -1158,6 +1283,33 @@ enum Kind {
         /// Each argument that crosses, with its C type.
         params: Vec<(usize, CType)>,
     },
+    AtomicLoad {
+        at: usize,
+        order: Order,
+    },
+    AtomicStore {
+        at: usize,
+        value: usize,
+        order: Order,
+    },
+    AtomicExchange {
+        at: usize,
+        expected: usize,
+        desired: usize,
+        success: Order,
+        failure: Order,
+        dec: VariantId,
+    },
+    /// `fetch_add`, or `fetch_sub` when `sub` says so.
+    AtomicArith {
+        sub: bool,
+        at: usize,
+        by: usize,
+        order: Order,
+    },
+    Fence {
+        order: Order,
+    },
 }
 
 impl Plan {
@@ -1381,6 +1533,66 @@ impl Plan {
                     args: crossing,
                 })?)
             }
+            Kind::AtomicLoad { at: cell, order } => {
+                let from = out.one(*cell)?;
+                value(out.op(Op::AtomicLoad {
+                    from,
+                    order: *order,
+                })?)
+            }
+            Kind::AtomicStore {
+                at: cell,
+                value: written,
+                order,
+            } => {
+                let (to, written) = (out.one(*cell)?, out.one(*written)?);
+                value(out.op(Op::AtomicStore {
+                    to,
+                    value: written,
+                    order: *order,
+                })?)
+            }
+            Kind::AtomicExchange {
+                at: cell,
+                expected,
+                desired,
+                success,
+                failure,
+                dec,
+            } => {
+                let (cell, expected, desired) =
+                    (out.one(*cell)?, out.one(*expected)?, out.one(*desired)?);
+                value(out.op(Op::AtomicExchange {
+                    at: cell,
+                    expected,
+                    desired,
+                    success: *success,
+                    failure: *failure,
+                    dec: *dec,
+                })?)
+            }
+            Kind::AtomicArith {
+                sub,
+                at: cell,
+                by,
+                order,
+            } => {
+                let (cell, by) = (out.one(*cell)?, out.one(*by)?);
+                let order = *order;
+                value(out.op(match sub {
+                    true => Op::AtomicSub {
+                        at: cell,
+                        by,
+                        order,
+                    },
+                    false => Op::AtomicAdd {
+                        at: cell,
+                        by,
+                        order,
+                    },
+                })?)
+            }
+            Kind::Fence { order } => value(out.op(Op::Fence { order: *order })?),
         })
     }
 

@@ -29,6 +29,10 @@
 //! interpreter that meets one has found a program the checker should have
 //! refused.
 //!
+//! There is one thread, so an atomic instruction is its read and its write
+//! with nothing between them, and a fence is nothing: every order gives what
+//! `seqcst` gives, which each order allows.
+//!
 //! Frames live on a stack of their own, so a deep recursion is an error and
 //! never a crash, and a `tailcall` reuses the frame it leaves.
 //!
@@ -1230,6 +1234,50 @@ impl<'a> Machine<'a> {
                 self.store(address, &value)?;
                 return self.results(base, inst, Vec::new());
             }
+            Op::AtomicLoad { from, .. } => {
+                let address = self.address(base, *from)?;
+                Value::I64(self.memory.read_word(address)?)
+            }
+            Op::AtomicStore { to, value, .. } => {
+                let address = self.address(base, *to)?;
+                let word = self.word(base, *value)?;
+                self.memory.write_word(address, word)?;
+                return self.results(base, inst, Vec::new());
+            }
+            Op::AtomicExchange {
+                at,
+                expected,
+                desired,
+                dec,
+                ..
+            } => {
+                let address = self.address(base, *at)?;
+                let (expected, desired) = (self.word(base, *expected)?, self.word(base, *desired)?);
+                let found = self.memory.read_word(address)?;
+                // The cell is written either way on the machine too: a
+                // constant is no atomic cell.
+                self.memory.range(address, 8, true)?;
+                if found == expected {
+                    self.memory.write_word(address, desired)?;
+                }
+                let values = vec![Value::I64(found), decision(*dec, found == expected)];
+                return self.results(base, inst, values);
+            }
+            Op::AtomicAdd { at, by, .. } => {
+                let address = self.address(base, *at)?;
+                let found = self.memory.read_word(address)?;
+                let sum = found.wrapping_add(self.word(base, *by)?);
+                self.memory.write_word(address, sum)?;
+                Value::I64(found)
+            }
+            Op::AtomicSub { at, by, .. } => {
+                let address = self.address(base, *at)?;
+                let found = self.memory.read_word(address)?;
+                let difference = found.wrapping_sub(self.word(base, *by)?);
+                self.memory.write_word(address, difference)?;
+                Value::I64(found)
+            }
+            Op::Fence { .. } => return self.results(base, inst, Vec::new()),
             Op::Call { func, args } => {
                 return Ok(Flow::Call(*func, self.gets(base, args)?));
             }

@@ -728,7 +728,13 @@ impl FunctionBuilder<'_> {
             }
             Op::ElemAddr { of, .. } => self.check_lay(of),
             Op::Load { ty, .. } => self.check_ty(*ty),
-            Op::Store { .. } => Ok(()),
+            Op::Store { .. }
+            | Op::AtomicLoad { .. }
+            | Op::AtomicStore { .. }
+            | Op::AtomicAdd { .. }
+            | Op::AtomicSub { .. }
+            | Op::Fence { .. } => Ok(()),
+            Op::AtomicExchange { dec, .. } => self.check_variant(*dec),
             Op::Call { func, .. } => self.check_func(*func),
             Op::CallCode {
                 params, results, ..

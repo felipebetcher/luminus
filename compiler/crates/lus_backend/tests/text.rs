@@ -50,6 +50,12 @@ b0(v0: ptr, v1: i64):
     v24 = callcode v5(v0, v1) : (ptr, i64) -> (i64)
     v25 = callsymbol puts(v4)
     v26, v27 = callsymbol pair(v2)
+    v30 = atomicload relaxed v0
+    atomicstore release v0, v30
+    v31, v32 = atomicexchange acqrel acquire v0, v1, v2 : Dec
+    v33 = atomicadd seqcst v0, v2
+    v34 = atomicsub relaxed v0, v2
+    fence acquire
     callsymbol take(Node{v2, v3})
     switch v16 { yes => b1, no => b2 }
 b1():
@@ -294,8 +300,8 @@ fn every_op_gives_the_instructions_the_text_names() {
     let program = parse_program(EVERY_OP).expect("the program reads");
     let function = program.functions.first().expect("there is a function");
     let entry = function.blocks.first().expect("there is an entry block");
-    // Every instruction of A2 is here, the last a `callsymbol` of a struct.
-    assert_eq!(entry.insts.len(), 27);
+    // Every instruction is here, the last a `callsymbol` of a struct.
+    assert_eq!(entry.insts.len(), 33);
     let last = entry.insts.last().expect("the block is not empty");
     assert!(matches!(
         last.op,
