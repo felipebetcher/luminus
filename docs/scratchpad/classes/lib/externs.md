@@ -67,10 +67,10 @@ tokens.
 
 ## Externs with no row
 
-- Erased functions: `nat`, `u64_bound`, `nat_inj` of `machine.lus`;
-  `part_sum`, `part_half`, `part_of`, `array_len`, `at_cell`, `at_offset`,
-  `offset_of_offset`, `cell_of_offset`, `offset_whole`, `size` of
-  `memory.lus`.
+- Erased functions: `depth` of `prelude.lus`; `nat`, `u64_bound`, `nat_inj`
+  of `machine.lus`; `part_sum`, `part_half`, `part_of`, `array_len`,
+  `at_cell`, `at_offset`, `offset_of_offset`, `cell_of_offset`,
+  `offset_whole`, `size` of `memory.lus`.
 - Tracked functions: `leak`, `split_alloc`, `join_alloc`, `forget`,
   `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `cut`, `mend`,
   `as_cell`, `as_array`, `freeze`, `thaw`, `bounded`, `apart`,
