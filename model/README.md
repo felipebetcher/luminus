@@ -632,8 +632,26 @@ The tokens of memory are codes in `tokens.v`: `TAccess T l c q` is
 `TAtomic` the whole of an atomic cell, `TSeen` and `TIn`. The stamps are
 `At V` and `Obj`.
 
-**Soundness**, in `soundness.v`. `vlwp_adequacy`: for a state `σ` that is
-well formed and a view `𝓥` in it,
+**Soundness.** `threads/soundness.v` states it in the form of `soundness`
+above, for memory and invariants together:
+
+```
+Theorem soundness_invariants (A : Type) (e : expr) (φ : val → Prop) :
+  (∀ Σ (Hm : memG Σ) (Ha : atomicG Σ) (Hl : levGS Σ code), mem_atom = A →
+    ∀ tid, heap -∗ closed (Thread 0) -∗ vlwp tid ⊤ e (λ v, ⌜φ v⌝)) →
+  safe e φ.
+```
+
+The premise is a proof of the program in the logic of invariants, from the
+`Heap` and the `RootMask` of the first thread. `safe` is the `safe` of
+`adequacy.v`: no thread is ever stuck, and the value of the first thread
+satisfies `φ`. A proof with no invariant is a proof here, by `vlwp_base`,
+so `soundness_memory` gives `soundness` back from this theorem: the one
+statement covers both.
+
+It stands on `vlwp_adequacy`, in `invariants/soundness.v`, which is the
+same for any universe of codes, any well formed state `σ` and any view `𝓥`
+in it:
 
 ```
 (∀ `{!noprolG Σ, !levGS Σ code} tid,
@@ -641,13 +659,9 @@ well formed and a view `𝓥` in it,
 adequate NotStuck (e at 𝓥) σ (λ v _, φ v)
 ```
 
-`vlwp_safe` is its use: no thread of a run of `e` is ever stuck.
-`vlwp_safe_start` is the same from the empty memory. The proof is the
-soundness of `lwp`, with the state of the logic of gpfsl set up as gpfsl
-sets it up for its own soundness, and the empty world beside it. On this
-machine a stuck state is undefined behaviour: a load or a store out of an
-allocation, a load of a cell never stored, a load that is not atomic and
-races with a store.
+Its proof is the soundness of `lwp`, with the state of the logic of gpfsl
+set up as gpfsl sets it up for its own soundness, and the empty world
+beside it.
 
 ### Where a rule differs from the library
 
@@ -677,7 +691,7 @@ Against the invariants of Iris:
 - The logic is affine: a `Stake` that is dropped is not seen here. The
   checker of the language sees it.
 - A type whose access is a content has to be a code. `tokens.v` has the
-  words, the erased values and the arrays. A record and a token inside a
+  words and the arrays. A record, an erased value and a token inside a
   content are not there yet.
 
 What it does not give up: an invariant may hold the fact of an invariant of
@@ -735,6 +749,7 @@ the library assumes of threads, and the `Mutex` of `std/mutex.lus`.
 
 | File | What is in it |
 |---|---|
+| `soundness.v` | Soundness of memory, invariants and threads together. |
 | `mutex.v` | The `Mutex`, and three threads on one cell proved safe. |
 | `local.v` | Invariants of kind `.Local(thread)`, and a program that keeps one open across instructions. |
 | `spawn.v` | `spawn` and `join` as programs, and their two lemmas. |
@@ -757,7 +772,7 @@ the library assumes of threads, and the `Mutex` of `std/mutex.lus`.
 `Print Assumptions` says "Closed under the global context" of each.
 
 **Threads and keys.** The first thread has the key 0, and its `RootMask`
-comes from the soundness theorem. A `fork` takes a fresh key out of a pool
+is in the premise of `soundness_invariants`. A `fork` takes a fresh key out of a pool
 that is kept beside the state, and the new thread starts with the whole
 family of that key. Nothing ties a key to the thread but the holding: the
 `RootMask` of a key is held once.
@@ -798,7 +813,7 @@ loads the flag at `.Acquire` until it reads 1, and loads the result.
 - The handle is used once. `thread h Q` holds a token with one holder.
   `join` puts it in the invariant in the place of what it takes.
 
-`par_client_adequate`: a thread is given the access to a cell, adds one to
+`par_client_safe`: a thread is given the access to a cell, adds one to
 it, and the first thread, after `join`, loads the cell with a load that is
 not atomic. No thread is stuck, and the result is 2.
 

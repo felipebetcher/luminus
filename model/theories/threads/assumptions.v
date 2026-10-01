@@ -2,8 +2,7 @@
     memory stand on. Each line prints "Closed under the global context":
     no axiom, and nothing admitted. *)
 
-From luminus.invariants Require Import soundness tokens.
-From luminus.threads Require Import mutex local spawn.
+From luminus.threads Require Import soundness mutex local spawn.
 From luminus.invariants Require Import world.
 
 (** The rules of the library. *)
@@ -42,6 +41,8 @@ Print Assumptions vlwp_fork.
 Print Assumptions vlwp_adequacy.
 Print Assumptions vlwp_safe.
 Print Assumptions vlwp_safe_start.
+Print Assumptions soundness_invariants.
+Print Assumptions soundness_memory.
 
 (** The mutex. *)
 Print Assumptions mutex_create.
@@ -55,4 +56,4 @@ Print Assumptions local_client_safe.
 (** Threads. *)
 Print Assumptions spawn_spec.
 Print Assumptions join_spec.
-Print Assumptions par_client_adequate.
+Print Assumptions par_client_safe.

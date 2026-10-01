@@ -20,9 +20,7 @@ From iris.algebra Require Import auth.
 From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
 From iris.base_logic.lib Require Import ghost_var.
-From iris.program_logic Require Import adequacy.
-From luminus.invariants Require Export soundness.
-From luminus.invariants Require Export tokens.
+From luminus.threads Require Export soundness.
 From gpfsl.logic Require Import lifting proofmode new_delete.
 From luminus Require Import builtin.
 From luminus.invariants Require Import world.
@@ -41,7 +39,9 @@ Definition join : val :=
     if: !ᵃᶜ"h" then !("h" +ₗ #1) else "join" ["h"].
 
 (** A result is one word, of any kind. *)
-Definition CAny : tcode := CWord val (λ v, v).
+Lemma any_inj : Inj (=) (=) (λ v : val, v).
+Proof. by intros ??. Qed.
+Definition CAny : tcode := CWord val (λ v, v) any_inj.
 
 Section spawn.
   Context `{!memG Σ, !atomicG Σ, !levGS Σ code}.
@@ -50,7 +50,7 @@ Section spawn.
   Implicit Types (ζ : absHist) (tid : thread_id) (l : nat) (Φ : val → vProp).
   Implicit Types (P : vProp) (run s w : val).
 
-  Definition any : type Σ := word val (λ v, v).
+  Definition any : type Σ := word val (λ v, v) (Inj0:=any_inj).
 
   (** ** What the invariant holds *)
 
@@ -127,7 +127,7 @@ Section spawn.
     wp_apply (local_begin (record [int; any]) with "[//]"); [done|].
     iIntros (h) "[Hh _]".
     rewrite (record_uninit_cut_mend [int; any] [0; 1]%nat); [|done].
-    iDestruct "Hh" as "(Hf & Hr & _)". rewrite shift_lblock_0. vlwp_let.
+    iDestruct "Hh" as "(_ & Hf & Hr & _)". rewrite shift_lblock_0. vlwp_let.
     vlwp_bind (_ <- _)%E. iApply vlwp_base; [done|].
     wp_apply (store_one int _ _ _ _ 0%Z #0 with "[$Hf]"); [done..|].
     iIntros "Hf". vlwp_seq.
@@ -286,23 +286,9 @@ Section client.
   Qed.
 End client.
 
-Definition spawnΣ : gFunctors :=
-  #[noprolΣ; atomicΣ; GFunctor (authR shareUR); ghost_varΣ bool; levΣ code].
-
-Local Instance spawn_shareG : inG spawnΣ (authR shareUR).
-Proof. apply (subG_inG _ (GFunctor (authR shareUR))). apply _. Qed.
-
-Definition spawn_universe `{!noprolG spawnΣ, !levGS spawnΣ code} :
-    Universe (vPropI spawnΣ) code :=
-  weak_universe (memG0:=MemG spawnΣ _ _ _).
-
 (** No thread of the program is ever stuck, and its result is 2. *)
-Theorem par_client_adequate :
-  adequate NotStuck (par_client at init_tview) (mkGB ∅ ∅ ∅)
-    (λ v _, v.(nopro_lang.val_val) = #2).
+Theorem par_client_safe : safe par_client (λ v, v = #2).
 Proof.
-  apply (vlwp_adequacy_start spawnΣ code (@spawn_universe) par_client
-           (λ v, v = #2)).
-  iIntros (HN HL tid) "_ _".
-  iApply (par_client_spec (memG0:=MemG spawnΣ _ _ _)).
+  apply (soundness_invariants Empty_set). iIntros (Σ Hm Ha Hl _ tid) "_ _".
+  iApply par_client_spec.
 Qed.

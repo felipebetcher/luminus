@@ -18,8 +18,7 @@ From iris.algebra Require Import auth.
 From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
 From iris.base_logic.lib Require Import ghost_var.
-From luminus.invariants Require Export soundness.
-From luminus.invariants Require Export tokens.
+From luminus.threads Require Export soundness.
 From gpfsl.logic Require Import lifting proofmode new_delete.
 From luminus Require Import builtin.
 From luminus.invariants Require Import world.
@@ -173,21 +172,10 @@ Section client.
   Qed.
 End client.
 
-Definition localΣ : gFunctors :=
-  #[noprolΣ; atomicΣ; GFunctor (authR shareUR); ghost_varΣ bool; levΣ code].
-
-Local Instance local_shareG : inG localΣ (authR shareUR).
-Proof. apply (subG_inG _ (GFunctor (authR shareUR))). apply _. Qed.
-
-Definition local_universe `{!noprolG localΣ, !levGS localΣ code} :
-    Universe (vPropI localΣ) code :=
-  weak_universe (memG0:=MemG localΣ _ _ _).
-
-Theorem local_client_safe t2 σ2 e2 :
-  rtc erased_step ([(local_client at init_tview)%E], mkGB ∅ ∅ ∅) (t2, σ2) →
-  e2 ∈ t2 → not_stuck e2 σ2.
+(** No thread of the program is ever stuck. *)
+Theorem local_client_safe : safe local_client (λ _, True).
 Proof.
-  apply (vlwp_safe_start localΣ code (@local_universe)).
-  iIntros (HN HL tid) "_ Hroot".
-  iApply (local_client_spec (memG0:=MemG localΣ _ _ _) with "Hroot").
+  apply (soundness_invariants Empty_set). iIntros (Σ Hm Ha Hl _ tid) "_ Hroot".
+  iApply (vlwp_wand with "[Hroot]"); [by iApply local_client_spec|].
+  by iIntros (v) "_".
 Qed.

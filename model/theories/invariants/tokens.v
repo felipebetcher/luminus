@@ -25,21 +25,20 @@ From iris.prelude Require Import options.
 
 (** * Codes of types *)
 
-(** The types whose access a content may hold. A value of the type is a
-    value of [tcar], which no logic is in. *)
+(** The types whose access a content may hold: a word, and an array. A
+    value of the type is a value of [tcar], which no logic is in. *)
 Inductive tcode : Type :=
-  | CWord (A : Type) (f : A → val)
-  | CErased (A : Type)
+  | CWord (A : Type) (f : A → val) (Hf : Inj (=) (=) f)
   | CArray (T : tcode) (n : nat).
 
 Fixpoint tcar (T : tcode) : Type :=
   match T with
-  | CWord A _ | CErased A => A
+  | CWord A _ _ => A
   | CArray T _ => list (option (tcar T))
   end.
 
-Definition CInt : tcode := CWord Z (λ z, #z).
-Definition CRef : tcode := CWord loc (λ l, #l).
+Definition CInt : tcode := CWord Z (λ z, #z) int_inj.
+Definition CRef : tcode := CWord loc (λ l, #l) ref_inj.
 
 (** * Tokens and stamps *)
 
@@ -69,15 +68,13 @@ Section tokens.
 
   Fixpoint tinterp (T : tcode) : type Σ :=
     match T with
-    | CWord A f => word A f
-    | CErased A => erased A
+    | CWord A f Hf => word A f (Inj0:=Hf)
     | CArray T n => array (tinterp T) n
     end.
 
   Fixpoint tval (T : tcode) : tcar T → ty_car (tinterp T) :=
     match T return tcar T → ty_car (tinterp T) with
-    | CWord _ _ => λ a, a
-    | CErased _ => λ a, a
+    | CWord _ _ _ => λ a, a
     | CArray T _ => λ cs,
         (λ c, match c with None => Uninit | Some v => Init (tval T v) end) <$> cs
     end.
