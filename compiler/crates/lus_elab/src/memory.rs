@@ -1647,8 +1647,8 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
     if !is_memory(ctx, inner) {
         let text = crate::places::text_of(ctx, inner);
         // A local of the program whose `.ref` is taken is a cell from its
-        // binding. One that is none is held at `0`, or is bound where the
-        // cell of a local is not made yet.
+        // binding. One that is none is held at `0`, or is bound where no
+        // cell is made for it.
         let in_program = match root_of(ctx, inner) {
             Some((sym, _)) => ctx
                 .lookup_local(sym)
@@ -1659,7 +1659,7 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
         if in_program {
             return Err(ElabError::not_built_yet(
                 loc,
-                "the address of a local that a pattern, a loop or a function that calls itself binds",
+                "the address of a local that a branch of a `match` or a lambda binds",
             ));
         }
         return Err(ElabError::of(

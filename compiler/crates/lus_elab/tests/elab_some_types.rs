@@ -3,8 +3,9 @@
 //! a value packed where one is expected, and a path, a pattern and a
 //! constructor that go through to the value. With it, the class of a
 //! projection to a field whose type is a marked sort (rule 2 of `lang.md`
-//! 1.3), and an erased function that names an address in a type
-//! (`lang.md` 2.10).
+//! 1.3), an erased function that names an address in a type, and a state of
+//! a loop and a parameter of a function that calls itself as locals with an
+//! address (`lang.md` 2.10).
 //!
 //! Every test runs over one small library, written here under the paths the
 //! checker knows its names by: `std.prelude`, `std.machine`, `std.memory`
@@ -496,6 +497,56 @@ fn an_erased_function_gives_an_address() {
          };\n",
     );
     assert!(out.dump.contains("at_cell(u64, at, 0)"), "{}", out.dump);
+}
+
+/// A state of a loop whose address the body takes is a cell from the start
+/// of each turn, as a parameter is (`lang.md` 2.10): its access is in scope
+/// with no name, and the cell ends before the turn gives its value.
+#[test]
+fn a_state_of_a_loop_is_a_local_with_an_address() {
+    let out = accepted(
+        "a_state_of_a_loop_is_a_local_with_an_address",
+        "pub seven = function (at: Ref(u64), old: 0 u64, access: Access(at, old))\n\
+         \x20   -> (access: Access(at, 7)) {\n\
+         \x20   mut at.deref = 7;\n\
+         };\n\
+         pub demo = function (start: u64) -> u64 {\n\
+         \x20   loop (count: u64 = start, acc: u64 = 0) {\n\
+         \x20       seven(at = acc.ref);\n\
+         \x20       match eq_u64(a = count, b = 0) {\n\
+         \x20           .Yes { acc }\n\
+         \x20           .No { acc }\n\
+         \x20       }\n\
+         \x20   }\n\
+         };\n",
+    );
+    assert!(out.dump.contains("= cell(u64);"), "{}", out.dump);
+    assert!(out.dump.contains("end(acc"), "{}", out.dump);
+}
+
+/// A parameter of a function that calls itself is a cell too, in each
+/// call: the cell ends before the call in tail position is made.
+#[test]
+fn a_parameter_of_a_function_that_calls_itself_is_a_local_with_an_address() {
+    let out = accepted(
+        "a_parameter_of_a_function_that_calls_itself_is_a_local_with_an_address",
+        "pub seven = function (at: Ref(u64), old: 0 u64, access: Access(at, old))\n\
+         \x20   -> (access: Access(at, 7)) {\n\
+         \x20   mut at.deref = 7;\n\
+         };\n\
+         pub Steps = type { pub Done, pub More(step: u64, rest: Self) };\n\
+         pub down = function (steps: Steps, x: u64) -> u64 {\n\
+         \x20   go = function (left: Steps, y: u64) -> u64 {\n\
+         \x20       seven(at = y.ref);\n\
+         \x20       match left {\n\
+         \x20           .Done { y }\n\
+         \x20           .More(step, rest) { self(left = rest, y = step) }\n\
+         \x20       }\n\
+         \x20   };\n\
+         \x20   go(left = steps, y = x)\n\
+         };\n",
+    );
+    assert!(out.dump.contains("= cell(u64);"), "{}", out.dump);
 }
 
 // ---- what is refused ----------------------------------------------------------------
