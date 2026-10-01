@@ -11,7 +11,7 @@
     bound of an index. *)
 
 From iris.proofmode Require Import proofmode.
-From gpfsl.logic Require Import lifting proofmode.
+From luminus.gpfsl.logic Require Import lifting proofmode.
 From luminus Require Export access.
 From iris.prelude Require Import options.
 

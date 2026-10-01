@@ -31,7 +31,7 @@ From iris.algebra Require Import auth.
 From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
 From luminus.atomics Require Export views.
-From gpfsl.logic Require Import lifting proofmode relacq.
+From luminus.gpfsl.logic Require Import lifting proofmode relacq.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
 #[local] Open Scope nat_scope.

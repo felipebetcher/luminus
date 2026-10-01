@@ -17,8 +17,8 @@ From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
 From luminus.invariants Require Export weak props.
 From luminus.atomics Require Export cell.
-From gpfsl.logic Require Export atomics.
-From gpfsl.logic Require Import lifting proofmode.
+From luminus.gpfsl.logic Require Export atomics.
+From luminus.gpfsl.logic Require Import lifting proofmode.
 From luminus Require Export instructions heap.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.

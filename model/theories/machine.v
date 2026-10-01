@@ -18,8 +18,8 @@ From iris.algebra.lib Require Import dfrac_agree.
 From iris.bi Require Import fractional.
 From iris.proofmode Require Import proofmode.
 From iris.base_logic.lib Require Import ghost_var.
-From gpfsl.base_logic Require Import meta_data.
-From gpfsl.logic Require Import lifting proofmode new_delete.
+From luminus.gpfsl.base_logic Require Import meta_data.
+From luminus.gpfsl.logic Require Import lifting proofmode new_delete.
 From iris.prelude Require Import options.
 
 (** One namespace holds everything the model keeps in an invariant or in

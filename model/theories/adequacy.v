@@ -29,8 +29,8 @@ From iris.algebra Require Import auth.
 From iris.program_logic Require Import adequacy.
 From iris.base_logic.lib Require Import ghost_var.
 From iris.proofmode Require Import proofmode.
-From gpfsl.base_logic Require Import adequacy.
-From gpfsl.logic Require Import lifting proofmode.
+From luminus.gpfsl.base_logic Require Import adequacy.
+From luminus.gpfsl.logic Require Import lifting proofmode.
 From luminus Require Import types.
 From iris.prelude Require Import options.
 

@@ -18,7 +18,7 @@
 From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
 From luminus.threads Require Export soundness.
-From gpfsl.logic Require Import lifting proofmode relacq.
+From luminus.gpfsl.logic Require Import lifting proofmode relacq.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
 

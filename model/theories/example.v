@@ -4,7 +4,7 @@
     gives is what the next one takes. *)
 
 From iris.proofmode Require Import proofmode.
-From gpfsl.logic Require Import lifting proofmode new_delete.
+From luminus.gpfsl.logic Require Import lifting proofmode new_delete.
 From luminus Require Import instructions heap builtin frozen adequacy.
 From iris.prelude Require Import options.
 

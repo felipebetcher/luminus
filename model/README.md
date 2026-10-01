@@ -20,12 +20,26 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `adequacy.v` | Soundness: a program proved with the lemmas has no undefined behaviour. |
 | `example.v` | Two small programs proved with the lemmas and nothing else, and safe by soundness. |
 | `assumptions.v` | `Print Assumptions` on each lemma of the tables below. |
+| `gpfsl/` | The language and the logic of gpfsl, copied. |
 
 ## The machine
 
-The machine is the language of gpfsl, `gpfsl.lang`, with its memory ORC11 and
-its logic iRC11. Nothing is added to the language and nothing is assumed of
-it.
+The machine is the language of gpfsl with its memory ORC11 and its logic
+iRC11. Nothing is added to the language and nothing is assumed of it.
+
+**How it is had.** The model keeps a copy of the language and of the logic
+of gpfsl, in `theories/gpfsl/`, so that the machine can be given what
+Luminus has and gpfsl lacks. The memory ORC11 (`gpfsl.orc11`) and the
+algebras (`gpfsl.algebra`) are used as the library installs them.
+
+**What was copied.** From gpfsl at the commit `48b7183f`, under its BSD
+licence (`theories/gpfsl/LICENSE`): `lang/` (3 files), `base_logic/` (14
+files) and, of `logic/`, `lifting.v`, `proofmode.v`, `relacq.v`,
+`new_delete.v`, `invariants.v`, `atomic_cmra.v`, `atomic_ghost.v`,
+`atomic_preds.v` and `atomic_ops.v`: about 13200 lines. `logic/atomics.v`
+names the last four. Each file imports the copy and not the library, and is
+changed in nothing else. `gps/` and the other files of `logic/` are not
+used and not copied.
 
 - **An address** is a location: a block and an offset. A block is one
   allocation. Two locations of two blocks are never equal. `l >> n` is the

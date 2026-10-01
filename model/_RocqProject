@@ -6,6 +6,41 @@
 # (https://github.com/coq/coq/issues/6294).
 -arg -w -arg -redundant-canonical-projection
 
+# The copied sources of gpfsl need these, as gpfsl's own project does.
+-arg -w -arg -notation-for-abbreviation
+-arg -w -arg -missing-scheme
+-arg -w -arg -rewrite-rw
+-arg -w -arg -level-tolerance
+-arg -w -arg -postfix-notation-not-level-1
+-arg -w -arg -closed-notation-not-level-0
+
+theories/gpfsl/lang/lang.v
+theories/gpfsl/lang/notation.v
+theories/gpfsl/lang/tactics.v
+theories/gpfsl/base_logic/adequacy.v
+theories/gpfsl/base_logic/base_lifting.v
+theories/gpfsl/base_logic/bi.v
+theories/gpfsl/base_logic/frame_instances.v
+theories/gpfsl/base_logic/history.v
+theories/gpfsl/base_logic/history_cmra.v
+theories/gpfsl/base_logic/iwp.v
+theories/gpfsl/base_logic/local_preds.v
+theories/gpfsl/base_logic/memory.v
+theories/gpfsl/base_logic/meta_data.v
+theories/gpfsl/base_logic/na.v
+theories/gpfsl/base_logic/time.v
+theories/gpfsl/base_logic/vprop.v
+theories/gpfsl/base_logic/weakestpre.v
+theories/gpfsl/logic/atomic_cmra.v
+theories/gpfsl/logic/atomic_ghost.v
+theories/gpfsl/logic/atomic_ops.v
+theories/gpfsl/logic/atomic_preds.v
+theories/gpfsl/logic/atomics.v
+theories/gpfsl/logic/invariants.v
+theories/gpfsl/logic/lifting.v
+theories/gpfsl/logic/new_delete.v
+theories/gpfsl/logic/proofmode.v
+theories/gpfsl/logic/relacq.v
 theories/ground.v
 theories/invariants/world.v
 theories/invariants/logic.v

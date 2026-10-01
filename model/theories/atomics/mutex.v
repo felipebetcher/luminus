@@ -27,7 +27,7 @@ From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
 From luminus.threads Require Export spawn.
 From luminus.threads Require Import mutex.
-From gpfsl.logic Require Import lifting proofmode new_delete relacq.
+From luminus.gpfsl.logic Require Import lifting proofmode new_delete relacq.
 From luminus Require Import builtin.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.

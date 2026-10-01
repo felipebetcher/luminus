@@ -31,8 +31,8 @@ From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
 From iris.base_logic.lib Require Import ghost_var.
 From gpfsl.algebra Require Import lattice_cmra.
-From gpfsl.logic Require Export atomics.
-From gpfsl.logic Require Import lifting proofmode.
+From luminus.gpfsl.logic Require Export atomics.
+From luminus.gpfsl.logic Require Import lifting proofmode.
 From luminus Require Export instructions.
 From iris.prelude Require Import options.
 

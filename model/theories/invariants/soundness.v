@@ -15,8 +15,8 @@ From iris.proofmode Require Import proofmode monpred.
 From iris.base_logic.lib Require Import gen_heap.
 From iris.program_logic Require Import adequacy ownp.
 From luminus.invariants Require Export weak.
-From gpfsl.base_logic Require Import iwp history weakestpre time.
-From gpfsl.base_logic Require Export adequacy.
+From luminus.gpfsl.base_logic Require Import iwp history weakestpre time.
+From luminus.gpfsl.base_logic Require Export adequacy.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
 

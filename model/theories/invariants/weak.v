@@ -19,9 +19,9 @@ From iris.proofmode Require Import rocq_tactics reduction.
 From iris.proofmode Require Import proofmode monpred.
 From iris.program_logic Require Import lifting ectx_lifting.
 From luminus.invariants Require Export logic.
-From gpfsl.base_logic Require Import history iwp vprop weakestpre base_lifting.
-From gpfsl.lang Require Export notation tactics.
-From gpfsl.logic Require Import lifting relacq.
+From luminus.gpfsl.base_logic Require Import history iwp vprop weakestpre base_lifting.
+From luminus.gpfsl.lang Require Export notation tactics.
+From luminus.gpfsl.logic Require Import lifting relacq.
 (* Last, so that [mask] is the mask of an invariant. *)
 From luminus.invariants Require Import world.
 #[local] Open Scope nat_scope.
