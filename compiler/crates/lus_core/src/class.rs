@@ -179,7 +179,7 @@ impl Locals<'_> {
     }
 
     /// How many variables there are.
-    fn depth(&self) -> u32 {
+    pub(crate) fn depth(&self) -> u32 {
         match self {
             Locals::Types(types) => count(types.len()),
             Locals::Lookup(depth, _) => depth.0,
@@ -187,7 +187,7 @@ impl Locals<'_> {
     }
 
     /// The type of the variable at this level.
-    fn type_of(&self, level: Lvl) -> Option<Value> {
+    pub(crate) fn type_of(&self, level: Lvl) -> Option<Value> {
         match self {
             Locals::Types(types) => types.get(level.0 as usize).cloned(),
             Locals::Lookup(_, lookup) => lookup(level),

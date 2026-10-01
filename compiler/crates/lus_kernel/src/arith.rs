@@ -257,6 +257,7 @@ fn prove_goal(
                 Err(refused)
             }
         }
+        Evidence::Splits => Err(kernel.refuse(scope.at, Why::NotBuilt)),
     }
 }
 

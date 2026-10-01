@@ -31,6 +31,9 @@ pub enum Evidence {
     Lex(Box<LexCase>),
     /// A `NoSize` goal, decided by reading the type.
     NoSize,
+    /// A `Splits` goal, decided by reading the type (`lang.md` 3.7). It
+    /// leaves nothing, as a `NoSize` goal does.
+    Splits,
 }
 
 /// Which case of `Lex` was proved, with what each case owes.
