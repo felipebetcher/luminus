@@ -4,21 +4,49 @@ What an agent found wrong and did not fix, under the file it is in. The
 next agent that works on the file takes its entries. An entry says what is
 wrong, where, and who found it. It goes when it is fixed.
 
-## `docs/lang.md`
+## `docs/lang.md`, taken by the agent that closes step 0
 
+- **1.1, rule 6 of 1.3, 2.7: "a binding held at `0`".** Read to the letter
+  they refuse `pinned = memory.freeze(at = table);`, since a fact is held
+  at `0`. D8 means a binding written `0`: the call stands in code, and what
+  it gives may be a fact. Found by the writer of 4 to 8.
+- **2.7: what a statement keeps.** It keeps a fact only when it is a goal
+  form of 3.1. D11 now keeps the facts the search reads too.
 - **2.2, "The top level".** One sentence allows a definition of a value of
   class `1` or `*` as a value form or with `const`; the next says a
   definition of class `1` or `tracked` at the top level is LUS2031. 2.15
-  allows a constant of class `1` with no token inside. The two disagree on
-  class `1`. Found by the writer of 2.10 to 3.
-- **2.3, the examples `Vec(items, mine)` and `Vec(items, id = r, A =
-  mine)`.** They take `Vec` to have `id: Region` with no default, while the
+  allows a constant of class `1` with no token inside. Found by the writer
+  of 2.10 to 3.
+- **2.3, the `Vec` examples.** `Vec(items, mine)` and `Vec(items, id = r, A
+  = mine)` take `Vec` to have `id: Region` with no default, while the
   some-type `Vec(T = u64)` needs every parameter left out to be erased or
-  to have a default. It holds if `id` is found from the default of `A`; the
-  text does not say so. Found by the writer of 2.10 to 3.
-- **2.10, "Bytes".** It gives the bytes of a cell as "cells of `u8`", which
-  cannot hold a piece of an address, and leaves the formers to `bytes.lus`.
-  It is written again from D51 to D53 once the owner settles what a cell of
-  bytes is. 3.5 and section 6 follow. Found by the writer of 2.10 to 3.
-- **2.10 and 4.2, `Alloc`.** D22 gives it a part. 2.10 states the cut below
-  1 as D20 has it; it has to name `Device` with the three others.
+  to have a default. And `get` takes `Ref(Vec(T = T))`, a `Vec` of `malloc`
+  only, while 4.7 has such a function take `A: 0 Allocator(id)`. Found by
+  the writers of 2.10 to 3 and of 4 to 8.
+- **2.10, the cut of a record below part 1.** It names `Access`, `Alloc`
+  and `Stake`; D20 has `Device` too.
+- **2.10, `read`.** It has a named `part` binder though a read takes any
+  part. 4.6 covers it with the rule of an open part; one sentence in 2.10
+  should point there.
+- **3.6, `Trade`.** It says the depth reaches "its kept part"; 4.9 reads it
+  through the `bound` of the `Trade`.
+- **4.2, 4.8: the `RootMask` of `main`.** D60 and D69 now say it: in scope
+  in `main` with no name, and `main` may leave it.
+- **4.2: a `Device` is cut** by field, by range and by part (D59).
+
+## `docs/lang.md`, waiting
+
+- **2.10 "Bytes", 3.5, section 6.** 2.10 gives the bytes of a cell as
+  "cells of `u8`", which cannot hold a piece of an address, and `Byte` with
+  three constructors. It is written again from D51 to D53 once the owner
+  settles what a cell of bytes is.
+- **4.8, `open`, `close`, `cancel`.** They are a table in prose. D64 and
+  D65 now give `Opened` the thread and the bound, and give `cancel` a
+  `Mask`. The signatures are written when the model of invariants by level
+  reports, since it may change them again.
+- **4.9, 4.10.** `Own`'s four moves, `Law`, `prophecy.new`, `AtomicUpdate`,
+  the atomic instructions, `Pending`, `At`, `Seen` are rules and tables
+  with no signature. The library files of those steps write them, and
+  `lang.md` follows.
+- **4.8, D67.** How `open` says that a `.Local(thread)` invariant takes the
+  `Mask` of that thread is a rule with no type yet.

@@ -120,8 +120,10 @@ step 0 of the plan. The section it goes to is in brackets.
   with an address (D17). The checker works it out, as it works out what may
   not end. A call is a term only when its callee is no action and every
   argument that holds a code address is closed and holds no action. Any
-  other call stands in code only: never in a type, a `0` binding or an
-  erased function (LUS4021). It never reduces, and its results are new
+  other call stands in code only: never in a type, in a binding written
+  `0` or in an erased function (LUS4021). The class of what it gives does
+  not matter: `pinned = memory.freeze(at = table);` is a call in code whose
+  result is a fact. It never reduces, and its results are new
   values that only its result type speaks of. So a call through a function
   value not known is bound this way, and a function that makes one still
   reduces when it is given a known function. An `extern` that runs and takes
@@ -144,9 +146,11 @@ step 0 of the plan. The section it goes to is in brackets.
   others out: `(got) = f(..)` on a result `(got: T, ...)`, and `(max) =
   std.ord;` on a module. As a value, `(e)` is still the error that says to
   write `{ e }`.
-- **D11. A statement keeps its tokens** [2.7]. A call used as a statement,
-  or bound with a pattern that leaves fields out, puts each `tracked` field
-  of its result in scope with no name.
+- **D11. A statement keeps what its call gives** [2.7]. A call used as a
+  statement, or bound with a pattern that leaves fields out, puts each
+  `tracked` field of its result in scope with no name, and each fact too:
+  a goal form of 3.1 as a hypothesis, and a fact the search reads
+  (`Frozen`, `Invariant`, `Permanent`, `Exposed`) as a candidate.
 - **D12. A call that is no term is bound in front of its statement** [2.7,
   2.12], left to right, as an operator is. So an action may be an argument
   or the scrutinee of a `match`.
@@ -417,9 +421,12 @@ Bytes need `u8`, so the integers of `rationale.md` 2.12 enter `lang.md`.
 - **D59. `Device(at, part)`** [4.2] is a `tracked Type`. A declared value
   `extern UART0: Ref(u64);` is a symbol, and its `Device`, part 1, is in
   scope in `main`. `device.read` and `device.write` take any part and give
-  it back; they are volatile, and a value read has no fact.
-- **D60. What `main` may leave** [4.2]: the accesses of static cells and the
-  `Device`s. Everything else it took or made is given back or consumed.
+  it back; they are volatile, and a value read has no fact. A `Device` has
+  no content, and is cut by field, by range and by part as an access is,
+  so a block of registers is one record.
+- **D60. What `main` may leave** [4.2]: the accesses of static cells, the
+  `Device`s and its `RootMask`. Everything else it took or made is given
+  back or consumed.
 
 ### Threads
 
@@ -442,12 +449,17 @@ Bytes need `u8`, so the integers of `rationale.md` 2.12 enter `lang.md`.
   fact. `Kind` is `.Atomic`, `.Local(thread)` or `.Sequential(cells)`.
   `Stake(name, part)` is the right to cancel, a `tracked Type` with a part.
   `Permanent(name)` is a fact. `Mask(thread, bound)` and `Opened(name,
-  kind)` are `tracked Type`s. `P` is a `tracked Type`.
+  kind, thread, bound)` are `tracked Type`s: an `Opened` records the mask
+  its `open` took, so `close` gives that one back and no other. `P` is a
+  `tracked Type`.
 - **D65. `create`, `open`, `close`, `cancel`, `make_permanent`** are tracked
   externs. `open` takes any part of the `Stake`, or the `Permanent`, and a
   `Mask` whose bound is above the level; it gives the content, an `Opened`
-  and the `Mask` at the level. `close` takes them back. `cancel` takes the
-  whole `Stake` and gives the content. A `Stake` left is a leak (LUS4001).
+  and the `Mask` at the level. `close` takes them back, with the fact `Invariant`
+  that says what the content is. `cancel` takes the whole `Stake`, the
+  fact, and a `Mask` whose bound is above the level, which it gives back:
+  an invariant that is open is not cancelled. It gives the content. A
+  `Stake` left is a leak (LUS4001).
 - **D66. An `.Atomic` invariant open** admits, until it is closed, tracked
   calls and at most one atomic instruction. The rule is checked at every
   statement while the `Opened` is held, not where it is closed (LUS4024). No
@@ -461,7 +473,10 @@ Bytes need `u8`, so the integers of `rationale.md` 2.12 enter `lang.md`.
   form the checker decides by looking at `P` (LUS3006).
 - **D69. `Mask`, `RootMask` and `Opened` are never stored** [4.8]: no field,
   no state given to `spawn`, no content of an invariant or of a `Trade` has
-  a type that mentions one (LUS4025). `main` and `spawn` give `RootMask`.
+  a type of the library that mentions one (LUS4025); a result gives one
+  back. The `RootMask` of the first thread is in scope in `main` with no
+  name, as the access of a static cell is, and the function a thread runs
+  takes its own and gives it back.
 - **D70. Only `make_permanent` makes an invariant last for ever.**
 - **D71. No later modality.** Levels keep an invariant from holding itself.
   PulseCore has this scheme, proved; what it cannot write, an invariant that
@@ -1058,7 +1073,8 @@ What was owed before this plan, in the new language.
 ### Step 10. Integers
 
 - `machine.lus`: the eight types, the externs generic in two keys, the
-  conversions, the `Ord` instances. `prelude.lus`: `Int`, `int`, `pow2`.
+  conversions, `nat`, `int`, the `Ord` instances. `prelude.lus`: `Int`,
+  `pow2`.
 - `lus_core/src/arith`: `Int` unknowns with no "at least zero"; `pow2(w)`
   closed. `lus_elab/src/operator.rs`: the operators by the type of their
   operands; `lus_syntax`: `*`, `%`, `&`, `|`, `^`, `<<`, `>>`.
