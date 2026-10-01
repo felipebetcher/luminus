@@ -32,22 +32,70 @@ it:
   stricter one until the model has a `Trade` whose function takes a mask.
 - **`rationale.md`** has no entry for D63 and D76: `reasons.md` gives none.
 
-## `docs/scratchpad/classes/lib/`, taken by the writer of `vec.lus`
+From the writer of `vec.lus`:
 
-- **`memory.lus`**: `take` and `take_at` become `move_out` and
-  `move_out_at`, and `prelude.take` becomes `take` again; `freeze` gives a
-  bare `Frozen(at, content)`; the three laws of addresses and `split_alloc`,
-  `join_alloc` are added; `array_len` is a plain `function`; the externs
-  over arrays take `T: 1 Type`. `externs.md` follows. And from the model:
-  `Shell`; `Splits` in the prelude, asked by `split_part` and `thaw`;
-  `sized` on `bounded`, `agree`, `below_frozen`; `spread` and `gather` at
-  part 1; `apart_ranges`.
+- **2.10: a field whose type mentions another field** has no stated cell
+  type; and "no write changes the type of a cell" refuses `mut vector.buf =
+  to`. D20 now says it: a some-type.
+- **2.10, 4.6: the mend.** It gives back the content of the shell where the
+  fields hold what they were cut with, at any part (D20). `tracked` fields
+  come out at the cut.
+- **4.6: how the content of a piece is spelled** after cuts (D21); a
+  request that fixes a content is compared by conversion, then by 3.2
+  where the statement stands, and a failure is LUS3002 with the two
+  contents.
+- **4.6: a candidate proved at the address answers** (D28). **4.6, 3.1:
+  `size` of an array** (D26). `apart` cannot be stated for `T: 1 Type`
+  without it.
+- **2.3: a lambda for a tracked function type** (D7). **2.13: `(name)` as a
+  value** (D10). **2.10 "Forgetting"**: an array of a `*` type is forgotten
+  as any `*` content is.
+- **2.3, 4.7 write `append(items, ..)` in `Vec`** where the content is
+  `contents(items)`; **4.9 writes `trade.apply()` and `-> Get`**: it is
+  `trade.use`, and a tracked function gives a tuple, `-> (get: Get)`, since
+  no expression names a token with no name; **2.10** still gives the move
+  of the whole record as the way to rebuild a `Vec`; **4.9 `lend`** takes
+  `id` and `A`, and states `same` with `at_cell`.
 
-## `compiler/`, taken by the next agent of the kernel lane
+From the writer of the core:
 
-- **A test that gives the kernel the certificates of the procedure**: a few
-  hundred small random problems over rationals, each certificate accepted.
-  `lus_decide` is one dev-dependency of `lus_kernel` away.
+- **Rule 6 of 1.3**: a function held at `0` is closed (D8). A tracked
+  function calls no action that runs. A token given where a value has to
+  exist is LUS4001.
+
+From the writer of the syntax:
+
+- **2.1**: the production `pattern ::= name step step*` is stale: a path is
+  not a pattern. The table of messages says "write `{ e }`" and the parser
+  "a list of one entry is not a value: write `{ x }`"; one of them. A row
+  for `mut x.ref = e`. A negative literal has no white space between `-`
+  and the digits; `x -1` is a difference. A list right after `->` is the
+  result, and nothing continues it. A bare entry of a result that names no
+  parameter is LUS2036. Only a bare name is a pattern of one entry.
+
+## `docs/scratchpad/classes/lib/`, taken by the next agent that writes it
+
+- **`trade.lus`**: `Trade(Give, Get, bound: Nat = 0)`, and `make` asks the
+  depth of the kept part to be at most `bound` (D75).
+- **`prelude.lus`**: `drop_at` and `drop_one` of `vec.lus` move here, with
+  the lemmas of D21 for the content of a piece and of a mend. `vec.lus`
+  `lend` then spells its ranges as D21 says.
+- **`vec.lus`**: a body may give `(element)` (D10).
+- **`hello.lus`** uses a `Vec` again, as the one of today does.
+
+## `compiler/`, taken by the next agent of the core lane
+
+- **`check/erased.rs`** still tries a function whose result is of a class
+  not known as one that runs, and erases it when every error is of an
+  erased kind. `lang.md` 1.2 says it runs. It goes when the library is
+  switched.
+- **The table of 2.4** is not followed for a field of a class not known in
+  a `*` value: it is held at `*`, since `Dec(less(a, b))` of the old
+  `ord.lus` needs it. The new library writes `-> 0 Type`.
+- **The test for a tag in `class.rs`** is weaker than 3.3: it tells two
+  constructors apart only by constructors or numbers at an index.
+- **`strict.rs` knows no action.** **Quoting a value bound to a call that
+  is no term** writes a new binding.
 
 ## `docs/lang.md`, waiting
 

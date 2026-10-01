@@ -137,7 +137,10 @@ step 0 of the plan. The section it goes to is in brackets.
   is written `0` (LUS2018). A tracked function emits no code, counts its
   tokens, admits any `match`, and ends. Its binders are held as row
   `tracked` of D6, with no mark. A function type is of class `0` when the
-  function is erased or tracked, and `*` when it runs.
+  function is erased or tracked, and `*` when it runs. A lambda for a
+  tracked function type lists the binders a call would write, `function ()
+  { .. }` when all are found, and what it mentions from outside is erased
+  there.
 - **D8. An action is not a term** [1.3, new rule 6]. A definition is an
   action when it runs or is tracked and has a binder or a result declared of
   a class known to be `1` or `tracked`; or when its body calls an action or binds a local
@@ -151,7 +154,9 @@ step 0 of the plan. The section it goes to is in brackets.
   values that only its result type speaks of. So a call through a function
   value not known is bound this way, and a function that makes one still
   reduces when it is given a known function. A result of a class not known
-  makes no action: `absurd` and `cast` stand in a type. An `extern` that runs and takes
+  makes no action: `absurd` and `cast` stand in a type. A function held at
+  `0` is closed, so a call through it is a term: `Eq(f(a), f(b))` in the
+  type of `cong`. A tracked function calls no action that runs (LUS4021). An `extern` that runs and takes
   or gives nothing used once is a function of its arguments: an effect takes
   a token.
 - **D9. Counting** [1.1]. A position runs, is tracked, or is erased. A use
@@ -170,7 +175,9 @@ step 0 of the plan. The section it goes to is in brackets.
   stands in any pattern, a plain binding included. A tuple
   pattern of one bare entry binds the field of that name and leaves the
   others out: `(got) = f(..)` on a result `(got: T, ...)`, and `(max) =
-  std.ord;` on a module. As a value, `(e)` is still the error that says to
+  std.ord;` on a module. As a value, `(name)` is the tuple whose field `name` is
+  the variable `name`, where a tuple with that field is expected: `(element)`
+  as the value of a body. Any other `(e)` is still the error that says to
   write `{ e }`.
 - **D11. A statement keeps what its call gives** [2.7]. A call used as a
   statement, or bound with a pattern that leaves fields out, puts each
@@ -227,11 +234,17 @@ step 0 of the plan. The section it goes to is in brackets.
   have a part, at its part scaled by the part of the cell; a content that holds any other token is not cut below 1
   (LUS4019: "the content holds a `Prophecy`"). The cut gives one token more, the `Shell(at,
   content, part)` of the record: what is left of the access when its fields
-  are taken, which is its erased fields and its padding. Mending takes the
-  shell and the fields. At part 1 it is a use of the whole: the constructor
-  applied to the fields as they are, with its erased fields found or
-  decided. Below part 1 it gives back the content of the shell and no
-  other: the erased fields of a shared record are not chosen again. A field may be written while the others stand:
+  are taken, which is its erased fields and its padding. A `tracked` field
+  comes out at the cut, not when it is asked. Mending takes the shell and
+  the fields. Where each field holds what it was cut with, it gives back
+  the content of the shell, at any part: no rule of conversion would make a
+  constructor applied to the fields of `held` equal to `held`. Otherwise it
+  needs part 1 and is a use of the whole: the constructor applied to the
+  fields as they are, with its erased fields found or decided. The cell of
+  a field whose type mentions other fields, as `buf: Ref(Array(T,
+  nat(cap)))` mentions `cap`, has the type of the field with those left
+  out, a some-type (D36): it takes a value of the field's type at any value
+  of the others, and the mend checks the fields against each other. A field may be written while the others stand:
   the whole is checked where it is asked, and LUS4007 is retired. An
   `.Uninit` record is cut into `.Uninit` fields and mended from them.
 - **D21. An array in a cell** [2.10]. The content of an `Array(T, n)` is
@@ -239,7 +252,14 @@ step 0 of the plan. The section it goes to is in brackets.
   to the other, with the whole access only: two parts never spell one
   content two ways. A read or a write at an index leaves `update` in the
   content, as today. An access to an array is cut at an index into two
-  ranges, and one cell of it is taken as a cell.
+  ranges, and one cell of it is taken as a cell. The content of a piece is
+  spelled one way, whatever cuts made it: the range of `count` cells from
+  `from` holds `take(count, drop(from, cells))`, the front `take(k, cells)`,
+  the back `drop(k, cells)`, and one cell `content_at(cells, i)`. Mended,
+  the pieces as they were cut give `cells`; with one cell changed,
+  `update(cells, i, c)`; with a range changed to `r`, `append(take(from,
+  cells), append(r, drop(add(from, count), cells)))`. The lemmas that say
+  so are proved in the prelude, and the checker calls them.
 - **D22. `Alloc(at, by, part)`** [4.2] is the right to free, a `tracked
   Type`. It has a part, as an access has, so a value that holds one is cut
   below 1 (D20); `Alloc(at)` is part 1, and only part 1 frees. `alloc`
@@ -272,7 +292,9 @@ step 0 of the plan. The section it goes to is in brackets.
   extern of `memory.lus` that assumes it, where a token comes into scope
   beside the others. Never from a `0` binder. The first four are of a cell
   that is not empty, `Lt(0, size(T))`: an access to no cell holds at any
-  part, at any address, with any content.
+  part, at any address, with any content. `size(T)` is a closed number for
+  a closed type, and 3.1 knows that `size(Array(T, n))` is above zero
+  exactly when `n` and `size(T)` are.
   1. The part of an access held is at most 1.
   2. Two accesses whose parts sum above 1, on ranges that are not empty, are
      on ranges apart. So two accesses of part 1 are at two addresses.
@@ -296,8 +318,10 @@ step 0 of the plan. The section it goes to is in brackets.
   scope does not matter.
 - **D28. For an `Access` the address is the input** [4.6], and content and
   part are found by unification. "The same address" is a proof by 3.2, with
-  3.1 for the indices and the ranges in it. A candidate whose address is
-  neither proved the same nor proved apart is LUS4008, with the
+  3.1 for the indices and the ranges in it. A candidate proved at the address
+  answers, whatever is known of the others: a token at the address is the
+  right to it. Where none is proved the same, a candidate whose address is
+  not proved apart is LUS4008, with the
   counterexample: "I do not know that `p` is `q`: `p = 16`, `q = 24`".
 - **D29. Where the search runs** [4.6, 5]. Where the statement stands, with
   the hypotheses in scope there: 3.1 and 3.2 are asked at that point and not
