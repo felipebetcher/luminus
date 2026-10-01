@@ -163,13 +163,19 @@ impl Locals {
         };
         let place = Self::static_refused(&self.env, place_value(cx, &self.env, place, rec)?)?;
         let level = self.depth();
+        let held = crate::eval::held_content(cx, &ty, Value::var(level), rec)?;
         self.entries.push(Entry {
             ty,
             value: None,
             env_before: self.env.clone(),
             twin_of: Some(place.clone()),
         });
-        self.env = self.env.push_twin(Value::var(level), place);
+        self.env = match held {
+            Some(content) => self
+                .env
+                .push_twin_holding(Value::var(level), content, place),
+            None => self.env.push_twin(Value::var(level), place),
+        };
         Ok(level)
     }
 
@@ -1211,10 +1217,19 @@ fn twin_type(
 ) -> Result<Value, CoreError> {
     let env = locals.env().clone();
     let place = eval_place(cx, &env, id, rec)?;
-    let Some((level, _)) = env.twin_at(&place) else {
+    let Some((level, _, holds)) = env.twin_entry(&place) else {
         return Ok(declared);
     };
     let twin = locals.ty(level).cloned().ok_or(CoreError::BadId)?;
+    // A binder that holds the value of a full cell has the cell's type.
+    let twin = match holds {
+        true => {
+            let builtins = *cx.signature().builtins();
+            let content = builtins.content.ok_or(CoreError::BadId)?;
+            Value::TypeCon(content, crate::value::Args::from(vec![twin]))
+        }
+        false => twin,
+    };
     let builtins = *cx.signature().builtins();
     let (Some(content), Some(list)) = (builtins.content, builtins.list) else {
         return Err(CoreError::BadId);

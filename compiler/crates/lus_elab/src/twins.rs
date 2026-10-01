@@ -636,6 +636,17 @@ pub fn bind_rebinds(
                     rebind.ty.clone(),
                     rebind.value.clone(),
                 );
+                // A fact a call leaves in its tuple, as the fullness of
+                // what a writer left, is a hypothesis with no name
+                // (`lang.md` 3.1).
+                if rebind.local.is_none()
+                    && rebind.from.is_some()
+                    && rebind.name == HIDDEN
+                    && crate::holes::decides_a_hole(ctx.cx(), &rebind.ty, 0).is_some()
+                {
+                    let at = ctx.loc(origin);
+                    ctx.set_anonymous(crate::hypotheses::Anonymous::Left(at));
+                }
                 None
             }
         };
@@ -736,7 +747,7 @@ fn live_indices(ctx: &Ctx, array: &PlaceValue) -> Vec<Value> {
 /// is made: two numbers that differ, or a proof in scope of
 /// `Not(Eq(Nat, i, j))` either way round, each index as a `u64` or as its
 /// `nat`.
-fn decided_apart(ctx: &mut Ctx, one: &Value, other: &Value) -> Elab<bool> {
+pub(crate) fn decided_apart(ctx: &mut Ctx, one: &Value, other: &Value) -> Elab<bool> {
     if let (Some(a), Some(b)) = (closed(ctx, one)?, closed(ctx, other)?) {
         return Ok(a != b);
     }
@@ -851,7 +862,7 @@ fn closed(ctx: &mut Ctx, value: &Value) -> Elab<Option<lus_core::nat::BigUint>> 
 }
 
 /// Whether two types convert, with nothing solved.
-fn converts(ctx: &mut Ctx, one: &Value, other: &Value) -> Elab<bool> {
+pub(crate) fn converts(ctx: &mut Ctx, one: &Value, other: &Value) -> Elab<bool> {
     use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
     let at = ConvAt {
         depth: ctx.depth(),
@@ -871,22 +882,13 @@ fn rebind_whole(
     origin: Origin,
 ) -> Elab<(Name, TermId, Option<Place>, TermId)> {
     let key = place_value(array);
-    let Some((level, value)) = ctx
-        .env()
-        .twin_at(&key)
-        .map(|(level, value)| (level, value.clone()))
-    else {
+    let Some(value) = ctx.env().twin(&key).cloned() else {
         return Err(ElabError::not_built_yet(
             ctx.loc(origin),
             "a twin under an index that is not decided apart from another, of an array with no twin",
         ));
     };
-    let ty = ctx
-        .locals()
-        .iter()
-        .find(|local| local.level == level)
-        .map(|local| local.ty.clone())
-        .ok_or(ElabError::Core(CoreError::BadId))?;
+    let ty = twin_type_at(ctx, &key)?.ok_or(ElabError::Core(CoreError::BadId))?;
     let ty_term = ctx.quote(&ty)?;
     let value_term = ctx.quote(&value)?;
     let id = array.place(ctx)?;
@@ -1068,12 +1070,15 @@ fn full_of(
     if let Some(found) = inside(&forced) {
         return Ok(Some((found, None)));
     }
-    let Value::Rigid(Head::Var(level), spine) = &forced else {
-        return Ok(None);
+    // Any other twin, as the out twin a writer left, is full by the facts
+    // in scope or not known full; the proof is then a hole of 3.2.
+    let level = match &forced {
+        Value::Rigid(Head::Var(level), spine) if spine.is_empty() => *level,
+        _ => {
+            return Ok(crate::places::held_value(ctx, &forced)?.map(|value| (value, None)));
+        }
     };
-    if !spine.is_empty() {
-        return Ok(None);
-    }
+    let level = &level;
     let eq_id = ctx.cx().signature().builtins().eq;
     let types: Vec<(Lvl, Value)> = ctx
         .locals()
@@ -1176,4 +1181,25 @@ pub fn stated_depths_in(
     found.sort_unstable();
     found.dedup();
     found
+}
+
+/// The type of the innermost twin of the cell at a place: the type of its
+/// binder, or `Content(T)` when the binder holds the value `T` inside the
+/// full cell, as a state a loop carries a full cell by (`lang.md` 2.14).
+pub fn twin_type_at(ctx: &Ctx, key: &PlaceValue) -> Elab<Option<Value>> {
+    let Some((level, _, holds)) = ctx.env().twin_entry(key) else {
+        return Ok(None);
+    };
+    let Some(ty) = ctx
+        .locals()
+        .iter()
+        .find(|local| local.level == level)
+        .map(|local| local.ty.clone())
+    else {
+        return Ok(None);
+    };
+    match holds {
+        true => Ok(Some(content_type(ctx, ty)?)),
+        false => Ok(Some(ty)),
+    }
 }

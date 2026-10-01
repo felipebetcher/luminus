@@ -131,7 +131,18 @@ pub fn result_with_out_twins(
         let left = match writer.to {
             Some(to) => {
                 let term = crate::expr::check(ctx, to, &sort)?;
-                ctx.eval(term)?
+                let left = ctx.eval(term)?;
+                // The cell keeps its layout: the `U` it is left with fits
+                // the cell of `T` (`lang.md` 4.6).
+                if !crate::cells::fits(ctx, &writer.content, &left)? {
+                    return Err(crate::cells::does_not_fit(
+                        ctx,
+                        ctx.expr_loc(to),
+                        &writer.content,
+                        &left,
+                    ));
+                }
+                left
             }
             None => writer.content.clone(),
         };
@@ -462,14 +473,44 @@ fn exit_tuple(
             ctx.unify(origin, &value_ty, &again)?;
         }
     }
-    let mut terms = Vec::with_capacity(after.len().saturating_add(1));
-    for one in &after {
-        terms.push(ctx.quote(one)?);
+    if matches!(ctx.cx().store().term(term), Some(Term::Var(_))) {
+        let mut terms = Vec::with_capacity(after.len().saturating_add(1));
+        for one in &after {
+            terms.push(ctx.quote(one)?);
+        }
+        terms.push(term);
+        let ty = ctx.quote(&frame.result)?;
+        let range = ctx.cx_mut().store_mut().add_terms(&terms);
+        return Ok(ctx.add(Term::Tuple(ty, range), origin));
     }
-    terms.push(term);
-    let ty = ctx.quote(&frame.result)?;
-    let range = ctx.cx_mut().store_mut().add_terms(&terms);
-    Ok(ctx.add(Term::Tuple(ty, range), origin))
+    // A value that runs is bound first to a hidden local, and the tuple
+    // holds that local: the value field may be of class `*`, and the value,
+    // which may use a `1` local, runs once (`lang.md` 1.2).
+    let value_ty = value_type(ctx, &closure, &after)?;
+    let value_ty_term = ctx.quote(&value_ty)?;
+    let locals = ctx.locals_len();
+    ctx.push_bound(None, HIDDEN, value_ty, None);
+    let made = (|| -> Elab<TermId> {
+        let mut terms = Vec::with_capacity(after.len().saturating_add(1));
+        for one in &after {
+            terms.push(ctx.quote(one)?);
+        }
+        terms.push(ctx.add(Term::Var(Ix(0)), origin));
+        let ty = ctx.quote(&frame.result)?;
+        let range = ctx.cx_mut().store_mut().add_terms(&terms);
+        Ok(ctx.add(Term::Tuple(ty, range), origin))
+    })();
+    ctx.truncate_locals(locals);
+    let body = made?;
+    let id = ctx.cx_mut().store_mut().add_let(LetData {
+        name: HIDDEN,
+        ty: value_ty_term,
+        written: Written::None,
+        twin_of: None,
+        value: term,
+        body,
+    });
+    Ok(ctx.add(Term::Let(id), origin))
 }
 
 /// The type of the value field of a result, under the fields before it.
@@ -556,11 +597,7 @@ fn newest_twin(ctx: &mut Ctx, path: &PlacePath, origin: Origin) -> Elab<(Value, 
             "an exit where the cell of a writer has no twin",
         ));
     };
-    let ty = ctx
-        .env()
-        .twin_at(&key)
-        .and_then(|(level, _)| ctx.locals().iter().find(|local| local.level == level))
-        .map(|local| local.ty.clone());
+    let ty = crate::twins::twin_type_at(ctx, &key)?;
     Ok((now, ty))
 }
 
@@ -666,7 +703,7 @@ fn full_inside(ctx: &mut Ctx, content: &Value, many: bool) -> Elab<Option<Value>
 }
 
 /// `.Refl` of `Eq(T, left, left)`.
-fn refl(ctx: &mut Ctx, ty: &Value, left: &Value) -> Elab<Value> {
+pub(crate) fn refl(ctx: &mut Ctx, ty: &Value, left: &Value) -> Elab<Value> {
     let builtins = *ctx.cx().signature().builtins();
     let eq = builtins.eq.ok_or(ElabError::Core(CoreError::BadId))?;
     let decl = ctx
@@ -1002,10 +1039,7 @@ fn rebind_locals(
     let path = PlacePath::of(first.level);
     let twin_ty = {
         let key = ctx.resolved_place(crate::twins::place_value(&path));
-        ctx.env()
-            .twin_at(&key)
-            .and_then(|(level, _)| ctx.locals().iter().find(|local| local.level == level))
-            .map(|local| local.ty.clone())
+        crate::twins::twin_type_at(ctx, &key)?
     };
     let Some(twin_ty) = twin_ty else {
         return Err(ElabError::Core(CoreError::Malformed));

@@ -21,9 +21,9 @@ and the rest `*` set to `.Uninit` before a statement that asks it);
 
 ## Start
 
-1. `git merge --ff-only claude/happy-babbage-ke0hq7` in your worktree,
-   then `sh docs/scratchpad/classes/briefs/take.sh
-   /home/user/luminus/.claude/worktrees/agent-a5f905c23996bc199`.
+1. `git merge --ff-only claude/happy-babbage-ke0hq7` in your worktree.
+   ME1b's work is already committed there (the row "save" of
+   `plan.md` section 7), with the six tests failing.
 2. Other agents build at the same time: `export CARGO_BUILD_JOBS=2`.
 
 ## What to build, in this order

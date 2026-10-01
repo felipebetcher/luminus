@@ -1228,6 +1228,38 @@ impl<'s> Ctx<'s> {
         Ok(level)
     }
 
+    /// Brings into scope an erased binder of type `T` that holds the value
+    /// of a full cell: the twin of the cell is then `.Init` of it, a state a
+    /// loop carries a full cell by (`lang.md` 2.14).
+    pub fn push_twin_holding(
+        &mut self,
+        name: Name,
+        ty: Value,
+        place: lus_core::term::Place,
+    ) -> Elab<Lvl> {
+        let env_before = self.env.clone();
+        let place = lus_core::eval::place_value(&self.cx, &env_before, place, 0)?;
+        let name = match (name, self.place_text(&place, 0)) {
+            (crate::twins::HIDDEN, Some(text)) => self.made_name(&text),
+            (name, _) => name,
+        };
+        let level = self.push_bound(None, name, ty.clone(), Some(Mark::Erased));
+        let content = crate::twins::init(self, ty, Value::var(level))?;
+        let place = env_before.resolved(&place).unwrap_or(place);
+        if let Some(local) = self.locals.last_mut() {
+            local.twin_of = Some(place.clone());
+        }
+        self.env = env_before.push_twin_holding(Value::var(level), content, place);
+        Ok(level)
+    }
+
+    /// A place as a message writes it: a field or an index step goes
+    /// through a pointer with no `.deref` before it (`lang.md` 2.10).
+    pub fn text_of_place(&self, place: &lus_core::value::PlaceValue) -> Option<String> {
+        let text = self.place_text(place, 0)?;
+        Some(text.replace(".deref.", ".").replace(".deref[", "["))
+    }
+
     /// A place as the source writes it, from the names of the locals: the
     /// variable, then `.deref`, `.field` and `[_]` for each step. `None` for
     /// a place no local names.
@@ -1707,7 +1739,15 @@ impl<'s> Ctx<'s> {
             // The marks of the context ride along for printing. Resource checking reads
             // the term a meta was solved with, never this type.
             let written = Written::from_mark(local.mark.unwrap_or(Mark::Many));
-            binders.push(Binder::new(local.name, ty, written, false));
+            let mut binder = Binder::new(local.name, ty, written, false);
+            // A twin of the context stays the twin of its cell in the
+            // solution, so that a read in it waits on the same twin where the
+            // solution is read again (`lang.md` 2.10).
+            binder.twin_of = match &local.twin_of {
+                Some(place) => self.place_over(place, &abstraction.levels, at),
+                None => None,
+            };
+            binders.push(binder);
         }
         let result = self.rename(ty, &abstraction, Lvl(arity))?;
         let closed = if binders.is_empty() {
@@ -1724,6 +1764,36 @@ impl<'s> Ctx<'s> {
             unifier.made_runtime(cx, meta);
         }
         self.applied(meta, &abstraction.levels, origin)
+    }
+
+    /// A place of the context as a place under the binders of a metavariable
+    /// over `levels`, at binder `at`: `None` when it names a variable the
+    /// metavariable is no function of, or an index.
+    fn place_over(
+        &mut self,
+        place: &lus_core::value::PlaceValue,
+        levels: &[Lvl],
+        at: usize,
+    ) -> Option<lus_core::term::Place> {
+        use lus_core::term::Place;
+        use lus_core::value::PlaceValue;
+        let made = match place {
+            PlaceValue::Cell(level) => {
+                let position = levels.iter().position(|one| one == level)?;
+                let back = at.checked_sub(position.checked_add(1)?)?;
+                Place::Cell(lus_core::ids::Ix(u32::try_from(back).ok()?))
+            }
+            PlaceValue::Val(inner) => {
+                let inner = self.place_over(inner, levels, at)?;
+                Place::Val(self.cx.store_mut().add_place(inner))
+            }
+            PlaceValue::Proj(inner, field, name) => {
+                let inner = self.place_over(inner, levels, at)?;
+                Place::Proj(self.cx.store_mut().add_place(inner), *field, *name)
+            }
+            _ => return None,
+        };
+        Some(made)
     }
 
     /// A fresh metavariable that stands for a type: its own type is `Type` at

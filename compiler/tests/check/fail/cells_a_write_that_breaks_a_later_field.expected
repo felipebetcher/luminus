@@ -1,0 +1,14 @@
+error[LUS4007]: a write that breaks a later field: `buf` depends on `len`: take `b` apart
+  --> compiler/tests/check/fail/cells_a_write_that_breaks_a_later_field/main.lus:15:9
+   |
+15 |     mut b.len = 3;   //~ ERROR LUS4007
+   |         ^^^^^
+   = field: buf
+
+error[LUS4007]: a write that breaks a later field: `ok` depends on `at`: take `q` apart
+  --> compiler/tests/check/fail/cells_a_write_that_breaks_a_later_field/main.lus:20:9
+   |
+20 |     mut q.at[0] = 9;   //~ ERROR LUS4007
+   |         ^^^^^^^
+   = field: ok
+2 errors

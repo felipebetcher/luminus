@@ -1,0 +1,7 @@
+error[LUS4005]: a read of a cell that is not full: `p.held` is uninit here: it was moved out, or never written
+  --> compiler/tests/check/fail/cells_a_field_moved_out_twice/main.lus:14:9
+   |
+14 |     i = p.held;   //~ ERROR LUS4005
+   |         ^^^^^^
+   = cell: p.held
+1 error

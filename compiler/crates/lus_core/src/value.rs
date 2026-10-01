@@ -413,13 +413,22 @@ struct Node {
     /// The place this value is the content of, when its binder is a twin.
     /// It sits behind an `Rc` so that a node that is no twin grows by one
     /// word only.
-    twin_of: Option<Rc<PlaceValue>>,
+    twin_of: Option<Rc<TwinOf>>,
     /// The local this value is, when a telescope binder was given a bare
     /// variable: a place of the binder names that local's cell.
     cell_of: Option<Lvl>,
     /// How many values this cell and the ones under it hold.
     len: u32,
     rest: Env,
+}
+
+/// The cell a twin binder is the content of, and, for a binder that holds
+/// the value inside a full cell, the content `.Init(v)` it stands for
+/// (`lang.md` 2.14).
+#[derive(Debug)]
+struct TwinOf {
+    place: PlaceValue,
+    held: Option<Value>,
 }
 
 impl Env {
@@ -453,7 +462,19 @@ impl Env {
     /// place: a twin, which `twin` finds again.
     pub fn push_twin(&self, value: Value, place: PlaceValue) -> Env {
         let place = self.resolved(&place).unwrap_or(place);
-        self.push_with(value, Some(Rc::new(place)))
+        self.push_with(value, Some(Rc::new(TwinOf { place, held: None })))
+    }
+
+    /// The environment with one more value, the value inside the full cell
+    /// at the place: the twin of that cell is `content`, its `.Init`, which
+    /// `twin` finds (`lang.md` 2.14).
+    pub fn push_twin_holding(&self, value: Value, content: Value, place: PlaceValue) -> Env {
+        let place = self.resolved(&place).unwrap_or(place);
+        let twin = TwinOf {
+            place,
+            held: Some(content),
+        };
+        self.push_with(value, Some(Rc::new(twin)))
     }
 
     /// The environment with one more value, a variable given to a binder
@@ -497,7 +518,7 @@ impl Env {
         at.cell_of
     }
 
-    fn push_with(&self, value: Value, twin_of: Option<Rc<PlaceValue>>) -> Env {
+    fn push_with(&self, value: Value, twin_of: Option<Rc<TwinOf>>) -> Env {
         Env(Some(Rc::new(Node {
             value,
             twin_of,
@@ -529,14 +550,26 @@ impl Env {
     /// it, with the level of its binder: the type of that binder is the type
     /// the cell holds now (`lang.md` 2.10).
     pub fn twin_at(&self, place: &PlaceValue) -> Option<(Lvl, &Value)> {
+        self.twin_entry(place)
+            .map(|(level, content, _)| (level, content))
+    }
+
+    /// The innermost twin of the cell at the place, as [`Env::twin_at`]
+    /// finds it, and whether its binder holds the value inside the full cell
+    /// rather than the content: its type is then the type of the cell, not
+    /// `Content` of it (`lang.md` 2.14).
+    pub fn twin_entry(&self, place: &PlaceValue) -> Option<(Lvl, &Value, bool)> {
         let resolved = self.resolved(place);
         let place = resolved.as_ref().unwrap_or(place);
         let mut current = self;
         loop {
             let node = current.0.as_deref()?;
-            if let Some(of) = node.twin_of.as_ref() {
+            if let Some(twin) = node.twin_of.as_ref() {
+                let of = &twin.place;
                 if of.same_cell(place) {
-                    return Some((Lvl(node.len.saturating_sub(1)), &node.value));
+                    let content = twin.held.as_ref().unwrap_or(&node.value);
+                    let holds = twin.held.is_some();
+                    return Some((Lvl(node.len.saturating_sub(1)), content, holds));
                 }
                 if of.is_under(place) || place.holds(of) || of.is_unknown() {
                     return None;
@@ -557,7 +590,7 @@ impl Env {
         let mut current = self;
         loop {
             let node = current.0.as_deref()?;
-            if let Some(of) = node.twin_of.as_ref()
+            if let Some(of) = node.twin_of.as_ref().map(|twin| &twin.place)
                 && (of.same_cell(place)
                     || of.is_under(place)
                     || place.holds(of)

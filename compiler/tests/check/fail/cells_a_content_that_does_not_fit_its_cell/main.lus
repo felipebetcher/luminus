@@ -1,0 +1,18 @@
+// The type of a cell may change by a write, and its layout may not
+// (lang.md 4.6). A writer that promises an `Array(u64, 2)` for a cell of
+// `u64`, and a local written with an array, are the error "`U` does not fit
+// the cell of `T`". A promise of the same layout passes.
+
+pub widen = function (w: Mut u64 -> Array(u64, 2)) {   //~ ERROR LUS4016
+    mut w.deref = [1, 2];
+};
+
+pub rewrite = function (x: u64) -> Array(u64, 2) {
+    y: Array(u64, 2) = [1, 2];
+    mut x = y;   //~ ERROR LUS4016
+    x
+};
+
+pub same = function (w: Mut u64 -> u64) {
+    mut w.deref = 2;
+};

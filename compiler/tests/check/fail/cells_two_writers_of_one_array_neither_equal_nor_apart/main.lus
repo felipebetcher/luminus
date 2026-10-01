@@ -1,0 +1,25 @@
+// `x[i]` and `x[j]` are one cell unless 3.1 decides `i` and `j` apart
+// (lang.md 2.10). Two writers of `p[i]` and `p[j]` in one call, with nothing
+// that says the indices differ, are the error "`p[j]` may be `p[i]`: neither
+// equal nor apart is decided". At `0` and `1` the cells are apart: `ends`
+// passes.
+
+(Ptr, heap) = std.memory;
+
+pub swap = function (a: Mut u64, b: Mut u64) {
+    x = a.deref;
+    y = b.deref;
+    mut a.deref = y;
+    mut b.deref = x;
+};
+
+pub any = function (
+    p: Ptr(Array(u64, 4)),
+    i: u64,
+    j: u64,
+    small: Lt(nat(i), 4),
+    smaller: Lt(nat(j), 4),
+) -> Ptr(Array(u64, 4)) {
+    swap(a = mut p[i], b = mut p[j]);   //~ ERROR LUS4008
+    p
+};

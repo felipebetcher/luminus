@@ -134,14 +134,6 @@ fn elaborate_match(
     let Some(ast) = ctx.ast() else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    // `match ref path` and `match mut path` lend the scrutinee (`lang.md`
-    // 2.6 and 4.6), which the checker does not type yet.
-    if let Expr::Ref(_) | Expr::Mut { .. } = ctx.expr(scrutinee) {
-        return Err(ElabError::not_implemented(
-            ctx.expr_loc(scrutinee),
-            "a lent scrutinee, `match ref` or `match mut`",
-        ));
-    }
     let cases: Vec<Case> = ast
         .branches(branches)
         .iter()
@@ -151,6 +143,41 @@ fn elaborate_match(
         })
         .collect();
     let at = ctx.origin_of_expr(expr);
+    // `match ref path` and `match mut path` lend the scrutinee and take
+    // apart the record in its cell (`lang.md` 2.6 and 4.6).
+    let lent = match ctx.expr(scrutinee) {
+        Expr::Ref(inner) => Some((lus_core::term::LendKind::Ref, inner)),
+        Expr::Mut { inner } => Some((lus_core::term::LendKind::Mut, inner)),
+        _ => None,
+    };
+    if let Some((kind, inner)) = lent {
+        let found = crate::places::resolve(ctx, inner)?;
+        let Some(mut cell) = found.filter(|cell| cell.path.in_memory()) else {
+            return Err(ElabError::not_built_yet(
+                ctx.expr_loc(scrutinee),
+                "a lent scrutinee that is not a cell in memory",
+            ));
+        };
+        if kind == lus_core::term::LendKind::Mut
+            && let Some(reader) = &cell.reader
+        {
+            return Err(ElabError::of(
+                Diagnostic::new(
+                    codes::LEND_OF_NO_CELL,
+                    ctx.expr_loc(scrutinee),
+                    format!("`{reader}` is a reader: its cell is not written"),
+                )
+                .with_data("reason", Data::str(format!("`{reader}` is a reader"))),
+            ));
+        }
+        if kind == lus_core::term::LendKind::Ref && cell.reader.is_none() {
+            cell.reader = Some(crate::places::text_of(ctx, inner));
+        }
+        let made =
+            crate::lent_pattern::on_lend(ctx, (cell, kind, None), &cases, at, expected, &mut None);
+        branches_done(ctx);
+        return made;
+    }
     let origin = ctx.origin_of_expr(scrutinee);
     let (term, ty) = crate::expr::infer(ctx, scrutinee)?;
     let subject = Subject {
@@ -174,12 +201,43 @@ pub(crate) fn run(
     rest: Rest<'_, '_>,
 ) -> Elab<(TermId, Value)> {
     // A pattern goes through a lend as a field step does (`lang.md` 2.10, "A
-    // pattern on a lend"), which is not built.
-    if let Value::Lent(..) = ctx.force(&subject.ty)? {
-        return Err(ElabError::not_built_yet(
-            ctx.loc(subject.origin),
-            "a pattern on a lend",
-        ));
+    // pattern on a lend"): it takes apart the record in the cell lent.
+    if let Value::Lent(kind, parts) = ctx.force(&subject.ty)? {
+        let depth = ctx.depth();
+        let level = match ctx.cx().store().term(subject.term) {
+            Some(Term::Var(ix)) => Lvl::of_index(depth, ix),
+            _ => None,
+        };
+        let Some(level) = level else {
+            return Err(ElabError::not_built_yet(
+                ctx.loc(subject.origin),
+                "a pattern on a lend that is not a variable",
+            ));
+        };
+        let reader = match kind {
+            lus_core::term::LendKind::Ref => ctx
+                .locals()
+                .iter()
+                .find(|local| local.level == level)
+                .map(|local| ctx.text_of(local.name)),
+            lus_core::term::LendKind::Mut => None,
+        };
+        let cell = crate::places::CellPath {
+            path: crate::places::PlacePath::of(level).with(crate::places::Step::Val),
+            ty: parts.0.clone(),
+            origin: subject.origin,
+            reader,
+        };
+        let made = crate::lent_pattern::on_lend(
+            ctx,
+            (cell, kind, Some(subject.term)),
+            cases,
+            at,
+            expected,
+            rest,
+        );
+        branches_done(ctx);
+        return made;
     }
     // A nested pattern is part of the one its field stands in, which was
     // looked at whole.
@@ -2601,7 +2659,7 @@ enum Kind {
 
 /// The pattern an `as` stands on, and the name it gives the whole value. A
 /// pattern with no `as` is its own.
-fn without_as(ctx: &Ctx, pat: PatId) -> (PatId, Option<Ident>) {
+pub(crate) fn without_as(ctx: &Ctx, pat: PatId) -> (PatId, Option<Ident>) {
     match ctx.pat(pat) {
         Pat::As { pat: inner, name } => (inner, Some(name)),
         _ => (pat, None),
@@ -2650,7 +2708,7 @@ fn as_on_as(ctx: &mut Ctx, pat: PatId) -> ElabError {
 
 /// The constructor of that name of that type, when it is visible here
 /// (`lang.md` 2.9).
-fn visible_ctor(ctx: &Ctx, type_con: TypeConId, name: Ident) -> Option<CtorId> {
+pub(crate) fn visible_ctor(ctx: &Ctx, type_con: TypeConId, name: Ident) -> Option<CtorId> {
     let ctor = ctx.ctor_of(type_con, name.sym)?;
     if ctx.ctor_is_visible(type_con, ctor) {
         Some(ctor)
@@ -2660,7 +2718,7 @@ fn visible_ctor(ctx: &Ctx, type_con: TypeConId, name: Ident) -> Option<CtorId> {
 }
 
 /// The field patterns of a branch, which a bare constructor name has none of.
-fn fields_of(ctx: &Ctx, pat: PatId) -> Vec<FieldPat> {
+pub(crate) fn fields_of(ctx: &Ctx, pat: PatId) -> Vec<FieldPat> {
     let range = match ctx.pat(pat) {
         Pat::Ctor { fields, .. } | Pat::Tuple(fields) => fields,
         _ => Range::EMPTY,
@@ -2684,7 +2742,7 @@ struct Opened {
 
 /// What the entries of a pattern belong to, for the messages.
 #[derive(Clone, Copy)]
-enum Shown {
+pub(crate) enum Shown {
     /// A constructor.
     Ctor(CtorId),
     /// A tuple.
@@ -2830,7 +2888,7 @@ fn by_name(binder: &Binder) -> bool {
 /// in the order of the declaration, and any may be left out. On an erased
 /// value the positional fields take a pattern each, in order, and an implicit
 /// one is left out or written `name = pattern` after them.
-fn match_fields(
+pub(crate) fn match_fields(
     ctx: &mut Ctx,
     binders: &[Binder],
     written: &[FieldPat],

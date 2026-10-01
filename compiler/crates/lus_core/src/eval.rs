@@ -354,15 +354,7 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
         }
         Term::Read(place) => {
             let place = eval_place(cx, env, place, next)?;
-            if let Some(value) = full_content(cx, env, &place, next)? {
-                return Ok(value);
-            }
-            // A cell's content changes at each write, so a read that stays
-            // stuck names the twin it waited on (`lang.md` 2.10).
-            Ok(memory(match env.waited_on(&place) {
-                Some(level) => MemoryHead::ReadAt(place, level),
-                None => MemoryHead::Read(place),
-            }))
+            read_value(cx, env, place, next)
         }
         Term::Write(place, value) => Ok(memory(MemoryHead::Write(
             eval_place(cx, env, place, next)?,
@@ -386,6 +378,29 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
             apply_at(cx, head, args, next)
         }
     }
+}
+
+/// What a read of the cell at `place` gives in an erased position: the
+/// value inside a full twin, and a stuck read otherwise. A field of a record
+/// in memory whose content no newer twin of the field changed is the field
+/// of the read of the record, so that `p.f` read is the `f` of `p.deref`
+/// read (`lang.md` 2.10, "A record in memory").
+fn read_value(cx: &Cx, env: &Env, place: PlaceValue, depth: u32) -> Result<Value, CoreError> {
+    if let Some(value) = full_content(cx, env, &place, depth)? {
+        return Ok(value);
+    }
+    if let PlaceValue::Proj(inner, field, name) = &place
+        && env.waited_on(&place) == env.waited_on(inner)
+    {
+        let whole = read_value(cx, env, (**inner).clone(), depth.saturating_add(1))?;
+        return project(cx, whole, *field, *name);
+    }
+    // A cell's content changes at each write, so a read that stays
+    // stuck names the twin it waited on (`lang.md` 2.10).
+    Ok(memory(match env.waited_on(&place) {
+        Some(level) => MemoryHead::ReadAt(place, level),
+        None => MemoryHead::Read(place),
+    }))
 }
 
 /// A stuck memory operation as a value.
@@ -428,13 +443,61 @@ pub fn bind_telescope(
     if binders.iter().all(|binder| binder.twin_of.is_none()) {
         return Ok(env.extend(values.iter().cloned()));
     }
-    let places: Vec<Option<Place>> = binders.iter().map(|binder| binder.twin_of).collect();
+    let binders = binders.to_vec();
     let mut inner = env.clone();
     for (index, value) in values.iter().enumerate() {
-        let twin_of = places.get(index).copied().flatten();
-        inner = bind(cx, &inner, value.clone(), twin_of, depth)?;
+        inner = match binders.get(index) {
+            Some(binder) => bind_binder(cx, &inner, value.clone(), binder, depth)?,
+            None => inner.push(value.clone()),
+        };
     }
     Ok(inner)
+}
+
+/// The environment with one more value given to a binder of a telescope:
+/// a twin when the binder is one, and a binder that holds the value inside a
+/// full cell stands for `.Init` of it (`lang.md` 2.10 and 2.14).
+fn bind_binder(
+    cx: &Cx,
+    env: &Env,
+    value: Value,
+    binder: &crate::term::Binder,
+    depth: u32,
+) -> Result<Env, CoreError> {
+    let Some(place) = binder.twin_of else {
+        return Ok(env.push(value));
+    };
+    let ty = eval_at(cx, env, binder.ty, depth)?;
+    match held_content(cx, &ty, value.clone(), depth)? {
+        Some(content) => {
+            let place = place_value(cx, env, place, depth)?;
+            Ok(env.push_twin_holding(value, content, place))
+        }
+        None => bind(cx, env, value, Some(place), depth),
+    }
+}
+
+/// The content a twin binder of type `ty` given `value` stands for when it
+/// holds the value inside a full cell, `.Init(value)`: a binder whose type
+/// is the cell's own, not `Content` or `List` of it, as a state a loop
+/// carries a full cell by (`lang.md` 2.14). `None` for a binder that is the
+/// content itself.
+pub fn held_content(
+    cx: &Cx,
+    ty: &Value,
+    value: Value,
+    depth: u32,
+) -> Result<Option<Value>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let (Some(content), Some(list), Some(init)) = (builtins.content, builtins.list, builtins.init)
+    else {
+        return Ok(None);
+    };
+    Ok(match force_at(cx, ty.clone(), depth)? {
+        Value::TypeCon(found, _) if found == content || found == list => None,
+        Value::Flex(..) => None,
+        _ => Some(Value::Ctor(init, Rc::from(vec![ty.clone(), value]))),
+    })
 }
 
 /// The same, where a binder given a bare variable stands for that local's
@@ -449,15 +512,16 @@ pub fn bind_telescope_cells(
     depth: u32,
 ) -> Result<Env, CoreError> {
     let binders = cx.store.telescope(telescope).ok_or(CoreError::BadId)?;
-    let places: Vec<Option<Place>> = binders.iter().map(|binder| binder.twin_of).collect();
+    let binders = binders.to_vec();
     let mut inner = env.clone();
     for (index, value) in values.iter().enumerate() {
-        let twin_of = places.get(index).copied().flatten();
-        inner = match (twin_of, value) {
-            (None, Value::Rigid(Head::Var(local), spine)) if spine.is_empty() => {
+        let binder = binders.get(index);
+        inner = match (binder.and_then(|binder| binder.twin_of), value, binder) {
+            (None, Value::Rigid(Head::Var(local), spine), _) if spine.is_empty() => {
                 inner.push_cell_of(value.clone(), *local)
             }
-            _ => bind(cx, &inner, value.clone(), twin_of, depth)?,
+            (_, _, Some(binder)) => bind_binder(cx, &inner, value.clone(), binder, depth)?,
+            (_, _, None) => inner.push(value.clone()),
         };
     }
     Ok(inner)
@@ -1775,6 +1839,10 @@ pub fn open_telescope(
             Some(place) => Some(place_value(cx, &env, place, depth)?),
             None => None,
         };
+        let held = match twin {
+            Some(_) => held_content(cx, &ty, value.clone(), depth)?,
+            None => None,
+        };
         open.push(OpenBinder {
             mark: binder.mark_shim(),
             name: binder.name,
@@ -1787,9 +1855,10 @@ pub fn open_telescope(
             twin: twin.clone(),
             ty,
         });
-        env = match twin {
-            Some(place) => env.push_twin(value.clone(), place),
-            None => env.push(value.clone()),
+        env = match (twin, held) {
+            (Some(place), Some(content)) => env.push_twin_holding(value.clone(), content, place),
+            (Some(place), None) => env.push_twin(value.clone(), place),
+            (None, _) => env.push(value.clone()),
         };
     }
     Ok(open)

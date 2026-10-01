@@ -14,6 +14,7 @@
 
 pub mod block;
 pub mod call;
+pub mod cells;
 pub mod closest;
 pub mod constant;
 pub mod ctx;
@@ -32,6 +33,7 @@ pub mod inductive;
 pub mod items;
 pub mod lambda;
 pub mod lends;
+pub mod lent_pattern;
 pub mod lookup;
 pub mod loops;
 pub mod matching;

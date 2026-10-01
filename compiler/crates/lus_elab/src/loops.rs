@@ -60,6 +60,9 @@ struct Declared {
     /// The cell whose twin a hidden state carries, which the body knows as
     /// the content of that cell (`lang.md` 2.10 and 2.14).
     twin: Option<PlacePath>,
+    /// Whether that state holds the value inside the full cell, so that the
+    /// twin is `.Init` of it (`lang.md` 2.14).
+    holds: bool,
 }
 
 /// Everything the `Fix` of a `loop` or of a fuelled `function` is built from,
@@ -237,6 +240,7 @@ fn loop_pass(
             ty: at_firsts,
             ty_term: let_ty,
             value: value.clone(),
+            written: Written::None,
         });
         firsts.push(first);
         first_values.push(value);
@@ -252,6 +256,7 @@ fn loop_pass(
             sym: Some(state.name.sym),
             binder,
             twin: None,
+            holds: false,
         });
     }
 
@@ -274,6 +279,12 @@ fn loop_pass(
             ty: one.ty.clone(),
             ty_term,
             value: value.clone(),
+            // A twin is erased, and so is the value a full cell is carried
+            // by.
+            written: match one.sym {
+                Some(_) => Written::None,
+                None => Written::Ghost,
+            },
         });
         firsts.push(first);
         first_values.push(value);
@@ -294,6 +305,7 @@ fn loop_pass(
             sym: one.sym,
             binder,
             twin: one.place.clone(),
+            holds: one.holds,
         });
     }
 
@@ -401,7 +413,7 @@ fn loop_pass(
         let id = ctx.cx_mut().store_mut().add_let(LetData {
             name: start.name,
             ty: start.ty_term,
-            written: Written::None,
+            written: start.written,
             twin_of: None,
             value: *first,
             body: term,
@@ -478,14 +490,43 @@ fn loop_term(
     // value of the loop they jump to, and a jump stays a jump (`lang.md`
     // 2.14).
     let wraps = !jumps_out(ctx, data, depth);
-    let made = loop_pass(ctx, expr, data, expected, (&carried, wraps))?;
+    // A cell full where the loop starts is carried as the value inside it,
+    // so each turn knows it full; when a turn or an exit leaves it not
+    // full, the loop is elaborated again with the twin as the state, which
+    // knows nothing (`lang.md` 2.14).
+    let held = held_at_entry(ctx, &carried)?;
+    let made = match held.iter().any(|one| one.holds) {
+        true => {
+            let checkpoint = ctx.checkpoint();
+            let marks = ctx.changes_mark();
+            match loop_pass(ctx, expr, data, expected, (&held, wraps)) {
+                Ok(made) => (made, held),
+                Err(_) => {
+                    ctx.rewind(checkpoint);
+                    ctx.changes_back(marks);
+                    (
+                        loop_pass(ctx, expr, data, expected, (&carried, wraps))?,
+                        carried,
+                    )
+                }
+            }
+        }
+        false => (
+            loop_pass(ctx, expr, data, expected, (&carried, wraps))?,
+            carried,
+        ),
+    };
+    let (made, carried) = made;
     let value_ty = made.value_ty.ok_or(CoreError::BadId)?;
     for rebind in made.changes {
         if !is_carried(ctx, &carried, &rebind) {
             ctx.note_rebind(rebind);
         }
     }
-    let fields = carried.iter().map(Carried::rebind).collect();
+    let mut fields = Vec::with_capacity(carried.len());
+    for one in &carried {
+        fields.push(one.as_twin(ctx)?.rebind());
+    }
     if wraps && crate::block::front_made(ctx, expr, made.ty.clone(), fields) {
         return Ok((made.term, made.ty, true));
     }
@@ -522,10 +563,14 @@ fn loop_term(
             kind: StaleKind::Statement,
             why: LOOP_INSIDE,
         });
+        let ty = match one.holds {
+            true => crate::twins::content_type(ctx, one.ty.clone())?,
+            false => one.ty.clone(),
+        };
         ctx.note_rebind(crate::twins::Rebind {
             name: one.name,
-            ty: one.ty.clone(),
-            value: one.ty.clone(),
+            ty: ty.clone(),
+            value: ty,
             place: one.place.clone(),
             branch: Some(crate::twins::Branched {
                 at,
@@ -557,6 +602,10 @@ fn loop_term(
     Ok((ctx.add(Term::Let(id), origin), value_ty, false))
 }
 
+/// Where a cell a loop carries as its value is not full: the loop is
+/// elaborated again with the twin of the cell as its state.
+const NOT_HELD: &str = "a cell carried as its value that is not full here";
+
 /// What a read after a loop inside an expression that changed what it
 /// reads says is not built.
 pub(crate) const LOOP_INSIDE: &str =
@@ -572,11 +621,28 @@ pub struct Carried {
     pub(crate) place: Option<PlacePath>,
     /// The name its binder prints with.
     pub(crate) name: Name,
-    /// Its type where the loop stands.
+    /// Its type where the loop stands: the type of the cell for a twin
+    /// carried as the value of the full cell.
     pub(crate) ty: Value,
+    /// Whether it is the twin of a cell full at the loop's entry and at
+    /// every turn, carried as the value inside it, so that the body knows
+    /// it full (`lang.md` 2.14).
+    pub(crate) holds: bool,
 }
 
 impl Carried {
+    /// The same state as the twin of its cell: a cell carried as its value
+    /// leaves the loop as its content, `Content(T)`, which each exit decides
+    /// (`lang.md` 2.14).
+    pub(crate) fn as_twin(&self, ctx: &Ctx) -> Elab<Carried> {
+        let mut twin = self.clone();
+        if self.holds {
+            twin.holds = false;
+            twin.ty = crate::twins::content_type(ctx, self.ty.clone())?;
+        }
+        Ok(twin)
+    }
+
     /// The change a tuple field of this carries, as a rebind to bind from
     /// that field.
     pub(crate) fn rebind(&self) -> crate::twins::Rebind {
@@ -610,6 +676,26 @@ pub struct ExitFrame {
     tuple: Value,
     /// The hidden states, in order.
     carried: Vec<Carried>,
+}
+
+/// The hidden states of a loop with each twin of a cell that is full where
+/// the loop starts carried as the value inside it (`lang.md` 2.14). An array
+/// keeps its twin: its cells are full one by one.
+fn held_at_entry(ctx: &mut Ctx, carried: &[Carried]) -> Elab<Vec<Carried>> {
+    let mut held = Vec::with_capacity(carried.len());
+    for one in carried {
+        let mut one = one.clone();
+        if let (None, Some(path)) = (one.sym, &one.place)
+            && let Some(elem) = crate::twins::content_elem(ctx, &one.ty)?
+            && let Some(now) = crate::twins::twin_now(ctx, path)
+            && crate::places::held_value(ctx, &now)?.is_some()
+        {
+            one.ty = elem;
+            one.holds = true;
+        }
+        held.push(one);
+    }
+    Ok(held)
 }
 
 /// The changes a body left that its loop carries: an outer local it wrote,
@@ -650,6 +736,7 @@ pub(crate) fn carried_changes(
                     place: Some(path.clone()),
                     name: crate::twins::HIDDEN,
                     ty: rebind.ty.clone(),
+                    holds: false,
                 });
             }
             (None, Some(sym)) => {
@@ -665,6 +752,7 @@ pub(crate) fn carried_changes(
                     place: None,
                     name: ctx.name(sym),
                     ty,
+                    holds: false,
                 });
             }
             (None, None) => {}
@@ -807,7 +895,14 @@ pub(crate) fn carried_now(ctx: &mut Ctx, one: &Carried, origin: Origin) -> Elab<
                     "a loop exit where a cell it carries has no twin",
                 ));
             };
-            ctx.quote(&now)
+            if !one.holds {
+                return ctx.quote(&now);
+            }
+            // A cell carried as its value is full at every turn.
+            match crate::places::held_value(ctx, &now)? {
+                Some(value) => ctx.quote(&value),
+                None => Err(ElabError::not_built_yet(ctx.loc(origin), NOT_HELD)),
+            }
         }
         (None, None) => Err(ElabError::Core(CoreError::BadId)),
     }
@@ -827,6 +922,7 @@ pub(crate) fn carried_tuple(
     ctx.push_bound(None, crate::twins::HIDDEN, first, None);
     let mut made = Ok(());
     for one in carried {
+        let one = one.as_twin(ctx)?;
         match ctx.quote(&one.ty) {
             Ok(ty) => {
                 let written = match one.sym {
@@ -957,7 +1053,8 @@ fn leaf_frames(ctx: &mut Ctx, expr: ExprId, callee: Option<Lvl>) -> Vec<ExitFram
 fn exit_tuple(ctx: &mut Ctx, frame: &ExitFrame, value: TermId, origin: Origin) -> Elab<TermId> {
     let mut rest = Vec::with_capacity(frame.carried.len());
     for one in &frame.carried {
-        rest.push(carried_now(ctx, one, origin)?);
+        let one = one.as_twin(ctx)?;
+        rest.push(carried_now(ctx, &one, origin)?);
     }
     let ty = ctx.quote(&frame.tuple)?;
     value_first(ctx, (ty, &frame.result), value, &rest, origin)
@@ -1150,6 +1247,8 @@ fn type_under_states(ctx: &mut Ctx, first: TermId) -> Option<TermId> {
 struct Start {
     /// The name of the state, when the source wrote one.
     sym: Option<Symbol>,
+    /// How the variable is written: a hidden state for a cell is erased.
+    written: Written,
     /// The same, for printing.
     name: Name,
     /// Its type, under the start values before it.
@@ -1229,6 +1328,7 @@ pub fn function_with_fuel_named(
             sym: local.sym,
             binder: *binder,
             twin: None,
+            holds: false,
         });
     }
 
@@ -1491,7 +1591,11 @@ fn open_binders(
             Some(path) => {
                 let id = path.place(ctx)?;
                 let place = ctx.cx().store().place(id).ok_or(CoreError::BadId)?;
-                (ctx.push_twin(binder.name, ty, None, place)?, Some(place))
+                let level = match one.holds {
+                    true => ctx.push_twin_holding(binder.name, ty, place)?,
+                    false => ctx.push_twin(binder.name, ty, None, place)?,
+                };
+                (level, Some(place))
             }
             None => (
                 ctx.push_bound(one.sym, binder.name, ty, Some(binder.mark_shim())),

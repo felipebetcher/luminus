@@ -227,6 +227,13 @@ fn front_of(ctx: &Ctx, stmt: StmtId) -> Option<(ExprId, Front)> {
         Stmt::Expr(value) => (value, Front::Inferred),
         _ => return None,
     };
+    // A `match` on a lent scrutinee takes one record apart, and its changes
+    // leave it as a statement's do (`lang.md` 2.10).
+    if let Expr::Match { scrutinee, .. } = ctx.expr(value)
+        && matches!(ctx.expr(scrutinee), Expr::Ref(_) | Expr::Mut { .. })
+    {
+        return None;
+    }
     matches!(
         ctx.expr(value),
         Expr::Block { .. } | Expr::Loop(_) | Expr::Match { .. }
@@ -402,7 +409,24 @@ fn in_front(
         rebind.from = Some((tuple, field));
         rebinds.push(rebind);
     }
+    // A twin the tuple hands out is a change of the block that holds the
+    // statement too, as a twin a statement rebinds is: a loop body carries
+    // it to the next turn, and a block around hands it out in its own tuple
+    // (`lang.md` 2.10 and 2.14).
+    let passed: Vec<crate::twins::Rebind> = rebinds
+        .iter()
+        .filter(|rebind| rebind.place.is_some())
+        .cloned()
+        .collect();
+    if let Some(frame) = ctx.tuple_frames().last_mut() {
+        frame.twins.extend(passed.iter().cloned());
+    }
+    let pending = ctx.changes_mark().0;
     let made = crate::twins::bind_rebinds(ctx, rebinds, origin, body);
+    let later = ctx.take_rebinds(pending);
+    for rebind in passed.into_iter().chain(later) {
+        ctx.note_rebind(rebind);
+    }
     ctx.set_block_value(block, None);
     ctx.truncate_locals(locals);
     let rest = made?;
@@ -1333,7 +1357,7 @@ fn reads_outside(ctx: &mut Ctx, rebind: &crate::twins::Rebind) -> Elab<bool> {
 }
 
 /// The level of the name of the innermost `loop` in scope, if any.
-fn innermost_loop(ctx: &Ctx) -> Option<lus_core::ids::Lvl> {
+pub(crate) fn innermost_loop(ctx: &Ctx) -> Option<lus_core::ids::Lvl> {
     ctx.locals()
         .iter()
         .rev()
@@ -1483,7 +1507,13 @@ fn statements(
         })
     };
     let mut body = |ctx: &mut Ctx| hoist::point(ctx, &roots, names, Some(expected), &mut inner);
-    let mut whole = |ctx: &mut Ctx| crate::places::bounds_before(ctx, &runs, origin, &mut body);
+    let mut bounded = |ctx: &mut Ctx| crate::places::bounds_before(ctx, &runs, origin, &mut body);
+    let target = match ctx.stmt(stmt) {
+        Stmt::Write { target, .. } => Some(target),
+        _ => None,
+    };
+    let mut whole =
+        |ctx: &mut Ctx| crate::cells::forgets_before(ctx, &runs, target, origin, &mut bounded);
     match front_of(ctx, stmt) {
         Some((value, front)) => block_in_front(ctx, (value, expected), front, &mut whole),
         None => whole(ctx),
@@ -1886,6 +1916,22 @@ fn one_statement(
                 let mut body = |ctx: &mut Ctx| statements(ctx, block, rest, tail, expected);
                 let written = (scrutinee, &scrutinee_ty);
                 return opened::rebind_target(ctx, stmt, (base, &steps), written, &mut body);
+            }
+            // The type of a cell may change by a write, and its layout may
+            // not (`lang.md` 2.7 and 4.6).
+            let before = ctx
+                .lookup_local(base.sym)
+                .and_then(|at| ctx.local(at))
+                .filter(|local| {
+                    local.kind.binds() && local.mark != Some(lus_core::ids::Mark::Erased)
+                })
+                .map(|local| local.ty.clone());
+            if let Some(before) = before
+                && crate::roles::class_here(ctx, &before)? != lus_core::class::Class4::Zero
+                && !crate::cells::fits(ctx, &before, &scrutinee_ty)?
+            {
+                let at = ctx.expr_loc(value);
+                return Err(crate::cells::does_not_fit(ctx, at, &before, &scrutinee_ty));
             }
             let text = ctx.name(base.sym);
             let ty = ctx.quote(&scrutinee_ty)?;

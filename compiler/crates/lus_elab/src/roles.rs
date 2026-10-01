@@ -108,6 +108,41 @@ pub fn assign(
     Ok(())
 }
 
+/// The binders of a function type as a runtime callee has them: a runtime
+/// binder named, an erased one found (`lang.md` 2.3). A definition that may
+/// not end runs whatever its result (`lang.md` 2.2), so its call reads its
+/// binders so.
+pub fn runtime_roles(
+    ctx: &mut Ctx,
+    env: &Env,
+    telescope: lus_core::ids::TelescopeId,
+) -> Elab<lus_core::ids::TelescopeId> {
+    let mut binders = ctx
+        .cx()
+        .store()
+        .telescope(telescope)
+        .ok_or(lus_core::error::CoreError::BadId)?
+        .to_vec();
+    let mut env = env.clone();
+    let mut entries = Vec::with_capacity(binders.len());
+    let depth = ctx.depth().0;
+    for (at, binder) in binders.iter().enumerate() {
+        let ty = ctx.eval_in(&env, binder.ty)?;
+        let class = class_here(ctx, &ty)?;
+        entries.push(Entry {
+            class: effective(binder.written, class),
+            default_at: None,
+            ty,
+        });
+        env = env.push(Value::var(lus_core::ids::Lvl(
+            depth.saturating_add(to_u32(at)),
+        )));
+    }
+    let found = vec![true; binders.len()];
+    assign(ctx, Callee::Runtime, &mut binders, &entries, &found)?;
+    Ok(ctx.cx_mut().store_mut().add_telescope(&binders))
+}
+
 /// LUS2022: a default on a binder the call cannot leave out (`lang.md` 2.3).
 fn default_that_runs(ctx: &mut Ctx, loc: Loc, binder: &Binder, ty: &Value) -> ElabError {
     let names = ctx.names();

@@ -80,6 +80,10 @@ pub enum Anonymous {
     /// The erased content of a cell (`lang.md` 2.10), at the place the cell
     /// is written.
     Twin(Loc),
+    /// A fact a statement leaves after it, as what a call with a writer
+    /// leaves in the cell (`lang.md` 4.6), at the place the statement is
+    /// written.
+    Left(Loc),
 }
 
 /// The longest source text an origin quotes. A longer one, or one of more than
@@ -139,16 +143,23 @@ pub fn origin_text(ctx: &Ctx, origin: Anonymous) -> String {
                 None => format!("the content of the cell at line {line}"),
             }
         }
+        Anonymous::Left(at) => {
+            let line = line_of(ctx, at);
+            match quoted(ctx, at) {
+                Some(text) => format!("what `{text}` leaves at line {line}"),
+                None => format!("what the statement at line {line} leaves"),
+            }
+        }
     }
 }
 
 /// The 1-based line a place starts on.
-fn line_of(ctx: &Ctx, at: Loc) -> u32 {
+pub(crate) fn line_of(ctx: &Ctx, at: Loc) -> u32 {
     ctx.session().sources.position(at.file, at.span.start).line
 }
 
 /// The source text of a place, when it is short and on one line.
-fn quoted(ctx: &Ctx, at: Loc) -> Option<String> {
+pub(crate) fn quoted(ctx: &Ctx, at: Loc) -> Option<String> {
     let text = ctx.session().sources.text(at.file);
     let found = text.get(at.span.start as usize..at.span.end as usize)?;
     let found = found.trim();
@@ -199,6 +210,7 @@ impl InScope {
 /// facts is a counterexample and an error of its own (`lang.md` 3.1).
 pub fn in_scope(ctx: &mut Ctx, site: &HoleSite) -> InScope {
     let mut found = InScope::default();
+    let mut seen = Vec::new();
     for at in 0..site.locals.len() {
         let Some(local) = site.locals.get(at).cloned() else {
             continue;
@@ -218,6 +230,27 @@ pub fn in_scope(ctx: &mut Ctx, site: &HoleSite) -> InScope {
             gather(ctx, site, &mut found, (term, &value, &local.ty), text, 0);
             continue;
         }
+        // The content of a cell that a twin stands for is a record whose
+        // fields may be facts about the cell: a lent `Vec` states its bound
+        // in a field (`lang.md` 2.10 and 3.1). They are read off the cell
+        // as an erased read of it gives them.
+        if let Some(place) = &local.twin_of {
+            if seen
+                .iter()
+                .any(|other: &lus_core::value::PlaceValue| other.same_cell(place))
+            {
+                continue;
+            }
+            seen.push(place.clone());
+            if let Some((term, value, ty)) = content_of_twin(ctx, site, &local, place) {
+                let text = match ctx.text_of_place(place) {
+                    Some(text) => format!("`{text}`"),
+                    None => "the content of a cell".to_string(),
+                };
+                gather(ctx, site, &mut found, (term, &value, &ty), text, 0);
+            }
+            continue;
+        }
         // Any other local with no name is one the checker made, such as the
         // tuple of an operator or the scrutinee of a `match`, and what it
         // holds is in scope by other names already.
@@ -231,6 +264,44 @@ pub fn in_scope(ctx: &mut Ctx, site: &HoleSite) -> InScope {
         gather(ctx, site, &mut found, (term, &value, &local.ty), text, 0);
     }
     found
+}
+
+/// The erased read of the cell a twin stands for, its value and the type it
+/// holds, when that type is a record: what a field of it states is a fact
+/// about the cell (`lang.md` 2.10).
+fn content_of_twin(
+    ctx: &mut Ctx,
+    site: &HoleSite,
+    local: &Local,
+    place: &lus_core::value::PlaceValue,
+) -> Option<(TermId, Value, Value)> {
+    let elem = crate::twins::content_elem(ctx, &local.ty).ok()??;
+    if !matches!(ctx.force(&elem).ok()?, Value::TypeCon(..)) {
+        return None;
+    }
+    let place = place_term(ctx, site, place)?;
+    let term = ctx.add(Term::Read(place), site.origin);
+    let value = lus_core::eval::eval(ctx.cx(), &site.env, term).ok()?;
+    Some((term, value, elem))
+}
+
+/// A place value as a place term where the hole stands.
+fn place_term(
+    ctx: &mut Ctx,
+    site: &HoleSite,
+    place: &lus_core::value::PlaceValue,
+) -> Option<lus_core::ids::PlaceId> {
+    use lus_core::term::Place;
+    use lus_core::value::PlaceValue;
+    let made = match place {
+        PlaceValue::Cell(level) => Place::Cell(level.to_index(site.depth)?),
+        PlaceValue::Val(inner) => Place::Val(place_term(ctx, site, inner)?),
+        PlaceValue::Proj(inner, field, name) => {
+            Place::Proj(place_term(ctx, site, inner)?, *field, *name)
+        }
+        _ => return None,
+    };
+    Some(ctx.cx_mut().store_mut().add_place(made))
 }
 
 /// The term and the value of a local as a path stands on it. A local that

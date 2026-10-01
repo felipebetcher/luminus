@@ -1,0 +1,22 @@
+// A loop carries what its body changes, nested blocks and branches included
+// (lang.md 2.14). A turn that moves `p.deref` out in a block inside the body
+// leaves it `.Uninit` for the next turn, whose read is the error "a read of a
+// cell that is not full".
+
+(Ptr, heap) = std.memory;
+
+pub Held = 1 type { pub Held(item: u64) };
+pub extern consume: function (h: Held) -> u64;
+pub extern make: function (n: u64) -> Held;
+
+pub twice = function (p: Ptr(Held), k: u64) -> Ptr(Held) {
+    loop (i: u64 = 0) {
+        .Yes(proof = ok) = i < k else { .No { } };
+        {
+            a = p.deref;   //~ ERROR LUS4005
+            x = consume(h = a);
+        };
+        self(i = i + 1)
+    };
+    p
+};

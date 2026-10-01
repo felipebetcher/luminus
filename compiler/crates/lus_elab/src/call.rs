@@ -156,10 +156,27 @@ fn call(
         };
     }
     let origin = ctx.origin_of_expr(expr);
+    crate::cells::lends_of_one_array(ctx, args)?;
     let (fun, fun_ty) = infer(ctx, callee)?;
     let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
         return Err(not_a_function(ctx, callee, &fun_ty));
     };
+    // A stack allocation in a loop body would grow the frame at every turn
+    // (`lang.md` 4.2).
+    if crate::block::innermost_loop(ctx).is_some() && allocates_on_the_stack(ctx, &closure) {
+        let loc = ctx.expr_loc(expr);
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::ALLOCA_IN_A_LOOP,
+                loc,
+                "the frame would grow at every turn: allocate before the loop",
+            )
+            .with_data(
+                "call",
+                Data::str(callee_name(ctx, callee).unwrap_or_default()),
+            ),
+        ));
+    }
     // The result of a callee with writers is the tuple of what it leaves in
     // their cells and of its value, so the type the place asks for is met
     // by the value once the tuple is bound (`lang.md` 2.3).
@@ -179,9 +196,23 @@ fn call(
         ));
     }
     let written = ctx.args(args);
-    let binders = Binders::of(&closure);
+    let mut binders = Binders::of(&closure);
+    let mut callee_kind = Callee::of_class(crate::roles::class_here(ctx, &fun_ty)?);
+    // A definition that may not end runs, whatever its result, and is never
+    // erased (`lang.md` 2.2 and 2.8): `abort` at `Empty` names its runtime
+    // binders as any runtime callee does.
+    if callee_kind == Callee::Erased
+        && written.iter().any(|arg| arg.name.is_some())
+        && let Some(Term::Global(global)) = ctx.cx().store().term(fun)
+        && lus_core::check::closed::Table::new()
+            .may_not_end(ctx.cx(), global)
+            .unwrap_or(false)
+    {
+        callee_kind = Callee::Runtime;
+        binders.telescope = crate::roles::runtime_roles(ctx, &closure.env, closure.telescope)?;
+    }
     let call = Call {
-        callee: Some(Callee::of_class(crate::roles::class_here(ctx, &fun_ty)?)),
+        callee: Some(callee_kind),
         name: callee_name(ctx, callee),
         inside: from_inside(ctx, callee, fun),
         one_entry: false,
@@ -786,6 +817,58 @@ struct Plan {
     first: Vec<(usize, Written)>,
     /// A `_` given by name to a binder that runs, with the binder.
     runtime_holes: Vec<(usize, ExprId)>,
+}
+
+/// Whether a callee gives a fresh `Ptr(T, stack)`: its result names the
+/// region `stack`, which no parameter of it holds (`lang.md` 4.2).
+fn allocates_on_the_stack(ctx: &Ctx, closure: &lus_core::value::Closure) -> bool {
+    let Some(stack) = ctx.cx().signature().builtins().stack else {
+        return false;
+    };
+    let given = ctx
+        .cx()
+        .store()
+        .telescope(closure.telescope)
+        .is_some_and(|binders| {
+            binders
+                .iter()
+                .any(|binder| mentions_global(ctx, binder.ty, stack, 0))
+        });
+    !given && mentions_global(ctx, closure.body, stack, 0)
+}
+
+/// Whether a term mentions a global, read through applications, tuples and
+/// their binders.
+fn mentions_global(ctx: &Ctx, term: TermId, global: lus_core::ids::GlobalId, rec: u32) -> bool {
+    if rec > 64 {
+        return false;
+    }
+    let store = ctx.cx().store();
+    match store.term(term) {
+        // A name of the module may stand for the global (`lang.md` 2.9).
+        Some(Term::Global(id)) => {
+            id == global
+                || lus_core::eval::eval(ctx.cx(), &lus_core::value::Env::empty(), term)
+                    .and_then(|value| lus_core::eval::force(ctx.cx(), value))
+                    .is_ok_and(|value| {
+                        matches!(value, Value::Rigid(Head::Global(found), ref spine)
+                            if found == global && spine.is_empty())
+                    })
+        }
+        Some(Term::App(head, args)) => {
+            mentions_global(ctx, head, global, rec + 1)
+                || store
+                    .terms(args)
+                    .iter()
+                    .any(|arg| mentions_global(ctx, *arg, global, rec + 1))
+        }
+        Some(Term::TupleTy(telescope, _)) => store.telescope(telescope).is_some_and(|binders| {
+            binders
+                .iter()
+                .any(|binder| mentions_global(ctx, binder.ty, global, rec + 1))
+        }),
+        _ => false,
+    }
 }
 
 /// Reads the entries of a call against the roles of the binders, and

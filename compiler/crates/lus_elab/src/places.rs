@@ -176,6 +176,31 @@ fn holder(ctx: &mut Ctx, ty: &Value) -> Elab<Holder> {
     })
 }
 
+/// The cell a pointer or a lend written as `expr` points to, and the type
+/// it holds, when `expr` is a path to one (`lang.md` 2.10).
+pub(crate) fn pointee_of(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<CellPath>> {
+    let Some(found) = resolve(ctx, expr)? else {
+        return Ok(None);
+    };
+    Ok(match holder(ctx, &found.ty)? {
+        Holder::Pointer(pointee) | Holder::Lend(_, pointee) => Some(CellPath {
+            path: found.path.with(Step::Val),
+            ty: pointee,
+            origin: found.origin,
+            reader: found.reader,
+        }),
+        _ => None,
+    })
+}
+
+/// The element type and the length of an array type, when it is one.
+pub(crate) fn array_parts(ctx: &mut Ctx, ty: &Value) -> Elab<Option<(Value, Value)>> {
+    Ok(match holder(ctx, ty)? {
+        Holder::Array(elem, len) => Some((elem, len)),
+        _ => None,
+    })
+}
+
 /// The args of `Ptr` when a type is one: the pointee, the region and the
 /// rest.
 pub fn ptr_args(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Args>> {
@@ -702,7 +727,7 @@ fn deref_word(ctx: &Ctx, deref: ExprId) -> Span {
 }
 
 /// The text of the path an expression is, for a message.
-fn text_of(ctx: &Ctx, expr: ExprId) -> String {
+pub(crate) fn text_of(ctx: &Ctx, expr: ExprId) -> String {
     let mut parts = Vec::new();
     let mut at = expr;
     for _ in 0..MAX_PATH {
@@ -805,19 +830,38 @@ pub fn read_path(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value)>> {
 
 /// A runtime read of a cell. A content of class `1` moves out, and the twin
 /// is `.Uninit` after it (`lang.md` 2.10).
-fn runtime_read(ctx: &mut Ctx, found: &CellPath) -> Elab<(TermId, Value)> {
+pub(crate) fn runtime_read(ctx: &mut Ctx, found: &CellPath) -> Elab<(TermId, Value)> {
+    if let Some(text) = crate::cells::empty_here(ctx, &found.path)? {
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::CELL_NOT_FULL,
+                ctx.loc(found.origin),
+                format!("`{text}` is uninit here: it was moved out, or never written"),
+            )
+            .with_data("cell", Data::str(text)),
+        ));
+    }
     let place = found.path.place(ctx)?;
     let term = ctx.add(Term::Read(place), found.origin);
     let class = crate::roles::class_here(ctx, &found.ty)?;
     if class == lus_core::class::Class4::One
         && matches!(found.path.steps.last(), Some(Step::Proj(..)))
     {
-        // The record would be left with one field `.Uninit`, a content its
-        // twin has no form for (`lang.md` 2.10 "A pattern on a lend").
-        return Err(ElabError::not_built_yet(
-            ctx.loc(found.origin),
-            "a field moved out of a cell",
-        ));
+        // A `1` field moved out of a record in memory leaves that field
+        // alone `.Uninit`: a twin of the field's own cell, newer than the
+        // record's (`lang.md` 2.10, "A record in memory").
+        let value = crate::twins::uninit(ctx, found.ty.clone())?;
+        let ty = crate::twins::content_type(ctx, found.ty.clone())?;
+        ctx.note_rebind(crate::twins::Rebind {
+            name: crate::twins::HIDDEN,
+            ty,
+            value,
+            place: Some(found.path.clone()),
+            branch: None,
+            local: None,
+            from: None,
+        });
+        return Ok((term, found.ty.clone()));
     }
     if class == lus_core::class::Class4::One {
         crate::twins::note_emptied(ctx, &found.path, &found.ty)?;
@@ -853,6 +897,7 @@ fn erased_content(ctx: &mut Ctx, found: &CellPath) -> Elab<(TermId, Value)> {
 /// pointee to `.Init(e)`, an array to `update(twin, nat(i), .Init(e))`, a
 /// record in memory to the record with the field replaced.
 pub fn write_cell(ctx: &mut Ctx, target: &CellPath, value: ExprId) -> Elab<TermId> {
+    under_a_field(ctx, &target.path, target.origin)?;
     // The cell of a writer takes the type it promised too: the type of a
     // cell follows its writes, and the promise is what it ends with
     // (`lang.md` 4.6).
@@ -880,6 +925,121 @@ pub fn write_cell(ctx: &mut Ctx, target: &CellPath, value: ExprId) -> Elab<TermI
     let term = ctx.add(Term::Write(place, written), target.origin);
     rebind_written(ctx, &target.path, &ty, written_value, target.origin)?;
     Ok(term)
+}
+
+/// A write under a field of a record in memory, `mut x.f[i] = e` or `mut
+/// x.f.deref = e`, is a write to `f` for the fields after it: one whose type
+/// mentions `f` is LUS4007 (`lang.md` 2.10).
+fn under_a_field(ctx: &mut Ctx, path: &PlacePath, origin: Origin) -> Elab<()> {
+    for (at, step) in path.steps.iter().enumerate() {
+        let Step::Proj(field, _) = step else {
+            continue;
+        };
+        // Only a cell under the field, through a pointer or an index, is
+        // written without the field itself.
+        let deeper = path.steps.get(at + 1..).unwrap_or_default();
+        if !deeper
+            .iter()
+            .any(|step| matches!(step, Step::Val | Step::Index(..)))
+        {
+            continue;
+        }
+        let parent = PlacePath {
+            head: path.head,
+            steps: path.steps.get(..at).unwrap_or_default().to_vec(),
+        };
+        if !parent.in_memory() {
+            continue;
+        }
+        let record_ty = parent_type(ctx, &parent)?;
+        let old = content_value(ctx, &parent)?;
+        // The field stands for a value nothing else is, so a later field
+        // that mentions it reads another type.
+        let fresh = Value::var(Lvl(ctx.depth().0.saturating_add(1 << 20)));
+        let Ok(mut new) = replaced(ctx, &record_ty, &old, *field, fresh, origin) else {
+            continue;
+        };
+        // What the field points to is the hidden twin field after it, when
+        // a later field states it (`lang.md` 2.10).
+        if twin_field_after(ctx, &record_ty, *field)
+            && let Value::Ctor(ctor, args) = &new
+        {
+            let content = Value::var(Lvl(ctx.depth().0.saturating_add((1 << 20) + 1)));
+            let mut args = args.to_vec();
+            let at = args
+                .len()
+                .saturating_sub(field_count(ctx, *ctor))
+                .saturating_add(*field as usize + 1);
+            if let Some(slot) = args.get_mut(at) {
+                *slot = content;
+            }
+            new = Value::Ctor(*ctor, std::rc::Rc::from(args));
+        }
+        if let Some(later) =
+            crate::cells::breaks_a_later_field(ctx, &record_ty, &old, &new, *field)?
+        {
+            let at_field = PlacePath {
+                head: path.head,
+                steps: path.steps.get(..=at).unwrap_or_default().to_vec(),
+            };
+            return Err(breaks(ctx, &parent, &at_field, later, origin));
+        }
+    }
+    Ok(())
+}
+
+/// How many fields a constructor has.
+fn field_count(ctx: &Ctx, ctor: lus_core::ids::CtorId) -> usize {
+    ctx.cx().signature().ctor(ctor).map_or(0, |decl| {
+        ctx.cx().store().telescope_len(decl.fields) as usize
+    })
+}
+
+/// Whether the field after `field` of a record type is the hidden twin of
+/// what `field` points to.
+fn twin_field_after(ctx: &mut Ctx, record_ty: &Value, field: u32) -> bool {
+    let Ok(Value::TypeCon(type_con, _)) = ctx.force(record_ty) else {
+        return false;
+    };
+    let Some(ctor) = crate::path::the_one_constructor(ctx, type_con) else {
+        return false;
+    };
+    let Some(fields) = ctx.cx().signature().ctor(ctor).map(|decl| decl.fields) else {
+        return false;
+    };
+    ctx.cx()
+        .store()
+        .telescope(fields)
+        .and_then(|binders| binders.get(field as usize + 1).copied())
+        .is_some_and(|binder| binder.twin_of.is_some())
+}
+
+/// LUS4007: "`buf_ok` depends on `buf`: take `vector` apart".
+fn breaks(
+    ctx: &mut Ctx,
+    parent: &PlacePath,
+    field: &PlacePath,
+    later: lus_core::ids::Name,
+    origin: Origin,
+) -> ElabError {
+    let written = ctx.text_of_place(&crate::twins::place_value(field));
+    let whole = ctx.text_of_place(&crate::twins::place_value(parent));
+    let later = ctx.text_of(later);
+    let field_text = written
+        .as_deref()
+        .and_then(|text| text.rsplit('.').next())
+        .unwrap_or("the field")
+        .to_string();
+    let whole = whole.unwrap_or_else(|| "the record".to_string());
+    let whole = whole.strip_suffix(".deref").unwrap_or(&whole).to_string();
+    ElabError::of(
+        Diagnostic::new(
+            codes::WRITE_BREAKS_A_LATER_FIELD,
+            ctx.loc(origin),
+            format!("`{later}` depends on `{field_text}`: take `{whole}` apart"),
+        )
+        .with_data("field", Data::str(later)),
+    )
 }
 
 /// Notes the twin a write of `value` into the cell at `path` leaves.
@@ -961,6 +1121,12 @@ fn rebind_written(
     let record_ty = parent_type(ctx, &parent)?;
     let old = content_value(ctx, &parent)?;
     let record = replaced(ctx, &record_ty, &old, field, value, origin)?;
+    // The fields after it stay well typed, or the record is taken apart
+    // (`lang.md` 2.10, LUS4007).
+    if let Some(later) = crate::cells::breaks_a_later_field(ctx, &record_ty, &old, &record, field)?
+    {
+        return Err(breaks(ctx, &parent, path, later, origin));
+    }
     rebind_written(ctx, &parent, &record_ty, record, origin)
 }
 
@@ -1044,6 +1210,28 @@ fn record_is_full(ctx: &mut Ctx, parent: &PlacePath) -> Elab<Fullness> {
         Value::Ctor(ctor, _) if Some(ctor) == uninit => Fullness::Empty,
         _ => Fullness::Unknown,
     })
+}
+
+/// The value a content of one cell holds when 3.2 decides it full with the
+/// facts in scope: `v` of `.Init(v)` by its shape, or by the steps and the
+/// closure of `lus_decide` (`lang.md` 2.10 and 3.2). `None` when it is not
+/// decided full.
+pub(crate) fn held_value(ctx: &mut Ctx, content: &Value) -> Elab<Option<Value>> {
+    let init = ctx.cx().signature().builtins().init;
+    if let Value::Ctor(ctor, args) = ctx.force(content)?
+        && Some(ctor) == init
+        && let [_, value] = args.as_ref()
+    {
+        return Ok(Some(value.clone()));
+    }
+    let Some(names) = ContentNames::from_builtins(ctx.cx().signature().builtins()) else {
+        return Ok(None);
+    };
+    let facts = facts_in_scope(ctx)?;
+    let mut locals = ctx.scope_locals();
+    let (cx, levels) = ctx.core_mut();
+    let mut scope = Scope::new(cx, &names, levels, &mut locals, &facts)?;
+    Ok(full_cell(cx, &mut scope, content)?.map(|(value, _)| value))
 }
 
 /// A cell with no twin in scope (`lang.md` 2.10): full when it is the
