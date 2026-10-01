@@ -12,3 +12,4 @@ theories/invariants/logic.v
 theories/invariants/props.v
 theories/invariants/machine.v
 theories/invariants/mutex.v
+theories/invariants/paradox.v

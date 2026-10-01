@@ -56,6 +56,12 @@ Global Arguments PStake {_} _ _.
 Definition PFun {atom} (b : nat) (p q : prop atom) : prop atom :=
   PPers (PWand (PSep p (PMask b)) (PUpd (PSep q (PMask b)))).
 
+(** [Trade(Give, Get)]: used once, it takes [give] and the mask of bound
+    [b], and gives [get] and the mask back. What it keeps is not named: a
+    wand owns it. *)
+Definition PTrade {atom} (b : nat) (give get : prop atom) : prop atom :=
+  PWand (PSep give (PMask b)) (PUpd (PSep get (PMask b))).
+
 (** The depth of [p] is below [l]: every mask that [p] reaches has a bound
     below [l]. *)
 Fixpoint prop_below {atom} (p : prop atom) (l : nat) : Prop :=
@@ -159,6 +165,25 @@ Section tests.
   Lemma fun_below b p q l :
     prop_below (PFun b p q) l ↔ prop_below p l ∧ prop_below q l ∧ b < l.
   Proof. simpl. naive_solver. Qed.
+
+  (** The content of [paradox.v], with the mask of bound [b], has no place
+      in an invariant of a level that [b] is above. *)
+  Lemma bad_not_below b l p :
+    l ≤ b → ¬ prop_below (POr p (PFun b (PPure True) (PPure False))) l.
+  Proof. simpl. lia. Qed.
+
+  (** A trade is made from a kept part and a step, and is used once. *)
+  Lemma trade_make kept give get b :
+    interp mask kept -∗
+    (interp mask kept -∗ interp mask give -∗ mask b ==∗
+     interp mask get ∗ mask b) -∗
+    interp mask (PTrade b give get).
+  Proof. iIntros "Hk Hstep [Hg Hm]". iApply ("Hstep" with "Hk Hg Hm"). Qed.
+
+  Lemma trade_use give get b :
+    interp mask (PTrade b give get) -∗ interp mask give -∗ mask b ==∗
+    interp mask get ∗ mask b.
+  Proof. iIntros "Ht Hg Hm". iApply ("Ht" with "[$Hg $Hm]"). Qed.
 End tests.
 
 (** No code binds a code: the type bound by [PExist] is smaller than the
