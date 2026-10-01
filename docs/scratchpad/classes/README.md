@@ -64,12 +64,18 @@ Measured on the tree of this file, in the old language.
   is not wired to 3.1 yet: "part 1" and "the same part" are by conversion.
 - Step 2 is in: the fourth class, the three kinds of function and "an
   action is not a term" in the parser, the elaborator, the core, the kernel
-  and the backend. A `tracked` binder is written by name; left out it is
-  LUS9001 until the search is built. `lus check` reads the library of
-  `lib/` and reports 13 errors: five where a `Part` literal is asked, three
-  LUS2018, and one each of LUS2008, LUS2011, LUS2013, LUS2020 and LUS9001.
-  Each is a gap of the compiler or a mistake of the library; nobody has
-  said which yet.
+  and the backend. A token is found by its type at a call
+  (`lus_elab/src/tokens.rs`): the token set, a statement that keeps what
+  its call gives, a result found at each exit, opening and building. Where
+  "the same address" will be decided is one function,
+  `tokens::same_argument`, and `Ctx::ask` decides a goal where the
+  statement stands. Not built: what the branches of a `match` and a loop
+  leave (LUS4023), the search by address, cuts and mends. `lus check` on
+  the library of `lib/` reports 12 errors: five where a `Part` literal or
+  order is asked, three for `const T` on a type the old rule refuses, two
+  in `chain.lus` that follow from `Access` not being checked, one loop that
+  captures the `Host`, one that follows `const`. One was a mistake of the
+  library, fixed.
 - The model builds: `opam exec --switch=luminus-model -- make -C model -j`.
   The switch has Rocq 9.2.0 and the development versions of std++, Iris and
   gpfsl that name each other, since gpfsl has no release. iRC11 and what
