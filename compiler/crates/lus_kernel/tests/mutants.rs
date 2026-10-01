@@ -34,6 +34,10 @@ mod fixture;
 #[path = "refuse/tokens.rs"]
 mod tokens;
 
+#[allow(dead_code)]
+#[path = "refuse/forms.rs"]
+mod forms;
+
 // ---- the mutations ------------------------------------------------------------
 
 /// Whether a mutation breaks a rule the kernel checks.
@@ -97,9 +101,17 @@ enum Mutation {
     /// A token used again after the call that took it (`lang.md` 1.1). The
     /// corpus holds no token yet, so the mutant is made by hand.
     TokenUsedAgain,
+    /// A piece of a mend swapped for an access to the same field at another
+    /// part than the shell has (`lang.md` 2.10). The corpus cuts no record
+    /// yet, so the mutant is made by hand, as the two after it are.
+    MendOtherPart,
+    /// A piece of a mend replaced by the access of another field.
+    MendOtherField,
+    /// The frame mark of one cell given to the end of another.
+    EndOtherFrame,
 }
 
-const ALL: [Mutation; 25] = [
+const ALL: [Mutation; 28] = [
     Mutation::DropBranch,
     Mutation::OneToZero,
     Mutation::LetToZero,
@@ -125,6 +137,9 @@ const ALL: [Mutation; 25] = [
     Mutation::TrackedToZero,
     Mutation::TrackedToMany,
     Mutation::TokenUsedAgain,
+    Mutation::MendOtherPart,
+    Mutation::MendOtherField,
+    Mutation::EndOtherFrame,
 ];
 
 impl Mutation {
@@ -144,7 +159,10 @@ impl Mutation {
             | Mutation::TwinToUninit
             | Mutation::TrackedToZero
             | Mutation::TrackedToMany
-            | Mutation::TokenUsedAgain => Class::MustRefuse,
+            | Mutation::TokenUsedAgain
+            | Mutation::MendOtherPart
+            | Mutation::MendOtherField
+            | Mutation::EndOtherFrame => Class::MustRefuse,
             Mutation::SwapArgs
             | Mutation::OtherBranchBody
             | Mutation::OtherCertificate
@@ -185,6 +203,9 @@ impl Mutation {
             Mutation::TrackedToZero => "a used `tracked` binder at `0`",
             Mutation::TrackedToMany => "a `tracked` binder at `*`",
             Mutation::TokenUsedAgain => "an old token used again",
+            Mutation::MendOtherPart => "a piece of a mend at another part",
+            Mutation::MendOtherField => "a piece of a mend from another field",
+            Mutation::EndOtherFrame => "the frame mark of another cell at an end",
         }
     }
 }
@@ -1927,4 +1948,35 @@ fn an_old_token_used_again_is_refused() {
     token_after_its_call(false).0.accepted();
     let (tk, f) = token_after_its_call(true);
     tk.refused(f, lus_kernel::Why::Marks);
+}
+
+#[test]
+fn a_part_swapped_in_a_mend_is_refused() {
+    use forms::{Point, half, point, whole};
+    assert_eq!(Mutation::MendOtherPart.class(), Class::MustRefuse);
+    for part in [whole(), half()] {
+        point(part.clone(), Point::Same).0.accepted();
+        let (fm, f) = point(part, Point::AnotherPart);
+        fm.refused(f, lus_kernel::Why::Mend);
+    }
+}
+
+#[test]
+fn a_field_of_a_mend_replaced_by_the_access_of_another_field_is_refused() {
+    use forms::{Point, point, whole};
+    assert_eq!(Mutation::MendOtherField.class(), Class::MustRefuse);
+    point(whole(), Point::Same).0.accepted();
+    let (fm, f) = point(whole(), Point::OneFieldTwice);
+    fm.refused(f, lus_kernel::Why::Mend);
+    let (fm, f) = point(whole(), Point::PiecesSwapped);
+    fm.refused(f, lus_kernel::Why::Mend);
+}
+
+#[test]
+fn the_frame_mark_of_one_cell_given_to_the_end_of_another_is_refused() {
+    use forms::{TwoCells, two_cells};
+    assert_eq!(Mutation::EndOtherFrame.class(), Class::MustRefuse);
+    two_cells(TwoCells::Kept).0.accepted();
+    let (fm, f) = two_cells(TwoCells::MarkOfTheOther);
+    fm.refused(f, lus_kernel::Why::Mismatch);
 }
