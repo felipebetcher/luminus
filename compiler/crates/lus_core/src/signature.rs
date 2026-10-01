@@ -306,6 +306,12 @@ pub struct Signature {
     /// the type or the body of a global, or the builtins empties every one: a
     /// formula reads all of those through the types of its fields.
     formulas: Vec<OnceLock<ClassFormula>>,
+    /// The same, as a value held `tracked` reads its fields: there a
+    /// `0 type` has the class its fields give (`lang.md` 2.4).
+    held_formulas: Vec<OnceLock<ClassFormula>>,
+    /// Whether whatever the program holds once acts as a token does
+    /// (`lang.md` 1.2 and rule 6 of 1.3). See [`Signature::resources_act`].
+    resources_act: bool,
     /// The top-level definitions written `0 T`: ghost constants, erased
     /// whatever the class of `T`, with no place in code (`lang.md` 1.2).
     ghosts: BTreeSet<GlobalId>,
@@ -531,11 +537,50 @@ impl Signature {
         }
     }
 
+    /// The class formula of a type former as a value held `tracked` reads
+    /// it, when one was computed since the last change to the formers.
+    pub fn held_formula(&self, id: TypeConId) -> Option<&ClassFormula> {
+        self.held_formulas.get(id.index() as usize)?.get()
+    }
+
+    /// Keeps the class formula of a type former as a value held `tracked`
+    /// reads it, as [`Signature::keep_class_formula`] keeps the other.
+    pub fn keep_held_formula(&self, id: TypeConId, formula: ClassFormula) {
+        if let Some(cell) = self.held_formulas.get(id.index() as usize) {
+            let _ = cell.set(formula);
+        }
+    }
+
     /// Empties every cached class formula, one cell for each type former.
     fn forget_class_formulas(&mut self) {
         self.formulas.clear();
         self.formulas
             .resize_with(self.type_cons.len(), OnceLock::new);
+        self.held_formulas.clear();
+        self.held_formulas
+            .resize_with(self.type_cons.len(), OnceLock::new);
+    }
+
+    // ---- what acts ---------------------------------------------------------
+
+    /// Whether whatever the program holds once acts as a token does: the
+    /// rules of `lang.md` 1.2 and of rule 6 of 1.3 that speak of class `1`
+    /// beside class `tracked`. When it is set, a binder declared `1` makes a
+    /// function with a fact for a result run, and makes its definition an
+    /// action; a binder of class `1` or `tracked` in a `0 function` writes
+    /// its `0`; and a call that hands over a code address that is not closed
+    /// is no term. When it is not, only what is declared `tracked` does the
+    /// first two, a `0 function` holds every binder at `0` with nothing
+    /// written, and such a call is a term.
+    pub fn resources_act(&self) -> bool {
+        self.resources_act
+    }
+
+    /// Sets whether whatever the program holds once acts as a token does. It
+    /// empties every class formula: the class of a function type reads it.
+    pub fn set_resources_act(&mut self, acts: bool) {
+        self.resources_act = acts;
+        self.forget_class_formulas();
     }
 
     // ---- builtins ----------------------------------------------------------

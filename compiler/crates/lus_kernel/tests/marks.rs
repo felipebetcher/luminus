@@ -285,12 +285,12 @@ impl Fx {
     fn info(&self) -> CheckInfo {
         let globals = self.b.signature.global_count() as usize;
         let mut info = CheckInfo {
-            erased: vec![false; globals],
+            erased: vec![lus_core::check::Kind::Runs; globals],
             may_not_end: vec![false; globals],
             ..CheckInfo::default()
         };
         for id in &self.erased {
-            info.erased[id.index() as usize] = true;
+            info.erased[id.index() as usize] = lus_core::check::Kind::Erased;
         }
         for id in &self.may_not_end {
             info.may_not_end[id.index() as usize] = true;

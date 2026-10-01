@@ -1052,8 +1052,8 @@ fn a_declaration_exists_when_it_makes_code_or_data() {
     let u64_type = p.b.signature.builtins().u64_type.expect("u64");
     let mut levels = p.b.level_graph();
     let mut cx = p.b.take_cx();
-    let mut erased = vec![false; two.index() as usize + 1];
-    erased[two.index() as usize] = true;
+    let mut erased = vec![lus_core::check::Kind::Runs; two.index() as usize + 1];
+    erased[two.index() as usize] = lus_core::check::Kind::Erased;
     let info = CheckInfo {
         erased,
         ..CheckInfo::default()

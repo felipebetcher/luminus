@@ -61,7 +61,9 @@ fn check_body(kernel: &mut Kernel, id: GlobalId, cycle: &[GlobalId]) -> Result<(
     let Some(body) = decl.body else {
         return Ok(());
     };
-    if kernel.info.erased.get(id.index() as usize) == Some(&true) || kernel.signature.is_ghost(id) {
+    if kernel.info.erased.get(id.index() as usize) == Some(&lus_core::check::Kind::Erased)
+        || kernel.signature.is_ghost(id)
+    {
         return Ok(());
     }
     let mut walk = Walk {

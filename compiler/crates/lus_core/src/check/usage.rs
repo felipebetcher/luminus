@@ -1,17 +1,25 @@
-//! Usage (`lang.md` 1.1): every variable is used at runtime as many times as
-//! the class of its type says. Nothing is inferred (`lang.md` 1.2): a
-//! parameter, a field, a binding and the state of a loop each count at the
-//! class of their type at the instance where they stand (`lang.md` 1.3, rule
-//! 2), with `0 T` counting as `0`, `1 T` as `1`, and a class that is not known
-//! as `1`.
+//! Usage (`lang.md` 1.1): every variable is used as many times as the class
+//! it is held at says. Nothing is inferred (`lang.md` 1.2): a parameter, a
+//! field, a binding and the state of a loop are each held at the class of
+//! their type at the instance where they stand (`lang.md` 1.3, rule 2), with
+//! `0 T` held at `0`, `1 T` at `1`, `tracked T` at `tracked`, and a class
+//! that is not known at `1`.
 //!
 //! [`check_body`] walks the body of one definition once, keeping for each
 //! variable in scope a [`Tree`] of what the walk has counted. A position has a
-//! scale, the product of the classes of the positions around it; at `0`
-//! nothing is counted and the term is only read for what may not end
-//! (`lang.md` 2.8). A variable that goes out of scope is checked leaf by leaf
-//! against the class of its path (`lang.md` 2.10), and what does not fit is
-//! LUS4001.
+//! scale: `0` where it is erased, `tracked` where it is tracked, `1` where it
+//! runs, and `*` where what stands in it is copied. At `0` nothing is counted
+//! and the term is only read for what may not end (`lang.md` 2.8). A use in
+//! a position that runs or is tracked counts 1. A variable that goes out of
+//! scope is checked leaf by leaf against the class its path is held at
+//! (`lang.md` 2.4 and 2.10), and what does not fit is LUS4001. A path held
+//! `tracked` has no bytes, so a use of it where a value has to exist is
+//! LUS4001 too (rule 1 of `lang.md` 1.3).
+//!
+//! A tracked function emits no code (`lang.md` 1.2). Its body is counted in
+//! tracked positions, and every binder in it is held as a field of a value
+//! held `tracked` is: one declared `*` at `0`, one declared `1` or `tracked`
+//! at `tracked`. It admits any `match`, and it ends.
 //!
 //! Three of the errors mean "this only works erased" (`lang.md` 1.2). They
 //! carry an [`ErasedKind`], because they are dropped when the whole
@@ -37,17 +45,15 @@
 //! through every call into `typing` and `ends`, so a term nested past
 //! `MAX_DEPTH` is `CoreError::TooDeep` and never a deep stack.
 
-use super::count::{Count, How, Limit, Tree, Uses, class_times};
+use super::count::{Count, How, Limit, Tree, Uses, class_times, held_in};
 use super::ends::{global_may_not_end, runtime_may_not_end_at, term_may_not_end_at};
 use super::erased::is_zero_function;
 use super::nosize::{is_hypothesis, no_size_at};
 use super::typing::type_of_at;
-use super::typing::{
-    Locals, callee_binders_at, class_at, enter_branch_at, field_type_at, leave_branch,
-};
-use super::{CheckCode, CheckError, CheckInfo, Datum};
+use super::typing::{Locals, class_at, enter_branch_at, field_type_at, held_at, leave_branch};
+use super::{CheckCode, CheckError, CheckInfo, Datum, Kind};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, eval_at, force_at, open_telescope, project_at};
+use crate::eval::{Cx, close_body, eval_at, force_at, open_telescope, project_at};
 use crate::ids::{Class, FixId, GlobalId, Ix, LetId, Lvl, Mark, MatchId, Name, Origin, PlaceId};
 use crate::ids::{TelescopeId, TermId};
 use crate::level::LevelGraph;
@@ -107,6 +113,15 @@ const NO_ADDRESS: &str = "a `0 function` produces no code, so it has no address 
 const NO_TAG: &str = "a value of a type with no size has no tag to tell its constructors \
      apart: runtime code may take it apart only where one constructor fits its type";
 
+/// What LUS4001 says of a token standing where a value has to exist (rule 1
+/// of `lang.md` 1.3).
+const NOT_IN_PROGRAM: &str = "a value held `tracked` is not in the program: it stands where a \
+     token is taken, and never where bytes are";
+
+/// What LUS4003 says of a value held `tracked` (rule 5 of `lang.md` 1.3).
+const TRACKED_HAS_NO_TAG: &str = "a value held `tracked` has no tag to tell its constructors \
+     apart: a function that runs may take it apart only where one constructor fits its type";
+
 /// What LUS4004 says (`lang.md` 2.5 and 4.5).
 const PASS_AS_STATE: &str = "a function value is a code address and holds nothing: pass it as \
      state, an argument the function takes and gives back";
@@ -143,7 +158,40 @@ pub fn check_definition(
     cycle: &[GlobalId],
     body: TermId,
 ) -> Result<Vec<UsageError>, CoreError> {
+    check_typed(cx, levels, info, cycle, body, None)
+}
+
+/// Counts the body of a global, as [`check_definition`] does, reading its
+/// declared type too: the type says whether the function is tracked, and at
+/// which class its result is held (`lang.md` 1.2). A global with no body
+/// has nothing to count.
+pub fn check_global(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    info: &mut CheckInfo,
+    cycle: &[GlobalId],
+    id: GlobalId,
+) -> Result<Vec<UsageError>, CoreError> {
+    let decl = *cx.signature().global(id).ok_or(CoreError::BadId)?;
+    match decl.body {
+        Some(body) => check_typed(cx, levels, info, cycle, body, Some(decl.ty)),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// The count of a body under its declared type, when one is known.
+fn check_typed(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    info: &mut CheckInfo,
+    cycle: &[GlobalId],
+    body: TermId,
+    declared: Option<TermId>,
+) -> Result<Vec<UsageError>, CoreError> {
     let mut walk = Walk::new(cx, levels, info);
+    if let Some(ty) = declared {
+        walk.expected = Some(eval_at(walk.cx, &Env::empty(), ty, 0)?);
+    }
     walk.count(body, Class::Many, 0)?;
     let mut errors = walk.errors;
     // The rule of lends reads the uses as counted, so it runs on a body whose
@@ -163,7 +211,8 @@ pub fn check_definition(
 struct Slot {
     /// What the walk has counted, by path.
     tree: Tree,
-    /// The class it counts at: the class of its type where it is bound.
+    /// The class it is held at where it is bound: the class its type and
+    /// its mark give, or what a tracked function holds that at.
     class: Class,
     /// Its name, for the path an error shows.
     name: Name,
@@ -212,14 +261,15 @@ struct Path {
     fields: Vec<(u32, Name)>,
 }
 
-/// One leaf of the tree of a variable: a path, the classes of the fields on
-/// the way multiplied together, and what the walk counted there.
+/// One leaf of the tree of a variable: a path, the class it is held at, and
+/// what the walk counted there.
 #[derive(Clone, Debug)]
 struct Leaf {
     /// The fields of the path, by name, for the error.
     names: Vec<Name>,
-    /// The classes of those fields, multiplied.
-    fields_class: Class,
+    /// The class the path is held at: the class the variable is held at,
+    /// then the table of `lang.md` 2.4 at every field on the way.
+    held: Class,
     /// What was counted there.
     uses: Uses,
 }
@@ -243,6 +293,13 @@ struct Walk<'a> {
     /// outside it that a function in its body made. Those are counted once,
     /// after the loop's body is multiplied by `*`, and not with it.
     loops: Vec<(usize, Vec<Capture>)>,
+    /// Whether the walk stands in a tracked function, which emits no code:
+    /// nothing bound there is in the program (`lang.md` 1.2).
+    tracked: bool,
+    /// The type the context gives the next term counted, when it gives one.
+    /// A function reads its kind and the class of its result off it;
+    /// [`Walk::count`] takes it, so it speaks of that one term only.
+    expected: Option<Value>,
 }
 
 impl<'a> Walk<'a> {
@@ -257,7 +314,20 @@ impl<'a> Walk<'a> {
             errors: Vec::new(),
             standing: Origin::CHECKER,
             loops: Vec::new(),
+            tracked: false,
+            expected: None,
         }
+    }
+
+    /// The class a binder is held at where the walk stands: the class it is
+    /// declared of, and in a tracked function what a value held `tracked`
+    /// holds a field of that class at (`lang.md` 1.2).
+    fn held(&self, written: Written, ty: &Value) -> Result<Class, CoreError> {
+        let declared = class_at(self.cx, &self.locals, written, ty)?;
+        Ok(match self.tracked {
+            true => held_in(Class::Tracked, declared),
+            false => declared,
+        })
     }
 
     // ---- the scope ---------------------------------------------------------
@@ -370,6 +440,7 @@ impl<'a> Walk<'a> {
     /// Counts one term at a scale, the product of the classes of the positions
     /// around it (`lang.md` 1.1).
     fn count(&mut self, term: TermId, scale: Class, rec: u32) -> Result<Flow, CoreError> {
+        let expected = self.expected.take();
         // The nearest place the source wrote, which is where an error about
         // something the checker wrote again points.
         let before = self.standing;
@@ -377,13 +448,34 @@ impl<'a> Walk<'a> {
         if !origin.is_checker() {
             self.standing = origin;
         }
-        let flow = self.counted(term, scale, rec);
+        let flow = self.counted(term, scale, expected, rec);
         self.standing = before;
         flow
     }
 
+    /// Counts a term whose type the context gives.
+    fn count_as(
+        &mut self,
+        term: TermId,
+        scale: Class,
+        expected: &Value,
+        rec: u32,
+    ) -> Result<Flow, CoreError> {
+        // Only a function reads the type, so nothing else pays for the copy.
+        if matches!(self.cx.store().term(term), Some(Term::Lam(..))) {
+            self.expected = Some(expected.clone());
+        }
+        self.count(term, scale, rec)
+    }
+
     /// The walk itself, under the place [`Walk::count`] remembered.
-    fn counted(&mut self, term: TermId, scale: Class, rec: u32) -> Result<Flow, CoreError> {
+    fn counted(
+        &mut self,
+        term: TermId,
+        scale: Class,
+        expected: Option<Value>,
+        rec: u32,
+    ) -> Result<Flow, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
@@ -478,7 +570,7 @@ impl<'a> Walk<'a> {
             Term::Let(id) => self.binding(id, origin, scale, next),
             Term::Match(id) => self.match_on(id, origin, scale, next),
             Term::Lam(telescope, body) => {
-                self.lam(telescope, body, origin, scale, next)?;
+                self.lam((telescope, body), origin, scale, expected, next)?;
                 Ok(Flow::Normal)
             }
             Term::Fix(id) => {
@@ -570,7 +662,10 @@ impl<'a> Walk<'a> {
         self.add_use(&path, scale, rec)
     }
 
-    /// Adds one use at `scale` at the node of the tree the path names.
+    /// Adds one use at `scale` at the node of the tree the path names. A
+    /// path held `tracked` that stands where a value runs is refused there:
+    /// a token has no bytes (rule 1 of `lang.md` 1.3). The one mistake is
+    /// reported once, and the use counts as the one use of the token.
     fn add_use(&mut self, path: &Path, scale: Class, rec: u32) -> Result<(), CoreError> {
         match path.base {
             Base::Global(id) => {
@@ -578,6 +673,18 @@ impl<'a> Walk<'a> {
                 Ok(())
             }
             Base::Var(level) => {
+                if scale == Class::One && self.is_token(path, level, rec)? {
+                    let names = path.fields.iter().map(|(_, name)| *name).collect();
+                    let error = CheckError::new(path.origin, CheckCode::Usage)
+                        .with("path", Datum::Path(self.base_name(path), names))
+                        .with("mark", Datum::Mark(Mark::Tracked))
+                        .with("count", Datum::Text(Count::One.text()))
+                        .note(NOT_IN_PROGRAM);
+                    self.push_error(UsageError {
+                        error,
+                        kind: Some(ErasedKind::ErasedPath),
+                    });
+                }
                 let uses = Uses::once(Count::of(scale), path.origin, &[]);
                 let fields: Vec<u32> = path.fields.iter().map(|(number, _)| *number).collect();
                 match self.slots.get_mut(level.0 as usize) {
@@ -588,9 +695,24 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// The class of a path: the class of its base times the class of every
-    /// field on the way, each at the instance the path reaches it at
-    /// (`lang.md` 2.4). A top-level name is unrestricted (`lang.md` 2.2).
+    /// Whether a path on a variable is held `tracked`. Only a path through
+    /// a field has to be read against the types on its way.
+    fn is_token(&mut self, path: &Path, level: Lvl, rec: u32) -> Result<bool, CoreError> {
+        let class = self
+            .slots
+            .get(level.0 as usize)
+            .map(|slot| slot.class)
+            .ok_or(CoreError::BadId)?;
+        if path.fields.is_empty() || class == Class::Zero {
+            return Ok(class == Class::Tracked);
+        }
+        Ok(self.path_class(path, rec)? == Class::Tracked)
+    }
+
+    /// The class a path is held at: the class its base is held at, then the
+    /// table of `lang.md` 2.4 at every field on the way, each at the
+    /// instance the path reaches it at. A top-level name is unrestricted
+    /// (`lang.md` 2.2).
     fn path_class(&mut self, path: &Path, rec: u32) -> Result<Class, CoreError> {
         let (mut class, mut value, mut ty) = match path.base {
             Base::Var(level) => {
@@ -612,8 +734,7 @@ impl<'a> Walk<'a> {
         };
         for (field, name) in &path.fields {
             let (written, field_ty) = field_type_at(self.cx, &value, &ty, *field, rec)?;
-            let field_class = class_at(self.cx, &self.locals, written, &field_ty)?;
-            class = class_times(class, field_class);
+            class = held_at(self.cx, &self.locals, class, written, &field_ty)?;
             value = project_at(self.cx, value, *field, *name, rec)?;
             ty = field_ty;
         }
@@ -638,7 +759,8 @@ impl<'a> Walk<'a> {
     }
 
     /// A mention of a top-level name. Nothing is counted; a definition the
-    /// checker has already found to be erased is an `ErasedDefinition` (`lang.md` 1.2).
+    /// checker has already found to be erased is an `ErasedDefinition`, in a
+    /// position that runs and in one that is tracked (`lang.md` 1.2).
     fn mention(&mut self, id: GlobalId, scale: Class, origin: Origin) {
         if scale == Class::Zero || !erased_global(self.info, id) {
             return;
@@ -705,6 +827,7 @@ impl<'a> Walk<'a> {
         if args.is_empty() {
             return Ok(Flow::Normal);
         }
+        let builds = matches!(self.cx.store().term(fun), Some(Term::Ctor(_)));
         let ty = type_of_at(self.cx, self.levels, &mut self.locals, fun, rec)?;
         let env = self.locals.env().clone();
         let mut values = Vec::with_capacity(args.len());
@@ -713,19 +836,56 @@ impl<'a> Walk<'a> {
         }
         // The type was found under the binders this walk stands in, so the
         // force inside it counts from here and is not a walk of its own.
-        let classes = callee_binders_at(self.cx, &self.locals, &ty, &values, rec)?;
-        if classes.len() != args.len() {
+        let Value::Pi(closure, kind) = force_at(self.cx, ty, rec)? else {
+            return Err(CoreError::Malformed);
+        };
+        let opened = open_telescope(self.cx, &closure, &values, rec)?;
+        if opened.len() != args.len() {
             return Err(CoreError::Arity);
         }
-        for (arg, class) in args.iter().zip(classes) {
-            self.count(*arg, class_times(scale, class), rec)?;
+        for (arg, binder) in args.iter().zip(&opened) {
+            let position = match builds {
+                true => self.field_position(scale, binder.written, &binder.ty)?,
+                false => {
+                    let declared = class_at(self.cx, &self.locals, binder.written, &binder.ty)?;
+                    // A tracked function holds its binders as a value held
+                    // `tracked` holds its fields, and so does a tracked
+                    // function that calls any other (`lang.md` 1.2).
+                    let held = match kind == PiClass::Tracked || self.tracked {
+                        true => held_in(Class::Tracked, declared),
+                        false => declared,
+                    };
+                    inside(scale, held)
+                }
+            };
+            self.count_as(*arg, position, &binder.ty, rec)?;
         }
         Ok(Flow::Normal)
     }
 
+    /// The position of an argument of a constructor or of a field of a
+    /// tuple value: the class the field is held at where the value is built
+    /// (`lang.md` 2.4). A value built in a tracked position is held
+    /// `tracked`; anywhere else the field stands at its own class, as many
+    /// times as the value is copied.
+    fn field_position(
+        &mut self,
+        scale: Class,
+        written: Written,
+        ty: &Value,
+    ) -> Result<Class, CoreError> {
+        match scale {
+            Class::Tracked => held_at(self.cx, &self.locals, Class::Tracked, written, ty),
+            _ => {
+                let class = class_at(self.cx, &self.locals, written, ty)?;
+                Ok(class_times(scale, class))
+            }
+        }
+    }
+
     /// A tuple value: its type term is a type, and field `i` stands at the
-    /// scale times its class in that type, at the values the fields before
-    /// it are given.
+    /// class it is held at where the tuple is built, at the values the
+    /// fields before it are given.
     fn tuple(
         &mut self,
         ty: TermId,
@@ -749,8 +909,8 @@ impl<'a> Walk<'a> {
         }
         let opened = open_telescope(self.cx, &closure, &values, rec)?;
         for (field, binder) in written.iter().zip(&opened) {
-            let class = class_at(self.cx, &self.locals, binder.written, &binder.ty)?;
-            self.count(*field, class_times(scale, class), rec)?;
+            let position = self.field_position(scale, binder.written, &binder.ty)?;
+            self.count_as(*field, position, &binder.ty, rec)?;
         }
         Ok(())
     }
@@ -808,21 +968,21 @@ impl<'a> Walk<'a> {
     }
 
     /// Notes a runtime mention of a variable that uses no value of it. A
-    /// variable of class `0` has no bits, so nothing at runtime reaches a cell
-    /// through it: that is the error of a runtime use of an erased path
-    /// (`lang.md` 1.2).
+    /// variable held at `0` or `tracked` has no bits, so nothing at runtime
+    /// reaches a cell through it: that is the error of a runtime use of an
+    /// erased path (`lang.md` 1.2).
     fn touch(&mut self, head: Lvl, origin: Origin) -> Result<(), CoreError> {
         let slot = self
             .slots
             .get_mut(head.0 as usize)
             .ok_or(CoreError::BadId)?;
         slot.tree.touch(origin);
-        if slot.class != Class::Zero {
+        if slot.class.in_program() {
             return Ok(());
         }
         let error = CheckError::new(origin, CheckCode::Usage)
             .with("path", Datum::Path(slot.name, Vec::new()))
-            .with("mark", Datum::Mark(Mark::Erased))
+            .with("mark", Datum::Mark(mark_of(slot.class)))
             .with("count", Datum::Text(Count::One.text()));
         self.push_error(UsageError {
             error,
@@ -910,12 +1070,14 @@ impl<'a> Walk<'a> {
 
     // ---- bindings ----------------------------------------------------------
 
-    /// A `Let`: the binding counts at the class of its type (`lang.md` 1.2),
-    /// and an owned one that the body does not use is the error of `lang.md`
-    /// 1.1 at the binding.
+    /// A `Let`: the binding is held at the class its type and its mark give
+    /// (`lang.md` 1.2), and one used once that the body does not use is the
+    /// error of `lang.md` 1.1 at the binding.
     ///
     /// Its value runs once where it is written and is counted once, or not at
-    /// all when the binding is of class `0` (`lang.md` 2.7). A path does not
+    /// all when the binding is of class `0` (`lang.md` 2.7). The value of a
+    /// binding held `tracked` stands in a tracked position: a value built
+    /// there holds its fields as the binding does. A path does not
     /// run but flows into the binder, and is counted at its class by the
     /// tables of `lang.md` 1.1, so that `y: u64 = z` with `z: 1 u64` is two
     /// uses of `z` when `y` is copied (`lang.md` 2.7). A lambda or a local
@@ -924,9 +1086,9 @@ impl<'a> Walk<'a> {
     ///
     /// A value that may not end runs whatever the class (`lang.md` 2.8) and
     /// is counted once then too. When the binding is written `0` and the
-    /// class of its type is `1`, the owned value that value returns is
-    /// dropped, which is the error of `lang.md` 1.1 at the binding
-    /// (`lang.md` 2.7).
+    /// class of its type is `1` or `tracked`, the value used once that the
+    /// value returns is dropped, which is the error of `lang.md` 1.1 at the
+    /// binding (`lang.md` 2.7).
     fn binding(
         &mut self,
         id: LetId,
@@ -939,7 +1101,7 @@ impl<'a> Walk<'a> {
         let env = self.locals.env().clone();
         let ty = eval_at(self.cx, &env, data.ty, rec)?;
         let value = eval_at(self.cx, &env, data.value, rec)?;
-        let class = class_at(self.cx, &self.locals, data.written, &ty)?;
+        let class = self.held(data.written, &ty)?;
 
         // Only what runs counts: a loop in an erased position of the value is
         // LUS5003, found when the value is counted, and no reason to run it.
@@ -953,18 +1115,22 @@ impl<'a> Walk<'a> {
             )?
             .is_some();
         let dropped = match runs_erased {
-            true => class_at(self.cx, &self.locals, Written::None, &ty)? == Class::One,
-            false => false,
+            true => Some(class_at(self.cx, &self.locals, Written::None, &ty)?)
+                .filter(|declared| declared.used_once()),
+            false => None,
         };
         let flows = self.flows_into_binder(data.value, rec)?;
         let (at, kept) = match (runs_erased, flows) {
             (true, _) => (Class::One, Class::One),
             (false, true) => (class, class),
-            (false, false) if class == Class::Zero => (Class::Zero, class),
-            (false, false) => (Class::One, class),
+            (false, false) => match class {
+                Class::Zero | Class::Tracked => (class, class),
+                Class::One | Class::Many => (Class::One, class),
+            },
         };
 
         let here = self.locals.len();
+        let declared = ty.clone();
         self.push_binding((ty, value), data.twin_of, (class, data.name, origin), rec)?;
         let flow = self.count(data.body, scale, rec)?;
         // A binding the rest of the block never reaches is dropped in a body
@@ -973,12 +1139,12 @@ impl<'a> Walk<'a> {
         self.shrink(here);
 
         set_let_mark(self.info, id, mark_of(kept));
-        self.count(data.value, class_times(scale, at), rec)?;
-        if dropped {
+        self.count_as(data.value, inside(scale, at), &declared, rec)?;
+        if let Some(dropped) = dropped {
             self.push_error(UsageError {
                 error: CheckError::new(origin, CheckCode::Usage)
                     .with("path", Datum::Path(data.name, Vec::new()))
-                    .with("mark", Datum::Mark(Mark::One))
+                    .with("mark", Datum::Mark(mark_of(dropped)))
                     .with("count", Datum::Text(Count::Zero.text())),
                 kind: None,
             });
@@ -1000,14 +1166,14 @@ impl<'a> Walk<'a> {
 
     // ---- what a variable owes ----------------------------------------------
 
-    /// Every leaf of the tree of a variable, with the classes of the fields on
-    /// the way multiplied together. A field of a record that no path reached
+    /// Every leaf of the tree of a variable held at `class`, each with the
+    /// class its path is held at. A field of a record that no path reached
     /// is a leaf too when another field of the same record was reached
     /// (`lang.md` 2.10).
     fn leaves_of(
         &mut self,
         tree: &Tree,
-        level: Lvl,
+        (level, class): (Lvl, Class),
         ty: &Value,
         rec: u32,
     ) -> Result<Vec<Leaf>, CoreError> {
@@ -1017,7 +1183,7 @@ impl<'a> Walk<'a> {
             tree,
             &Value::var(level),
             ty,
-            Class::One,
+            class,
             &mut names,
             &mut out,
             rec,
@@ -1026,16 +1192,17 @@ impl<'a> Walk<'a> {
     }
 
     /// The walk of [`Walk::leaves_of`], reading the tree against the type so
-    /// that each field is met at its class at this instance. A field of class
-    /// `0` that no path named weighs nothing: only a runtime read of the path
-    /// itself is a use of it (`lang.md` 1.2).
+    /// that each field is met at the class it is held at at this instance
+    /// (`lang.md` 2.4). A field held at `0` that no path named weighs
+    /// nothing: only a runtime read of the path itself is a use of it
+    /// (`lang.md` 1.2).
     #[allow(clippy::too_many_arguments)]
     fn walk_leaves(
         &mut self,
         tree: &Tree,
         base: &Value,
         ty: &Value,
-        fields_class: Class,
+        held: Class,
         names: &mut Vec<Name>,
         out: &mut Vec<Leaf>,
         rec: u32,
@@ -1047,7 +1214,7 @@ impl<'a> Walk<'a> {
         if tree.fields().is_empty() {
             out.push(Leaf {
                 names: names.clone(),
-                fields_class,
+                held,
                 uses: tree.rest().clone(),
             });
             return Ok(());
@@ -1057,8 +1224,7 @@ impl<'a> Walk<'a> {
             let number = u32::try_from(at).unwrap_or(u32::MAX);
             let sub = tree.field(number);
             let (written, field_ty) = field_type_at(self.cx, base, ty, number, next)?;
-            let field_class = class_at(self.cx, &self.locals, written, &field_ty)?;
-            let here = class_times(fields_class, field_class);
+            let here = held_at(self.cx, &self.locals, held, written, &field_ty)?;
             names.push(*name);
             match sub {
                 Some(sub) => {
@@ -1072,7 +1238,7 @@ impl<'a> Walk<'a> {
                 // such a path reaches the tree, so it is the branch above.
                 _ => out.push(Leaf {
                     names: names.clone(),
-                    fields_class: here,
+                    held: here,
                     uses: match here {
                         Class::Zero => Uses::none(),
                         _ => tree.rest().clone(),
@@ -1130,16 +1296,16 @@ impl<'a> Walk<'a> {
         let slot = self.slots.get(at).cloned().ok_or(CoreError::BadId)?;
         let level = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
         let ty = self.locals.ty(level).cloned().ok_or(CoreError::BadId)?;
-        let leaves = self.leaves_of(&slot.tree, level, &ty, rec)?;
+        let leaves = self.leaves_of(&slot.tree, (level, class), &ty, rec)?;
         let leaves = keep_of(leaves, flow);
-        self.report_leaves(&slot, &leaves, class);
+        self.report_leaves(&slot, &leaves);
         Ok(())
     }
 
-    /// Reports every leaf that does not fit the class of its path.
-    fn report_leaves(&mut self, slot: &Slot, leaves: &[Leaf], class: Class) {
+    /// Reports every leaf that does not fit the class its path is held at.
+    fn report_leaves(&mut self, slot: &Slot, leaves: &[Leaf]) {
         for leaf in leaves {
-            let want = class_times(class, leaf.fields_class);
+            let want = leaf.held;
             // A writer is used at most once whole, and unlike another `1` it
             // may die unused (`lang.md` 4.6).
             let limit = match (slot.writer, want) {
@@ -1189,27 +1355,98 @@ impl<'a> Walk<'a> {
     /// its telescope, each binder is checked, a runtime mention of a binder
     /// outside is LUS4004, and what the body used of the binders outside is
     /// added times the scale (`lang.md` 1.1, 2.5).
+    ///
+    /// `expected` is the type the context gives the lambda, when it gives
+    /// one. A `tracked function` is counted as one from here inwards, and the
+    /// body stands at the class its result is held at: a function that gives
+    /// a token gives it in a tracked position (`lang.md` 1.2).
     fn lam(
         &mut self,
-        telescope: TelescopeId,
-        body: TermId,
+        (telescope, body): (TelescopeId, TermId),
         origin: Origin,
         scale: Class,
+        expected: Option<Value>,
         rec: u32,
     ) -> Result<(), CoreError> {
+        let expected = match expected {
+            Some(ty) => match force_at(self.cx, ty, rec)? {
+                Value::Pi(closure, kind) => Some((closure, kind)),
+                _ => None,
+            },
+            None => None,
+        };
+        let outside = self.tracked;
+        if matches!(expected, Some((_, PiClass::Tracked))) && !outside {
+            self.tracked = true;
+            self.ends(body, origin, rec)?;
+        }
         let here = self.locals.len();
         let classes = self.open_telescope(telescope, origin, rec)?;
         let saved = self.take_trees(here);
-        let flow = self.count(body, Class::One, rec)?;
+        // The result of the type, at the binders of the lambda.
+        let result = match &expected {
+            Some((closure, _))
+                if self.cx.store().telescope_len(closure.telescope) as usize == classes.len() =>
+            {
+                let vars: Vec<Value> = (here..self.locals.len())
+                    .map(|at| Value::var(Lvl(count(at))))
+                    .collect();
+                Some(close_body(self.cx, closure, &vars, rec)?)
+            }
+            _ => None,
+        };
+        let position = self.result_position(result.as_ref())?;
+        let flow = match &result {
+            Some(result) => self.count_as(body, position, result, rec)?,
+            None => self.count(body, position, rec)?,
+        };
         for (at, class) in (here..).zip(classes) {
             self.check_binder(at, class, flow, rec)?;
         }
         self.shrink(here);
+        self.tracked = outside;
         let delta = self.take_trees(here);
         self.put_trees(saved);
         let (delta, captured) = self.captures(delta, origin, rec)?;
         self.merge(delta, scale, rec)?;
         self.count_captures(&captured, rec)
+    }
+
+    /// The position the body of a function stands in: tracked in a tracked
+    /// function and where the result is held `tracked`, and one that runs
+    /// anywhere else. A result whose type the context does not give runs.
+    fn result_position(&self, result: Option<&Value>) -> Result<Class, CoreError> {
+        if self.tracked {
+            return Ok(Class::Tracked);
+        }
+        let Some(result) = result else {
+            return Ok(Class::One);
+        };
+        Ok(
+            match class_at(self.cx, &self.locals, Written::None, result)? {
+                Class::Tracked => Class::Tracked,
+                Class::Zero | Class::One | Class::Many => Class::One,
+            },
+        )
+    }
+
+    /// A tracked function ends (`lang.md` 2.8): an `unbounded` loop in what
+    /// its body runs, or a mention there of a definition that may not end,
+    /// is LUS5003.
+    fn ends(&mut self, body: TermId, fallback: Origin, rec: u32) -> Result<(), CoreError> {
+        let found =
+            runtime_may_not_end_at(self.cx.store(), self.cx.signature(), self.info, body, rec)?;
+        if let Some(origin) = found {
+            let at = match origin.is_checker() {
+                true => fallback,
+                false => origin,
+            };
+            self.push_error(UsageError {
+                error: CheckError::new(at, CheckCode::MayNotEndInErasedPosition),
+                kind: None,
+            });
+        }
+        Ok(())
     }
 
     /// Counts each capture LUS4004 reported as one use of the variable,
@@ -1233,8 +1470,8 @@ impl<'a> Walk<'a> {
     }
 
     /// LUS4004 for each variable bound outside a lambda or a local function
-    /// that its body mentions at runtime, at a path of class `1` or `*`
-    /// (`lang.md` 2.5). `delta` is what the body used of each binder outside,
+    /// that its body mentions at runtime, at a path held at `1`, `*` or
+    /// `tracked` (`lang.md` 2.5). `delta` is what the body used of each binder outside,
     /// by level. It comes back with each capture taken out, and the captures
     /// by level and place, which [`Walk::count_captures`] counts as one use
     /// each: the one mistake is reported once, and not again as a count that
@@ -1257,10 +1494,9 @@ impl<'a> Walk<'a> {
             }
             let level = Lvl(count(at));
             let ty = self.locals.ty(level).cloned().ok_or(CoreError::BadId)?;
-            let leaves = self.leaves_of(tree, level, &ty, rec)?;
+            let leaves = self.leaves_of(tree, (level, slot.class), &ty, rec)?;
             let used = leaves.iter().find(|leaf| {
-                class_times(slot.class, leaf.fields_class) != Class::Zero
-                    && !matches!(leaf.uses.count, Count::Zero | Count::Excused)
+                leaf.held != Class::Zero && !matches!(leaf.uses.count, Count::Zero | Count::Excused)
             });
             // A read, a write or a lend through a variable outside is a
             // runtime mention of it too, although it uses no value of it: it
@@ -1295,9 +1531,9 @@ impl<'a> Walk<'a> {
         Ok((delta, captured))
     }
 
-    /// Brings the binders of a telescope into scope, each at the class of its
-    /// type where it stands, and gives those classes. Every binder type is an
-    /// erased position.
+    /// Brings the binders of a telescope into scope, each at the class it
+    /// is held at where it stands, and gives those classes. Every binder
+    /// type is an erased position.
     fn open_telescope(
         &mut self,
         telescope: TelescopeId,
@@ -1315,7 +1551,7 @@ impl<'a> Walk<'a> {
             self.erased_position(binder.ty, rec)?;
             let env = self.locals.env().clone();
             let ty = eval_at(self.cx, &env, binder.ty, rec)?;
-            let class = class_at(self.cx, &self.locals, binder.written, &ty)?;
+            let class = self.held(binder.written, &ty)?;
             let stands = self.binder_origin(binder.ty, origin);
             self.push_binder(ty, binder.twin_of, (class, binder.name, stands), rec)?;
             classes.push(class);
@@ -1372,6 +1608,10 @@ impl<'a> Walk<'a> {
         let self_ty = self.self_type(data, rec)?;
         let here = self.locals.len();
         let classes = self.open_telescope(data.telescope, origin, rec)?;
+        // The result type stands under the binders, before the name.
+        let env = self.locals.env().clone();
+        let result = eval_at(self.cx, &env, data.result, rec)?;
+        let position = self.result_position(Some(&result))?;
         let self_level = self.push_binder(self_ty, None, (Class::Many, data.name, origin), rec)?;
         if let Some(slot) = self.slots.get_mut(self_level.0 as usize) {
             slot.code = true;
@@ -1380,7 +1620,7 @@ impl<'a> Walk<'a> {
         if data.kind == FixKind::Loop {
             self.loops.push((here, Vec::new()));
         }
-        let counted = self.count(data.body, Class::One, rec);
+        let counted = self.count(data.body, position, rec);
         let waiting = match data.kind {
             FixKind::Loop => self.loops.pop().map(|(_, waiting)| waiting),
             FixKind::Function => None,
@@ -1450,18 +1690,31 @@ impl<'a> Walk<'a> {
         rec: u32,
     ) -> Result<Flow, CoreError> {
         // A runtime `match` on a runtime value is a use of it, whatever its
-        // constructors (`lang.md` 2.6). Rule 5 of `lang.md` 1.3 is about an
-        // erased value only: a `match` on it where at most one constructor
-        // fits binds the fields of that one as ghosts, whatever their class,
-        // and compiles to the branch body, so it reads nothing. An erased
-        // scrutinee is never counted, so a `match` outside the rule is the
-        // one error and not two.
+        // constructors (`lang.md` 2.6). Rule 5 of `lang.md` 1.3 is about a
+        // value that is not in the program: a `match` on an erased one where
+        // at most one constructor fits binds the fields of that one as
+        // ghosts, whatever their class, and compiles to the branch body, so
+        // it reads nothing. An erased scrutinee is never counted, so a
+        // `match` outside the rule is the one error and not two. On a value
+        // held `tracked` the `match` is the one use of it.
         let reads = class != Class::Zero || !at_most_one_fits(data);
-        // The other half of the rule: an owned value of a type with no size
-        // has no tag, so runtime code may take it apart only where one
-        // constructor fits (`lang.md` 1.3 rule 5, 3.3). It is no reason for
-        // the definition to be erased: the value is not.
-        if class != Class::Zero && !at_most_one_fits(data) && self.no_tag(data, rec)? {
+        // A tracked function admits any `match`: it emits no code, so
+        // nothing has to tell the constructors apart.
+        let any = self.tracked;
+        // The other half of the rule: a value held `tracked`, and an owned
+        // value of a type with no size, have no tag, so runtime code may
+        // take one apart only where one constructor fits (`lang.md` 1.3
+        // rule 5, 3.3). It is no reason for the definition to be erased: the
+        // value is not.
+        let no_tag = !any
+            && class != Class::Zero
+            && !at_most_one_fits(data)
+            && (class == Class::Tracked || self.no_tag(data, rec)?);
+        if no_tag {
+            let note = match class {
+                Class::Tracked => TRACKED_HAS_NO_TAG,
+                _ => NO_TAG,
+            };
             let error = CheckError::new(origin, CheckCode::RuntimeMatchOnErased)
                 .with(
                     "value",
@@ -1476,11 +1729,11 @@ impl<'a> Walk<'a> {
                 None => error.with("type", Datum::Text("a tuple")),
             };
             self.push_error(UsageError {
-                error: error.note(NO_TAG),
+                error: error.note(note),
                 kind: None,
             });
         }
-        if class == Class::Zero && reads {
+        if class == Class::Zero && reads && !any {
             let mut error = CheckError::new(origin, CheckCode::RuntimeMatchOnErased).with(
                 "value",
                 Datum::Path(
@@ -1546,8 +1799,9 @@ impl<'a> Walk<'a> {
     }
 
     /// One branch of a constructor: taking the value apart is one use of the
-    /// scrutinee when it is a runtime value (`lang.md` 2.6); its fields come into scope at the class of the scrutinee times
-    /// their own class at the instance the scrutinee's type gives, and each
+    /// scrutinee when it is no erased value (`lang.md` 2.6); its fields come
+    /// into scope at the class the scrutinee holds them at, by the table of
+    /// `lang.md` 2.4, at the instance the scrutinee's type gives, and each
     /// is checked on the way out. The error of a field that nothing uses
     /// points at the `match`, since the type it is declared with is written
     /// somewhere else. The hypotheses of the branch come after the fields,
@@ -1568,9 +1822,13 @@ impl<'a> Walk<'a> {
         for (at, (level, field_class)) in entered.fields.iter().enumerate() {
             let ty = self.locals.ty(*level).cloned().ok_or(CoreError::BadId)?;
             let writer = is_writer(self.cx, &ty, rec)?;
+            let class = match entered.marks.get(at) {
+                Some(written) => held_at(self.cx, &self.locals, taking.class, *written, &ty)?,
+                None => held_in(taking.class, *field_class),
+            };
             self.slots.push(Slot {
                 tree: Tree::new(),
-                class: class_times(taking.class, *field_class),
+                class,
                 name: names.get(at).copied().unwrap_or(Name(0)),
                 origin: taking.origin,
                 code: false,
@@ -1595,7 +1853,13 @@ impl<'a> Walk<'a> {
             });
         }
         if taking.reads && taking.class != Class::Zero {
-            self.add_use(taking.path, scale, rec)?;
+            // A value held `tracked` is looked at in a tracked position,
+            // wherever the `match` stands.
+            let position = match taking.class {
+                Class::Tracked => inside(scale, Class::Tracked),
+                _ => scale,
+            };
+            self.add_use(taking.path, position, rec)?;
         }
         let flow = self.count(branch.body, scale, rec)?;
         for at in width..self.slots.len() {
@@ -1726,19 +1990,30 @@ fn at_most_one_fits(data: &MatchData) -> bool {
 
 /// Whether the checker has already found this definition to be erased.
 fn erased_global(info: &CheckInfo, id: GlobalId) -> bool {
-    info.erased
-        .get(id.index() as usize)
-        .copied()
-        .unwrap_or(false)
+    info.erased.get(id.index() as usize) == Some(&Kind::Erased)
 }
 
 /// The mark a class stands for in the tables of [`CheckInfo`] and in what an
-/// error shows: `0`, `1` or `*`.
+/// error shows: `0`, `1`, `*` or `tracked`.
 fn mark_of(class: Class) -> Mark {
     match class {
         Class::Zero => Mark::Erased,
         Class::One => Mark::One,
         Class::Many => Mark::Many,
+        Class::Tracked => Mark::Tracked,
+    }
+}
+
+/// The position of what a binder holds, inside a position: the binder says
+/// whether what it holds is in the program, and the position how often it
+/// stands. So the value of a binding held at `1` runs, though the block it
+/// stands in is a token's, and an argument of a function stands where the
+/// function holds it.
+fn inside(scale: Class, held: Class) -> Class {
+    match scale {
+        Class::Zero => Class::Zero,
+        Class::Many => class_times(Class::Many, held),
+        Class::One | Class::Tracked => held,
     }
 }
 
@@ -1842,6 +2117,22 @@ mod tests {
         assert_eq!(mark_of(Class::Zero), Mark::Erased);
         assert_eq!(mark_of(Class::One), Mark::One);
         assert_eq!(mark_of(Class::Many), Mark::Many);
+        assert_eq!(mark_of(Class::Tracked), Mark::Tracked);
+    }
+
+    /// What a binder holds stands where the binder says, as many times as
+    /// the position around it is repeated.
+    #[test]
+    fn a_binder_says_where_what_it_holds_stands() {
+        use Class::{Many, One, Tracked, Zero};
+        for held in [Zero, One, Many, Tracked] {
+            assert_eq!(inside(Zero, held), Zero);
+            assert_eq!(inside(One, held), held);
+            assert_eq!(inside(Tracked, held), held);
+        }
+        assert_eq!(inside(Many, One), Many);
+        assert_eq!(inside(Many, Tracked), Many);
+        assert_eq!(inside(Many, Zero), Zero);
     }
 
     #[test]

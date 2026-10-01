@@ -176,6 +176,12 @@ impl Builder {
         Binder::new(name, ty, written, false)
     }
 
+    /// One binder that owns its value out of the program: `tracked T`
+    /// (`lang.md` 1.2).
+    pub fn tracked(&mut self, name: &str, ty: TermId) -> Binder {
+        self.written(Written::Tracked, name, ty)
+    }
+
     /// One binder that a caller leaves out and the checker infers.
     pub fn implicit(&mut self, mark: Mark, name: &str, ty: TermId) -> Binder {
         let name = self.name(name);
@@ -212,6 +218,12 @@ impl Builder {
         self.add(Term::Pi(telescope, result, class))
     }
 
+    /// The type of a tracked function: it takes tokens and gives tokens,
+    /// and emits no code (`lang.md` 2.5).
+    pub fn tracked_pi(&mut self, binders: &[Binder], result: TermId) -> TermId {
+        self.pi_of(binders, result, PiClass::Tracked)
+    }
+
     /// A function. The body is under all the binders.
     pub fn lam(&mut self, binders: &[Binder], body: TermId) -> TermId {
         let telescope = self.telescope(binders);
@@ -226,11 +238,24 @@ impl Builder {
 
     /// A transparent local binding. The body is under it.
     pub fn let_in(&mut self, name: &str, ty: TermId, value: TermId, body: TermId) -> TermId {
+        self.let_written(Written::None, name, ty, value, body)
+    }
+
+    /// A local binding with a mark written at the head of its type:
+    /// `name: 0 T = value;`, `name: tracked T = value;` (`lang.md` 2.7).
+    pub fn let_written(
+        &mut self,
+        written: Written,
+        name: &str,
+        ty: TermId,
+        value: TermId,
+        body: TermId,
+    ) -> TermId {
         let name = self.name(name);
         let id = self.store.add_let(LetData {
             name,
             ty,
-            written: Written::None,
+            written,
             twin_of: None,
             value,
             body,
@@ -1047,5 +1072,181 @@ impl Memory {
     pub fn cells_of(&mut self, elem: TermId, items: TermId) -> TermId {
         let head = self.b.global(self.cells);
         self.b.app(head, &[elem, items])
+    }
+}
+
+/// The declarations the tests of the four classes are written against
+/// (`lang.md` 1.1): a type of each class, the types that hold them, and
+/// functions of each kind.
+pub struct Tokens {
+    /// The builder the declarations live in.
+    pub b: Builder,
+    /// `u64`, declared `* Type`.
+    pub u64_ty: TermId,
+    /// `Thread`, declared `1 Type`: a resource.
+    pub thread_ty: TermId,
+    /// `Heap`, declared `tracked Type`: a token.
+    pub heap_ty: TermId,
+    /// `Fact`, declared `0 Type`.
+    pub fact_ty: TermId,
+    /// `Option = type (T: Type) { None, Some(value: T) }`: two constructors
+    /// that a tag tells apart.
+    pub option: TypeConId,
+    /// `.None`.
+    pub none: CtorId,
+    /// `.Some(value)`.
+    pub some: CtorId,
+    /// `List = 0 type (T: Type) { Nil, Cons(head: T, tail: List(T)) }`.
+    pub list: TypeConId,
+    /// `.Nil`.
+    pub nil: CtorId,
+    /// `.Cons(head, tail)`.
+    pub cons: CtorId,
+    /// `Entry = type { Entry(at: u64, access: Heap) }`: bytes and a token,
+    /// of class `1`.
+    pub entry: TypeConId,
+    /// `.Entry(at, access)`.
+    pub entry_of: CtorId,
+    /// `Entry`, applied to nothing.
+    pub entry_ty: TermId,
+    /// `Holds = type { Holds(access: Heap, fact: Fact) }`: a token and a
+    /// fact under one constructor, of class `tracked`.
+    pub holds: TypeConId,
+    /// `.Holds(access, fact)`.
+    pub holds_of: CtorId,
+    /// `Holds`, applied to nothing.
+    pub holds_ty: TermId,
+    /// `extern spend: function (heap: Heap) -> u64`: it runs and takes a
+    /// token.
+    pub spend: GlobalId,
+    /// `extern renew: tracked function (heap: Heap, at: u64) -> Heap`: it
+    /// takes a token and gives one, and only mentions `at`.
+    pub renew: GlobalId,
+    /// `extern join: tracked function (left: Heap, right: Heap) -> Heap`.
+    pub join: GlobalId,
+    /// `extern plus: function (a: u64, b: u64) -> u64`.
+    pub plus: GlobalId,
+}
+
+impl Default for Tokens {
+    fn default() -> Self {
+        Tokens::new()
+    }
+}
+
+impl Tokens {
+    /// The fixture.
+    pub fn new() -> Tokens {
+        let mut b = Builder::new();
+        let many = b.sort_of(SortClass::Many);
+        let u64_id = b.declare("u64", many);
+        let u64_ty = b.global(u64_id);
+        b.signature.builtins_mut().u64_type = Some(u64_id);
+        let one = b.sort_of(SortClass::One);
+        let thread_id = b.declare("Thread", one);
+        let thread_ty = b.global(thread_id);
+        let tracked = b.sort_of(SortClass::Tracked);
+        let heap_id = b.declare("Heap", tracked);
+        let heap_ty = b.global(heap_id);
+        let zero = b.sort_of(SortClass::Zero);
+        let fact_id = b.declare("Fact", zero);
+        let fact_ty = b.global(fact_id);
+
+        // Option = type (T: Type) { None, Some(value: T) };
+        let sort = b.sort();
+        let t = b.erased("T", sort);
+        let option = b.declare_type("Option", &[t], &[]);
+        let none = b.declare_ctor(option, "None", &[], &[]);
+        let t_var = b.var(0);
+        let value = b.written(Written::None, "value", t_var);
+        let some = b.declare_ctor(option, "Some", &[value], &[]);
+
+        // List = 0 type (T: Type) { Nil, Cons(head: T, tail: List(T)) };
+        let sort = b.sort();
+        let t = b.erased("T", sort);
+        let list = b.declare_type_of("List", &[t], &[], Some(Class::Zero));
+        let nil = b.declare_ctor(list, "Nil", &[], &[]);
+        let head_ty = b.var(0);
+        let head = b.written(Written::None, "head", head_ty);
+        let list_head = b.type_con(list);
+        let elem = b.var(1);
+        let tail_ty = b.app(list_head, &[elem]);
+        let tail = b.written(Written::None, "tail", tail_ty);
+        let cons = b.declare_ctor(list, "Cons", &[head, tail], &[]);
+
+        // Entry = type { Entry(at: u64, access: Heap) };
+        let entry = b.declare_type("Entry", &[], &[]);
+        let entry_ty = b.type_con(entry);
+        let at = b.written(Written::None, "at", u64_ty);
+        let access = b.written(Written::None, "access", heap_ty);
+        let entry_of = b.declare_ctor(entry, "Entry", &[at, access], &[]);
+
+        // Holds = type { Holds(access: Heap, fact: Fact) };
+        let holds = b.declare_type("Holds", &[], &[]);
+        let holds_ty = b.type_con(holds);
+        let access = b.written(Written::None, "access", heap_ty);
+        let fact = b.written(Written::None, "fact", fact_ty);
+        let holds_of = b.declare_ctor(holds, "Holds", &[access, fact], &[]);
+
+        let heap = b.written(Written::None, "heap", heap_ty);
+        let ty = b.pi(&[heap], u64_ty);
+        let spend = b.declare("spend", ty);
+
+        let heap = b.written(Written::None, "heap", heap_ty);
+        let at = b.written(Written::None, "at", u64_ty);
+        let ty = b.tracked_pi(&[heap, at], heap_ty);
+        let renew = b.declare("renew", ty);
+
+        let left = b.written(Written::None, "left", heap_ty);
+        let right = b.written(Written::None, "right", heap_ty);
+        let ty = b.tracked_pi(&[left, right], heap_ty);
+        let join = b.declare("join", ty);
+
+        let left = b.written(Written::None, "a", u64_ty);
+        let right = b.written(Written::None, "b", u64_ty);
+        let ty = b.pi(&[left, right], u64_ty);
+        let plus = b.declare("plus", ty);
+
+        Tokens {
+            b,
+            u64_ty,
+            thread_ty,
+            heap_ty,
+            fact_ty,
+            option,
+            none,
+            some,
+            list,
+            nil,
+            cons,
+            entry,
+            entry_of,
+            entry_ty,
+            holds,
+            holds_of,
+            holds_ty,
+            spend,
+            renew,
+            join,
+            plus,
+        }
+    }
+
+    /// `Option(elem)`.
+    pub fn option_of(&mut self, elem: TermId) -> TermId {
+        let head = self.b.type_con(self.option);
+        self.b.app(head, &[elem])
+    }
+
+    /// `List(elem)`.
+    pub fn list_of(&mut self, elem: TermId) -> TermId {
+        let head = self.b.type_con(self.list);
+        self.b.app(head, &[elem])
+    }
+
+    /// A call of a global with every argument.
+    pub fn call(&mut self, global: GlobalId, args: &[TermId]) -> TermId {
+        let head = self.b.global(global);
+        self.b.app(head, args)
     }
 }

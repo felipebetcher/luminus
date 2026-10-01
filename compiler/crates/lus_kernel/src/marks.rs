@@ -73,6 +73,7 @@ impl Count {
     /// `lang.md` 1.1.
     pub fn times(self, class: Class) -> Count {
         match (self, class) {
+            (_, Class::Tracked) => unreachable!("the kernel does not read `tracked`"),
             (Count::Zero, _) | (_, Class::Zero) => Count::Zero,
             (count, Class::One) => count,
             (_, Class::Many) => Count::Many,
@@ -116,6 +117,7 @@ impl Limit {
     /// The limit of a binder of class `class`.
     pub fn of(class: Class) -> Limit {
         match class {
+            Class::Tracked => unreachable!("the kernel does not read `tracked`"),
             Class::Zero => Limit::Zero,
             Class::One => Limit::One,
             Class::Many => Limit::Many,
@@ -127,6 +129,7 @@ impl Limit {
     /// is used at most once as well.
     fn times(self, class: Class) -> Limit {
         match (self, class) {
+            (_, Class::Tracked) => unreachable!("the kernel does not read `tracked`"),
             (Limit::Zero, _) | (_, Class::Zero) => Limit::Zero,
             (limit, Class::One) => limit,
             (_, Class::Many) => Limit::Many,
@@ -752,7 +755,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         } else {
             class::erased_by_type(self.kernel, &ty)?
         };
-        if info.erased.get(id.index() as usize) != Some(&true) {
+        if info.erased.get(id.index() as usize) != Some(&lus_core::check::Kind::Erased) {
             // A definition whose type says it is erased, and that ends, is
             // erased: a table that says it runs would give code to a value
             // that has none.
@@ -784,7 +787,9 @@ impl<'k, 'a> Walk<'k, 'a> {
                 whnf(self.kernel, &ty)?.kind(),
                 ValueKind::Pi(_, _, PiClass::Zero)
             );
-            if written_zero || info.erased.get(id.index() as usize) == Some(&true) {
+            if written_zero
+                || info.erased.get(id.index() as usize) == Some(&lus_core::check::Kind::Erased)
+            {
                 return Err(self.refuse(at, Why::ErasedUse));
             }
             return Ok(());

@@ -31,8 +31,9 @@ pub struct CheckInfo {
     /// The classes of the state of each loop, by `FixId`, as the marks they
     /// stand for. Empty for a function.
     pub loop_marks: Vec<Vec<Mark>>,
-    /// Whether each global only works erased, by `GlobalId`.
-    pub erased: Vec<bool>,
+    /// The kind of each global, by `GlobalId`: whether it only works erased,
+    /// is tracked, or runs (`lang.md` 1.2).
+    pub erased: Vec<Kind>,
     /// Whether each global may not end, by `GlobalId`.
     pub may_not_end: Vec<bool>,
     /// For each type former, by `TypeConId`, whether each of its parameters is
@@ -40,9 +41,24 @@ pub struct CheckInfo {
     pub positive_params: Vec<Vec<bool>>,
 }
 
+/// The three kinds of a definition (`lang.md` 1.2).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
+pub enum Kind {
+    /// It runs: it has code, and its uses are counted.
+    #[default]
+    Runs,
+    /// It is tracked: it emits no code and counts its tokens.
+    Tracked,
+    /// It is erased: it only works erased, and counts nothing.
+    Erased,
+}
+
 /// Which row of `lang.md` section 8 an error of a pass is.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum CheckCode {
+    /// LUS2018: a mark that is missing. A binder of a type of class `1` or
+    /// `tracked` in a `0 function` writes its `0`.
+    MarkMissing,
     /// LUS4001: usage does not match the class of the type.
     Usage,
     /// LUS4002: an erased definition is used at runtime, or a `0 function`
@@ -87,6 +103,7 @@ impl CheckCode {
     /// The number of the code, as `lang.md` section 8 and `lus_diag` have it.
     pub fn number(self) -> u16 {
         match self {
+            CheckCode::MarkMissing => 2018,
             CheckCode::Usage => 4001,
             CheckCode::ErasedDefinitionAtRuntime => 4002,
             CheckCode::RuntimeMatchOnErased => 4003,
@@ -188,6 +205,7 @@ mod tests {
 
     #[test]
     fn a_code_has_the_number_of_its_row() {
+        assert_eq!(CheckCode::MarkMissing.number(), 2018);
         assert_eq!(CheckCode::Usage.number(), 4001);
         assert_eq!(CheckCode::CapturesARuntimeVariable.number(), 4004);
         assert_eq!(CheckCode::NotStrictlyPositive.number(), 5004);

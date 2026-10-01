@@ -147,16 +147,18 @@ fn inferred_text(mark: Mark) -> &'static str {
         Mark::Erased => "0",
         Mark::One => "1",
         Mark::Many => "*",
+        Mark::Tracked => "tracked",
     }
 }
 
-/// How a written mark stands in front of a binder's type: `0 T`, `1 T`, or
-/// nothing (`lang.md` 1.2).
+/// How a written mark stands in front of a binder's type: `0 T`, `1 T`,
+/// `tracked T`, or nothing (`lang.md` 1.2).
 fn written_text(written: Written) -> &'static str {
     match written {
         Written::None => "",
         Written::Ghost => "0 ",
         Written::Once => "1 ",
+        Written::Tracked => "tracked ",
     }
 }
 
@@ -527,9 +529,11 @@ impl<'a> Printer<'a> {
             }
             Term::Pi(telescope, result, class) => {
                 // A function type with a `mut` parameter runs because of that
-                // parameter, which is written, so only `0` is written here.
+                // parameter, which is written, so only `0` and `tracked` are
+                // written here.
                 let prefix = match class {
                     PiClass::Zero => "0 function ",
+                    PiClass::Tracked => "tracked function ",
                     PiClass::Computed | PiClass::Runs => "function ",
                 };
                 let bound = self.telescope(telescope, prefix, next);

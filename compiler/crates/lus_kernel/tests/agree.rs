@@ -99,12 +99,12 @@ struct Run {
 fn answers(cx: &Cx, add: GlobalId) -> CheckInfo {
     let count = cx.signature().global_count() as usize;
     let mut info = CheckInfo {
-        erased: vec![false; count],
+        erased: vec![lus_core::check::Kind::Runs; count],
         may_not_end: vec![false; count],
         ..CheckInfo::default()
     };
     if let Some(entry) = info.erased.get_mut(add.index() as usize) {
-        *entry = true;
+        *entry = lus_core::check::Kind::Erased;
     }
     info
 }
@@ -977,7 +977,7 @@ fn usage_refuses(
     use lus_core::check::usage::check_body;
     let mut refuses = false;
     for id in globals {
-        if info.erased.get(id.index() as usize) == Some(&true) {
+        if info.erased.get(id.index() as usize) == Some(&lus_core::check::Kind::Erased) {
             continue;
         }
         let Some(body) = cx.signature().global(*id).and_then(|decl| decl.body) else {
@@ -1079,7 +1079,10 @@ fn passes(findings: &mut Findings) {
         let mut levels = p.b.level_graph();
         let mut cx = p.b.take_cx();
         let mut info = answers(&cx, add);
-        info.erased[e.index() as usize] = erased;
+        info.erased[e.index() as usize] = match erased {
+            true => lus_core::check::Kind::Erased,
+            false => lus_core::check::Kind::Runs,
+        };
         let core_refuses = usage_refuses(&mut cx, &mut levels, &mut info, &[f]);
         refused_by_both(findings, case, &cx, &info, &[add, e, f], core_refuses);
     }
@@ -1119,7 +1122,7 @@ fn passes(findings: &mut Findings) {
         let errors = lus_core::check::recursion::check_globals(&mut cx, &mut levels, &[f])
             .unwrap_or_else(|error| panic!("{error}"));
         let mut info = answers(&cx, p.add);
-        info.erased[f.index() as usize] = true;
+        info.erased[f.index() as usize] = lus_core::check::Kind::Erased;
         refused_by_both(findings, case, &cx, &info, &[p.add, f], !errors.is_empty());
     }
 
@@ -1181,7 +1184,7 @@ fn passes(findings: &mut Findings) {
         let g = p.b.define("Own", sort, body);
         let cx = p.b.take_cx();
         let mut info = answers(&cx, p.add);
-        info.erased[g.index() as usize] = true;
+        info.erased[g.index() as usize] = lus_core::check::Kind::Erased;
         let mut errors = lus_core::check::positivity::check(&cx, &[p.nat], &mut info)
             .unwrap_or_else(|error| panic!("{error}"));
         errors.extend(

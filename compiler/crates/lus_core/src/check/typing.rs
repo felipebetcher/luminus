@@ -31,7 +31,8 @@ use std::rc::Rc;
 
 use num_bigint::BigUint;
 
-use crate::class::{self, Class4, class_of};
+use super::count::held_in;
+use crate::class::{self, Class4, class_held_tracked, class_of};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, close_body, eval_at, eval_place, force_at, open_telescope};
@@ -1994,10 +1995,11 @@ fn field_under(
     Err(CoreError::Malformed)
 }
 
-/// The class a binder counts at, from what is written on it and the class of
-/// its type where it stands (`lang.md` 1.1 and 1.2): `0 T` is `0`, `1 T` is
-/// `1`, and otherwise the class of `T`, where a class that is not known
-/// counts as `1`. `ty` stands under the binders of `locals`.
+/// The class a binder is declared of, from what is written on it and the
+/// class of its type where it stands (`lang.md` 1.1 and 1.2): `0 T` is `0`,
+/// `1 T` is `1`, `tracked T` is `tracked`, and otherwise the class of `T`,
+/// where a class that is not known counts as `1`. `ty` stands under the
+/// binders of `locals`.
 pub fn class_at(
     cx: &Cx,
     locals: &Locals,
@@ -2022,6 +2024,9 @@ pub fn class_above(
         // `1` stands only on a type of class `*` (`lang.md` 1.2), and there
         // it asks for exactly one use.
         Written::Once => return Ok(Class::One),
+        // `tracked` owns the value out of the program, whatever the class of
+        // the type it is written on.
+        Written::Tracked => return Ok(Class::Tracked),
         Written::None => {}
     }
     let depth = locals.depth();
@@ -2032,6 +2037,30 @@ pub fn class_above(
     let top = Lvl(depth.0.saturating_add(count(above.len())));
     let found = class_of(cx, class::Locals::Lookup(top, &lookup), ty)?;
     Ok(found.counts_as())
+}
+
+/// The class a field is held at in a value held at `holder`, by the table of
+/// `lang.md` 2.4, from the mark written on the field and its type where it
+/// stands. A value held `tracked` reads a field with nothing written whose
+/// type is a `0 type` as what the fields of that type give, so that the tail
+/// of a list of tokens holds its tokens too. An argument of a constructor is
+/// counted at the same class where the value is built.
+pub fn held_at(
+    cx: &Cx,
+    locals: &Locals,
+    holder: Class,
+    written: Written,
+    ty: &Value,
+) -> Result<Class, CoreError> {
+    let field = match (holder, written) {
+        (Class::Tracked, Written::None) => {
+            let lookup = |level: Lvl| locals.ty(level).cloned();
+            let seen = class::Locals::Lookup(locals.depth(), &lookup);
+            class_held_tracked(cx, seen, ty)?.counts_as()
+        }
+        _ => class_at(cx, locals, written, ty)?,
+    };
+    Ok(held_in(holder, field))
 }
 
 /// The class each argument of a call stands at: the class of each binder of
@@ -2086,6 +2115,10 @@ pub struct Entered {
     /// class at the instance the scrutinee's type gives (`lang.md` 1.3,
     /// rule 2).
     pub fields: Vec<(Lvl, Class)>,
+    /// The mark written on each of those fields, in the same order. The
+    /// class a field is held at is read off it, its type and the class the
+    /// scrutinee is held at ([`held_at`]).
+    pub marks: Vec<Written>,
     /// The level the scrutinee's own definition was pushed at, when the branch
     /// gave it one.
     pub scrutinee: Option<Lvl>,
@@ -2149,6 +2182,7 @@ pub fn enter_branch_at(
         defs: cx.def_count(),
         locals: locals.len(),
         fields: Vec::new(),
+        marks: Vec::new(),
         scrutinee: None,
         hypotheses: Vec::new(),
     };
@@ -2414,6 +2448,7 @@ fn ctor_branch(
         let twin = field_twin(cx, binder.twin_of, count(fields.len()));
         let level = locals.push_bound_twin(cx, ty, twin, rec)?;
         entered.fields.push((level, class));
+        entered.marks.push(binder.written);
         let value = Value::var(level);
         env = env.push(value.clone());
         fields.push(value);
@@ -2632,6 +2667,7 @@ fn tuple_branch(
         let twin = field_twin(cx, binder.twin_of, count(fields.len()));
         let level = locals.push_bound_twin(cx, ty, twin, rec)?;
         entered.fields.push((level, class));
+        entered.marks.push(binder.written);
         let value = Value::var(level);
         env = env.push(value.clone());
         fields.push(value);

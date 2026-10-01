@@ -1,26 +1,43 @@
-//! The class of a type: its multiplicity, `0`, `1` or `*` (`lang.md` 1.1).
-//! A variable has the class of its type, so every pass that counts asks
-//! here, on the type as it stands at the use.
+//! The class of a type: `*`, `1`, `tracked` or `0` (`lang.md` 1.1). A class
+//! is two answers, whether a value of the type is in the program and whether
+//! it is used once. A variable has the class of its type, so every pass that
+//! counts asks here, on the type as it stands at the use.
 //!
-//! The rules, on a type in weak head normal form:
+//! The rules, on a type in weak head normal form (rule 2 of `lang.md` 1.3):
 //!
 //! - A sort is `0`: a type never exists at runtime.
-//! - A function type is `0` when it is written `0 function`, `*` when it has
-//!   a `mut` parameter, and otherwise `0` when its result is of class `0` or
-//!   a sort and `*` when it is not: a function value is a code address.
-//! - A tuple type is the class written in front of it, or the largest class
-//!   of its fields.
+//! - A function type is `0` when it is written `0 function` or `tracked
+//!   function`, `*` when it has a `mut` parameter, and otherwise `0` when its
+//!   result is of class `0` or a sort and no binder is declared used once,
+//!   and `*` when it is not: a function value that runs is a code address
+//!   (`lang.md` 1.2).
+//! - A tuple type is the class written in front of it, or the class its
+//!   fields give: used once when a field is, in the program when a field is.
 //! - A type former applied to its arguments is its declared class, or the
 //!   structural fixed point over its constructors with the parameters
-//!   replaced by the arguments.
+//!   replaced by the arguments. One that is used once and has more than one
+//!   constructor whose result types unify needs a tag, and is in the program
+//!   for it (`lang.md` 2.4).
 //! - A variable, or a declared former, applied or not, is the class of the
 //!   sort that ends its type: unknown for bare `Type`.
 //! - `Ptr(T, static)` is `*` and any other `Ptr` is `1`; `Str` is `*`.
 //! - A definition, a `match` or a projection that does not reduce is `1`:
 //!   what is not known is treated as owned.
 //!
-//! "Largest" puts `1` above `*` and `*` above `0`. An unknown class counts
-//! as `1` wherever a count is made.
+//! A whole has both answers of its parts, so `1` is above every class and
+//! `0` below every class, and `*` with `tracked` gives `1`. An unknown class
+//! counts as `1` wherever a count is made.
+//!
+//! Whether a function runs is asked of what is known (`lang.md` 1.2): a
+//! binder is declared used once when its mark says so, or when its type is
+//! of class `1` or `tracked` with no variable deciding it. [`known_class_of`]
+//! is the class read that way: a variable, and anything else whose class is
+//! only taken to be `1`, adds nothing there.
+//!
+//! A value held `tracked` reads a `0 type` among its fields as what the
+//! fields of that type give: the mark before `type` only states the class of
+//! a binder with nothing written (`lang.md` 2.4). [`class_held_tracked`] is
+//! the class read that way.
 //!
 //! The structural class of a type former is computed once, with the
 //! parameters as unknowns, and kept in the signature as a [`ClassFormula`]:
@@ -37,10 +54,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, close_body, eval_at, force_at};
-use crate::ids::{Class, GlobalId, Lvl, TypeConId};
+use crate::ids::{Class, CtorId, GlobalId, Lvl, TypeConId};
 use crate::nat::BigUint;
 use crate::signature::GlobalKind;
-use crate::term::{LendKind, PiClass, SortClass, Written};
+use crate::term::{Binder, LendKind, PiClass, SortClass, Written};
 use crate::value::{Closure, Elim, Env, Head, Spine, Value};
 
 /// The class of a type, or `Unknown` when nothing says it: a variable whose
@@ -54,6 +71,8 @@ pub enum Class4 {
     One,
     /// `*`.
     Many,
+    /// `tracked`.
+    Tracked,
     /// Not known here. It counts as `1`.
     Unknown,
 }
@@ -65,17 +84,23 @@ impl Class4 {
         match self {
             Class4::Zero => Class::Zero,
             Class4::Many => Class::Many,
+            Class4::Tracked => Class::Tracked,
             Class4::One | Class4::Unknown => Class::One,
         }
     }
 
-    /// The larger of two classes. `1` is the largest, then an unknown class,
-    /// which may be `1`, then `*`, then `0`.
+    /// The class of a whole that holds both, answer by answer. `1` is above
+    /// every class. A token beside bytes, or beside a part of unknown class,
+    /// which counts as `1`, is `1`. An unknown class, which may be `1`, is
+    /// above `*`, and `0` adds nothing.
     pub fn join(self, other: Class4) -> Class4 {
         match (self, other) {
             (Class4::One, _) | (_, Class4::One) => Class4::One,
+            (Class4::Tracked, Class4::Many | Class4::Unknown)
+            | (Class4::Many | Class4::Unknown, Class4::Tracked) => Class4::One,
             (Class4::Unknown, _) | (_, Class4::Unknown) => Class4::Unknown,
             (Class4::Many, _) | (_, Class4::Many) => Class4::Many,
+            (Class4::Tracked, _) | (_, Class4::Tracked) => Class4::Tracked,
             (Class4::Zero, Class4::Zero) => Class4::Zero,
         }
     }
@@ -87,6 +112,7 @@ impl From<Class> for Class4 {
             Class::Zero => Class4::Zero,
             Class::One => Class4::One,
             Class::Many => Class4::Many,
+            Class::Tracked => Class4::Tracked,
         }
     }
 }
@@ -98,8 +124,17 @@ pub enum ClassFormula {
     Constant(Class),
     /// The class of the argument at this parameter. `Option(T)` is `Param(0)`.
     Param(u32),
-    /// The largest of the classes of the formulas.
+    /// The class of a whole that holds a part of each formula: used once
+    /// when one is, in the program when one is.
     Max(Vec<ClassFormula>),
+    /// `1` when the inner formula is `tracked`, and its class otherwise: what
+    /// a part that needs a tag adds to the type that holds it (`lang.md`
+    /// 2.4).
+    Tag(Box<ClassFormula>),
+    /// `*` when the inner formula is a class that makes a function run, and
+    /// `0` otherwise: the class of a function type with a fact for a result
+    /// and a binder of that class (`lang.md` 1.2).
+    Takes(Box<ClassFormula>),
     /// `0` when the inner formula is `0` and `*` otherwise: the class of a
     /// function type whose result waits on a parameter.
     Runs(Box<ClassFormula>),
@@ -113,16 +148,18 @@ pub enum ClassFormula {
 }
 
 /// Whether a type of class `class` is a member of a sort of class `sort`
-/// (`lang.md` 1.4). `Type` holds every type, `0 Type` the types of class
-/// `0`, `1 Type` those of class `1` or `*`, and `* Type` those of class `*`.
-/// An unknown class is taken as `1`: it is what a type variable of bare
-/// `Type` is.
+/// (rule 2 of `lang.md` 1.3). `Type` holds every type, `0 Type` the types of
+/// class `0`, `1 Type` those of class `1` or `*`, the types in the program,
+/// `tracked Type` those of class `tracked` or `0`, the types that are not,
+/// and `* Type` those of class `*`. An unknown class is taken as `1`: it is
+/// what a type variable of bare `Type` is.
 pub fn fits(class: Class4, sort: SortClass) -> bool {
     match sort {
         SortClass::Any => true,
         SortClass::Zero => class == Class4::Zero,
         SortClass::One => matches!(class, Class4::One | Class4::Many | Class4::Unknown),
         SortClass::Many => class == Class4::Many,
+        SortClass::Tracked => matches!(class, Class4::Tracked | Class4::Zero),
     }
 }
 
@@ -168,6 +205,31 @@ pub fn class_of(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Class4, CoreE
     Ok(found.base)
 }
 
+/// The class of a type as far as it is known: what rule 2 of `lang.md` 1.3
+/// gives with no variable deciding it. A type variable, whatever its sort, a
+/// call that does not reduce and a type that is not found yet add nothing,
+/// so `Thread(R)`, `Heap` and a `type` with such a field are known to be
+/// used once, and a bare `T` is not. It is what "declared of class `1` or
+/// `tracked`" reads (`lang.md` 1.2).
+pub fn known_class_of(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Class, CoreError> {
+    let mut walk = Walk::new(cx, locals, None);
+    walk.known = true;
+    let found = walk.class(ty.clone(), 0)?;
+    Ok(found.base.counts_as())
+}
+
+/// The class of a type as a value held `tracked` reads it among its fields
+/// (`lang.md` 2.4). A `0 type` states the class of a binder with nothing
+/// written; a field is no such binder there, so the type has the class its
+/// own fields give, at every depth: the tail of a `List(Entry)` held
+/// `tracked` holds its tokens as the head does.
+pub fn class_held_tracked(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Class4, CoreError> {
+    let mut walk = Walk::new(cx, locals, None);
+    walk.held = true;
+    let found = walk.class(ty.clone(), 0)?;
+    Ok(found.base)
+}
+
 /// The class formula of a type former: its declared class, or the
 /// structural one. It is computed once and kept in the signature until a
 /// former changes.
@@ -182,14 +244,26 @@ pub fn formula(cx: &Cx, id: TypeConId) -> Result<ClassFormula, CoreError> {
     structural(cx, id)
 }
 
-/// The structural class of a type former, whatever class it declares: `0`
-/// when no constructor has a field of class `1` or `*`, and otherwise the
-/// largest class among its fields (`lang.md` 2.4). A field written `0` adds
-/// nothing and one written `1` adds `1`. It is the fixed point over every
-/// former whose class is not known yet, and each of those is kept in the
-/// signature.
+/// The structural class of a type former, whatever class it declares: what
+/// the fields of its constructors give (`lang.md` 2.4). It is used once when
+/// a field is and in the program when a field is, so it is `0` when no
+/// constructor has a field of class `1`, `tracked` or `*`. A field written
+/// `0` adds nothing, one written `1` adds `1` and one written `tracked` adds
+/// `tracked`. The tag is no part of it: [`class_of`] adds it where the
+/// former is applied, since whether two constructors unify is read at the
+/// arguments. It is the fixed point over every former whose class is not
+/// known yet, and each of those is kept in the signature.
 pub fn structural(cx: &Cx, id: TypeConId) -> Result<ClassFormula, CoreError> {
-    let mut fixpoint = Fixpoint::default();
+    structural_as(cx, id, false)
+}
+
+/// [`structural`], read as a value in the program reads the fields, or as
+/// one held `tracked` does.
+fn structural_as(cx: &Cx, id: TypeConId, held: bool) -> Result<ClassFormula, CoreError> {
+    let mut fixpoint = Fixpoint {
+        held,
+        ..Fixpoint::default()
+    };
     fixpoint.guesses.insert(id, Sym::zero());
     let mut rounds: u32 = 0;
     loop {
@@ -222,8 +296,12 @@ pub fn structural(cx: &Cx, id: TypeConId) -> Result<ClassFormula, CoreError> {
     if !fixpoint.tainted {
         for (former, guess) in &fixpoint.guesses {
             let declared = cx.signature().type_con(*former).and_then(|decl| decl.class);
-            if declared.is_none() {
-                cx.signature().keep_class_formula(*former, guess.formula());
+            match (held, declared) {
+                (false, None) => cx.signature().keep_class_formula(*former, guess.formula()),
+                (true, None | Some(Class::Zero)) => {
+                    cx.signature().keep_held_formula(*former, guess.formula());
+                }
+                _ => {}
             }
         }
     }
@@ -242,6 +320,8 @@ struct Fixpoint {
     /// True when a field read something that may still change without the
     /// signature knowing: then no formula of this computation is kept.
     tainted: bool,
+    /// Whether the fields are read as a value held `tracked` reads them.
+    held: bool,
 }
 
 /// The class of the fields of every constructor of a former, over fresh
@@ -254,7 +334,10 @@ fn fields_class(cx: &Cx, id: TypeConId, fixpoint: &mut Fixpoint) -> Result<Sym, 
         .ok_or(CoreError::BadId)?
         .to_vec();
     let ctors = decl.ctors.clone();
+    let held = fixpoint.held;
     let mut walk = Walk::new(cx, Locals::closed(), Some(fixpoint));
+    walk.held = held;
+    walk.own = Some(id);
     walk.params = count(params.len());
     let mut env = Env::empty();
     for binder in &params {
@@ -279,16 +362,19 @@ fn fields_class(cx: &Cx, id: TypeConId, fixpoint: &mut Fixpoint) -> Result<Sym, 
 }
 
 /// A class that may still wait on the arguments of the former being
-/// computed: the largest of `base`, of the classes of the arguments at
-/// `params`, of `Runs` of those at `runs`, of `ByRegion` of those at
-/// `regions`, and of `NonEmpty` of the class in `arrays` at each length. It is
-/// kept in a normal form, so that two equal classes compare equal and the
-/// fixed point sees when nothing moves.
+/// computed: the join of `base`, of the classes of the arguments at
+/// `params`, of `Tag` of those at `tagged`, of `Runs` of those at `runs`, of
+/// `Takes` of those at `takes`, of `ByRegion` of those at `regions`, and of
+/// `NonEmpty` of the class in `arrays` at each length. It is kept in a normal
+/// form, so that two equal classes compare equal and the fixed point sees
+/// when nothing moves.
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Sym {
     base: Class4,
     params: BTreeSet<u32>,
+    tagged: BTreeSet<u32>,
     runs: BTreeSet<u32>,
+    takes: BTreeSet<u32>,
     regions: BTreeSet<u32>,
     /// The class of the elements of an array whose length is the parameter at
     /// the key: `*` when that length is `0`, this class otherwise.
@@ -304,7 +390,9 @@ impl Sym {
         Sym {
             base,
             params: BTreeSet::new(),
+            tagged: BTreeSet::new(),
             runs: BTreeSet::new(),
+            takes: BTreeSet::new(),
             regions: BTreeSet::new(),
             arrays: BTreeMap::new(),
         }
@@ -333,9 +421,11 @@ impl Sym {
     fn join(mut self, other: Sym) -> Sym {
         self.base = self.base.join(other.base);
         self.params.extend(other.params);
+        self.tagged.extend(other.tagged);
         self.runs.extend(other.runs);
+        self.takes.extend(other.takes);
         self.regions.extend(other.regions);
-        // Two arrays of one length are `*` at zero and the larger of their
+        // Two arrays of one length are `*` at zero and the join of their
         // classes elsewhere.
         for (length, elem) in other.arrays {
             let joined = match self.arrays.remove(&length) {
@@ -349,7 +439,8 @@ impl Sym {
 
     /// The class of a function type whose result has this class: `0` when
     /// the result is `0`, else `*`. What waits on a parameter waits on it
-    /// through `Runs`, which is `0` or `*` and so is below `*`.
+    /// through `Runs`, which is `0` or `*` and so is below `*`. A `Tag` is
+    /// `0` only when what it holds is, and a `Takes` is `0` or `*` already.
     fn runs(self) -> Sym {
         if self == Sym::zero() {
             return self;
@@ -360,28 +451,79 @@ impl Sym {
         }
         let mut runs = self.runs;
         runs.extend(self.params);
+        runs.extend(self.tagged);
         Sym {
-            base: Class4::Zero,
-            params: BTreeSet::new(),
             runs,
-            regions: BTreeSet::new(),
-            arrays: BTreeMap::new(),
+            takes: self.takes,
+            ..Sym::zero()
         }
     }
 
-    /// Drops what cannot raise the class: everything under `1`, which is the
-    /// largest class; a `Runs` under `*` or under an unknown class, both at
-    /// least `*`; and a `Runs` of a parameter whose own class is there, since
-    /// `Runs` of a class is never above it.
+    /// What a part of this class adds to a type that tells its constructors
+    /// apart by a tag: `1` where the class is `tracked`, since the tag is in
+    /// the program, and the class itself elsewhere (`lang.md` 2.4). `Runs`,
+    /// `Takes` and `ByRegion` are never `tracked`, and an array is tagged as
+    /// its elements are.
+    fn tag(mut self) -> Sym {
+        if self.base == Class4::Tracked {
+            return Sym::constant(Class4::One);
+        }
+        let params = std::mem::take(&mut self.params);
+        self.tagged.extend(params);
+        self.arrays = self
+            .arrays
+            .into_iter()
+            .map(|(length, elem)| (length, elem.tag()))
+            .collect();
+        self.normal()
+    }
+
+    /// The class of a function type with a fact for a result and a binder
+    /// of this class: `*` when the binder is declared used once, which makes
+    /// the function run, and `0` when it is not (`lang.md` 1.2). A binder
+    /// declared `tracked` always does. One declared `1` does when whatever
+    /// the program holds once acts, `acts`; a pointer may be `1`, and so
+    /// does. A class that is not known is not declared, and does not.
+    fn takes(self, acts: bool) -> Sym {
+        let once = match self.base {
+            Class4::Tracked => true,
+            Class4::One => acts,
+            Class4::Zero | Class4::Many | Class4::Unknown => false,
+        };
+        if once || (acts && !self.regions.is_empty()) {
+            return Sym::constant(Class4::Many);
+        }
+        let mut found = Sym::zero();
+        found.takes = self.params;
+        found.takes.extend(self.tagged);
+        // An array of no element is `*`, which takes nothing; at any other
+        // length it is its elements. Reading it as its elements at every
+        // length can only say that a function runs where it does not.
+        for elem in self.arrays.into_values() {
+            found = found.join(elem.takes(acts));
+        }
+        found
+    }
+
+    /// Drops what cannot raise the class: everything under `1`, which is
+    /// above every class; a `Runs` or a `Takes` under `*` or under an unknown
+    /// class, both at least `*`; the tag of a parameter there too, since
+    /// what is in the program needs none; the own class of a parameter whose
+    /// tag is there; and a `Runs` of such a parameter, which is `*` only
+    /// where the tag is in the program.
     fn normal(mut self) -> Sym {
         if self.base == Class4::One {
             return Sym::constant(Class4::One);
         }
         if matches!(self.base, Class4::Many | Class4::Unknown) {
             self.runs.clear();
+            self.takes.clear();
+            let tagged = std::mem::take(&mut self.tagged);
+            self.params.extend(tagged);
         }
-        let params = &self.params;
-        self.runs.retain(|index| !params.contains(index));
+        let tagged = &self.tagged;
+        self.params.retain(|index| !tagged.contains(index));
+        self.runs.retain(|index| !tagged.contains(index));
         self
     }
 
@@ -395,11 +537,22 @@ impl Sym {
         if base != Class::Zero {
             parts.push(ClassFormula::Constant(base));
         }
+        let param = |index: &u32| Box::new(ClassFormula::Param(*index));
         parts.extend(self.params.iter().map(|&index| ClassFormula::Param(index)));
+        parts.extend(
+            self.tagged
+                .iter()
+                .map(|index| ClassFormula::Tag(param(index))),
+        );
         parts.extend(
             self.runs
                 .iter()
                 .map(|&index| ClassFormula::Runs(Box::new(ClassFormula::Param(index)))),
+        );
+        parts.extend(
+            self.takes
+                .iter()
+                .map(|index| ClassFormula::Takes(param(index))),
         );
         parts.extend(
             self.regions
@@ -428,6 +581,15 @@ struct Walk<'a, 'f> {
     inner: Vec<Value>,
     params: u32,
     fixpoint: Option<&'f mut Fixpoint>,
+    /// Whether the type is read as a value held `tracked` reads its fields:
+    /// a `0 type` is then the class its fields give (`lang.md` 2.4).
+    held: bool,
+    /// The former whose fields the walk reads, during a structural
+    /// computation.
+    own: Option<TypeConId>,
+    /// Whether only what is known counts: a class that is taken and not
+    /// known adds nothing ([`known_class_of`]).
+    known: bool,
 }
 
 impl<'a, 'f> Walk<'a, 'f> {
@@ -438,7 +600,29 @@ impl<'a, 'f> Walk<'a, 'f> {
             inner: Vec::new(),
             params: 0,
             fixpoint,
+            held: false,
+            own: None,
+            known: false,
         }
+    }
+
+    /// A class that is taken where nothing says it: `1` for what does not
+    /// reduce, unknown for a variable of bare `Type`. It adds nothing where
+    /// only what is known counts.
+    fn taken(&self, class: Class4) -> Sym {
+        match self.known {
+            true => Sym::zero(),
+            false => Sym::constant(class),
+        }
+    }
+
+    /// The class of a type with only what is known counted, whatever the
+    /// walk counts around it.
+    fn known_class(&mut self, ty: Value, rec: u32) -> Result<Sym, CoreError> {
+        let around = std::mem::replace(&mut self.known, true);
+        let found = self.class(ty, rec);
+        self.known = around;
+        found
     }
 
     /// The level the next variable the walk opens takes.
@@ -479,6 +663,8 @@ impl<'a, 'f> Walk<'a, 'f> {
         match forced {
             Value::Sort(..) => Ok(Sym::zero()),
             Value::Pi(closure, class) => self.function(&closure, class, next),
+            // A tuple type written `0` is read as a `0 type` is.
+            Value::TupleTy(closure, Some(Class::Zero)) if self.held => self.tuple(&closure, next),
             Value::TupleTy(_, Some(class)) => Ok(Sym::constant(class.into())),
             Value::TupleTy(closure, None) => self.tuple(&closure, next),
             Value::TypeCon(id, args) => self.type_con(id, &args, next),
@@ -486,7 +672,7 @@ impl<'a, 'f> Walk<'a, 'f> {
             // A type the elaborator has not found yet.
             Value::Flex(..) => {
                 self.taint();
-                Ok(Sym::constant(Class4::Unknown))
+                Ok(self.taken(Class4::Unknown))
             }
             // What forcing leaves glued is a local function waiting for its
             // arguments, and nothing else here is a type: what is not known
@@ -498,7 +684,7 @@ impl<'a, 'f> Walk<'a, 'f> {
             | Value::Nat(_)
             | Value::U64(_)
             | Value::Str(_)
-            | Value::Place(_) => Ok(Sym::constant(Class4::One)),
+            | Value::Place(_) => Ok(self.taken(Class4::One)),
             // `[T; n]` is the class of `T`, and `*` when it holds nothing.
             // Inside the computation of a former, a length that is one of its
             // parameters is not known: the class waits on it, as it does on
@@ -528,28 +714,73 @@ impl<'a, 'f> Walk<'a, 'f> {
         }
     }
 
-    /// A function type: its written class, or `0` when its result is of
-    /// class `0` or a sort and `*` otherwise. A result that waits on a
-    /// parameter of the former gives `Runs` of it, so that the function type
-    /// is `0` at an instance where that parameter is `0`.
+    /// A function type: its written kind, or `0` when its result is of
+    /// class `0` or a sort and no binder is declared used once, and `*`
+    /// otherwise (`lang.md` 1.2). A result that waits on a parameter of the
+    /// former gives `Runs` of it, so that the function type is `0` at an
+    /// instance where that parameter is `0`; a binder that waits on one
+    /// gives `Takes` of it.
     fn function(&mut self, closure: &Closure, class: PiClass, rec: u32) -> Result<Sym, CoreError> {
         match class {
-            PiClass::Zero => return Ok(Sym::zero()),
+            // A tracked function emits no code, so nothing of it is in the
+            // program, as nothing of an erased one is (`lang.md` 2.5).
+            PiClass::Zero | PiClass::Tracked => return Ok(Sym::zero()),
             PiClass::Runs => return Ok(Sym::constant(Class4::Many)),
             PiClass::Computed => {}
         }
+        let binders = self
+            .cx
+            .store()
+            .telescope(closure.telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
         let fresh = self.open(closure, rec)?;
-        let result = close_body(self.cx, closure, &fresh, rec);
-        let result = match result {
-            Ok(result) => self.class(result, rec),
-            Err(error) => Err(error),
-        };
+        let found = self.function_under(closure, &binders, &fresh, rec);
         self.close(fresh.len());
-        Ok(result?.runs())
+        found
     }
 
-    /// A tuple type with no written class: the largest class of its fields.
-    /// A field written `0` adds nothing, and one written `1` adds `1`.
+    /// The class of a function type with no written kind, once its binders
+    /// are open. The binders are read only when the result leaves the
+    /// answer to them.
+    fn function_under(
+        &mut self,
+        closure: &Closure,
+        binders: &[Binder],
+        fresh: &[Value],
+        rec: u32,
+    ) -> Result<Sym, CoreError> {
+        let result = close_body(self.cx, closure, fresh, rec)?;
+        let mut found = self.class(result, rec)?.runs();
+        if found == Sym::constant(Class4::Many) {
+            return Ok(found);
+        }
+        let acts = self.cx.signature().resources_act();
+        let first = self.inner.len().saturating_sub(fresh.len());
+        for (at, binder) in binders.iter().enumerate() {
+            let declared = match binder.written {
+                Written::Ghost => continue,
+                Written::Once => Sym::constant(Class4::One),
+                Written::Tracked => Sym::constant(Class4::Tracked),
+                // Only a class that is known is declared (`lang.md` 1.2).
+                Written::None => {
+                    let ty = self
+                        .inner
+                        .get(first.saturating_add(at))
+                        .cloned()
+                        .ok_or(CoreError::BadId)?;
+                    self.known_class(ty, rec)?
+                }
+            };
+            found = found.join(declared.takes(acts));
+        }
+        Ok(found)
+    }
+
+    /// A tuple type with no written class: the class its fields give. A
+    /// field written `0` adds nothing, one written `1` adds `1`, and one
+    /// written `tracked` adds `tracked`. It has one constructor, so it needs
+    /// no tag.
     fn tuple(&mut self, closure: &Closure, rec: u32) -> Result<Sym, CoreError> {
         let binders = self
             .cx
@@ -563,8 +794,8 @@ impl<'a, 'f> Walk<'a, 'f> {
         found
     }
 
-    /// The largest class of a run of fields, each opened for the ones after
-    /// it. `pushed` counts the types it left in scope.
+    /// The class a run of fields gives, each opened for the ones after it.
+    /// `pushed` counts the types it left in scope.
     fn fields(
         &mut self,
         binders: &[crate::term::Binder],
@@ -578,6 +809,7 @@ impl<'a, 'f> Walk<'a, 'f> {
             let class = match binder.written {
                 Written::Ghost => Sym::zero(),
                 Written::Once => Sym::constant(Class4::One),
+                Written::Tracked => Sym::constant(Class4::Tracked),
                 Written::None => self.class(ty.clone(), rec)?,
             };
             found = found.join(class);
@@ -588,13 +820,23 @@ impl<'a, 'f> Walk<'a, 'f> {
         Ok(found)
     }
 
-    /// A type former applied to its arguments.
+    /// A type former applied to its arguments: its declared class, or what
+    /// its fields give at the arguments, in the program too when it is used
+    /// once and needs a tag (`lang.md` 2.4).
     fn type_con(&mut self, id: TypeConId, args: &[Value], rec: u32) -> Result<Sym, CoreError> {
         let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-        if let Some(class) = decl.class {
-            return Ok(Sym::constant(class.into()));
+        match decl.class {
+            // A value held `tracked` reads a `0 type` by its fields.
+            Some(Class::Zero) if self.held => {}
+            Some(class) => return Ok(Sym::constant(class.into())),
+            None => {}
         }
-        let formula = match self.cx.signature().class_formula(id) {
+        let kept = match self.held {
+            true => self.cx.signature().held_formula(id),
+            false => self.cx.signature().class_formula(id),
+        };
+        let held = self.held;
+        let formula = match kept {
             Some(kept) => kept.clone(),
             None => match self.fixpoint.as_deref_mut() {
                 // Inside a structural computation the former joins it.
@@ -606,10 +848,149 @@ impl<'a, 'f> Walk<'a, 'f> {
                         ClassFormula::Constant(Class::Zero)
                     }
                 },
-                None => structural(self.cx, id)?,
+                None => structural_as(self.cx, id, held)?,
             },
         };
-        self.instance(&formula, args, rec)
+        let found = self.instance(&formula, args, rec)?;
+        // What is in the program already needs no tag to be there.
+        if matches!(found.base, Class4::One | Class4::Many | Class4::Unknown)
+            || found == Sym::zero()
+        {
+            return Ok(found);
+        }
+        // A former that mentions itself among its own fields is tagged once,
+        // where it is applied: the tag of the whole covers the part. That
+        // holds when the need of a tag does not wait on the parameters,
+        // which it does not when no constructor refines an index.
+        if self.own == Some(id) && !self.refines_an_index(id)? {
+            return Ok(found);
+        }
+        if self.needs_tag(id, args, rec)? {
+            return Ok(found.tag());
+        }
+        Ok(found)
+    }
+
+    /// Whether a constructor of the former writes a result index.
+    fn refines_an_index(&self, id: TypeConId) -> Result<bool, CoreError> {
+        let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+        for ctor in &decl.ctors {
+            let ctor = self.cx.signature().ctor(*ctor).ok_or(CoreError::BadId)?;
+            if !ctor.result_indices.is_empty() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether a former at these arguments needs a tag: it has more than one
+    /// constructor whose result types unify or may unify, with the
+    /// parameters replaced by the arguments and the fields of each as
+    /// variables (`lang.md` 2.4 and 3.3). Two results are told apart here by
+    /// two constructors or two numbers that differ at one index; anything
+    /// else may unify, which is the side that keeps a tag.
+    fn needs_tag(&mut self, id: TypeConId, args: &[Value], rec: u32) -> Result<bool, CoreError> {
+        let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+        let ctors = decl.ctors.clone();
+        if ctors.len() < 2 {
+            return Ok(false);
+        }
+        let params = self.cx.store().telescope_len(decl.params) as usize;
+        // A former short of a parameter is no type yet.
+        let Some(given) = args.get(..params) else {
+            return Ok(true);
+        };
+        let mut results: Vec<Vec<Value>> = Vec::with_capacity(ctors.len());
+        // The fields of each constructor are variables of their own, above
+        // every variable the walk has opened.
+        let mut level = self.level().0;
+        for ctor in ctors {
+            let found = self.results_of(ctor, given, &mut level, rec)?;
+            for other in &results {
+                if !self.apart(other, &found, rec)? {
+                    return Ok(true);
+                }
+            }
+            results.push(found);
+        }
+        Ok(false)
+    }
+
+    /// The result indices of a constructor under the parameters `given`,
+    /// with a fresh variable for each of its fields, the first at `level`.
+    fn results_of(
+        &self,
+        ctor: CtorId,
+        given: &[Value],
+        level: &mut u32,
+        rec: u32,
+    ) -> Result<Vec<Value>, CoreError> {
+        let decl = *self.cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
+        let mut env = Env::empty().extend(given.iter().cloned());
+        for _ in 0..self.cx.store().telescope_len(decl.fields) {
+            env = env.push(Value::var(Lvl(*level)));
+            *level = level.saturating_add(1);
+        }
+        let mut found = Vec::new();
+        for index in self.cx.store().terms(decl.result_indices).to_vec() {
+            found.push(eval_at(self.cx, &env, index, rec)?);
+        }
+        Ok(found)
+    }
+
+    /// Whether two lists of result indices differ at one index for certain.
+    fn apart(&self, left: &[Value], right: &[Value], rec: u32) -> Result<bool, CoreError> {
+        for (one, other) in left.iter().zip(right.iter()) {
+            if self.clash(one, other, rec)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether two values cannot be made equal: two constructors that
+    /// differ, two closed numbers that differ, or the same constructor over
+    /// two fields that cannot. A closed number is read as its constructors
+    /// (`lang.md` 2.11).
+    fn clash(&self, left: &Value, right: &Value, rec: u32) -> Result<bool, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let left = force_at(self.cx, left.clone(), next)?;
+        let right = force_at(self.cx, right.clone(), next)?;
+        let builtins = self.cx.signature().builtins();
+        match (&left, &right) {
+            (Value::Ctor(one, held), Value::Ctor(other, given)) => {
+                if one != other {
+                    return Ok(true);
+                }
+                self.apart(held, given, next)
+            }
+            (Value::Nat(one), Value::Nat(other)) => Ok(one != other),
+            (Value::U64(one), Value::U64(other)) => Ok(one != other),
+            (Value::Nat(number), Value::Ctor(ctor, held))
+            | (Value::Ctor(ctor, held), Value::Nat(number)) => {
+                let zero = BigUint::from(0u32);
+                if builtins.zero == Some(*ctor) {
+                    return Ok(*number != zero);
+                }
+                if builtins.succ != Some(*ctor) {
+                    return Ok(false);
+                }
+                if *number == zero {
+                    return Ok(true);
+                }
+                match held.last() {
+                    Some(pred) => {
+                        let less = Value::Nat(number - BigUint::from(1u32));
+                        self.clash(&less, pred, next)
+                    }
+                    None => Ok(false),
+                }
+            }
+            _ => Ok(false),
+        }
     }
 
     /// A formula at the arguments it is applied to. An argument that is not
@@ -638,6 +1019,14 @@ impl<'a, 'f> Walk<'a, 'f> {
                 Ok(found)
             }
             ClassFormula::Runs(inner) => Ok(self.instance(inner, args, next)?.runs()),
+            ClassFormula::Tag(inner) => Ok(self.instance(inner, args, next)?.tag()),
+            ClassFormula::Takes(inner) => {
+                let acts = self.cx.signature().resources_act();
+                let around = std::mem::replace(&mut self.known, true);
+                let found = self.instance(inner, args, next);
+                self.known = around;
+                Ok(found?.takes(acts))
+            }
             ClassFormula::NonEmpty(param, inner) => {
                 let Some(length) = args.get(*param as usize) else {
                     return Ok(Sym::constant(Class4::One));
@@ -691,7 +1080,7 @@ impl<'a, 'f> Walk<'a, 'f> {
     fn stuck(&mut self, head: Head, spine: &Spine, rec: u32) -> Result<Sym, CoreError> {
         // A projection or a `match` that does not reduce is `1`.
         if spine.iter().any(|elim| !matches!(elim, Elim::App(_))) {
-            return Ok(Sym::constant(Class4::One));
+            return Ok(self.taken(Class4::One));
         }
         match head {
             Head::Var(level) => {
@@ -700,20 +1089,25 @@ impl<'a, 'f> Walk<'a, 'f> {
                 {
                     return self.parameter(level, index, rec);
                 }
+                // The sort of a variable says what its class counts as, and
+                // not what it is.
+                if self.known {
+                    return Ok(Sym::zero());
+                }
                 match self.type_of(level) {
                     Some(ty) => self.ending_sort(ty, spine, rec),
                     None => Ok(Sym::constant(Class4::Unknown)),
                 }
             }
             Head::Global(id) => self.global(id, spine, rec),
-            Head::Fix(..) | Head::Decided(_) | Head::Memory(_) => Ok(Sym::constant(Class4::One)),
+            Head::Fix(..) | Head::Decided(_) | Head::Memory(_) => Ok(self.taken(Class4::One)),
         }
     }
 
     /// A parameter of the former being computed. Its sort may already say
     /// its class: every argument of `0 Type` is `0` and every one of `* Type`
-    /// is `*` (`lang.md` 1.4). Under `1 Type` or bare `Type` the class is the
-    /// argument's.
+    /// is `*` (rule 2 of `lang.md` 1.3). Under `1 Type`, `tracked Type` or
+    /// bare `Type` the class is the argument's.
     fn parameter(&mut self, level: Lvl, index: u32, rec: u32) -> Result<Sym, CoreError> {
         let Some(ty) = self.type_of(level) else {
             return Ok(Sym::param(index));
@@ -746,7 +1140,7 @@ impl<'a, 'f> Walk<'a, 'f> {
         }
         let decl = self.cx.signature().global(id).ok_or(CoreError::BadId)?;
         if decl.body.is_some() {
-            return Ok(Sym::constant(Class4::One));
+            return Ok(self.taken(Class4::One));
         }
         if decl.kind == GlobalKind::Def {
             // A definition declared ahead of its body: once the body comes it
@@ -758,16 +1152,17 @@ impl<'a, 'f> Walk<'a, 'f> {
     }
 
     /// The class of the sort that ends `ty` once it is applied to what the
-    /// spine holds: `* Type` gives `*`, bare `Type` gives an unknown class.
+    /// spine holds: `* Type` gives `*`, `tracked Type` counts as `tracked`,
+    /// bare `Type` gives an unknown class.
     /// A head whose type ends in no sort there is no type, and is `1`.
     fn ending_sort(&mut self, ty: Value, spine: &Spine, rec: u32) -> Result<Sym, CoreError> {
         let mut current = force_at(self.cx, ty, rec)?;
         for elim in spine {
             let Elim::App(args) = elim else {
-                return Ok(Sym::constant(Class4::One));
+                return Ok(self.taken(Class4::One));
             };
             let Value::Pi(closure, _) = &current else {
-                return Ok(Sym::constant(Class4::One));
+                return Ok(self.taken(Class4::One));
             };
             let result = close_body(self.cx, closure, args, rec)?;
             current = force_at(self.cx, result, rec)?;
@@ -775,13 +1170,14 @@ impl<'a, 'f> Walk<'a, 'f> {
         if matches!(current, Value::Flex(..)) {
             self.taint();
         }
-        Ok(Sym::constant(match current {
-            Value::Sort(_, SortClass::Any) => Class4::Unknown,
-            Value::Sort(_, SortClass::Zero) => Class4::Zero,
-            Value::Sort(_, SortClass::One) => Class4::One,
-            Value::Sort(_, SortClass::Many) => Class4::Many,
-            _ => Class4::One,
-        }))
+        Ok(match current {
+            Value::Sort(_, SortClass::Any) => self.taken(Class4::Unknown),
+            Value::Sort(_, SortClass::Zero) => Sym::zero(),
+            Value::Sort(_, SortClass::One) => Sym::constant(Class4::One),
+            Value::Sort(_, SortClass::Many) => Sym::constant(Class4::Many),
+            Value::Sort(_, SortClass::Tracked) => Sym::constant(Class4::Tracked),
+            _ => self.taken(Class4::One),
+        })
     }
 
     /// Opens a telescope over fresh variables, with the type of each in
@@ -830,14 +1226,34 @@ mod tests {
 
     #[test]
     fn one_is_the_largest_class_and_an_unknown_one_comes_next() {
-        use Class4::{Many, One, Unknown, Zero};
+        use Class4::{Many, One, Tracked, Unknown, Zero};
         assert_eq!(Zero.join(Many), Many);
         assert_eq!(Many.join(Unknown), Unknown);
         assert_eq!(Unknown.join(One), One);
         assert_eq!(Zero.join(Zero), Zero);
-        for class in [Zero, One, Many, Unknown] {
+        let all = [Zero, One, Many, Tracked, Unknown];
+        for class in all {
+            assert_eq!(class.join(class), class);
             assert_eq!(class.join(Zero), class);
             assert_eq!(class.join(One), One);
+            for other in all {
+                assert_eq!(class.join(other), other.join(class));
+            }
+        }
+        // A token beside bytes, or beside what counts as `1`, is used once
+        // and in the program.
+        assert_eq!(Tracked.join(Many), One);
+        assert_eq!(Tracked.join(Unknown), One);
+    }
+
+    /// The join of two classes that are known is the join of their answers.
+    #[test]
+    fn the_join_of_known_classes_is_the_join_of_their_answers() {
+        for left in [Class::Zero, Class::One, Class::Many, Class::Tracked] {
+            for right in [Class::Zero, Class::One, Class::Many, Class::Tracked] {
+                let joined = Class4::from(left).join(Class4::from(right));
+                assert_eq!(joined, Class4::from(left.join(right)), "{left:?} {right:?}");
+            }
         }
     }
 
@@ -847,12 +1263,13 @@ mod tests {
         assert_eq!(Class4::Zero.counts_as(), Class::Zero);
         assert_eq!(Class4::Many.counts_as(), Class::Many);
         assert_eq!(Class4::One.counts_as(), Class::One);
+        assert_eq!(Class4::Tracked.counts_as(), Class::Tracked);
     }
 
     #[test]
     fn a_class_on_type_selects_the_types_of_that_class() {
-        use Class4::{Many, One, Unknown, Zero};
-        for class in [Zero, One, Many, Unknown] {
+        use Class4::{Many, One, Tracked, Unknown, Zero};
+        for class in [Zero, One, Many, Tracked, Unknown] {
             assert!(fits(class, SortClass::Any));
         }
         assert!(fits(Zero, SortClass::Zero));
@@ -865,6 +1282,70 @@ mod tests {
         assert!(fits(Many, SortClass::Many));
         assert!(!fits(One, SortClass::Many));
         assert!(!fits(Unknown, SortClass::Many));
+        // A token is in none of the sorts of what is in the program, and
+        // `tracked Type` holds what is not: tokens and facts.
+        assert!(!fits(Tracked, SortClass::Zero));
+        assert!(!fits(Tracked, SortClass::One));
+        assert!(!fits(Tracked, SortClass::Many));
+        assert!(fits(Tracked, SortClass::Tracked));
+        assert!(fits(Zero, SortClass::Tracked));
+        assert!(!fits(One, SortClass::Tracked));
+        assert!(!fits(Many, SortClass::Tracked));
+        assert!(!fits(Unknown, SortClass::Tracked));
+    }
+
+    #[test]
+    fn a_tag_puts_a_token_in_the_program_and_changes_nothing_else() {
+        assert_eq!(
+            Sym::constant(Class4::Tracked).tag(),
+            Sym::constant(Class4::One)
+        );
+        for class in [Class4::Zero, Class4::Many, Class4::One, Class4::Unknown] {
+            assert_eq!(Sym::constant(class).tag(), Sym::constant(class));
+        }
+        assert_eq!(
+            Sym::param(0).tag().formula(),
+            ClassFormula::Tag(Box::new(ClassFormula::Param(0)))
+        );
+        // Beside bytes the tag adds nothing.
+        assert_eq!(
+            Sym::param(0)
+                .tag()
+                .join(Sym::constant(Class4::Many))
+                .formula(),
+            ClassFormula::Max(vec![
+                ClassFormula::Constant(Class::Many),
+                ClassFormula::Param(0)
+            ])
+        );
+    }
+
+    #[test]
+    fn a_binder_used_once_makes_a_function_run() {
+        let many = Sym::constant(Class4::Many);
+        for acts in [false, true] {
+            assert_eq!(Sym::constant(Class4::Tracked).takes(acts), many);
+            assert_eq!(Sym::constant(Class4::Many).takes(acts), Sym::zero());
+            assert_eq!(Sym::constant(Class4::Zero).takes(acts), Sym::zero());
+            // A class that is not known is not declared used once.
+            assert_eq!(Sym::constant(Class4::Unknown).takes(acts), Sym::zero());
+            assert_eq!(
+                Sym::param(1).takes(acts).formula(),
+                ClassFormula::Takes(Box::new(ClassFormula::Param(1)))
+            );
+        }
+        // A binder declared `1` does where what is held once acts.
+        assert_eq!(Sym::constant(Class4::One).takes(false), Sym::zero());
+        assert_eq!(Sym::constant(Class4::One).takes(true), many);
+    }
+
+    #[test]
+    fn a_function_that_gives_a_token_runs() {
+        assert_eq!(
+            Sym::constant(Class4::Tracked).runs(),
+            Sym::constant(Class4::Many)
+        );
+        assert_eq!(Sym::zero().runs(), Sym::zero());
     }
 
     #[test]

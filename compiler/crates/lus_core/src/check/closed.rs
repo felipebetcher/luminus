@@ -24,10 +24,10 @@ use std::collections::BTreeMap;
 use crate::check::typing::{
     Locals, callee_binders_at, class_at, enter_branch_at, leave_branch, type_of_at,
 };
-use crate::class::{Class4, Locals as ClassLocals, class_of};
+use crate::class::{Locals as ClassLocals, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at, force_at, open_telescope};
-use crate::ids::{Class, GlobalId, Origin, TermId};
+use crate::ids::{GlobalId, Origin, TermId};
 use crate::level::LevelGraph;
 use crate::signature::GlobalKind;
 use crate::term::{FixKind, Term, Unfold, Written};
@@ -248,7 +248,9 @@ pub fn no_equation(cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
     if matches!(ty, Value::Sort(..)) {
         return Ok(false);
     }
-    Ok(class_of(cx, ClassLocals::closed(), &ty)? != Class4::Zero)
+    Ok(class_of(cx, ClassLocals::closed(), &ty)?
+        .counts_as()
+        .in_program())
 }
 
 /// Every global a term mentions, and whether it holds an `unbounded` loop.
@@ -469,7 +471,7 @@ impl Walk<'_> {
             return Ok(info.found);
         }
         let ty = type_of_at(self.cx, self.levels, &mut self.locals, term, 0)?;
-        if class_at(self.cx, &self.locals, Written::None, &ty)? == Class::Zero {
+        if !class_at(self.cx, &self.locals, Written::None, &ty)?.in_program() {
             return Ok(Vec::new());
         }
         Ok(vec![Computation { term, origin }])
@@ -583,7 +585,7 @@ impl Walk<'_> {
                 let data = self.cx.store().let_data(id).ok_or(CoreError::BadId)?;
                 let ty = eval_at(self.cx, self.locals.env(), data.ty, next)?;
                 let class = class_at(self.cx, &self.locals, data.written, &ty)?;
-                let value_info = if class == Class::Zero {
+                let value_info = if !class.in_program() {
                     Info::leaf(true)
                 } else {
                     self.visit(data.value, next)?
@@ -599,7 +601,7 @@ impl Walk<'_> {
                 self.locals
                     .push_defined_twin(self.cx, ty, value, data.twin_of, next)?;
                 self.push_flags(
-                    !value_info.closed() && class != Class::Zero,
+                    !value_info.closed() && class.in_program(),
                     value_info.ghostly,
                     value_info.reaches,
                 );
@@ -613,7 +615,7 @@ impl Walk<'_> {
                 self.truncate(len);
                 let body_info = body?.leave(depth);
                 let mut parts = Vec::new();
-                if class != Class::Zero {
+                if class.in_program() {
                     let found = self.finish(data.value, value_info.clone())?;
                     parts.push((
                         data.value,
@@ -639,7 +641,7 @@ impl Walk<'_> {
                 let opened = open_telescope(self.cx, &closure, &values, next)?;
                 let mut parts = Vec::new();
                 for (binder, field) in opened.iter().zip(terms) {
-                    if class_at(self.cx, &self.locals, binder.written, &binder.ty)? == Class::Zero {
+                    if !class_at(self.cx, &self.locals, binder.written, &binder.ty)?.in_program() {
                         continue;
                     }
                     let info = self.visit(field, next)?;
@@ -679,9 +681,9 @@ impl Walk<'_> {
             for binder in &binders {
                 let ty = eval_at(self.cx, self.locals.env(), binder.ty, rec)?;
                 let class = class_at(self.cx, &self.locals, binder.written, &ty)?;
-                self.push_bound(ty, !binder.key && class != Class::Zero);
+                self.push_bound(ty, !binder.key && class.in_program());
                 if !binder.key
-                    && class == Class::Zero
+                    && !class.in_program()
                     && let Some(last) = self.ghost.last_mut()
                 {
                     *last = true;
@@ -748,7 +750,7 @@ impl Walk<'_> {
             parts.push((fun, info));
         }
         for (arg, class) in terms.iter().zip(classes) {
-            if class == Class::Zero {
+            if !class.in_program() {
                 continue;
             }
             let info = self.visit(*arg, rec)?;
@@ -772,7 +774,7 @@ impl Walk<'_> {
             return Ok(false);
         };
         let result = crate::eval::close_body(self.cx, &closure, args, rec)?;
-        Ok(class_at(self.cx, &self.locals, Written::None, &result)? == Class::Zero)
+        Ok(!class_at(self.cx, &self.locals, Written::None, &result)?.in_program())
     }
 
     fn matching(&mut self, id: crate::ids::MatchId, rec: u32) -> Result<Info, CoreError> {
@@ -783,7 +785,7 @@ impl Walk<'_> {
             return Ok(Info::leaf(true));
         }
         let ty = type_of_at(self.cx, self.levels, &mut self.locals, data.scrutinee, rec)?;
-        let erased = class_at(self.cx, &self.locals, Written::None, &ty)? == Class::Zero;
+        let erased = !class_at(self.cx, &self.locals, Written::None, &ty)?.in_program();
         let scrutinee = if erased {
             Info::leaf(true)
         } else {
@@ -809,8 +811,8 @@ impl Walk<'_> {
             // checker knows either.
             for (_, class) in &entered.fields {
                 self.push_flags(
-                    bound_runtime && *class != Class::Zero,
-                    *class == Class::Zero,
+                    bound_runtime && class.in_program(),
+                    !class.in_program(),
                     scrutinee.reaches,
                 );
             }

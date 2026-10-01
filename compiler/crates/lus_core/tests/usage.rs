@@ -8,14 +8,18 @@
 //! Every variable counts at the class of its type (`lang.md` 1.3, rule 2):
 //! `Heap` is declared `1 Type` and `u64` is declared `* Type`, so a `Heap` is
 //! used exactly once and a `u64` any number of times. Nothing is written on
-//! a binder but `0` and `1` (`lang.md` 1.2).
+//! a binder but `0`, `1` and `tracked` (`lang.md` 1.2).
+//!
+//! The last part is the fourth class, on the fixture of tokens: `Heap` there
+//! is declared `tracked Type`, a token, which is counted and never in the
+//! program.
 //!
 //! Every term a test asserts on is given an origin of its own, so that an
 //! error can be read as the line it would stand on.
 
 use lus_core::check::CheckInfo;
-use lus_core::check::usage::{ErasedKind, UsageError, check_body};
-use lus_core::check::{CheckCode, Datum};
+use lus_core::check::usage::{ErasedKind, UsageError, check_body, check_global};
+use lus_core::check::{CheckCode, Datum, Kind};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::Cx;
 use lus_core::ids::{Class, CtorId, FixId, GlobalId, Ix, Mark, Name, Origin, TermId, TypeConId};
@@ -23,9 +27,10 @@ use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
 use lus_core::term::LendKind;
 use lus_core::term::{
-    Binder, BranchData, FixData, FixKind, LetData, MatchData, SortClass, Term, Unfold, Written,
+    Binder, BranchData, FixData, FixKind, LetData, MatchData, PiClass, SortClass, Term, Unfold,
+    Written,
 };
-use lus_core::testing::{Builder, Memory};
+use lus_core::testing::{Builder, Memory, Tokens};
 
 // ---- making terms with origins ----------------------------------------------
 
@@ -1594,9 +1599,11 @@ fn a_runtime_mention_of_an_erased_definition_in_a_neutral_branch_is_the_second_k
     let body = s.b.lam(&[i, d, z], body);
     let lemma = s.lemma;
     let mut run = Run::of(s);
-    run.info.erased.resize(lemma.index() as usize + 1, false);
+    run.info
+        .erased
+        .resize(lemma.index() as usize + 1, Kind::Runs);
     if let Some(slot) = run.info.erased.get_mut(lemma.index() as usize) {
-        *slot = true;
+        *slot = Kind::Erased;
     }
     let errors = run.errors(body);
     let error = only(&errors);
@@ -2800,9 +2807,11 @@ fn a_runtime_mention_of_an_erased_definition_is_the_second_kind() {
     let body = s.b.lam(&[x], body);
     let lemma = s.lemma;
     let mut run = Run::of(s);
-    run.info.erased.resize(lemma.index() as usize + 1, false);
+    run.info
+        .erased
+        .resize(lemma.index() as usize + 1, Kind::Runs);
     if let Some(slot) = run.info.erased.get_mut(lemma.index() as usize) {
-        *slot = true;
+        *slot = Kind::Erased;
     }
     let errors = run.errors(body);
     let error = only(&errors);
@@ -4265,4 +4274,687 @@ fn a_read_of_a_local_with_no_twin_uses_it_at_the_class_of_its_content() {
     let errors = cell_errors(m, body);
     let error = only(&errors);
     refused(error, CheckCode::Usage, 31, None);
+}
+
+// ---- the fourth class ----------------------------------------------------------
+
+/// What the pass refuses in a definition of the type `ty` whose body is
+/// `body`, and the tables it wrote. The builder keeps its names.
+fn defined(t: &mut Tokens, ty: TermId, body: TermId) -> (Vec<UsageError>, CheckInfo) {
+    let id = t.b.define("subject", ty, body);
+    let mut levels = t.b.level_graph();
+    let mut cx = t.b.take_cx();
+    let mut info = CheckInfo::default();
+    match check_global(&mut cx, &mut levels, &mut info, &[id], id) {
+        Ok(errors) => (errors, info),
+        Err(error) => panic!("the core said: {error}"),
+    }
+}
+
+/// The path of a variable of the fixture of tokens, as an error shows it.
+fn token_path(t: &mut Tokens, base: &str, fields: &[&str]) -> Datum {
+    let base = t.b.name(base);
+    let fields: Vec<Name> = fields.iter().map(|text| t.b.name(text)).collect();
+    Datum::Path(base, fields)
+}
+
+/// A binder of the type `Heap` written at a place of its own.
+fn heap_binder(t: &mut Tokens, name: &str, origin: u32) -> Binder {
+    let Some(Term::Global(id)) = t.b.store.term(t.heap_ty) else {
+        panic!("the fixture holds `Heap` as a global");
+    };
+    let ty = global_at(&mut t.b, id, origin);
+    t.b.written(Written::None, name, ty)
+}
+
+#[test]
+fn a_token_used_once_is_what_its_binder_asks_for() {
+    // function (heap: Heap) -> u64 { spend(heap) }
+    let mut t = Tokens::new();
+    let heap = heap_binder(&mut t, "heap", 1);
+    let ty = t.b.pi(&[heap], t.u64_ty);
+    let taken = var(&mut t.b, 0, 2);
+    let body = t.call(t.spend, &[taken]);
+    let body = t.b.lam(&[heap], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    assert_eq!(errors, Vec::new());
+}
+
+#[test]
+fn a_token_used_twice_is_refused_at_the_second_use() {
+    // function (heap: Heap) -> Heap { join(heap, heap) }
+    let mut t = Tokens::new();
+    let heap = heap_binder(&mut t, "heap", 1);
+    let ty = t.b.pi(&[heap], t.heap_ty);
+    let first = var(&mut t.b, 0, 2);
+    let second = var(&mut t.b, 0, 3);
+    let body = t.call(t.join, &[first, second]);
+    let body = t.b.lam(&[heap], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 3, None);
+    assert_eq!(shows(error, "path"), &token_path(&mut t, "heap", &[]));
+    assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Tracked));
+    assert_eq!(shows(error, "count"), &Datum::Text("more than once"));
+    assert_eq!(error.error.related, vec![(Origin(2), "first use")]);
+}
+
+#[test]
+fn a_token_dropped_is_refused_at_its_binder() {
+    // function (heap: Heap, x: u64) -> u64 { x }
+    let mut t = Tokens::new();
+    let heap = heap_binder(&mut t, "heap", 1);
+    let x = t.b.written(Written::None, "x", t.u64_ty);
+    let ty = t.b.pi(&[heap, x], t.u64_ty);
+    let body = var(&mut t.b, 0, 2);
+    let body = t.b.lam(&[heap, x], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 1, None);
+    assert_eq!(shows(error, "path"), &token_path(&mut t, "heap", &[]));
+    assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Tracked));
+    assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
+}
+
+#[test]
+fn branches_that_disagree_on_a_token_are_refused() {
+    // function (heap: Heap, made: Option(u64)) -> u64 {
+    //     match made { .None { spend(heap) } .Some(value) { value } }
+    // }
+    let mut t = Tokens::new();
+    let heap = heap_binder(&mut t, "heap", 1);
+    let option = t.option_of(t.u64_ty);
+    let made = t.b.written(Written::None, "made", option);
+    let ty = t.b.pi(&[heap, made], t.u64_ty);
+    let taken = var(&mut t.b, 1, 2);
+    let spent = t.call(t.spend, &[taken]);
+    let kept = var(&mut t.b, 0, 3);
+    let kept = t.b.add_at(Term::Const(kept, kept), Origin(4));
+    let scrutinee = var(&mut t.b, 0, 5);
+    let motive = t.u64_ty;
+    let cases = [
+        Case {
+            ctor: Some(t.none),
+            names: &[],
+            body: spent,
+        },
+        Case {
+            ctor: Some(t.some),
+            names: &["value"],
+            body: kept,
+        },
+    ];
+    let body = match_at(&mut t.b, 6, scrutinee, Some(t.option), motive, &cases, None);
+    let body = t.b.lam(&[heap, made], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    let error = only(&errors);
+    // The error stands at the branch that does not use the token.
+    refused(error, CheckCode::Usage, 4, None);
+    assert_eq!(shows(error, "path"), &token_path(&mut t, "heap", &[]));
+    assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
+}
+
+/// A function that gives a token gives it in a tracked position: the type of
+/// the definition says where its result stands.
+#[test]
+fn a_token_given_back_is_used_once() {
+    // function (heap: Heap) -> Heap { heap }
+    let mut t = Tokens::new();
+    let heap = heap_binder(&mut t, "heap", 1);
+    let ty = t.b.pi(&[heap], t.heap_ty);
+    let body = var(&mut t.b, 0, 2);
+    let body = t.b.lam(&[heap], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    assert_eq!(errors, Vec::new());
+}
+
+/// A token has no bytes, so it does not stand where a value has to exist
+/// (rule 1 of `lang.md` 1.3): a thread held `tracked` is no argument for a
+/// binder that holds a thread in the program.
+#[test]
+fn a_token_where_a_value_has_to_exist_is_refused() {
+    // extern stop: function (thread: Thread) -> u64;
+    // function (thread: tracked Thread) -> u64 { stop(thread) }
+    let mut t = Tokens::new();
+    let binder = t.b.written(Written::None, "thread", t.thread_ty);
+    let stop_ty = t.b.pi(&[binder], t.u64_ty);
+    let stop = t.b.declare("stop", stop_ty);
+    let thread = t.b.tracked("thread", t.thread_ty);
+    let ty = t.b.pi(&[thread], t.u64_ty);
+    let taken = var(&mut t.b, 0, 2);
+    let body = t.call(stop, &[taken]);
+    let body = t.b.lam(&[thread], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 2, Some(ErasedKind::ErasedPath));
+    assert_eq!(shows(error, "path"), &token_path(&mut t, "thread", &[]));
+    assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Tracked));
+    assert_eq!(error.error.notes.len(), 1);
+}
+
+/// The other way round is a use like any other: a value in the program given
+/// to a binder held `tracked` is used once, and leaves the program.
+#[test]
+fn a_value_in_the_program_given_to_a_tracked_binder_is_used_once() {
+    // extern park: function (thread: tracked Thread) -> u64;
+    // function (thread: Thread) -> u64 { park(thread) }
+    let mut t = Tokens::new();
+    let binder = t.b.tracked("thread", t.thread_ty);
+    let park_ty = t.b.pi(&[binder], t.u64_ty);
+    let park = t.b.declare("park", park_ty);
+    let thread = t.b.written(Written::None, "thread", t.thread_ty);
+    let ty = t.b.pi(&[thread], t.u64_ty);
+    let taken = var(&mut t.b, 0, 2);
+    let body = t.call(park, &[taken]);
+    let body = t.b.lam(&[thread], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    assert_eq!(errors, Vec::new());
+}
+
+/// A tracked position counts (`lang.md` 1.1): a variable held at `0` stays
+/// at 0, so it is no token for a binder that takes one.
+#[test]
+fn an_erased_variable_in_a_tracked_position_is_refused() {
+    // function (heap: 0 Heap) -> u64 { spend(heap) }
+    let mut t = Tokens::new();
+    let heap = t.b.written(Written::Ghost, "heap", t.heap_ty);
+    let ty = t.b.pi(&[heap], t.u64_ty);
+    let taken = var(&mut t.b, 0, 2);
+    let body = t.call(t.spend, &[taken]);
+    let body = t.b.lam(&[heap], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 2, Some(ErasedKind::ErasedPath));
+    assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Erased));
+    assert_eq!(shows(error, "count"), &Datum::Text("once"));
+}
+
+/// `match subject { .Entry(at, access) { body } }` on the variable at index
+/// `subject`, with the body under the two fields.
+fn take_entry(t: &mut Tokens, subject: u32, origin: u32, body: TermId) -> TermId {
+    let scrutinee = var(&mut t.b, subject, origin + 1);
+    let motive = t.u64_ty;
+    let cases = [Case {
+        ctor: Some(t.entry_of),
+        names: &["at", "access"],
+        body,
+    }];
+    match_at(
+        &mut t.b,
+        origin,
+        scrutinee,
+        Some(t.entry),
+        motive,
+        &cases,
+        None,
+    )
+}
+
+/// The row `1` of the table of `lang.md` 2.4: a value in the program holds
+/// its bytes at `*` and its token as a token.
+#[test]
+fn a_value_in_the_program_holds_its_token_as_a_token() {
+    // function (entry: Entry) -> u64 {
+    //     match entry { .Entry(at, access) { n = spend(access); plus(at, plus(at, n)) } }
+    // }
+    let mut t = Tokens::new();
+    let entry = t.b.written(Written::None, "entry", t.entry_ty);
+    let ty = t.b.pi(&[entry], t.u64_ty);
+    let access = var(&mut t.b, 0, 2);
+    let spent = t.call(t.spend, &[access]);
+    // Under [entry, at, access, n].
+    let at = var(&mut t.b, 2, 3);
+    let n = var(&mut t.b, 0, 5);
+    let inner = t.call(t.plus, &[at, n]);
+    let at = var(&mut t.b, 2, 4);
+    let sum = t.call(t.plus, &[at, inner]);
+    let num = t.u64_ty;
+    let sum = let_at(&mut t.b, 6, "n", num, spent, sum);
+    let body = take_entry(&mut t, 0, 10, sum);
+    let body = t.b.lam(&[entry], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    assert_eq!(errors, Vec::new());
+}
+
+#[test]
+fn a_token_taken_out_of_a_value_and_dropped_is_refused() {
+    // function (entry: Entry) -> u64 { match entry { .Entry(at, access) { at } } }
+    let mut t = Tokens::new();
+    let entry = t.b.written(Written::None, "entry", t.entry_ty);
+    let ty = t.b.pi(&[entry], t.u64_ty);
+    let at = var(&mut t.b, 1, 3);
+    let body = take_entry(&mut t, 0, 10, at);
+    let body = t.b.lam(&[entry], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 10, None);
+    assert_eq!(shows(error, "path"), &token_path(&mut t, "access", &[]));
+    assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Tracked));
+    assert_eq!(shows(error, "count"), &Datum::Text("0 times"));
+}
+
+/// The row `tracked` of the table: nothing of a value held `tracked` is in
+/// the program. Its `*` field is only mentioned, and its token is a token.
+#[test]
+fn a_value_held_tracked_holds_its_bytes_at_zero_and_its_token_tracked() {
+    // function (entry: tracked Entry) -> u64 {
+    //     match entry { .Entry(at, access) { spend(access) } }
+    // }
+    let mut t = Tokens::new();
+    let entry = t.b.tracked("entry", t.entry_ty);
+    let ty = t.b.pi(&[entry], t.u64_ty);
+    let access = var(&mut t.b, 0, 2);
+    let spent = t.call(t.spend, &[access]);
+    let body = take_entry(&mut t, 0, 10, spent);
+    let body = t.b.lam(&[entry], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    assert_eq!(errors, Vec::new());
+
+    // The same, reading `at` where it runs: n = spend(access); plus(at, n).
+    let mut t = Tokens::new();
+    let entry = t.b.tracked("entry", t.entry_ty);
+    let ty = t.b.pi(&[entry], t.u64_ty);
+    let access = var(&mut t.b, 0, 2);
+    let spent = t.call(t.spend, &[access]);
+    let at = var(&mut t.b, 2, 3);
+    let n = var(&mut t.b, 0, 5);
+    let sum = t.call(t.plus, &[at, n]);
+    let num = t.u64_ty;
+    let sum = let_at(&mut t.b, 6, "n", num, spent, sum);
+    let body = take_entry(&mut t, 0, 10, sum);
+    let body = t.b.lam(&[entry], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 3, Some(ErasedKind::ErasedPath));
+    assert_eq!(shows(error, "path"), &token_path(&mut t, "at", &[]));
+    assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Erased));
+}
+
+/// The same row by a path: `entry.access` of a value held `tracked` is a
+/// token, and `entry.at` is erased.
+#[test]
+fn a_path_into_a_value_held_tracked_follows_the_table() {
+    // function (entry: tracked Entry) -> u64 { spend(entry.access) }
+    let mut t = Tokens::new();
+    let entry = t.b.tracked("entry", t.entry_ty);
+    let entry = Binder {
+        ty: {
+            let Some(Term::TypeCon(id)) = t.b.store.term(t.entry_ty) else {
+                panic!("the fixture holds `Entry` as a former");
+            };
+            t.b.add_at(Term::TypeCon(id), Origin(1))
+        },
+        ..entry
+    };
+    let ty = t.b.pi(&[entry], t.u64_ty);
+    let base = var(&mut t.b, 0, 2);
+    let access = proj_at(&mut t.b, 3, base, 1, "access");
+    let body = t.call(t.spend, &[access]);
+    let body = t.b.lam(&[entry], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    // The token is used once, and the bytes weigh nothing.
+    assert_eq!(errors, Vec::new());
+
+    // function (entry: tracked Entry) -> u64 { entry.at }
+    let mut t = Tokens::new();
+    let entry = t.b.tracked("entry", t.entry_ty);
+    let ty = t.b.pi(&[entry], t.u64_ty);
+    let base = var(&mut t.b, 0, 2);
+    let body = proj_at(&mut t.b, 3, base, 0, "at");
+    let body = lam_at(&mut t.b, 4, &[entry], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    let paths: Vec<&Datum> = errors.iter().map(|error| shows(error, "path")).collect();
+    // `at` is read where it runs, and the token is left behind.
+    assert_eq!(
+        paths,
+        vec![
+            &token_path(&mut t, "entry", &["at"]),
+            &token_path(&mut t, "entry", &["access"])
+        ]
+    );
+}
+
+/// A value held at `0` holds every field at `0`: the last row of the table.
+#[test]
+fn an_erased_value_holds_its_token_at_zero() {
+    // function (entry: 0 Entry, x: u64) -> u64 { match entry { .Entry(at, access) { x } } }
+    let mut t = Tokens::new();
+    let entry = t.b.written(Written::Ghost, "entry", t.entry_ty);
+    let x = t.b.written(Written::None, "x", t.u64_ty);
+    let ty = t.b.pi(&[entry, x], t.u64_ty);
+    let kept = var(&mut t.b, 2, 2);
+    let body = take_entry(&mut t, 1, 10, kept);
+    let body = t.b.lam(&[entry, x], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    assert_eq!(errors, Vec::new());
+}
+
+/// `extern fold: tracked function (nodes: tracked List(Heap)) -> Heap;` and
+/// the body `match nodes { .Nil { spare } .Cons(head, tail) { cons } }` over
+/// the binders `[nodes, spare]`.
+fn take_list(t: &mut Tokens, cons: TermId) -> TermId {
+    let spare = var(&mut t.b, 0, 30);
+    let scrutinee = var(&mut t.b, 1, 31);
+    let motive = t.heap_ty;
+    let cases = [
+        Case {
+            ctor: Some(t.nil),
+            names: &[],
+            body: spare,
+        },
+        Case {
+            ctor: Some(t.cons),
+            names: &["head", "tail"],
+            body: cons,
+        },
+    ];
+    match_at(&mut t.b, 32, scrutinee, Some(t.list), motive, &cases, None)
+}
+
+/// The binders `[nodes: <written> List(Heap), spare: Heap]`, the extern
+/// `fold`, and the type of a function over them that gives a `Heap`.
+fn list_taker(t: &mut Tokens, written: Written, kind: PiClass) -> (GlobalId, [Binder; 2], TermId) {
+    let tokens = t.list_of(t.heap_ty);
+    let nodes = t.b.tracked("nodes", tokens);
+    let fold_ty = t.b.tracked_pi(&[nodes], t.heap_ty);
+    let fold = t.b.declare("fold", fold_ty);
+    let tokens = t.list_of(t.heap_ty);
+    let nodes = t.b.written(written, "nodes", tokens);
+    let spare = t.b.written(Written::None, "spare", t.heap_ty);
+    let ty = t.b.pi_of(&[nodes, spare], t.heap_ty, kind);
+    (fold, [nodes, spare], ty)
+}
+
+/// A `0 type` held `tracked` holds its fields as the table says: the head of
+/// a list of tokens is a token, and so is its tail, which holds the others.
+#[test]
+fn a_list_of_tokens_held_tracked_holds_its_head_and_its_tail() {
+    // tracked function (nodes: tracked List(Heap), spare: Heap) -> Heap {
+    //     match nodes { .Nil { spare } .Cons(head, tail) { join(join(head, spare), fold(tail)) } }
+    // }
+    let mut t = Tokens::new();
+    let (fold, binders, ty) = list_taker(&mut t, Written::Tracked, PiClass::Tracked);
+    // Under [nodes, spare, head, tail].
+    let head = var(&mut t.b, 1, 2);
+    let spare = var(&mut t.b, 2, 3);
+    let joined = t.call(t.join, &[head, spare]);
+    let tail = var(&mut t.b, 0, 4);
+    let folded = t.call(fold, &[tail]);
+    let cons = t.call(t.join, &[joined, folded]);
+    let body = take_list(&mut t, cons);
+    let body = t.b.lam(&binders, body);
+    let (errors, _) = defined(&mut t, ty, body);
+    assert_eq!(errors, Vec::new());
+}
+
+#[test]
+fn the_tail_of_a_list_of_tokens_held_tracked_is_not_dropped() {
+    // The same, with `.Cons(head, tail) { join(head, spare) }`.
+    let mut t = Tokens::new();
+    let (_, binders, ty) = list_taker(&mut t, Written::Tracked, PiClass::Tracked);
+    let head = var(&mut t.b, 1, 2);
+    let spare = var(&mut t.b, 2, 3);
+    let cons = t.call(t.join, &[head, spare]);
+    let body = take_list(&mut t, cons);
+    let body = t.b.lam(&binders, body);
+    let (errors, _) = defined(&mut t, ty, body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 32, None);
+    assert_eq!(shows(error, "path"), &token_path(&mut t, "tail", &[]));
+    assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Tracked));
+}
+
+/// With nothing written, a `0 type` is held at `0`, and every field of it is
+/// erased: the head is no token.
+#[test]
+fn a_list_of_tokens_with_no_mark_is_specification_data() {
+    // tracked function (nodes: List(Heap), spare: Heap) -> Heap {
+    //     match nodes { .Nil { spare } .Cons(head, tail) { join(head, spare) } }
+    // }
+    let mut t = Tokens::new();
+    let (_, binders, ty) = list_taker(&mut t, Written::None, PiClass::Tracked);
+    let head = var(&mut t.b, 1, 2);
+    let spare = var(&mut t.b, 2, 3);
+    let cons = t.call(t.join, &[head, spare]);
+    let body = take_list(&mut t, cons);
+    let body = t.b.lam(&binders, body);
+    let (errors, _) = defined(&mut t, ty, body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 2, Some(ErasedKind::ErasedPath));
+    assert_eq!(shows(error, "path"), &token_path(&mut t, "head", &[]));
+    assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Erased));
+}
+
+/// Rule 5 of `lang.md` 1.3: a value held `tracked` has no tag, so a function
+/// that runs takes it apart only where one constructor fits. A tracked
+/// function admits any `match`: the two tests above.
+#[test]
+fn a_match_on_a_value_held_tracked_with_two_constructors_is_refused_where_it_runs() {
+    let mut t = Tokens::new();
+    let (fold, binders, ty) = list_taker(&mut t, Written::Tracked, PiClass::Computed);
+    let head = var(&mut t.b, 1, 2);
+    let spare = var(&mut t.b, 2, 3);
+    let joined = t.call(t.join, &[head, spare]);
+    let tail = var(&mut t.b, 0, 4);
+    let folded = t.call(fold, &[tail]);
+    let cons = t.call(t.join, &[joined, folded]);
+    let body = take_list(&mut t, cons);
+    let body = t.b.lam(&binders, body);
+    let (errors, _) = defined(&mut t, ty, body);
+    let error = only(&errors);
+    refused(error, CheckCode::RuntimeMatchOnErased, 32, None);
+    assert_eq!(shows(error, "value"), &token_path(&mut t, "nodes", &[]));
+    assert_eq!(shows(error, "class"), &Datum::Mark(Mark::Tracked));
+    assert_eq!(shows(error, "type"), &Datum::TypeCon(t.list));
+}
+
+/// One constructor fitting binds its fields and is the one use of the value
+/// (rule 5 of `lang.md` 1.3), in a function that runs too.
+#[test]
+fn a_match_on_a_token_with_one_constructor_is_the_one_use_of_it() {
+    // function (holds: Holds) -> u64 { match holds { .Holds(access, fact) { spend(access) } } }
+    let mut t = Tokens::new();
+    let holds = t.b.written(Written::None, "holds", t.holds_ty);
+    let ty = t.b.pi(&[holds], t.u64_ty);
+    let access = var(&mut t.b, 1, 2);
+    let spent = t.call(t.spend, &[access]);
+    let scrutinee = var(&mut t.b, 0, 3);
+    let motive = t.u64_ty;
+    let cases = [Case {
+        ctor: Some(t.holds_of),
+        names: &["access", "fact"],
+        body: spent,
+    }];
+    let body = match_at(&mut t.b, 4, scrutinee, Some(t.holds), motive, &cases, None);
+    let body = t.b.lam(&[holds], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    assert_eq!(errors, Vec::new());
+}
+
+/// A tracked function holds a binder declared `*` at `0` (`lang.md` 1.2): it
+/// is only mentioned, and nothing asks for a use of it.
+#[test]
+fn a_tracked_function_only_mentions_what_is_declared_many() {
+    // tracked function (heap: Heap, at: u64) -> Heap { renew(heap, plus(at, at)) }
+    let mut t = Tokens::new();
+    let heap = heap_binder(&mut t, "heap", 1);
+    let at = t.b.written(Written::None, "at", t.u64_ty);
+    let ty = t.b.tracked_pi(&[heap, at], t.heap_ty);
+    let taken = var(&mut t.b, 1, 2);
+    let left = var(&mut t.b, 0, 3);
+    let right = var(&mut t.b, 0, 4);
+    let sum = t.call(t.plus, &[left, right]);
+    let body = t.call(t.renew, &[taken, sum]);
+    let body = t.b.lam(&[heap, at], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    assert_eq!(errors, Vec::new());
+}
+
+/// A call of a tracked function from a function that runs: the binder
+/// declared `*` is held at `0` there too, so an erased variable fills it.
+#[test]
+fn an_argument_for_a_many_binder_of_a_tracked_function_is_erased() {
+    // function (heap: Heap, at: 0 u64) -> Heap { renew(heap, at) }
+    let mut t = Tokens::new();
+    let heap = heap_binder(&mut t, "heap", 1);
+    let at = t.b.written(Written::Ghost, "at", t.u64_ty);
+    let ty = t.b.pi(&[heap, at], t.heap_ty);
+    let taken = var(&mut t.b, 1, 2);
+    let mentioned = var(&mut t.b, 0, 3);
+    let body = t.call(t.renew, &[taken, mentioned]);
+    let body = t.b.lam(&[heap, at], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    assert_eq!(errors, Vec::new());
+}
+
+/// Building a value follows the table of `lang.md` 2.4: a field of class `*`
+/// of a value built in a tracked position is only mentioned, and in a value
+/// built where it runs it has to exist.
+#[test]
+fn an_argument_of_a_constructor_is_counted_where_the_value_is_built() {
+    // extern keep: function (entry: tracked Entry) -> u64;
+    // function (heap: Heap, at: 0 u64) -> u64 { keep(.Entry(at, heap)) }
+    let mut t = Tokens::new();
+    let binder = t.b.tracked("entry", t.entry_ty);
+    let keep_ty = t.b.pi(&[binder], t.u64_ty);
+    let keep = t.b.declare("keep", keep_ty);
+    let heap = heap_binder(&mut t, "heap", 1);
+    let at = t.b.written(Written::Ghost, "at", t.u64_ty);
+    let ty = t.b.pi(&[heap, at], t.u64_ty);
+    let mentioned = var(&mut t.b, 0, 2);
+    let taken = var(&mut t.b, 1, 3);
+    let head = t.b.ctor(t.entry_of);
+    let built = t.b.app(head, &[mentioned, taken]);
+    let body = t.call(keep, &[built]);
+    let body = t.b.lam(&[heap, at], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    assert_eq!(errors, Vec::new());
+
+    // function (heap: Heap, at: 0 u64) -> Entry { .Entry(at, heap) }
+    let mut t = Tokens::new();
+    let heap = heap_binder(&mut t, "heap", 1);
+    let at = t.b.written(Written::Ghost, "at", t.u64_ty);
+    let ty = t.b.pi(&[heap, at], t.entry_ty);
+    let mentioned = var(&mut t.b, 0, 2);
+    let taken = var(&mut t.b, 1, 3);
+    let head = t.b.ctor(t.entry_of);
+    let body = t.b.app(head, &[mentioned, taken]);
+    let body = t.b.lam(&[heap, at], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 2, Some(ErasedKind::ErasedPath));
+    assert_eq!(shows(error, "path"), &token_path(&mut t, "at", &[]));
+}
+
+/// A binding held `tracked` owns its value out of the program
+/// (`lang.md` 2.7), and the pass writes the class it found for it.
+#[test]
+fn a_binding_held_tracked_is_built_in_a_tracked_position() {
+    // extern keep: function (entry: tracked Entry) -> u64;
+    // function (heap: Heap, at: 0 u64) -> u64 {
+    //     entry: tracked Entry = .Entry(at, heap);
+    //     keep(entry)
+    // }
+    let mut t = Tokens::new();
+    let binder = t.b.tracked("entry", t.entry_ty);
+    let keep_ty = t.b.pi(&[binder], t.u64_ty);
+    let keep = t.b.declare("keep", keep_ty);
+    let heap = heap_binder(&mut t, "heap", 1);
+    let at = t.b.written(Written::Ghost, "at", t.u64_ty);
+    let ty = t.b.pi(&[heap, at], t.u64_ty);
+    let mentioned = var(&mut t.b, 0, 2);
+    let taken = var(&mut t.b, 1, 3);
+    let head = t.b.ctor(t.entry_of);
+    let built = t.b.app(head, &[mentioned, taken]);
+    let bound = var(&mut t.b, 0, 4);
+    let rest = t.call(keep, &[bound]);
+    let entry_ty = t.entry_ty;
+    let body =
+        t.b.let_written(Written::Tracked, "entry", entry_ty, built, rest);
+    let body = t.b.lam(&[heap, at], body);
+    let (errors, info) = defined(&mut t, ty, body);
+    assert_eq!(errors, Vec::new());
+    assert_eq!(info.let_marks, vec![Mark::Tracked]);
+}
+
+/// A binding of a token is held `tracked` by its type, and one that nothing
+/// uses is the usage error at the binding (`lang.md` 1.2).
+#[test]
+fn a_binding_of_a_token_that_nothing_uses_is_refused() {
+    // function (heap: Heap, x: u64) -> u64 { other = renew(heap, x); x }
+    let mut t = Tokens::new();
+    let heap = heap_binder(&mut t, "heap", 1);
+    let x = t.b.written(Written::None, "x", t.u64_ty);
+    let ty = t.b.pi(&[heap, x], t.u64_ty);
+    let taken = var(&mut t.b, 1, 2);
+    let at = var(&mut t.b, 0, 3);
+    let value = t.call(t.renew, &[taken, at]);
+    let rest = var(&mut t.b, 1, 4);
+    let heap_ty = t.heap_ty;
+    let body = let_at(&mut t.b, 5, "other", heap_ty, value, rest);
+    let body = t.b.lam(&[heap, x], body);
+    let (errors, info) = defined(&mut t, ty, body);
+    let error = only(&errors);
+    refused(error, CheckCode::Usage, 5, None);
+    assert_eq!(shows(error, "path"), &token_path(&mut t, "other", &[]));
+    assert_eq!(shows(error, "mark"), &Datum::Mark(Mark::Tracked));
+    assert_eq!(info.let_marks, vec![Mark::Tracked]);
+}
+
+/// A lambda captures erased variables only: a token of the enclosing scope
+/// is LUS4004 (`lang.md` 2.5).
+#[test]
+fn a_lambda_that_captures_a_token_is_refused() {
+    // extern each: function (f: function (y: u64) -> u64, x: u64) -> u64;
+    // function (heap: Heap, x: u64) -> u64 { each(function (y) { spend(heap) }, x) }
+    let mut t = Tokens::new();
+    let y = t.b.written(Written::None, "y", t.u64_ty);
+    let lambda_ty = t.b.pi(&[y], t.u64_ty);
+    let f = t.b.written(Written::None, "f", lambda_ty);
+    let x = t.b.written(Written::None, "x", t.u64_ty);
+    let each_ty = t.b.pi(&[f, x], t.u64_ty);
+    let each = t.b.declare("each", each_ty);
+    let heap = heap_binder(&mut t, "heap", 1);
+    let x = t.b.written(Written::None, "x", t.u64_ty);
+    let ty = t.b.pi(&[heap, x], t.u64_ty);
+    // Under [heap, x, y].
+    let captured = var(&mut t.b, 2, 2);
+    let spent = t.call(t.spend, &[captured]);
+    let y = t.b.written(Written::None, "y", t.u64_ty);
+    let lambda = lam_at(&mut t.b, 3, &[y], spent);
+    let arg = var(&mut t.b, 0, 4);
+    let body = t.call(each, &[lambda, arg]);
+    let body = t.b.lam(&[heap, x], body);
+    let (errors, _) = defined(&mut t, ty, body);
+    let error = only(&errors);
+    refused(error, CheckCode::CapturesARuntimeVariable, 2, None);
+    assert_eq!(shows(error, "variable"), &token_path(&mut t, "heap", &[]));
+}
+
+/// A lemma generic in `T` is erased, and a call of it counts nothing
+/// (`lang.md` 1.2): the token given for `a: T` is only mentioned.
+#[test]
+fn a_call_of_a_lemma_generic_in_its_type_counts_nothing() {
+    // extern same: function (T: Type, a: T) -> Fact;
+    // function (heap: Heap) -> u64 { fact = same(Heap, heap); spend(heap) }
+    let mut t = Tokens::new();
+    let sort = t.b.sort();
+    let param = t.b.erased("T", sort);
+    let t_var = t.b.var(0);
+    let a = t.b.written(Written::None, "a", t_var);
+    let same_ty = t.b.pi(&[param, a], t.fact_ty);
+    let same = t.b.declare("same", same_ty);
+    let heap = heap_binder(&mut t, "heap", 1);
+    let ty = t.b.pi(&[heap], t.u64_ty);
+    let mentioned = var(&mut t.b, 0, 2);
+    let heap_ty = t.heap_ty;
+    let value = t.call(same, &[heap_ty, mentioned]);
+    let taken = var(&mut t.b, 1, 3);
+    let rest = t.call(t.spend, &[taken]);
+    let fact_ty = t.fact_ty;
+    let body = let_at(&mut t.b, 4, "fact", fact_ty, value, rest);
+    let body = t.b.lam(&[heap], body);
+    let (errors, info) = defined(&mut t, ty, body);
+    assert_eq!(errors, Vec::new());
+    assert_eq!(info.let_marks, vec![Mark::Erased]);
 }

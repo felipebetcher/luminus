@@ -2270,7 +2270,8 @@ impl Walk<'_> {
             _ => Vec::new(),
         };
         match class {
-            Class::Zero => return Ok(()),
+            // A token has no bytes, so a use of it reads and moves no cell.
+            Class::Zero | Class::Tracked => return Ok(()),
             Class::Many => {
                 let one = std::slice::from_ref(&cell);
                 self.rule(one, Access::Read, "read", origin, &holder, rec)?;

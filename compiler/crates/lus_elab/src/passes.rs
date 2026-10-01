@@ -711,6 +711,7 @@ fn as_written(ctx: &Ctx, term: TermId) -> Option<String> {
 /// The code of `lus_diag` for a row of the table the passes use.
 fn code_of(code: CheckCode) -> Code {
     match code {
+        CheckCode::MarkMissing => codes::PREFIX_DOES_NOT_FIT,
         CheckCode::Usage => codes::USAGE_DOES_NOT_MATCH,
         CheckCode::ErasedDefinitionAtRuntime => codes::ERASED_DEFINITION_USED_AT_RUNTIME,
         CheckCode::RuntimeMatchOnErased => codes::RUNTIME_MATCH_ON_ERASED_VALUE,
@@ -1041,6 +1042,7 @@ fn mark_text(mark: Mark) -> &'static str {
         Mark::Erased => "0",
         Mark::One => "1",
         Mark::Many => "*",
+        Mark::Tracked => "tracked",
     }
 }
 
