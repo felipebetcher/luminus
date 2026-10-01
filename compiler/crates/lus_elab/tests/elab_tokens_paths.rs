@@ -623,6 +623,31 @@ fn a_later_match_reads_back_the_content_each_branch_left() {
     );
 }
 
+/// A loop that is the last expression of a branch ends the branch where it
+/// leaves: the token the branches leave is asked at the exit of the loop,
+/// of the tokens the loop holds, and the loop gives nothing back itself.
+#[test]
+fn a_loop_that_ends_a_branch_leaves_the_token_of_the_branch() {
+    let out = accepted(
+        "a_loop_that_ends_a_branch_leaves_the_token_of_the_branch",
+        "last = function (n: Count, x: u64, token: Token) -> (got: u64, token) {\n\
+         \x20   y: u64 = match decide(x) {\n\
+         \x20       .True {\n\
+         \x20           loop (n) {\n\
+         \x20               match n {\n\
+         \x20                   .Done { x }\n\
+         \x20                   .More(rest) { say(x); self(n = rest) }\n\
+         \x20               }\n\
+         \x20           }\n\
+         \x20       }\n\
+         \x20       .False { one }\n\
+         \x20   };\n\
+         \x20   (got = y)\n\
+         };\n",
+    );
+    assert!(out.dump.contains("=> (x, token'2)"), "{}", out.dump);
+}
+
 // ---- what is refused ------------------------------------------------------------
 
 /// The first branch uses the token up and the second leaves it: the second

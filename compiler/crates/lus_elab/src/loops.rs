@@ -123,6 +123,9 @@ struct Hidden {
     back: Vec<bool>,
     /// For each that the value takes, the first exit that was seen to.
     took: Vec<Option<Loc>>,
+    /// Whether the exits of the loop are ends of a path around it, which
+    /// asks there what it leaves: the loop then passes its tokens on.
+    passes_on: bool,
 }
 
 impl Hidden {
@@ -641,10 +644,18 @@ fn loop_term(
     // value takes is seen at the exits, and the loop is then elaborated
     // again with that known.
     let count = first.captured.len();
+    // A loop in tail position of a branch or of another loop ends their
+    // paths where it leaves: what those leave is asked there, of the
+    // tokens this loop holds, and the loop gives nothing back itself.
+    let leaves = exit_leaves(ctx, data.body);
+    let passes_on = ctx.exit_frames().last().is_some_and(|frame| {
+        frame.meet.is_some() && leaves.iter().any(|leaf| frame.leaves.contains(leaf))
+    });
     let mut tokens = Hidden {
-        back: vec![has_exit(ctx, data); count],
+        back: vec![!passes_on && has_exit(ctx, data); count],
         took: vec![None; count],
         all: first.captured,
+        passes_on,
     };
     // A loop that jumps to a loop outside it stands in tail position of that
     // one, so nothing after it reads what it changed: its exits give the
@@ -2084,7 +2095,7 @@ fn fix_term(
     let framed = match &plan.exit {
         Some(exit) => {
             let result = ctx.eval_in(&under_state, exit.value)?;
-            let meet = match exit.tokens.all.is_empty() {
+            let meet = match exit.tokens.all.is_empty() || exit.tokens.passes_on {
                 true => None,
                 false => Some(meets::start_turns(ctx, exit.tokens.all.len())),
             };
