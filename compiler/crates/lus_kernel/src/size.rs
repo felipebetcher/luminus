@@ -30,11 +30,12 @@ pub fn no_size(
 }
 
 /// True when a declared type has a size: it is one of the types whose layout
-/// the backend gives, `u64` and `Ptr` (`lang.md` 2.2, 3.3). Every other declared
-/// type is a token or an opaque type, with no bytes the program handles.
+/// the backend gives, `u64`, `Ptr`, and `Ref`, one word whatever it points to
+/// (`lang.md` 2.2, 2.10, 3.3). Every other declared type is a token or an
+/// opaque type, with no bytes the program handles.
 pub fn in_table(kernel: &Kernel, id: GlobalId) -> bool {
     let builtins = kernel.signature.builtins();
-    builtins.u64_type == Some(id) || builtins.ptr == Some(id)
+    builtins.u64_type == Some(id) || builtins.ptr == Some(id) || builtins.ref_type == Some(id)
 }
 
 /// True when a field or a binder of type `ty`, with `written` at the head of
@@ -145,6 +146,8 @@ fn judge_type(
         // `n` values of `T` side by side have no size when `T` has none
         // (`lang.md` 2.10, 3.3).
         ValueKind::Array(elem, _) => Some(judge(kernel, cx, elem, known, assumed)?),
+        // A frame mark is a token (`lang.md` 2.10).
+        ValueKind::Frame(_) => Some(true),
         // A lend is one word, the address, and none for a `T` with no size:
         // a lend of a token is nothing. `Str` has no size of its own, but its
         // bytes lie behind a lend, so a lend of one is a word (`lang.md`
@@ -287,7 +290,7 @@ pub(crate) fn may_unify(
 
 /// True when a parameter of type `ty` is a type or a family of types: `Type`,
 /// or a function type whose result is `Type`.
-fn of_types(kernel: &mut Kernel, depth: Lvl, ty: &Value) -> Result<bool, Refusal> {
+pub(crate) fn of_types(kernel: &mut Kernel, depth: Lvl, ty: &Value) -> Result<bool, Refusal> {
     let ty = whnf(kernel, ty)?;
     match ty.kind() {
         ValueKind::Sort(..) => Ok(true),
@@ -303,7 +306,7 @@ fn of_types(kernel: &mut Kernel, depth: Lvl, ty: &Value) -> Result<bool, Refusal
 
 /// True when two sets of `Self` parameters are the same: the same ones kept,
 /// each convertible with the other.
-fn same_key(
+pub(crate) fn same_key(
     kernel: &mut Kernel,
     depth: Lvl,
     one: &[Option<Value>],

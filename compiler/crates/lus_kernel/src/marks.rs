@@ -31,7 +31,7 @@ use lus_core::check::Kind;
 use lus_core::ids::{
     Class, CtorId, FixId, GlobalId, Ix, Lvl, MatchId, Origin, PlaceId, TelescopeId, TermId,
 };
-use lus_core::term::{Binder, FixKind, PiClass, Place, Range, Term};
+use lus_core::term::{Binder, FixKind, Form, PiClass, Place, Range, Term};
 
 use crate::cells::{self, Held};
 use crate::class::{self, open_binders};
@@ -1034,7 +1034,25 @@ impl<'k, 'a> Walk<'k, 'a> {
             return Err(self.refuse(at, Why::Action));
         }
         match node {
-            Term::Form(_) => Err(self.refuse(at, Why::NotBuilt)),
+            Term::Form(id) => {
+                let Some(form) = store.form(id) else {
+                    return Err(self.refuse(at, Why::Malformed));
+                };
+                // The cell of a local lives in the frame, which a tracked
+                // function has none of (`lang.md` 2.5, 2.10).
+                if matches!(form, Form::Cell(_) | Form::End(..)) && self.kind == Kind::Tracked {
+                    return Err(self.refuse(at, Why::Action));
+                }
+                // Each part that stands where the form does is used there:
+                // a token a form takes is used once by it, and the record
+                // whose field is addressed is read. A type, and the content
+                // a mend names, are erased (`lang.md` 1.3, 2.10).
+                let mut flow = Flow::empty();
+                for part in store.form_code_parts(form) {
+                    flow = flow.then(self.count(scope, part, scale)?);
+                }
+                Ok(flow)
+            }
             // A type, a place and the content of a cell are erased
             // (`lang.md` 1.3, 2.10).
             Term::Array(..) | Term::Ref(..) | Term::Mut(..) | Term::Place(_) | Term::Val(_) => {
@@ -2130,7 +2148,10 @@ impl<'k, 'a> Walk<'k, 'a> {
         };
         let deeper = |by: u32| depth.saturating_add(by);
         let found = match node {
-            Term::Form(_) => unreachable!("the kernel reads no built-in form of memory yet"),
+            Term::Form(_) => match store.flat_parts(node) {
+                Some(parts) => self.any(&parts, count, depth)?,
+                None => true,
+            },
             Term::Array(elem, len) => {
                 self.mentions(elem, count, depth)? || self.mentions(len, count, depth)?
             }

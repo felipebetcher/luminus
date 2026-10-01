@@ -1157,7 +1157,10 @@ pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
                     ValueKind::Sort(..)
                     | ValueKind::Nat(_)
                     | ValueKind::U64(_)
-                    | ValueKind::Str(_) => {}
+                    | ValueKind::Str(_)
+                    | ValueKind::Part(..)
+                    | ValueKind::Bytes(_)
+                    | ValueKind::FrozenStr(_) => {}
                     ValueKind::Pi(telescope, closure, _) | ValueKind::Lam(telescope, closure) => {
                         stack.push(Item::Env(telescope.env.clone()));
                         push_closure(&mut stack, closure);
@@ -1174,7 +1177,9 @@ pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
                     | ValueKind::Ref(..)
                     | ValueKind::Mut(..)
                     | ValueKind::Lent(..)
-                    | ValueKind::Place(_) => {
+                    | ValueKind::Place(_)
+                    | ValueKind::Frame(_)
+                    | ValueKind::FieldAt(..) => {
                         stack.extend(value.memory_parts().into_iter().map(Item::Value));
                     }
                     ValueKind::Memory(_, spine) => {

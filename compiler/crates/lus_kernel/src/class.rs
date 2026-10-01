@@ -670,6 +670,9 @@ impl Walk<'_, '_> {
             // A reader is copied and a writer is unique (`lang.md` 4.6).
             ValueKind::Ref(..) => Ok(Class4::Many),
             ValueKind::Mut(..) => Ok(Class4::One),
+            // A frame mark is a token: counted, and not in the program
+            // (`lang.md` 2.10).
+            ValueKind::Frame(_) => Ok(Class4::Tracked),
             ValueKind::Lent(..) | ValueKind::Place(_) | ValueKind::Memory(..) => {
                 Err(self.refuse(Why::Malformed))
             }
@@ -678,7 +681,11 @@ impl Walk<'_, '_> {
             | ValueKind::Ctor(..)
             | ValueKind::Nat(_)
             | ValueKind::U64(_)
-            | ValueKind::Str(_) => Err(self.refuse(Why::Malformed)),
+            | ValueKind::Str(_)
+            | ValueKind::Part(..)
+            | ValueKind::FieldAt(..)
+            | ValueKind::Bytes(_)
+            | ValueKind::FrozenStr(_) => Err(self.refuse(Why::Malformed)),
         }
     }
 

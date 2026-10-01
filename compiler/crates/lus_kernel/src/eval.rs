@@ -16,7 +16,7 @@ use std::rc::Rc;
 use lus_core::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, MatchId, Origin, PlaceId};
 use lus_core::ids::{TermId, TypeConId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, FixKind, Place, Term, Unfold, Written};
+use lus_core::term::{Binder, FixKind, Form, Place, Term, Unfold, Written};
 use num_bigint::BigUint;
 
 use crate::level::Level;
@@ -196,7 +196,12 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
         return Err(kernel.refuse(at, Why::Malformed));
     };
     let value = match node {
-        Term::Form(_) => return Err(kernel.refuse(at, Why::NotBuilt)),
+        Term::Form(id) => {
+            let Some(form) = store.form(id) else {
+                return Err(kernel.refuse(at, Why::Malformed));
+            };
+            eval_form(kernel, env, form, at)?
+        }
         Term::Array(elem, len) => {
             let elem = eval(kernel, env, elem)?;
             let len = eval(kernel, env, len)?;
@@ -351,6 +356,34 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
         Term::Decided(id) => Value::new(ValueKind::Decided(id, Vec::new())),
     };
     Ok(value)
+}
+
+/// A built-in form of memory under `env` (`lang.md` 2.10, 2.11). A form
+/// that makes or takes a token never reduces, and gives a new value each
+/// time it stands, as a call that is no term does (rule 6 of 1.3).
+fn eval_form(kernel: &mut Kernel, env: &Env, form: Form, at: Origin) -> Result<Value, Refusal> {
+    let store = kernel.store;
+    Ok(match form {
+        Form::Part(numerator, denominator) => {
+            let part = match (store.nat(numerator), store.nat(denominator)) {
+                (Some(numerator), Some(denominator)) => {
+                    crate::forms::part_value(numerator, denominator)
+                }
+                _ => None,
+            };
+            match part {
+                Some(part) => part,
+                None => return Err(kernel.refuse(at, Why::Malformed)),
+            }
+        }
+        Form::Cell(_) | Form::End(..) | Form::Cut(_) | Form::Mend(..) => new_value(kernel, at)?,
+        Form::Frame(cell) => Value::new(ValueKind::Frame(eval(kernel, env, cell)?)),
+        Form::Field(record, field, _) => {
+            Value::new(ValueKind::FieldAt(eval(kernel, env, record)?, field))
+        }
+        Form::Bytes(id) => Value::new(ValueKind::Bytes(id)),
+        Form::Frozen(id) => Value::new(ValueKind::FrozenStr(id)),
+    })
 }
 
 /// A constructor applied to `args`, with `zero` read as `Nat(0)` and `succ`
@@ -1038,9 +1071,17 @@ fn subst_kind(
             ValueKind::Var(*lvl, spine)
         }
         ValueKind::Global(id, spine) => ValueKind::Global(*id, subst_spine(kernel, work, spine)?),
-        ValueKind::Sort(..) | ValueKind::Nat(_) | ValueKind::U64(_) | ValueKind::Str(_) => {
+        ValueKind::Sort(..)
+        | ValueKind::Nat(_)
+        | ValueKind::U64(_)
+        | ValueKind::Str(_)
+        | ValueKind::Part(..)
+        | ValueKind::Bytes(_)
+        | ValueKind::FrozenStr(_) => {
             return Ok(value.clone());
         }
+        ValueKind::Frame(at) => ValueKind::Frame(subst_value(kernel, work, at)?),
+        ValueKind::FieldAt(at, field) => ValueKind::FieldAt(subst_value(kernel, work, at)?, *field),
         ValueKind::Pi(telescope, closure, class) => ValueKind::Pi(
             subst_telescope(kernel, work, telescope)?,
             subst_closure(kernel, work, closure)?,
@@ -1272,6 +1313,8 @@ pub fn reducible(kernel: &Kernel, value: &Value) -> bool {
                 || (literal_arity(kernel, *id).is_some()
                     && matches!(spine.first(), Some(Elim::App(_))))
                 || (machine(kernel, *id).is_some() && matches!(spine.first(), Some(Elim::App(_))))
+                || (part_function(kernel, *id).is_some()
+                    && matches!(spine.first(), Some(Elim::App(_))))
         }
         ValueKind::Fix(id, _, spine) => {
             kernel
@@ -1319,6 +1362,8 @@ fn unfold_head(kernel: &mut Kernel, value: Value) -> Result<Value, Refusal> {
                 if let Some(computed) = machine_rule(kernel, *id, spine)? {
                     computed
                 } else if let Some(computed) = literal_rule(kernel, *id, spine)? {
+                    computed
+                } else if let Some(computed) = part_rule(kernel, *id, spine)? {
                     computed
                 } else {
                     match unfold_global(kernel, *id, spine)? {
@@ -1579,6 +1624,69 @@ fn constant(kernel: &Kernel, id: GlobalId, spine: &[Elim]) -> bool {
         _ => false,
     };
     bare && unfoldable(kernel, id)
+}
+
+// ---- closed parts ---------------------------------------------------------------
+
+/// The functions of `memory.lus` over parts that compute on literals
+/// (`lang.md` 2.10, 3.1).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PartFunction {
+    /// `part_sum(p, q)`: the sum.
+    Sum,
+    /// `part_half(p)`: the half.
+    Half,
+    /// `part_of(outer, inner)`: the product.
+    Of,
+}
+
+/// Which function over parts this global is, when the library named it.
+fn part_function(kernel: &Kernel, id: GlobalId) -> Option<PartFunction> {
+    let builtins = kernel.signature.builtins();
+    let known = [
+        (builtins.part_sum, PartFunction::Sum),
+        (builtins.part_half, PartFunction::Half),
+        (builtins.part_of, PartFunction::Of),
+    ];
+    known
+        .iter()
+        .find(|(global, _)| *global == Some(id))
+        .map(|&(_, which)| which)
+}
+
+/// A call of `part_sum`, `part_half` or `part_of` whose arguments compute
+/// to literals, as the literal it is, with the rest of the spine run on the
+/// result. `None` when the global is none of them or an argument is no
+/// literal: the call is then stuck, since each is declared with no body.
+fn part_rule(kernel: &mut Kernel, id: GlobalId, spine: &[Elim]) -> Result<Option<Value>, Refusal> {
+    let Some(which) = part_function(kernel, id) else {
+        return Ok(None);
+    };
+    let Some((Elim::App(args), rest)) = spine.split_first() else {
+        return Ok(None);
+    };
+    let mut literals = Vec::with_capacity(args.len());
+    for arg in args {
+        let arg = whnf(kernel, arg)?;
+        match arg.kind() {
+            ValueKind::Part(top, bottom) => literals.push((top.clone(), bottom.clone())),
+            _ => return Ok(None),
+        }
+    }
+    let two = BigUint::from(2u32);
+    let computed = match (which, literals.as_slice()) {
+        (PartFunction::Sum, [(a, b), (c, d)]) => {
+            crate::forms::part_value(&(a * d + c * b), &(b * d))
+        }
+        (PartFunction::Half, [(a, b)]) => crate::forms::part_value(a, &(b * two)),
+        (PartFunction::Of, [(a, b), (c, d)]) => crate::forms::part_value(&(a * c), &(b * d)),
+        _ => None,
+    };
+    let Some(value) = computed else {
+        return Ok(None);
+    };
+    step(kernel, Origin::CHECKER)?;
+    replay(kernel, value, rest, Origin::CHECKER).map(Some)
 }
 
 // ---- the equations of the machine externs ------------------------------------

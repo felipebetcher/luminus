@@ -416,12 +416,20 @@ impl Collector<'_> {
             ValueKind::Decided(_, spine) | ValueKind::Fix(_, _, spine) => {
                 self.spine(kernel, spine, budget)?;
             }
+            // An address is a value and lends no cell: the right to use it
+            // is a token (`lang.md` 2.10).
+            ValueKind::Frame(at) | ValueKind::FieldAt(at, _) => {
+                self.value(kernel, at, None, budget)?;
+            }
             ValueKind::Pi(..)
             | ValueKind::Lam(..)
             | ValueKind::Sort(..)
             | ValueKind::Nat(_)
             | ValueKind::U64(_)
             | ValueKind::Str(_)
+            | ValueKind::Part(..)
+            | ValueKind::Bytes(_)
+            | ValueKind::FrozenStr(_)
             | ValueKind::Memory(..) => {}
         }
         Ok(())
@@ -522,13 +530,17 @@ impl Collector<'_> {
                     self.stuck(kernel, &ty, budget)?;
                 }
             }
+            ValueKind::Frame(at) | ValueKind::FieldAt(at, _) => self.stuck(kernel, at, budget)?,
             // A function type cites no cell: a lambda captures no lend.
             ValueKind::Pi(..)
             | ValueKind::Lam(..)
             | ValueKind::Sort(..)
             | ValueKind::Nat(_)
             | ValueKind::U64(_)
-            | ValueKind::Str(_) => {}
+            | ValueKind::Str(_)
+            | ValueKind::Part(..)
+            | ValueKind::Bytes(_)
+            | ValueKind::FrozenStr(_) => {}
         }
         Ok(())
     }
@@ -1188,6 +1200,9 @@ impl<'k, 'a> Walk<'k, 'a> {
             Some(Term::U64(_) | Term::Nat(_) | Term::Str(_) | Term::Global(_) | Term::Ctor(_)) => {
                 Ok(Vec::new())
             }
+            // An address and a token cite no cell: an address gives no
+            // right, and a token is counted (`lang.md` 2.10).
+            Some(Term::Form(_)) => Ok(Vec::new()),
             Some(Term::Var(ix)) => {
                 let at = self.origin(term);
                 let Some(lvl) = scope.level(ix) else {
@@ -1839,7 +1854,17 @@ impl<'k, 'a> Walk<'k, 'a> {
         };
         let mut out = after.vars.clone();
         match node {
-            Term::Form(_) => return Err(self.refuse(at, Why::NotBuilt)),
+            // A built-in form of memory lends no cell: its tokens are counted
+            // by the count of uses. Its parts are walked for what they
+            // mention.
+            Term::Form(id) => {
+                let Some(form) = store.form(id) else {
+                    return Err(self.refuse(at, Why::Malformed));
+                };
+                for part in store.form_code_parts(form) {
+                    out.extend(self.go(scope, part, after, scope.depth(), check)?);
+                }
+            }
             // The parts of a tail that is a block are walked under their own
             // scopes, and the value a block gives is looked at where its last
             // term stands.
