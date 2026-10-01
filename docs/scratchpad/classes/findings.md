@@ -23,6 +23,15 @@ Everything found before the third pass is fixed. Found by it:
   frame mark has the built-in type `Frame(at)`. **2.10**: the mend at part
   1 takes any content whose fields are what the cells hold, not only a
   constructor that is written. Found by the writer of the forms.
+- **3.1**: which guarded facts `size(Array(T, n))` gets and in what order
+  (with `s` its unknown and `e` the term of `size(T)`: guard `s - 1` gives
+  `n - 1` and `e - 1`; guard `n - 1` gives `s - e`), that `s` is numbered
+  after the unknowns of `size(T)` and then of `n`, that the facts `p > 0`
+  and the bounds of `nat(x)` are one pass in the order of the unknowns,
+  and that `part_sum`, `part_half` and `part_of` compute on literals. The
+  kernel numbers a goal from this text. **5**: a read or a write of a
+  record is one load or store for each leaf; the cell of a local of a type
+  with no size is a slot of no byte, with an address.
 - **Section 8, LUS2031**: its title says "class `1`" and it is raised for
   `tracked` too. The title changes in the elaborator's lane, with its
   constant.
@@ -124,6 +133,11 @@ Found by the writer of the search:
   `cast_before` decides with the scope's `match` definitions in force. A
   `const T` binding whose value is closed and no value form is LUS9001;
   LUS2029 and LUS2030 are not built for it.
+- **A product of two parts** is one unknown, told by its two arguments in
+  order: `part_of(p, q)` and `part_of(q, p)` are two. They should be one.
+  **The equation a refused form is short of** is given by
+  `form_type_owing` only, not in the `CheckError`, and not where two token
+  types differ only by a part.
 - **`strict.rs` knows no action.** **Quoting a value bound to a call that
   is no term** writes a new binding.
 - **A field that a pattern binds** is told to evaluation as a variable of
@@ -156,8 +170,11 @@ Found by the writer of the search:
   still `ERASED_MATCH`; rule 5 of 1.3 allows it.
 - **No source test of the backend runs**: most wait for lends, so the arm
   of the differential test for a call that is no term is not exercised.
-- **The niche of `Option((at: Ref(T), access, alloc))`**, one word, has no
-  test over `tracked` fields.
+- **`memory.alloca`** gives a plain `Ref`, and the verifier of the runtime
+  IR still refuses the address of an `alloca` in a `return`, a store or a
+  tail call. **`main_of`** takes only the old `main`. **`plan_field`**
+  repeats the core's rule for seeing through a some-type, which is private
+  in `check/tokens.rs`.
 
 ## `docs/lang.md`, waiting
 

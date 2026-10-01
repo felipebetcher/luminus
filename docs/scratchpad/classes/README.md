@@ -56,6 +56,14 @@ Measured on the tree of this file, in the old language.
   the address of a dead slot through `musttail` and `ret`, and keeps a
   branch written in assembly after a relaxed load, at `-O0` and `-O2` on
   arm64.
+- Step 3 is in but for the kernel's half, which is being written: the
+  backend lowers the forms of memory and has the rows of the new library
+  (a `Ref` is one word, the cell of a local a slot, the address of a slot
+  is returned, stored and passed to a tail call, built by clang at `-O0`
+  and `-O2`); a goal about parts is read as a problem of the rational sort,
+  with 5,000 random goals checked. The elaborator reads no literal of
+  `Part` and registers only the part names of `std.memory`; the backend's
+  `main` is still the old one.
 - The forms of memory are in the core (step 3, its first half): the cell
   of a local with its frame mark, the address of a field, the cut and the
   mend with the shell, `Splits`, `Full`, the string literal, a `Part`
