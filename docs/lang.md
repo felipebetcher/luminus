@@ -3291,8 +3291,10 @@ both: const (mask: u64, seed: u64) = const (mask = low_bits(bits = 12), seed = c
 **What adds nothing.** `const` inside `const`, `const` on a value form, and
 `const` on a term of class `0`, a proof or a `Nat`, are errors, as a mark that
 changes nothing is (section 1.2, LUS2018). A term of class `0` is the checker's
-by its class and never writes `const`. The one place `const` says something
-about a type of class `0` is a key.
+by its class and never writes `const`. `const` says something about a type of
+class `0` in two places: on a key, and at the head of a result, where it makes
+the function one the checker runs. A function the checker runs that has
+nothing to give is written `-> const Unit`.
 
 **Keys.** A binder `name: const T` of a function that runs is a **key**. At a
 call it is written as an implicit binder is: left out and found, or `name = e`
@@ -3366,8 +3368,8 @@ the layouts of the target (section 5). The allocators of `memory.lus`, `alloc`,
 read and a write, have equations there, as the externs of `machine.lus` have on
 literals, so `Vec`, and an allocator written in Luminus, run there unchanged.
 `memory.checker_heap` is a function the checker runs that gives the `Heap` of
-the checker's `malloc`, and `memory.close_checker_heap` takes it back, as a
-key (section 4.2). Tokens
+the checker's `malloc`, and `memory.close_checker_heap` takes it back
+(section 4.2). Tokens
 move and are counted as in any code, and a materialized value holds no token,
 so every allocation made there is freed before the value leaves. An `extern`
 with no equation is stuck there, and so is a term that asks for the number of
@@ -4497,16 +4499,14 @@ comes from two functions of `memory.lus` that the checker runs:
 
 ```
 pub extern checker_heap: function () -> const Heap;
-pub extern close_checker_heap: function (heap: const Heap) -> Unit;
+pub extern close_checker_heap: function (heap: Heap) -> const Unit;
 ```
 
 `checker_heap` gives the state of the checker's `malloc`, and
-`close_checker_heap` takes it back. The first has a `const` result, so it is
-a function the checker runs (section 2.15). The second takes the `Heap` as a
-key: a `Heap` that is closed is one of the checker's memory, so a call of it
-stands only in what the checker runs (LUS2035). Its result is a `Unit`, of
-class `0`, which takes no `const`. So the `Heap` they speak of never reaches
-code that runs.
+`close_checker_heap` takes it back. Both have a `const` result, so both are
+functions the checker runs (section 2.15), and the `Heap` they speak of never
+reaches code that runs. The second has nothing to give: its result is `const
+Unit`, where `const` says only that the checker runs it.
 
 ### 4.3 Copyable data
 
