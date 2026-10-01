@@ -1,0 +1,101 @@
+(** What the lemmas of atomics stand on. Each line prints "Closed under the
+    global context": no axiom, and nothing admitted. *)
+
+From luminus.atomics Require Import cell views shared masks mutex arc counter.
+From luminus.threads Require Import spawn.
+From luminus.invariants Require Import world.
+
+(** The cell: [share], [unshare], the parts of a [Seen], and the facts. *)
+Print Assumptions cell_make.
+Print Assumptions cell_unmake.
+Print Assumptions cell_whole_seen.
+Print Assumptions aseen_split.
+Print Assumptions aseen_cut.
+Print Assumptions aseen_join.
+Print Assumptions cell_wrote.
+Print Assumptions cell_turn_last.
+Print Assumptions turn_exclusive.
+
+(** The instructions on a cell, at every order. *)
+Print Assumptions cell_load.
+Print Assumptions cell_store.
+Print Assumptions cell_cas.
+
+(** Views, [At], [Pending], [Released], and the fences. *)
+Print Assumptions at_intro.
+Print Assumptions at_elim.
+Print Assumptions at_mono.
+Print Assumptions in_mono.
+Print Assumptions in_none.
+Print Assumptions in_join.
+Print Assumptions at_sep.
+Print Assumptions at_objective.
+Print Assumptions at_step.
+Print Assumptions pending_at.
+Print Assumptions pending_objective.
+Print Assumptions pending_sep.
+Print Assumptions released_at.
+Print Assumptions released_objective.
+Print Assumptions released_sep.
+Print Assumptions released_none.
+Print Assumptions vlwp_rel_revert_view_at.
+Print Assumptions fence_acquire.
+Print Assumptions fence_release.
+Print Assumptions fence_sequential.
+
+(** A cell in an invariant, with what its state guards. *)
+Print Assumptions shared_create.
+Print Assumptions shared_cancel.
+Print Assumptions shared_load.
+Print Assumptions shared_store.
+Print Assumptions shared_cas.
+Print Assumptions fetch_add_spec.
+Print Assumptions fetch_sub_spec.
+
+(** Invariants: a content that names its invariant, and the masks. *)
+Print Assumptions world.create_named.
+Print Assumptions create_shared_named.
+Print Assumptions world.opened_not_whole.
+Print Assumptions vlwp_hist_inv.
+Print Assumptions create_atomic.
+Print Assumptions open_atomic.
+Print Assumptions close_atomic.
+Print Assumptions cancel_atomic.
+Print Assumptions opened_atomic_not_whole.
+Print Assumptions create_local_masks.
+Print Assumptions open_local_masks.
+Print Assumptions close_local_masks.
+Print Assumptions cancel_local_masks.
+Print Assumptions masks_atomic.
+Print Assumptions masks_tracked.
+
+(** The count of handles. *)
+Print Assumptions count_new.
+Print Assumptions count_clone.
+Print Assumptions count_drop.
+Print Assumptions count_none.
+
+(** The mutex. *)
+Print Assumptions mutex_make.
+Print Assumptions mutex_lock.
+Print Assumptions mutex_unlock.
+Print Assumptions mutex_cancel.
+Print Assumptions mutex_client_safe.
+
+(** [Arc]. *)
+Print Assumptions arc_new_spec.
+Print Assumptions arc_clone_spec.
+Print Assumptions arc_get_spec.
+Print Assumptions arc_drop_spec.
+Print Assumptions arc_client_safe.
+
+(** The counter. *)
+Print Assumptions bump_spec.
+Print Assumptions peek_spec.
+Print Assumptions counter_client_safe.
+
+(** Threads: [join] frees its block, and a handle is joined once. *)
+Print Assumptions spawn_spec.
+Print Assumptions join_spec.
+Print Assumptions thread_once.
+Print Assumptions par_client_safe.

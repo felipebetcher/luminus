@@ -502,6 +502,23 @@ Section world.
     iApply big_sepM_insert; [done|]. by iFrame.
   Qed.
 
+  (** An invariant that is open is not behind a whole mask: the mask of a
+      bound above its level is not held beside its [Opened]. So a holder
+      that owes the mask back at that bound has to close the invariant
+      first. *)
+  Lemma opened_not_whole n c b : opened n c b -∗ mask (fam n) b -∗ False.
+  Proof.
+    iIntros "(%Hb & (%I & _ & _ & Ha & _) & _) Hm".
+    rewrite (mask_split _ (S (level n)) b); [|lia]. rewrite mask_S.
+    iDestruct "Hm" as "[[_ (%I' & Ha' & _)] _]".
+    iApply (embed_fact with "Ha Ha'"). iIntros "[H1 H2]".
+    iDestruct (own_valid_2 with "H1 H2") as "Hv".
+    rewrite discrete_fun_singleton_op discrete_fun_validI.
+    iSpecialize ("Hv" $! (fam n, level n)).
+    rewrite discrete_fun_lookup_singleton.
+    iDestruct "Hv" as %Hv. by apply auth_auth_op_valid in Hv.
+  Qed.
+
   (** [create], where the content names its invariant. The name is chosen
       first, and the content is made with the whole stake of that name in
       hand. So a content may keep parts of the stake of its own invariant,

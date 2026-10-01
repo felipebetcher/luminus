@@ -45,6 +45,13 @@ Section views.
   Lemma in_mono V1 V2 : V1 ⊑ V2 → ⊒V2 ⊢@{vPropI Σ} ⊒V1.
   Proof. intros. by apply monPred_in_mono. Qed.
 
+  (** Every thread has seen the empty view, and has seen the join of two
+      views it has seen. *)
+  Lemma in_none : ⊢@{vPropI Σ} ⊒(∅ : view).
+  Proof. iApply monPred_in_bot. Qed.
+  Lemma in_join V1 V2 : ⊒V1 -∗ ⊒V2 -∗ ⊒(V1 ⊔ V2) : vProp.
+  Proof. iIntros "H1 H2". iApply monPred_in_view_op. iFrame. Qed.
+
   (** A stamp is cut and joined as its content is. *)
   Lemma at_sep P Q V : @{V} (P ∗ Q) ⊣⊢ @{V} P ∗ @{V} Q.
   Proof. apply view_at_sep. Qed.
@@ -92,6 +99,14 @@ Section views.
   Proof.
     iIntros "H". iApply rel_objectively_intro.
     by iApply objective_objectively.
+  Qed.
+
+  (** Every thread has released the empty view: what a [.Relaxed] write
+      takes when it publishes nothing. *)
+  Lemma released_none tid : ⊢ |==> △{tid} (⊒(∅ : view) : vProp).
+  Proof.
+    iMod (rel_True_intro tid) as "H". iModIntro. iApply (rel_mono with "H").
+    iIntros "_". iApply monPred_in_bot.
   Qed.
 
   Lemma released_sep P Q tid : △{tid} (P ∗ Q) ⊣⊢ △{tid} P ∗ △{tid} Q.
