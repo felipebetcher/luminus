@@ -17,6 +17,14 @@ bytes written. Found by it, and decided in "Where it stands" of the README:
   parameters. **4.6**: `split_stake` and `join_stake`. **0**: which externs
   of concurrency have no lemma yet (`Own`'s moves, `prophecy.new`, a `Mask`
   from the `RootMask`, `.Sequential`).
+- **3.1, from the kernel's writer**: the two sides of an order over parts
+  are read left then right; `Not(PartLe(p, q))` is `p - q > 0` and
+  `Not(PartLt(p, q))` is `p - q >= 0`; a difference over parts is scaled as
+  a fact is; the arguments of a product that is one unknown are not read;
+  `size(Array(T, n))` met twice is one unknown with its facts stated once;
+  `size(T)` at a closed `T` is a closed number only where the layouts are
+  known, and an atom to the kernel. **2.10**: the tuple a cell and a cut
+  give writes no mark on a field that is a token.
 - **Section 8**: three codes, LUS3007, LUS4026 and LUS4027, with their
   constants, in the commit of the lane that raises them.
 - **3.1, 5, and the forms**: the entries the writers of the arithmetic, the
@@ -106,6 +114,13 @@ bytes written. Found by it, and decided in "Where it stands" of the README:
   **The equation a refused form is short of** is given by
   `form_type_owing` only, not in the `CheckError`, and not where two token
   types differ only by a part.
+- **Where the core differs from the kernel and from `lang.md`**
+  (`lus_kernel/tests/agree_forms.rs`, four tests not run): `tracked`
+  written on the fields of what a cell and a cut give (the writer of the
+  elaborator's memory has it); `type_of` accepts a read with a `Full` proof
+  of another content, and a mend whose content is ill typed in an erased
+  field. The last two are refused by the elaborator's own unification
+  today, and by the kernel; the core should refuse them itself.
 - **`strict.rs` knows no action.** **Quoting a value bound to a call that
   is no term** writes a new binding.
 - **A field that a pattern binds** is told to evaluation as a variable of

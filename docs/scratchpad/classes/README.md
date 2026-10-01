@@ -59,8 +59,17 @@ Measured on the tree of this file, in the old language.
 - Step 3 is in. The kernel checks the forms of memory by their rules,
   written from `lang.md` and the lemmas of the model, with 48 refusals and
   three mutants; a second reader found three unsound acceptances in it,
-  fixed with a test each. It does not yet read a goal about parts, and no
-  test runs the two checkers on the same form. The
+  fixed with a test each. It reads a goal about parts and about `size` on its own;
+  on 2,000 random goals its problem is the core's, and every certificate
+  found is accepted. The two checkers were run on the same forms
+  (`lus_kernel/tests/agree_forms.rs`): they agree on 24 programs and
+  differ on four, each kept as a test that is not run, each with `lang.md`
+  on the kernel's side: the core writes `tracked` on the fields of what a
+  cell and a cut give, where the mark changes nothing; the core's `type_of`
+  does not check the proof of `Full` given to a read, nor the erased fields
+  of the content of a mend. The gate has one test of time,
+  `a_loop_of_a_hundred_thousand_turns..` in `lus_core/tests/strict.rs`,
+  that fails when the machine is loaded and passes alone. The
   backend lowers the forms of memory and has the rows of the new library
   (a `Ref` is one word, the cell of a local a slot, the address of a slot
   is returned, stored and passed to a tail call, built by clang at `-O0`
