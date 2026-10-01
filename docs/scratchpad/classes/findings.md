@@ -28,6 +28,13 @@ bytes written. Found by it, and decided in "Where it stands" of the README:
 - **2.10, the `escape` example**: the cell ends before the value of the
   block is given, so an access asked by the result is LUS4018, "went to the
   `}` of `x`", not LUS4019.
+- **2.6, 2.14**: a token leaves a branch as a token of the scope outside
+  it (the entry, not "at an address"); a content the branches leave
+  different is the `match` of the scrutinee only where the scrutinee is a
+  variable, and an erased field of the branch's value otherwise; what
+  holds for a loop in tail position of a branch; a state written `name: T`
+  starts from the variable of its name where there is one. **2.15**: two
+  constants with equal values may share an address.
 - **Section 8**: three codes, LUS3007, LUS4026 and LUS4027, with their
   constants, in the commit of the lane that raises them.
 - **3.1, 5, and the forms**: the entries the writers of the arithmetic, the
@@ -136,6 +143,18 @@ bytes written. Found by it, and decided in "Where it stands" of the README:
   `forget_at` is not written. `.ref` of a constant is LUS2038. The kernel
   has no rule for a list of contents where an array is expected; the core
   has one now.
+- **From the writer of tokens through `match` and `loop`** (`meets.rs`). A
+  `match` or a loop nested inside an expression is not threaded (LUS9001
+  for a loop that would give a token back); a plain block statement that
+  uses a token loses it; `(pattern) = match ..` is LUS9003 or LUS2002; a
+  `match` whose every branch never returns, followed by a use of the token
+  they took, is LUS4018; a later branch that leaves more than the first is
+  the core's LUS4001, one that leaves less is LUS4023, so the answer
+  depends on the order of the branches; a branch that ends in a call that
+  gives `Empty` is not excused unless written `match halt() { }`; a local
+  with no address rebound in a loop is still carried as a hidden state,
+  where 4.6 says LUS4023; a loop in tail position of a branch passes its
+  tokens on, so "as it found it" is not checked at its exits.
 - **`strict.rs` knows no action.** **Quoting a value bound to a call that
   is no term** writes a new binding.
 - **A field that a pattern binds** is told to evaluation as a variable of

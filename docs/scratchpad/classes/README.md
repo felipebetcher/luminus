@@ -92,8 +92,10 @@ Measured on the tree of this file, in the old language.
   its call gives, a result found at each exit, opening and building. Where
   "the same address" will be decided is one function,
   `tokens::same_argument`, and `Ctx::ask` decides a goal where the
-  statement stands. Not built: what the branches of a `match` and a loop
-  leave (LUS4023), the search by address, cuts and mends. The elaborator has the surface of memory
+  statement stands. Tokens go through `match`, `else` and `loop`
+  (`lus_elab/src/meets.rs`): every branch leaves what the first leaves, a
+  loop captures what it leaves as found, LUS4023. Not built: cuts and
+  mends, parts, the facts, a read through a `Frozen`. The elaborator has the surface of memory
   (`lus_elab/src/memory.rs`): the names of `std.memory`, the literals of a
   `Part`, `.ref` and `.deref`, a local with an address as the cell of a
   local, reads and writes as calls, reading is knowing, forgetting, a
