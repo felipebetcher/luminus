@@ -8,11 +8,16 @@ wrong, where, and who found it. It goes when it is fixed.
 
 Everything found before the third pass is fixed. Found by it:
 
-- **2.10 "Bytes"**: a content of `Byte` is forgotten as one of class `*`
-  is, so a block copied into is given to `free_array` (D51); bytes all
-  `.Uninit` are the cell `.Uninit` again, and the alignment is the fact
-  `Aligned(T, raw)` (D53); what `freeze_bytes` does to a piece of an
-  address (D54).
+- **2.10 "Bytes", 3.3, 3.5, 4.6, 5, section 6, `rationale.md` 2.10**:
+  `Byte` is a plain `* Type` of one byte, in the program, with
+  `bytes.number`, `bytes.piece` and `bytes.value` (D51). The rules written
+  for it as a type of class `0` with a size go: that it fits `T: 1 Type`
+  only as the cells of an array, that a read of one is LUS2019, that its
+  content is forgotten by a rule of its own. Reason: every system that has
+  a raw byte makes it a value (Rust, C++, LLVM 23); the first design kept
+  it out of the program for fear of what a `load i8` does to a piece of an
+  address, and paid four exceptions for it. Bytes all `.Uninit`, the
+  alignment and `freeze_bytes` are as D53 and D54 say.
 - **2.10, 2.3**: what "mentions" is, and that the cut of a cell of a
   some-type goes through to the fields of its value (D20). **0, 2.10**: the
   frame mark has the built-in type `Frame(at)`. **2.10**: the mend at part
@@ -86,6 +91,12 @@ Everything found before the third pass is fixed. Found by it:
   come out; the old pass of lends still runs on a body that holds forms;
   an error path prints `cell._`. The `Frozen` of a string literal has no
   lemma in the model.
+- **Goals decided in place** (`holes.rs`, `Ctx::ask`): a local with an
+  unknown in its type makes every goal there wait; a budget fault inside
+  the arithmetic leaves of a goal of 3.2 is read as "not equal";
+  `cast_before` decides with the scope's `match` definitions in force. A
+  `const T` binding whose value is closed and no value form is LUS9001;
+  LUS2029 and LUS2030 are not built for it.
 - **`strict.rs` knows no action.** **Quoting a value bound to a call that
   is no term** writes a new binding.
 

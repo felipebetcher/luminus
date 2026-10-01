@@ -49,6 +49,9 @@ Measured on the tree of this file, in the old language.
 - Fixtures that use what goes: 32 of 32 in `tests/build`, 16 in
   `tests/check`, 4 in `tests/elab`, 8 in `tests/holes`, 26 in
   `tests/syntax`, 1 in `tests/parity`, and 7 of the 9 library files.
+- LLVM 22 has `ptrtoaddr` and LLVM 23 has the byte type, `bN`, by their
+  references; there a `load` at an integer type of the bytes of an address
+  strips its provenance and exposes nothing.
 - The clang of this machine has no `ptrtoaddr` and no byte type. It takes
   the address of a dead slot through `musttail` and `ret`, and keeps a
   branch written in assembly after a relaxed load, at `-O0` and `-O2` on
@@ -501,16 +504,19 @@ Bytes need `u8`, so the integers of `rationale.md` 2.12 enter `lang.md`.
 
 ### Bytes, unions, casts
 
-- **D51. `Byte`** [2.10] is the type of one byte of memory, of class `0`,
-  with two constructors: `.Byte(n: u8)`, a number, and `.Piece(of: Ref(u8),
-  k: u64)`, byte `k` of an address. It is the one type of class `0` the
-  backend's table gives a size: 1. No `Byte` is ever in the program: no read
-  loads one, and bytes move by `copy_bytes`. A byte nothing defined is the
-  content `.Uninit` of its cell, as for every cell. When LLVM has its byte
-  type, `Byte` becomes a `* Type` that a read loads. `Byte` fits a `T: 1
-  Type` that is the type of the cells of an array, so the declarations over
-  arrays serve raw memory; a read or a write of one cell of it is LUS2019.
-  A content of `Byte` is forgotten as one of class `*` is.
+- **D51. `Byte`** [2.10] is a declared `* Type` of the backend's table, one
+  byte, as `u8` is: a value in the program, read, written, copied and
+  forgotten as any `*` value. What it is differs: a number, or one byte of
+  an address. `bytes.number(n: u8)` makes one from a number, and is
+  nothing at runtime; `bytes.piece(of, k)` is erased and names byte `k` of
+  an address in a content; `bytes.value(b)` gives the number of any `Byte`,
+  the byte of the address's number for a piece, and exposes nothing. No
+  arithmetic is on a `Byte`. A byte nothing defined is the content
+  `.Uninit` of its cell, as for every cell, and is not read. It is what
+  `MaybeUninit<u8>` is in Rust, `std::byte` in C++ and `b8` in LLVM 23,
+  less the undefined, which stays with the cell. The backend lowers it to
+  `b8` where LLVM has it and to `i8` with no `noundef` where it has not,
+  as Rust does.
 - **D52. `to_bytes` and `from_bytes`** are erased. `to_bytes(value)` is the
   list of the `size(T)` contents of `Byte` a value is, always there, with
   `.Uninit` for padding. `from_bytes(bytes, valid)` asks `Valid(T, bytes)`,
@@ -527,13 +533,15 @@ Bytes need `u8`, so the integers of `rationale.md` 2.12 enter `lang.md`.
   bytes or the value are asked. Bytes that are all `.Uninit` are an access
   to the cell `.Uninit` again, with no `Valid` owed. The alignment is a
   fact, `Aligned(T, raw)`, that `placed` gives of an access and that
-  `bytes_of` keeps. A `Ref(Array(u8, n))` is numbers, not
-  bytes: it is read with a load, and it holds no piece of an address.
+  `bytes_of` keeps. A `Ref(Array(u8, n))` is numbers, not bytes: it holds
+  no piece of an address.
 - **D54. `copy_bytes`** is `memcpy` between two `Ref(Array(Byte, n))`: it
-  copies `.Uninit` and `.Piece` as they are. `freeze_bytes` is a load, a `freeze` and a store: a byte not
-  defined becomes some number that stays, a number stays, and a piece of
-  an address becomes that byte of its number. What it leaves is numbers. `Unaligned(T)` is `T` at alignment
-  1.
+  copies an undefined byte and a piece of an address as they are, which a
+  loop of reads cannot, since it reads no `.Uninit` cell. `freeze_bytes` is
+  a load, a `freeze` and a store: a byte not defined becomes some number
+  that stays, a number stays, and a piece of an address becomes that byte
+  of its number. What it leaves is numbers. `Unaligned(T)` is `T` at
+  alignment 1.
 - **D55. A union is a cell of bytes**, read with `from_bytes` and written
   with `to_bytes`. There is no union type.
 - **D56. What is trusted of this** [0]: the table of layouts, the order of
@@ -1443,8 +1451,8 @@ f(..)` binds the field `got` (D10); nothing waits for a reading of the
 owner.
 
 Decided by the session where the proposal could not be written as it
-stood, each open to the owner: raw memory is cells of `Byte` and not of
-`u8` (D51 to D53); `Alloc` has a part (D22); the shell of a record (D20);
+stood, each open to the owner: raw memory is cells of `Byte`, a plain `*`
+type of one byte, and not of `u8` (D51 to D53); `Alloc` has a part (D22); the shell of a record (D20);
 `Opened` records its mask, and `create` and `cancel` take one (D64, D65);
 `Trade` is a declared type (D75).
 
