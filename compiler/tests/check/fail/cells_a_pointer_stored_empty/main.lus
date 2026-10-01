@@ -1,0 +1,46 @@
+// A pointer stored in a cell, or in a constructor's field that no later
+// field states the content behind, points to a full cell: what reads it back
+// reads its cell as full (lang.md 2.10). `boxed` and `stored` empty the cell
+// first. `boxed_stated` says in a later field that the cell is empty, and
+// `stored_full` stores a pointer to a full cell: both pass.
+
+Ptr = std.memory.Ptr;
+
+pub Held = 1 type { pub Held(item: u64) };
+pub Box = 1 type { pub Box(ptr: Ptr(Held)) };
+pub Told = 1 type { pub Told(ptr: Ptr(Held), empty: Eq(ptr.deref, .Uninit)) };
+pub extern consume: function (h: Held) -> u64;
+
+pub boxed = function (p: Ptr(Held)) -> (b: Box, n: u64) {
+    x = p.deref;
+    n = consume(h = x);
+    b: Box = .Box(ptr = p);   //~ ERROR LUS4005
+    (b, n)
+};
+
+pub boxed_stated = function (p: Ptr(Held)) -> (b: Told, n: u64) {
+    x = p.deref;
+    n = consume(h = x);
+    b: Told = .Told(ptr = p, empty = .Refl);
+    (b, n)
+};
+
+pub stored = function (
+    p: Ptr(Held),
+    q: Ptr(Ptr(Held)),
+    gone: Eq(q.deref, .Uninit),
+) -> (q: Ptr(Ptr(Held)), n: u64) {
+    x = p.deref;
+    n = consume(h = x);
+    mut q.deref = p;   //~ ERROR LUS4005
+    (q, n)
+};
+
+pub stored_full = function (
+    p: Ptr(Held),
+    q: Ptr(Ptr(Held)),
+    gone: Eq(q.deref, .Uninit),
+) -> Ptr(Ptr(Held)) {
+    mut q.deref = p;
+    q
+};

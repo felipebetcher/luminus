@@ -61,6 +61,9 @@ pub enum CheckCode {
     LendDoesNotMatch,
     /// LUS4010: a reader is written, moved out of, or lent by `mut`.
     ReaderWritten,
+    /// LUS4011: a writer's cell is left empty, or with a content its type
+    /// does not promise, when the lend ends.
+    WriterLeftEmpty,
     /// LUS4012: a cell is used while a live value cites it.
     CellUsedWhileLent,
     /// LUS4013: a lend of a local leaves its frame.
@@ -92,6 +95,7 @@ impl CheckCode {
             CheckCode::CellCannotDie => 4006,
             CheckCode::LendDoesNotMatch => 4009,
             CheckCode::ReaderWritten => 4010,
+            CheckCode::WriterLeftEmpty => 4011,
             CheckCode::CellUsedWhileLent => 4012,
             CheckCode::LeavesItsFrame => 4013,
             CheckCode::NotStructural => 5001,

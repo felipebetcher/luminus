@@ -31,6 +31,32 @@
 //! value no fact knows (`lang.md` 2.10: a parameter's cells are full on
 //! entry).
 //!
+//! A cell of an array is read off the writes on top of the array's content:
+//! a write at an index decided equal, by conversion or by a hypothesis in
+//! scope, gives the cell, and one at an index decided apart leaves the cell
+//! below. The whole array is full when every write that no later write at an
+//! equal index hides is full, and so is the content under them.
+//!
+//! A loop is a function called where it stands (`lang.md` 2.14). At each
+//! `self`, a cell from outside that the turn changed is carried to the next
+//! turn by a state, or holds again what it held at the entry; otherwise the
+//! next turn would read the content of the entry, and the change is a form
+//! this pass does not follow, LUS9001. A cell full at every turn may be
+//! carried as the value it holds: a `0` state that is the twin of the cell
+//! and has the type of what it holds stands for the twin `.Init` of itself;
+//! the entry and every `self` then leave the cell full, holding the value
+//! given for that state. The cell behind a pointer given to a state is
+//! full, unless a twin state holds its content.
+//!
+//! What a caller reads as full is full when the function gives it back
+//! (`lang.md` 2.10, 4.6): at every exit, the cell of a `mut` parameter holds
+//! a value unless the result states its content (LUS4011), and the cell
+//! behind each pointer of the result is full unless a twin field of the
+//! result states its content, which is then the content. A pointer stored in
+//! a cell, or in a constructor's field that no later field states the
+//! content behind, points to a full cell too: what reads it back reads it as
+//! full.
+//!
 //! A cell dies at the `}` of the block that binds it, and a cell behind a
 //! `Ptr(T, stack)` at the `}` of the block that made the pointer: its twin is
 //! then `.Uninit` or of class `*`, or it is LUS4006 (`lang.md` 2.10, 4.2). A
@@ -54,8 +80,8 @@ use crate::ids::{Class, CtorId, GlobalId, LetId, Lvl, Name, Origin, PlaceId, Ter
 use crate::level::LevelGraph;
 use crate::quote::{QuoteMode, quote_at, quote_place};
 use crate::signature::GlobalKind;
-use crate::term::{FixData, FixKind, Place, Term, Written};
-use crate::value::{Args, Closure, Elim, Env, Head, PlaceValue, UnfoldHead, Value};
+use crate::term::{FixData, FixKind, LendKind, Place, Term, Written};
+use crate::value::{Args, Closure, Elim, Env, Head, MemoryHead, PlaceValue, UnfoldHead, Value};
 
 /// Whether a content is full, as 3.2 decides it over the facts in scope
 /// (`lang.md` 2.10): the content of one cell, under the binders of the
@@ -88,6 +114,39 @@ pub(super) const STACK: &str = "a `Ptr(T, stack)` dies at the `}` of the block t
 /// operation of the statement leaves.
 const NOT_FOLLOWED: &str = "the content a statement leaves in a cell, in a form this checker \
      does not follow";
+
+/// What LUS9001 says of a change a turn of a loop makes to a cell from
+/// outside and does not carry to the next turn.
+const NOT_CARRIED: &str = "a cell from outside a loop that a turn changes and does not carry \
+     to the next turn";
+
+/// What LUS9001 says of a change inside a block that the block around it
+/// does not hand out.
+const NOT_HANDED_OUT: &str = "a change inside a block that the block around it does not hand out";
+
+/// What LUS4005 says of a cell a loop carries as a value (`lang.md` 2.14).
+const CARRIED_FULL: &str = "a loop that carries a cell's content as a state starts every turn \
+     with the cell full: the entry and every `self` leave it full";
+
+/// What LUS4011 says of a writer's cell when the lend ends (`lang.md` 4.6).
+const WRITER_FULL: &str = "a `mut` parameter's cell holds a value of its type when the lend \
+     ends, at every exit, unless the result states its content";
+
+/// What LUS4005 says of a pointer that leaves a function (`lang.md` 2.10).
+const LEAVES_FULL: &str = "a pointer that leaves a function points to a full cell, unless the \
+     result states its content: the caller reads it as full";
+
+/// What LUS4005 says of a pointer given to a loop's state (`lang.md` 2.14).
+const STATE_FULL: &str = "a pointer given to a loop's state points to a full cell, unless a \
+     state holds its content: the next turn reads it as full";
+
+/// What LUS4005 says of a pointer stored in a cell or in a constructor's
+/// field (`lang.md` 2.10).
+const STORED_FULL: &str = "a pointer stored in a cell or in a field points to a full cell, \
+     unless a field states its content: what reads it back reads it as full";
+
+/// How deep the search for a writer or a pointer goes into one value.
+const MENTION_FUEL: u32 = 16;
 
 /// How deep the search for a `Ptr(T, stack)` goes into one type.
 pub(super) const STACK_FUEL: u32 = 16;
@@ -144,6 +203,7 @@ pub fn check_body(
         twins: Vec::new(),
         made: BTreeMap::new(),
         entry: BTreeSet::new(),
+        held: BTreeSet::new(),
         frames: Vec::new(),
         settled: Vec::new(),
         global,
@@ -226,6 +286,23 @@ struct Frame {
     /// The first level of its body: a cell bound from here on dies at a
     /// turn.
     floor: usize,
+    /// The level of its first parameter: a cell rooted below it is from
+    /// outside.
+    states: u32,
+    /// The cells whose content a loop carries as a value, full at every
+    /// turn.
+    carried: Vec<Carried>,
+}
+
+/// A cell full at a loop's entry and at every `self`, whose content the loop
+/// carries as a value: a `0` state that is the twin of the cell and stands
+/// for `.Init` of itself (`lang.md` 2.14).
+#[derive(Clone, Debug)]
+struct Carried {
+    /// The cell.
+    key: PlaceValue,
+    /// The position of the state among the loop's.
+    state: usize,
 }
 
 /// A field write: the record cell keeps its other fields.
@@ -279,6 +356,8 @@ struct Exit {
     tail: Value,
     ops: Vec<Op>,
     twins: Vec<Twin>,
+    /// Where control leaves.
+    origin: Origin,
 }
 
 /// What the scope says a cell holds now.
@@ -313,6 +392,9 @@ struct Walk<'c, 'f> {
     made: BTreeMap<u32, Origin>,
     /// The levels of the twins of a function's parameters, as on entry.
     entry: BTreeSet<u32>,
+    /// The levels of the states of a loop that carry a cell as its value:
+    /// each stands for the content `.Init` of itself (`lang.md` 2.14).
+    held: BTreeSet<u32>,
     frames: Vec<Frame>,
     /// The twins bound after a statement of many exits whose every exit
     /// left the cell full, or every one left it empty: the level of the
@@ -342,6 +424,7 @@ impl Walk<'_, '_> {
         let floor = u32::try_from(len).unwrap_or(u32::MAX);
         self.twins.retain(|twin| twin.level.0 < floor);
         self.entry.retain(|level| *level < floor);
+        self.held.retain(|level| *level < floor);
         self.settled.retain(|(level, ..)| level.0 < floor);
     }
 
@@ -532,12 +615,17 @@ impl Walk<'_, '_> {
         rec: u32,
     ) -> Result<Vec<Exit>, CoreError> {
         let origin = self.origin_of(term);
-        let exit = self.here(tail, ops);
+        let mut exit = self.here(tail, ops);
+        exit.origin = origin;
         if let Some(Term::App(fun, args)) = self.cx.store().term(term) {
             let args = self.cx.store().terms(args).to_vec();
             if let Some(frame) = self.frame_called(fun)? {
                 self.passes_on(&frame, &args, &exit, origin, rec)?;
                 if frame.kind == FixKind::Loop {
+                    self.turn_keeps(&frame, &exit, rec)?;
+                    let given = self.given(&args, exit, origin, rec)?;
+                    self.carries(&frame, &given, rec)?;
+                    let exit = given.exit;
                     self.dies(&exit, frame.floor, origin, rec)?;
                     return Ok(Vec::new());
                 }
@@ -574,6 +662,7 @@ impl Walk<'_, '_> {
             tail,
             ops,
             twins: self.twins.clone(),
+            origin: self.standing,
         }
     }
 
@@ -723,6 +812,7 @@ impl Walk<'_, '_> {
         // before it may wait for the twin the block hands out.
         let last = !matches!(self.cx.store().term(current), Some(Term::Let(_)));
         let mut pending = Vec::new();
+        let mut lost = false;
         for exit in &exits {
             let start = group.as_ref().map(|group| group.start);
             for key in changed(exit, start) {
@@ -732,6 +822,20 @@ impl Walk<'_, '_> {
                 let op = exit.ops.iter().rev().find(|op| op.key.same_cell(&key));
                 match op {
                     Some(op) if last && exits.len() == 1 => pending.push(op.clone()),
+                    // A twin bound inside the statement's block that the
+                    // block does not hand out: after it the scope would
+                    // still hold the content from before the change. The
+                    // program is not wrong for it, and this checker cannot
+                    // follow it.
+                    None => {
+                        if !lost {
+                            let error = CheckError::new(self.standing, CheckCode::NotBuiltYet)
+                                .with("what", Datum::Text(NOT_HANDED_OUT))
+                                .with("cell", self.key_datum(&key));
+                            self.errors.push(error);
+                        }
+                        lost = true;
+                    }
                     _ => {
                         self.shrink(here);
                         return Err(CoreError::Malformed);
@@ -826,8 +930,12 @@ impl Walk<'_, '_> {
     /// the program for it: the content is in a form this pass does not
     /// follow.
     fn not_followed(&mut self) {
-        let error = CheckError::new(self.standing, CheckCode::NotBuiltYet)
-            .with("what", Datum::Text(NOT_FOLLOWED));
+        self.not_followed_at(self.standing);
+    }
+
+    fn not_followed_at(&mut self, origin: Origin) {
+        let error =
+            CheckError::new(origin, CheckCode::NotBuiltYet).with("what", Datum::Text(NOT_FOLLOWED));
         self.errors.push(error);
     }
 
@@ -900,6 +1008,8 @@ impl Walk<'_, '_> {
             telescope: data.telescope,
             entry: entry.clone(),
             floor: 0,
+            states: 0,
+            carried: Vec::new(),
         };
         let mut ops = Vec::new();
         for arg in args {
@@ -911,16 +1021,44 @@ impl Walk<'_, '_> {
         let start = self.here(Value::var(self.depth()), Vec::new());
         self.passes_on(&frame, args, &start, origin, rec)?;
         self.stack_states(&data, origin, rec)?;
-        self.fix_body(&data, rec)
+        let given = self.given(args, start, origin, rec)?;
+        self.fix_body(&data, Some(&given), rec)
+    }
+
+    /// The arguments of a call of a loop by its name, read where it stands.
+    fn given(
+        &mut self,
+        args: &[TermId],
+        exit: Exit,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<Given, CoreError> {
+        let mut values = Vec::with_capacity(args.len());
+        let mut places = Vec::with_capacity(args.len());
+        for arg in args {
+            values.push(self.eval(*arg, rec)?);
+            places.push(self.arg_place(*arg, rec)?);
+        }
+        Ok(Given {
+            values,
+            places,
+            exit,
+            origin,
+        })
     }
 
     /// The body of a loop or of a local function, under its parameters and
     /// its name.
-    fn fix_body(&mut self, data: &FixData, rec: u32) -> Result<Vec<Exit>, CoreError> {
+    fn fix_body(
+        &mut self,
+        data: &FixData,
+        given: Option<&Given>,
+        rec: u32,
+    ) -> Result<Vec<Exit>, CoreError> {
         let here = self.locals.len();
         let frames = self.frames.len();
         let entry = self.locals.env().clone();
-        let walked = self.fix_inside(data, entry, here, rec);
+        let walked = self.fix_inside(data, entry, here, given, rec);
         self.frames.truncate(frames);
         self.shrink(here);
         walked
@@ -931,6 +1069,7 @@ impl Walk<'_, '_> {
         data: &FixData,
         entry: Env,
         here: usize,
+        given: Option<&Given>,
         rec: u32,
     ) -> Result<Vec<Exit>, CoreError> {
         let self_ty = if self.cx.store().telescope_len(data.telescope) == 0 {
@@ -959,12 +1098,614 @@ impl Walk<'_, '_> {
             telescope: data.telescope,
             entry,
             floor,
+            states: u32::try_from(here).unwrap_or(u32::MAX),
+            carried: Vec::new(),
         });
         let floor = match data.kind {
             FixKind::Loop => floor,
             FixKind::Function => here,
         };
-        self.go(data.body, floor, Vec::new(), rec)
+        if data.kind == FixKind::Loop {
+            let states = u32::try_from(here).unwrap_or(u32::MAX);
+            self.held_states(data.telescope, states, rec)?;
+            if let (Some(given), Some(frame)) = (given, self.frames.last().cloned()) {
+                self.carries(&frame, given, rec)?;
+            }
+        }
+        let exits = self.go(data.body, floor, Vec::new(), rec)?;
+        if data.kind == FixKind::Function {
+            let count = self.cx.store().telescope_len(data.telescope) as usize;
+            self.leaves(here, count, &exits, rec)?;
+        }
+        Ok(exits)
+    }
+
+    /// At every exit of a function, the cell of each `mut` parameter holds a
+    /// value (`lang.md` 4.6), and the cell behind each pointer of the result
+    /// is full unless the result states its content: a caller reads a cell
+    /// no fact speaks of as full, as the function read its parameters'
+    /// (`lang.md` 2.10). `first` is the level of the first parameter.
+    fn leaves(
+        &mut self,
+        first: usize,
+        count: usize,
+        exits: &[Exit],
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        for exit in exits {
+            for at in first..first.saturating_add(count) {
+                let level = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
+                let Some(ty) = exit.locals.ty(level).cloned() else {
+                    continue;
+                };
+                if !matches!(self.force(&ty, rec)?, Value::Lent(LendKind::Mut, _)) {
+                    continue;
+                }
+                let key = PlaceValue::Val(Rc::new(PlaceValue::Cell(level)));
+                let key = self.resolve(&exit.locals, &key, rec)?;
+                // A writer returned or passed on in a tail call hands its
+                // promise over with it.
+                if self.mentions(&exit.locals, &exit.tail, level, &key, MENTION_FUEL, rec)? {
+                    continue;
+                }
+                // A result that states the content the cell is left with
+                // promises that content instead; the out twin field is then
+                // checked against the cell with the other twin fields.
+                if self.result_states(exit, &key, rec)? {
+                    continue;
+                }
+                let mut locals = exit.locals.clone();
+                let now = self.known(&locals, &exit.ops, &key, rec)?;
+                if self.fill_now(&mut locals, &exit.ops, &key, &now, rec)? != Fill::Full {
+                    let name = self.names.get(at).copied().unwrap_or(Name(0));
+                    let error = CheckError::new(exit.origin, CheckCode::WriterLeftEmpty)
+                        .with("cell", Datum::Name(name))
+                        .note(WRITER_FULL);
+                    self.errors.push(error);
+                }
+            }
+            self.result_cells(exit, &exit.tail, &[], MENTION_FUEL, rec)?;
+        }
+        Ok(())
+    }
+
+    /// Whether the result an exit gives states what the cell at `key` holds:
+    /// a twin field of the result is the cell's, and a later field's type
+    /// reads it (`lang.md` 4.6: unless the result states the content, a
+    /// writer's cell holds a full value when the lend ends).
+    fn result_states(
+        &mut self,
+        exit: &Exit,
+        key: &PlaceValue,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
+        let Value::Tuple(ty, fields) = self.force(&exit.tail, rec)? else {
+            return Ok(false);
+        };
+        let ty = ty.get(self.cx, rec)?;
+        let Value::TupleTy(closure, _) = self.force(&ty, rec)? else {
+            return Ok(false);
+        };
+        let fields = fields.to_vec();
+        let opened = open_telescope(self.cx, &closure, &fields, rec)?;
+        let outer = closure.env.len();
+        let places: Vec<Option<PlaceValue>> = fields
+            .iter()
+            .map(|field| match field {
+                Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
+                    Some(PlaceValue::Cell(*level))
+                }
+                _ => None,
+            })
+            .collect();
+        // A variable past every local of the exit: a field's type that
+        // changes when the twin field is replaced by it reads that field.
+        let fresh = Value::var(exit.locals.depth());
+        let depth = Lvl(exit.locals.depth().0.saturating_add(1));
+        for (at, binder) in opened.iter().enumerate() {
+            let Some(twin) = &binder.twin else {
+                continue;
+            };
+            let Some(twin) = at_call(outer, twin, &places) else {
+                continue;
+            };
+            let twin = self.resolve(&exit.locals, &twin, rec)?;
+            if !twin.same_cell(key) {
+                continue;
+            }
+            let mut other = fields.clone();
+            if let Some(field) = other.get_mut(at) {
+                *field = fresh.clone();
+            }
+            let reopened = open_telescope(self.cx, &closure, &other, rec)?;
+            for (one, two) in opened.iter().zip(&reopened).skip(at.saturating_add(1)) {
+                if !self.same(depth, &one.ty, &two.ty, rec)? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    /// Whether a value mentions the writer at `level`, or lends its cell, as
+    /// a field of a tuple or a constructor or an argument of a call.
+    fn mentions(
+        &mut self,
+        locals: &Locals,
+        value: &Value,
+        level: Lvl,
+        key: &PlaceValue,
+        fuel: u32,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
+        if fuel == 0 {
+            return Ok(false);
+        }
+        let fuel = fuel - 1;
+        let parts: Vec<Value> = match self.force(value, rec)? {
+            Value::Rigid(Head::Var(found), spine) if spine.is_empty() => return Ok(found == level),
+            Value::Rigid(Head::Memory(operation), spine) if spine.is_empty() => {
+                return Ok(match &*operation {
+                    MemoryHead::Lend(_, place) => {
+                        let place = self.resolve(locals, place, rec)?;
+                        place.same_cell(key) || key.is_under(&place) || place.is_under(key)
+                    }
+                    _ => false,
+                });
+            }
+            Value::Tuple(_, fields) => fields.to_vec(),
+            Value::Ctor(_, args) => args.to_vec(),
+            Value::Rigid(_, spine) | Value::Unfold(_, spine, _) => spine
+                .iter()
+                .flat_map(|elim| match elim {
+                    Elim::App(args) => args.to_vec(),
+                    _ => Vec::new(),
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        for part in &parts {
+            if self.mentions(locals, part, level, key, fuel, rec)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// The cells behind the pointers a function's result holds, as fields
+    /// of tuples and constructors, at one exit: each is full, unless a twin
+    /// field of the result states its content, and then that twin is the
+    /// content the cell holds. `stated` are the cells stated so far.
+    fn result_cells(
+        &mut self,
+        exit: &Exit,
+        value: &Value,
+        stated: &[PlaceValue],
+        fuel: u32,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        if fuel == 0 {
+            return Ok(());
+        }
+        let fuel = fuel - 1;
+        let (closure, fields) = match self.force(value, rec)? {
+            Value::Tuple(ty, fields) => {
+                let ty = ty.get(self.cx, rec)?;
+                let Value::TupleTy(closure, _) = self.force(&ty, rec)? else {
+                    return Ok(());
+                };
+                (closure, fields.to_vec())
+            }
+            Value::Ctor(id, args) => {
+                let decl = *self.cx.signature().ctor(id).ok_or(CoreError::BadId)?;
+                let params = self
+                    .cx
+                    .signature()
+                    .type_con(decl.type_con)
+                    .ok_or(CoreError::BadId)?
+                    .params;
+                let params = self.cx.store().telescope_len(params) as usize;
+                let fields = self.cx.store().telescope_len(decl.fields) as usize;
+                if args.len() != params.saturating_add(fields) {
+                    return Ok(());
+                }
+                let mut env = Env::empty();
+                for arg in args.iter().take(params) {
+                    env = env.push(arg.clone());
+                }
+                let closure = Closure {
+                    env,
+                    telescope: decl.fields,
+                    body: TermId::new(0),
+                };
+                (closure, args.iter().skip(params).cloned().collect())
+            }
+            Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
+                return self.pointer_leaves(exit, level, stated, rec);
+            }
+            _ => return Ok(()),
+        };
+        let opened = open_telescope(self.cx, &closure, &fields, rec)?;
+        let outer = closure.env.len();
+        let places: Vec<Option<PlaceValue>> = fields
+            .iter()
+            .map(|field| match field {
+                Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
+                    Some(PlaceValue::Cell(*level))
+                }
+                _ => None,
+            })
+            .collect();
+        let mut stated = stated.to_vec();
+        let depth = Lvl(exit.locals.depth().0.saturating_add(1));
+        for (binder, field) in opened.iter().zip(&fields) {
+            let Some(key) = &binder.twin else {
+                continue;
+            };
+            let Some(key) = at_call(outer, key, &places) else {
+                continue;
+            };
+            let key = self.resolve(&exit.locals, &key, rec)?;
+            let expected = match self.known(&exit.locals, &exit.ops, &key, rec)? {
+                Now::Is(Left::Content(content), _) => Some(content),
+                Now::Untouched | Now::Lost => self.stuck_content(&exit.locals, &key, rec)?,
+                Now::Is(..) => None,
+            };
+            let matched = match expected {
+                Some(expected) => self.same(depth, field, &expected, rec)?,
+                None => false,
+            };
+            if !matched {
+                self.not_followed_at(exit.origin);
+            }
+            stated.push(key);
+        }
+        for (binder, field) in opened.iter().zip(&fields) {
+            if binder.twin.is_some()
+                || class_at(self.cx, &exit.locals, binder.written, &binder.ty)? == Class::Zero
+            {
+                continue;
+            }
+            self.result_cells(exit, field, &stated, fuel, rec)?;
+        }
+        Ok(())
+    }
+
+    /// A pointer that leaves the function: the cell behind it is full,
+    /// unless it is stated.
+    fn pointer_leaves(
+        &mut self,
+        exit: &Exit,
+        level: Lvl,
+        stated: &[PlaceValue],
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        let Some(ty) = exit.locals.ty(level).cloned() else {
+            return Ok(());
+        };
+        if !self.leaves_full(&ty, rec)? {
+            return Ok(());
+        }
+        let key = PlaceValue::Val(Rc::new(PlaceValue::Cell(level)));
+        let key = self.resolve(&exit.locals, &key, rec)?;
+        if stated.iter().any(|done| done.same_cell(&key)) {
+            return Ok(());
+        }
+        let mut locals = exit.locals.clone();
+        let now = self.known(&locals, &exit.ops, &key, rec)?;
+        if self.fill_now(&mut locals, &exit.ops, &key, &now, rec)? != Fill::Full {
+            let error = CheckError::new(exit.origin, CheckCode::CellNotFull)
+                .with("cell", self.key_datum(&key))
+                .note(LEAVES_FULL);
+            self.errors.push(error);
+        }
+        Ok(())
+    }
+
+    /// The states of a loop that carry a cell as its value: a binder that
+    /// is the twin of a cell and has the type of what the cell holds, not
+    /// `Content` of it, stands for `.Init` of its value, so the cell is full
+    /// at every turn by its shape (`lang.md` 2.14). An array's cells are no
+    /// one value: such a state of an array is malformed.
+    fn held_states(
+        &mut self,
+        telescope: crate::ids::TelescopeId,
+        states: u32,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        let count = self.cx.store().telescope_len(telescope);
+        for position in 0..count {
+            let level = Lvl(states.saturating_add(position));
+            let Some(key) = self
+                .twins
+                .iter()
+                .rev()
+                .find(|twin| twin.level == level)
+                .map(|twin| twin.key.clone())
+            else {
+                continue;
+            };
+            let ty = self.locals.ty(level).cloned().ok_or(CoreError::BadId)?;
+            if self.content_elem(&ty, rec)?.is_some() {
+                continue;
+            }
+            if self.is_array_type(&ty, rec)? {
+                return Err(CoreError::Malformed);
+            }
+            self.held.insert(level.0);
+            if let Some(frame) = self.frames.last_mut() {
+                frame.carried.push(Carried {
+                    key,
+                    state: position as usize,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether a type is an array or a list: the content of its cell is a
+    /// list of contents, never `.Init` of one value.
+    fn is_array_type(&self, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+        let builtins = *self.cx.signature().builtins();
+        let forced = self.force(ty, rec)?;
+        if let Some(array) = builtins.array
+            && global_args(&forced, array).is_some()
+        {
+            return Ok(true);
+        }
+        Ok(matches!(forced, Value::TypeCon(id, _) if Some(id) == builtins.list))
+    }
+
+    /// At a loop's entry or at a `self`: each cell the loop carries as a
+    /// value is full, and holds the value given for its state.
+    fn carries(&mut self, frame: &Frame, given: &Given, rec: u32) -> Result<(), CoreError> {
+        let exit = &given.exit;
+        for carried in &frame.carried {
+            let Some(key) = at_call(frame.states, &carried.key, &given.places) else {
+                self.not_followed_at(given.origin);
+                continue;
+            };
+            let key = self.resolve(&exit.locals, &key, rec)?;
+            let arg = given
+                .values
+                .get(carried.state)
+                .cloned()
+                .ok_or(CoreError::Arity)?;
+            let mut locals = exit.locals.clone();
+            let now = self.known(&locals, &exit.ops, &key, rec)?;
+            let fill = self.fill_now(&mut locals, &exit.ops, &key, &now, rec)?;
+            if fill != Fill::Full {
+                let error = CheckError::new(given.origin, CheckCode::CellNotFull)
+                    .with("cell", self.key_datum(&key))
+                    .note(CARRIED_FULL);
+                self.errors.push(error);
+                continue;
+            }
+            if !self.holds_value(&locals, &now, &key, &arg, rec)? {
+                self.not_followed_at(given.origin);
+            }
+        }
+        self.pointer_states(frame, given, rec)
+    }
+
+    /// At a loop's entry or at a `self`: the cell behind a pointer given to
+    /// a state is full, unless a twin state of the loop holds its content.
+    /// The turn reads a cell no twin speaks of as full, as a function reads
+    /// its parameters' (`lang.md` 2.10, 2.14).
+    fn pointer_states(&mut self, frame: &Frame, given: &Given, rec: u32) -> Result<(), CoreError> {
+        let closure = Closure {
+            env: frame.entry.clone(),
+            telescope: frame.telescope,
+            body: TermId::new(0),
+        };
+        let opened = open_telescope(self.cx, &closure, &given.values, rec)?;
+        let exit = &given.exit;
+        for (at, binder) in opened.iter().enumerate() {
+            if binder.twin.is_some()
+                || class_at(self.cx, &exit.locals, binder.written, &binder.ty)? == Class::Zero
+                || !self.leaves_full(&binder.ty, rec)?
+            {
+                continue;
+            }
+            let level = frame
+                .states
+                .saturating_add(u32::try_from(at).unwrap_or(u32::MAX));
+            let twinned = opened.iter().any(|other| match &other.twin {
+                Some(PlaceValue::Val(pointer)) => {
+                    matches!(&**pointer, PlaceValue::Cell(found) if found.0 == level)
+                }
+                _ => false,
+            });
+            if twinned {
+                continue;
+            }
+            // A pointer a call made names no cell a twin speaks of yet.
+            let Some(Some(root)) = given.places.get(at) else {
+                continue;
+            };
+            let key = PlaceValue::Val(Rc::new(root.clone()));
+            let key = self.resolve(&exit.locals, &key, rec)?;
+            let mut locals = exit.locals.clone();
+            let now = self.known(&locals, &exit.ops, &key, rec)?;
+            if self.fill_now(&mut locals, &exit.ops, &key, &now, rec)? != Fill::Full {
+                let error = CheckError::new(given.origin, CheckCode::CellNotFull)
+                    .with("cell", self.key_datum(&key))
+                    .note(STATE_FULL);
+                self.errors.push(error);
+            }
+        }
+        Ok(())
+    }
+
+    /// A pointer stored where no twin follows it, in a cell or in a
+    /// constructor's field that nothing states the content behind: its cell
+    /// is full, as what reads the pointer back reads it (`lang.md` 2.10). A
+    /// pointer a call made names no cell a twin speaks of yet.
+    fn stored_full(&mut self, value: TermId, ops: &[Op], rec: u32) -> Result<(), CoreError> {
+        let Value::Rigid(Head::Var(level), spine) = self.eval(value, rec)? else {
+            return Ok(());
+        };
+        if !spine.is_empty() {
+            return Ok(());
+        }
+        let key = PlaceValue::Val(Rc::new(PlaceValue::Cell(level)));
+        let mut locals = self.locals.clone();
+        let key = self.resolve(&locals, &key, rec)?;
+        let now = self.known(&locals, ops, &key, rec)?;
+        if self.fill_now(&mut locals, ops, &key, &now, rec)? != Fill::Full {
+            let origin = self.origin_of(value);
+            let error = CheckError::new(origin, CheckCode::CellNotFull)
+                .with("cell", self.key_datum(&key))
+                .note(STORED_FULL);
+            self.errors.push(error);
+        }
+        Ok(())
+    }
+
+    /// Whether a type is a pointer whose cell a reader reads as full when no
+    /// twin speaks of it: not static memory, whose content is never known,
+    /// and not the stack, whose address never leaves its block.
+    fn leaves_full(&self, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+        let builtins = *self.cx.signature().builtins();
+        let Some(ptr) = builtins.ptr else {
+            return Ok(false);
+        };
+        let Some(args) = global_args(&self.force(ty, rec)?, ptr) else {
+            return Ok(false);
+        };
+        if let Some(region) = args.get(1) {
+            let region = self.force(region, rec)?;
+            for id in [builtins.static_region, builtins.stack]
+                .into_iter()
+                .flatten()
+            {
+                if global_args(&region, id).is_some() {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether a full cell holds the value: its content is `.Init` of it,
+    /// itself or as a hypothesis states it, or the value is an erased read
+    /// of the cell now.
+    fn holds_value(
+        &mut self,
+        locals: &Locals,
+        now: &Now,
+        key: &PlaceValue,
+        value: &Value,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
+        let depth = Lvl(locals.depth().0.saturating_add(1));
+        if let Now::Is(Left::Content(content), _) = now {
+            let mut forms = vec![content.clone()];
+            forms.extend(self.stated_as(locals, content, rec)?);
+            for form in &forms {
+                if let Some(inside) = self.full_of(form, rec)?
+                    && self.same(depth, &inside, value, rec)?
+                {
+                    return Ok(true);
+                }
+            }
+        }
+        if let Value::Rigid(Head::Memory(operation), spine) = self.force(value, rec)?
+            && spine.is_empty()
+            && let MemoryHead::Read(place) | MemoryHead::ReadAt(place, _) = &*operation
+        {
+            let place = self.resolve(locals, place, rec)?;
+            return Ok(place.same_cell(key));
+        }
+        Ok(false)
+    }
+
+    /// Whether the content now of a cell is full: every cell of an array
+    /// `.Uninit` is empty. A parameter's twin still as it was on entry, which
+    /// no hypothesis states, is full (`lang.md` 2.10: full on entry, unless
+    /// a parameter states its content).
+    fn fill_now(
+        &mut self,
+        locals: &mut Locals,
+        ops: &[Op],
+        key: &PlaceValue,
+        now: &Now,
+        rec: u32,
+    ) -> Result<Fill, CoreError> {
+        let Now::Is(Left::Content(content), _) = now else {
+            return self.decide_now(locals, now, rec);
+        };
+        if self.all_empty(content, rec)? {
+            return Ok(Fill::Empty);
+        }
+        let fill = self.decide(locals, content, rec)?;
+        if fill != Fill::Unknown || ops.iter().any(|op| op.key.same_cell(key)) {
+            return Ok(fill);
+        }
+        let on_entry = match locals.env().twin_at(key) {
+            Some((level, _)) => self.entry.contains(&level.0),
+            None => false,
+        };
+        if on_entry && self.stated_as(locals, content, rec)?.is_empty() {
+            return Ok(Fill::Full);
+        }
+        Ok(fill)
+    }
+
+    /// At a `self`, every cell from outside the loop that a turn changed is
+    /// carried to the next turn: by a state of the loop, as a twin or as a
+    /// value, or it holds again what it held at the entry. Otherwise the next
+    /// turn would read the content of the entry (`lang.md` 2.14).
+    fn turn_keeps(&mut self, frame: &Frame, exit: &Exit, rec: u32) -> Result<(), CoreError> {
+        let outer = |key: &PlaceValue| match root_level(key) {
+            Some(root) => root.0 < frame.states,
+            None => true,
+        };
+        let mut keys: Vec<PlaceValue> = Vec::new();
+        for twin in exit.twins.iter().rev() {
+            if twin.level.0 >= frame.states
+                && outer(&twin.key)
+                && !keys.iter().any(|key| key.same_cell(&twin.key))
+            {
+                keys.push(twin.key.clone());
+            }
+        }
+        for op in &exit.ops {
+            if outer(&op.key) && !keys.iter().any(|key| key.same_cell(&op.key)) {
+                keys.push(op.key.clone());
+            }
+        }
+        let depth = Lvl(exit.locals.depth().0.saturating_add(1));
+        for key in keys {
+            let as_state = exit.twins.iter().any(|twin| {
+                twin.level.0 >= frame.states
+                    && twin.level.0 < frame.self_level.0
+                    && (twin.key.same_cell(&key) || twin.key.is_under(&key))
+            });
+            let as_value = frame
+                .carried
+                .iter()
+                .any(|carried| carried.key.same_cell(&key) || carried.key.is_under(&key));
+            if as_state || as_value {
+                continue;
+            }
+            let now = self.known(&exit.locals, &exit.ops, &key, rec)?;
+            let before = frame.entry.twin(&key).cloned();
+            let kept = match (&now, before) {
+                (Now::Is(Left::Content(content), _), Some(before)) => {
+                    self.same(depth, content, &before, rec)?
+                }
+                (Now::Untouched, None) => true,
+                _ => false,
+            };
+            if !kept {
+                let error = CheckError::new(exit.origin, CheckCode::NotBuiltYet)
+                    .with("what", Datum::Text(NOT_CARRIED))
+                    .with("cell", self.key_datum(&key));
+                self.errors.push(error);
+            }
+        }
+        Ok(())
     }
 
     /// A function made where it stands, a lambda or a local function: its
@@ -979,10 +1720,12 @@ impl Walk<'_, '_> {
         let frames = self.frames.len();
         let here = self.locals.len();
         let walked = match fix {
-            Some(data) => self.fix_body(&data, rec).map(|_| ()),
-            None => self
-                .open(telescope, true, rec)
-                .and_then(|()| self.go(body, here, Vec::new(), rec).map(|_| ())),
+            Some(data) => self.fix_body(&data, None, rec).map(|_| ()),
+            None => self.open(telescope, true, rec).and_then(|()| {
+                let exits = self.go(body, here, Vec::new(), rec)?;
+                let count = self.cx.store().telescope_len(telescope) as usize;
+                self.leaves(here, count, &exits, rec)
+            }),
         };
         self.frames.truncate(frames);
         self.shrink(here);
@@ -1049,7 +1792,8 @@ impl Walk<'_, '_> {
             telescope: frame.telescope,
             body: TermId::new(0),
         };
-        self.twin_arguments(&closure, args, exit, rec)?;
+        let held = frame.kind == FixKind::Loop;
+        self.twin_arguments(&closure, args, exit, held, rec)?;
         if frame.kind == FixKind::Function {
             for arg in args {
                 let ty = type_of_at(self.cx, self.levels, &mut self.locals, *arg, rec)?;
@@ -1071,6 +1815,7 @@ impl Walk<'_, '_> {
         closure: &Closure,
         args: &[TermId],
         exit: &Exit,
+        held: bool,
         rec: u32,
     ) -> Result<(), CoreError> {
         let binders = self
@@ -1097,6 +1842,15 @@ impl Walk<'_, '_> {
             let Some(key) = &binder.twin else {
                 continue;
             };
+            // A state that carries a cell as its value is given the value,
+            // not the content: the loop's entry and its `self` check that the
+            // cell holds it (`lang.md` 2.14). No other binder is such a twin.
+            if self.content_elem(&binder.ty, rec)?.is_none() {
+                if held {
+                    continue;
+                }
+                return Err(CoreError::Malformed);
+            }
             // A key rooted at a parameter given a lend is the cell that lend
             // names in the caller already (`lang.md` 4.6).
             let through_lend = binders
@@ -1273,7 +2027,8 @@ impl Walk<'_, '_> {
         }
         let opened = open_telescope(self.cx, &closure, &values, rec)?;
         let is_ctor = matches!(head, Term::Ctor(_));
-        for (arg, binder) in args.iter().zip(&opened) {
+        let outer = closure.env.len();
+        for (at, (arg, binder)) in args.iter().zip(&opened).enumerate() {
             if class_at(self.cx, &self.locals, binder.written, &binder.ty)? == Class::Zero {
                 continue;
             }
@@ -1282,11 +2037,27 @@ impl Walk<'_, '_> {
                 let origin = self.origin_of(*arg);
                 self.stack_error(origin, "a constructor field");
             }
+            // A field that holds a pointer and that no later field states
+            // the content behind: what reads the pointer back out of the
+            // value reads its cell as full.
+            let field = outer.saturating_add(u32::try_from(at).unwrap_or(u32::MAX));
+            let stated = opened.iter().skip(at.saturating_add(1)).any(|later| {
+                later
+                    .twin
+                    .as_ref()
+                    .is_some_and(|twin| root_level(twin) == Some(Lvl(field)))
+            });
+            if is_ctor && !stated && self.leaves_full(&binder.ty, rec)? {
+                self.stored_full(*arg, ops, rec)?;
+            }
         }
         match head {
             Term::Fix(_) | Term::Var(_) | Term::Global(_) => {
                 let exit = self.here(Value::var(self.depth()), ops.clone());
-                self.twin_arguments(&closure, args, &exit, rec)?;
+                let held = self
+                    .frame_called(fun)?
+                    .is_some_and(|frame| frame.kind == FixKind::Loop);
+                self.twin_arguments(&closure, args, &exit, held, rec)?;
             }
             _ => {}
         }
@@ -1567,6 +2338,9 @@ impl Walk<'_, '_> {
         if through_pointer(&cell) && self.holds_stack(&written_ty, STACK_FUEL, rec)? {
             self.stack_error(origin, "a cell behind a pointer");
         }
+        if self.leaves_full(&written_ty, rec)? {
+            self.stored_full(value, ops, rec)?;
+        }
         let read = self.cx.store_mut().add(Term::Read(place), origin);
         let old_ty = type_of_at(self.cx, self.levels, &mut self.locals, read, rec)?;
         let old_class = class_at(self.cx, &self.locals, Written::None, &old_ty)?;
@@ -1769,6 +2543,11 @@ impl Walk<'_, '_> {
             Some((level, content)) => {
                 let content = content.clone();
                 let twin_ty = locals.ty(level).cloned().ok_or(CoreError::BadId)?;
+                if self.held.contains(&level.0) {
+                    let init = self.cx.signature().builtins().init;
+                    let init = self.ctor(init, vec![twin_ty.clone(), content])?;
+                    return Ok(Now::Is(Left::Content(init), twin_ty));
+                }
                 let (held, _) = self
                     .content_elem(&twin_ty, rec)?
                     .ok_or(CoreError::Malformed)?;
@@ -1869,6 +2648,11 @@ impl Walk<'_, '_> {
             return Ok(fill);
         }
         if let Some(fill) = self.settled_fill(locals.depth(), content, rec)? {
+            return Ok(fill);
+        }
+        if let Some(fill) = self.updates_fill(locals, content, rec)?
+            && fill != Fill::Unknown
+        {
             return Ok(fill);
         }
         if let Some(eq) = builtins.eq {
@@ -1996,7 +2780,7 @@ impl Walk<'_, '_> {
             if Some(id) != builtins.update {
                 break;
             }
-            if self.same(depth, index, at, rec)? {
+            if self.decided_equal(locals, index, at, rec)? {
                 let mut scoped = locals.clone();
                 return match self.decide(&mut scoped, cell, rec)? {
                     Fill::Unknown => Ok(None),
@@ -2021,6 +2805,78 @@ impl Walk<'_, '_> {
             }
         }
         Ok(None)
+    }
+
+    /// Whether every cell of an array content made by writes is full, or
+    /// every one empty: each write not hidden by a later one at an index
+    /// decided equal gives its cell, and the content under the writes gives
+    /// the rest (`lang.md` 2.10). `None` when the content is no write.
+    fn updates_fill(
+        &mut self,
+        locals: &Locals,
+        content: &Value,
+        rec: u32,
+    ) -> Result<Option<Fill>, CoreError> {
+        let update = self.cx.signature().builtins().update;
+        let mut covered: Vec<Value> = Vec::new();
+        let mut fills = Vec::new();
+        let mut current = content.clone();
+        for _ in 0..MOVES {
+            let Some((id, args)) = call_of(&current) else {
+                break;
+            };
+            let [_, below, index, cell] = args.as_ref() else {
+                break;
+            };
+            if Some(id) != update {
+                break;
+            }
+            let mut hidden = false;
+            for done in &covered {
+                if self.decided_equal(locals, index, done, rec)? {
+                    hidden = true;
+                    break;
+                }
+            }
+            if !hidden {
+                let mut scoped = locals.clone();
+                fills.push(self.decide(&mut scoped, cell, rec)?);
+                covered.push(index.clone());
+            }
+            current = below.clone();
+        }
+        if covered.is_empty() {
+            return Ok(None);
+        }
+        let mut scoped = locals.clone();
+        fills.push(self.decide(&mut scoped, &current, rec)?);
+        let first = fills.first().copied().unwrap_or(Fill::Unknown);
+        Ok(Some(if fills.iter().all(|fill| *fill == first) {
+            first
+        } else {
+            Fill::Unknown
+        }))
+    }
+
+    /// Whether two indices are decided equal: they convert, or a hypothesis
+    /// in scope equates them (`lang.md` 2.10, 3.1).
+    fn decided_equal(
+        &mut self,
+        locals: &Locals,
+        one: &Value,
+        other: &Value,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
+        let depth = Lvl(locals.depth().0.saturating_add(1));
+        if self.same(depth, one, other, rec)? {
+            return Ok(true);
+        }
+        for form in self.stated_as(locals, one, rec)? {
+            if self.same(depth, &form, other, rec)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Whether a content is one a statement of many exits left full at every
@@ -2317,6 +3173,18 @@ impl Walk<'_, '_> {
             Some(nat) => self.call(Some(nat), vec![index.clone()]),
             None => Ok(index.clone()),
         }
+    }
+
+    /// What a full content holds: `v` of `.Init(v)`, or the items of the
+    /// full cells of an array.
+    fn full_of(&self, content: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
+        if let Some((id, args)) = call_of(content)
+            && Some(id) == self.cx.signature().builtins().contents
+            && let [_, items] = args.as_ref()
+        {
+            return Ok(Some(items.clone()));
+        }
+        self.init_value(content, rec)
     }
 
     /// `v` of a content `.Init(v)`.
@@ -2732,6 +3600,29 @@ struct Prescribed<'a> {
     group: Option<&'a Group>,
     key: &'a PlaceValue,
     ty: &'a Value,
+}
+
+/// The arguments of a call of a loop by its name: each value, the cell each
+/// names in the caller, the scope there and where the call stands.
+struct Given {
+    values: Vec<Value>,
+    places: Vec<Option<PlaceValue>>,
+    exit: Exit,
+    origin: Origin,
+}
+
+/// A key of a callee's scope read at a call: a key rooted at one of the
+/// callee's parameters, at level `outer` and up, is rooted at the cell the
+/// argument given for it names. `None` when that argument names no cell.
+fn at_call(outer: u32, key: &PlaceValue, places: &[Option<PlaceValue>]) -> Option<PlaceValue> {
+    match root_level(key) {
+        Some(level) if level.0 >= outer => {
+            let position = (level.0 - outer) as usize;
+            let root = places.get(position)?.clone()?;
+            Some(with_root(key, root))
+        }
+        _ => Some(key.clone()),
+    }
 }
 
 /// A key read at an exit.

@@ -1,0 +1,18 @@
+error[LUS4005]: a read of a cell that is not full
+  --> compiler/tests/check/fail/cells_a_pointer_stored_empty/main.lus:17:25
+   |
+17 |     b: Box = .Box(ptr = p);   //~ ERROR LUS4005
+   |                         ^
+   = cell: p
+note: a pointer stored in a cell or in a field points to a full cell, unless a field states its content: what reads it back reads it as full
+  --> compiler/tests/check/fail/cells_a_pointer_stored_empty/main.lus:17:25
+
+error[LUS4005]: a read of a cell that is not full
+  --> compiler/tests/check/fail/cells_a_pointer_stored_empty/main.lus:35:19
+   |
+35 |     mut q.deref = p;   //~ ERROR LUS4005
+   |                   ^
+   = cell: p
+note: a pointer stored in a cell or in a field points to a full cell, unless a field states its content: what reads it back reads it as full
+  --> compiler/tests/check/fail/cells_a_pointer_stored_empty/main.lus:35:19
+2 errors

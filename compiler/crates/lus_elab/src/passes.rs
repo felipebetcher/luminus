@@ -719,6 +719,7 @@ fn code_of(code: CheckCode) -> Code {
         CheckCode::CellCannotDie => codes::CELL_CANNOT_DIE,
         CheckCode::LendDoesNotMatch => codes::LEND_DOES_NOT_MATCH,
         CheckCode::ReaderWritten => codes::READER_WRITTEN_MOVED_OR_CONSUMED,
+        CheckCode::WriterLeftEmpty => codes::MUT_LEAVES_WHAT_IT_DID_NOT_PROMISE,
         CheckCode::CellUsedWhileLent => codes::CELL_USED_WHILE_LENT,
         CheckCode::LeavesItsFrame => codes::LEAVES_ITS_FRAME,
         CheckCode::NotStructural => codes::RECURSION_NOT_STRUCTURAL,
