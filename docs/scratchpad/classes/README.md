@@ -190,8 +190,8 @@ step 0 of the plan. The section it goes to is in brackets.
   record whose constructor is visible is cut into one access for each field
   in the program, at the same part, and mended from them. A `tracked` field
   comes out as itself when the part is 1. Below 1 it comes out only when it
-  is an `Access`, an `Alloc` or a `Stake`, at its part scaled by the part of
-  the cell; a content that holds any other token is not cut below 1
+  is an `Access`, an `Alloc`, a `Stake` or a `Device`, the four tokens that
+  have a part, at its part scaled by the part of the cell; a content that holds any other token is not cut below 1
   (LUS4019: "the content holds a `Prophecy`"). Mending is a use of the
   whole: the constructor applied to the fields as they are, with its erased
   fields found or decided. A field may be written while the others stand:
@@ -202,9 +202,11 @@ step 0 of the plan. The section it goes to is in brackets.
   to the other. A read or a write at an index leaves `update` in the
   content, as today. An access to an array is cut at an index into two
   ranges, and one cell of it is taken as a cell.
-- **D22. `Alloc(at, by)`** [4.2] is the right to free, a `tracked Type`.
-  `alloc` gives an address, its access `.Uninit` and its `Alloc`. `free`
-  takes the three back. `memory.leak` takes an `Alloc` and gives nothing.
+- **D22. `Alloc(at, by, part)`** [4.2] is the right to free, a `tracked
+  Type`. It has a part, as an access has, so a value that holds one is cut
+  below 1 (D20); `Alloc(at)` is part 1, and only part 1 frees. `alloc`
+  gives an address, its access `.Uninit` and its `Alloc`. `free` takes the
+  three back. `memory.leak` takes an `Alloc` and gives nothing.
   `alloca` is a local with an address whose length runs: its access dies at
   the `}` of its block, and LUS4014 stays.
 
@@ -240,8 +242,10 @@ step 0 of the plan. The section it goes to is in brackets.
 
 - **D27. A token is found by its type** [4.6]. A request is the type of a
   `tracked` binder with some arguments not known yet. The candidates are the
-  `tracked` values in scope, named or not, and the `tracked` fields of the
-  contents of accesses in scope where D20 lets them out. A candidate answers
+  `tracked` values in scope, named or not; the `tracked` fields of a local
+  that holds a record, at any depth, since a record is its fields; and the
+  `tracked` fields of the contents of accesses in scope where D20 lets them
+  out. A candidate answers
   when its known arguments are proved those of the request. Exactly one
   answers, or pieces that together cover what is asked; otherwise it is
   LUS4018 with where the token went, or LUS4020 with the candidates. The
@@ -366,19 +370,30 @@ Bytes need `u8`, so the integers of `rationale.md` 2.12 enter `lang.md`.
 
 ### Bytes, unions, casts
 
-- **D51. `Byte`** [2.10] is specification data: `.Uninit`, `.Byte(n: u8)`,
-  `.Piece(of: Ref(u8), k: u64)`, byte `k` of an address.
-- **D52. `to_bytes` and `from_bytes`** are erased. `to_bytes(value)` is
-  always there, with `.Uninit` for padding. `from_bytes(bytes, valid)` asks
-  `Valid(T, bytes)`, a goal form the checker decides by looking at `T`, as
-  it decides `NoSize` (LUS3005). An integer read from the bytes of an
-  address is its number and exposes nothing. No bytes are `Valid` at a `Ref`
-  but the eight pieces of one address in order.
-- **D53. An access to a cell is an access to its bytes** [2.10], and back
-  when `Valid` and the alignment hold. The checker goes from one to the
-  other where bytes or the value are asked.
-- **D54. `copy_bytes`** is `memcpy`: it copies `.Uninit` and `.Piece` as
-  they are. `freeze_bytes` is a load, a `freeze` and a store: a byte not
+- **D51. `Byte`** [2.10] is the type of one byte of memory, of class `0`,
+  with two constructors: `.Byte(n: u8)`, a number, and `.Piece(of: Ref(u8),
+  k: u64)`, byte `k` of an address. It is the one type of class `0` the
+  backend's table gives a size: 1. No `Byte` is ever in the program: no read
+  loads one, and bytes move by `copy_bytes`. A byte nothing defined is the
+  content `.Uninit` of its cell, as for every cell. (For the owner to
+  decide, below.)
+- **D52. `to_bytes` and `from_bytes`** are erased. `to_bytes(value)` is the
+  list of the `size(T)` contents of `Byte` a value is, always there, with
+  `.Uninit` for padding. `from_bytes(bytes, valid)` asks `Valid(T, bytes)`,
+  a goal form the checker decides by looking at `T`, as it decides `NoSize`
+  (LUS3005). An integer read from the bytes of an address is its number and
+  exposes nothing. No bytes are `Valid` at a `Ref` but the eight pieces of
+  one address in order.
+- **D53. An access to a cell is an access to its bytes** [2.10]: an access
+  at `bytes_of(at)`, a `Ref(Array(Byte, size(T)))` at the same address,
+  with the content `to_bytes` gives. It is an `Access` as any other, so it
+  is cut by range, split by part and found by the search with no rule of
+  its own. It is an access to a `T` again at `value_at(raw)` when `Valid`
+  and the alignment hold. The checker goes from one to the other where
+  bytes or the value are asked. A `Ref(Array(u8, n))` is numbers, not
+  bytes: it is read with a load, and it holds no piece of an address.
+- **D54. `copy_bytes`** is `memcpy` between two `Ref(Array(Byte, n))`: it
+  copies `.Uninit` and `.Piece` as they are. `freeze_bytes` is a load, a `freeze` and a store: a byte not
   defined becomes some value that stays. `Unaligned(T)` is `T` at alignment
   1.
 - **D55. A union is a cell of bytes**, read with `from_bytes` and written
@@ -537,7 +552,7 @@ Five forms are built into both checkers. Everything else is an `extern`.
 pub extern Ref:    function (T: Type) -> * Type;
 pub extern Part:   0 Type;
 pub extern Access: function (T: Type, at: Ref(T), content: Content(T), part: Part = 1) -> tracked Type;
-pub extern Alloc:  function (T: Type, at: Ref(T), by: Region = heap) -> tracked Type;
+pub extern Alloc:  function (T: Type, at: Ref(T), by: Region = heap, part: Part = 1) -> tracked Type;
 pub extern Frozen: function (T: Type, at: Ref(T), content: Content(T)) -> 0 Type;
 pub extern Heap:   tracked Type;
 
@@ -592,6 +607,8 @@ for its `* ghost` and the changes of D61 to D82; step 1 writes each.
   | Code | Error |
   |---|---|
   | LUS2037 | a parameter and a field of a type share a name |
+  | LUS2038 | `.ref` of what is no place |
+  | LUS2039 | a part written with a zero |
   | LUS3005 | `Valid` fails |
   | LUS3006 | the depth of a type is not below a level |
   | LUS4018 | there is no access here |
@@ -1176,7 +1193,21 @@ its lemmas start with step 1, and it gates each step that adds an `extern`.
 
 ## For the owner to decide
 
-Nothing is open.
+- **What a cell of bytes is** (D51 to D53). The proposal has `Byte` as
+  specification data and gives the bytes of a cell the address type
+  `Ref(Array(u8, n))`. But the content of a `u8` cell is a number or
+  `.Uninit`: it cannot be a piece of an address. Two ways out.
+  - **A cell type `Byte`**, which the entries above take until the owner
+    says: `Ref(Array(Byte, n))` is raw memory and `Ref(Array(u8, n))` is
+    numbers. `Access` is the one token, with every rule it has. The cost is
+    one type of class `0` with a size. It is what the byte type proposed
+    for LLVM is; when LLVM has it, `Byte` becomes a `* Type` that is loaded.
+  - **A token former apart**, `Bytes(at, bytes, part)`, with `Byte` plain
+    specification data. The cost is that cutting by range, splitting by
+    part, the five facts and the search are stated a second time for it.
+
+  Nothing waits for this before step 11. `lang.md` 2.10 is fixed with the
+  findings of step 0 once it is settled.
 
 Decided by the owner, and in the entries above: a local may take the name
 of a global, as `lang.md` 2.7 says; a cell of static memory is made by
