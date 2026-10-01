@@ -6,84 +6,43 @@ wrong, where, and who found it. It goes when it is fixed.
 
 ## `docs/lang.md`, taken by the next agent that writes it
 
-Everything found before the third pass is fixed. Found by it:
+Everything found before the fourth pass is fixed, with concurrency and
+bytes written. Found by it, and decided in "Where it stands" of the README:
 
-- **2.10 "Bytes", 3.3, 3.5, 4.6, 5, section 6, `rationale.md` 2.10**:
-  `Byte` is a plain `* Type` of one byte, in the program, with
-  `bytes.number`, `bytes.piece` and `bytes.value` (D51). The rules written
-  for it as a type of class `0` with a size go: that it fits `T: 1 Type`
-  only as the cells of an array, that a read of one is LUS2019, that its
-  content is forgotten by a rule of its own. Reason: every system that has
-  a raw byte makes it a value (Rust, C++, LLVM 23); the first design kept
-  it out of the program for fear of what a `load i8` does to a piece of an
-  address, and paid four exceptions for it. Bytes all `.Uninit`, the
-  alignment and `freeze_bytes` are as D53 and D54 say.
-- **2.10, 2.3**: what "mentions" is, and that the cut of a cell of a
-  some-type goes through to the fields of its value (D20). **0, 2.10**: the
-  frame mark has the built-in type `Frame(at)`. **2.10**: the mend at part
-  1 takes any content whose fields are what the cells hold, not only a
-  constructor that is written. Found by the writer of the forms.
-- **3.1**: which guarded facts `size(Array(T, n))` gets and in what order
-  (with `s` its unknown and `e` the term of `size(T)`: guard `s - 1` gives
-  `n - 1` and `e - 1`; guard `n - 1` gives `s - e`), that `s` is numbered
-  after the unknowns of `size(T)` and then of `n`, that the facts `p > 0`
-  and the bounds of `nat(x)` are one pass in the order of the unknowns,
-  and that `part_sum`, `part_half` and `part_of` compute on literals. The
-  kernel numbers a goal from this text. **5**: a read or a write of a
-  record is one load or store for each leaf; the cell of a local of a type
-  with no size is a slot of no byte, with an address.
-- **From the kernel's writer, on the forms** (0, 2.10, 3.7): what the end
-  of a cell gives (`Unit`); what a cut gives of a `tracked` field when the
-  content is `.Uninit` (nothing); the order of the tuple that is the cell
-  type of a field that mentions others (parameters left out in the order
-  they are declared, then fields in order, each `0`, then the field);
-  `Self` in 3.7 is the former at all the same parameters, value parameters
-  too, since one can choose a field's type; a part is whole when it is `1`
-  by conversion, or by a proof the elaborator casts along; a tuple type is
-  a record for a cut.
-- **Section 8, LUS2031**: its title says "class `1`" and it is raised for
-  `tracked` too. The title changes in the elaborator's lane, with its
-  constant.
-- **2.15**: a constant of class `1` is "a constructor with no token
-  inside", and `.Nil` of `Holds` is a token; say whether `const` over an
-  empty `Stack` is ever allowed.
-- **2.11, 4.7, section 6** describe eight integer types and `Int`; the
-  library has `u64` only until its file is written.
-- **`rationale.md`** has no entry for D63 and D76: no reason was given.
-
-Found by the writer of the search:
-
-- **4.6, an unknown and an open argument.** "A request that mentions an
-  unknown waits for the end of its statement" and "the arguments that the
-  request leaves open are found by unification with the candidate" name
-  the same thing twice: nothing tells the two apart. The search reads an
-  unknown of a binder that the same call leaves out as open, and any other
-  unknown as one the statement fixes.
-- **4.6 against section 8, a build outside its module.** "Building" says a
-  request is built where the constructor is visible, and is LUS4018 where
-  its type does not allow a build. The row of LUS4022 says a build outside
-  the module is LUS4022. The search follows the row.
-- **4.6, the fields of a record.** "The `tracked` fields of a local that
-  holds a record" states no condition, and "opening" asks a visible
-  constructor of a `tracked` value. A path reaches a field only where the
-  constructor is visible (2.10), so the search asks it of both; a tuple is
-  always open.
-- **2.7, 4.6, a call bound in front.** The end of its statement is not
-  said. The search takes the binding in front as a statement of its own:
-  its requests are asked for the last time right after it.
-- **4.6, a fact that the search reads.** Two facts of one type in scope
-  both answer. The search takes the first: a fact is copied and both say
-  the same. `lang.md` does not say so.
-- **4.6, which token is opened.** A token is opened when a field of its
-  one constructor has the type former that is asked, read off the
-  declaration; the arguments are compared after it is open.
+- **Rule 2 of 1.3**: a call of a definition that does not reduce has the
+  class of the sort its definition declares. **Prelude**: `Unit` is a `0
+  type`. **4.10, 4.8**: every instruction that names a `thread` takes the
+  `Mask` of that thread and gives it back. **3.7**: a `match` that does not
+  reduce splits when each branch does; `Self` is the former at all the same
+  parameters. **4.6**: `split_stake` and `join_stake`. **0**: which externs
+  of concurrency have no lemma yet (`Own`'s moves, `prophecy.new`, a `Mask`
+  from the `RootMask`, `.Sequential`).
+- **Section 8**: three codes, LUS3007, LUS4026 and LUS4027, with their
+  constants, in the commit of the lane that raises them.
+- **3.1, 5, and the forms**: the entries the writers of the arithmetic, the
+  backend and the kernel left after this pass started are in the README's
+  "Where it stands" and in the report of the kernel: the guarded facts of
+  `size`, one pass for `p > 0` and the bounds, `part_*` on literals, a read
+  of a record as one load for each leaf, what `End` gives, what a cut gives
+  of a `tracked` field of an `.Uninit` content, the order of the tuple of a
+  dependent field's cell.
+- **`rationale.md`** has no entry for `AtomicUpdate`, for "mentions" and for
+  the frame mark: no reason was given. It cites `compiler.md` in 8.
 
 ## `docs/scratchpad/classes/lib/`, taken by the next agent that writes it
 
 - **`vec.lus`, `lend`** ends in `(element = cell)`; the parser now reads
-  `(element)`.
-- **`memory.lus`, the comment of `Shell`** says "holds what it was cut
-  with"; it is "what the content of the shell has".
+  `(element)`. **`memory.lus`, the comment of `Shell`** says "holds what it
+  was cut with"; it is "what the content of the shell has".
+- **The listings of `mutex.lus` and `arc.lus` in `model/README.md`** are
+  refused by the rules of the language in many places: a `match` between
+  `open` and `close`; `fill` capturing tokens; `arc` making its invariant
+  at level 0, leaving its `Shell`, cutting below part 1 a content that
+  holds an `Own`, leaving an `Own` after the last `drop`, with no bound on
+  the count; tuple patterns with bare names on erased fields; names bound
+  twice; fields that do not exist; `()` as a value; operators in erased
+  arguments. The files are written from `lang.md` 4.8 and 4.10, with the
+  listings as the sketch.
 
 ## `compiler/`, taken by the next agent of the core lane
 

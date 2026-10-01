@@ -148,6 +148,19 @@ Measured on the tree of this file, in the old language.
     and its base rules proved again.
   - Not proved: the two cases where one state is not sound, as theorems;
     the listings of `mutex.lus` and `arc.lus` are read by no checker.
+  - `lang.md` 4.2, 4.8 and 4.10 are written from it. Writing them found
+    what the statements of the model lack as statements of the language,
+    decided so: `Unit` is a `0 type`, so it is the branch of a content that
+    holds nothing; a call of a definition that does not reduce has the
+    class of the sort the definition declares; every instruction that
+    names a `thread` takes the `Mask` of that thread and gives it back,
+    since nothing else ties the binder to the thread that runs, and a
+    `Pending` sent to another thread would be fenced there; `create` takes
+    a kept part for what `fill` uses, as `trade.make` does; `Objective` and
+    `Bool` are of the prelude; `compare_exchange` gives the value found and
+    `Dec(Eq(found, expected))`; `fetch_add` owes that the sum fits. The
+    model proves the statements before these changes: it has to state a
+    thread by one name and prove them again.
 
 ## Decided, not written yet
 
@@ -879,6 +892,9 @@ for its `* ghost` and the changes of D61 to D82; step 1 writes each.
   | LUS4024 | more than one instruction while an atomic invariant is open |
   | LUS4025 | a mask or an open invariant is stored |
   | LUS6009 | a declared type in the program that the backend does not know |
+  | LUS3007 | `Objective` fails |
+  | LUS4026 | an order that the instruction does not admit |
+  | LUS4027 | a local invariant used with the mask of another thread |
 
 - Changed text: LUS2018 (`tracked`), LUS2019 (`tracked Type`), LUS2035,
   LUS4005, LUS4006, LUS4008 (two addresses), LUS6005, LUS9006 (the search).
