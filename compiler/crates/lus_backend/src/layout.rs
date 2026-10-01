@@ -6,7 +6,9 @@
 //! rule ([`struct_layout`]), so a scalar of another size is one new row in
 //! that table and nothing else.
 
-use crate::rir::{CtorDef, Lay, LayoutId, Program, Ty, VariantId};
+use crate::rir::{
+    CtorDef, DataDef, DataId, Datum, FuncId, Lay, LayoutId, Program, StringId, Ty, VariantId,
+};
 
 /// The machine the layout is for. A target names nothing today but its C ABI.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -281,6 +283,151 @@ impl Layouts {
     /// A variant in memory, or `None` when no variant has that id.
     pub fn of_variant(&self, id: VariantId) -> Option<&VariantLayout> {
         self.variants.get(id.index() as usize)
+    }
+}
+
+/// One scalar of a constant as it sits in read-only static data.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Scalar {
+    /// A machine word: a number, or the tag of a variant.
+    Word(u64),
+    /// The null address.
+    Null,
+    /// The address of a string constant.
+    String(StringId),
+    /// The address of another constant.
+    Data(DataId),
+    /// The address of a function.
+    Code(FuncId),
+}
+
+impl Scalar {
+    /// The runtime type the scalar is held at.
+    pub fn ty(self) -> Ty {
+        match self {
+            Scalar::Word(_) => Ty::I64,
+            Scalar::Null | Scalar::String(_) | Scalar::Data(_) => Ty::Ptr,
+            Scalar::Code(_) => Ty::Code,
+        }
+    }
+}
+
+impl Layouts {
+    /// Where each of the first leaves of a place sits, in bytes from its
+    /// start, with the type of the leaf, in the order of the leaves and no
+    /// more than `most` of them. `None` when the place names a struct the
+    /// program does not have or one that holds itself.
+    pub fn leaf_offsets(
+        &self,
+        program: &Program,
+        lay: &Lay,
+        most: usize,
+    ) -> Option<Vec<(u64, Ty)>> {
+        /// What the walk still has to read, and where it starts.
+        enum Work<'a> {
+            One(&'a Lay, u64),
+            Many(&'a Lay, u64, u64),
+        }
+        let counts = program.leaf_counts();
+        program.leaf_count(&counts, lay)?;
+        let mut out = Vec::new();
+        let mut work = vec![Work::One(lay, 0)];
+        while let Some(top) = work.pop() {
+            if out.len() >= most {
+                break;
+            }
+            match top {
+                Work::One(Lay::Leaf(ty), at) => out.push((at, *ty)),
+                Work::One(Lay::Struct(id), at) => {
+                    let def = program.layout(*id)?;
+                    let offsets = &self.of_struct(*id)?.offsets;
+                    for (field, offset) in def.fields.iter().zip(offsets).rev() {
+                        work.push(Work::One(field, at.checked_add(*offset)?));
+                    }
+                }
+                Work::One(Lay::Array { of, count }, at) => work.push(Work::Many(of, *count, at)),
+                // An element with no leaf is not walked, however many there
+                // are.
+                Work::Many(of, left, at) => {
+                    if left > 0 && program.leaf_count(&counts, of)? > 0 {
+                        let size = self.of_lay(of)?.size;
+                        work.push(Work::Many(of, left - 1, at.checked_add(size)?));
+                        work.push(Work::One(of, at));
+                    }
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// The scalars a constant puts in memory, each with its offset in bytes
+    /// from the start of the constant, in the order of the offsets. A
+    /// variant is its tag word and then the leaves of its constructor, and a
+    /// niche the one address or null (`lang.md` 5); the bytes between two
+    /// scalars are zero. `None` when the constant is not one the verifier
+    /// accepts.
+    pub fn data_scalars(&self, program: &Program, def: &DataDef) -> Option<Vec<(u64, Scalar)>> {
+        let places = self.leaf_offsets(program, &def.lay, def.leaves.len())?;
+        if places.len() != def.leaves.len() {
+            return None;
+        }
+        let mut out = Vec::with_capacity(places.len());
+        // The values of a leaf still to be placed, the last one first.
+        let mut todo: Vec<(u64, &Datum)> = Vec::new();
+        for ((at, _), datum) in places.iter().zip(&def.leaves) {
+            todo.push((*at, datum));
+            while let Some((at, datum)) = todo.pop() {
+                let (variant, ctor, fields) = match datum {
+                    Datum::I64(word) => {
+                        out.push((at, Scalar::Word(*word)));
+                        continue;
+                    }
+                    Datum::Null => {
+                        out.push((at, Scalar::Null));
+                        continue;
+                    }
+                    Datum::String(id) => {
+                        out.push((at, Scalar::String(*id)));
+                        continue;
+                    }
+                    Datum::Data(id) => {
+                        out.push((at, Scalar::Data(*id)));
+                        continue;
+                    }
+                    Datum::Code(id) => {
+                        out.push((at, Scalar::Code(*id)));
+                        continue;
+                    }
+                    Datum::Make {
+                        variant,
+                        ctor,
+                        fields,
+                    } => (*variant, *ctor, fields),
+                };
+                let layout = self.of_variant(variant)?;
+                if let Some(niche) = layout.niche {
+                    // The address, or null for the constructor with none.
+                    match fields.first() {
+                        Some(address) if ctor == niche => todo.push((at, address)),
+                        _ => out.push((at, Scalar::Null)),
+                    }
+                    continue;
+                }
+                out.push((
+                    at.checked_add(layout.tag_offset)?,
+                    Scalar::Word(u64::from(ctor)),
+                ));
+                let offsets = &layout.ctor(ctor)?.offsets;
+                if offsets.len() != fields.len() {
+                    return None;
+                }
+                let payload = at.checked_add(layout.payload_offset)?;
+                for (field, offset) in fields.iter().zip(offsets).rev() {
+                    todo.push((payload.checked_add(*offset)?, field));
+                }
+            }
+        }
+        Some(out)
     }
 }
 

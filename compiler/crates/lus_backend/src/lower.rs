@@ -13,7 +13,7 @@ use lus_core::level::LevelGraph;
 
 use crate::layout::{Layouts, Target};
 use crate::rir::verify::verify;
-use crate::rir::{CType, Program};
+use crate::rir::{CType, DataId, Program};
 
 pub mod body;
 pub mod erase;
@@ -26,8 +26,8 @@ pub mod types;
 
 /// Lowers the program that `main` stands at the root of, for `target`.
 ///
-/// It checks that `main` is `function (host: Ref Host)`, with no value,
-/// lowers every closed instance that a runtime position reaches from it once, and
+/// It checks that `main` has the type the library in use gives it
+/// (`lang.md` 4.2), lowers every closed instance that a runtime position reaches from it once, and
 /// gives every error it finds rather than stop at the first: one for each
 /// instance that cannot be lowered. `names` gives the text of a name and
 /// `global_name` the qualified name of a global, `module.name`; conversion
@@ -42,9 +42,8 @@ pub fn lower(
     main: GlobalId,
     target: Target,
 ) -> Result<Program, Vec<LowerError>> {
-    let (program, sized) =
-        body::lower_program(cx, levels, info, names, global_name, Some(main), &[])?;
-    settled(program, &sized, target)
+    let lowered = body::lower_program(cx, levels, info, names, global_name, Some(main), &[], &[])?;
+    settled(lowered.program, &lowered.sized, target)
 }
 
 /// Lowers what `roots` reach, for `target`, as `lower` does from `main`, into
@@ -63,8 +62,50 @@ pub fn lower_roots(
     roots: &[GlobalId],
     target: Target,
 ) -> Result<Program, Vec<LowerError>> {
-    let (program, sized) = body::lower_program(cx, levels, info, names, global_name, None, roots)?;
-    settled(program, &sized, target)
+    let lowered = body::lower_program(cx, levels, info, names, global_name, None, roots, &[])?;
+    settled(lowered.program, &lowered.sized, target)
+}
+
+/// What a program is lowered from: where it starts, what else its caller
+/// names, and the constants whose address is taken.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Entries<'a> {
+    /// `main`, checked for its type and made the entry of the program, when
+    /// there is one.
+    pub main: Option<GlobalId>,
+    /// Definitions lowered as [`lower_roots`] lowers them.
+    pub roots: &'a [GlobalId],
+    /// Top-level definitions that are values in the program, each put in
+    /// read-only static data, where `.ref` of it points (`lang.md` 2.15).
+    pub constants: &'a [GlobalId],
+}
+
+/// Lowers what `entries` names, for `target`, as [`lower`] and
+/// [`lower_roots`] do, and puts the value of each constant it names in
+/// read-only static data: every value form is emitted there, once
+/// (`lang.md` 2.15 and 5). Beside the program comes the constant of each
+/// definition, in the order of `entries.constants`.
+pub fn lower_entries(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    info: &CheckInfo,
+    names: &dyn Fn(Name) -> String,
+    global_name: &dyn Fn(GlobalId) -> String,
+    entries: Entries<'_>,
+    target: Target,
+) -> Result<(Program, Vec<DataId>), Vec<LowerError>> {
+    let lowered = body::lower_program(
+        cx,
+        levels,
+        info,
+        names,
+        global_name,
+        entries.main,
+        entries.roots,
+        entries.constants,
+    )?;
+    let program = settled(lowered.program, &lowered.sized, target)?;
+    Ok((program, lowered.data))
 }
 
 /// The facts of a whole program settled, then the program held against the
@@ -150,7 +191,8 @@ pub enum LowerError {
         /// The C types the call gives it.
         second: (Vec<CType>, Option<CType>),
     },
-    /// LUS6005: `main` is not `function (host: Ref Host)`, with no value.
+    /// LUS6005: `main` has another type than the library in use gives it
+    /// (`lang.md` 4.2).
     WrongMain {
         /// Where `main` is defined.
         origin: Origin,
@@ -158,6 +200,8 @@ pub enum LowerError {
         found: TermId,
         /// The type it has, in the surface syntax.
         found_text: String,
+        /// The type it should have, in the surface syntax.
+        expected: &'static str,
     },
     /// LUS6008: an instance erases a binder that the generic body reads or
     /// matches on, since the type argument it depends on is of class `0`
@@ -173,8 +217,9 @@ pub enum LowerError {
         /// The type parameter that argument is given to.
         binder: String,
     },
-    /// LUS9004: `ref const e` of content that is not a string literal. Only
-    /// a string literal has an emitter of static data (`lang.md` 5).
+    /// LUS9004: a reader of static data, `ref const e`, of content that is
+    /// not a string literal. Where the library lends, a string literal is
+    /// the one address of static data the core gives.
     NoConstantData {
         /// The `ref const e`.
         origin: Origin,
@@ -345,6 +390,7 @@ mod tests {
             origin: Origin(1),
             found: term,
             found_text: String::new(),
+            expected: instance::MAIN_TYPE,
         };
         let internal = LowerError::Internal {
             origin: Origin::CHECKER,

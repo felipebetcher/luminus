@@ -11,11 +11,11 @@ use std::path::PathBuf;
 
 use lus_backend::rir::build::Builder;
 use lus_backend::rir::parse::parse_program;
-use lus_backend::rir::verify::{CPlace, Count, Escape, RirError, RirErrorKind, Want, verify};
+use lus_backend::rir::verify::{CPlace, Count, RirError, RirErrorKind, Want, verify};
 use lus_backend::rir::{
-    Block, BlockId, CArg, CType, CtorDef, End, FuncId, Function, FunctionFacts, Inst, Lay,
-    LayoutId, Op, ParamFacts, Program, StringId, Symbol, SymbolId, Ty, ValueId, VariantDef,
-    VariantId,
+    Block, BlockId, CArg, CType, CtorDef, DataDef, DataId, Datum, End, FuncId, Function,
+    FunctionFacts, Inst, Lay, LayoutId, Op, ParamFacts, Program, StringId, Symbol, SymbolId, Ty,
+    ValueId, VariantDef, VariantId,
 };
 
 // ---- helpers --------------------------------------------------------------
@@ -2372,8 +2372,10 @@ b0(v0: ptr):
 }
 
 #[test]
-fn an_array_on_the_stack_is_not_returned() {
-    let kind = stack_error(
+fn the_address_of_an_array_on_the_stack_is_returned() {
+    // An address may outlive its cell: the access to the array died with
+    // its block, so nothing loads or stores through it (`lang.md` 4.2).
+    clean(&stack_program(
         "function f(v0: i64) -> (ptr) {
 b0(v0: i64):
     v1 = alloca i64, v0
@@ -2382,19 +2384,12 @@ b0(v0: i64):
     return v3
 }
 ",
-    );
-    assert_eq!(
-        kind,
-        RirErrorKind::StackEscapes {
-            value: ValueId::new(3),
-            by: Escape::Return
-        }
-    );
+    ));
 }
 
 #[test]
-fn an_array_on_the_stack_is_not_handed_to_a_tail_call_even_in_a_variant() {
-    let kind = stack_error(
+fn the_address_of_an_array_on_the_stack_is_handed_to_a_tail_call_in_a_variant_too() {
+    clean(&stack_program(
         "function f(v0: i64) -> () cycle 0 {
 b0(v0: i64):
     v1 = alloca i64, v0
@@ -2407,19 +2402,12 @@ b0(v0: Link):
     return
 }
 ",
-    );
-    assert_eq!(
-        kind,
-        RirErrorKind::StackEscapes {
-            value: ValueId::new(2),
-            by: Escape::TailCall
-        }
-    );
+    ));
 }
 
 #[test]
-fn an_array_on_the_stack_is_not_written_to_memory_but_may_be_written_to() {
-    let found = errors(&stack_program(
+fn the_address_of_an_array_on_the_stack_is_written_to_memory_and_written_to() {
+    clean(&stack_program(
         "function f(v0: i64, v1: ptr) -> () {
 b0(v0: i64, v1: ptr):
     v2 = alloca ptr, v0
@@ -2429,26 +2417,13 @@ b0(v0: i64, v1: ptr):
 }
 ",
     ));
-    assert_eq!(
-        found,
-        vec![at(
-            Some(0),
-            Some(0),
-            Some(2),
-            RirErrorKind::StackEscapes {
-                value: ValueId::new(2),
-                by: Escape::Store
-            }
-        )],
-        "{}",
-        shown(&found)
-    );
 }
 
 #[test]
-fn an_array_on_the_stack_does_not_go_back_to_the_head_of_its_loop() {
-    // The jump back restores the stack, so what it carries points at nothing.
-    let kind = stack_error(
+fn the_address_of_an_array_on_the_stack_goes_back_to_the_head_of_its_loop() {
+    // The jump back restores the stack, so what it carries points at
+    // nothing, and it is a word all the same.
+    clean(&stack_program(
         "function f(v0: i64, v1: ptr) -> () {
 b0(v0: i64, v1: ptr):
     jump b1(v1)
@@ -2462,19 +2437,12 @@ b3():
     return
 }
 ",
-    );
-    assert_eq!(
-        kind,
-        RirErrorKind::StackEscapes {
-            value: ValueId::new(3),
-            by: Escape::Jump(BlockId::new(1))
-        }
-    );
+    ));
 }
 
 #[test]
-fn an_array_on_the_stack_does_not_reach_a_join_it_does_not_dominate() {
-    let kind = stack_error(
+fn the_address_of_an_array_on_the_stack_reaches_a_join_its_block_does_not_dominate() {
+    clean(&stack_program(
         "function f(v0: i64, v1: ptr) -> () {
 b0(v0: i64, v1: ptr):
     v2 = less v0, v0 : Dec
@@ -2494,21 +2462,14 @@ b5():
     return
 }
 ",
-    );
-    assert_eq!(
-        kind,
-        RirErrorKind::StackEscapes {
-            value: ValueId::new(4),
-            by: Escape::Jump(BlockId::new(3))
-        }
-    );
+    ));
 }
 
 #[test]
-fn the_field_of_an_arm_on_a_variant_that_holds_the_array_stays_inside() {
+fn the_field_of_an_arm_on_a_variant_that_holds_the_array_goes_past_its_blocks() {
     // `b5` is reached from the head of the loop too, so the arm that goes
     // there carries the address past the restore.
-    let kind = stack_error(
+    clean(&stack_program(
         "function f(v0: i64) -> () {
 b0(v0: i64):
     jump b1()
@@ -2528,14 +2489,7 @@ b5(v5: ptr):
     return
 }
 ",
-    );
-    assert_eq!(
-        kind,
-        RirErrorKind::StackEscapes {
-            value: ValueId::new(3),
-            by: Escape::Jump(BlockId::new(5))
-        }
-    );
+    ));
 }
 
 #[test]
@@ -2594,10 +2548,10 @@ b0(v0: ptr):
 ";
 
 #[test]
-fn the_address_of_an_array_on_the_stack_that_a_call_gives_back_is_not_returned() {
+fn the_address_of_an_array_on_the_stack_that_a_call_gives_back_is_returned() {
     // The callee may give back what it was given: through `id`, the address
-    // of an array is still one.
-    let kind = stack_error(&format!(
+    // of an array is still a word.
+    clean(&stack_program(&format!(
         "{IDENTITY}function f() -> (ptr) {{
 b0():
     v0 = const 4
@@ -2606,15 +2560,8 @@ b0():
     return v2
 }}
 "
-    ));
-    assert_eq!(
-        kind,
-        RirErrorKind::StackEscapes {
-            value: ValueId::new(2),
-            by: Escape::Return
-        }
-    );
-    // The address of a slot is a word, through a call too.
+    )));
+    // And so is the address of a slot.
     clean(&stack_program(&format!(
         "{IDENTITY}function f() -> (ptr) {{
 b0():
@@ -2627,8 +2574,8 @@ b0():
 }
 
 #[test]
-fn an_address_of_the_stack_through_a_code_address_or_c_is_followed_too() {
-    let found = errors(&stack_program(
+fn an_address_of_the_stack_through_a_code_address_or_c_is_returned_too() {
+    clean(&stack_program(
         "symbol keep(ptr) -> ptr
 function f(v0: code, v4: i64) -> (ptr, Link) {
 b0(v0: code, v4: i64):
@@ -2639,22 +2586,6 @@ b0(v0: code, v4: i64):
 }
 ",
     ));
-    let kinds: Vec<RirErrorKind> = found.iter().map(|error| error.kind).collect();
-    assert_eq!(
-        kinds,
-        vec![
-            RirErrorKind::StackEscapes {
-                value: ValueId::new(3),
-                by: Escape::Return
-            },
-            RirErrorKind::StackEscapes {
-                value: ValueId::new(2),
-                by: Escape::Return
-            },
-        ],
-        "{}",
-        shown(&found)
-    );
 }
 
 #[test]
@@ -2679,8 +2610,7 @@ b0(v0: ptr):
 #[test]
 fn an_address_read_back_from_an_array_on_the_stack_is_a_word() {
     // The address of a slot may be stored into an array on the stack; read
-    // back, it is the slot's, which goes anywhere. The address of the array
-    // is never stored, so it is never read back.
+    // back, it is the slot's, which goes anywhere.
     clean(&stack_program(
         "function h(v0: i64) -> (ptr) {
 b0(v0: i64):
@@ -2749,8 +2679,8 @@ b0(v0: ptr):
 }
 
 #[test]
-fn an_array_on_the_stack_given_back_by_a_call_does_not_go_back_to_its_loop() {
-    let kind = stack_error(&format!(
+fn an_array_on_the_stack_given_back_by_a_call_goes_back_to_its_loop() {
+    clean(&stack_program(&format!(
         "{IDENTITY}function start() -> () {{
 b0():
     v0 = const 4
@@ -2769,14 +2699,7 @@ b3():
     return
 }}
 "
-    ));
-    assert_eq!(
-        kind,
-        RirErrorKind::StackEscapes {
-            value: ValueId::new(4),
-            by: Escape::Jump(BlockId::new(1))
-        }
-    );
+    )));
 }
 
 /// A variant with an address in one constructor and a number in the other.
@@ -2803,8 +2726,8 @@ b3(v7: i64):
 }
 
 #[test]
-fn the_arm_of_a_field_that_is_an_address_takes_it() {
-    let kind = stack_error(&format!(
+fn the_arm_of_a_field_that_is_an_address_takes_it_anywhere() {
+    clean(&stack_program(&format!(
         "{EITHER}function f(v0: i64) -> (ptr) {{
 b0(v0: i64):
     v1 = alloca i64, v0
@@ -2817,17 +2740,10 @@ b2(v4: i64):
     return v5
 }}
 "
-    ));
-    assert_eq!(
-        kind,
-        RirErrorKind::StackEscapes {
-            value: ValueId::new(3),
-            by: Escape::Return
-        }
-    );
-    // The arms of a `switch` that leaves the blocks of the `alloca`: only the
-    // one whose field is an address carries it past the restore.
-    let kind = stack_error(&format!(
+    )));
+    // The arms of a `switch` that leaves the blocks of the `alloca`: the one
+    // whose field is an address carries it past the restore.
+    clean(&stack_program(&format!(
         "{EITHER}function f(v0: i64) -> (i64) {{
 b0(v0: i64):
     jump b1()
@@ -2853,14 +2769,7 @@ b7():
     jump b6(v7)
 }}
 "
-    ));
-    assert_eq!(
-        kind,
-        RirErrorKind::StackEscapes {
-            value: ValueId::new(3),
-            by: Escape::Jump(BlockId::new(5))
-        }
-    );
+    )));
 }
 
 #[test]
@@ -2944,24 +2853,7 @@ fn a_struct_of_too_many_leaves_does_not_cross_to_c() {
 }
 
 #[test]
-fn every_error_of_the_stack_reads_as_a_sentence() {
-    let escapes = [
-        Escape::Return,
-        Escape::TailCall,
-        Escape::Store,
-        Escape::Jump(BlockId::new(2)),
-    ];
-    for by in escapes {
-        let text = RirErrorKind::StackEscapes {
-            value: ValueId::new(7),
-            by,
-        }
-        .to_string();
-        assert!(
-            text.starts_with("v7 holds an address of the stack"),
-            "{text}"
-        );
-    }
+fn the_error_of_a_struct_too_large_to_cross_reads_as_a_sentence() {
     let text = RirErrorKind::TooManyLeaves(LayoutId::new(0)).to_string();
     assert!(text.contains("4096"), "{text}");
 }
@@ -2988,4 +2880,210 @@ b0(v0: ptr):
 }
 ",
     ));
+}
+
+// ---- constants in static data ------------------------------------------------
+
+/// The head of every program of constants below.
+const DATA_HEAD: &str = "variant niche Link { next(ptr); end; }
+variant Shape { circle(i64); rect(i64, i64); }
+layout Point = struct { i64, i64 }
+layout Empty = struct { }
+string s0 = \"text\"
+";
+
+/// A program of constants: the head, then the constants and the functions.
+fn data_program(body: &str) -> String {
+    format!("{DATA_HEAD}{body}")
+}
+
+/// The kind of the one error of a program of constants.
+fn data_error(body: &str) -> RirErrorKind {
+    one(&data_program(body)).kind
+}
+
+#[test]
+fn a_constant_holds_one_value_for_each_leaf_of_its_layout() {
+    clean(&data_program(
+        "layout Row = struct { Point, [ptr; 2], Link, Shape, code, [Empty; 9] }
+data d0: Point = { 3, 4 }
+data d1: [Point; 2] = { 1, 2, 3, 4 }
+data d2: Row = { 1, 2, data d0, string s0, Link.next(data d3), Shape.rect(5, 6), code f }
+data d3: Link = { Link.end() }
+data d4: [Empty; 100000] = { }
+data d5: ptr = { null }
+function f() -> (ptr) {
+b0():
+    v0 = data d2
+    return v0
+}
+",
+    ));
+}
+
+#[test]
+fn a_constant_with_too_few_or_too_many_values_is_refused() {
+    for (text, got) in [("{ 3 }", 1), ("{ 3, 4, 5 }", 3)] {
+        assert_eq!(
+            data_error(&format!("data d0: Point = {text}\n")),
+            RirErrorKind::DataLeaves {
+                data: DataId::new(0),
+                want: 2,
+                got
+            }
+        );
+    }
+    // An array of a struct with no leaf holds no value, however long it is.
+    assert_eq!(
+        data_error("data d0: [Empty; 4] = { 0 }\n"),
+        RirErrorKind::DataLeaves {
+            data: DataId::new(0),
+            want: 0,
+            got: 1
+        }
+    );
+}
+
+#[test]
+fn a_value_of_a_constant_has_the_type_of_its_leaf() {
+    let leaf = |leaf, want| RirErrorKind::DataLeaf {
+        data: DataId::new(0),
+        leaf,
+        want,
+    };
+    let cases = [
+        ("data d0: Point = { 3, null }\n", leaf(1, Ty::I64)),
+        ("data d0: Point = { string s0, 4 }\n", leaf(0, Ty::I64)),
+        ("data d0: ptr = { 7 }\n", leaf(0, Ty::Ptr)),
+        (
+            "data d0: ptr = { data d0 }\ndata d1: i64 = { data d0 }\n",
+            RirErrorKind::DataLeaf {
+                data: DataId::new(1),
+                leaf: 0,
+                want: Ty::I64,
+            },
+        ),
+        ("data d0: code = { null }\n", leaf(0, Ty::Code)),
+        (
+            "data d0: Shape = { Link.end() }\n",
+            leaf(0, Ty::Variant(VariantId::new(1))),
+        ),
+        // The field of a constructor is a leaf too.
+        (
+            "data d0: Shape = { Shape.circle(null) }\n",
+            leaf(0, Ty::I64),
+        ),
+        ("data d0: i64 = { Shape.circle(1) }\n", leaf(0, Ty::I64)),
+    ];
+    for (text, kind) in cases {
+        assert_eq!(data_error(text), kind, "{text}");
+    }
+    // A constant may hold its own address, and that of one declared later.
+    clean(&data_program(
+        "data d0: [ptr; 2] = { data d0, data d1 }\ndata d1: i64 = { 0 }\n",
+    ));
+}
+
+#[test]
+fn a_constructor_in_a_constant_takes_its_fields_and_a_niche_no_null() {
+    assert_eq!(
+        data_error("data d0: Shape = { Shape.rect(1) }\n"),
+        RirErrorKind::WrongCount {
+            of: Count::CtorFields,
+            want: 2,
+            got: 1
+        }
+    );
+    assert_eq!(
+        data_error("data d0: Link = { Link.next(null) }\n"),
+        RirErrorKind::NullInNiche(VariantId::new(0))
+    );
+}
+
+#[test]
+fn a_constant_holds_no_address_of_a_function_of_a_cycle() {
+    let kind = data_error(
+        "data d0: code = { code f }
+function f() -> () cycle 0 {
+b0():
+    return
+}
+",
+    );
+    assert_eq!(kind, RirErrorKind::CodeInACycle(FuncId::new(0)));
+}
+
+#[test]
+fn a_constant_that_no_definition_has_is_reported() {
+    let built = with_insts(
+        vec![Ty::Ptr],
+        vec![Inst {
+            results: vec![ValueId::new(0)],
+            op: Op::ConstData(DataId::new(3)),
+        }],
+        End::Return(vec![ValueId::new(0)]),
+    );
+    assert_eq!(
+        one_of(&built).kind,
+        RirErrorKind::UnknownData(DataId::new(3))
+    );
+    let mut built = Program::new();
+    built.data.push(DataDef {
+        lay: Lay::Leaf(Ty::Ptr),
+        leaves: vec![Datum::Data(DataId::new(1))],
+    });
+    assert_eq!(
+        one_of(&built).kind,
+        RirErrorKind::UnknownData(DataId::new(1))
+    );
+    let mut built = Program::new();
+    built.data.push(DataDef {
+        lay: Lay::Leaf(Ty::Ptr),
+        leaves: vec![Datum::String(StringId::new(0))],
+    });
+    assert_eq!(
+        one_of(&built).kind,
+        RirErrorKind::UnknownString(StringId::new(0))
+    );
+    let mut built = Program::new();
+    built.data.push(DataDef {
+        lay: Lay::Struct(LayoutId::new(2)),
+        leaves: Vec::new(),
+    });
+    assert_eq!(
+        one_of(&built).kind,
+        RirErrorKind::UnknownLayout(LayoutId::new(2))
+    );
+}
+
+#[test]
+fn the_errors_of_a_constant_read_as_sentences() {
+    let named = program(&data_program("data d0: Point = { 3, 4 }\n"));
+    let count = RirErrorKind::DataLeaves {
+        data: DataId::new(0),
+        want: 2,
+        got: 3,
+    };
+    assert_eq!(
+        count.to_string(),
+        "the constant d0 holds 3 values and its layout has 2 leaves"
+    );
+    let leaf = at(
+        None,
+        None,
+        None,
+        RirErrorKind::DataLeaf {
+            data: DataId::new(0),
+            leaf: 1,
+            want: Ty::Variant(VariantId::new(1)),
+        },
+    );
+    assert_eq!(
+        leaf.describe(&named),
+        "value 1 of the constant d0 stands where the variant Shape is held, and is none"
+    );
+    assert_eq!(
+        RirErrorKind::UnknownData(DataId::new(4)).to_string(),
+        "the program has no constant d4"
+    );
 }

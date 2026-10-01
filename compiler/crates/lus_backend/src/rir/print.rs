@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use super::{
-    Block, CArg, CType, End, Function, Inst, Lay, LayoutId, Op, Program, Ty, ValueId, VariantId,
+    Block, CArg, CType, Datum, End, Function, Inst, Lay, LayoutId, Op, Program, Ty, ValueId,
+    VariantId,
 };
 
 /// The program in the text form. The same program always gives the same text.
@@ -62,6 +63,19 @@ pub fn print_program(program: &Program) -> String {
     for (index, bytes) in program.strings.iter().enumerate() {
         let _ = writeln!(out, "string s{index} = \"{}\"", escape(bytes));
     }
+    for (index, def) in program.data.iter().enumerate() {
+        let leaves: Vec<String> = def
+            .leaves
+            .iter()
+            .map(|datum| datum_text(program, datum))
+            .collect();
+        let _ = writeln!(
+            out,
+            "data d{index}: {} = {}",
+            lay_text(program, &def.lay),
+            braces(&leaves)
+        );
+    }
     for function in &program.functions {
         if !out.is_empty() {
             out.push('\n');
@@ -77,6 +91,70 @@ pub fn print_program(program: &Program) -> String {
             .map(|function| function.name.clone())
             .unwrap_or_else(|| format!("?{}", main.index()));
         let _ = writeln!(out, "main = {name}");
+    }
+    out
+}
+
+/// The value of one leaf of a constant. The walk keeps its own stack: a
+/// value holds the pieces of text still to be written, so a variant that
+/// nests deep never goes deep on the machine stack.
+fn datum_text(program: &Program, datum: &Datum) -> String {
+    /// What is still to be written: a value, or text between two values.
+    enum Piece<'a> {
+        Datum(&'a Datum),
+        Text(&'static str),
+    }
+    let mut out = String::new();
+    let mut todo = vec![Piece::Datum(datum)];
+    while let Some(piece) = todo.pop() {
+        let datum = match piece {
+            Piece::Text(text) => {
+                out.push_str(text);
+                continue;
+            }
+            Piece::Datum(datum) => datum,
+        };
+        match datum {
+            Datum::I64(value) => {
+                let _ = write!(out, "{value}");
+            }
+            Datum::Null => out.push_str("null"),
+            Datum::String(id) => {
+                let _ = write!(out, "string s{}", id.index());
+            }
+            Datum::Data(id) => {
+                let _ = write!(out, "data d{}", id.index());
+            }
+            Datum::Code(id) => {
+                let name = program
+                    .function(*id)
+                    .map(|function| function.name.clone())
+                    .unwrap_or_else(|| format!("?{}", id.index()));
+                let _ = write!(out, "code {name}");
+            }
+            Datum::Make {
+                variant,
+                ctor,
+                fields,
+            } => {
+                let def = program.variant(*variant);
+                let variant_name = def
+                    .map(|def| def.name.clone())
+                    .unwrap_or_else(|| format!("?{}", variant.index()));
+                let ctor_name = def
+                    .and_then(|def| def.ctor(*ctor))
+                    .map(|ctor| ctor.name.clone())
+                    .unwrap_or_else(|| format!("?{ctor}"));
+                let _ = write!(out, "{variant_name}.{ctor_name}(");
+                todo.push(Piece::Text(")"));
+                for (number, field) in fields.iter().enumerate().rev() {
+                    todo.push(Piece::Datum(field));
+                    if number > 0 {
+                        todo.push(Piece::Text(", "));
+                    }
+                }
+            }
+        }
     }
     out
 }
@@ -170,6 +248,9 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
         Op::ConstNull => out.push_str("null"),
         Op::ConstString(id) => {
             let _ = write!(out, "string s{}", id.index());
+        }
+        Op::ConstData(id) => {
+            let _ = write!(out, "data d{}", id.index());
         }
         Op::ConstCode(id) => {
             let name = program

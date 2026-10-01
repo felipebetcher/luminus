@@ -35,10 +35,11 @@
 //! **Erased memory.** A twin, a content, a fact and a `Place` have class `0`,
 //! so no runtime position holds one, and they lower to nothing.
 
+use lus_core::check::tokens::leaves_out;
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, eval, force};
 use lus_core::ids::{FormId, Ix, Lvl, Origin, PlaceId, TermId};
-use lus_core::term::{Binder, Form, LendKind, Place, Term, Written};
+use lus_core::term::{Binder, Form, LendKind, Place, Term};
 use lus_core::value::{Elim, Env, Head, PlaceValue, Value};
 
 use super::super::erase::{Presence, core_error};
@@ -364,15 +365,12 @@ impl Lowering<'_> {
                 .telescope(closure.telescope)
                 .ok_or_else(|| internal(origin, "a telescope the store does not hold"))?
                 .to_vec();
+            if !leaves_out(&binders) {
+                break;
+            }
             let Some((last, left)) = binders.split_last() else {
                 break;
             };
-            let leaves_out = !left.is_empty()
-                && last.written != Written::Ghost
-                && left.iter().all(|binder| binder.written == Written::Ghost);
-            if !leaves_out {
-                break;
-            }
             let mut env: Env = closure.env.clone();
             for _ in left {
                 env = env.push(Value::var(depth));
@@ -1099,8 +1097,9 @@ impl Lowering<'_> {
                     parts.push((at, Part::Index(index)));
                     at = inner;
                 }
-                // Static data has an emitter for a string literal alone,
-                // which is no place (`lang.md` 5).
+                // Where the library lends, the address of static data is a
+                // string literal alone, which is no place: this place names
+                // no value to put there.
                 Place::Static => return Err(LowerError::NoConstantData { origin }),
                 Place::Term(_) => {
                     return Err(LowerError::NotBuilt {
@@ -1268,7 +1267,7 @@ impl Lowering<'_> {
     }
 
     /// The layout of a type of the scope, or its error.
-    fn lay_here(
+    pub(super) fn lay_here(
         &mut self,
         leaves: &mut Leaves,
         depth: Lvl,
@@ -1312,8 +1311,9 @@ impl Lowering<'_> {
         ))
     }
 
-    /// Refuses a `ref const e` of content other than a string literal, which
-    /// has no emitter yet (`lang.md` 5, LUS9004).
+    /// Refuses a reader of static data, `ref const e`, of content other than
+    /// a string literal: where the library lends, the core gives the address
+    /// of no other value (LUS9004).
     pub(super) fn check_constant(
         &mut self,
         w: &Walk<'_>,

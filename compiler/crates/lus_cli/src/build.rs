@@ -214,7 +214,12 @@ fn lowered(
         return Err(2);
     };
     let Some((main, main_loc)) = main_of(&session, &run, module.id, module.file) else {
-        write_errors(err, &session, vec![crate::lowering::no_main(module.file)]);
+        let expected = lus_backend::lower::instance::main_type(run.ctx().cx());
+        write_errors(
+            err,
+            &session,
+            vec![crate::lowering::no_main(module.file, expected)],
+        );
         return Err(1);
     };
     let global_name = qualified_names(&session, &run);

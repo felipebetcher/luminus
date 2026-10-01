@@ -1,0 +1,194 @@
+//! A constant in read-only static data: the value `.ref` of a constant
+//! points to (`lang.md` 2.15 and 5).
+//!
+//! A constant is a closed value form, and a value form lowers to operands
+//! and to no instruction that runs: a word, the address of a string, of a
+//! function or of another constant, and a constructor of a variant over
+//! those. So the value is lowered as any term is, by the two passes of the
+//! walk, into blocks that belong to no function, and the constant is read
+//! back from them: the value of each leaf is the operand the walk returned
+//! for it. Every value form has its data this way, since every value form
+//! has its operands: a record and a tuple are their fields, an array its
+//! elements, and an `Option` its tag and its field, or its one address.
+//!
+//! The leaves of a value come in the order of the leaves of its layout: a
+//! field of a record after the one before it, an element of an array after
+//! the one before it, which is the order a store of the value whole writes
+//! them in.
+
+use std::collections::BTreeMap;
+
+use lus_core::ids::{GlobalId, Lvl, Origin, TermId};
+use lus_core::signature::GlobalKind;
+use lus_core::value::Value;
+
+use super::super::leaves::Leaves;
+use super::super::{LowerError, NoLayout};
+use super::{Lowering, Out, Tail, Walk, alias_target, disagree, internal};
+use crate::rir::{Block, DataId, Datum, End, Lay, Op, Ty};
+
+impl Lowering<'_> {
+    /// Puts the value of a top-level definition that is a value in the
+    /// program in static data, and gives the constant it is (`lang.md`
+    /// 2.15). A definition that is a function, or that is not in the
+    /// program, is no constant.
+    pub(super) fn constant_of_global(
+        &mut self,
+        leaves: &mut Leaves,
+        global: GlobalId,
+    ) -> Result<DataId, LowerError> {
+        let global = alias_target(self.cx, global);
+        let origin = self.origin_of_global(global);
+        let decl = *self
+            .cx
+            .signature()
+            .global(global)
+            .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
+        let ty = self.eval_closed(decl.ty, origin)?;
+        let value = match (decl.kind, &ty, decl.body) {
+            (GlobalKind::Def, Value::Pi(..), _) => None,
+            (GlobalKind::Def, _, Some(body)) if self.runs(global) => Some(body),
+            _ => None,
+        };
+        let Some(value) = value else {
+            return Err(internal(
+                origin,
+                "a constant that is no value in the program",
+            ));
+        };
+        self.current = global;
+        self.current_args = Vec::new();
+        let saved = self.cx.save_defs();
+        self.cx.truncate_defs(0);
+        let done = self.constant_job(leaves, value, &ty, 0);
+        self.cx.swap_defs(saved);
+        done
+    }
+
+    /// Puts a closed value form of the type `ty` in static data. It is
+    /// called while the function around it is planned, in the scope where
+    /// the value stands, as a lambda is built.
+    pub(super) fn constant_job(
+        &mut self,
+        leaves: &mut Leaves,
+        value: TermId,
+        ty: &Value,
+        rec: u32,
+    ) -> Result<DataId, LowerError> {
+        let origin = self.origin(value);
+        let len = self.scope.len();
+        let defs = self.cx.def_count();
+        let depth = self.scope.depth();
+        let lay = self.constant_lay(leaves, depth, ty, origin)?;
+        let results = self.leaves_of(leaves, depth, ty, origin)?;
+
+        let mut plan = Walk::new(Out::Plan(leaves), depth, results.clone(), None);
+        let planned = self.lower(&mut plan, value, Tail::To(0), rec);
+        let tape = std::mem::take(&mut plan.tape);
+        drop(plan);
+        self.scope.truncate(len);
+        self.cx.truncate_defs(defs);
+        planned?;
+
+        // The emission pass writes into blocks of no function.
+        let mut emit = Walk::new(
+            Out::Emit(leaves.builder_mut().scratch()),
+            depth,
+            results.clone(),
+            None,
+        );
+        emit.tape = tape;
+        let (entry, _) = emit.new_block(&[], origin)?;
+        emit.resume(Some(entry), origin)?;
+        let emitted = self.lower(&mut emit, value, Tail::To(0), rec);
+        self.scope.truncate(len);
+        self.cx.truncate_defs(defs);
+        emitted?;
+        if emit.cursor != emit.tape.len() {
+            return Err(disagree(origin));
+        }
+        let Out::Emit(function) = emit.out else {
+            return Err(disagree(origin));
+        };
+        let blocks = function
+            .into_blocks()
+            .map_err(|_| internal(origin, "the runtime IR refused the value of a constant"))?;
+        let data = folded(&blocks, &results, origin)?;
+        leaves
+            .builder_mut()
+            .data(lay, data)
+            .map_err(|_| internal(origin, "the runtime IR refused a constant"))
+    }
+
+    /// What the place of a constant holds: the layout of its type. A value
+    /// of a type of no size takes no byte, and has an address all the same,
+    /// as the cell of a local has.
+    fn constant_lay(
+        &mut self,
+        leaves: &mut Leaves,
+        depth: Lvl,
+        ty: &Value,
+        origin: Origin,
+    ) -> Result<Lay, LowerError> {
+        let ty = self.close_erased(depth, ty, origin)?;
+        match self.lay_here(leaves, depth, &ty, origin) {
+            Ok(lay) => Ok(lay),
+            Err(LowerError::NoLayout {
+                why: NoLayout::NoSize,
+                ..
+            }) => Ok(Lay::array(Lay::Leaf(Ty::I64), 0)),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// The value of each leaf of a constant, read back from the blocks its
+/// value form was lowered into: one block that returns the leaves, each
+/// defined by an instruction that is an operand. Anything else computes,
+/// and is no value form (`lang.md` 2.15).
+fn folded(blocks: &[Block], results: &[Ty], origin: Origin) -> Result<Vec<Datum>, LowerError> {
+    let runs = || internal(origin, "a constant whose value is no value form");
+    let [block] = blocks else {
+        return Err(runs());
+    };
+    let End::Return(values) = &block.end else {
+        return Err(runs());
+    };
+    if values.len() != results.len() {
+        return Err(runs());
+    }
+    let mut known: BTreeMap<u32, Datum> = BTreeMap::new();
+    for inst in &block.insts {
+        let datum = match &inst.op {
+            Op::ConstI64(word) => Datum::I64(*word),
+            Op::ConstNull => Datum::Null,
+            Op::ConstString(id) => Datum::String(*id),
+            Op::ConstData(id) => Datum::Data(*id),
+            Op::ConstCode(id) => Datum::Code(*id),
+            Op::Make {
+                variant,
+                ctor,
+                fields,
+            } => {
+                let fields = fields
+                    .iter()
+                    .map(|field| known.get(&field.index()).cloned().ok_or_else(runs))
+                    .collect::<Result<Vec<Datum>, LowerError>>()?;
+                Datum::Make {
+                    variant: *variant,
+                    ctor: *ctor,
+                    fields,
+                }
+            }
+            _ => return Err(runs()),
+        };
+        let [value] = inst.results.as_slice() else {
+            return Err(runs());
+        };
+        known.insert(value.index(), datum);
+    }
+    values
+        .iter()
+        .map(|value| known.get(&value.index()).cloned().ok_or_else(runs))
+        .collect()
+}

@@ -46,7 +46,7 @@ use lus_core::level::LevelGraph;
 use lus_core::print::print_term;
 use lus_core::signature::GlobalKind;
 use lus_core::store::TermStore;
-use lus_core::term::{LendKind, Term, Written};
+use lus_core::term::{LendKind, PiClass, Term, Written};
 use lus_core::value::{Env, Head, PlaceValue, Value};
 
 use super::erase::{Scope, core_error, global_exists, internal, is_type_or_family, origin_of};
@@ -434,17 +434,39 @@ fn type_args(instance: &Instance) -> Vec<Option<TypeKey>> {
         .collect()
 }
 
-/// Checks that `main` is a definition of type `function (host: Ref Host)`,
-/// with no value (`lang.md` 4.2 and 5), or gives LUS6005.
+/// The type `main` has where the library declares `Ref`: it takes the `Host`
+/// and gives it back (`lang.md` 4.2).
+pub const MAIN_TYPE: &str = "function (host: Host) -> (host)";
+
+/// The type `main` has where the library lends: a reader of the `Host`.
+pub const LENT_MAIN_TYPE: &str = "function (host: Ref Host)";
+
+/// The type `main` has to have, written as the source writes it: the one of
+/// the library whose names the signature holds.
+pub fn main_type(cx: &Cx) -> &'static str {
+    if cx.signature().builtins().ref_type.is_some() {
+        MAIN_TYPE
+    } else {
+        LENT_MAIN_TYPE
+    }
+}
+
+/// Checks that `main` is a definition of the type the library in use gives
+/// it (`lang.md` 4.2 and 5), or gives LUS6005.
 ///
-/// `Host` is the declared type the elaborator records in the builtins as
-/// the root capability; a `Host` a program declares itself is another type.
-/// In the core the lend written with a type is over a cell of its own: a
-/// hidden erased binder `c: Place` stands before `host`, whose type is
-/// `Ref(Host, c)` (`lang.md` 4.6). `host` is explicit and carries no mark,
-/// and the result is the `Unit` of a function with no value. The types are
-/// compared by conversion, so an alias of one is the same type. The error
-/// writes the type `main` has through `names`.
+/// Where the library declares `Ref`, an address is a value and the `Host` a
+/// token: `main` is `function (host: Host) -> (host)`, one explicit binder
+/// with no mark and a tuple of the one `Host` as the result. The token is
+/// erased, so the function takes nothing and gives nothing. Where it does
+/// not, `main` is `function (host: Ref Host)`, with no value: in the core
+/// the lend written with a type is over a cell of its own, so a hidden
+/// erased binder `c: Place` stands before `host`, whose type is `Ref(Host,
+/// c)`, and the result is the `Unit` of a function with no value.
+///
+/// `Host` is the declared type the elaborator records in the builtins; a
+/// `Host` a program declares itself is another type. The types are compared
+/// by conversion, so an alias of one is the same type. The error writes the
+/// type `main` has through `names`, and the type it should have.
 pub fn main_of(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -461,17 +483,24 @@ pub fn main_of(
         origin,
         found: decl.ty,
         found_text: print_term(cx.store(), cx.signature(), names, decl.ty),
+        expected: main_type(cx),
     };
     if decl.kind != GlobalKind::Def || !global_exists(cx, levels, info, main)? {
         return Err(wrong);
     }
-    let builtins = cx.signature().builtins();
-    let (Some(host), Some(unit), Some(place)) = (builtins.host, builtins.unit, builtins.place)
-    else {
+    let builtins = *cx.signature().builtins();
+    let Some(host) = builtins.host else {
         return Err(wrong);
     };
-    let known = Known { host, unit, place };
-    if has_main_type(cx, levels, decl.ty, known).map_err(|error| core_error(origin, error))? {
+    let fits = if builtins.ref_type.is_some() {
+        takes_and_gives_host(cx, levels, decl.ty, host)
+    } else {
+        let (Some(unit), Some(place)) = (builtins.unit, builtins.place) else {
+            return Err(wrong);
+        };
+        has_main_type(cx, levels, decl.ty, Known { host, unit, place })
+    };
+    if fits.map_err(|error| core_error(origin, error))? {
         Ok(())
     } else {
         Err(wrong)
@@ -530,6 +559,62 @@ fn has_main_type(
     }
     let host = Value::Rigid(Head::Global(known.host), Vec::new());
     lends_host(cx, levels, &param_ty, &host, &params[0])
+}
+
+/// Whether a closed type is `function (host: Host) -> (host)`: a function
+/// that runs, of one explicit binder with no mark whose type is `Host`, to
+/// the tuple of one field of that type.
+fn takes_and_gives_host(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    ty: TermId,
+    host: GlobalId,
+) -> Result<bool, CoreError> {
+    let Value::Pi(closure, class) = force(cx, eval(cx, &Env::empty(), ty)?)? else {
+        return Ok(false);
+    };
+    if matches!(class, PiClass::Zero | PiClass::Tracked) {
+        return Ok(false);
+    }
+    let binders = cx
+        .store()
+        .telescope(closure.telescope)
+        .ok_or(CoreError::BadId)?;
+    // Whether a call writes the token or leaves it to be found is the
+    // checker's; the type says only what the function takes.
+    let [binder] = binders else {
+        return Ok(false);
+    };
+    if binder.written != Written::None || binder.key {
+        return Ok(false);
+    }
+    let params = [Value::var(Lvl(0))];
+    let open = open_telescope(cx, &closure, &params, 0)?;
+    let [taken] = open.as_slice() else {
+        return Ok(false);
+    };
+    let taken = taken.ty.clone();
+    let host = Value::Rigid(Head::Global(host), Vec::new());
+    if !same(cx, levels, Lvl(0), &taken, &host)? {
+        return Ok(false);
+    }
+    let result = close_body(cx, &closure, &params, 0)?;
+    let Value::TupleTy(fields, _) = force(cx, result)? else {
+        return Ok(false);
+    };
+    let binders = cx
+        .store()
+        .telescope(fields.telescope)
+        .ok_or(CoreError::BadId)?;
+    let [field] = binders else {
+        return Ok(false);
+    };
+    if field.written != Written::None {
+        return Ok(false);
+    }
+    let field = field.ty;
+    let given = eval(cx, &fields.env, field)?;
+    same(cx, levels, Lvl(1), &given, &host)
 }
 
 /// Whether a type is `Ref(Host, c)`: a reader of `Host` over the cell `c`,

@@ -944,19 +944,15 @@ pub fn match_kind(
     // let the match stand only where at most one constructor fits (`lang.md`
     // 1.3 rule 5).
     let tracked = held(cx, levels, scope, data.scrutinee).map_err(fail)? == Held::Tracked;
-    // A scrutinee in an erased binding holds nothing to read, so the checker
-    // let the match stand only when its type has no size (`lang.md` 1.3 rule
-    // 5). A generic body is checked once for every instance, and a binder it
-    // reads may be erased at one whose type argument is of class `0`: that
+    // A scrutinee in an erased binding holds nothing to read. The checker
+    // let the match stand only where at most one constructor fits its type
+    // (`lang.md` 1.3 rule 5), whether or not the type has a size: a tuple
+    // and a type of one constructor are taken apart with no instruction. A
+    // generic body is checked once for every instance, and a binder it
+    // reads may be erased at one whose type argument is of class `0`: there
+    // a type with a tag to read has several constructors that fit, and that
     // instance is refused (`lang.md` 5).
-    if !tracked
-        && erased_scrutinee(cx, scope, data.scrutinee)
-        && !no_size(cx, levels, scope.depth(), &forced, &[], &[])
-            .map_err(fail)?
-            .is_yes()
-    {
-        return Err(internal(origin, ERASED_MATCH));
-    }
+    let erased = !tracked && erased_scrutinee(cx, scope, data.scrutinee);
     let (id, args) = match &forced {
         Value::TupleTy(..) => return Ok(MatchKind::OneBranch),
         Value::TypeCon(id, args) => (*id, args.clone()),
@@ -973,11 +969,10 @@ pub fn match_kind(
         _ => {}
     }
     let depth = scope.depth();
-    if !tracked
-        && !no_size(cx, levels, depth, &forced, &[], &[])
-            .map_err(fail)?
-            .is_yes()
-    {
+    let sized = !no_size(cx, levels, depth, &forced, &[], &[])
+        .map_err(fail)?
+        .is_yes();
+    if !tracked && !erased && sized {
         return Ok(MatchKind::Switch);
     }
     let arity = cx.store().telescope_len(params_id) as usize;
@@ -1003,6 +998,7 @@ pub fn match_kind(
                 "no constructor fits a match that has branches",
             ));
         }
+        _ if erased && sized => return Err(internal(origin, ERASED_MATCH)),
         _ => {
             return Err(internal(
                 origin,

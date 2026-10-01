@@ -150,7 +150,7 @@ fn every_program_gives_its_expected_transcript() {
             ran += 1;
         }
     }
-    assert_eq!(ran, 25, "the count of programs the interpreter runs");
+    assert_eq!(ran, 27, "the count of programs the interpreter runs");
 }
 
 #[test]
@@ -603,6 +603,35 @@ b0():
 }
 
 #[test]
+fn a_write_to_a_constant_is_refused_and_a_read_past_it_too() {
+    let text = "
+data d0: [i64; 2] = { 5, 6 }
+function start() -> () {
+b0():
+    v0 = data d0
+    v1 = const 0
+    store v0, v1
+    return
+}
+main = start
+";
+    assert!(matches!(failure(text), InterpError::ReadOnly { .. }));
+    let text = "
+data d0: [i64; 2] = { 5, 6 }
+function start() -> () {
+b0():
+    v0 = data d0
+    v1 = const 2
+    v2 = elemaddr v0, i64, v1
+    v3 = load v2 : i64
+    return
+}
+main = start
+";
+    assert!(matches!(failure(text), InterpError::OutOfBounds { .. }));
+}
+
+#[test]
 fn a_tag_that_names_no_constructor_is_refused() {
     let text = with_digit(
         "
@@ -985,7 +1014,7 @@ fn every_program_runs_the_same_with_its_facts_checked() {
         assert_eq!(checked, trusted, "`{}`", name_of(&path));
         ran += 1;
     }
-    assert_eq!(ran, 25);
+    assert_eq!(ran, 27);
 }
 
 #[test]

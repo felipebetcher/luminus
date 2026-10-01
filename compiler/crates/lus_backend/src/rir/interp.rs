@@ -16,7 +16,9 @@
 //! takes a fresh block, copies what both sizes hold, and marks the old one
 //! dead, so a program that keeps using the old address is caught too. A
 //! string constant is its bytes and a final 0, in a block that may not be
-//! written.
+//! written, and a constant of static data is its scalars at the offsets
+//! `Layouts` gives, with zero between them, in a block that may not be
+//! written either.
 //!
 //! By default the facts a proof gave are trusted: `nowrap` and `inbounds`
 //! change nothing. Under [`Strict::Yes`] each one is checked where it is used,
@@ -44,7 +46,7 @@ use super::verify::{RirError, verify};
 use super::{
     BlockId, CArg, CType, End, FuncId, Function, Inst, Op, Program, Ty, ValueId, VariantId,
 };
-use crate::layout::{LayoutError, Layouts, Target};
+use crate::layout::{LayoutError, Layouts, Scalar, Target};
 
 /// A bound on the instructions a run may take, block ends counted. It is there
 /// so that a test of a program that loops ends with an error and never hangs.
@@ -609,6 +611,55 @@ impl Memory {
     }
 }
 
+/// Puts every constant of static data in memory and gives the address of
+/// each, by its id. Every block is taken first, since a constant may hold
+/// the address of one declared after it.
+fn place_data(
+    program: &Program,
+    layouts: &Layouts,
+    memory: &mut Memory,
+    strings: &[u64],
+) -> Result<Vec<u64>, InterpError> {
+    let mut data = Vec::with_capacity(program.data.len());
+    for def in &program.data {
+        let size = layouts
+            .of_lay(&def.lay)
+            .ok_or_else(|| broken("a constant of nothing the program has"))?
+            .size;
+        let address = memory
+            .alloc(size, Kind::Constant)
+            .ok_or_else(|| InterpError::Broken("the constants fill memory".to_string()))?;
+        data.push(address);
+    }
+    for (def, &address) in program.data.iter().zip(&data) {
+        let scalars = layouts
+            .data_scalars(program, def)
+            .ok_or_else(|| broken("a constant whose values are not its layout's"))?;
+        for (offset, scalar) in scalars {
+            let word = match scalar {
+                Scalar::Word(word) => word,
+                Scalar::Null => 0,
+                Scalar::String(id) => strings
+                    .get(id.index() as usize)
+                    .copied()
+                    .ok_or_else(|| broken("no string has this id"))?,
+                Scalar::Data(id) => data
+                    .get(id.index() as usize)
+                    .copied()
+                    .ok_or_else(|| broken("no constant has this id"))?,
+                Scalar::Code(func) => u64::from(func.index()) + 1,
+            };
+            // The block is one nothing writes once the program runs, so the
+            // bytes are put there and not stored.
+            let range = memory.range(address.wrapping_add(offset), 8, false)?;
+            if let Some(place) = memory.bytes.get_mut(range) {
+                place.copy_from_slice(&word.to_le_bytes());
+            }
+        }
+    }
+    Ok(data)
+}
+
 /// One call that has not returned. Its values are the slots from `base` on in
 /// the value stack, one for each value its function defines.
 #[derive(Clone, Copy, Debug)]
@@ -702,6 +753,8 @@ struct Machine<'a> {
     output: Vec<u8>,
     /// The address of each string constant, by its id.
     strings: Vec<u64>,
+    /// The address of each constant of static data, by its id.
+    data: Vec<u64>,
     /// How many value slots each function needs, by its id.
     slots: Vec<usize>,
     frames: Vec<Frame>,
@@ -734,6 +787,7 @@ impl<'a> Machine<'a> {
             }
             strings.push(address);
         }
+        let data = place_data(program, &layouts, &mut memory, &strings)?;
         let slots = program.functions.iter().map(slot_count).collect();
         Ok(Machine {
             program,
@@ -741,6 +795,7 @@ impl<'a> Machine<'a> {
             memory,
             output: Vec::new(),
             strings,
+            data,
             slots,
             frames: Vec::new(),
             stack: Vec::new(),
@@ -1031,6 +1086,12 @@ impl<'a> Machine<'a> {
                     .get(id.index() as usize)
                     .copied()
                     .ok_or_else(|| broken("no string has this id"))?,
+            ),
+            Op::ConstData(id) => Value::Ptr(
+                self.data
+                    .get(id.index() as usize)
+                    .copied()
+                    .ok_or_else(|| broken("no constant has this id"))?,
             ),
             Op::ConstCode(func) => {
                 self.function(*func)?;

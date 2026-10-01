@@ -91,18 +91,16 @@ fn ctor_name(run: &Elaboration, ctor: lus_core::ids::CtorId) -> String {
         .map_or_else(|| "_".to_string(), |decl| run.ctx().text_of(decl.name))
 }
 
-/// The type `main` has to have (`lang.md` 4.2 and 5).
-pub(crate) const MAIN_TYPE: &str = "function (host: Ref Host)";
-
 /// LUS6005 for a file that defines no `main`: it points at the start of the
-/// file, since there is no definition to point at.
-pub(crate) fn no_main(file: FileId) -> Diagnostic {
+/// file, since there is no definition to point at. `expected` is the type
+/// `main` has for the library in use (`lang.md` 4.2 and 5).
+pub(crate) fn no_main(file: FileId, expected: &'static str) -> Diagnostic {
     Diagnostic::new(
         codes::MAIN_HAS_THE_WRONG_TYPE,
         Loc::new(file, Span::empty(0)),
         "the file has no `main`",
     )
-    .with_data("expected", Data::str(MAIN_TYPE))
+    .with_data("expected", Data::str(expected))
 }
 
 /// One error of the lowering as a reader sees it: its place, a message, what
@@ -172,10 +170,13 @@ pub(crate) fn diagnostic(
             .with_data("first", Data::str(c_signature(first)))
             .with_data("second", Data::str(c_signature(second))),
         LowerError::WrongMain {
-            origin, found_text, ..
+            origin,
+            found_text,
+            expected,
+            ..
         } => Diagnostic::new(code, at(*origin), "")
             .with_data("type", Data::str(found_text.clone()))
-            .with_data("expected", Data::str(MAIN_TYPE)),
+            .with_data("expected", Data::str(*expected)),
         LowerError::ErasedAtInstance {
             origin,
             definition,
@@ -510,6 +511,51 @@ pub flip = function (b: Bit) -> Bit {
             "{}",
             made.message
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_wrong_main_says_the_type_the_library_in_use_gives_it() {
+        use lus_backend::lower::instance::{LENT_MAIN_TYPE, MAIN_TYPE, main_type};
+
+        let dir = written("wrong-main", BIT);
+        let session = session_in(&dir);
+        let mut run = lus_elab::elaborate(&session);
+        let passes = lus_elab::passes::run(&mut run);
+        assert!(run.diagnostics().is_empty() && passes.is_empty());
+        let names = crate::build::qualified_names(&session, &run);
+        let flip = global_named(&run, "flip");
+        let found = run
+            .ctx()
+            .cx()
+            .signature()
+            .global(flip)
+            .map(|decl| decl.ty)
+            .unwrap_or_else(|| panic!("no type of `flip`"));
+        let main = run.ctx().definition_loc();
+        // This library declares no `Ref`, so its `main` lends the `Host`.
+        assert_eq!(main_type(run.ctx().cx()), LENT_MAIN_TYPE);
+        for expected in [MAIN_TYPE, LENT_MAIN_TYPE] {
+            let wrong = LowerError::WrongMain {
+                origin: Origin::CHECKER,
+                found,
+                found_text: "function (b: Bit) -> Bit".to_string(),
+                expected,
+            };
+            let made = diagnostic(&run, main, &names, &wrong);
+            assert_eq!(made.code.0, 6005);
+            assert_eq!(
+                made.data,
+                vec![
+                    ("type", Data::str("function (b: Bit) -> Bit")),
+                    ("expected", Data::str(expected)),
+                ]
+            );
+            let none = no_main(main.file, expected);
+            assert_eq!(none.code.0, 6005);
+            assert_eq!(none.data, vec![("expected", Data::str(expected))]);
+        }
+        assert_eq!(MAIN_TYPE, "function (host: Host) -> (host)");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

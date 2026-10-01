@@ -8,7 +8,7 @@
 //!
 //! ```text
 //! program  ::= item*
-//! item     ::= variant | layout | symbol | string | function | main
+//! item     ::= variant | layout | symbol | string | data | function | main
 //!
 //! variant  ::= "variant" [ "niche" ] NAME "{" (ctor ";")* "}"
 //!                                                     two constructors or more
@@ -16,6 +16,18 @@
 //! layout   ::= "layout" NAME "=" "struct" "{" [ lay {"," lay} ] "}"
 //! symbol   ::= "symbol" NAME "(" [ cty {"," cty} ] ")" [ "->" cty ]
 //! string   ::= "string" STRINGID "=" TEXT
+//! data     ::= "data" DATAID ":" lay "=" "{" [ datum {"," datum} ] "}"
+//!                                                     a constant in read-only
+//!                                                     static data, one datum
+//!                                                     for each leaf of `lay`
+//! datum    ::= NUM                                    a 64 bit word
+//!            | "null"
+//!            | "string" STRINGID                      the address of a string
+//!            | "data" DATAID                          of another constant
+//!            | "code" NAME                            of a function
+//!            | NAME "." NAME "(" [ datum {"," datum} ] ")"   a variant, nested
+//!                                                     at most
+//!                                                     `VARIANT_DEPTH_LIMIT` deep
 //! main     ::= "main" "=" NAME
 //!
 //! ty       ::= "i64" | "ptr" | "code" | NAME          a variant
@@ -38,6 +50,7 @@
 //! op       ::= "const" NUM                            a 64 bit word
 //!            | "null"
 //!            | "string" STRINGID
+//!            | "data" DATAID                          a constant's address
 //!            | "code" NAME                            a function's address
 //!            | "sizeof" lay
 //!            | ("add" | "sub" | "mul") [ "nowrap" ] VALUE "," VALUE
@@ -67,6 +80,7 @@
 //! NAME     ::= a letter or "_", then letters, digits and "_"
 //! NUM      ::= decimal digits, no sign and no separator
 //! VALUE    ::= "v" NUM        BLOCK ::= "b" NUM        STRINGID ::= "s" NUM
+//! DATAID   ::= "d" NUM
 //! TEXT     ::= a string between " and " on one line
 //! ```
 //!
@@ -74,7 +88,8 @@
 //!
 //! - a variant, a struct layout, a symbol and a function get their id from the
 //!   order of their definitions, and each name is defined once;
-//! - the strings are declared `s0`, `s1` and on, in order;
+//! - the strings are declared `s0`, `s1` and on, in order, and so are the
+//!   constants, `d0`, `d1` and on; a constant may name one declared later;
 //! - the blocks of a function are labelled `b0`, `b1` and on, in order, and
 //!   `b0` is the entry: it repeats the parameters of the head, without their
 //!   facts;
@@ -108,10 +123,11 @@
 
 use std::collections::BTreeMap;
 
+use super::verify::VARIANT_DEPTH_LIMIT;
 use super::{
-    Block, CArg, CType, CtorDef, End, FuncId, Function, FunctionFacts, Inst, Lay, LayoutId,
-    LeavesError, Op, ParamFacts, Program, StringId, StructDef, Symbol, SymbolId, Ty, ValueId,
-    VariantDef, VariantId,
+    Block, CArg, CType, CtorDef, DataDef, DataId, Datum, End, FuncId, Function, FunctionFacts,
+    Inst, Lay, LayoutId, LeavesError, Op, ParamFacts, Program, StringId, StructDef, Symbol,
+    SymbolId, Ty, ValueId, VariantDef, VariantId,
 };
 
 /// What is wrong with one line of a text program, and where.
@@ -620,6 +636,7 @@ struct RawProgram {
     layouts: Vec<RawLayout>,
     symbols: Vec<RawSymbol>,
     strings: Vec<RawString>,
+    data: Vec<RawData>,
     functions: Vec<RawFunction>,
     main: Option<Named>,
 }
@@ -650,6 +667,26 @@ struct RawSymbol {
 struct RawString {
     id: Tagged,
     bytes: Vec<u8>,
+}
+
+struct RawData {
+    id: Tagged,
+    lay: RawTyAt,
+    leaves: Vec<RawDatum>,
+}
+
+/// The value of one leaf of a constant, as written.
+enum RawDatum {
+    I64(u64),
+    Null,
+    String(Tagged),
+    Data(Tagged),
+    Code(Named),
+    Make {
+        variant: Named,
+        ctor: Named,
+        fields: Vec<RawDatum>,
+    },
 }
 
 struct RawFunction {
@@ -693,6 +730,7 @@ enum RawOp {
     ConstI64(u64),
     ConstNull,
     ConstString(Tagged),
+    ConstData(Tagged),
     ConstCode(Named),
     SizeOf(RawTyAt),
     Arith {
@@ -866,6 +904,7 @@ fn read_top(line: &mut Line, raw: &mut RawProgram, errors: &mut Errors) -> State
         "layout" => push_item(&mut raw.layouts, read_layout(line)),
         "symbol" => push_item(&mut raw.symbols, read_symbol(line)),
         "string" => push_item(&mut raw.strings, read_string(line)),
+        "data" => push_item(&mut raw.data, read_data(line)),
         "main" => match read_main(line) {
             Ok(name) => {
                 raw.main = Some(name);
@@ -961,6 +1000,53 @@ fn read_string(line: &mut Line) -> Result<RawString, TextError> {
     let bytes = line.text()?;
     line.nothing_more("a string")?;
     Ok(RawString { id, bytes })
+}
+
+/// `data d0: lay = { datum, datum }`
+fn read_data(line: &mut Line) -> Result<RawData, TextError> {
+    let id = line.tagged('d', "the name of a constant")?;
+    line.punct(":")?;
+    let lay = read_ty(line)?;
+    line.punct("=")?;
+    let leaves = line.list("{", "}", |line| read_datum(line, 0))?;
+    line.nothing_more("a constant")?;
+    Ok(RawData { id, lay, leaves })
+}
+
+/// The value of one leaf of a constant. A variant holds values in turn, as
+/// deep as variants nest and no deeper, so a long line never goes deep on the
+/// machine stack.
+fn read_datum(line: &mut Line, depth: u32) -> Result<RawDatum, TextError> {
+    let pos = line.pos();
+    if let Some(Tok::Number(_)) = line.peek() {
+        return Ok(RawDatum::I64(line.u64()?));
+    }
+    let word = line
+        .word()
+        .map_err(|_| error(pos, "the value of a leaf was expected here"))?;
+    match word.as_str() {
+        "null" => Ok(RawDatum::Null),
+        "string" => Ok(RawDatum::String(line.tagged('s', "the name of a string")?)),
+        "data" => Ok(RawDatum::Data(line.tagged('d', "the name of a constant")?)),
+        "code" => Ok(RawDatum::Code(line.named()?)),
+        _ => {
+            if depth >= VARIANT_DEPTH_LIMIT {
+                return Err(error(
+                    pos,
+                    format!("a variant nests at most {VARIANT_DEPTH_LIMIT} deep"),
+                ));
+            }
+            let variant = Named { name: word, pos };
+            line.punct(".")?;
+            let ctor = line.named()?;
+            let fields = line.list("(", ")", |line| read_datum(line, depth + 1))?;
+            Ok(RawDatum::Make {
+                variant,
+                ctor,
+                fields,
+            })
+        }
+    }
 }
 
 /// `main = NAME`
@@ -1234,6 +1320,9 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         "string" => Ok(RawOp::ConstString(
             line.tagged('s', "the name of a string")?,
         )),
+        "data" => Ok(RawOp::ConstData(
+            line.tagged('d', "the name of a constant")?,
+        )),
         "code" => Ok(RawOp::ConstCode(line.named()?)),
         "sizeof" => Ok(RawOp::SizeOf(read_ty(line)?)),
         "add" => read_arith(line, Arith::Add),
@@ -1452,6 +1541,7 @@ fn resolve(raw: &RawProgram, errors: &mut Errors) -> Program {
     resolve_layouts(raw, &names, &mut program, errors);
     resolve_symbols(raw, &names, &mut program, errors);
     resolve_strings(raw, &mut program, errors);
+    resolve_data(raw, &names, &mut program, errors);
     resolve_signatures(raw, &names, &mut program, errors);
     for (index, function) in raw.functions.iter().enumerate() {
         resolve_body(index, function, &names, &mut program, errors);
@@ -1780,6 +1870,94 @@ fn resolve_strings(raw: &RawProgram, program: &mut Program, errors: &mut Errors)
     }
 }
 
+/// The constants. They are declared `d0`, `d1` and on, in order, and one may
+/// name another that is declared later.
+fn resolve_data(raw: &RawProgram, names: &Names, program: &mut Program, errors: &mut Errors) {
+    for (index, item) in raw.data.iter().enumerate() {
+        let want = as_id(index);
+        if item.id.number != want {
+            errors.at(item.id.pos, format!("this constant has to be `d{want}`"));
+        }
+        let lay = resolve_lay(&item.lay, names, errors);
+        let leaves = item
+            .leaves
+            .iter()
+            .map(|datum| resolve_datum(datum, raw, names, program, errors))
+            .collect();
+        // A layout that does not resolve is reported; the constant keeps its
+        // place, so that the ones after it keep their numbers.
+        program.data.push(DataDef {
+            lay: lay.unwrap_or(Lay::Leaf(Ty::I64)),
+            leaves,
+        });
+    }
+}
+
+/// One value of a constant. What does not resolve is reported and read as
+/// `null`, so that the values after it keep their places.
+fn resolve_datum(
+    datum: &RawDatum,
+    raw: &RawProgram,
+    names: &Names,
+    program: &Program,
+    errors: &mut Errors,
+) -> Datum {
+    match datum {
+        RawDatum::I64(value) => Datum::I64(*value),
+        RawDatum::Null => Datum::Null,
+        RawDatum::String(id) => {
+            if id.number as usize >= program.strings.len() {
+                errors.at(id.pos, format!("no string `s{}` is declared", id.number));
+                return Datum::Null;
+            }
+            Datum::String(StringId::new(id.number))
+        }
+        RawDatum::Data(id) => {
+            if id.number as usize >= raw.data.len() {
+                errors.at(id.pos, format!("no constant `d{}` is declared", id.number));
+                return Datum::Null;
+            }
+            Datum::Data(DataId::new(id.number))
+        }
+        RawDatum::Code(name) => match find(&names.functions, name, "function", errors) {
+            Some(func) => Datum::Code(func),
+            None => Datum::Null,
+        },
+        RawDatum::Make {
+            variant,
+            ctor,
+            fields,
+        } => {
+            let Some(id) = find(&names.variants, variant, "variant", errors) else {
+                return Datum::Null;
+            };
+            let number = program
+                .variant(id)
+                .and_then(|def| def.ctor_number(&ctor.name));
+            let Some(number) = number else {
+                errors.at(
+                    ctor.pos,
+                    format!(
+                        "the variant `{}` has no constructor `{}`",
+                        variant.name, ctor.name
+                    ),
+                );
+                return Datum::Null;
+            };
+            // The reader bounds how deep the values nest.
+            let fields = fields
+                .iter()
+                .map(|field| resolve_datum(field, raw, names, program, errors))
+                .collect();
+            Datum::Make {
+                variant: id,
+                ctor: number,
+                fields,
+            }
+        }
+    }
+}
+
 /// The head of each function, so that a call knows what its callee gives back.
 fn resolve_signatures(raw: &RawProgram, names: &Names, program: &mut Program, errors: &mut Errors) {
     for item in &raw.functions {
@@ -2033,6 +2211,13 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
                 return None;
             }
             Op::ConstString(StringId::new(id.number))
+        }
+        RawOp::ConstData(id) => {
+            if id.number as usize >= program.data.len() {
+                errors.at(id.pos, format!("no constant `d{}` is declared", id.number));
+                return None;
+            }
+            Op::ConstData(DataId::new(id.number))
         }
         RawOp::ConstCode(name) => {
             Op::ConstCode(find(&body.names.functions, name, "function", errors)?)
@@ -2426,6 +2611,47 @@ mod tests {
         let (line, column, message) = one_error("string s1 = \"a\"\n");
         assert_eq!((line, column), (1, 8));
         assert!(message.contains("s0"), "{message}");
+    }
+
+    #[test]
+    fn a_constant_out_of_order_is_reported() {
+        let (line, column, message) = one_error("data d1: i64 = { 0 }\n");
+        assert_eq!((line, column), (1, 6));
+        assert!(message.contains("d0"), "{message}");
+    }
+
+    #[test]
+    fn a_constant_names_only_what_is_declared() {
+        let (_, column, message) = one_error("data d0: ptr = { data d1 }\n");
+        assert_eq!(column, 23);
+        assert!(message.contains("no constant `d1`"), "{message}");
+        let (_, _, message) = one_error("data d0: ptr = { string s0 }\n");
+        assert!(message.contains("no string `s0`"), "{message}");
+        let (_, _, message) = one_error("data d0: code = { code f }\n");
+        assert!(message.contains("no function is named `f`"), "{message}");
+        let (_, _, message) =
+            one_error("variant Dec { yes; no; }\ndata d0: Dec = { Dec.maybe() }\n");
+        assert!(message.contains("no constructor `maybe`"), "{message}");
+        let (_, _, message) =
+            one_error("function f() -> (ptr) {\nb0():\n    v0 = data d0\n    return v0\n}\n");
+        assert!(message.contains("no constant `d0`"), "{message}");
+        // One declared later is there.
+        assert!(parse_program("data d0: ptr = { data d1 }\ndata d1: i64 = { 7 }\n").is_ok());
+    }
+
+    #[test]
+    fn the_values_of_a_constant_nest_as_deep_as_variants_do_and_no_deeper() {
+        let nested = |depth: u32| {
+            let mut value = "0".to_string();
+            for _ in 0..depth {
+                value = format!("Box.full({value})");
+            }
+            format!("variant Box {{ full(i64); none; }}\ndata d0: Box = {{ {value} }}\n")
+        };
+        assert!(parse_program(&nested(VARIANT_DEPTH_LIMIT)).is_ok());
+        let found = errors_of(&nested(VARIANT_DEPTH_LIMIT + 1));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].message.contains("deep"), "{}", found[0].message);
     }
 
     #[test]
