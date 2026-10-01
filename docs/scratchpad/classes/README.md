@@ -457,8 +457,8 @@ Bytes need `u8`, so the integers of `rationale.md` 2.12 enter `lang.md`.
   k: u64)`, byte `k` of an address. It is the one type of class `0` the
   backend's table gives a size: 1. No `Byte` is ever in the program: no read
   loads one, and bytes move by `copy_bytes`. A byte nothing defined is the
-  content `.Uninit` of its cell, as for every cell. (For the owner to
-  decide, below.)
+  content `.Uninit` of its cell, as for every cell. When LLVM has its byte
+  type, `Byte` becomes a `* Type` that a read loads.
 - **D52. `to_bytes` and `from_bytes`** are erased. `to_bytes(value)` is the
   list of the `size(T)` contents of `Byte` a value is, always there, with
   `.Uninit` for padding. `from_bytes(bytes, valid)` asks `Valid(T, bytes)`,
@@ -1369,28 +1369,22 @@ its lemmas start with step 1, and it gates each step that adds an `extern`.
 
 ## For the owner to decide
 
-- **What a cell of bytes is** (D51 to D53). The proposal has `Byte` as
-  specification data and gives the bytes of a cell the address type
-  `Ref(Array(u8, n))`. But the content of a `u8` cell is a number or
-  `.Uninit`: it cannot be a piece of an address. Two ways out.
-  - **A cell type `Byte`**, which the entries above take until the owner
-    says: `Ref(Array(Byte, n))` is raw memory and `Ref(Array(u8, n))` is
-    numbers. `Access` is the one token, with every rule it has. The cost is
-    one type of class `0` with a size. It is what the byte type proposed
-    for LLVM is; when LLVM has it, `Byte` becomes a `* Type` that is loaded.
-  - **A token former apart**, `Bytes(at, bytes, part)`, with `Byte` plain
-    specification data. The cost is that cutting by range, splitting by
-    part, the five facts and the search are stated a second time for it.
-
-  Nothing waits for this before step 11. `lang.md` 2.10 is fixed with the
-  findings of step 0 once it is settled.
+Nothing is open.
 
 Decided by the owner, and in the entries above: a local may take the name
 of a global, as `lang.md` 2.7 says; a cell of static memory is made by
 `memory.static` (D57); no variable of a thread yet (D58); the externs of
 memory and of concurrency are proved, in Rocq with Iris, in `model/` (step
 16); the checker's memory comes in (step 12), `Runtime` leaves `lang.md`,
-and `[a, ..rest]` is a message the compiler owes (step 18).
+and `[a, ..rest]` is a message the compiler owes (step 18); `(got) =
+f(..)` binds the field `got` (D10); nothing waits for a reading of the
+owner.
+
+Decided by the session where the proposal could not be written as it
+stood, each open to the owner: raw memory is cells of `Byte` and not of
+`u8` (D51 to D53); `Alloc` has a part (D22); the shell of a record (D20);
+`Opened` records its mask, and `create` and `cancel` take one (D64, D65);
+`Trade` is a declared type (D75).
 
 ## Reported, not confirmed
 

@@ -18,6 +18,15 @@ Everything found before the second pass is fixed. Found by it:
 - **2.10, 4.6** print `address`, `with_address`, `expose`, `from_exposed`,
   `placed`, `as_bytes`, `as_value` and `memory.static`, which no file of
   the library has yet; they are checked against it when it does.
+- **2.10 "Bytes", 3.5, 4.6, section 6.** 2.10 gives the bytes of a cell as
+  "cells of `u8`", which cannot hold a piece of an address, and `Byte` with
+  three constructors. They are written again from D51 to D54: raw memory is
+  cells of `Byte`, a `Byte` has two constructors, and `bytes_of` and
+  `value_at` go between the two addresses. The reason, for `rationale.md`:
+  the content of a `u8` cell is a number or `.Uninit`, so a copy of a
+  record that holds an address could not say what its bytes are. Rejected:
+  a second token, `Bytes(at, bytes, part)`, for which the cut by range, the
+  parts, the facts and the search would be stated a second time.
 - **`rationale.md`** has no entry for D63, D76, for what follows `->`, and
   for forgetting an array: no reason was given.
 
@@ -47,10 +56,6 @@ Everything found before the second pass is fixed. Found by it:
 
 ## `docs/lang.md`, waiting
 
-- **2.10 "Bytes", 3.5, section 6.** 2.10 gives the bytes of a cell as
-  "cells of `u8`", which cannot hold a piece of an address, and `Byte` with
-  three constructors. It is written again from D51 to D53 once the owner
-  settles what a cell of bytes is.
 - **4.9, 4.10.** `Own`'s four moves, `Law`, `prophecy.new`, `AtomicUpdate`,
   the atomic instructions, `Pending`, `At`, `Seen` are rules and tables
   with no signature. The library files of those steps write them, and
