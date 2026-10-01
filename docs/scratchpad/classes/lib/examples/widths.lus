@@ -1,0 +1,139 @@
+// widths.lus
+// One use of each integer type and of each operator.
+//
+// An operator takes two operands of one type, and its result has that type: a
+// literal takes the type of the other operand (lang.md 2.12). What each one
+// owes is decided where it stands, from the parameters and from the bounds of
+// the type, and nothing is checked when the program runs:
+//   mix       u8    & | ^     owe nothing
+//   swap      u16   << >>     8 is below 16
+//   whole     u32   / * + %   by a literal; the tens and the units are `x`
+//   middle    u64   - / +     `ordered` gives the difference, and the sum is
+//                             not above `high`
+//   negate    i8    -         there is no unary minus: 0 - x fits when x is not
+//                             the lowest value, which `above` says
+//   larger    i16   <         the order of the values, below zero included
+//   half_up   i32   / + %     the quotient rounds towards zero, and the
+//                             remainder has the sign of `x`
+//   double    i64   +         two values of an i32 fit an i64
+// `==` is used at every type in `main`.
+//
+// A value goes to another width by name: `widen` owes nothing, `narrow` owes
+// that the value fits, and `narrow_checked` decides it when the program runs.
+// `add_wrap` and `add_checked` are the two other sums. A call by name writes
+// the keys that are not those of u64.
+//
+// Every input is read from an array in the frame, so no call is a closed
+// computation. The checker still knows what each cell holds, and that is how
+// `ordered`, `above` and what `narrow` owes are decided in `main`.
+
+(Host, puts) = std.effects;
+
+mix = function (a: u8, b: u8) -> u8 {
+    { a & b } | { a ^ b }
+};
+
+swap = function (x: u16) -> u16 {
+    x << 8 | x >> 8
+};
+
+whole = function (x: u32) -> u32 {
+    x / 10 * 10 + x % 10
+};
+
+middle = function (low: u64, high: u64, ordered: Le(nat(low), nat(high))) -> u64 {
+    low + { high - low } / 2
+};
+
+negate = function (x: i8, above: IntLt(int_low(.W8), int(x))) -> i8 {
+    0 - x
+};
+
+larger = function (a: i16, b: i16) -> i16 {
+    match a < b {
+        .Yes { b }
+        .No { a }
+    }
+};
+
+half_up = function (x: i32) -> i32 {
+    x / 2 + x % 2
+};
+
+double = function (x: i32) -> i64 {
+    (wide) = widen(x, sign = .Signed, from = .W32);
+    wide + wide
+};
+
+main = function (host: Host) -> (host) {
+    bytes: Array(u8, 3) = [202, 15, 250];
+    shorts: Array(u16, 1) = [4660];
+    words: Array(u32, 1) = [1234567];
+    longs: Array(u64, 3) = [10, 20, 300];
+    tiny: Array(i8, 1) = [-5];
+    pair: Array(i16, 2) = [-300, 7];
+    odd: Array(i32, 1) = [-7];
+
+    match mix(a = bytes[0], b = bytes[1]) == 207 {
+        .Yes { }
+        .No { puts(text = "u8 is wrong"); }
+    };
+    // 0x1234 gives 0x3412.
+    match swap(x = shorts[0]) == 13330 {
+        .Yes { }
+        .No { puts(text = "u16 is wrong"); }
+    };
+    match whole(x = words[0]) == 1234567 {
+        .Yes { }
+        .No { puts(text = "u32 is wrong"); }
+    };
+    match middle(low = longs[0], high = longs[1]) == 15 {
+        .Yes { }
+        .No { puts(text = "u64 is wrong"); }
+    };
+    match negate(x = tiny[0]) == 5 {
+        .Yes { }
+        .No { puts(text = "i8 is wrong"); }
+    };
+    match larger(a = pair[0], b = pair[1]) == 7 {
+        .Yes { }
+        .No { puts(text = "i16 is wrong"); }
+    };
+    // -7 / 2 is -3 and -7 % 2 is -1.
+    match half_up(x = odd[0]) == -4 {
+        .Yes { }
+        .No { puts(text = "i32 is wrong"); }
+    };
+    match double(x = odd[0]) == -14 {
+        .Yes { }
+        .No { puts(text = "i64 is wrong"); }
+    };
+
+    // A u8 as a u64, and a u64 as a u16: 300 fits 16 bits, and does not fit 8.
+    (wide) = widen(x = bytes[0], from = .W8);
+    match wide == 202 {
+        .Yes { }
+        .No { puts(text = "widen is wrong"); }
+    };
+    (small) = narrow(x = longs[2], to = .W16);
+    match small == 300 {
+        .Yes { }
+        .No { puts(text = "narrow is wrong"); }
+    };
+    match narrow_checked(x = longs[2], to = .W8) {
+        .Ok { puts(text = "narrow_checked is wrong"); }
+        .Error { }
+    };
+
+    // 250 + 15 is 265, which is 9 modulo 256.
+    (sum) = add_wrap(a = bytes[2], b = bytes[1], width = .W8);
+    match sum == 9 {
+        .Yes { }
+        .No { puts(text = "add_wrap is wrong"); }
+    };
+    match add_checked(a = bytes[2], b = bytes[1], width = .W8) {
+        .Ok { puts(text = "add_checked is wrong"); }
+        .Error { }
+    };
+    puts(text = "every width was used");
+};

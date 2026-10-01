@@ -1,0 +1,96 @@
+// table.lus
+// A table that the checker builds, read from two functions.
+//
+// `powers` runs in the checker: its result is `const` (lang.md 2.15). It fills
+// an array in the checker's memory with a loop, as code that runs would, and
+// what leaves is the value: eight numbers. `table` is that constant, and
+// `table.ref` is its address in read-only static data. The address comes with
+// the fact Frozen(table.ref, table) wherever it is made, so any function reads
+// through it, and no access is passed (lang.md 4.6).
+//
+// In the program there is no `powers`: there are eight words of data, and each
+// read is one load at an offset.
+
+(Host, puts) = std.effects;
+(Access) = std.memory;
+
+// A write to an array whose cells are all full is a set_nth of its items.
+update_contents = function (T: Type, items: List(T), i: Nat, value: T)
+    -> Eq(update(contents(items), i, .Init(value)), contents(set_nth(items, i, value))) {
+    match items {
+        .Nil { .Refl }
+        .Cons(head, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) {
+                    cong(function (rest) { .Cons(.Init(head), rest) }, self(tail, i1, value))
+                }
+            }
+        }
+    }
+};
+
+// The powers of two from 1 to 128. The loop writes the array, so the access to
+// it is a state, and `items` says what the cells hold at each turn (lang.md
+// 2.14). The value of the loop is that access alone, which the read of `cells`
+// after it finds.
+powers = function () -> const Array(u64, 8) {
+    cells: Array(u64, 8) = [0; 8];
+    done: (items: 0 List(u64), access: Access(cells.ref, items)) = loop (
+        i: u64 = 0,
+        items: 0 List(u64) = [0; 8],
+        access: Access(cells.ref, items),
+    ) {
+        .Yes = i < 8 else {
+            .No { }
+        };
+        bit = 1 << i;
+        mut cells[i] = bit;
+        written = update_contents(items, nat(i), bit);
+        self(i = i + 1, items = set_nth(items, nat(i), bit))
+    };
+    cells
+};
+
+table = powers();
+
+// The power of two at `index`: one load.
+power = function (index: u64, inside: Lt(nat(index), 8)) -> u64 {
+    entry = table.ref;
+    entry[index]
+};
+
+// The index of `wanted` in the table, when it is a power of two below 256: a
+// scan of eight loads.
+exponent = function (wanted: u64) -> Option(u64) {
+    entry = table.ref;
+    loop (i: u64 = 0) {
+        .Yes = i < 8 else {
+            .No { .None }
+        };
+        match entry[i] == wanted {
+            .Yes { .Some(value = i) }
+            .No { self(i = i + 1) }
+        }
+    }
+};
+
+// The two inputs are read from an array in the frame, so neither call is a
+// closed computation: both run.
+main = function (host: Host) -> (host) {
+    inputs: Array(u64, 2) = [5, 32];
+    high = power(index = inputs[0]);
+    match high == 32 {
+        .Yes { puts(text = "2 to the 5 is 32"); }
+        .No { puts(text = "the table is wrong"); }
+    };
+    match exponent(wanted = inputs[1]) {
+        .Some(value = found) {
+            match found == 5 {
+                .Yes { puts(text = "32 is 2 to the 5"); }
+                .No { puts(text = "the scan is wrong"); }
+            };
+        }
+        .None { puts(text = "32 is not in the table"); }
+    };
+};

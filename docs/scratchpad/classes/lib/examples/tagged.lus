@@ -1,0 +1,52 @@
+// tagged.lus
+// A tag in the low bit of an address.
+//
+// A cell of u64 is at an address whose number is even, so its low bit is free
+// to hold one bit of the program: a mark of a collector, the colour of a node.
+// `with_address` moves an address to another number of the same allocation,
+// and `address` reads the number back (lang.md 2.10). Neither exposes the
+// address: a number alone is never turned into one.
+//
+// The tagged address is one byte into the cell, so no access is at it. To read
+// the cell the program takes the tag out, and `with_address_back` of
+// memory.lus says that what it has then is the address it started from. The
+// access to the cell is found there.
+//
+// What the checker decides, with no word in the source:
+//   number + 1          fits: the cell ends at or before the last number of an
+//                       address, and it has eight bytes (`placed`, lang.md 4.6)
+//   the tagged number   is not zero, so it is the number of an address
+//   seen - 1            does not go below zero, and is the number of `at`
+// That the low bit of `number` is zero is not among them: nothing states the
+// alignment of an address as a fact of its number. The program adds the tag
+// and takes it out with `+` and `-`, which need no such fact, and tests the
+// bit when it runs.
+
+(Host, puts) = std.effects;
+memory = std.memory;
+
+main = function (host: Host) -> (host) {
+    cell: u64 = 42;
+    at = cell.ref;
+    number = memory.address(at);
+    tagged_number = number + 1;
+    (to = tagged) = memory.with_address(at, a = tagged_number);
+
+    // From here on the program holds `tagged` alone, as a node that keeps its
+    // colour in the address of its neighbour does.
+    seen = memory.address(at = tagged);
+    low_bit = seen & 1;
+    match low_bit == 1 {
+        .Yes { puts(text = "the tag is set"); }
+        .No { puts(text = "the tag is not set"); }
+    };
+    plain_number = seen - 1;
+    (to = back) = memory.with_address(at = tagged, a = plain_number);
+    // `back` is `at`: the two steps end at the number that `at` has.
+    is_at = memory.with_address_back(at, tagged_number, plain_number, _, _, _);
+    value = back.deref;
+    match value == 42 {
+        .Yes { puts(text = "the cell is read through the address"); }
+        .No { puts(text = "the cell holds another value"); }
+    };
+};

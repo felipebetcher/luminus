@@ -1,0 +1,63 @@
+// words.lus
+// A u64 read as eight u8, and read as a u64 again.
+//
+// An access to a cell is an access to its bytes: `bytes_of` gives the address
+// of the bytes of the cell, which is the same address, and the checker goes
+// from the access to the cell to the access to its bytes where they are asked
+// (lang.md 2.10, 4.6). The bytes of a u64 are `to_bytes` of its value, and
+// nothing says which byte holds which bits: that is the order of bytes of the
+// target. `freeze_bytes` makes them numbers, and from there each is read as a
+// Byte and turned into a u8 by `value`.
+//
+// Going back needs no call. Eight bytes that are numbers are Valid at u64
+// (lang.md 3.5), and the address of the cell is aligned for it, so the access
+// to the bytes is an access to the cell again where the cell is read.
+//
+// The program prints which end of the word is first in memory, folds the
+// eight bytes with `^`, and reads the word back.
+
+(Host, puts) = std.effects;
+bytes = std.bytes;
+
+// The bytes of a list of numbers are as many as the numbers.
+numbers_length = function (values: List(u8)) -> Eq(length(bytes.numbers(values)), length(values)) {
+    match values {
+        .Nil { .Refl }
+        .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail)) }
+    }
+};
+
+main = function (host: Host) -> (host) {
+    // 0x0102030405060708: each byte holds its own place, from 8 at the low end.
+    word: u64 = 72623859790382856;
+    raw = bytes.bytes_of(at = word.ref);
+    (values) = bytes.freeze_bytes(count = 8, at = raw);
+    as_many = numbers_length(values);
+
+    first = bytes.value(b = raw[0]);
+    match first == 8 {
+        .Yes { puts(text = "the low byte is first"); }
+        .No { puts(text = "the high byte is first"); }
+    };
+
+    // The access to the bytes is captured: each read gives it back.
+    folded: u8 = loop (i: u64 = 0, sum: u8 = 0) {
+        .Yes = i < 8 else {
+            .No { sum }
+        };
+        byte = bytes.value(b = raw[i]);
+        self(i = i + 1, sum = sum ^ byte)
+    };
+    match folded == 8 {
+        .Yes { puts(text = "the eight bytes fold to 8"); }
+        .No { puts(text = "the eight bytes fold to another number"); }
+    };
+
+    // The cell again: its address is the address of its bytes.
+    same_address = bytes.value_at_bytes_of(word.ref);
+    back = word;
+    match back == 72623859790382856 {
+        .Yes { puts(text = "the word is the same"); }
+        .No { puts(text = "the word changed"); }
+    };
+};

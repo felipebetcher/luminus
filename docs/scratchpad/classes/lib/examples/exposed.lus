@@ -1,0 +1,37 @@
+// exposed.lus
+// An address that goes through a number and comes back.
+//
+// `address` gives the number of an address and no way back. `expose` gives
+// the number with the fact Exposed(at): from then on the number may be turned
+// into that address again, by `from_exposed` (lang.md 2.10). It is what a
+// program does that keeps an address in a word of another kind: a handle given
+// to C, the XOR of two neighbours, a slot of a table of numbers.
+//
+// Here the number is kept in a table of u64 and read back from it. The table
+// holds a number and nothing else: a cell of u64 holds no piece of an address.
+// `from_exposed` takes the number, the address it is the number of, which is
+// erased, and the two facts: that the address was exposed, found by its
+// address, and that the number is its number, decided from what `expose` gave
+// and from what the read gave.
+
+(Host, puts) = std.effects;
+memory = std.memory;
+
+main = function (host: Host) -> (host) {
+    cell: u64 = 7;
+    home = cell.ref;
+    // The access to `cell` goes and comes back. Exposed(home) stays in scope,
+    // with no name.
+    (number) = memory.expose(at = home);
+    handles: Array(u64, 1) = [number];
+
+    // Later: the number is all that is read.
+    stored = handles[0];
+    (back) = memory.from_exposed(a = stored, at = home);
+    // `back` is `home`, so the access to `cell` answers the read.
+    value = back.deref;
+    match value == 7 {
+        .Yes { puts(text = "the cell is read through the number"); }
+        .No { puts(text = "the cell holds another value"); }
+    };
+};

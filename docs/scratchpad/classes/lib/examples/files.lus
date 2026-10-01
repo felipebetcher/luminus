@@ -1,0 +1,46 @@
+// files.lus
+// C's files, through two declared functions.
+//
+// `File` is an opaque C type: the program handles none of its bytes, so it is
+// a `0 Type` held behind a Ref, and no access to it exists. Open(file) is the
+// right to close the file. `fopen` gives it with the address, and `fclose`
+// takes it, so a file is closed once, and a file left open is a usage error
+// (lang.md section 6). In C the two are
+//   FILE *fopen(const char *, const char *);
+//   int fclose(FILE *);
+// The tokens are absent, `made` is one word, zero for .None, and the status is
+// C's int: an i32.
+//
+// Each string literal is read through the fact that nobody writes it, so the
+// call names no access.
+
+(Host, Str, puts) = std.effects;
+(Ref, Access) = std.memory;
+
+extern File: 0 Type;
+extern Open: function (file: Ref(File)) -> tracked Type;
+
+extern fopen: function (
+    host: Host,
+    path: Ref(Str),
+    path_bytes: 0 Str,
+    path_read: Access(path, path_bytes, part = _),
+    mode: Ref(Str),
+    mode_bytes: 0 Str,
+    mode_read: Access(mode, mode_bytes, part = _),
+) -> (host, path_read, mode_read, made: Option((file: Ref(File), open: Open(file))));
+
+extern fclose: function (host: Host, file: Ref(File), open: Open(file)) -> (host, status: i32);
+
+main = function (host: Host) -> (host) {
+    .Some(value = (file)) = fopen(path = "/dev/null", mode = "r").made else {
+        .None { puts(text = "cannot open /dev/null"); }
+    };
+    // Open(file) is in scope, with no name. Without the call below it is left
+    // at the `}`.
+    (status) = fclose(file);
+    match status == 0 {
+        .Yes { puts(text = "opened and closed /dev/null"); }
+        .No { puts(text = "cannot close /dev/null"); }
+    };
+};
