@@ -19,9 +19,9 @@ From iris.proofmode Require Import rocq_tactics reduction.
 From iris.proofmode Require Import proofmode monpred.
 From iris.program_logic Require Import lifting ectx_lifting.
 From luminus.invariants Require Export logic.
-From gpfsl.base_logic Require Import history iwp vprop weakestpre base_lifting.
-From gpfsl.lang Require Export notation tactics.
-From gpfsl.logic Require Import lifting relacq.
+From luminus.gpfsl.base_logic Require Import history iwp vprop weakestpre base_lifting.
+From luminus.gpfsl.lang Require Export notation tactics.
+From luminus.gpfsl.logic Require Import lifting relacq.
 (* Last, so that [mask] is the mask of an invariant. *)
 From luminus.invariants Require Import world.
 #[local] Open Scope nat_scope.
@@ -378,8 +378,10 @@ Section weak.
     intros ?. iStartProof (iProp _). iIntros (V) "WP". iIntros (V1 Ext1) "HΦ".
     iIntros (𝓥 Ext) "H𝓥 #s". rewrite /lwp.
     iApply (wp_lift_atomic_base_step (irisGS_gen0:=lev_irisGS)); [done|].
-    iIntros (σ1 ????) "[[Hσ Htime] [Hw [%k Hp]]] !>". iSplit.
+    iIntros ([σ1 ps] ????) "[(Hσ & Htime & Hpr & %NUM) [Hw [%k Hp]]] !>".
+    iSplit.
     - iPureIntro. destruct (fork_base_step e σ1 𝓥) as [σ2 [𝓥2 STEP]].
+      apply nopro_lang.mem_reducible_reducible.
       econstructor. do 3 eexists. exact STEP.
     - rewrite ?monPred_at_later. iNext.
       iMod (hist_interp_seen_wf with "Hσ s") as "[Hσ [%WF %HC]]"; [done|].
@@ -393,7 +395,8 @@ Section weak.
       iSpecialize ("WP" $! (nopro_lang.forkView 𝓥).(cur) with "[%] [Hk]");
         [by etrans|by iApply thread_root|].
       iSpecialize ("WP" with "[//] H𝓥' s'").
-      iModIntro. iFrame "Hσ Htime Hw H𝓥 s". iSplitL "Hp"; [by iExists _|].
+      iModIntro. iFrame (NUM) "Hσ Htime Hpr Hw H𝓥 s".
+      iSplitL "Hp"; [by iExists _|].
       iSplitL "HΦ".
       { iSplit; [done|]. iApply (monPred_mono with "HΦ"). by etrans. }
       iSplitL; [|done]. iApply (lwp_wand with "WP"). by iIntros (?) "_".

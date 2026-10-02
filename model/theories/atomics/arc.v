@@ -28,7 +28,7 @@ From iris.bi Require Import monpred.
 From iris.bi.lib Require Import fractional.
 From iris.proofmode Require Import proofmode monpred.
 From luminus.atomics Require Export shared.
-From gpfsl.logic Require Import lifting proofmode new_delete relacq.
+From luminus.gpfsl.logic Require Import lifting proofmode new_delete relacq.
 From luminus Require Import builtin.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
@@ -44,7 +44,7 @@ Definition arc_new : val :=
 
 (** One more handle: an add at [.Relaxed]. *)
 Definition arc_clone : val :=
-  λ: ["a"], fetch_add Relaxed Relaxed ["a"; #1];; #☠.
+  λ: ["a"], fetch_add Relaxed Relaxed "a" #1;; #☠.
 
 (** The value, through a handle. *)
 Definition arc_get : val :=
@@ -54,7 +54,7 @@ Definition arc_get : val :=
     and frees the block. *)
 Definition arc_drop : val :=
   λ: ["a"],
-    if: fetch_sub Relaxed AcqRel ["a"; #1] = #1 then
+    if: fetch_sub Relaxed AcqRel "a" #1 = #1 then
       FenceAcq;;
       delete [ #2; "a"]
     else #☠.
@@ -207,7 +207,7 @@ Section arc.
     iIntros "(%n & %γ & %γc & %q & %Hn & #Hi & Hcf & Hs & Hsh & Hd & Hb) HΦ".
     rewrite /arc_clone. vlwp_rec.
     iMod (released_objective _ tid with "Hcf") as "Hcf".
-    vlwp_bind (fetch_add Relaxed Relaxed _)%E.
+    vlwp_bind (Rmw _ _ _ _ _).
     iApply (fetch_add_spec _ _ _ _ _ _ _ Relaxed Relaxed 1%Z tid
               (count_frag γc q)
               (λ _, count_frag γc (q / 2) ∗ count_frag γc (q / 2) ∗
@@ -240,7 +240,7 @@ Section arc.
   Proof.
     iIntros "(%n & %γ & %γc & %q & %Hn & #Hi & Hcf & Hs & Hsh & Hd & Hb) HΦ".
     rewrite /arc_drop. vlwp_rec.
-    vlwp_bind (fetch_sub Relaxed AcqRel _)%E.
+    vlwp_bind (Rmw _ _ _ _ _).
     iApply (fetch_sub_spec _ _ _ _ _ _ _ Relaxed AcqRel 1%Z tid
               (count_frag γc q ∗ access int (a >> 1) (Init v) q ∗
                block a 2 q)%I

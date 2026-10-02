@@ -19,13 +19,213 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `builtin.v` | The cell of a local, the address of a field, the cut of a record by field with its shell, and its mend. |
 | `adequacy.v` | Soundness: a program proved with the lemmas has no undefined behaviour. |
 | `example.v` | Two small programs proved with the lemmas and nothing else, and safe by soundness. |
+| `numbers.v` | The number of an address: `address`, `with_address`, `expose`, `from_exposed`, `==`, `placed`, and two programs proved safe. |
 | `assumptions.v` | `Print Assumptions` on each lemma of the tables below. |
+| `gpfsl/` | The language and the logic of gpfsl, copied, with the instructions the model adds. |
 
 ## The machine
 
-The machine is the language of gpfsl, `gpfsl.lang`, with its memory ORC11 and
-its logic iRC11. Nothing is added to the language and nothing is assumed of
-it.
+The machine is the language of gpfsl with its memory ORC11 and its logic
+iRC11, and what Luminus has that it lacks. Nothing is assumed of it: each
+rule of the logic is a lemma over the steps of the machine.
+
+**How it is had.** The model keeps a copy of the language and of the logic
+of gpfsl, in `theories/gpfsl/`, and changes the copy. The base rules that
+stand on a changed part are proved again there. The memory ORC11
+(`gpfsl.orc11`) and the algebras (`gpfsl.algebra`) are used as the library
+installs them, until a change reaches them.
+
+The other way is a layer over the machine as it is: a theory that reads
+more into its cells and its steps, with no change to either. Six things
+are in the language and not in the machine of gpfsl. What each way
+reaches:
+
+| What the language has | A layer over the machine as it is | The copy, changed |
+|---|---|---|
+| A compare-and-exchange that gives the value it found | No. The instruction gives a boolean, and a load after it is a second step, which may read another write. | Yes: the result of the two cases of the step, in `lang.v`. |
+| `fetch_add` and `fetch_sub` as one instruction | No. A load and a compare-and-exchange in a loop are several steps, and several steps do not stand where an invariant of kind `.Atomic` is open. | Yes: one instruction more in `lang.v`. ORC11 has its event already, the update. |
+| An access at `.Sequential` that reads the last write at that order | No. Which write a load reads is the step of the machine. | Yes, and ORC11 is not copied for it: the step of the language, in `lang.v`, asks more of the step of ORC11 where the order is `SeqCst`. |
+| Prophecies | No. A step of the language has no observation: their type is empty. | Yes: observations in `lang.v`, and the prophecies beside the state in `weakestpre.v`. |
+| A number for an address | In part. A placement of the blocks at numbers, taken as a parameter as the layout is, states `address` and alignment. It gives `expose`, `from_exposed` and `==` no step, and the allocator does not know it. | Yes: the placement is a function fixed once, the step of an allocation gives a block whose numbers no live cell has, and four operators read the numbers. |
+| Bytes | In part. A reading of a word cell as bytes states `to_bytes`. A cell of 1, 2 or 4 bytes that is atomic, a raw byte in a cell and arithmetic that wraps need values and cells of the machine. | Yes, and it is not done: the cell of ORC11 has to be the byte, and an access of several bytes a step over several cells. See "Bytes" below. |
+
+So the copy is the way that reaches all six, and the model takes it.
+
+**What a change costs.** It is read off what stands on the part it
+changes.
+
+- The expressions and their steps (`lang/lang.v`) are read by cases in one
+  file of the logic, `base_logic/base_lifting.v`: the base rule of each
+  instruction, 908 lines. `logic/lifting.v` states those rules again for
+  `vProp`, and `logic/atomic_ops.v` holds the rules of an atomic cell, each
+  proved from a base rule. A new instruction costs its progress lemma, its
+  base rule, and its rule in `atomic_ops.v`.
+- The memory, its events and the views of a thread are what
+  `base_logic/history.v`, `history_cmra.v`, `memory.v` and `na.v` read: the
+  ghost state of the memory, 2900 lines. They do not read the expressions.
+  The compare-and-exchange and the update in place are one event of ORC11,
+  so nothing of these files is proved again for them.
+- The language as a whole, with its state and its observations, is read by
+  `base_logic/weakestpre.v` and `adequacy.v`, 570 lines, and by the opening
+  line of each base rule. Prophecies change these.
+- The step of ORC11 for an access is read by `history.v`. An access at
+  `.Sequential` that reads the last write does not change it: the step of
+  the language wraps the step of ORC11, with one premise more and the view
+  of all the threads moved after it. So `history.v` gains one lemma, and
+  the four base rules of an access and the four roots of `atomic_ops.v`
+  are stated once more, with what `SeqCst` gives.
+- The rest of the logic is over `vProp` and the weakest precondition, and
+  stands on no part that changes: it is compiled again, and no proof of it
+  is touched.
+
+**What was copied.** From gpfsl at the commit `48b7183f`, under its BSD
+licence (`theories/gpfsl/LICENSE`): `lang/` (3 files), `base_logic/` (14
+files) and, of `logic/`, `lifting.v`, `proofmode.v`, `relacq.v`,
+`new_delete.v`, `invariants.v`, `atomic_cmra.v`, `atomic_ghost.v`,
+`atomic_preds.v` and `atomic_ops.v`: about 13200 lines. `logic/atomics.v` names the
+last four. Each file imports the copy and not the library. `gps/` and the
+other files of `logic/` are not used and not copied.
+
+**What was changed.**
+
+| File | Change |
+|---|---|
+| `lang/lang.v` | `CAS` gives the value it read, in both cases: `CasFailS`, `CasSucS`. `update_base_step` says so. A new expression, `Rmw op e1 e2 or ow`, the update in place, with its two contexts, its step `RmwS`, `rmw_eval`, and its progress lemma `rmw_base_step`. |
+| `lang/tactics.v` | `Rmw` in the reified expressions and in `reshape_expr`. |
+| `base_logic/base_lifting.v` | `iwp_cas` gives the value read. New: `rmw_base_reducible`, `iwp_rmw`. |
+| `logic/atomic_ops.v` | The twelve rules of a compare-and-exchange give the value read. New: `AtomicSeen_RMWX_later`, `AtomicSeen_CON_RMW`. |
+| `lang/lang.v` | Prophecies: the expressions `NewProph` and `Resolve e0 e1 e2`, the two contexts of a `Resolve`, the state `pstate` and the observations, the step `proph_step` of the machine over the step of memory, and `Atomic` over `atomic_instr`. The language of Iris is now that of `proph_step`; `nopro_mem_lang` is the language of the steps of memory. |
+| `lang/tactics.v` | `NewProph` and `Resolve` in the reified expressions, in `reshape_expr` and in `inv_base_step`. |
+| `base_logic/history.v` | The ghost state has the prophecies (`noprolG_prophG`), and the state interpretation holds `proph_map_interp`. The state of the memory is owned as the state of `nopro_mem_lang`. |
+| `base_logic/weakestpre.v` | The five lemmas that unfold the weakest precondition carry the prophecies along. New: `hist_interp_proph_step_seen`. |
+| `base_logic/base_lifting.v` | New: the lifting lemmas of Iris over the steps of memory (`wp_lift_atomic_mem_step` and four more), which every base rule now goes through, and `iwp_new_proph`, `iwp_resolve`. |
+| `base_logic/adequacy.v` | The machine starts from a state with its set of prophecy names, and the ghost state of the prophecies is made. |
+| `logic/lifting.v` | The rules that read a step call the lifting over the steps of memory. New: `wp_new_proph`, `wp_resolve`. |
+| `lang/lang.v` | Accesses at `SeqCst`: `sc_pre`, `sc_post`, and the constructor `impure_step` with the premise `SCPre` and the state `sc_post` gives. The progress lemmas of a load, a store, a CAS and an update take `σ.(sc) ∈ σ.(mem)`, hold at every order, and take the last message of the cell. |
+| `base_logic/history.v` | New: `hist_ctx_sc_post`, `sc_view_bot`. |
+| `base_logic/base_lifting.v` | New: `iwp_read_sc`, `iwp_write_sc`, `iwp_cas_sc`, `iwp_rmw_sc`, and `iwp_read_atomic_sc`, `iwp_write_atomic_sc`. The four rules that were there are their case with no `SeqCst` fact, with the statements they had. |
+| `logic/atomic_ops.v` | New: `AtomicSeen_readX_sc`, `AtomicSeen_writeX_sc`, `AtomicSeen_CASX_later_sc`, `AtomicSeen_RMWX_later_sc`, of which the four roots that were there are a case; and `AtomicSeen_read_sc`, `AtomicSeen_concurrent_write_sc`, `AtomicSeen_CON_CAS_int_sc`, `AtomicSeen_CON_RMW_sc`. |
+
+Every other file is the file of gpfsl with its imports renamed.
+
+**The update in place.** `Rmw op #l #k or ow` reads a write of the cell
+`l` that the thread has not seen past, writes `op` of its value and `k`
+right after it, and gives the value it read. `op` is `PlusOp` or
+`MinusOp`: `fetch_add` and `fetch_sub`. `or` is the order of the read and
+`ow` the order of the write. It is stuck where a write it may read does
+not hold an integer. It never fails: the last write of a cell has no write
+right after it, and the thread may always read it (`rmw_base_step`). Its
+rule is that of a compare-and-exchange that succeeds, with no value
+expected.
+
+**The compare-and-exchange.** `CAS #l #e #d orf or ow` gives the value of
+the write it read. It wrote where that value is `e`. On integers the
+program finds whether it succeeded by comparing the two.
+
+**Prophecies.** The state of the machine is the state of the memory and
+the set of the names of prophecies it gave. A step is seen from outside as
+a list of observations, each a name and two values.
+
+- `NewProph` gives a name the machine has not given, as an integer.
+- `Resolve e #p w` takes the one step of `e`, which is an instruction of
+  memory whose operands are values: a load, a store, a
+  compare-and-exchange or an update in place with an order, an
+  allocation, a free, a fence, a fork. The step is seen as the name `p`
+  with the value `e` gave and `w`. `e` is not evaluated in a context: it
+  is an instruction already.
+- Every other step is a step of memory, as before, seen as nothing.
+
+The step of memory is the relation gpfsl had, unchanged, and the step of
+the machine is these three cases over it (`proph_step`). So the base rule
+of each instruction is proved over the state of the memory alone, as it
+was, and one lemma lifts it (`wp_lift_atomic_mem_step_fupd`): a step of
+memory resolves nothing. The logic keeps, beside the state, the values
+that the steps to come resolve each name with (`proph_map_interp`, of
+Iris). `iwp_resolve` is the rule of HeapLang for its `Resolve`, proved for
+this machine.
+
+**An access at `.Sequential`.** ORC11 keeps one view for all the threads,
+`σ.(sc)`, which `fence(.Sequential)` joins with the view of its thread. On
+the machine of gpfsl an access does not read it. Here:
+
+- a load at `SeqCst` reads a write that is not older than what that view
+  holds of the cell (`sc_pre`);
+- a store, a compare-and-exchange that succeeds and an update in place at
+  `SeqCst` put their write after what that view holds of the cell, and the
+  view then holds that write (`sc_pre`, `sc_post`).
+
+So the writes at `SeqCst` of a cell are in one order, the order they are
+made in, and a load at `SeqCst` reads the last of them or a later write.
+The machine never blocks on it: the last write of a cell is always read,
+and a write is always put after it. In the logic `sc_view 𝓢` is a lower
+bound of that view. A rule at `SeqCst` takes one and says the stamp it
+read is not below it, and a write gives one that holds its stamp.
+
+This is stronger than the C11 model of `seq_cst` as RC11 repairs it, in
+one case. Thread 1 stores 1 in `x` at `.Sequential`, then stores in `y` at
+`.Relaxed`. Thread 2 loads that write of `y` at `.Relaxed`, then stores 2
+in `x` at `.Sequential`. RC11 lets the store of 2 be before the store of 1
+in the order of `x`, since a `.Relaxed` load orders nothing. This machine
+does not: the store of 2 is made after the store of 1, so it is after it.
+No processor does it either: it takes a compiler that moves the
+`.Relaxed` store of thread 1 before its `.Sequential` store. So the
+backend owes that an access at `.Sequential` is not moved across another
+access of its thread, as it owes that a `.Relaxed` load does not pass a
+later store.
+
+**The number of an address.** `place b` is the number of the first cell of
+the block `b`, a function fixed once, as the layout is: `Z.pos b`. `addr
+l` is `place l.1 + l.2`. Numbers count cells, since a cell of this machine
+is one word, so every address is aligned.
+
+- An allocation gives a block that starts at offset 0 and whose numbers no
+  live cell has (`alloc_fits`, a premise of `AllocS`). The machine always
+  has such a block (`fresh_number_block_fits`). The numbers of a block
+  that was freed are given again.
+- Four operators are pure steps. `AddrOp` gives the number of an address.
+  `WithAddrOp` gives the address of the same block at another number.
+  `EqAddrOp` compares the numbers of two addresses, and does not read the
+  memory. `AtAddrOp` takes a number and an address, and gives the address
+  where the number is its own: the compiled program has the number alone,
+  and the address is an operand of the machine of the model only.
+- Beside the state the logic keeps that two live cells have two numbers
+  (`numbers_inv`), which every step of memory keeps
+  (`base_step_numbers_inv`).
+
+The files changed for it: `lang/lang.v` (`place`, `addr`, `with_address`,
+the operators, `alloc_fits`, `numbers_inv`, and `alloc_fresh_base_step`,
+which names another block), `lang/notation.v`, `base_logic/history.v` (the
+state interpretation holds `numbers_inv`), `base_logic/base_lifting.v`
+(the four `PureExec` instances, and `wp_lift_atomic_mem_step_fupd_numbers`,
+which keeps the invariant at each step of memory), `base_logic/weakestpre.v`
+(`iwp_alloc_offset_post`, `wp_alloc_offset_post`), `base_logic/adequacy.v`
+(the start memory has `numbers_inv`), `logic/lifting.v` (`wp_alloc_offset`,
+`wp_eq_addr_live`) and `logic/new_delete.v` (`wp_new_offset`).
+
+**Bytes.** Not done. A cell of this machine is a word with no width. What
+the language has needs three things, each a change of the copy and none
+of ORC11, whose cell and whose value are its parameters.
+
+- The cell of ORC11 is the byte, and its value a byte: a number, a piece
+  of an address, or poison. A cell is then cut by range and its bytes go
+  to different threads, which a word of eight bytes with one history does
+  not allow: two stores to two bytes of one word would race.
+- A load or a store of several bytes that is not atomic is a program over
+  the machine, as `loads` and `stores` are today, with a pure operator
+  that makes a value of its bytes. No rule of the logic changes for it.
+- An atomic access of 2, 4 or 8 bytes is one step over that many cells,
+  whose writes go together: one stamp in each cell. It is a new
+  instruction of `lang.v` over several steps of ORC11, as `SCPre` wraps
+  one, with its base rule and the rules of `atomic_ops.v` for a run of
+  cells. This is the part that is new work and not a change of a rule
+  that exists.
+
+Then `ty_size` counts bytes, the layout has padding, and the integers
+have a width. Arithmetic that wraps by width is a pure operator and needs
+no byte; it is not done either.
+
+What the machine still lacks is in the last section of "Atomics", and in
+"What it costs" below.
 
 - **An address** is a location: a block and an offset. A block is one
   allocation. Two locations of two blocks are never equal. `l >> n` is the
@@ -86,10 +286,7 @@ Iris would be smaller, and would be thrown away at the first weak order.
 - A cell holds a whole word. The machine has no byte, no width and no
   padding, so a size is a count of cells and the layout in bytes is outside
   the model (below).
-- A location has no number. The machine has no cast from an address to an
-  integer, so `address`, `with_address`, `expose`, `from_exposed` and `==`
-  on two addresses have no step to be a lemma of, and alignment cannot be
-  said.
+- The number of an address counts cells, so alignment says nothing yet.
 - An allocation never fails and is never resized, so `alloc` and
   `resize_array` are small programs over it: `alloc_cells`, which may
   refuse, and `resize`, which allocates, copies and frees.
@@ -310,6 +507,12 @@ premise of the signature that the proof does not use.
 | the mend at part 1 | `record_mend_whole`, `record_uninit_mend_whole` | `builtin.v` | |
 | a token inside a content | `token_out`, `access_token_out`, `alloc_token_out`, `whole_token_out` | `builtin.v` | |
 | a piece of an array | `piece`, `piece_same`, `cell_piece` | `access.v` | |
+| `address` | `address_spec`, with `addr` | `numbers.v` | |
+| `with_address` | `with_address_spec`, with `with_address`; its laws `with_address_address`, `with_address_with_address` | `numbers.v` | `not_null` |
+| `expose` | `expose_spec` | `numbers.v` | |
+| `from_exposed` | `from_exposed_spec` | `numbers.v` | `exposed` |
+| `==` on two addresses | `eq_ref_spec`; of two live cells, `numbers_apart` | `numbers.v` | |
+| `placed` | `placed` | `numbers.v` | |
 
 The lemmas on a record take the layout: `tiles 0 Ts os`.
 
@@ -381,10 +584,18 @@ Each of these is a lemma, and each shows that a premise is needed.
   holds a token with no part, gives one access at part 2 with one content:
   one of the two tokens is dropped. The logic does not see it. The count of
   the checker does, if it ever proves the two addresses equal.
-- `address`, `with_address`, `expose`, `from_exposed`, `eq_ref` and the
-  alignment of `placed` have no lemma: an address of the machine has no
-  number. `access_in_block` is the rest of `placed`: the address of an
-  access is not the zero, and each of its cells is inside an allocation.
+- `Exposed(at)` is `True`. An address of the machine keeps its block, so
+  nothing of the machine depends on what was exposed: it is what LLVM is
+  told. `from_exposed` runs `AtAddrOp`, which takes the address as an
+  operand; that the compiled program, which has the number alone, runs the
+  same is not proved.
+- `placed` gives that the number is above zero, that the cell is inside
+  its allocation, and that its number is the number of its block plus its
+  offset. It says nothing of alignment: numbers count cells.
+- `numbers_apart` says more than `lang.md` 2.12: `==` on the addresses of
+  two live cells decides whether they are one cell. `eq_ref_spec` is the
+  rule of `lang.md`, which compares numbers and gives no more.
+  `renumber_safe` and `two_cells_safe` are the two on programs.
 
 ## Soundness
 
@@ -403,7 +614,7 @@ from the `Heap` alone. Such a proof has the lemmas of the model and the
 rules of the logic, and nothing of the state of the machine.
 
 `safe e φ` says: start the machine with the one thread `e`, which has seen
-nothing, and a memory with no cell. After any number of steps of any of its
+nothing, a memory with no cell, and no prophecy. After any number of steps of any of its
 threads, in any order, no thread is stuck: each is a value or has a step.
 And where the first thread has ended, its value satisfies `φ`.
 
@@ -662,13 +873,14 @@ so `soundness_memory` gives `soundness` back from this theorem: the one
 statement covers both.
 
 It stands on `vlwp_adequacy`, in `invariants/soundness.v`, which is the
-same for any universe of codes, any well formed state `σ` and any view `𝓥`
-in it:
+same for any universe of codes, any well formed state `σ` of the memory
+whose live cells have two numbers each (`numbers_inv`),
+any view `𝓥` in it, and any set `ps` of names of prophecies already given:
 
 ```
 (∀ `{!noprolG Σ, !levGS Σ code} tid,
    ⎡time_ctx⎤ -∗ closed (Thread 0) -∗ vlwp tid ⊤ e (λ v, ⌜φ v⌝)) →
-adequate NotStuck (e at 𝓥) σ (λ v _, φ v)
+adequate NotStuck (e at 𝓥) (mkPState σ ps) (λ v _, φ v)
 ```
 
 Its proof is the soundness of `lwp`, with the state of the logic of gpfsl
@@ -865,14 +1077,16 @@ written against those statements and proved.
 
 | File | What is in it |
 |---|---|
-| `cell.v` | An atomic cell with one state: `Cell`, `Seen`, `Turn`, `Wrote`, and the load, the store and the compare-and-exchange at every order. A count of handles. |
+| `cell.v` | An atomic cell with one state: `Cell`, `Seen`, `Turn`, `Wrote`, and the load, the store, the compare-and-exchange and the update in place at every order. A count of handles. |
 | `views.v` | `In`, `At`, `Pending` and `Released`, their moves, and the fences. |
 | `masks.v` | `Mask(thread, bound)` read over the two families of masks. |
-| `shared.v` | A cell in an invariant, with what its state guards: what an order moves. `fetch_add` and `fetch_sub`. |
+| `shared.v` | A cell in an invariant, with what its state guards: what an order moves. |
 | `mutex.v` | The `Mutex`, with its `cancel`, and a program proved safe. |
 | `arc.v` | `Arc`, and a program proved safe. |
 | `counter.v` | A counter at `.Relaxed`, and a program proved safe. |
 | `window.v` | An invariant of each kind under one `Mask`, on a program proved safe. |
+| `prophecy.v` | `Prophecy`, `prophecy.new`, an atomic instruction that resolves one, and a program proved safe. |
+| `sequential.v` | A cell whose every access is at `.Sequential`, and Dekker's mutual exclusion proved safe. |
 | `assumptions.v` | `Print Assumptions` on each lemma of the tables below. |
 
 `Print Assumptions` says "Closed under the global context" of each lemma
@@ -881,6 +1095,11 @@ named in this section.
 ### The atomic cell of the machine
 
 What the machine does, which the statements below have to be true of:
+
+- **A compare-and-exchange gives the value it read**, and wrote where that
+  value is the one expected.
+- **An update in place** reads a write, puts its own right after it, and
+  gives the value it read. It never fails.
 
 - **A cell is every write it ever had.** A write has a stamp, a value and
   a view: what its thread had seen when it wrote, as far as the order
@@ -902,15 +1121,10 @@ What the machine does, which the statements below have to be true of:
   has seen every access to the cell, and a load that is not atomic unless
   it has seen every write.
 
-What the machine does not have:
-
-- **`.Sequential` on an access** is `.AcquireRelease`. A load or a store
-  neither reads nor changes the one view that `fence(.Sequential)` keeps
-  for all threads. So a load at `.Sequential` may read a write that is not
-  the last.
-- **An add in place.** `fetch_add` is a load and a compare-and-exchange,
-  tried again until the second succeeds.
-- **The value a compare-and-exchange found.** It gives a boolean.
+- **An access at `.Sequential`** reads and moves the one view that
+  `fence(.Sequential)` keeps for all threads. A load reads no write older
+  than the last write at `.Sequential` of the cell. A store or an update
+  puts its write after it.
 
 ### Views
 
@@ -1009,11 +1223,12 @@ It is not sound for:
   state, and its write is not the last. `threads/mutex.v` proves a mutex
   whose `unlock` is such a store: its content speaks of each write of 0
   that no write follows, and not of one state.
-- **Every access at `.Sequential`.** On this machine an access at
-  `.Sequential` is an access at `.AcquireRelease`. Its statement here is
-  that of `.AcquireRelease`, and the rule above is still what makes the
-  last write the state. A machine whose loads at `.Sequential` read the
-  last write would need no rule for such a cell.
+
+A cell whose every access is at `.Sequential` needs no rule: its last
+write is its state. That is the cell of the section "Sequential
+consistency" below. An access at `.Sequential` to a `Cell` with a rule is
+still stated as one at `.AcquireRelease`: `cell.v` does not use what
+`.Sequential` adds.
 
 **The `Seen`.** Every instruction takes a part of the `Seen` and gives it
 back. This is how "the thread has seen the cell" is carried: by a token
@@ -1230,10 +1445,11 @@ pub extern store: function (
           .Sequential { ViewLe(now, view(next)) }
       });
 
-// A compare-and-exchange from an .Open value. It gives whether it succeeded.
-// Where it did, the value of the cell was `expected`, and the new write is the
-// last. Its view is above the view of the write it read, at every order.
-// `success` is any order; `failure` is .Relaxed, .Acquire or .Sequential.
+// A compare-and-exchange from an .Open value. It gives the value it found, and
+// it succeeded where that is `expected`. Where it did, the value of the cell
+// was `expected`, and the new write is the last. Its view is above the view of
+// the write it read, at every order. `success` is any order; `failure` is
+// .Relaxed, .Acquire or .Sequential.
 pub Reads = function (order: Order) -> Bool {
     match order { .Relaxed { .No } .Release { .No } .Acquire { .Yes } .AcquireRelease { .Yes } .Sequential { .Yes } }
 };
@@ -1248,9 +1464,9 @@ pub extern compare_exchange: function (
     open: Eq(rule(expected), .Open),
     cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before),
     did: match Writes(success) { .No { Releases(released, thread) } .Yes { Unit } },
-) -> (ok: Bool, now: View,
+) -> (found: u64, now: View,
       seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
-      outcome: match ok {
+      outcome: match found == expected {
           .Yes { (same: Eq(value, expected), next: Write,
                   cell: Cell(at, id, rule, desired, next),
                   above: ViewLe(view(w), view(next)), wrote: Wrote(id, next, desired),
@@ -1263,29 +1479,29 @@ pub extern compare_exchange: function (
                       .No { Acquires(view(next), thread) }
                       .Yes { ViewLe(view(next), now) }
                   }) }
-          .No { (r: Write, got: 0 u64, differs: Not(Eq(got, expected)),
-                 cell, wrote: Wrote(id, r, got),
+          .No { (r: Write, cell, wrote: Wrote(id, r, found),
                  read: match Reads(failure) {
                      .No { Acquires(view(r), thread) }
                      .Yes { ViewLe(view(r), now) }
                  }) }
       });
 
-// An add in place, on a cell whose value is .Open. It gives the value that was
-// there, and what a compare-and-exchange that succeeds gives. fetch_sub is the
-// same with a subtract.
+// An add in place, one instruction, on a cell whose value is .Open and whose
+// rule has no .Held value. It gives the value that was there, and what a
+// compare-and-exchange that succeeds gives. fetch_sub is the same with a
+// subtract.
 pub extern fetch_add: function (
     at: Ref(u64), by: u64, order: const Order,
     id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write,
     part: Part, thread: ThreadId, before: View, released: View,
     open: Eq(rule(value), .Open),
+    no_turn: function (any: u64) -> Not(Eq(rule(any), .Held)),
     cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before),
     did: match Writes(order) { .No { Releases(released, thread) } .Yes { Unit } },
 ) -> (old: u64, same: Eq(old, value), next: Write, now: View,
       cell: Cell(at, id, rule, add(value, by), next),
       seen: At(Seen(at, id, part), now), saw: In(now), after: ViewLe(before, now),
       above: ViewLe(view(w), view(next)), wrote: Wrote(id, next, add(value, by)),
-      turn: At(TurnOf(at, id, rule, add(value, by), next), now),
       carries: match Writes(order) { .No { ViewLe(released, view(next)) } .Yes { ViewLe(now, view(next)) } },
       read: match Reads(order) { .No { Acquires(view(next), thread) } .Yes { ViewLe(view(next), now) } });
 ```
@@ -1315,30 +1531,32 @@ the order of the machine, and the lemma says what it gives by cases on
 | `compare_exchange` | `success` `.AcquireRelease` | `CAS _ AcqRel AcqRel` | `cell_cas` |
 | `compare_exchange` | `success` `.Sequential` | `CAS _ SeqCst SeqCst` | `cell_cas` |
 | `compare_exchange` | `failure` `.Relaxed`, `.Acquire`, `.Sequential` | the first order of `CAS`: `Relaxed`, `AcqRel`, `SeqCst` | `cell_cas` |
-| `fetch_add`, `fetch_sub` | every order | none: a loop | `fetch_add_spec`, `fetch_sub_spec`, in `shared.v` |
+| `fetch_add` | `.Relaxed` | `Rmw PlusOp _ _ Relaxed Relaxed` | `cell_rmw` |
+| `fetch_add` | `.Acquire` | `Rmw PlusOp _ _ AcqRel Relaxed` | `cell_rmw` |
+| `fetch_add` | `.Release` | `Rmw PlusOp _ _ Relaxed AcqRel` | `cell_rmw` |
+| `fetch_add` | `.AcquireRelease` | `Rmw PlusOp _ _ AcqRel AcqRel` | `cell_rmw` |
+| `fetch_add` | `.Sequential` | `Rmw PlusOp _ _ SeqCst SeqCst` | `cell_rmw` |
+| `fetch_sub` | every order | `Rmw MinusOp`, at the same orders | `cell_rmw` |
 
 `unshare` is an update under a mask, as `thaw` is: it opens the invariant
 of the machine's memory, which `vlwp_hist_inv` hands before any step.
 
 What a lemma says less than its signature, or otherwise:
 
-- **`compare_exchange` gives a boolean.** `lang.md` 4.10 has it give the
-  value that was there. The machine gives that value to the logic and not
-  to the program: where it fails, `cell_cas` gives `got` as an erased
-  value, with `Wrote(id, r, got)` and `got ≠ expected`. The signature
-  above says so. An instruction that gives the value needs a machine whose
-  compare-and-exchange returns it. Its rule would be the same.
-- **`fetch_add` is not one step.** The signature above is that of an
-  instruction that reads the last write and puts its own right after it,
-  and it is what `compare_exchange` gives where it succeeds. The machine
-  has no such instruction. `fetch_add_spec` proves the loop, and a loop
-  does not stand where an invariant is open. So the lemma takes the
-  invariant, with the tracked step that the program would run between
-  `open` and `close`, and runs that step once, at the compare-and-exchange
-  that succeeds. It is the statement of `open`, `fetch_add`, the step and
-  `close` as one. To have `fetch_add` as the signature states it, the
-  machine needs an update instruction that never fails. Its rule is the
-  case of `CasSucS` in `gpfsl.lang`, with no value expected.
+- **`compare_exchange` gives the value it found**, as `lang.md` 4.10 has
+  it. `cell_cas` states the outcome by cases on whether that value is the
+  one expected, which is how the program finds out.
+- **`fetch_add` asks that the rule has no `.Held` value**, beside the
+  `.Open` value of the cell. It reads some write that the thread has not
+  seen past, and it puts its own right after it. Take the rule of the
+  mutex: a compare-and-exchange writes 1, which is `.Held`, and the holder
+  stores 0, at a stamp that need not be right after. A thread that has not
+  seen that store adds to the 1, right after it: its write is not the
+  last, and it gave a value that was not the state. With no `.Held` value
+  every write that is not the last has a write right after it, so the
+  instruction read the last write. A compare-and-exchange is not caught
+  by this: it names the value it expects, and that value is `.Open`.
+- **`fetch_add` leaves no `Turn`.** No value of its rule is `.Held`.
 - **The integers have no width.** `add(value, by)` is the sum of two
   integers in the lemma.
 - **`store` asks no `ViewLe(view(w), view(next))`.** A store does not read,
@@ -1516,11 +1734,15 @@ a store do not.
 | `open`, `load`, `close` | `shared_load` |
 | `open`, `store`, the step, `close` | `shared_store` |
 | `open`, `compare_exchange`, the step, `close` | `shared_cas` |
-| `open`, `fetch_add`, the step, `close` | `fetch_add_spec`, `fetch_sub_spec` |
+| `open`, `fetch_add`, the step, `close` | `shared_rmw`; `fetch_add_spec`, `fetch_sub_spec` |
 
 - `shared_load` gives the value of a write. Where it is `.Final` the write
   is the last, and the load runs a step on `R(value)`, which it does not
   change. The `Give` of that step is objective: no write publishes it.
+- `shared_rmw` is the update in place on a cell whose every value is
+  `.Open`: the instruction with the invariant open across it. Its step
+  takes `R(old)` and gives `R(new)`, as that of a compare-and-exchange
+  that succeeds.
 - `shared_store` asks the `Turn`. It does not give the step what the old
   value guarded: a store does not carry the view of the write before it.
   The logic drops it. A program takes it out with the `In` it got with
@@ -1587,11 +1809,11 @@ pub lock = function (
         (did) = atomic.released_none();                 // the write publishes nothing
         (saw) = atomic.in_none();
         invariant.open(handle = shared);                // state, w, cell and held are in scope
-        (ok, now, seen, outcome) =
+        (found, now, seen, outcome) =
             atomic.compare_exchange(at = flag, expected = 0, desired = 1,
                                     success = .Acquire, failure = .Relaxed);
         atomic.at_elim(kept = seen);                    // the part of the Seen is the thread's again
-        match ok {
+        match found == 0 {
             .Yes {
                 (same, next, cell, above, turn, read) = outcome;
                 // same: the state was 0, so `held` is the data. read and above: the
@@ -1655,8 +1877,8 @@ pub cancel = tracked function (
 | `cancel` | `mutex_cancel` | `shared_cancel` |
 
 The two programs of the model, `lock` and `unlock`, are the instructions
-of the listing: a loop on one compare-and-exchange, and one store. What is
-proved:
+of the listing: a loop on one compare-and-exchange, whose result is
+compared with 0, and one store. What is proved:
 
 - `lock` gives what the mutex protects and the guard. `unlock` takes both.
   The guard is the `Turn`: only the thread that locked stores 0.
@@ -1792,9 +2014,9 @@ pub drop = function (T: * Type, arc: Arc(T), state: Heap, thread: ThreadId, boun
 | Function | Lemma, in `arc.v` | What it uses of `shared.v` |
 |---|---|---|
 | `new` | `arc_new_spec` | `shared_create`, with a content that names its invariant |
-| `clone` | `arc_clone_spec` | `fetch_add_spec`, at `CAS _ Relaxed Relaxed` |
+| `clone` | `arc_clone_spec` | `fetch_add_spec`, at `Rmw PlusOp _ _ Relaxed Relaxed` |
 | `get` | `arc_get_spec` | |
-| `drop` | `arc_drop_spec` | `fetch_sub_spec`, at `CAS _ Relaxed AcqRel`; `fence_acquire`; `shared_cancel` |
+| `drop` | `arc_drop_spec` | `fetch_sub_spec`, at `Rmw MinusOp _ _ Relaxed AcqRel`; `fence_acquire`; `shared_cancel` |
 | `one_more`, `one_less` | `arc_step_clone`, `arc_step_drop` | |
 
 What is proved:
@@ -1819,7 +2041,103 @@ What is proved:
 
 `Own(count, handles, _)` is the one algebra the model has for a library:
 `count_auth` and `count_frag` of `cell.v`, a count of units with the sum
-of their parts. `fetch_add` and `fetch_sub` are the loops of `shared.v`.
+of their parts. `fetch_add` and `fetch_sub` are one instruction each.
+
+### `prophecy.lus`
+
+```
+// prophecy.lus
+
+// Prophecy(name, values): the values the prophecy `name` will be resolved
+// with, in order. Each is the value an atomic instruction gave, with the
+// value its resolve carried.
+pub extern Prophecy: function (V: Type, name: Name, values: List(V)) -> tracked Type;
+
+pub extern new: function () -> (name: Name, values: 0 List(V), prophecy: Prophecy(V, name, values));
+```
+
+| The library | The model, in `prophecy.v` |
+|---|---|
+| `Prophecy(name, values)` | `prophecy p pvs`: `⎡proph p pvs⎤`, with `pvs` a list of pairs of words |
+| `prophecy.new` | `prophecy_new`, on the instruction `NewProph` |
+| an atomic extern that takes `Prophecy(name, .Cons(v, rest))` and gives `Prophecy(name, rest)` | `prophecy_resolve`, and `prophecy_resolve_atomic` where an invariant of kind `.Atomic` is open: the rule of the instruction, with `v` its result |
+| a `Prophecy` is held once | `prophecy_once` |
+| a `Prophecy` does not depend on what a thread has seen | `prophecy_objective` |
+
+`prophecy_resolve` takes the rule of the instruction as it is, a weakest
+precondition of `e`, and gives the weakest precondition of `Resolve e #p
+w`: what the instruction gives, and `values = (result, w) :: rest` with
+the prophecy at `rest`. `read_instr`, `write_instr`, `cas_instr` and
+`rmw_instr` say that a load, a store, a compare-and-exchange and an update
+in place are such instructions, so each lemma of `cell.v` is resolved so.
+
+`foresee_safe`: a program makes a prophecy, and resolves it with the value
+a load of a cell gives. Its proof holds that value before the load. No
+thread is ever stuck, and the program gives 7.
+
+Where it differs from `lang.md` 4.9:
+
+- **`prophecy.new` is an instruction here**, `NewProph`, and so is the
+  resolve. The library has them tracked, with no code. The machine of the
+  model is the program with its prophecies still in it. That a program
+  with them erased has the same runs is not proved here. Iris proves it for
+  HeapLang.
+- **A prophecy is resolved by an instruction that is one step.** The value
+  it is resolved with is the value the instruction gives, and one more
+  word `w`, which the program holds. An erased value that is not one word
+  has no place in the `Resolve` of the machine.
+- **The values of a prophecy are words**, and not values of any type `V`.
+
+### Sequential consistency
+
+`lang.md` 4.10 has `.Sequential(cells)`, the kind of an invariant over
+cells that are accessed with `.Sequential` only. In the model it is an
+invariant of kind `.Atomic` whose content holds a `SeqCell` for each of
+those cells.
+
+```
+// SeqCell(at, id, value): the cell at `at` is atomic, every access to it is at
+// .Sequential, and it holds `value`. It is objective.
+pub extern SeqCell: function (at: Ref(u64), id: Name, value: u64) -> tracked Type;
+```
+
+| The library | Lemma, in `sequential.v` |
+|---|---|
+| `SeqCell(at, id, value)` | `seqcell l γ z`, defined in `cell.v`; the token `TSeqCell` of `tokens.v` |
+| the whole access makes the cell, and the whole `Seen` gives it back | `seqcell_make`, `seqcell_unmake` |
+| `load` at `.Sequential` gives `value` | `seqcell_load` |
+| `store` at `.Sequential`, by any thread | `seqcell_store` |
+| `compare_exchange` at `.Sequential` gives `value`, and wrote where it is the one expected | `seqcell_cas` |
+| `fetch_add`, `fetch_sub` at `.Sequential` give `value` | `seqcell_rmw` |
+
+There is no rule, no `Turn` and no `Wrote`: a load gives the value of the
+cell and not the value of some write, and any thread stores. Each
+instruction takes a part of the `Seen` of `cell.v` and gives it back. The
+state is "synchronized", as `lang.md` says: `seqcell` holds, with the last
+write, that the view of all the threads holds that write, so the next
+access at `.Sequential` reads it or comes after it.
+
+`dekker_safe`: two cells `x` and `y` hold 0, in one invariant. A thread
+stores 1 in `x` and loads `y`; the other stores 1 in `y` and loads `x`;
+each at `.Sequential`. A thread that loads 0 writes a third cell with a
+store that is not atomic. Two such stores would race, and a race is a
+stuck step. No thread is ever stuck: at most one thread loads 0. With the
+accesses at `.AcquireRelease` both may load 0, and the proof does not go
+through.
+
+Where it differs from `lang.md`:
+
+- **The kind is `.Atomic`.** The model has no third family of invariants.
+  What `.Sequential(cells)` adds is in the token: a content that holds
+  `SeqCell` for a cell says that every access to it is at `.Sequential`,
+  since no other instruction has a lemma that takes a `SeqCell`.
+- **The cell in the content is a `SeqCell`, not the whole `Access`**, made
+  from it by `seqcell_make`.
+- **`fence(.Sequential)` has no history of `Seen(cell, w)`.** `seqcell`
+  keeps the one fact it needs, a lower bound of the view of all the
+  threads, inside the token.
+
+Peterson's lock is not proved. It is Dekker's argument with a third cell.
 
 ### Where a statement differs from `lang.md`
 
@@ -1848,18 +2166,20 @@ of their parts. `fetch_add` and `fetch_sub` are the loops of `shared.v`.
   What it lacks is the whole `Seen` and the whole access.
 - **`create` gives the name to the content.** `Arc` and `join` keep parts
   of the stake of an invariant in its own content.
-- **`compare_exchange` gives a boolean**, and `fetch_add` is a loop.
-- **`.Sequential` on an access is `.AcquireRelease`.**
+- **`fetch_add` asks a rule with no `.Held` value.**
+- **`.Sequential` is stronger than `seq_cst` of C11 in one case**, which
+  the backend owes: the section "The machine" says which.
 - **`fence(.Acquire)` takes one `Pending`.** Several are paired first.
 
 ### What it does not have
 
 - A cell with no rule, as a token of the library. `threads/mutex.v` proves
   one use of it, over the tokens of the machine.
-- An invariant of kind `.Sequential(cells)`: the machine has no access at
-  `.Sequential` that reads the last write.
+- A family of invariants for the kind `.Sequential(cells)`, and Peterson's
+  lock.
 - `Own` over any algebra: the model has the count of handles, a token held
   once, and the stake.
-- Prophecies: the machine has none.
+- The erasure of prophecies: that a program with `NewProph` and `Resolve`
+  taken out has the same runs.
 - A width for an integer: `fetch_add` adds integers.
 - A cell of another type than one integer.

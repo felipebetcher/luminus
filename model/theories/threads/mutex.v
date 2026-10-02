@@ -25,7 +25,7 @@ From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
 From iris.base_logic.lib Require Import ghost_var.
 From luminus.threads Require Export soundness.
-From gpfsl.logic Require Import lifting proofmode new_delete.
+From luminus.gpfsl.logic Require Import lifting proofmode new_delete.
 From luminus Require Import builtin.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
@@ -34,7 +34,7 @@ From iris.prelude Require Import options.
 (** Takes the mutex: tries until the flag goes from 0 to 1. *)
 Definition lock : val :=
   rec: "lock" ["m"] :=
-    if: casᵃᶜ("m", #0, #1) then #☠ else "lock" ["m"].
+    if: casᵃᶜ("m", #0, #1) = #0 then #☠ else "lock" ["m"].
 
 (** Gives the mutex back. *)
 Definition unlock : val :=
@@ -163,13 +163,17 @@ Section mutex.
         constructor. }
     iIntros "!>" (b' t' v' Vr V'' ζ'' ζn) "(%F & #HV'' & _ & Hat & CASE)".
     destruct F as ([Hζ0 Hζ''] & Ht' & _ & _).
-    iDestruct "CASE" as "[[(-> & _ & ->) _]|[[-> ->] (%Vw & %F & _ & %HVw)]]".
-    - (* The compare-and-exchange failed: nothing changes, and the loop
-         goes on. *)
+    iDestruct "CASE" as "[[(-> & %Hneq & ->) _]|[[-> ->] (%Vw & %F & _ & %HVw)]]".
+    - (* The compare-and-exchange failed: it found a 1. Nothing changes,
+         and the loop goes on. *)
+      assert (v' = LitInt 1) as ->.
+      { assert (ζ !! t' = Some (#v', Vr)) as Hv by by eapply lookup_weaken.
+        destruct (Hbits _ _ _ Hv) as [[= ->]|[= ->]]; [by inversion Hneq|done]. }
       iDestruct (close_shared _ (inside flag γ R) with "[Hat Hslots] Ho Hm")
         as "Hm"; [done| |].
       { iApply inside_interp. iExists ζ, _. by iFrame. }
-      iModIntro. iFrame "Hm". vlwp_if. iApply ("IH" with "Hs HΦ").
+      iModIntro. iFrame "Hm". vlwp_op.
+      vlwp_if. iApply ("IH" with "Hs HΦ").
     - (* It read a write of 0 and put a 1 right after it. What that write
          published is taken, and the thread has seen its view. *)
       destruct F as (Hfresh & -> & _ & HVr & _).
@@ -191,7 +195,8 @@ Section mutex.
           iApply big_sepM_delete; [done|]. iSplitR.
           { iLeft. iPureIntro. right. rewrite lookup_insert_eq. by eexists. }
           iApply (writes_mono with "Hslots"). by apply insert_subseteq. }
-      iModIntro. iFrame "Hm". vlwp_if. iApply vlwp_value_into.
+      iModIntro. iFrame "Hm". vlwp_op.
+      vlwp_if. iApply vlwp_value_into.
       iApply ("HΦ" with "HR Hs").
   Qed.
 

@@ -31,31 +31,27 @@ From iris.algebra Require Import auth.
 From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
 From luminus.atomics Require Export views.
-From gpfsl.logic Require Import lifting proofmode relacq.
+From luminus.gpfsl.logic Require Import lifting proofmode relacq.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
 #[local] Open Scope nat_scope.
 
-(** [fetch_add]: the machine has no instruction that adds in place. It is
-    a load and a compare-and-exchange, tried again until the second
-    succeeds. The orders are those of the compare-and-exchange. *)
-Definition fetch_add (or ow : memOrder) : val :=
-  rec: "fetch_add" ["l"; "k"] :=
-    let: "old" := !ʳˡˣ"l" in
-    if: CAS "l" "old" ("old" + "k") Relaxed or ow then "old"
-    else "fetch_add" ["l"; "k"].
+(** [fetch_add] and [fetch_sub] are each one instruction of the machine,
+    the update in place: it gives the value it read. [or] is the order of
+    its read and [ow] the order of its write. *)
+Notation fetch_add or ow l k := (Rmw PlusOp l%E k%E or ow) (only parsing).
+Notation fetch_sub or ow l k := (Rmw MinusOp l%E k%E or ow) (only parsing).
 
-Definition fetch_sub (or ow : memOrder) : val :=
-  λ: ["l"; "k"], fetch_add or ow ["l"; #0 - "k"].
-
-(** A load, a store and a compare-and-exchange on an atomic cell are each
-    one step of the machine, at every order. *)
+(** A load, a store, a compare-and-exchange and an update in place on an
+    atomic cell are each one step of the machine, at every order. *)
 Lemma read_atomic o (l : loc) : Relaxed ⊑ o → Atomic (Read o #l).
 Proof. destruct o; [done|..]; rewrite /Atomic /=; eauto. Qed.
 Lemma write_atomic o (l : loc) (z : Z) : Relaxed ⊑ o → Atomic (Write o #l #z).
 Proof. destruct o; [done|..]; rewrite /Atomic /=; eauto. Qed.
 Lemma cas_atomic (l : loc) (e d : Z) orf or ow :
   Atomic (CAS #l #e #d orf or ow).
+Proof. rewrite /Atomic /=. eauto. Qed.
+Lemma rmw_atomic op (l : loc) (k : Z) or ow : Atomic (Rmw op #l #k or ow).
 Proof. rewrite /Atomic /=. eauto. Qed.
 
 Section shared.
@@ -265,9 +261,11 @@ Section shared.
 
   (** ** [compare_exchange] *)
 
-  (** A compare-and-exchange from a value that is [Open]. Where it succeeds
-      the step of the proof is run, at the view of the new write. Where it
-      fails nothing moves, and the thread knows a write of another value. *)
+  (** A compare-and-exchange from a value that is [Open]. It gives the
+      value it found, and it succeeded where that is the value expected.
+      Where it succeeds the step of the proof is run, at the view of the
+      new write. Where it fails nothing moves, and the thread knows a write
+      of the value it was given. *)
   Lemma shared_cas n l γ rule R dq q orf or ow e d tid (Give Get : vProp) Φ :
     fam n = Shared → Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow →
     rule e = Open →
@@ -276,17 +274,17 @@ Section shared.
       interp mask (R d) ∗ Get) →
     invariant n (shared_inside l γ rule R) -∗ stake n dq -∗ aseen l γ q -∗
     (if decide (AcqRel ⊑ ow) then Give else △{tid} Give) -∗
-    (∀ b : bool,
-      (if b then
+    (∀ z' : Z,
+      (if decide (z' = e) then
          (if decide (AcqRel ⊑ or) then Get else ▽{tid} Get) ∗
          (if decide (AcqRel ⊑ ow) then True else aseen l γ q) ∗
          (if decide (rule d = Held) then ∃ t, turn l γ t else True)
        else
          stake n dq ∗ aseen l γ q ∗
          (if decide (AcqRel ⊑ ow) then Give else △{tid} Give) ∗
-         ∃ (z' : Z) t' V', ⌜z' ≠ e⌝ ∗ wrote l γ t' z' V' ∗
+         ∃ t' V', wrote l γ t' z' V' ∗
            (if decide (AcqRel ⊑ orf) then ⊒V' else ▽{tid} (⊒V'))) -∗
-      Φ #b) -∗
+      Φ #z') -∗
     vlwp tid ⊤ (CAS #l #e #d orf or ow) Φ.
   Proof.
     iIntros (Hn ??? He Hstep) "#Hi Hs Hsh Hg HΦ".
@@ -294,16 +292,16 @@ Section shared.
       ⌜if decide (AcqRel ⊑ ow) then Vg ⊑ V0 else Vg ⊑ Vrel⌝ -∗
       @{Vg} Give -∗ ⊒V0 -∗
       (if decide (AcqRel ⊑ ow) then True else △{tid} (⊒Vrel)) -∗
-      (∀ b : bool,
-        (if b then
+      (∀ z' : Z,
+        (if decide (z' = e) then
            (if decide (AcqRel ⊑ or) then Get else ▽{tid} Get) ∗
            (if decide (AcqRel ⊑ ow) then True else aseen l γ q) ∗
            (if decide (rule d = Held) then ∃ t, turn l γ t else True)
          else
            stake n dq ∗ aseen l γ q ∗ @{Vg} Give ∗
-           ∃ (z' : Z) t' V', ⌜z' ≠ e⌝ ∗ wrote l γ t' z' V' ∗
+           ∃ t' V', wrote l γ t' z' V' ∗
              (if decide (AcqRel ⊑ orf) then ⊒V' else ▽{tid} (⊒V'))) -∗
-        Φ #b) -∗
+        Φ #z') -∗
       vlwp tid ⊤ (CAS #l #e #d orf or ow) Φ)%I with "[Hs Hsh]" as "Hcore".
     { iIntros (Vg V0 Vrel HVg) "Hg #HV0 Hrel HΦ".
       pose proof (cas_atomic l e d orf or ow).
@@ -314,8 +312,9 @@ Section shared.
       iModIntro.
       iApply (cell_cas _ _ _ _ _ _ _ orf or ow e d tid V0 Vrel
                 with "[$Hcell $Hsh $HV0 $Hrel]"); [done..|].
-      iIntros "!>" (b V'') "(#HV'' & Hsh & %HV0 & Hcase)".
-      destruct b.
+      iIntros "!>" (z' V'') "(#HV'' & Hsh & %HV0 & Hcase)".
+      iSpecialize ("HΦ" $! z').
+      destruct (decide (z' = e)) as [->|Hne].
       - iDestruct "Hcase"
           as (Vw) "(<- & Hcell & %HVw & _ & Hturn & %HVo & Hacq)".
         iAssert (@{Vw} Give)%I with "[Hg]" as "Hg".
@@ -335,7 +334,7 @@ Section shared.
         iDestruct (close_shared _ (shared_inside l γ rule R)
                      with "[Hcell HR] Ho Hm") as "Hm"; [done| |].
         { iApply shared_inside_interp. iExists d, _, Vw. iFrame. }
-        iModIntro. iFrame "Hm". iApply ("HΦ" $! true).
+        iModIntro. iFrame "Hm". iApply "HΦ".
         iFrame "Hout". iSplitL "Hget Hacq".
         { destruct (decide (AcqRel ⊑ or)).
           - iDestruct "Hacq" as %HVw'. iApply (view_at_elim with "[] Hget").
@@ -343,34 +342,99 @@ Section shared.
           - iApply (acq_at_intro with "Hacq Hget"). }
         destruct (decide (rule d = Held)); [|done]. iExists _.
         iApply (view_at_elim with "HV'' Hturn").
-      - iDestruct "Hcase" as (z' t' V') "(%Hne & Hcell & #Hw & Hacq)".
+      - iDestruct "Hcase" as (t' V') "(Hcell & #Hw & Hacq)".
         iDestruct (close_shared _ (shared_inside l γ rule R)
                      with "[Hcell HR] Ho Hm") as "Hm"; [done| |].
         { iApply shared_inside_interp. iExists z, _, V. iFrame. }
-        iModIntro. iFrame "Hm". iApply ("HΦ" $! false). iFrame "Hs".
+        iModIntro. iFrame "Hm". iApply "HΦ". iFrame "Hs".
         iDestruct (view_at_elim with "HV'' Hsh") as "$". iFrame "Hg".
-        iExists z', t', V'. iFrame "Hw". iSplit; [done|].
+        iExists t', V'. iFrame "Hw".
         destruct (decide (AcqRel ⊑ orf)); [|done]. iDestruct "Hacq" as %HV'.
         by iApply (monPred_in_mono with "HV''"). }
     destruct (decide (AcqRel ⊑ ow)) as [Ha|Ha].
     - iDestruct (view_at_intro with "Hg") as (Vg) "[#HVg Hg]".
       iApply ("Hcore" $! Vg Vg ∅ with "[//] Hg HVg [//]").
-      iIntros (b) "H". iApply ("HΦ" $! b). destruct b; [done|].
+      iIntros (z') "H". iApply ("HΦ" $! z'). destruct (decide (z' = e)); [done|].
       iDestruct "H" as "($ & $ & Hg & $)". iApply (view_at_elim with "HVg Hg").
     - iApply (vlwp_rel_revert_view_at with "Hg").
       iIntros (Vrel) "#Hrel Hg #HVrel".
       iApply ("Hcore" $! Vrel Vrel Vrel with "[//] Hg HVrel Hrel").
-      iIntros (b) "H". iApply ("HΦ" $! b). destruct b; [done|].
+      iIntros (z') "H". iApply ("HΦ" $! z'). destruct (decide (z' = e)); [done|].
       iDestruct "H" as "($ & $ & Hg & $)". iApply (rel_at_intro with "Hrel Hg").
   Qed.
 
-  (** ** [fetch_add] *)
+  (** ** [fetch_add] and [fetch_sub] *)
 
-  (** [fetch_add] on a cell whose every value is [Open]. It is not one
-      step of the machine, so it is not an instruction that stands where an
-      invariant is open: it takes the invariant and the step of the proof,
-      and runs that step once, at the compare-and-exchange that succeeds.
-      It gives the value that was there. *)
+  (** An update in place on a cell whose every value is [Open]: one
+      instruction, with the invariant open across it. It read the last
+      write, so the step of the proof is run on what the value of the cell
+      guarded, at the view of the new write. It gives the value that was
+      there. *)
+  Lemma shared_rmw n l γ rule R dq q op or ow k tid (Give : vProp)
+      (Get : Z → vProp) Φ :
+    fam n = Shared → Relaxed ⊑ or → Relaxed ⊑ ow → (∀ z, rule z = Open) →
+    (∀ z, is_Some (rmw_eval op z k)) →
+    (∀ z zn, rmw_eval op z k = Some zn →
+      interp mask (R z) ∗ Give ∗ stake n dq ∗
+        (if decide (AcqRel ⊑ ow) then aseen l γ q else True) ⊢ |==>
+      interp mask (R zn) ∗ Get z) →
+    invariant n (shared_inside l γ rule R) -∗ stake n dq -∗ aseen l γ q -∗
+    (if decide (AcqRel ⊑ ow) then Give else △{tid} Give) -∗
+    (∀ z : Z,
+      (if decide (AcqRel ⊑ or) then Get z else ▽{tid} (Get z)) -∗
+      (if decide (AcqRel ⊑ ow) then True else aseen l γ q) -∗ Φ #z) -∗
+    vlwp tid ⊤ (Rmw op #l #k or ow) Φ.
+  Proof.
+    iIntros (Hn ?? Hrule Hop Hstep) "#Hi Hs Hsh Hg HΦ".
+    iAssert (∀ Vg V0 Vrel,
+      ⌜if decide (AcqRel ⊑ ow) then Vg ⊑ V0 else Vg ⊑ Vrel⌝ -∗
+      @{Vg} Give -∗ ⊒V0 -∗
+      (if decide (AcqRel ⊑ ow) then True else △{tid} (⊒Vrel)) -∗
+      vlwp tid ⊤ (Rmw op #l #k or ow) Φ)%I with "[Hs Hsh HΦ]" as "Hcore".
+    { iIntros (Vg V0 Vrel HVg) "Hg #HV0 Hrel".
+      pose proof (rmw_atomic op l k or ow).
+      iApply (vlwp_atomic _ _ _ _ (S (level n))); [done|done|]. iIntros "Hm".
+      iDestruct (open_shared with "Hi Hs Hm") as "(Hc & Ho & Hs & Hm)";
+        [done|lia|].
+      iDestruct (shared_inside_interp with "Hc") as (z t V) "[Hcell HR]".
+      iModIntro.
+      iApply (cell_rmw _ _ _ _ _ _ _ op or ow k tid V0 Vrel
+                with "[$Hcell $Hsh $HV0 $Hrel]"); [done|done|done|done| | |].
+      { intros x. by rewrite Hrule. }
+      { apply Hrule. }
+      iIntros "!>" (zn Vw V'')
+        "(%Hzn & #HV'' & Hsh & %HV0 & Hcell & %HVw & _ & %HVo & Hacq)".
+      iAssert (@{Vw} Give)%I with "[Hg]" as "Hg".
+      { iApply (view_at_mono_2 with "Hg").
+        destruct (decide (AcqRel ⊑ ow)); [by etrans; [|etrans]|by etrans]. }
+      iDestruct (view_at_mono_2 _ Vw with "HR") as "HR"; [done|].
+      iAssert (@{Vw} (if decide (AcqRel ⊑ ow) then aseen l γ q else True) ∗
+               (if decide (AcqRel ⊑ ow) then True else aseen l γ q))%I
+        with "[Hsh]" as "[Hin Hout]".
+      { destruct (decide (AcqRel ⊑ ow)).
+        - iSplitL; [|done]. by iApply (view_at_mono_2 with "Hsh").
+        - iSplitR; [by rewrite view_at_pure|].
+          iApply (view_at_elim with "HV'' Hsh"). }
+      iMod (at_step _ _ Vw (Hstep z zn Hzn) with "[HR Hg Hs Hin]") as "HRG".
+      { rewrite !view_at_sep (view_at_objective_iff (stake n dq)). iFrame. }
+      rewrite view_at_sep. iDestruct "HRG" as "[HR Hget]".
+      iDestruct (close_shared _ (shared_inside l γ rule R)
+                   with "[Hcell HR] Ho Hm") as "Hm"; [done| |].
+      { iApply shared_inside_interp. iExists zn, _, Vw. iFrame. }
+      iModIntro. iFrame "Hm". iApply ("HΦ" with "[Hget Hacq] Hout").
+      destruct (decide (AcqRel ⊑ or)).
+      - iDestruct "Hacq" as %HVw'. iApply (view_at_elim with "[] Hget").
+        by iApply (monPred_in_mono with "HV''").
+      - iApply (acq_at_intro with "Hacq Hget"). }
+    destruct (decide (AcqRel ⊑ ow)) as [Ha|Ha].
+    - iDestruct (view_at_intro with "Hg") as (Vg) "[#HVg Hg]".
+      iApply ("Hcore" $! Vg Vg ∅ with "[//] Hg HVg [//]").
+    - iApply (vlwp_rel_revert_view_at with "Hg").
+      iIntros (Vrel) "#Hrel Hg #HVrel".
+      iApply ("Hcore" $! Vrel Vrel Vrel with "[//] Hg HVrel Hrel").
+  Qed.
+
+  (** [fetch_add] is the update in place that adds. *)
   Lemma fetch_add_spec n l γ rule R dq q or ow k tid (Give : vProp)
       (Get : Z → vProp) Φ :
     fam n = Shared → Relaxed ⊑ or → Relaxed ⊑ ow → (∀ z, rule z = Open) →
@@ -382,24 +446,16 @@ Section shared.
     (∀ z : Z,
       (if decide (AcqRel ⊑ or) then Get z else ▽{tid} (Get z)) -∗
       (if decide (AcqRel ⊑ ow) then True else aseen l γ q) -∗ Φ #z) -∗
-    vlwp tid ⊤ (fetch_add or ow [ #l; #k])%E Φ.
+    vlwp tid ⊤ (fetch_add or ow #l #k) Φ.
   Proof.
-    iIntros (Hn ?? Hrule Hstep) "#Hi Hs Hsh Hg HΦ". iLöb as "IH".
-    rewrite /fetch_add. vlwp_rec. vlwp_bind (Read _ _).
-    iApply (shared_load _ _ _ _ _ _ _ _ _ True%I (λ _, True%I)
-              with "Hi Hs Hsh [//]"); [done|done| |].
-    { intros z Hf. by rewrite Hrule in Hf. }
-    iIntros (z t' V') "Hs Hsh _ _ _". vlwp_let. vlwp_op.
-    vlwp_bind (CAS _ _ _ _ _ _).
-    iApply (shared_cas _ _ _ _ _ _ _ Relaxed or ow z (z + k)%Z tid Give (Get z)
-              with "Hi Hs Hsh Hg"); [done..|].
-    iIntros (b) "H". destruct b.
-    - iDestruct "H" as "(Hget & Hout & _)". vlwp_if.
-      iApply vlwp_value_into. iApply ("HΦ" with "Hget Hout").
-    - iDestruct "H" as "(Hs & Hsh & Hg & _)". vlwp_if.
-      iApply ("IH" with "Hs Hsh Hg HΦ").
+    iIntros (Hn ?? Hrule Hstep) "#Hi Hs Hsh Hg HΦ".
+    iApply (shared_rmw _ _ _ _ _ _ _ PlusOp or ow k tid Give Get
+              with "Hi Hs Hsh Hg HΦ"); [done..| |].
+    - intros z. by eexists.
+    - intros z zn [= <-]. apply Hstep.
   Qed.
 
+  (** [fetch_sub] is the update in place that subtracts. *)
   Lemma fetch_sub_spec n l γ rule R dq q or ow k tid (Give : vProp)
       (Get : Z → vProp) Φ :
     fam n = Shared → Relaxed ⊑ or → Relaxed ⊑ ow → (∀ z, rule z = Open) →
@@ -411,12 +467,12 @@ Section shared.
     (∀ z : Z,
       (if decide (AcqRel ⊑ or) then Get z else ▽{tid} (Get z)) -∗
       (if decide (AcqRel ⊑ ow) then True else aseen l γ q) -∗ Φ #z) -∗
-    vlwp tid ⊤ (fetch_sub or ow [ #l; #k])%E Φ.
+    vlwp tid ⊤ (fetch_sub or ow #l #k) Φ.
   Proof.
     iIntros (Hn ?? Hrule Hstep) "#Hi Hs Hsh Hg HΦ".
-    rewrite /fetch_sub. vlwp_rec. vlwp_op.
-    iApply (fetch_add_spec _ _ _ _ _ _ _ _ _ (0 - k)%Z _ Give Get
-              with "Hi Hs Hsh Hg HΦ"); [done..|].
-    intros z. rewrite -Hstep. by replace (z + (0 - k))%Z with (z - k)%Z by lia.
+    iApply (shared_rmw _ _ _ _ _ _ _ MinusOp or ow k tid Give Get
+              with "Hi Hs Hsh Hg HΦ"); [done..| |].
+    - intros z. by eexists.
+    - intros z zn [= <-]. apply Hstep.
   Qed.
 End shared.
