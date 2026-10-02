@@ -41,7 +41,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use lus_core::check::CheckInfo;
-use lus_core::ids::{CtorId, GlobalId, LetId, Lvl, MatchId, Name, Origin, TermId, TypeConId};
+use lus_core::ids::{
+    CtorId, FixId, GlobalId, LetId, Lvl, MatchId, Name, Origin, TermId, TypeConId,
+};
 use lus_core::signature::Signature;
 use lus_core::store::TermStore;
 use lus_core::term::SortClass;
@@ -277,6 +279,11 @@ pub struct Kernel<'a> {
     /// call that is no term: each stands in code whatever the class of what
     /// it gives (rule 6 of `lang.md` 1.3).
     pub code_bindings: BTreeSet<LetId>,
+    /// The loops typing found to be actions: a loop is a function called
+    /// where it is written (`lang.md` 2.14), and one that takes or gives a
+    /// value used once, calls an action or binds a local with an address
+    /// never unfolds (rule 6 of 1.3). Evaluation reads it.
+    pub action_loops: BTreeSet<FixId>,
     /// The `match`es being checked where a sort with a class is expected,
     /// each with that class: every branch of one is checked against the
     /// sort (`lang.md` 1.3, rule 2). An entry stands while its `match` is
@@ -325,6 +332,7 @@ impl<'a> Kernel<'a> {
             refinements: BTreeMap::new(),
             tracked_functions: Vec::new(),
             code_bindings: BTreeSet::new(),
+            action_loops: BTreeSet::new(),
             sorts_asked: BTreeMap::new(),
             laws: BTreeMap::new(),
             some_value: &no_name,

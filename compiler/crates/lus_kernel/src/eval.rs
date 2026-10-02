@@ -512,6 +512,11 @@ pub fn apply(
         // value that only its result type speaks of: two calls with the same
         // arguments are two calls (rule 6 of `lang.md` 1.3).
         _ if is_bare_action(kernel, fun) => new_value(kernel, at),
+        // So does a loop that is an action: it is a function called where it
+        // is written (`lang.md` 2.14).
+        ValueKind::Fix(id, _, spine) if spine.is_empty() && kernel.action_loops.contains(id) => {
+            new_value(kernel, at)
+        }
         _ => match push_elim(fun, Elim::App(args)) {
             Some(value) => Ok(value),
             None => Err(kernel.refuse(at, Why::Malformed)),

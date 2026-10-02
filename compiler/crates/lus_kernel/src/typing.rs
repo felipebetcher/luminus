@@ -1926,6 +1926,11 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
         definition: None,
     };
     let body_cx = inner.push_as(local, closedness);
+    // A loop that is an action never unfolds (rule 6 of `lang.md` 1.3). It
+    // is said before its body is read, since a loop inside it may call it.
+    if !function && action::loop_acts(kernel, cx, data.body, &pi)? {
+        kernel.action_loops.insert(id);
+    }
     check(kernel, &body_cx, data.body, &result)?;
     if data.unfold == Unfold::Opaque {
         let global = kernel.global;

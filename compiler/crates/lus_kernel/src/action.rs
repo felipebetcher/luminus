@@ -117,10 +117,15 @@ pub(crate) fn kind_of(kernel: &mut Kernel, id: GlobalId, ty: &Value) -> Result<K
 /// True when the body of the global `id` binds a local with an address: the
 /// cell of a local stands in it (`lang.md` 2.10).
 fn binds_cell(kernel: &Kernel, id: GlobalId) -> Result<bool, Refusal> {
-    let store = kernel.store;
     let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
         return Ok(false);
     };
+    binds_cell_in(kernel, body)
+}
+
+/// True when `body` binds a local with an address (`lang.md` 2.10).
+fn binds_cell_in(kernel: &Kernel, body: TermId) -> Result<bool, Refusal> {
+    let store = kernel.store;
     let mut seen: BTreeSet<TermId> = BTreeSet::new();
     let mut todo = vec![body];
     while let Some(at) = todo.pop() {
@@ -212,6 +217,26 @@ fn holds_action(kernel: &Kernel, term: TermId) -> bool {
     false
 }
 
+/// True when the loop of body `body` and of type `ty`, in `cx`, is an action.
+/// A loop is a function called where it is written (`lang.md` 2.14), so it
+/// is one as a definition is (rule 6 of 1.3): its type takes or gives a
+/// value used once, or its body calls an action or binds a local with an
+/// address. The type counts when the loop runs or is tracked.
+pub(crate) fn loop_acts(
+    kernel: &mut Kernel,
+    cx: &Context,
+    body: TermId,
+    ty: &Value,
+) -> Result<bool, Refusal> {
+    if holds_action(kernel, body) || binds_cell_in(kernel, body)? {
+        return Ok(true);
+    }
+    if class::kind_of_function(kernel, cx, ty)? == Some(Kind::Erased) {
+        return Ok(false);
+    }
+    class::takes_or_gives_once_in(kernel, cx, ty)
+}
+
 /// True when the call of `fun` with `args`, typed already in `cx`, is a term
 /// (rule 6 of `lang.md` 1.3): its callee is no action, and every argument
 /// that holds a code address is closed and holds no action. A call through a
@@ -232,15 +257,19 @@ pub(crate) fn is_term(
                 return Ok(false);
             }
         }
-        // A function written where it is called is known. A loop runs where
-        // it is written, and its name is called in its own body only.
+        // A function written where it is called is known.
         Some(Term::Lam(..)) => {
             if holds_action(kernel, fun) {
                 return Ok(false);
             }
         }
+        // A loop is a function called where it is written (`lang.md` 2.14),
+        // and its name is called in its own body only. So it is known, and
+        // typing said whether it is an action.
         Some(Term::Fix(id)) if store.fix_data(id).map(|data| data.kind) == Some(FixKind::Loop) => {
-            return Ok(true);
+            if kernel.action_loops.contains(&id) {
+                return Ok(false);
+            }
         }
         _ => {
             if holds_action(kernel, fun) {
