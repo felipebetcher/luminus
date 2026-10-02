@@ -835,3 +835,101 @@ fn a_constant_of_two_hundred_thousand_bytes_prints_lines_the_reader_takes() {
     assert_eq!(again, program);
     assert_eq!(print_program(&again), printed);
 }
+
+// ---- a string over lines ------------------------------------------------------
+
+#[test]
+fn a_string_over_lines_reads_as_its_pieces_end_to_end() {
+    let one = "string s0 = \"ab\\ncd\"\nstring s1 = \"e\"\n";
+    // A piece may be empty, a line may be blank or end in a comment, and an
+    // item follows the `}`.
+    let pieces =
+        "string s0 = {\n    \"ab\"\n\n    \"\" // nothing\n    \"\\ncd\"\n}\nstring s1 = \"e\"\n";
+    let (one, pieces) = (parse_program(one), parse_program(pieces));
+    assert!(one.is_ok(), "{one:?}");
+    assert_eq!(one, pieces);
+}
+
+#[test]
+fn a_string_that_fits_a_line_is_printed_on_one() {
+    let text = "string s0 = \"hello\\n\"\n";
+    let program = parse_program(text).expect("the text reads");
+    assert_eq!(print_program(&program), text);
+}
+
+#[test]
+fn the_pieces_of_a_string_whose_first_line_is_wrong_are_skipped() {
+    let text = "string nobody = {\n    \"a\"\n    \"b\"\n}\nmain = nobody nobody\n";
+    let errors = parse_program(text).err().unwrap_or_default();
+    let lines: Vec<u32> = errors.iter().map(|error| error.line).collect();
+    assert_eq!(lines, vec![1, 5], "{errors:?}");
+}
+
+#[test]
+fn a_piece_of_a_string_is_one_string_alone_on_its_line() {
+    let found = only_error("string s0 = {\n    \"a\" \"b\"\n}\n");
+    assert!(
+        found.contains("there is text after a piece of a string"),
+        "{found}"
+    );
+    let found = only_error("string s0 = {\n    7\n}\n");
+    assert!(found.contains("a string was expected here"), "{found}");
+}
+
+#[test]
+fn a_string_over_lines_that_is_not_closed_is_refused() {
+    let found = only_error("string s0 = {\n    \"a\"\n");
+    assert!(found.contains("the string is not closed"), "{found}");
+}
+
+#[test]
+fn a_string_of_two_hundred_thousand_bytes_prints_lines_the_reader_takes() {
+    const COUNT: usize = 200_000;
+    let mut builder = Builder::new();
+    // Every byte there is, so every escape is cut at a line end somewhere.
+    let bytes: Vec<u8> = (0..COUNT).map(|at| (at % 256) as u8).collect();
+    builder.string(&bytes);
+    // A string after it, which the reader has to find past the `}`.
+    builder.string(b"after");
+    let program = builder.finish().expect("a program");
+    if let Err(found) = verify(&program) {
+        let lines: Vec<String> = found.iter().map(ToString::to_string).collect();
+        panic!("the program does not verify:\n{}", lines.join("\n"));
+    }
+
+    let printed = print_program(&program);
+    let longest = printed.lines().map(str::len).max().unwrap_or(0);
+    assert!(longest <= 100, "a line of {longest} bytes");
+    assert!(
+        printed.starts_with("string s0 = {\n    \"\\0\\x01\\x02"),
+        "{}",
+        &printed[..60]
+    );
+    assert!(printed.ends_with("\"\n}\nstring s1 = \"after\"\n"));
+    let again = match parse_program(&printed) {
+        Ok(again) => again,
+        Err(errors) => {
+            let lines: Vec<String> = errors.iter().take(5).map(ToString::to_string).collect();
+            panic!("what was printed does not read:\n{}", lines.join("\n"));
+        }
+    };
+    assert_eq!(again, program);
+    assert_eq!(print_program(&again), printed);
+}
+
+#[test]
+fn a_string_just_under_the_longest_line_stays_on_one() {
+    // `string s0 = "` and the closing quote are fourteen bytes.
+    let fits = vec![b'a'; LONGEST_LINE - 14];
+    let mut builder = Builder::new();
+    builder.string(&fits);
+    let mut longer = fits.clone();
+    longer.push(b'a');
+    builder.string(&longer);
+    let program = builder.finish().expect("a program");
+    let printed = print_program(&program);
+    let mut lines = printed.lines();
+    assert_eq!(lines.next().map(str::len), Some(LONGEST_LINE));
+    assert_eq!(lines.next(), Some("string s1 = {"));
+    assert_eq!(parse_program(&printed), Ok(program));
+}

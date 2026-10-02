@@ -11,10 +11,11 @@ use super::{
 };
 
 /// How wide a row of a constant written over lines is, the comma at its end
-/// counted.
+/// counted, and a piece of a string written over lines, its quotes counted.
 const ROW_WIDTH: usize = 100;
 
-/// What stands before a row of a constant written over lines.
+/// What stands before a row of a constant, or a piece of a string, written
+/// over lines.
 const ROW_INDENT: &str = "    ";
 
 /// The program in the text form. The same program always gives the same text.
@@ -69,7 +70,15 @@ pub fn print_program(program: &Program) -> String {
         out.push('\n');
     }
     for (index, bytes) in program.strings.iter().enumerate() {
-        let _ = writeln!(out, "string s{index} = \"{}\"", escape(bytes));
+        let head = format!("string s{index} = ");
+        let text = escape(bytes);
+        out.push_str(&head);
+        // On one line the bytes stand between two quotes.
+        if head.len() + text.len() + 2 <= LINE_LIMIT {
+            let _ = writeln!(out, "\"{text}\"");
+        } else {
+            print_pieces(bytes, &mut out);
+        }
     }
     for (index, def) in program.data.iter().enumerate() {
         let leaves: Vec<String> = def
@@ -133,6 +142,28 @@ fn print_rows(leaves: &[String], out: &mut String) {
         width = width.saturating_add(leaf.len());
     }
     out.push_str("\n}\n");
+}
+
+/// The bytes of a string too long for one line, from the `{` that ends its
+/// first line to the `}` that is its last: pieces of at most [`ROW_WIDTH`]
+/// bytes of text, each a string on a line of its own. A piece ends between
+/// two bytes, so no escape is cut.
+fn print_pieces(bytes: &[u8], out: &mut String) {
+    out.push_str("{\n");
+    let mut piece = String::new();
+    for byte in bytes {
+        let text = escape(std::slice::from_ref(byte));
+        // The indent and the two quotes stand around the piece.
+        if !piece.is_empty() && ROW_INDENT.len() + piece.len() + text.len() + 2 > ROW_WIDTH {
+            let _ = writeln!(out, "{ROW_INDENT}\"{piece}\"");
+            piece.clear();
+        }
+        piece.push_str(&text);
+    }
+    if !piece.is_empty() {
+        let _ = writeln!(out, "{ROW_INDENT}\"{piece}\"");
+    }
+    out.push_str("}\n");
 }
 
 /// The value of one leaf of a constant. The walk keeps its own stack: a

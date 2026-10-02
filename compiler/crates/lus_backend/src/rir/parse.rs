@@ -16,6 +16,12 @@
 //! layout   ::= "layout" NAME "=" "struct" "{" [ lay {"," lay} ] "}"
 //! symbol   ::= "symbol" NAME "(" [ cty {"," cty} ] ")" [ "->" cty ]
 //! string   ::= "string" STRINGID "=" TEXT
+//!            | "string" STRINGID "=" "{" TEXT* "}"    the same over lines:
+//!                                                     `{` ends the first, each
+//!                                                     piece is a line, and `}`
+//!                                                     is the last, alone; the
+//!                                                     string is its pieces
+//!                                                     end to end
 //! data     ::= "data" DATAID ":" lay "=" "{" [ datum {"," datum} ] "}"
 //!                                                     a constant in read-only
 //!                                                     static data, one datum
@@ -977,6 +983,9 @@ enum State {
     /// Inside a constant written over lines. `None` when its first line was
     /// wrong: its rows are skipped up to the line that closes it.
     InData(Option<Box<RawData>>),
+    /// Inside a string written over lines. `None` when its first line was
+    /// wrong: its pieces are skipped up to the line that closes it.
+    InString(Option<Box<RawString>>),
 }
 
 /// Reads the whole file into a raw program, one line at a time.
@@ -1016,6 +1025,7 @@ fn read(text: &str, errors: &mut Errors) -> RawProgram {
             }
             State::InFunction(function) => read_in_function(&mut line, function, &mut raw, errors),
             State::InData(data) => read_in_data(&mut line, data, &mut raw, errors),
+            State::InString(string) => read_in_string(&mut line, string, &mut raw, errors),
         };
     }
     match state {
@@ -1024,6 +1034,7 @@ fn read(text: &str, errors: &mut Errors) -> RawProgram {
             format!("the function `{}` is not closed", function.name.name),
         ),
         State::InData(_) => errors.at(last, "the constant is not closed"),
+        State::InString(_) => errors.at(last, "the string is not closed"),
         State::Top | State::SkipFunction => {}
     }
     raw
@@ -1044,7 +1055,23 @@ fn read_top(line: &mut Line, raw: &mut RawProgram, errors: &mut Errors) -> State
         "variant" => push_item(&mut raw.variants, read_variant(line)),
         "layout" => push_item(&mut raw.layouts, read_layout(line)),
         "symbol" => push_item(&mut raw.symbols, read_symbol(line)),
-        "string" => push_item(&mut raw.strings, read_string(line)),
+        "string" => {
+            // As for a constant: a first line that is wrong still opens the
+            // pieces after it.
+            let opens = matches!(line.tokens.last(), Some(token) if token.tok == Tok::Punct("{"));
+            match read_string(line) {
+                Ok((string, false)) => {
+                    raw.strings.push(string);
+                    Ok(())
+                }
+                Ok((string, true)) => return State::InString(Some(Box::new(string))),
+                Err(found) if opens => {
+                    errors.push(found);
+                    return State::InString(None);
+                }
+                Err(found) => Err(found),
+            }
+        }
         "data" => {
             // The last token is read before the line is: a first line that
             // is wrong still opens the rows after it.
@@ -1150,13 +1177,50 @@ fn read_symbol(line: &mut Line) -> Result<RawSymbol, TextError> {
     })
 }
 
-/// `string s0 = "..."`
-fn read_string(line: &mut Line) -> Result<RawString, TextError> {
+/// `string s0 = "..."`, or `string s0 = {` and nothing more, the first line
+/// of a string written over lines. True for the second.
+fn read_string(line: &mut Line) -> Result<(RawString, bool), TextError> {
     let id = line.tagged('s', "the name of a string")?;
     line.punct("=")?;
+    if line.opens() {
+        let bytes = Vec::new();
+        return Ok((RawString { id, bytes }, true));
+    }
     let bytes = line.text()?;
     line.nothing_more("a string")?;
-    Ok(RawString { id, bytes })
+    Ok((RawString { id, bytes }, false))
+}
+
+/// Reads one line inside a string written over lines: one piece of its
+/// bytes, or the `}` that closes it.
+fn read_in_string(
+    line: &mut Line,
+    string: Option<Box<RawString>>,
+    raw: &mut RawProgram,
+    errors: &mut Errors,
+) -> State {
+    if line.eat_punct("}") {
+        if let Err(found) = line.nothing_more("a string") {
+            errors.push(found);
+        }
+        if let Some(string) = string {
+            raw.strings.push(*string);
+        }
+        return State::Top;
+    }
+    let Some(mut string) = string else {
+        return State::InString(None);
+    };
+    match line.text() {
+        Ok(piece) => {
+            string.bytes.extend(piece);
+            if let Err(found) = line.nothing_more("a piece of a string") {
+                errors.push(found);
+            }
+        }
+        Err(found) => errors.push(found),
+    }
+    State::InString(Some(string))
 }
 
 /// `data d0: lay = { datum, datum }`, or `data d0: lay = {` and nothing
