@@ -1291,8 +1291,8 @@ fn leaves_typed(fx: &mut Fx, w: &W, tree: &Tree) -> usize {
                 let matched = {
                     let d = fx.locals.depth();
                     let (a, b) = (
-                        ok(quote(&mut fx.cx, d, &left, QuoteMode::Folded)),
-                        ok(quote(&mut fx.cx, d, &right, QuoteMode::Folded)),
+                        ok(quote(&mut fx.cx, d, left, QuoteMode::Folded)),
+                        ok(quote(&mut fx.cx, d, right, QuoteMode::Folded)),
                     );
                     let store = fx.cx.store_mut();
                     let nat_head = store.add(lus_core::term::Term::TypeCon(w.nat), Origin::CHECKER);
