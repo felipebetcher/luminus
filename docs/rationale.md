@@ -401,7 +401,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A record in a cell is forgotten field by field.** A record in a cell is its fields in cells, so `pop` of `chain.lus` frees a node with its `*` field `item` still in it. Rejected: reading `item` out first, a load that nothing uses.
 
-**An array is forgotten cell by cell.** The content of an array is the list of the contents of its cells, and a cell of class `*` needs nothing to end wherever it stands in the list. `clear` of `vec.lus` writes only `len`: the block is then asked with every cell `.Uninit`, and the cells that held items are forgotten, beside the spare ones that were empty.
+**An array is forgotten cell by cell.** The content of an array is the list of the contents of its cells, and a cell of class `*` needs nothing to end wherever it stands in the list. `clear` of `vec.lus` writes only `len`: the block is then asked with every cell `.Uninit`, and the cells that held items are forgotten, beside the spare ones that were empty. The length need not be closed: an array of a `T` of class `*` is itself of class `*`, so where the cells are not known one by one it is forgotten whole, which is the same change of content. Rejected: asking a closed length, which `clear` does not have.
 
 **No third cell state.** `.Out`, for a cell taken out of an array, breaks `move_array`, which leaves its source `.Uninit` whatever it held: two holders of one cell. Taking a cell out is a cut of the access (4.6). Rejected with it: `calloc` as a way to have no `.Uninit`, since zero bytes are a value of few types, and a cell of a type of class `1` must still be empty to be freed.
 
@@ -596,6 +596,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 ### 3.1 Decided arithmetic
 
 **The checker decides linear arithmetic; nothing else is automated.** Bounds and overflow are most of what machine code proves, and the fragment is decidable: a proof or a counterexample, never a timeout. It is erased, so it hides nothing that runs.
+
+**A hole whose type is fixed is decided where a goal needs the fact it stands in.** `filled = snoc_spare(.., _, ..)` in `push` of `vec.lus` is an equation the mend of the next line needs, and its proof holds a hole. Decided last, the hole comes after the goal that waits for it. It is decided under the hypotheses in scope where it stands whenever that happens, so deciding it early gives the same answer. Rejected: setting such a hypothesis aside until the end, which leaves the goal with no answer; asking the program to state the fact of the hole on a line of its own.
 
 **The arithmetic procedure emits a certificate, and a small checker verifies it.** A certificate is sums, divisions and case splits over big integers and exact fractions, and needs no unary derivation about `2^64`, which cannot be written down. The search is thousands of lines and the certificate checker a page, so the trusted part shrinks by that much, as in Rocq's `lia`. Rejected: trusting the whole procedure.
 

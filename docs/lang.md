@@ -2160,7 +2160,9 @@ change of the content, as a write is, and not an equation. `Eq(.Init(v),
 cell is forgotten field by field: a field of class `*` is forgotten, and a
 field used once must have been moved out already. An array is forgotten cell by
 cell: a request for `[.Uninit; n]` of an array of a type of class `*` forgets
-each cell that is full, whatever the others hold.
+each cell that is full, whatever the others hold. `n` need not be a number
+the checker knows: an `Array(T, n)` of a `T` of class `*` is of class `*`, and
+where the cells are not known one by one the array is forgotten whole.
 
 **Paths.** A path is a variable followed by steps. There are three steps:
 
@@ -3910,6 +3912,11 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   the expected type, so a hole can stand for a field or an argument whose type
   depends on its neighbours. A goal the search for a token asks is decided
   where its statement stands, with the hypotheses in scope there (section 4.6).
+  Such a goal may need a fact whose proof holds a hole of the program, the
+  `_` of a lemma bound one line before. That hole is decided then, where the
+  goal needs it, when its expected type holds no unknown: it is decided under
+  the hypotheses in scope where it stands, so the answer is the one it has
+  last. When it fails, the error is its own, at the `_`.
 
 `Empty` has no atoms, so every hypothesis is set aside from it, and what is
 decided is that the hypotheses contradict each other. `absurd()` asks it
