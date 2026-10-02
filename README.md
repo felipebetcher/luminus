@@ -48,7 +48,7 @@ is reached by a path, `std.vec`.
 | File | What it shows |
 |---|---|
 | `examples/hello.lus` | a whole program: `main` takes the host and gives it back |
-| `examples/binary_search.lus` | binary search over a `Vec`, measured against `examples/binary_search.c` |
+| `examples/binary_search.lus` | binary search over an array, generic in the order, measured against `examples/binary_search.c` |
 | `examples/heap.lus` | a program that allocates |
 | `examples/counter.lus` | a counter in a cell of static memory |
 | `examples/table.lus` | a table the checker builds, read from two functions |
