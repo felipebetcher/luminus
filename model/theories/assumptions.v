@@ -192,6 +192,15 @@ Print Assumptions widths.sub_checked_spec.
 Print Assumptions widths.mul_checked_spec.
 Print Assumptions widths.div_checked_spec.
 Print Assumptions widths.rem_checked_spec.
+Print Assumptions widths.bitwise_bits_op.
+Print Assumptions widths.bits_op_range.
+Print Assumptions widths.and_spec.
+Print Assumptions widths.or_spec.
+Print Assumptions widths.xor_spec.
+Print Assumptions widths.shl_spec.
+Print Assumptions widths.shr_spec.
+Print Assumptions widths.shl_checked_spec.
+Print Assumptions widths.shr_checked_spec.
 Print Assumptions widths.convert_spec.
 Print Assumptions widths.convert_checked_spec.
 Print Assumptions widths.convert_wrap_spec.

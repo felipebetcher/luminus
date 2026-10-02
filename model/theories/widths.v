@@ -59,6 +59,13 @@ Definition range_low (s : sign) (w : width) : Z :=
 Definition range_high (s : sign) (w : width) : Z :=
   match s with Unsigned => pow2_bits w | Signed => int_high w end.
 
+Lemma pow2_bits_unfold w : pow2_bits w = 2 ^ bits w.
+Proof. done. Qed.
+Lemma int_high_unfold w : int_high w = 2 ^ (bits w - 1).
+Proof. done. Qed.
+Lemma bits_pos w : 0 < bits w.
+Proof. by destruct w. Qed.
+
 Global Opaque pow2_bits int_high.
 
 Definition in_range (s : sign) (w : width) (z : Z) : Prop :=
@@ -206,6 +213,59 @@ Definition DivisionMisses {s w} : integer s w → integer s w → Prop :=
   | Unsigned => λ _ b, nat_of b = 0%nat
   | Signed => λ a b,
       int_of b ≠ 0 → int_of a = int_low w ∧ int_of b = -1
+  end.
+
+(** The three operations on bits, and [bitwise] of the prelude: the
+    operation on the low [n] bits of two numbers, bit by bit. *)
+Inductive bitwise_op := BitAnd | BitOr | BitXor.
+
+Definition bit (op : bitwise_op) (a b : nat) : nat :=
+  match op with
+  | BitAnd => match a with O => O | S _ => b end
+  | BitOr => match a with O => b | S _ => 1 end
+  | BitXor => match a with O => b | S _ => 1 - b end
+  end%nat.
+
+Fixpoint bitwise (op : bitwise_op) (n a b : nat) : nat :=
+  match n with
+  | O => O
+  | S n1 =>
+      let rest := bitwise op n1 (Nat.div2 a) (Nat.div2 b) in
+      (bit op (a `mod` 2) (b `mod` 2) + (rest + rest))%nat
+  end.
+
+(** What a shift owes: its count is not below zero, and is below the
+    width. [shift] is that count. *)
+Definition Counts {s w} : integer s w → Prop :=
+  match s with
+  | Unsigned => λ _, True
+  | Signed => λ b, 0 ≤ int_of b
+  end.
+
+Definition Shifts {s w} : integer s w → Prop :=
+  match s with
+  | Unsigned => λ b, (nat_of b < Z.to_nat (bits w))%nat
+  | Signed => λ b, int_of b < bits w
+  end.
+
+Definition ShiftMisses {s w} (b : integer s w) : Prop :=
+  match s with
+  | Unsigned => ¬ Shifts b
+  | Signed => Counts b → ¬ Shifts b
+  end.
+
+Definition shift {s w} : integer s w → nat :=
+  match s with
+  | Unsigned => λ b, nat_of b
+  | Signed => λ b, Z.abs_nat (int_of b)
+  end.
+
+(** [int_floor] of the prelude, by a power of two, is the quotient of [Z],
+    which is rounded down. *)
+Definition ShiftedRight {s w} : integer s w → integer s w → integer s w → Prop :=
+  match s with
+  | Unsigned => λ r a b, nat_of r = (nat_of a / 2 ^ shift b)%nat
+  | Signed => λ r a b, int_of r = int_of a `div` 2 ^ Z.of_nat (shift b)
   end.
 
 (** ** The arithmetic *)
@@ -399,6 +459,156 @@ Proof.
   - rewrite Z.mod_small; lia.
 Qed.
 
+(** ** The bits *)
+
+(** The operation of the machine on two words: it reads each in two's
+    complement, with no width. *)
+Definition bits_op (op : bitwise_op) : Z → Z → Z :=
+  match op with BitAnd => Z.land | BitOr => Z.lor | BitXor => Z.lxor end.
+
+Lemma bits_op_spec op x y i :
+  Z.testbit (bits_op op x y) i =
+  match op with BitAnd => andb | BitOr => orb | BitXor => xorb end
+    (Z.testbit x i) (Z.testbit y i).
+Proof. destruct op; [apply Z.land_spec|apply Z.lor_spec|apply Z.lxor_spec]. Qed.
+
+Lemma bits_op_shiftr op x y k :
+  bits_op op x y ≫ k = bits_op op (x ≫ k) (y ≫ k).
+Proof.
+  destruct op; [apply Z.shiftr_land|apply Z.shiftr_lor|apply Z.shiftr_lxor].
+Qed.
+
+Lemma nat_low_bit (a : nat) :
+  (a `mod` 2)%nat = Nat.b2n (Z.testbit (Z.of_nat a) 0).
+Proof.
+  apply Nat2Z.inj. rewrite Nat2Z.inj_mod -Z.bit0_mod.
+  by destruct (Z.testbit _ 0).
+Qed.
+
+(** [bitwise] is the operation of the machine, cut to its low bits. *)
+Lemma bitwise_bits_op op n a b :
+  Z.of_nat (bitwise op n a b) =
+  bits_op op (Z.of_nat a) (Z.of_nat b) `mod` 2 ^ Z.of_nat n.
+Proof.
+  revert a b. induction n as [|n IH]; intros a b.
+  { by rewrite Z.pow_0_r Z.mod_1_r. }
+  cbn [bitwise]. rewrite !Nat2Z.inj_add IH !Nat.div2_div !Nat2Z.inj_div.
+  change (Z.of_nat 2) with (2 ^ 1).
+  rewrite -!Z.shiftr_div_pow2 // -bits_op_shiftr Z.shiftr_div_pow2 //.
+  rewrite Z.pow_1_r Nat2Z.inj_succ Z.pow_succ_r; [|lia].
+  pose proof (Z.pow_pos_nonneg 2 (Z.of_nat n)).
+  rewrite Z.rem_mul_r; [|lia..].
+  rewrite -(Z.bit0_mod (bits_op _ _ _)) bits_op_spec !nat_low_bit.
+  destruct op, (Z.testbit (Z.of_nat a) 0), (Z.testbit (Z.of_nat b) 0);
+    simpl; lia.
+Qed.
+
+(** The low bits of the result are those of the low bits of the operands. *)
+Lemma bits_op_mod op x y n :
+  0 ≤ n →
+  bits_op op x y `mod` 2 ^ n =
+  bits_op op (x `mod` 2 ^ n) (y `mod` 2 ^ n) `mod` 2 ^ n.
+Proof.
+  intros Hn. apply Z.bits_inj'. intros i Hi. destruct (decide (i < n)).
+  - rewrite !Z.mod_pow2_bits_low; [|lia..].
+    rewrite !bits_op_spec !Z.mod_pow2_bits_low; [done|lia..].
+  - rewrite !Z.mod_pow2_bits_high; [done|lia..].
+Qed.
+
+Lemma shiftr_zero z k : 0 ≤ k → z ≫ k = 0 ↔ 0 ≤ z < 2 ^ k.
+Proof.
+  intros Hk. rewrite Z.shiftr_div_pow2 //.
+  pose proof (Z.pow_pos_nonneg 2 k). pose proof (Z.div_mod z (2 ^ k)).
+  pose proof (Z.mod_pos_bound z (2 ^ k)). nia.
+Qed.
+
+Lemma shiftr_minus_one z k : 0 ≤ k → z ≫ k = -1 ↔ - 2 ^ k ≤ z < 0.
+Proof.
+  intros Hk. rewrite Z.shiftr_div_pow2 //.
+  pose proof (Z.pow_pos_nonneg 2 k). pose proof (Z.div_mod z (2 ^ k)).
+  pose proof (Z.mod_pos_bound z (2 ^ k)). nia.
+Qed.
+
+Lemma div_pow2_bound z k l h :
+  0 ≤ k → l ≤ 0 < h → l ≤ z < h → l ≤ z `div` 2 ^ k < h.
+Proof.
+  intros Hk Hlh Hz.
+  pose proof (Z.pow_pos_nonneg 2 k). pose proof (Z.div_mod z (2 ^ k)).
+  pose proof (Z.mod_pos_bound z (2 ^ k)). nia.
+Qed.
+
+(** A word is in the range where the bits above its width are all zeros
+    or, on a signed type, all ones. *)
+Lemma in_range_shiftr s w z :
+  in_range s w z ↔
+  match s with
+  | Unsigned => z ≫ bits w = 0
+  | Signed => z ≫ (bits w - 1) = 0 ∨ z ≫ (bits w - 1) = -1
+  end.
+Proof.
+  pose proof (bits_pos w).
+  destruct s; rewrite /in_range /= /int_low ?pow2_bits_unfold ?int_high_unfold.
+  - pose proof (shiftr_zero z (bits w)). lia.
+  - pose proof (shiftr_zero z (bits w - 1)).
+    pose proof (shiftr_minus_one z (bits w - 1)). lia.
+Qed.
+
+(** So the operation on two words of a type gives a word of that type. *)
+Lemma bits_op_range s w op x y :
+  in_range s w x → in_range s w y → in_range s w (bits_op op x y).
+Proof.
+  rewrite !in_range_shiftr.
+  destruct s; rewrite bits_op_shiftr; [intros -> ->; by destruct op|].
+  intros [-> | ->] [-> | ->]; destruct op; auto.
+Qed.
+
+Lemma shr_range s w x k : 0 ≤ k → in_range s w x → in_range s w (x ≫ k).
+Proof.
+  intros Hk Hx. rewrite Z.shiftr_div_pow2 //.
+  apply div_pow2_bound; [done| |done]. pose proof (range_bounds s w). lia.
+Qed.
+
+Section bits.
+  Context {s : sign} {w : width}.
+  Implicit Types (a b r : integer s w).
+
+  Lemma bits_pattern op r a b :
+    int_of r = bits_op op (int_of a) (int_of b) →
+    pattern r =
+    Z.of_nat (bitwise op (Z.to_nat (bits w))
+      (Z.to_nat (pattern a)) (Z.to_nat (pattern b))).
+  Proof.
+    intros Hr. pose proof (bits_pos w).
+    pose proof (pattern_bound a) as [? _]. pose proof (pattern_bound b) as [? _].
+    rewrite bitwise_bits_op !Z2Nat.id; [|lia..].
+    rewrite /pattern Hr pow2_bits_unfold. apply bits_op_mod. lia.
+  Qed.
+
+  (** The count of a shift is the word of its second operand. *)
+  Lemma shift_count b :
+    Counts b → 0 ≤ int_of b ∧ Z.of_nat (shift b) = int_of b.
+  Proof.
+    pose proof (int_range b) as [? _].
+    destruct s; rewrite /Counts /shift; simpl in *.
+    - intros _. by rewrite -int_nat.
+    - lia.
+  Qed.
+
+  Lemma shifts_int b : Shifts b ↔ int_of b < bits w.
+  Proof.
+    pose proof (bits_pos w). pose proof (int_range b) as [? _].
+    destruct s; rewrite /Shifts; [|done]. rewrite /nat_of. simpl in *. lia.
+  Qed.
+
+  Lemma ShiftedRight_int r a b :
+    Counts b → int_of r = int_of a ≫ int_of b → ShiftedRight r a b.
+  Proof.
+    intros [Hk Hs]%shift_count Hr. rewrite Z.shiftr_div_pow2 // in Hr.
+    destruct s; rewrite /ShiftedRight; [|by rewrite Hs].
+    apply Nat2Z.inj. by rewrite Nat2Z.inj_div Nat2Z.inj_pow Hs -!int_nat Hr.
+  Qed.
+End bits.
+
 (** ** The programs *)
 
 (** The exact forms of a sum, a difference and a product, and the two
@@ -482,6 +692,30 @@ Definition div_checked s w (a b : expr) ok err : expr :=
   division_checked s w a b (div_exact s a b) ok err.
 Definition rem_checked s w (a b : expr) ok err : expr :=
   division_checked s w a b (rem_exact s a b) ok err.
+
+(** The operations on bits: one operator each, on the two words as they
+    are. *)
+Definition bit_instr (op : bitwise_op) : bin_op :=
+  match op with BitAnd => AndOp | BitOr => OrOp | BitXor => XorOp end.
+Definition bits_exact (op : bitwise_op) (a b : expr) : expr :=
+  BinOp (bit_instr op) a b.
+
+(** The shifts. A shift left is brought into the range: the bits pushed
+    past the width are lost. A shift right is the operator alone. *)
+Definition shl s w (a b : expr) : expr := wrap s w (BinOp ShlOp a b).
+Definition shr (a b : expr) : expr := BinOp ShrOp a b.
+
+(** [ok] with the word of [e] where the count [b] is not below zero and is
+    below the width, and [err] where it is not. *)
+Definition shift_checked (w : width) (b e : expr) (ok err : val) : expr :=
+  if: #0 ≤ b then
+    if: b < #(bits w) then App (of_val ok) [e] else App (of_val err) []
+  else App (of_val err) [].
+
+Definition shl_checked s w (a b : expr) ok err : expr :=
+  shift_checked w b (shl s w a b) ok err.
+Definition shr_checked w (a b : expr) ok err : expr :=
+  shift_checked w b (shr a b) ok err.
 
 (** The conversions to the type of [s] and [w]. [convert] is no instruction:
     the word is kept. *)
@@ -760,6 +994,122 @@ Section widths.
     iApply wrap_bind. vlwp_op. iApply (vlwp_value _ _ _ (LitV _)).
     iApply wrap_spec. iNext. iIntros (r [Hr _]). iApply "H". iPureIntro.
     by rewrite Hr /pattern -Zmult_mod.
+  Qed.
+
+  (** *** The bits and the shifts *)
+
+  Local Lemma bits_spec {s w} op (a b : integer s w) tid E Φ :
+    ▷ (∀ r : integer s w,
+        ⌜pattern r =
+          Z.of_nat (bitwise op (Z.to_nat (bits w))
+            (Z.to_nat (pattern a)) (Z.to_nat (pattern b)))⌝ -∗
+        Φ #(int_of r)) ⊢
+    vlwp tid E (bits_exact op #(int_of a) #(int_of b)) Φ.
+  Proof.
+    iIntros "H". rewrite /bits_exact.
+    iAssert (▷ Φ #(bits_op op (int_of a) (int_of b)))%I with "[H]" as "H".
+    { iNext.
+      iApply ("H" $! (integer_of _
+        (bits_op_range s w op _ _ (int_range a) (int_range b)))).
+      iPureIntro. by apply bits_pattern. }
+    destruct op; simpl; vlwp_op; by iApply (vlwp_value _ _ _ (LitV _)).
+  Qed.
+
+  Lemma and_spec {s w} (a b : integer s w) tid E Φ :
+    ▷ (∀ r : integer s w,
+        ⌜pattern r =
+          Z.of_nat (bitwise BitAnd (Z.to_nat (bits w))
+            (Z.to_nat (pattern a)) (Z.to_nat (pattern b)))⌝ -∗
+        Φ #(int_of r)) ⊢
+    vlwp tid E (bits_exact BitAnd #(int_of a) #(int_of b)) Φ.
+  Proof. apply bits_spec. Qed.
+
+  Lemma or_spec {s w} (a b : integer s w) tid E Φ :
+    ▷ (∀ r : integer s w,
+        ⌜pattern r =
+          Z.of_nat (bitwise BitOr (Z.to_nat (bits w))
+            (Z.to_nat (pattern a)) (Z.to_nat (pattern b)))⌝ -∗
+        Φ #(int_of r)) ⊢
+    vlwp tid E (bits_exact BitOr #(int_of a) #(int_of b)) Φ.
+  Proof. apply bits_spec. Qed.
+
+  Lemma xor_spec {s w} (a b : integer s w) tid E Φ :
+    ▷ (∀ r : integer s w,
+        ⌜pattern r =
+          Z.of_nat (bitwise BitXor (Z.to_nat (bits w))
+            (Z.to_nat (pattern a)) (Z.to_nat (pattern b)))⌝ -∗
+        Φ #(int_of r)) ⊢
+    vlwp tid E (bits_exact BitXor #(int_of a) #(int_of b)) Φ.
+  Proof. apply bits_spec. Qed.
+
+  Lemma shl_spec {s w} (a b : integer s w) tid E Φ :
+    Counts b → Shifts b →
+    ▷ (∀ r : integer s w,
+        ⌜pattern r =
+          (pattern a * 2 ^ Z.of_nat (shift b)) `mod` pow2_bits w⌝ -∗
+        Φ #(int_of r)) ⊢
+    vlwp tid E (shl s w #(int_of a) #(int_of b)) Φ.
+  Proof.
+    iIntros ([Hk Hs]%shift_count _) "H". rewrite /shl.
+    iApply wrap_bind. vlwp_op. iApply (vlwp_value _ _ _ (LitV _)).
+    iApply wrap_spec. iNext. iIntros (r [Hr _]). iApply "H". iPureIntro.
+    by rewrite Hr Hs Z.shiftl_mul_pow2 // /pattern Zmult_mod_idemp_l.
+  Qed.
+
+  Lemma shr_spec {s w} (a b : integer s w) tid E Φ :
+    Counts b → Shifts b →
+    ▷ (∀ r : integer s w, ⌜ShiftedRight r a b⌝ -∗ Φ #(int_of r)) ⊢
+    vlwp tid E (shr #(int_of a) #(int_of b)) Φ.
+  Proof.
+    iIntros (Hc _) "H". destruct (shift_count b Hc) as [Hk _].
+    rewrite /shr. vlwp_op. iApply (vlwp_value _ _ _ (LitV _)).
+    iApply ("H" $! (integer_of _ (shr_range s w _ _ Hk (int_range a)))).
+    iPureIntro. by apply ShiftedRight_int.
+  Qed.
+
+  Local Lemma shift_checked_spec {s w} (b : integer s w) e ok err tid E Φ :
+    (⌜Counts b ∧ Shifts b⌝ -∗ vlwp tid E (App (of_val ok) [e]) Φ) ∧
+    (⌜ShiftMisses b⌝ -∗ vlwp tid E (App (of_val err) []) Φ) ⊢
+    vlwp tid E (shift_checked w #(int_of b) e ok err) Φ.
+  Proof.
+    iIntros "H". rewrite /shift_checked. vlwp_op. vlwp_if.
+    pose proof (shifts_int b) as Hsh. pose proof (int_range b) as [Hb0 _].
+    case_bool_decide as Hc.
+    - vlwp_op. vlwp_if. case_bool_decide as Hl.
+      + iDestruct "H" as "[H _]". iApply "H". iPureIntro.
+        split; [by destruct s|by apply Hsh].
+      + iDestruct "H" as "[_ H]". iApply "H". iPureIntro.
+        destruct s; rewrite /ShiftMisses; [|intros _]; by rewrite Hsh.
+    - iDestruct "H" as "[_ H]". iApply "H". iPureIntro.
+      destruct s; rewrite /ShiftMisses; simpl in *; [lia|by intros ?].
+  Qed.
+
+  Lemma shl_checked_spec {s w} (a b : integer s w) ok err tid E Φ :
+    (∀ r : integer s w,
+        ⌜pattern r =
+          (pattern a * 2 ^ Z.of_nat (shift b)) `mod` pow2_bits w⌝ -∗
+        vlwp tid E (App (of_val ok) [ #(int_of r)]) Φ) ∧
+    (⌜ShiftMisses b⌝ -∗ vlwp tid E (App (of_val err) []) Φ) ⊢
+    vlwp tid E (shl_checked s w #(int_of a) #(int_of b) ok err) Φ.
+  Proof.
+    iIntros "H". iApply shift_checked_spec. iSplit.
+    - iDestruct "H" as "[H _]". iIntros ([Hc Hs]).
+      vlwp_bind (shl _ _ _ _). iApply shl_spec; [done..|].
+      iNext. iIntros (r Hr). by iApply "H".
+    - iDestruct "H" as "[_ H]". done.
+  Qed.
+
+  Lemma shr_checked_spec {s w} (a b : integer s w) ok err tid E Φ :
+    (∀ r : integer s w, ⌜ShiftedRight r a b⌝ -∗
+        vlwp tid E (App (of_val ok) [ #(int_of r)]) Φ) ∧
+    (⌜ShiftMisses b⌝ -∗ vlwp tid E (App (of_val err) []) Φ) ⊢
+    vlwp tid E (shr_checked w #(int_of a) #(int_of b) ok err) Φ.
+  Proof.
+    iIntros "H". iApply shift_checked_spec. iSplit.
+    - iDestruct "H" as "[H _]". iIntros ([Hc Hs]).
+      vlwp_bind (shr _ _). iApply shr_spec; [done..|].
+      iNext. iIntros (r Hr). by iApply "H".
+    - iDestruct "H" as "[_ H]". done.
   Qed.
 
   (** *** The checked forms *)
