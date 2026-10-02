@@ -583,15 +583,18 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the kernel lane
 
-- **Time**: on `widths.lus` the kernel takes 8 to 17 s where the checker
-  takes under 1 s, in `matching::refine` and `eval::substitute`. The
-  limit of the test over the library is 300 s for that; 30 s would do
-  once it is fixed.
-- **Under `const`**: the `.Error` of a checked form (`const {
-  add_checked(a = 250, b = 6) }` at `u8`) is refused, "a decided hole
-  carries no evidence": the checker's refutation is a decided hole with
-  no certificate, as `lt_no` is, and the kernel has no rule for it. A
-  signed `x / 2` is refused as evidence, with or without `const`.
+- **Time**: a substitution reads only what mentions its variables
+  (`Reach` on values and environments), and `lus_kernel/tests/matching.rs`
+  bounds the work of a run of statements. The kernel takes 140 ms on
+  `widths.lus`. What still grows faster than the program: the goal of
+  each hole binds every local of its site, so N statements with a hole
+  each make a term of about N squared binders (437, 1637 and 5068 for 10,
+  20 and 40 statements), which the kernel types at a steady cost each;
+  the checker grows faster on the same programs and is LUS9002 at 80.
+  The cure is in the term: a `decided` term that is open under the names
+  in scope, holding only the hypotheses its certificate used, as 3.1
+  says, and not a closed function applied to every local. An `eprintln!`
+  from inside a check blocks for ever (the lock of stderr).
 - **The kernel follows 3.1 as written, and compares two `decided` terms
   by their goals.** Left: two reads through one access in one function,
   `(first = values[i], second = values[j])`, are refused as a mismatch;
