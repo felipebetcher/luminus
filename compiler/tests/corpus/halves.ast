@@ -395,17 +395,17 @@
                     (tuple
                       (field_pat
                         (name back))
-                      (field_pat
+                      (field_pat same
                         (name same))))))
               (block
-                (let
-                  (ctor Refl)
-                  (name same))
                 (let
                   (tuple
                     (field_pat
                       (name values)))
                   (name back))
+                (let
+                  (ctor Refl)
+                  (name same))
                 (let
                   (tuple
                     (field_pat total
