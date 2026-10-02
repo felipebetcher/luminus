@@ -1265,6 +1265,9 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.memory", "PartLe", Builtin::Global(id)) => builtins.part_le = Some(id),
         ("std.memory", "PartLt", Builtin::Global(id)) => builtins.part_lt = Some(id),
         ("std.memory", "size", Builtin::Global(id)) => builtins.size = Some(id),
+        ("std.memory", "align", Builtin::Global(id)) => builtins.align = Some(id),
+        ("std.bytes", "Byte", Builtin::Global(id)) => builtins.byte = Some(id),
+        ("std.bytes", "Unaligned", Builtin::Global(id)) => builtins.unaligned = Some(id),
         // An address is a value and the right to use it a token: the formers
         // of both, which the forms of memory are typed with (`lang.md` 2.10
         // and 4.2).
@@ -1379,6 +1382,9 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.prelude", "length_update", Builtin::Global(id)) => builtins.length_update = Some(id),
         ("std.prelude", "length_append", Builtin::Global(id)) => builtins.length_append = Some(id),
         ("std.prelude", "length_take", Builtin::Global(id)) => builtins.length_take = Some(id),
+        ("std.prelude", "length_take_any", Builtin::Global(id)) => {
+            builtins.length_take_any = Some(id);
+        }
         ("std.prelude", "length_drop", Builtin::Global(id)) => builtins.length_drop = Some(id),
         ("std.prelude", "length_contents", Builtin::Global(id)) => {
             builtins.length_contents = Some(id)

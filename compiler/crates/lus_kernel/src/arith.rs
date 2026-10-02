@@ -1273,7 +1273,7 @@ impl Translation {
                         [a, b] if id == builtins.sub => return self.sub(kernel, a, b),
                         [of] if id == builtins.half => return self.half(kernel, of),
                         [of] if id == builtins.size => return self.size(kernel, value, of),
-                        [of] if id == kernel.named.align => {
+                        [of] if id == builtins.align => {
                             return self.align(kernel, value, of);
                         }
                         [machine] if id == builtins.nat_of_u64 => {
@@ -1300,7 +1300,7 @@ impl Translation {
             // What computes to a call of `size` has the facts of that call,
             // and what computes to a call of `align` is read as that call.
             ValueKind::Global(id, spine)
-                if (Some(*id) == builtins.size || Some(*id) == kernel.named.align)
+                if (Some(*id) == builtins.size || Some(*id) == builtins.align)
                     && matches!(spine.as_slice(), [Elim::App(args)] if args.len() == 1) =>
             {
                 self.term(kernel, &normal)

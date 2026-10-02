@@ -333,6 +333,9 @@ pub struct Builtins {
     pub length_append: Option<GlobalId>,
     /// `length_take` of the prelude, a step of the contents.
     pub length_take: Option<GlobalId>,
+    /// `length_take_any` of the prelude: the length of a `take`, with no
+    /// premise (`lang.md` 2.10).
+    pub length_take_any: Option<GlobalId>,
     /// `length_drop` of the prelude, a step of the contents.
     pub length_drop: Option<GlobalId>,
     /// `length_contents` of the prelude, a step of the contents.
@@ -383,6 +386,14 @@ pub struct Builtins {
     pub splits: Option<GlobalId>,
     /// `size` of `memory.lus`, the size of a type in bytes.
     pub size: Option<GlobalId>,
+    /// `align` of `memory.lus`, the alignment of a type in bytes
+    /// (`lang.md` 2.10).
+    pub align: Option<GlobalId>,
+    /// `Byte` of `bytes.lus`, one byte (`lang.md` 2.10).
+    pub byte: Option<GlobalId>,
+    /// `Unaligned` of `bytes.lus`: a type at alignment 1 (`lang.md`
+    /// section 5).
+    pub unaligned: Option<GlobalId>,
     /// `at_cell` of `memory.lus`, the address of one cell of an array.
     pub at_cell: Option<GlobalId>,
     /// `at_offset` of `memory.lus`, the address of a range of an array.
