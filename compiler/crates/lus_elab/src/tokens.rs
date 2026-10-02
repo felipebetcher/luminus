@@ -88,6 +88,10 @@ pub struct Request {
     pub own: Rc<[MetaId]>,
     /// True for a fact that the search reads: finding one uses nothing.
     pub fact: bool,
+    /// Where the locals that a move of the checker brought into scope after
+    /// the request was made start: each is a candidate too. What the call
+    /// itself gave, between `limit` and this, is none.
+    pub after: Option<usize>,
 }
 
 /// A token in scope that a request needs taken apart: its type leaves
@@ -272,7 +276,7 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass) -> Elab<Asked> {
             _ => Ok(Asked::Waits),
         };
     }
-    let scan = scan(ctx, request.limit, request.fact)?;
+    let scan = scan(ctx, request.limit, request.after, request.fact)?;
     let mut yes: Vec<&Candidate> = Vec::new();
     let mut fits: Vec<Fit> = Vec::new();
     let mut unknown: Vec<&Candidate> = Vec::new();
@@ -355,13 +359,23 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass) -> Elab<Asked> {
         {
             return Err(crate::memory::not_known(ctx, request, doubt));
         }
-        let types: Vec<Value> = scan
-            .candidates
-            .iter()
-            .filter(|one| one.used.is_none())
-            .map(|one| one.ty.clone())
-            .collect();
-        crate::memory::pieces(ctx, request, &asked, &types)?;
+        if fit_by_address(ctx, &asked) {
+            let held: Vec<Unused> = scan
+                .candidates
+                .iter()
+                .filter(|one| one.used.is_none())
+                .map(|one| Unused {
+                    root: one.root,
+                    steps: one.steps.clone(),
+                    text: path_text(ctx, one.root, &one.steps),
+                    ty: one.ty.clone(),
+                })
+                .collect();
+            let none = no_token(ctx, request, &asked, &scan, pass == Pass::Last);
+            if let ElabError::Plain(otherwise) = none {
+                crate::memory::pieces(ctx, request, &asked, &held, &otherwise)?;
+            }
+        }
     }
     // No candidate answers: the request is built where its type allows it
     // (`lang.md` 4.6).
@@ -545,8 +559,9 @@ pub fn token_at(
         within: None,
         own: Rc::from(Vec::new()),
         fact: false,
+        after: None,
     };
-    let scan = scan(ctx, request.limit, request.fact)?;
+    let scan = scan(ctx, request.limit, None, request.fact)?;
     for candidate in scan.candidates.iter().filter(|one| one.used.is_none()) {
         let Value::Rigid(Head::Global(id), spine) = ctx.force(&candidate.ty)? else {
             continue;
@@ -564,6 +579,65 @@ pub fn token_at(
         }
     }
     Ok(None)
+}
+
+/// The term, the value and the type of the token at a path, where the
+/// checker stands.
+pub fn at_path(
+    ctx: &mut Ctx,
+    root: Lvl,
+    steps: &[(u32, Name)],
+    origin: Origin,
+) -> Elab<(TermId, Value, Value)> {
+    let Some(ix) = root.to_index(ctx.depth()) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let Some(local) = ctx.local_at(root).cloned() else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let mut term = ctx.add(Term::Var(ix), origin);
+    let mut value = Value::var(root);
+    let mut ty = local.ty.clone();
+    for (number, name) in steps {
+        let forced = ctx.force(&ty)?;
+        let found = crate::path::fields_of(ctx, &forced, &value)?
+            .and_then(|fields| fields.into_iter().find(|field| field.number == *number))
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        term = ctx.add(Term::Proj(term, *number, *name), origin);
+        value = lus_core::eval::project(ctx.cx(), value, *number, *name)?;
+        ty = found.ty;
+    }
+    Ok((term, value, ty))
+}
+
+/// Where each token of a declared former whose address is `at` went, when
+/// it was used and did not come back at that address.
+pub fn went_at(ctx: &mut Ctx, former: lus_core::ids::GlobalId, at: &Value) -> Elab<Vec<String>> {
+    let scan = scan(ctx, ctx.locals_len(), None, false)?;
+    let mut went = Vec::new();
+    for candidate in &scan.candidates {
+        let Some(used) = &candidate.used else {
+            continue;
+        };
+        if crate::memory::gives_back(used.by.as_deref()) {
+            continue;
+        }
+        let Value::Rigid(Head::Global(id), spine) = ctx.force(&candidate.ty)? else {
+            continue;
+        };
+        let [Elim::App(args)] = spine.as_slice() else {
+            continue;
+        };
+        if id != former {
+            continue;
+        }
+        if let Some(address) = args.get(1)
+            && crate::call::converts_as_is(ctx, address, at)?
+        {
+            went.push(went_text(ctx, candidate, used));
+        }
+    }
+    Ok(went)
 }
 
 /// Takes back the use of a path that was noted since `from`, where the
@@ -715,15 +789,18 @@ pub fn holds_any(ctx: &Ctx) -> bool {
 
 /// Everything in scope that a request may look at: the tokens below its
 /// limit and after the binders of the function body it stands in, which
-/// captures none (`lang.md` 2.5). For a fact, every value in scope.
-fn scan(ctx: &mut Ctx, limit: usize, fact: bool) -> Elab<Scan> {
+/// captures none (`lang.md` 2.5), and the ones from `after` on, which a
+/// move of the checker brought. For a fact, every value in scope.
+fn scan(ctx: &mut Ctx, limit: usize, after: Option<usize>, fact: bool) -> Elab<Scan> {
     let mut out = Scan::default();
     let first = match fact {
         true => 0,
         false => ctx.body_first(),
     };
-    let limit = limit.min(ctx.locals_len());
-    for at in first..limit {
+    for at in first..ctx.locals_len() {
+        if at >= limit && after.is_none_or(|after| at < after) {
+            continue;
+        }
         let Some(local) = ctx.local(at).cloned() else {
             continue;
         };
@@ -920,7 +997,7 @@ impl Unused {
 /// The tokens in scope that nothing used, each listed once: a record of
 /// tokens is its fields (`lang.md` 2.10), so it is listed as them.
 pub fn unused(ctx: &mut Ctx) -> Elab<Vec<Unused>> {
-    let scan = scan(ctx, ctx.locals_len(), false)?;
+    let scan = scan(ctx, ctx.locals_len(), None, false)?;
     let left: Vec<&Candidate> = scan
         .candidates
         .iter()
@@ -969,6 +1046,7 @@ fn request_here(
         within: None,
         own: Rc::from(open),
         fact: false,
+        after: None,
     })
 }
 
@@ -1038,8 +1116,9 @@ pub fn holds(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
         within: None,
         own: Rc::from([]),
         fact: false,
+        after: None,
     };
-    let scan = scan(ctx, request.limit, false)?;
+    let scan = scan(ctx, request.limit, None, false)?;
     for candidate in scan.candidates.iter().filter(|one| one.used.is_none()) {
         // A candidate that would need a cast or that leaves a doubt does
         // not hold what is asked as it stands.
@@ -1219,6 +1298,10 @@ fn access_answers(
             last,
             fit,
         )?);
+        // A cell of another type is another cell: its address is not asked.
+        if found == Answer::No {
+            break;
+        }
     }
     if found != Answer::Yes {
         return Ok(found);
@@ -1541,7 +1624,7 @@ fn fitting(
 
 /// A path as a message writes it: the name of its local, or what stands for
 /// one that has none, and its fields.
-fn path_text(ctx: &Ctx, root: Lvl, steps: &[(u32, Name)]) -> String {
+pub(crate) fn path_text(ctx: &Ctx, root: Lvl, steps: &[(u32, Name)]) -> String {
     let mut text = match ctx.local_at(root) {
         // The tuple a `match` or a loop left has no name: a token in it is
         // named as its field is.
@@ -1710,7 +1793,7 @@ fn cannot_infer(ctx: &mut Ctx, request: &Request) -> ElabError {
 
 /// The file of the module that declares a type, as a message names it:
 /// `vec.lus`.
-fn module_file(ctx: &Ctx, type_con: TypeConId) -> String {
+pub(crate) fn module_file(ctx: &Ctx, type_con: TypeConId) -> String {
     let name = ctx
         .type_info(type_con)
         .map(|info| ctx.session().name_of(info.module))
@@ -1852,24 +1935,7 @@ pub fn open(
     expected: &Value,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
-    let Some(ix) = opening.root.to_index(ctx.depth()) else {
-        return Err(ElabError::Core(CoreError::BadId));
-    };
-    let Some(local) = ctx.local_at(opening.root).cloned() else {
-        return Err(ElabError::Core(CoreError::BadId));
-    };
-    let mut term = ctx.add(Term::Var(ix), opening.at);
-    let mut value = Value::var(opening.root);
-    let mut ty = local.ty.clone();
-    for (number, name) in &opening.steps {
-        let forced = ctx.force(&ty)?;
-        let found = crate::path::fields_of(ctx, &forced, &value)?
-            .and_then(|fields| fields.into_iter().find(|field| field.number == *number))
-            .ok_or(ElabError::Core(CoreError::BadId))?;
-        term = ctx.add(Term::Proj(term, *number, *name), opening.at);
-        value = lus_core::eval::project(ctx.cx(), value, *number, *name)?;
-        ty = found.ty;
-    }
+    let (term, _, ty) = at_path(ctx, opening.root, &opening.steps, opening.at)?;
     let text = path_text(ctx, opening.root, &opening.steps);
     crate::matching::open_token(
         ctx,

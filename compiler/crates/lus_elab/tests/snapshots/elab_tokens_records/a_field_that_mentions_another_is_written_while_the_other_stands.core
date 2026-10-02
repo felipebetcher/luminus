@@ -1,0 +1,9 @@
+Point : Type
+Point = Point
+Pair : Type
+Pair = Pair
+swap_in : function (p: Ref(Pair), old: 0 Pair, access: Access(Pair, p, Init(Pair, old), 1), m: u64, to: Ref(Array(u64, nat(m)))) -> (access'1: Access(Pair, p, Init(Pair, Pair(m, to)), 1))
+roles swap_in(p named, old implicit, access found, m named, to named)
+swap_in = function (p: Ref(Pair), old: 0 Pair, access: Access(Pair, p, Init(Pair, old), 1), m: u64, to: Ref(Array(u64, nat(m)))) { match old as _ return (access'1: Access(Pair, p, Init(Pair, Pair(m, to)), 1)) { Pair(old.n, old.at) with (_: 0 Eq(Pair, old, Pair(old.n, old.at))) => { p.cut: (_'1: Shell(Pair, p, Init(Pair, old), 1), n: Access(u64, p.n.ref, Init(u64, old.n), 1), at: Access((n'1: 0 u64, at: Ref(Array(u64, nat(n'1)))), p.at.ref, Init((n'1: 0 u64, at: Ref(Array(u64, nat(n'1)))), (old.n, old.at)), 1)) = cut(access); match p.cut as _'1 return (access'1: Access(Pair, p, Init(Pair, Pair(m, to)), 1)) { (the shell of p, p.n, p.at) with (_'1: 0 Eq((_'1: Shell(Pair, p, Init(Pair, old), 1), n: Access(u64, p.n.ref, Init(u64, old.n), 1), at: Access((n'1: 0 u64, at: Ref(Array(u64, nat(n'1)))), p.at.ref, Init((n'1: 0 u64, at: Ref(Array(u64, nat(n'1)))), (old.n, old.at)), 1)), p.cut, (the shell of p, p.n, p.at))) => { p.at'1: (access'1: Access((n: 0 u64, at: Ref(Array(u64, nat(n)))), p.at.ref, Init((n: 0 u64, at: Ref(Array(u64, nat(n)))), (m, to)), 1)) = set((n: 0 u64, at: Ref(Array(u64, nat(n)))), p.at.ref, Init((n: 0 u64, at: Ref(Array(u64, nat(n)))), (old.n, old.at)), p.at, (m, to)); { p.n'1: (access'1: Access(u64, p.n.ref, Init(u64, m), 1)) = set(u64, p.n.ref, Init(u64, old.n), p.n, m); { p.access: Access(Pair, p, Init(Pair, Pair(m, to)), 1) = mend(Init(Pair, Pair(m, to)), the shell of p, p.n'1.access, p.at'1.access); (p.access); }; }; }, }; }, }; }
+roles Point.Point(x named, y named)
+roles Pair.Pair(n named, at named)
