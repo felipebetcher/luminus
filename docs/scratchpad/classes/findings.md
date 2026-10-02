@@ -112,6 +112,21 @@ Found by the sixth pass, and not fixed:
   tracked call that takes one and gives one does not start it again. The
   text does not name erased calls, constructors and `resolve` among what
   is admitted, nor a list literal, a lend or the address of a field.
+- **4.2, `main`.** Nothing says `main` may not be called; a call of it
+  would get a second `RootMask(first)`. Decided: `main` is called by
+  nothing, itself included. Which `main`: the one of the root module.
+  **4.8**: "mentions" of LUS4025 does not read a function type nor the
+  `Give` and `Get` of a `Trade`; a generic `f(S, state: S)` that spawns is
+  not caught at `S = Mask(..)`. **2.12**: no code for a literal whose keys
+  are not closed (LUS2002 today) nor for a negative literal at an unsigned
+  type (LUS2015) or at `Nat` (LUS2001). **2.10**: `array_eq` is written.
+  **Section 5**: the alignment of an integer, of a `Ref` and of a `Byte`,
+  the size and place of a tag, the size of a record with no field left, of
+  `Thread`, of a function value; which convention a call through a
+  function type uses for a binder given back in place; a tail call in a
+  cycle whose two functions do not give the same fields back in place is
+  no jump; a `pub` constant is no data symbol; what C prototype a `pub`
+  definition has.
 - **4.9, a prophecy is resolved beside the instruction.** `prophecy.resolve`
   stands between `open` and `close` with the one atomic instruction and is
   not counted by LUS4024. **4.10**: `fetch_add` and `fetch_sub` owe that
@@ -330,6 +345,15 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the backend lane
 
+- **For slice 1 and 2**: `Term::Integer(ty, bits)` lowers to `Op::Const {
+  ty, bits }` beside `Term::U64` (today "a term with no runtime form");
+  `Integer(sign, width)` gets its layout by width; `lower/types.rs:950`
+  compares only `U64` pairs; `memory.rs:1307` and `:1739` read an index
+  literal as `Term::U64` only. The body of `main` is `Let root =
+  Global(first_root)` where the library declares `RootMask`: the `Let` and
+  the global are of class `tracked` and lower to nothing; today an extern
+  value whose class is not `0` goes to `NotBuilt`.
+
 - **`.ref` of a constant has no form in the core** (a string literal has
   three: `Term::Str`, `Form::Bytes`, `Form::Frozen`). The backend emits
   static data for every value form, reached today only through
@@ -361,6 +385,20 @@ Found by the sixth pass, and not fixed:
   end at its `spawn`.
 
 ## `compiler/`, taken by the next agent of the kernel lane
+
+- **For the slices**: a rule for `Term::Integer(ty, bits)` (its type is
+  `Integer` at the constructors of `ty`, the bits are zero above the
+  width); today it is `Why::NotBuilt`. `Named` goes: `Builtins` has
+  `integer` and the widths now, and needs `length_take_any`, `align`,
+  `byte`, `unaligned` set in `top.rs`. A `main` that leaves the
+  `RootMask(first)` that `give_mask` returns is refused (LUS7001): the
+  kernel has no leave rule of 4.2, and nothing checks that the hidden
+  global of the first `RootMask` is mentioned only in `main`. LUS4025 is
+  not in the kernel. A function that runs with an `Opened` binder or
+  result is not refused at its declaration. `no_turn` of `arc.lus` is
+  refused, "the uses of a binder do not fit the class of its type", and
+  who is wrong is not settled; `Summed` of `halves.lus`: the kernel does
+  not take the erased fields of a record in scope as hypotheses.
 
 - **LUS4024 is in the kernel** (`atomic.rs`). A list literal, a repeat, a
   lend and the address of a field are admitted while an `Opened` is held,
