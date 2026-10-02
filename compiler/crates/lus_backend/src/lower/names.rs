@@ -49,9 +49,30 @@ pub fn rewrite(text: &str) -> String {
     out
 }
 
+/// The file and the name of a qualified name, `file.name`: what the tables
+/// of the library are keyed by. A module of the library is `root.file`, and
+/// the root is named on the command line (`lang.md` 2.9), so it is no part
+/// of the key.
+pub fn file_and_name(qualified: &str) -> &str {
+    let mut dots = qualified.rmatch_indices('.').map(|(at, _)| at);
+    match (dots.next(), dots.next()) {
+        (Some(_), Some(root_end)) => qualified.get(root_end + 1..).unwrap_or(qualified),
+        _ => qualified,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_key_of_a_library_name_is_its_file_and_its_name() {
+        assert_eq!(file_and_name("std.memory.read_at"), "memory.read_at");
+        assert_eq!(file_and_name("memory.read_at"), "memory.read_at");
+        assert_eq!(file_and_name("a.b.machine.u8"), "machine.u8");
+        assert_eq!(file_and_name("main"), "main");
+        assert_eq!(file_and_name(""), "");
+    }
 
     /// The rewriting read back, code by code: what shows it can be undone.
     fn read_back(name: &str) -> Option<String> {
