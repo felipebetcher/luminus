@@ -1059,3 +1059,18 @@ The library states these, and the model proves another statement or none:
   its layout, and a layout cannot depend on an erased index. The checker
   leaves its `size` unsure and states no `placed` of it; no test says what
   the kernel and the backend do.
+- **A declared value in the program is a `Ref(T)` or a function**,
+  decided and not written: `extern x: u64;` would make a mention a hidden
+  load. It is LUS9001 in the backend today; many test fixtures declare
+  `pub extern one: u64;` as an opaque value, so refusing it at the
+  declaration changes them all. To do with the corpus.
+- **`.ref` of the name of a static cell or of a declared value** is, by
+  2.15 now, the address of a read-only word that holds the address. Only
+  the alias form (`first = counter; first.ref`) is built; `counter.ref`
+  and `UART0.ref` are still LUS2038.
+- **A `Device` cut by range** is stated in 4.2 and not built. A read of a
+  field and a request for the whole block in one statement loops to the
+  move limit (LUS4018), as an `Access` does. The LUS4022 message of a
+  `Device` says "the access to".
+- **An address of a constant loaded from a table at run time** has no
+  `Frozen` in scope.
