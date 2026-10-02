@@ -28,7 +28,7 @@ use crate::eval::{self, binder_type, binders, closed_number, enter, eval, fresh,
 use crate::eval::{whnf, whnf_to};
 use crate::typing::{self, Context, Local};
 use crate::value::{Elim, Env, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, depth, forms, integers, objective, size};
+use crate::{Kernel, Refusal, Why, depth, forms, integers, objective, size, valid};
 
 /// Checks the evidence of the decided hole `id` against its goal, closed:
 /// none is `Why::Unproved`, and evidence that does not prove the goal is
@@ -435,8 +435,28 @@ fn prove_goal(
             }
         }
         Evidence::Depth(cases) => prove_depth(kernel, scope, goal, cases),
-        // The reading of `lang.md` 3.5 is not made here yet.
-        Evidence::Valid => Err(kernel.refuse(scope.at, Why::NotBuilt)),
+        // The goal is its own evidence: the type and the bytes are read
+        // again here (`lang.md` 3.5). A fact in scope that says it is a
+        // proof of it as it stands.
+        Evidence::Valid => {
+            for fact in &scope.hypotheses {
+                if crate::conv::conv(kernel, scope.depth, fact, goal)? {
+                    return Ok(());
+                }
+            }
+            let Some((of, bytes)) = valid::valid_of(kernel, goal)? else {
+                return Err(refused);
+            };
+            match valid::valid(kernel, &scope.cx, &of, &bytes) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(refused),
+                // What is not read yet stands at the hole.
+                Err(refusal) if refusal.why == Why::NotBuilt => {
+                    Err(kernel.refuse(scope.at, Why::NotBuilt))
+                }
+                Err(refusal) => Err(refusal),
+            }
+        }
     }
 }
 
@@ -1558,6 +1578,10 @@ impl Translation {
             builtins.size,
             builtins.align,
             builtins.nat_of_u64,
+            // A `bitwise` is an atom at any width (`lang.md` 3.1): its body
+            // counts down a closed width and would be read as a sum of
+            // bits, so the call is kept where it stands.
+            builtins.bitwise,
         ];
         // A call of one of those that no rule read is as it stands.
         if is_call_of(value, &heads) {

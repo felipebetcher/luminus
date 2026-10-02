@@ -1,0 +1,4 @@
+the low byte is first
+the eight bytes fold to 8
+the word is the same
+exit 0

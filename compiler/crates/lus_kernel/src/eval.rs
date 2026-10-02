@@ -69,6 +69,9 @@ pub struct Cache {
     pub(crate) levels: Vec<(Level, Level)>,
     /// How many conversions are running, one inside the other.
     pub(crate) conv_nesting: u32,
+    /// True while the arguments of two calls of one function are compared
+    /// in full before the calls unfold.
+    pub(crate) in_arguments: bool,
     /// The place that asked for the conversion running, which the level
     /// constraints it finds name.
     pub(crate) place: Origin,
@@ -88,6 +91,7 @@ impl Cache {
         self.busy = 0;
         self.levels.clear();
         self.conv_nesting = 0;
+        self.in_arguments = false;
         self.place = Origin::CHECKER;
     }
 

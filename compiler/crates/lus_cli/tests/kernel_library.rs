@@ -29,11 +29,7 @@ const LIMIT: Duration = Duration::from_secs(120);
 const ENDLESS: &[&str] = &[];
 
 /// The refusals that are known: the file, the declaration and the reason.
-const KNOWN: &[(&str, &str, &str)] = &[(
-    "examples/words.lus",
-    "main",
-    "the kernel reached one of its limits of depth, steps or size",
-)];
+const KNOWN: &[(&str, &str, &str)] = &[];
 
 /// One refusal of the kernel: the file under the library, the declaration,
 /// and the reason as LUS7001 words it.

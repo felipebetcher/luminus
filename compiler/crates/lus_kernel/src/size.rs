@@ -330,7 +330,7 @@ pub(crate) fn same_key(
 }
 
 /// The fields of a constructor.
-fn ctor_fields(kernel: &Kernel, ctor: CtorId) -> Result<Vec<Binder>, Refusal> {
+pub(crate) fn ctor_fields(kernel: &Kernel, ctor: CtorId) -> Result<Vec<Binder>, Refusal> {
     let store = kernel.store;
     let found = kernel
         .signature
@@ -397,6 +397,20 @@ pub fn layout(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<Option<La
     }
     let mut left = LAYOUT_TYPES;
     lay(kernel, cx, &ty, LAYOUT_DEPTH, &mut left)
+}
+
+/// The layout of the type `ty` as `layout` reads it, with no look at the
+/// locals it mentions: a type written under locals holds them even where no
+/// field of it reads one, and a part that does read one has no layout by
+/// the rules themselves. It is what `Valid` reads a type with (`lang.md`
+/// 3.5).
+pub(crate) fn layout_as_written(
+    kernel: &mut Kernel,
+    cx: &Context,
+    ty: &Value,
+) -> Result<Option<Layout>, Refusal> {
+    let mut left = LAYOUT_TYPES;
+    lay(kernel, cx, ty, LAYOUT_DEPTH, &mut left)
 }
 
 fn lay(
@@ -551,7 +565,7 @@ fn record_layout(
 
 /// The least multiple of `by` that is at least `offset`. An alignment is
 /// never zero.
-fn rounded_up(offset: &BigUint, by: &BigUint) -> BigUint {
+pub(crate) fn rounded_up(offset: &BigUint, by: &BigUint) -> BigUint {
     let over = offset % by;
     if over == BigUint::ZERO {
         offset.clone()
