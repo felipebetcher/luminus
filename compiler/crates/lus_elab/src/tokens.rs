@@ -1047,12 +1047,26 @@ fn note_use(ctx: &mut Ctx, root: Lvl, fields: Vec<u32>, at: Loc, by: Option<Stri
     if known {
         return;
     }
+    // A name that `as` gave to a value taken apart is the constructor
+    // applied to its fields: using the name is one use of every field
+    // (`lang.md` 2.6), and a field left out of the pattern is in scope by
+    // itself too.
+    let parts: Vec<(Lvl, Vec<u32>)> = match ctx.local_at(root).map(|local| &local.kind) {
+        Some(LocalKind::Defined(Value::Ctor(_, args))) if fields.is_empty() => {
+            args.iter().filter_map(path_of_value).collect()
+        }
+        _ => Vec::new(),
+    };
     ctx.note_token_use(TokenUse {
         root,
         fields,
         at,
-        by,
+        by: by.clone(),
     });
+    for (part, steps) in parts {
+        let (part, steps) = through_aliases(ctx, part, steps);
+        note_use(ctx, part, steps, at, by.clone());
+    }
 }
 
 /// Says that a `match` or a pattern takes the value at a path apart: that

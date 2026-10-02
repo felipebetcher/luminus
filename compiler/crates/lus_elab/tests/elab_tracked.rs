@@ -1144,3 +1144,24 @@ fn a_branch_that_uses_the_record_beside_one_that_leaves_it_is_refused() {
         out.text
     );
 }
+
+/// A `tracked` field left out under `as` stays in the value the name holds
+/// (`lang.md` 2.6): using the name is one use of it, so a field whose type
+/// names another field of the branch leaves the branch in that value.
+#[test]
+fn a_field_left_out_under_as_leaves_the_branch_in_the_value_of_the_name() {
+    accepted(
+        "a_field_left_out_under_as_leaves_the_branch_in_the_value_of_the_name",
+        "extern Counted: function (n: Nat) -> tracked Type;\n\
+         Guard = tracked type (state: Nat) {\n\
+         \x20   Live(out: Nat, count: Counted(out)),\n\
+         \x20   Over(zero: Eq(state, .Zero)),\n\
+         };\n\
+         keep = tracked function (state: Nat, guard: Guard(state)) -> (got: Guard(state)) {\n\
+         \x20   match guard {\n\
+         \x20       .Over as whole { (got = whole) }\n\
+         \x20       .Live as whole { (got = whole) }\n\
+         \x20   }\n\
+         };\n",
+    );
+}
