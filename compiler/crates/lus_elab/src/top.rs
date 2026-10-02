@@ -1189,6 +1189,7 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         // What is given to each of these to keep mentions no mask
         // (`lang.md` 4.8).
         ("std.threads", "spawn", Builtin::Global(id)) => builtins.spawn = Some(id),
+        ("std.threads", "Thread", Builtin::Global(id)) => builtins.thread = Some(id),
         ("std.invariant", "create", Builtin::Global(id)) => builtins.create = Some(id),
         ("std.trade", "make", Builtin::Global(id)) => builtins.trade_make = Some(id),
         ("std.invariant", "Invariant", Builtin::Global(id)) => builtins.invariant = Some(id),

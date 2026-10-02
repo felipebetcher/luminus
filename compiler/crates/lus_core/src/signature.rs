@@ -260,6 +260,9 @@ pub struct Builtins {
     /// `static` of `memory.lus`, which makes a cell of static memory as the
     /// value of a definition at the top level (`lang.md` 2.2 and 2.15).
     pub static_cell: Option<GlobalId>,
+    /// `Thread` of `threads.lus`, the handle of a thread: one word, the
+    /// address of the block of the thread (`lang.md` section 5).
+    pub thread: Option<GlobalId>,
     /// `spawn` of `threads.lus`: the state it is given mentions no mask
     /// (`lang.md` 4.8).
     pub spawn: Option<GlobalId>,
