@@ -220,28 +220,64 @@ fn of_declared_sort(sort: SortClass) -> Class4 {
     }
 }
 
-/// The class a mark at the head of a binder's type states, when one is
-/// written (`lang.md` 1.2).
-fn of_written(written: Written) -> Option<Class4> {
-    match written {
-        Written::Tracked => Some(Class4::Tracked),
+/// The class `tracked T` declares a binder of, where `T` is of class `class`
+/// and is of class `held` as a value held `tracked` reads it (`lang.md`
+/// 1.2, 2.4). The mark is read at the instance: on a type used once the
+/// binder owns the value out of the program; on a type of class `*` it only
+/// mentions it; on a type of class `0` it holds a fact and nothing is
+/// counted, unless the type is a `0 type` whose fields may be used once,
+/// which the binder then owns. On a type whose class is not known the
+/// binder is held as the mark says.
+fn read_tracked(class: Class4, held: Class4) -> Class4 {
+    match class {
+        Class4::Many => Class4::Zero,
+        Class4::Zero if held.never_once() => Class4::Zero,
+        Class4::Zero
+        | Class4::One
+        | Class4::Tracked
+        | Class4::Unknown
+        | Class4::Absent
+        | Class4::Once => Class4::Tracked,
+    }
+}
+
+/// The class a binder whose type is `ty` is declared of under the mark
+/// `written` at the head of its type, or `None` with nothing written
+/// (`lang.md` 1.2): `0 T` only mentions the value, `1 T` uses it once, and
+/// `tracked T` is read at the class of `T` ([`read_tracked`]).
+fn of_mark(
+    kernel: &mut Kernel,
+    cx: &Context,
+    written: Written,
+    ty: &Value,
+) -> Result<Option<Class4>, Refusal> {
+    Ok(match written {
+        Written::None => None,
         Written::Ghost => Some(Class4::Zero),
         Written::Once => Some(Class4::One),
-        Written::None => None,
-    }
+        Written::Tracked => {
+            let class = class_of(kernel, cx, ty)?;
+            let held = match class {
+                Class4::Zero => class_held(kernel, cx, ty)?,
+                other => other,
+            };
+            Some(read_tracked(class, held))
+        }
+    })
 }
 
 /// The class a binder whose type is `ty` is declared of, by its type and
 /// what is written at the head of it (`lang.md` 1.2): `0 T` only mentions the
-/// value, `tracked T` owns it out of the program, `1 T` uses it once, and
-/// with nothing written the binder has the class of its type.
+/// value, `tracked T` owns it out of the program where `T` is used once,
+/// `1 T` uses it once, and with nothing written the binder has the class of
+/// its type.
 pub fn declared(
     kernel: &mut Kernel,
     cx: &Context,
     written: Written,
     ty: &Value,
 ) -> Result<Class4, Refusal> {
-    match of_written(written) {
+    match of_mark(kernel, cx, written, ty)? {
         Some(class) => Ok(class),
         None => class_of(kernel, cx, ty),
     }
@@ -270,7 +306,7 @@ pub fn field_held(
     written: Written,
     ty: &Value,
 ) -> Result<Class, Refusal> {
-    let class = match of_written(written) {
+    let class = match of_mark(kernel, cx, written, ty)? {
         Some(class) => class,
         None if whole == Class::Tracked => class_held(kernel, cx, ty)?,
         None => class_of(kernel, cx, ty)?,
@@ -291,11 +327,12 @@ pub fn acts(kernel: &Kernel, class: Class4) -> bool {
 }
 
 /// Checks what is written at the head of a binder's type against the type
-/// (`lang.md` 1.2). `1 T` fits a type of class `*`, or of a class not known
-/// whose instance may be `*`. `tracked T` fits a type of class `1`, a `0
-/// type` whose fields may be used once, and a type of a class not known; on
-/// a type of class `*` it would have to be `0`, and on a type of class
-/// `tracked` it says what the type says. `0 T` fits every type.
+/// (`lang.md` 1.2). A mark on a type of a class not known is read at each
+/// instance, and the type an instance gives is a type no source wrote: `y:
+/// tracked T` at `T = Token` is `y: tracked Token`. So a mark that says what
+/// the type says already is no error of the core, and the only mark a type
+/// cannot have is `1 T` on a type that is not in the program: `T` has to be
+/// of class `*` or `1` there. `tracked T` and `0 T` fit every type.
 pub fn check_written(
     kernel: &mut Kernel,
     cx: &Context,
@@ -304,16 +341,11 @@ pub fn check_written(
     at: Origin,
 ) -> Result<(), Refusal> {
     let fits = match written {
-        Written::None | Written::Ghost => true,
+        Written::None | Written::Ghost | Written::Tracked => true,
         Written::Once => matches!(
             class_of(kernel, cx, ty)?,
-            Class4::Many | Class4::Unknown | Class4::Once
+            Class4::Many | Class4::One | Class4::Unknown | Class4::Once
         ),
-        Written::Tracked => match class_of(kernel, cx, ty)? {
-            Class4::One | Class4::Unknown | Class4::Absent | Class4::Once => true,
-            Class4::Many | Class4::Tracked => false,
-            Class4::Zero => !class_held(kernel, cx, ty)?.never_once(),
-        },
     };
     if fits {
         Ok(())
@@ -536,13 +568,8 @@ pub fn check_declared(kernel: &mut Kernel, id: TypeConId) -> Result<(), Refusal>
         for binder in &fields {
             let env = Env::new().extend(&values);
             let ty = crate::eval::eval(walk.kernel, &env, binder.ty)?;
-            let class = match of_written(binder.written) {
-                Some(class) => class,
-                None => {
-                    let formula = walk.formula_of(&inner, &ty, count)?;
-                    walk.evaluate(&inner, &formula, &vars)?
-                }
-            };
+            let formula = walk.field_formula(&inner, binder.written, &ty, count)?;
+            let class = walk.evaluate(&inner, &formula, &vars)?;
             if !class.never_once() {
                 return Err(walk.kernel.refuse_at(binder.ty, Why::Class));
             }
@@ -592,6 +619,13 @@ pub enum Formula {
     /// A `Ptr` into static memory whose content has that class: `*`, and
     /// refused when the content is not copyable (`lang.md` 2.10).
     Static(Box<Formula>),
+    /// A field written `tracked T`, read at the instance (`lang.md` 1.2).
+    Marked {
+        /// The class of `T`.
+        class: Box<Formula>,
+        /// The class of `T` as a value held `tracked` reads it.
+        held: Box<Formula>,
+    },
 }
 
 /// The walk of one question: the formers whose formula is being computed, the
@@ -753,10 +787,56 @@ impl Walk<'_, '_> {
     /// is written at the head of its type: a field written `0` adds nothing,
     /// and a copyable value used once is used once.
     fn field(&mut self, cx: &Context, binder: &Binder, ty: &Value) -> Result<Class4, Refusal> {
-        match of_written(binder.written) {
-            Some(class) => Ok(class),
-            None => self.class_of(cx, ty),
+        match binder.written {
+            Written::None => self.class_of(cx, ty),
+            Written::Ghost => Ok(Class4::Zero),
+            Written::Once => Ok(Class4::One),
+            Written::Tracked => {
+                let class = self.class_of(cx, ty)?;
+                let held = match class {
+                    Class4::Zero => self.held(|walk| walk.class_of(cx, ty))?,
+                    other => other,
+                };
+                Ok(read_tracked(class, held))
+            }
         }
+    }
+
+    /// What `read` gives when a `0 type` is read by its fields, as inside a
+    /// value held `tracked` (`lang.md` 2.4).
+    fn held<T>(
+        &mut self,
+        read: impl FnOnce(&mut Self) -> Result<T, Refusal>,
+    ) -> Result<T, Refusal> {
+        let through = std::mem::replace(&mut self.through, true);
+        let found = read(self);
+        self.through = through;
+        found
+    }
+
+    /// The class a field of type `ty` is declared of under the mark
+    /// `written`, as a formula over the `params` parameters: what a mark
+    /// states is a constant, and `tracked T` is read at the instance.
+    fn field_formula(
+        &mut self,
+        cx: &Context,
+        written: Written,
+        ty: &Value,
+        params: usize,
+    ) -> Result<Formula, Refusal> {
+        Ok(match written {
+            Written::None => self.formula_of(cx, ty, params)?,
+            Written::Ghost => Formula::Constant(Class4::Zero),
+            Written::Once => Formula::Constant(Class4::One),
+            Written::Tracked => {
+                let class = self.formula_of(cx, ty, params)?;
+                let held = self.held(|walk| walk.formula_of(cx, ty, params))?;
+                simplify(Formula::Marked {
+                    class: Box::new(class),
+                    held: Box::new(held),
+                })
+            }
+        })
     }
 
     /// The kind of one function type (`lang.md` 1.2, 2.5): as the mark before
@@ -1419,11 +1499,7 @@ impl Walk<'_, '_> {
             let mut values = vars.clone();
             for binder in &fields {
                 let ty = crate::eval::eval(self.kernel, &Env::new().extend(&values), binder.ty)?;
-                let part = match of_written(binder.written) {
-                    Some(class) => Formula::Constant(class),
-                    None => self.formula_of(&inner, &ty, count)?,
-                };
-                parts.push(part);
+                parts.push(self.field_formula(&inner, binder.written, &ty, count)?);
                 values.push(Value::var(inner.depth()));
                 inner = inner.push(Local {
                     ty,
@@ -1516,10 +1592,7 @@ impl Walk<'_, '_> {
                 let mut taken = Vec::with_capacity(list.len());
                 for binder in &list {
                     let binder_ty = binder_type(self.kernel, telescope, binder, &vars)?;
-                    taken.push(match of_written(binder.written) {
-                        Some(class) => Formula::Constant(class),
-                        None => self.formula_of(&inner, &binder_ty, params)?,
-                    });
+                    taken.push(self.field_formula(&inner, binder.written, &binder_ty, params)?);
                     vars.push(Value::var(inner.depth()));
                     inner = inner.push(Local {
                         ty: binder_ty,
@@ -1542,10 +1615,7 @@ impl Walk<'_, '_> {
                 let mut parts = Vec::with_capacity(list.len());
                 for binder in &list {
                     let field = binder_type(self.kernel, telescope, binder, &vars)?;
-                    parts.push(match of_written(binder.written) {
-                        Some(class) => Formula::Constant(class),
-                        None => self.formula_of(&inner, &field, params)?,
-                    });
+                    parts.push(self.field_formula(&inner, binder.written, &field, params)?);
                     vars.push(Value::var(inner.depth()));
                     inner = inner.push(Local {
                         ty: field,
@@ -1661,6 +1731,14 @@ impl Walk<'_, '_> {
             Formula::Static(item) => simplify(Formula::Static(Box::new(
                 self.substitute(cx, item, args, params)?,
             ))),
+            Formula::Marked { class, held } => {
+                let class = self.substitute(cx, class, args, params)?;
+                let held = self.held(|walk| walk.substitute(cx, held, args, params))?;
+                simplify(Formula::Marked {
+                    class: Box::new(class),
+                    held: Box::new(held),
+                })
+            }
         })
     }
 
@@ -1743,6 +1821,14 @@ impl Walk<'_, '_> {
                 let item = self.evaluate(cx, item, args)?;
                 self.copied_through_static(item)
             }
+            Formula::Marked { class, held } => {
+                let class = self.evaluate(cx, class, args)?;
+                let held = match class {
+                    Class4::Zero => self.held(|walk| walk.evaluate(cx, held, args))?,
+                    other => other,
+                };
+                Ok(read_tracked(class, held))
+            }
         }
     }
 }
@@ -1818,6 +1904,19 @@ fn simplify(formula: Formula) -> Formula {
         Formula::Region { region, item } => Formula::Region {
             region,
             item: Box::new(simplify(*item)),
+        },
+        // A mark on a type whose class no argument changes is read once.
+        Formula::Marked { class, held } => match (simplify(*class), simplify(*held)) {
+            (Formula::Constant(class), Formula::Constant(held)) => {
+                Formula::Constant(read_tracked(class, held))
+            }
+            (Formula::Constant(class), _) if class != Class4::Zero => {
+                Formula::Constant(read_tracked(class, class))
+            }
+            (class, held) => Formula::Marked {
+                class: Box::new(class),
+                held: Box::new(held),
+            },
         },
         other => other,
     }
