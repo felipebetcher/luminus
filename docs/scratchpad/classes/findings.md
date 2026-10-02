@@ -196,6 +196,12 @@ Found by the sixth pass, and not fixed:
   of 2.10: no `free` reaches LUS4006 today. `drop` of `arc.lus` is
   LUS3001 at 1280 (`Eq(nat(left), 0)`); `pop_front` and `pop_back` of
   `dlist.lus` are LUS4023 at 507 and 672.
+- **`dlist.lus` takes 17 to 23 s in "types and holes"** (46 s on a
+  loaded machine), and the test of the kernel over the library gives a
+  file 120 s for it. Nothing measured yet. The cache of renamed binder
+  types in `Ctx::closed_over` is cleared on `clear_locals` and trimmed on
+  `rewind` only, with no drop at a new definition; the first `quote` of
+  `Ctx::rename` still runs with the definitions of branches in force.
 - **The work of checking**: what a goal reads of its scope is read once
   per scope, and `lus_cli/tests/work.rs` bounds the checker's own count
   (N statements, `grow` of `vec.lus`). Left: `tokens::scan` walks every
