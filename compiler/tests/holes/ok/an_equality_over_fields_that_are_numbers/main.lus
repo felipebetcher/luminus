@@ -1,0 +1,49 @@
+// A goal of equality between two values whose fields are numbers: the two
+// arguments in one position count as equal when arithmetic decides it, for
+// two `Nat`, two `Int` and two `Part` (lang.md 3.2).
+// `swapped` has the numbers where the goal is written. `joined` has them
+// only in the normal form of its two sides, which are calls that compute to
+// a constructor.
+
+(Part, part_sum) = std.memory;
+
+pub Units = 0 type {
+    pub Nothing,
+    pub Units(more: Nat, owed: Int, part: Part),
+};
+
+pub join = function (a: Units, b: Units) -> Units {
+    match a {
+        .Nothing { b }
+        .Units(m, x, p) {
+            match b {
+                .Nothing { a }
+                .Units(n, y, q) { .Units(.Succ(add(m, n)), int_add(x, y), part_sum(p, q)) }
+            }
+        }
+    }
+};
+
+pub swapped = function (m: Nat, n: Nat, x: Int, y: Int, p: Part, q: Part) -> Eq(
+    Units.Units(.Succ(add(m, n)), int_add(x, y), part_sum(p, q)),
+    Units.Units(.Succ(add(n, m)), int_add(y, x), part_sum(q, p)),
+) {
+    _
+};
+
+pub joined = function (a: Units, b: Units) -> Eq(join(a, b), join(b, a)) {
+    match a {
+        .Nothing {
+            match b {
+                .Nothing { .Refl }
+                .Units(_, _, _) { .Refl }
+            }
+        }
+        .Units(m, x, p) {
+            match b {
+                .Nothing { .Refl }
+                .Units(n, y, q) { _ }
+            }
+        }
+    }
+};

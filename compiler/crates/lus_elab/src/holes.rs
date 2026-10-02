@@ -2529,13 +2529,15 @@ impl Decide<'_> {
         Ok(())
     }
 
-    /// Merges the `Nat` terms that linear arithmetic proves equal
-    /// (`lang.md` 3.2: it is asked, it never asks back).
+    /// Merges the terms of type `Nat`, `Int` and `Part` that linear
+    /// arithmetic proves equal (`lang.md` 3.2: it is asked, it never asks
+    /// back).
     ///
-    /// Every `Nat` term of the two sides is asked about, not only the atoms:
+    /// Every such term of the two sides is asked about, not only the atoms:
     /// an argument may be a call of its own, and `nat(x)` against `nat(y)` is
     /// what 3.1 decides from the bounds in scope. The terms of the equalities
     /// in scope come too, so that a congruence step over them closes as well.
+    /// Two terms are asked about only when they are of one type.
     fn arithmetic_leaves(
         &self,
         cx: &mut Cx,
@@ -2549,17 +2551,12 @@ impl Decide<'_> {
         if scope.depth != scope.arity {
             return Ok(());
         }
-        let builtins = *cx.signature().builtins();
-        let Some(nat_con) = builtins.nat else {
-            return Ok(());
-        };
-        let nat = Value::TypeCon(nat_con, Vec::new().into());
-        let mut leaves: Vec<(Node, Value)> = Vec::new();
+        let mut leaves: Vec<NumberTerm> = Vec::new();
         // The two sides come first, so that the limit falls on the scope and
         // not on the goal.
         let (left, right) = sides;
-        nat_terms(cx, levels, scope, run, (left, &mut leaves), 0)?;
-        nat_terms(cx, levels, scope, run, (right, &mut leaves), 0)?;
+        number_terms(cx, levels, scope, run, (left, &mut leaves), 0)?;
+        number_terms(cx, levels, scope, run, (right, &mut leaves), 0)?;
         for at in 0..scope.facts.len() {
             let Some(fact) = scope.facts.get(at) else {
                 continue;
@@ -2568,19 +2565,19 @@ impl Decide<'_> {
             let Some((_, one, two)) = sides_of_equation(cx, &known)? else {
                 continue;
             };
-            nat_terms(cx, levels, scope, run, (&one, &mut leaves), 0)?;
-            nat_terms(cx, levels, scope, run, (&two, &mut leaves), 0)?;
+            number_terms(cx, levels, scope, run, (&one, &mut leaves), 0)?;
+            number_terms(cx, levels, scope, run, (&two, &mut leaves), 0)?;
         }
         for left in 0..leaves.len() {
             for right in (left + 1)..leaves.len() {
-                let (Some((one, a)), Some((two, b))) = (leaves.get(left), leaves.get(right)) else {
+                let (Some(a), Some(b)) = (leaves.get(left), leaves.get(right)) else {
                     continue;
                 };
-                let (one, two) = (*one, *two);
-                if run.closure.same(one, two) {
+                let (one, two) = (a.node, b.node);
+                if a.sort != b.sort || run.closure.same(one, two) {
                     continue;
                 }
-                let goal = equation(cx, &nat, a, b);
+                let goal = equation(cx, &a.ty, &a.value, &b.value);
                 // Two leaves that arithmetic does not prove equal are left
                 // apart, and nothing is said of why.
                 let was = scope.unexplained.replace(true);
@@ -3514,18 +3511,37 @@ fn signed(cx: &Cx, ty: &Value) -> Result<Option<Signed>, CoreError> {
     })
 }
 
-/// Every term of type `Nat` inside a value, with the node it stands for,
-/// each one once.
+/// The types whose terms 3.1 reads as numbers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sort {
+    Nat,
+    Int,
+    Part,
+}
+
+/// A term 3.1 reads as a number, inside a value of a goal of 3.2.
+struct NumberTerm {
+    /// The node it stands for in the closure.
+    node: Node,
+    /// The term, as the source wrote it.
+    value: Value,
+    /// Its type.
+    ty: Value,
+    sort: Sort,
+}
+
+/// Every term of type `Nat`, `Int` or `Part` inside a value, with the node
+/// it stands for, each one once.
 ///
 /// The terms are collected as the source wrote them and not in normal
 /// form: `sub` and `add` are what 3.1 reads, and unfolding them leaves a
 /// `match` that it can only take for an atom (`lang.md` 3.1, "Terms").
-fn nat_terms(
+fn number_terms(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     scope: &Scope,
     run: &mut Run,
-    at: (&Value, &mut Vec<(Node, Value)>),
+    at: (&Value, &mut Vec<NumberTerm>),
     rec: u32,
 ) -> Result<(), CoreError> {
     let (value, out) = at;
@@ -3534,20 +3550,38 @@ fn nat_terms(
     }
     if out.len() >= MAX_ATOMS {
         scope.note(format!(
-            "the `Nat` terms after the {MAX_ATOMS}th were not put to \
-             arithmetic, so an equality between two of them was not read"
+            "the terms of a type of numbers after the {MAX_ATOMS}th were not \
+             put to arithmetic, so an equality between two of them was not read"
         ));
         return Ok(());
     }
-    let folded = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
-    if is_a_number(cx, levels, scope, run, &folded)?
-        && let Some(node) = run.add(cx, levels, run.depth, &folded)?
-        && !out.iter().any(|(found, _)| *found == node)
-    {
-        out.push((node, folded.clone()));
+    let mut folded = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
+    match number_sort(cx, levels, scope, run, &folded)? {
+        Some((ty, sort)) => {
+            if let Some(node) = run.add(cx, levels, run.depth, &folded)?
+                && !out.iter().any(|leaf| leaf.node == node)
+            {
+                out.push(NumberTerm {
+                    node,
+                    value: folded.clone(),
+                    ty,
+                    sort,
+                });
+            }
+        }
+        // A call that is no number and computes to a value written with its
+        // fields is read as that value: the closure holds its normal form
+        // (`lang.md` 3.2), and the numbers to compare are the fields of it.
+        None if matches!(folded, Value::Unfold(..)) => {
+            let computed = force_at_with(cx, folded.clone(), 0, Unfolding::Yes)?;
+            if matches!(computed, Value::Ctor(..) | Value::Tuple(..)) {
+                folded = computed;
+            }
+        }
+        None => {}
     }
     for argument in arguments_of(&folded) {
-        nat_terms(
+        number_terms(
             cx,
             levels,
             scope,
@@ -3559,31 +3593,43 @@ fn nat_terms(
     Ok(())
 }
 
-/// Whether a value has type `Nat` in the scope of the hole. A value the
-/// core cannot read the type of is no number here, and asking 3.1 about
-/// it would state an equation of a type it does not have.
-fn is_a_number(
+/// The type of a value in the scope of the hole, when it is `Nat`, `Int` or
+/// `Part`. A value the core cannot read the type of is no number here, and
+/// asking 3.1 about it would state an equation of a type it does not have.
+fn number_sort(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     scope: &Scope,
     run: &mut Run,
     value: &Value,
-) -> Result<bool, CoreError> {
+) -> Result<Option<(Value, Sort)>, CoreError> {
     let builtins = *cx.signature().builtins();
     let Ok(term) = quote(cx, scope.depth, value, QuoteMode::Folded) else {
-        return Ok(false);
+        return Ok(None);
     };
     let Ok(ty) = type_of(cx, levels, &mut run.locals, term) else {
-        return Ok(false);
+        return Ok(None);
     };
-    is_nat(cx, &builtins, &ty)
+    let sort = if is_nat(cx, &builtins, &ty)? {
+        Sort::Nat
+    } else if is_int(cx, &builtins, &ty)? {
+        Sort::Int
+    } else if is_part(cx, &builtins, &ty)? {
+        Sort::Part
+    } else {
+        return Ok(None);
+    };
+    Ok(Some((ty, sort)))
 }
 
 /// The arguments of a value that is a call, whatever its head: a global, a
-/// constructor or a type former. A value that is no call has none.
+/// constructor or a type former, and the fields of a tuple. Any other value
+/// has none.
 fn arguments_of(value: &Value) -> Vec<Value> {
     let spine = match value {
-        Value::TypeCon(_, args) | Value::Ctor(_, args) => return args.to_vec(),
+        Value::TypeCon(_, args) | Value::Ctor(_, args) | Value::Tuple(_, args) => {
+            return args.to_vec();
+        }
         Value::Rigid(_, spine) | Value::Unfold(_, spine, _) => spine,
         _ => return Vec::new(),
     };

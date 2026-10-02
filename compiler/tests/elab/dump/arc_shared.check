@@ -1,52 +1,4 @@
 exit 1
-error[LUS3002]: an equality hole fails: this hole has to prove `units_join(units_join(Units(m, p), Units(n, q)), Units(k, r))` equal to `units_join(Units(m, p), units_join(Units(n, q), Units(k, r)))`
-  --> std/arc.lus:89:40
-   |
-89 |                         .Units(k, r) { _ }
-   |                                        ^
-   = left: units_join(units_join(Units(m, p), Units(n, q)), Units(k, r))
-   = right: units_join(Units(m, p), units_join(Units(n, q), Units(k, r)))
-   = hypotheses: the hypothesis of the branch `.Units(m, p)` at line 83, the hypothesis of the branch `.Units(n, q)` at line 86, the hypothesis of the branch `.Units(k, r)` at line 89
-   = difference: at = argument 0, argument 0, left = Succ(add(add(m, n), k)), right = match m { .Zero { Succ(add(n, k)) } .Succ(a1) { Succ(add(a1, Succ(add(n, k)))) } }
-
-error[LUS3002]: an equality hole fails: this hole has to prove `units_join(Units(m, p), Units(n, q))` equal to `units_join(Units(n, q), Units(m, p))`
-   --> std/arc.lus:108:32
-    |
-108 |                 .Units(n, q) { _ }
-    |                                ^
-    = left: units_join(Units(m, p), Units(n, q))
-    = right: units_join(Units(n, q), Units(m, p))
-    = hypotheses: the hypothesis of the branch `.Units(m, p)` at line 105, the hypothesis of the branch `.Units(n, q)` at line 108
-    = difference: at = argument 0, argument 0, the scrutinee, left = m, right = n
-
-error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a function got the wrong number of arguments
-   --> std/arc.lus:297:1
-    |
-297 | together = function (
-    | ^^^^^^^^
-    = what: a function got the wrong number of arguments
-
-error[LUS2001]: type mismatch: expected `ghost.Own(ghost.algebra(counts), id, ghost.algebra(counts).join(Pieces(Free, Units(0, memory.part_half(q))), Pieces(Free, Units(0, memory.part_half(q)))))`, found `ghost.Own(ghost.algebra(counts), id, Pieces(Free, Units(1, q)))`
-   --> std/arc.lus:398:15
-    |
-398 |         own = pair,
-    |               ^^^^
-    = expected: ghost.Own(ghost.algebra(counts), id, ghost.algebra(counts).join(Pieces(Free, Units(0, memory.part_half(q))), Pieces(Free, Units(0, memory.part_half(q)))))
-    = found: ghost.Own(ghost.algebra(counts), id, Pieces(Free, Units(1, q)))
-    = difference: at = argument 3, argument 1, argument 1, the scrutinee, expected = memory.part_sum, found = q
-note: the equation section 3.4 could not prove: `Eq(Pieces(Free, Units(1, q)), algebra(counts).join(Pieces(Free, Units(0, part_half(q))), Pieces(Free, Units(0, part_half(q)))))`
-   --> std/arc.lus:398:15
-note: this hole has to prove `Pieces(Free, Units(1, q))` equal to `algebra(counts).join(Pieces(Free, Units(0, part_half(q))), Pieces(Free, Units(0, part_half(q))))`
-   --> std/arc.lus:398:15
-note: left: Pieces(Free, Units(1, q))
-   --> std/arc.lus:398:15
-note: right: algebra(counts).join(Pieces(Free, Units(0, part_half(q))), Pieces(Free, Units(0, part_half(q))))
-   --> std/arc.lus:398:15
-note: hypotheses: the hypothesis of the branch `(own = both)` at line 382, the hypothesis of the branch `(token = more)` at line 383, the hypothesis of the branch `(left = grown, right = pair)` at line 388
-   --> std/arc.lus:398:15
-note: difference: at = argument 1, argument 1, the scrutinee, left = q, right = part_sum
-   --> std/arc.lus:398:15
-
 error[LUS4018]: there is no access here: no `memory.Shell(block, Uninit)` is in scope for `shell`
    --> std/arc.lus:672:45
     |
@@ -90,4 +42,4 @@ error[LUS3001]: an arithmetic hole fails: this hole has to prove `Fits(Add, from
    = hypotheses: 
    = counterexample: nat(from_first) = 9223372036854775808, nat(from_second) = 9223372036854775808
 not checked: std.arc.clone (mentions one_more)
-9 errors
+5 errors
