@@ -331,6 +331,10 @@ enum Need {
     Tag(usize),
     /// A type of the one-word shape: one address, or zeros.
     Word(usize),
+    /// The bytes of an array in a value that is not written out: nothing
+    /// says which of its cells are full. Only a walk that lays the bytes of
+    /// a value gives it.
+    Open,
 }
 
 /// What a type of several constructors asks, by constructor.
@@ -467,6 +471,10 @@ struct Walk<'a> {
     /// type of several constructors that has an index is left open: 3.3
     /// gives it no tag where section 5 gives every such type one.
     sizes: bool,
+    /// Whether the bytes of a value are laid: an array in it is a list of
+    /// contents (`lang.md` 2.10), so its bytes are one run nothing is known
+    /// of.
+    values: bool,
 }
 
 impl<'a> Walk<'a> {
@@ -479,6 +487,7 @@ impl<'a> Walk<'a> {
             formers: Vec::new(),
             choices: Vec::new(),
             sizes,
+            values: false,
         }
     }
 }
@@ -686,6 +695,12 @@ impl Walk<'_> {
         };
         let runs = match of_one.runs.as_slice() {
             _ if size == 0 || self.sizes => Vec::new(),
+            _ if self.values => vec![Asked {
+                need: Need::Open,
+                count: size,
+                path: self.path.clone(),
+                target: None,
+            }],
             // One run of each element is one run of the array.
             [only] if matches!(only.need, Need::Full(_) | Need::Free) => vec![Asked {
                 need: only.need,
@@ -1253,7 +1268,9 @@ impl Judge<'_> {
             std::mem::take(&mut self.walk.path),
             std::mem::take(&mut self.walk.formers),
         );
+        let laying = std::mem::replace(&mut self.walk.values, true);
         let read = self.value_runs(&of, &value, &from, into, rec);
+        self.walk.values = laying;
         (
             self.walk.inner,
             self.walk.names,
@@ -1296,6 +1313,30 @@ impl Judge<'_> {
         };
         let forced = force_at(self.cx, of.clone(), rec)?;
         let made = force_at(self.cx, value.clone(), rec)?;
+        // An array is the list of the contents of its cells.
+        let array = self.cx.signature().builtins().array;
+        let cells = match &forced {
+            Value::Array(parts) => Some((parts.0.clone(), parts.1.clone())),
+            Value::Rigid(Head::Global(id), spine) if array == Some(*id) => match spine.as_slice() {
+                [Elim::App(args)] => match &args[..] {
+                    [elem, length] => Some((elem.clone(), length.clone())),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((elem, _)) = cells {
+            let Ok(each) = self.walk.layout(self.cx, elem.clone(), rec)? else {
+                return Ok(false);
+            };
+            let mut left = match each.size {
+                0 => 0,
+                size => laid.size.checked_div(size).unwrap_or(0),
+            };
+            let cell = (&elem, &each);
+            return self.cells_runs(cell, value.clone(), &mut left, from, into, next);
+        }
         match (&forced, &made) {
             // A value that is written out is read field by field.
             (Value::TupleTy(closure, _), Value::Tuple(_, values)) => {
@@ -1387,6 +1428,7 @@ impl Judge<'_> {
                 // The word of a type of one word is an address or zero.
                 Need::Full(_) | Need::Word(_) => into.push(run(Kind::Full, asked.count)),
                 Need::Free => into.push(run(Kind::Uninit, asked.count)),
+                Need::Open => into.push(run(Kind::Unknown, asked.count)),
                 Need::Tag(_) => {
                     self.unread.get_or_insert(Fails {
                         path: asked.path.clone(),
@@ -1398,6 +1440,155 @@ impl Judge<'_> {
                 Need::Zero => return Err(CoreError::Malformed),
             }
             offset = offset.saturating_add(asked.count);
+        }
+        Ok(true)
+    }
+
+    /// The bytes of the cells of an array, `list`, a list of contents of
+    /// the type `cell.0` whose layout is `cell.1` (`lang.md` 2.10, 3.5): a
+    /// cell `.Init(x)` is the bytes of `x`, a cell `.Uninit` is as many
+    /// `.Uninit` bytes as the type has, and of a cell that is not written
+    /// nothing is known. `left` is how many cells are still to read. False
+    /// when a part of them is read by no rule.
+    fn cells_runs(
+        &mut self,
+        cell: (&Value, &Layout),
+        list: Value,
+        left: &mut u64,
+        from: &Value,
+        into: &mut Vec<Given>,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let builtins = *self.cx.signature().builtins();
+        let (_, each) = cell;
+        let run = |kind: Kind, count: u64| Given {
+            kind,
+            count: Some(count),
+            long: None,
+            from: from.clone(),
+        };
+        let mut list = list;
+        let mut steps = 0usize;
+        while *left > 0 {
+            steps = steps.saturating_add(1);
+            if steps > MAX_RUNS || into.len() > MAX_RUNS {
+                break;
+            }
+            let folded = force_at_with(self.cx, list.clone(), 0, Unfolding::No)?;
+            if let Some((id, args)) = call_of(&folded) {
+                match args {
+                    // Every cell is full, of a value that is not named.
+                    [_, _] if builtins.contents == Some(id) => {
+                        for _ in 0..(*left).min(MAX_RUNS as u64) {
+                            for asked in &each.runs {
+                                let kind = match asked.need {
+                                    Need::Full(_) | Need::Word(_) | Need::Address => Kind::Full,
+                                    Need::Free => Kind::Uninit,
+                                    Need::Open => Kind::Unknown,
+                                    Need::Tag(_) | Need::Zero => return Ok(false),
+                                };
+                                into.push(run(kind, asked.count));
+                            }
+                            *left = left.saturating_sub(1);
+                        }
+                        break;
+                    }
+                    [_, first, second] if builtins.append == Some(id) => {
+                        if !self.cells_runs(cell, first.clone(), left, from, into, next)? {
+                            return Ok(false);
+                        }
+                        list = second.clone();
+                        continue;
+                    }
+                    [_, times, item] if builtins.replicate == Some(id) => {
+                        let count = match force_at(self.cx, times.clone(), 0)? {
+                            Value::Nat(number) => u64::try_from(&number).ok(),
+                            _ => None,
+                        };
+                        let Some(count) = count else {
+                            break;
+                        };
+                        let count = count.min(*left);
+                        let uninit = matches!(
+                            force_at(self.cx, item.clone(), 0)?,
+                            Value::Ctor(id, _) if builtins.uninit == Some(id)
+                        );
+                        if uninit {
+                            into.push(run(Kind::Uninit, count.saturating_mul(each.size)));
+                        } else if count > MAX_RUNS as u64 {
+                            break;
+                        } else {
+                            for _ in 0..count {
+                                if !self.cell_runs(cell, item, from, into, next)? {
+                                    return Ok(false);
+                                }
+                            }
+                        }
+                        *left = left.saturating_sub(count);
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            if let Value::Unfold(_, _, work) = &folded {
+                list = work.get(self.cx, 0)?;
+                continue;
+            }
+            match force_at(self.cx, folded, 0)? {
+                Value::Ctor(id, args) if builtins.nil == Some(id) && args.len() <= 1 => {
+                    return Ok(true);
+                }
+                Value::Ctor(id, args) if builtins.cons == Some(id) => {
+                    let [_, head, tail] = args.as_ref() else {
+                        return Err(CoreError::Malformed);
+                    };
+                    if !self.cell_runs(cell, head, from, into, next)? {
+                        return Ok(false);
+                    }
+                    *left = left.saturating_sub(1);
+                    list = tail.clone();
+                }
+                // Cells that are not written: nothing says they are full.
+                _ => break,
+            }
+        }
+        if *left > 0 {
+            into.push(run(Kind::Unknown, left.saturating_mul(each.size)));
+            *left = 0;
+        }
+        Ok(true)
+    }
+
+    /// The bytes of one cell of an array, a content of the type `cell.0`.
+    fn cell_runs(
+        &mut self,
+        cell: (&Value, &Layout),
+        content: &Value,
+        from: &Value,
+        into: &mut Vec<Given>,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
+        let builtins = *self.cx.signature().builtins();
+        let (elem, each) = cell;
+        let kind = match force_at(self.cx, content.clone(), 0)? {
+            Value::Ctor(id, _) if builtins.uninit == Some(id) => Kind::Uninit,
+            Value::Ctor(id, args) if builtins.init == Some(id) => match args.last() {
+                Some(item) => return self.value_runs(elem, item, from, into, rec),
+                None => Kind::Unknown,
+            },
+            _ => Kind::Unknown,
+        };
+        if each.size > 0 {
+            into.push(Given {
+                kind,
+                count: Some(each.size),
+                long: None,
+                from: from.clone(),
+            });
         }
         Ok(true)
     }
@@ -1584,7 +1775,9 @@ impl Judge<'_> {
                 };
                 match (asked.need, &run.kind) {
                     (Need::Free, _) => {}
-                    (Need::Tag(_) | Need::Word(_), _) => return Err(CoreError::Malformed),
+                    (Need::Tag(_) | Need::Word(_) | Need::Open, _) => {
+                        return Err(CoreError::Malformed);
+                    }
                     (Need::Zero, kind) => {
                         let found = match kind {
                             Kind::Number(Some(0)) => None,
@@ -1745,7 +1938,7 @@ impl Judge<'_> {
         let no_place = || rest.first().map(|run| Why::NoPlace(run.from.clone()));
         // An address, a tag and the word of a type of one word are read at
         // a place.
-        let placed = |need: Need| !matches!(need, Need::Full(_) | Need::Free);
+        let placed = |need: Need| !matches!(need, Need::Full(_) | Need::Free | Need::Open);
         if let Some(address) = asked().find(|asked| placed(asked.need))
             && let Some(run) = rest.first()
         {

@@ -151,6 +151,10 @@ enum Ask {
         zero: bool,
         target: Option<Target>,
     },
+    /// The bytes of an array in a value that is not taken apart: nothing
+    /// says which of its cells are full. Only the bytes of a value are laid
+    /// with it.
+    Cells,
 }
 
 /// The type a `Ref` points to.
@@ -382,6 +386,16 @@ fn elements(
         Ok(count) if count.saturating_mul(each) <= MAX_BYTES => count,
         _ => return Err(kernel.refuse(Origin::CHECKER, Why::Limit)),
     };
+    // In a value an array is the list of the contents of its cells
+    // (`lang.md` 2.10), and a cell may be empty.
+    if out.laid {
+        out.leaves.push(Leaf {
+            at: base,
+            size: count * each,
+            ask: Ask::Cells,
+        });
+        return Ok(true);
+    }
     for number in 0..count {
         if !leaves(kernel, cx, elem, base + number * each, depth, out)? {
             return Ok(false);
@@ -776,6 +790,7 @@ impl Bytes {
                     && one_address(kernel, cx, cells)?
                     && bounded(kernel, cx, facts, target, cells)?)
             }
+            Ask::Cells => Ok(false),
         }
     }
 }
@@ -919,6 +934,27 @@ fn bytes_of_value(
         return Ok(None);
     };
     let ty = whnf(kernel, of)?;
+    let array = kernel.signature.builtins().array;
+    let elem = match ty.kind() {
+        ValueKind::Array(elem, _) => Some(elem.clone()),
+        ValueKind::Global(id, spine) if Some(*id) == array => match spine.as_slice() {
+            [Elim::App(args)] if args.len() == 2 => args.first().cloned(),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some(elem) = elem {
+        let Some(each) = size_of(kernel, cx, &elem)? else {
+            return Ok(None);
+        };
+        let mut cells = Vec::with_capacity(size);
+        if each > 0 && !cells_of(kernel, cx, &elem, each, item, size, depth, &mut cells)? {
+            return Ok(None);
+        }
+        // The cells that are not written: nothing says they are full.
+        cells.resize(size, Cell::Unknown);
+        return Ok(Some(cells));
+    }
     match ty.kind() {
         ValueKind::TupleTy(telescope, _) => {
             let written = whnf(kernel, item)?;
@@ -1010,6 +1046,164 @@ fn bytes_of_value(
     }
 }
 
+/// Adds to `cells` the bytes of the cells of an array, `list`, a list of
+/// contents of the type `elem` of `each` bytes, up to `most` bytes
+/// (`lang.md` 2.10, 3.5): a cell `.Init(x)` is the bytes of `x`, a cell
+/// `.Uninit` is `each` empty bytes, and of a cell that is not written
+/// nothing is known. It stops at the first part of the list that is not
+/// written. False when a byte of a cell is read by no rule.
+#[allow(clippy::too_many_arguments)]
+fn cells_of(
+    kernel: &mut Kernel,
+    cx: &Context,
+    elem: &Value,
+    each: usize,
+    list: &Value,
+    most: usize,
+    depth: u32,
+    cells: &mut Vec<Cell>,
+) -> Result<bool, Refusal> {
+    let builtins = *kernel.signature.builtins();
+    let heads = [builtins.append, builtins.replicate, builtins.contents];
+    let mut list = list.clone();
+    while cells.len() < most {
+        eval::step(kernel, Origin::CHECKER)?;
+        let normal = match call_of(&list, &heads) {
+            Some(_) => list.clone(),
+            None => whnf_to(kernel, &list, &heads)?,
+        };
+        if let Some((id, args)) = call_of(&normal, &heads) {
+            let id = Some(id);
+            match args {
+                [_, left, right] if id == builtins.append => {
+                    let before = cells.len();
+                    if !cells_of(kernel, cx, elem, each, left, most, depth, cells)? {
+                        return Ok(false);
+                    }
+                    // A first part of no known length gives no place to
+                    // the second.
+                    let known = closed_length(kernel, left)?;
+                    if known.is_none_or(|count| before + count * each != cells.len()) {
+                        cells.resize(most, Cell::Unknown);
+                        return Ok(true);
+                    }
+                    list = right.clone();
+                    continue;
+                }
+                [_, count, item] if id == builtins.replicate => {
+                    let Some(count) = closed_number(kernel, count)? else {
+                        return Ok(true);
+                    };
+                    let count = usize::try_from(&count).unwrap_or(usize::MAX);
+                    let Some(one) = cell_of(kernel, cx, elem, each, item, depth)? else {
+                        return Ok(false);
+                    };
+                    for _ in 0..count {
+                        if cells.len() >= most {
+                            break;
+                        }
+                        cells.extend(one.iter().cloned());
+                    }
+                    return Ok(true);
+                }
+                // Every cell is full, of a value that is not named.
+                [_, _] if id == builtins.contents => {
+                    let Some(one) = as_laid(kernel, cx, elem, &normal, each)? else {
+                        return Ok(false);
+                    };
+                    let one: Vec<Cell> = one
+                        .into_iter()
+                        .map(|cell| match cell {
+                            Cell::Piece(..) | Cell::Held(..) => Cell::Full,
+                            other => other,
+                        })
+                        .collect();
+                    while cells.len() < most {
+                        cells.extend(one.iter().cloned());
+                    }
+                    return Ok(true);
+                }
+                _ => return Ok(true),
+            }
+        }
+        match normal.kind() {
+            ValueKind::Ctor(id, args) if Some(*id) == builtins.cons => {
+                let [.., head, tail] = args.as_slice() else {
+                    return Ok(true);
+                };
+                let Some(one) = cell_of(kernel, cx, elem, each, head, depth)? else {
+                    return Ok(false);
+                };
+                cells.extend(one);
+                list = tail.clone();
+            }
+            _ => return Ok(true),
+        }
+    }
+    Ok(true)
+}
+
+/// How many entries a list has, where it is written to its end.
+fn closed_length(kernel: &mut Kernel, list: &Value) -> Result<Option<usize>, Refusal> {
+    let builtins = *kernel.signature.builtins();
+    let heads = [builtins.append, builtins.replicate];
+    let mut list = list.clone();
+    let mut count = 0usize;
+    loop {
+        eval::step(kernel, Origin::CHECKER)?;
+        let normal = whnf_to(kernel, &list, &heads)?;
+        if let Some((id, args)) = call_of(&normal, &heads) {
+            return Ok(match args {
+                [_, left, right] if Some(id) == builtins.append => {
+                    match (closed_length(kernel, left)?, closed_length(kernel, right)?) {
+                        (Some(left), Some(right)) => Some(count + left + right),
+                        _ => None,
+                    }
+                }
+                [_, times, _] if Some(id) == builtins.replicate => closed_number(kernel, times)?
+                    .and_then(|times| usize::try_from(&times).ok())
+                    .map(|times| count.saturating_add(times)),
+                _ => None,
+            });
+        }
+        match normal.kind() {
+            ValueKind::Ctor(id, args) if Some(*id) == builtins.nil && args.len() <= 1 => {
+                return Ok(Some(count));
+            }
+            ValueKind::Ctor(id, args) if Some(*id) == builtins.cons => {
+                let [.., tail] = args.as_slice() else {
+                    return Ok(None);
+                };
+                count += 1;
+                list = tail.clone();
+            }
+            _ => return Ok(None),
+        }
+    }
+}
+
+/// The bytes of one cell of an array, a content of the type `elem`. `None`
+/// when a byte of its value is read by no rule.
+fn cell_of(
+    kernel: &mut Kernel,
+    cx: &Context,
+    elem: &Value,
+    each: usize,
+    content: &Value,
+    depth: u32,
+) -> Result<Option<Vec<Cell>>, Refusal> {
+    let builtins = *kernel.signature.builtins();
+    let normal = whnf(kernel, content)?;
+    match normal.kind() {
+        ValueKind::Ctor(id, _) if Some(*id) == builtins.uninit => Ok(Some(vec![Cell::Empty; each])),
+        ValueKind::Ctor(id, args) if Some(*id) == builtins.init => match args.as_slice() {
+            [.., held] => bytes_of(kernel, cx, elem, held, depth),
+            [] => Ok(Some(vec![Cell::Unknown; each])),
+        },
+        _ => Ok(Some(vec![Cell::Unknown; each])),
+    }
+}
+
 /// The bytes of the fields `list`, of the types `types` and the values
 /// `values`, written into `cells` from byte `base`: each field in the
 /// program that has a size, at the offset the layout of section 5 gives it.
@@ -1086,6 +1280,7 @@ fn as_laid(
             };
             *cell = match &leaf.ask {
                 Ask::Full | Ask::Word { .. } => Cell::Full,
+                Ask::Cells => Cell::Unknown,
                 Ask::Address(points) if whole => Cell::Piece(
                     item.clone(),
                     points.ty.clone(),

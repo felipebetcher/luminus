@@ -779,6 +779,87 @@ fn the_bound_of_an_address_is_read_from_a_fact() {
     );
 }
 
+// ---- the bytes of an array ------------------------------------------------------
+
+/// An array is the list of the contents of its cells (`lang.md` 2.10), so
+/// the bytes of one that is not written out are not known to be full: a
+/// caller may give `[.Uninit; 4]`, and four bytes nothing defined are no
+/// `u32`.
+#[test]
+fn the_bytes_of_an_array_that_is_not_written_are_not_known_to_be_full() {
+    let out = run(
+        "pub probe = function (at: Ref(Array(u8, 4)), cells: 0 Array(u8, 4),\n\
+         \x20                      access: Access(at, cells))\n\
+         \x20   -> (valid: Valid(u32, bytes.to_bytes(cells)), access) {\n\
+         \x20   valid: Valid(u32, bytes.to_bytes(cells)) = _;\n\
+         \x20   (valid)\n\
+         };\n\
+         pub caller = function (at: Ref(Array(u8, 4)), access: Access(at, [.Uninit; 4]))\n\
+         \x20   -> (valid: Valid(u32, bytes.to_bytes([.Uninit; 4], T = Array(u8, 4))), access) {\n\
+         \x20   probe(at)\n\
+         };\n",
+    );
+    assert_eq!(out.codes, vec!["LUS3005".to_string()], "{}", out.text);
+    assert!(
+        out.text
+            .contains("`to_bytes(cells)` is not known to be full"),
+        "{}",
+        out.text
+    );
+    refused(
+        "",
+        "u32",
+        "bytes.to_bytes([.Uninit; 4], T = Array(u8, 4))",
+        &["byte 0 is `.Uninit`"],
+    );
+    refused(
+        "a: u8",
+        "u32",
+        "bytes.to_bytes([.Init(a), .Init(a), .Uninit, .Init(a)], T = Array(u8, 4))",
+        &["byte 2 is `.Uninit`"],
+    );
+    // In a field of a record, and under another array.
+    refused(
+        "item: (low: u32, rest: Array(u8, 4))",
+        "u64",
+        "bytes.to_bytes(item)",
+        &["is not known to be full"],
+    );
+    refused(
+        "row: Array(u8, 2), a: u8",
+        "u32",
+        "bytes.to_bytes([.Init(row), .Init([.Init(a), .Init(a)])], T = Array(Array(u8, 2), 2))",
+        &["is not known to be full"],
+    );
+}
+
+/// The cells that are written `.Init` are the bytes of their values, and
+/// `contents` of a list is full at every cell.
+#[test]
+fn the_bytes_of_an_array_whose_cells_are_full_are_full() {
+    accepted(
+        "a: u8, b: u8",
+        "u32",
+        "bytes.to_bytes([.Init(a), .Init(b), .Init(a), .Init(b)], T = Array(u8, 4))",
+    );
+    accepted(
+        "values: List(u8), long: Eq(length(values), 4)",
+        "u32",
+        "bytes.to_bytes(contents(values), T = Array(u8, 4))",
+    );
+    accepted(
+        "at: Ref(u64), other: Ref(u64)",
+        "(first: Ref(u8), second: Ref(u8))",
+        "bytes.to_bytes([.Init(at), .Init(other)], T = Array(Ref(u64), 2))",
+    );
+    // At its own type an array is its bytes, whatever its cells hold.
+    accepted(
+        "cells: Array(u8, 4)",
+        "Array(u8, 4)",
+        "bytes.to_bytes(cells)",
+    );
+}
+
 /// An address that a value holds in a field has no term that names it, so
 /// it is read at a type no larger than the one it points to and at no
 /// other.
@@ -875,11 +956,6 @@ fn an_address_in_a_field_of_a_value_keeps_its_pieces() {
     accepted(
         "item: (count: u64, next: Ref(u64))",
         "(length: u64, link: Ref(u8))",
-        "bytes.to_bytes(item)",
-    );
-    accepted(
-        "item: Array(Ref(u64), 2)",
-        "(first: Ref(u8), second: Ref(u8))",
         "bytes.to_bytes(item)",
     );
     accepted(
