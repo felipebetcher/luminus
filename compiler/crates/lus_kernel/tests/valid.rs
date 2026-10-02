@@ -3,15 +3,16 @@
 //! as they are written.
 
 use lus_core::check::CheckInfo;
-use lus_core::ids::{GlobalId, Mark, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, Mark, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{SortClass, Unfold};
 use lus_core::testing::Memory;
+use lus_kernel::Kernel;
+use lus_kernel::Why;
 use lus_kernel::eval::eval;
 use lus_kernel::typing::Context;
 use lus_kernel::valid::valid;
 use lus_kernel::value::Env;
-use lus_kernel::{Kernel, Why};
 
 /// The declarations the rules name: `Byte`, `Ref`, `piece`, `append` and
 /// `to_bytes`, with a byte, an address and a list of bytes nothing is known
@@ -21,6 +22,7 @@ struct Fx {
     byte_ty: TermId,
     ref_type: GlobalId,
     piece: GlobalId,
+    number: GlobalId,
     append: GlobalId,
     to_bytes: GlobalId,
     /// `a: Byte`.
@@ -58,6 +60,11 @@ impl Fx {
         let k = b.erased("k", m.nat_ty);
         let ty = b.pi(&[t, of, k], byte_ty);
         let piece = b.declare("piece", ty);
+
+        // number: function (n: u64) -> Byte
+        let n = b.erased("n", m.u64_ty);
+        let ty = b.pi(&[n], byte_ty);
+        let number = b.declare("number", ty);
 
         // append: function (T: Type, left: List(T), right: List(T)) -> List(T)
         let sort = b.sort();
@@ -101,6 +108,7 @@ impl Fx {
         builtins.byte = Some(byte);
         builtins.ref_type = Some(ref_type);
         builtins.byte_piece = Some(piece);
+        builtins.byte_number = Some(number);
         builtins.append = Some(append);
         builtins.to_bytes = Some(to_bytes);
         Fx {
@@ -108,6 +116,7 @@ impl Fx {
             byte_ty,
             ref_type,
             piece,
+            number,
             append,
             to_bytes,
             a,
@@ -138,6 +147,61 @@ impl Fx {
         let k = self.m.b.nat_lit(k);
         let byte = self.m.b.app(head, &[self.m.u64_ty, of, k]);
         self.m.init_of(self.byte_ty, byte)
+    }
+
+    /// `.Init(number(n))`.
+    fn number(&mut self, n: u64) -> TermId {
+        let head = self.m.b.global(self.number);
+        let n = self.m.b.u64_lit(n);
+        let byte = self.m.b.app(head, &[n]);
+        self.m.init_of(self.byte_ty, byte)
+    }
+
+    /// The eight bytes of a tag that holds `n`, lowest byte first.
+    fn tag(&mut self, n: u64) -> TermId {
+        let cells: Vec<TermId> = n
+            .to_le_bytes()
+            .into_iter()
+            .map(|byte| self.number(u64::from(byte)))
+            .collect();
+        self.list(&cells)
+    }
+
+    /// A type of no parameter whose constructors have those fields, each
+    /// in the program, and its constructors.
+    fn variants(&mut self, name: &str, ctors: &[&[TermId]]) -> (TermId, Vec<CtorId>) {
+        let ty = self.m.b.declare_type(name, &[], &[]);
+        let mut made = Vec::new();
+        for (number, fields) in ctors.iter().enumerate() {
+            let binders: Vec<_> = fields
+                .iter()
+                .enumerate()
+                .map(|(at, &field)| self.m.b.binder(Mark::Many, &format!("f{at}"), field))
+                .collect();
+            made.push(
+                self.m
+                    .b
+                    .declare_ctor(ty, &format!("c{number}"), &binders, &[]),
+            );
+        }
+        (self.m.b.type_con(ty), made)
+    }
+
+    /// The constructor `ctor` on `fields`.
+    fn made(&mut self, ctor: CtorId, fields: &[TermId]) -> TermId {
+        let head = self.m.b.ctor(ctor);
+        if fields.is_empty() {
+            head
+        } else {
+            self.m.b.app(head, fields)
+        }
+    }
+
+    /// `(first: u64, second: u64)`.
+    fn two_words(&mut self) -> TermId {
+        let first = self.m.b.binder(Mark::Many, "first", self.m.u64_ty);
+        let second = self.m.b.binder(Mark::Many, "second", self.m.u64_ty);
+        self.m.b.tuple_ty(&[first, second])
     }
 
     /// The written list of `items`.
@@ -411,15 +475,250 @@ fn a_list_nothing_is_known_of_is_not_read() {
 
 // ---- a `type` with a tag ------------------------------------------------------
 
+/// `Tagged = type { c0, c1(f0: u64) }`: the tag in bytes 0 to 8, the field
+/// of `c1` in bytes 8 to 16.
+fn tagged(fx: &mut Fx) -> (TermId, Vec<CtorId>) {
+    let word = fx.m.u64_ty;
+    fx.variants("Tagged", &[&[], &[word]])
+}
+
 #[test]
-fn a_type_with_a_tag_is_not_read_yet() {
+fn the_tag_chooses_the_constructor_whose_fields_are_read() {
     let mut fx = Fx::new();
-    let tagged = fx.m.b.declare_type("Tagged", &[], &[]);
-    let _ = fx.m.b.declare_ctor(tagged, "None", &[], &[]);
-    let held = fx.m.b.binder(Mark::Many, "held", fx.m.u64_ty);
-    let _ = fx.m.b.declare_ctor(tagged, "Some", &[held], &[]);
-    let ty = fx.m.b.type_con(tagged);
+    let (ty, _) = tagged(&mut fx);
+    let (full, empty) = (fx.full(), fx.empty());
+    // The fields of the constructor the tag names are `Valid`.
+    let tag = fx.tag(1);
+    let field = fx.run(full, 8);
+    let bytes = fx.append(tag, field);
+    fx.yes(ty, bytes);
+    let tag = fx.tag(1);
+    let field = fx.run(empty, 8);
+    let bytes = fx.append(tag, field);
+    fx.no(ty, bytes);
+    // What the largest constructor has past a smaller one is free.
+    let tag = fx.tag(0);
+    let field = fx.run(empty, 8);
+    let bytes = fx.append(tag, field);
+    fx.yes(ty, bytes);
+    // The size is that of the type, whatever the constructor.
+    let bytes = fx.tag(0);
+    fx.no(ty, bytes);
+}
+
+#[test]
+fn a_number_no_constructor_has_is_no_tag() {
+    let mut fx = Fx::new();
+    let (ty, _) = tagged(&mut fx);
+    let full = fx.full();
+    for number in [2, 1 << 8, 1 << 56, u64::MAX] {
+        let tag = fx.tag(number);
+        let field = fx.run(full, 8);
+        let bytes = fx.append(tag, field);
+        fx.no(ty, bytes);
+    }
+}
+
+/// Bytes that are full and whose numbers are not known choose no
+/// constructor, and neither do the pieces of an address.
+#[test]
+fn the_tag_is_read_from_closed_numbers() {
+    let mut fx = Fx::new();
+    let (ty, _) = tagged(&mut fx);
     let full = fx.full();
     let bytes = fx.run(full, 16);
-    assert_eq!(fx.judge(ty, bytes), Err(Why::NotBuilt));
+    fx.no(ty, bytes);
+    let tag = fx.pieces(fx.at);
+    let tag = fx.list(&tag);
+    let field = fx.run(full, 8);
+    let bytes = fx.append(tag, field);
+    fx.no(ty, bytes);
+    // One byte of the tag that is not known is enough.
+    let mut cells: Vec<TermId> = (0..7).map(|_| fx.number(0)).collect();
+    cells.push(full);
+    let tag = fx.list(&cells);
+    let field = fx.run(full, 8);
+    let bytes = fx.append(tag, field);
+    fx.no(ty, bytes);
+}
+
+#[test]
+fn the_fields_of_each_constructor_are_a_struct_of_their_own() {
+    // `c1(f0: Byte)` and `c2(f0: Ref(u64))` both start at byte 8.
+    let mut fx = Fx::new();
+    let address = fx.address();
+    let (ty, _) = fx.variants("Shape", &[&[], &[fx.byte_ty], &[address]]);
+    let (full, empty) = (fx.full(), fx.empty());
+    let tag = fx.tag(1);
+    let field = fx.list(&[full]);
+    let padding = fx.run(empty, 7);
+    let rest = fx.append(field, padding);
+    let bytes = fx.append(tag, rest);
+    fx.yes(ty, bytes);
+    let tag = fx.tag(2);
+    let field = fx.pieces(fx.at);
+    let field = fx.list(&field);
+    let bytes = fx.append(tag, field);
+    fx.yes(ty, bytes);
+    let tag = fx.tag(2);
+    let field = fx.run(full, 8);
+    let bytes = fx.append(tag, field);
+    fx.no(ty, bytes);
+    // A type with a tag in a field of a record, after its padding.
+    let low = fx.m.b.binder(Mark::Many, "low", fx.byte_ty);
+    let high = fx.m.b.binder(Mark::Many, "high", ty);
+    let record = fx.m.b.tuple_ty(&[low, high]);
+    let first = fx.list(&[full]);
+    let padding = fx.run(empty, 7);
+    let tag = fx.tag(0);
+    let free = fx.run(empty, 8);
+    let rest = fx.append(tag, free);
+    let rest = fx.append(padding, rest);
+    let bytes = fx.append(first, rest);
+    fx.yes(record, bytes);
+}
+
+/// No bytes give a field that is erased, so no bytes choose its
+/// constructor. The other one is chosen as ever.
+#[test]
+fn a_constructor_with_an_erased_field_is_chosen_by_no_bytes() {
+    let mut fx = Fx::new();
+    let ty = fx.m.b.declare_type("Decided", &[], &[]);
+    let no = fx.m.b.declare_ctor(ty, "no", &[], &[]);
+    let ghost = fx.m.b.erased("ghost", fx.byte_ty);
+    let _ = fx.m.b.declare_ctor(ty, "yes", &[ghost], &[]);
+    let ty = fx.m.b.type_con(ty);
+    let bytes = fx.tag(0);
+    fx.yes(ty, bytes);
+    let bytes = fx.tag(1);
+    fx.no(ty, bytes);
+    // The bytes of a value that computes to the other constructor are read.
+    let item = fx.made(no, &[]);
+    let bytes = fx.bytes_of(ty, item);
+    fx.yes(ty, bytes);
+    let item = fx.m.b.declare("decided", ty);
+    let item = fx.m.b.global(item);
+    let bytes = fx.bytes_of(ty, item);
+    fx.no(ty, bytes);
+}
+
+// ---- the one-word shape -------------------------------------------------------
+
+#[test]
+fn a_type_of_one_word_is_one_address_or_zero() {
+    let mut fx = Fx::new();
+    let address = fx.address();
+    let (ty, _) = fx.variants("Link", &[&[], &[address]]);
+    let bytes = fx.pieces(fx.at);
+    let bytes = fx.list(&bytes);
+    fx.yes(ty, bytes);
+    let zero = fx.number(0);
+    let bytes = fx.run(zero, 8);
+    fx.yes(ty, bytes);
+    // No other number is, and no full bytes are.
+    let bytes = fx.tag(1);
+    fx.no(ty, bytes);
+    let full = fx.full();
+    let bytes = fx.run(full, 8);
+    fx.no(ty, bytes);
+    let empty = fx.empty();
+    let bytes = fx.run(empty, 8);
+    fx.no(ty, bytes);
+    // The pieces of two addresses are no address.
+    let mut mixed = fx.pieces(fx.at);
+    mixed[3] = fx.piece(fx.other, 3);
+    let bytes = fx.list(&mixed);
+    fx.no(ty, bytes);
+}
+
+#[test]
+fn the_bytes_of_a_value_of_one_word_are_its_address_or_zero() {
+    let mut fx = Fx::new();
+    let address = fx.address();
+    let (ty, ctors) = fx.variants("Link", &[&[], &[address]]);
+    let word = fx.m.u64_ty;
+    // With the address: its eight pieces.
+    let item = fx.made(ctors[1], &[fx.at]);
+    let bytes = fx.bytes_of(ty, item);
+    fx.yes(address, bytes);
+    fx.yes(word, bytes);
+    // With none: eight zeros, which are no address.
+    let item = fx.made(ctors[0], &[]);
+    let bytes = fx.bytes_of(ty, item);
+    fx.no(address, bytes);
+    fx.yes(word, bytes);
+    fx.yes(ty, bytes);
+    // A value that computes to neither is eight full bytes.
+    let item = fx.m.b.declare("link", ty);
+    let item = fx.m.b.global(item);
+    let bytes = fx.bytes_of(ty, item);
+    fx.no(address, bytes);
+    fx.yes(word, bytes);
+    fx.yes(ty, bytes);
+    // The bytes of an address are a value of the type.
+    let bytes = fx.bytes_of(address, fx.at);
+    fx.yes(ty, bytes);
+}
+
+// ---- `to_bytes` of a value whose type has a tag -------------------------------
+
+#[test]
+fn the_bytes_of_a_constructor_are_its_number_and_its_fields() {
+    let mut fx = Fx::new();
+    let (ty, ctors) = tagged(&mut fx);
+    let two = fx.two_words();
+    let five = fx.m.b.u64_lit(5);
+    let item = fx.made(ctors[1], &[five]);
+    let bytes = fx.bytes_of(ty, item);
+    fx.yes(ty, bytes);
+    fx.yes(two, bytes);
+    // Every byte past the tag of a constructor with no field is `.Uninit`.
+    let item = fx.made(ctors[0], &[]);
+    let bytes = fx.bytes_of(ty, item);
+    fx.yes(ty, bytes);
+    fx.no(two, bytes);
+    // The tag is closed numbers: the bytes are a value of another type
+    // with a tag where that number is a constructor whose fields they give.
+    let (other, made) = fx.variants("Other", &[&[fx.byte_ty], &[], &[]]);
+    fx.no(other, bytes);
+    let item = fx.made(ctors[1], &[five]);
+    let bytes = fx.bytes_of(ty, item);
+    fx.yes(other, bytes);
+    let item = fx.made(made[2], &[]);
+    let bytes = fx.bytes_of(other, item);
+    fx.no(ty, bytes);
+}
+
+/// Where the value does not compute to a constructor, no rule reads its
+/// bytes at another type. At its own type they are a value as ever.
+#[test]
+fn the_bytes_of_a_value_that_is_no_constructor_are_not_read() {
+    let mut fx = Fx::new();
+    let (ty, _) = tagged(&mut fx);
+    let two = fx.two_words();
+    let item = fx.m.b.declare("item", ty);
+    let item = fx.m.b.global(item);
+    let bytes = fx.bytes_of(ty, item);
+    fx.yes(ty, bytes);
+    fx.no(two, bytes);
+    let sixteen = fx.m.b.nat_lit(16);
+    let raw = fx.m.b.array(fx.byte_ty, sixteen);
+    fx.no(raw, bytes);
+}
+
+/// A field that is an address keeps its pieces through a constructor.
+#[test]
+fn an_address_in_a_constructor_keeps_its_pieces() {
+    let mut fx = Fx::new();
+    let address = fx.address();
+    let (ty, ctors) = fx.variants("Shape", &[&[], &[fx.byte_ty], &[address]]);
+    let first = fx.m.b.binder(Mark::Many, "first", fx.m.u64_ty);
+    let second = fx.m.b.binder(Mark::Many, "second", address);
+    let record = fx.m.b.tuple_ty(&[first, second]);
+    let item = fx.made(ctors[2], &[fx.at]);
+    let bytes = fx.bytes_of(ty, item);
+    fx.yes(record, bytes);
+    let item = fx.made(ctors[1], &[fx.a]);
+    let bytes = fx.bytes_of(ty, item);
+    fx.no(record, bytes);
 }
