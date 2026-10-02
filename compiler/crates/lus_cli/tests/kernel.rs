@@ -331,3 +331,42 @@ fn the_kernel_checks_a_hole_on_depth() {
     let codes = lus_testkit::with_big_stack(|| codes_of("depth", &library, main));
     assert_eq!(codes, Vec::<String>::new());
 }
+
+/// A `type` that holds itself at other parameters reaches what it reaches
+/// there (`lang.md` 3.6): `Far(t, 3)` holds a `Far(t, 9)`, so the evidence
+/// holds a proof for the bound 3 and one for the bound 9, in that order, and
+/// the kernel accepts it.
+#[test]
+fn the_kernel_checks_the_depth_of_a_type_that_holds_itself() {
+    let library = [
+        (
+            "prelude.lus",
+            "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
+             pub Unit = 0 type { pub Unit };\n\
+             pub Le = type (m: Nat, n: Nat) {\n\
+             \x20   pub LeRefl: Self(m, m),\n\
+             \x20   pub LeStep(k: Nat, rest: Self(m, k)): Self(m, .Succ(k)),\n\
+             };\n\
+             pub Lt = function (m: Nat, n: Nat) -> Type { Le(.Succ(m), n) };\n\
+             pub extern depth: function (P: Type) -> Nat;\n",
+        ),
+        ("machine.lus", "pub extern u64: * Type;\n"),
+        (
+            "invariant.lus",
+            "pub extern ThreadId: 0 Type;\n\
+             pub extern Mask: function (thread: ThreadId, bound: Nat) -> tracked Type;\n\
+             pub Far = tracked type (t: ThreadId, n: Nat) {\n\
+             \x20   Halt,\n\
+             \x20   Step(m: Mask(t, n), other: Self(t, 9)),\n\
+             };\n\
+             pub extern keep: tracked function (P: tracked Type, level: Nat,\n\
+             \x20   deep: Lt(depth(P), level), held: P) -> (held: P);\n",
+        ),
+    ];
+    let main = "(ThreadId, Mask, Far, keep) = std.invariant;\n\
+         far = tracked function (t: ThreadId, held: Far(t, 3)) -> (held: Far(t, 3)) {\n\
+         \x20   keep(level = 10, held = held)\n\
+         };\n";
+    let codes = lus_testkit::with_big_stack(|| codes_of("depth_far", &library, main));
+    assert_eq!(codes, Vec::<String>::new());
+}

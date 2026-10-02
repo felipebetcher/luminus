@@ -573,12 +573,14 @@ impl<'a> Walk<'a> {
         let origin = self.origin_of(term);
         match node {
             Term::Read(place) => {
+                self.see_cell(term, origin, scale, atomic::READ);
                 self.read(term, place, origin, scale, next)?;
                 Ok(Flow::Normal)
             }
             // A write uses the value it writes (`lang.md` 2.10), and the cell
             // it writes is no value of its head.
             Term::Write(place, value) => {
+                self.see_cell(term, origin, scale, atomic::WRITE);
                 self.touch_place(place, origin, scale, next)?;
                 self.count(value, scale, next)?;
                 Ok(Flow::Normal)
@@ -702,6 +704,7 @@ impl<'a> Walk<'a> {
                 }
             },
             Form::End(frame, access) => {
+                self.see_cell(term, origin, Class::One, atomic::FRAME);
                 self.no_code_here(origin);
                 self.ending = true;
                 let counted = self.use_path(frame, token, rec);
@@ -784,6 +787,7 @@ impl<'a> Walk<'a> {
         if position == Class::Zero {
             return self.erased_position(value, rec);
         }
+        self.see_cell(value, origin, Class::One, atomic::FRAME);
         self.no_code_here(origin);
         if let Form::Cell(ty) = form {
             self.erased_position(ty, rec)?;
@@ -1147,6 +1151,20 @@ impl<'a> Walk<'a> {
     /// function runs.
     fn watches(&self) -> bool {
         !self.tracked && self.cx.signature().builtins().opened.is_some()
+    }
+
+    /// Writes down a read or a write of a cell, or an instruction on the
+    /// frame of a local cell, for the rule of an atomic invariant (`lang.md`
+    /// 4.8). A cell of tokens has no bytes, so nothing runs on it.
+    fn see_cell(&mut self, term: TermId, origin: Origin, scale: Class, what: &'static str) {
+        if !self.watches() || matches!(scale, Class::Zero | Class::Tracked) {
+            return;
+        }
+        let origin = match origin.is_checker() {
+            true => self.standing,
+            false => origin,
+        };
+        self.seen.cells.insert(term, (origin, what));
     }
 
     /// Writes down a call for the rule of an atomic invariant (`lang.md`

@@ -669,6 +669,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A `match` reaches what each of its branches reaches.** What a state of an atomic cell guards is a `match` on the state (4.10). The depth is the largest bound that a type reaches, so it is taken over every branch, and over the body of a definition that does not reduce.
 
+**A `type` that holds itself is read again at every other parameter.** `Self` at the same parameters is the type that is being read, so it adds no bound. At other parameters it is another type: `Far(t, 3)` that holds a `Far(t, 9)` holds a `Mask(t, 9)`, and a level of 4 would let that mask open the invariant that holds it. A reach that never comes back to parameters it met has no largest bound, so it is a limit and no verdict. A bound that a field gives is a different number in every value, and the level is one number. Rejected: any application of the former inside itself reaches nothing, which lets that mask in, since a bound stands in a parameter; and a fixpoint over the parameters, which needs an order on them that the checker does not have.
+
 **The fact of an invariant reaches no `Mask`, whatever its level.** The depth is the largest bound of a `Mask` that a type reaches, and a fact takes no mask. So an invariant may hold the fact of an invariant of any level, its own included (4.8).
 
 ### 3.7 `Splits`
@@ -860,6 +862,10 @@ reason is given once, in the section of its rule, and other sections cite it.
 **The rule of an open atomic invariant is checked at every statement while it is open.** Verus checked this where the invariant is closed, and that was wrong (VerusBelt): code that never closes it is never checked. In the model an `.Atomic` invariant is open across tracked moves and one atomic instruction, and across no more: a jump on a value of the program is a step of its own, so it stands after the `close`.
 
 **What is refused while an atomic invariant is open is what runs.** The rule keeps the invariant open across one step of the machine. A binding of an erased value, a pattern on a fact, `.Refl = eq;`, and a `match` on a value held `tracked` are no step: each compiles to nothing. A tracked function called there could do the same, so refusing them between `open` and `close` only moved each into a helper. A binding with a pattern that one constructor fits, on a value in the program, moves fields and jumps nowhere, and the result of the one instruction is a tuple that has to be taken apart before the `close`: only a `match` that chooses a branch is a step of its own.
+
+**A read or a write of a cell, and the frame of a local cell, run.** A load or a store through an address is a step of the machine, and so is the move of the stack that makes or ends the cell of a local. None is an instruction of 4.10, which takes the token of the cell it acts on, so each is a second step under the open invariant. Rejected: counting a plain load as the one instruction: it takes no token of the cell, so nothing ties it to the content of the invariant.
+
+**An `Opened` whose kind is not forced follows the rule of `.Atomic`.** A function over `kind: Kind` is called at `.Atomic` too, and its body is checked once. The stricter rule is the one that holds at every kind. Rejected: no rule there, which let a generic helper hold an atomic invariant open across any code.
 
 **The `Opened` is held from the call that gives it to the call that takes it.** Its name is in scope to the end of its block, and what runs after the `close` is under no invariant: `lock` tests the result of its exchange there. Rejected: the scope of the name, which refuses every such test or asks for a block around each `open`.
 

@@ -5,7 +5,8 @@
 //! - `Mask(thread, bound)` reaches `bound`;
 //! - a `type` and a tuple type reach what the types of their fields reach,
 //!   and an applied declared former what its parameters that are types
-//!   reach;
+//!   reach. A field that is the `type` again at the same parameters reaches
+//!   nothing more, and at other parameters what the `type` reaches there;
 //! - a `match` that does not reduce reaches what each of its branches
 //!   reaches;
 //! - a function type of class `0`, erased or tracked, reaches what the
@@ -20,9 +21,11 @@
 use std::rc::Rc;
 
 use crate::class::{Class4, Locals, branch_bodies, class_of};
+use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, apply_at, close_body, eval_at, force_at, open_telescope};
-use crate::ids::{GlobalId, Lvl, MatchId, Name, TypeConId};
+use crate::ids::{GlobalId, Lvl, MatchId, Name, Origin, TypeConId};
+use crate::level::LevelGraph;
 use crate::term::Binder;
 use crate::value::{Args, Closure, Elim, Env, Head, Value};
 
@@ -46,11 +49,32 @@ pub struct Reach {
     pub path: Vec<Name>,
 }
 
+/// How many applications of `type`s one walk stands inside at once. A `type`
+/// that holds itself at parameters that never come back, `Self(.Succ(n))`,
+/// reaches without end, and the walk stops here.
+pub const MAX_FORMERS: usize = 256;
+
+/// How many applications of `type`s one walk reads in all. A `type` that
+/// holds itself twice at other parameters is not deep and does not end in
+/// years.
+pub const MAX_FORMERS_READ: u32 = MAX_DEPTH;
+
 /// Everything the type `ty`, which stands under `locals`, reaches, in the
-/// order the walk meets it. Nothing when `depth` is not declared.
-pub fn reaches(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Vec<Reach>, CoreError> {
+/// order the walk meets it: the fields in order, the constructors in order,
+/// and a `type` met again at other parameters read where it stands.
+///
+/// `levels` takes the edges that comparing the parameters of a `type` with
+/// those it was met at records. A reach that does not end is `TooDeep`.
+pub fn reaches(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: Locals<'_>,
+    ty: &Value,
+) -> Result<Vec<Reach>, CoreError> {
     let mut judge = Judge {
         cx,
+        levels,
+        read: 0,
         outer: locals,
         inner: Vec::new(),
         names: Vec::new(),
@@ -86,7 +110,10 @@ pub fn depth_of(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Value>, CoreE
 /// One walk over a type. The variables below `outer.depth()` are the
 /// caller's; the ones above are what the walk opened.
 struct Judge<'a> {
-    cx: &'a Cx,
+    cx: &'a mut Cx,
+    levels: &'a mut LevelGraph,
+    /// How many applications of `type`s were read so far.
+    read: u32,
     outer: Locals<'a>,
     /// The type of each variable the walk opened, when it has it.
     inner: Vec<Option<Value>>,
@@ -94,9 +121,10 @@ struct Judge<'a> {
     names: Vec<Name>,
     /// The fields the walk is inside of.
     path: Vec<Name>,
-    /// The formers whose fields the walk is reading: a field that is one of
-    /// them again reaches nothing more.
-    formers: Vec<TypeConId>,
+    /// The formers whose fields the walk is reading, each with its
+    /// parameters: a field that is one of them again at the same parameters
+    /// reaches nothing more.
+    formers: Vec<(TypeConId, Vec<Value>)>,
     /// The `match`es whose branches the walk is reading.
     matches: Vec<MatchId>,
     /// What was reached so far.
@@ -306,18 +334,46 @@ impl Judge<'_> {
         found
     }
 
-    /// A `type` at its arguments: every field of every constructor.
-    fn former(&mut self, id: TypeConId, args: &[Value], rec: u32) -> Result<(), CoreError> {
-        if self.formers.contains(&id) {
-            return Ok(());
+    /// Whether two lists of parameters of one `type` are the same.
+    fn same(&mut self, held: &[Value], given: &[Value], rec: u32) -> Result<bool, CoreError> {
+        let at = ConvAt {
+            depth: self.level(),
+            mode: ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        for (left, right) in held.iter().zip(given) {
+            let same = convert_at(self.cx, self.levels, at, left, right, &mut NoSolving, rec)?;
+            if !same.is_equal() {
+                return Ok(false);
+            }
         }
+        Ok(held.len() == given.len())
+    }
+
+    /// A `type` at its arguments: every field of every constructor. Met
+    /// again inside itself at the same parameters it reaches nothing more,
+    /// and at other parameters it is read there (`lang.md` 3.6).
+    fn former(&mut self, id: TypeConId, args: &[Value], rec: u32) -> Result<(), CoreError> {
         let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
         let params = self.cx.store().telescope_len(decl.params) as usize;
         let ctors = decl.ctors.clone();
         let Some(given) = args.get(..params) else {
             return Ok(());
         };
-        self.formers.push(id);
+        let given = given.to_vec();
+        for at in 0..self.formers.len() {
+            let Some((former, held)) = self.formers.get(at).cloned() else {
+                break;
+            };
+            if former == id && self.same(&held, &given, rec)? {
+                return Ok(());
+            }
+        }
+        if self.formers.len() >= MAX_FORMERS || self.read >= MAX_FORMERS_READ {
+            return Err(CoreError::TooDeep);
+        }
+        self.read = self.read.saturating_add(1);
+        self.formers.push((id, given.clone()));
         let mut found = Ok(());
         for ctor in ctors {
             let fields = self

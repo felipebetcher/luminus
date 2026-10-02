@@ -5,7 +5,11 @@
 //! tracked values, and at most one atomic instruction (`lang.md` 4.10). A
 //! second instruction, any other call that runs, a `match` that branches on
 //! a value in the program and a loop are refused, each at the first statement
-//! that breaks the rule and with the place the invariant was opened at.
+//! that breaks the rule and with the place the invariant was opened at. A
+//! read or a write of a cell, and the frame of a local cell, run too, and
+//! are refused as a call that runs is. An `Opened` whose kind is not forced,
+//! a parameter `kind: Kind`, may be that of an `.Atomic` invariant, and
+//! follows its rule.
 //! `resolve` of `prophecy.lus` runs and compiles to nothing, so it stands
 //! beside the one instruction and is not counted. A `.Local` invariant has
 //! no such rule.
@@ -18,7 +22,7 @@
 //! through a binding body first. So it only writes down what it [`Seen`]: of
 //! each call whether it runs, which `Opened` it takes and which it gives; of
 //! each `match` whether it branches on a value in the program; each loop;
-//! each function that runs. [`check`] then follows the body in the order the
+//! each read, write and frame of a cell; each function that runs. [`check`] then follows the body in the order the
 //! program runs, a value before the body of its binding, with the `Opened`
 //! that are held at each statement.
 
@@ -43,6 +47,16 @@ const MATCH_IN_PROGRAM: &str = "a `match` on a value in the program";
 
 /// What LUS4024 says of a loop.
 const LOOP: &str = "a loop";
+
+/// What LUS4024 says of a read of a cell.
+pub const READ: &str = "a read of a cell";
+
+/// What LUS4024 says of a write of a cell.
+pub const WRITE: &str = "a write of a cell";
+
+/// What LUS4024 says of the frame of a local cell, where it starts and where
+/// it ends.
+pub const FRAME: &str = "the frame of a local cell";
 
 /// The rule, as every LUS4024 notes it (`lang.md` 4.8).
 const RULE: &str = "while the `Opened` of an `.Atomic` or a `.Sequential` invariant is held, the \
@@ -110,6 +124,10 @@ pub struct Seen {
     pub matches: BTreeMap<MatchId, Taken>,
     /// Each loop and each local function, with where it stands.
     pub fixes: BTreeMap<FixId, Origin>,
+    /// Each read and each write of a cell that runs, and the start and the
+    /// end of the frame of each local cell, by its node: where it stands,
+    /// and what LUS4024 says of it.
+    pub cells: BTreeMap<TermId, (Origin, &'static str)>,
     /// Each function that runs, by its body, with the `Opened` its binders
     /// bring in.
     pub functions: BTreeMap<TermId, Vec<Binder>>,
@@ -120,8 +138,11 @@ pub struct Seen {
     pub any: bool,
 }
 
-/// Whether a type is the `Opened` of an invariant whose kind is `.Atomic` or
-/// `.Sequential`. A kind that is not known, as a parameter is, is neither.
+/// Whether a type is the `Opened` of an invariant that the rule holds:
+/// one whose kind is `.Atomic` or `.Sequential`, or is not forced. A kind
+/// that is a parameter, `kind: Kind`, is `.Atomic` at some call, so it
+/// follows the rule of `.Atomic` (`lang.md` 4.8). Only a kind that is
+/// another constructor, `.Local`, has no rule.
 pub fn is_opened(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
     let builtins = *cx.signature().builtins();
     let Some(opened) = builtins.opened else {
@@ -140,7 +161,7 @@ pub fn is_opened(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
         Value::Ctor(ctor, _) => {
             Some(ctor) == builtins.kind_atomic || Some(ctor) == builtins.kind_sequential
         }
-        _ => false,
+        _ => true,
     })
 }
 
@@ -230,7 +251,18 @@ impl Follow<'_> {
             Term::Tuple(_, fields) => self.each(fields, open, next),
             Term::List(_, items) => self.each(items, open, next),
             Term::Repeat(_, item, _) => self.term(item, open, next),
-            Term::Const(_, value) | Term::Write(_, value) => self.term(value, open, next),
+            Term::Const(_, value) => self.term(value, open, next),
+            Term::Proj(base, ..) => self.term(base, open, next),
+            // The value is computed, and then the write runs.
+            Term::Write(_, value) => {
+                self.term(value, open, next)?;
+                self.cell(term, open);
+                Ok(())
+            }
+            Term::Read(_) | Term::Form(_) => {
+                self.cell(term, open);
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
@@ -315,6 +347,14 @@ impl Follow<'_> {
         Ok(())
     }
 
+    /// A read or a write of a cell, or an instruction on the frame of a
+    /// local cell: it runs, and is no instruction of `lang.md` 4.10.
+    fn cell(&mut self, term: TermId, open: &mut [Open]) {
+        if let Some((origin, what)) = self.seen.cells.get(&term).copied() {
+            self.refuse(open, origin, what);
+        }
+    }
+
     /// A statement that breaks the rule of every invariant that is open.
     fn refuse(&mut self, open: &mut [Open], origin: Origin, statement: &'static str) {
         for held in open.iter_mut() {
@@ -329,10 +369,12 @@ impl Follow<'_> {
         let Some(taken) = seen.matches.get(&id) else {
             return Ok(());
         };
+        let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
+        // What is taken apart is computed first.
+        self.term(data.scrutinee, open, rec)?;
         if taken.branches {
             self.refuse(open, taken.origin, MATCH_IN_PROGRAM);
         }
-        let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
         let bodies: Vec<TermId> = self
             .cx
             .store()
