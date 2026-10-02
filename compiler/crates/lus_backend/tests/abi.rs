@@ -34,6 +34,10 @@ use lus_backend::rir::{
 /// The C declarations every prototype below is written over.
 const C_TYPES: &str = r#"#include <stdint.h>
 
+typedef uint16_t __attribute__((aligned(1))) u16u;
+typedef uint32_t __attribute__((aligned(1))) u32u;
+typedef uint64_t __attribute__((aligned(1))) u64u;
+
 struct w1 { uint64_t a; };
 struct w2 { uint64_t a; uint64_t b; };
 struct w3 { uint64_t a; uint64_t b; uint64_t c; };
@@ -89,6 +93,13 @@ struct PS { uint64_t tag; union { void *a; uint16_t b; } payload; };
 struct HH { uint64_t tag; union { struct { uint32_t a; uint32_t b; } x; uint64_t y; } payload; };
 struct BB { uint64_t tag; union { struct { uint8_t a; uint8_t b; } x; uint8_t y; } payload; };
 struct TH { uint64_t tag; union { struct { uint16_t a; uint16_t b; uint16_t c; } x; uint32_t y; } payload; };
+struct p5 { uint8_t a; u32u b; };
+struct p8 { uint8_t a; u32u b; uint16_t c; };
+struct p9 { uint8_t a; u64u b; };
+struct pa { u32u a; u32u b; };
+struct p12 { u32u a; uint8_t b; u32u c; uint8_t d; u16u e; };
+struct p17 { uint8_t a; u64u b; u64u c; };
+struct al { uint8_t a; uint8_t pad[3]; u32u b; };
 "#;
 
 /// The same types in the text form of the RIR. A variant crosses as the tag
@@ -151,6 +162,13 @@ layout t20 = struct { [i32; 5] }
 layout s20 = struct { [i16; 10] }
 layout c20 = struct { [i8; 20] }
 layout yb = struct { byte, i8, i16 }
+layout p5 = struct { i8, unaligned i32 }
+layout p8 = struct { i8, unaligned i32, i16 }
+layout p9 = struct { i8, unaligned i64 }
+layout pa = struct { unaligned i32, unaligned i32 }
+layout p12 = struct { unaligned i32, i8, unaligned i32, i8, unaligned i16 }
+layout p17 = struct { i8, unaligned i64, unaligned i64 }
+layout al = struct { i8, [i8; 3], unaligned i32 }
 "#;
 
 /// One prototype the C compiler and this crate have to agree on.
@@ -921,6 +939,52 @@ const CASES: &[Case] = &[
         ],
         symbol: "symbol k9(i8, i8, i8, i8, i8, i8, i8, i8, i8, signed i8, i16, i32)",
     },
+    // Structs with a field at alignment 1. On x86-64 one that holds a
+    // scalar off its alignment goes through memory whatever its size, and
+    // one whose fields all sit where they would anyway crosses as ever; on
+    // arm64 the size alone decides.
+    Case {
+        name: "g_p5",
+        result: "struct p5",
+        params: &["struct p5"],
+        symbol: "symbol g_p5(p5) -> p5",
+    },
+    Case {
+        name: "g_p8",
+        result: "struct p8",
+        params: &["struct p8"],
+        symbol: "symbol g_p8(p8) -> p8",
+    },
+    Case {
+        name: "g_p9",
+        result: "struct p9",
+        params: &["struct p9"],
+        symbol: "symbol g_p9(p9) -> p9",
+    },
+    Case {
+        name: "g_pa",
+        result: "struct pa",
+        params: &["struct pa"],
+        symbol: "symbol g_pa(pa) -> pa",
+    },
+    Case {
+        name: "g_p12",
+        result: "struct p12",
+        params: &["struct p12"],
+        symbol: "symbol g_p12(p12) -> p12",
+    },
+    Case {
+        name: "g_p17",
+        result: "struct p17",
+        params: &["struct p17"],
+        symbol: "symbol g_p17(p17) -> p17",
+    },
+    Case {
+        name: "g_al",
+        result: "struct al",
+        params: &["struct al"],
+        symbol: "symbol g_al(al) -> al",
+    },
     // A niche is a pointer that may be null.
     Case {
         name: "f_niche",
@@ -1129,6 +1193,14 @@ fn size_align(text: &str, named: &BTreeMap<String, String>, depth: usize) -> (u6
         panic!("the LLVM type `{text}` is nested deeper than this test goes");
     }
     let text = text.trim();
+    // A packed struct is its members one after the other.
+    if let Some(body) = text.strip_prefix("<{").and_then(|it| it.strip_suffix("}>")) {
+        let size = split_top(body)
+            .iter()
+            .map(|member| size_align(member, named, depth + 1).0)
+            .sum();
+        return (size, 1);
+    }
     if let Some(body) = text.strip_prefix('{').and_then(|it| it.strip_suffix('}')) {
         let (mut size, mut align) = (0u64, 1u64);
         for member in split_top(body) {

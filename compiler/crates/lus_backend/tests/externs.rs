@@ -591,6 +591,7 @@ fn a_cell_is_malloc_of_its_size_tested_against_null_and_freed() {
             to: cell,
             value,
             volatile: false,
+            unaligned: false,
         })
         .expect("a store");
     let read = function
@@ -598,6 +599,7 @@ fn a_cell_is_malloc_of_its_size_tested_against_null_and_freed() {
             from: cell,
             ty: Ty::I64,
             volatile: false,
+            unaligned: false,
         })
         .expect("a load")[0];
     let freed = emit(
@@ -745,6 +747,7 @@ fn store(function: &mut FunctionBuilder<'_>, to: ValueId, value: u64) {
             to,
             value,
             volatile: false,
+            unaligned: false,
         })
         .expect("a store");
 }
@@ -755,6 +758,7 @@ fn load(function: &mut FunctionBuilder<'_>, from: ValueId) -> ValueId {
             from,
             ty: Ty::I64,
             volatile: false,
+            unaligned: false,
         })
         .expect("a load")[0]
 }
@@ -1060,6 +1064,7 @@ fn alloca_is_an_array_on_the_stack_and_move_array_is_memmove_of_the_product() {
                 to: at,
                 value,
                 volatile: false,
+                unaligned: false,
             })
             .expect("a store");
     }
@@ -1082,6 +1087,7 @@ fn alloca_is_an_array_on_the_stack_and_move_array_is_memmove_of_the_product() {
             from: at,
             ty: Ty::I64,
             volatile: false,
+            unaligned: false,
         })
         .expect("a load")[0];
     exit_with(&exit, &mut function, entry, got);

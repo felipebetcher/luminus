@@ -147,7 +147,20 @@ fn check_depth(lay: &Lay) -> Result<(), BuildError> {
 /// True when the text form can write this name: a letter or `_`, then letters,
 /// digits and `_`, and not one of the words that name a type.
 pub fn is_name(name: &str) -> bool {
-    if matches!(name, "i64" | "i8" | "byte" | "ptr" | "code" | "int") {
+    if matches!(
+        name,
+        "i64"
+            | "i32"
+            | "i16"
+            | "i8"
+            | "byte"
+            | "ptr"
+            | "code"
+            | "int"
+            | "const"
+            | "signed"
+            | "unaligned"
+    ) {
         return false;
     }
     let mut bytes = name.bytes();
@@ -451,7 +464,7 @@ impl Builder {
         match lay.innermost().0 {
             Lay::Leaf(ty) => self.check_ty(*ty),
             Lay::Struct(id) => self.check_layout(*id),
-            Lay::Array { .. } => Ok(()),
+            Lay::Array { .. } | Lay::Unaligned(_) => Ok(()),
         }
     }
 
@@ -814,7 +827,7 @@ impl FunctionBuilder<'_> {
         match lay.innermost().0 {
             Lay::Leaf(ty) => self.check_ty(*ty),
             Lay::Struct(id) => self.check_layout(*id),
-            Lay::Array { .. } => Ok(()),
+            Lay::Array { .. } | Lay::Unaligned(_) => Ok(()),
         }
     }
 
@@ -947,6 +960,7 @@ mod tests {
                 to: params[0],
                 value: sum[0],
                 volatile: false,
+                unaligned: false,
             })
             .expect("store has no result");
         assert!(nothing.is_empty());

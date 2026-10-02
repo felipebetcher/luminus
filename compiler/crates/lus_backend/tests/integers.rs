@@ -566,6 +566,7 @@ fn opaque(f: &mut FunctionBuilder<'_>, ty: Ty, values: &[u64]) -> Vec<ValueId> {
             to: at,
             value,
             volatile: true,
+            unaligned: false,
         })
         .expect("a store");
         found.push(one(
@@ -574,6 +575,7 @@ fn opaque(f: &mut FunctionBuilder<'_>, ty: Ty, values: &[u64]) -> Vec<ValueId> {
                 from: at,
                 ty,
                 volatile: true,
+                unaligned: false,
             },
         ));
     }
@@ -1466,12 +1468,51 @@ impl Rows {
             let head = b.type_con(option);
             terms.push((format!("Option({name})"), b.app(head, &[integer])));
         }
+        // extern Unaligned: function (T: * Type) -> * Type; of bytes.lus,
+        // and Packet = type { Packet(tag: u8, value: Unaligned(u32), tail:
+        // u16) }, a record with a field at alignment 1.
+        let sort = b.sort_of(SortClass::Many);
+        let param = b.written(Written::None, "T", sort);
+        let many = b.sort_of(SortClass::Many);
+        let unaligned_ty = b.pi(&[param], many);
+        let unaligned = b.declare("Unaligned", unaligned_ty);
+        qualified.insert(unaligned, "bytes.Unaligned".to_string());
+        let integer_of = |b: &mut Core, sign: &str, width: &str| {
+            let (sign, width) = (b.ctor(ctor_of(sign)), b.ctor(ctor_of(width)));
+            let head = b.global(former);
+            b.app(head, &[sign, width])
+        };
+        let half = integer_of(&mut b, "Unsigned", "W32");
+        let head = b.global(unaligned);
+        let loose_half = b.app(head, &[half]);
+        let packet = b.declare_type_of("Packet", &[], &[], Some(Class::Many));
+        let tag_ty = integer_of(&mut b, "Unsigned", "W8");
+        let tail_ty = integer_of(&mut b, "Unsigned", "W16");
+        let fields = [
+            b.written(Written::None, "tag", tag_ty),
+            b.written(Written::None, "value", loose_half),
+            b.written(Written::None, "tail", tail_ty),
+        ];
+        b.declare_ctor(packet, "Packet", &fields, &[]);
+        let packet = b.type_con(packet);
+        let head = b.global(unaligned);
+        let loose_packet = b.app(head, &[packet]);
+        terms.push(("Packet".to_string(), packet));
+        terms.push(("Unaligned(Packet)".to_string(), loose_packet));
+        terms.push(("Unaligned(u32)".to_string(), loose_half));
         let mut ids = BTreeMap::new();
         let mut names: Vec<&str> = IntegerRow::ALL
             .iter()
             .map(|row| row.qualified_name())
             .collect();
-        // An extern of a program, which is a C symbol.
+        // The reads and the writes of memory.lus, and an extern of a
+        // program, which is a C symbol.
+        names.extend([
+            "memory.read",
+            "memory.set",
+            "memory.read_at",
+            "memory.set_at",
+        ]);
         names.push("hand.take");
         for name in names {
             let short = name.rsplit('.').next().unwrap_or(name);
@@ -1488,10 +1529,17 @@ impl Rows {
         let reference = b.declare("Ref", reference_ty);
         qualified.insert(reference, "memory.Ref".to_string());
         // The checker gives a size to the declared types it knows by name,
-        // and `Integer` stands here as the one integer type it knows.
+        // and `Integer` stands here as the one integer type it knows. It
+        // knows one more type that is applied to another, and `Unaligned`
+        // stands here as that one.
         let builtins = b.signature.builtins_mut();
         builtins.u64_type = Some(former);
         builtins.ref_type = Some(reference);
+        builtins.ptr = Some(unaligned);
+        builtins.read = ids.get("memory.read").copied();
+        builtins.set = ids.get("memory.set").copied();
+        builtins.read_at = ids.get("memory.read_at").copied();
+        builtins.set_at = ids.get("memory.set_at").copied();
         let levels = b.level_graph();
         let cx = b.take_cx();
         let values = terms
@@ -1601,6 +1649,31 @@ impl Rows {
             &mut self.table,
             &call,
         )
+    }
+
+    /// A `Type` argument: nothing is passed, and the row reads the type.
+    fn of_type(&self, name: &str) -> ExternArg {
+        ExternArg {
+            presence: Presence::Erased,
+            ty: self.value("Fact"),
+            value: Some(self.value(name)),
+        }
+    }
+
+    /// An argument in the program that is an address: the row reads the
+    /// type of its cell off its `Type` argument.
+    fn address(&self) -> ExternArg {
+        self.runtime(self.value("Dec"))
+    }
+
+    /// What a place in memory of a type holds.
+    fn lay(&mut self, name: &str) -> Lay {
+        let ty = self.value(name);
+        let b = &self.b;
+        let names = |name: Name| b.text(name);
+        self.table
+            .lay_of(&mut self.cx, &mut self.levels, &names, Lvl(0), &ty)
+            .expect("the type has a layout")
     }
 
     /// The leaves of a type.
@@ -2310,6 +2383,8 @@ struct hp { uint16_t a; void *b; };
 struct big { uint8_t a; uint16_t b; uint32_t c; uint64_t d; uint8_t e; };
 struct t20 { uint32_t a[5]; };
 struct yb { unsigned char a; int8_t b; int16_t c; };
+typedef uint32_t __attribute__((aligned(1))) u32u;
+struct p5 { uint8_t a; u32u b; };
 struct BH { uint64_t tag; union { uint8_t a; uint32_t b; } payload; };
 struct BS { uint64_t tag; union { struct { uint8_t a; uint32_t b; } x; uint16_t y; } payload; };
 
@@ -2347,6 +2422,10 @@ struct t20 c_t20(struct t20 s) {
 }
 struct yb c_yb(struct yb s) {
     struct yb r = { (unsigned char)(s.a + 2), (int8_t)(-s.b), (int16_t)(s.c - s.a) };
+    return r;
+}
+struct p5 c_p5(struct p5 s) {
+    struct p5 r = { (uint8_t)(s.b >> 24), s.b * 3 + s.a };
     return r;
 }
 struct BH c_bh(struct BH s) {
@@ -2399,6 +2478,7 @@ layout hp = struct { i16, ptr }
 layout big = struct { i8, i16, i32, i64, i8 }
 layout t20 = struct { [i32; 5] }
 layout yb = struct { byte, i8, i16 }
+layout p5 = struct { i8, unaligned i32 }
 symbol exit(int)
 symbol c_wide_u8(i8) -> i64
 symbol c_wide_i8(signed i8) -> signed i64
@@ -2422,6 +2502,7 @@ symbol c_hp(hp) -> hp
 symbol c_big(big) -> big
 symbol c_t20(t20) -> t20
 symbol c_yb(yb) -> yb
+symbol c_p5(p5) -> p5
 symbol c_bh(BH) -> BH
 symbol c_bs(BS) -> BS
 symbol c_many(i8, i8, i8, i8, i8, i8, i8, i8, i8, signed i8, i16, i32) -> i64
@@ -2737,6 +2818,12 @@ fn c_abi_program() -> Program {
     s.expect("i8", &first, 0);
     s.expect("i8", &got[1], 0x80);
     s.expect("i16", &got[2], (100i64 - 254) as u16 as u64);
+    // A struct with a field at alignment 1: five bytes, the four of the
+    // second field right after the first.
+    let (a, b) = (s.opaque("i8", 7), s.opaque("i32", 0xc000_0001));
+    let got = s.values(2, &format!("callsymbol c_p5(p5{{{a}, {b}}})"));
+    s.expect("i8", &got[0], 0xc0);
+    s.expect("i32", &got[1], 0x4000_000a);
     // A variant whose constructors hold leaves of two widths at one offset.
     let small = s.opaque("i8", 200);
     let made = s.value(&format!("make BH.a({small})"));
@@ -2881,5 +2968,412 @@ fn an_extern_of_a_program_takes_an_integer_as_the_c_type_of_its_sign_and_width()
             ops_of(&program, func).as_slice(),
             [Op::CallSymbol { args, .. }] if matches!(args.as_slice(), [CArg::Leaf(_)])
         ));
+    }
+}
+
+// ---- a record at alignment 1 ------------------------------------------------------------
+
+/// The layout of a struct of the program, by its name.
+fn struct_of<'p>(program: &'p Program, name: &str) -> &'p lus_backend::rir::StructDef {
+    program
+        .layouts
+        .iter()
+        .find(|def| def.name == name)
+        .unwrap_or_else(|| panic!("no struct {name}"))
+}
+
+/// The plans of the reads and the writes `packed_program` makes, each at
+/// the type its call names.
+struct PackedPlans {
+    /// `set(T, at, cells, access, value)` and `read(T, at, ..)`, at
+    /// `Unaligned(Packet)` and at `Packet`.
+    set_loose: Plan,
+    read_loose: Plan,
+    set_packet: Plan,
+    read_packet: Plan,
+    /// `set_at` and `read_at` at `Unaligned(u32)`.
+    set_at: Plan,
+    read_at: Plan,
+}
+
+impl PackedPlans {
+    fn new(rows: &mut Rows) -> PackedPlans {
+        let (erased, at, nothing) = (rows.erased(), rows.address(), rows.value("Fact"));
+        let word = rows.runtime(rows.integer((false, Ty::I64)));
+        let set = |rows: &mut Rows, name: &str| {
+            // set(T, at, cells, access, value)
+            let args = [
+                rows.of_type(name),
+                at.clone(),
+                erased.clone(),
+                erased.clone(),
+                rows.runtime(rows.value(name)),
+            ];
+            rows.plan("memory.set", &args, &nothing)
+        };
+        let set_loose = set(rows, "Unaligned(Packet)");
+        let set_packet = set(rows, "Packet");
+        let read = |rows: &mut Rows, name: &str| {
+            // read(T, at, cells, part, full, access)
+            let mut args = vec![rows.of_type(name), at.clone()];
+            args.extend(vec![erased.clone(); 4]);
+            let result = rows.value(name);
+            rows.plan("memory.read", &args, &result)
+        };
+        let read_loose = read(rows, "Unaligned(Packet)");
+        let read_packet = read(rows, "Packet");
+        let loose = "Unaligned(u32)";
+        // set_at(T, n, at, cells, i, inside, access, value)
+        let args = [
+            rows.of_type(loose),
+            erased.clone(),
+            at.clone(),
+            erased.clone(),
+            word.clone(),
+            erased.clone(),
+            erased.clone(),
+            rows.runtime(rows.value(loose)),
+        ];
+        let set_at = rows.plan("memory.set_at", &args, &nothing);
+        // read_at(T, n, at, cells, part, i, inside, full, access)
+        let args = [
+            rows.of_type(loose),
+            erased.clone(),
+            at.clone(),
+            erased.clone(),
+            erased.clone(),
+            word,
+            erased.clone(),
+            erased.clone(),
+            erased,
+        ];
+        let result = rows.value(loose);
+        let read_at = rows.plan("memory.read_at", &args, &result);
+        PackedPlans {
+            set_loose,
+            read_loose,
+            set_packet,
+            read_packet,
+            set_at,
+            read_at,
+        }
+    }
+}
+
+/// Writes one planned call where the function has got to, and gives its
+/// leaves.
+fn planned(
+    plan: &Plan,
+    f: &mut FunctionBuilder<'_>,
+    at: BlockId,
+    args: &[Vec<ValueId>],
+) -> Vec<ValueId> {
+    let done = plan
+        .emit(f, at, args)
+        .unwrap_or_else(|error| panic!("the call is written: {error:?}"));
+    assert!(!done.ended);
+    assert_eq!(done.block, at);
+    done.leaves
+}
+
+/// A program that writes a `Packet`, a record with a field at alignment 1,
+/// at an odd address as an `Unaligned(Packet)`, reads the bytes it wrote one
+/// by one, reads the record back, and does the same with a `Packet` in a
+/// slot of its own and with a cell of an array of `Unaligned(u32)`:
+///
+/// ```text
+/// bytes: Array(Byte, 32);
+/// loose: Ref(Unaligned(Packet)) = one byte into `bytes`;
+/// mut loose = Packet(tag = 171, value = 0x11223344, tail = 0xBEEF);
+/// held: Packet = the same;
+/// cells: Ref(Array(Unaligned(u32), 4)) = one byte into `bytes`;
+/// mut cells[2] = 0xA1B2C3D4;
+/// ```
+///
+/// It ends with status 0, or prints what it read and ends with 1.
+fn packed_program() -> (Program, FuncId) {
+    let mut rows = Rows::new();
+    let plans = PackedPlans::new(&mut rows);
+    let packet = rows.lay("Packet");
+    let builder = rows.table.builder_mut();
+    let named = Named::new(builder);
+    let messages: Vec<StringId> = [
+        "the tag, in memory",
+        "the first byte of the value",
+        "the last byte of the value",
+        "the first byte of the tail",
+        "the last byte of the tail",
+        "the tag, read back",
+        "the value, read back",
+        "the tail, read back",
+        "the tag of the record in its slot",
+        "the value of the record in its slot",
+        "the tail of the record in its slot",
+        "the first byte of the cell of the array",
+        "the cell of the array, read back",
+    ]
+    .iter()
+    .map(|text| builder.string(text.as_bytes()))
+    .collect();
+    let main = builder
+        .declare_function("main", Vec::new())
+        .expect("main is declared");
+    let mut function = builder.function(main).expect("main opens");
+    let f = &mut function;
+    let (mut at, _) = block(f, &[]);
+    let none = Vec::new;
+    let bytes = one(f, Op::Slot(Lay::array(Lay::Leaf(Ty::Byte), 32)));
+    let byte_at = |f: &mut FunctionBuilder<'_>, index: u64| {
+        let index = one(f, Op::ConstI64(index));
+        one(
+            f,
+            Op::ElemAddr {
+                base: bytes,
+                of: Lay::Leaf(Ty::Byte),
+                index,
+                in_bounds: true,
+            },
+        )
+    };
+    let number_at = |f: &mut FunctionBuilder<'_>, index: u64| {
+        let from = byte_at(f, index);
+        one(
+            f,
+            Op::Load {
+                from,
+                ty: Ty::I8,
+                volatile: false,
+                unaligned: false,
+            },
+        )
+    };
+    let value = vec![
+        one(
+            f,
+            Op::Const {
+                ty: Ty::I8,
+                bits: 171,
+            },
+        ),
+        one(
+            f,
+            Op::Const {
+                ty: Ty::I32,
+                bits: 0x1122_3344,
+            },
+        ),
+        one(
+            f,
+            Op::Const {
+                ty: Ty::I16,
+                bits: 0xbeef,
+            },
+        ),
+    ];
+    let mut message = messages.into_iter();
+    let mut next = || message.next().expect("a message for each check");
+    // The record at an odd address: every leaf of it is at alignment 1.
+    let loose = byte_at(f, 1);
+    let args = [none(), vec![loose], none(), none(), value.clone()];
+    planned(&plans.set_loose, f, at, &args);
+    for (index, bits) in [(1, 171), (2, 0x44), (5, 0x11), (7, 0xef), (8, 0xbe)] {
+        let found = number_at(f, index);
+        at = must_be(f, &named, at, (Ty::I8, found, bits), next());
+    }
+    let args = [none(), vec![loose], none(), none(), none(), none()];
+    let back = planned(&plans.read_loose, f, at, &args);
+    for (leaf, (ty, bits)) in [(Ty::I8, 171), (Ty::I32, 0x1122_3344), (Ty::I16, 0xbeef)]
+        .into_iter()
+        .enumerate()
+    {
+        at = must_be(f, &named, at, (ty, back[leaf], bits), next());
+    }
+    // The record in a slot of its own: its one field at alignment 1 is.
+    let held = one(f, Op::Slot(packet));
+    let args = [none(), vec![held], none(), none(), value];
+    planned(&plans.set_packet, f, at, &args);
+    let args = [none(), vec![held], none(), none(), none(), none()];
+    let back = planned(&plans.read_packet, f, at, &args);
+    for (leaf, (ty, bits)) in [(Ty::I8, 171), (Ty::I32, 0x1122_3344), (Ty::I16, 0xbeef)]
+        .into_iter()
+        .enumerate()
+    {
+        at = must_be(f, &named, at, (ty, back[leaf], bits), next());
+    }
+    // Cell 2 of an array of `Unaligned(u32)` that starts at an odd address.
+    let index = one(f, Op::ConstI64(2));
+    let cell = one(
+        f,
+        Op::Const {
+            ty: Ty::I32,
+            bits: 0xa1b2_c3d4,
+        },
+    );
+    let args = [
+        none(),
+        none(),
+        vec![loose],
+        none(),
+        vec![index],
+        none(),
+        none(),
+        vec![cell],
+    ];
+    planned(&plans.set_at, f, at, &args);
+    let found = number_at(f, 9);
+    at = must_be(f, &named, at, (Ty::I8, found, 0xd4), next());
+    let args = [
+        none(),
+        none(),
+        vec![loose],
+        none(),
+        none(),
+        vec![index],
+        none(),
+        none(),
+        none(),
+    ];
+    let back = planned(&plans.read_at, f, at, &args);
+    must_be(f, &named, at, (Ty::I32, back[0], 0xa1b2_c3d4), next());
+    f.end(End::Return(Vec::new())).expect("a return");
+    function.finish().expect("main is whole");
+    (finished(rows, Some(main)), main)
+}
+
+#[test]
+fn a_record_with_a_field_at_alignment_one_has_no_padding_before_it() {
+    let mut rows = Rows::new();
+    let packet = rows.value("Packet");
+    assert_eq!(rows.leaves(&packet), vec![Ty::I8, Ty::I32, Ty::I16]);
+    let loose = rows.value("Unaligned(Packet)");
+    assert_eq!(rows.leaves(&loose), vec![Ty::I8, Ty::I32, Ty::I16]);
+    let lay = rows.lay("Packet");
+    let whole = rows.lay("Unaligned(Packet)");
+    assert_eq!(whole, Lay::unaligned(lay.clone()));
+    assert_eq!(
+        rows.lay("Unaligned(u32)"),
+        Lay::unaligned(Lay::Leaf(Ty::I32))
+    );
+    let program = finished(rows, None);
+    assert_eq!(
+        struct_of(&program, "Packet").fields,
+        vec![
+            Lay::Leaf(Ty::I8),
+            Lay::unaligned(Lay::Leaf(Ty::I32)),
+            Lay::Leaf(Ty::I16)
+        ]
+    );
+    // The value sits right after the tag, and the tail where its own
+    // alignment puts it: 1, 4, a byte of padding, 2.
+    for found in [Target::Arm64Apple, Target::X8664Linux] {
+        let layouts = lus_backend::layout::Layouts::new(&program, found).expect("a layout");
+        let Lay::Struct(id) = lay else {
+            panic!("{lay:?}");
+        };
+        let packet = layouts.of_struct(id).expect("the struct");
+        assert_eq!(packet.offsets, vec![0, 1, 6]);
+        assert_eq!((packet.size, packet.align), (8, 2));
+        let whole = layouts.of_lay(&whole).expect("a size");
+        assert_eq!((whole.size, whole.align), (8, 1));
+    }
+}
+
+#[test]
+fn a_load_and_a_store_of_a_leaf_at_alignment_one_say_so() {
+    let (program, main) = packed_program();
+    checked_text(&program);
+    let ops = ops_of(&program, main);
+    // The stores, in order: the three leaves of the record at an odd
+    // address, the three of the record in its slot, and the cell.
+    let stores: Vec<bool> = ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::Store { unaligned, .. } => Some(*unaligned),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(stores, vec![true, true, true, false, true, false, true]);
+    // The loads of a leaf wider than a byte, in the same order.
+    let loads: Vec<(Ty, bool)> = ops
+        .iter()
+        .filter_map(|op| match op {
+            Op::Load { ty, unaligned, .. } if *ty != Ty::I8 => Some((*ty, *unaligned)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        loads,
+        vec![
+            (Ty::I32, true),
+            (Ty::I16, true),
+            (Ty::I32, true),
+            (Ty::I16, false),
+            (Ty::I32, true)
+        ]
+    );
+    // A cell of the array is four bytes, wherever the array starts.
+    assert!(ops.iter().any(|op| matches!(op, Op::ElemAddr { of, .. }
+        if *of == Lay::unaligned(Lay::Leaf(Ty::I32)))));
+    let module = match emit(&program, target(), EmitOptions { facts: true }) {
+        Ok(module) => module,
+        Err(error) => panic!("the program has no LLVM IR: {error:?}"),
+    };
+    let count = |text: &str| module.lines().filter(|line| line.contains(text)).count();
+    assert_eq!(count("store i32") + count("load i32"), 6, "{module}");
+    // Three stores and three loads of the record at an odd address, one of
+    // each for the record in its slot, and one of each for the cell.
+    let loose = module
+        .lines()
+        .filter(|line| line.contains("store ") || line.contains("= load "))
+        .filter(|line| line.ends_with(", align 1"))
+        .count();
+    assert_eq!(loose, 3 + 3 + 1 + 1 + 1 + 1, "{module}");
+    // The tail of the record in its slot is where its alignment divides.
+    assert!(
+        module
+            .lines()
+            .any(|line| line.contains("store i16") && !line.contains("align")),
+        "{module}"
+    );
+}
+
+#[test]
+fn a_record_at_alignment_one_is_written_and_read_at_any_address() {
+    let (program, _) = packed_program();
+    assert_eq!(ran_both_ways(&program, "packed"), "exit 0\n");
+}
+
+/// A word stored one byte into a slot and loaded again, with the marks
+/// `STORE` and `LOAD` stand for.
+const ODD_ADDRESS: &str = "function start() -> () {
+b0():
+    v0 = slot [i64; 2]
+    v1 = const 1
+    v2 = elemaddr v0, byte, v1
+    v3 = const i32 7
+    storeSTORE v2, v3
+    v4 = loadLOAD v2 : i32
+    return
+}
+
+main = start
+";
+
+#[test]
+fn the_interpreter_checks_the_address_of_a_load_that_is_not_marked_unaligned() {
+    let run = |store: &str, load: &str, strict: Strict| {
+        let text = ODD_ADDRESS.replace("STORE", store).replace("LOAD", load);
+        run_with(&read(&text), target(), Steps::DEFAULT, strict).map(|outcome| outcome.exit)
+    };
+    assert_eq!(run(" unaligned", " unaligned", Strict::Yes), Ok(0));
+    // Trusted, an address is wherever it is.
+    assert_eq!(run("", "", Strict::No), Ok(0));
+    for (store, load) in [("", " unaligned"), (" unaligned", "")] {
+        let found = run(store, load, Strict::Yes);
+        assert!(
+            matches!(&found, Err(InterpError::FactWasWrong { fact, .. })
+                if fact.contains("does not divide")),
+            "{found:?}"
+        );
     }
 }

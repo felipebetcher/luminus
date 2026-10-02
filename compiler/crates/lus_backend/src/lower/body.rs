@@ -2624,6 +2624,7 @@ impl<'a> Lowering<'a> {
                         Ok(Fact::FieldAddr(Some((of, index))))
                     }
                     Lay::Leaf(_) | Lay::Array { .. } => Ok(Fact::FieldAddr(None)),
+                    Lay::Unaligned(_) => Err(memory::unaligned_record(origin)),
                 }
             }
             None => {

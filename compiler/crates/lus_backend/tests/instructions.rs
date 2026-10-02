@@ -2693,6 +2693,7 @@ fn bytes_program() -> Program {
                 from,
                 ty,
                 volatile: false,
+                unaligned: false,
             },
         )
     };
@@ -2701,6 +2702,7 @@ fn bytes_program() -> Program {
             to,
             value,
             volatile: false,
+            unaligned: false,
         })
         .expect("a store");
     };

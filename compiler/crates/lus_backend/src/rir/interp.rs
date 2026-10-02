@@ -31,7 +31,10 @@
 //! are ones a proof ruled out, and the machine gives nothing for them.
 //!
 //! By default the facts a proof gave are trusted: `nowrap` and `inbounds`
-//! change nothing. Under [`Strict::Yes`] each one is checked where it is used,
+//! change nothing, and a `load` or a `store` reads and writes wherever its
+//! address is. Under [`Strict::Yes`] each one is checked where it is used,
+//! and so is the address of every `load` and `store` that is not marked
+//! `unaligned`, which the alignment of its leaf has to divide,
 //! and one that does not hold is [`InterpError::FactWasWrong`]: the proof that
 //! gave it was wrong, and the emitter would have told LLVM something false.
 //! An `unreachable` end, and a `switch` with no arm for the constructor it
@@ -103,8 +106,10 @@ pub enum Strict {
     #[default]
     No,
     /// An `add`, `sub` or `mul` marked `nowrap` that wraps, an `elemaddr`
-    /// marked `inbounds` whose address leaves the block of its base, and an
-    /// `unreachable` end that is reached are [`InterpError::FactWasWrong`].
+    /// marked `inbounds` whose address leaves the block of its base, a
+    /// `load` or a `store` not marked `unaligned` at an address the
+    /// alignment of its leaf does not divide, and an `unreachable` end that
+    /// is reached are [`InterpError::FactWasWrong`].
     Yes,
 }
 
@@ -529,6 +534,20 @@ impl Value {
             Ty::I16 => Some(Value::I16(bits as u16)),
             Ty::I8 => Some(Value::I8(bits as u8)),
             Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => None,
+        }
+    }
+
+    /// The runtime type the value is of.
+    pub fn ty(&self) -> Ty {
+        match self {
+            Value::I64(_) => Ty::I64,
+            Value::I32(_) => Ty::I32,
+            Value::I16(_) => Ty::I16,
+            Value::I8(_) => Ty::I8,
+            Value::Byte(_) => Ty::Byte,
+            Value::Ptr(_) => Ty::Ptr,
+            Value::Code(_) => Ty::Code,
+            Value::Variant { variant, .. } => Ty::Variant(*variant),
         }
     }
 
@@ -1442,13 +1461,25 @@ impl<'a> Machine<'a> {
                 }
                 Value::Ptr(start.wrapping_add(index.wrapping_mul(size)))
             }
-            Op::Load { from, ty, .. } => {
+            Op::Load {
+                from,
+                ty,
+                unaligned,
+                ..
+            } => {
                 let address = self.address(base, *from)?;
+                self.aligned(frame, "load", address, *ty, *unaligned)?;
                 self.load(address, *ty)?
             }
-            Op::Store { to, value, .. } => {
+            Op::Store {
+                to,
+                value,
+                unaligned,
+                ..
+            } => {
                 let address = self.address(base, *to)?;
                 let value = self.get(base, *value)?.clone();
+                self.aligned(frame, "store", address, value.ty(), *unaligned)?;
                 self.store(address, &value)?;
                 return self.results(base, inst, Vec::new());
             }
@@ -1596,6 +1627,30 @@ impl<'a> Machine<'a> {
             }
         };
         self.results(base, inst, vec![value])
+    }
+
+    /// Under [`Strict::Yes`], says that the address of a `load` or a
+    /// `store` that is not marked `unaligned` is one the alignment of its
+    /// leaf divides: the emitter tells LLVM so.
+    fn aligned(
+        &self,
+        frame: Frame,
+        what: &str,
+        address: u64,
+        ty: Ty,
+        unaligned: bool,
+    ) -> Result<(), InterpError> {
+        if unaligned || self.strict != Strict::Yes {
+            return Ok(());
+        }
+        let align = self.layouts.of_ty(ty).map_or(1, |found| found.align.max(1));
+        if address.is_multiple_of(align) {
+            return Ok(());
+        }
+        Err(self.wrong(
+            frame,
+            format!("a `{what}` at {address:#x}, which {align} does not divide"),
+        ))
     }
 
     /// The error of a fact that does not hold where the frame is.

@@ -703,12 +703,18 @@ impl<'a> Func<'a> {
                 ));
                 Ok(())
             }
-            Op::Load { from, ty, volatile } => self.load(out, number, inst, *from, *ty, *volatile),
+            Op::Load {
+                from,
+                ty,
+                volatile,
+                unaligned,
+            } => self.load(out, number, inst, *from, *ty, (*volatile, *unaligned)),
             Op::Store {
                 to,
                 value,
                 volatile,
-            } => self.store(out, number, inst, (*to, *value), *volatile),
+                unaligned,
+            } => self.store(out, number, inst, (*to, *value), (*volatile, *unaligned)),
             Op::AtomicLoad { from, order } => {
                 let result = self.one_result(inst)?;
                 self.wants(*from, Ty::Ptr, "atomicload")?;
@@ -1350,7 +1356,7 @@ impl<'a> Func<'a> {
         inst: &Inst,
         from: ValueId,
         ty: Ty,
-        volatile: bool,
+        (volatile, unaligned): (bool, bool),
     ) -> Result<(), EmitError> {
         let result = self.one_result_value(inst)?;
         self.wants(from, Ty::Ptr, "load")?;
@@ -1364,7 +1370,9 @@ impl<'a> Func<'a> {
         let into = self.names_of(result)?;
         let path = format!("b{}.i{number}", self.at);
         let here = self.here.clone();
-        let mut mem = Mem::new(self.program, self.layouts, &mut self.names).volatile(volatile);
+        let mut mem = Mem::new(self.program, self.layouts, &mut self.names)
+            .volatile(volatile)
+            .unaligned(unaligned);
         let end = mem.load(
             out,
             Step {
@@ -1389,7 +1397,7 @@ impl<'a> Func<'a> {
         number: usize,
         inst: &Inst,
         (to, value): (ValueId, ValueId),
-        volatile: bool,
+        (volatile, unaligned): (bool, bool),
     ) -> Result<(), EmitError> {
         if !inst.results.is_empty() {
             return Err(self.broken(format!(
@@ -1403,7 +1411,9 @@ impl<'a> Func<'a> {
         let values = self.operands(value)?;
         let path = format!("b{}.i{number}", self.at);
         let here = self.here.clone();
-        let mut mem = Mem::new(self.program, self.layouts, &mut self.names).volatile(volatile);
+        let mut mem = Mem::new(self.program, self.layouts, &mut self.names)
+            .volatile(volatile)
+            .unaligned(unaligned);
         let end = mem.store(
             out,
             Step {
@@ -2313,7 +2323,8 @@ impl<'a> Func<'a> {
         values: &[String],
     ) -> Result<(), EmitError> {
         let here = self.here.clone();
-        let mut mem = Mem::new(self.program, self.layouts, &mut self.names);
+        let loose = self.off_its_alignment(ty, offset);
+        let mut mem = Mem::new(self.program, self.layouts, &mut self.names).unaligned(loose);
         let end = mem.store(
             out,
             Step { path, here: &here },
@@ -2349,7 +2360,8 @@ impl<'a> Func<'a> {
             temporaries.push(self.names.take());
         }
         let here = self.here.clone();
-        let mut mem = Mem::new(self.program, self.layouts, &mut self.names);
+        let loose = self.off_its_alignment(ty, offset);
+        let mut mem = Mem::new(self.program, self.layouts, &mut self.names).unaligned(loose);
         let end = mem.load(
             out,
             Step { path, here: &here },
@@ -2362,6 +2374,15 @@ impl<'a> Func<'a> {
             let _ = writeln!(out, "  {name} = freeze {kind} {temporary}");
         }
         Ok(())
+    }
+
+    /// True when a leaf sits in the block of memory a struct crosses in at
+    /// an offset its alignment does not divide, as a field at alignment 1
+    /// may: the block is aligned, so the offset says it all.
+    fn off_its_alignment(&self, ty: Ty, offset: u64) -> bool {
+        self.layouts
+            .of_ty(ty)
+            .is_some_and(|found| found.align > 1 && !offset.is_multiple_of(found.align))
     }
 
     /// Checks that a list of values is the list of types it has to be.

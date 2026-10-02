@@ -22,6 +22,7 @@ variant OptionI8 { some(i8); none; }
 layout Node = struct { i64, ptr }
 layout Raw = struct { i8, byte, [byte; 6], i64 }
 layout Mixed = struct { i8, i16, i32, i64 }
+layout Packed = struct { i8, unaligned i32, [unaligned i16; 2], unaligned Node }
 symbol puts(ptr) -> int
 symbol pair(i64) -> Node
 symbol take(Node)
@@ -85,6 +86,9 @@ b0(v0: ptr, v1: i64):
     v54 = convert checked signed i32 to i8 v53 : OptionI8
     v55 = convert checked i32 to signed i8 v53 : OptionI8
     v56 = data d0
+    v57 = load unaligned v19 : i32
+    store volatile unaligned v19, v57
+    v58 = slot unaligned [i64; 2]
     callsymbol take(Node{v2, v3})
     switch v16 { yes => b1, no => b2 }
 b1():
@@ -335,7 +339,7 @@ fn every_op_gives_the_instructions_the_text_names() {
     let function = program.functions.first().expect("there is a function");
     let entry = function.blocks.first().expect("there is an entry block");
     // Every instruction is here, the last a `callsymbol` of a struct.
-    assert_eq!(entry.insts.len(), 56);
+    assert_eq!(entry.insts.len(), 59);
     let last = entry.insts.last().expect("the block is not empty");
     assert!(matches!(
         last.op,
@@ -437,6 +441,7 @@ fn a_program_the_builder_makes_reads_back_as_itself() {
             from: slot[0],
             ty: Ty::I64,
             volatile: false,
+            unaligned: false,
         })
         .expect("load gives one value");
     let one = body.op(Op::ConstI64(1)).expect("const gives one value");
@@ -495,6 +500,7 @@ fn a_program_the_builder_makes_reads_back_as_itself() {
         to: text[0],
         value: size[0],
         volatile: false,
+        unaligned: false,
     })
     .expect("store gives no value");
     body.end(End::Return(Vec::new()))
@@ -716,12 +722,14 @@ fn the_builder_takes_the_memory_ops_and_they_print() {
         to: slot[0],
         value: count[0],
         volatile: true,
+        unaligned: false,
     })
     .expect("a store");
     body.op(Op::Load {
         from: array[0],
         ty: Ty::I64,
         volatile: false,
+        unaligned: false,
     })
     .expect("a load");
     body.end(End::Return(Vec::new())).expect("the end");

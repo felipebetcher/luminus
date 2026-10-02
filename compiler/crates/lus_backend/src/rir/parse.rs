@@ -34,7 +34,9 @@
 //! ty       ::= int | "byte" | "ptr" | "code" | NAME   a variant
 //! int      ::= "i8" | "i16" | "i32" | "i64"           an integer of that width
 //! lay      ::= ty | NAME                              a leaf, or a struct layout
-//!            | "[" lay ";" NUM "]"                    an array, nested at most
+//!            | "[" lay ";" NUM "]"                    an array
+//!            | "unaligned" lay                        the same at alignment 1;
+//!                                                     the two nest at most
 //!                                                     `MOST_ARRAY_DEPTH` deep
 //! cty      ::= ty | "int" | "const" "ptr" | NAME      a leaf, C's `int`, a
 //!            | "signed" int                           `const` pointer, a
@@ -72,8 +74,8 @@
 //!            | "make" NAME "." NAME "(" [ VALUE {"," VALUE} ] ")"
 //!            | "fieldaddr" VALUE "," NAME "," NUM      a struct layout
 //!            | "elemaddr" [ "inbounds" ] VALUE "," lay "," VALUE
-//!            | "load" [ "volatile" ] VALUE ":" ty
-//!            | "store" [ "volatile" ] VALUE "," VALUE
+//!            | "load" [ "volatile" ] [ "unaligned" ] VALUE ":" ty
+//!            | "store" [ "volatile" ] [ "unaligned" ] VALUE "," VALUE
 //!            | "atomicload" order VALUE               an atomic cell of an `i64`
 //!            | "atomicstore" order VALUE "," VALUE
 //!            | "atomicexchange" order order VALUE "," VALUE "," VALUE ":" NAME
@@ -143,8 +145,8 @@
 //! struct, `fieldaddr` and a struct argument of a `callsymbol`, take the name
 //! of one. A variant and a struct layout share one namespace, because a name
 //! in a `lay` is one or the other, and neither may be called `i8`, `i16`,
-//! `i32`, `i64`, `byte`, `ptr`, `code`, `int`, `const` or `signed`, which
-//! name types wherever they stand.
+//! `i32`, `i64`, `byte`, `ptr`, `code`, `int`, `const`, `signed` or
+//! `unaligned`, which name types wherever they stand.
 //!
 //! The reader checks what it needs to build the program: that a name is
 //! defined, that a value is defined once, that a block exists, that the number
@@ -654,6 +656,8 @@ enum RawTy {
     /// A signed integer of C, which only a `symbol` line may name.
     Signed(Ty),
     Named(String),
+    /// What it holds, at alignment 1.
+    Unaligned(Box<RawTy>),
     /// An array: what it holds under every bracket, and the count of each
     /// bracket from the outside in.
     Array {
@@ -852,11 +856,13 @@ enum RawOp {
         from: Tagged,
         ty: RawTyAt,
         volatile: bool,
+        unaligned: bool,
     },
     Store {
         to: Tagged,
         value: Tagged,
         volatile: bool,
+        unaligned: bool,
     },
     AtomicLoad {
         from: Tagged,
@@ -1198,14 +1204,22 @@ fn read_cty(line: &mut Line) -> Result<RawTyAt, TextError> {
     })
 }
 
-/// A type or a layout, as written. The brackets of an array are counted and
-/// read with no recursion.
+/// A type or a layout, as written. The brackets of an array and the marks
+/// of alignment 1 are counted and read with no recursion.
 fn read_ty(line: &mut Line) -> Result<RawTyAt, TextError> {
     let pos = line.pos();
-    let mut depth = 0usize;
-    while line.eat_punct("[") {
-        depth += 1;
-        if depth > MOST_ARRAY_DEPTH {
+    // What stands around the innermost type, from the outside in: true for
+    // the bracket of an array, false for a mark of alignment 1.
+    let mut around: Vec<bool> = Vec::new();
+    loop {
+        if line.eat_punct("[") {
+            around.push(true);
+        } else if line.eat_word("unaligned") {
+            around.push(false);
+        } else {
+            break;
+        }
+        if around.len() > MOST_ARRAY_DEPTH {
             return Err(error(
                 pos,
                 format!("an array nests at most {MOST_ARRAY_DEPTH} deep"),
@@ -1224,25 +1238,24 @@ fn read_ty(line: &mut Line) -> Result<RawTyAt, TextError> {
         "int" => RawTy::Int,
         _ => RawTy::Named(word),
     };
-    if depth == 0 {
-        return Ok(RawTyAt { ty, pos });
+    // The innermost bracket closes first, so the type is built from the
+    // inside out.
+    let mut ty = ty;
+    for array in around.iter().rev() {
+        ty = match array {
+            true => {
+                line.punct(";")?;
+                let count = line.u64()?;
+                line.punct("]")?;
+                RawTy::Array {
+                    of: Box::new(ty),
+                    counts: vec![count],
+                }
+            }
+            false => RawTy::Unaligned(Box::new(ty)),
+        };
     }
-    // The innermost bracket closes first, so the counts are read from the
-    // inside out and kept from the outside in.
-    let mut counts = Vec::with_capacity(depth);
-    for _ in 0..depth {
-        line.punct(";")?;
-        counts.push(line.u64()?);
-        line.punct("]")?;
-    }
-    counts.reverse();
-    Ok(RawTyAt {
-        ty: RawTy::Array {
-            of: Box::new(ty),
-            counts,
-        },
-        pos,
-    })
+    Ok(RawTyAt { ty, pos })
 }
 
 /// The head of a function, up to its opening brace.
@@ -1593,22 +1606,26 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         }
         "load" => {
             let volatile = line.eat_word("volatile");
+            let unaligned = line.eat_word("unaligned");
             let from = line.tagged('v', "a value")?;
             line.punct(":")?;
             Ok(RawOp::Load {
                 from,
                 ty: read_ty(line)?,
                 volatile,
+                unaligned,
             })
         }
         "store" => {
             let volatile = line.eat_word("volatile");
+            let unaligned = line.eat_word("unaligned");
             let to = line.tagged('v', "a value")?;
             line.punct(",")?;
             Ok(RawOp::Store {
                 to,
                 value: line.tagged('v', "a value")?,
                 volatile,
+                unaligned,
             })
         }
         "atomicload" => {
@@ -1923,7 +1940,17 @@ fn declare(raw: &RawProgram, names: &mut Names, errors: &mut Errors) {
 fn not_a_type_word(name: &Named, errors: &mut Errors) {
     if matches!(
         name.name.as_str(),
-        "i64" | "i32" | "i16" | "i8" | "byte" | "ptr" | "code" | "int" | "const" | "signed"
+        "i64"
+            | "i32"
+            | "i16"
+            | "i8"
+            | "byte"
+            | "ptr"
+            | "code"
+            | "int"
+            | "const"
+            | "signed"
+            | "unaligned"
     ) {
         errors.at(
             name.pos,
@@ -1966,7 +1993,7 @@ fn find<T: Copy>(
 /// A type: a scalar, or the name of a variant.
 fn resolve_ty(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Ty> {
     match &at.ty {
-        RawTy::Array { .. } => {
+        RawTy::Array { .. } | RawTy::Unaligned(_) => {
             errors.at(
                 at.pos,
                 "an array is a place in memory, and no value has it as its type",
@@ -2016,6 +2043,13 @@ fn resolve_lay(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Lay> 
                 lay = Lay::array(lay, *count);
             }
             Some(lay)
+        }
+        RawTy::Unaligned(of) => {
+            let inner = RawTyAt {
+                ty: (**of).clone(),
+                pos: at.pos,
+            };
+            Some(Lay::unaligned(resolve_lay(&inner, names, errors)?))
         }
         RawTy::Scalar(ty) => Some(Lay::Leaf(*ty)),
         RawTy::Int => {
@@ -2069,7 +2103,7 @@ fn resolve_layout_id(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option
 /// A C type: a struct by value, C's `int`, or a leaf.
 fn resolve_ctype(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<CType> {
     match &at.ty {
-        RawTy::Array { .. } => {
+        RawTy::Array { .. } | RawTy::Unaligned(_) => {
             errors.at(
                 at.pos,
                 "C passes no array by value; an array crosses inside a struct",
@@ -2707,19 +2741,27 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
             index: body.value(*index, errors)?,
             in_bounds: *in_bounds,
         },
-        RawOp::Load { from, ty, volatile } => Op::Load {
+        RawOp::Load {
+            from,
+            ty,
+            volatile,
+            unaligned,
+        } => Op::Load {
             from: body.value(*from, errors)?,
             ty: resolve_ty(ty, body.names, errors)?,
             volatile: *volatile,
+            unaligned: *unaligned,
         },
         RawOp::Store {
             to,
             value,
             volatile,
+            unaligned,
         } => Op::Store {
             to: body.value(*to, errors)?,
             value: body.value(*value, errors)?,
             volatile: *volatile,
+            unaligned: *unaligned,
         },
         RawOp::AtomicLoad { from, order } => Op::AtomicLoad {
             from: body.value(*from, errors)?,

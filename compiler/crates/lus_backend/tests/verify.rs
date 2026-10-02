@@ -2236,6 +2236,7 @@ fn a_value_the_function_does_not_define_is_reported() {
                 from: ValueId::new(0),
                 ty: Ty::I64,
                 volatile: false,
+                unaligned: false,
             },
         }],
         End::Return(Vec::new()),

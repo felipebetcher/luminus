@@ -34,7 +34,9 @@
 //! many bytes as the struct has left, eight at most, so three bytes cross
 //! as an `i24`. In a variant the scalar that starts the payload is the one
 //! of the constructor C keeps the union as: the one of the largest
-//! alignment, and of the largest size among those.
+//! alignment, and of the largest size among those. A struct that holds a
+//! scalar where the alignment of that scalar does not divide, as a field at
+//! alignment 1 may sit, goes through memory whatever its size.
 //!
 //! **arm64 macOS.** No counting: a small struct stays whole. As an argument
 //! it is whole words, whatever its size. As a result of up to 8 bytes it is
@@ -168,6 +170,10 @@ pub struct Crossing {
     /// an integer of its size whatever its word holds, and does not go
     /// through `byval`. Only the register counting of x86-64 sets it.
     pub on_stack: bool,
+    /// True when a scalar of it sits at an offset its own alignment does
+    /// not divide, as a field at alignment 1 may. On x86-64 such a struct
+    /// crosses through memory whatever its size.
+    pub misaligned: bool,
     /// Where each of its leaves sits, when it crosses through a block of
     /// memory. A leaf that crosses on its own has none.
     pub leaves: Vec<LeafPlace>,
@@ -206,13 +212,21 @@ pub fn crossings(
     target: Target,
     symbol: &Symbol,
 ) -> Result<Crossings, AbiError> {
+    // What x86-64 makes of a small struct with a scalar off its alignment.
+    let through_memory = |mut found: Crossing| {
+        let small = matches!(found.pass, Pass::Words(_));
+        if target == Target::X8664Linux && found.misaligned && small {
+            found.pass = Pass::Memory { size: found.size };
+        }
+        found
+    };
     let result = match symbol.result {
         None => None,
-        Some(ctype) => Some(crossing(program, layouts, ctype)?),
+        Some(ctype) => Some(through_memory(crossing(program, layouts, ctype)?)),
     };
     let mut params = Vec::with_capacity(symbol.params.len());
     for ctype in &symbol.params {
-        params.push(crossing(program, layouts, *ctype)?);
+        params.push(through_memory(crossing(program, layouts, *ctype)?));
     }
     let mut passes: Vec<Pass> = params.iter().map(|found| found.pass).collect();
     if target == Target::X8664Linux {
@@ -331,6 +345,7 @@ fn direct(size: u64) -> Crossing {
         words: Vec::new(),
         all_pointers: false,
         on_stack: false,
+        misaligned: false,
         leaves: Vec::new(),
     }
 }
@@ -358,6 +373,7 @@ fn aggregate(
             words: Vec::new(),
             all_pointers: false,
             on_stack: false,
+            misaligned: false,
             leaves,
         });
     }
@@ -369,6 +385,10 @@ fn aggregate(
         words.push(word_at(&parts, index.saturating_mul(8), size));
     }
     let all_pointers = !parts.is_empty() && parts.iter().all(|part| part.pointer);
+    // Every scalar is as aligned as it is large.
+    let misaligned = parts
+        .iter()
+        .any(|part| part.size > 1 && !part.offset.is_multiple_of(part.size));
     let passed = u8::try_from(count).unwrap_or(2);
     Ok(Crossing {
         pass: Pass::Words(passed),
@@ -378,6 +398,7 @@ fn aggregate(
         all_pointers,
         // Only the register counting knows, and it runs over a whole symbol.
         on_stack: false,
+        misaligned,
         leaves,
     })
 }
@@ -512,6 +533,8 @@ fn part_of(field: Lay, at: u64) -> Part {
         Lay::Leaf(ty) => Part::Leaf(ty, at),
         Lay::Struct(id) => Part::Struct(id, at),
         Lay::Array { of, count } => Part::Array(*of, count, at),
+        // The same bytes, wherever they sit.
+        Lay::Unaligned(of) => part_of(*of, at),
     }
 }
 
@@ -521,6 +544,7 @@ fn scalar_of(field: Lay, at: u64, kept: bool) -> Scalar {
         Lay::Leaf(ty) => Scalar::Leaf(ty, at, kept),
         Lay::Struct(id) => Scalar::Struct(id, at, kept),
         Lay::Array { of, count } => Scalar::Array(*of, count, at, kept),
+        Lay::Unaligned(of) => scalar_of(*of, at, kept),
     }
 }
 

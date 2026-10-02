@@ -48,7 +48,8 @@
 //! `machine.lus` have their width, `u8` to `i64` each under its own name and
 //! all eight as `Integer(sign, width)`, whose two arguments are closed at an
 //! instance (`lang.md` 2.11 and 2.15); `Byte` of `bytes.lus` is one byte of
-//! memory, and `Thread(R)` of `threads.lus` one word. A runtime type has a
+//! memory, `Unaligned(T)` of the same file the layout of `T` at alignment 1,
+//! with the leaves of `T`, and `Thread(R)` of `threads.lus` one word. A runtime type has a
 //! width and no sign, so `u8` and `i8` are one leaf: the sign is in the
 //! instruction. The table answers before the rules of size are asked, since
 //! it is what gives a declared type its size.
@@ -158,6 +159,9 @@ pub enum Declared {
     /// `Byte` of `bytes.lus`: one byte of memory, a number or a piece of an
     /// address.
     Byte,
+    /// `Unaligned(T)` of `bytes.lus`: `T` at alignment 1, the same bytes at
+    /// any address (`lang.md` 2.10).
+    Unaligned,
 }
 
 impl Declared {
@@ -176,6 +180,7 @@ impl Declared {
             "machine.i64" => Some(Declared::Integer(true, Ty::I64)),
             "machine.Integer" => Some(Declared::IntegerOf),
             "bytes.Byte" => Some(Declared::Byte),
+            "bytes.Unaligned" => Some(Declared::Unaligned),
             _ => None,
         }
     }
@@ -245,6 +250,8 @@ enum Shape {
     /// `[T; n]`: the element type and the length, a `Nat` that has to be
     /// closed for the array to have a layout (`lang.md` 2.10).
     Array { of: Value, length: Value },
+    /// `Unaligned(T)`: what `T` is made of, at alignment 1.
+    Unaligned { of: Value },
     /// A tuple type, or a type of one constructor: its fields in order.
     Record {
         former: Option<TypeConId>,
@@ -624,6 +631,17 @@ impl Leaves {
                 self.stack.pop();
                 found
             }
+            // The same value, so the same leaves.
+            Shape::Unaligned { of } => {
+                self.stack.push(Stacked {
+                    former: None,
+                    key,
+                    args: Vec::new(),
+                });
+                let found = self.leaves_at(ask, depth, &of);
+                self.stack.pop();
+                found
+            }
             Shape::Record {
                 former,
                 args,
@@ -794,6 +812,16 @@ impl Leaves {
                 self.stack.pop();
                 found
             }
+            Shape::Unaligned { of } => {
+                self.stack.push(Stacked {
+                    former: None,
+                    key,
+                    args: Vec::new(),
+                });
+                let found = self.lay_at(ask, depth, &of);
+                self.stack.pop();
+                found.map(Lay::unaligned)
+            }
             // A variant is one leaf, which its leaves make.
             Shape::Variant { .. } => match self.leaves_at(ask, depth, forced)?.as_slice() {
                 [one] => Ok(Lay::Leaf(*one)),
@@ -898,6 +926,18 @@ impl Leaves {
                         return Ok(Shape::Scalar(ty));
                     }
                     Some(Declared::Byte) => return Ok(Shape::Scalar(Ty::Byte)),
+                    Some(Declared::Unaligned) => {
+                        let of = match spine.as_slice() {
+                            [Elim::App(args)] => args.first().cloned(),
+                            _ => None,
+                        };
+                        return match of {
+                            Some(of) => Ok(Shape::Unaligned { of }),
+                            None => Err(LeafError::Internal(
+                                "`Unaligned` stands as a type with no type under it",
+                            )),
+                        };
+                    }
                     None => {}
                 }
                 let builtins = *ask.cx.signature().builtins();

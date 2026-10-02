@@ -6,6 +6,7 @@ variant OptionI8 { some(i8); none; }
 layout Node = struct { i64, ptr }
 layout Raw = struct { i8, byte, [byte; 6], i64 }
 layout Mixed = struct { i8, i16, i32, i64 }
+layout Packed = struct { i8, unaligned i32, [unaligned i16; 2], unaligned Node }
 symbol puts(ptr) -> int
 symbol pair(i64) -> Node
 symbol take(Node)
@@ -69,6 +70,9 @@ b0(v0: ptr, v1: i64):
     v54 = convert checked signed i32 to i8 v53 : OptionI8
     v55 = convert checked i32 to signed i8 v53 : OptionI8
     v56 = data d0
+    v57 = load unaligned v19 : i32
+    store volatile unaligned v19, v57
+    v58 = slot unaligned [i64; 2]
     callsymbol take(Node{v2, v3})
     switch v16 { yes => b1, no => b2 }
 b1():

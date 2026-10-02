@@ -397,11 +397,17 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
                 value_text(*index)
             );
         }
-        Op::Load { from, ty, volatile } => {
+        Op::Load {
+            from,
+            ty,
+            volatile,
+            unaligned,
+        } => {
             let _ = write!(
                 out,
-                "load{} {} : {}",
+                "load{}{} {} : {}",
                 volatile_text(*volatile),
+                unaligned_text(*unaligned),
                 value_text(*from),
                 ty_text(program, *ty)
             );
@@ -410,11 +416,13 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
             to,
             value,
             volatile,
+            unaligned,
         } => {
             let _ = write!(
                 out,
-                "store{} {}, {}",
+                "store{}{} {}, {}",
                 volatile_text(*volatile),
+                unaligned_text(*unaligned),
                 value_text(*to),
                 value_text(*value)
             );
@@ -678,22 +686,31 @@ fn layout_text(program: &Program, id: LayoutId) -> String {
 }
 
 /// How a place in memory is written: a struct by its name, a leaf by its type,
-/// an array as `[lay; n]`.
+/// an array as `[lay; n]`, and what is at alignment 1 as `unaligned lay`.
 fn lay_text(program: &Program, lay: &Lay) -> String {
     // Arrays of arrays are written from the inside out, with no recursion.
-    let mut counts = Vec::new();
+    // A count is `None` for a mark of alignment 1.
+    let mut around: Vec<Option<u64>> = Vec::new();
     let mut inner = lay;
-    while let Lay::Array { of, count } = inner {
-        counts.push(*count);
-        inner = of;
-    }
-    let mut text = match inner {
-        Lay::Leaf(ty) => ty_text(program, *ty),
-        Lay::Struct(id) => layout_text(program, *id),
-        Lay::Array { .. } => String::new(),
+    let mut text = loop {
+        match inner {
+            Lay::Array { of, count } => {
+                around.push(Some(*count));
+                inner = of;
+            }
+            Lay::Unaligned(of) => {
+                around.push(None);
+                inner = of;
+            }
+            Lay::Leaf(ty) => break ty_text(program, *ty),
+            Lay::Struct(id) => break layout_text(program, *id),
+        }
     };
-    for count in counts.iter().rev() {
-        text = format!("[{text}; {count}]");
+    for mark in around.iter().rev() {
+        text = match mark {
+            Some(count) => format!("[{text}; {count}]"),
+            None => format!("unaligned {text}"),
+        };
     }
     text
 }
@@ -701,6 +718,11 @@ fn lay_text(program: &Program, lay: &Lay) -> String {
 /// The word an instruction carries when its numbers are signed.
 fn signed_text(signed: bool) -> &'static str {
     if signed { " signed" } else { "" }
+}
+
+/// The word a `load` or a `store` carries when its address may be any.
+fn unaligned_text(unaligned: bool) -> &'static str {
+    if unaligned { " unaligned" } else { "" }
 }
 
 /// The word a `load` or a `store` carries when it is volatile.

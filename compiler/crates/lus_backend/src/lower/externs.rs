@@ -58,7 +58,9 @@
 //! the right to use an address is a token, which is no argument at all.
 //! `read` and `move_out` are a load of each leaf of `T`, `write` and `set` a
 //! store of each, and their forms at an index the same at the address of
-//! cell `i`, marked in bounds since the call owes `Lt(nat(i), n)`. `index`
+//! cell `i`, marked in bounds since the call owes `Lt(nat(i), n)`. A leaf
+//! of a cell of `Unaligned(T)`, or under a field of that type, is loaded and
+//! stored as one whose address may be any. `index`
 //! and `slice` are that address alone, which may be one past the end. The
 //! allocators give one word, the address or zero, and `resize_array` gives
 //! nothing back on failure: the caller holds the address still. `split`,
@@ -148,7 +150,7 @@ use lus_core::signature::GlobalKind;
 use lus_core::term::LendKind;
 use lus_core::value::{Head, Value};
 
-use super::body::memory::{Access, LeafPaths, leaf_paths};
+use super::body::memory::{Access, LeafPaths, is_unaligned, leaf_paths};
 use super::erase::{Presence, open_fields};
 use super::leaves::{IntegerKey, LeafError, Leaves, integer_key};
 use super::{LowerError, NoLayout};
@@ -1507,6 +1509,7 @@ fn build_entry(ask: &mut Ask<'_, '_>, entry: &Entry) -> Result<FuncId, LowerErro
         from: run_at,
         ty: Ty::Code,
         volatile: false,
+        unaligned: false,
     })?;
     let mut state = Vec::new();
     if let Some((field, paths)) = &entry.state {
@@ -1927,10 +1930,17 @@ impl Ask<'_, '_> {
         if let Some((true, width)) = integer.map_err(|error| self.leaf_error(error, ty))? {
             return Ok(Some(CType::Signed(width)));
         }
-        Ok(Some(match self.lay_of(ty)? {
-            Lay::Leaf(leaf) => CType::Leaf(leaf),
-            Lay::Struct(id) => CType::Struct(id),
-            Lay::Array { .. } => {
+        // A value at alignment 1 is the same value: C takes it as it takes
+        // any other of its type.
+        let lay = self.lay_of(ty)?;
+        let mut held = &lay;
+        while let Lay::Unaligned(of) = held {
+            held = of;
+        }
+        Ok(Some(match held {
+            Lay::Leaf(leaf) => CType::Leaf(*leaf),
+            Lay::Struct(id) => CType::Struct(*id),
+            Lay::Array { .. } | Lay::Unaligned(_) => {
                 return Err(self.internal("C passes no array by value"));
             }
         }))
@@ -2410,6 +2420,7 @@ impl Plan {
                         from,
                         ty: *ty,
                         volatile: false,
+                        unaligned: is_unaligned(path),
                     })?);
                 }
                 value(leaves)
@@ -2434,6 +2445,7 @@ impl Plan {
                         to,
                         value: leaf,
                         volatile: false,
+                        unaligned: is_unaligned(path),
                     })?;
                 }
                 value(Vec::new())
@@ -2668,6 +2680,7 @@ impl Plan {
                     from: block,
                     ty: Ty::I64,
                     volatile: false,
+                    unaligned: false,
                 })?;
                 out.op(Op::ThreadJoin { thread: handle })?;
                 let leaves = match head {
@@ -2813,6 +2826,7 @@ impl Emit<'_, '_, '_> {
                         in_bounds: true,
                     })?
                 }
+                Access::Unaligned => at,
             };
         }
         Ok(at)
@@ -2831,6 +2845,7 @@ impl Emit<'_, '_, '_> {
                 from,
                 ty: *ty,
                 volatile: false,
+                unaligned: is_unaligned(path),
             })?);
         }
         Ok(leaves)
@@ -2852,6 +2867,7 @@ impl Emit<'_, '_, '_> {
                 to,
                 value: *leaf,
                 volatile: false,
+                unaligned: is_unaligned(path),
             })?;
         }
         Ok(())
@@ -2898,12 +2914,14 @@ impl Emit<'_, '_, '_> {
             from: cell,
             ty: Ty::Byte,
             volatile: false,
+            unaligned: false,
         })?;
         let frozen = self.value(Op::Freeze { byte })?;
         self.op(Op::Store {
             to: cell,
             value: frozen,
             volatile: false,
+            unaligned: false,
         })?;
         let one = self.value(Op::ConstI64(1))?;
         let next = self.value(Op::Add {
@@ -2961,6 +2979,7 @@ impl Emit<'_, '_, '_> {
             to: run_at,
             value: run,
             volatile: false,
+            unaligned: false,
         })?;
         if let Some(field) = plan.state_field {
             let state_at = self.value(Op::FieldAddr {

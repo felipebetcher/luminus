@@ -421,7 +421,7 @@ fn check_lay(program: &Program, lay: &Lay, at: Place, errors: &mut Vec<RirError>
                 report(errors, at, RirErrorKind::UnknownLayout(*id));
             }
         }
-        Lay::Array { .. } => {}
+        Lay::Array { .. } | Lay::Unaligned(_) => {}
     }
 }
 
@@ -819,7 +819,7 @@ fn holds(program: &Program, ctype: CType, is: fn(Ty) -> bool) -> bool {
                     match field.innermost().0 {
                         Lay::Leaf(ty) => stack.push(Held::Leaf(*ty)),
                         Lay::Struct(id) => stack.push(Held::Struct(*id)),
-                        Lay::Array { .. } => {}
+                        Lay::Array { .. } | Lay::Unaligned(_) => {}
                     }
                 }
             }
@@ -895,7 +895,7 @@ fn layout_edges(program: &Program) -> Vec<Vec<usize>> {
                 .iter()
                 .filter_map(|field| match field.innermost().0 {
                     Lay::Struct(id) => Some(id.index() as usize),
-                    Lay::Leaf(_) | Lay::Array { .. } => None,
+                    Lay::Leaf(_) | Lay::Array { .. } | Lay::Unaligned(_) => None,
                 })
                 .filter(|index| *index < program.layouts.len())
                 .collect()

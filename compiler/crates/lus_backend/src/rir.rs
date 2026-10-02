@@ -412,8 +412,8 @@ pub struct CtorDef {
     pub fields: Vec<Ty>,
 }
 
-/// What a place in memory holds: one leaf, a struct that has a name, or an
-/// array of a fixed count.
+/// What a place in memory holds: one leaf, a struct that has a name, an
+/// array of a fixed count, or one of those at alignment 1.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Lay {
     /// One scalar or one variant.
@@ -428,6 +428,10 @@ pub enum Lay {
         /// How many elements there are.
         count: u64,
     },
+    /// What `of` holds, the same bytes, at alignment 1: it sits at any
+    /// address, and a struct lays it out with no padding before it
+    /// (`lang.md` 2.10 and 5).
+    Unaligned(Box<Lay>),
 }
 
 impl Lay {
@@ -439,29 +443,54 @@ impl Lay {
         }
     }
 
-    /// How many arrays are written one inside the other here: `[[i64; 3]; 2]`
-    /// is two deep, and a place that is no array is zero.
+    /// What `of` holds, at alignment 1.
+    pub fn unaligned(of: Lay) -> Lay {
+        Lay::Unaligned(Box::new(of))
+    }
+
+    /// How many arrays and marks of alignment 1 are written one inside the
+    /// other here: `[[i64; 3]; 2]` is two deep, and a leaf or a struct is
+    /// zero.
     pub fn array_depth(&self) -> usize {
         let mut lay = self;
         let mut depth = 0usize;
-        while let Lay::Array { of, .. } = lay {
+        while let Lay::Array { of, .. } | Lay::Unaligned(of) = lay {
             depth = depth.saturating_add(1);
             lay = of;
         }
         depth
     }
 
-    /// What the array holds under every array, and how many of it there are:
-    /// `[[i64; 3]; 2]` is `i64` six times. A place that is no array is itself
-    /// once. The count is `None` when it does not fit in 64 bits.
+    /// What the place holds under every array and every mark of alignment
+    /// 1, a leaf or a struct, and how many of it there are: `[[i64; 3]; 2]`
+    /// is `i64` six times. A leaf or a struct is itself once. The count is
+    /// `None` when it does not fit in 64 bits.
     pub fn innermost(&self) -> (&Lay, Option<u64>) {
         let mut lay = self;
         let mut times = Some(1u64);
-        while let Lay::Array { of, count } = lay {
-            times = times.and_then(|sofar| sofar.checked_mul(*count));
-            lay = of;
+        loop {
+            match lay {
+                Lay::Array { of, count } => {
+                    times = times.and_then(|sofar| sofar.checked_mul(*count));
+                    lay = of;
+                }
+                Lay::Unaligned(of) => lay = of,
+                Lay::Leaf(_) | Lay::Struct(_) => return (lay, times),
+            }
         }
-        (lay, times)
+    }
+
+    /// True when the place is at alignment 1: it is marked so, or it is an
+    /// array of what is.
+    pub fn is_unaligned(&self) -> bool {
+        let mut lay = self;
+        loop {
+            match lay {
+                Lay::Unaligned(_) => return true,
+                Lay::Array { of, .. } => lay = of,
+                Lay::Leaf(_) | Lay::Struct(_) => return false,
+            }
+        }
     }
 }
 
@@ -829,6 +858,9 @@ pub enum Op {
         /// The read is one the machine does, every time and in order: the
         /// memory may change under the program.
         volatile: bool,
+        /// The address may be any: nothing says the alignment of the leaf
+        /// divides it (`lang.md` 2.10).
+        unaligned: bool,
     },
     /// Writes one leaf to memory.
     Store {
@@ -838,6 +870,9 @@ pub enum Op {
         value: ValueId,
         /// The write is one the machine does, every time and in order.
         volatile: bool,
+        /// The address may be any: nothing says the alignment of the leaf
+        /// divides it.
+        unaligned: bool,
     },
     /// Reads the `i64` of an atomic cell, in one instruction (`lang.md` 4.10
     /// and 5).
@@ -1195,7 +1230,7 @@ impl Program {
                         Lay::Struct(id) => {
                             counts.get(id.index() as usize).copied().flatten().flatten()
                         }
-                        Lay::Array { .. } => None,
+                        Lay::Array { .. } | Lay::Unaligned(_) => None,
                     };
                     let added = match (one, times) {
                         (Some(0), _) => Some(0),
@@ -1226,7 +1261,7 @@ impl Program {
         let one = match inner {
             Lay::Leaf(_) => 1,
             Lay::Struct(id) => counts.get(id.index() as usize).copied().flatten()?,
-            Lay::Array { .. } => return None,
+            Lay::Array { .. } | Lay::Unaligned(_) => return None,
         };
         if one == 0 {
             return Some(0);
@@ -1259,6 +1294,7 @@ impl Program {
                     work.extend(def.fields.iter().rev().map(Work::One));
                 }
                 Work::One(Lay::Array { of, count }) => work.push(Work::Many(of, *count)),
+                Work::One(Lay::Unaligned(of)) => work.push(Work::One(of)),
                 // An element with no leaf is not walked, however many there
                 // are.
                 Work::Many(of, left) => {
@@ -1315,7 +1351,9 @@ impl Program {
                 },
                 Lay::Leaf(ty) => vec![*ty],
                 // `innermost` never stops at an array.
-                Lay::Array { .. } => return Err(LeavesError::Unknown(current)),
+                Lay::Array { .. } | Lay::Unaligned(_) => {
+                    return Err(LeavesError::Unknown(current));
+                }
             };
             // An element with no leaf adds nothing however many times it is
             // repeated, and a count near 2^64 must not be walked.
@@ -1382,7 +1420,7 @@ impl Program {
         let one = match inner {
             Lay::Leaf(ty) => vec![*ty],
             Lay::Struct(id) => self.layout_leaves(*id)?,
-            Lay::Array { .. } => Vec::new(),
+            Lay::Array { .. } | Lay::Unaligned(_) => Vec::new(),
         };
         // An element with no leaf gives none, and its count is not walked.
         if one.is_empty() {
@@ -1683,6 +1721,7 @@ mod tests {
                 to: ValueId::new(0),
                 value: ValueId::new(1),
                 volatile: false,
+                unaligned: false,
             }),
             Some(Vec::new())
         );
@@ -1691,6 +1730,7 @@ mod tests {
                 from: ValueId::new(0),
                 ty: Ty::Code,
                 volatile: false,
+                unaligned: false,
             }),
             Some(vec![Ty::Code])
         );
