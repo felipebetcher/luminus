@@ -1,0 +1,250 @@
+(** The instructions of [std/atomic.lus], with the thread that runs them.
+
+    In the library every instruction takes [mask: Mask(thread, bound)] and
+    gives it back, and [Pending(P, thread)], [Released(P, thread)],
+    [Acquires(v, thread)] and [Releases(v, thread)] name that thread. Here
+    each instruction is an [instr] of the thread of the [Mask]: the lemma
+    of [atomics/cell.v] or of [atomics/views.v], for the holder of the
+    [Mask] of that thread and for no other.
+
+    | The library | The model |
+    | [Pending(P, thread)] | [Pending P th]: [▽{tid} P], with [tid] the name of the view of [th] |
+    | [Released(P, thread)] | [Released P th]: [△{tid} P] |
+    | [Acquires(v, thread)] | [Acquires V th]: [▽{tid} ⊒V] |
+    | [Releases(v, thread)] | [Releases V th]: [△{tid} ⊒V] | *)
+
+From iris.bi Require Import monpred.
+From iris.proofmode Require Import proofmode monpred.
+From luminus.std Require Export invariant.
+From luminus.atomics Require Export views.
+From luminus.atomics Require Import cell shared.
+From luminus.gpfsl.logic Require Import lifting proofmode relacq.
+From luminus.invariants Require Import world.
+From iris.prelude Require Import options.
+#[local] Open Scope nat_scope.
+
+Section views.
+  Context `{!noprolG Σ, !levGS Σ code, !Universe (vPropI Σ) code}.
+  Local Abbreviation vProp := (vProp Σ).
+  Implicit Types (th : thread) (b : nat) (P Q : vProp) (V : view).
+  Implicit Types (E : coPset) (Φ : val → vProp).
+
+  Definition Pending P th : vProp := ▽{thread_tid th} P.
+  Definition Released P th : vProp := △{thread_tid th} P.
+  Definition Acquires V th : vProp := ▽{thread_tid th} (⊒V).
+  Definition Releases V th : vProp := △{thread_tid th} (⊒V).
+
+  (** ** [Pending] and [Released] *)
+
+  Lemma pending_at_thread P th V : Acquires V th -∗ @{V} P -∗ Pending P th.
+  Proof. apply pending_at. Qed.
+
+  Lemma pending_objective_thread P th `{!Objective P} : Pending P th ⊢ P.
+  Proof. by apply pending_objective. Qed.
+
+  Lemma pending_sep_thread P Q th :
+    Pending (P ∗ Q) th ⊣⊢ Pending P th ∗ Pending Q th.
+  Proof. apply pending_sep. Qed.
+
+  Lemma released_none_thread th : ⊢ |==> Releases ∅ th.
+  Proof. apply released_none. Qed.
+
+  Lemma released_at_thread P th V : Releases V th -∗ @{V} P -∗ Released P th.
+  Proof. apply released_at. Qed.
+
+  Lemma released_objective_thread P th `{!Objective P} : P ==∗ Released P th.
+  Proof. by apply released_objective. Qed.
+
+  Lemma released_sep_thread P Q th :
+    Released (P ∗ Q) th ⊣⊢ Released P th ∗ Released Q th.
+  Proof. apply released_sep. Qed.
+
+  (** [released_view] takes the [Mask]: the [In] it gives is of the thread
+      that runs. *)
+  Lemma released_view_thread P th b :
+    Mask th b -∗ Released P th -∗
+    ∃ V, ⊒V ∗ Releases V th ∗ @{V} P ∗ Mask th b.
+  Proof. apply released_view. Qed.
+
+  (** ** The fences *)
+
+  (** [fence(.Acquire)] makes what is pending for the thread of the [Mask]
+      its own. *)
+  Lemma fence_acquire_thread P th b Φ :
+    Mask th b -∗ Pending P th -∗ (Mask th b -∗ P -∗ Φ #☠) -∗
+    instr th ⊤ FenceAcq Φ.
+  Proof.
+    iIntros "Hm HP HΦ". iApply (instr_mask with "Hm"); [done|].
+    iApply (wp_acq_fence with "HP"); [done|].
+    iIntros "!> HP Hm". iApply ("HΦ" with "Hm HP").
+  Qed.
+
+  (** [fence(.Release)] releases what the thread of the [Mask] holds. *)
+  Lemma fence_release_thread P th b Φ :
+    Mask th b -∗ P -∗ (Mask th b -∗ Released P th -∗ Φ #☠) -∗
+    instr th ⊤ FenceRel Φ.
+  Proof.
+    iIntros "Hm HP HΦ". iApply (instr_mask with "Hm"); [done|].
+    iApply (wp_rel_fence with "HP"); [done|].
+    iIntros "!> HP Hm". iApply ("HΦ" with "Hm HP").
+  Qed.
+
+  (** [fence(.Sequential)] does both. *)
+  Lemma fence_sequential_thread P Q th b Φ :
+    Mask th b -∗ Pending P th -∗ Q -∗
+    (Mask th b -∗ P -∗ Released Q th -∗ Φ #☠) -∗
+    instr th ⊤ FenceSC Φ.
+  Proof.
+    iIntros "Hm HP HQ HΦ". iApply (instr_mask with "Hm"); [done|].
+    iApply (wp_sc_fence_rel_intro with "HQ"); [done|].
+    iApply (wp_sc_acq_fence with "HP"); [done|].
+    iIntros "!> HP HQ Hm". iApply ("HΦ" with "Hm HP HQ").
+  Qed.
+End views.
+
+Global Typeclasses Opaque Pending Released Acquires Releases.
+
+Section instructions.
+  Context `{!memG Σ, !atomicG Σ, !cellG Σ, !levGS Σ code}.
+  Local Abbreviation vProp := (vProp Σ).
+  Implicit Types (th : thread) (b : nat) (l : loc) (γ : cell_name).
+  Implicit Types (rule : Z → phase) (z e d k : Z) (t : time) (V : view).
+  Implicit Types (q : Qp) (E : coPset) (Φ : val → vProp).
+
+  (** What a read at the order [o] of a write whose view is [V'] leaves
+      the thread, whose view is then [V'']. *)
+  Definition Acquired (o : memOrder) V' V'' th : vProp :=
+    (if decide (AcqRel ⊑ o) then ⌜V' ⊑ V''⌝ else Acquires V' th)%I.
+
+  (** What a write at the order [o] owes: what its thread released. *)
+  Definition Did (o : memOrder) Vrel th : vProp :=
+    (if decide (AcqRel ⊑ o) then True else Releases Vrel th)%I.
+
+  (** [load]. *)
+  Lemma load_thread th b l γ rule z t V q o V0 E Φ :
+    Relaxed ⊑ o → ↑histN ⊆ E →
+    Mask th b -∗ acell l γ rule z t V -∗ aseen l γ q -∗ ⊒V0 -∗
+    (∀ (z' : Z) t' V' V'',
+      Mask th b -∗ acell l γ rule z t V -∗ ⊒V'' -∗ @{V''} aseen l γ q -∗
+      ⌜V0 ⊑ V''⌝ -∗ wrote l γ t' z' V' -∗ Acquired o V' V'' th -∗ Φ #z') -∗
+    instr th E (Read o #l) Φ.
+  Proof.
+    iIntros (??) "Hm Hcell Hsh HV0 HΦ". iApply (instr_mask with "Hm"); [done|].
+    iApply (cell_load with "[$Hcell $Hsh $HV0]"); [done..|].
+    iIntros "!>" (z' t' V' V'') "(Hcell & HV'' & Hsh & HV0 & Hw & Hacq) Hm".
+    iApply ("HΦ" with "Hm Hcell HV'' Hsh HV0 Hw Hacq").
+  Qed.
+
+  (** [store], by the holder of the [Turn]. *)
+  Lemma store_thread th b l γ rule z t V q o (z' : Z) V0 Vrel E Φ :
+    Relaxed ⊑ o → ↑histN ⊆ E →
+    Mask th b -∗ acell l γ rule z t V -∗ aseen l γ q -∗ turn l γ t -∗ ⊒V0 -∗
+    Did o Vrel th -∗
+    (∀ t' V' V'',
+      Mask th b -∗ acell l γ rule z' t' V' -∗ ⊒V'' -∗ @{V''} aseen l γ q -∗
+      @{V''} (if decide (rule z' = Held) then turn l γ t' else True) -∗
+      wrote l γ t' z' V' -∗ ⌜V0 ⊑ V''⌝ -∗ ⌜V' ⊑ V''⌝ -∗
+      ⌜if decide (AcqRel ⊑ o) then V'' = V' else Vrel ⊑ V'⌝ -∗ Φ #☠) -∗
+    instr th E (Write o #l #z') Φ.
+  Proof.
+    iIntros (??) "Hm Hcell Hsh Ht HV0 Hrel HΦ".
+    iApply (instr_mask with "Hm"); [done|].
+    iApply (cell_store _ _ _ _ _ _ _ _ _ _ V0 Vrel
+              with "[$Hcell $Hsh $Ht $HV0 $Hrel]"); [done..|].
+    iIntros "!>" (t' V' V'')
+      "(Hcell & HV'' & Hsh & Hturn & Hw & HV0 & HV' & Ho) Hm".
+    iApply ("HΦ" with "Hm Hcell HV'' Hsh Hturn Hw HV0 HV' Ho").
+  Qed.
+
+  (** [compare_exchange], from a value that is [Open]. It gives the value
+      it found, and it wrote where that is the value expected. *)
+  Lemma compare_exchange_thread th b l γ rule z t V q orf or ow e d V0 Vrel
+      E Φ :
+    Relaxed ⊑ orf → Relaxed ⊑ or → Relaxed ⊑ ow → ↑histN ⊆ E →
+    rule e = Open →
+    Mask th b -∗ acell l γ rule z t V -∗ aseen l γ q -∗ ⊒V0 -∗
+    Did ow Vrel th -∗
+    (∀ (z' : Z) V'',
+      Mask th b -∗ ⊒V'' -∗ @{V''} aseen l γ q -∗ ⌜V0 ⊑ V''⌝ -∗
+      (if decide (z' = e) then
+         ∃ Vw, ⌜e = z⌝ ∗ acell l γ rule d (t + 1)%positive Vw ∗ ⌜V ⊑ Vw⌝ ∗
+           wrote l γ (t + 1)%positive d Vw ∗
+           @{V''} (if decide (rule d = Held)
+                   then turn l γ (t + 1)%positive else True) ∗
+           ⌜if decide (AcqRel ⊑ ow) then V'' ⊑ Vw else Vrel ⊑ Vw⌝ ∗
+           Acquired or Vw V'' th
+       else
+         ∃ t' V', acell l γ rule z t V ∗ wrote l γ t' z' V' ∗
+           Acquired orf V' V'' th) -∗ Φ #z') -∗
+    instr th E (CAS #l #e #d orf or ow) Φ.
+  Proof.
+    iIntros (???? He) "Hm Hcell Hsh HV0 Hrel HΦ".
+    iApply (instr_mask with "Hm"); [done|].
+    iApply (cell_cas _ _ _ _ _ _ _ orf or ow e d _ V0 Vrel
+              with "[$Hcell $Hsh $HV0 $Hrel]"); [done..|].
+    iIntros "!>" (z' V'') "(HV'' & Hsh & HV0 & Hcase) Hm".
+    iApply ("HΦ" with "Hm HV'' Hsh HV0 Hcase").
+  Qed.
+
+  (** [fetch_add] and [fetch_sub]: the update in place, on a cell whose
+      rule has no [Held] value and whose value is [Open]. It gives the
+      value of the cell. *)
+  Lemma rmw_thread th b l γ rule z t V q op or ow k V0 Vrel E Φ :
+    Relaxed ⊑ or → Relaxed ⊑ ow → ↑histN ⊆ E →
+    (∀ x, is_Some (rmw_eval op x k)) →
+    (∀ x, rule x ≠ Held) → rule z = Open →
+    Mask th b -∗ acell l γ rule z t V -∗ aseen l γ q -∗ ⊒V0 -∗
+    Did ow Vrel th -∗
+    (∀ (zn : Z) Vw V'',
+      Mask th b -∗ ⌜rmw_eval op z k = Some zn⌝ -∗ ⊒V'' -∗
+      @{V''} aseen l γ q -∗ ⌜V0 ⊑ V''⌝ -∗
+      acell l γ rule zn (t + 1)%positive Vw -∗ ⌜V ⊑ Vw⌝ -∗
+      wrote l γ (t + 1)%positive zn Vw -∗
+      ⌜if decide (AcqRel ⊑ ow) then V'' ⊑ Vw else Vrel ⊑ Vw⌝ -∗
+      Acquired or Vw V'' th -∗ Φ #z) -∗
+    instr th E (Rmw op #l #k or ow) Φ.
+  Proof.
+    iIntros (??? Hop Hrule Hz) "Hm Hcell Hsh HV0 Hrel HΦ".
+    iApply (instr_mask with "Hm"); [done|].
+    iApply (cell_rmw _ _ _ _ _ _ _ op or ow k _ V0 Vrel
+              with "[$Hcell $Hsh $HV0 $Hrel]"); [done..|].
+    iIntros "!>" (zn Vw V'')
+      "(Hzn & HV'' & Hsh & HV0 & Hcell & HV & Hw & Ho & Hacq) Hm".
+    iApply ("HΦ" with "Hm Hzn HV'' Hsh HV0 Hcell HV Hw Ho Hacq").
+  Qed.
+
+  (** ** An instruction where an invariant is open *)
+
+  (** A load of a cell that an invariant of the kind [.Atomic] holds: the
+      [open], the instruction and the [close], in one step of the thread
+      of the [Mask]. The step lends the mask of the family [Shared], and
+      the [Mask] of the thread is lowered to the level and put back. *)
+  Lemma load_open_thread th b n c l γ rule q dq o Φ :
+    fam n = Shared → level n < b → Relaxed ⊑ o →
+    (interp mask c ⊣⊢ ∃ z t V, acell l γ rule z t V) →
+    Mask th b -∗ invariant n c -∗ stake n dq -∗ aseen l γ q -∗
+    (∀ (z' : Z) t' V',
+      Mask th b -∗ stake n dq -∗ aseen l γ q -∗ wrote l γ t' z' V' -∗
+      Φ #z') -∗
+    thread_wp th ⊤ (Read o #l) Φ.
+  Proof.
+    iIntros (Hn Hb Ho Hc) "Hm #Hi Hs Hsh HΦ".
+    assert (Objective (interp mask c)) as Hobj by (rewrite Hc; apply _).
+    pose proof (read_atomic o l Ho).
+    iApply (thread_wp_atomic _ _ _ _ b); [done|]. iIntros "Hl".
+    rewrite /Mask. iDestruct "Hm" as "[Hrun Hm]".
+    iDestruct (open_atomic with "Hi Hs [$Hm $Hl]")
+      as "(Hc & Ho & Hs & [Hm Hl])"; [done|done|lia|].
+    iDestruct (Hc with "Hc") as (z t V) "Hcell". iModIntro.
+    iApply (load_thread th (level n) _ _ _ _ _ _ _ _ ∅
+              with "[Hrun Hm] Hcell Hsh []"); [done|done| | |].
+    { rewrite /Mask. iFrame. }
+    { iApply in_none. }
+    iIntros (z' t' V' V'') "Hm Hcell #HV'' Hsh _ #Hw _".
+    rewrite /Mask. iDestruct "Hm" as "[Hrun Hm]".
+    iDestruct (view_at_elim with "HV'' Hsh") as "Hsh".
+    iDestruct (close_atomic with "[Hcell] Ho [$Hm $Hl]") as "[Hm Hl]"; [done| |].
+    { iApply Hc. iExists _, _, _. iFrame. }
+    iModIntro. iFrame "Hl". iApply ("HΦ" with "[$Hrun $Hm] Hs Hsh Hw").
+  Qed.
+End instructions.

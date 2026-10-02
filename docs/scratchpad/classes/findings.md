@@ -64,6 +64,19 @@ Found by the sixth pass, and not fixed:
   field is refused (LUS3006). LUS3006 is a content that reaches a `Mask` at
   or above the level, not "an invariant of its own level". **Section 8**
   has no LUS4027, and needs none: `Runs` says it with a type.
+- **3.5, `Valid` forges a proof.** Bytes are `Valid` at a type of one
+  constructor when the bytes of each field in the program are, so
+  `from_bytes` at `(n: u64, ok: Lt(nat(n), 10))` gives a value with a false
+  `ok`. Decided: bytes are `Valid` at a `type` or a tuple type only when it
+  has no erased and no tracked field; a value with a proof is built by its
+  constructor from the plain tuple of its fields. **2.10**: a `Byte` value
+  is a number or a piece of an address; a byte nothing defined is the
+  content `.Uninit` of its cell and no value, so padding is `.Uninit`.
+- **Section 5**: what C type an integer is (`uN` is `uintN_t`, `iN` is
+  `intN_t`, `Byte` is `unsigned char`; `Unaligned(T)` by value crosses as
+  `T`, and a record with such a field as the packed C struct); `Unaligned`
+  is missing from the list of declared types with a layout; a shift owes
+  the count in range on both signs.
 - **4.9, a prophecy is resolved beside the instruction.** `prophecy.resolve`
   stands between `open` and `close` with the one atomic instruction and is
   not counted by LUS4024. **4.10**: `fetch_add` and `fetch_sub` owe that
@@ -144,6 +157,9 @@ Found by the sixth pass, and not fixed:
   only, and `eval::gives_a_new_value` reads no type. Bound in the
   elaborator alone, the core says LUS2028. Rule 6 of 1.3 is by the type of
   the callee, whatever its head.
+- **The core has one literal, `Term::U64`.** A literal of another integer
+  type needs a core term that carries its type; the backend has `Op::Const`
+  with a width ready.
 - **`check/nosize.rs`, `in_table`** knows the size of `u64`, `Ptr` and
   `Ref` only: `Thread(R)`, the integers of other widths, `Byte` and
   `Unaligned(T)` have none, so a binder of one is lowered as holding
@@ -281,27 +297,27 @@ Found by the sixth pass, and not fixed:
   `lower/body/memory.rs`. The address of a field or an element inside a
   constant is not built. LUS9004 is still raised at its two old sites.
 - **No source test of the backend runs**: the elaborator does not yet give
-  a whole program of the new library. The rows of `bytes.lus` are planned
-  by hand in their tests, and the tests of threads set `builtins.ptr` to
-  `Thread`, since the core gives those types no size.
-- **`prophecy.resolve`** is a row that emits nothing. **The rows of
-  `machine.lus`** are under new names, with three conversions.
-- **`Unaligned(T)`** has no layout at alignment 1. **`u8` and `Byte`** do
-  not cross to C, have no constant in static data and no operator; `narrow`
-  and `widen` are in the IR and no extern lowers to them. The rows of
-  `machine.lus` are keyed on the old names. **The `.Error` path of `spawn`**
-  is taken by no test. **The interpreter** runs a thread to its end at its
-  `spawn`, so a thread that waits on its parent hits the step bound.
-- **A `.Sequential` store on arm64** is `stlr` and owes a full barrier
-  after it, `dmb ish`, while the model states the stronger order (the entry
-  of `model/`). On x86-64 it is `xchg` and owes nothing.
-- **`b8` and `ptrtoaddr`** are written and run on no LLVM: the clang here
-  is 21. `lus_cli/src/build.rs` emits before it finds clang; it has to find
-  it first and call `emit_for` with its dialect.
-- **`Row::LtU64` and `Row::AddU64`** are found through `Builtins` only;
-  the text form of the runtime IR puts a constant on one line and the
-  reader refuses lines over 65,536 bytes; the check of the new `main` does
-  not look at how a token binder is marked.
+  a whole program of the new library. The rows of `bytes.lus` and of
+  `machine.lus` are planned by hand in their tests, and the tests of
+  threads and of the widths set `builtins.ptr` or `builtins.u64_type` to
+  the type under test, since the core gives those types no size.
+- **Not started, each a small task**: what `lang.md` 5 owed before (a
+  parameter named in the result given back in place; the `pub` definitions
+  of the root module as C symbols and a re-export as an alias; `Ref(T)`
+  crosses as a pointer already); the driver finds clang before it emits
+  and calls `emit_for` with its dialect (`lus_cli/src/build.rs`;
+  `Clang::dialect()` exists); the `.Error` path of `spawn` under a thread
+  budget in the interpreter; `print_program` writes a constant on one line
+  and the reader refuses a line over 65,536 bytes; rows for `device.read`
+  and `device.write`; `prophecy.resolve` as a row that emits nothing; a
+  full barrier after a `.Sequential` store on arm64 (the entry of
+  `model/`).
+- **Left**: two families of ops at 64 bits, the old rows and the new; an
+  exact divide is a plain `udiv` or `sdiv`, undefined at zero in LLVM even
+  with no attributes; x86-64 is held by comparing declarations with clang
+  and by compiling, since it does not run here; `b8` and `ptrtoaddr` run on
+  no LLVM, the clang here is 21. **The interpreter** runs a thread to its
+  end at its `spawn`.
 
 ## `compiler/`, taken by the next agent of the kernel lane
 
@@ -376,6 +392,22 @@ The library states these, and the model proves another statement or none:
   store on arm64. `.Sequential(cells)` is read as an `.Atomic` invariant
   over a `SeqCell` per cell; Peterson is not proved; an access at
   `.Sequential` to a `Cell` with a rule is stated as `.AcquireRelease`.
+- **Bytes, as far as they were designed** (`model-bytes-draft.patch` in
+  this folder is a draft of `lang.v` that was never compiled). ORC11 stays
+  at `val`; `lit` gains `LitPiece l k`; `is_byte` holds of poison, a number
+  below 256 and a piece; a store, a compare-and-exchange and an update take
+  only bytes; pure operators give byte `k` of a number or an address, the
+  number of a byte, and join bytes into a number or the eight pieces of one
+  address into an address. `alloc_fits` asks a multiple of 16 and an end at
+  or below `2^64`, so an allocation may fail: `Alloc` gives zero and `new`
+  retries, and adequacy is restated. Padding goes in the shell; an access
+  carries alignment. An atomic access of several bytes is a chain of
+  machine steps inside one step of the language, with a weak
+  compare-and-exchange on one cell as a flag, "the eight cells have the
+  same stamps" as a ghost invariant, and a ghost map from stamp to the
+  whole value in `cell.v`. Expected not to hold, by reading: `as_bytes`
+  below part 1 for the content `.Uninit` of an array, and `as_value` to a
+  record below part 1 (its ghost levels are made at part 1 only).
 - **Bytes** are not in the machine: the cell of ORC11 becomes the byte, an
   access that is not atomic is a program over byte accesses, and an atomic
   access of 2, 4 or 8 bytes is one step over that many cells with one stamp

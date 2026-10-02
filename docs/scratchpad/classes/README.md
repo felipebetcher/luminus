@@ -287,6 +287,12 @@ Measured on the tree of this file, in the old language.
   of a field typed from their parts. It refuses 17 declarations of the
   library, 15 of them until the elaborator keeps `Array(T, n)` on a binder.
   LUS4027 is dropped: `Runs` says it with a type.
+- The backend has every width and both signs, each operation of
+  `machine.lus` and the three conversions run both ways against Rust's
+  integers; every width crosses to C by the rules of arm64 and x86-64,
+  compared with clang's declarations; `Unaligned(T)` with loads and stores
+  at alignment 1. The core still has one literal and gives those types no
+  size, so no source program reaches them.
 - The core and the elaborator have what the fifth pass of `lang.md` wrote:
   a mark before `match`, the class of a call and of a `match` that do not
   reduce, a `match` checked branch by branch, a mark read at each instance,

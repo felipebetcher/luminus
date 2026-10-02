@@ -1,0 +1,59 @@
+(** What the lemmas that name the thread stand on. Each line prints "Closed
+    under the global context": no axiom, and nothing admitted. *)
+
+From luminus.std Require Import invariant atomic.
+From luminus.invariants Require Import world.
+
+(** The thread that runs. *)
+Print Assumptions thread_auth_halves.
+Print Assumptions thread_auth_join.
+Print Assumptions instr_run.
+Print Assumptions instr_wand.
+Print Assumptions thread_wp_instr.
+Print Assumptions thread_wp_atomic.
+Print Assumptions thread_wp_tracked.
+Print Assumptions thread_wp_tracked_post.
+Print Assumptions thread_wp_hist_inv.
+Print Assumptions thread_wp_run.
+Print Assumptions thread_wp_vlwp.
+Print Assumptions running_released_view.
+
+(** The structural rules of the weakest precondition of a thread. *)
+Print Assumptions thread_wp_value.
+Print Assumptions thread_wp_strong_mono.
+Print Assumptions thread_wp_wand.
+Print Assumptions fupd_thread_wp.
+Print Assumptions thread_wp_bind.
+Print Assumptions thread_wp_pure_step.
+
+(** The masks. *)
+Print Assumptions take_mask.
+Print Assumptions give_mask.
+Print Assumptions opened_not_root.
+Print Assumptions give_mask_unrecorded_false.
+Print Assumptions instr_mask.
+Print Assumptions thread_wp_mask.
+Print Assumptions released_view.
+Print Assumptions thread_wp_fork.
+Print Assumptions thread_wp_root_vlwp.
+Print Assumptions soundness_threads.
+
+(** The moves of views that name a thread, and the fences. *)
+Print Assumptions pending_at_thread.
+Print Assumptions pending_objective_thread.
+Print Assumptions pending_sep_thread.
+Print Assumptions released_none_thread.
+Print Assumptions released_at_thread.
+Print Assumptions released_objective_thread.
+Print Assumptions released_sep_thread.
+Print Assumptions released_view_thread.
+Print Assumptions fence_acquire_thread.
+Print Assumptions fence_release_thread.
+Print Assumptions fence_sequential_thread.
+
+(** The instructions on a cell. *)
+Print Assumptions load_thread.
+Print Assumptions store_thread.
+Print Assumptions compare_exchange_thread.
+Print Assumptions rmw_thread.
+Print Assumptions load_open_thread.
