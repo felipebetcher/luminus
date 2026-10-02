@@ -54,7 +54,7 @@ extern:
 | | Externs | Names | The checker | Assumed | same | less | by name | none |
 |---|---|---|---|---|---|---|---|---|
 | `memory.lus` | 73 | 20 | 3 | 50 | 47 | 2 | | 1 |
-| `atomic.lus` | 52 | 16 | | 36 | 33 | 3 | | |
+| `atomic.lus` | 52 | 16 | | 36 | 35 | 1 | | |
 | `invariant.lus` | 19 | 9 | | 10 | 5 | 5 | | |
 | `ghost.lus` | 8 | 2 | | 6 | 6 | | | |
 | `prophecy.lus` | 3 | 1 | | 2 | | 2 | | |
@@ -65,32 +65,12 @@ extern:
 | `bytes.lus` | 23 | 6 | | 17 | | | | 17 |
 | `machine.lus` | 34 | 3 | | 31 | | | 24 | 7 |
 | `prelude.lus` | 5 | 5 | | | | | | |
-| all | 232 | 67 | 3 | 162 | 93 | 14 | 24 | 31 |
+| all | 232 | 67 | 3 | 162 | 95 | 12 | 24 | 31 |
 
 ### Where a statement of the library is not proved as written
 
-Each of these is an extern whose lemma asks more, or gives less. The
-first is a statement the machine refutes.
+Each of these is an extern whose lemma asks more, or gives less.
 
-- **`fetch_add` and `fetch_sub` of `atomic.lus` ask `open: Eq(rule(value),
-  .Open)` and no more. `cell_rmw` asks also that no value of the rule is
-  `.Held`, and the extern is false without it.** The instruction reads a
-  write that its thread has not seen past, which need not be the last, and
-  puts its own right after it. Take the rule of the flag of a mutex, 0
-  `.Open` and 1 `.Held`, a ghost token `tok`, and the content
-  `Cell(v)` with `tok` where `v` is 1. Thread A holds `tok`, exchanges 0
-  for 1 and leaves `tok` in the content, then stores 0 as the holder of
-  the `Turn` and takes `tok` out. A token of ghost state is objective, so
-  A hands `tok` to thread B through a second invariant, with no write that
-  B acquires. B opens the first invariant with `tok` in hand, so the state
-  is not 1: it is 0, an `.Open` value, and B calls `fetch_add`. B has not
-  seen the store of A. The instruction reads the write of 1, writes 2
-  right after it, and gives 1. The extern says `same: Eq(old, value)`,
-  with `value` 0, and that the new write is the last: both are false. On a
-  processor this is the store of A still in its store buffer when B runs.
-  A compare and exchange is not caught by this: it names the value that it
-  expects, and a write of an `.Open` value that is not the last has a
-  write right after it.
 - **`placed` of `memory.lus` asks no `sized`, and gives an alignment and a
   bound.** The lemma asks `0 < ty_size T`. In the model an access to a
   type of no cell holds at every address (`access_empty`), so nothing of
@@ -212,7 +192,7 @@ the library is read by cases: `Reads(order)` is `AcqRel ⊑ or` and
 | `load` | instruction | `load_thread`, over `cell_load` | `std/atomic.v` | same |
 | `store` | instruction | `store_thread`, over `cell_store` | `std/atomic.v` | same |
 | `compare_exchange` | instruction | `compare_exchange_thread`, over `cell_cas` | `std/atomic.v` | same |
-| `fetch_add`, `fetch_sub` | instruction | `rmw_thread`, over `cell_rmw` | `std/atomic.v` | less |
+| `fetch_add`, `fetch_sub` | instruction | `rmw_thread`, over `cell_rmw` | `std/atomic.v` | same |
 
 ### `invariant.lus`
 
@@ -1935,7 +1915,7 @@ pub extern fetch_add: function (
     id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write,
     part: Part, thread: ThreadId, before: View, released: View,
     open: Eq(rule(value), .Open),
-    no_turn: function (any: u64) -> Not(Eq(rule(any), .Held)),
+    never_held: function (any: u64) -> Not(Eq(rule(any), .Held)),
     cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before),
     did: match Writes(order) { .No { Releases(released, thread) } .Yes { Unit } },
 ) -> (old: u64, same: Eq(old, value), next: Write, now: View,
@@ -1987,7 +1967,8 @@ What a lemma says less than its signature, or otherwise:
   it. `cell_cas` states the outcome by cases on whether that value is the
   one expected, which is how the program finds out.
 - **`fetch_add` asks that the rule has no `.Held` value**, beside the
-  `.Open` value of the cell. It reads some write that the thread has not
+  `.Open` value of the cell, as the extern does: `never_held` is
+  `∀ x, rule x ≠ Held` of `cell_rmw`. It reads some write that the thread has not
   seen past, and it puts its own right after it. Take the rule of the
   mutex: a compare-and-exchange writes 1, which is `.Held`, and the holder
   stores 0, at a stamp that need not be right after. A thread that has not
@@ -1996,7 +1977,8 @@ What a lemma says less than its signature, or otherwise:
   every write that is not the last has a write right after it, so the
   instruction read the last write. A compare-and-exchange is not caught
   by this: it names the value it expects, and that value is `.Open`.
-- **`fetch_add` leaves no `Turn`.** No value of its rule is `.Held`.
+- **`fetch_add` leaves no `Turn`.** No value of its rule is `.Held`, so
+  `TurnOf` of the extern is `Unit` at every value.
 - **The integers have no width.** `add(value, by)` is the sum of two
   integers in the lemma.
 - **`store` asks no `ViewLe(view(w), view(next))`.** A store does not read,

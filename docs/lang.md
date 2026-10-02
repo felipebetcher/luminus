@@ -6713,7 +6713,7 @@ writes next:
 
 | Phase | Who writes next |
 |---|---|
-| `.Open` | any thread, by a compare and exchange that expects this value, by an add or by a subtract |
+| `.Open` | any thread, by a compare and exchange that expects this value, and by an add or by a subtract where no value of the rule is `.Held` |
 | `.Held` | the holder of the `Turn`, by a store. A write that leaves a `.Held` value gives the `Turn` to its thread: `TurnOf` |
 | `.Final` | nobody |
 
@@ -6723,6 +6723,12 @@ Under its rule a cell has one state, the value of its last write:
   cell was the one expected, and the new write is the last.
 - A store asks the `Turn`, and its write is the last. A store by a thread
   that holds no `Turn` is refused: there is no such token (LUS4018).
+- An add or a subtract names no value that it expects. It is of a rule with
+  no `.Held` value: there it read the last write, the value that it gives is
+  the state, and the new write is the last. Under a rule with a `.Held`
+  value it is refused: a store need not sit right after the write before
+  it, so an add reads a write that is not the last, and writes right after
+  it.
 - A load reads some write that its thread has not seen past, and it need not
   be the last. It gives `Wrote(id, r, got)`, and not the state. Where `got`
   is `.Final`, `r` is the last write: `wrote_last`.
@@ -6833,6 +6839,7 @@ pub extern fetch_add: function (
     id: Name, rule: function (value: u64) -> Phase, value: 0 u64, w: Write,
     part: Part, thread: ThreadId, bound: Nat, before: View, released: View,
     open: Eq(rule(value), .Open),
+    never_held: function (any: u64) -> Not(Eq(rule(any), .Held)),
     fits: Lt(add(nat(value), nat(by)), pow2(64)),
     cell: Cell(at, id, rule, value, w), seen: Seen(at, id, part), saw: In(before),
     did: Did(order, released, thread),
@@ -6864,12 +6871,19 @@ pub extern fetch_add: function (
   4.8), so a tracked function takes the two cases before, and names
   `Exchanged` in its signature. `found` and `expected` are implicit in
   `Exchanged`: the type of `ok` fixes them (section 2.3).
-- `fetch_add` is on a cell whose state is `.Open`. It gives the value that
-  was there, which is the state, and what a compare and exchange that
-  succeeds gives. It owes `fits`, that the sum fits, as `+` does (section
-  2.12). `fetch_sub` is the same with a subtract: its `fits` is
-  `Le(nat(by), nat(value))`, and it gives `taken: Eq(nat(new),
-  sub(nat(value), nat(by)))`.
+- `fetch_add` is on a cell whose state is `.Open`, `open`, and whose rule
+  has no `.Held` value, `never_held`. It gives the value that was there,
+  which is the state, and what a compare and exchange that succeeds gives.
+  It owes `fits`, that the sum fits, as `+` does (section 2.12). `fetch_sub`
+  is the same with a subtract: its `fits` is `Le(nat(by), nat(value))`, and
+  it gives `taken: Eq(nat(new), sub(nat(value), nat(by)))`.
+- `never_held` is a fact of the rule, and it is erased. The checker does not
+  refute an equation between phases (section 3.2), so a call gives it by
+  name: a lemma of the module of the rule, proved by a `match` on what the
+  rule decides, with no case where the phase is not `.Held`. `never_held` of
+  `arc.lus` is one. A rule with a `.Held` value has no such lemma, so an add
+  on the flag of a mutex is refused: LUS3002 at a call that leaves
+  `never_held` out.
 - The view of the write of a compare and exchange, of an add and of a
   subtract is above the view of the write that it read, at every order:
   `above`. A store does not read, and gives no such fact.
@@ -6961,6 +6975,9 @@ has seen the last write, and `unshare` gives the access.
 | the same, and nobody writes after the write of one value: the count of `arc.lus`, which ends at 0 | that value is `.Final`, every other value is `.Open` |
 | one writer at a time, which stores: the flag that a thread sets when it ends | every value is `.Held`, or `.Final` at the end |
 | a compare and exchange takes the turn, and a store gives it back: the flag of `mutex.lus` | the free value is `.Open`, the others are `.Held` |
+
+An add and a subtract are of the first two rules only: the last two have a
+`.Held` value.
 
 The count of `arc.lus` is `.Final` at 0 and `.Open` elsewhere. The subtract
 of `drop` gives `Wrote(id, next, new)`, and where `new` is 0 `wrote_last`

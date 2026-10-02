@@ -2805,6 +2805,25 @@
                   (name value))))
             (arg
               (ctor Open)))))
+      (binder never_held
+        (type
+          (function
+            (binder any
+              (type
+                (name u64)))
+            (result
+              (call
+                (name Not)
+                (arg
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name rule)
+                        (arg
+                          (name any))))
+                    (arg
+                      (ctor Held)))))))))
       (binder fits
         (type
           (call
@@ -3097,6 +3116,25 @@
                   (name value))))
             (arg
               (ctor Open)))))
+      (binder never_held
+        (type
+          (function
+            (binder any
+              (type
+                (name u64)))
+            (result
+              (call
+                (name Not)
+                (arg
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name rule)
+                        (arg
+                          (name any))))
+                    (arg
+                      (ctor Held)))))))))
       (binder fits
         (type
           (call

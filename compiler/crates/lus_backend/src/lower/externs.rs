@@ -580,8 +580,7 @@ impl Row {
             Row::CopyBytes => 10,
             Row::AtomicLoad => 14,
             Row::AtomicStore => 18,
-            Row::AtomicFetchAdd | Row::AtomicFetchSub => 19,
-            Row::AtomicCompareExchange => 20,
+            Row::AtomicFetchAdd | Row::AtomicFetchSub | Row::AtomicCompareExchange => 20,
         };
         Some(count)
     }

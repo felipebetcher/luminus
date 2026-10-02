@@ -261,7 +261,8 @@ pub extern fence: function (
 // ---- An atomic cell --------------------------------------------------------
 // The rule of a cell gives each value a phase, which says who writes next:
 //   .Open    any thread, by a compare and exchange that expects this value,
-//            by an add or by a subtract
+//            and by an add or by a subtract where no value of the rule is
+//            .Held
 //   .Held    the holder of the Turn, by a store. A write that leaves a .Held
 //            value gives the Turn to its thread
 //   .Final   nobody
@@ -617,9 +618,18 @@ pub extern compare_exchange: function (
     mask,
 );
 
-// An add in place, on a cell whose state is .Open. It gives the value that was
-// there, which is the state, and what a compare and exchange that succeeds
-// gives. `fits` says that the sum fits, as `+` owes.
+// An add in place, on a cell whose state is .Open and whose rule has no .Held
+// value: `never_held`. It gives the value that was there, which is the state,
+// and what a compare and exchange that succeeds gives. `fits` says that the sum
+// fits, as `+` owes.
+//
+// An add names no value that it expects. It reads some write that its thread
+// has not seen past, and puts its own right after it. Where a value is .Held
+// its holder stores, and a store need not sit right after the write before it:
+// an add would read that write, which is not the last. With no .Held value
+// every write that is not the last has a write right after it, so the add read
+// the last. `never_held` is erased: a caller proves it once for its rule, by a
+// `match` on what the rule decides.
 pub extern fetch_add: function (
     at: Ref(u64),
     by: u64,
@@ -634,6 +644,7 @@ pub extern fetch_add: function (
     before: View,
     released: View,
     open: Eq(rule(value), .Open),
+    never_held: function (any: u64) -> Not(Eq(rule(any), .Held)),
     fits: Lt(add(nat(value), nat(by)), pow2(64)),
     cell: Cell(at, id, rule, value, w),
     seen: Seen(at, id, part),
@@ -659,8 +670,8 @@ pub extern fetch_add: function (
     mask,
 );
 
-// A subtract in place: fetch_add with a difference. `fits` says that the state
-// is at least `by`, as `-` owes.
+// A subtract in place: fetch_add with a difference, on a rule with no .Held
+// value as well. `fits` says that the state is at least `by`, as `-` owes.
 pub extern fetch_sub: function (
     at: Ref(u64),
     by: u64,
@@ -675,6 +686,7 @@ pub extern fetch_sub: function (
     before: View,
     released: View,
     open: Eq(rule(value), .Open),
+    never_held: function (any: u64) -> Not(Eq(rule(any), .Held)),
     fits: Le(nat(by), nat(value)),
     cell: Cell(at, id, rule, value, w),
     seen: Seen(at, id, part),

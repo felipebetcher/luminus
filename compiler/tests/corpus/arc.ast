@@ -2599,6 +2599,101 @@
                 (tail
                   (call
                     (name absurd)))))))))))
+(def not_held
+  (function
+    (binder value
+      (type
+        (name u64)))
+    (binder zero
+      (type
+        (call
+          (name Dec)
+          (arg
+            (call
+              (name Eq)
+              (arg
+                (name value))
+              (arg
+                (number 0)))))))
+    (binder held
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name phase_of)
+              (arg
+                (name zero))))
+          (arg
+            (ctor Held)))))
+    (result
+      (name Empty))
+    (body
+      (block
+        (tail
+          (match
+            (name zero)
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (match
+                    (name held)))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (match
+                    (name held)))))))))))
+(def never_held
+  (function
+    (binder value
+      (type
+        (name u64)))
+    (result
+      (call
+        (name Not)
+        (arg
+          (call
+            (name Eq)
+            (arg
+              (call
+                (name count_rule)
+                (arg
+                  (name value))))
+            (arg
+              (ctor Held))))))
+    (body
+      (block
+        (tail
+          (function
+            (binder held
+              (type
+                (call
+                  (name Eq)
+                  (arg
+                    (call
+                      (name count_rule)
+                      (arg
+                        (name value))))
+                  (arg
+                    (ctor Held)))))
+            (result
+              (name Empty))
+            (body
+              (block
+                (tail
+                  (call
+                    (name not_held)
+                    (arg
+                      (call
+                        (name eq)
+                        (arg a
+                          (name value))
+                        (arg b
+                          (number 0))))
+                    (arg
+                      (name held))))))))))))
 (def no_turn
   (mark tracked
     (function
@@ -6023,6 +6118,8 @@
                       (number 0))))
                 (arg
                   (hole))))
+            (arg never_held
+              (name never_held))
             (arg saw
               (name seen_shown))
             (arg did

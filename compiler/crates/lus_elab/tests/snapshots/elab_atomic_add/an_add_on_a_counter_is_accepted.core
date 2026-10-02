@@ -1,0 +1,18 @@
+counter : function (value: u64) -> Phase
+roles counter(value positional)
+counter = function (value: u64) { Open; }
+flag_of : function (value: u64, zero: Dec(Eq(u64, value, 0))) -> Phase
+roles flag_of(value implicit, zero positional)
+flag_of = function (value: u64, zero: Dec(Eq(u64, value, 0))) { match zero as _ return Phase { Yes(zero.proof: zero.proof) with (_: 0 Eq(Dec(Eq(u64, value, 0)), zero, Yes(Eq(u64, value, 0), zero.proof))) => Open, No(zero.refutation: zero.refutation) with (_: 0 Eq(Dec(Eq(u64, value, 0)), zero, No(Eq(u64, value, 0), zero.refutation))) => Held, }; }
+flag : function (value: u64) -> Phase
+roles flag(value positional)
+flag = function (value: u64) { flag_of(value, eq_u64(value, 0)); }
+flag_open : function (value: u64, zero: Dec(Eq(u64, value, 0)), free: Eq(u64, value, 0)) -> Eq(Phase, flag_of(value, zero), Open)
+roles flag_open(value implicit, zero positional, free positional)
+flag_open = function (value: u64, zero: Dec(Eq(u64, value, 0)), free: Eq(u64, value, 0)) { match zero as _ return Eq(Phase, flag_of(value, zero), Open) { Yes(zero.proof: zero.proof) with (_: 0 Eq(Dec(Eq(u64, value, 0)), zero, Yes(Eq(u64, value, 0), zero.proof))) => Refl(Phase, flag_of(value, zero)), No(taken: taken) with (_: 0 Eq(Dec(Eq(u64, value, 0)), zero, No(Eq(u64, value, 0), taken))) => { taken(free): Empty = taken(free); match taken(free) as _'1 return Eq(Phase, flag_of(value, zero), Open) { }; }, }; }
+never_held : function (value: u64) -> Not(Eq(Phase, counter(value), Held))
+roles never_held(value positional)
+never_held = function (value: u64) { function (held: Eq(Phase, counter(value), Held)) { match held as _ return Empty { }; }; }
+bump : function (at: Ref(u64), id: Name, value: 0 u64, room: Lt(add(nat(value), 1), pow2(64)), cell: Cell(at, id, counter, value)) -> (old: u64, new: 0 u64, cell'1: Cell(at, id, counter, new))
+roles bump(at named, id implicit, value implicit, room implicit, cell found)
+bump = function (at: Ref(u64), id: Name, value: 0 u64, room: Lt(add(nat(value), 1), pow2(64)), cell: Cell(at, id, counter, value)) { { atomic.fetch_add( at, by = 1, open = .Refl, never_held = never_held, fits = room, ): (old: u64, same: Eq(u64, old, value), new: 0 u64, added: Eq(Nat, nat(new), add(nat(value), 1)), cell'1: Cell(at, id, function (value'1: u64) { counter(value'1); }, new)) = fetch_add(at, 1, id, function (value'1: u64) { counter(value'1); }, value, Refl(Phase, (function (value'1: u64) { counter(value'1); })(value)), never_held, room, cell); match atomic.fetch_add( at, by = 1, open = .Refl, never_held = never_held, fits = room, ) as _ return (old: u64, new: 0 u64, cell'1: Cell(at, id, counter, new)) { (old, atomic.fetch_add( at, by = 1, open = .Refl, never_held = never_held, fits = room, ).same, after, atomic.fetch_add( at, by = 1, open = .Refl, never_held = never_held, fits = room, ).added, atomic.fetch_add( at, by = 1, open = .Refl, never_held = never_held, fits = room, ).cell) with (_: 0 Eq((old'1: u64, same: Eq(u64, old'1, value), new: 0 u64, added: Eq(Nat, nat(new), add(nat(value), 1)), cell'1: Cell(at, id, function (value'1: u64) { counter(value'1); }, new)), atomic.fetch_add( at, by = 1, open = .Refl, never_held = never_held, fits = room, ), (old, atomic.fetch_add( at, by = 1, open = .Refl, never_held = never_held, fits = room, ).same, after, atomic.fetch_add( at, by = 1, open = .Refl, never_held = never_held, fits = room, ).added, atomic.fetch_add( at, by = 1, open = .Refl, never_held = never_held, fits = room, ).cell))) => (old, after, atomic.fetch_add( at, by = 1, open = .Refl, never_held = never_held, fits = room, ).cell), }; }; }
