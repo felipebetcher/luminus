@@ -27,8 +27,8 @@ use crate::call::{Binders, Entry, apply_binders};
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
 use crate::memory::{
-    Rest, Rest4, applied, arguments_of, binding, form_type_owing, held_value, is_uninit, is_whole,
-    same_by_proof, with_tuple,
+    Along, Rest, Rest4, applied, arguments_of, binding, form_type_owing, held_value, is_uninit,
+    is_whole, same_by_proof, with_tuple,
 };
 use crate::tokens::Unused;
 
@@ -764,12 +764,10 @@ fn piece(ctx: &mut Ctx, made: &Move, piece: &CutPiece, place: &str, empty: bool)
     Ok(
         match same_by_proof(ctx, content, &held, &content_ty, origin)? {
             Rest4::Yes => Part::Found(path, path),
-            Rest4::Cast(proof) => {
-                match crate::equal_types::cast_along(ctx, origin, path, &ty, (2, content), proof)? {
-                    Some((cast, _)) => Part::Found(cast, path),
-                    None => return Err(made.error()),
-                }
-            }
+            Rest4::Cast(proof) => match cast_token(ctx, origin, path, &ty, (2, content), proof)? {
+                Some((cast, _)) => Part::Found(cast, path),
+                None => return Err(made.error()),
+            },
             Rest4::Waits | Rest4::Differs => {
                 let names = ctx.names();
                 Part::Differs(field, ctx.show(&held, &names), ctx.show(content, &names))
@@ -2190,6 +2188,12 @@ struct Block {
 }
 
 fn block_of(ctx: &mut Ctx, made: &Move, ty: &Value) -> Elab<Block> {
+    block_in(ctx, ty)?.ok_or_else(|| made.error())
+}
+
+/// The same, or `None` for a type that is no access to an array with a
+/// full content.
+fn block_in(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Block>> {
     let access = ctx
         .cx()
         .signature()
@@ -2197,24 +2201,24 @@ fn block_of(ctx: &mut Ctx, made: &Move, ty: &Value) -> Elab<Block> {
         .access
         .ok_or(ElabError::Core(CoreError::BadId))?;
     let Some(args) = arguments_of(ctx, ty, access, 4)? else {
-        return Err(made.error());
+        return Ok(None);
     };
     let [cell, at, content, part] = args.as_slice() else {
-        return Err(made.error());
+        return Ok(None);
     };
     let Some((elem, count)) = array_of(ctx, cell)? else {
-        return Err(made.error());
+        return Ok(None);
     };
     let Some(cells) = held_value(ctx, content)? else {
-        return Err(made.error());
+        return Ok(None);
     };
-    Ok(Block {
+    Ok(Some(Block {
         elem,
         count,
         at: at.clone(),
         cells,
         part: part.clone(),
-    })
+    }))
 }
 
 /// What takes the accesses a cut gave, by their locals, and makes the rest.
@@ -2438,11 +2442,13 @@ fn with_cells(ctx: &mut Ctx, block: &Block, cells: &Value) -> Elab<Value> {
 }
 
 /// The access to an array as the access to it with its content spelled
-/// `to`, along a lemma of the prelude that says the two lists are equal.
-/// The content of an array is an erased array (`lang.md` 2.10), a list
-/// whose length is decided, so the family of the cast is over the array
-/// and the equation is the one between the two arrays, by `array_eq` of
-/// the prelude. `None` where the prelude has no `cast`.
+/// `to`, along a proof that the two lists are equal. The content of an
+/// array is an erased array (`lang.md` 2.10), a list whose length is
+/// decided, so the family of the cast is over the array and the equation
+/// is the one between the two arrays, by `array_eq` of the prelude. It is
+/// the one place that writes the cast of an access along an equation
+/// between two contents of an array. `None` where the prelude has no
+/// `cast`.
 fn cast_cells(
     ctx: &mut Ctx,
     origin: Origin,
@@ -2476,6 +2482,38 @@ fn cast_cells(
         &family,
         proof,
     )
+}
+
+/// A token of type `found`, an `Access`, as the token whose argument at
+/// `place` is `to`, along a proof that the two are equal (`lang.md` 3.4 and
+/// 4.6). It gives the term and its type. A proof between the lists of two
+/// contents of an array goes through `cast_cells`; any other is one step
+/// of 3.4 at the argument. `None` where the checker makes no cast.
+pub(crate) fn cast_token(
+    ctx: &mut Ctx,
+    origin: Origin,
+    term: TermId,
+    found: &Value,
+    (place, to): (usize, &Value),
+    along: Along,
+) -> Elab<Option<(TermId, Value)>> {
+    let lemma = match along {
+        Along::Argument(proof) => {
+            return crate::equal_types::cast_along(ctx, origin, term, found, (place, to), proof);
+        }
+        Along::Cells(lemma) => lemma,
+    };
+    let Some(block) = block_in(ctx, found)? else {
+        return Ok(None);
+    };
+    let Some(cells) = held_value(ctx, to)? else {
+        return Ok(None);
+    };
+    let Some(cast) = cast_cells(ctx, origin, term, &block, &cells, lemma)? else {
+        return Ok(None);
+    };
+    let ty = with_cells(ctx, &block, &cells)?;
+    Ok(Some((cast, ty)))
 }
 
 /// The type of the contents of the cells of an array of `elem`, and of

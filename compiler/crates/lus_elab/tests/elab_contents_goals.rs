@@ -123,8 +123,9 @@ fn a_store_at_an_index_not_known_past_the_items_is_refused() {
 /// is `0`, and the two repeats are equal by congruence at their counts,
 /// which 3.1 decides equal (`lang.md` 3.2).
 ///
-/// The kernel refuses the term the checker made: the access cast along the
-/// equation of the two contents.
+/// The access is cast along the equation between the two arrays, which
+/// `array_eq` of the prelude gives from the one between the lists
+/// (`lang.md` 2.10).
 #[test]
 fn the_block_of_an_empty_record_is_as_many_empty_cells_as_it_has() {
     let text = format!(
@@ -134,11 +135,37 @@ fn the_block_of_an_empty_record_is_as_many_empty_cells_as_it_has() {
          \x20   memory.free_array(at = buf);\n\
          }};\n"
     );
-    passes(
+    let out = passes(
         "the_block_of_an_empty_record_is_as_many_empty_cells_as_it_has",
         &text,
-        &["Mismatch at ``"],
+        &[],
     );
+    assert!(out.dump.contains("array_eq("), "{}", out.dump);
+    assert!(!out.dump.contains("function (x: List("), "{}", out.dump);
+}
+
+/// The same access written as the argument (`lang.md` 3.4): its content is
+/// not the one the parameter asks by conversion, and the cast the checker
+/// puts around it is the same one, over the array.
+#[test]
+fn an_access_written_as_an_argument_is_cast_over_the_array() {
+    let out = passes(
+        "an_access_written_as_an_argument_is_cast_over_the_array",
+        "pub end = function (T: 1 Type, state: Heap, cap: u64, len: u64, none: Eq(nat(len), 0),\n\
+         \x20                   buf: Ref(Array(T, nat(cap))),\n\
+         \x20                   access: Access(buf, [.Uninit; sub(nat(cap), nat(len))]), alloc: Alloc(buf))\n\
+         \x20   -> (state) {\n\
+         \x20   memory.free_array(at = buf, access = access);\n\
+         };\n",
+        &[],
+    );
+    assert!(out.dump.contains("array_eq("), "{}", out.dump);
+    assert!(
+        out.dump.contains("function (_: Array(T, nat(cap)))"),
+        "{}",
+        out.dump
+    );
+    assert!(!out.dump.contains("function (x: List("), "{}", out.dump);
 }
 
 /// The same record with items nothing says are none: the two contents are

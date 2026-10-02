@@ -2610,15 +2610,31 @@ pub enum Rest4 {
     /// The candidate has it.
     Yes,
     /// It is proved equal: the proof.
-    Cast(TermId),
+    Cast(Along),
     /// It still mentions an unknown.
     Waits,
     /// It differs.
     Differs,
 }
 
+/// The proof a token is cast along, where an argument of its type is proved
+/// the one asked (`lang.md` 3.4 and 4.6).
+#[derive(Clone, Copy)]
+pub enum Along {
+    /// The equation between the two arguments, at the type of the argument.
+    Argument(TermId),
+    /// The equation between the lists two full contents of an array hold,
+    /// at `List(Content(T))`. The content of an array is an erased array,
+    /// so the token is cast along the equation between the two arrays
+    /// (`lang.md` 2.10).
+    Cells(TermId),
+}
+
 /// Compares one argument that a request fixes with the candidate's, by
-/// conversion and then by the goal `Eq` of the two.
+/// conversion and then by the goal `Eq` of the two. Two full contents of an
+/// array are compared as the lists they hold: a list has a length that 3.1
+/// reads, and a variable that stands for the content of an array has none
+/// by itself (`lang.md` 2.10).
 pub fn same_by_proof(
     ctx: &mut Ctx,
     asked: &Value,
@@ -2641,12 +2657,50 @@ pub fn same_by_proof(
     let Some(eq) = ctx.cx().signature().builtins().eq else {
         return Ok(Rest4::Differs);
     };
-    let goal = Value::TypeCon(eq, Rc::from(vec![ty.clone(), held.clone(), asked.clone()]));
+    let (goal, cells) = match cells_of_contents(ctx, ty, held, asked)? {
+        Some((list, from, to)) => (vec![list, from, to], true),
+        None => (vec![ty.clone(), held.clone(), asked.clone()], false),
+    };
+    let goal = Value::TypeCon(eq, Rc::from(goal));
     Ok(match ctx.ask(&goal, origin)? {
-        Asked::Proved(proof) => Rest4::Cast(proof),
+        Asked::Proved(proof) if cells => Rest4::Cast(Along::Cells(proof)),
+        Asked::Proved(proof) => Rest4::Cast(Along::Argument(proof)),
         Asked::Waits(_) => Rest4::Waits,
         Asked::Refuted(_) => Rest4::Differs,
     })
+}
+
+/// The lists that two full contents of an array hold, and the type of the
+/// two, `List(Content(T))`: `ty` is the type of the contents. `None` for
+/// the contents of a cell that is no array, and for one that is not full.
+pub(crate) fn cells_of_contents(
+    ctx: &Ctx,
+    ty: &Value,
+    from: &Value,
+    to: &Value,
+) -> Elab<Option<(Value, Value, Value)>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(content), Some(list)) = (builtins.content, builtins.list) else {
+        return Ok(None);
+    };
+    let Value::TypeCon(id, args) = ctx.force(ty)? else {
+        return Ok(None);
+    };
+    let [cell] = &*args else {
+        return Ok(None);
+    };
+    if id != content {
+        return Ok(None);
+    }
+    let Value::Array(parts) = ctx.force(cell)? else {
+        return Ok(None);
+    };
+    let (Some(from), Some(to)) = (held_value(ctx, from)?, held_value(ctx, to)?) else {
+        return Ok(None);
+    };
+    let held = Value::TypeCon(content, Rc::from(vec![parts.0.clone()]));
+    let list = Value::TypeCon(list, Rc::from(vec![held]));
+    Ok(Some((list, from, to)))
 }
 
 /// What stands between a request and the candidate its address chose, for
