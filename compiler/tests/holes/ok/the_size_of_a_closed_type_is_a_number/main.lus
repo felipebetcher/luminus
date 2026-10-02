@@ -1,0 +1,51 @@
+// `size(T)` and `align(T)` at a closed type are the numbers that the layout
+// gives (lang.md 3.1 and section 5), so each goal below is a goal of closed
+// numbers.
+
+(size, align, Ref) = std.memory;
+(Unaligned) = std.bytes;
+
+// A record with padding: three bytes after `small`, and four at the end.
+pub Padded = type { Padded(small: u8, middle: u32, wide: u64, last: u16) };
+
+// An erased field has no bytes.
+pub Proved = type { Proved(count: u32, below: Lt(nat(count), 10), shadow: 0 u64) };
+
+// Three constructors: a tag, one word, then the fields of each.
+pub Shape = type {
+    Empty,
+    Narrow(byte: u8),
+    Wide(low: u64, high: u64),
+};
+
+// A tag alone.
+pub Colour = type { Red, Green, Blue };
+
+// The one-word shape: an address, or zero.
+pub Link = type { End, Next(at: Ref(u64)) };
+
+// A record of records.
+pub Nested = type { Nested(first: u8, shape: Shape, pair: (low: u8, high: u16), link: Link, padded: Padded) };
+
+pub padded_size: Eq(size(Padded), 24) = _;
+pub padded_align: Eq(align(Padded), 8) = _;
+pub tuple_size: Eq(size((a: u8, b: u32, c: u16)), 12) = _;
+pub tuple_align: Eq(align((a: u8, b: u32, c: u16)), 4) = _;
+pub named_tuple_size: Eq(size((low: u8, high: u64)), 16) = _;
+pub proved_size: Eq(size(Proved), 4) = _;
+pub proved_align: Eq(align(Proved), 4) = _;
+pub shape_size: Eq(size(Shape), 24) = _;
+pub shape_align: Eq(align(Shape), 8) = _;
+pub colour_size: Eq(size(Colour), 8) = _;
+pub colour_align: Eq(align(Colour), 8) = _;
+pub link_size: Eq(size(Link), 8) = _;
+pub link_align: Eq(align(Link), 8) = _;
+pub nested_size: Eq(size(Nested), 72) = _;
+pub nested_align: Eq(align(Nested), 8) = _;
+pub array_size: Eq(size(Array(Padded, 3)), 72) = _;
+pub unaligned_align: Eq(align(Unaligned(Shape)), 1) = _;
+pub unaligned_size: Eq(size(Unaligned(Shape)), 24) = _;
+
+// A closed type is read the same under the binders of a function.
+pub inside = function (count: Nat, fits: Eq(count, size((low: u8, high: u64)))) -> Eq(count, 16) { _ };
+pub cells = function (count: Nat, some: Lt(0, count)) -> Le(add(size(Shape), 24), mul(size(Shape), 2)) { _ };

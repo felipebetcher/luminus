@@ -199,15 +199,10 @@ pub fn valid(
     let mut judge = Judge {
         cx,
         levels,
-        outer: locals,
-        inner: Vec::new(),
-        names: Vec::new(),
-        path: Vec::new(),
-        formers: Vec::new(),
-        choices: Vec::new(),
+        walk: Walk::new(locals, false),
         unread: None,
     };
-    let layout = judge.layout(ty.clone(), 0)?;
+    let layout = judge.walk.layout(judge.cx, ty.clone(), 0)?;
     // A type that is never one of bytes has no value among them, whatever
     // they are.
     match &layout {
@@ -375,11 +370,22 @@ struct Given {
 /// type, and `false` when it is not decided.
 type Laid = Result<Layout, (bool, Fails)>;
 
-/// One walk over a type. The variables below `outer.depth()` are the
-/// caller's; the ones above are the fields the walk opened.
+/// One reading of bytes at a type: the walk over the type, and what the
+/// bytes are compared with.
 struct Judge<'a> {
     cx: &'a mut Cx,
     levels: &'a mut LevelGraph,
+    walk: Walk<'a>,
+    /// The first part of the bytes that no rule reads.
+    unread: Option<Fails>,
+}
+
+/// One walk over a type, which gives its layout. It is the one computation
+/// of a layout the checker has: `Valid` reads the bytes at what it gives,
+/// and `size(T)` and `align(T)` are its numbers (`lang.md` 3.1). The
+/// variables below `outer.depth()` are the caller's; the ones above are the
+/// fields the walk opened.
+struct Walk<'a> {
     outer: Locals<'a>,
     /// The type of each field the walk opened.
     inner: Vec<Option<Value>>,
@@ -392,8 +398,37 @@ struct Judge<'a> {
     formers: Vec<TypeConId>,
     /// What each type of several constructors met asks.
     choices: Vec<Choice>,
-    /// The first part of the bytes that no rule reads.
-    unread: Option<Fails>,
+    /// Whether only the size and the alignment are asked. What each byte
+    /// is asked is then left out, so an array of any length is read, and a
+    /// type of several constructors that has an index is left open: 3.3
+    /// gives it no tag where section 5 gives every such type one.
+    sizes: bool,
+}
+
+impl<'a> Walk<'a> {
+    fn new(outer: Locals<'a>, sizes: bool) -> Walk<'a> {
+        Walk {
+            outer,
+            inner: Vec::new(),
+            names: Vec::new(),
+            path: Vec::new(),
+            formers: Vec::new(),
+            choices: Vec::new(),
+            sizes,
+        }
+    }
+}
+
+/// The size and the alignment in bytes that the layout of `lang.md` section
+/// 5 gives a type that stands under `locals`, or `None` where it has no
+/// layout or its layout is not known.
+pub fn size_align(
+    cx: &Cx,
+    locals: Locals<'_>,
+    ty: &Value,
+) -> Result<Option<(u64, u64)>, CoreError> {
+    let laid = Walk::new(locals, true).layout(cx, ty.clone(), 0)?;
+    Ok(laid.ok().map(|laid| (laid.size, laid.align)))
 }
 
 /// A global applied to its arguments, folded or not.
@@ -418,7 +453,7 @@ fn round_up(offset: u64, align: u64) -> Option<u64> {
     offset.checked_add(align.checked_sub(rest)?)
 }
 
-impl Judge<'_> {
+impl Walk<'_> {
     fn level(&self) -> Lvl {
         let opened = u32::try_from(self.inner.len()).unwrap_or(u32::MAX);
         Lvl(self.outer.depth().saturating_add(opened))
@@ -432,21 +467,10 @@ impl Judge<'_> {
     }
 
     /// The class of a type under the fields the walk opened.
-    fn class(&self, ty: &Value) -> Result<Class4, CoreError> {
+    fn class(&self, cx: &Cx, ty: &Value) -> Result<Class4, CoreError> {
         let lookup = |level: Lvl| self.type_of(level);
         let seen = Locals::Lookup(self.level(), &lookup);
-        class_of(self.cx, seen, ty)
-    }
-
-    /// Whether two values under the caller's variables convert.
-    fn same(&mut self, one: &Value, other: &Value) -> Result<bool, CoreError> {
-        let at = ConvAt {
-            depth: Lvl(self.outer.depth()),
-            mode: ConvMode::Full,
-            origin: Origin::CHECKER,
-        };
-        let same = convert_at(self.cx, self.levels, at, one, other, &mut NoSolving, 0)?;
-        Ok(same.is_equal())
+        class_of(cx, seen, ty)
     }
 
     fn fails(&self, why: Why) -> Fails {
@@ -486,13 +510,13 @@ impl Judge<'_> {
     }
 
     /// The layout of a type (`lang.md` section 5).
-    fn layout(&mut self, ty: Value, rec: u32) -> Result<Laid, CoreError> {
+    fn layout(&mut self, cx: &Cx, ty: Value, rec: u32) -> Result<Laid, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
         }
         let next = rec.saturating_add(1);
-        let forced = force_at(self.cx, ty, rec)?;
-        match integer_at(self.cx, &forced, rec)? {
+        let forced = force_at(cx, ty, rec)?;
+        match integer_at(cx, &forced, rec)? {
             Integer::Closed(integer) => {
                 let bytes = u64::from(integer.width.bytes());
                 return self.one(Need::Full(Leaf::Integer), bytes, bytes);
@@ -500,16 +524,16 @@ impl Judge<'_> {
             Integer::Open => return self.open(forced),
             Integer::Other => {}
         }
-        let builtins = *self.cx.signature().builtins();
+        let builtins = *cx.signature().builtins();
         match &forced {
             Value::Pi(..) => self.no(Why::Function),
             Value::TupleTy(closure, _) => {
-                let binders = self.cx.store().telescope(closure.telescope);
+                let binders = cx.store().telescope(closure.telescope);
                 let binders = binders.ok_or(CoreError::BadId)?.to_vec();
-                self.fields(&binders, closure.env.clone(), next)
+                self.fields(cx, &binders, closure.env.clone(), next)
             }
-            Value::TypeCon(id, args) => self.former(*id, args, forced.clone(), next),
-            Value::Array(parts) => self.array(parts.0.clone(), &parts.1, forced.clone(), next),
+            Value::TypeCon(id, args) => self.former(cx, *id, args, forced.clone(), next),
+            Value::Array(parts) => self.array(cx, parts.0.clone(), &parts.1, forced.clone(), next),
             Value::Rigid(Head::Global(id), spine) => {
                 let args: &[Value] = match spine.as_slice() {
                     [] => &[],
@@ -520,14 +544,14 @@ impl Judge<'_> {
                     [] if builtins.byte == Some(*id) => self.one(Need::Full(Leaf::Byte), 1, 1),
                     [_] if builtins.ref_type == Some(*id) => self.one(Need::Address, 8, 8),
                     [of] if builtins.unaligned == Some(*id) => {
-                        Ok(self.layout(of.clone(), next)?.map(|laid| Layout {
+                        Ok(self.layout(cx, of.clone(), next)?.map(|laid| Layout {
                             align: 1,
                             holds: Holds::More,
                             ..laid
                         }))
                     }
                     [elem, length] if builtins.array == Some(*id) => {
-                        self.array(elem.clone(), length, forced.clone(), next)
+                        self.array(cx, elem.clone(), length, forced.clone(), next)
                     }
                     _ => self.open(forced.clone()),
                 }
@@ -539,19 +563,20 @@ impl Judge<'_> {
     /// `Array(T, n)`: `n` times the layout of `T`, at its alignment.
     fn array(
         &mut self,
+        cx: &Cx,
         elem: Value,
         length: &Value,
         whole: Value,
         rec: u32,
     ) -> Result<Laid, CoreError> {
-        let of_one = match self.layout(elem, rec)? {
+        let of_one = match self.layout(cx, elem, rec)? {
             Ok(of_one) => of_one,
             Err(fails) => return Ok(Err(fails)),
         };
-        let length = match force_at(self.cx, length.clone(), rec)? {
+        let length = match force_at(cx, length.clone(), rec)? {
             Value::Nat(number) => u64::try_from(&number).ok(),
             Value::Ctor(id, args)
-                if self.cx.signature().builtins().zero == Some(id) && args.is_empty() =>
+                if cx.signature().builtins().zero == Some(id) && args.is_empty() =>
             {
                 Some(0)
             }
@@ -564,7 +589,7 @@ impl Judge<'_> {
             return self.open(whole);
         };
         let runs = match of_one.runs.as_slice() {
-            _ if size == 0 => Vec::new(),
+            _ if size == 0 || self.sizes => Vec::new(),
             // One run of each element is one run of the array.
             [only] if matches!(only.need, Need::Full(_) | Need::Free) => vec![Asked {
                 need: only.need,
@@ -601,6 +626,7 @@ impl Judge<'_> {
     /// value.
     fn former(
         &mut self,
+        cx: &Cx,
         id: TypeConId,
         args: &[Value],
         whole: Value,
@@ -610,8 +636,8 @@ impl Judge<'_> {
         if self.formers.contains(&id) {
             return self.open(whole);
         }
-        let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-        let params = self.cx.store().telescope_len(decl.params) as usize;
+        let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+        let params = cx.store().telescope_len(decl.params) as usize;
         let ctors = decl.ctors.clone();
         let Some(given) = args.get(..params) else {
             return self.open(whole);
@@ -619,12 +645,15 @@ impl Judge<'_> {
         if ctors.is_empty() {
             return self.open(whole);
         }
+        if self.sizes && ctors.len() > 1 && self.has_index(cx, id)? {
+            return self.open(whole);
+        }
         let env = Env::empty().extend(given.iter().cloned());
         self.formers.push(id);
         let mut records = Vec::with_capacity(ctors.len());
         for ctor in &ctors {
-            let fields = self.ctor_fields(*ctor)?;
-            match self.fields(&fields, env.clone(), rec)? {
+            let fields = self.ctor_fields(cx, *ctor)?;
+            match self.fields(cx, &fields, env.clone(), rec)? {
                 Ok(laid) => records.push(laid),
                 Err(fails) => {
                     self.formers.pop();
@@ -639,13 +668,18 @@ impl Judge<'_> {
         self.several(records, whole)
     }
 
+    /// Whether a former has an index.
+    fn has_index(&self, cx: &Cx, id: TypeConId) -> Result<bool, CoreError> {
+        let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+        Ok(cx.store().telescope_len(decl.indices) > 0)
+    }
+
     /// The fields of a constructor.
-    fn ctor_fields(&self, ctor: CtorId) -> Result<Vec<Binder>, CoreError> {
-        let fields = self
-            .cx
+    fn ctor_fields(&self, cx: &Cx, ctor: CtorId) -> Result<Vec<Binder>, CoreError> {
+        let fields = cx
             .signature()
             .ctor(ctor)
-            .and_then(|decl| self.cx.store().telescope(decl.fields))
+            .and_then(|decl| cx.store().telescope(decl.fields))
             .ok_or(CoreError::BadId)?;
         Ok(fields.to_vec())
     }
@@ -730,15 +764,27 @@ impl Judge<'_> {
     /// alignment divides, and the size rounded up to the largest alignment.
     /// A field that is erased or tracked has no representation, and is kept
     /// as what no bytes make: a proof or a token is not made from them.
-    fn fields(&mut self, binders: &[Binder], env: Env, rec: u32) -> Result<Laid, CoreError> {
+    fn fields(
+        &mut self,
+        cx: &Cx,
+        binders: &[Binder],
+        env: Env,
+        rec: u32,
+    ) -> Result<Laid, CoreError> {
         let before = self.inner.len();
-        let laid = self.fields_in(binders, env, rec);
+        let laid = self.fields_in(cx, binders, env, rec);
         self.inner.truncate(before);
         self.names.truncate(before);
         laid
     }
 
-    fn fields_in(&mut self, binders: &[Binder], mut env: Env, rec: u32) -> Result<Laid, CoreError> {
+    fn fields_in(
+        &mut self,
+        cx: &Cx,
+        binders: &[Binder],
+        mut env: Env,
+        rec: u32,
+    ) -> Result<Laid, CoreError> {
         let here = self.path.clone();
         let mut made = Layout {
             size: 0,
@@ -759,12 +805,12 @@ impl Judge<'_> {
             }
         };
         for binder in binders {
-            let ty = eval_at(self.cx, &env, binder.ty, rec)?;
+            let ty = eval_at(cx, &env, binder.ty, rec)?;
             self.path.push(binder.name);
             let class = match binder.written {
                 Written::Ghost => Class4::Zero,
                 Written::Tracked => Class4::Tracked,
-                Written::Once | Written::None => self.class(&ty)?,
+                Written::Once | Written::None => self.class(cx, &ty)?,
             };
             let laid = match class {
                 Class4::Zero | Class4::Tracked => {
@@ -776,7 +822,9 @@ impl Judge<'_> {
                     made.never.get_or_insert(fails);
                     None
                 }
-                Class4::One | Class4::Many | Class4::Unknown => Some(self.layout(ty.clone(), rec)?),
+                Class4::One | Class4::Many | Class4::Unknown => {
+                    Some(self.layout(cx, ty.clone(), rec)?)
+                }
             };
             self.path.pop();
             let field = match laid {
@@ -821,6 +869,19 @@ impl Judge<'_> {
         }
         Ok(Ok(made))
     }
+}
+
+impl Judge<'_> {
+    /// Whether two values under the caller's variables convert.
+    fn same(&mut self, one: &Value, other: &Value) -> Result<bool, CoreError> {
+        let at = ConvAt {
+            depth: Lvl(self.walk.outer.depth()),
+            mode: ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        let same = convert_at(self.cx, self.levels, at, one, other, &mut NoSolving, 0)?;
+        Ok(same.is_equal())
+    }
 
     /// The type and the value of bytes that are `to_bytes(value)`.
     fn value_bytes(&mut self, bytes: &Value) -> Result<Option<(Value, Value)>, CoreError> {
@@ -857,7 +918,7 @@ impl Judge<'_> {
         if !spine.is_empty() {
             return Ok(None);
         }
-        let Some(ty) = self.outer.type_of(*level) else {
+        let Some(ty) = self.walk.outer.type_of(*level) else {
             return Ok(None);
         };
         let array = self.cx.signature().builtins().array;
@@ -1075,13 +1136,18 @@ impl Judge<'_> {
         rec: u32,
     ) -> Result<(), CoreError> {
         let kept = (
-            std::mem::take(&mut self.inner),
-            std::mem::take(&mut self.names),
-            std::mem::take(&mut self.path),
-            std::mem::take(&mut self.formers),
+            std::mem::take(&mut self.walk.inner),
+            std::mem::take(&mut self.walk.names),
+            std::mem::take(&mut self.walk.path),
+            std::mem::take(&mut self.walk.formers),
         );
         let read = self.value_runs(&of, &value, &from, into, rec);
-        (self.inner, self.names, self.path, self.formers) = kept;
+        (
+            self.walk.inner,
+            self.walk.names,
+            self.walk.path,
+            self.walk.formers,
+        ) = kept;
         if !read? {
             into.push(Given {
                 kind: Kind::Unknown,
@@ -1107,7 +1173,7 @@ impl Judge<'_> {
             return Err(CoreError::TooDeep);
         }
         let next = rec.saturating_add(1);
-        let Ok(laid) = self.layout(of.clone(), rec)? else {
+        let Ok(laid) = self.walk.layout(self.cx, of.clone(), rec)? else {
             return Ok(false);
         };
         let run = |kind: Kind, count: u64| Given {
@@ -1133,7 +1199,7 @@ impl Judge<'_> {
                 let params = self.cx.store().telescope_len(decl.params) as usize;
                 let ctors = decl.ctors.clone();
                 let number = ctors.iter().position(|known| known == ctor);
-                let fields = self.ctor_fields(*ctor)?;
+                let fields = self.walk.ctor_fields(self.cx, *ctor)?;
                 if let Some(number) = number
                     && let Some(given) = args.get(..params)
                     && let Some(values) = values.get(params..)
@@ -1142,7 +1208,7 @@ impl Judge<'_> {
                     let env = Env::empty().extend(given.iter().cloned());
                     let choice = match laid.runs.as_slice() {
                         [only] => match only.need {
-                            Need::Tag(choice) | Need::Word(choice) => self.choices.get(choice),
+                            Need::Tag(choice) | Need::Word(choice) => self.walk.choices.get(choice),
                             _ => None,
                         },
                         _ => None,
@@ -1242,12 +1308,12 @@ impl Judge<'_> {
             let class = match binder.written {
                 Written::Ghost => Class4::Zero,
                 Written::Tracked => Class4::Tracked,
-                Written::Once | Written::None => self.class(&ty)?,
+                Written::Once | Written::None => self.walk.class(self.cx, &ty)?,
             };
             if matches!(class, Class4::Zero | Class4::Tracked) {
                 continue;
             }
-            let Ok(laid) = self.layout(ty.clone(), rec)? else {
+            let Ok(laid) = self.walk.layout(self.cx, ty.clone(), rec)? else {
                 return Ok(false);
             };
             let Some(start) = round_up(size, laid.align) else {
@@ -1292,8 +1358,8 @@ impl Judge<'_> {
                 false => Self::fit_rest(Some(&asked), &after(todo), rest, byte),
             };
             let (tagged, choice) = match asked.need {
-                Need::Tag(choice) => (true, self.choices.get(choice)),
-                Need::Word(choice) => (false, self.choices.get(choice)),
+                Need::Tag(choice) => (true, self.walk.choices.get(choice)),
+                Need::Word(choice) => (false, self.walk.choices.get(choice)),
                 _ => (false, None),
             };
             // A type with a tag: the tag is read from closed numbers, the

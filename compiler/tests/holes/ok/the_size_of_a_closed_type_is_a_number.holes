@@ -1,0 +1,62 @@
+hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:30:41
+  goal Eq(size(Padded), 24)
+  decided
+hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:31:42
+  goal Eq(align(Padded), 8)
+  decided
+hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:32:57
+  goal Eq(size((a: u8, b: u32, c: u16)), 12)
+  decided
+hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:33:58
+  goal Eq(align((a: u8, b: u32, c: u16)), 4)
+  decided
+hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:34:60
+  goal Eq(size((low: u8, high: u64)), 16)
+  decided
+hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:35:40
+  goal Eq(size(Proved), 4)
+  decided
+hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:36:42
+  goal Eq(align(Proved), 4)
+  decided
+hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:37:39
+  goal Eq(size(Shape), 24)
+  decided
+hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:38:40
+  goal Eq(align(Shape), 8)
+  decided
+hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:39:40
+  goal Eq(size(Colour), 8)
+  decided
+hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:40:42
+  goal Eq(align(Colour), 8)
+  decided
+hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:41:36
+  goal Eq(size(Link), 8)
+  decided
+hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:42:38
+  goal Eq(align(Link), 8)
+  decided
+hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:43:41
+  goal Eq(size(Nested), 72)
+  decided
+hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:44:42
+  goal Eq(align(Nested), 8)
+  decided
+hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:45:50
+  goal Eq(size(Array(Padded, 3)), 72)
+  decided
+hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:46:55
+  goal Eq(align(Unaligned(Shape)), 1)
+  decided
+hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:47:54
+  goal Eq(size(Unaligned(Shape)), 24)
+  decided
+hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:50:100
+  goal Eq(count, 16)
+  hypothesis fits: Eq(count, size((low: u8, high: u64)))
+  decided
+hole compiler/tests/holes/ok/the_size_of_a_closed_type_is_a_number/main.lus:51:106
+  goal Le(add(size(Shape), 24), mul(size(Shape), 2))
+  hypothesis some: Lt(0, count)
+  decided
