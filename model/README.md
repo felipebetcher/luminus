@@ -47,25 +47,23 @@ extern:
   is named.
 - **less**: a lemma is there and its statement is not the extern's. The
   note says what differs.
-- **by name**: a lemma is there, and its statement was not read against
-  the extern since `machine.lus` last changed.
 - **none**: no lemma.
 
-| | Externs | Names | The checker | Assumed | same | less | by name | none |
-|---|---|---|---|---|---|---|---|---|
-| `memory.lus` | 73 | 20 | 3 | 50 | 47 | 2 | | 1 |
-| `atomic.lus` | 52 | 16 | | 36 | 35 | 1 | | |
-| `invariant.lus` | 19 | 9 | | 10 | 5 | 5 | | |
-| `ghost.lus` | 8 | 2 | | 6 | 6 | | | |
-| `prophecy.lus` | 3 | 1 | | 2 | | 2 | | |
-| `threads.lus` | 3 | 1 | | 2 | | 2 | | |
-| `trade.lus` | 3 | 1 | | 2 | 2 | | | |
-| `device.lus` | 3 | 1 | | 2 | | | | 2 |
-| `effects.lus` | 6 | 2 | | 4 | | | | 4 |
-| `bytes.lus` | 23 | 6 | | 17 | | | | 17 |
-| `machine.lus` | 34 | 3 | | 31 | | | 24 | 7 |
-| `prelude.lus` | 5 | 5 | | | | | | |
-| all | 232 | 67 | 3 | 162 | 95 | 12 | 24 | 31 |
+| | Externs | Names | The checker | Assumed | same | less | none |
+|---|---|---|---|---|---|---|---|
+| `memory.lus` | 73 | 20 | 3 | 50 | 47 | 2 | 1 |
+| `atomic.lus` | 52 | 16 | | 36 | 36 | | |
+| `invariant.lus` | 19 | 9 | | 10 | 5 | 5 | |
+| `ghost.lus` | 8 | 2 | | 6 | 6 | | |
+| `prophecy.lus` | 4 | 1 | | 3 | 1 | 2 | |
+| `threads.lus` | 3 | 1 | | 2 | | 2 | |
+| `trade.lus` | 3 | 1 | | 2 | 2 | | |
+| `device.lus` | 3 | 1 | | 2 | | | 2 |
+| `effects.lus` | 6 | 2 | | 4 | | | 4 |
+| `bytes.lus` | 23 | 6 | | 17 | | | 17 |
+| `machine.lus` | 34 | 3 | | 31 | 31 | | |
+| `prelude.lus` | 5 | 5 | | | | | |
+| all | 233 | 67 | 3 | 163 | 128 | 11 | 24 |
 
 ### Where a statement of the library is not proved as written
 
@@ -84,13 +82,9 @@ Each of these is an extern whose lemma asks more, or gives less.
   `.Sequential`, `Lent kd bs`, and one more premise, `Under kd l bs`. The
   section "The thread that runs" says why. At the kind `.Local` the
   statement is the extern's.
-- **`fence` of `atomic.lus`** has a lemma at `.Acquire`, `.Release` and
-  `.Sequential`, and none at `.Relaxed` and `.AcquireRelease`.
 - **`prophecy.new`** is an instruction here and a tracked function in the
-  library. **`prophecy.resolve`** is here a wrapper of one atomic
-  instruction, and the value is the pair of what that instruction gave and
-  one word. In the library it stands alone and takes one value of any type
-  of class `*`.
+  library. **`prophecy.resolve`** takes a value of one word. In the
+  library it takes one value of any type of class `*`.
 - **`threads.spawn`** never refuses, has no `Host`, and its result is one
   word. **`threads.join`** gives one word.
 
@@ -182,7 +176,7 @@ the library is read by cases: `Reads(order)` is `AcqRel ⊑ or` and
 | `released_none`, `released_at`, `released_objective` | move | `released_none_thread`, `released_at_thread`, `released_objective_thread` | `std/atomic.v` | same |
 | `released_pair`, `released_unpair` | move | `released_sep_thread`, the two directions | `std/atomic.v` | same |
 | `released_view` | move | `released_view_thread` | `std/atomic.v` | same |
-| `fence` | instruction | `fence_acquire_thread`, `fence_release_thread`, `fence_sequential_thread` | `std/atomic.v` | less |
+| `fence` | instruction | `fence_relaxed_thread`, `fence_acquire_thread`, `fence_release_thread`, `fence_acquire_release_thread`, `fence_sequential_thread` | `std/atomic.v` | same |
 | `share` | move | `cell_make` | `atomics/cell.v` | same |
 | `unshare` | move | `cell_unmake` | `atomics/cell.v` | same |
 | `split_seen`, `join_seen` | move | `aseen_cut`, `aseen_join` | `atomics/cell.v` | same |
@@ -193,6 +187,13 @@ the library is read by cases: `Reads(order)` is `AcqRel ⊑ or` and
 | `store` | instruction | `store_thread`, over `cell_store` | `std/atomic.v` | same |
 | `compare_exchange` | instruction | `compare_exchange_thread`, over `cell_cas` | `std/atomic.v` | same |
 | `fetch_add`, `fetch_sub` | instruction | `rmw_thread`, over `cell_rmw` | `std/atomic.v` | same |
+
+`fence` is one lemma for each order. At `.Acquire`, `.Release` and
+`.Sequential` it is one instruction of the machine. At `.Relaxed` it is no
+step: it takes the `Mask` and gives it back. At `.AcquireRelease` it is
+the two fences, `FenceAcq` then `FenceRel`, and takes and gives what
+`.Sequential` does. These two are stated of a program (`thread_wp`), and
+not of one instruction (`instr`).
 
 ### `invariant.lus`
 
@@ -213,7 +214,7 @@ Names: `ThreadId` (`thread`), `first`, `Invariant`, `Stake`, `Permanent`,
 ### `ghost.lus`, `trade.lus`, `prophecy.lus`, `threads.lus`
 
 Names: `Name` (`gname`), `Own` (`Own A γ a`), `Trade` (`Trade Give Get`),
-`Prophecy` (`prophecy p pvs`), `Thread` (`thread h Q`).
+`Prophecy` (`Prophecy p vs`), `Thread` (`thread h Q`).
 
 | Extern | Kind | Lemma | File | Statement | Not used |
 |---|---|---|---|---|---|
@@ -224,8 +225,9 @@ Names: `Name` (`gname`), `Own` (`Own A γ a`), `Trade` (`Trade Give Get`),
 | `ghost.forget` | move | `forget` | `std/ghost.v` | same | |
 | `trade.make` | move | `make` | `std/trade.v` | same | `bound`, `shallow` |
 | `trade.use` | move | `use` | `std/trade.v` | same | `bound` |
-| `prophecy.new` | move | `prophecy_new` | `atomics/prophecy.v` | less | |
-| `prophecy.resolve` | instruction | `prophecy_resolve`, `prophecy_resolve_atomic` | `atomics/prophecy.v` | less | |
+| `prophecy.new` | move | `new_spec` | `atomics/prophecy.v` | less | |
+| `prophecy.resolve` | instruction | `resolve_spec` | `atomics/prophecy.v` | less | `V: * Type` |
+| `prophecy.end` | move | `prophecy_end` | `atomics/prophecy.v` | same | |
 | `threads.spawn` | call to C | `spawn_spec` | `threads/spawn.v` | less | |
 | `threads.join` | call to C | `join_spec` | `threads/spawn.v` | less | |
 
@@ -234,6 +236,17 @@ which are those of a resource algebra with a total core. `Own` is the
 `own` of Iris at that camera, for a signature that has it. The theorems of
 soundness fix their signature, and are not stated again with a camera of
 the program in it.
+
+`Prophecy p vs` is the prophecy of the machine, `prophecy p pvs`, read
+by the second value of each pair: `vs` is the list of the words that the
+calls of `resolve` to come carry. `resolve p w` is `Resolve FenceRel p w`:
+the machine resolves a prophecy at a step of memory, so the call is a
+fence that releases nothing, and the first value of each pair is the
+poison that fence gives. `resolve_spec` gives the rest of the list, that
+the list starts with `w`, and the `Prophecy` of the rest. A `Prophecy` is
+objective, with no premise: `Prophecy_objective`. `prophecy_resolve` and
+`prophecy_resolve_atomic` are the rule of a `Resolve` around any atomic
+instruction, which the library does not have.
 
 A `Trade` is a proposition here and no code, so it is not yet the content
 of an invariant: `bound` and `shallow` are what that needs.
@@ -252,10 +265,10 @@ machine has of bytes: the values and the operators, and no cell of a byte.
 ### `machine.lus`, `prelude.lus`
 
 Names of `machine.lus`: `Integer` (`integer`), `nat` (`nat_of`), `int`
-(`int_of`). The six facts and eighteen of the instructions have a lemma in
-`widths.v`, by name: the section "The integers of every width" lists
-them. `and`, `or`, `xor`, `shl`, `shr`, `shl_checked` and `shr_checked`
-have none.
+(`int_of`). The six facts and the twenty-five instructions have a lemma in
+`widths.v`, each read against its extern and the same: the section "The
+integers of every width" lists them, and says how the functions of the
+prelude that a statement names are read.
 
 The externs of `prelude.lus` are names: `NoSize` (`ty_size T = 0`),
 `Splits` (`Splits T`), `Objective` (`Objective P`, and `objective c` on a
@@ -867,6 +880,10 @@ width. `Print Assumptions` says "Closed under the global context" of each.
 | `add_wrap`, `sub_wrap`, `mul_wrap` | `add_wrap_spec`, `sub_wrap_spec`, `mul_wrap_spec` | The operator, then `wrap`. |
 | `add_checked`, `sub_checked`, `mul_checked` | `add_checked_spec`, `sub_checked_spec`, `mul_checked_spec` | The operator, then `checked`. |
 | `div_checked`, `rem_checked` | `div_checked_spec`, `rem_checked_spec` | `division_checked` around the exact form. |
+| `and`, `or`, `xor` | `and_spec`, `or_spec`, `xor_spec` | The operator, `bits_exact`. |
+| `shl` | `shl_spec` | The operator, then `wrap`. |
+| `shr` | `shr_spec` | The operator. |
+| `shl_checked`, `shr_checked` | `shl_checked_spec`, `shr_checked_spec` | `shift_checked` around the exact form. |
 | `convert`, `convert_checked`, `convert_wrap` | `convert_spec`, `convert_checked_spec`, `convert_wrap_spec` | Nothing, `checked`, `wrap`. |
 
 What each row says, where the name does not:
@@ -892,10 +909,29 @@ What each row says, where the name does not:
 - **The numbers of `Nat` next to a power of two** are read in `Z`: `Fits`
   on an unsigned type, `nat_bound` and `pattern`.
 
-**What is left out.** `and`, `or`, `xor`, `shl`, `shr`, `shl_checked` and
-`shr_checked`. The machine has no operator on bits, no shift and no power
-of two by a count, so each would be a loop over the bits and not an
-operator. They need pure operators in `lang.v`.
+- **The bits.** The machine has five pure operators for them, in
+  `lang.v`: `AndOp`, `OrOp`, `XorOp`, `ShlOp` and `ShrOp`. A word has no
+  width, so each reads it in two's complement with no end: a word below
+  zero has ones all the way up (`Z.land`, `Z.lor`, `Z.lxor`, `Z.shiftl`,
+  `Z.shiftr`). A shift has no step by a count below zero. The operation on
+  two words of a type gives a word of that type (`bits_op_range`), and its
+  low bits are `bitwise` of the prelude on the low bits of the operands
+  (`bitwise_bits_op`, `bits_pattern`). `bitwise` is the function of the
+  prelude, written again bit by bit.
+- **The shifts.** A shift left is the operator and then `wrap`. A shift
+  right is the operator alone: it rounds down, so it keeps the sign, and
+  its word is in the range (`shr_range`). `shl_spec` and `shr_spec` do not
+  use `shifts`: a word has no width, so a count past the width is no
+  undefined behaviour here, and the instruction of a processor has one.
+  `int_floor` of the prelude by a power of two is read as the quotient of
+  `Z`, which rounds down.
+
+**How the prelude is read.** `div`, `rem`, `int_div` and `int_rem` are
+total in the prelude, and so are the functions of Rocq they are read as,
+with the same values at a divisor of zero: `div(a, 0)` is 0 and
+`rem(a, 0)` is `a`. `int_mod(x, m)` is `` x `mod` m `` of `Z`, which is
+never below zero. `pattern` is `` int_of x `mod` 2 ^ bits `` at both
+signs, which on an unsigned type is `nat(x)` (`pattern_unsigned`).
 
 ## Soundness
 
@@ -1431,7 +1467,7 @@ So holding the `Mask` of a thread is running as that thread:
 | `released_view` | `released_view`, `running_released_view` | `std/invariant.v`, `invariants/thread.v` |
 | `fork`, with a `RootMask` for the new thread | `thread_wp_fork` | `std/invariant.v` |
 | `Pending`, `Released`, `Acquires`, `Releases`, and their moves | `pending_at_thread`, `pending_objective_thread`, `pending_sep_thread`, `released_none_thread`, `released_at_thread`, `released_objective_thread`, `released_sep_thread`, `released_view_thread` | `std/atomic.v` |
-| `fence`, at `.Acquire`, `.Release` and `.Sequential` | `fence_acquire_thread`, `fence_release_thread`, `fence_sequential_thread` | `std/atomic.v` |
+| `fence`, at each order | `fence_relaxed_thread`, `fence_acquire_thread`, `fence_release_thread`, `fence_acquire_release_thread`, `fence_sequential_thread` | `std/atomic.v` |
 | `load`, `store` | `load_thread`, `store_thread` | `std/atomic.v` |
 | `compare_exchange` | `compare_exchange_thread` | `std/atomic.v` |
 | `fetch_add`, `fetch_sub` | `rmw_thread` | `std/atomic.v` |
@@ -2484,7 +2520,9 @@ pub extern new: function () -> (name: Name, values: 0 List(V), prophecy: Prophec
 | `prophecy.new` | `prophecy_new`, on the instruction `NewProph` |
 | an atomic extern that takes `Prophecy(name, .Cons(v, rest))` and gives `Prophecy(name, rest)` | `prophecy_resolve`, and `prophecy_resolve_atomic` where an invariant of kind `.Atomic` is open: the rule of the instruction, with `v` its result |
 | a `Prophecy` is held once | `prophecy_once` |
-| a `Prophecy` does not depend on what a thread has seen | `prophecy_objective` |
+| a `Prophecy` does not depend on what a thread has seen | `prophecy_objective`, `Prophecy_objective` |
+| `Prophecy(name, values)`, with the values the calls of `resolve` carry | `Prophecy p vs`: `prophecy p pvs` with `vs` the second word of each pair |
+| `prophecy.new`, `prophecy.resolve`, `prophecy.end` | `new_spec`, `resolve_spec` on `resolve p w`, `prophecy_end` |
 
 `prophecy_resolve` takes the rule of the instruction as it is, a weakest
 precondition of `e`, and gives the weakest precondition of `Resolve e #p
@@ -2507,7 +2545,9 @@ Where it differs from `lang.md` 4.9:
 - **A prophecy is resolved by an instruction that is one step.** The value
   it is resolved with is the value the instruction gives, and one more
   word `w`, which the program holds. An erased value that is not one word
-  has no place in the `Resolve` of the machine.
+  has no place in the `Resolve` of the machine. The `resolve` of the
+  library stands alone, so here it is a `Resolve` around a fence that
+  releases nothing, and its value is `w`.
 - **The values of a prophecy are words**, and not values of any type `V`.
 
 ### Sequential consistency
