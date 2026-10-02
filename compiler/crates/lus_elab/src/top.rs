@@ -1201,6 +1201,11 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.prelude", "sub", Builtin::Global(id)) => builtins.sub = Some(id),
         ("std.prelude", "half", Builtin::Global(id)) => builtins.half = Some(id),
         ("std.prelude", "pow2", Builtin::Global(id)) => builtins.pow2 = Some(id),
+        ("std.prelude", "mul", Builtin::Global(id)) => builtins.mul = Some(id),
+        ("std.prelude", "div", Builtin::Global(id)) => builtins.div = Some(id),
+        ("std.prelude", "rem", Builtin::Global(id)) => builtins.rem = Some(id),
+        ("std.prelude", "bitwise", Builtin::Global(id)) => builtins.bitwise = Some(id),
+        ("std.prelude", "int_diff", Builtin::Global(id)) => builtins.int_diff = Some(id),
         // The goal forms a hole may be decided against.
         ("std.prelude", "Le", Builtin::Type(id)) => builtins.le = Some(id),
         ("std.prelude", "Lt", Builtin::Global(id)) => builtins.lt = Some(id),
@@ -1243,6 +1248,25 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
             {
                 *slot = Some(id);
             }
+        }
+        // The other forms that reduce on literals (`lang.md` 2.15): the
+        // wrapping ones, the checked ones and the conversions.
+        ("std.machine", "add_wrap", Builtin::Global(id)) => builtins.wrapping[0] = Some(id),
+        ("std.machine", "sub_wrap", Builtin::Global(id)) => builtins.wrapping[1] = Some(id),
+        ("std.machine", "mul_wrap", Builtin::Global(id)) => builtins.wrapping[2] = Some(id),
+        ("std.machine", "add_checked", Builtin::Global(id)) => builtins.checked[0] = Some(id),
+        ("std.machine", "sub_checked", Builtin::Global(id)) => builtins.checked[1] = Some(id),
+        ("std.machine", "mul_checked", Builtin::Global(id)) => builtins.checked[2] = Some(id),
+        ("std.machine", "div_checked", Builtin::Global(id)) => builtins.checked[3] = Some(id),
+        ("std.machine", "rem_checked", Builtin::Global(id)) => builtins.checked[4] = Some(id),
+        ("std.machine", "shl_checked", Builtin::Global(id)) => builtins.checked[5] = Some(id),
+        ("std.machine", "shr_checked", Builtin::Global(id)) => builtins.checked[6] = Some(id),
+        ("std.machine", "convert", Builtin::Global(id)) => builtins.conversions[0] = Some(id),
+        ("std.machine", "convert_checked", Builtin::Global(id)) => {
+            builtins.conversions[1] = Some(id);
+        }
+        ("std.machine", "convert_wrap", Builtin::Global(id)) => {
+            builtins.conversions[2] = Some(id);
         }
         ("std.machine", "add_u64", Builtin::Global(id)) => builtins.add_u64 = Some(id),
         ("std.machine", "sub_u64", Builtin::Global(id)) => builtins.sub_u64 = Some(id),

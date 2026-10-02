@@ -91,6 +91,20 @@ pub struct Builtins {
     /// `pow2` of the prelude, which a closed width makes a closed number
     /// (`lang.md` 2.11).
     pub pow2: Option<GlobalId>,
+    /// `mul`, `div` and `rem` of the prelude, which compute in binary on
+    /// closed numbers as `add` does (`lang.md` 2.11).
+    pub mul: Option<GlobalId>,
+    /// `div` of the prelude: the quotient rounded down, and zero by zero.
+    pub div: Option<GlobalId>,
+    /// `rem` of the prelude: the remainder, and the dividend by zero.
+    pub rem: Option<GlobalId>,
+    /// `bitwise` of the prelude, the operation its `Bitwise` names on the
+    /// low bits of two numbers (`lang.md` 2.11).
+    pub bitwise: Option<GlobalId>,
+    /// `int_diff` of the prelude, the difference of two `Nat` as an `Int`:
+    /// the one function of `Int` that counts, which every other is written
+    /// with (`lang.md` 2.11).
+    pub int_diff: Option<GlobalId>,
     /// The name of the value among the fields of a some-type, `self`
     /// (`lang.md` 2.3 and 2.13): a tuple type is one when its last field has
     /// this name.
@@ -133,6 +147,18 @@ pub struct Builtins {
     /// (`lang.md` 2.12). A library that declares one of them is read by
     /// these, and one that declares none by the `u64` externs below.
     pub operations: [Option<GlobalId>; 12],
+    /// The wrapping forms of `machine.lus`, which give the value modulo
+    /// `pow2` of the width: `add_wrap`, `sub_wrap` and `mul_wrap`, in that
+    /// order (`lang.md` 2.11).
+    pub wrapping: [Option<GlobalId>; 3],
+    /// The checked forms of `machine.lus`, which decide when the program
+    /// runs what their operator owes: `add_checked`, `sub_checked`,
+    /// `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and
+    /// `shr_checked`, in that order (`lang.md` 2.11).
+    pub checked: [Option<GlobalId>; 7],
+    /// The conversions of `machine.lus`: `convert`, `convert_checked` and
+    /// `convert_wrap`, in that order (`lang.md` 2.11).
+    pub conversions: [Option<GlobalId>; 3],
     /// `eq_ref` of `memory.lus`, what `a == b` stands for on two addresses
     /// (`lang.md` 2.12).
     pub eq_ref: Option<GlobalId>,
