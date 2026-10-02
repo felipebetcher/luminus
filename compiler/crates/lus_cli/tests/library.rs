@@ -67,16 +67,13 @@ type Owed = (&'static str, &'static str);
 /// reads another reports what that one owes too, at the lines of that one:
 /// those are held against the entry of that file. A file with no entry
 /// gives none.
-const STILL_REPORTS: &[(&str, &[Owed])] = &[
-    ("arc", &[("LUS7001", "std/arc.lus:1011")]),
-    (
-        "table",
-        &[
-            ("LUS9001", "examples/table.lus:43"),
-            ("LUS9001", "examples/table.lus:50"),
-        ],
-    ),
-];
+const STILL_REPORTS: &[(&str, &[Owed])] = &[(
+    "table",
+    &[
+        ("LUS9001", "examples/table.lus:43"),
+        ("LUS9001", "examples/table.lus:50"),
+    ],
+)];
 
 #[test]
 fn every_file_reports_the_codes_and_the_lines_this_suite_names() {

@@ -619,6 +619,69 @@ fn a_difference_of_marks_on_a_binder_is_not_equal() {
     assert!(convertible(&mut k, with_many, with_renamed));
 }
 
+/// `(left: Nat, right: <field>)`, a tuple type of two fields.
+fn pair_ty(f: &mut Fixture, field: lus_core::term::Binder) -> TermId {
+    let nat = f.nat();
+    let left = f.b().binder(Mark::Many, "left", nat);
+    f.b().tuple_ty(&[left, field])
+}
+
+#[test]
+fn two_tuple_types_are_one_whatever_role_a_field_has() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    // The same field, written in one type and implicit in the other, as it
+    // is at an instance where its type turned out a fact (`lang.md` 2.13).
+    let written = f.b().binder(Mark::Many, "right", nat);
+    let implicit = f.b().implicit(Mark::Many, "right", nat);
+    let renamed = f.b().implicit(Mark::Many, "other", nat);
+    let with_written = pair_ty(&mut f, written);
+    let with_implicit = pair_ty(&mut f, implicit);
+    let with_renamed = pair_ty(&mut f, renamed);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(convertible(&mut k, with_written, with_implicit));
+    assert!(convertible(&mut k, with_implicit, with_written));
+    assert!(convertible(&mut k, with_written, with_renamed));
+}
+
+#[test]
+fn two_tuple_types_that_differ_by_a_mark_are_two_types() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let many = f.b().binder(Mark::Many, "right", nat);
+    let erased = f.b().binder(Mark::Erased, "right", nat);
+    // The role is the same on both, and the mark alone tells them apart.
+    let hidden = f.b().implicit(Mark::Many, "right", nat);
+    let hidden_erased = f.b().implicit(Mark::Erased, "right", nat);
+    let with_many = pair_ty(&mut f, many);
+    let with_erased = pair_ty(&mut f, erased);
+    let with_hidden = pair_ty(&mut f, hidden);
+    let with_hidden_erased = pair_ty(&mut f, hidden_erased);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(!convertible(&mut k, with_many, with_erased));
+    assert!(!convertible(&mut k, with_hidden, with_hidden_erased));
+    assert!(!convertible(&mut k, with_many, with_hidden_erased));
+}
+
+#[test]
+fn two_tuple_types_that_differ_by_a_type_are_two_types() {
+    let mut f = Fixture::new();
+    let nat = f.nat();
+    let pair = f.pair_of_nats();
+    let number = f.b().binder(Mark::Many, "right", nat);
+    let record = f.b().binder(Mark::Many, "right", pair);
+    let hidden_record = f.b().implicit(Mark::Many, "right", pair);
+    let with_number = pair_ty(&mut f, number);
+    let with_record = pair_ty(&mut f, record);
+    let with_hidden_record = pair_ty(&mut f, hidden_record);
+    let info = CheckInfo::default();
+    let mut k = kernel(&f.p.b, &info);
+    assert!(!convertible(&mut k, with_number, with_record));
+    assert!(!convertible(&mut k, with_number, with_hidden_record));
+}
+
 #[test]
 fn two_calls_of_one_function_compare_their_arguments_first() {
     let mut f = Fixture::new();

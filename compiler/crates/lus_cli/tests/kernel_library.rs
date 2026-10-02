@@ -30,14 +30,6 @@ const ENDLESS: &[&str] = &[];
 
 /// The refusals that are known: the file, the declaration and the reason.
 const KNOWN: &[(&str, &str, &str)] = &[
-    // `alive` takes apart a pair whose second field is a fact, and the type
-    // of the pair differs from the one asked only by the role of a field
-    // (`lang.md` 2.13).
-    (
-        "std/arc.lus",
-        "alive",
-        "the type of this term is not the type its place asks for",
-    ),
     // The call of a function the checker runs gives an array, so it is no
     // term, and the kernel does not yet take such a call as the term a
     // constant computes, nor run it: it has no memory of its own
