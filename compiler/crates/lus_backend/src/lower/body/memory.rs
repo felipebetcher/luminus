@@ -35,7 +35,7 @@
 //! **Erased memory.** A twin, a content, a fact and a `Place` have class `0`,
 //! so no runtime position holds one, and they lower to nothing.
 
-use lus_core::check::tokens::leaves_out;
+use lus_core::check::tokens::is_some_type;
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, eval, force};
 use lus_core::ids::{FormId, Ix, Lvl, Origin, PlaceId, TermId};
@@ -369,7 +369,10 @@ impl Lowering<'_> {
         // A cell of a value with parameters of its type left out is the cell
         // of that value: its fields are those of the type of the value
         // (`lang.md` 2.10). The parameters are erased, so a variable stands
-        // for each.
+        // for each. What tells such a type is the name of its value,
+        // `self` (`lang.md` 2.3): a tuple type written with erased fields
+        // before its last, `(k: 0 u64, v: Point)`, is a record, and its
+        // fields are its own.
         for _ in 0..MAX_DEPTH {
             let forced = force(self.cx, record.clone()).map_err(fail)?;
             let Value::TupleTy(closure, _) = &forced else {
@@ -381,7 +384,7 @@ impl Lowering<'_> {
                 .telescope(closure.telescope)
                 .ok_or_else(|| internal(origin, "a telescope the store does not hold"))?
                 .to_vec();
-            if !leaves_out(&binders) {
+            if !is_some_type(self.cx, &binders) {
                 break;
             }
             let Some((last, left)) = binders.split_last() else {
