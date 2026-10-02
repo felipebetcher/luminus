@@ -1195,14 +1195,14 @@ fn a_number_of_eight_bits_and_a_byte_are_two_types() {
         )
     };
     clean(&around(
-        "    v2 = narrow v0\n    v3 = widen v2\n    v4 = byteof v2\n    v5 = numberof v4\n    v6 = freeze v4\n    store v1, v6\n    v7 = load v1 : byte\n    v8 = load v1 : i8\n",
+        "    v2 = convert i64 to i8 v0\n    v3 = convert i8 to i64 v2\n    v4 = byteof v2\n    v5 = numberof v4\n    v6 = freeze v4\n    store v1, v6\n    v7 = load v1 : byte\n    v8 = load v1 : i8\n",
     ));
     assert_eq!(
-        one_around("    v2 = narrow v1\n"),
+        one_around("    v2 = convert i64 to i8 v1\n"),
         wrong(0, 1, Ty::I64, Ty::Ptr)
     );
     assert_eq!(
-        one_around("    v2 = widen v0\n"),
+        one_around("    v2 = convert i8 to i64 v0\n"),
         wrong(0, 0, Ty::I8, Ty::I64)
     );
     assert_eq!(
@@ -1212,53 +1212,74 @@ fn a_number_of_eight_bits_and_a_byte_are_two_types() {
     // A number is no byte and a byte is no number: each is turned into the
     // other by its own instruction.
     assert_eq!(
-        one_around("    v2 = narrow v0\n    v3 = numberof v2\n"),
+        one_around("    v2 = convert i64 to i8 v0\n    v3 = numberof v2\n"),
         wrong(1, 2, Ty::Byte, Ty::I8)
     );
     assert_eq!(
-        one_around("    v2 = narrow v0\n    v3 = freeze v2\n"),
+        one_around("    v2 = convert i64 to i8 v0\n    v3 = freeze v2\n"),
         wrong(1, 2, Ty::Byte, Ty::I8)
     );
     assert_eq!(
-        one_around("    v2 = narrow v0\n    v3 = byteof v2\n    v4 = widen v3\n"),
+        one_around(
+            "    v2 = convert i64 to i8 v0\n    v3 = byteof v2\n    v4 = convert i8 to i64 v3\n"
+        ),
         wrong(2, 3, Ty::I8, Ty::Byte)
     );
     // Nothing computes with either.
     assert_eq!(
-        one_around("    v2 = narrow v0\n    v3 = add v0, v2\n"),
+        one_around("    v2 = convert i64 to i8 v0\n    v3 = add v0, v2\n"),
         wrong(1, 2, Ty::I64, Ty::I8)
     );
 }
 
 #[test]
-fn neither_a_number_of_eight_bits_nor_a_byte_crosses_to_c() {
-    let crossing = |symbol: u32, place: CPlace| {
-        at(
-            None,
-            None,
-            None,
-            RirErrorKind::ByteCrossesToC {
-                symbol: SymbolId::new(symbol),
-                place,
-            },
-        )
-    };
+fn an_integer_of_any_width_and_a_byte_cross_to_c() {
     let text = "variant Small { number(i8); none; }
-layout Raw = struct { i64, [byte; 8] }
-symbol putc(i8)
+layout Raw = struct { i64, [byte; 8], i16, i32 }
+symbol putc(i8) -> signed i8
 symbol peek(ptr) -> byte
-symbol fill(Raw)
+symbol fill(Raw, signed i16, i32)
 symbol small() -> Small
 symbol fine(ptr, i64) -> int
 ";
+    assert_eq!(errors(text), Vec::new());
+    // A signed integer of C is an integer, and the value given for it is of
+    // its width.
+    let mut program = Program::new();
+    program.symbols.push(Symbol {
+        name: "f".to_string(),
+        params: vec![CType::Signed(Ty::Ptr)],
+        result: None,
+    });
+    let found = match verify(&program) {
+        Ok(()) => Vec::new(),
+        Err(found) => found,
+    };
+    assert_eq!(
+        found,
+        vec![at(None, None, None, RirErrorKind::NotAnInteger(Ty::Ptr))]
+    );
+    let text = "symbol take(signed i16)
+
+function f(v0: i16, v1: i32) -> () {
+b0(v0: i16, v1: i32):
+    callsymbol take(v0)
+    callsymbol take(v1)
+    return
+}
+";
     assert_eq!(
         errors(text),
-        vec![
-            crossing(0, CPlace::Param(0)),
-            crossing(1, CPlace::Result),
-            crossing(2, CPlace::Param(0)),
-            crossing(3, CPlace::Result),
-        ]
+        vec![at(
+            Some(0),
+            Some(0),
+            Some(1),
+            RirErrorKind::WrongType {
+                value: ValueId::new(1),
+                want: Want::Is(Ty::I16),
+                got: Ty::I32,
+            },
+        )]
     );
 }
 
@@ -2215,6 +2236,7 @@ fn a_value_the_function_does_not_define_is_reported() {
                 from: ValueId::new(0),
                 ty: Ty::I64,
                 volatile: false,
+                unaligned: false,
             },
         }],
         End::Return(Vec::new()),

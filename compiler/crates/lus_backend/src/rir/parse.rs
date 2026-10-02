@@ -21,6 +21,7 @@
 //!                                                     static data, one datum
 //!                                                     for each leaf of `lay`
 //! datum    ::= NUM                                    a 64 bit word
+//!            | int NUM                                an integer of that width
 //!            | "null"
 //!            | "string" STRINGID                      the address of a string
 //!            | "data" DATAID                          of another constant
@@ -30,13 +31,17 @@
 //!                                                     `VARIANT_DEPTH_LIMIT` deep
 //! main     ::= "main" "=" NAME
 //!
-//! ty       ::= "i64" | "i8" | "byte" | "ptr" | "code" | NAME   a variant
+//! ty       ::= int | "byte" | "ptr" | "code" | NAME   a variant
+//! int      ::= "i8" | "i16" | "i32" | "i64"           an integer of that width
 //! lay      ::= ty | NAME                              a leaf, or a struct layout
-//!            | "[" lay ";" NUM "]"                    an array, nested at most
+//!            | "[" lay ";" NUM "]"                    an array
+//!            | "unaligned" lay                        the same at alignment 1;
+//!                                                     the two nest at most
 //!                                                     `MOST_ARRAY_DEPTH` deep
 //! cty      ::= ty | "int" | "const" "ptr" | NAME      a leaf, C's `int`, a
-//!                                                     `const` pointer, or a
-//!                                                     struct by value
+//!            | "signed" int                           `const` pointer, a
+//!                                                     struct by value, or a
+//!                                                     signed integer
 //!
 //! function ::= head block+ "}"
 //! head     ::= "function" NAME "(" [ param {"," param} ] ")"
@@ -48,6 +53,15 @@
 //! inst     ::= [ VALUE {"," VALUE} "=" ] op
 //!
 //! op       ::= "const" NUM                            a 64 bit word
+//!            | "const" int NUM                        an integer of that width
+//!            | "int" intop int VALUE "," VALUE        two integers of one width
+//!            | "checked" chkop [ "signed" ] int VALUE "," VALUE ":" NAME
+//!            | "compare" cmp int VALUE "," VALUE ":" NAME
+//!            | "convert" [ "signed" ] int "to" int VALUE
+//!                                                     the bits at another width;
+//!                                                     `signed` is of the source
+//!            | "convert" "checked" [ "signed" ] int "to" [ "signed" ] int
+//!                          VALUE ":" NAME             the number at another type
 //!            | "null"
 //!            | "string" STRINGID
 //!            | "data" DATAID                          a constant's address
@@ -60,8 +74,8 @@
 //!            | "make" NAME "." NAME "(" [ VALUE {"," VALUE} ] ")"
 //!            | "fieldaddr" VALUE "," NAME "," NUM      a struct layout
 //!            | "elemaddr" [ "inbounds" ] VALUE "," lay "," VALUE
-//!            | "load" [ "volatile" ] VALUE ":" ty
-//!            | "store" [ "volatile" ] VALUE "," VALUE
+//!            | "load" [ "volatile" ] [ "unaligned" ] VALUE ":" ty
+//!            | "store" [ "volatile" ] [ "unaligned" ] VALUE "," VALUE
 //!            | "atomicload" order VALUE               an atomic cell of an `i64`
 //!            | "atomicstore" order VALUE "," VALUE
 //!            | "atomicexchange" order order VALUE "," VALUE "," VALUE ":" NAME
@@ -70,8 +84,6 @@
 //!                                                     it is not
 //!            | ("atomicadd" | "atomicsub") order VALUE "," VALUE
 //!            | "fence" order
-//!            | "narrow" VALUE                         an `i64` as an `i8`
-//!            | "widen" VALUE                          an `i8` as an `i64`
 //!            | "byteof" VALUE                         an `i8` as a `byte`
 //!            | "numberof" VALUE                       a `byte` as an `i8`
 //!            | "freeze" VALUE                         a `byte` that stays
@@ -91,6 +103,11 @@
 //!            | "callsymbol" NAME "(" [ carg {"," carg} ] ")"
 //! carg     ::= VALUE | NAME "{" [ VALUE {"," VALUE} ] "}"   a struct layout
 //! order    ::= "relaxed" | "acquire" | "release" | "acqrel" | "seqcst"
+//! intop    ::= "add" | "addnuw" | "addnsw" | "sub" | "subnuw" | "subnsw"
+//!            | "mul" | "mulnuw" | "mulnsw" | "udiv" | "sdiv" | "urem" | "srem"
+//!            | "and" | "or" | "xor" | "shl" | "lshr" | "ashr"
+//! chkop    ::= "add" | "sub" | "mul" | "div" | "rem" | "shl" | "shr"
+//! cmp      ::= "ult" | "slt" | "eq"
 //!
 //! end      ::= "jump" BLOCK "(" [ VALUE {"," VALUE} ] ")"
 //!            | "switch" VALUE "{" [ arm {"," arm} ] "}"
@@ -127,8 +144,9 @@
 //! is a leaf and has no entry of its own, and the two places that need a
 //! struct, `fieldaddr` and a struct argument of a `callsymbol`, take the name
 //! of one. A variant and a struct layout share one namespace, because a name
-//! in a `lay` is one or the other, and neither may be called `i64`, `ptr`,
-//! `code` or `int`, which name types wherever they stand.
+//! in a `lay` is one or the other, and neither may be called `i8`, `i16`,
+//! `i32`, `i64`, `byte`, `ptr`, `code`, `int`, `const`, `signed` or
+//! `unaligned`, which name types wherever they stand.
 //!
 //! The reader checks what it needs to build the program: that a name is
 //! defined, that a value is defined once, that a block exists, that the number
@@ -147,9 +165,9 @@ use std::collections::BTreeMap;
 
 use super::verify::VARIANT_DEPTH_LIMIT;
 use super::{
-    Block, CArg, CType, CtorDef, DataDef, DataId, Datum, End, FuncId, Function, FunctionFacts,
-    Inst, Lay, LayoutId, LeavesError, Op, Order, ParamFacts, Program, StringId, StructDef, Symbol,
-    SymbolId, Ty, ValueId, VariantDef, VariantId,
+    Block, CArg, CType, CheckedOp, Compare, CtorDef, DataDef, DataId, Datum, End, FuncId, Function,
+    FunctionFacts, Inst, IntOp, Lay, LayoutId, LeavesError, Op, Order, ParamFacts, Program,
+    StringId, StructDef, Symbol, SymbolId, Ty, ValueId, VariantDef, VariantId,
 };
 
 /// What is wrong with one line of a text program, and where.
@@ -635,7 +653,11 @@ enum RawTy {
     Int,
     /// C's `const T *`, which only a `symbol` line may name.
     ConstPtr,
+    /// A signed integer of C, which only a `symbol` line may name.
+    Signed(Ty),
     Named(String),
+    /// What it holds, at alignment 1.
+    Unaligned(Box<RawTy>),
     /// An array: what it holds under every bracket, and the count of each
     /// bracket from the outside in.
     Array {
@@ -700,6 +722,7 @@ struct RawData {
 /// The value of one leaf of a constant, as written.
 enum RawDatum {
     I64(u64),
+    Int(Ty, u64),
     Null,
     String(Tagged),
     Data(Tagged),
@@ -750,6 +773,42 @@ enum Arith {
 /// An instruction as written.
 enum RawOp {
     ConstI64(u64),
+    Const(Ty, u64),
+    Int {
+        op: IntOp,
+        ty: Ty,
+        a: Tagged,
+        b: Tagged,
+    },
+    IntChecked {
+        op: CheckedOp,
+        signed: bool,
+        ty: Ty,
+        a: Tagged,
+        b: Tagged,
+        option: Named,
+    },
+    IntCompare {
+        op: Compare,
+        ty: Ty,
+        a: Tagged,
+        b: Tagged,
+        dec: Named,
+    },
+    Convert {
+        from: Ty,
+        signed: bool,
+        to: Ty,
+        a: Tagged,
+    },
+    ConvertChecked {
+        from: Ty,
+        from_signed: bool,
+        to: Ty,
+        to_signed: bool,
+        a: Tagged,
+        option: Named,
+    },
     ConstNull,
     ConstString(Tagged),
     ConstData(Tagged),
@@ -797,11 +856,13 @@ enum RawOp {
         from: Tagged,
         ty: RawTyAt,
         volatile: bool,
+        unaligned: bool,
     },
     Store {
         to: Tagged,
         value: Tagged,
         volatile: bool,
+        unaligned: bool,
     },
     AtomicLoad {
         from: Tagged,
@@ -827,8 +888,6 @@ enum RawOp {
         order: Order,
     },
     Fence(Order),
-    Narrow(Tagged),
-    Widen(Tagged),
     ByteOf(Tagged),
     NumberOf(Tagged),
     Freeze(Tagged),
@@ -1088,6 +1147,9 @@ fn read_datum(line: &mut Line, depth: u32) -> Result<RawDatum, TextError> {
     let word = line
         .word()
         .map_err(|_| error(pos, "the value of a leaf was expected here"))?;
+    if let Some(ty) = Ty::of_integer_text(&word) {
+        return Ok(RawDatum::Int(ty, line.u64()?));
+    }
     match word.as_str() {
         "null" => Ok(RawDatum::Null),
         "string" => Ok(RawDatum::String(line.tagged('s', "the name of a string")?)),
@@ -1124,6 +1186,12 @@ fn read_main(line: &mut Line) -> Result<Named, TextError> {
 /// A C type as a symbol line writes it: a type, or `const ptr`.
 fn read_cty(line: &mut Line) -> Result<RawTyAt, TextError> {
     let pos = line.pos();
+    if line.eat_word("signed") {
+        return Ok(RawTyAt {
+            ty: RawTy::Signed(read_int_ty(line)?),
+            pos,
+        });
+    }
     if !line.eat_word("const") {
         return read_ty(line);
     }
@@ -1136,14 +1204,22 @@ fn read_cty(line: &mut Line) -> Result<RawTyAt, TextError> {
     })
 }
 
-/// A type or a layout, as written. The brackets of an array are counted and
-/// read with no recursion.
+/// A type or a layout, as written. The brackets of an array and the marks
+/// of alignment 1 are counted and read with no recursion.
 fn read_ty(line: &mut Line) -> Result<RawTyAt, TextError> {
     let pos = line.pos();
-    let mut depth = 0usize;
-    while line.eat_punct("[") {
-        depth += 1;
-        if depth > MOST_ARRAY_DEPTH {
+    // What stands around the innermost type, from the outside in: true for
+    // the bracket of an array, false for a mark of alignment 1.
+    let mut around: Vec<bool> = Vec::new();
+    loop {
+        if line.eat_punct("[") {
+            around.push(true);
+        } else if line.eat_word("unaligned") {
+            around.push(false);
+        } else {
+            break;
+        }
+        if around.len() > MOST_ARRAY_DEPTH {
             return Err(error(
                 pos,
                 format!("an array nests at most {MOST_ARRAY_DEPTH} deep"),
@@ -1153,6 +1229,8 @@ fn read_ty(line: &mut Line) -> Result<RawTyAt, TextError> {
     let word = line.word()?;
     let ty = match word.as_str() {
         "i64" => RawTy::Scalar(Ty::I64),
+        "i32" => RawTy::Scalar(Ty::I32),
+        "i16" => RawTy::Scalar(Ty::I16),
         "i8" => RawTy::Scalar(Ty::I8),
         "byte" => RawTy::Scalar(Ty::Byte),
         "ptr" => RawTy::Scalar(Ty::Ptr),
@@ -1160,25 +1238,24 @@ fn read_ty(line: &mut Line) -> Result<RawTyAt, TextError> {
         "int" => RawTy::Int,
         _ => RawTy::Named(word),
     };
-    if depth == 0 {
-        return Ok(RawTyAt { ty, pos });
+    // The innermost bracket closes first, so the type is built from the
+    // inside out.
+    let mut ty = ty;
+    for array in around.iter().rev() {
+        ty = match array {
+            true => {
+                line.punct(";")?;
+                let count = line.u64()?;
+                line.punct("]")?;
+                RawTy::Array {
+                    of: Box::new(ty),
+                    counts: vec![count],
+                }
+            }
+            false => RawTy::Unaligned(Box::new(ty)),
+        };
     }
-    // The innermost bracket closes first, so the counts are read from the
-    // inside out and kept from the outside in.
-    let mut counts = Vec::with_capacity(depth);
-    for _ in 0..depth {
-        line.punct(";")?;
-        counts.push(line.u64()?);
-        line.punct("]")?;
-    }
-    counts.reverse();
-    Ok(RawTyAt {
-        ty: RawTy::Array {
-            of: Box::new(ty),
-            counts,
-        },
-        pos,
-    })
+    Ok(RawTyAt { ty, pos })
 }
 
 /// The head of a function, up to its opening brace.
@@ -1381,7 +1458,97 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         .word()
         .map_err(|_| error(pos, "an instruction was expected here"))?;
     match word.as_str() {
-        "const" => Ok(RawOp::ConstI64(line.u64()?)),
+        "const" => match line.peek() {
+            Some(Tok::Word(_)) => {
+                let ty = read_int_ty(line)?;
+                Ok(RawOp::Const(ty, line.u64()?))
+            }
+            _ => Ok(RawOp::ConstI64(line.u64()?)),
+        },
+        "int" => {
+            let at = line.pos();
+            let name = line.word()?;
+            let op = IntOp::of_text(&name)
+                .ok_or_else(|| error(at, format!("`{name}` is no operation on integers")))?;
+            let ty = read_int_ty(line)?;
+            let a = line.tagged('v', "a value")?;
+            line.punct(",")?;
+            let b = line.tagged('v', "a value")?;
+            Ok(RawOp::Int { op, ty, a, b })
+        }
+        "checked" => {
+            let at = line.pos();
+            let name = line.word()?;
+            let op = CheckedOp::of_text(&name)
+                .ok_or_else(|| error(at, format!("`{name}` is no checked operation")))?;
+            let signed = line.eat_word("signed");
+            let ty = read_int_ty(line)?;
+            let a = line.tagged('v', "a value")?;
+            line.punct(",")?;
+            let b = line.tagged('v', "a value")?;
+            line.punct(":")?;
+            Ok(RawOp::IntChecked {
+                op,
+                signed,
+                ty,
+                a,
+                b,
+                option: line.named()?,
+            })
+        }
+        "compare" => {
+            let at = line.pos();
+            let name = line.word()?;
+            let op = Compare::of_text(&name)
+                .ok_or_else(|| error(at, format!("`{name}` is no comparison")))?;
+            let ty = read_int_ty(line)?;
+            let a = line.tagged('v', "a value")?;
+            line.punct(",")?;
+            let b = line.tagged('v', "a value")?;
+            line.punct(":")?;
+            Ok(RawOp::IntCompare {
+                op,
+                ty,
+                a,
+                b,
+                dec: line.named()?,
+            })
+        }
+        "convert" => {
+            let checked = line.eat_word("checked");
+            let from_signed = line.eat_word("signed");
+            let from = read_int_ty(line)?;
+            if !line.eat_word("to") {
+                return Err(line.error("`to` was expected here"));
+            }
+            let at = line.pos();
+            let to_signed = line.eat_word("signed");
+            if to_signed && !checked {
+                return Err(error(
+                    at,
+                    "a `convert` that is not `checked` has the sign of its source alone",
+                ));
+            }
+            let to = read_int_ty(line)?;
+            let a = line.tagged('v', "a value")?;
+            if !checked {
+                return Ok(RawOp::Convert {
+                    from,
+                    signed: from_signed,
+                    to,
+                    a,
+                });
+            }
+            line.punct(":")?;
+            Ok(RawOp::ConvertChecked {
+                from,
+                from_signed,
+                to,
+                to_signed,
+                a,
+                option: line.named()?,
+            })
+        }
         "null" => Ok(RawOp::ConstNull),
         "string" => Ok(RawOp::ConstString(
             line.tagged('s', "the name of a string")?,
@@ -1439,22 +1606,26 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         }
         "load" => {
             let volatile = line.eat_word("volatile");
+            let unaligned = line.eat_word("unaligned");
             let from = line.tagged('v', "a value")?;
             line.punct(":")?;
             Ok(RawOp::Load {
                 from,
                 ty: read_ty(line)?,
                 volatile,
+                unaligned,
             })
         }
         "store" => {
             let volatile = line.eat_word("volatile");
+            let unaligned = line.eat_word("unaligned");
             let to = line.tagged('v', "a value")?;
             line.punct(",")?;
             Ok(RawOp::Store {
                 to,
                 value: line.tagged('v', "a value")?,
                 volatile,
+                unaligned,
             })
         }
         "atomicload" => {
@@ -1495,8 +1666,6 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         "atomicadd" => read_atomic_arith(line, false),
         "atomicsub" => read_atomic_arith(line, true),
         "fence" => Ok(RawOp::Fence(read_order(line)?)),
-        "narrow" => Ok(RawOp::Narrow(line.tagged('v', "a value")?)),
-        "widen" => Ok(RawOp::Widen(line.tagged('v', "a value")?)),
         "byteof" => Ok(RawOp::ByteOf(line.tagged('v', "a value")?)),
         "numberof" => Ok(RawOp::NumberOf(line.tagged('v', "a value")?)),
         "freeze" => Ok(RawOp::Freeze(line.tagged('v', "a value")?)),
@@ -1558,6 +1727,15 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         }
         other => Err(error(pos, format!("`{other}` is no instruction"))),
     }
+}
+
+/// An integer type, where an instruction names the width it works at.
+fn read_int_ty(line: &mut Line) -> Result<Ty, TextError> {
+    let pos = line.pos();
+    let word = line
+        .word()
+        .map_err(|_| error(pos, "an integer type was expected here"))?;
+    Ty::of_integer_text(&word).ok_or_else(|| error(pos, format!("`{word}` is no integer type")))
 }
 
 /// The memory order of an atomic instruction.
@@ -1762,7 +1940,17 @@ fn declare(raw: &RawProgram, names: &mut Names, errors: &mut Errors) {
 fn not_a_type_word(name: &Named, errors: &mut Errors) {
     if matches!(
         name.name.as_str(),
-        "i64" | "i8" | "byte" | "ptr" | "code" | "int" | "const"
+        "i64"
+            | "i32"
+            | "i16"
+            | "i8"
+            | "byte"
+            | "ptr"
+            | "code"
+            | "int"
+            | "const"
+            | "signed"
+            | "unaligned"
     ) {
         errors.at(
             name.pos,
@@ -1805,7 +1993,7 @@ fn find<T: Copy>(
 /// A type: a scalar, or the name of a variant.
 fn resolve_ty(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Ty> {
     match &at.ty {
-        RawTy::Array { .. } => {
+        RawTy::Array { .. } | RawTy::Unaligned(_) => {
             errors.at(
                 at.pos,
                 "an array is a place in memory, and no value has it as its type",
@@ -1821,6 +2009,13 @@ fn resolve_ty(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Ty> {
             errors.at(
                 at.pos,
                 "`const ptr` is a C type, and only a symbol may name it",
+            );
+            None
+        }
+        RawTy::Signed(_) => {
+            errors.at(
+                at.pos,
+                "a signed integer is a C type, and only a symbol may name it",
             );
             None
         }
@@ -1849,6 +2044,13 @@ fn resolve_lay(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Lay> 
             }
             Some(lay)
         }
+        RawTy::Unaligned(of) => {
+            let inner = RawTyAt {
+                ty: (**of).clone(),
+                pos: at.pos,
+            };
+            Some(Lay::unaligned(resolve_lay(&inner, names, errors)?))
+        }
         RawTy::Scalar(ty) => Some(Lay::Leaf(*ty)),
         RawTy::Int => {
             errors.at(at.pos, "`int` is a C type, and only a symbol may name it");
@@ -1858,6 +2060,13 @@ fn resolve_lay(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Lay> 
             errors.at(
                 at.pos,
                 "`const ptr` is a C type, and only a symbol may name it",
+            );
+            None
+        }
+        RawTy::Signed(_) => {
+            errors.at(
+                at.pos,
+                "a signed integer is a C type, and only a symbol may name it",
             );
             None
         }
@@ -1894,7 +2103,7 @@ fn resolve_layout_id(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option
 /// A C type: a struct by value, C's `int`, or a leaf.
 fn resolve_ctype(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<CType> {
     match &at.ty {
-        RawTy::Array { .. } => {
+        RawTy::Array { .. } | RawTy::Unaligned(_) => {
             errors.at(
                 at.pos,
                 "C passes no array by value; an array crosses inside a struct",
@@ -1904,6 +2113,7 @@ fn resolve_ctype(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<CTy
         RawTy::Scalar(ty) => Some(CType::Leaf(*ty)),
         RawTy::Int => Some(CType::Int),
         RawTy::ConstPtr => Some(CType::ConstPtr),
+        RawTy::Signed(ty) => Some(CType::Signed(*ty)),
         RawTy::Named(name) => {
             if let Some(id) = names.layouts.get(name) {
                 return Some(CType::Struct(*id));
@@ -2061,6 +2271,10 @@ fn resolve_datum(
 ) -> Datum {
     match datum {
         RawDatum::I64(value) => Datum::I64(*value),
+        RawDatum::Int(ty, bits) => Datum::Int {
+            ty: *ty,
+            bits: *bits,
+        },
         RawDatum::Null => Datum::Null,
         RawDatum::String(id) => {
             if id.number as usize >= program.strings.len() {
@@ -2361,6 +2575,64 @@ fn report_no_count(op: &Op, body: &Body<'_>, program: &Program, pos: Pos, errors
 fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Errors) -> Option<Op> {
     let op = match raw {
         RawOp::ConstI64(value) => Op::ConstI64(*value),
+        RawOp::Const(ty, bits) => Op::Const {
+            ty: *ty,
+            bits: *bits,
+        },
+        RawOp::Int { op, ty, a, b } => Op::Int {
+            op: *op,
+            ty: *ty,
+            a: body.value(*a, errors)?,
+            b: body.value(*b, errors)?,
+        },
+        RawOp::IntChecked {
+            op,
+            signed,
+            ty,
+            a,
+            b,
+            option,
+        } => Op::IntChecked {
+            op: *op,
+            signed: *signed,
+            ty: *ty,
+            a: body.value(*a, errors)?,
+            b: body.value(*b, errors)?,
+            option: find(&body.names.variants, option, "variant", errors)?,
+        },
+        RawOp::IntCompare { op, ty, a, b, dec } => Op::IntCompare {
+            op: *op,
+            ty: *ty,
+            a: body.value(*a, errors)?,
+            b: body.value(*b, errors)?,
+            dec: find(&body.names.variants, dec, "variant", errors)?,
+        },
+        RawOp::Convert {
+            from,
+            signed,
+            to,
+            a,
+        } => Op::Convert {
+            from: *from,
+            signed: *signed,
+            to: *to,
+            a: body.value(*a, errors)?,
+        },
+        RawOp::ConvertChecked {
+            from,
+            from_signed,
+            to,
+            to_signed,
+            a,
+            option,
+        } => Op::ConvertChecked {
+            from: *from,
+            from_signed: *from_signed,
+            to: *to,
+            to_signed: *to_signed,
+            a: body.value(*a, errors)?,
+            option: find(&body.names.variants, option, "variant", errors)?,
+        },
         RawOp::ConstNull => Op::ConstNull,
         RawOp::ConstString(id) => {
             if id.number as usize >= program.strings.len() {
@@ -2469,19 +2741,27 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
             index: body.value(*index, errors)?,
             in_bounds: *in_bounds,
         },
-        RawOp::Load { from, ty, volatile } => Op::Load {
+        RawOp::Load {
+            from,
+            ty,
+            volatile,
+            unaligned,
+        } => Op::Load {
             from: body.value(*from, errors)?,
             ty: resolve_ty(ty, body.names, errors)?,
             volatile: *volatile,
+            unaligned: *unaligned,
         },
         RawOp::Store {
             to,
             value,
             volatile,
+            unaligned,
         } => Op::Store {
             to: body.value(*to, errors)?,
             value: body.value(*value, errors)?,
             volatile: *volatile,
+            unaligned: *unaligned,
         },
         RawOp::AtomicLoad { from, order } => Op::AtomicLoad {
             from: body.value(*from, errors)?,
@@ -2524,12 +2804,6 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
             }
         }
         RawOp::Fence(order) => Op::Fence { order: *order },
-        RawOp::Narrow(a) => Op::Narrow {
-            a: body.value(*a, errors)?,
-        },
-        RawOp::Widen(a) => Op::Widen {
-            a: body.value(*a, errors)?,
-        },
         RawOp::ByteOf(number) => Op::ByteOf {
             number: body.value(*number, errors)?,
         },

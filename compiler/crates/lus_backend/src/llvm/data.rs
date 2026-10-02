@@ -50,6 +50,12 @@ pub fn constant(program: &Program, layouts: &Layouts, index: usize) -> Result<St
         zeroes(&mut types, &mut values, gap);
         let (kind, text) = match scalar {
             Scalar::Word(word) => ("i64", word.to_string()),
+            Scalar::Int(ty, bits) => {
+                let kind = ty
+                    .integer_text()
+                    .ok_or_else(|| broken("a number of a type that is no integer"))?;
+                (kind, bits.to_string())
+            }
             Scalar::Null => ("ptr", "null".to_string()),
             Scalar::String(id) => {
                 if program.string(id).is_none() {

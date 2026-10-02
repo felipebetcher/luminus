@@ -5,28 +5,42 @@
 //! target and a symbol, how each parameter and the result are written, and the
 //! emitter follows the answer.
 //!
-//! What crosses: a leaf (`I64`, `Ptr`, a variant with no field as a word, a
-//! niche variant as its address), `Int`, a struct, and a variant with fields,
+//! What crosses: a leaf (an integer of any width, a `byte` as an `unsigned
+//! char`, `Ptr`, a variant with no field as a word, a niche variant as its
+//! address), a signed integer, `Int`, a struct, and a variant with fields,
 //! which crosses as the struct of lang.md 5: the tag word, then the payload.
 //! An array inside a struct is its elements one after the other, which is
-//! what C makes of `T a[n]` in a struct. Every leaf that crosses is 8 bytes,
-//! so every size here is a multiple of 8: an `i8` and a `byte` do not cross,
-//! which the verifier says of a symbol that holds one. A struct of size 0 does not cross,
+//! what C makes of `T a[n]` in a struct. A struct of size 0 does not cross,
 //! because C has no empty struct.
 //!
-//! **The rule, both targets.** A struct of 8 bytes is [`Pass::Words`] of one,
-//! of 16 bytes [`Pass::Words`] of two, larger is [`Pass::Memory`]. With only
-//! integer and pointer leaves there is no floating point class and no
-//! homogeneous aggregate; when `f64` comes, this rule grows and
-//! `tests/abi.rs` says so first.
+//! **A leaf.** An integer of 8 or of 16 bits is extended to a register by
+//! the caller, by its sign: `zeroext` on an unsigned one and on a `byte`,
+//! `signext` on a signed one, on an argument and on a result alike. One of
+//! 32 or of 64 bits carries neither.
+//!
+//! **The rule, both targets.** A struct of up to 8 bytes is [`Pass::Words`]
+//! of one, of up to 16 bytes [`Pass::Words`] of two, larger is
+//! [`Pass::Memory`]. With only integer and pointer leaves there is no
+//! floating point class and no homogeneous aggregate; when `f64` comes, this
+//! rule grows and `tests/abi.rs` says so first.
 //!
 //! **x86-64 System V.** Six integer registers. A `Memory` result takes the
 //! first for its address. Parameters are taken left to right: `Direct` takes
 //! one, `Words(n)` takes `n` when `n` are free, and when they are not it
 //! becomes `Memory` and takes none. Later `Direct` arguments still take what
-//! is free.
+//! is free. Each word of a struct in registers has a type of its own: the
+//! scalar that starts the word, when it is a word, an address, or a narrower
+//! integer with nothing after it in the word; and otherwise an integer of as
+//! many bytes as the struct has left, eight at most, so three bytes cross
+//! as an `i24`. In a variant the scalar that starts the payload is the one
+//! of the constructor C keeps the union as: the one of the largest
+//! alignment, and of the largest size among those. A struct that holds a
+//! scalar where the alignment of that scalar does not divide, as a field at
+//! alignment 1 may sit, goes through memory whatever its size.
 //!
-//! **arm64 macOS.** No counting: a small struct stays whole.
+//! **arm64 macOS.** No counting: a small struct stays whole. As an argument
+//! it is whole words, whatever its size. As a result of up to 8 bytes it is
+//! an integer of exactly its size.
 //!
 //! `clang` is the specification here, as it is for [`crate::layout`], and
 //! `tests/abi.rs` compares every answer of this module with the `declare` line
@@ -101,14 +115,26 @@ pub enum Word {
     Int,
     /// `ptr`.
     Pointer,
+    /// An integer of that many bytes, fewer than eight: `i8`, `i16`, `i24`
+    /// and so on. It is what a struct that ends inside the word crosses as.
+    Short(u8),
 }
 
 impl Word {
     /// What LLVM calls it.
-    pub fn text(self) -> &'static str {
+    pub fn text(self) -> String {
         match self {
-            Word::Int => "i64",
-            Word::Pointer => "ptr",
+            Word::Int => "i64".to_string(),
+            Word::Pointer => "ptr".to_string(),
+            Word::Short(bytes) => format!("i{}", u32::from(bytes) * 8),
+        }
+    }
+
+    /// The integer of that many bytes: a word for eight, and for more.
+    fn of_bytes(bytes: u64) -> Word {
+        match u8::try_from(bytes) {
+            Ok(short) if short < 8 => Word::Short(short),
+            _ => Word::Int,
         }
     }
 }
@@ -132,16 +158,22 @@ pub struct Crossing {
     pub pass: Pass,
     /// Its size in bytes.
     pub size: u64,
+    /// Its alignment in bytes.
+    pub align: u64,
     /// The LLVM type of each word, when it crosses in words.
     pub words: Vec<Word>,
     /// True when every scalar it holds is an address. `clang` writes a pointer
     /// and not a word for such a struct on arm64.
     pub all_pointers: bool,
     /// True when this parameter is a `Words(1)` that found no register free,
-    /// so its one word lands on the stack. `clang` coerces such a struct to a
-    /// plain `i64` whatever its word holds, and does not go through `byval`.
-    /// Only the register counting of x86-64 sets it.
+    /// so its one word lands on the stack. `clang` coerces such a struct to
+    /// an integer of its size whatever its word holds, and does not go
+    /// through `byval`. Only the register counting of x86-64 sets it.
     pub on_stack: bool,
+    /// True when a scalar of it sits at an offset its own alignment does
+    /// not divide, as a field at alignment 1 may. On x86-64 such a struct
+    /// crosses through memory whatever its size.
+    pub misaligned: bool,
     /// Where each of its leaves sits, when it crosses through a block of
     /// memory. A leaf that crosses on its own has none.
     pub leaves: Vec<LeafPlace>,
@@ -180,13 +212,21 @@ pub fn crossings(
     target: Target,
     symbol: &Symbol,
 ) -> Result<Crossings, AbiError> {
+    // What x86-64 makes of a small struct with a scalar off its alignment.
+    let through_memory = |mut found: Crossing| {
+        let small = matches!(found.pass, Pass::Words(_));
+        if target == Target::X8664Linux && found.misaligned && small {
+            found.pass = Pass::Memory { size: found.size };
+        }
+        found
+    };
     let result = match symbol.result {
         None => None,
-        Some(ctype) => Some(crossing(program, layouts, ctype)?),
+        Some(ctype) => Some(through_memory(crossing(program, layouts, ctype)?)),
     };
     let mut params = Vec::with_capacity(symbol.params.len());
     for ctype in &symbol.params {
-        params.push(crossing(program, layouts, *ctype)?);
+        params.push(through_memory(crossing(program, layouts, *ctype)?));
     }
     let mut passes: Vec<Pass> = params.iter().map(|found| found.pass).collect();
     if target == Target::X8664Linux {
@@ -244,8 +284,7 @@ pub fn crossing(program: &Program, layouts: &Layouts, ctype: CType) -> Result<Cr
     match ctype {
         // C's `int` is four bytes and crosses in one register.
         CType::Int => Ok(direct(4)),
-        CType::Leaf(Ty::I64 | Ty::Ptr | Ty::Code) | CType::ConstPtr => Ok(direct(8)),
-        CType::Leaf(Ty::I8 | Ty::Byte) => Err(narrow()),
+        CType::ConstPtr => Ok(direct(8)),
         CType::Leaf(Ty::Variant(id)) => {
             let def = program
                 .variant(id)
@@ -260,18 +299,24 @@ pub fn crossing(program: &Program, layouts: &Layouts, ctype: CType) -> Result<Cr
                 offset: 0,
                 ty: Ty::Variant(id),
             }];
-            aggregate(program, layouts, ctype, &def.name, size, leaves)
+            let align = layouts.of_variant(id).map_or(8, |found| found.align);
+            aggregate(program, layouts, ctype, &def.name, (size, align), leaves)
         }
+        // Every other leaf is one scalar, of the size the target gives it.
+        CType::Leaf(ty) | CType::Signed(ty) => match layouts.of_ty(ty) {
+            Some(found) => Ok(direct(found.size)),
+            None => Err(AbiError::Broken(format!(
+                "the type {ty:?} has no size on the target"
+            ))),
+        },
         CType::Struct(id) => {
             let def = program
                 .layout(id)
                 .ok_or_else(|| AbiError::Broken(format!("no layout has the id {}", id.index())))?;
-            let size = layouts
-                .of_layout(id)
-                .ok_or_else(|| {
-                    AbiError::Broken(format!("the struct `{}` has no layout", def.name))
-                })?
-                .size;
+            let whole = layouts.of_layout(id).ok_or_else(|| {
+                AbiError::Broken(format!("the struct `{}` has no layout", def.name))
+            })?;
+            let size = whole.size;
             // A struct of size 0 is refused from its size, before anything
             // walks over it: it holds no scalar however deep it is, and a tree
             // of empty structs has more nodes than leaves.
@@ -279,7 +324,14 @@ pub fn crossing(program: &Program, layouts: &Layouts, ctype: CType) -> Result<Cr
                 return Err(AbiError::EmptyStruct(def.name.clone()));
             }
             let leaves = leaf_places(program, layouts, id)?;
-            aggregate(program, layouts, ctype, &def.name, size, leaves)
+            aggregate(
+                program,
+                layouts,
+                ctype,
+                &def.name,
+                (size, whole.align),
+                leaves,
+            )
         }
     }
 }
@@ -289,9 +341,11 @@ fn direct(size: u64) -> Crossing {
     Crossing {
         pass: Pass::Direct,
         size,
+        align: size,
         words: Vec::new(),
         all_pointers: false,
         on_stack: false,
+        misaligned: false,
         leaves: Vec::new(),
     }
 }
@@ -304,7 +358,7 @@ fn aggregate(
     layouts: &Layouts,
     ctype: CType,
     name: &str,
-    size: u64,
+    (size, align): (u64, u64),
     leaves: Vec<LeafPlace>,
 ) -> Result<Crossing, AbiError> {
     if size == 0 {
@@ -315,9 +369,11 @@ fn aggregate(
         return Ok(Crossing {
             pass: Pass::Memory { size },
             size,
+            align,
             words: Vec::new(),
             all_pointers: false,
             on_stack: false,
+            misaligned: false,
             leaves,
         });
     }
@@ -326,31 +382,55 @@ fn aggregate(
     let parts = scalar_parts(program, layouts, ctype)?;
     let mut words = Vec::with_capacity(count as usize);
     for index in 0..count {
-        let at = index.saturating_mul(8);
-        // The first scalar that starts at the word is what `clang` writes
-        // there, which for a union is its first member.
-        let found = parts
-            .iter()
-            .find(|(offset, _)| *offset == at)
-            .map(|(_, word)| *word);
-        words.push(found.unwrap_or(Word::Int));
+        words.push(word_at(&parts, index.saturating_mul(8), size));
     }
-    let all_pointers = !parts.is_empty() && parts.iter().all(|(_, word)| *word == Word::Pointer);
+    let all_pointers = !parts.is_empty() && parts.iter().all(|part| part.pointer);
+    // Every scalar is as aligned as it is large.
+    let misaligned = parts
+        .iter()
+        .any(|part| part.size > 1 && !part.offset.is_multiple_of(part.size));
     let passed = u8::try_from(count).unwrap_or(2);
     Ok(Crossing {
         pass: Pass::Words(passed),
         size,
+        align,
         words,
         all_pointers,
         // Only the register counting knows, and it runs over a whole symbol.
         on_stack: false,
+        misaligned,
         leaves,
     })
 }
 
-/// How many whole words a block of that many bytes takes. Every size is a
-/// multiple of 8 while every leaf is a word; the rounding up only keeps this
-/// total.
+/// The LLVM type of the word of a struct that starts at the byte `at`, as
+/// `clang` writes it for x86-64: the scalar that starts there, when it is a
+/// word or an address, or a narrower integer with nothing after it in the
+/// word; and otherwise an integer of as many bytes as the struct has left,
+/// eight at most.
+fn word_at(parts: &[Piece], at: u64, size: u64) -> Word {
+    let end = at.saturating_add(8);
+    let starts = parts.iter().find(|part| part.kept && part.offset == at);
+    match starts {
+        Some(part) if part.pointer => Word::Pointer,
+        Some(part) if part.size >= 8 => Word::Int,
+        Some(part) => {
+            let own = part.offset.saturating_add(part.size);
+            // What any constructor keeps after it in the word is data too.
+            let more = parts
+                .iter()
+                .any(|other| other.offset < end && other.offset.saturating_add(other.size) > own);
+            match more {
+                true => Word::of_bytes(size.saturating_sub(at)),
+                false => Word::of_bytes(part.size),
+            }
+        }
+        None => Word::of_bytes(size.saturating_sub(at)),
+    }
+}
+
+/// How many whole words a block of that many bytes takes, the last one
+/// counted when the block ends inside it.
 pub fn words_in(size: u64) -> u64 {
     size.div_ceil(8)
 }
@@ -453,15 +533,18 @@ fn part_of(field: Lay, at: u64) -> Part {
         Lay::Leaf(ty) => Part::Leaf(ty, at),
         Lay::Struct(id) => Part::Struct(id, at),
         Lay::Array { of, count } => Part::Array(*of, count, at),
+        // The same bytes, wherever they sit.
+        Lay::Unaligned(of) => part_of(*of, at),
     }
 }
 
 /// A field of a struct, as a part of the walk over the scalars.
-fn scalar_of(field: Lay, at: u64) -> Scalar {
+fn scalar_of(field: Lay, at: u64, kept: bool) -> Scalar {
     match field {
-        Lay::Leaf(ty) => Scalar::Leaf(ty, at),
-        Lay::Struct(id) => Scalar::Struct(id, at),
-        Lay::Array { of, count } => Scalar::Array(*of, count, at),
+        Lay::Leaf(ty) => Scalar::Leaf(ty, at, kept),
+        Lay::Struct(id) => Scalar::Struct(id, at, kept),
+        Lay::Array { of, count } => Scalar::Array(*of, count, at, kept),
+        Lay::Unaligned(of) => scalar_of(*of, at, kept),
     }
 }
 
@@ -512,65 +595,102 @@ fn struct_fields(
     Ok(found)
 }
 
-/// One thing the walk over the scalars still has to take apart.
-enum Scalar {
-    /// A word that belongs to no leaf: the tag of a variant.
-    Tag(u64),
-    /// One leaf at a byte offset.
-    Leaf(Ty, u64),
-    /// One struct at a byte offset.
-    Struct(LayoutId, u64),
-    /// One array at a byte offset.
-    Array(Lay, u64, u64),
+/// One scalar of what crosses, as C lays it out.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Piece {
+    /// The byte it sits at.
+    offset: u64,
+    /// How many bytes it takes.
+    size: u64,
+    /// It is an address.
+    pointer: bool,
+    /// It is of the member C keeps a union as, or of no union at all: the
+    /// type of a word is read off these. A scalar of another member of a
+    /// union is data all the same.
+    kept: bool,
 }
 
-/// Every scalar one C type holds, with the byte it sits at and the LLVM type
-/// it has, in the order C declares them.
+/// One thing the walk over the scalars still has to take apart, with
+/// whether it is of the member C keeps a union as.
+enum Scalar {
+    /// A word that belongs to no leaf: the tag of a variant.
+    Tag(u64, bool),
+    /// One leaf at a byte offset.
+    Leaf(Ty, u64, bool),
+    /// One struct at a byte offset.
+    Struct(LayoutId, u64, bool),
+    /// One array at a byte offset.
+    Array(Lay, u64, u64, bool),
+}
+
+/// Every scalar one C type holds, with the bytes it takes, in the order C
+/// declares them.
 ///
 /// A variant is its tag and then the fields of each constructor, which is the
-/// struct with a union that C sees. Two constructors may keep two types at one
-/// byte, and then the first of them is what `clang` writes for that word, as
-/// it writes the first member of a union.
+/// struct with a union that C sees. C keeps a union as one of its members,
+/// the one of the largest alignment and of the largest size among those, the
+/// first of them when two are alike, and the scalars of that constructor are
+/// the ones the type of a word is read off.
 ///
-/// It runs for a type of two words or less alone, and that bounds the walk
-/// with no count of its own: the tag is a word, so a variant with a field is
-/// two words at least, and such a type holds at most one of them, whose
-/// fields are one word each. It visits the parts above two words and the
-/// fields of that one variant, no more.
+/// It runs for a type of two words or less alone, and that bounds the walk:
+/// a part of size 0 is left out, so a struct of sixteen bytes holds sixteen
+/// scalars at most outside a variant, and the tag is a word, so such a type
+/// holds at most one variant with a field, whose constructors hold eight
+/// bytes each.
 fn scalar_parts(
     program: &Program,
     layouts: &Layouts,
     ctype: CType,
-) -> Result<Vec<(u64, Word)>, AbiError> {
-    let mut found: Vec<(u64, Word)> = Vec::new();
+) -> Result<Vec<Piece>, AbiError> {
+    let mut found: Vec<Piece> = Vec::new();
     let mut stack = match ctype {
         CType::Int => return Ok(Vec::new()),
-        CType::ConstPtr => vec![Scalar::Leaf(Ty::Ptr, 0)],
-        CType::Leaf(ty) => vec![Scalar::Leaf(ty, 0)],
-        CType::Struct(id) => vec![Scalar::Struct(id, 0)],
+        CType::ConstPtr => vec![Scalar::Leaf(Ty::Ptr, 0, true)],
+        CType::Leaf(ty) | CType::Signed(ty) => vec![Scalar::Leaf(ty, 0, true)],
+        CType::Struct(id) => vec![Scalar::Struct(id, 0, true)],
     };
     while let Some(part) = stack.pop() {
         match part {
-            Scalar::Tag(offset) => found.push((offset, Word::Int)),
-            Scalar::Leaf(Ty::I64, offset) => found.push((offset, Word::Int)),
-            // A code address never reaches here: `no_code_across_c` refuses a
-            // symbol that holds one. It is an address all the same.
-            Scalar::Leaf(Ty::Ptr | Ty::Code, offset) => found.push((offset, Word::Pointer)),
-            Scalar::Leaf(Ty::I8 | Ty::Byte, _) => return Err(narrow()),
-            Scalar::Leaf(Ty::Variant(id), offset) => {
-                let kids = variant_parts(program, layouts, id, offset)?;
+            Scalar::Tag(offset, kept) => found.push(Piece {
+                offset,
+                size: layouts.target().word().size,
+                pointer: false,
+                kept,
+            }),
+            Scalar::Leaf(Ty::Variant(id), offset, kept) => {
+                let kids = variant_parts(program, layouts, id, offset, kept)?;
                 stack.extend(kids.into_iter().rev());
             }
-            Scalar::Struct(id, offset) => {
+            // A code address never reaches here: `no_code_across_c` refuses a
+            // symbol that holds one. It is an address all the same.
+            Scalar::Leaf(ty, offset, kept) => {
+                let size = layouts
+                    .of_ty(ty)
+                    .ok_or_else(|| {
+                        AbiError::Broken(format!("the type {ty:?} has no size on the target"))
+                    })?
+                    .size;
+                found.push(Piece {
+                    offset,
+                    size,
+                    pointer: matches!(ty, Ty::Ptr | Ty::Code),
+                    kept,
+                });
+            }
+            Scalar::Struct(id, offset, kept) => {
                 let mut kids = Vec::new();
                 for (field, at) in struct_fields(program, layouts, id, offset)? {
-                    kids.push(scalar_of(field, at));
+                    kids.push(scalar_of(field, at, kept));
                 }
                 stack.extend(kids.into_iter().rev());
             }
-            Scalar::Array(of, count, offset) => {
+            Scalar::Array(of, count, offset, kept) => {
                 let kids = array_elements(layouts, &of, count, offset)?;
-                stack.extend(kids.into_iter().rev().map(|(lay, at)| scalar_of(lay, at)));
+                stack.extend(
+                    kids.into_iter()
+                        .rev()
+                        .map(|(lay, at)| scalar_of(lay, at, kept)),
+                );
             }
         }
     }
@@ -578,12 +698,14 @@ fn scalar_parts(
 }
 
 /// The tag of a variant and then the fields of each of its constructors, each
-/// with the byte it sits at.
+/// with the byte it sits at and whether it is of the constructor C keeps the
+/// union as.
 fn variant_parts(
     program: &Program,
     layouts: &Layouts,
     id: VariantId,
     base: u64,
+    kept: bool,
 ) -> Result<Vec<Scalar>, AbiError> {
     let def = program
         .variant(id)
@@ -593,11 +715,28 @@ fn variant_parts(
         .ok_or_else(|| AbiError::Broken(format!("the variant `{}` has no layout", def.name)))?;
     // A niche has no tag: it is the one address.
     if layout.niche.is_some() {
-        return Ok(vec![Scalar::Leaf(Ty::Ptr, base)]);
+        return Ok(vec![Scalar::Leaf(Ty::Ptr, base, kept)]);
     }
     let mut found = vec![Scalar::Tag(
         base.checked_add(layout.tag_offset).ok_or_else(past)?,
+        kept,
     )];
+    // The member a C union is kept as: the largest alignment, then the
+    // largest size, and the first of those that are alike. A constructor
+    // that holds nothing is no member of the union.
+    let mut union_is: Option<(usize, u64, u64)> = None;
+    for (number, ctor) in def.ctors.iter().enumerate() {
+        let which = u32::try_from(number).unwrap_or(u32::MAX);
+        let Some(payload) = layout.ctor(which) else {
+            continue;
+        };
+        let larger = union_is.is_none_or(|(_, align, size)| {
+            payload.align > align || (payload.align == align && payload.size > size)
+        });
+        if !ctor.fields.is_empty() && larger {
+            union_is = Some((number, payload.align, payload.size));
+        }
+    }
     for (number, ctor) in def.ctors.iter().enumerate() {
         let which = u32::try_from(number).unwrap_or(u32::MAX);
         let payload = layout.ctor(which).ok_or_else(|| {
@@ -606,6 +745,7 @@ fn variant_parts(
                 def.name
             ))
         })?;
+        let of_union = union_is.is_some_and(|(found, _, _)| found == number);
         for (index, ty) in ctor.fields.iter().enumerate() {
             let field = u32::try_from(index).unwrap_or(u32::MAX);
             let inside = payload.offset(field).ok_or_else(|| {
@@ -618,15 +758,10 @@ fn variant_parts(
                 .checked_add(layout.payload_offset)
                 .and_then(|found| found.checked_add(inside))
                 .ok_or_else(past)?;
-            found.push(Scalar::Leaf(*ty, at));
+            found.push(Scalar::Leaf(*ty, at, kept && of_union));
         }
     }
     Ok(found)
-}
-
-/// The error for a leaf of one byte, which no C type of a symbol holds.
-fn narrow() -> AbiError {
-    AbiError::Broken("an i8 or a byte does not cross to C".to_string())
 }
 
 /// The error for an offset past the machine word.
@@ -642,10 +777,11 @@ fn too_many() -> AbiError {
 /// The LLVM type of each word a struct crosses in as an ARGUMENT, in order.
 ///
 /// On x86-64 each word keeps what sits at its offset, unless the struct found
-/// no register: `clang` coerces the one eightbyte that lands on the stack to a
-/// plain `i64` ([`Crossing::on_stack`]). On arm64 `clang` writes one type for
-/// the whole struct: a pointer when every scalar of it is an address, and a
-/// word otherwise.
+/// no register: `clang` coerces the one eightbyte that lands on the stack to
+/// an integer of the size of the struct, an address too
+/// ([`Crossing::on_stack`]). On arm64 `clang` writes one type for the whole
+/// struct: a pointer when every scalar of it is an address, and a word
+/// otherwise, whatever the size of the struct.
 pub fn parameter_words(target: Target, found: &Crossing) -> Vec<Word> {
     match target {
         Target::Arm64Apple => {
@@ -656,7 +792,7 @@ pub fn parameter_words(target: Target, found: &Crossing) -> Vec<Word> {
             };
             vec![kind; found.words.len()]
         }
-        Target::X8664Linux if found.on_stack => vec![Word::Int; found.words.len()],
+        Target::X8664Linux if found.on_stack => vec![Word::of_bytes(found.size)],
         Target::X8664Linux => found.words.clone(),
     }
 }
@@ -664,9 +800,11 @@ pub fn parameter_words(target: Target, found: &Crossing) -> Vec<Word> {
 /// The LLVM type of each word a struct comes back in as a RESULT, in order.
 ///
 /// On arm64 a result is a word array whatever the words hold, which is not
-/// what a parameter of the same struct is; this is what `clang` writes.
+/// what a parameter of the same struct is, and a result of fewer than eight
+/// bytes is an integer of exactly that many; this is what `clang` writes.
 pub fn result_words(target: Target, found: &Crossing) -> Vec<Word> {
     match target {
+        Target::Arm64Apple if found.words.len() == 1 => vec![Word::of_bytes(found.size)],
         Target::Arm64Apple => vec![Word::Int; found.words.len()],
         Target::X8664Linux => found.words.clone(),
     }
@@ -676,11 +814,11 @@ pub fn result_words(target: Target, found: &Crossing) -> Vec<Word> {
 /// value: the word itself for one, an array for two.
 pub fn words_type(words: &[Word]) -> String {
     match words {
-        [only] => only.text().to_string(),
+        [only] => only.text(),
         many => format!(
             "[{} x {}]",
             many.len(),
-            many.first().map_or("i64", |word| word.text())
+            many.first().map_or(Word::Int, |word| *word).text()
         ),
     }
 }
@@ -689,14 +827,14 @@ pub fn words_type(words: &[Word]) -> String {
 /// of two words is a literal struct.
 fn literal(words: &[Word]) -> String {
     match words {
-        [only] => only.text().to_string(),
+        [only] => only.text(),
         many => {
             let mut out = String::from("{ ");
             for (index, word) in many.iter().enumerate() {
                 if index > 0 {
                     out.push_str(", ");
                 }
-                out.push_str(word.text());
+                out.push_str(&word.text());
             }
             out.push_str(" }");
             out
@@ -756,9 +894,10 @@ pub fn struct_result(target: Target, pass: Pass, found: &Crossing) -> Option<Str
 }
 
 /// The first parameter of a C function whose result comes back through memory:
-/// the address the result is written to.
-pub fn sret_parameter(size: u64) -> String {
-    format!("ptr sret({}) align 8", block_type(size))
+/// the address the result is written to, which has the alignment of the
+/// struct.
+pub fn sret_parameter(size: u64, align: u64) -> String {
+    format!("ptr sret({}) align {}", block_type(size), align.max(1))
 }
 
 #[cfg(test)]
@@ -1156,7 +1295,8 @@ mod tests {
             struct_parameters(Target::Arm64Apple, Pass::Memory { size: 24 }, &three),
             vec!["ptr noundef".to_string()]
         );
-        assert_eq!(sret_parameter(24), "ptr sret([3 x i64]) align 8");
+        assert_eq!(sret_parameter(24, 8), "ptr sret([3 x i64]) align 8");
+        assert_eq!(sret_parameter(20, 4), "ptr sret([3 x i64]) align 4");
     }
 
     #[test]
@@ -1196,5 +1336,151 @@ mod tests {
         assert_eq!(words_in(8), 1);
         assert_eq!(words_in(24), 3);
         assert_eq!(block_type(16), "[2 x i64]");
+        // A struct that ends inside a word takes that word whole.
+        assert_eq!(words_in(3), 1);
+        assert_eq!(words_in(12), 2);
+        assert_eq!(block_type(9), "[2 x i64]");
+    }
+
+    /// A program of structs and variants whose leaves are narrower than a
+    /// word, and what one of its C types crosses as on a target.
+    fn narrow(target: Target, name: &str) -> Crossing {
+        let leaf = |name: &str, fields: Vec<Lay>| StructDef {
+            name: name.to_string(),
+            fields,
+        };
+        let ctor = |name: &str, fields: Vec<Ty>| CtorDef {
+            name: name.to_string(),
+            fields,
+        };
+        let mut program = Program::new();
+        program.layouts = vec![
+            leaf("Three", vec![Lay::array(Lay::Leaf(Ty::I8), 3)]),
+            leaf("Mixed", vec![Lay::Leaf(Ty::I8), Lay::Leaf(Ty::I16)]),
+            leaf(
+                "Twelve",
+                vec![Lay::Leaf(Ty::I8), Lay::Leaf(Ty::I32), Lay::Leaf(Ty::I16)],
+            ),
+            leaf("Nine", vec![Lay::Leaf(Ty::I8), Lay::Leaf(Ty::I64)]),
+            leaf("Twenty", vec![Lay::array(Lay::Leaf(Ty::I32), 5)]),
+            leaf("Held", vec![Lay::Leaf(Ty::I16), Lay::Leaf(Ty::Ptr)]),
+        ];
+        program.variants = vec![
+            VariantDef {
+                name: "Narrower".to_string(),
+                ctors: vec![ctor("small", vec![Ty::I8]), ctor("half", vec![Ty::I32])],
+            },
+            VariantDef {
+                name: "Packed".to_string(),
+                ctors: vec![
+                    ctor("pair", vec![Ty::I8, Ty::I32]),
+                    ctor("short", vec![Ty::I16]),
+                ],
+            },
+        ];
+        let ctype = match program.layouts.iter().position(|def| def.name == name) {
+            Some(place) => CType::Struct(LayoutId::new(place as u32)),
+            None => {
+                let place = program
+                    .variants
+                    .iter()
+                    .position(|def| def.name == name)
+                    .expect("a type of the program");
+                CType::Leaf(Ty::Variant(VariantId::new(place as u32)))
+            }
+        };
+        let layouts = Layouts::new(&program, target).expect("the program has a layout");
+        match crossing(&program, &layouts, ctype) {
+            Ok(found) => found,
+            Err(error) => panic!("{name} does not cross: {error}"),
+        }
+    }
+
+    #[test]
+    fn a_word_of_a_struct_of_narrow_leaves_is_as_wide_as_what_it_holds() {
+        let linux = Target::X8664Linux;
+        // Three bytes are an integer of three bytes.
+        assert_eq!(narrow(linux, "Three").words, vec![Word::Short(3)]);
+        assert_eq!(narrow(linux, "Three").pass, Pass::Words(1));
+        // A byte with more after it in its word is not the type of the word.
+        assert_eq!(narrow(linux, "Mixed").words, vec![Word::Short(4)]);
+        // The second word holds sixteen bits and nothing after them.
+        assert_eq!(
+            narrow(linux, "Twelve").words,
+            vec![Word::Int, Word::Short(2)]
+        );
+        // A byte alone in its word is the type of the word.
+        assert_eq!(narrow(linux, "Nine").words, vec![Word::Short(1), Word::Int]);
+        assert_eq!(
+            narrow(linux, "Held").words,
+            vec![Word::Short(2), Word::Pointer]
+        );
+        assert_eq!(Word::Short(3).text(), "i24");
+        // Twenty bytes go through memory, with the alignment of their leaves.
+        let twenty = narrow(linux, "Twenty");
+        assert_eq!(twenty.pass, Pass::Memory { size: 20 });
+        assert_eq!(twenty.align, 4);
+    }
+
+    #[test]
+    fn a_small_struct_is_whole_words_as_an_argument_of_arm64_and_its_size_as_a_result() {
+        let apple = Target::Arm64Apple;
+        let three = narrow(apple, "Three");
+        assert_eq!(parameter_words(apple, &three), vec![Word::Int]);
+        assert_eq!(result_words(apple, &three), vec![Word::Short(3)]);
+        assert_eq!(
+            struct_result(apple, Pass::Words(1), &three).as_deref(),
+            Some("i24")
+        );
+        let twelve = narrow(apple, "Twelve");
+        assert_eq!(
+            struct_parameters(apple, Pass::Words(2), &twelve),
+            vec!["[2 x i64] noundef".to_string()]
+        );
+        assert_eq!(
+            struct_result(apple, Pass::Words(2), &twelve).as_deref(),
+            Some("[2 x i64]")
+        );
+        // On x86-64 an argument and a result are the same words.
+        let linux = Target::X8664Linux;
+        let twelve = narrow(linux, "Twelve");
+        assert_eq!(
+            struct_parameters(linux, Pass::Words(2), &twelve),
+            vec!["i64 noundef".to_string(), "i16 noundef".to_string()]
+        );
+        assert_eq!(
+            struct_result(linux, Pass::Words(2), &twelve).as_deref(),
+            Some("{ i64, i16 }")
+        );
+    }
+
+    #[test]
+    fn the_payload_of_a_variant_is_the_word_of_the_constructor_c_keeps_its_union_as() {
+        let linux = Target::X8664Linux;
+        // The constructor of the largest alignment is the union: an `i32`,
+        // and nothing of the other is after it.
+        assert_eq!(
+            narrow(linux, "Narrower").words,
+            vec![Word::Int, Word::Short(4)]
+        );
+        // A byte with thirty-two bits after it is not the type of the word.
+        assert_eq!(narrow(linux, "Packed").words, vec![Word::Int, Word::Int]);
+    }
+
+    #[test]
+    fn a_small_struct_with_no_register_free_lands_as_an_integer_of_its_size() {
+        let mut found = narrow(Target::X8664Linux, "Three");
+        found.on_stack = true;
+        assert_eq!(
+            parameter_words(Target::X8664Linux, &found),
+            vec![Word::Short(3)]
+        );
+        let mut found = narrow(Target::X8664Linux, "Held");
+        assert_eq!(found.pass, Pass::Words(2));
+        found.on_stack = false;
+        assert_eq!(
+            parameter_words(Target::X8664Linux, &found),
+            vec![Word::Short(2), Word::Pointer]
+        );
     }
 }

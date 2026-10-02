@@ -1211,6 +1211,7 @@ fn a_load_from_something_that_is_not_an_address_is_broken() {
                 from: ValueId::new(0),
                 ty: Ty::I64,
                 volatile: false,
+                unaligned: false,
             },
         },
     ]);
@@ -1231,6 +1232,7 @@ fn a_store_of_a_value_that_is_defined_nowhere_is_broken() {
                 to: ValueId::new(0),
                 value: ValueId::new(4),
                 volatile: false,
+                unaligned: false,
             },
         },
     ]);
@@ -1253,6 +1255,7 @@ fn a_store_that_names_a_result_is_broken() {
                 to: ValueId::new(0),
                 value: ValueId::new(0),
                 volatile: false,
+                unaligned: false,
             },
         },
     ]);

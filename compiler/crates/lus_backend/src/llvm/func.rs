@@ -35,21 +35,22 @@ use crate::llvm::atomic::{branch_on_read, order_text};
 use crate::llvm::facts::{
     function_attributes, parameter_attributes, proof_facts_written, result_address,
 };
-use crate::llvm::intrinsic::{Checked, Intrinsic, Used, checked_overflow};
+use crate::llvm::intrinsic::{Checked, Intrinsic, Sign, Used, Width, checked_overflow};
 use crate::llvm::memory::{At, Mem, Step, elem_addr, field_addr, splits};
 use crate::llvm::text::Names;
 use crate::llvm::ty::{
-    RESULT_ADDRESS, VariantKind, ctype_is_a_bit, ctype_text, no_code_across_c, result_types,
-    results_text, returns_through_memory, scalar_types, scalars_of, symbol_crossings, ty_text,
-    variant_def, variant_kind,
+    RESULT_ADDRESS, VariantKind, ctype_extension, ctype_is_a_bit, ctype_text, direct_parameter,
+    no_code_across_c, result_types, results_text, returns_through_memory, scalar_types, scalars_of,
+    symbol_crossings, ty_text, variant_def, variant_kind,
 };
-use crate::llvm::variant::{BYTE, defined, fields_of, make_operands, slots_of};
+use crate::llvm::variant::{BYTE, defined, fields_of, integer_kind, make_operands, slots_of};
 use crate::llvm::{Dialect, EmitError, EmitOptions};
 use crate::rir::build::is_name;
+use crate::rir::int::{number, range};
 use crate::rir::verify::{Dominators, successors};
 use crate::rir::{
-    Block, BlockId, CArg, CType, End, FuncId, Function, Inst, Lay, Op, Order, Program, Symbol,
-    SymbolId, Ty, ValueId, VariantId,
+    Block, BlockId, CArg, CType, CheckedOp, End, FuncId, Function, Inst, IntOp, Lay, Op, Order,
+    Program, Symbol, SymbolId, Ty, ValueId, VariantId, Wrap,
 };
 
 /// What the module gathers while its functions are written: everything that is
@@ -196,6 +197,9 @@ struct CallText {
     head: String,
     /// What it gives back: `void`, one type, or a literal struct.
     ret: String,
+    /// How the C ABI extends what it gives back, `zeroext` or `signext`, or
+    /// nothing.
+    extension: &'static str,
     /// Whether the result is `noundef`. What C gives back never is, because
     /// that would be a claim about foreign code.
     noundef: bool,
@@ -213,8 +217,12 @@ impl CallText {
         } else {
             ""
         };
+        let extension = match self.extension {
+            "" => String::new(),
+            extension => format!("{extension} "),
+        };
         format!(
-            "{} {attribute}{} {}({})",
+            "{} {attribute}{extension}{} {}({})",
             self.head, self.ret, self.target, self.args
         )
     }
@@ -561,6 +569,7 @@ impl<'a> Func<'a> {
             // These are operands, not instructions: `constants` gave each one
             // its text, so there is nothing to write.
             Op::ConstI64(_)
+            | Op::Const { .. }
             | Op::ConstNull
             | Op::ConstString(_)
             | Op::ConstData(_)
@@ -590,6 +599,63 @@ impl<'a> Func<'a> {
             Op::MulChecked { a, b, option } => {
                 self.checked(out, inst, Checked::Mul, *a, *b, *option)
             }
+            Op::Int { op, ty, a, b } => self.int(out, inst, *op, *ty, *a, *b),
+            Op::IntChecked {
+                op,
+                signed,
+                ty,
+                a,
+                b,
+                option,
+            } => self.int_checked(out, inst, (*op, *signed, *ty), (*a, *b), *option),
+            Op::IntCompare { op, ty, a, b, dec } => {
+                let result = self.one_result(inst)?;
+                let kind = self.integer(*ty, "compare")?;
+                self.decision(*dec)?;
+                self.wants(*a, *ty, "compare")?;
+                self.wants(*b, *ty, "compare")?;
+                let (left, right) = (self.operand(*a)?, self.operand(*b)?);
+                // Constructor 0 is the one the comparison holds for and its
+                // value is 0, so the condition is turned around.
+                let condition = match op {
+                    crate::rir::Compare::LessUnsigned => "uge",
+                    crate::rir::Compare::LessSigned => "sge",
+                    crate::rir::Compare::Equal => "ne",
+                };
+                let _ = writeln!(
+                    out,
+                    "  %v{result} = icmp {condition} {kind} {left}, {right}"
+                );
+                Ok(())
+            }
+            Op::Convert {
+                from,
+                signed,
+                to,
+                a,
+            } => {
+                let result = self.one_result(inst)?;
+                self.wants(*a, *from, "convert")?;
+                let operand = self.operand(*a)?;
+                let line = self.conversion(*from, *signed, *to, &operand)?;
+                let _ = writeln!(out, "  %v{result} = {line}");
+                Ok(())
+            }
+            Op::ConvertChecked {
+                from,
+                from_signed,
+                to,
+                to_signed,
+                a,
+                option,
+            } => self.convert_checked(
+                out,
+                inst,
+                (*from, *from_signed),
+                (*to, *to_signed),
+                *a,
+                *option,
+            ),
             Op::Less { a, b, dec } => self.compare(out, inst, Compare::Less, *a, *b, *dec),
             Op::Equal { a, b, dec } => self.compare(out, inst, Compare::Equal, *a, *b, *dec),
             Op::FieldAddr { base, of, field } => {
@@ -637,12 +703,18 @@ impl<'a> Func<'a> {
                 ));
                 Ok(())
             }
-            Op::Load { from, ty, volatile } => self.load(out, number, inst, *from, *ty, *volatile),
+            Op::Load {
+                from,
+                ty,
+                volatile,
+                unaligned,
+            } => self.load(out, number, inst, *from, *ty, (*volatile, *unaligned)),
             Op::Store {
                 to,
                 value,
                 volatile,
-            } => self.store(out, number, inst, (*to, *value), *volatile),
+                unaligned,
+            } => self.store(out, number, inst, (*to, *value), (*volatile, *unaligned)),
             Op::AtomicLoad { from, order } => {
                 let result = self.one_result(inst)?;
                 self.wants(*from, Ty::Ptr, "atomicload")?;
@@ -693,20 +765,6 @@ impl<'a> Func<'a> {
             Op::Fence { order } => {
                 self.no_result(inst, "fence")?;
                 let _ = writeln!(out, "  fence {}", order_text(*order));
-                Ok(())
-            }
-            Op::Narrow { a } => {
-                let result = self.one_result(inst)?;
-                self.wants(*a, Ty::I64, "narrow")?;
-                let a = self.operand(*a)?;
-                let _ = writeln!(out, "  %v{result} = trunc i64 {a} to i8");
-                Ok(())
-            }
-            Op::Widen { a } => {
-                let result = self.one_result(inst)?;
-                self.wants(*a, Ty::I8, "widen")?;
-                let a = self.operand(*a)?;
-                let _ = writeln!(out, "  %v{result} = zext i8 {a} to i64");
                 Ok(())
             }
             Op::ByteOf { number } => {
@@ -878,6 +936,242 @@ impl<'a> Func<'a> {
         Ok(())
     }
 
+    /// The LLVM type of the integer type an instruction names.
+    fn integer(&self, ty: Ty, what: &str) -> Result<&'static str, EmitError> {
+        integer_kind(ty)
+            .ok_or_else(|| self.broken(format!("`{what}` is on integers, and {ty:?} is none")))
+    }
+
+    /// Checks that a variant is two constructors without a field.
+    fn decision(&self, dec: VariantId) -> Result<(), EmitError> {
+        let def = variant_def(self.program, dec)?;
+        if variant_kind(def) != VariantKind::Bit {
+            return Err(self.broken(format!(
+                "the variant `{}` is not two constructors without a field",
+                def.name
+            )));
+        }
+        Ok(())
+    }
+
+    /// The names of the tag and of the slot of the option a checked
+    /// operation at an integer type gives back: constructor 0 holds one
+    /// value of that type and constructor 1 holds nothing.
+    fn option_names(
+        &self,
+        inst: &Inst,
+        option: VariantId,
+        ty: Ty,
+    ) -> Result<(String, String), EmitError> {
+        let result = self.one_result_value(inst)?;
+        let def = variant_def(self.program, option)?;
+        let shaped = def.ctors.len() == 2
+            && def.ctor(0).is_some_and(|ctor| ctor.fields == [ty])
+            && def.ctor(1).is_some_and(|ctor| ctor.fields.is_empty());
+        if !shaped {
+            return Err(self.broken(format!(
+                "the variant `{}` is not one constructor of {ty:?} and one of nothing",
+                def.name
+            )));
+        }
+        let names = self.names_of(result)?;
+        let [tag, slot] = names.as_slice() else {
+            return Err(self.broken(format!("a value of `{}` is not a tag and a slot", def.name)));
+        };
+        Ok((tag.clone(), slot.clone()))
+    }
+
+    /// One operation on two integers of one width.
+    fn int(
+        &mut self,
+        out: &mut String,
+        inst: &Inst,
+        op: IntOp,
+        ty: Ty,
+        a: ValueId,
+        b: ValueId,
+    ) -> Result<(), EmitError> {
+        let result = self.one_result(inst)?;
+        let kind = self.integer(ty, "int")?;
+        self.wants(a, ty, "int")?;
+        self.wants(b, ty, "int")?;
+        let (left, right) = (self.operand(a)?, self.operand(b)?);
+        // `nuw` and `nsw` are facts a proof gave, so `--no-attributes` drops
+        // them.
+        let flag = |wrap: Wrap| match wrap {
+            Wrap::NotUnsigned if proof_facts_written(self.options) => " nuw",
+            Wrap::NotSigned if proof_facts_written(self.options) => " nsw",
+            _ => "",
+        };
+        let (name, flag) = match op {
+            IntOp::Add(wrap) => ("add", flag(wrap)),
+            IntOp::Sub(wrap) => ("sub", flag(wrap)),
+            IntOp::Mul(wrap) => ("mul", flag(wrap)),
+            IntOp::DivUnsigned => ("udiv", ""),
+            IntOp::DivSigned => ("sdiv", ""),
+            IntOp::RemUnsigned => ("urem", ""),
+            IntOp::RemSigned => ("srem", ""),
+            IntOp::And => ("and", ""),
+            IntOp::Or => ("or", ""),
+            IntOp::Xor => ("xor", ""),
+            IntOp::ShiftLeft => ("shl", ""),
+            IntOp::ShiftRightLogical => ("lshr", ""),
+            IntOp::ShiftRightArithmetic => ("ashr", ""),
+        };
+        let _ = writeln!(out, "  %v{result} = {name}{flag} {kind} {left}, {right}");
+        Ok(())
+    }
+
+    /// One checked operation on two integers of one width. Whether the
+    /// operation has a result is the tag of the option it gives back and the
+    /// result is its one slot, so there is no branch. A divide and a shift
+    /// run on operands that have a result whatever the program gave: where
+    /// the divisor or the count is refused, another stands in for it, and
+    /// the tag says that the slot is not read.
+    fn int_checked(
+        &mut self,
+        out: &mut String,
+        inst: &Inst,
+        (op, signed, ty): (CheckedOp, bool, Ty),
+        (a, b): (ValueId, ValueId),
+        option: VariantId,
+    ) -> Result<(), EmitError> {
+        let kind = self.integer(ty, "checked")?;
+        self.wants(a, ty, "checked")?;
+        self.wants(b, ty, "checked")?;
+        let (tag, slot) = self.option_names(inst, option, ty)?;
+        let (left, right) = (self.operand(a)?, self.operand(b)?);
+        let arith = match op {
+            CheckedOp::Add => Some(Checked::Add),
+            CheckedOp::Sub => Some(Checked::Sub),
+            CheckedOp::Mul => Some(Checked::Mul),
+            _ => None,
+        };
+        if let Some(which) = arith {
+            let sign = if signed { Sign::Signed } else { Sign::Unsigned };
+            let width = ty
+                .bits()
+                .and_then(Width::of_bits)
+                .ok_or_else(|| self.broken("a checked operation at no width"))?;
+            checked_overflow(
+                out,
+                &mut self.names,
+                &mut self.collected.intrinsics,
+                Intrinsic::Overflow(which, sign, width),
+                (&left, &right),
+                (&slot, &tag),
+            );
+            return Ok(());
+        }
+        let bits = ty.bits().unwrap_or(64);
+        if matches!(op, CheckedOp::ShiftLeft | CheckedOp::ShiftRight) {
+            // The count is read unsigned: one below zero is past the width.
+            let safe = self.names.take();
+            let _ = writeln!(out, "  {tag} = icmp uge {kind} {right}, {bits}");
+            let _ = writeln!(out, "  {safe} = select i1 {tag}, {kind} 0, {kind} {right}");
+            let name = match (op, signed) {
+                (CheckedOp::ShiftLeft, _) => "shl",
+                (_, true) => "ashr",
+                (_, false) => "lshr",
+            };
+            let _ = writeln!(out, "  {slot} = {name} {kind} {left}, {safe}");
+            return Ok(());
+        }
+        let zero = self.names.take();
+        let _ = writeln!(out, "  {zero} = icmp eq {kind} {right}, 0");
+        if signed {
+            // The lowest value divided by -1 is the one quotient that does
+            // not fit.
+            let (lowest, _) = range(ty, true);
+            let (low, minus, both) = (self.names.take(), self.names.take(), self.names.take());
+            let _ = writeln!(out, "  {low} = icmp eq {kind} {left}, {lowest}");
+            let _ = writeln!(out, "  {minus} = icmp eq {kind} {right}, -1");
+            let _ = writeln!(out, "  {both} = and i1 {low}, {minus}");
+            let _ = writeln!(out, "  {tag} = or i1 {zero}, {both}");
+        } else {
+            let _ = writeln!(out, "  {tag} = or i1 {zero}, false");
+        }
+        let safe = self.names.take();
+        let _ = writeln!(out, "  {safe} = select i1 {tag}, {kind} 1, {kind} {right}");
+        let name = match (op, signed) {
+            (CheckedOp::Div, true) => "sdiv",
+            (CheckedOp::Div, false) => "udiv",
+            (_, true) => "srem",
+            (_, false) => "urem",
+        };
+        let _ = writeln!(out, "  {slot} = {name} {kind} {left}, {safe}");
+        Ok(())
+    }
+
+    /// The instruction that gives the bits of an integer at another width,
+    /// without the name it is bound to.
+    fn conversion(
+        &self,
+        from: Ty,
+        signed: bool,
+        to: Ty,
+        operand: &str,
+    ) -> Result<String, EmitError> {
+        let (source, target) = (self.integer(from, "convert")?, self.integer(to, "convert")?);
+        let cast = match (from.bits(), to.bits()) {
+            (Some(narrow), Some(wide)) if narrow < wide => match signed {
+                true => "sext",
+                false => "zext",
+            },
+            (Some(wide), Some(narrow)) if narrow < wide => "trunc",
+            // The same bits: no instruction of the machine.
+            _ => "bitcast",
+        };
+        Ok(format!("{cast} {source} {operand} to {target}"))
+    }
+
+    /// The number an integer is at another type, when that type has it: the
+    /// bits at the other width, and whether the number is outside what the
+    /// two types share, read by the sign of the source.
+    fn convert_checked(
+        &mut self,
+        out: &mut String,
+        inst: &Inst,
+        (from, from_signed): (Ty, bool),
+        (to, to_signed): (Ty, bool),
+        a: ValueId,
+        option: VariantId,
+    ) -> Result<(), EmitError> {
+        let kind = self.integer(from, "convert checked")?;
+        self.wants(a, from, "convert checked")?;
+        let (tag, slot) = self.option_names(inst, option, to)?;
+        let operand = self.operand(a)?;
+        let (source_low, source_high) = range(from, from_signed);
+        let (target_low, target_high) = range(to, to_signed);
+        let (below, above) = match from_signed {
+            true => ("slt", "sgt"),
+            false => ("ult", "ugt"),
+        };
+        let mut outside: Vec<String> = Vec::new();
+        if target_low > source_low {
+            let test = self.names.take();
+            let _ = writeln!(
+                out,
+                "  {test} = icmp {below} {kind} {operand}, {target_low}"
+            );
+            outside.push(test);
+        }
+        if target_high < source_high {
+            let test = self.names.take();
+            let _ = writeln!(
+                out,
+                "  {test} = icmp {above} {kind} {operand}, {target_high}"
+            );
+            outside.push(test);
+        }
+        let first = outside.first().map_or("false", String::as_str);
+        let second = outside.get(1).map_or("false", String::as_str);
+        let _ = writeln!(out, "  {tag} = or i1 {first}, {second}");
+        let line = self.conversion(from, from_signed, to, &operand)?;
+        let _ = writeln!(out, "  {slot} = {line}");
+        Ok(())
+    }
+
     /// A checked add or multiply. The overflow bit is the tag of the option it
     /// gives back and the sum is its one slot, so there is no branch: the two
     /// halves of the intrinsic are the two scalars of the value.
@@ -892,8 +1186,8 @@ impl<'a> Func<'a> {
     ) -> Result<(), EmitError> {
         let result = self.one_result_value(inst)?;
         let name = match which {
-            Checked::Add => "add checked",
             Checked::Mul => "mul checked",
+            _ => "add checked",
         };
         self.wants(a, Ty::I64, name)?;
         self.wants(b, Ty::I64, name)?;
@@ -921,7 +1215,7 @@ impl<'a> Func<'a> {
             out,
             &mut self.names,
             &mut self.collected.intrinsics,
-            which,
+            which.intrinsic(),
             (&left, &right),
             (&sum, &tag),
         );
@@ -1062,7 +1356,7 @@ impl<'a> Func<'a> {
         inst: &Inst,
         from: ValueId,
         ty: Ty,
-        volatile: bool,
+        (volatile, unaligned): (bool, bool),
     ) -> Result<(), EmitError> {
         let result = self.one_result_value(inst)?;
         self.wants(from, Ty::Ptr, "load")?;
@@ -1076,7 +1370,9 @@ impl<'a> Func<'a> {
         let into = self.names_of(result)?;
         let path = format!("b{}.i{number}", self.at);
         let here = self.here.clone();
-        let mut mem = Mem::new(self.program, self.layouts, &mut self.names).volatile(volatile);
+        let mut mem = Mem::new(self.program, self.layouts, &mut self.names)
+            .volatile(volatile)
+            .unaligned(unaligned);
         let end = mem.load(
             out,
             Step {
@@ -1101,7 +1397,7 @@ impl<'a> Func<'a> {
         number: usize,
         inst: &Inst,
         (to, value): (ValueId, ValueId),
-        volatile: bool,
+        (volatile, unaligned): (bool, bool),
     ) -> Result<(), EmitError> {
         if !inst.results.is_empty() {
             return Err(self.broken(format!(
@@ -1115,7 +1411,9 @@ impl<'a> Func<'a> {
         let values = self.operands(value)?;
         let path = format!("b{}.i{number}", self.at);
         let here = self.here.clone();
-        let mut mem = Mem::new(self.program, self.layouts, &mut self.names).volatile(volatile);
+        let mut mem = Mem::new(self.program, self.layouts, &mut self.names)
+            .volatile(volatile)
+            .unaligned(unaligned);
         let end = mem.store(
             out,
             Step {
@@ -1161,6 +1459,7 @@ impl<'a> Func<'a> {
         let call = CallText {
             head,
             ret: results_text(self.program, &results)?,
+            extension: "",
             noundef: true,
             target,
             args: self.argument_list(args)?,
@@ -1239,6 +1538,7 @@ impl<'a> Func<'a> {
         let call = CallText {
             head: "call fastcc".to_string(),
             ret: results_text(self.program, results)?,
+            extension: "",
             noundef: true,
             target: self.operand(code)?,
             args: self.argument_list(args)?,
@@ -1310,13 +1610,13 @@ impl<'a> Func<'a> {
                     ret = ctype_text(program, ctype)?.to_string();
                     back = Back::Direct(ctype);
                 }
-                (Some(Pass::Memory { size }), Some(_)) => {
+                (Some(Pass::Memory { size }), Some(crossing)) => {
                     let Some(place) = places.result.clone() else {
                         return Err(self.broken("this call has no place for its result"));
                     };
                     // The address the result is written to is the first
                     // argument of the call.
-                    let first = format!("{} {place}", sret_parameter(size));
+                    let first = format!("{} {place}", sret_parameter(size, crossing.align));
                     list = if list.is_empty() {
                         first
                     } else {
@@ -1342,9 +1642,14 @@ impl<'a> Func<'a> {
             }
         }
 
+        let extension = match back {
+            Back::Direct(ctype) => ctype_extension(ctype),
+            _ => "",
+        };
         let call = CallText {
             head: "call".to_string(),
             ret,
+            extension,
             noundef: false,
             target: format!("@{}", found.name),
             args: list,
@@ -1391,6 +1696,12 @@ impl<'a> Func<'a> {
                     let frozen = self.names.take();
                     let _ = writeln!(out, "  {frozen} = freeze {text} {given}");
                     let _ = writeln!(out, "  %v{result} = trunc {text} {frozen} to i1");
+                } else if *ctype == CType::Leaf(Ty::Byte) {
+                    // C gave a number, and a byte that is a number is that
+                    // number: no instruction of the machine.
+                    let frozen = self.names.take();
+                    let _ = writeln!(out, "  {frozen} = freeze {text} {given}");
+                    let _ = writeln!(out, "  %v{result} = bitcast {text} {frozen} to {BYTE}");
                 } else {
                     let _ = writeln!(out, "  %v{result} = freeze {text} {given}");
                 }
@@ -1727,6 +2038,7 @@ impl<'a> Func<'a> {
         let call = CallText {
             head: "musttail call tailcc".to_string(),
             ret: results_text(self.program, &callee.results)?,
+            extension: "",
             noundef: true,
             target: format!("@f.{}", callee.name),
             args: self.argument_list(args)?,
@@ -1875,7 +2187,21 @@ impl<'a> Func<'a> {
             let _ = writeln!(out, "  {temporary} = zext i1 {operand} to {ty}");
             return Ok(format!("{ty} noundef {temporary}"));
         }
-        Ok(format!("{ty} noundef {operand}"))
+        let parameter = direct_parameter(self.program, ctype)?;
+        if ctype == CType::Leaf(Ty::Byte) {
+            // C takes an `unsigned char`, a number, so the byte is turned
+            // into the number it is, as `numberof` turns it.
+            let number = self.names.take();
+            if self.dialect.byte_type {
+                let cast = self.names.take();
+                let _ = writeln!(out, "  {cast} = bytecast {BYTE} {operand} to {ty}");
+                let _ = writeln!(out, "  {number} = freeze {ty} {cast}");
+            } else {
+                let _ = writeln!(out, "  {number} = freeze {BYTE} {operand}");
+            }
+            return Ok(format!("{parameter} {number}"));
+        }
+        Ok(format!("{parameter} {operand}"))
     }
 
     /// Writes the leaves of one struct argument into its block of memory, each
@@ -1997,7 +2323,8 @@ impl<'a> Func<'a> {
         values: &[String],
     ) -> Result<(), EmitError> {
         let here = self.here.clone();
-        let mut mem = Mem::new(self.program, self.layouts, &mut self.names);
+        let loose = self.off_its_alignment(ty, offset);
+        let mut mem = Mem::new(self.program, self.layouts, &mut self.names).unaligned(loose);
         let end = mem.store(
             out,
             Step { path, here: &here },
@@ -2033,7 +2360,8 @@ impl<'a> Func<'a> {
             temporaries.push(self.names.take());
         }
         let here = self.here.clone();
-        let mut mem = Mem::new(self.program, self.layouts, &mut self.names);
+        let loose = self.off_its_alignment(ty, offset);
+        let mut mem = Mem::new(self.program, self.layouts, &mut self.names).unaligned(loose);
         let end = mem.load(
             out,
             Step { path, here: &here },
@@ -2046,6 +2374,15 @@ impl<'a> Func<'a> {
             let _ = writeln!(out, "  {name} = freeze {kind} {temporary}");
         }
         Ok(())
+    }
+
+    /// True when a leaf sits in the block of memory a struct crosses in at
+    /// an offset its alignment does not divide, as a field at alignment 1
+    /// may: the block is aligned, so the offset says it all.
+    fn off_its_alignment(&self, ty: Ty, offset: u64) -> bool {
+        self.layouts
+            .of_ty(ty)
+            .is_some_and(|found| found.align > 1 && !offset.is_multiple_of(found.align))
     }
 
     /// Checks that a list of values is the list of types it has to be.
@@ -2422,6 +2759,11 @@ fn constants(
         for inst in &block.insts {
             let text = match &inst.op {
                 Op::ConstI64(word) => Constant::Fixed(vec![word.to_string()]),
+                // The bits of a constant are written as the unsigned number
+                // they are, which LLVM reads at any width.
+                Op::Const { ty, bits } => {
+                    Constant::Fixed(vec![number(*ty, false, *bits).to_string()])
+                }
                 Op::ConstNull => Constant::Fixed(vec!["null".to_string()]),
                 Op::ConstString(id) => {
                     if program.string(*id).is_none() {

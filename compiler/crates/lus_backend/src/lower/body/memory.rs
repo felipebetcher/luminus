@@ -55,6 +55,22 @@ pub(in crate::lower) enum Access {
     Field(LayoutId, u32),
     /// An element of an array, at a closed index.
     Elem(Lay, u64),
+    /// What is below is at alignment 1: the address does not move, and a
+    /// load or a store of a leaf below it says so (`lang.md` 2.10).
+    Unaligned,
+}
+
+/// True when a leaf at the end of this path is at alignment 1: its place,
+/// or one that holds it, is marked so.
+pub(in crate::lower) fn is_unaligned(path: &[Access]) -> bool {
+    path.contains(&Access::Unaligned)
+}
+
+/// The error of a field path through a record at alignment 1, which no
+/// checked program writes: `Unaligned(T)` is a declared type, and a path
+/// goes through a record.
+pub(in crate::lower) fn unaligned_record(origin: Origin) -> LowerError {
+    internal(origin, "a field path through a record at alignment 1")
 }
 
 /// Where each leaf of a value sits in a place in memory, in the order of the
@@ -391,6 +407,7 @@ impl Lowering<'_> {
                 Ok(Fact::FieldAddr(Some((of, index))))
             }
             Lay::Leaf(_) | Lay::Array { .. } => Ok(Fact::FieldAddr(None)),
+            Lay::Unaligned(_) => Err(unaligned_record(origin)),
         }
     }
 
@@ -1002,6 +1019,7 @@ impl Lowering<'_> {
                                 Step::Field(Some((of, index)))
                             }
                             Lay::Leaf(_) | Lay::Array { .. } => Step::Field(None),
+                            Lay::Unaligned(_) => return Err(unaligned_record(origin)),
                         }
                     } else {
                         let (start, len) = self.select(leaves, &ty, *field, origin)?;
@@ -1186,6 +1204,7 @@ impl Lowering<'_> {
                             from: address,
                             ty: Ty::Ptr,
                             volatile: *volatile,
+                            unaligned: false,
                         },
                         origin,
                     )?;
@@ -1422,6 +1441,11 @@ fn paths_into(
                 prefix.pop();
             }
         }
+        Lay::Unaligned(of) => {
+            prefix.push(Access::Unaligned);
+            paths_into(leaves, of, prefix, out, next, origin)?;
+            prefix.pop();
+        }
     }
     Ok(())
 }
@@ -1462,6 +1486,7 @@ fn leaf_address(
                     origin,
                 )?
             }
+            Access::Unaligned => at,
         };
     }
     Ok(at)
@@ -1487,6 +1512,7 @@ fn load_all(
                     from: at,
                     ty: *ty,
                     volatile,
+                    unaligned: is_unaligned(path),
                 },
                 origin,
             )?,
@@ -1521,6 +1547,7 @@ fn store_all(
                 to: at,
                 value: *value,
                 volatile,
+                unaligned: is_unaligned(path),
             },
             origin,
         )?;

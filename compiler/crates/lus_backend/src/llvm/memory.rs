@@ -30,7 +30,9 @@
 //! A niche variant is one address in memory, read and written as a leaf.
 //!
 //! A volatile `load` or `store` makes every access it writes volatile, the
-//! tag and the payload alike.
+//! tag and the payload alike. One that is not said to be aligned writes
+//! `align 1` on every access it makes: without it LLVM takes the address for
+//! a multiple of the alignment of the type (`lang.md` 2.10).
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -39,7 +41,9 @@ use crate::layout::Layouts;
 use crate::llvm::EmitError;
 use crate::llvm::text::Names;
 use crate::llvm::ty::{scalar_types, tag_text, variant_def};
-use crate::llvm::variant::{ADDRESS, BIT, BYTE, OCTET, Slots, WORD, slots_of, zero_of};
+use crate::llvm::variant::{
+    ADDRESS, BIT, BYTE, HALF, OCTET, SHORT, Slots, WORD, slots_of, zero_of,
+};
 use crate::rir::{Program, Ty, VariantId};
 
 /// Where a load or a store stands: the labels it makes up for the blocks it
@@ -116,12 +120,14 @@ pub fn splits(program: &Program, layouts: &Layouts, ty: Ty) -> bool {
 }
 
 /// The LLVM type one scalar has in memory. A variant with no field is a word
-/// there, and an `i1` in registers when it has two constructors; a number of
-/// eight bits and a byte are one byte there.
+/// there, and an `i1` in registers when it has two constructors; an integer
+/// has its width there, and a byte is one byte.
 fn memory_of(kind: &str) -> &'static str {
     match kind {
         ADDRESS => ADDRESS,
         OCTET => OCTET,
+        SHORT => SHORT,
+        HALF => HALF,
         BYTE => BYTE,
         _ => WORD,
     }
@@ -136,6 +142,8 @@ pub struct Mem<'a> {
     /// What every access carries after `load` or `store`: nothing, or
     /// ` volatile`.
     volatile: &'static str,
+    /// What every access carries after its address: nothing, or `, align 1`.
+    align: &'static str,
 }
 
 impl<'a> Mem<'a> {
@@ -146,7 +154,15 @@ impl<'a> Mem<'a> {
             layouts,
             names,
             volatile: "",
+            align: "",
         }
+    }
+
+    /// The same reader and writer, whose every access is at alignment 1
+    /// when `unaligned` says so: the address may be any.
+    pub fn unaligned(mut self, unaligned: bool) -> Mem<'a> {
+        self.align = if unaligned { ", align 1" } else { "" };
+        self
     }
 
     /// The same reader and writer, whose every access is volatile when
@@ -190,8 +206,11 @@ impl<'a> Mem<'a> {
         let (Ty::Variant(id), false) = (ty, self.is_leaf(ty)) else {
             let (name, kind) = self.first(into, &kinds)?;
             let address = self.address(out, at);
-            let volatile = self.volatile;
-            let _ = writeln!(out, "  {name} = load{volatile} {kind}, ptr {address}");
+            let (volatile, align) = (self.volatile, self.align);
+            let _ = writeln!(
+                out,
+                "  {name} = load{volatile} {kind}, ptr {address}{align}"
+            );
             return Ok(step.here.to_string());
         };
         self.load_variant(out, step, at, id, into)
@@ -217,8 +236,11 @@ impl<'a> Mem<'a> {
         let (Ty::Variant(id), false) = (ty, self.is_leaf(ty)) else {
             let (value, kind) = self.first(values, &kinds)?;
             let address = self.address(out, at);
-            let volatile = self.volatile;
-            let _ = writeln!(out, "  store{volatile} {kind} {value}, ptr {address}");
+            let (volatile, align) = (self.volatile, self.align);
+            let _ = writeln!(
+                out,
+                "  store{volatile} {kind} {value}, ptr {address}{align}"
+            );
             return Ok(step.here.to_string());
         };
         self.store_variant(out, step, at, id, values)
@@ -372,8 +394,11 @@ impl<'a> Mem<'a> {
     fn load_tag(&mut self, out: &mut String, at: At<'_>, plan: &Plan, tag: &str) {
         let address = self.address(out, at.at(plan.tag));
         let word = self.names.take();
-        let volatile = self.volatile;
-        let _ = writeln!(out, "  {word} = load{volatile} {WORD}, ptr {address}");
+        let (volatile, align) = (self.volatile, self.align);
+        let _ = writeln!(
+            out,
+            "  {word} = load{volatile} {WORD}, ptr {address}{align}"
+        );
         if plan.kind == BIT {
             let frozen = self.names.take();
             let _ = writeln!(out, "  {frozen} = freeze {WORD} {word}");
@@ -393,8 +418,8 @@ impl<'a> Mem<'a> {
             tag.to_string()
         };
         let address = self.address(out, at.at(plan.tag));
-        let volatile = self.volatile;
-        let _ = writeln!(out, "  store{volatile} {WORD} {word}, ptr {address}");
+        let (volatile, align) = (self.volatile, self.align);
+        let _ = writeln!(out, "  store{volatile} {WORD} {word}, ptr {address}{align}");
     }
 
     /// Reads the payload of a flat variant: one `load` for each slot, at the
@@ -503,8 +528,11 @@ impl<'a> Mem<'a> {
         let memory = memory_of(kind);
         let address = self.address(out, at);
         let raw = self.names.take();
-        let volatile = self.volatile;
-        let _ = writeln!(out, "  {raw} = load{volatile} {memory}, ptr {address}");
+        let (volatile, align) = (self.volatile, self.align);
+        let _ = writeln!(
+            out,
+            "  {raw} = load{volatile} {memory}, ptr {address}{align}"
+        );
         if kind == BIT {
             let frozen = self.names.take();
             let _ = writeln!(out, "  {frozen} = freeze {memory} {raw}");
@@ -525,8 +553,11 @@ impl<'a> Mem<'a> {
             value.to_string()
         };
         let address = self.address(out, at);
-        let volatile = self.volatile;
-        let _ = writeln!(out, "  store{volatile} {memory} {word}, ptr {address}");
+        let (volatile, align) = (self.volatile, self.align);
+        let _ = writeln!(
+            out,
+            "  store{volatile} {memory} {word}, ptr {address}{align}"
+        );
     }
 
     /// Picks the operand of the live constructor out of two or more, by the

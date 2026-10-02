@@ -416,10 +416,7 @@ fn every_row_is_found_by_its_name_and_a_program_extern_is_none() {
     // The library of this file declares no `Ref`: its rows are the ones of
     // the library where a place is read and written by the lowering of the
     // body (`lang.md` 2.10).
-    let rows: Vec<Row> = Row::ALL
-        .into_iter()
-        .filter(|row| row.in_library(false))
-        .collect();
+    let rows: Vec<Row> = Row::all().filter(|row| row.in_library(false)).collect();
     for row in &rows {
         let id = case.core.global(row.qualified_name());
         assert_eq!(case.externs.row(id), Some(*row), "{}", row.qualified_name());
@@ -431,8 +428,7 @@ fn every_row_is_found_by_its_name_and_a_program_extern_is_none() {
     for gone in ["memory.read", "memory.write", "memory.at", "memory.null"] {
         assert!(!names.contains(&gone), "{gone}");
     }
-    let with_refs: Vec<&str> = Row::ALL
-        .into_iter()
+    let with_refs: Vec<&str> = Row::all()
         .filter(|row| row.in_library(true))
         .map(Row::qualified_name)
         .collect();
@@ -595,6 +591,7 @@ fn a_cell_is_malloc_of_its_size_tested_against_null_and_freed() {
             to: cell,
             value,
             volatile: false,
+            unaligned: false,
         })
         .expect("a store");
     let read = function
@@ -602,6 +599,7 @@ fn a_cell_is_malloc_of_its_size_tested_against_null_and_freed() {
             from: cell,
             ty: Ty::I64,
             volatile: false,
+            unaligned: false,
         })
         .expect("a load")[0];
     let freed = emit(
@@ -749,6 +747,7 @@ fn store(function: &mut FunctionBuilder<'_>, to: ValueId, value: u64) {
             to,
             value,
             volatile: false,
+            unaligned: false,
         })
         .expect("a store");
 }
@@ -759,6 +758,7 @@ fn load(function: &mut FunctionBuilder<'_>, from: ValueId) -> ValueId {
             from,
             ty: Ty::I64,
             volatile: false,
+            unaligned: false,
         })
         .expect("a load")[0]
 }
@@ -1064,6 +1064,7 @@ fn alloca_is_an_array_on_the_stack_and_move_array_is_memmove_of_the_product() {
                 to: at,
                 value,
                 volatile: false,
+                unaligned: false,
             })
             .expect("a store");
     }
@@ -1086,6 +1087,7 @@ fn alloca_is_an_array_on_the_stack_and_move_array_is_memmove_of_the_product() {
             from: at,
             ty: Ty::I64,
             volatile: false,
+            unaligned: false,
         })
         .expect("a load")[0];
     exit_with(&exit, &mut function, entry, got);
