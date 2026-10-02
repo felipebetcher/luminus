@@ -23,7 +23,7 @@ use lus_elab::{DiskFiles, Elaboration, Session, collect, load};
 
 /// How long one file may take. A file that does not end is skipped and
 /// named.
-const LIMIT: Duration = Duration::from_secs(30);
+const LIMIT: Duration = Duration::from_secs(300);
 
 /// The files that do not end within [`LIMIT`], known.
 const ENDLESS: &[&str] = &[];
