@@ -100,6 +100,29 @@ Section views.
     iApply (wp_sc_acq_fence with "HP"); [done|].
     iIntros "!> HP HQ Hm". iApply ("HΦ" with "Hm HP HQ").
   Qed.
+
+  (** [fence(.Relaxed)] takes the [Mask] alone and gives it back. It is no
+      step: the program is the value it gives. *)
+  Lemma fence_relaxed_thread th b Φ :
+    Mask th b -∗ (Mask th b -∗ Φ #☠) -∗ thread_wp th ⊤ #☠ Φ.
+  Proof.
+    iIntros "Hm HΦ". iApply (thread_wp_value _ _ _ (LitV LitPoison)).
+    by iApply "HΦ".
+  Qed.
+
+  (** [fence(.AcquireRelease)] is the two fences, one after the other: it
+      takes and gives what [fence(.Sequential)] does. *)
+  Lemma fence_acquire_release_thread P Q th b Φ :
+    Mask th b -∗ Pending P th -∗ Q -∗
+    (Mask th b -∗ P -∗ Released Q th -∗ Φ #☠) -∗
+    thread_wp th ⊤ (FenceAcq;; FenceRel) Φ.
+  Proof.
+    iIntros "Hm HP HQ HΦ". thread_wp_bind FenceAcq. iApply thread_wp_instr.
+    iApply (fence_acquire_thread with "Hm HP"). iIntros "Hm HP".
+    thread_wp_seq. iApply thread_wp_instr.
+    iApply (fence_release_thread with "Hm HQ"). iIntros "Hm HQ".
+    iApply ("HΦ" with "Hm HP HQ").
+  Qed.
 End views.
 
 Global Typeclasses Opaque Pending Released Acquires Releases.

@@ -140,7 +140,8 @@ Inductive un_op := | NegOp | MinusUnOp | AddrOp | NumOp | HighOp.
 Inductive bin_op :=
   | PlusOp | MinusOp | MultOp | ModOp | LeOp | LtOp | EqOp | OffsetOp
   | WithAddrOp | AtAddrOp | EqAddrOp
-  | ByteOp | JoinIntOp | JoinRefOp.
+  | ByteOp | JoinIntOp | JoinRefOp
+  | AndOp | OrOp | XorOp | ShlOp | ShrOp.
 
 (* The two forms of an update in place: on a word, and on a byte. *)
 Inductive rmw_form := RmwWord | RmwByte.
@@ -474,7 +475,23 @@ Module base.
   | BinOpJoinLast l :
       bin_op_eval M JoinRefOp (LitPart l 1) (LitPiece l 0) (LitLoc l)
   | BinOpJoinZero :
-      bin_op_eval M JoinRefOp (LitInt 0) (LitInt 0) (LitInt 0).
+      bin_op_eval M JoinRefOp (LitInt 0) (LitInt 0) (LitInt 0)
+  (* The operations on bits read a word in two's complement, with no
+     width: a word below zero has ones all the way up. *)
+  | BinOpAnd z1 z2 :
+      bin_op_eval M AndOp (LitInt z1) (LitInt z2) (LitInt (Z.land z1 z2))
+  | BinOpOr z1 z2 :
+      bin_op_eval M OrOp (LitInt z1) (LitInt z2) (LitInt (Z.lor z1 z2))
+  | BinOpXor z1 z2 :
+      bin_op_eval M XorOp (LitInt z1) (LitInt z2) (LitInt (Z.lxor z1 z2))
+  (* A shift has no step by a count below zero. A shift right rounds down,
+     so it keeps the sign. *)
+  | BinOpShl z k :
+      0 ≤ k →
+      bin_op_eval M ShlOp (LitInt z) (LitInt k) (LitInt (Z.shiftl z k))
+  | BinOpShr z k :
+      0 ≤ k →
+      bin_op_eval M ShrOp (LitInt z) (LitInt k) (LitInt (Z.shiftr z k)).
 
   (* What an allocation asks of the address it gives: it is the first cell of
      its block, and no cell that is live has the number of one of its cells. *)
@@ -768,12 +785,14 @@ Module base.
                     LeOp => 3 | LtOp => 4 | EqOp => 5 | OffsetOp => 6 |
                     ModOp => 7 | WithAddrOp => 8 | AtAddrOp => 9 |
                     EqAddrOp => 10 | ByteOp => 11 | JoinIntOp => 12 |
-                    JoinRefOp => 13 end)
+                    JoinRefOp => 13 | AndOp => 14 | OrOp => 15 |
+                    XorOp => 16 | ShlOp => 17 | ShrOp => 18 end)
       (λ x, match x with 0 => PlusOp | 1 => MinusOp | 2 => MultOp |
                     3 => LeOp | 4 => LtOp | 5 => EqOp | 6 => OffsetOp |
                     7 => ModOp | 8 => WithAddrOp | 9 => AtAddrOp |
                     10 => EqAddrOp | 11 => ByteOp | 12 => JoinIntOp |
-                    _ => JoinRefOp end) _);
+                    13 => JoinRefOp | 14 => AndOp | 15 => OrOp |
+                    16 => XorOp | 17 => ShlOp | _ => ShrOp end) _);
     by intros [].
   Qed.
   Global Instance un_op_dec_eq : EqDecision un_op.

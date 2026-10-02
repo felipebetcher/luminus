@@ -105,6 +105,53 @@ Section prophecy.
     by iApply "H".
   Qed.
 
+  (** ** [resolve], standing alone *)
+
+  (** In the library [resolve] is a call of its own, with the value the
+      program computed. The machine resolves a prophecy at a step of
+      memory, so the call is a fence that releases nothing, under a
+      [Resolve] that carries the value. *)
+  Definition resolve (p : proph_id) (w : val) : expr :=
+    Resolve FenceRel #(Z.pos p) w.
+
+  (** [Prophecy(name, values)], where a value is one word: the values the
+      calls of [resolve] to come carry, in order. *)
+  Definition Prophecy p (vs : list val) : vProp :=
+    ∃ pvs, prophecy p pvs ∗ ⌜vs = pvs.*2⌝.
+
+  (** A [Prophecy] is objective. *)
+  Global Instance Prophecy_objective p vs : Objective (Prophecy p vs).
+  Proof. apply _. Qed.
+
+  (** [prophecy.new], with the list of its values. *)
+  Lemma new_spec tid E Φ :
+    ↑histN ⊆ E →
+    (∀ p vs, Prophecy p vs -∗ Φ #(Z.pos p)) -∗ vlwp tid E NewProph Φ.
+  Proof.
+    iIntros (?) "HΦ". iApply prophecy_new; [done|]. iIntros (p pvs) "Hp".
+    iApply ("HΦ" $! p (pvs.*2)). iExists pvs. by iFrame.
+  Qed.
+
+  (** [prophecy.resolve]: the list starts with the value, and the
+      [Prophecy] is that of the rest. *)
+  Lemma resolve_spec tid E Φ p w vs :
+    ↑histN ⊆ E →
+    Prophecy p vs -∗
+    (∀ rest, ⌜vs = w :: rest⌝ -∗ Prophecy p rest -∗ Φ #☠) -∗
+    vlwp tid E (resolve p w) Φ.
+  Proof.
+    iIntros (?) "(%pvs & Hp & ->) HΦ". rewrite /resolve.
+    iApply (prophecy_resolve with "Hp"); [done..|].
+    iApply (wp_rel_fence True%I with "[//]"); [done|].
+    iIntros "!> _" (pvs' ->) "Hp". iApply ("HΦ" $! (pvs'.*2) with "[//]").
+    iExists pvs'. by iFrame.
+  Qed.
+
+  (** [prophecy.end]: a prophecy may be dropped, whatever its list still
+      holds. *)
+  Lemma prophecy_end p vs E : Prophecy p vs ={E}=∗ True.
+  Proof. by iIntros "_". Qed.
+
   (** ** A program *)
 
   (** It makes a prophecy, and resolves it with the value a load gives. The
@@ -139,7 +186,7 @@ Section prophecy.
   Qed.
 End prophecy.
 
-Global Typeclasses Opaque prophecy.
+Global Typeclasses Opaque prophecy Prophecy.
 
 (** No thread of the program is ever stuck, and it gives 7. *)
 Theorem foresee_safe : safe foresee (λ v, v = #7).
