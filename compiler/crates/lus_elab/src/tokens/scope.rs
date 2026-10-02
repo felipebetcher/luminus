@@ -83,6 +83,9 @@ pub(crate) struct Kept {
     /// Whether its type is a goal form (`lang.md` 3.1), which each hole
     /// asks of each local in scope.
     goal: Option<GoalRead>,
+    /// Whether a field of the record it holds is a fact, which each hole
+    /// asks of what each statement left in scope.
+    field: Option<GoalRead>,
     /// The hypothesis it is, under the binders of a hole.
     fact: Option<Rc<FactKept>>,
 }
@@ -106,7 +109,7 @@ pub(crate) struct FactKept {
     under: Under,
 }
 
-/// Whether the type of a local is a goal form, as one read of it found.
+/// An answer about the type of a local, as one read of it found.
 #[derive(Clone, Copy)]
 struct GoalRead {
     is: bool,
@@ -401,37 +404,87 @@ fn still_so(ctx: &mut Ctx, at: usize, fact: bool, kept: &Walked) -> bool {
 /// with the local of the scope that stands there when it is the same one,
 /// under what the tokens of a local are kept under.
 pub(crate) fn is_goal_form(ctx: &mut Ctx, at: usize, local: &Local, defs: &Defs) -> bool {
+    kept_answer(ctx, at, local, defs, (Asked::Goal, None), &mut |ctx| {
+        decides_a_hole(ctx.cx(), &local.ty, 0).is_some()
+    })
+}
+
+/// Whether a field of the record a local holds is a fact, as `read` says
+/// it of the type of the local and of `value`, what the local stands for:
+/// kept as [`is_goal_form`] keeps its answer.
+pub(crate) fn holds_a_fact(
+    ctx: &mut Ctx,
+    at: usize,
+    local: &Local,
+    defs: &Defs,
+    value: &Value,
+    read: &mut dyn FnMut(&mut Ctx) -> bool,
+) -> bool {
+    kept_answer(ctx, at, local, defs, (Asked::Fact, Some(value)), read)
+}
+
+/// What is asked of the type of a local.
+#[derive(Clone, Copy)]
+enum Asked {
+    /// Whether it is a goal form.
+    Goal,
+    /// Whether a field of it is one.
+    Fact,
+}
+
+/// An answer that `read` reads off the type of a local of a copy of the
+/// scope, kept with the local of the scope that stands at `at` when it is
+/// the same one. `read` leaves nothing but its answer. It is kept where
+/// the type holds no unknown, and neither does the value `read` reads too.
+fn kept_answer(
+    ctx: &mut Ctx,
+    at: usize,
+    local: &Local,
+    defs: &Defs,
+    (asked, value): (Asked, Option<&Value>),
+    read: &mut dyn FnMut(&mut Ctx) -> bool,
+) -> bool {
     let now = Under::at(ctx, defs, local.level);
     let here = ctx
         .local(at)
         .is_some_and(|here| here.pushed() == local.pushed());
+    let slot = |kept: &Kept| match asked {
+        Asked::Goal => kept.goal,
+        Asked::Fact => kept.field,
+    };
     if here
-        && let Some(read) = ctx.kept(at).and_then(|kept| kept.goal)
-        && read.under == now
+        && let Some(kept) = ctx.kept(at).and_then(slot)
+        && kept.under == now
     {
         debug_assert!(
             !tried() || {
                 let left = ctx.cx().work_left();
-                let is = decides_a_hole(ctx.cx(), &local.ty, 0).is_some();
+                let mark = ctx.cx().store().mark();
+                let is = read(ctx);
                 let cut = ctx.cx().work_left() == 0;
                 ctx.cx().set_work(left);
-                cut || is == read.is
+                ctx.cx_mut().store_mut().rewind(mark);
+                cut || is == kept.is
             },
             "what was kept of the type of a local is not what it is"
         );
-        return read.is;
+        return kept.is;
     }
     let reads = ctx.cx().def_reads();
-    let is = decides_a_hole(ctx.cx(), &local.ty, 0).is_some();
+    let is = read(ctx);
     let through = ctx.cx().def_reads() != reads;
     // A read the limit of work cut short is no answer to keep.
     if here
         && !through
         && ctx.cx().work_left() > 0
         && crate::equal_types::is_known(ctx, &local.ty).unwrap_or(false)
+        && value.is_none_or(|value| crate::equal_types::is_known(ctx, value).unwrap_or(false))
     {
-        let read = GoalRead { is, under: now };
-        ctx.keep(at, local.pushed(), |kept| kept.goal = Some(read));
+        let kept = GoalRead { is, under: now };
+        ctx.keep(at, local.pushed(), |slot| match asked {
+            Asked::Goal => slot.goal = Some(kept),
+            Asked::Fact => slot.field = Some(kept),
+        });
     }
     is
 }

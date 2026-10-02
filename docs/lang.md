@@ -3674,8 +3674,14 @@ arguments only is closed, and its lambdas are code addresses. A token has no
 value form, so a term that mentions one is not closed. Top-level names are not
 variables. A binding is transparent (section 2.7), so a name bound to a closed
 term is closed, and a pattern on a closed value form binds closed names; a name
-bound to a call that is no term is a new value, and is not closed. A key is not
-a variable of the program, and neither is any other binder of type `const T`.
+bound to a call that is no term is a new value, and is not closed, and neither
+is a field read off it. A key is not a variable of the program, and neither is
+any other binder of type `const T`.
+
+A block is read once, as typing reads it (section 2.7). Each name is in scope
+from its binding on: the name of a new value as a variable, and any other name
+as its value. What is closed in the rest of the block, and the type and the
+class of the rest of the block, are read with the names so.
 
 `const e` normalizes `e`. When the normal form is a value form, that is the
 value of `const e`. Otherwise it is an error that names the head that stopped
