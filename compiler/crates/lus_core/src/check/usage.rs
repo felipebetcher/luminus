@@ -144,6 +144,15 @@ const TRACKED_HAS_NO_TAG: &str = "a value held `tracked` has no tag to tell its 
 
 /// What LUS4021 says of a call that is no term where no code is (rule 6 of
 /// `lang.md` 1.3).
+/// Who reads a term that is not in the program.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reads {
+    /// Nobody runs it: a type, a proof, an erased argument.
+    Erased,
+    /// The checker runs it: the term a `const` computes (`lang.md` 2.15).
+    Computed,
+}
+
 const CODE_ONLY: &str = "a call that is no term stands in code only: bind it where the program \
      runs, and name what it gives";
 
@@ -549,7 +558,12 @@ impl<'a> Walk<'a> {
             // The term written is computed by the checker and erased; its
             // value form is what runs (`lang.md` 2.15).
             Term::Const(written, value) => {
-                self.erased_position(written, next)?;
+                let at = self.origin_of(written);
+                let at = match at.is_checker() {
+                    true => self.standing,
+                    false => at,
+                };
+                self.position_at(written, at, Reads::Computed, next)?;
                 self.count(value, scale, next)
             }
             Term::Var(_) | Term::Proj(_, _, _) => {
@@ -761,14 +775,25 @@ impl<'a> Walk<'a> {
         self.erased_position_at(term, at, rec)
     }
 
-    /// The same, with the place to point at when the loop inside has none of
-    /// its own. The declared type of a binding is written again by the
-    /// checker, so nothing in it stands anywhere a reader could look; the
-    /// error then points at the binding that holds it.
+    /// An erased position that nothing runs.
     fn erased_position_at(
         &mut self,
         term: TermId,
         fallback: Origin,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        self.position_at(term, fallback, Reads::Erased, rec)
+    }
+
+    /// The same, with the place to point at when the loop inside has none of
+    /// its own. The declared type of a binding is written again by the
+    /// checker, so nothing in it stands anywhere a reader could look; the
+    /// error then points at the binding that holds it.
+    fn position_at(
+        &mut self,
+        term: TermId,
+        fallback: Origin,
+        reads: Reads,
         rec: u32,
     ) -> Result<(), CoreError> {
         let found = term_may_not_end_at(self.cx.store(), self.info, term, rec)?;
@@ -789,7 +814,11 @@ impl<'a> Walk<'a> {
             self.facts_captured((telescope, body), (here, past), origin, rec)?;
         }
         // A call that is no term stands in code only (rule 6 of `lang.md`
-        // 1.3).
+        // 1.3). What the checker computes is code it runs, so such a call
+        // stands there (`lang.md` 2.15).
+        if reads == Reads::Computed {
+            return Ok(());
+        }
         if let Some(found) = call_in_erased(self.cx, &self.locals, term, rec)? {
             let at = match found.origin.is_checker() {
                 true => fallback,
