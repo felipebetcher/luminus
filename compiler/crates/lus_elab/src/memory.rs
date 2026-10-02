@@ -2585,6 +2585,11 @@ pub fn gives_back(by: Option<&str>) -> bool {
                     crate::moves::MEND_RANGE,
                     "as_cell",
                     "as_array",
+                    // What the checker states of a token takes it and gives
+                    // it back as it was (`lang.md` 4.6).
+                    "placed",
+                    "bounded",
+                    "below_frozen",
                 ]
                 .contains(&by)
         }
