@@ -3188,9 +3188,12 @@ function gives back several things, a value, a fact about it and a token:
   argument, a binding with a declared type).
 - **A default** on a field is the default of a parameter (section 2.3):
   `(count: u64, fuel: Acc(Lt, nat(count)) = wf_nat())`.
-- **Equality is structural**: the same types in the same order, up to renaming
-  of fields. Field names still serve for paths, `result.got`, with the rules of
-  2.10.
+- **Equality is structural**: the same types in the same order, with the same
+  marks, up to renaming of fields. Whether a field is found, named or implicit
+  follows from its mark and the class of its type, and is no part of the
+  type: `(left: P, right: Q)` at `Q = Lt(0, n)` is `(left: P, right: Lt(0,
+  n))`, whose `right` is implicit. Field names still serve for paths,
+  `result.got`, with the rules of 2.10.
 - **Not a resource.** Anyone can build a tuple. A resource stays a `type` with
   a private constructor (section 4.1); a tuple only carries resources.
 - **Layout.** The fields in the program, in order. Fields held at `0` or

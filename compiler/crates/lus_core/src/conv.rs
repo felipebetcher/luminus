@@ -579,7 +579,7 @@ impl Conversion<'_> {
         };
 
         let mut places = Places::default();
-        let binders = self.binders(at, here, &left_closure, &right_closure)?;
+        let binders = self.binders(at, here, &left_closure, &right_closure, false)?;
         if let Some(settled) = places.add(binders) {
             return Ok(settled);
         }
@@ -822,7 +822,7 @@ impl Conversion<'_> {
                 if left_class != right_class {
                     return Ok(self.different(left, right));
                 }
-                self.binders(at, (left, right), left_closure, right_closure)
+                self.binders(at, (left, right), left_closure, right_closure, true)
             }
             // The type a tuple was written with is not compared, so
             // it is never even evaluated here.
@@ -957,7 +957,7 @@ impl Conversion<'_> {
         left: &Closure,
         right: &Closure,
     ) -> Result<Conv, CoreError> {
-        let binders = self.binders(at, here, left, right)?;
+        let binders = self.binders(at, here, left, right, false)?;
         let mut places = Places::default();
         if let Some(settled) = places.add(binders) {
             return Ok(settled);
@@ -978,12 +978,19 @@ impl Conversion<'_> {
     /// The binders of two telescopes, under the same fresh variables. The
     /// written marks, the implicit flags and the keys must be equal; the
     /// names, the roles and the defaults are not compared.
+    ///
+    /// `fields` is for the fields of two tuple types, which are the same
+    /// types in the same order (`lang.md` 2.13). Whether a field is left
+    /// out follows from its mark and from the class of its type, and a
+    /// field of a type variable is read at each instance (`lang.md` 1.2):
+    /// the flag is not compared there.
     fn binders(
         &mut self,
         at: At,
         here: (&Value, &Value),
         left: &Closure,
         right: &Closure,
+        fields: bool,
     ) -> Result<Conv, CoreError> {
         let count = self.cx.store().telescope_len(left.telescope);
         if count != self.cx.store().telescope_len(right.telescope) {
@@ -1001,7 +1008,7 @@ impl Conversion<'_> {
         for (place, (left, right)) in left.iter().zip(right.iter()).enumerate() {
             let place = index(place);
             let answer = self.step(Step::Binder(place), |run| {
-                run.binder(at.under(place), here, left, right)
+                run.binder(at.under(place), here, left, right, fields)
             })?;
             if let Some(found) = places.add(answer) {
                 settled = Some(found);
@@ -1013,15 +1020,19 @@ impl Conversion<'_> {
         Ok(settled.unwrap_or_else(|| places.done()))
     }
 
-    /// One binder against another.
+    /// One binder against another, or one field of a tuple type against
+    /// another.
     fn binder(
         &mut self,
         at: At,
         here: (&Value, &Value),
         left: &OpenBinder,
         right: &OpenBinder,
+        fields: bool,
     ) -> Result<Conv, CoreError> {
-        if left.written != right.written || left.implicit != right.implicit || left.key != right.key
+        if left.written != right.written
+            || (!fields && left.implicit != right.implicit)
+            || left.key != right.key
         {
             return Ok(self.different(here.0, here.1));
         }

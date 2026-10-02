@@ -511,6 +511,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A tuple type has the class its fields give.** It is a `type` with one constructor (2.4), so it needs no tag, and the two answers of 1.1 are read off its fields.
 
+**Two tuple types are the same when their fields are, whatever role each field has.** The role of a field is read off its mark and the class of its type, and the class of a type variable is known at the instance only (1.2). Compared with its role, `(left: P, right: Q)` of `at_unpair` was another type than the tuple that `at_step` made with a fact for `Q`, and no call could take that pair apart. The mark stays compared: it changes the layout. Rejected: a second `at_unpair` for a pair that holds a fact.
+
 **A tuple value and a tuple pattern follow the class of the tuple type.** As every call does (2.3).
 
 **A some-type is a tuple type.** The parameters left out and the value are a tuple, packing is building it, and going through to the value is a projection. So the core gains nothing for it.

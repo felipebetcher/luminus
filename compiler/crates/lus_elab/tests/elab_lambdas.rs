@@ -341,3 +341,25 @@ fn a_lambda_is_checked_after_the_token_that_fixes_its_binders() {
          };\n",
     );
 }
+
+// ---- a tuple type over a type variable ------------------------------------------
+
+/// Two tuple types are the same when their fields have the same types in
+/// the same order (`lang.md` 2.13). A field of a type variable is read at
+/// each instance (`lang.md` 1.2): where `Q` is a fact, `(left: P, right: Q)`
+/// is the tuple type that writes the fact, whose field is left out.
+#[test]
+fn a_tuple_type_over_a_type_variable_is_the_tuple_type_of_its_instance() {
+    passes(
+        "extern apart: tracked function (\n\
+         \x20   P: tracked Type,\n\
+         \x20   Q: tracked Type,\n\
+         \x20   v: View,\n\
+         \x20   kept: At((left: P, right: Q), v),\n\
+         ) -> (left: At(P, v), right: At(Q, v));\n\
+         fine = tracked function (v: View, told: At((left: Token, right: Fact), v))\n\
+         \x20   -> (left: At(Token, v), right: At(Fact, v)) {\n\
+         \x20   apart(kept = told);\n\
+         };\n",
+    );
+}
