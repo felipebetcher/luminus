@@ -523,11 +523,12 @@ struct Walk<'a> {
 
 /// The type of a binding, read off its body while the walk stood under it.
 ///
-/// A binding whose value is no new value has the type its body has under
-/// it, with the name defined as that value, which is how the walk brings
-/// it into scope too. So the type the walk read of the body is the type of
-/// the binding where the same locals and the same local definitions stand,
-/// and a block of bindings is typed once and not once from each of them.
+/// A binding has the type its body has under it, and the walk brings a
+/// name into scope as typing does: a variable for a new value, and its
+/// value for any other. So the type the walk read of the body is the type
+/// of the binding where the same locals and the same local definitions
+/// stand, and a block of bindings is typed once and not once from each of
+/// them.
 struct Typed {
     /// The binding.
     term: TermId,
@@ -704,15 +705,28 @@ impl Walk<'_> {
                 } else {
                     self.visit(data.value, next)?
                 };
-                let value = eval_at(self.cx, self.locals.env(), data.value, next)?;
                 let len = self.locals.len();
                 let depth = self.depth();
+                // The binding comes into scope as typing brings it
+                // (`lang.md` 2.7): a call that is no term gives a new value,
+                // so its name is a variable from here on, and any other
+                // name is its value.
+                let new = binds_a_new_value(self.cx, &self.locals, data.value, next)?;
+                if new {
+                    let level = self.locals.push_bound(ty);
+                    if class.in_program() {
+                        self.cx.hold_in_program(level);
+                    }
+                } else {
+                    let value = eval_at(self.cx, self.locals.env(), data.value, next)?;
+                    self.locals.push_defined(ty, value);
+                }
                 // A name bound to a value that mentions a runtime variable is
-                // one too (`lang.md` 2.7 and 2.15), and one bound to a value
-                // nothing could compute has no value the checker knows.
-                self.locals.push_defined(ty, value);
+                // one too (`lang.md` 2.7 and 2.15), and so is the name of a
+                // new value: it is not closed. One bound to a value nothing
+                // could compute has no value the checker knows.
                 self.push_flags(
-                    !value_info.closed() && class.in_program(),
+                    (new || !value_info.closed()) && class.in_program(),
                     value_info.ghostly,
                     value_info.reaches,
                 );
@@ -727,6 +741,7 @@ impl Walk<'_> {
                     Ok(Info { found, ..info })
                 });
                 self.truncate(len);
+                self.cx.leave_program(self.locals.depth());
                 let body_info = body?.leave(depth);
                 let mut parts = Vec::new();
                 if class.in_program() {
@@ -740,24 +755,14 @@ impl Walk<'_> {
                     ));
                 }
                 parts.push((data.body, body_info));
-                // A binding of a new value is typed with its name a
-                // variable, which is another type than the one read here.
-                self.typed = match body_type {
-                    Some(ty)
-                        if matches!(
-                            binds_a_new_value(self.cx, &self.locals, data.value, next),
-                            Ok(false)
-                        ) =>
-                    {
-                        Some(Typed {
-                            term,
-                            len: self.locals.len(),
-                            defs: self.cx.innermost_def(),
-                            ty,
-                        })
-                    }
-                    _ => None,
-                };
+                // The type of the binding is the type its body has under
+                // it, which was read there.
+                self.typed = body_type.map(|ty| Typed {
+                    term,
+                    len: self.locals.len(),
+                    defs: self.cx.innermost_def(),
+                    ty,
+                });
                 Ok(Walk::combine_finished(parts, true, false))
             }
             Term::Tuple(ty, fields) => {
