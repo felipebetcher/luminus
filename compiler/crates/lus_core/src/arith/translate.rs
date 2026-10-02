@@ -53,12 +53,17 @@ use crate::arith::problem::{Guarded, Problem};
 use crate::arith::rational::Rational;
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, Unfolding, apply_at, force_at, force_at_with, global_value, part_literal};
+use crate::eval::{
+    Cx, Unfolding, apply_at, close_body, force_at, force_at_with, global_value, open_telescope,
+    part_literal,
+};
 use crate::ids::{GlobalId, Lvl, Origin, TermId};
 use crate::integer::{IntegerType, Sign, Width, nat_at, sign_at, width_at};
 use crate::level::LevelGraph;
 use crate::nat::BigUint;
+use crate::quote::{QuoteMode, quote};
 use crate::signature::Builtins;
+use crate::strict::variables_named;
 use crate::term::Term;
 use crate::value::{Args, Elim, Head, UnfoldHead, Value};
 
@@ -82,9 +87,11 @@ pub struct Translated {
     /// The same for each of `problem.differ`, which is where a
     /// `Not(Eq(Nat, a, b))` went.
     ///
-    /// `problem.guarded` has no such list: a guarded fact says what a
-    /// truncated `sub` means and rests on no hypothesis at all.
     pub differ_from: Vec<Option<u32>>,
+    /// The same for each of `problem.guarded`: the hypothesis of function
+    /// type it is the reading of, and `None` for one that says what a
+    /// truncated `sub` or a quotient means.
+    pub guarded_from: Vec<Option<u32>>,
 }
 
 impl Translated {
@@ -311,6 +318,9 @@ struct Translation<'a> {
     differ_from: Vec<Option<u32>>,
     /// The guarded facts so far.
     guarded: Vec<Guarded>,
+    /// The hypothesis each guarded fact is the reading of, for the ones
+    /// that are: the others are found by their place in `guarded`.
+    guarded_from: BTreeMap<u32, u32>,
     /// Which hypothesis is being read, and `None` for the goal.
     from: Option<u32>,
     /// The levels of the run, where comparing two atoms records what its
@@ -330,6 +340,7 @@ impl<'a> Translation<'a> {
             differ: Vec::new(),
             differ_from: Vec::new(),
             guarded: Vec::new(),
+            guarded_from: BTreeMap::new(),
             from: None,
             levels,
         }
@@ -348,6 +359,10 @@ impl<'a> Translation<'a> {
             if named.kind.is_rational() {
                 rational.insert(Unknown(count(at)?));
             }
+        }
+        let mut guarded_from = Vec::with_capacity(self.guarded.len());
+        for at in 0..self.guarded.len() {
+            guarded_from.push(self.guarded_from.get(&count(at)?).copied());
         }
         let problem = Problem {
             unknowns,
@@ -372,6 +387,7 @@ impl<'a> Translation<'a> {
             kinds,
             facts: self.from_each,
             differ_from: self.differ_from,
+            guarded_from,
         })
     }
 
@@ -385,15 +401,111 @@ impl<'a> Translation<'a> {
         for (at, (_, ty)) in hypotheses.iter().enumerate() {
             let at = u32::try_from(at).map_err(|_| CoreError::TooDeep)?;
             let Some(read) = self.read_prop(cx, ty)? else {
-                // `lang.md` 3.1 names the hypotheses a hole reads; a local of
-                // any other type says nothing about numbers and is passed
-                // over.
+                // A function type from one goal form to another is a
+                // guarded fact (`lang.md` 3.1). A local of any other type
+                // says nothing about numbers and is passed over.
+                self.from = Some(at);
+                self.read_guarded(cx, ty, at)?;
                 continue;
             };
             self.from = Some(at);
             self.assert(cx, &read)?;
         }
         self.from = None;
+        Ok(())
+    }
+
+    /// A hypothesis `function (g: G) -> R` as a guarded fact
+    /// (`lang.md` 3.1): one parameter, `G` an order over `Nat` or `Int`,
+    /// `R` an order or an equation over `Nat` or `Int` that does not mention
+    /// `g`. The unknowns of `G` are made first, then those of `R`, and the
+    /// guarded fact takes the next number of its list after what a `sub` or
+    /// a quotient met on the way stated. Any other type states nothing.
+    fn read_guarded(&mut self, cx: &mut Cx, ty: &Value, from: u32) -> Result<(), CoreError> {
+        let Value::Pi(closure, _) = force_at(cx, ty.clone(), 0)? else {
+            return Ok(());
+        };
+        if cx.store().telescope_len(closure.telescope) != 1 {
+            return Ok(());
+        }
+        let proof = [Value::var(self.depth)];
+        let binders = open_telescope(cx, &closure, &proof, 0)?;
+        let Some(guard) = binders.first().map(|binder| binder.ty.clone()) else {
+            return Ok(());
+        };
+        let result = close_body(cx, &closure, &proof, 0)?;
+        // The result is read under the parameter, and says nothing of it.
+        let under = Lvl(self.depth.0.checked_add(1).ok_or(CoreError::TooDeep)?);
+        let written = quote(cx, under, &result, QuoteMode::Folded)?;
+        if variables_named(cx, written)?.contains(&0) {
+            return Ok(());
+        }
+        let (Some(guard), Some(result)) =
+            (self.read_prop(cx, &guard)?, self.read_prop(cx, &result)?)
+        else {
+            return Ok(());
+        };
+        if guard.negated || result.negated {
+            return Ok(());
+        }
+        // Both are known to be of the integer sort before an unknown is
+        // made: a type that is no guarded fact makes none.
+        if !matches!(guard.prop, Prop::Le(..) | Prop::IntLe(..) | Prop::IntLt(..))
+            || matches!(
+                result.prop,
+                Prop::PartLe(..) | Prop::PartLt(..) | Prop::PartEq(..)
+            )
+        {
+            return Ok(());
+        }
+        // The guard is the order said as "at least zero".
+        let guard = match &guard.prop {
+            Prop::Le(left, right) => {
+                let (left, right) = self.two(cx, left, right)?;
+                minus(&right, &left)
+            }
+            Prop::IntLe(left, right) => {
+                let (left, right) = self.two_ints(cx, left, right)?;
+                minus(&right, &left)
+            }
+            Prop::IntLt(left, right) => {
+                let (left, right) = self.two_ints(cx, left, right)?;
+                shifted(&minus(&right, &left), -1)
+            }
+            Prop::Eq(..)
+            | Prop::IntEq(..)
+            | Prop::PartLe(..)
+            | Prop::PartLt(..)
+            | Prop::PartEq(..) => {
+                return Ok(());
+            }
+        };
+        let then = match &result.prop {
+            Prop::Le(left, right) => {
+                let (left, right) = self.two(cx, left, right)?;
+                vec![minus(&right, &left)]
+            }
+            Prop::IntLe(left, right) => {
+                let (left, right) = self.two_ints(cx, left, right)?;
+                vec![minus(&right, &left)]
+            }
+            Prop::IntLt(left, right) => {
+                let (left, right) = self.two_ints(cx, left, right)?;
+                vec![shifted(&minus(&right, &left), -1)]
+            }
+            Prop::Eq(left, right) => {
+                let (left, right) = self.two(cx, left, right)?;
+                vec![minus(&left, &right), minus(&right, &left)]
+            }
+            Prop::IntEq(left, right) => {
+                let (left, right) = self.two_ints(cx, left, right)?;
+                vec![minus(&left, &right), minus(&right, &left)]
+            }
+            Prop::PartLe(..) | Prop::PartLt(..) | Prop::PartEq(..) => return Ok(()),
+        };
+        let at = count(self.guarded.len())?;
+        self.guarded.push(Guarded { guard, then });
+        self.guarded_from.insert(at, from);
         Ok(())
     }
 

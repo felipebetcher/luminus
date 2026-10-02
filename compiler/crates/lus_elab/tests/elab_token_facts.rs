@@ -677,3 +677,57 @@ fn the_contradiction_of_two_whole_accesses_proves_empty() {
     );
     assert_eq!(out.errors, Vec::new(), "{}", out.dump);
 }
+
+/// A hypothesis of function type from an order to an order is a guarded
+/// fact of 3.1: with its guard in scope the goal holds, and without the
+/// hypothesis it does not.
+#[test]
+fn a_hypothesis_of_function_type_is_read_as_a_guarded_fact() {
+    let program = |rule: &str| {
+        format!(
+            "pub probe = function (a: Nat, b: Nat, c: Nat, {rule}below: Lt(a, b))\n\
+             \x20   -> Le(c, b) {{\n\
+             \x20   _\n\
+             }};\n"
+        )
+    };
+    let held = run(&program("rule: function (g: Lt(a, b)) -> Le(c, a), "));
+    assert_eq!(held.errors, Vec::new(), "{}", held.dump);
+    let bare = run(&program(""));
+    assert_eq!(codes(&bare), ["LUS3001"], "{:?}", bare.errors);
+}
+
+/// Two ranges of one array, with what the function is given of the second.
+fn two_ranges(right: &str, back: &str) -> String {
+    format!(
+        "pub probe = function (n: Nat, at: Ref(Array(u64, n)), i: Nat, m: Nat, j: Nat, k: Nat,\n\
+         \x20                    x: 0 Array(u64, m), y: 0 Array(u64, k),\n\
+         \x20                    some: Lt(0, m), more: Lt(0, k), meet: Lt(j, add(i, m)),\n\
+         \x20                    left: Access(memory.at_offset(at, i, count = m), x),\n\
+         \x20                    right: {right})\n\
+         \x20   -> (fact: Le(add(j, k), i), left{back}) {{\n\
+         \x20   fact: Le(add(j, k), i) = _;\n\
+         \x20   (fact)\n\
+         }};\n"
+    )
+}
+
+/// Two whole accesses to two ranges of one array do not meet
+/// (`apart_ranges`): where the second starts before the first ends, it ends
+/// at or before its start. With the second access only mentioned, or held
+/// at a half beside a half, nothing says so.
+#[test]
+fn two_ranges_of_one_array_do_not_meet() {
+    let second = "memory.at_offset(at, j, count = k)";
+    let held = run(&two_ranges(&format!("Access({second}, y)"), ", right"));
+    assert_eq!(held.errors, Vec::new(), "{}", held.dump);
+    assert_eq!(
+        held.dump.matches("= apart_ranges(").count(),
+        1,
+        "{}",
+        held.dump
+    );
+    let bare = run(&two_ranges(&format!("0 Access({second}, y)"), ""));
+    assert_eq!(codes(&bare), ["LUS3001"], "{:?}", bare.errors);
+    assert!(!bare.dump.contains("= apart_ranges("), "{}", bare.dump);
+}
