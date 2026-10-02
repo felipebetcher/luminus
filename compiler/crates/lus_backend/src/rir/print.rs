@@ -106,6 +106,27 @@ pub fn print_program(program: &Program) -> String {
         }
         print_function(program, function, &mut out);
     }
+    if !program.exports.is_empty() && !out.is_empty() {
+        out.push('\n');
+    }
+    for export in &program.exports {
+        out.push_str("export ");
+        out.push_str(&export.name);
+        let params: Vec<String> = export
+            .params
+            .iter()
+            .map(|ctype| ctype_text(program, *ctype))
+            .collect();
+        let _ = write!(out, "({})", params.join(", "));
+        if let Some(result) = export.result {
+            let _ = write!(out, " -> {}", ctype_text(program, result));
+        }
+        let name = program
+            .function(export.func)
+            .map(|function| function.name.clone())
+            .unwrap_or_else(|| format!("?{}", export.func.index()));
+        let _ = writeln!(out, " = {name}");
+    }
     if let Some(main) = program.main {
         if !out.is_empty() {
             out.push('\n');

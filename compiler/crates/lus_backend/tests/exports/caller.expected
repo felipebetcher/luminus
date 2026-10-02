@@ -1,0 +1,14 @@
+add 42
+sum 3
+swap 2 1
+rotate 2 3 1
+bump 0 0
+halve -5
+below 0 1
+pick 10 20
+area 42 0
+square 1 5 5
+through 1 42 9
+seven 42
+alias 1
+exit 0

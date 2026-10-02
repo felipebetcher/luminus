@@ -92,11 +92,11 @@ use super::instance::{Instances, Printer, main_of};
 use super::leaves::{LeafError, Leaves};
 use super::names::rewrite;
 use super::types::{children, free_levels};
-use super::{Instance, InstanceArg, LowerError};
+use super::{Entries, Exported, Instance, InstanceArg, LowerError};
 use crate::rir::build::FunctionBuilder;
 use crate::rir::{
-    BlockId, DataId, End, FuncId, FunctionFacts, Lay, LayoutId, Op, Program, StringId, Ty, ValueId,
-    VariantId,
+    BlockId, CType, DataId, End, FuncId, FunctionFacts, Lay, LayoutId, Op, Program, StringId, Ty,
+    ValueId, VariantId,
 };
 
 mod constant;
@@ -114,21 +114,26 @@ use memory::{Fill, LeafPaths, PlacePlan, SlotPlan};
 /// nothing, so a root has no `Type` binder and no key. Each of `constants`
 /// is a top-level definition that is a value in the program: its value goes
 /// into read-only static data, where `.ref` of it points (`lang.md` 2.15).
+/// Each of `exports` that is a C symbol is lowered as a root is, and C calls
+/// it under its name (`lang.md` 5).
 /// `names` gives the text of a name and `global_name` the qualified name of
 /// a global, `module.name`, which name the functions of the program. Beside
 /// the program come the `dereferenceable` facts that wait for the target,
 /// and the constant of each of `constants`, in order.
-#[allow(clippy::too_many_arguments)]
 pub fn lower_program(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     info: &CheckInfo,
     names: &dyn Fn(Name) -> String,
     global_name: &dyn Fn(GlobalId) -> String,
-    main: Option<GlobalId>,
-    roots: &[GlobalId],
-    constants: &[GlobalId],
+    entries: Entries<'_>,
 ) -> Result<Lowered, Vec<LowerError>> {
+    let Entries {
+        main,
+        roots,
+        constants,
+        exports,
+    } = entries;
     if let Some(main) = main {
         main_of(cx, levels, info, names, main).map_err(|error| vec![error])?;
     }
@@ -186,6 +191,15 @@ pub fn lower_program(
             .map_err(|error| vec![error])?;
     }
     let mut errors = Vec::new();
+    let mut exported = Vec::new();
+    for export in exports {
+        match lowering.export(&mut leaves, main, export) {
+            Ok(Some(found)) => exported.push(found),
+            Ok(None) => {}
+            Err(error) => errors.push(error),
+        }
+        lowering.scope = Scope::new();
+    }
     // A constant may hold the address of a function, whose instance joins
     // the ones lowered below.
     let mut data = Vec::with_capacity(constants.len());
@@ -215,6 +229,26 @@ pub fn lower_program(
             errors.push(error);
         }
     }
+    // C has one prototype for a name: an export is the definition of a
+    // symbol the program declares only with the very C types of it
+    // (`lang.md` 5).
+    for found in &exported {
+        let declared = lowering.externs.symbol(&found.name).and_then(|id| {
+            let symbol = leaves.builder().program().symbol(id)?;
+            Some((symbol.params.clone(), symbol.result))
+        });
+        let own = (found.params.clone(), found.result);
+        match declared {
+            Some(first) if first != own => errors.push(LowerError::SymbolHasTwoTypes {
+                origin: lowering.origin_of_global(found.global),
+                declared: found.global,
+                symbol: found.name.clone(),
+                first,
+                second: own,
+            }),
+            _ => {}
+        }
+    }
     if !errors.is_empty() {
         return Err(errors);
     }
@@ -229,6 +263,11 @@ pub fn lower_program(
         None => None,
     };
     let (_, mut builder) = leaves.into_parts();
+    for found in exported {
+        builder
+            .export(&found.name, found.func, found.params, found.result)
+            .map_err(|_| vec![internal(origin, "the runtime IR refused an export")])?;
+    }
     if let Some(func) = main_func {
         builder
             .set_main(func)
@@ -254,6 +293,15 @@ pub struct Lowered {
     /// The constant in static data of each definition the caller named, in
     /// order.
     pub data: Vec<DataId>,
+}
+
+/// A definition C calls: the function its entry calls, and its C prototype.
+struct Export {
+    global: GlobalId,
+    name: String,
+    func: FuncId,
+    params: Vec<CType>,
+    result: Option<CType>,
 }
 
 // ---- what the walk keeps -----------------------------------------------------
@@ -780,6 +828,96 @@ impl<'a> Lowering<'a> {
             return Err(internal(origin, "a root with a `Type` binder or a key"));
         }
         Ok(instance)
+    }
+
+    /// A `pub` definition of the root module as a C symbol, or `None` when
+    /// it is none (`lang.md` 5): what does not run, what is no function,
+    /// what has a `Type` binder or a key and so no one C type, what has no
+    /// C prototype, and `main`, which is the C `main` already. A definition
+    /// whose value is another global is the function of that global, so the
+    /// two names are one symbol and the second an alias.
+    ///
+    /// The function C reaches is the one a code address names: it has the
+    /// plain convention, which the entry calls it with.
+    fn export(
+        &mut self,
+        leaves: &mut Leaves,
+        main: Option<GlobalId>,
+        export: &Exported<'_>,
+    ) -> Result<Option<Export>, LowerError> {
+        let global = alias_target(self.cx, export.global);
+        let origin = self.origin_of_global(global);
+        let Some(decl) = self.cx.signature().global(global).copied() else {
+            return Err(internal(origin, "a global the signature does not hold"));
+        };
+        let lambda = decl
+            .body
+            .and_then(|body| self.cx.store().term(body))
+            .is_some_and(|body| matches!(body, Term::Lam(..)));
+        if Some(global) == main || decl.kind != GlobalKind::Def || !lambda || !self.runs(global) {
+            return Ok(None);
+        }
+        let (Some(pi), ty) = self.global_pi(global, origin)? else {
+            return Ok(None);
+        };
+        if matches!(ty, Value::Pi(_, PiClass::Tracked)) {
+            return Ok(None);
+        }
+        if !self.instances.has_one_instance(self.cx, global)? {
+            return Ok(None);
+        }
+        let arity = self.cx.store().telescope_len(pi.telescope);
+        let fresh: Vec<Value> = (0..arity).map(|place| Value::var(Lvl(place))).collect();
+        let instance =
+            self.instances
+                .instance_of(self.cx, self.levels, &Scope::new(), global, &fresh)?;
+        let (scope, result) =
+            Scope::of_instance(self.cx, self.levels, self.instances.keys(), &instance)?;
+        let presences = scope.binder_presences();
+        let mut args = Vec::with_capacity(presences.len());
+        for (place, presence) in presences.iter().enumerate() {
+            let ty = scope
+                .locals()
+                .ty(Lvl(count(place).saturating_add(1)))
+                .cloned()
+                .ok_or_else(|| internal(origin, "a binder past its scope"))?;
+            args.push(ExternArg {
+                presence: *presence,
+                ty,
+                value: None,
+            });
+        }
+        let call = ExternCall {
+            extern_id: global,
+            origin,
+            depth: scope.depth(),
+            args: &args,
+            result: &result,
+        };
+        // A type with no layout has no C type either. A call of the
+        // definition is where that is an error.
+        let (params, result) =
+            match Externs::prototype(self.cx, self.levels, self.names, leaves, &call) {
+                Ok(Some(found)) => found,
+                Ok(None) | Err(LowerError::NoLayout { .. }) => return Ok(None),
+                Err(error) => return Err(error),
+            };
+        if !crate::rir::build::is_name(export.name) {
+            return Err(internal(origin, "an export has a name that is no C symbol"));
+        }
+        let printer = self.printer();
+        let number = self
+            .instances
+            .enter(self.cx, printer, instance.clone(), origin)?;
+        let declared = self.declare(leaves, number, &instance)?;
+        let func = self.address_of(leaves, &declared, origin)?;
+        Ok(Some(Export {
+            global: export.global,
+            name: export.name.to_string(),
+            func,
+            params,
+            result,
+        }))
     }
 
     /// Lowers one instance of a definition into its function.

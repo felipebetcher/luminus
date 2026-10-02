@@ -42,7 +42,11 @@ pub fn lower(
     main: GlobalId,
     target: Target,
 ) -> Result<Program, Vec<LowerError>> {
-    let lowered = body::lower_program(cx, levels, info, names, global_name, Some(main), &[], &[])?;
+    let entries = Entries {
+        main: Some(main),
+        ..Entries::default()
+    };
+    let lowered = body::lower_program(cx, levels, info, names, global_name, entries)?;
     settled(lowered.program, &lowered.sized, target)
 }
 
@@ -62,12 +66,16 @@ pub fn lower_roots(
     roots: &[GlobalId],
     target: Target,
 ) -> Result<Program, Vec<LowerError>> {
-    let lowered = body::lower_program(cx, levels, info, names, global_name, None, roots, &[])?;
+    let entries = Entries {
+        roots,
+        ..Entries::default()
+    };
+    let lowered = body::lower_program(cx, levels, info, names, global_name, entries)?;
     settled(lowered.program, &lowered.sized, target)
 }
 
 /// What a program is lowered from: where it starts, what else its caller
-/// names, and the constants whose address is taken.
+/// names, the constants whose address is taken, and what C may call.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Entries<'a> {
     /// `main`, checked for its type and made the entry of the program, when
@@ -78,6 +86,26 @@ pub struct Entries<'a> {
     /// Top-level definitions that are values in the program, each put in
     /// read-only static data, where `.ref` of it points (`lang.md` 2.15).
     pub constants: &'a [GlobalId],
+    /// The `pub` definitions of the root module, each with the name the
+    /// linker sees it under: the ones that are C symbols are exported
+    /// (`lang.md` 5).
+    pub exports: &'a [Exported<'a>],
+}
+
+/// A `pub` definition of the root module, and its name there.
+///
+/// It is a C symbol when it is a function that runs, has no `Type` binder
+/// and no key, and has a C prototype, which is read as an extern's is
+/// (`lang.md` 5). `main` is the C `main` already. Any other is not a symbol,
+/// and is not lowered for being named here. A definition whose value is
+/// another global is an alias of the symbol of that global: the two names
+/// are one function.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Exported<'a> {
+    /// The definition.
+    pub global: GlobalId,
+    /// Its name in the root module.
+    pub name: &'a str,
 }
 
 /// Lowers what `entries` names, for `target`, as [`lower`] and
@@ -94,16 +122,7 @@ pub fn lower_entries(
     entries: Entries<'_>,
     target: Target,
 ) -> Result<(Program, Vec<DataId>), Vec<LowerError>> {
-    let lowered = body::lower_program(
-        cx,
-        levels,
-        info,
-        names,
-        global_name,
-        entries.main,
-        entries.roots,
-        entries.constants,
-    )?;
+    let lowered = body::lower_program(cx, levels, info, names, global_name, entries)?;
     let program = settled(lowered.program, &lowered.sized, target)?;
     Ok((program, lowered.data))
 }

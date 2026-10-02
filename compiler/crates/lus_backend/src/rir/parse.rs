@@ -8,7 +8,8 @@
 //!
 //! ```text
 //! program  ::= item*
-//! item     ::= variant | layout | symbol | string | data | function | main
+//! item     ::= variant | layout | symbol | string | data | function | export
+//!            | main
 //!
 //! variant  ::= "variant" [ "niche" ] NAME "{" (ctor ";")* "}"
 //!                                                     two constructors or more
@@ -40,6 +41,10 @@
 //!            | NAME "." NAME "(" [ datum {"," datum} ] ")"   a variant, nested
 //!                                                     at most
 //!                                                     `VARIANT_DEPTH_LIMIT` deep
+//! export   ::= "export" NAME "(" [ cty {"," cty} ] ")" [ "->" cty ] "=" NAME
+//!                                                     a function C calls under
+//!                                                     the first name, with
+//!                                                     these C types
 //! main     ::= "main" "=" NAME
 //!
 //! ty       ::= int | "byte" | "ptr" | "code" | NAME   a variant
@@ -137,7 +142,8 @@
 //! What the numbers mean:
 //!
 //! - a variant, a struct layout, a symbol and a function get their id from the
-//!   order of their definitions, and each name is defined once;
+//!   order of their definitions, and each name is defined once; so is the
+//!   name of an export, which may be the name of a symbol;
 //! - the strings are declared `s0`, `s1` and on, in order, and so are the
 //!   constants, `d0`, `d1` and on; a constant may name one declared later;
 //! - the blocks of a function are labelled `b0`, `b1` and on, in order, and
@@ -176,9 +182,9 @@ use std::collections::BTreeMap;
 
 use super::verify::VARIANT_DEPTH_LIMIT;
 use super::{
-    Block, CArg, CType, CheckedOp, Compare, CtorDef, DataDef, DataId, Datum, End, FuncId, Function,
-    FunctionFacts, Inst, IntOp, Lay, LayoutId, LeavesError, Op, Order, ParamFacts, Program,
-    StringId, StructDef, Symbol, SymbolId, Ty, ValueId, VariantDef, VariantId,
+    Block, CArg, CType, CheckedOp, Compare, CtorDef, DataDef, DataId, Datum, End, Export, FuncId,
+    Function, FunctionFacts, Inst, IntOp, Lay, LayoutId, LeavesError, Op, Order, ParamFacts,
+    Program, StringId, StructDef, Symbol, SymbolId, Ty, ValueId, VariantDef, VariantId,
 };
 
 /// What is wrong with one line of a text program, and where.
@@ -700,7 +706,15 @@ struct RawProgram {
     strings: Vec<RawString>,
     data: Vec<RawData>,
     functions: Vec<RawFunction>,
+    exports: Vec<RawExport>,
     main: Option<Named>,
+}
+
+struct RawExport {
+    name: Named,
+    params: Vec<RawTyAt>,
+    result: Option<RawTyAt>,
+    func: Named,
 }
 
 struct RawVariant {
@@ -1089,6 +1103,7 @@ fn read_top(line: &mut Line, raw: &mut RawProgram, errors: &mut Errors) -> State
                 Err(found) => Err(found),
             }
         }
+        "export" => push_item(&mut raw.exports, read_export(line)),
         "main" => match read_main(line) {
             Ok(name) => {
                 raw.main = Some(name);
@@ -1318,6 +1333,25 @@ fn read_datum(line: &mut Line, depth: u32) -> Result<RawDatum, TextError> {
             })
         }
     }
+}
+
+/// `export NAME(cty, cty) -> cty = NAME`
+fn read_export(line: &mut Line) -> Result<RawExport, TextError> {
+    let name = line.named()?;
+    let params = line.list("(", ")", read_cty)?;
+    let result = match line.eat_punct("->") {
+        true => Some(read_cty(line)?),
+        false => None,
+    };
+    line.punct("=")?;
+    let func = line.named()?;
+    line.nothing_more("an export")?;
+    Ok(RawExport {
+        name,
+        params,
+        result,
+        func,
+    })
 }
 
 /// `main = NAME`
@@ -2023,6 +2057,7 @@ fn resolve(raw: &RawProgram, errors: &mut Errors) -> Program {
     for (index, function) in raw.functions.iter().enumerate() {
         resolve_body(index, function, &names, &mut program, errors);
     }
+    resolve_exports(raw, &names, &mut program, errors);
     if let Some(main) = &raw.main {
         program.main = find(&names.functions, main, "function", errors);
     }
@@ -2365,6 +2400,39 @@ fn resolve_symbols(raw: &RawProgram, names: &Names, program: &mut Program, error
             .and_then(|result| resolve_ctype(result, names, errors));
         program.symbols.push(Symbol {
             name: item.name.name.clone(),
+            params,
+            result,
+        });
+    }
+}
+
+/// The exports, in the order they are written. One whose function is not
+/// defined is reported and left out.
+fn resolve_exports(raw: &RawProgram, names: &Names, program: &mut Program, errors: &mut Errors) {
+    let mut taken: Vec<&str> = Vec::new();
+    for item in &raw.exports {
+        if taken.contains(&item.name.name.as_str()) {
+            errors.at(
+                item.name.pos,
+                format!("an export is already named `{}`", item.name.name),
+            );
+        }
+        taken.push(&item.name.name);
+        let params = item
+            .params
+            .iter()
+            .filter_map(|param| resolve_ctype(param, names, errors))
+            .collect();
+        let result = item
+            .result
+            .as_ref()
+            .and_then(|result| resolve_ctype(result, names, errors));
+        let Some(func) = find(&names.functions, &item.func, "function", errors) else {
+            continue;
+        };
+        program.exports.push(Export {
+            name: item.name.name.clone(),
+            func,
             params,
             result,
         });

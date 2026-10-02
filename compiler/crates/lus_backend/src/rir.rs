@@ -561,6 +561,23 @@ pub struct Symbol {
     pub result: Option<CType>,
 }
 
+/// A function of the program that C calls: a `pub` definition of the root
+/// module, under the name the linker sees (`lang.md` 5). C calls it with its
+/// own convention and its own types, so the emitter writes an entry of that
+/// name which takes them, calls the function and gives its result back.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Export {
+    /// The name the linker sees.
+    pub name: String,
+    /// The function it calls. It has no cycle, and it takes the leaves of
+    /// `params` and gives back the leaves of `result`, in order.
+    pub func: FuncId,
+    /// What C hands it.
+    pub params: Vec<CType>,
+    /// What C takes back, if anything.
+    pub result: Option<CType>,
+}
+
 /// A type that crosses the C boundary: one leaf, a signed integer, a `const`
 /// pointer, a struct by value, or C's `int`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -1146,6 +1163,10 @@ pub struct Program {
     pub data: Vec<DataDef>,
     /// The functions, by id.
     pub functions: Vec<Function>,
+    /// The functions C calls, in the order they are written. Two of one
+    /// function are one entry under two names: the second is an alias of
+    /// the first.
+    pub exports: Vec<Export>,
     /// Where the program starts. It takes nothing and returns nothing.
     pub main: Option<FuncId>,
 }

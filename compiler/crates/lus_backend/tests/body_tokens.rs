@@ -15,7 +15,9 @@
 //! The last sections lower a whole program from its `main`, which takes the
 //! `Host` and gives it back (`lang.md` 4.2), and put constants in read-only
 //! static data (`lang.md` 2.15). One program of each kind is built by
-//! `clang` and run at `-O0` and at `-O2`.
+//! `clang` and run at `-O0` and at `-O2`. The `pub` definitions of the root
+//! module are C symbols, which a C caller compiled by `clang` calls
+//! (`lang.md` 5).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -24,7 +26,7 @@ use std::time::Duration;
 use lus_backend::driver::{BuildJob, Clang, OptLevel, run as run_built};
 use lus_backend::layout::{Layouts, Target};
 use lus_backend::llvm::{EmitOptions, emit};
-use lus_backend::lower::{Entries, LowerError, lower_entries};
+use lus_backend::lower::{Entries, Exported, LowerError, lower_entries};
 use lus_backend::rir::interp::{Steps, Strict, Value as RunValue, run_function, run_with};
 use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::print::print_program;
@@ -2708,9 +2710,9 @@ impl World {
         start: &str,
     ) -> (Program, Vec<DataId>) {
         let entries = Entries {
-            main: None,
             roots,
             constants,
+            ..Entries::default()
         };
         let (program, data) = match self.lowered(entries) {
             Ok(lowered) => lowered,
@@ -3779,5 +3781,290 @@ fn the_address_of_a_block_in_the_frame_is_returned_and_not_used() {
             [RunValue::Ptr(_)]
         ));
         assert_eq!(ran_whole(&program, "alloca_returned"), "exit 9\n");
+    });
+}
+
+// ---- the `pub` definitions of the root module are C symbols ----------------------------
+
+/// `twice = function (x: u64) -> u64 { add_u64(x, x) }`.
+fn twice(w: &mut World) -> GlobalId {
+    let u64_ty = w.c.u64_ty;
+    let mut body = Body::default();
+    w.param(&mut body, Written::None, "x", u64_ty);
+    let (x, again, fits) = (w.v(&body, "x"), w.v(&body, "x"), w.fact());
+    let value = w.c.call(w.add, &[x, again, fits]);
+    w.define("twice", body, u64_ty, value)
+}
+
+/// What a program with no `main` prints and ends with when `clang` builds
+/// it with a C file that holds `main`, at `-O0` and at `-O2`.
+fn built_with_c(program: &Program, name: &str, c_source: &str) -> String {
+    let clang = match Clang::find() {
+        Ok(found) => found,
+        Err(error) => panic!("{error}"),
+    };
+    let ir = match emit(program, target(), EmitOptions { facts: true }) {
+        Ok(ir) => ir,
+        Err(error) => panic!("`{name}` has no LLVM IR: {error:?}"),
+    };
+    let mut found: Option<String> = None;
+    for opt in [OptLevel::O0, OptLevel::O2] {
+        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join("body_tokens")
+            .join(name)
+            .join(opt.name());
+        // A stale file of an earlier run would be read as this run's.
+        let _ = std::fs::remove_dir_all(&dir);
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            panic!("cannot make {}: {error}", dir.display());
+        }
+        let caller = dir.join("caller.c");
+        if let Err(error) = std::fs::write(&caller, c_source) {
+            panic!("cannot write {}: {error}", caller.display());
+        }
+        let out = dir.join(name);
+        let job = BuildJob {
+            ir: &ir,
+            extra_c: &[caller],
+            out: out.clone(),
+            target: target(),
+            opt,
+            object_only: false,
+        };
+        if let Err(error) = clang.build(&job) {
+            panic!("`{name}` at {}: {error}", opt.name());
+        }
+        let result = match run_built(&out, Duration::from_secs(20)) {
+            Ok(result) => result,
+            Err(error) => panic!("`{name}` at {}: {error}", opt.name()),
+        };
+        let text = transcript(&result.stdout, result.status);
+        match &found {
+            Some(first) => assert_eq!(&text, first, "`{name}` at {}", opt.name()),
+            None => found = Some(text),
+        }
+    }
+    found.unwrap_or_default()
+}
+
+/// The line of a module of LLVM that starts so.
+fn llvm_line(program: &Program, start: &str) -> String {
+    let module = match emit(program, target(), EmitOptions { facts: true }) {
+        Ok(module) => module,
+        Err(error) => panic!("the program has no LLVM IR: {error:?}"),
+    };
+    module
+        .lines()
+        .find(|line| line.starts_with(start))
+        .unwrap_or_else(|| panic!("no line starts with `{start}` in:\n{module}"))
+        .to_string()
+}
+
+#[test]
+fn a_pub_definition_of_the_root_module_is_a_c_symbol_and_a_re_export_an_alias() {
+    with_big_stack(|| {
+        let mut w = World::new();
+        let u64_ty = w.c.u64_ty;
+        let twice = twice(&mut w);
+        // again = twice: a definition whose value is another global.
+        let x = w.c.b.written(Written::None, "x", u64_ty);
+        let (ty, value) = (w.c.b.pi(&[x], u64_ty), w.c.b.global(twice));
+        let again = w.constant("again", ty, value);
+        // flip = function (p: Point) -> Point { .Point(p.y, p.x) }
+        let point_ty = w.ty(w.point);
+        let mut body = Body::default();
+        w.param(&mut body, Written::None, "p", point_ty);
+        let (y, x) = (w.field(&body, "p", 1), w.field(&body, "p", 0));
+        let value = w.point_at(y, x);
+        let flip = w.define("flip", body, point_ty, value);
+        // same = function (T: * Type, x: T) -> T { x }: one function for
+        // each `T`, so no one C type.
+        let mut body = Body::default();
+        let many = w.c.b.sort_of(SortClass::Many);
+        w.param(&mut body, Written::None, "T", many);
+        let held = w.v(&body, "T");
+        w.param(&mut body, Written::None, "x", held);
+        let (result, value) = (w.v(&body, "T"), w.v(&body, "x"));
+        let same = w.define("same", body, result, value);
+        // apply = function (step: function (x: u64) -> u64, seed: u64) ->
+        // u64 { step(seed) }: a code address does not cross to C.
+        let mut body = Body::default();
+        let x = w.c.b.written(Written::None, "x", u64_ty);
+        let step_ty = w.c.b.pi(&[x], u64_ty);
+        w.param(&mut body, Written::None, "step", step_ty);
+        w.param(&mut body, Written::None, "seed", u64_ty);
+        let (step, seed) = (w.v(&body, "step"), w.v(&body, "seed"));
+        let value = w.c.b.app(step, &[seed]);
+        let apply = w.define("apply", body, u64_ty, value);
+
+        let exports = [
+            Exported {
+                global: twice,
+                name: "twice",
+            },
+            Exported {
+                global: again,
+                name: "again",
+            },
+            Exported {
+                global: flip,
+                name: "flip",
+            },
+            Exported {
+                global: same,
+                name: "same",
+            },
+            Exported {
+                global: apply,
+                name: "apply",
+            },
+        ];
+        let entries = Entries {
+            exports: &exports,
+            ..Entries::default()
+        };
+        let (program, _) = match w.lowered(entries) {
+            Ok(lowered) => lowered,
+            Err(errors) => panic!("the lowering refused: {errors:?}"),
+        };
+
+        // The three that have a C type are symbols, and nothing is lowered
+        // of the two that have none.
+        let names: Vec<&str> = program.exports.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["twice", "again", "flip"]);
+        let functions: Vec<&str> = program.functions.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(functions, vec!["hand_dtwice", "hand_dflip"]);
+        assert_eq!(program.exports[0].func, function_id(&program, "twice"));
+        assert_eq!(program.exports[1].func, function_id(&program, "twice"));
+        assert_eq!(program.exports[2].func, function_id(&program, "flip"));
+        let text = print_program(&program);
+        assert!(
+            text.contains("export twice(i64) -> i64 = hand_dtwice\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("export again(i64) -> i64 = hand_dtwice\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("export flip(Point) -> Point = hand_dflip\n"),
+            "{text}"
+        );
+
+        // In the LLVM a symbol is a function of C's convention under its own
+        // name, and the re-export an alias of the symbol it names.
+        assert_eq!(
+            llvm_line(&program, "define i64 @twice("),
+            "define i64 @twice(i64 %a0) nounwind {"
+        );
+        assert_eq!(
+            llvm_line(&program, "@again = "),
+            "@again = alias i64 (i64), ptr @twice"
+        );
+        assert!(
+            llvm_line(
+                &program,
+                "define internal fastcc noundef i64 @f.hand_dtwice("
+            )
+            .ends_with('{')
+        );
+
+        assert_eq!(ran(&program, "twice", &[21]).0, words(&[42]));
+        assert_eq!(ran(&program, "flip", &[1, 2]).0, words(&[2, 1]));
+        let caller = "\
+#include <stdint.h>
+#include <stdio.h>
+
+struct point {
+    uint64_t x;
+    uint64_t y;
+};
+
+uint64_t twice(uint64_t x);
+uint64_t again(uint64_t x);
+struct point flip(struct point p);
+
+int main(void) {
+    struct point p = flip((struct point){1, 2});
+    printf(\"%llu %llu %llu %llu\\n\", (unsigned long long)twice(21),
+           (unsigned long long)again(4), (unsigned long long)p.x,
+           (unsigned long long)p.y);
+    return 0;
+}
+";
+        assert_eq!(
+            built_with_c(&program, "exports", caller),
+            "42 8 2 1\nexit 0\n"
+        );
+    });
+}
+
+#[test]
+fn main_is_the_c_main_and_no_other_symbol() {
+    with_big_stack(|| {
+        let mut w = World::new();
+        let host_ty = w.host_ty;
+        let twice = twice(&mut w);
+        // main = function (host: Host) -> (host) { puts(text = "hello"); }
+        let mut body = Body::default();
+        w.param(&mut body, Written::None, "host", host_ty);
+        w.say(&mut body, "host", "hello");
+        let host = w.field(&body, "said", 0);
+        let (result, value) = w.host_back(host);
+        let main = w.define("main", body, result, value);
+        let exports = [
+            Exported {
+                global: main,
+                name: "main",
+            },
+            Exported {
+                global: twice,
+                name: "twice",
+            },
+        ];
+        let entries = Entries {
+            main: Some(main),
+            exports: &exports,
+            ..Entries::default()
+        };
+        let (program, _) = match w.lowered(entries) {
+            Ok(lowered) => lowered,
+            Err(errors) => panic!("the lowering refused: {errors:?}"),
+        };
+        // `twice` is in the program for being a symbol: `main` does not
+        // call it.
+        let names: Vec<&str> = program.exports.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, vec!["twice"]);
+        assert_eq!(ran_whole(&program, "main_and_exports"), "hello\nexit 0\n");
+    });
+}
+
+#[test]
+fn a_pub_definition_named_as_a_symbol_of_other_c_types_is_refused() {
+    with_big_stack(|| {
+        let mut w = World::new();
+        let host_ty = w.host_ty;
+        let twice = twice(&mut w);
+        let mut body = Body::default();
+        w.param(&mut body, Written::None, "host", host_ty);
+        w.say(&mut body, "host", "hello");
+        let host = w.field(&body, "said", 0);
+        let (result, value) = w.host_back(host);
+        let main = w.define("main", body, result, value);
+        // The program calls the `puts` of C, which takes an address.
+        let exports = [Exported {
+            global: twice,
+            name: "puts",
+        }];
+        let entries = Entries {
+            main: Some(main),
+            exports: &exports,
+            ..Entries::default()
+        };
+        let Err(errors) = w.lowered(entries) else {
+            panic!("the lowering gave a program");
+        };
+        let codes: Vec<u16> = errors.iter().map(LowerError::code).collect();
+        assert_eq!(codes, vec![6006], "{errors:?}");
     });
 }
