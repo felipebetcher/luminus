@@ -248,16 +248,14 @@ fn a_proposition_over_tokens_with_its_fields_erased_is_a_fact() {
 /// 2.4).
 #[test]
 fn a_proposition_over_tokens_with_a_field_not_erased_is_counted() {
-    let out = run(
-        "All = 0 type (tokens: List(Token)) {\n\
+    let out = run("All = 0 type (tokens: List(Token)) {\n\
          \x20   Done: Self(.Nil),\n\
          \x20   More(head: 0 Token, rest: List(Token), more: Self(rest)): Self(.Cons(head, rest)),\n\
          };\n\
          keep = tracked function (tokens: tracked List(Token), all: All(tokens))\n\
          \x20   -> (rest: tracked List(Token), one: All(rest)) {\n\
          \x20   (rest = tokens, one = all)\n\
-         };\n",
-    );
+         };\n");
     assert_eq!(out.codes, vec!["LUS4001".to_string()], "{}", out.text);
 }
 
