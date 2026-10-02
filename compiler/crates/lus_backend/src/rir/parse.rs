@@ -8,14 +8,18 @@
 //!
 //! ```text
 //! program  ::= item*
-//! item     ::= variant | layout | symbol | string | data | function | export
-//!            | main
+//! item     ::= variant | layout | symbol | declared | string | data | function
+//!            | export | main
 //!
 //! variant  ::= "variant" [ "niche" ] NAME "{" (ctor ";")* "}"
 //!                                                     two constructors or more
 //! ctor     ::= NAME [ "(" [ ty {"," ty} ] ")" ]
 //! layout   ::= "layout" NAME "=" "struct" "{" [ lay {"," lay} ] "}"
 //! symbol   ::= "symbol" NAME "(" [ cty {"," cty} ] ")" [ "->" cty ]
+//! declared ::= "declared" NAME ":" lay                a declared value: a data
+//!                                                     symbol the linker
+//!                                                     resolves, with what is
+//!                                                     at its address
 //! string   ::= "string" STRINGID "=" TEXT
 //!            | "string" STRINGID "=" "{" TEXT* "}"    the same over lines:
 //!                                                     `{` ends the first, each
@@ -184,9 +188,10 @@ use std::collections::BTreeMap;
 
 use super::verify::VARIANT_DEPTH_LIMIT;
 use super::{
-    Block, CArg, CType, CheckedOp, Compare, CtorDef, DataDef, DataId, Datum, End, Export, FuncId,
-    Function, FunctionFacts, Inst, IntOp, Lay, LayoutId, LeavesError, Op, Order, ParamFacts,
-    Program, StringId, StructDef, Symbol, SymbolId, Ty, ValueId, VariantDef, VariantId,
+    Block, CArg, CType, CheckedOp, Compare, CtorDef, DataDef, DataId, Datum, Declared, DeclaredId,
+    End, Export, FuncId, Function, FunctionFacts, Inst, IntOp, Lay, LayoutId, LeavesError, Op,
+    Order, ParamFacts, Program, StringId, StructDef, Symbol, SymbolId, Ty, ValueId, VariantDef,
+    VariantId,
 };
 
 /// What is wrong with one line of a text program, and where.
@@ -697,6 +702,7 @@ struct RawProgram {
     variants: Vec<RawVariant>,
     layouts: Vec<RawLayout>,
     symbols: Vec<RawSymbol>,
+    declared: Vec<RawDeclared>,
     strings: Vec<RawString>,
     data: Vec<RawData>,
     functions: Vec<RawFunction>,
@@ -732,6 +738,11 @@ struct RawSymbol {
     name: Named,
     params: Vec<RawTyAt>,
     result: Option<RawTyAt>,
+}
+
+struct RawDeclared {
+    name: Named,
+    lay: RawTyAt,
 }
 
 struct RawString {
@@ -832,6 +843,7 @@ enum RawOp {
     ConstNull,
     ConstString(Tagged),
     ConstData(Tagged),
+    ConstDeclared(Named),
     ConstCode(Named),
     SizeOf(RawTyAt),
     Equal {
@@ -1040,6 +1052,7 @@ fn read_top(line: &mut Line, raw: &mut RawProgram, errors: &mut Errors) -> State
         "variant" => push_item(&mut raw.variants, read_variant(line)),
         "layout" => push_item(&mut raw.layouts, read_layout(line)),
         "symbol" => push_item(&mut raw.symbols, read_symbol(line)),
+        "declared" => push_item(&mut raw.declared, read_declared(line)),
         "string" => {
             // As for a constant: a first line that is wrong still opens the
             // pieces after it.
@@ -1161,6 +1174,15 @@ fn read_symbol(line: &mut Line) -> Result<RawSymbol, TextError> {
         params,
         result,
     })
+}
+
+/// `declared NAME: lay`.
+fn read_declared(line: &mut Line) -> Result<RawDeclared, TextError> {
+    let name = line.named()?;
+    line.punct(":")?;
+    let lay = read_ty(line)?;
+    line.nothing_more("a declared value")?;
+    Ok(RawDeclared { name, lay })
 }
 
 /// `string s0 = "..."`, or `string s0 = {` and nothing more, the first line
@@ -1718,6 +1740,7 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         "data" => Ok(RawOp::ConstData(
             line.tagged('d', "the name of a constant")?,
         )),
+        "declared" => Ok(RawOp::ConstDeclared(line.named()?)),
         "code" => Ok(RawOp::ConstCode(line.named()?)),
         "sizeof" => Ok(RawOp::SizeOf(read_ty(line)?)),
         "equal" => {
@@ -1986,6 +2009,7 @@ struct Names {
     /// that holds itself is reported there.
     layout_pos: Vec<Pos>,
     symbols: BTreeMap<String, SymbolId>,
+    declared: BTreeMap<String, DeclaredId>,
     functions: BTreeMap<String, FuncId>,
 }
 
@@ -1997,6 +2021,7 @@ fn resolve(raw: &RawProgram, errors: &mut Errors) -> Program {
     resolve_variants(raw, &names, &mut program, errors);
     resolve_layouts(raw, &names, &mut program, errors);
     resolve_symbols(raw, &names, &mut program, errors);
+    resolve_declared(raw, &names, &mut program, errors);
     resolve_strings(raw, &mut program, errors);
     resolve_data(raw, &names, &mut program, errors);
     resolve_signatures(raw, &names, &mut program, errors);
@@ -2047,6 +2072,15 @@ fn declare(raw: &RawProgram, names: &mut Names, errors: &mut Errors) {
             &item.name,
             SymbolId::new(as_id(index)),
             "symbol",
+            errors,
+        );
+    }
+    for (index, item) in raw.declared.iter().enumerate() {
+        claim(
+            &mut names.declared,
+            &item.name,
+            DeclaredId::new(as_id(index)),
+            "declared value",
             errors,
         );
     }
@@ -2348,6 +2382,18 @@ fn resolve_symbols(raw: &RawProgram, names: &Names, program: &mut Program, error
             name: item.name.name.clone(),
             params,
             result,
+        });
+    }
+}
+
+/// The declared values, in the order they are written. One whose layout is
+/// not resolved is reported and holds nothing, so the ids stay as declared.
+fn resolve_declared(raw: &RawProgram, names: &Names, program: &mut Program, errors: &mut Errors) {
+    for item in &raw.declared {
+        let lay = resolve_lay(&item.lay, names, errors);
+        program.declared.push(Declared {
+            name: item.name.name.clone(),
+            lay: lay.unwrap_or(Lay::array(Lay::Leaf(Ty::Byte), 0)),
         });
     }
 }
@@ -2800,6 +2846,9 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
                 return None;
             }
             Op::ConstString(StringId::new(id.number))
+        }
+        RawOp::ConstDeclared(name) => {
+            Op::ConstDeclared(find(&body.names.declared, name, "declared value", errors)?)
         }
         RawOp::ConstData(id) => {
             if id.number as usize >= program.data.len() {

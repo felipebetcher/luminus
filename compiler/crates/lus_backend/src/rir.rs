@@ -59,6 +59,8 @@ define_id! {
     StringId,
     /// A constant of the program in read-only static data.
     DataId,
+    /// A declared value of the program: a data symbol it does not define.
+    DeclaredId,
 }
 
 /// A runtime type: a machine integer of one of four widths, a byte of
@@ -555,6 +557,17 @@ pub enum Datum {
     },
 }
 
+/// A declared value whose type is an address: a data symbol the program
+/// names and does not define. The linker gives its address, and the program
+/// reads and writes what is there (`lang.md` 2.2 and 5).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Declared {
+    /// The name the linker sees.
+    pub name: String,
+    /// What is at the address.
+    pub lay: Lay,
+}
+
 /// A C function the program calls, with the C types it takes and gives back.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Symbol {
@@ -697,6 +710,8 @@ pub enum Op {
     ConstCode(FuncId),
     /// The address of a constant in read-only static data.
     ConstData(DataId),
+    /// The address the linker gives a declared value.
+    ConstDeclared(DeclaredId),
     /// The size in bytes of what a place in memory holds, on the target.
     SizeOf(Lay),
     /// Whether two addresses are one: constructor 0 when they are.
@@ -1104,6 +1119,8 @@ pub struct Program {
     pub strings: Vec<Vec<u8>>,
     /// The constants in read-only static data, by id.
     pub data: Vec<DataDef>,
+    /// The declared values, by id.
+    pub declared: Vec<Declared>,
     /// The functions, by id.
     pub functions: Vec<Function>,
     /// The functions C calls, in the order they are written. Two of one
@@ -1143,6 +1160,11 @@ impl Program {
     /// The constant of an id, or `None` when no constant has it.
     pub fn data(&self, id: DataId) -> Option<&DataDef> {
         self.data.get(id.index() as usize)
+    }
+
+    /// The declared value of an id, or `None` when none has it.
+    pub fn declared(&self, id: DeclaredId) -> Option<&Declared> {
+        self.declared.get(id.index() as usize)
     }
 
     /// The function of an id, or `None` when no function has it.
@@ -1429,7 +1451,9 @@ impl Program {
                 one(Ty::Variant(*option))
             }
             Op::IntCompare { dec, .. } => one(Ty::Variant(*dec)),
-            Op::ConstNull | Op::ConstString(_) | Op::ConstData(_) => one(Ty::Ptr),
+            Op::ConstNull | Op::ConstString(_) | Op::ConstData(_) | Op::ConstDeclared(_) => {
+                one(Ty::Ptr)
+            }
             Op::ConstCode(_) => one(Ty::Code),
             Op::Equal { dec, .. } => one(Ty::Variant(*dec)),
             Op::Make { variant, .. } => one(Ty::Variant(*variant)),

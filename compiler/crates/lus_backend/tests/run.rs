@@ -32,6 +32,7 @@ const RUNS: &[&str] = &[
     "binary_search",
     "closure",
     "cycle_many_results",
+    "declared",
     "exit_status",
     "facts",
     "hello",

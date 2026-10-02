@@ -21,13 +21,14 @@ use lus_backend::rir::{
 
 /// The programs of `compiler/tests/rir/`. Every one of them is built; nothing
 /// waits for a later implementation.
-const BUILT: [&str; 35] = [
+const BUILT: [&str; 36] = [
     "add_checked",
     "array_sum",
     "array_to_c",
     "binary_search",
     "closure",
     "cycle_many_results",
+    "declared",
     "exit_status",
     "facts",
     "hello",
@@ -1566,6 +1567,46 @@ fn stack_slot_has_its_ir() {
 #[test]
 fn volatile_has_its_ir() {
     snapshot_test_program("volatile");
+}
+
+#[test]
+fn declared_has_its_ir() {
+    snapshot_test_program("declared");
+}
+
+/// A declared value is a data symbol the module does not define, with the
+/// bytes and the alignment of what is at its address, and every access to
+/// it is volatile at the width of what is read or written: two stores of
+/// one value are two stores, and a load nothing reads is a load.
+#[test]
+fn a_declared_value_is_an_external_symbol_read_and_written_as_written() {
+    let found = program_ir("declared");
+    assert!(
+        found.contains("@port = external global [8 x i8], align 8"),
+        "{found}"
+    );
+    assert!(
+        found.contains("@status = external global [4 x i8], align 4"),
+        "{found}"
+    );
+    assert_eq!(
+        found.matches("store volatile i64 7, ptr @port").count(),
+        2,
+        "{found}"
+    );
+    assert_eq!(
+        found.matches("= load volatile i64, ptr @port").count(),
+        2,
+        "{found}"
+    );
+    assert!(
+        found.contains("store volatile i32 3, ptr @status"),
+        "{found}"
+    );
+    assert!(
+        found.contains("= load volatile i32, ptr @status"),
+        "{found}"
+    );
 }
 
 /// The IR of one of the programs of `compiler/tests/rir/` for the Apple

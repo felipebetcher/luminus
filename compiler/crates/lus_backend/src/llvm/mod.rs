@@ -144,6 +144,10 @@ pub fn emit_for(
             let _ = writeln!(out, "{}", data::constant(program, &layouts, index)?);
         }
     }
+    if !program.declared.is_empty() {
+        out.push('\n');
+        out.push_str(&declared_values(program, &layouts)?);
+    }
     let declarations = declarations(program, &layouts, &collected)?;
     if !declarations.is_empty() {
         out.push('\n');
@@ -156,6 +160,41 @@ pub fn emit_for(
     }
     out.push_str(&bodies);
     Ok(spell_bytes(&out, dialect.byte_type))
+}
+
+/// The declared values, each a data symbol the linker resolves
+/// (`lang.md` 2.2 and 5): the program gives it no value, and says how many
+/// bytes are there and how they are aligned.
+fn declared_values(program: &Program, layouts: &Layouts) -> Result<String, EmitError> {
+    let mut out = String::new();
+    let mut names = BTreeSet::new();
+    for declared in &program.declared {
+        let name = declared.name.as_str();
+        if !crate::rir::build::is_name(name) || !names.insert(name) {
+            return Err(EmitError::Broken(format!(
+                "a declared value is called `{name}`, which is no name or is taken"
+            )));
+        }
+        let taken = program.symbols.iter().any(|symbol| symbol.name == name)
+            || program.exports.iter().any(|export| export.name == name)
+            || (program.main.is_some() && name == "main");
+        if taken {
+            return Err(EmitError::Broken(format!(
+                "a declared value is called `{name}`, which a function is called"
+            )));
+        }
+        let whole = layouts.of_lay(&declared.lay).ok_or_else(|| {
+            EmitError::Broken(format!(
+                "the declared value `{name}` is of nothing the program has"
+            ))
+        })?;
+        let _ = writeln!(
+            out,
+            "@{name} = external global [{} x i8], align {}",
+            whole.size, whole.align
+        );
+    }
+    Ok(out)
 }
 
 /// The C functions the program calls, declared once each, in the order the
