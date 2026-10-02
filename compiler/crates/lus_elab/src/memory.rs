@@ -1409,7 +1409,6 @@ pub(crate) fn with_tuple(
             }
             None => Vec::new(),
         };
-        facts(ctx);
         let rest = crate::moves::retried(ctx, expected, &mut |ctx| then(ctx, levels.clone()))?;
         let names = ctx.cx_mut().store_mut().add_names(&names);
         let hypotheses = ctx.cx_mut().store_mut().add_telescope(&hypotheses);
@@ -1815,6 +1814,9 @@ fn hypotheses_in_scope(ctx: &mut Ctx) -> Elab<Vec<(TermId, Value)>> {
         .locals()
         .iter()
         .filter(|local| matches!(local.kind, LocalKind::Bound | LocalKind::Defined(_)))
+        // What the checker states of a token speaks of an address and of a
+        // layout (`lang.md` 4.6), and no step of the contents asks of those.
+        .filter(|local| local.anonymous != Some(Anonymous::Token))
         .map(|local| (local.level, local.ty.clone()))
         .collect();
     let mut facts = Vec::new();
@@ -1940,7 +1942,6 @@ pub fn write_statement(
         let bound = ctx.made_name(&place.text);
         let ty = ctx.quote(&result)?;
         ctx.push_bound(None, bound, result, None);
-        facts(ctx);
         let body = rest(ctx);
         ctx.truncate_locals(here);
         Ok(binding(
@@ -3194,9 +3195,3 @@ fn field_base(at: &Value) -> Option<Value> {
         _ => None,
     }
 }
-
-/// The five facts the checker knows of the tokens it holds (`lang.md` 4.6):
-/// `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed`
-/// are stated here, where a token comes into scope beside the others. None
-/// is stated yet.
-fn facts(_ctx: &mut Ctx) {}

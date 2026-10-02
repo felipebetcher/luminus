@@ -23,6 +23,7 @@ pub mod dump;
 pub mod equal_types;
 pub mod error;
 pub mod expr;
+pub mod facts;
 pub mod files;
 pub mod fix;
 pub mod function;

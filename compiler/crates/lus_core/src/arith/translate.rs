@@ -1413,6 +1413,16 @@ fn shape_of(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreEr
     if let Some(shape) = number_shape(builtins, &folded) {
         return Ok(shape);
     }
+    // The size and the alignment of a closed type are the numbers its
+    // layout gives (`lang.md` 2.10 and 3.1).
+    if let Some((id, args)) = global_call(&folded)
+        && (builtins.size == Some(id) || builtins.align == Some(id))
+        && let [ty] = args.as_ref()
+        && let Some(number) =
+            crate::arith::layout::number(cx, builtins, ty, builtins.size == Some(id))?
+    {
+        return Ok(Shape::Number(number));
+    }
     // A call of closed numbers is the number it computes to, before any
     // rule below reads it (`lang.md` 3.1): `sub(3, 5)` is `0` and no
     // unknown, and `div(7, 2)` is `3` and no quotient.
@@ -1472,18 +1482,14 @@ fn shape_of(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Shape, CoreEr
         {
             return Ok(Shape::IntMod(folded.clone(), of.clone(), by));
         }
-        // The size of an array is an atom that two guarded facts speak of
-        // (`lang.md` 3.1). The size of any other type is an atom and no more:
-        // the layouts are not known here.
+        // The size of an array that is not closed is an atom that two
+        // guarded facts speak of (`lang.md` 3.1). The size of any other type
+        // is an atom and no more.
         if builtins.size == Some(id)
             && let [ty] = args.as_ref()
-            && let Some(array) = builtins.array
-            && let Value::Rigid(Head::Global(former), spine) = force_at(cx, ty.clone(), 0)?
-            && former == array
-            && let [Elim::App(parts)] = spine.as_slice()
-            && let [elem, length] = parts.as_ref()
+            && let Some((elem, length)) = array_parts(cx, builtins, ty)?
         {
-            return Ok(Shape::Sized(folded.clone(), elem.clone(), length.clone()));
+            return Ok(Shape::Sized(folded.clone(), elem, length));
         }
     }
     if let Some(shape) = number_shape(builtins, &force_at(cx, folded.clone(), 0)?) {
@@ -1683,11 +1689,70 @@ fn int_literal_shape(builtins: &Builtins, value: &Value) -> Option<IntShape> {
 
 /// The number a term of type `Nat` computes to, when it is closed.
 fn closed_nat(cx: &Cx, builtins: &Builtins, value: &Value) -> Result<Option<BigUint>, CoreError> {
-    Ok(match force_at(cx, value.clone(), 0)? {
-        Value::Nat(number) => Some(number),
-        Value::Ctor(id, args) if builtins.zero == Some(id) && args.is_empty() => {
-            Some(BigUint::ZERO)
+    closed_nat_at(cx, builtins, value, 0)
+}
+
+fn closed_nat_at(
+    cx: &Cx,
+    builtins: &Builtins,
+    value: &Value,
+    rec: u32,
+) -> Result<Option<BigUint>, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Ok(None);
+    }
+    let next = rec.saturating_add(1);
+    let forced = force_at(cx, value.clone(), 0)?;
+    match &forced {
+        Value::Nat(number) => return Ok(Some(number.clone())),
+        Value::Ctor(id, args) if builtins.zero == Some(*id) && args.is_empty() => {
+            return Ok(Some(BigUint::ZERO));
         }
+        Value::Ctor(id, args) if builtins.succ == Some(*id) => {
+            let [pred] = args.as_ref() else {
+                return Ok(None);
+            };
+            return Ok(closed_nat_at(cx, builtins, pred, next)?.map(|pred| pred + 1u32));
+        }
+        _ => {}
+    }
+    // What evaluation leaves stuck is stuck on a `size(T)` or an `align(T)`,
+    // which no equation computes. At a closed `T` each is the number the
+    // layout gives (`lang.md` 2.10 and 3.1), and a function of numbers on
+    // such numbers is the number it computes to: `rem(a, align(u64))` is a
+    // remainder by 8.
+    let Some((id, args)) = global_call(&forced) else {
+        return Ok(None);
+    };
+    let id = Some(id);
+    if let [ty] = args.as_ref()
+        && (id == builtins.size || id == builtins.align)
+    {
+        return crate::arith::layout::number(cx, builtins, ty, id == builtins.size);
+    }
+    let mut numbers = Vec::with_capacity(args.len());
+    for arg in args.iter() {
+        match closed_nat_at(cx, builtins, arg, next)? {
+            Some(number) => numbers.push(number),
+            None => return Ok(None),
+        }
+    }
+    Ok(match numbers.as_slice() {
+        [a, b] if id == builtins.add => Some(crate::nat::add(a, b)),
+        [a, b] if id == builtins.sub => Some(crate::nat::sub(a, b)),
+        [a, b] if id == builtins.mul => Some(a * b),
+        // Both are total: `div(a, 0)` is `0` and `rem(a, 0)` is `a`
+        // (`lang.md` 2.11).
+        [a, b] if id == builtins.div => Some(match *b == BigUint::ZERO {
+            true => BigUint::ZERO,
+            false => a / b,
+        }),
+        [a, b] if id == builtins.rem => Some(match *b == BigUint::ZERO {
+            true => a.clone(),
+            false => a % b,
+        }),
+        [a] if id == builtins.half => Some(crate::nat::half(a)),
+        [a] if id == builtins.pow2 => crate::nat::pow2(a),
         _ => None,
     })
 }
@@ -1790,6 +1855,28 @@ pub fn is_part(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreErr
     Ok(match force_at(cx, ty.clone(), 0)? {
         Value::Rigid(Head::Global(id), spine) => builtins.part == Some(id) && spine.is_empty(),
         _ => false,
+    })
+}
+
+/// The type of the cells and the length of an array type, in either of the
+/// two forms it has: the form `[T; n]` and the former `Array` applied.
+fn array_parts(
+    cx: &Cx,
+    builtins: &Builtins,
+    ty: &Value,
+) -> Result<Option<(Value, Value)>, CoreError> {
+    Ok(match force_at(cx, ty.clone(), 0)? {
+        Value::Array(parts) => Some((parts.0.clone(), parts.1.clone())),
+        Value::Rigid(Head::Global(former), spine) if builtins.array == Some(former) => {
+            match spine.as_slice() {
+                [Elim::App(parts)] => match parts.as_ref() {
+                    [elem, length] => Some((elem.clone(), length.clone())),
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
+        _ => None,
     })
 }
 

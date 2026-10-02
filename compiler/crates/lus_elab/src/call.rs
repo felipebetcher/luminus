@@ -768,7 +768,7 @@ fn match_with(
             continue;
         }
         let meta = ctx.force(meta)?;
-        ctx.hole_for_left_out(&meta, origin);
+        ctx.hole_for_left_out(&meta, &ty, origin);
     }
     drain_casts(ctx, waiting)?;
     // The argument of a key has to be closed, which is known once the holes
@@ -1132,7 +1132,7 @@ pub fn apply_binders(
         }
         let ty = binder_type(ctx, binders, &values, at, *binder)?;
         if crate::holes::decides_a_hole(ctx.cx(), &ty, 0).is_some() {
-            ctx.hole_for_left_out(&meta, origin);
+            ctx.hole_for_left_out(&meta, &ty, origin);
         }
     }
     drain_casts(ctx, waiting)?;

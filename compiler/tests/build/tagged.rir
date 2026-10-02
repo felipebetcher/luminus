@@ -1,0 +1,43 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "the tag is set"
+string s1 = "the cell is read through the address"
+string s2 = "the cell holds another value"
+
+function examples_dtagged_dmain() -> () total {
+b0():
+    v0 = const 42
+    v1 = slot i64
+    store v1, v0
+    v2 = address v1
+    v3 = const 1
+    v4 = int addnuw i64 v2, v3
+    v5 = address v1
+    v6 = int sub i64 v4, v5
+    v7 = offset v1, v6
+    v8 = address v7
+    v9 = const 2
+    v10 = int urem i64 v8, v9
+    v11 = string s0
+    v12 = callsymbol puts(v11)
+    v13 = int subnuw i64 v8, v10
+    v14 = address v7
+    v15 = int sub i64 v13, v14
+    v16 = offset v7, v15
+    v17 = load v16 : i64
+    v18 = const 42
+    v19 = compare eq i64 v17, v18 : Dec
+    switch v19 { Yes => b1, No => b2 }
+b1():
+    v20 = string s1
+    v21 = callsymbol puts(v20)
+    jump b3()
+b2():
+    v22 = string s2
+    v23 = callsymbol puts(v22)
+    jump b3()
+b3():
+    return
+}
+
+main = examples_dtagged_dmain

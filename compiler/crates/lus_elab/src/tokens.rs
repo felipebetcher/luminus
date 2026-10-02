@@ -2290,3 +2290,29 @@ fn built_too_deep(ctx: &mut Ctx, request: &Request) -> ElabError {
         .with_data("builds", Data::str(MAX_BUILDS.to_string())),
     )
 }
+
+/// A token in scope that was not used: where it stands, and its type.
+pub(crate) struct Unspent {
+    /// The local its path starts at.
+    pub root: Lvl,
+    /// The fields of the path, from the local inwards.
+    pub steps: Vec<(u32, Name)>,
+    /// Its type.
+    pub ty: Value,
+}
+
+/// Every token the body holds where the checker stands that no use covers,
+/// in scope order: what the facts of `lang.md` 4.6 are stated of.
+pub(crate) fn unspent(ctx: &mut Ctx) -> Elab<Vec<Unspent>> {
+    let scan = scan(ctx, ctx.locals_len(), None, false)?;
+    Ok(scan
+        .candidates
+        .into_iter()
+        .filter(|candidate| candidate.used.is_none())
+        .map(|candidate| Unspent {
+            root: candidate.root,
+            steps: candidate.steps,
+            ty: candidate.ty,
+        })
+        .collect())
+}

@@ -1,8 +1,8 @@
 exit 1
-error[LUS4005]: a read of a cell that is not full: `raw[..]` is not known to be full
-  --> examples/words.lus:30:29
+error[LUS9001]: this compiler cannot check this yet: a proof that bytes are `Valid` at `u64` where no fact in scope says so
+  --> examples/words.lus:51:12
    |
-30 |     first = bytes.value(b = raw[0]);
-   |                             ^^^^^^
-   = path: raw[..]
+51 |     back = word;
+   |            ^^^^
+   = what: a proof that bytes are `Valid` at `u64` where no fact in scope says so
 1 error
