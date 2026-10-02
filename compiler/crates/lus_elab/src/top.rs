@@ -589,12 +589,29 @@ const MAX_RESULTS: u32 = 512;
 
 /// The class of a declared value, which decides what it is (`lang.md` 2.2):
 /// a ghost constant for `0`, a symbol for `*`, and LUS2031 for `1`, a
-/// resource from nothing. A declared type or function keeps its kind: its
+/// resource from nothing, and for a value of type `Empty`, which is always
+/// false. A declared type or function keeps its kind: its
 /// class says whether it produces code.
 fn value_kind(ctx: &mut Ctx, ty: TermId, kind: GlobalKind, loc: Loc) -> Elab<GlobalKind> {
     let value = ctx.eval(ty)?;
-    if matches!(ctx.force(&value)?, Value::Sort(..) | Value::Pi(..)) {
+    let forced = ctx.force(&value)?;
+    if matches!(forced, Value::Sort(..) | Value::Pi(..)) {
         return Ok(kind);
+    }
+    // A declared value of type `Empty` is always false, and the checker
+    // believes what a declaration assumes (`lang.md` 2.2). A declared
+    // function whose result is `Empty` only says that its binders never
+    // hold together.
+    let empty = ctx.cx().signature().builtins().empty;
+    if matches!(forced, Value::TypeCon(id, _) if Some(id) == empty) {
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::TOP_LEVEL_VALUE_OF_CLASS_ONE,
+                loc,
+                "a declared value of type `Empty` is a value from nothing, and it is always false: declare a function whose result is `Empty`, whose binders never hold together",
+            )
+            .with_data("type", Data::str("Empty")),
+        ));
     }
     match roles::class_here(ctx, &value)? {
         class @ (Class4::One | Class4::Tracked) => Err(value_used_once(ctx, &value, class, loc)),
