@@ -83,10 +83,7 @@
 //!            | "data" DATAID                          a constant's address
 //!            | "code" NAME                            a function's address
 //!            | "sizeof" lay
-//!            | ("add" | "sub" | "mul") [ "nowrap" ] VALUE "," VALUE
-//!            | "shr" VALUE "," NUM
-//!            | ("add" | "mul") "checked" VALUE "," VALUE ":" NAME
-//!            | ("less" | "equal") VALUE "," VALUE ":" NAME
+//!            | "equal" VALUE "," VALUE ":" NAME          two addresses
 //!            | "make" NAME "." NAME "(" [ VALUE {"," VALUE} ] ")"
 //!            | "fieldaddr" VALUE "," NAME "," NUM      a struct layout
 //!            | "elemaddr" [ "inbounds" ] VALUE "," lay "," VALUE
@@ -569,14 +566,6 @@ impl Line {
             .map_err(|_| error(pos, "this number does not fit in 32 bits"))
     }
 
-    /// Reads a number that has to fit in a byte.
-    fn u8(&mut self) -> Result<u8, TextError> {
-        let (digits, pos) = self.digits()?;
-        digits
-            .parse::<u8>()
-            .map_err(|_| error(pos, "this number does not fit in a byte"))
-    }
-
     /// Reads the bytes of a string.
     fn text(&mut self) -> Result<Vec<u8>, TextError> {
         match self.peek() {
@@ -794,14 +783,6 @@ struct RawInst {
     op: RawOp,
 }
 
-/// Which of `add`, `sub` and `mul` an instruction is.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Arith {
-    Add,
-    Sub,
-    Mul,
-}
-
 /// An instruction as written.
 enum RawOp {
     ConstI64(u64),
@@ -846,24 +827,7 @@ enum RawOp {
     ConstData(Tagged),
     ConstCode(Named),
     SizeOf(RawTyAt),
-    Arith {
-        kind: Arith,
-        a: Tagged,
-        b: Tagged,
-        no_wrap: bool,
-    },
-    ShiftRight {
-        a: Tagged,
-        by: u8,
-    },
-    Checked {
-        kind: Arith,
-        a: Tagged,
-        b: Tagged,
-        option: Named,
-    },
-    Compare {
-        equal: bool,
+    Equal {
         a: Tagged,
         b: Tagged,
         dec: Named,
@@ -1737,16 +1701,14 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         )),
         "code" => Ok(RawOp::ConstCode(line.named()?)),
         "sizeof" => Ok(RawOp::SizeOf(read_ty(line)?)),
-        "add" => read_arith(line, Arith::Add),
-        "sub" => read_arith(line, Arith::Sub),
-        "mul" => read_arith(line, Arith::Mul),
-        "shr" => {
+        "equal" => {
             let a = line.tagged('v', "a value")?;
             line.punct(",")?;
-            Ok(RawOp::ShiftRight { a, by: line.u8()? })
+            let b = line.tagged('v', "a value")?;
+            line.punct(":")?;
+            let dec = line.named()?;
+            Ok(RawOp::Equal { a, b, dec })
         }
-        "less" => read_compare(line, false),
-        "equal" => read_compare(line, true),
         "make" => {
             let variant = line.named()?;
             line.punct(".")?;
@@ -1937,41 +1899,6 @@ fn read_atomic_arith(line: &mut Line, sub: bool) -> Result<RawOp, TextError> {
         by: line.tagged('v', "a value")?,
         order,
     })
-}
-
-/// `add`, `sub` and `mul`, plain, `nowrap` or `checked`.
-fn read_arith(line: &mut Line, kind: Arith) -> Result<RawOp, TextError> {
-    if line.eat_word("checked") {
-        if kind == Arith::Sub {
-            return Err(line.error("there is no checked `sub`"));
-        }
-        let a = line.tagged('v', "a value")?;
-        line.punct(",")?;
-        let b = line.tagged('v', "a value")?;
-        line.punct(":")?;
-        let option = line.named()?;
-        return Ok(RawOp::Checked { kind, a, b, option });
-    }
-    let no_wrap = line.eat_word("nowrap");
-    let a = line.tagged('v', "a value")?;
-    line.punct(",")?;
-    let b = line.tagged('v', "a value")?;
-    Ok(RawOp::Arith {
-        kind,
-        a,
-        b,
-        no_wrap,
-    })
-}
-
-/// `less` and `equal`, which name the variant they give back.
-fn read_compare(line: &mut Line, equal: bool) -> Result<RawOp, TextError> {
-    let a = line.tagged('v', "a value")?;
-    line.punct(",")?;
-    let b = line.tagged('v', "a value")?;
-    line.punct(":")?;
-    let dec = line.named()?;
-    Ok(RawOp::Compare { equal, a, b, dec })
 }
 
 /// One argument of a `callsymbol`: a value, or a struct from its leaves.
@@ -2865,53 +2792,11 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
             Op::ConstCode(find(&body.names.functions, name, "function", errors)?)
         }
         RawOp::SizeOf(at) => Op::SizeOf(resolve_lay(at, body.names, errors)?),
-        RawOp::Arith {
-            kind,
-            a,
-            b,
-            no_wrap,
-        } => {
-            let a = body.value(*a, errors)?;
-            let b = body.value(*b, errors)?;
-            match kind {
-                Arith::Add => Op::Add {
-                    a,
-                    b,
-                    no_wrap: *no_wrap,
-                },
-                Arith::Sub => Op::Sub {
-                    a,
-                    b,
-                    no_wrap: *no_wrap,
-                },
-                Arith::Mul => Op::Mul {
-                    a,
-                    b,
-                    no_wrap: *no_wrap,
-                },
-            }
-        }
-        RawOp::ShiftRight { a, by } => Op::ShiftRight {
-            a: body.value(*a, errors)?,
-            by: *by,
-        },
-        RawOp::Checked { kind, a, b, option } => {
-            let a = body.value(*a, errors)?;
-            let b = body.value(*b, errors)?;
-            let option = find(&body.names.variants, option, "variant", errors)?;
-            match kind {
-                Arith::Mul => Op::MulChecked { a, b, option },
-                _ => Op::AddChecked { a, b, option },
-            }
-        }
-        RawOp::Compare { equal, a, b, dec } => {
+        RawOp::Equal { a, b, dec } => {
             let a = body.value(*a, errors)?;
             let b = body.value(*b, errors)?;
             let dec = find(&body.names.variants, dec, "variant", errors)?;
-            match equal {
-                true => Op::Equal { a, b, dec },
-                false => Op::Less { a, b, dec },
-            }
+            Op::Equal { a, b, dec }
         }
         RawOp::Make {
             variant,
@@ -3617,7 +3502,7 @@ mod tests {
 
     #[test]
     fn a_switch_arm_may_be_written_by_its_number() {
-        let text = "variant Dec { yes; no; }\nfunction f(v0: i64) -> () {\nb0(v0: i64):\n    v1 = less v0, v0 : Dec\n    switch v1 { 0 => b1, 1 => b1 }\nb1():\n    return\n}\n";
+        let text = "variant Dec { yes; no; }\nfunction f(v0: i64) -> () {\nb0(v0: i64):\n    v1 = compare ult i64 v0, v0 : Dec\n    switch v1 { 0 => b1, 1 => b1 }\nb1():\n    return\n}\n";
         let program = parse_program(text).expect("the switch reads");
         let function = program
             .function(FuncId::new(0))

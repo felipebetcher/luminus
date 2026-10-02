@@ -93,7 +93,7 @@ fn ctor_name(run: &Elaboration, ctor: lus_core::ids::CtorId) -> String {
 
 /// LUS6005 for a file that defines no `main`: it points at the start of the
 /// file, since there is no definition to point at. `expected` is the type
-/// `main` has for the library in use (`lang.md` 4.2 and 5).
+/// `main` has to have (`lang.md` 4.2 and 5).
 pub(crate) fn no_main(file: FileId, expected: &'static str) -> Diagnostic {
     Diagnostic::new(
         codes::MAIN_HAS_THE_WRONG_TYPE,
@@ -200,11 +200,6 @@ pub(crate) fn diagnostic(
             format!("this compiler cannot check this yet: {what}"),
         )
         .with_data("what", Data::str(*what)),
-        LowerError::NoConstantData { origin } => Diagnostic::new(
-            code,
-            at(*origin),
-            "`ref const` of this content has no emitter yet: only a string literal is emitted",
-        ),
         LowerError::TooDeep { origin } => Diagnostic::new(
             code,
             at(*origin),
@@ -257,12 +252,12 @@ fn no_layout_message(
                 .type_con(*id)
                 .map_or_else(|| "_".to_string(), |decl| run.ctx().text_of(decl.name));
             format!(
-                "the type holds a value of `{name}` in a runtime field not behind a `Ptr`, \
+                "the type holds a value of `{name}` in a runtime field not behind a `Ref`, \
                  or holds it again at a larger type"
             )
         }
         NoLayout::UnknownExtern(id) => format!(
-            "the backend has no layout for the extern type `{}`: it knows `u64`, `Ptr` and `Str`",
+            "the backend has no layout for the extern type `{}`: its table does not have it",
             global_name(*id)
         ),
         NoLayout::NoSize => {
@@ -272,9 +267,7 @@ fn no_layout_message(
             "`{ty}` has no layout here: `{}` runs; allocate it",
             term(run, what_runs(run, *length))
         ),
-        NoLayout::BareStr => {
-            "`Str` has no size of its own: hold it behind a `Ref` or a `Ptr`".to_string()
-        }
+        NoLayout::BareStr => "`Str` has no size of its own: hold it behind a `Ref`".to_string(),
     }
 }
 
@@ -501,27 +494,13 @@ pub flip = function (b: Bit) -> Bit {
         };
         let made = diagnostic(&run, main, &names, &bare);
         assert_eq!(made.code.0, 6002);
-        assert!(
-            made.message.contains("behind a `Ref` or a `Ptr`"),
-            "{}",
-            made.message
-        );
-        let constant = LowerError::NoConstantData {
-            origin: Origin::CHECKER,
-        };
-        let made = diagnostic(&run, main, &names, &constant);
-        assert_eq!(made.code.0, 9004);
-        assert!(
-            made.message.contains("only a string literal"),
-            "{}",
-            made.message
-        );
+        assert!(made.message.contains("behind a `Ref`"), "{}", made.message);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn a_wrong_main_says_the_type_the_library_in_use_gives_it() {
-        use lus_backend::lower::instance::{LENT_MAIN_TYPE, MAIN_TYPE, main_type};
+    fn a_wrong_main_says_the_type_it_has_to_have() {
+        use lus_backend::lower::instance::MAIN_TYPE;
 
         let dir = written("wrong-main", BIT);
         let session = session_in(&dir);
@@ -538,28 +517,25 @@ pub flip = function (b: Bit) -> Bit {
             .map(|decl| decl.ty)
             .unwrap_or_else(|| panic!("no type of `flip`"));
         let main = run.ctx().definition_loc();
-        // This library declares no `Ref`, so its `main` lends the `Host`.
-        assert_eq!(main_type(run.ctx().cx()), LENT_MAIN_TYPE);
-        for expected in [MAIN_TYPE, LENT_MAIN_TYPE] {
-            let wrong = LowerError::WrongMain {
-                origin: Origin::CHECKER,
-                found,
-                found_text: "function (b: Bit) -> Bit".to_string(),
-                expected,
-            };
-            let made = diagnostic(&run, main, &names, &wrong);
-            assert_eq!(made.code.0, 6005);
-            assert_eq!(
-                made.data,
-                vec![
-                    ("type", Data::str("function (b: Bit) -> Bit")),
-                    ("expected", Data::str(expected)),
-                ]
-            );
-            let none = no_main(main.file, expected);
-            assert_eq!(none.code.0, 6005);
-            assert_eq!(none.data, vec![("expected", Data::str(expected))]);
-        }
+        let expected = MAIN_TYPE;
+        let wrong = LowerError::WrongMain {
+            origin: Origin::CHECKER,
+            found,
+            found_text: "function (b: Bit) -> Bit".to_string(),
+            expected,
+        };
+        let made = diagnostic(&run, main, &names, &wrong);
+        assert_eq!(made.code.0, 6005);
+        assert_eq!(
+            made.data,
+            vec![
+                ("type", Data::str("function (b: Bit) -> Bit")),
+                ("expected", Data::str(expected)),
+            ]
+        );
+        let none = no_main(main.file, expected);
+        assert_eq!(none.code.0, 6005);
+        assert_eq!(none.data, vec![("expected", Data::str(expected))]);
         assert_eq!(MAIN_TYPE, "function (host: Host) -> (host)");
         let _ = std::fs::remove_dir_all(&dir);
     }

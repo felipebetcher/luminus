@@ -6,7 +6,7 @@
 // the head of the loop, and the arm of the `switch` that goes to the exit,
 // which the head reaches too. Without the restore the turns would take 16 MB
 // of stack, more than the main thread has.
-// What it stands for: `alloca` of std/memory.lus, the variable-length array
+// What it stands for: `alloca` of memory.lus, the variable-length array
 // of C99, which dies at the `}` of the block that made it. The language keeps
 // it out of the body of a loop; the runtime IR does not need that to be safe.
 // What it prints: 1980000, which is 99 once for each turn, then 0.
@@ -24,20 +24,20 @@ b0(v0: i64):
     jump b1(v0, v1)
 b1(v2: i64, v3: i64):
     v4 = const 10
-    v5 = less v2, v4 : Dec
+    v5 = compare ult i64 v2, v4 : Dec
     switch v5 { yes => b2, no => b3 }
 b2():
     v6 = const 0
-    v7 = equal v3, v6 : Dec
+    v7 = compare eq i64 v3, v6 : Dec
     switch v7 { yes => b4, no => b5 }
 b3():
-    v8 = sub nowrap v2, v4
+    v8 = int subnuw i64 v2, v4
     v9 = const 1
-    v10 = add nowrap v3, v9
+    v10 = int addnuw i64 v3, v9
     jump b1(v8, v10)
 b4():
     v11 = const 48
-    v12 = add nowrap v2, v11
+    v12 = int addnuw i64 v2, v11
     v13 = callsymbol putchar(v12)
     return
 b5():
@@ -60,7 +60,7 @@ b0():
     jump b1(v0, v0)
 b1(v1: i64, v2: i64):
     v3 = const 20000
-    v4 = less v1, v3 : Dec
+    v4 = compare ult i64 v1, v3 : Dec
     switch v4 { yes => b2, no => b7 }
 b2():
     v5 = const 100
@@ -68,24 +68,24 @@ b2():
     v7 = const 0
     jump b3(v7)
 b3(v8: i64):
-    v9 = less v8, v5 : Dec
+    v9 = compare ult i64 v8, v5 : Dec
     switch v9 { yes => b4, no => b5 }
 b4():
     v10 = elemaddr inbounds v6, i64, v8
     store v10, v8
     v11 = const 1
-    v12 = add nowrap v8, v11
+    v12 = int addnuw i64 v8, v11
     jump b3(v12)
 b5():
     v13 = const 99
     v14 = elemaddr inbounds v6, i64, v13
     v15 = load v14 : i64
-    v16 = add nowrap v2, v15
-    v17 = equal v15, v13 : Dec
+    v16 = int addnuw i64 v2, v15
+    v17 = compare eq i64 v15, v13 : Dec
     switch v17 { yes => b6, no => b7 }
 b6():
     v18 = const 1
-    v19 = add nowrap v1, v18
+    v19 = int addnuw i64 v1, v18
     jump b1(v19, v16)
 b7():
     call print_line(v2)

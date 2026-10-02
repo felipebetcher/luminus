@@ -1,9 +1,9 @@
 // switch_less.rir
-// What it shows: `less` gives a Dec, and the `switch` that ends a block takes
-// it apart. Both arms are taken, one call each way.
-// What it stands for: `match a < b { yes(_) => ..., no(_) => ... }`, the
-// `lt_u64` extern of std/machine.lus. The proof each constructor holds
-// is erased, so `yes` and `no` take nothing.
+// What it shows: `compare ult` gives a Dec, and the `switch` that ends a block
+// takes it apart. Both arms are taken, one call each way.
+// What it stands for: `match a < b { .Yes { ... } .No { ... } }`, the `lt` of
+// machine.lus at `u64`. The proof each constructor holds is erased, so `yes`
+// and `no` take nothing.
 // What it prints: `less`, then `not less`. `puts` adds the line end.
 
 variant Dec { yes; no; }
@@ -13,7 +13,7 @@ string s1 = "not less"
 
 function show_less(v0: i64, v1: i64) -> () {
 b0(v0: i64, v1: i64):
-    v2 = less v0, v1 : Dec
+    v2 = compare ult i64 v0, v1 : Dec
     switch v2 { yes => b1, no => b2 }
 b1():
     v3 = string s0

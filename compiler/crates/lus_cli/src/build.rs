@@ -215,7 +215,7 @@ fn lowered(
         return Err(2);
     };
     let Some((main, main_loc)) = main_of(&session, &run, module.id, module.file) else {
-        let expected = lus_backend::lower::instance::main_type(run.ctx().cx());
+        let expected = lus_backend::lower::instance::MAIN_TYPE;
         write_errors(
             err,
             &session,

@@ -25,20 +25,20 @@ b0(v0: i64):
     jump b1(v0, v1)
 b1(v2: i64, v3: i64):
     v4 = const 10
-    v5 = less v2, v4 : Dec
+    v5 = compare ult i64 v2, v4 : Dec
     switch v5 { yes => b2, no => b3 }
 b2():
     v6 = const 0
-    v7 = equal v3, v6 : Dec
+    v7 = compare eq i64 v3, v6 : Dec
     switch v7 { yes => b4, no => b5 }
 b3():
-    v8 = sub nowrap v2, v4
+    v8 = int subnuw i64 v2, v4
     v9 = const 1
-    v10 = add nowrap v3, v9
+    v10 = int addnuw i64 v3, v9
     jump b1(v8, v10)
 b4():
     v11 = const 48
-    v12 = add nowrap v2, v11
+    v12 = int addnuw i64 v2, v11
     v13 = callsymbol putchar(v12)
     return
 b5():
@@ -60,7 +60,7 @@ function bump(v0: ptr) -> () {
 b0(v0: ptr):
     v1 = load v0 : i64
     v2 = const 1
-    v3 = add nowrap v1, v2
+    v3 = int addnuw i64 v1, v2
     store v0, v3
     return
 }
@@ -73,7 +73,7 @@ b0():
     jump b1(v1, v1, v0)
 b1(v2: i64, v3: i64, v4: ptr):
     v5 = const 5
-    v6 = less v2, v5 : Dec
+    v6 = compare ult i64 v2, v5 : Dec
     switch v6 { yes => b2, no => b5 }
 b2():
     call bump(v0)
@@ -82,12 +82,12 @@ b2():
     switch v8 { yes => b3, no => b4 }
 b3():
     v9 = const 1
-    v10 = add nowrap v3, v9
-    v11 = add nowrap v2, v9
+    v10 = int addnuw i64 v3, v9
+    v11 = int addnuw i64 v2, v9
     jump b1(v11, v10, v7)
 b4():
     v12 = const 1
-    v13 = add nowrap v2, v12
+    v13 = int addnuw i64 v2, v12
     jump b1(v13, v3, v7)
 b5():
     v14 = load v0 : i64
@@ -110,8 +110,8 @@ b5():
     v26 = load v19 : i64
     v27 = load v22 : i64
     v28 = load v25 : i64
-    v29 = add nowrap v26, v27
-    v30 = add nowrap v29, v28
+    v29 = int addnuw i64 v26, v27
+    v30 = int addnuw i64 v29, v28
     call print_line(v30)
     v31 = sizeof [[i64; 3]; 2]
     call print_line(v31)

@@ -16,14 +16,10 @@
 //! | `const` of an integer type | an integer type, and no bit set above its width |
 //! | `int` | an integer type, and two values of it |
 //! | `checked` | an integer type, and two values of it; a variant of exactly two constructors, the first with one field of that type and the second with none |
-//! | `compare` | an integer type, and two values of it; the same variant as `less` |
+//! | `compare` | an integer type, and two values of it; a variant with exactly two constructors, neither with fields |
 //! | `convert` | two integer types, and a value of the first |
 //! | `convert checked` | two integer types, and a value of the first; a variant of exactly two constructors, the first with one field of the second type and the second with none |
-//! | `add`, `sub`, `mul` | two `i64` |
-//! | `shr` | one `i64`, by less than 64 |
-//! | `add checked`, `mul checked` | two `i64`; a variant of exactly two constructors, the first with one `i64` field and the second with none |
-//! | `less` | two `i64`; a variant with exactly two constructors, neither with fields |
-//! | `equal` | two `i64` or two `ptr`; the same variant as `less` |
+//! | `equal` | two `ptr`; the same variant as `compare` |
 //! | `make` | one value for each field of the constructor, of its type; the constructor of a niche that holds the address is not made from `null`, which reads back as the other one |
 //! | `fieldaddr` | a `ptr` base, a `Struct` layout, a field it has |
 //! | `elemaddr` | a `ptr` base, any layout, an `i64` index |
@@ -31,7 +27,7 @@
 //! | `store` | a `ptr`, and any value |
 //! | `atomicload` | a `ptr`; an order of a read: `relaxed`, `acquire` or `seqcst` |
 //! | `atomicstore` | a `ptr` and an `i64`; an order of a write: `relaxed`, `release` or `seqcst` |
-//! | `atomicexchange` | a `ptr` and two `i64`; any order when the value is the one expected, an order of a read when it is not; the same variant as `less` |
+//! | `atomicexchange` | a `ptr` and two `i64`; any order when the value is the one expected, an order of a read when it is not; the same variant as `compare` |
 //! | `atomicadd`, `atomicsub` | a `ptr` and an `i64`; any order |
 //! | `fence` | any order but `relaxed` |
 //! | `byteof` | an `i8` |
@@ -278,12 +274,8 @@ pub enum RirErrorKind {
         /// Which parameter of the symbol, counted from zero.
         param: u32,
     },
-    /// `less` or `equal` names a variant that is no decision.
+    /// A comparison names a variant that is no decision.
     NotADecision(VariantId),
-    /// A checked operation names a variant that is no option.
-    NotAnOption(VariantId),
-    /// A shift by 64 or more, which no machine word has.
-    ShiftTooFar(u8),
     /// An instruction on integers names a type that is no integer.
     NotAnInteger(Ty),
     /// A constant of an integer type has a bit set above the width of the
@@ -343,8 +335,6 @@ pub enum RirErrorKind {
 pub enum Want {
     /// This very type.
     Is(Ty),
-    /// An `i64` or a `ptr`, the two that `equal` compares.
-    IntOrAddress,
     /// Any variant.
     SomeVariant,
 }
@@ -1460,7 +1450,6 @@ fn defined_once(
 fn fits(want: Want, ty: Ty) -> bool {
     match want {
         Want::Is(wanted) => ty == wanted,
-        Want::IntOrAddress => ty == Ty::I64 || ty == Ty::Ptr,
         Want::SomeVariant => matches!(ty, Ty::Variant(_)),
     }
 }
@@ -1539,39 +1528,9 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
             check_lay(body.program, of, at, errors);
             body.read(*count, int, site, errors);
         }
-        Op::Add { a, b, .. } | Op::Sub { a, b, .. } | Op::Mul { a, b, .. } => {
-            body.read(*a, int, site, errors);
-            body.read(*b, int, site, errors);
-        }
-        Op::ShiftRight { a, by } => {
-            body.read(*a, int, site, errors);
-            if *by >= 64 {
-                report(errors, at, RirErrorKind::ShiftTooFar(*by));
-            }
-        }
-        Op::AddChecked { a, b, option } | Op::MulChecked { a, b, option } => {
-            body.read(*a, int, site, errors);
-            body.read(*b, int, site, errors);
-            if let Some(def) = body.variant(*option, site, errors)
-                && !is_option(def)
-            {
-                report(errors, at, RirErrorKind::NotAnOption(*option));
-            }
-        }
-        Op::Less { a, b, dec } => {
-            body.read(*a, int, site, errors);
-            body.read(*b, int, site, errors);
-            check_decision(body, *dec, site, errors);
-        }
         Op::Equal { a, b, dec } => {
-            let first = body.read(*a, Some(Want::IntOrAddress), site, errors);
-            // The second operand has the type of the first, and any of the two
-            // when the first is not one of them.
-            let want = match first {
-                Some(ty) if ty == Ty::I64 || ty == Ty::Ptr => Want::Is(ty),
-                _ => Want::IntOrAddress,
-            };
-            body.read(*b, Some(want), site, errors);
+            body.read(*a, address, site, errors);
+            body.read(*b, address, site, errors);
             check_decision(body, *dec, site, errors);
         }
         Op::Make {
@@ -1734,7 +1693,7 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
     }
 }
 
-/// The variant of a `less` or an `equal`: two constructors, neither with
+/// The variant of a `compare` or an `equal`: two constructors, neither with
 /// fields.
 fn check_decision(body: &Body<'_>, id: VariantId, site: Site, errors: &mut Vec<RirError>) {
     if let Some(def) = body.variant(id, site, errors)
@@ -1778,14 +1737,6 @@ fn check_option_of(body: &Body<'_>, id: VariantId, ty: Ty, site: Site, errors: &
 /// True when a variant is a decision: two constructors, neither with fields.
 fn is_decision(def: &VariantDef) -> bool {
     def.ctors.len() == 2 && def.ctors.iter().all(|ctor| ctor.fields.is_empty())
-}
-
-/// True when a variant is what a checked operation gives back: constructor 0
-/// holds one `i64`, constructor 1 holds nothing.
-fn is_option(def: &VariantDef) -> bool {
-    let some = def.ctor(0).is_some_and(|ctor| ctor.fields == [Ty::I64]);
-    let none = def.ctor(1).is_some_and(|ctor| ctor.fields.is_empty());
-    def.ctors.len() == 2 && some && none
 }
 
 /// The arguments of a `callsymbol`: one for each parameter, in its C type, and
@@ -2373,14 +2324,6 @@ fn write_kind(
             "the variant {} is no decision: two constructors, neither with fields",
             variant_text(names, *id)
         ),
-        RirErrorKind::NotAnOption(id) => write!(
-            out,
-            "the variant {} is no option: two constructors, the first with one i64, the second with nothing",
-            variant_text(names, *id)
-        ),
-        RirErrorKind::ShiftTooFar(by) => {
-            write!(out, "a shift by {by} leaves nothing of a 64 bit word")
-        }
         RirErrorKind::NotAnInteger(ty) => write!(
             out,
             "this instruction is on integers, and {} is none",
@@ -2488,7 +2431,6 @@ fn ty_text(names: Option<&Program>, ty: Ty) -> String {
 fn want_text(names: Option<&Program>, want: Want) -> String {
     match want {
         Want::Is(ty) => ty_text(names, ty),
-        Want::IntOrAddress => "an i64 or a ptr".to_string(),
         Want::SomeVariant => "a variant".to_string(),
     }
 }

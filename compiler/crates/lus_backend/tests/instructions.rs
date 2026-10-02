@@ -1079,11 +1079,11 @@ b0():
     v10 = call hand_dclaimed(v0, v3, v7)
     call hand_dsettle()
     v11 = call hand_dacquired(v0)
-    v12 = add v2, v4
-    v13 = add v12, v6
-    v14 = add v13, v8
-    v15 = add v14, v10
-    v16 = add v15, v11
+    v12 = int add i64 v2, v4
+    v13 = int add i64 v12, v6
+    v14 = int add i64 v13, v8
+    v15 = int add i64 v14, v10
+    v16 = int add i64 v15, v11
     switch v9 { Yes => b1, No => b2 }
 b1():
     callsymbol exit(v16)
@@ -1761,8 +1761,8 @@ b3(v9: ptr):
     v12, v13 = call hand_dwait(v7)
     call hand_dwaitbare(v9)
     v14 = load v0 : i64
-    v15 = add v14, v10
-    v16 = add v15, v12
+    v15 = int add i64 v14, v10
+    v16 = int add i64 v15, v12
     callsymbol exit(v16)
     unreachable
 b4():
@@ -2192,10 +2192,10 @@ b0():
     v8 = const 5
     call hand_dpokes(v6, v7, v8)
     v9, v10 = call hand_dpeeks(v6)
-    v11 = add v2, v4
-    v12 = add v11, v5
-    v13 = add v12, v9
-    v14 = add v13, v10
+    v11 = int add i64 v2, v4
+    v12 = int add i64 v11, v5
+    v13 = int add i64 v12, v9
+    v14 = int add i64 v13, v10
     callsymbol exit(v14)
     unreachable
 }
@@ -2342,6 +2342,10 @@ struct Numbers {
     /// `(back: Ref(u64), is)`, what `from_exposed` gives at `u64`.
     back: TermId,
     eq_ref: GlobalId,
+    /// `.Unsigned` and `.W64`, the keys of `u64`.
+    unsigned: CtorId,
+    w64: CtorId,
+    /// `add_exact` and `sub_exact` of `machine.lus`.
     add: GlobalId,
     sub: GlobalId,
     /// `(sum: u64, eq)`, what both give.
@@ -2427,15 +2431,25 @@ impl Numbers {
         let dec = hand.dec_ty();
         let eq_ref = hand.function_of("memory.eq_ref", &binders, dec);
 
-        // `a + b` and `a - b` of `machine.lus`, which the checker knows by
-        // name.
+        // `add_exact` and `sub_exact` of `machine.lus`, at their two keys:
+        // `Sign = 0 type { Unsigned, Signed }` and `Width = 0 type { W64 }`.
+        let sign = hand.b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
+        let unsigned = hand.b.declare_ctor(sign, "Unsigned", &[], &[]);
+        hand.b.declare_ctor(sign, "Signed", &[], &[]);
+        let width = hand.b.declare_type_of("Width", &[], &[], Some(Class::Zero));
+        let w64 = hand.b.declare_ctor(width, "W64", &[], &[]);
         let sum = hand.tuple_ty(&[("sum", Word), ("eq", Erased)]);
-        let operands = hand.binders(&[("a", Word), ("b", Word), ("fits", Erased)]);
-        let add = hand.function_of("machine.add_u64", &operands, sum);
-        let sub = hand.function_of("machine.sub_u64", &operands, sum);
-        let builtins = hand.b.signature.builtins_mut();
-        builtins.add_u64 = Some(add);
-        builtins.sub_u64 = Some(sub);
+        let (sign_ty, width_ty) = (hand.b.type_con(sign), hand.b.type_con(width));
+        let mut operands = vec![
+            hand.b.written(Written::None, "sign", sign_ty),
+            hand.b.written(Written::None, "width", width_ty),
+        ];
+        for key in &mut operands {
+            key.key = true;
+        }
+        operands.extend(hand.binders(&[("a", Word), ("b", Word), ("fits", Erased)]));
+        let add = hand.function_of("machine.add_exact", &operands, sum);
+        let sub = hand.function_of("machine.sub_exact", &operands, sum);
         Numbers {
             address,
             with_address,
@@ -2444,10 +2458,19 @@ impl Numbers {
             from_exposed,
             back,
             eq_ref,
+            unsigned,
+            w64,
             add,
             sub,
             sum,
         }
+    }
+
+    /// The arguments of `add_exact` or `sub_exact` on two words: the keys
+    /// of `u64`, the operands, and the proof.
+    fn operands(&self, hand: &mut Hand, a: TermId, b: TermId) -> [TermId; 5] {
+        let (sign, width) = (hand.b.ctor(self.unsigned), hand.b.ctor(self.w64));
+        [sign, width, a, b, hand.erased()]
     }
 }
 
@@ -2497,21 +2520,24 @@ impl Hand {
         self.param(&mut body, "at", Is::Cell);
         self.param(&mut body, "held", Is::Token);
         self.number_of(&numbers, &mut body, "n", "at");
-        let args = [self.v(&body, "n"), one, self.erased()];
+        let n = self.v(&body, "n");
+        let args = numbers.operands(self, n, one);
         let call = self.call(numbers.add, &args);
         self.bind(&mut body, "up", numbers.sum, call);
         let sum = self.field(&body, "up", 0);
         self.bind(&mut body, "odd", self.word, sum);
         self.at_number(&numbers, &mut body, "marked", "at", "odd");
         self.number_of(&numbers, &mut body, "m", "marked");
-        let args = [self.v(&body, "m"), one, self.erased()];
+        let m = self.v(&body, "m");
+        let args = numbers.operands(self, m, one);
         let call = self.call(numbers.sub, &args);
         self.bind(&mut body, "down", numbers.sum, call);
         let difference = self.field(&body, "down", 0);
         self.bind(&mut body, "even", self.word, difference);
         self.at_number(&numbers, &mut body, "clean", "marked", "even");
         self.load_from(&atomic, &mut body, "got", "clean");
-        let args = [self.v(&body, "m"), self.v(&body, "n"), self.erased()];
+        let (m, n) = (self.v(&body, "m"), self.v(&body, "n"));
+        let args = numbers.operands(self, m, n);
         let call = self.call(numbers.sub, &args);
         self.bind(&mut body, "apart", numbers.sum, call);
         let result = self.tuple_ty(&[("tag", Is::Word), ("got", Is::Word)]);
@@ -2586,10 +2612,10 @@ b0():
     v5 = call hand_dthere(v0)
     v6 = call hand_dsame(v0, v0)
     v7 = call hand_dsame(v0, v1)
-    v8 = add v3, v4
-    v9 = add v8, v5
-    v10 = add v9, v6
-    v11 = add v10, v7
+    v8 = int add i64 v3, v4
+    v9 = int add i64 v8, v5
+    v10 = int add i64 v9, v6
+    v11 = int add i64 v10, v7
     callsymbol exit(v11)
     unreachable
 }
@@ -2767,9 +2793,9 @@ b0():
     v17 = load v0 : i64
     v18 = convert i64 to i8 v17
     v19 = convert i8 to i64 v18
-    v20 = add v5, v9
-    v21 = add v20, v13
-    v22 = add v21, v19
+    v20 = int add i64 v5, v9
+    v21 = int add i64 v20, v13
+    v22 = int add i64 v21, v19
     callsymbol exit(v22)
     unreachable
 }
@@ -2982,8 +3008,6 @@ impl Rows {
         let builtins = b.signature.builtins_mut();
         builtins.u64_type = Some(word_id);
         builtins.ref_type = Some(reference);
-        builtins.read_at = ids.get("memory.read_at").copied();
-        builtins.set_at = ids.get("memory.set_at").copied();
         let levels = b.level_graph();
         let cx = b.take_cx();
         let types = terms
@@ -3381,15 +3405,18 @@ fn bytes_program() -> Program {
     );
     let status = one(
         f,
-        Op::Add {
+        Op::Int {
+            op: IntOp::Add(Wrap::May),
+            ty: Ty::I64,
             a: second,
             b: low,
-            no_wrap: false,
         },
     );
     let agree = one(
         f,
-        Op::Equal {
+        Op::IntCompare {
+            op: Compare::Equal,
+            ty: Ty::I64,
             a: through,
             b: held,
             dec: same,
@@ -3485,7 +3512,10 @@ fn each_row_of_bytes_is_what_the_table_says_of_it() {
             Op::Freeze { .. } => "freeze",
             Op::Store { .. } => "store",
             Op::ConstI64(1) => "one",
-            Op::Add { no_wrap: true, .. } => "next",
+            Op::Int {
+                op: IntOp::Add(Wrap::NotUnsigned),
+                ..
+            } => "next",
             other => panic!("{other:?}"),
         })
         .collect();
@@ -3786,7 +3816,7 @@ b5():
 b6():
     v17 = convert i8 to i64 v9
     v18 = const 3
-    v19 = add v17, v18
+    v19 = int add i64 v17, v18
     callsymbol exit(v19)
     unreachable
 b9():

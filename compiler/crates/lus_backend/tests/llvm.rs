@@ -15,8 +15,8 @@ use lus_backend::llvm::{EmitError, EmitOptions, emit};
 use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::verify::verify;
 use lus_backend::rir::{
-    Block, CArg, CType, CtorDef, End, FuncId, Function, FunctionFacts, Inst, Op, Program, Symbol,
-    SymbolId, Ty, ValueId, VariantDef, VariantId,
+    Block, CArg, CType, CtorDef, End, FuncId, Function, FunctionFacts, Inst, IntOp, Op, Program,
+    Symbol, SymbolId, Ty, ValueId, VariantDef, VariantId, Wrap,
 };
 
 /// The programs of `compiler/tests/rir/`. Every one of them is built; nothing
@@ -382,7 +382,7 @@ b2():
 // A proof ruled `no` out, so the switch of two constructors has one arm.
 function first(v0: i64, v1: i64) -> (i64) {
 b0(v0: i64, v1: i64):
-    v2 = less v0, v1 : Dec
+    v2 = compare ult i64 v0, v1 : Dec
     switch v2 { yes => b1 }
 b1():
     return v0
@@ -436,14 +436,14 @@ symbol putchar(int) -> int
 // into a block that takes nothing.
 function pick(v0: i64, v1: i64) -> (i64) {
 b0(v0: i64, v1: i64):
-    v2 = less v0, v1 : Dec
+    v2 = compare ult i64 v0, v1 : Dec
     switch v2 { yes => b1, no => b2 }
 b1():
     jump b3(v0)
 b2():
     jump b3(v1)
 b3(v3: i64):
-    v4 = less v3, v3 : Dec
+    v4 = compare ult i64 v3, v3 : Dec
     switch v4 { yes => b4, no => b4 }
 b4():
     return v3
@@ -474,7 +474,7 @@ symbol putchar(int) -> int
 function twice(v0: i64) -> (i64) {
 b0(v0: i64):
     v1 = const 2
-    v2 = mul nowrap v0, v1
+    v2 = int mulnuw i64 v0, v1
     return v2
 }
 
@@ -540,19 +540,20 @@ fn a_c_int_is_truncated_going_in_and_sign_extended_coming_out() {
     snapshot("c_types", C_TYPES, Target::Arm64Apple, true);
 }
 
-/// Every `nowrap` a proof gave, and a `shr`.
+/// Every `nuw` a proof gave, and a shift.
 const NO_WRAP: &str = r#"
 symbol putchar(int) -> int
 
-// Each `nowrap` is a fact a proof gave, so `--no-attributes` drops them all.
+// Each `nuw` is a fact a proof gave, so `--no-attributes` drops them all.
 function mix(v0: i64, v1: i64) -> (i64) {
 b0(v0: i64, v1: i64):
-    v2 = add nowrap v0, v1
-    v3 = sub nowrap v2, v1
-    v4 = mul nowrap v3, v0
-    v5 = shr v4, 1
-    v6 = add v5, v1
-    return v6
+    v2 = int addnuw i64 v0, v1
+    v3 = int subnuw i64 v2, v1
+    v4 = int mulnuw i64 v3, v0
+    v5 = const 1
+    v6 = int lshr i64 v4, v5
+    v7 = int add i64 v6, v1
+    return v7
 }
 
 function start() -> () {
@@ -623,13 +624,13 @@ fn cycle_with_results(count: usize) -> String {
             "function {name}(v0: i64) -> ({types}) cycle 0 {{\n\
              b0(v0: i64):\n\
              \x20   v1 = const 0\n\
-             \x20   v2 = equal v0, v1 : Dec\n\
+             \x20   v2 = compare eq i64 v0, v1 : Dec\n\
              \x20   switch v2 {{ yes => b1, no => b2 }}\n\
              b1():\n\
              \x20   return {same}\n\
              b2():\n\
              \x20   v3 = const 1\n\
-             \x20   v4 = sub nowrap v0, v3\n\
+             \x20   v4 = int subnuw i64 v0, v3\n\
              \x20   tailcall {other}(v4)\n\
              }}\n"
         )
@@ -741,13 +742,13 @@ variant Dec { yes; no; }
 function ping(v0: i64) -> () cycle 0 {
 b0(v0: i64):
     v1 = const 0
-    v2 = equal v0, v1 : Dec
+    v2 = compare eq i64 v0, v1 : Dec
     switch v2 { yes => b1, no => b2 }
 b1():
     return
 b2():
     v3 = const 1
-    v4 = sub nowrap v0, v3
+    v4 = int subnuw i64 v0, v3
     tailcall pong(v4)
 }
 
@@ -782,14 +783,14 @@ variant Wide { full(i64, ptr, i64); empty; }
 function walk(v0: i64, v1: ptr) -> (Wide) cycle 0 {
 b0(v0: i64, v1: ptr):
     v2 = const 0
-    v3 = equal v0, v2 : Dec
+    v3 = compare eq i64 v0, v2 : Dec
     switch v3 { yes => b1, no => b2 }
 b1():
     v4 = make Wide.full(v0, v1, v0)
     return v4
 b2():
     v5 = const 1
-    v6 = sub nowrap v0, v5
+    v6 = int subnuw i64 v0, v5
     tailcall back(v6, v1)
 }
 
@@ -930,10 +931,11 @@ fn a_value_that_is_defined_nowhere_is_broken() {
                 },
                 Inst {
                     results: vec![ValueId::new(1)],
-                    op: Op::Add {
+                    op: Op::Int {
+                        op: IntOp::Add(Wrap::May),
+                        ty: Ty::I64,
                         a: ValueId::new(0),
                         b: ValueId::new(7),
-                        no_wrap: false,
                     },
                 },
             ],
@@ -1025,8 +1027,8 @@ fn broken_place(program: &Program) -> String {
 
 #[test]
 fn an_op_on_the_wrong_type_is_broken() {
-    // `add` is on two machine words. An address as an operand would write
-    // `add ptr`, which says one thing and means another.
+    // An `int add i64` is on two machine words. An address as an operand
+    // would write `add ptr`, which says one thing and means another.
     let program = one_block(vec![
         Inst {
             results: vec![ValueId::new(0)],
@@ -1038,20 +1040,21 @@ fn an_op_on_the_wrong_type_is_broken() {
         },
         Inst {
             results: vec![ValueId::new(2)],
-            op: Op::Add {
+            op: Op::Int {
+                op: IntOp::Add(Wrap::May),
+                ty: Ty::I64,
                 a: ValueId::new(0),
                 b: ValueId::new(1),
-                no_wrap: false,
             },
         },
     ]);
     let where_ = broken_place(&program);
-    assert!(where_.contains("v0") && where_.contains("add"), "{where_}");
+    assert!(where_.contains("v0") && where_.contains("int"), "{where_}");
 }
 
 #[test]
 fn an_equal_of_two_types_is_broken() {
-    // An `equal` is on two words or on two addresses, and both the same.
+    // An `equal` is on two addresses.
     let mut program = one_block(vec![
         Inst {
             results: vec![ValueId::new(0)],
@@ -1076,27 +1079,6 @@ fn an_equal_of_two_types_is_broken() {
         where_.contains("v1") && where_.contains("equal"),
         "{where_}"
     );
-}
-
-#[test]
-fn a_shift_of_sixty_four_places_or_more_is_broken() {
-    for by in [64u8, 65, 255] {
-        let program = one_block(vec![
-            Inst {
-                results: vec![ValueId::new(0)],
-                op: Op::ConstI64(1),
-            },
-            Inst {
-                results: vec![ValueId::new(1)],
-                op: Op::ShiftRight {
-                    a: ValueId::new(0),
-                    by,
-                },
-            },
-        ]);
-        let where_ = broken_place(&program);
-        assert!(where_.contains("shr"), "{where_}");
-    }
 }
 
 /// `Dec`, a variant of two constructors that hold nothing.

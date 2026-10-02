@@ -267,7 +267,7 @@ symbol twice(i64) -> i64
 
 function twice_of(v0: i64) -> (i64) {
 b0(v0: i64):
-    v1 = add v0, v0
+    v1 = int add i64 v0, v0
     return v1
 }
 

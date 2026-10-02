@@ -174,12 +174,15 @@ struct World {
     dec: TypeConId,
     yes: CtorId,
     no: CtorId,
-    /// `lt_u64` of `machine.lus`: `function (a: u64, b: u64) -> Dec`.
+    /// `.Unsigned` of `Sign` and `.W64` of `Width`, the keys of `u64`.
+    unsigned: CtorId,
+    w64: CtorId,
+    /// `lt` of `machine.lus`: `function (sign: const Sign, width: const
+    /// Width, a: u64, b: u64) -> Dec`.
     lt: GlobalId,
-    /// `add_u64` of `machine.lus`: `function (a: u64, b: u64, fits) -> u64`.
+    /// `add_exact` of `machine.lus`: `function (sign: const Sign, width:
+    /// const Width, a: u64, b: u64, fits) -> u64`.
     add: GlobalId,
-    /// `succ_u64` of `machine.lus`: `function (x: u64, fits) -> u64`.
-    succ: GlobalId,
     /// The qualified name of each definition a test writes.
     defined: BTreeMap<GlobalId, String>,
 }
@@ -660,27 +663,41 @@ impl World {
         let yes = c.b.declare_ctor(dec, "Yes", &[], &[]);
         let no = c.b.declare_ctor(dec, "No", &[], &[]);
         let dec_ty = c.b.type_con(dec);
-        let a = c.b.written(Written::None, "a", u64_ty);
-        let b = c.b.written(Written::None, "b", u64_ty);
-        let ty = c.b.pi(&[a, b], dec_ty);
-        let lt = c.b.declare("lt_u64", ty);
-        let a = c.b.written(Written::None, "a", u64_ty);
-        let b = c.b.written(Written::None, "b", u64_ty);
-        let fits = c.b.written(Written::Ghost, "fits", unit_ty);
-        let ty = c.b.pi(&[a, b, fits], u64_ty);
-        let add = c.b.declare("add_u64", ty);
-        let x = c.b.written(Written::None, "x", u64_ty);
-        let fits = c.b.written(Written::Ghost, "fits", unit_ty);
-        let ty = c.b.pi(&[x, fits], u64_ty);
-        let succ = c.b.declare("succ_u64", ty);
+        // Sign = 0 type { Unsigned, Signed } and Width = 0 type { W8, W16,
+        // W32, W64 }: the keys of an operation on integers (`lang.md` 2.11).
+        let sign = c.b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
+        let unsigned = c.b.declare_ctor(sign, "Unsigned", &[], &[]);
+        c.b.declare_ctor(sign, "Signed", &[], &[]);
+        let width = c.b.declare_type_of("Width", &[], &[], Some(Class::Zero));
+        for name in ["W8", "W16", "W32"] {
+            c.b.declare_ctor(width, name, &[], &[]);
+        }
+        let w64 = c.b.declare_ctor(width, "W64", &[], &[]);
+        let keys = |c: &mut Cells| {
+            let (sign_ty, width_ty) = (c.b.type_con(sign), c.b.type_con(width));
+            let mut sign = c.b.written(Written::None, "sign", sign_ty);
+            let mut width = c.b.written(Written::None, "width", width_ty);
+            sign.key = true;
+            width.key = true;
+            vec![sign, width]
+        };
+        let mut binders = keys(&mut c);
+        binders.push(c.b.written(Written::None, "a", u64_ty));
+        binders.push(c.b.written(Written::None, "b", u64_ty));
+        let ty = c.b.pi(&binders, dec_ty);
+        let lt = c.b.declare("lt", ty);
+        let mut binders = keys(&mut c);
+        binders.push(c.b.written(Written::None, "a", u64_ty));
+        binders.push(c.b.written(Written::None, "b", u64_ty));
+        binders.push(c.b.written(Written::Ghost, "fits", unit_ty));
+        let ty = c.b.pi(&binders, u64_ty);
+        let add = c.b.declare("add_exact", ty);
 
         let builtins = c.b.signature.builtins_mut();
         // With no `Eq` known to the checker a branch of a `match` states no
         // hypothesis (`lang.md` 2.6), so a test writes its branches bare.
         builtins.eq = None;
         builtins.host = Some(host);
-        builtins.lt_u64 = Some(lt);
-        builtins.add_u64 = Some(add);
         builtins.nat_of_u64 = Some(nat_of);
         builtins.write_at = Some(write_at);
         builtins.move_out_at = Some(move_out_at);
@@ -724,9 +741,10 @@ impl World {
             dec,
             yes,
             no,
+            unsigned,
+            w64,
             lt,
             add,
-            succ,
             defined: BTreeMap::new(),
         }
     }
@@ -757,6 +775,30 @@ impl World {
     /// checks.
     fn fact(&mut self) -> TermId {
         self.c.b.ctor(self.c.unit_of)
+    }
+
+    /// `.Unsigned` and `.W64`, the keys a call on two `u64` gives.
+    fn keys(&mut self) -> [TermId; 2] {
+        [self.c.b.ctor(self.unsigned), self.c.b.ctor(self.w64)]
+    }
+
+    /// `a + b`: a call of `add_exact` at the keys of `u64`, whose proof is
+    /// `fits`.
+    fn sum(&mut self, a: TermId, b: TermId, fits: TermId) -> TermId {
+        let [sign, width] = self.keys();
+        self.c.call(self.add, &[sign, width, a, b, fits])
+    }
+
+    /// `x + 1`.
+    fn next(&mut self, x: TermId, fits: TermId) -> TermId {
+        let one = self.c.b.u64_lit(1);
+        self.sum(x, one, fits)
+    }
+
+    /// `a < b`: a call of `lt` at the keys of `u64`.
+    fn less(&mut self, a: TermId, b: TermId) -> TermId {
+        let [sign, width] = self.keys();
+        self.c.call(self.lt, &[sign, width, a, b])
     }
 
     /// Runs `work` on a context that holds what the builder holds, and puts
@@ -1014,7 +1056,7 @@ impl World {
                 .unwrap_or_default();
             match text.as_str() {
                 "puts" | "exit" | "Host" | "Str" => format!("effects.{text}"),
-                "nat" | "u64" | "lt_u64" | "add_u64" | "succ_u64" => format!("machine.{text}"),
+                "nat" | "u64" | "lt" | "add_exact" => format!("machine.{text}"),
                 _ => format!("memory.{text}"),
             }
         };
@@ -2807,8 +2849,8 @@ b0():
     v2 = data d1
     v3 = call hand_dword(v2)
     v4 = const 4000
-    v5 = sub v3, v4
-    v6 = add v1, v5
+    v5 = int sub i64 v3, v4
+    v6 = int add i64 v1, v5
     callsymbol exit(v6)
     return
 }",
@@ -2922,7 +2964,7 @@ b0():
     v2 = call hand_dsecond(v0, v1)
     v3 = const 1
     v4 = call hand_dsecond(v0, v3)
-    v5 = add v2, v4
+    v5 = int add i64 v2, v4
     callsymbol exit(v5)
     return
 }",
@@ -3150,11 +3192,11 @@ fn a_constant_holds_the_address_of_a_function() {
     with_big_stack(|| {
         let mut w = World::new();
         let u64_ty = w.c.u64_ty;
-        // twice = function (x: u64) -> u64 { add_u64(x, x) }
+        // twice = function (x: u64) -> u64 { add_exact(x, x) }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "x", u64_ty);
         let (x, again, fits) = (w.v(&body, "x"), w.v(&body, "x"), w.fact());
-        let value = w.c.call(w.add, &[x, again, fits]);
+        let value = w.sum(x, again, fits);
         let twice = w.define("twice", body, u64_ty, value);
         // ops = (step = twice, seed = 21): a code address and a word.
         let x = w.c.b.written(Written::None, "x", u64_ty);
@@ -3504,11 +3546,11 @@ impl World {
         self.c.b.app(fix, starts)
     }
 
-    /// `test = lt_u64(i, count);` where `body` has got to: a `match` looks
+    /// `test = lt(i, count);` where `body` has got to: a `match` looks
     /// at a name.
     fn test_below(&mut self, body: &mut Body, i: &str, count: &str) {
         let (i, count) = (self.v(body, i), self.v(body, count));
-        let test = self.c.call(self.lt, &[i, count]);
+        let test = self.less(i, count);
         self.bind(body, "test", test);
     }
 
@@ -3549,8 +3591,8 @@ fn tally(w: &mut World) -> GlobalId {
     w.bind(&mut body, "block", made);
 
     // loop fill(i: u64 = 0, access = block.access) -> (access) {
-    //     match lt_u64(i, count) {
-    //         .Yes { wrote = set_at(at = block.at, i, value = succ_u64(i)); fill(succ_u64(i), wrote.access) }
+    //     match lt(i, count) {
+    //         .Yes { wrote = set_at(at = block.at, i, value = i + 1); fill(i + 1, wrote.access) }
     //         .No { (access) }
     //     }
     // }
@@ -3574,7 +3616,7 @@ fn tally(w: &mut World) -> GlobalId {
         let (array, len) = w.words_of(&turn.names, "count");
         let next = {
             let (i, fits) = (w.v(&turn, "i"), w.fact());
-            w.c.call(w.succ, &[i, fits])
+            w.next(i, fits)
         };
         let args = [
             u64_ty,
@@ -3590,7 +3632,7 @@ fn tally(w: &mut World) -> GlobalId {
         w.bind(&mut turn, "wrote", wrote);
         let next = {
             let (i, fits) = (w.v(&turn, "i"), w.fact());
-            w.c.call(w.succ, &[i, fits])
+            w.next(i, fits)
         };
         let (fill, access) = (w.v(&turn, "fill"), w.field(&turn, "wrote", 0));
         let call = w.c.b.app(fill, &[next, access]);
@@ -3602,8 +3644,8 @@ fn tally(w: &mut World) -> GlobalId {
     w.bind(&mut body, "filled", filled);
 
     // loop sum(i: u64 = 0, total: u64 = 0, access = filled.access) -> (total, access) {
-    //     match lt_u64(i, count) {
-    //         .Yes { got = read_at(at = block.at, i); sum(succ_u64(i), add_u64(total, got.got), got.access) }
+    //     match lt(i, count) {
+    //         .Yes { got = read_at(at = block.at, i); sum(i + 1, add_exact(total, got.got), got.access) }
     //         .No { (total, access) }
     //     }
     // }
@@ -3648,11 +3690,11 @@ fn tally(w: &mut World) -> GlobalId {
         w.bind(&mut turn, "got", got);
         let next = {
             let (i, fits) = (w.v(&turn, "i"), w.fact());
-            w.c.call(w.succ, &[i, fits])
+            w.next(i, fits)
         };
         let more = {
             let (total, got, fits) = (w.v(&turn, "total"), w.field(&turn, "got", 0), w.fact());
-            w.c.call(w.add, &[total, got, fits])
+            w.sum(total, got, fits)
         };
         let (sum, access) = (w.v(&turn, "sum"), w.field(&turn, "got", 1));
         let call = w.c.b.app(sum, &[next, more, access]);
@@ -3786,13 +3828,13 @@ fn the_address_of_a_block_in_the_frame_is_returned_and_not_used() {
 
 // ---- the `pub` definitions of the root module are C symbols ----------------------------
 
-/// `twice = function (x: u64) -> u64 { add_u64(x, x) }`.
+/// `twice = function (x: u64) -> u64 { add_exact(x, x) }`.
 fn twice(w: &mut World) -> GlobalId {
     let u64_ty = w.c.u64_ty;
     let mut body = Body::default();
     w.param(&mut body, Written::None, "x", u64_ty);
     let (x, again, fits) = (w.v(&body, "x"), w.v(&body, "x"), w.fact());
-    let value = w.c.call(w.add, &[x, again, fits]);
+    let value = w.sum(x, again, fits);
     w.define("twice", body, u64_ty, value)
 }
 
@@ -4091,14 +4133,14 @@ fn four_of(w: &mut World, of: CtorId, fields: [TermId; 4]) -> TermId {
 }
 
 /// `name = function (buffer: ty, x: u64) -> (buffer, n: u64) { (buffer, n =
-/// add_u64(buffer.b, x)) }`: the buffer is given back as it was taken.
+/// add_exact(buffer.b, x)) }`: the buffer is given back as it was taken.
 fn count_in(w: &mut World, name: &str, ty: TermId) -> GlobalId {
     let u64_ty = w.c.u64_ty;
     let mut body = Body::default();
     w.param(&mut body, Written::None, "buffer", ty);
     w.param(&mut body, Written::None, "x", u64_ty);
     let (b, x, fits) = (w.field(&body, "buffer", 1), w.v(&body, "x"), w.fact());
-    let n = w.c.call(w.add, &[b, x, fits]);
+    let n = w.sum(b, x, fits);
     let buffer = w.v(&body, "buffer");
     let (result, value) = w.tuple_of(&[("buffer", ty), ("n", u64_ty)], &[buffer, n]);
     w.define(name, body, result, value)
@@ -4144,7 +4186,7 @@ fn a_binder_the_result_names_is_the_address_of_its_cell_and_is_not_returned() {
         let (big, big_of) = four_fields(&mut w, "Big", None);
         let counted = count_in(&mut w, "count", big);
         // caller = function (x: u64) -> u64 { r = count(.Big(1, x, 3, 4),
-        // 5); add_u64(r.n, r.buffer.d) }
+        // 5); add_exact(r.n, r.buffer.d) }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "x", u64_ty);
         let fields = [
@@ -4158,7 +4200,7 @@ fn a_binder_the_result_names_is_the_address_of_its_cell_and_is_not_returned() {
         w.bind(&mut body, "r", call);
         let (n, buffer, fits) = (w.field(&body, "r", 1), w.field(&body, "r", 0), w.fact());
         let d = w.c.b.proj(buffer, 3, "_");
-        let value = w.c.call(w.add, &[n, d, fits]);
+        let value = w.sum(n, d, fits);
         let caller = w.define("caller", body, u64_ty, value);
 
         let program = w.lower(&[caller]);
@@ -4177,7 +4219,7 @@ function hand_dcount(v0: ptr nonnull deref 32, v1: i64) -> (i64) {
 b0(v0: ptr, v1: i64):
     v2 = fieldaddr v0, Big, 1
     v3 = load v2 : i64
-    v4 = add nowrap v3, v1
+    v4 = int addnuw i64 v3, v1
     return v4"
         );
         // The caller holds the buffer in a slot of its frame for the call,
@@ -4197,7 +4239,7 @@ fn what_a_function_gives_back_in_place_is_stored_where_it_changed() {
         let (big, big_of) = four_fields(&mut w, "Big", None);
         let set = set_in(&mut w, big, big_of);
         // caller = function (x: u64) -> u64 { r = set(.Big(1, 2, 3, 4), x);
-        // add_u64(r.old, r.buffer.b) }
+        // add_exact(r.old, r.buffer.b) }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "x", u64_ty);
         let fields = [1, 2, 3, 4].map(|number| w.c.b.u64_lit(number));
@@ -4206,7 +4248,7 @@ fn what_a_function_gives_back_in_place_is_stored_where_it_changed() {
         w.bind(&mut body, "r", call);
         let (old, buffer, fits) = (w.field(&body, "r", 1), w.field(&body, "r", 0), w.fact());
         let b = w.c.b.proj(buffer, 1, "_");
-        let value = w.c.call(w.add, &[old, b, fits]);
+        let value = w.sum(old, b, fits);
         let caller = w.define("caller", body, u64_ty, value);
 
         let program = w.lower(&[caller]);
@@ -4229,12 +4271,12 @@ fn a_binder_of_two_words_the_result_names_stays_in_registers() {
         let u64_ty = w.c.u64_ty;
         let point_ty = w.ty(w.point);
         // turn = function (p: Point, x: u64) -> (p, n: u64) { (p, n =
-        // add_u64(p.x, x)) }
+        // add_exact(p.x, x)) }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "p", point_ty);
         w.param(&mut body, Written::None, "x", u64_ty);
         let (px, x, fits) = (w.field(&body, "p", 0), w.v(&body, "x"), w.fact());
-        let n = w.c.call(w.add, &[px, x, fits]);
+        let n = w.sum(px, x, fits);
         let p = w.v(&body, "p");
         let (result, value) = w.tuple_of(&[("p", point_ty), ("n", u64_ty)], &[p, n]);
         let turn = w.define("turn", body, result, value);
@@ -4390,7 +4432,7 @@ fn a_program_that_gives_buffers_back_in_place_runs_the_same_built_and_interprete
         //     r = count(.Big(1, 2, 3, 4), 5);   -- n = 7
         //     s = set(r.buffer, 9);             -- old = 2, b = 9
         //     t = count(s.buffer, s.old);       -- n = 11
-        //     exit(host, add_u64(r.n, t.n))     -- 18
+        //     exit(host, add_exact(r.n, t.n))     -- 18
         // }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "host", host_ty);
@@ -4405,7 +4447,7 @@ fn a_program_that_gives_buffers_back_in_place_runs_the_same_built_and_interprete
         let call = w.c.call(count, &[buffer, old]);
         w.bind(&mut body, "t", call);
         let (first, second, fits) = (w.field(&body, "r", 1), w.field(&body, "t", 1), w.fact());
-        let status = w.c.call(w.add, &[first, second, fits]);
+        let status = w.sum(first, second, fits);
         let host = w.v(&body, "host");
         let value = w.c.call(w.exit, &[host, status]);
         let (result, _) = w.host_back(host);
@@ -4425,9 +4467,9 @@ fn a_tail_call_hands_on_the_cell_of_the_binder_it_gives_back() {
         let u64_ty = w.c.u64_ty;
         let (big, big_of) = four_fields(&mut w, "Big", None);
         // walk = function (buffer: Big, i: u64, limit: u64) -> (buffer, n: u64) {
-        //     test = lt_u64(i, limit);
+        //     test = lt(i, limit);
         //     match test {
-        //         .Yes { walk(.Big(buffer.a, i, buffer.c, buffer.d), succ_u64(i), limit) }
+        //         .Yes { walk(.Big(buffer.a, i, buffer.c, buffer.d), i + 1, limit) }
         //         .No { (buffer, n = buffer.b) }
         //     }
         // }
@@ -4452,10 +4494,7 @@ fn a_tail_call_hands_on_the_cell_of_the_binder_it_gives_back() {
             w.field(&body, "buffer", 3),
         ];
         let (i, fits, limit) = (w.v(&body, "i"), w.fact(), w.v(&body, "limit"));
-        let (next, more) = (
-            four_of(&mut w, big_of, fields),
-            w.c.call(w.succ, &[i, fits]),
-        );
+        let (next, more) = (four_of(&mut w, big_of, fields), w.next(i, fits));
         let yes = w.c.call(walk, &[next, more, limit]);
         let (buffer, n) = (w.v(&body, "buffer"), w.field(&body, "buffer", 1));
         let no = w.c.b.tuple(result, &[buffer, n]);

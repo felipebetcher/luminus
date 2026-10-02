@@ -60,8 +60,8 @@
 //! field of its result names, with the same layout, and that holds more than
 //! two words, is not passed as its leaves and returned as its leaves: the
 //! function takes the address of a cell that holds it, and leaves there what
-//! it gives back (`lang.md` 5). The binder lives in that cell as a local with
-//! an address lives in its slot, so a field of it is one load, and what the
+//! it gives back (`lang.md` 5). The binder lives in that cell, so a field of
+//! it is one load, and what the
 //! function returns for it is stored there, leaf by leaf, except a leaf that
 //! was read from its own place and is still there. Returning the binder
 //! itself writes nothing. The caller holds the value in a slot of its frame
@@ -93,7 +93,7 @@ use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::strict::{self, Stop};
 use lus_core::term::{FixKind, PiClass, Range, Term};
-use lus_core::value::{Closure, Elim, Env, Head, UnfoldHead, Value};
+use lus_core::value::{Closure, Env, Head, UnfoldHead, Value};
 
 use super::erase::{
     Callee, ERASED_MATCH, ERASED_READ, Held, MatchKind, Presence, Scope, call_presences,
@@ -111,13 +111,13 @@ use crate::layout::{Layouts, Target};
 use crate::rir::build::FunctionBuilder;
 use crate::rir::{
     BlockId, CType, DataId, End, FuncId, FunctionFacts, Lay, LayoutId, Op, Program, StringId, Ty,
-    ValueId, VariantId,
+    ValueId,
 };
 
 mod constant;
 pub(super) mod memory;
 
-use memory::{Fill, LeafPaths, PlacePlan, SlotPlan};
+use memory::{LeafPaths, SlotPlan};
 
 /// Lowers every instance that a runtime position reaches from `main`, and
 /// from each of `roots`, each once, into one program. Every instance that
@@ -182,7 +182,6 @@ pub fn lower_program(
         consts: BTreeSet::new(),
         ending: closed::Table::new(),
         closed_lambdas: BTreeMap::new(),
-        count_test: None,
         sized: Vec::new(),
         target,
     };
@@ -499,15 +498,8 @@ enum Fact {
         states: Vec<Vec<Ty>>,
         join: Option<Vec<Ty>>,
     },
-    /// Whether a binder lives in a slot, and the slot.
-    Slot(Option<SlotPlan>),
     /// The cell of a local with an address: what its slot holds.
     Cell(Lay),
-    /// A place read, written or lent, or `None` when what it holds has no
-    /// leaf.
-    Place(Option<PlacePlan>),
-    /// How a value written whole into memory is written.
-    Fill(Fill),
     /// How many times `[e; n]` repeats its element, as a value.
     Times(u64),
 }
@@ -584,8 +576,8 @@ struct Walk<'b> {
     block: Option<BlockId>,
     /// The leaves of each level that has them, in the emission pass.
     env: Vec<Option<Vec<ValueId>>>,
-    /// The levels that live in a slot: in the emission pass the address of
-    /// the slot and where each leaf sits in it, in the planning pass nothing.
+    /// The levels that live in a cell: in the emission pass the address of
+    /// the cell and where each leaf sits in it, in the planning pass nothing.
     slots: BTreeMap<u32, Option<(ValueId, LeafPaths)>>,
     exits: Vec<Exit>,
     selves: Vec<(Lvl, SelfCall)>,
@@ -647,7 +639,7 @@ impl<'b> Walk<'b> {
     }
 
     /// The leaves bound to a level, in the emission pass. A level bound so
-    /// is in registers until a slot is given it.
+    /// is in registers until a cell is given it.
     fn bind(&mut self, level: Lvl, leaves: Option<Vec<ValueId>>) {
         self.slots.remove(&level.0);
         let at = level.0 as usize;
@@ -998,9 +990,6 @@ struct Lowering<'a> {
     /// value of a top-level definition: one function for each, whoever
     /// mentions it.
     closed_lambdas: BTreeMap<TermId, Closed>,
-    /// The variant a count is compared with in a loop of stores, once it is
-    /// declared.
-    count_test: Option<VariantId>,
     /// The `dereferenceable` facts of every function, which wait for the
     /// target.
     sized: Vec<Sized>,
@@ -1195,7 +1184,7 @@ impl<'a> Lowering<'a> {
         );
         plan.whole = declared.whole.clone();
         plan.backs = backs_of(&declared, &[]);
-        self.param_slots(&mut plan, &declared, body, None, origin)?;
+        self.param_slots(&mut plan, &declared, None, origin)?;
         self.lower(&mut plan, body, Tail::To(0), 0)?;
         let tape = std::mem::take(&mut plan.tape);
         drop(plan);
@@ -1208,11 +1197,10 @@ impl<'a> Lowering<'a> {
             kinds: &declared.kinds,
         });
         self.sized
-            .extend(sized.into_iter().map(|(param, lay, owned)| Sized {
+            .extend(sized.into_iter().map(|(param, lay)| Sized {
                 func: declared.func,
                 param,
                 lay,
-                owned,
             }));
         let function = leaves
             .builder_mut()
@@ -1248,7 +1236,7 @@ impl<'a> Lowering<'a> {
             bound.push(leaves);
         }
         emit.backs = backs_of(&declared, &bound);
-        self.param_slots(&mut emit, &declared, body, Some(bound), origin)?;
+        self.param_slots(&mut emit, &declared, Some(&bound), origin)?;
         if let (Some(cycle), Out::Emit(function)) = (declared.cycle, &mut emit.out) {
             function.set_cycle(cycle);
         }
@@ -1377,9 +1365,7 @@ impl<'a> Lowering<'a> {
                 address,
             });
         }
-        let planned = self
-            .binder_slots(&mut plan, &at_levels(depth, &presences), body, None, origin)
-            .and_then(|()| self.lower(&mut plan, body, Tail::To(0), rec));
+        let planned = self.lower(&mut plan, body, Tail::To(0), rec);
         let tape = std::mem::take(&mut plan.tape);
         drop(plan);
         self.local_selves.truncate(selves);
@@ -1412,13 +1398,11 @@ impl<'a> Lowering<'a> {
         }
         let mut rest = values.as_slice();
         self.bind_binders(&binders, &names, origin);
-        let mut bound = Vec::with_capacity(binders.len());
         for (place, (_, _, presence)) in binders.iter().enumerate() {
             let level = Lvl(depth.0.saturating_add(count(place)));
             let size = own.get(place).map_or(0, Vec::len);
             let leaves = split(&mut rest, size, *presence, origin)?;
-            emit.bind(level, leaves.clone());
-            bound.push(leaves);
+            emit.bind(level, leaves);
         }
         if let Some((ty, _, call)) = &own_self {
             let level = self.bind_self(ty, origin);
@@ -1428,15 +1412,7 @@ impl<'a> Lowering<'a> {
                 address,
             });
         }
-        let emitted = self
-            .binder_slots(
-                &mut emit,
-                &at_levels(depth, &presences),
-                body,
-                Some(bound),
-                origin,
-            )
-            .and_then(|()| self.lower(&mut emit, body, Tail::To(0), rec));
+        let emitted = self.lower(&mut emit, body, Tail::To(0), rec);
         self.local_selves.truncate(selves);
         self.scope.truncate(len);
         self.cx.truncate_defs(defs);
@@ -1453,32 +1429,23 @@ impl<'a> Lowering<'a> {
         level
     }
 
-    /// Gives a slot to each binder of a function that needs one, in both
-    /// passes, the binders at the levels after `first`: the body is lowered
-    /// at the depth of the scope as it is now. `bound` holds the leaves of
-    /// each binder in the emission pass.
-    ///
-    /// A binder given back in place has its cell already, at the address
-    /// the function was handed: it lives there as a local lives in its
-    /// slot, and gets no slot of the frame (`lang.md` 5).
+    /// Puts each binder that is given back in place in its cell, in both
+    /// passes: the cell is at the address the function was handed, and the
+    /// binder lives there (`lang.md` 5). `bound` holds what each binder was
+    /// bound to in the emission pass.
     fn param_slots(
         &mut self,
         w: &mut Walk<'_>,
         declared: &Declared,
-        body: TermId,
-        bound: Option<Vec<Option<Vec<ValueId>>>>,
+        bound: Option<&[Option<Vec<ValueId>>]>,
         origin: Origin,
     ) -> Result<(), LowerError> {
-        let mut levels = Vec::with_capacity(declared.presences.len());
-        let mut kept = Vec::with_capacity(declared.presences.len());
-        for (place, presence) in declared.presences.iter().enumerate() {
-            let level = Lvl(count(place).saturating_add(1));
-            let Some(Some(given)) = declared.given.get(place) else {
-                levels.push((level, *presence));
-                kept.push(bound.as_ref().and_then(|bound| bound.get(place).cloned()));
+        for (place, given) in declared.given.iter().enumerate() {
+            let Some(given) = given else {
                 continue;
             };
-            let address = match &bound {
+            let level = Lvl(count(place).saturating_add(1));
+            let address = match bound {
                 None => None,
                 Some(bound) => match bound.get(place) {
                     Some(Some(values)) => match values.as_slice() {
@@ -1490,41 +1457,6 @@ impl<'a> Lowering<'a> {
             };
             w.bind(level, None);
             w.slots.insert(level.0, address);
-        }
-        let bound = bound.map(|_| kept.into_iter().flatten().collect());
-        self.binder_slots(w, &levels, body, bound, origin)
-    }
-
-    /// Gives a slot to each of these binders that needs one, in both passes.
-    /// The body is lowered at the depth of the scope as it is now.
-    fn binder_slots(
-        &mut self,
-        w: &mut Walk<'_>,
-        levels: &[(Lvl, Presence)],
-        body: TermId,
-        bound: Option<Vec<Option<Vec<ValueId>>>>,
-        origin: Origin,
-    ) -> Result<(), LowerError> {
-        let depth = self.scope.depth();
-        for (place, (level, presence)) in levels.iter().enumerate() {
-            let level = *level;
-            let ty = self
-                .scope
-                .locals()
-                .ty(level)
-                .cloned()
-                .ok_or_else(|| internal(origin, "a binder past its scope"))?;
-            let ix = depth
-                .0
-                .checked_sub(level.0)
-                .and_then(|above| above.checked_sub(1))
-                .ok_or_else(|| internal(origin, "a binder past its scope"))?;
-            let slot = self.plan_slot(w, &ty, *presence, body, ix, origin)?;
-            let leaves = bound
-                .as_ref()
-                .and_then(|bound| bound.get(place).cloned())
-                .flatten();
-            self.open_slot(w, level, slot, leaves, origin)?;
         }
         Ok(())
     }
@@ -1651,7 +1583,7 @@ impl<'a> Lowering<'a> {
                 *slot = vec![Ty::Ptr];
             }
             if let Some(slot) = kinds.get_mut(place) {
-                *slot = vec![LeafFact::Lent(Some(back.slot.lay.clone()))];
+                *slot = vec![LeafFact::Cell(back.slot.lay.clone())];
             }
         }
         let name = self.instances.name(self.global_name, instance);
@@ -2048,13 +1980,7 @@ impl<'a> Lowering<'a> {
             Term::Fix(id) => self.fix(w, term, id, None, tail, rec),
             // The checker computed the term: its value form is what runs
             // (`lang.md` 2.15).
-            Term::Const(_, value) => {
-                self.check_constant(w, term, value, origin)?;
-                self.lower(w, value, tail, rec)
-            }
-            Term::Read(place) => self.read(w, place, origin, tail, rec),
-            Term::Write(place, value) => self.write(w, place, value, origin, tail, rec),
-            Term::Lend(_, place) => self.lend(w, place, origin, tail, rec),
+            Term::Const(_, value) => self.lower(w, value, tail, rec),
             Term::List(..) | Term::Repeat(..) => self.array_value(w, term, origin, tail, rec),
             Term::Form(id) => self.form(w, id, origin, tail, rec),
             _ => Err(internal(
@@ -3338,8 +3264,7 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    /// A field: its leaves among the record's, or on a `Ptr` the address of
-    /// the field (`lang.md` 5 and 2.10).
+    /// A field: its leaves among the record's (`lang.md` 5).
     fn proj(
         &mut self,
         w: &mut Walk<'_>,
@@ -3390,22 +3315,6 @@ impl<'a> Lowering<'a> {
                 .get(start..start.saturating_add(len))
                 .map(<[ValueId]>::to_vec)
                 .ok_or_else(|| internal(origin, "a field past the leaves of its record"))?,
-            Fact::FieldAddr(at) => {
-                let [base] = lowered.as_slice() else {
-                    return Err(internal(origin, "an address that is not one leaf"));
-                };
-                match at {
-                    Some((of, field)) => w.one(
-                        Op::FieldAddr {
-                            base: *base,
-                            of,
-                            field,
-                        },
-                        origin,
-                    )?,
-                    None => vec![*base],
-                }
-            }
             _ => return Err(disagree(origin)),
         };
         self.finish_value(w, tail, leaves, origin)
@@ -3423,52 +3332,30 @@ impl<'a> Lowering<'a> {
         let Out::Plan(leaves) = &mut w.out else {
             return Err(disagree(origin));
         };
-        match pointee_of(self.cx, &ty) {
-            Some(record) => {
-                let record = self.close_erased(depth, &record, origin)?;
-                let lay = leaves
-                    .lay_of(self.cx, self.levels, self.names, depth, &record)
-                    .map_err(|error| self.leaf_error(error, origin, depth, &record))?;
-                match lay {
-                    Lay::Struct(of) => {
-                        let index = leaves
-                            .field_index(self.cx, self.levels, self.names, depth, &record, field)
-                            .map_err(|error| self.leaf_error(error, origin, depth, &record))?
-                            .ok_or_else(|| internal(origin, "a path to a field with no cell"))?;
-                        Ok(Fact::FieldAddr(Some((of, index))))
-                    }
-                    Lay::Leaf(_) | Lay::Array { .. } => Ok(Fact::FieldAddr(None)),
-                    Lay::Unaligned(_) => Err(memory::unaligned_record(origin)),
-                }
-            }
-            None => {
-                // A record that is not in the program has no leaf, so
-                // neither has a field of it, whatever its type (`lang.md`
-                // 2.4).
-                let holder = held(self.cx, self.levels, &mut self.scope, base)
-                    .map_err(|error| core_error(origin, error))?;
-                if holder != Held::Program {
-                    return Ok(Fact::Select { start: 0, len: 0 });
-                }
-                let fields = self.record_fields(&ty, origin)?;
-                let above = fields
-                    .last()
-                    .map_or(depth, |last| Lvl(last.level.0.saturating_add(1)));
-                let mut start = 0usize;
-                for (place, one) in fields.iter().enumerate() {
-                    let size = if one.presence == Presence::Leaves {
-                        self.leaves_of(leaves, above, &one.ty, origin)?.len()
-                    } else {
-                        0
-                    };
-                    if place == field as usize {
-                        return Ok(Fact::Select { start, len: size });
-                    }
-                    start = start.saturating_add(size);
-                }
-                Err(internal(origin, "a field past the end of its record"))
-            }
+        // A record that is not in the program has no leaf, so neither has a
+        // field of it, whatever its type (`lang.md` 2.4).
+        let holder = held(self.cx, self.levels, &mut self.scope, base)
+            .map_err(|error| core_error(origin, error))?;
+        if holder != Held::Program {
+            return Ok(Fact::Select { start: 0, len: 0 });
         }
+        let fields = self.record_fields(&ty, origin)?;
+        let above = fields
+            .last()
+            .map_or(depth, |last| Lvl(last.level.0.saturating_add(1)));
+        let mut start = 0usize;
+        for (place, one) in fields.iter().enumerate() {
+            let size = if one.presence == Presence::Leaves {
+                self.leaves_of(leaves, above, &one.ty, origin)?.len()
+            } else {
+                0
+            };
+            if place == field as usize {
+                return Ok(Fact::Select { start, len: size });
+            }
+            start = start.saturating_add(size);
+        }
+        Err(internal(origin, "a field past the end of its record"))
     }
 
     /// How many leaves each field of a constructor or a tuple has by its
@@ -3584,26 +3471,13 @@ impl<'a> Lowering<'a> {
                 _ => return Err(disagree(origin)),
             }
         };
-        // A local that is lent, written into or indexed at an index that runs
-        // lives in a slot from here (`lang.md` 5).
-        let slot = self.plan_slot(w, &ty, presence, data.body, 0, origin)?;
-        let literal = matches!(
-            self.cx.store().term(data.value),
-            Some(Term::List(..) | Term::Repeat(..))
-        );
-        let mut filled = None;
-        let leaves = match (presence, &slot) {
-            (Presence::Erased, _) => None,
-            (Presence::Empty, _) => {
+        let leaves = match presence {
+            Presence::Erased => None,
+            Presence::Empty => {
                 self.lower(w, data.value, Tail::No, rec)?;
                 Some(Vec::new())
             }
-            // An array literal is written into the slot where it lives.
-            (Presence::Leaves, Some(plan)) if literal => {
-                filled = self.fill_slot(w, plan, data.value, origin, rec)?;
-                Some(Vec::new())
-            }
-            (Presence::Leaves, _) => Some(self.lower(w, data.value, Tail::No, rec)?),
+            Presence::Leaves => Some(self.lower(w, data.value, Tail::No, rec)?),
         };
         if !w.live {
             return Ok(Vec::new());
@@ -3624,23 +3498,7 @@ impl<'a> Lowering<'a> {
         };
         self.origins.insert(level.0, origin);
         self.binder_names.insert(level.0, data.name);
-        match slot {
-            None => w.bind(level, leaves),
-            Some(plan) if literal => {
-                w.bind(level, None);
-                let address = if w.planning() {
-                    None
-                } else {
-                    Some(filled.ok_or_else(|| disagree(origin))?)
-                };
-                w.slots
-                    .insert(level.0, address.map(|address| (address, plan.paths)));
-            }
-            Some(plan) => {
-                w.bind(level, leaves.clone());
-                self.open_slot(w, level, Some(plan), leaves, origin)?;
-            }
-        }
+        w.bind(level, leaves);
         let body = self.lower(w, data.body, tail, rec);
         self.scope.truncate(len);
         body
@@ -3936,7 +3794,6 @@ impl<'a> Lowering<'a> {
         for (level, _) in fields {
             self.origins.insert(level.0, origin);
         }
-        let mut bound = None;
         if !w.planning() {
             let leaves = leaves.unwrap_or_default();
             let total: usize = sizes.iter().map(Vec::len).sum();
@@ -3947,25 +3804,12 @@ impl<'a> Lowering<'a> {
                 ));
             }
             let mut rest = leaves.as_slice();
-            let mut each = Vec::with_capacity(fields.len());
             for ((level, _), tys) in fields.iter().zip(sizes.iter()) {
                 let presence = self.scope.presence(*level).unwrap_or(Presence::Erased);
                 let leaves = split(&mut rest, tys.len(), presence, origin)?;
-                w.bind(*level, leaves.clone());
-                each.push(leaves);
+                w.bind(*level, leaves);
             }
-            bound = Some(each);
         }
-        let levels: Vec<(Lvl, Presence)> = fields
-            .iter()
-            .map(|(level, _)| {
-                (
-                    *level,
-                    self.scope.presence(*level).unwrap_or(Presence::Erased),
-                )
-            })
-            .collect();
-        self.binder_slots(w, &levels, body, bound, origin)?;
         self.lower(w, body, tail, rec)
     }
 
@@ -4360,22 +4204,17 @@ impl<'a> Lowering<'a> {
         let len = self.scope.len();
         let names = self.telescope_names(data.telescope, origin)?;
         let mut rest = values.as_slice();
-        let mut levels = Vec::with_capacity(binders.len());
-        let mut bound = Vec::with_capacity(binders.len());
         for (place, ((ty, mark, presence), tys)) in binders.iter().zip(states.iter()).enumerate() {
             let level = self.scope.bind(ty.clone(), *mark, *presence);
             self.origins.insert(level.0, origin);
             if let Some(name) = names.get(place) {
                 self.binder_names.insert(level.0, *name);
             }
-            levels.push((level, *presence));
             if !w.planning() {
                 let leaves = split(&mut rest, tys.len(), *presence, origin)?;
-                w.bind(level, leaves.clone());
-                bound.push(leaves);
+                w.bind(level, leaves);
             }
         }
-        let bound = (!w.planning()).then_some(bound);
         let self_ty = self.fix_type(id, origin)?;
         let level = self.scope.bind(self_ty, Mark::Many, Presence::Erased);
         self.binder_names.insert(level.0, data.name);
@@ -4387,11 +4226,7 @@ impl<'a> Lowering<'a> {
                 sizes,
             },
         ));
-        // A state that is lent, written into or indexed where the index runs
-        // is put in its slot at the head of each turn.
-        let body = self
-            .binder_slots(w, &levels, data.body, bound, origin)
-            .and_then(|()| self.lower(w, data.body, Tail::To(exit), rec));
+        let body = self.lower(w, data.body, Tail::To(exit), rec);
         w.selves.pop();
         self.scope.truncate(len);
         body?;
@@ -4721,21 +4556,6 @@ fn check_sizes(
 
 /// The error of the two passes over one function reading different things,
 /// which a defect of the lowering alone can give.
-/// The type a `Ptr` points to, when the forced type is one: its first
-/// argument, whatever else the pointer type is applied to.
-fn pointee_of(cx: &Cx, forced: &Value) -> Option<Value> {
-    let Value::Rigid(Head::Global(id), spine) = forced else {
-        return None;
-    };
-    let [Elim::App(args)] = spine.as_slice() else {
-        return None;
-    };
-    if cx.signature().builtins().ptr != Some(*id) {
-        return None;
-    }
-    args.first().cloned()
-}
-
 /// True for an instruction that writes no memory and calls nothing: one
 /// that leaves what a cell holds as it was. An instruction this does not
 /// know may write.
@@ -4749,13 +4569,6 @@ fn reads_only(op: &Op) -> bool {
             | Op::ConstData(_)
             | Op::ConstCode(_)
             | Op::SizeOf(_)
-            | Op::Add { .. }
-            | Op::Sub { .. }
-            | Op::Mul { .. }
-            | Op::ShiftRight { .. }
-            | Op::AddChecked { .. }
-            | Op::MulChecked { .. }
-            | Op::Less { .. }
             | Op::Equal { .. }
             | Op::Int { .. }
             | Op::IntChecked { .. }
@@ -4812,15 +4625,6 @@ fn backs_of(declared: &Declared, bound: &[Option<Vec<ValueId>>]) -> Vec<Back> {
         .collect();
     backs.sort_by_key(|back| back.given.start);
     backs
-}
-
-/// Binders of these presences at the levels from `first` on.
-fn at_levels(first: Lvl, presences: &[Presence]) -> Vec<(Lvl, Presence)> {
-    presences
-        .iter()
-        .enumerate()
-        .map(|(place, presence)| (Lvl(first.0.saturating_add(count(place))), *presence))
-        .collect()
 }
 
 /// A length as a `u32`. A term never has more of anything than that.

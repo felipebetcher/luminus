@@ -183,7 +183,7 @@ string s0 = \"ok\"
 function digit(v0: i64) -> () {
 b0(v0: i64):
     v1 = const 48
-    v2 = add v0, v1
+    v2 = int add i64 v0, v1
     v3 = callsymbol putchar(v2)
     return
 }
@@ -414,7 +414,7 @@ b0():
     v10 = load v7 : i64
     v11 = elemaddr v7, i64, v3
     v12 = load v11 : i64
-    v13 = add v10, v12
+    v13 = int add i64 v10, v12
     v14 = null
     v15 = callsymbol realloc(v14, v0)
     callsymbol free(v15)
@@ -846,13 +846,13 @@ symbol exit(int)
 function spin(v0: i64) -> () cycle 0 {{
 b0(v0: i64):
     v1 = const 0
-    v2 = equal v0, v1 : Dec
+    v2 = compare eq i64 v0, v1 : Dec
     switch v2 {{ yes => b1, no => b2 }}
 b1():
     return
 b2():
     v3 = const 1
-    v4 = sub v0, v3
+    v4 = int sub i64 v0, v3
     tailcall spin(v4)
 }}
 
@@ -878,7 +878,7 @@ fn a_program_the_verifier_refuses_is_invalid() {
 function start() -> () {
 b0():
     v0 = null
-    v1 = add v0, v0
+    v1 = int add i64 v0, v0
     return
 }
 
@@ -918,13 +918,13 @@ function start() -> () {
 b0():
     v0 = const 3
     v1 = const 2
-    v2 = mul checked v0, v1 : OptionI64
+    v2 = checked mul i64 v0, v1 : OptionI64
     call show(v2)
     v3 = const 4294967296
-    v4 = mul checked v3, v3 : OptionI64
+    v4 = checked mul i64 v3, v3 : OptionI64
     call show(v4)
     v5 = const 18446744073709551615
-    v6 = add checked v5, v1 : OptionI64
+    v6 = checked add i64 v5, v1 : OptionI64
     call show(v6)
     return
 }
@@ -1018,7 +1018,7 @@ fn every_program_runs_the_same_with_its_facts_checked() {
 }
 
 #[test]
-fn a_nowrap_add_that_wraps_is_a_wrong_fact_when_strict() {
+fn an_add_marked_nuw_that_wraps_is_a_wrong_fact_when_strict() {
     // The largest word plus one: a proof said it fits, and it does not.
     let text = with_digit(
         "
@@ -1028,7 +1028,7 @@ b0():
     v1 = const 1
     jump b1(v0, v1)
 b1(v2: i64, v3: i64):
-    v4 = add nowrap v2, v3
+    v4 = int addnuw i64 v2, v3
     call digit(v4)
     return
 }
@@ -1041,47 +1041,47 @@ b1(v2: i64, v3: i64):
         InterpError::FactWasWrong {
             function: "start".to_string(),
             block: 1,
-            fact: "`add nowrap` of 18446744073709551615 and 1 wraps".to_string(),
+            fact: "`int addnuw` of 18446744073709551615 and 1 wraps".to_string(),
         }
     );
 }
 
 #[test]
-fn a_nowrap_sub_or_mul_that_wraps_is_a_wrong_fact_when_strict() {
+fn a_sub_or_a_mul_marked_nuw_that_wraps_is_a_wrong_fact_when_strict() {
     let sub = with_digit(
         "
 function start() -> () {
 b0():
     v0 = const 2
     v1 = const 3
-    v2 = sub nowrap v0, v1
+    v2 = int subnuw i64 v0, v1
     return
 }
 ",
     );
     assert!(matches!(
         strict_failure(&sub),
-        InterpError::FactWasWrong { ref fact, block: 0, .. } if fact.starts_with("`sub nowrap`")
+        InterpError::FactWasWrong { ref fact, block: 0, .. } if fact.starts_with("`int subnuw`")
     ));
     let mul = with_digit(
         "
 function start() -> () {
 b0():
     v0 = const 4294967296
-    v1 = mul nowrap v0, v0
+    v1 = int mulnuw i64 v0, v0
     return
 }
 ",
     );
     assert!(matches!(
         strict_failure(&mul),
-        InterpError::FactWasWrong { ref fact, .. } if fact.starts_with("`mul nowrap`")
+        InterpError::FactWasWrong { ref fact, .. } if fact.starts_with("`int mulnuw`")
     ));
 }
 
 #[test]
 fn a_plain_add_may_wrap_when_strict() {
-    // Without `nowrap` there is no fact to be wrong: the add of a checked sum
+    // Without `nuw` there is no fact to be wrong: the add of a checked sum
     // and of a hash wraps on purpose.
     let text = with_digit(
         "
@@ -1089,7 +1089,7 @@ function start() -> () {
 b0():
     v0 = const 18446744073709551615
     v1 = const 2
-    v2 = add v0, v1
+    v2 = int add i64 v0, v1
     call digit(v2)
     return
 }
@@ -1230,7 +1230,7 @@ function pick(v0: i64) -> (OptionI64) {
 b0(v0: i64):
     call digit(v0)
     v1 = const 5
-    v2 = less v0, v1 : Dec
+    v2 = compare ult i64 v0, v1 : Dec
     switch v2 { yes => b1, no => b2 }
 b1():
     v3 = make OptionI64.some(v0)
@@ -1361,11 +1361,11 @@ b0():
 b1(v3: i64):
     v4 = const 1
     v5 = alloca i64, v4
-    v6 = equal v3, v2 : Dec
+    v6 = compare eq i64 v3, v2 : Dec
     switch v6 { yes => b2, no => b3 }
 b2():
     call keep(v1, v5)
-    v7 = add nowrap v3, v4
+    v7 = int addnuw i64 v3, v4
     jump b1(v7)
 b3():
     v8 = load v1 : ptr
@@ -1435,7 +1435,7 @@ fn a_cycle_of_tail_calls_that_makes_an_array_at_each_turn_fills_the_stack_of_the
 function f(v0: i64) -> (i64) cycle 0 {
 b0(v0: i64):
     v1 = const 0
-    v2 = equal v0, v1 : Dec
+    v2 = compare eq i64 v0, v1 : Dec
     switch v2 { yes => b1, no => b2 }
 b1():
     return v0
@@ -1445,7 +1445,7 @@ b2():
     store v4, v0
     v5 = load v4 : i64
     v6 = const 1
-    v7 = sub nowrap v5, v6
+    v7 = int subnuw i64 v5, v6
     tailcall f(v7)
 }
 

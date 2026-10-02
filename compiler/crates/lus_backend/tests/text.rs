@@ -11,7 +11,9 @@ use lus_backend::rir::build::Builder;
 use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::print::print_program;
 use lus_backend::rir::verify::verify;
-use lus_backend::rir::{CArg, CType, CtorDef, Datum, End, FunctionFacts, Lay, Op, ParamFacts, Ty};
+use lus_backend::rir::{
+    CArg, CType, Compare, CtorDef, Datum, End, FunctionFacts, IntOp, Lay, Op, ParamFacts, Ty, Wrap,
+};
 
 /// Every instruction and every end of a block, in one program.
 const EVERY_OP: &str = r#"variant Dec { yes; no; }
@@ -36,17 +38,17 @@ b0(v0: ptr, v1: i64):
     v4 = string s0
     v5 = code start
     v6 = sizeof Node
-    v7 = add v1, v2
-    v8 = add nowrap v1, v2
-    v9 = sub v1, v2
-    v10 = sub nowrap v1, v2
-    v11 = mul v1, v2
-    v12 = mul nowrap v1, v2
-    v13 = shr v1, 3
-    v14 = add checked v1, v2 : OptionI64
-    v15 = mul checked v1, v2 : OptionI64
-    v16 = less v1, v2 : Dec
-    v17 = equal v1, v2 : Dec
+    v7 = int add i64 v1, v2
+    v8 = int addnuw i64 v1, v2
+    v9 = int sub i64 v1, v2
+    v10 = int subnuw i64 v1, v2
+    v11 = int mul i64 v1, v2
+    v12 = int mulnuw i64 v1, v2
+    v13 = int lshr i64 v1, v2
+    v14 = checked add i64 v1, v2 : OptionI64
+    v15 = checked mul i64 v1, v2 : OptionI64
+    v16 = compare ult i64 v1, v2 : Dec
+    v17 = equal v0, v3 : Dec
     v18 = make OptionI64.some(v2)
     v19 = fieldaddr v0, Node, 1
     v20 = elemaddr v0, i64, v1
@@ -128,12 +130,12 @@ b0(v0: ptr, v1: i64, v2: i64):
     v3 = const 0
     jump b1(v3, v1)
 b1(v4: i64, v5: i64):
-    v6 = less v4, v5 : Dec
+    v6 = compare ult i64 v4, v5 : Dec
     switch v6 { yes => b2, no => b3 }
 b2():
     v7 = elemaddr inbounds v0, i64, v4
     v8 = load v7 : i64
-    v9 = equal v8, v2 : Dec
+    v9 = compare eq i64 v8, v2 : Dec
     switch v9 { yes => b4, no => b5 }
 b3():
     v10 = make OptionI64.none()
@@ -143,7 +145,7 @@ b4():
     return v11
 b5():
     v12 = const 1
-    v13 = add nowrap v4, v12
+    v13 = int addnuw i64 v4, v12
     jump b1(v13, v5)
 }
 
@@ -171,28 +173,28 @@ b0():
 function even(v0: i64) -> (i64) cycle 0 {
 b0(v0: i64):
     v1 = const 0
-    v2 = equal v0, v1 : Dec
+    v2 = compare eq i64 v0, v1 : Dec
     switch v2 { yes => b1, no => b2 }
 b1():
     v3 = const 1
     return v3
 b2():
     v4 = const 1
-    v5 = sub nowrap v0, v4
+    v5 = int subnuw i64 v0, v4
     tailcall odd(v5)
 }
 
 function odd(v0: i64) -> (i64) cycle 0 {
 b0(v0: i64):
     v1 = const 0
-    v2 = equal v0, v1 : Dec
+    v2 = compare eq i64 v0, v1 : Dec
     switch v2 { yes => b1, no => b2 }
 b1():
     v3 = const 0
     return v3
 b2():
     v4 = const 1
-    v5 = sub nowrap v0, v4
+    v5 = int subnuw i64 v0, v4
     tailcall even(v5)
 }
 
@@ -220,15 +222,15 @@ symbol memmove(ptr, ptr, i64) -> ptr
 
 function grow_push(v0: ptr, v1: i64, v2: i64, v3: i64) -> (Pushed) {
 b0(v0: ptr, v1: i64, v2: i64, v3: i64):
-    v4 = add checked v2, v2 : OptionU64
+    v4 = checked add i64 v2, v2 : OptionU64
     switch v4 { some => b1, none => b6 }
 b1(v5: i64):
     v6 = const 1
-    v7 = add checked v5, v6 : OptionU64
+    v7 = checked add i64 v5, v6 : OptionU64
     switch v7 { some => b2, none => b6 }
 b2(v8: i64):
     v9 = sizeof i64
-    v10 = mul checked v8, v9 : OptionU64
+    v10 = checked mul i64 v8, v9 : OptionU64
     switch v10 { some => b3, none => b6 }
 b3(v11: i64):
     v12 = callsymbol malloc(v11)
@@ -236,7 +238,7 @@ b3(v11: i64):
     v14 = equal v12, v13 : Dec
     switch v14 { yes => b6, no => b4 }
 b4():
-    v15 = mul nowrap v1, v9
+    v15 = int mulnuw i64 v1, v9
     v16 = callsymbol memmove(v12, v0, v15)
     callsymbol free(v0)
     jump b5(v12, v1, v8)
@@ -244,7 +246,7 @@ b5(v17: ptr, v18: i64, v19: i64):
     v20 = elemaddr inbounds v17, i64, v18
     store v20, v3
     v21 = const 1
-    v22 = add nowrap v18, v21
+    v22 = int addnuw i64 v18, v21
     v23 = make Pushed.ok(v17, v22, v19)
     return v23
 b6():
@@ -416,12 +418,14 @@ fn a_program_the_builder_makes_reads_back_as_itself() {
     .expect("the entry ends once");
     body.at(loop_head).expect("the block is there");
     let test = body
-        .op(Op::Less {
+        .op(Op::IntCompare {
+            op: Compare::LessUnsigned,
+            ty: Ty::I64,
             a: state[0],
             b: params[1],
             dec,
         })
-        .expect("less gives one value");
+        .expect("compare gives one value");
     body.end(End::Switch {
         on: test[0],
         arms: vec![(0, more), (1, done)],
@@ -446,17 +450,19 @@ fn a_program_the_builder_makes_reads_back_as_itself() {
         .expect("load gives one value");
     let one = body.op(Op::ConstI64(1)).expect("const gives one value");
     let next = body
-        .op(Op::Add {
+        .op(Op::Int {
+            op: IntOp::Add(Wrap::NotUnsigned),
+            ty: Ty::I64,
             a: state[0],
             b: one[0],
-            no_wrap: true,
         })
         .expect("add gives one value");
     let total = body
-        .op(Op::Add {
+        .op(Op::Int {
+            op: IntOp::Add(Wrap::NotUnsigned),
+            ty: Ty::I64,
             a: state[1],
             b: item[0],
-            no_wrap: true,
         })
         .expect("add gives one value");
     body.end(End::Jump {

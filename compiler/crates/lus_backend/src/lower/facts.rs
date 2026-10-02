@@ -13,17 +13,14 @@
 //! function or a symbol that returns, and it calls nothing through a code
 //! address.
 //!
-//! **An address** has what its own type says (`lang.md` 2.10 and 4.6). A
-//! `Ref`, a `Ptr`, a `ref` and a `mut` are never null, wherever they sit among
-//! the leaves of a parameter. Nothing else is written of a `Ref`: no
-//! signature says what may be done through it (`lang.md` 5). The cell of a `ref` or a `mut` is there for the
-//! whole call, so it is `dereferenceable` for the size of what it holds when
-//! that has a closed layout. The cell of an owned `Ptr` is there too, until
-//! something frees it: it is `dereferenceable` only in a function that may
-//! free nothing, which [`settle`] finds. The size is the target's, so it is
-//! settled with the layouts. `noalias` and `readonly` are never written: a
-//! `ref` may stand beside another `ref` of the same cell, and a reader may
-//! reach a cell another parameter writes through.
+//! **An address** has what its own type says (`lang.md` 2.10). A `Ref` is
+//! never null, wherever it sits among the leaves of a parameter. Nothing
+//! else is written of it: no signature says what may be done through it,
+//! since the right to use it is a token (`lang.md` 5). The cell of a binder
+//! given back in place is there for the whole call, so its address is
+//! `dereferenceable` for the size of what it holds. The size is the
+//! target's, so it is settled with the layouts. `noalias` and `readonly` are
+//! never written.
 
 use lus_core::check::CheckInfo;
 use lus_core::ids::GlobalId;
@@ -36,15 +33,12 @@ use crate::rir::{End, FuncId, Function, FunctionFacts, Lay, Op, ParamFacts, Prog
 pub enum LeafFact {
     /// No address, or one nothing is known of.
     None,
-    /// An owned `Ptr`: never null, and a cell of this layout behind it when
-    /// what it points to has a closed one.
-    Owned(Option<Lay>),
     /// A `Ref`: never null, and nothing is known of the cell behind it, since
     /// the right to use it is a token (`lang.md` 5).
     Address,
-    /// A `ref` or a `mut`: never null, and a cell of this layout behind it
-    /// for the whole call when what it lends has a closed one.
-    Lent(Option<Lay>),
+    /// The cell of a binder given back in place: never null, and a cell of
+    /// this layout behind it for the whole call.
+    Cell(Lay),
 }
 
 /// The instance whose facts are asked, as the lowering of its body has it.
@@ -62,8 +56,7 @@ pub struct FactsOf<'a> {
 }
 
 /// A `dereferenceable` fact that waits for the layouts of the target: the
-/// function, the parameter, what its cell holds, and whether the cell is
-/// owned, so that a function that may free loses it.
+/// function, the parameter, and what its cell holds.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Sized {
     /// The function.
@@ -72,8 +65,6 @@ pub struct Sized {
     pub param: usize,
     /// What the cell behind it holds.
     pub lay: Lay,
-    /// The address is an owned `Ptr`, not a lend.
-    pub owned: bool,
 }
 
 /// Whether the checker says a definition ends (`lang.md` 2.8), which is
@@ -86,7 +77,7 @@ pub fn total(info: &CheckInfo, global: GlobalId) -> bool {
 /// The facts of the function of one instance: where `total` starts, and
 /// `nonnull` on each address its types give; with the sizes of the cells
 /// behind them that wait for the target, by the number of the parameter.
-pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay, bool)>) {
+pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay)>) {
     let width: usize = of.params.iter().map(Vec::len).sum();
     let mut params = vec![ParamFacts::default(); width];
     let mut sized = Vec::new();
@@ -97,11 +88,10 @@ pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay, bool)>) {
         if tys.len() == kinds.len() {
             for (place, (ty, kind)) in tys.iter().zip(kinds.iter()).enumerate() {
                 let index = at.saturating_add(place);
-                let (lay, owned) = match kind {
+                let lay = match kind {
                     LeafFact::None => continue,
-                    LeafFact::Address => (&None, false),
-                    LeafFact::Owned(lay) => (lay, true),
-                    LeafFact::Lent(lay) => (lay, false),
+                    LeafFact::Address => None,
+                    LeafFact::Cell(lay) => Some(lay),
                 };
                 if *ty != Ty::Ptr {
                     continue;
@@ -110,7 +100,7 @@ pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay, bool)>) {
                     param.nonnull = true;
                 }
                 if let Some(lay) = lay {
-                    sized.push((index, lay.clone(), owned));
+                    sized.push((index, lay.clone()));
                 }
             }
         }
@@ -130,10 +120,6 @@ const RETURNS: [&str; 7] = [
     "puts", "putchar", "malloc", "realloc", "free", "memmove", "memcpy",
 ];
 
-/// The C symbols that free nothing. Any other may, since a symbol a program
-/// declares is C code the lowering cannot look into.
-const FREES_NOTHING: [&str; 6] = ["puts", "putchar", "malloc", "memmove", "memcpy", "exit"];
-
 /// What the blocks of one function call.
 struct Calls {
     /// The functions called by `call` or `tailcall`, by index.
@@ -150,11 +136,8 @@ struct Calls {
 /// `total` is kept only where it holds of every callee: the greatest set of
 /// functions that the checker says end, that call only functions of the set
 /// and symbols that return, and that call nothing through a code address.
-/// "May free" is the least set of functions that call `free` or `realloc`,
-/// call through a code address, or call a function of the set. Each of
-/// `sized` becomes `dereferenceable` for the size of its cell on `target`,
-/// except an owned `Ptr` of a function that may free: LLVM reads that fact
-/// for the whole call.
+/// Each of `sized` becomes `dereferenceable` for the size of its cell on
+/// `target`.
 pub fn settle(program: &mut Program, sized: &[Sized], target: Target) {
     let calls: Vec<Calls> = program
         .functions
@@ -191,40 +174,11 @@ pub fn settle(program: &mut Program, sized: &[Sized], target: Target) {
             break;
         }
     }
-    let mut frees = vec![false; calls.len()];
-    // Each turn adds at least one function or ends, so this ends.
-    loop {
-        let mut added = false;
-        for (index, called) in calls.iter().enumerate() {
-            if frees.get(index).copied().unwrap_or(true) {
-                continue;
-            }
-            let may = called.code
-                || called
-                    .symbols
-                    .iter()
-                    .any(|name| !FREES_NOTHING.contains(&name.as_str()))
-                || called
-                    .funcs
-                    .iter()
-                    .any(|callee| frees.get(*callee).copied().unwrap_or(true));
-            if may && let Some(slot) = frees.get_mut(index) {
-                *slot = true;
-                added = true;
-            }
-        }
-        if !added {
-            break;
-        }
-    }
     // A program with no layout on the target is refused after this, so it
     // needs no size.
     let layouts = Layouts::new(program, target).ok();
     for one in sized {
         let index = one.func.index() as usize;
-        if one.owned && frees.get(index).copied().unwrap_or(true) {
-            continue;
-        }
         let Some(size) = layouts
             .as_ref()
             .and_then(|layouts| layouts.of_lay(&one.lay))

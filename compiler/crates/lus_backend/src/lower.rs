@@ -26,9 +26,9 @@ pub mod types;
 
 /// Lowers the program that `main` stands at the root of, for `target`.
 ///
-/// It checks that `main` has the type the library in use gives it
-/// (`lang.md` 4.2), lowers every closed instance that a runtime position reaches from it once, and
-/// gives every error it finds rather than stop at the first: one for each
+/// It checks that `main` has its type (`lang.md` 4.2), lowers every closed
+/// instance that a runtime position reaches from it once, and gives every
+/// error it finds rather than stop at the first: one for each
 /// instance that cannot be lowered. `names` gives the text of a name and
 /// `global_name` the qualified name of a global, `module.name`; conversion
 /// writes level equalities into `levels`. The program it gives passes the
@@ -212,8 +212,7 @@ pub enum LowerError {
         /// The C types the call gives it.
         second: (Vec<CType>, Option<CType>),
     },
-    /// LUS6005: `main` has another type than the library in use gives it
-    /// (`lang.md` 4.2).
+    /// LUS6005: `main` has another type than its own (`lang.md` 4.2).
     WrongMain {
         /// Where `main` is defined.
         origin: Origin,
@@ -237,13 +236,6 @@ pub enum LowerError {
         argument: String,
         /// The type parameter that argument is given to.
         binder: String,
-    },
-    /// LUS9004: a reader of static data, `ref const e`, of content that is
-    /// not a string literal. Where the library lends, a string literal is
-    /// the one address of static data the core gives.
-    NoConstantData {
-        /// The `ref const e`.
-        origin: Origin,
     },
     /// LUS9001: the program needs something this compiler does not build
     /// yet.
@@ -281,7 +273,6 @@ impl LowerError {
             LowerError::NotBuilt { .. } => 9001,
             LowerError::TooDeep { .. } => 9002,
             LowerError::Internal { .. } => 9003,
-            LowerError::NoConstantData { .. } => 9004,
         }
     }
 }
@@ -295,11 +286,11 @@ pub enum NoLayout {
     /// constructor or tuple binds.
     TypeInAField,
     /// The type holds a value of this type by value, in a runtime field not
-    /// behind a `Ptr`, or holds this former again at a larger type: a value
+    /// behind a `Ref`, or holds this former again at a larger type: a value
     /// of it would hold itself, or its layout would never end.
     HoldsItself(TypeConId),
-    /// An `extern` type the backend has no layout for: it knows `u64`, `Ptr`
-    /// and `Str`.
+    /// An `extern` type the backend has no layout for: one that its table
+    /// does not have.
     UnknownExtern(GlobalId),
     /// The type has no size (`lang.md` 3.3), so a value of it occupies no
     /// place in memory and there is nothing to lay out.
@@ -308,8 +299,8 @@ pub enum NoLayout {
     /// here: at a local, a field or a tuple entry its bytes would be known
     /// only at runtime (`lang.md` 2.10).
     LengthRuns(TermId),
-    /// `Str` bare: it has no size of its own and is held behind a lend or a
-    /// `Ptr` (`lang.md` 5).
+    /// `Str` bare: it has no size of its own and is held behind a `Ref`
+    /// (`lang.md` 5).
     BareStr,
 }
 
@@ -443,8 +434,6 @@ mod tests {
         };
         assert_eq!(not_built.code(), 9001);
         assert_eq!(internal.code(), 9003);
-        let constant = LowerError::NoConstantData { origin: Origin(1) };
-        assert_eq!(constant.code(), 9004);
     }
 
     #[test]

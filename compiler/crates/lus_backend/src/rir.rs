@@ -694,69 +694,7 @@ pub enum Op {
     ConstData(DataId),
     /// The size in bytes of what a place in memory holds, on the target.
     SizeOf(Lay),
-    /// `a + b`, with `no_wrap` when a proof says it does not wrap.
-    Add {
-        /// The left operand.
-        a: ValueId,
-        /// The right operand.
-        b: ValueId,
-        /// A proof says the sum fits.
-        no_wrap: bool,
-    },
-    /// `a - b`, with `no_wrap` when a proof says it does not wrap.
-    Sub {
-        /// The left operand.
-        a: ValueId,
-        /// The right operand.
-        b: ValueId,
-        /// A proof says the difference fits.
-        no_wrap: bool,
-    },
-    /// `a * b`, with `no_wrap` when a proof says it does not wrap.
-    Mul {
-        /// The left operand.
-        a: ValueId,
-        /// The right operand.
-        b: ValueId,
-        /// A proof says the product fits.
-        no_wrap: bool,
-    },
-    /// `a >> by`, unsigned, by a constant.
-    ShiftRight {
-        /// What is shifted.
-        a: ValueId,
-        /// How far.
-        by: u8,
-    },
-    /// `a + b` with the overflow: constructor 0 holds the sum, constructor 1
-    /// holds nothing.
-    AddChecked {
-        /// The left operand.
-        a: ValueId,
-        /// The right operand.
-        b: ValueId,
-        /// The variant it gives back.
-        option: VariantId,
-    },
-    /// `a * b` with the overflow, like `AddChecked`.
-    MulChecked {
-        /// The left operand.
-        a: ValueId,
-        /// The right operand.
-        b: ValueId,
-        /// The variant it gives back.
-        option: VariantId,
-    },
-    /// `a < b`, unsigned: constructor 0 when it holds.
-    Less {
-        /// The left operand.
-        a: ValueId,
-        /// The right operand.
-        b: ValueId,
-        /// The variant it gives back.
-        dec: VariantId,
-    },
-    /// `a == b`, on two `I64` or two `Ptr`: constructor 0 when it holds.
+    /// Whether two addresses are one: constructor 0 when they are.
     Equal {
         /// The left operand.
         a: ValueId,
@@ -1488,13 +1426,7 @@ impl Program {
             Op::IntCompare { dec, .. } => one(Ty::Variant(*dec)),
             Op::ConstNull | Op::ConstString(_) | Op::ConstData(_) => one(Ty::Ptr),
             Op::ConstCode(_) => one(Ty::Code),
-            Op::Add { .. } | Op::Sub { .. } | Op::Mul { .. } | Op::ShiftRight { .. } => {
-                one(Ty::I64)
-            }
-            Op::AddChecked { option, .. } | Op::MulChecked { option, .. } => {
-                one(Ty::Variant(*option))
-            }
-            Op::Less { dec, .. } | Op::Equal { dec, .. } => one(Ty::Variant(*dec)),
+            Op::Equal { dec, .. } => one(Ty::Variant(*dec)),
             Op::Make { variant, .. } => one(Ty::Variant(*variant)),
             Op::FieldAddr { .. } | Op::ElemAddr { .. } | Op::Slot(_) | Op::Alloca { .. } => {
                 one(Ty::Ptr)

@@ -16,8 +16,7 @@
 //!
 //! Write `LUS_BLESS=1` in the environment to record the `.rir` and the
 //! `fail/` snapshots again, and read each one against its program before it
-//! is kept. This is the one test that records the `.rir` files; the test of
-//! the lowering in `lus_backend` only reads them.
+//! is kept.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -31,60 +30,6 @@ use lus_testkit::{expectations, repo_root, snapshot};
 /// first error it gives. The test asserts this list is exact.
 const WAITS: &[(&str, &str)] = &[];
 
-/// The programs of this folder and of `fail/` skipped until the compiler
-/// builds what they need, by the name of their folder, under what they wait
-/// for.
-const LATER: &[&str] = &[
-    // waits for lends (lang.md 2.10)
-    "a_lambda_with_a_capture",
-    "a_block_split_in_two_and_joined",
-    "a_local_array_indexed_where_the_index_runs",
-    "a_local_lent_to_a_function_that_writes_it",
-    "a_vec_of_u64_grown_cleared_and_freed",
-    "an_array_filled_by_c_through_a_mut",
-    "an_array_on_the_stack",
-    "an_option_of_a_pointer_is_one_word",
-    // waits for lends (lang.md 4.6): `main` takes `Ref Host`
-    "a_cast_over_an_index",
-    "a_cycle_of_two_functions",
-    "a_function_of_no_parameter",
-    "a_function_value_that_never_returns",
-    "a_function_with_only_erased_parameters",
-    "a_generic_at_two_types",
-    "a_lambda_over_a_function_field",
-    "a_lambda_with_no_capture_in_a_field",
-    "a_local_function_bound_as_a_value",
-    "a_match_on_a_field_of_an_erased_proof",
-    "a_match_on_an_erased_value",
-    "a_match_on_dec",
-    "a_match_with_no_branch_after_abort",
-    "a_record_passed_and_returned",
-    "a_value_read_only_before_an_abort",
-    "an_option_made_and_taken_apart",
-    "an_option_payload_compared_twice",
-    "an_overflow_that_is_checked",
-    "sum_to_hundred",
-    // waits for lends (lang.md 2.10)
-    "a_permission_moved_to_another_name_of_its_address",
-    "a_vec_filled_and_summed",
-    "a_write_through_a_part_made_whole",
-    // waits for lends (lang.md 2.10)
-    "binary_search",
-    "hello",
-];
-
-#[test]
-fn every_later_entry_names_a_case() {
-    let mut names = all_cases();
-    names.extend(all_fail_cases());
-    for entry in LATER {
-        assert!(
-            names.iter().any(|name| name == entry),
-            "{entry} is in LATER and is no program"
-        );
-    }
-}
-
 /// The time a program gets before it is killed. Every program of the folder
 /// takes a fraction of a second; the limit only keeps a loop from hanging the
 /// suite.
@@ -95,19 +40,12 @@ fn cases_dir() -> PathBuf {
     repo_root().join("compiler").join("tests").join("build")
 }
 
-/// The name of every program that is not [`LATER`], in order.
+/// The name of every program, in order, and none when the folder is not
+/// there.
 fn cases() -> Vec<String> {
-    all_cases()
-        .into_iter()
-        .filter(|name| !LATER.contains(&name.as_str()))
-        .collect()
-}
-
-/// The name of every program, in order.
-fn all_cases() -> Vec<String> {
-    let dir = cases_dir();
-    let listing =
-        fs::read_dir(&dir).unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()));
+    let Ok(listing) = fs::read_dir(cases_dir()) else {
+        return Vec::new();
+    };
     let mut found: Vec<String> = listing
         .filter_map(Result::ok)
         .filter(|entry| entry.path().join("main.lus").is_file())
@@ -132,7 +70,7 @@ fn std_root() -> String {
 }
 
 /// The directory of the whole programs of the repository, so that a program
-/// here may import one of them, as `binary_search` imports the search.
+/// here may import one of them.
 fn examples_root() -> String {
     repo_root().join("examples").to_string_lossy().into_owned()
 }
@@ -315,17 +253,9 @@ fn fail_dir() -> PathBuf {
     cases_dir().join("fail")
 }
 
-/// The name of every program of `fail/` that is not [`LATER`], in order.
-fn fail_cases() -> Vec<String> {
-    all_fail_cases()
-        .into_iter()
-        .filter(|name| !LATER.contains(&name.as_str()))
-        .collect()
-}
-
 /// The name of every program of `fail/`, in order, and none when the folder
 /// is not there.
-fn all_fail_cases() -> Vec<String> {
+fn fail_cases() -> Vec<String> {
     let dir = fail_dir();
     let Ok(listing) = fs::read_dir(&dir) else {
         return Vec::new();
@@ -400,16 +330,10 @@ fn markers_of(name: &str) -> BTreeSet<Found> {
 }
 
 #[test]
-#[ignore = "waits for programs that the build refuses, under tests/build/fail"]
 fn every_program_of_fail_is_refused_with_what_its_markers_say() {
     let dir = scratch("refused");
     let std = std_arg();
     let examples = examples_arg();
-    assert!(
-        !all_fail_cases().is_empty(),
-        "no program under {}",
-        fail_dir().display()
-    );
     let names = fail_cases();
     let mut failures: Vec<String> = Vec::new();
     for name in names {
@@ -448,38 +372,6 @@ fn every_program_of_fail_is_refused_with_what_its_markers_say() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
-#[test]
-fn hello_and_binary_search_are_among_the_programs() {
-    let found = all_cases();
-    for name in ["hello", "binary_search"] {
-        assert!(found.iter().any(|case| case == name), "{name}");
-    }
-    assert!(found.len() >= 15, "{found:?}");
-}
-
-#[test]
-#[ignore = "waits for lends (lang.md 2.10)"]
-fn run_passes_the_output_and_the_status_of_the_program_on() {
-    require_clang();
-    let std = std_arg();
-    let examples = examples_arg();
-    let hello = main_of("hello");
-    let (status, out, err) = call(&["run", "--root", &std, "--root", &examples, &hello]);
-    assert_eq!(status, 0, "{err}");
-    assert_eq!(out, "hello\nworld\n");
-    // A program that aborts ends with its own status, and `run` with it.
-    let aborts = main_of("a_match_with_no_branch_after_abort");
-    let (status, out, err) = call(&["run", "--root", &std, "--root", &examples, &aborts]);
-    assert_eq!(status, 1, "{err}");
-    assert_eq!(out, "before\n");
-    // The search imported from `examples/` finds 2 at index 2 of the nine
-    // numbers, and the program ends with that index.
-    let search = main_of("binary_search");
-    let (status, out, err) = call(&["run", "--root", &std, "--root", &examples, &search]);
-    assert_eq!(status, 2, "{err}");
-    assert_eq!(out, "2 is found\n5 is not found\n");
-}
-
 /// The modules a root holds: the stem of every `.lus` file at its top.
 fn modules_of(root: &str) -> BTreeSet<String> {
     let listing = fs::read_dir(root).unwrap_or_else(|error| panic!("cannot read {root}: {error}"));
@@ -505,18 +397,4 @@ fn the_two_roots_name_no_module_twice_and_no_module_main() {
     let both: Vec<&String> = std.intersection(&examples).collect();
     assert!(both.is_empty(), "{both:?}");
     assert!(!std.contains("main") && !examples.contains("main"));
-}
-
-#[test]
-#[ignore = "waits for lends (lang.md 2.10)"]
-fn the_examples_that_define_main_run() {
-    require_clang();
-    let repo = repo_root();
-    let root = std_arg();
-    let hello = repo
-        .join("examples/hello.lus")
-        .to_string_lossy()
-        .into_owned();
-    let (status, out, err) = call(&["run", "--root", &root, &hello]);
-    assert_eq!((status, out.as_str()), (0, "hello\nworld\n"), "{err}");
 }

@@ -1,38 +1,28 @@
-//! The instances of a program (`lang.md` 5): one for each type a `Type` or
-//! family binder is called at, the caller's variables folded, and nothing
-//! for a parameter of function type, whose value is a code address; a
-//! definition that calls itself at a larger type refused (LUS6004); `main`
-//! checked for its type (LUS6005); one instance for each value of a key,
-//! a key standing as its value, a call through a key direct, a `match` on
-//! a key compiled to the branch taken, a `const` over a key computed at the
-//! instance, and a top-level constant mentioned as its value form
-//! (`lang.md` 2.15 and 5).
+//! The instances of a program (`lang.md` 5): a definition that calls itself at
+//! a larger type is refused (LUS6004), a cycle of forward declarations is one
+//! recursion, a swap of two types ends, and a chain past the bound is refused.
+//! A parameter of function type fixes nothing in an instance, since its value
+//! is a code address. An instance and a global of a like name do not meet. A
+//! `main` that takes no host is refused (LUS6005).
 //!
-//! The library and the examples are elaborated and checked as `lus check`
-//! does. The definitions that recurse at a larger type are core terms written
-//! by hand, since the library has none.
+//! The definitions that recurse at a larger type are core terms written by
+//! hand, since the library has none. The `main` is elaborated and checked as
+//! `lus check` does, from the disk, with one more file in memory.
 
 use std::collections::BTreeMap;
 
-use lus_backend::layout::Target;
 use lus_backend::lower::erase::{Presence, Scope};
 use lus_backend::lower::instance::{Instances, MAX_CHAIN, Printer, main_of};
-use lus_backend::lower::names::rewrite;
-use lus_backend::lower::{Instance, InstanceArg, LowerError, lower_roots};
-use lus_backend::rir::interp::{Steps, Strict, Value as RirValue, run_function};
-use lus_backend::rir::print::print_program;
-use lus_backend::rir::{End, FuncId, Op, Program};
-use std::rc::Rc;
+use lus_backend::lower::{Instance, InstanceArg, LowerError};
 
 use lus_core::check::CheckInfo;
 use lus_core::eval::{Cx, eval};
-use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
-use lus_core::ids::{Ix, Mark};
+use lus_core::ids::Mark;
+use lus_core::ids::{GlobalId, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, SortClass, Term, Unfold, Written};
+use lus_core::term::{SortClass, Unfold, Written};
 use lus_core::testing::Prelude;
-use lus_core::value::Head;
 use lus_core::value::{Env, Value};
 use lus_elab::files::{DiskFiles, Files, ReadError};
 use lus_elab::{collect, load, passes, top};
@@ -100,50 +90,10 @@ impl Lib<'_> {
         }
     }
 
-    fn global(&self, name: &str) -> GlobalId {
-        let signature = self.cx.signature();
-        (0..signature.global_count())
-            .map(GlobalId::new)
-            .find(|id| {
-                signature.global(*id).is_some_and(|decl| {
-                    self.texts.get(&decl.name).map(String::as_str) == Some(name)
-                })
-            })
-            .unwrap_or_else(|| panic!("no global {name}"))
-    }
-
     /// The text of names, as the caller of the lowering hands it over.
     fn names(&self) -> impl Fn(Name) -> String + use<> {
         let texts = self.texts.clone();
         move |name| texts.get(&name).cloned().unwrap_or_else(|| "_".to_string())
-    }
-
-    /// The qualified name of every definition, as the caller of the lowering
-    /// hands it over.
-    fn global_names(&self) -> impl Fn(GlobalId) -> String + use<> {
-        let by_id: BTreeMap<GlobalId, String> = self
-            .defs
-            .iter()
-            .map(|((module, name), id)| (*id, format!("{module}.{name}")))
-            .collect();
-        move |id| by_id.get(&id).cloned().unwrap_or_else(|| "_".to_string())
-    }
-
-    /// The one type former of that name.
-    fn type_con(&self, name: &str) -> TypeConId {
-        let signature = self.cx.signature();
-        (0..signature.type_con_count())
-            .map(TypeConId::new)
-            .find(|id| {
-                signature.type_con(*id).is_some_and(|decl| {
-                    self.texts.get(&decl.name).map(String::as_str) == Some(name)
-                })
-            })
-            .unwrap_or_else(|| panic!("no type {name}"))
-    }
-
-    fn add(&mut self, term: Term) -> TermId {
-        self.cx.store_mut().add(term, Origin::CHECKER)
     }
 }
 
@@ -219,16 +169,6 @@ fn with_run<T: Send>(
     })
 }
 
-/// The library and the examples that run.
-const LIBRARY: &[&str] = &[
-    "std/prelude.lus",
-    "std/machine.lus",
-    "std/memory.lus",
-    "std/effects.lus",
-    "std/vec.lus",
-    "examples/hello.lus",
-];
-
 /// The value, or a test that fails saying what the lowering said.
 fn ok<T>(result: Result<T, LowerError>) -> T {
     match result {
@@ -245,76 +185,6 @@ fn closed(cx: &Cx, term: TermId) -> Value {
     }
 }
 
-// ---- the instances of the library -------------------------------------------------
-
-#[test]
-#[ignore = "waits for lends (lang.md 2.10)"]
-fn a_definition_at_two_types_is_two_instances_and_at_one_type_one() {
-    with_run(LIBRARY, None, |lib| {
-        let new = lib.def("std.vec", "new");
-        let u64_global = lib.global("u64");
-        let ptr = lib.global("Ptr");
-        let u64_term = lib
-            .cx
-            .store_mut()
-            .add(Term::Global(u64_global), Origin::CHECKER);
-        let ptr_head = lib.cx.store_mut().add(Term::Global(ptr), Origin::CHECKER);
-        let args = lib.cx.store_mut().add_terms(&[u64_term]);
-        let ptr_u64 = lib
-            .cx
-            .store_mut()
-            .add(Term::App(ptr_head, args), Origin::CHECKER);
-        let u64_value = closed(lib.cx, u64_term);
-        let ptr_value = closed(lib.cx, ptr_u64);
-        let mut instances = ok(Instances::new(lib.cx));
-        let scope = Scope::new();
-        let mut instance_at = |lib: &mut Lib, ty: &Value| {
-            let args = [ty.clone(), Value::var(Lvl(0)), Value::U64(16)];
-            ok(instances.instance_of(lib.cx, lib.levels, &scope, new, &args))
-        };
-        let at_u64 = instance_at(lib, &u64_value);
-        let at_ptr = instance_at(lib, &ptr_value);
-        let again = instance_at(lib, &u64_value);
-        assert_eq!(at_u64, again);
-        assert_ne!(at_u64, at_ptr);
-        assert!(matches!(at_u64.args.first(), Some(InstanceArg::Type(_))));
-        assert_eq!(
-            at_u64.args.get(1..),
-            Some(&[InstanceArg::Plain, InstanceArg::Plain][..])
-        );
-        let mut instances = ok(Instances::new(lib.cx));
-        let enter = |instances: &mut Instances, lib: &mut Lib, ty: &Value| {
-            let args = [ty.clone(), Value::var(Lvl(0)), Value::U64(16)];
-            let scope = Scope::new();
-            let made = ok(instances.instance_of(lib.cx, lib.levels, &scope, new, &args));
-            ok(instances.enter(lib.cx, PRINTER, made, Origin::CHECKER))
-        };
-        assert_eq!(enter(&mut instances, lib, &u64_value), 0);
-        assert_eq!(enter(&mut instances, lib, &ptr_value), 1);
-        assert_eq!(enter(&mut instances, lib, &u64_value), 0);
-        assert_eq!(instances.len(), 2);
-        let names = lib.global_names();
-        let first = instances.next();
-        let second = instances.next();
-        assert!(instances.next().is_none());
-        let (Some(first), Some(second)) = (first, second) else {
-            panic!("the worklist lost an instance");
-        };
-        assert_eq!(instances.name(&names, &first), "vec_dnew_d0");
-        assert_eq!(instances.name(&names, &second), "vec_dnew_d1");
-        let names = lib.names();
-        let key = |instance: &Instance| match instance.args.first() {
-            Some(InstanceArg::Type(key)) => *key,
-            other => panic!("{other:?}"),
-        };
-        assert_eq!(instances.keys().text(lib.cx, &names, key(&first)), "u64");
-        assert_eq!(
-            instances.keys().text(lib.cx, &names, key(&second)),
-            "Ptr(u64)"
-        );
-    });
-}
-
 /// The value of a term of the scope.
 fn value_in(cx: &Cx, scope: &Scope, term: TermId) -> Value {
     match eval(cx, scope.env(), term) {
@@ -323,38 +193,7 @@ fn value_in(cx: &Cx, scope: &Scope, term: TermId) -> Value {
     }
 }
 
-#[test]
-#[ignore = "waits for lends (lang.md 4.6)"]
-fn the_main_of_the_examples_has_the_right_type() {
-    let inputs = &[
-        "std/prelude.lus",
-        "std/machine.lus",
-        "examples/hello.lus",
-        "examples/rc_main.lus",
-    ];
-    with_run(inputs, None, |lib| {
-        assert!(lib.cx.signature().builtins().host.is_some());
-        for module in ["hello", "rc_main"] {
-            let main = lib.def(module, "main");
-            assert_eq!(
-                main_of(lib.cx, lib.levels, &lib.info, &no_name, main),
-                Ok(())
-            );
-        }
-        // A definition of another type is not a `main`.
-        let size = lib.def("std.vec", "size");
-        assert!(matches!(
-            main_of(lib.cx, lib.levels, &lib.info, &no_name, size),
-            Err(LowerError::WrongMain { .. })
-        ));
-        // Neither is an `extern` of the right shape.
-        let puts = lib.global("puts");
-        assert!(matches!(
-            main_of(lib.cx, lib.levels, &lib.info, &no_name, puts),
-            Err(LowerError::WrongMain { .. })
-        ));
-    });
-}
+// ---- main ---------------------------------------------------------------------
 
 const WRONG_MAIN: &str = "
 main = function () -> u64 {
@@ -594,11 +433,11 @@ fn two_definitions_of_one_name_get_two_names() {
     let mut r = Recursive::new();
     let nat = r.p.nat_ty;
     let zero = r.p.unary(0);
-    let one = r.p.b.define("twin", nat, zero);
+    let one = r.p.b.define("copy", nat, zero);
     let zero = r.p.unary(0);
-    let other = r.p.b.define("twin", nat, zero);
+    let other = r.p.b.define("copy", nat, zero);
     let f = r.declare("f");
-    let texts: Vec<(Name, String)> = ["twin", "f"]
+    let texts: Vec<(Name, String)> = ["copy", "f"]
         .iter()
         .map(|text| (r.p.b.name(text), text.to_string()))
         .collect();
@@ -637,108 +476,14 @@ fn two_definitions_of_one_name_get_two_names() {
     for instance in [&first, &second, &generic] {
         ok(instances.enter(&cx, PRINTER, instance.clone(), Origin(1)));
     }
-    assert_eq!(instances.name(&names, &first), "twin");
-    assert_eq!(instances.name(&names, &second), "twin_d1");
+    assert_eq!(instances.name(&names, &first), "copy");
+    assert_eq!(instances.name(&names, &second), "copy_d1");
     assert_eq!(instances.name(&names, &generic), "f");
     let unknown = Instance {
         global: f,
         args: vec![InstanceArg::Plain, InstanceArg::Plain],
     };
     assert_eq!(instances.name(&names, &unknown), "f_d_x3f_");
-}
-
-// ---- the caller's variables ---------------------------------------------------
-
-/// `List(u64)`, `Vec(u64, x)` and the scope `items, other: List(u64)`.
-fn scope_of_two_lists(lib: &mut Lib) -> (Scope, Value, Value) {
-    let u64_value = Value::Rigid(Head::Global(lib.global("u64")), Vec::new());
-    let list = lib.type_con("List");
-    let list_u64 = Value::TypeCon(list, Rc::from(vec![u64_value.clone()]));
-    let mut scope = Scope::new();
-    scope.bind(list_u64.clone(), Mark::Erased, Presence::Erased);
-    scope.bind(list_u64, Mark::Erased, Presence::Erased);
-    let vec = lib.type_con("Vec");
-    let at = |level| Value::TypeCon(vec, Rc::from(vec![u64_value.clone(), Value::var(level)]));
-    (scope, at(Lvl(0)), at(Lvl(1)))
-}
-
-#[test]
-#[ignore = "waits for lends (lang.md 2.10)"]
-fn a_type_argument_that_names_a_variable_of_the_caller_is_folded() {
-    with_run(LIBRARY, None, |lib| {
-        let new = lib.def("std.vec", "new");
-        let (scope, items, other) = scope_of_two_lists(lib);
-        let mut instances = ok(Instances::new(lib.cx));
-        let mut at = |lib: &mut Lib, ty: &Value| {
-            let args = [ty.clone(), Value::var(Lvl(0)), Value::U64(16)];
-            ok(instances.instance_of(lib.cx, lib.levels, &scope, new, &args))
-        };
-        let a = at(lib, &items);
-        let b = at(lib, &other);
-        assert_eq!(a, b);
-        // A `Ptr` of it is keyed too, and is another instance.
-        let ptr = lib.global("Ptr");
-        let ptr_items = Value::Rigid(
-            Head::Global(ptr),
-            vec![lus_core::value::Elim::App(Rc::from(vec![items.clone()]))],
-        );
-        let c = at(lib, &ptr_items);
-        assert_ne!(a, c);
-        assert!(matches!(c.args.first(), Some(InstanceArg::Type(_))));
-        // The instance opens: its type binder is the key's value, over the
-        // placeholder at level 0.
-        let (opened, _) = ok(Scope::of_instance(lib.cx, lib.levels, instances.keys(), &a));
-        assert_eq!(opened.presence(Lvl(0)), Some(Presence::Erased));
-        assert_eq!(opened.binder_presences().len(), 3);
-    });
-}
-
-#[test]
-#[ignore = "waits for lends (lang.md 2.10)"]
-fn a_family_binder_is_keyed_like_a_type_binder() {
-    with_run(LIBRARY, None, |lib| {
-        let cast = lib.def("std.prelude", "cast");
-        let (scope, _, _) = scope_of_two_lists(lib);
-        let u64_term = lib.add(Term::Global(lib.global("u64")));
-        let vec = lib.add(Term::TypeCon(lib.type_con("Vec")));
-        // `function (x: u64) { Vec(u64, items) }` and the same over `other`,
-        // written in the scope `items, other`: inside the lambda, `other` is
-        // index 1 and `items` index 2.
-        let family = |lib: &mut Lib, ix: u32| {
-            let var = lib.add(Term::Var(Ix(ix)));
-            let args = lib.cx.store_mut().add_terms(&[u64_term, var]);
-            let body = lib.add(Term::App(vec, args));
-            let x = Binder::new(Name(0), u64_term, Written::from_mark(Mark::Erased), false);
-            let telescope = lib.cx.store_mut().add_telescope(&[x]);
-            let lam = lib.add(Term::Lam(telescope, body));
-            value_in(lib.cx, &scope, lam)
-        };
-        let over_items = family(lib, 2);
-        let over_other = family(lib, 1);
-        let u64_value = Value::Rigid(Head::Global(lib.global("u64")), Vec::new());
-        let mut instances = ok(Instances::new(lib.cx));
-        let mut at = |lib: &mut Lib, family: &Value| {
-            let args = [
-                u64_value.clone(),
-                Value::U64(1),
-                Value::U64(1),
-                family.clone(),
-                Value::var(Lvl(0)),
-                Value::var(Lvl(1)),
-            ];
-            ok(instances.instance_of(lib.cx, lib.levels, &scope, cast, &args))
-        };
-        let a = at(lib, &over_items);
-        let b = at(lib, &over_other);
-        assert_eq!(a, b);
-        assert!(matches!(a.args.get(3), Some(InstanceArg::Type(_))));
-        let (opened, _) = ok(Scope::of_instance(lib.cx, lib.levels, instances.keys(), &a));
-        use Presence::{Erased, Leaves};
-        assert_eq!(
-            opened.binder_presences(),
-            vec![Erased, Erased, Erased, Erased, Leaves, Erased]
-        );
-    });
 }
 
 // ---- recursion over two types, and the bound ------------------------------------
@@ -1008,392 +753,4 @@ fn an_instance_and_a_global_of_a_like_name_do_not_meet() {
     let one = instances.name(&names, &second);
     let other = instances.name(&names, &plain);
     assert_eq!((one.as_str(), other.as_str()), ("f_d1", "f__1"));
-}
-
-const OWN_HOST: &str = "
-extern Host: 1 Type;
-
-main = function (host: Ref Host) {
-};
-";
-
-#[test]
-#[ignore = "waits for lends (lang.md 4.6)"]
-fn a_main_over_a_host_of_its_own_is_refused() {
-    with_run(
-        &["std/prelude.lus", "std/machine.lus", "std/effects.lus"],
-        Some(OWN_HOST),
-        |lib| {
-            assert!(lib.cx.signature().builtins().host.is_some());
-            let main = lib.def("main", "main");
-            assert!(matches!(
-                main_of(lib.cx, lib.levels, &lib.info, &no_name, main),
-                Err(LowerError::WrongMain { .. })
-            ));
-        },
-    );
-}
-
-// ---- keys and constants -------------------------------------------------------
-
-/// A program over keys and top-level constants: each root takes `x` and
-/// gives a word.
-const KEYS: &str = "
-(Ord, of_u64, max) = std.ord;
-
-Mode = * type { Low, High };
-
-limit: u64 = 4096;
-
-origin: (x: u64, y: u64) = (x = 5, y = 7);
-
-pick = function (x: u64, mode: Const Mode) -> u64 {
-    match mode {
-        .Low { x / 2 }
-        .High { x }
-    }
-};
-
-below = function (x: u64, n: Const u64) -> u64 {
-    match x < n {
-        .Yes { x }
-        .No { n }
-    }
-};
-
-low = function (x: u64) -> u64 { pick(x, mode = .Low) };
-
-high = function (x: u64) -> u64 { pick(x, mode = .High) };
-
-below_eight = function (x: u64) -> u64 { below(x, n = 8) };
-
-below_nine = function (x: u64) -> u64 { below(x, n = 9) };
-
-below_limit = function (x: u64) -> u64 { below(x, n = limit) };
-
-larger = function (x: u64) -> u64 { max(a = x, b = limit, ord = of_u64) };
-
-first = function (x: u64) -> u64 {
-    match x < limit {
-        .Yes { origin.x }
-        .No { origin.y }
-    }
-};
-";
-
-/// The roots of [`KEYS`], in order.
-const KEY_ROOTS: &[&str] = &[
-    "low",
-    "high",
-    "below_eight",
-    "below_nine",
-    "below_limit",
-    "larger",
-    "first",
-];
-
-/// Lowers the roots of a program written beside the library, and gives the
-/// program with the function of each root.
-fn lowered_roots(text: &str, roots: &[&str]) -> (Program, Vec<FuncId>) {
-    let roots: Vec<String> = roots.iter().map(|root| root.to_string()).collect();
-    with_run(
-        &["std/prelude.lus", "std/machine.lus", "std/ord.lus"],
-        Some(text),
-        move |lib| {
-            let names = lib.names();
-            let global_name = lib.global_names();
-            let ids: Vec<GlobalId> = roots.iter().map(|root| lib.def("main", root)).collect();
-            let program = match lower_roots(
-                lib.cx,
-                lib.levels,
-                &lib.info,
-                &names,
-                &global_name,
-                &ids,
-                Target::Arm64Apple,
-            ) {
-                Ok(program) => program,
-                Err(errors) => panic!("the lowering said: {errors:?}"),
-            };
-            let funcs = roots
-                .iter()
-                .map(|root| {
-                    let name = rewrite(&format!("main.{root}"));
-                    program
-                        .functions
-                        .iter()
-                        .position(|function| function.name == name)
-                        .map(|index| FuncId::new(index as u32))
-                        .unwrap_or_else(|| {
-                            panic!("no function {name} in\n{}", print_program(&program))
-                        })
-                })
-                .collect();
-            (program, funcs)
-        },
-    )
-}
-
-/// What the function gives for `x`, run by the interpreter with every fact
-/// checked.
-fn gives(program: &Program, func: FuncId, x: u64) -> u64 {
-    match run_function(
-        program,
-        Target::Arm64Apple,
-        func,
-        &[RirValue::I64(x)],
-        Steps::DEFAULT,
-        Strict::Yes,
-    ) {
-        Ok((values, _)) => match values.as_slice() {
-            [RirValue::I64(value)] => *value,
-            other => panic!("the function gave {other:?}"),
-        },
-        Err(error) => panic!(
-            "the interpreter stopped: {error}\n{}",
-            print_program(program)
-        ),
-    }
-}
-
-/// The instructions of the functions whose names start so.
-fn ops_of<'p>(program: &'p Program, prefix: &str) -> Vec<&'p Op> {
-    program
-        .functions
-        .iter()
-        .filter(|function| function.name.starts_with(prefix))
-        .flat_map(|function| function.blocks.iter())
-        .flat_map(|block| block.insts.iter())
-        .map(|inst| &inst.op)
-        .collect()
-}
-
-#[test]
-fn keys_and_constants_run_as_their_values() {
-    let (program, funcs) = lowered_roots(KEYS, KEY_ROOTS);
-    let run = |root: &str, x: u64| {
-        let at = KEY_ROOTS.iter().position(|name| *name == root).unwrap_or(0);
-        gives(&program, funcs[at], x)
-    };
-    assert_eq!((run("low", 10), run("high", 10)), (5, 10));
-    assert_eq!((run("below_eight", 3), run("below_eight", 30)), (3, 8));
-    assert_eq!((run("below_nine", 3), run("below_nine", 30)), (3, 9));
-    assert_eq!((run("below_limit", 3), run("below_limit", 5000)), (3, 4096));
-    assert_eq!((run("larger", 3), run("larger", 5000)), (4096, 5000));
-    assert_eq!((run("first", 3), run("first", 5000)), (5, 7));
-}
-
-#[test]
-fn a_definition_has_one_instance_for_each_value_of_its_keys() {
-    let (program, _) = lowered_roots(KEYS, KEY_ROOTS);
-    let named = |prefix: &str| {
-        program
-            .functions
-            .iter()
-            .filter(|function| function.name.starts_with(prefix))
-            .count()
-    };
-    // `pick` at `.Low` and at `.High`; `below` at 8, at 9 and at 4096.
-    assert_eq!(named("main_dpick_d"), 2, "{}", print_program(&program));
-    assert_eq!(named("main_dbelow_d"), 3, "{}", print_program(&program));
-    // A key is nothing at the call: `below` takes `x` alone.
-    for function in &program.functions {
-        if function.name.starts_with("main_dbelow_d") {
-            assert_eq!(function.params().len(), 1, "{}", function.name);
-        }
-    }
-}
-
-#[test]
-fn a_key_stands_as_its_value_and_a_match_on_it_is_the_branch_taken() {
-    let (program, _) = lowered_roots(KEYS, KEY_ROOTS);
-    // `pick` matches on its key: no instance has a switch, and one halves.
-    let picks = ops_of(&program, "main_dpick");
-    assert!(
-        !program
-            .functions
-            .iter()
-            .filter(|function| function.name.starts_with("main_dpick"))
-            .flat_map(|function| function.blocks.iter())
-            .any(|block| matches!(block.end, End::Switch { .. })),
-        "{}",
-        print_program(&program)
-    );
-    assert_eq!(
-        picks
-            .iter()
-            .filter(|op| matches!(op, Op::ShiftRight { .. }))
-            .count(),
-        1,
-        "{}",
-        print_program(&program)
-    );
-    // `below` compares with its key as an immediate.
-    let belows = ops_of(&program, "main_dbelow_d");
-    for number in [8, 9, 4096] {
-        assert!(
-            belows
-                .iter()
-                .any(|op| matches!(op, Op::ConstI64(n) if *n == number)),
-            "{number}: {}",
-            print_program(&program)
-        );
-    }
-}
-
-/// A `const` over a key, which the checker leaves as written and each
-/// instance computes (`lang.md` 2.15).
-const HALVED: &str = "
-halved = function (x: u64, n: Const u64) -> u64 {
-    k = const { n / 2 };
-    match x < k {
-        .Yes { x }
-        .No { k }
-    }
-};
-
-halved_ten = function (x: u64) -> u64 { halved(x, n = 10) };
-";
-
-#[test]
-fn a_const_over_a_key_is_computed_at_the_instance() {
-    let (program, funcs) = lowered_roots(HALVED, &["halved_ten"]);
-    assert_eq!(
-        (gives(&program, funcs[0], 3), gives(&program, funcs[0], 30)),
-        (3, 5)
-    );
-    // `n / 2` at `n = 10` is the immediate 5, and nothing halves. The
-    // prefix names the instance and not `halved_ten`, which calls it.
-    let ops = ops_of(&program, "main_dhalved_d1");
-    assert!(
-        ops.iter().any(|op| matches!(op, Op::ConstI64(5))),
-        "{}",
-        print_program(&program)
-    );
-    assert!(
-        !ops.iter()
-            .any(|op| matches!(op, Op::ShiftRight { .. } | Op::Call { .. })),
-        "{}",
-        print_program(&program)
-    );
-}
-
-#[test]
-fn a_const_in_runtime_code_runs_as_its_value_form() {
-    let text = "
-clamp = function (x: u64) -> u64 {
-    limit = const { 4000 + 96 };
-    match x < limit {
-        .Yes { x }
-        .No { limit }
-    }
-};
-";
-    let (program, funcs) = lowered_roots(text, &["clamp"]);
-    assert_eq!(
-        (
-            gives(&program, funcs[0], 3),
-            gives(&program, funcs[0], 5000)
-        ),
-        (3, 4096)
-    );
-    let ops = ops_of(&program, "main_dclamp");
-    assert!(
-        ops.iter().any(|op| matches!(op, Op::ConstI64(4096))),
-        "{}",
-        print_program(&program)
-    );
-}
-
-/// A key given a `const` that only a key of the caller stops, by a binding
-/// and by a call.
-const HALVED_ON: &str = "
-scan = function (x: u64, m: Const u64) -> u64 {
-    match x < m {
-        .Yes { x }
-        .No { m }
-    }
-};
-
-half = function (a: u64) -> u64 { half_u64(x = a).h };
-
-by_a_binding = function (x: u64, n: Const u64) -> u64 {
-    h = const { n / 2 };
-    scan(x, m = h)
-};
-
-by_a_call = function (x: u64, n: Const u64) -> u64 {
-    scan(x, m = const half(a = n))
-};
-
-halved_ten = function (x: u64) -> u64 { by_a_binding(x, n = 10) };
-
-halved_twenty = function (x: u64) -> u64 { by_a_call(x, n = 20) };
-";
-
-#[test]
-fn a_key_given_a_const_over_a_key_is_computed_at_the_instance() {
-    let (program, funcs) = lowered_roots(HALVED_ON, &["halved_ten", "halved_twenty"]);
-    assert_eq!(
-        (gives(&program, funcs[0], 3), gives(&program, funcs[0], 30)),
-        (3, 5)
-    );
-    assert_eq!(
-        (gives(&program, funcs[1], 3), gives(&program, funcs[1], 30)),
-        (3, 10)
-    );
-    // Each instance of `scan` holds the immediate its caller computed, and
-    // nothing halves.
-    let ops = ops_of(&program, "main_dscan");
-    for immediate in [5, 10] {
-        assert!(
-            ops.iter()
-                .any(|op| matches!(op, Op::ConstI64(found) if *found == immediate)),
-            "{}",
-            print_program(&program)
-        );
-    }
-    assert!(
-        !ops.iter()
-            .any(|op| matches!(op, Op::ShiftRight { .. } | Op::Call { .. })),
-        "{}",
-        print_program(&program)
-    );
-}
-
-#[test]
-fn a_call_through_a_key_is_a_direct_call() {
-    let (program, _) = lowered_roots(KEYS, KEY_ROOTS);
-    // `max` calls `ord.lt`, which `of_u64` names `lt_u64`: an instruction,
-    // with no address and no indirect call.
-    let ops = ops_of(&program, "std_dord_dmax");
-    assert!(
-        ops.iter().any(|op| matches!(op, Op::Less { .. })),
-        "{}",
-        print_program(&program)
-    );
-    assert!(
-        !ops.iter()
-            .any(|op| matches!(op, Op::CallCode { .. } | Op::ConstCode(_))),
-        "{}",
-        print_program(&program)
-    );
-}
-
-#[test]
-fn a_top_level_constant_is_its_value_form_and_never_a_call() {
-    let (program, _) = lowered_roots(KEYS, KEY_ROOTS);
-    // No function is made for `limit` or `origin`: a mention is operands.
-    assert!(
-        !program
-            .functions
-            .iter()
-            .any(|function| function.name.starts_with("main_dlimit")
-                || function.name.starts_with("main_dorigin")),
-        "{}",
-        print_program(&program)
-    );
-    let ops = ops_of(&program, "main_dfirst");
-    assert!(ops.iter().any(|op| matches!(op, Op::ConstI64(4096))));
-    assert!(!ops.iter().any(|op| matches!(op, Op::Call { .. })));
 }

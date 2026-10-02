@@ -6,7 +6,7 @@
 //! emitter follows the answer.
 //!
 //! What crosses: a leaf (an integer of any width, a `byte` as an `unsigned
-//! char`, `Ptr`, a variant with no field as a word, a niche variant as its
+//! char`, an address, a variant with no field as a word, a niche variant as its
 //! address), a signed integer, `Int`, a struct, and a variant with fields,
 //! which crosses as the struct of lang.md 5: the tag word, then the payload.
 //! An array inside a struct is its elements one after the other, which is

@@ -85,7 +85,7 @@ fn ir(name: &str, text: &str, target: Target, facts: bool) -> String {
 
 /// A program with every fact a proof can give: `total`, a parameter that
 /// carries all four parameter facts, a parameter that carries one, parameters
-/// that carry none, a cycle whose results go through memory, a `nowrap`, an
+/// that carry none, a cycle whose results go through memory, a `nuw`, an
 /// address of a field and one of an element, a constructor a proof ruled out
 /// and an end control never gets to.
 const EVERY_FACT: &str = r#"
@@ -103,8 +103,8 @@ b0(v0: ptr, v1: i64):
     v3 = load v2 : i64
     v4 = fieldaddr v0, Pair, 1
     v5 = load v4 : i64
-    v6 = add nowrap v3, v5
-    v7 = mul nowrap v6, v1
+    v6 = int addnuw i64 v3, v5
+    v7 = int mulnuw i64 v6, v1
     return v7
 }
 
@@ -123,14 +123,14 @@ b0(v0: ptr, v1: i64):
 function walk(v0: ptr noalias nonnull deref 16, v1: i64) -> (Wide) cycle 0 {
 b0(v0: ptr, v1: i64):
     v2 = const 0
-    v3 = equal v1, v2 : Dec
+    v3 = compare eq i64 v1, v2 : Dec
     switch v3 { yes => b1, no => b2 }
 b1():
     v4 = make Wide.full(v1, v0, v1)
     return v4
 b2():
     v5 = const 1
-    v6 = sub nowrap v1, v5
+    v6 = int subnuw i64 v1, v5
     tailcall back(v0, v6)
 }
 

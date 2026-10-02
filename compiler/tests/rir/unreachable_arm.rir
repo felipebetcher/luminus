@@ -4,7 +4,7 @@
 // gave; under `--no-attributes` the emitter traps on them instead, and
 // neither trap is reached.
 // What it stands for: a `match` whose impossible branch is `match absurd { }`
-// (lang.md 5), and the `abort` of std/effects.lus, whose unbounded loop
+// (lang.md 5), and the `abort` of effects.lus, whose unbounded loop
 // after `exit` never runs a turn.
 // What it prints: 7. The status is 3.
 
@@ -23,20 +23,20 @@ b0(v0: i64):
     jump b1(v0, v1)
 b1(v2: i64, v3: i64):
     v4 = const 10
-    v5 = less v2, v4 : Dec
+    v5 = compare ult i64 v2, v4 : Dec
     switch v5 { yes => b2, no => b3 }
 b2():
     v6 = const 0
-    v7 = equal v3, v6 : Dec
+    v7 = compare eq i64 v3, v6 : Dec
     switch v7 { yes => b4, no => b5 }
 b3():
-    v8 = sub nowrap v2, v4
+    v8 = int subnuw i64 v2, v4
     v9 = const 1
-    v10 = add nowrap v3, v9
+    v10 = int addnuw i64 v3, v9
     jump b1(v8, v10)
 b4():
     v11 = const 48
-    v12 = add nowrap v2, v11
+    v12 = int addnuw i64 v2, v11
     v13 = callsymbol putchar(v12)
     return
 b5():
@@ -57,7 +57,7 @@ function start() -> () {
 b0():
     v0 = const 3
     v1 = const 4
-    v2 = add checked v0, v1 : OptionI64
+    v2 = checked add i64 v0, v1 : OptionI64
     switch v2 { some => b1 }
 b1(v3: i64):
     call print_line(v3)

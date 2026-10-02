@@ -434,19 +434,6 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
         Op::SizeOf(lay) => {
             let _ = write!(out, "sizeof {}", lay_text(program, lay));
         }
-        Op::Add { a, b, no_wrap } => print_arith("add", *a, *b, *no_wrap, out),
-        Op::Sub { a, b, no_wrap } => print_arith("sub", *a, *b, *no_wrap, out),
-        Op::Mul { a, b, no_wrap } => print_arith("mul", *a, *b, *no_wrap, out),
-        Op::ShiftRight { a, by } => {
-            let _ = write!(out, "shr {}, {by}", value_text(*a));
-        }
-        Op::AddChecked { a, b, option } => {
-            print_named("add checked", *a, *b, *option, program, out)
-        }
-        Op::MulChecked { a, b, option } => {
-            print_named("mul checked", *a, *b, *option, program, out)
-        }
-        Op::Less { a, b, dec } => print_named("less", *a, *b, *dec, program, out),
         Op::Equal { a, b, dec } => print_named("equal", *a, *b, *dec, program, out),
         Op::Make {
             variant,
@@ -659,15 +646,6 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
             let _ = write!(out, "callsymbol {name}({})", args.join(", "));
         }
     }
-}
-
-/// `add`, `sub` and `mul`, which carry the `nowrap` fact.
-fn print_arith(name: &str, a: ValueId, b: ValueId, no_wrap: bool, out: &mut String) {
-    out.push_str(name);
-    if no_wrap {
-        out.push_str(" nowrap");
-    }
-    let _ = write!(out, " {}, {}", value_text(a), value_text(b));
 }
 
 /// The ops that give back a variant and name it after a colon.

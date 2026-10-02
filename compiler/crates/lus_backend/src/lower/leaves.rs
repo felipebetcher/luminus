@@ -27,23 +27,21 @@
 //! former again at a larger type, like `Nest(T)` holding `Nest(Pair(T))`; and
 //! an `extern` type the backend does not know. The third is found while the
 //! leaves are computed: the same type met again inside its own fields, not
-//! behind a `Ptr`, or its former met again at `Type` arguments that are
+//! behind a `Ref`, or its former met again at `Type` arguments that are
 //! larger, as `types.rs` reads it. A `Nat` index that shrinks and ends is not
 //! larger, so `Down(k)` is laid out.
 //!
-//! **Memory types** (`lang.md` 2.10, 4.6, 5). A `Ref(T)` is one address
-//! whatever `T` is, and so is a `Ptr`, whatever allocation it carries. A `ref T` and
-//! a `mut T` are one address, the cell they lend, and nothing when `T` has
-//! no size; `Str` has no size of its own, so a lend of it is one address and
-//! `Str` bare has no layout. `[T; n]` is `n` times `T` in memory, and its
-//! leaves are those of `T` once per element, up to what the runtime IR
-//! lists (`rir::MOST_LEAVES`); outside a `Ptr` or a lend its `n` has to be
+//! **Memory types** (`lang.md` 2.10 and 5). A `Ref(T)` is one address
+//! whatever `T` is. `Str` has no size of its own, so `Ref(Str)` is one
+//! address and `Str` bare has no layout. `Array(T, n)` is `n` times `T` in
+//! memory, and its leaves are those of `T` once per element, up to what the
+//! runtime IR lists (`rir::MOST_LEAVES`); as a value its `n` has to be
 //! closed, or the array has no layout. The layout of a type is read from
 //! its shape, so an array too long to be a value still has one.
 //!
 //! **Declared types** (`lang.md` 2.2 and 5). A declared type of class `*` or
-//! `1` has the layout the backend's table gives it. `u64`, `Ref`, `Array`
-//! and `Str` are the ones the checker knows by name. The table here has the
+//! `1` has the layout the backend's table gives it. `Ref`, `Array` and
+//! `Str` are the ones the checker knows by name. The table here has the
 //! others, each found by its qualified name: the integer types of
 //! `machine.lus` have their width, `u8` to `i64` each under its own name and
 //! all eight as `Integer(sign, width)`, whose two arguments are closed at an
@@ -244,9 +242,6 @@ struct Ask<'a> {
 enum Shape {
     /// One scalar.
     Scalar(Ty),
-    /// Nothing at runtime, though the rules of `lang.md` 3.3 were not asked
-    /// about it: a lend of a token (`lang.md` 4.6).
-    Empty,
     /// `[T; n]`: the element type and the length, a `Nat` that has to be
     /// closed for the array to have a layout (`lang.md` 2.10).
     Array { of: Value, length: Value },
@@ -325,16 +320,13 @@ impl Leaves {
     ) -> Result<Option<(bool, Ty)>, LeafError> {
         let mut ask = Ask { cx, levels, names };
         let forced = force(ask.cx, ty.clone())?;
-        let Value::Rigid(Head::Global(id), spine) = &forced else {
+        let Value::Rigid(Head::Global(_), spine) = &forced else {
             return Ok(None);
         };
         match self.declared_of(&forced) {
             Some(Declared::Integer(signed, ty)) if spine.is_empty() => Ok(Some((signed, ty))),
             Some(Declared::IntegerOf) => integer_of_keys(&mut ask, spine).map(Some),
-            _ => {
-                let word = ask.cx.signature().builtins().u64_type == Some(*id);
-                Ok((word && spine.is_empty()).then_some((false, Ty::I64)))
-            }
+            _ => Ok(None),
         }
     }
 
@@ -364,8 +356,8 @@ impl Leaves {
     }
 
     /// The leaves of a type that stands under `depth` variables: `[]` for a
-    /// type with no size, one leaf for a scalar, a pointer, a lend, a
-    /// function type or a variant, the leaves of each field that exists for
+    /// type with no size, one leaf for a scalar, an address, a function
+    /// type or a variant, the leaves of each field that exists for
     /// a record, and those of the element once per element for an array.
     /// `names` gives the text of a name.
     pub fn leaves_of(
@@ -446,9 +438,7 @@ impl Leaves {
     }
 
     /// What each leaf of a type under `depth` variables is as an address
-    /// (`lang.md` 2.10 and 4.6): an owned `Ptr` or a lend with the layout of
-    /// the cell behind it when that is closed, and nothing for every other
-    /// leaf. There is one entry for each of [`Leaves::leaves_of`]. A leaf
+    /// (`lang.md` 2.10): a `Ref` is one, and every other leaf is nothing. There is one entry for each of [`Leaves::leaves_of`]. A leaf
     /// inside a variant is nothing: which constructor holds it is known only
     /// at runtime.
     pub fn leaf_facts(
@@ -494,21 +484,6 @@ impl Leaves {
             return Ok(vec![LeafFact::None; leaves.len()]);
         }
         match &forced {
-            Value::Rigid(Head::Global(id), spine) if builtins.ptr == Some(*id) => {
-                let pointee = match spine.as_slice() {
-                    [Elim::App(args)] => args.first().cloned(),
-                    _ => None,
-                };
-                let lay = match pointee {
-                    Some(pointee) => self.cell_lay(ask, depth, &pointee)?,
-                    None => None,
-                };
-                Ok(vec![LeafFact::Owned(lay)])
-            }
-            Value::Lent(_, parts) => {
-                let lay = self.cell_lay(ask, depth, &parts.0)?;
-                Ok(vec![LeafFact::Lent(lay)])
-            }
             // A `Ref` is never null, and says nothing of its cell: the right
             // to use it is a token, which no signature shows (`lang.md` 5).
             Value::Rigid(Head::Global(id), _) if builtins.ref_type == Some(*id) => {
@@ -541,26 +516,6 @@ impl Leaves {
         }
     }
 
-    /// The layout of the cell a `Ptr` or a lend points to, when it has a
-    /// closed one: `Str`, an array whose length runs, and a type of no size
-    /// have none, and the address says nothing of its bytes.
-    fn cell_lay(
-        &mut self,
-        ask: &mut Ask<'_>,
-        depth: Lvl,
-        ty: &Value,
-    ) -> Result<Option<Lay>, LeafError> {
-        // The cell is laid out on its own: a record may point to itself.
-        let saved = std::mem::take(&mut self.stack);
-        let found = self.lay_at(ask, depth, ty);
-        self.stack = saved;
-        match found {
-            Ok(lay) => Ok(Some(lay)),
-            Err(LeafError::NoLayout(_) | LeafError::TooDeep) => Ok(None),
-            Err(error) => Err(error),
-        }
-    }
-
     // ---- leaves ------------------------------------------------------------
 
     /// The leaves of a type under `depth` variables.
@@ -574,7 +529,7 @@ impl Leaves {
             return Err(LeafError::TooDeep);
         }
         let forced = force(ask.cx, ty.clone())?;
-        // `Str` has no size of its own and is held behind a lend or a `Ptr`
+        // `Str` has no size of its own and is held behind a `Ref`
         // (`lang.md` 5): bare, it is no runtime value at all.
         if is_bare_str(ask, &forced) {
             return Err(NoLayout::BareStr.into());
@@ -620,7 +575,6 @@ impl Leaves {
     ) -> Result<Vec<Ty>, LeafError> {
         match self.shape(ask, depth, forced)? {
             Shape::Scalar(ty) => Ok(vec![ty]),
-            Shape::Empty => Ok(Vec::new()),
             Shape::Array { of, length } => {
                 self.stack.push(Stacked {
                     former: None,
@@ -801,7 +755,6 @@ impl Leaves {
     ) -> Result<Lay, LeafError> {
         match self.shape(ask, depth, forced)? {
             Shape::Scalar(ty) => Ok(Lay::Leaf(ty)),
-            Shape::Empty => Err(NoLayout::NoSize.into()),
             Shape::Array { of, length } => {
                 self.stack.push(Stacked {
                     former: None,
@@ -864,7 +817,7 @@ impl Leaves {
 
     /// What each field of a record holds in memory, `None` for a field that
     /// takes no part in its struct: one that does not exist, or one that
-    /// exists and still has no size, a lend of a token.
+    /// exists and still has no size.
     fn members(
         &mut self,
         ask: &mut Ask<'_>,
@@ -941,18 +894,6 @@ impl Leaves {
                     None => {}
                 }
                 let builtins = *ask.cx.signature().builtins();
-                if builtins.u64_type == Some(*id) && spine.is_empty() {
-                    return Ok(Shape::Scalar(Ty::I64));
-                }
-                // `Ptr(T, id, whole)` is one word whatever `T` is, so `T` is
-                // not looked into, and a record may hold the address of its
-                // own type. The allocation it carries is erased (`lang.md`
-                // 2.10), so no argument is read at all.
-                if builtins.ptr == Some(*id)
-                    && spine.iter().all(|elim| matches!(elim, Elim::App(_)))
-                {
-                    return Ok(Shape::Scalar(Ty::Ptr));
-                }
                 // `Ref(T)` is one word whatever `T` is, the address of a cell
                 // (`lang.md` 5): `T` is not looked into, so a record may hold
                 // the address of its own type, and `Ref(Str)` has a layout.
@@ -972,20 +913,6 @@ impl Leaves {
                 of: parts.0.clone(),
                 length: parts.1.clone(),
             }),
-            // A lend is the address of the cell it lends, whatever that cell
-            // holds, and nothing when it lends a token (`lang.md` 4.6). `Str`
-            // is the one type with no size of its own whose bytes a lend
-            // holds (`lang.md` 5).
-            Value::Lent(_, parts) => {
-                let lent = force(ask.cx, parts.0.clone())?;
-                if is_bare_str(ask, &lent)
-                    || !no_size(ask.cx, ask.levels, depth, &lent, &[], &[])?.is_yes()
-                {
-                    Ok(Shape::Scalar(Ty::Ptr))
-                } else {
-                    Ok(Shape::Empty)
-                }
-            }
             Value::TupleTy(closure, _) => {
                 let fields = open_fields(
                     ask.cx,
@@ -1339,7 +1266,7 @@ fn numbered(members: &[Option<Lay>]) -> Vec<Option<u32>> {
         .collect()
 }
 
-/// Whether a forced type is `Str` itself, not behind a lend or a `Ptr`.
+/// Whether a forced type is `Str` itself, not behind a `Ref`.
 fn is_bare_str(ask: &Ask<'_>, forced: &Value) -> bool {
     let builtins = ask.cx.signature().builtins();
     matches!(forced, Value::Rigid(Head::Global(id), spine)

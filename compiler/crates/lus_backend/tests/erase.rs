@@ -1,17 +1,18 @@
-//! Erasure as a judgment, asked of the real library: which binders, bindings,
-//! loop states and fields exist at runtime, and what kind of `match` each
-//! `match` is (`lang.md` 1.2, 1.3 and 5).
+//! Erasure as a judgment (`lang.md` 1.2, 1.3 and 5): a `match` with no branch
+//! is refuted, the field of a branch is asked above every field, a binder of
+//! a family type does not exist, and a binder, a declaration and a variable
+//! are present or not by the class of their type, on core terms written by
+//! hand.
 //!
-//! The library and the examples are elaborated and checked as `lus check`
-//! does, from the disk, with one more file in memory when a test needs a
-//! program of its own.
+//! The programs of the first tests are elaborated and checked as `lus check`
+//! does, from the disk, with one more file in memory.
 
 use std::collections::BTreeMap;
 
 use lus_backend::lower::erase::{
-    Callee, ERASED_MATCH, ERASED_READ, MatchKind, Presence, Scope, binder_exists, binder_presence,
-    call_presences, ctor_fields, erased_scrutinee, global_exists, let_presence, mark_of,
-    match_kind, presence, runtime_position_check,
+    Callee, ERASED_MATCH, ERASED_READ, MatchKind, Presence, Scope, binder_presence, call_presences,
+    erased_scrutinee, global_exists, let_presence, mark_of, match_kind, presence,
+    runtime_position_check,
 };
 use lus_backend::lower::instance::Instances;
 use lus_backend::lower::types::TypeKeys;
@@ -88,18 +89,6 @@ impl Lib<'_> {
         }
     }
 
-    fn global(&self, name: &str) -> GlobalId {
-        let signature = self.cx.signature();
-        (0..signature.global_count())
-            .map(GlobalId::new)
-            .find(|id| {
-                signature
-                    .global(*id)
-                    .is_some_and(|decl| self.text(decl.name) == name)
-            })
-            .unwrap_or_else(|| panic!("no global {name}"))
-    }
-
     fn type_con(&self, name: &str) -> TypeConId {
         let signature = self.cx.signature();
         (0..signature.type_con_count())
@@ -122,16 +111,6 @@ impl Lib<'_> {
                     .is_some_and(|decl| self.text(decl.name) == name)
             })
             .unwrap_or_else(|| panic!("no constructor {name}"))
-    }
-
-    fn add(&mut self, term: Term) -> TermId {
-        self.cx.store_mut().add(term, Origin::CHECKER)
-    }
-
-    fn app(&mut self, fun: Term, args: &[TermId]) -> TermId {
-        let fun = self.add(fun);
-        let args = self.cx.store_mut().add_terms(args);
-        self.add(Term::App(fun, args))
     }
 }
 
@@ -210,29 +189,6 @@ fn with_run<T: Send>(
         };
         work(&mut lib)
     })
-}
-
-/// Every file of the library and every example.
-const EVERYTHING: &[&str] = &[
-    "std/prelude.lus",
-    "std/machine.lus",
-    "std/memory.lus",
-    "std/effects.lus",
-    "std/vec.lus",
-    "std/chain.lus",
-    "std/ord.lus",
-    "examples/hello.lus",
-    "examples/binary_search.lus",
-];
-
-/// A scope of `count` variables of unknown class, each of type bare `Type`.
-fn variables(levels: &mut LevelGraph, count: u32) -> Scope {
-    let mut scope = Scope::new();
-    for _ in 0..count {
-        let sort = Value::Sort(levels.fresh(), SortClass::Any);
-        scope.bind(sort, Mark::Erased, Presence::Erased);
-    }
-    scope
 }
 
 /// The instance of a global that fixes nothing: every binder a variable.
@@ -417,163 +373,6 @@ fn found_in(lib: &mut Lib, module: &str, name: &str) -> Found {
 
 // ---- the tests -----------------------------------------------------------------
 
-#[test]
-#[ignore = "waits for lends (lang.md 2.10)"]
-fn every_binder_of_every_signature_has_an_answer() {
-    with_run(EVERYTHING, None, |lib| {
-        let keys = TypeKeys::new();
-        let mut asked = 0usize;
-        for index in 0..lib.cx.signature().global_count() {
-            let global = GlobalId::new(index);
-            let instance = plain(lib.cx, global);
-            asked += instance.args.len();
-            if let Err(error) = Scope::of_instance(lib.cx, lib.levels, &keys, &instance) {
-                panic!("global {index}: {error:?}");
-            }
-        }
-        for index in 0..lib.cx.signature().ctor_count() {
-            let ctor = CtorId::new(index);
-            let Some(decl) = lib.cx.signature().ctor(ctor).copied() else {
-                continue;
-            };
-            let Some(type_con) = lib.cx.signature().type_con(decl.type_con) else {
-                continue;
-            };
-            let arity = lib.cx.store().telescope_len(type_con.params);
-            let params: Vec<Value> = (0..arity).map(|at| Value::var(Lvl(at))).collect();
-            let scope = variables(lib.levels, arity);
-            if let Err(error) = ctor_fields(lib.cx, lib.levels, scope.locals(), ctor, &params) {
-                panic!("constructor {index}: {error:?}");
-            }
-        }
-        assert!(asked > 100, "only {asked} binders");
-    });
-}
-
-#[test]
-#[ignore = "waits for lends (lang.md 2.10)"]
-fn tokens_proofs_and_permissions_do_not_exist_and_data_does() {
-    with_run(EVERYTHING, None, |lib| {
-        let u64_ty = Term::Global(lib.global("u64"));
-        let u64_term = lib.add(u64_ty);
-        let world = lib.add(Term::Global(lib.global("World")));
-        let heap = lib.add(Term::Global(lib.global("Heap")));
-        let one = lib.add(Term::U64(1));
-        let eq = lib.app(Term::TypeCon(lib.type_con("Eq")), &[u64_term, one, one]);
-        let nat = lib.add(Term::TypeCon(lib.type_con("Nat")));
-        let lt = lib.add(Term::Global(lib.global("Lt")));
-        let zero = lib.add(Term::Ctor(lib.ctor("zero")));
-        let acc = lib.app(Term::TypeCon(lib.type_con("Acc")), &[nat, lt, zero]);
-        let null = lib.app(Term::Global(lib.global("null")), &[u64_term]);
-        let uninit = lib.app(Term::Ctor(lib.ctor("uninit")), &[u64_term]);
-        let whole = lib.add(Term::Ctor(lib.ctor("whole")));
-        let perm = lib.app(
-            Term::Global(lib.global("CellPerm")),
-            &[u64_term, null, uninit, whole],
-        );
-        let ptr = lib.app(Term::Global(lib.global("Ptr")), &[u64_term]);
-        let nil = lib.app(Term::Ctor(lib.ctor("nil")), &[u64_term]);
-        let vec = lib.app(Term::TypeCon(lib.type_con("Vec")), &[u64_term, nil]);
-        let scope = Scope::new();
-        let mut exists = |ty: TermId, mark: Mark| {
-            let binder = Binder::new(Name(0), ty, Written::from_mark(mark), false);
-            match binder_exists(lib.cx, lib.levels, &scope, &binder) {
-                Ok(answer) => answer,
-                Err(error) => panic!("{error:?}"),
-            }
-        };
-        for mark in [Mark::One, Mark::Many] {
-            for none in [world, heap, eq, acc, perm] {
-                assert!(!exists(none, mark), "{none:?} at {mark:?}");
-            }
-            for some in [u64_term, ptr, vec] {
-                assert!(exists(some, mark), "{some:?} at {mark:?}");
-            }
-        }
-        for erased in [u64_term, ptr, vec, world] {
-            assert!(!exists(erased, Mark::Erased));
-        }
-    });
-}
-
-#[test]
-#[ignore = "waits for lends (lang.md 2.10)"]
-fn a_token_is_named_at_runtime_and_holds_nothing() {
-    with_run(EVERYTHING, None, |lib| {
-        let world = Value::Rigid(
-            lus_core::value::Head::Global(lib.global("World")),
-            Vec::new(),
-        );
-        let u64_value = Value::Rigid(lus_core::value::Head::Global(lib.global("u64")), Vec::new());
-        let answer = |lib: &mut Lib, written, ty: &Value| {
-            let none = Scope::new();
-            presence(lib.cx, lib.levels, none.locals(), &[], written, ty)
-                .map_or(Presence::Erased, |(_, presence)| presence)
-        };
-        assert_eq!(answer(lib, Written::None, &world), Presence::Empty);
-        assert_eq!(answer(lib, Written::Ghost, &world), Presence::Erased);
-        assert_eq!(answer(lib, Written::None, &u64_value), Presence::Leaves);
-        assert_eq!(answer(lib, Written::Ghost, &u64_value), Presence::Erased);
-    });
-}
-
-#[test]
-#[ignore = "waits for lends (lang.md 2.10)"]
-fn a_type_binder_does_not_exist() {
-    with_run(EVERYTHING, None, |lib| {
-        let level = lib.levels.fresh();
-        let sort = lib.add(Term::Sort(level, SortClass::Any));
-        let scope = Scope::new();
-        for mark in [Mark::Erased, Mark::One, Mark::Many] {
-            let binder = Binder::new(Name(0), sort, Written::from_mark(mark), false);
-            let answer = binder_presence(lib.cx, lib.levels, &scope, &binder);
-            assert_eq!(answer, Ok(Presence::Erased));
-        }
-        // Level 0 is the placeholder of the instance. The `T` of `vec.new`
-        // is a `Type` binder; the `heap` a token; the `cap` a number.
-        let new = lib.def("std.vec", "new");
-        let (scope, _) = open_body(lib, new);
-        assert_eq!(scope.presence(Lvl(0)), Some(Presence::Erased));
-        assert_eq!(scope.presence(Lvl(1)), Some(Presence::Erased));
-        assert_eq!(scope.presence(Lvl(2)), Some(Presence::Empty));
-        assert_eq!(scope.presence(Lvl(3)), Some(Presence::Leaves));
-        use Presence::{Empty, Erased, Leaves};
-        assert_eq!(scope.binder_presences(), vec![Erased, Empty, Leaves]);
-    });
-}
-
-#[test]
-#[ignore = "waits for lends (lang.md 2.10)"]
-fn the_signatures_of_the_library_say_what_runs() {
-    with_run(EVERYTHING, None, |lib| {
-        let presences = |lib: &mut Lib, global: GlobalId| {
-            let (scope, _) = open_body_or_signature(lib, global);
-            scope
-                .binder_presences()
-                .into_iter()
-                .map(Some)
-                .collect::<Vec<_>>()
-        };
-        use Presence::{Empty, Erased, Leaves};
-        // puts(1 world: World, * text: Str)
-        let puts = lib.global("puts");
-        assert_eq!(presences(lib, puts), vec![Some(Empty), Some(Leaves)]);
-        // size(T: Type, items: List(T), 1 vector: Vec(T, items))
-        let size = lib.def("std.vec", "size");
-        assert_eq!(
-            presences(lib, size),
-            vec![Some(Erased), Some(Erased), Some(Leaves)]
-        );
-        // write(T, * ptr: Ptr(T), 1 perm: CellPerm(..), 1 value: T): at the
-        // plain instance `T` is a variable, which is taken to have a size.
-        let write = lib.global("write");
-        assert_eq!(
-            presences(lib, write),
-            vec![Some(Erased), Some(Leaves), Some(Empty), Some(Leaves)]
-        );
-    });
-}
-
 /// The scope a global's signature opens, with or without a body.
 fn open_body_or_signature(lib: &mut Lib, global: GlobalId) -> (Scope, Value) {
     let instance = plain(lib.cx, global);
@@ -582,149 +381,6 @@ fn open_body_or_signature(lib: &mut Lib, global: GlobalId) -> (Scope, Value) {
         Ok(opened) => opened,
         Err(error) => panic!("{error:?}"),
     }
-}
-
-#[test]
-#[ignore = "waits for lends (lang.md 2.10)"]
-fn a_definition_exists_unless_it_is_erased_and_a_declaration_when_it_makes_code_or_data() {
-    with_run(EVERYTHING, None, |lib| {
-        let puts = lib.global("puts");
-        let open_heap = lib.global("open_heap");
-        let heap = lib.global("heap");
-        let new = lib.def("std.vec", "new");
-        let trans = lib.def("std.prelude", "trans");
-        let sym = lib.def("std.prelude", "sym");
-        let exists =
-            |lib: &mut Lib, id: GlobalId| match global_exists(lib.cx, lib.levels, &lib.info, id) {
-                Ok(answer) => answer,
-                Err(error) => panic!("{error:?}"),
-            };
-        assert!(exists(lib, puts));
-        assert!(!exists(lib, open_heap));
-        assert!(!exists(lib, heap));
-        assert!(exists(lib, new));
-        // `sym` passes in runtime mode, so it stays a definition that runs;
-        // `trans` uses an erased name at runtime and is erased (`lang.md` 1.2).
-        assert!(exists(lib, sym));
-        assert!(!exists(lib, trans));
-        let past = GlobalId::new(lib.cx.signature().global_count());
-        assert!(!exists(lib, past));
-    });
-}
-
-#[test]
-#[ignore = "waits for lends (lang.md 2.10)"]
-fn the_fuel_of_a_loop_does_not_exist_and_a_number_does() {
-    with_run(EVERYTHING, None, |lib| {
-        let found = found_in(lib, "binary_search", "binary_search");
-        let acc = lib.type_con("Acc");
-        let u64_global = lib.global("u64");
-        let vec = lib.type_con("Vec");
-        assert!(!found.states.is_empty(), "no loop was found");
-        let mut seen = (false, false, false);
-        for (_, _, ty, presence) in &found.states {
-            match ty {
-                Value::TypeCon(id, _) if *id == acc => {
-                    assert_eq!(*presence, Presence::Erased);
-                    seen.0 = true;
-                }
-                Value::Rigid(lus_core::value::Head::Global(id), _) if *id == u64_global => {
-                    assert_eq!(*presence, Presence::Leaves);
-                    seen.1 = true;
-                }
-                Value::TypeCon(id, _) if *id == vec => {
-                    assert_eq!(*presence, Presence::Leaves);
-                    seen.2 = true;
-                }
-                _ => {}
-            }
-        }
-        assert_eq!(seen, (true, true, true));
-    });
-}
-
-#[test]
-#[ignore = "waits for lends (lang.md 2.10)"]
-fn a_binding_marked_erased_does_not_exist() {
-    with_run(EVERYTHING, None, |lib| {
-        let found = found_in(lib, "binary_search", "binary_search");
-        let erased = found
-            .lets
-            .iter()
-            .filter(|(_, mark, _)| *mark == Mark::Erased)
-            .count();
-        assert!(erased > 0, "no erased binding");
-        for (id, mark, presence) in &found.lets {
-            if *mark == Mark::Erased {
-                assert_eq!(*presence, Presence::Erased, "binding {id:?}");
-            }
-        }
-        assert!(
-            found
-                .lets
-                .iter()
-                .any(|(_, _, presence)| *presence == Presence::Leaves),
-            "no binding exists"
-        );
-    });
-}
-
-#[test]
-#[ignore = "waits for lends (lang.md 4.6)"]
-fn the_matches_of_pop_are_a_switch_nothing_and_one_of() {
-    with_run(EVERYTHING, None, |lib| {
-        let found = found_in(lib, "std.chain", "pop");
-        // `pop` matches only on types its module sees, so a name tells the
-        // type: `Holds` is the one of `std.chain`, not the one of an example.
-        let name_of = |lib: &Lib, id: TypeConId| {
-            lib.cx
-                .signature()
-                .type_con(id)
-                .map_or_else(|| "_".to_string(), |decl| lib.text(decl.name))
-        };
-        let named: Vec<(String, Result<MatchKind, LowerError>)> = found
-            .matches
-            .iter()
-            .map(|(type_con, kind)| {
-                let name = type_con.map_or_else(String::new, |id| name_of(lib, id));
-                (name, kind.clone())
-            })
-            .collect();
-        let kind_of = |wanted: &str| {
-            named
-                .iter()
-                .filter(|(name, _)| name == wanted)
-                .map(|(_, kind)| kind.clone())
-                .collect::<Vec<_>>()
-        };
-        // `head` is an `Option` of a `Ptr`, one word with a tag to test.
-        assert_eq!(kind_of("Option"), vec![Ok(MatchKind::Switch)]);
-        // `Stack` has one constructor: taking it apart is no instruction. A
-        // `Node` is read field by field, with no match.
-        assert_eq!(kind_of("Stack"), vec![Ok(MatchKind::OneBranch)]);
-        assert!(kind_of("Node").is_empty());
-        // `Holds` is erased: on the `.None` path no constructor fits, and
-        // after `.Some` only `.Cons` does.
-        let holds = kind_of("Holds");
-        assert_eq!(holds.len(), 2, "{holds:?}");
-        assert!(holds.contains(&Ok(MatchKind::Refuted)), "{holds:?}");
-        let one_of: Vec<String> =
-            holds
-                .iter()
-                .filter_map(|kind| match kind {
-                    Ok(MatchKind::OneOf(ctor)) => lib.cx.signature().ctor(*ctor).map(|decl| {
-                        format!("{}.{}", name_of(lib, decl.type_con), lib.text(decl.name))
-                    }),
-                    _ => None,
-                })
-                .collect();
-        assert_eq!(one_of, vec!["Holds.Cons".to_string()], "{holds:?}");
-        let tuples = kind_of("");
-        assert!(tuples.iter().all(|kind| *kind == Ok(MatchKind::OneBranch)));
-        for (type_con, kind) in &found.matches {
-            assert!(kind.is_ok(), "{type_con:?}: {kind:?}");
-        }
-    });
 }
 
 const REFUTED: &str = "
@@ -750,66 +406,6 @@ fn a_match_with_no_branch_is_refuted() {
             assert_eq!(kinds, vec![Ok(MatchKind::Refuted)]);
         },
     );
-}
-
-#[test]
-#[ignore = "waits for lends (lang.md 2.10)"]
-fn the_fields_of_a_record_follow_their_marks_and_sizes() {
-    with_run(EVERYTHING, None, |lib| {
-        // vec(* base: Ptr(T), * len: u64, * cap: u64, len_ok, cap_ok,
-        //     1 block: Block(..), 1 perm: ArrayPerm(..)) at T := u64.
-        let vec_ctor = lib.ctor("vec");
-        let u64_value = Value::Rigid(lus_core::value::Head::Global(lib.global("u64")), Vec::new());
-        let items = Value::var(Lvl(0));
-        let scope = variables(lib.levels, 1);
-        let fields = ctor_fields(
-            lib.cx,
-            lib.levels,
-            scope.locals(),
-            vec_ctor,
-            &[u64_value, items],
-        );
-        use Presence::{Empty, Erased, Leaves};
-        assert_eq!(
-            fields,
-            Ok(vec![Leaves, Leaves, Leaves, Erased, Erased, Empty, Empty])
-        );
-    });
-}
-
-#[test]
-#[ignore = "waits for lends (lang.md 2.10)"]
-fn every_runtime_body_of_the_library_and_the_examples_is_judged() {
-    with_run(EVERYTHING, None, |lib| {
-        let defs: Vec<((String, String), GlobalId)> = lib
-            .defs
-            .iter()
-            .map(|(key, id)| (key.clone(), *id))
-            .collect();
-        let mut walked = 0usize;
-        let mut matches = 0usize;
-        for ((module, name), global) in defs {
-            let has_body = lib
-                .cx
-                .signature()
-                .global(global)
-                .is_some_and(|decl| decl.body.is_some());
-            let runs = global_exists(lib.cx, lib.levels, &lib.info, global);
-            if !has_body || runs != Ok(true) {
-                continue;
-            }
-            let found = found_in(lib, &module, &name);
-            walked += 1;
-            matches += found.matches.len();
-            assert!(
-                found.errors.is_empty(),
-                "{module}.{name}: {:?}",
-                found.errors
-            );
-        }
-        assert!(walked > 20, "only {walked} bodies");
-        assert!(matches > 20, "only {matches} matches");
-    });
 }
 
 const BRANCH_FIELD: &str = "
@@ -875,55 +471,6 @@ fn a_binder_of_a_family_type_does_not_exist() {
             );
         },
     );
-}
-
-#[test]
-#[ignore = "waits for lends (lang.md 2.10)"]
-fn the_binders_of_a_callee_say_which_arguments_are_lowered() {
-    with_run(EVERYTHING, None, |lib| {
-        use Presence::{Empty, Erased, Leaves};
-        let keys = TypeKeys::new();
-        // puts(1 world: World, * text: Str), as an instance of a global.
-        let puts = lib.global("puts");
-        let instance = plain(lib.cx, puts);
-        let callee = Callee::Instance {
-            keys: &keys,
-            instance: &instance,
-        };
-        assert_eq!(
-            call_presences(lib.cx, lib.levels, &callee),
-            Ok(vec![Empty, Leaves])
-        );
-        // The same, through a value of its function type.
-        let ty = lib.cx.signature().global(puts).map(|decl| decl.ty);
-        let Some(ty) = ty else {
-            panic!("puts has no type");
-        };
-        let value = force(lib.cx, value_in(lib, &Scope::new(), ty)).unwrap_or(Value::U64(0));
-        let Value::Pi(pi, _) = value else {
-            panic!("puts is no function");
-        };
-        let scope = variables(lib.levels, 3);
-        let callee = Callee::Function {
-            pi: &pi,
-            locals: scope.locals(),
-        };
-        assert_eq!(
-            call_presences(lib.cx, lib.levels, &callee),
-            Ok(vec![Empty, Leaves])
-        );
-        // size(T: Type, items: List(T), 1 vector: Vec(T, items)).
-        let size = lib.def("std.vec", "size");
-        let instance = plain(lib.cx, size);
-        let callee = Callee::Instance {
-            keys: &keys,
-            instance: &instance,
-        };
-        assert_eq!(
-            call_presences(lib.cx, lib.levels, &callee),
-            Ok(vec![Erased, Erased, Leaves])
-        );
-    });
 }
 
 // ---- presence by class, on core terms from nothing ------------------------------

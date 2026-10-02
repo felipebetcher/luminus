@@ -30,7 +30,7 @@
 //! zero or a shift by the width, is [`InterpError::NoResult`]: its operands
 //! are ones a proof ruled out, and the machine gives nothing for them.
 //!
-//! By default the facts a proof gave are trusted: `nowrap` and `inbounds`
+//! By default the facts a proof gave are trusted: `nuw`, `nsw` and `inbounds`
 //! change nothing, and a `load` or a `store` reads and writes wherever its
 //! address is. Under [`Strict::Yes`] each one is checked where it is used,
 //! and so is the address of every `load` and `store` that is not marked
@@ -101,11 +101,11 @@ impl Default for Steps {
 /// does.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Strict {
-    /// `nowrap` and `inbounds` change nothing, and an `unreachable` end is
+    /// `nuw`, `nsw` and `inbounds` change nothing, and an `unreachable` end is
     /// [`InterpError::Unreachable`].
     #[default]
     No,
-    /// An `add`, `sub` or `mul` marked `nowrap` that wraps, an `elemaddr`
+    /// An `add`, `sub` or `mul` marked `nuw` or `nsw` that wraps, an `elemaddr`
     /// marked `inbounds` whose address leaves the block of its base, a
     /// `load` or a `store` not marked `unaligned` at an address the
     /// alignment of its leaf does not divide, and an `unreachable` end that
@@ -1245,18 +1245,6 @@ impl<'a> Machine<'a> {
             ctor: if holds { 0 } else { 1 },
             fields: Vec::new(),
         };
-        let checked = |option: VariantId, found: Option<u64>| match found {
-            Some(value) => Value::Variant {
-                variant: option,
-                ctor: 0,
-                fields: vec![Value::I64(value)],
-            },
-            None => Value::Variant {
-                variant: option,
-                ctor: 1,
-                fields: Vec::new(),
-            },
-        };
         let option = |option: VariantId, ty: Ty, found: Option<u64>| {
             let fields = match found {
                 Some(bits) => vec![Self::made(ty, bits)?],
@@ -1344,45 +1332,10 @@ impl<'a> Machine<'a> {
                     .ok_or_else(|| broken("`sizeof` of nothing the program has"))?
                     .size,
             ),
-            Op::Add { a, b, no_wrap } => {
-                let (a, b) = (self.word(base, *a)?, self.word(base, *b)?);
-                if *no_wrap && self.strict == Strict::Yes && a.checked_add(b).is_none() {
-                    return Err(self.wrong(frame, format!("`add nowrap` of {a} and {b} wraps")));
-                }
-                Value::I64(a.wrapping_add(b))
-            }
-            Op::Sub { a, b, no_wrap } => {
-                let (a, b) = (self.word(base, *a)?, self.word(base, *b)?);
-                if *no_wrap && self.strict == Strict::Yes && a.checked_sub(b).is_none() {
-                    return Err(self.wrong(frame, format!("`sub nowrap` of {a} and {b} wraps")));
-                }
-                Value::I64(a.wrapping_sub(b))
-            }
-            Op::Mul { a, b, no_wrap } => {
-                let (a, b) = (self.word(base, *a)?, self.word(base, *b)?);
-                if *no_wrap && self.strict == Strict::Yes && a.checked_mul(b).is_none() {
-                    return Err(self.wrong(frame, format!("`mul nowrap` of {a} and {b} wraps")));
-                }
-                Value::I64(a.wrapping_mul(b))
-            }
-            Op::ShiftRight { a, by } => Value::I64(
-                self.word(base, *a)?
-                    .checked_shr(u32::from(*by))
-                    .unwrap_or(0),
-            ),
-            Op::AddChecked { a, b, option } => checked(
-                *option,
-                self.word(base, *a)?.checked_add(self.word(base, *b)?),
-            ),
-            Op::MulChecked { a, b, option } => checked(
-                *option,
-                self.word(base, *a)?.checked_mul(self.word(base, *b)?),
-            ),
-            Op::Less { a, b, dec } => decision(*dec, self.word(base, *a)? < self.word(base, *b)?),
             Op::Equal { a, b, dec } => {
                 let holds = match (self.get(base, *a)?, self.get(base, *b)?) {
-                    (Value::I64(x), Value::I64(y)) | (Value::Ptr(x), Value::Ptr(y)) => x == y,
-                    _ => return Err(broken("`equal` of two values of other types")),
+                    (Value::Ptr(x), Value::Ptr(y)) => x == y,
+                    _ => return Err(broken("`equal` of two values that are no addresses")),
                 };
                 decision(*dec, holds)
             }

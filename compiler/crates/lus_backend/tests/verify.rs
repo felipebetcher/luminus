@@ -160,8 +160,7 @@ fn every_program_of_the_suite_verifies() {
 
 #[test]
 fn a_value_used_above_its_definition_is_out_of_scope() {
-    let text =
-        "function f() -> (i64) {\nb0():\n    v0 = add v1, v1\n    v1 = const 1\n    return v1\n}\n";
+    let text = "function f() -> (i64) {\nb0():\n    v0 = int add i64 v1, v1\n    v1 = const 1\n    return v1\n}\n";
     let found = errors(text);
     let want = at(
         Some(0),
@@ -177,7 +176,7 @@ fn a_value_used_above_its_definition_is_out_of_scope() {
 
 #[test]
 fn an_instruction_does_not_see_the_value_it_defines() {
-    let text = "function f() -> (i64) {\nb0():\n    v0 = add v0, v0\n    return v0\n}\n";
+    let text = "function f() -> (i64) {\nb0():\n    v0 = int add i64 v0, v0\n    return v0\n}\n";
     let found = errors(text);
     let want = at(
         Some(0),
@@ -219,7 +218,7 @@ const BRANCHES: &str = "variant Dec { yes; no; }
 
 function f(v0: i64) -> (i64) {
 b0(v0: i64):
-    v1 = less v0, v0 : Dec
+    v1 = compare ult i64 v0, v0 : Dec
     switch v1 { yes => b1, no => b2 }
 b1():
     v2 = const 1
@@ -277,7 +276,7 @@ fn a_value_that_the_branches_pass_on_is_in_scope_below_the_join() {
 
 function f(v0: i64) -> (i64) {
 b0(v0: i64):
-    v1 = less v0, v0 : Dec
+    v1 = compare ult i64 v0, v0 : Dec
     switch v1 { yes => b1, no => b2 }
 b1():
     v2 = const 1
@@ -300,11 +299,11 @@ b0(v0: i64):
     v1 = const 0
     jump b1(v1)
 b1(v2: i64):
-    v3 = less v2, v0 : Dec
+    v3 = compare ult i64 v2, v0 : Dec
     switch v3 { yes => b2, no => b3 }
 b2():
     v4 = const 1
-    v5 = add v2, v4
+    v5 = int add i64 v2, v4
     jump b1(v5)
 b3():
     return v2
@@ -318,7 +317,10 @@ fn the_body_of_a_loop_sees_what_was_made_before_it() {
 
 #[test]
 fn the_header_of_a_loop_does_not_see_what_its_body_makes() {
-    let text = LOOP.replace("v3 = less v2, v0 : Dec", "v3 = less v5, v0 : Dec");
+    let text = LOOP.replace(
+        "v3 = compare ult i64 v2, v0 : Dec",
+        "v3 = compare ult i64 v5, v0 : Dec",
+    );
     let found = errors(&text);
     assert_eq!(
         found,
@@ -338,10 +340,9 @@ fn the_header_of_a_loop_does_not_see_what_its_body_makes() {
 
 #[test]
 fn a_block_the_entry_does_not_reach_is_an_error_and_is_not_read_further() {
-    // The block below holds a shift of 99 and a use of a value above its own
-    // definition, and neither is reported.
-    let text =
-        "function f() -> () {\nb0():\n    return\nb1():\n    v0 = shr v0, 99\n    return\n}\n";
+    // The block below holds a use of a value above its own definition,
+    // which is not reported.
+    let text = "function f() -> () {\nb0():\n    return\nb1():\n    v0 = int add i64 v0, v0\n    return\n}\n";
     assert_eq!(
         one(text),
         at(Some(0), Some(1), None, RirErrorKind::BlockNotReachable)
@@ -997,7 +998,7 @@ fn one_around(insts: &str) -> RirError {
 #[test]
 fn arithmetic_is_on_machine_words() {
     assert_eq!(
-        one_around("    v2 = add v1, v0\n"),
+        one_around("    v2 = int add i64 v1, v0\n"),
         at(
             Some(0),
             Some(0),
@@ -1010,7 +1011,7 @@ fn arithmetic_is_on_machine_words() {
         )
     );
     assert_eq!(
-        one_around("    v2 = sub v0, v1\n"),
+        one_around("    v2 = int sub i64 v0, v1\n"),
         at(
             Some(0),
             Some(0),
@@ -1023,7 +1024,7 @@ fn arithmetic_is_on_machine_words() {
         )
     );
     assert_eq!(
-        one_around("    v2 = mul v0, v1\n"),
+        one_around("    v2 = int mul i64 v0, v1\n"),
         at(
             Some(0),
             Some(0),
@@ -1035,15 +1036,6 @@ fn arithmetic_is_on_machine_words() {
             }
         )
     );
-}
-
-#[test]
-fn a_shift_stays_inside_a_word() {
-    assert_eq!(
-        one_around("    v2 = shr v0, 64\n"),
-        at(Some(0), Some(0), Some(0), RirErrorKind::ShiftTooFar(64))
-    );
-    clean(&around("    v2 = shr v0, 63\n"));
 }
 
 #[test]
@@ -1227,7 +1219,7 @@ fn a_number_of_eight_bits_and_a_byte_are_two_types() {
     );
     // Nothing computes with either.
     assert_eq!(
-        one_around("    v2 = convert i64 to i8 v0\n    v3 = add v0, v2\n"),
+        one_around("    v2 = convert i64 to i8 v0\n    v3 = int add i64 v0, v2\n"),
         wrong(1, 2, Ty::I64, Ty::I8)
     );
 }
@@ -1378,40 +1370,49 @@ fn a_thread_is_made_on_two_addresses_and_joined_by_its_word() {
 #[test]
 fn a_checked_operation_names_an_option() {
     assert_eq!(
-        one_around("    v2 = add checked v0, v0 : Dec\n"),
+        one_around("    v2 = checked add i64 v0, v0 : Dec\n"),
         at(
             Some(0),
             Some(0),
             Some(0),
-            RirErrorKind::NotAnOption(VariantId::new(0))
+            RirErrorKind::NotAnOptionOf {
+                variant: VariantId::new(0),
+                ty: Ty::I64,
+            }
         )
     );
     assert_eq!(
-        one_around("    v2 = mul checked v0, v0 : Dec\n"),
+        one_around("    v2 = checked mul i64 v0, v0 : Dec\n"),
         at(
             Some(0),
             Some(0),
             Some(0),
-            RirErrorKind::NotAnOption(VariantId::new(0))
+            RirErrorKind::NotAnOptionOf {
+                variant: VariantId::new(0),
+                ty: Ty::I64,
+            }
         )
     );
-    // Exactly two constructors, as `less` and `equal` want exactly two.
+    // Exactly two constructors, as a comparison wants exactly two.
     assert_eq!(
-        one_around("    v2 = add checked v0, v0 : Option3\n"),
+        one_around("    v2 = checked add i64 v0, v0 : Option3\n"),
         at(
             Some(0),
             Some(0),
             Some(0),
-            RirErrorKind::NotAnOption(VariantId::new(2))
+            RirErrorKind::NotAnOptionOf {
+                variant: VariantId::new(2),
+                ty: Ty::I64,
+            }
         )
     );
-    clean(&around("    v2 = add checked v0, v0 : OptionI64\n"));
+    clean(&around("    v2 = checked add i64 v0, v0 : OptionI64\n"));
 }
 
 #[test]
 fn a_comparison_names_a_decision() {
     assert_eq!(
-        one_around("    v2 = less v0, v0 : OptionI64\n"),
+        one_around("    v2 = compare ult i64 v0, v0 : OptionI64\n"),
         at(
             Some(0),
             Some(0),
@@ -1420,7 +1421,7 @@ fn a_comparison_names_a_decision() {
         )
     );
     assert_eq!(
-        one_around("    v2 = equal v0, v0 : OptionI64\n"),
+        one_around("    v2 = equal v1, v1 : OptionI64\n"),
         at(
             Some(0),
             Some(0),
@@ -1433,7 +1434,7 @@ fn a_comparison_names_a_decision() {
 #[test]
 fn less_is_on_two_machine_words() {
     // Both operands are wrong, and both are reported.
-    let found = errors(&around("    v2 = less v1, v1 : Dec\n"));
+    let found = errors(&around("    v2 = compare ult i64 v1, v1 : Dec\n"));
     let want = at(
         Some(0),
         Some(0),
@@ -1448,7 +1449,7 @@ fn less_is_on_two_machine_words() {
 }
 
 #[test]
-fn equal_is_on_two_of_one_type() {
+fn equal_is_on_two_addresses() {
     assert_eq!(
         one_around("    v2 = equal v1, v0 : Dec\n"),
         at(
@@ -1462,24 +1463,23 @@ fn equal_is_on_two_of_one_type() {
             }
         )
     );
+    clean(&around("    v2 = compare eq i64 v0, v0 : Dec\n"));
     clean(&around("    v2 = equal v1, v1 : Dec\n"));
-    clean(&around("    v2 = equal v0, v0 : Dec\n"));
 }
 
 #[test]
 fn equal_is_on_no_variant() {
     let found = errors(&around(
-        "    v2 = less v0, v0 : Dec\n    v3 = equal v2, v2 : Dec\n",
+        "    v2 = compare ult i64 v0, v0 : Dec\n    v3 = equal v2, v2 : Dec\n",
     ));
-    // The second operand takes the type of the first, and the first is no
-    // machine word here, so both want an `i64` or a `ptr`.
+    // Both operands are addresses.
     let want = at(
         Some(0),
         Some(0),
         Some(1),
         RirErrorKind::WrongType {
             value: ValueId::new(2),
-            want: Want::IntOrAddress,
+            want: Want::Is(Ty::Ptr),
             got: Ty::Variant(VariantId::new(0)),
         },
     );
@@ -1958,7 +1958,7 @@ fn no_arm_of_a_switch_goes_to_the_entry_block() {
 function f() -> () {
 b0():
     v0 = const 1
-    v1 = less v0, v0 : Dec
+    v1 = compare ult i64 v0, v0 : Dec
     switch v1 { yes => b0, no => b1 }
 b1():
     return
@@ -2015,7 +2015,7 @@ fn a_switch_is_on_a_variant() {
 
 #[test]
 fn a_switch_names_a_constructor_its_variant_has() {
-    let text = "variant Dec { yes; no; }\n\nfunction f(v0: i64) -> () {\nb0(v0: i64):\n    v1 = less v0, v0 : Dec\n    switch v1 { 0 => b1, 4 => b1 }\nb1():\n    return\n}\n";
+    let text = "variant Dec { yes; no; }\n\nfunction f(v0: i64) -> () {\nb0(v0: i64):\n    v1 = compare ult i64 v0, v0 : Dec\n    switch v1 { 0 => b1, 4 => b1 }\nb1():\n    return\n}\n";
     assert_eq!(
         one(text),
         at(
@@ -2032,7 +2032,7 @@ fn a_switch_names_a_constructor_its_variant_has() {
 
 #[test]
 fn a_switch_names_a_constructor_at_most_once() {
-    let text = "variant Dec { yes; no; }\n\nfunction f(v0: i64) -> () {\nb0(v0: i64):\n    v1 = less v0, v0 : Dec\n    switch v1 { yes => b1, yes => b1 }\nb1():\n    return\n}\n";
+    let text = "variant Dec { yes; no; }\n\nfunction f(v0: i64) -> () {\nb0(v0: i64):\n    v1 = compare ult i64 v0, v0 : Dec\n    switch v1 { yes => b1, yes => b1 }\nb1():\n    return\n}\n";
     assert_eq!(
         one(text),
         at(
@@ -2482,7 +2482,7 @@ fn an_instruction_defines_as_many_values_as_it_gives() {
 fn every_error_comes_out_in_the_order_of_the_program() {
     let text = "function f(v0: i64) -> (i64) {
 b0(v0: i64):
-    v1 = shr v0, 70
+    v1 = const i8 300
     v2 = load v0 : i64
     return v0, v0
 b1():
@@ -2513,7 +2513,15 @@ b0():
                 None,
                 RirErrorKind::TooFewCtors(VariantId::new(0))
             ),
-            at(Some(0), Some(0), Some(0), RirErrorKind::ShiftTooFar(70)),
+            at(
+                Some(0),
+                Some(0),
+                Some(0),
+                RirErrorKind::ConstTooWide {
+                    ty: Ty::I8,
+                    bits: 300,
+                }
+            ),
             at(
                 Some(0),
                 Some(0),
@@ -2553,12 +2561,20 @@ b0():
 
 #[test]
 fn an_error_says_where_it_is_and_what_is_wrong() {
-    let error = at(Some(2), Some(3), Some(4), RirErrorKind::ShiftTooFar(70));
+    let error = at(
+        Some(2),
+        Some(3),
+        Some(4),
+        RirErrorKind::ConstTooWide {
+            ty: Ty::I8,
+            bits: 700,
+        },
+    );
     let text = error.to_string();
     assert!(text.contains("function 2"), "{text}");
     assert!(text.contains("b3"), "{text}");
     assert!(text.contains("instruction 4"), "{text}");
-    assert!(text.contains("70"), "{text}");
+    assert!(text.contains("700"), "{text}");
     let value = at(
         None,
         Some(1),
@@ -2679,7 +2695,7 @@ b0(v0: i64):
     v1 = alloca i64, v0
     v2 = const 0
     v3 = elemaddr inbounds v1, i64, v2
-    v4 = less v2, v0 : Dec
+    v4 = compare ult i64 v2, v0 : Dec
     switch v4 { yes => b1, no => b2 }
 b1():
     store v3, v0
@@ -2759,7 +2775,7 @@ b0(v0: i64, v1: ptr):
     jump b1(v1)
 b1(v2: ptr):
     v3 = alloca i64, v0
-    v4 = less v0, v0 : Dec
+    v4 = compare ult i64 v0, v0 : Dec
     switch v4 { yes => b2, no => b3 }
 b2():
     jump b1(v3)
@@ -2775,7 +2791,7 @@ fn the_address_of_an_array_on_the_stack_reaches_a_join_its_block_does_not_domina
     clean(&stack_program(
         "function f(v0: i64, v1: ptr) -> () {
 b0(v0: i64, v1: ptr):
-    v2 = less v0, v0 : Dec
+    v2 = compare ult i64 v0, v0 : Dec
     switch v2 { yes => b1, no => b2 }
 b1():
     v3 = alloca i64, v0
@@ -2804,7 +2820,7 @@ fn the_field_of_an_arm_on_a_variant_that_holds_the_array_goes_past_its_blocks() 
 b0(v0: i64):
     jump b1()
 b1():
-    v1 = less v0, v0 : Dec
+    v1 = compare ult i64 v0, v0 : Dec
     switch v1 { yes => b2, no => b4 }
 b2():
     v2 = alloca i64, v0
@@ -2832,7 +2848,7 @@ b1(v1: i64):
     v2 = slot [i64; 2]
     v3 = slot i64
     store v3, v2
-    v4 = less v1, v0 : Dec
+    v4 = compare ult i64 v1, v0 : Dec
     switch v4 { yes => b2, no => b3 }
 b2():
     jump b1(v1)
@@ -3020,7 +3036,7 @@ b1(v1: ptr, v2: i64):
     v3 = alloca i64, v2
     v4 = call id(v3)
     v5 = const 0
-    v6 = less v5, v2 : Dec
+    v6 = compare ult i64 v5, v2 : Dec
     switch v6 {{ yes => b2, no => b3 }}
 b2():
     jump b1(v4, v5)
@@ -3078,7 +3094,7 @@ b2(v4: i64):
 b0(v0: i64):
     jump b1()
 b1():
-    v1 = less v0, v0 : Dec
+    v1 = compare ult i64 v0, v0 : Dec
     switch v1 {{ yes => b2, no => b3 }}
 b2():
     v2 = alloca i64, v0
@@ -3087,7 +3103,7 @@ b2():
 b3():
     v4 = null
     v7 = const 0
-    v8 = less v0, v0 : Dec
+    v8 = compare ult i64 v0, v0 : Dec
     switch v8 {{ yes => b4, no => b7 }}
 b4():
     jump b5(v4)

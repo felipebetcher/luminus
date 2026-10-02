@@ -793,14 +793,6 @@ fn example(name: &str) -> (String, String) {
     )
 }
 
-/// The C compiler, or the test fails with the message the driver wrote. A
-/// missing `clang` is a failure, never a skip.
-fn require_clang() {
-    if let Err(error) = lus_backend::driver::Clang::find() {
-        panic!("{error}");
-    }
-}
-
 #[test]
 fn build_of_a_file_with_no_main_is_lus6005_and_writes_nothing() {
     let dir = scratch("build_no_main");
@@ -824,7 +816,7 @@ fn build_of_a_file_with_no_main_is_lus6005_and_writes_nothing() {
     );
     assert!(err.contains("a.lus:1:1"), "{err}");
     assert!(
-        err.contains("= expected: function (host: Ref Host)"),
+        err.contains("= expected: function (host: Host) -> (host)"),
         "{err}"
     );
     assert!(err.ends_with("1 error\n"), "{err}");
@@ -852,7 +844,7 @@ fn build_of_a_main_of_the_wrong_type_shows_its_type() {
     assert!(err.contains("= type: "), "{err}");
     assert!(err.contains("Bit"), "{err}");
     assert!(
-        err.contains("= expected: function (host: Ref Host)"),
+        err.contains("= expected: function (host: Host) -> (host)"),
         "{err}"
     );
     assert!(!out.exists());
@@ -906,117 +898,6 @@ fn build_of_a_file_that_is_not_there_gives_status_two() {
     assert!(err.starts_with("lus: "), "{err}");
 }
 
-#[test]
-#[ignore = "waits for lends (lang.md 4.6)"]
-fn dump_rir_prints_the_runtime_ir_of_hello() {
-    let (std, hello) = example("hello.lus");
-    let (status, out, err) = call(&["dump", "rir", "--root", &std, &hello]);
-    assert_eq!(status, 0, "{err}");
-    assert!(err.is_empty(), "{err}");
-    assert!(out.contains("symbol puts"), "{out}");
-    assert!(out.contains("\nmain = "), "{out}");
-}
-
-#[test]
-#[ignore = "waits for lends (lang.md 4.6)"]
-fn build_for_x86_64_linux_on_another_machine_compiles_to_an_object() {
-    require_clang();
-    let dir = scratch("build_x86_64_linux");
-    let (std, hello) = example("hello.lus");
-    let out = dir.join("hello.o");
-    let (status, _, err) = call(&[
-        "build",
-        "--root",
-        &std,
-        "--target",
-        "x86_64-linux",
-        "-o",
-        &out.to_string_lossy(),
-        &hello,
-    ]);
-    assert_eq!(status, 0, "{err}");
-    let bytes = fs::read(&out).unwrap_or_else(|error| panic!("{}: {error}", out.display()));
-    // An object or a program for Linux is an ELF file, whatever this machine is.
-    assert!(bytes.starts_with(b"\x7fELF"), "{err}");
-    assert!(!dir.join("hello.o.ll").exists());
-}
-
-#[test]
-#[ignore = "waits for lends (lang.md 4.6)"]
-fn emit_ir_writes_the_llvm_ir_beside_the_output_and_nothing_else_does() {
-    require_clang();
-    let dir = scratch("build_emit_ir");
-    let (std, hello) = example("hello.lus");
-    let kept = dir.join("kept");
-    let (status, _, err) = call(&[
-        "build",
-        "--root",
-        &std,
-        "--emit-ir",
-        "-o",
-        &kept.to_string_lossy(),
-        &hello,
-    ]);
-    assert_eq!(status, 0, "{err}");
-    assert!(kept.is_file());
-    let ir = fs::read_to_string(dir.join("kept.ll")).unwrap_or_default();
-    assert!(ir.contains("define "), "{ir}");
-    assert!(ir.contains("@puts"), "{ir}");
-
-    let plain = dir.join("plain");
-    let (status, _, err) = call(&[
-        "build",
-        "--root",
-        &std,
-        "-o",
-        &plain.to_string_lossy(),
-        &hello,
-    ]);
-    assert_eq!(status, 0, "{err}");
-    assert!(plain.is_file());
-    assert!(!dir.join("plain.ll").exists());
-}
-
-#[test]
-#[ignore = "waits for lends (lang.md 4.6)"]
-fn timings_on_build_prints_the_phases_of_check_and_then_the_back_end() {
-    require_clang();
-    let dir = scratch("build_timings");
-    let (std, hello) = example("hello.lus");
-    let out = dir.join("hello");
-    let (status, stdout, err) = call(&[
-        "build",
-        "--timings",
-        "--root",
-        &std,
-        "-o",
-        &out.to_string_lossy(),
-        &hello,
-    ]);
-    assert_eq!(status, 0, "{err}");
-    assert!(stdout.is_empty(), "{stdout}");
-    let phases: Vec<&str> = err
-        .lines()
-        .filter_map(|line| line.strip_prefix("time "))
-        .filter_map(|rest| rest.split_once(':'))
-        .map(|(phase, _)| phase)
-        .collect();
-    assert_eq!(
-        phases,
-        [
-            "modules and names",
-            "types and holes",
-            "passes over the core",
-            "kernel",
-            "lower",
-            "emit",
-            "clang",
-            "total"
-        ],
-        "{err}"
-    );
-}
-
 /// Builds `main.lus` among `files`, written to a directory of this test,
 /// with that directory as the root `case` and the real library as the root
 /// `std`. The build has to
@@ -1058,80 +939,6 @@ fn names_everything(err: &str) {
 }
 
 #[test]
-#[ignore = "waits for lends (lang.md 4.6)"]
-fn build_of_a_runtime_list_shows_its_type_by_name() {
-    // The prelude's `List` is a `0 type` (`lang.md` 2.4), so the program
-    // declares a list that runs: `Items` holds its tail by value, not behind
-    // a `Ptr`, so a value of it has no layout (`lang.md` 5).
-    let err = refused_by_the_lowering(
-        "build_runtime_list",
-        &[(
-            "main.lus",
-            "(Host, puts) = std.effects;
-
-Items = * type (T: * Type) { Nil, Cons(head: T, tail: Self(T)) };
-
-count = function (items: Items(u64)) -> u64 {
-    match items {
-        .Nil { 0 }
-        .Cons { 1 }
-    }
-};
-
-main = function (host: Ref Host) {
-    items: Items(u64) = .Cons(head = 7, tail = .Nil);
-    match count(items) == 1 {
-        .Yes { puts(host, text = \"one\"); }
-        .No { puts(host, text = \"not one\"); }
-    }
-};
-",
-        )],
-    );
-    assert!(err.starts_with("error[LUS6002]: "), "{err}");
-    assert!(err.contains("`Items`"), "{err}");
-    assert!(err.contains("= type: Items(u64)\n"), "{err}");
-    names_everything(&err);
-}
-
-#[test]
-#[ignore = "waits for lends (lang.md 4.6)"]
-fn build_of_a_definition_that_calls_itself_at_a_larger_type_shows_both_instances() {
-    let err = refused_by_the_lowering(
-        "build_larger_type",
-        &[(
-            "main.lus",
-            "(Host, puts) = std.effects;
-
-grow = function (T: Type, n: u64, fuel: Acc(Lt, nat(n))) -> u64 {
-    .Yes = 0 < n else {
-        .No { 0 }
-    };
-    self(n = n - 1, T = List(T), fuel = fuel.below(_))
-};
-
-main = function (host: Ref Host) {
-    match grow(n = 3, T = u64, fuel = wf_nat()) == 0 {
-        .Yes { puts(host, text = \"zero\"); }
-        .No { puts(host, text = \"not zero\"); }
-    }
-};
-",
-        )],
-    );
-    assert!(err.starts_with("error[LUS6004]: "), "{err}");
-    assert!(
-        err.contains("= building: case.main.grow(u64, _, _)\n"),
-        "{err}"
-    );
-    assert!(
-        err.contains("= asked: case.main.grow(List(u64), _, _)\n"),
-        "{err}"
-    );
-    names_everything(&err);
-}
-
-#[test]
 fn build_of_a_main_that_takes_no_world_shows_its_type() {
     let err = refused_by_the_lowering(
         "build_main_of_no_world",
@@ -1140,42 +947,8 @@ fn build_of_a_main_that_takes_no_world_shows_its_type() {
     assert!(err.starts_with("error[LUS6005]: "), "{err}");
     assert!(err.contains("= type: function () -> u64\n"), "{err}");
     assert!(
-        err.contains("= expected: function (host: Ref Host)\n"),
+        err.contains("= expected: function (host: Host) -> (host)\n"),
         "{err}"
     );
-    names_everything(&err);
-}
-
-#[test]
-#[ignore = "waits for lends (lang.md 4.6)"]
-fn build_of_two_externs_of_one_c_name_shows_both_c_types() {
-    let err = refused_by_the_lowering(
-        "build_one_c_name",
-        &[
-            (
-                "own.lus",
-                "Str = std.effects.Str;\n\npub extern puts: function (text: Ref Str) -> u64;\n",
-            ),
-            (
-                "main.lus",
-                "(Host, puts) = std.effects;
-own = case.own;
-
-main = function (host: Ref Host) {
-    n: u64 = own.puts(text = \"a\");
-    match n == 0 {
-        .Yes { puts(host, text = \"b\"); }
-        .No { puts(host, text = \"c\"); }
-    }
-};
-",
-            ),
-        ],
-    );
-    assert!(err.starts_with("error[LUS6006]: "), "{err}");
-    assert!(err.contains("= symbol: puts\n"), "{err}");
-    assert!(err.contains("= declared: effects.puts\n"), "{err}");
-    assert!(err.contains("= first: (ptr) -> i64\n"), "{err}");
-    assert!(err.contains("= second: (ptr) -> int\n"), "{err}");
     names_everything(&err);
 }
