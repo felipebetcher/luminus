@@ -244,6 +244,17 @@ Measured on the tree of this file, in the old language.
   rows of `bytes.lus`, each run both ways from core terms. On arm64 a read
   whose order does not acquire is followed by a branch on its value. The
   core gives `Thread`, the other widths and `Byte` no size yet.
+- The kernel reads the new library: `lus_cli/tests/kernel_library.rs` asks
+  it about every declaration the elaborator and the core accepted, 400 of
+  some 700, and lists what it refuses. The gate is run with
+  `LUS_LIBRARY=docs/scratchpad/classes/lib`. It refuses 21: 18 give a bare
+  list as the content of an array. Decided from it: the content of an
+  array is written `cells: 0 Array(T, n)`, and a list given for one owes
+  its length, read through the list functions of the prelude and decided
+  by 3.1; a call is an action by the type of its callee, whatever its head,
+  a function held at `0` included; an instance of a trait is no action.
+  The kernel tells a some-type by the field `self`, and the driver tells
+  it which name that is.
 
 ## Decided, not written yet
 

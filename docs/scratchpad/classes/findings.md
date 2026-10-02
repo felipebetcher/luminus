@@ -160,6 +160,11 @@ Everything found before the fifth pass is written, but these:
   `Ref` only: `Thread(R)`, the integers of other widths, `Byte` and
   `Unaligned(T)` have none, so a binder of one is lowered as holding
   nothing. `Builtins` has no entry for them, and the elaborator sets none.
+- **The table of actions lists every instance of a trait**: `malloc =
+  Allocator(heap, Heap, alloc, ..)` is a constructor applied to names, a
+  value form that unfolds, and no action. The core refuses `Kept(odd)` and
+  `Eq(memory.malloc.State, memory.Heap)` in a type (LUS4021), against 4.7.
+  The writer of arrays and of actions through a key has it.
 - **A some-type is told by its marks** in the core and the elaborator, so
   `(k: 0 u64, v: u64)` in a cell is malformed to the core where the kernel
   cuts it. It is told by the field `self` (the entry of `lang.md` above).
@@ -288,27 +293,36 @@ Everything found before the fifth pass is written, but these:
 
 ## `compiler/`, taken by the next agent of the kernel lane
 
+- **A list given for an array**: the kernel takes a length that converts or
+  an `Eq(length(v), n)` in scope. The rule reads `length` through `.Nil`,
+  `.Cons`, `[e; k]`, `append`, `take`, `drop`, `update`, `contents` and a
+  term of type `Array(T, m)`, and gives the equality to 3.1.
+- **`copy` of `ghost.lus`** is refused: `algebra.core(value)` in its result
+  type, a call through a field of a binder of a type of class `0`, is "a
+  call that is no term". Who is wrong is not settled.
 - **A cell, a cut, or the address of a dependent field** is typed only
   where its place states the type; as the direct body of a function, a
   scrutinee or a call head it is refused as malformed. The elaborator has
   to bind each. **The old passes of lends and contents** still walk bodies
-  with forms. **The frame mark** is told by its place only in typing; the
-  marks walk is looser. **The core carries no visibility**, so the kernel
-  cuts any type of one constructor; LUS4022 is the elaborator's alone.
-- **A some-type is told by its marks**; it is told by the field `self`.
-- **A callee whose type is of class `0`** (a type former, an erased or a
-  tracked function) has no binder in the program: `count = function (held:
-  0 Rack(T = u64, K = odd))` is refused with "a call that is no term stands
-  where no code is". **`malloc` of the new `memory.lus`** is refused with
-  "the table of actions is wrong". **A read of a local with an address and
-  an operator bound in front of one statement inside a branch**, `.No {
-  pass(v = x, w = n - 1) }`, is refused.
-- **The kernel has not read the new library.** It runs on `lus build`, and
-  no file of `lib/` gets that far yet.
+  with forms, and type terms again in a context with no definition of a
+  branch; only the binding of a call is fixed. **The frame mark** is told
+  by its place only in typing; the marks walk is looser. **The core carries
+  no visibility**, so the kernel cuts any type of one constructor; LUS4022
+  is the elaborator's alone.
+- **`lus_cli/tests/kernel_library.rs`** runs the kernel on every accepted
+  declaration of the library named by `LUS_LIBRARY`, and lists the
+  refusals it expects: 21 today, 18 of them a list for an array that the
+  library still writes as a bare list, `malloc` (the core's table),
+  `Rest` of `vec.lus` (the elaborator names the value of a dependent cell
+  by its field), `copy`. With the variable unset it reads nothing.
+- **`check` with no name** is what `mutants.rs`, `evidence.rs` and
+  `strict.rs` call; it reads every tuple as a record. `tests/source.rs`
+  filters the refusals of the three instances of its library; it flips
+  when the core's table is fixed. `matching::refine` pushes a twin without
+  the content `push_twin_holding` keeps.
 - **Left by the writer of the classes**: a call is read before its caller
   unfolds it, and no caller was audited; a `match` under a `let` in result
-  position is not checked branch by branch; the rule of a list for an
-  array types the term twice and reads a typing error as "not this rule".
+  position is not checked branch by branch.
 
 ## `model/`, taken by the next agent that writes it
 
