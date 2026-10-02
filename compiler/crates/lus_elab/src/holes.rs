@@ -3131,6 +3131,13 @@ fn unfolded(cx: &mut Cx, depth: Lvl, unfold: &Env, value: &Value) -> Result<Term
 /// otherwise in an order that holds. A definition of a branch comes from a
 /// unification that checks that it does not mention what it defines, so such
 /// an order exists (`lang.md` 2.6).
+///
+/// A goal of function type is decided under its own parameters (`lang.md`
+/// section 3), and a proof the certificate numbers may be one of them. The
+/// parameters stand past `depth`, and no branch defines one. A proof that
+/// names one is written under the kept locals and then the parameters, and
+/// any other under the kept locals alone, as each is where no branch defined
+/// a name.
 fn closing(
     cx: &mut Cx,
     scope: &Scope,
@@ -3147,6 +3154,10 @@ fn closing(
         .filter(|level| cx.def(*level).is_none())
         .collect();
     let goal_term = unfolded(cx, depth, &unfold, goal)?;
+    // The parameters of the goal, which a proof may name, stay as they are.
+    let inner = Lvl(scope.depth.0.max(depth.0));
+    let unfold_inner =
+        (depth.0..inner.0).fold(unfold.clone(), |env, at| env.push(Value::var(Lvl(at))));
     let mut proofs = Vec::with_capacity(hypotheses.len());
     for &term in hypotheses {
         let proof = match scope.facts.iter().find(|fact| fact.term == term) {
@@ -3156,15 +3167,25 @@ fn closing(
                 None => return Ok(None),
             },
         };
-        proofs.push(unfolded(cx, depth, &unfold, &proof)?);
+        // A proof that cannot be written under the locals alone names a
+        // parameter of the goal.
+        let (term, names_parameter) = match unfolded(cx, depth, &unfold, &proof) {
+            Ok(term) => (term, false),
+            Err(CoreError::BadId) if inner.0 > depth.0 => {
+                (unfolded(cx, inner, &unfold_inner, &proof)?, true)
+            }
+            Err(error) => return Err(error),
+        };
+        proofs.push((term, names_parameter));
     }
     // What each binder kept needs, found from the goal and the proofs and then
     // from the types of what they found.
     let mut needs: BTreeMap<Lvl, Vec<Lvl>> = BTreeMap::new();
     let mut types: BTreeMap<Lvl, TermId> = BTreeMap::new();
     let mut waiting = mentioned(cx, depth, goal_term, &open)?;
-    for &proof in &proofs {
-        waiting.extend(mentioned(cx, depth, proof, &open)?);
+    for &(proof, names_parameter) in &proofs {
+        let at = if names_parameter { inner } else { depth };
+        waiting.extend(mentioned(cx, at, proof, &open)?);
     }
     while let Some(level) = waiting.pop() {
         if needs.contains_key(&level) {
@@ -3204,9 +3225,19 @@ fn closing(
     let under = Lvl(u32::try_from(kept.len()).unwrap_or(u32::MAX));
     let moved = eval_at(cx, &places, goal_term, 0)?;
     let goal = quote(cx, under, &moved, QuoteMode::Folded)?;
+    let places_inner = (depth.0..inner.0).fold(places.clone(), |env, at| {
+        env.push(Value::var(Lvl(under
+            .0
+            .saturating_add(at.saturating_sub(depth.0)))))
+    });
+    let under_inner = Lvl(under.0.saturating_add(inner.0.saturating_sub(depth.0)));
     let mut written = Vec::with_capacity(proofs.len());
-    for proof in proofs {
-        let moved = eval_at(cx, &places, proof, 0)?;
+    for (proof, names_parameter) in proofs {
+        let (places, under) = match names_parameter {
+            true => (&places_inner, under_inner),
+            false => (&places, under),
+        };
+        let moved = eval_at(cx, places, proof, 0)?;
         written.push(quote(cx, under, &moved, QuoteMode::Folded)?);
     }
     let goal = if binders.is_empty() {
