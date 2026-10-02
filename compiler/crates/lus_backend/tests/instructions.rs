@@ -32,9 +32,9 @@ use lus_backend::driver::{BuildJob, Clang, OptLevel, run as run_built};
 use lus_backend::layout::Target;
 use lus_backend::llvm::{Dialect, EmitOptions, emit, emit_for};
 use lus_backend::lower::erase::Presence;
-use lus_backend::lower::externs::{ExternArg, ExternCall, Externs};
+use lus_backend::lower::externs::{ExternArg, ExternCall, Externs, Plan};
 use lus_backend::lower::leaves::Leaves;
-use lus_backend::lower::{Entries, lower_entries};
+use lus_backend::lower::{Entries, LowerError, lower_entries};
 use lus_backend::rir::build::FunctionBuilder;
 use lus_backend::rir::interp::{InterpError, Steps, Strict, run_with};
 use lus_backend::rir::parse::parse_program;
@@ -2428,6 +2428,8 @@ impl Rows {
             "bytes.freeze_bytes",
             "memory.read_at",
             "memory.set_at",
+            // An extern of a program, which is a C symbol.
+            "hand.putc",
         ] {
             let short = name.rsplit('.').next().unwrap_or(name);
             let id = b.declare(short, word);
@@ -2498,7 +2500,13 @@ impl Rows {
     }
 
     /// Plans a call of an extern of the library with these arguments.
-    fn plan(&mut self, qualified: &str, args: &[ExternArg]) -> lus_backend::lower::externs::Plan {
+    fn plan(&mut self, qualified: &str, args: &[ExternArg]) -> Plan {
+        self.try_plan(qualified, args)
+            .unwrap_or_else(|error| panic!("{qualified} is planned: {error:?}"))
+    }
+
+    /// The same, or why the table refuses the call.
+    fn try_plan(&mut self, qualified: &str, args: &[ExternArg]) -> Result<Plan, LowerError> {
         let id = *self.ids.get(qualified).expect("the extern is declared");
         let result = self.ty("u64");
         let call = ExternCall {
@@ -2510,15 +2518,13 @@ impl Rows {
         };
         let b = &self.b;
         let names = |name: Name| b.text(name);
-        self.externs
-            .plan(
-                &mut self.cx,
-                &mut self.levels,
-                &names,
-                &mut self.table,
-                &call,
-            )
-            .unwrap_or_else(|error| panic!("{qualified} is planned: {error:?}"))
+        self.externs.plan(
+            &mut self.cx,
+            &mut self.levels,
+            &names,
+            &mut self.table,
+            &call,
+        )
     }
 
     /// The leaves of a type.
@@ -2534,14 +2540,14 @@ impl Rows {
 
 /// The plans of the calls `bytes_main` writes.
 struct BytePlans {
-    bytes_of: lus_backend::lower::externs::Plan,
-    value_at: lus_backend::lower::externs::Plan,
-    number: lus_backend::lower::externs::Plan,
-    value: lus_backend::lower::externs::Plan,
-    read_at: lus_backend::lower::externs::Plan,
-    set_at: lus_backend::lower::externs::Plan,
-    copy_bytes: lus_backend::lower::externs::Plan,
-    freeze_bytes: lus_backend::lower::externs::Plan,
+    bytes_of: Plan,
+    value_at: Plan,
+    number: Plan,
+    value: Plan,
+    read_at: Plan,
+    set_at: Plan,
+    copy_bytes: Plan,
+    freeze_bytes: Plan,
 }
 
 impl BytePlans {
@@ -2622,7 +2628,7 @@ impl BytePlans {
 /// Writes one planned call where the function has got to, and gives its
 /// leaves and the block that is open after it.
 fn call(
-    plan: &lus_backend::lower::externs::Plan,
+    plan: &Plan,
     function: &mut FunctionBuilder<'_>,
     at: BlockId,
     args: &[Vec<ValueId>],
@@ -2941,4 +2947,18 @@ fn the_interpreter_refuses_a_memcpy_between_two_ranges_that_overlap() {
         matches!(found, Err(InterpError::Overlap { size: 8, .. })),
         "{found:?}"
     );
+}
+
+#[test]
+fn a_c_symbol_that_takes_a_u8_or_a_byte_is_refused_where_it_is_called() {
+    let mut rows = Rows::new();
+    for name in ["u8", "Byte"] {
+        let found = rows.try_plan("hand.putc", &[rows.runtime(name)]);
+        assert!(
+            matches!(&found, Err(LowerError::Internal { what, .. }) if what.contains("cross to C")),
+            "{name}: {found:?}"
+        );
+    }
+    // A word crosses.
+    assert!(rows.try_plan("hand.putc", &[rows.runtime("u64")]).is_ok());
 }

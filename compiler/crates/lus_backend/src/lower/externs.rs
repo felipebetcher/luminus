@@ -994,6 +994,15 @@ impl Externs {
             params.push((index, ctype));
         }
         let result = ask.ctype(ask.call.result)?;
+        // The C ABI written here is the one of leaves of one word, so a
+        // `u8` and a `Byte` do not cross yet, alone or in a struct.
+        for ctype in ctypes.iter().chain(result.iter()) {
+            if ask.holds_a_byte(*ctype) {
+                return Err(ask.internal(
+                    "a C symbol takes or gives a `u8` or a `Byte`, which do not cross to C",
+                ));
+            }
+        }
         let symbol = self.declare(ask, &name, ctypes, result)?;
         Ok(Kind::Symbol { symbol, params })
     }
@@ -1532,6 +1541,28 @@ impl Ask<'_, '_> {
             id,
             def.ctors.iter().map(|ctor| ctor.fields.clone()).collect(),
         ))
+    }
+
+    /// True when a C type holds a leaf of one byte, alone, in the struct it
+    /// names or in a variant.
+    fn holds_a_byte(&self, ctype: CType) -> bool {
+        let program = self.leaves.builder().program();
+        let narrow = |ty: &Ty| matches!(ty, Ty::I8 | Ty::Byte);
+        let mut leaves = program.ctype_leaves(ctype).unwrap_or_default();
+        let mut seen = Vec::new();
+        while let Some(leaf) = leaves.pop() {
+            match leaf {
+                Ty::Variant(id) if !seen.contains(&id) => {
+                    seen.push(id);
+                    if let Some(def) = program.variant(id) {
+                        leaves.extend(def.ctors.iter().flat_map(|ctor| ctor.fields.clone()));
+                    }
+                }
+                other if narrow(&other) => return true,
+                _ => {}
+            }
+        }
+        false
     }
 
     /// The C type of a value of a type, or `None` when it has no leaf.
