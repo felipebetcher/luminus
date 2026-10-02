@@ -345,7 +345,10 @@ pub free = function (
 // Vec, cut. The cells of its three fields and its shell (lang.md 2.10); the
 // block before the element and the block after it; and the Alloc of the block.
 // The two ranges hold what a cut of the block leaves in them: the `take` and
-// the `drop` of its content (lang.md 4.6).
+// the `drop` of its content (lang.md 4.6). The count of the second is written
+// as the cuts leave it, the cells from `index` on less one: a count stands in
+// the type of its range, where it is the same only by computation
+// (lang.md 3.2).
 Rest = function (
     T: 1 Type,
     id: Region,
@@ -365,7 +368,7 @@ Rest = function (
             take(index, append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))])),
         ),
         right: Access(
-            at_offset(held.buf, .Succ(index), count = sub(nat(held.cap), .Succ(index))),
+            at_offset(held.buf, .Succ(index), count = sub(sub(nat(held.cap), index), 1)),
             drop(
                 .Succ(index),
                 append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))]),
@@ -375,7 +378,9 @@ Rest = function (
     )
 };
 
-// One load and one addition. The trade is nothing at runtime.
+// One load and one addition. The trade is nothing at runtime. `flat` says that
+// `T` reaches no Mask: the kept part holds cells of `T`, and its depth is owed
+// to `make` (lang.md 3.6). A call decides it at its `T`.
 pub lend = function (
     T: 1 Type,
     id: Region,
@@ -385,6 +390,7 @@ pub lend = function (
     access: Access(vector, held),
     index: u64,
     in_bounds: Lt(nat(index), length(held.items)),
+    flat: Lt(depth(T), 1),
 ) -> (
     element: Ref(T),
     same: Eq(element, at_cell(held.buf, nat(index))),
@@ -405,7 +411,8 @@ pub lend = function (
     // empty body: where it ends, the block is mended from the two ranges and
     // the cell that came back, and the Vec from its fields and its shell. The
     // facts above are erased, so the lambda captures them. The kept part
-    // reaches no Mask, so `bound` is left out.
+    // reaches what `T` reaches, which `flat` says is no Mask, so `bound` is
+    // left out.
     trade.make(
         Give = Access(element, item),
         Get = Access(vector, held),

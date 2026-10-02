@@ -1,0 +1,7 @@
+error[LUS3002]: an equality hole fails: `buf_access` asks the cell to hold `append(held.items, replicate(sub(nat(held.cap), 0), Uninit))`, and `s.buf_access` says it holds `append(held.items, replicate(sub(nat(held.cap), nat(held.len)), Uninit))`
+  --> main.lus:19:13
+   |
+19 |             (room = .No)
+   |             ^^^^^^^^^^^^
+   = left: append(held.items, replicate(sub(nat(held.cap), nat(held.len)), Uninit))
+   = right: append(held.items, replicate(sub(nat(held.cap), 0), Uninit))

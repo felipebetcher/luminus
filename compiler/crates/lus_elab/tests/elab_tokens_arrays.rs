@@ -456,3 +456,40 @@ fn a_read_of_an_empty_cell_at_an_index_is_refused() {
     );
     assert!(out.text.contains("`buf[..]`"), "{}", out.text);
 }
+
+/// Two ranges of one array that start at numbers the arithmetic of 3.1
+/// decides the same are one address (`lang.md` 3.2): nothing depends on
+/// where a range starts, so congruence is taken there. The count of a range
+/// stands in its type, and the two are written with one count.
+#[test]
+fn two_ranges_that_start_at_numbers_decided_equal_are_one_address() {
+    let out = passes(
+        "two_ranges_that_start_at_numbers_decided_equal_are_one_address",
+        "pub same = function (n: Nat, a: Ref(Array(u64, n)), k: Nat, c: Nat)\n\
+         \x20   -> Eq(at_offset(a, add(k, 1), count = c), at_offset(a, .Succ(k), count = c)) {\n\
+         \x20   _\n\
+         };\n\
+         pub inner = function (n: Nat, a: Ref(Array(u64, n)), k: Nat, c: Nat)\n\
+         \x20   -> Eq(at_offset(at_offset(a, k, count = sub(n, k)), 1, count = c), at_offset(a, .Succ(k), count = c)) {\n\
+         \x20   law = memory.offset_of_offset(a, k, sub(n, k), 1, c);\n\
+         \x20   _\n\
+         };\n",
+        &[],
+    );
+    assert!(out.dump.contains("cong("), "{}", out.dump);
+}
+
+/// Two ranges that start at two numbers nothing relates are not known to be
+/// one address (LUS3002).
+#[test]
+fn two_ranges_that_start_at_numbers_nothing_relates_are_not_one_address() {
+    let out = fails(
+        "two_ranges_that_start_at_numbers_nothing_relates_are_not_one_address",
+        "LUS3002",
+        "pub same = function (n: Nat, a: Ref(Array(u64, n)), k: Nat, j: Nat, c: Nat)\n\
+         \x20   -> Eq(at_offset(a, j, count = c), at_offset(a, k, count = c)) {\n\
+         \x20   _\n\
+         };\n",
+    );
+    assert!(out.text.contains("left = j, right = k"), "{}", out.text);
+}
