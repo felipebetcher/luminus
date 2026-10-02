@@ -88,6 +88,7 @@ use lus_core::error::MAX_DEPTH;
 use lus_core::eval::{Cx, Unfolding, close_body, eval, force, force_at_with, open_telescope};
 use lus_core::ids::TermId;
 use lus_core::ids::{Class, FixId, GlobalId, Ix, LetId, Lvl, Mark, MatchId, Name, Origin};
+use lus_core::integer::Width;
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
@@ -1945,6 +1946,18 @@ impl<'a> Lowering<'a> {
                 let leaves = w.one(Op::ConstI64(number), origin)?;
                 self.finish_value(w, tail, leaves, origin)
             }
+            // A literal of an integer type is the constant of its width
+            // (`lang.md` 2.11): its bits, with zeros above the width.
+            Term::Integer(ty, bits) => {
+                let op = match ty.width {
+                    Width::W8 => Op::Const { ty: Ty::I8, bits },
+                    Width::W16 => Op::Const { ty: Ty::I16, bits },
+                    Width::W32 => Op::Const { ty: Ty::I32, bits },
+                    Width::W64 => Op::ConstI64(bits),
+                };
+                let leaves = w.one(op, origin)?;
+                self.finish_value(w, tail, leaves, origin)
+            }
             Term::Str(id) => {
                 let string = match &mut w.out {
                     Out::Plan(leaves) => {
@@ -2217,11 +2230,16 @@ impl<'a> Lowering<'a> {
             .global(global)
             .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
         let ty = self.eval_closed(decl.ty, origin)?;
-        // A declaration of class `0` produces nothing (`lang.md` 2.2).
+        // A declaration of class `0` produces nothing (`lang.md` 2.2), and
+        // neither does one of class `tracked`, which is a token (`lang.md`
+        // 1.1): the `RootMask` of the first thread, bound around the body
+        // of `main`, is one (`lang.md` 4.2 and 4.8).
         let nothing = decl.kind == GlobalKind::Extern
-            && class_of(self.cx, Locals::closed(), &ty)
-                .map_err(|error| core_error(origin, error))?
-                == Class4::Zero;
+            && matches!(
+                class_of(self.cx, Locals::closed(), &ty)
+                    .map_err(|error| core_error(origin, error))?,
+                Class4::Zero | Class4::Tracked
+            );
         if nothing || (decl.kind == GlobalKind::Def && !self.runs(global)) {
             return self.finish_value(w, tail, Vec::new(), origin);
         }

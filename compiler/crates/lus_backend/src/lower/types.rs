@@ -599,6 +599,7 @@ fn same_term(store: &TermStore, one: TermId, other: TermId, rec: u32) -> Result<
         (Term::Ctor(a), Term::Ctor(b)) => a == b,
         (Term::Sort(a, _), Term::Sort(b, _)) => a == b,
         (Term::U64(a), Term::U64(b)) => a == b,
+        (Term::Integer(t, a), Term::Integer(u, b)) => t == u && a == b,
         (Term::Nat(a), Term::Nat(b)) => store.nat(a) == store.nat(b),
         (Term::Str(a), Term::Str(b)) => store.str_bytes(a) == store.str_bytes(b),
         (Term::Pi(a, x, _), Term::Pi(b, y, _)) | (Term::Lam(a, x), Term::Lam(b, y)) => {
@@ -967,6 +968,32 @@ mod tests {
         let store = cx.store();
         assert_eq!(strictly_contains(store, array, list), Ok(true));
         assert_eq!(strictly_contains(store, list, array), Ok(false));
+    }
+
+    #[test]
+    fn a_literal_of_an_integer_type_is_the_same_at_one_type_and_one_number() {
+        use lus_core::integer::{IntegerType, Sign, Width};
+        let mut f = fixture();
+        let byte = IntegerType {
+            sign: Sign::Unsigned,
+            width: Width::W8,
+        };
+        let signed = IntegerType {
+            sign: Sign::Signed,
+            width: Width::W8,
+        };
+        // `Vec(3)` holds another `3` of `u8`, and no `3` of `i8` and no `4`.
+        let inside = f.p.b.add(Term::Integer(byte, 3));
+        let head = f.p.b.type_con(f.vec);
+        let big = f.p.b.app(head, &[inside]);
+        let same = f.p.b.add(Term::Integer(byte, 3));
+        let other_type = f.p.b.add(Term::Integer(signed, 3));
+        let other_number = f.p.b.add(Term::Integer(byte, 4));
+        let cx = f.p.b.take_cx();
+        let store = cx.store();
+        assert_eq!(strictly_contains(store, big, same), Ok(true));
+        assert_eq!(strictly_contains(store, big, other_type), Ok(false));
+        assert_eq!(strictly_contains(store, big, other_number), Ok(false));
     }
 
     #[test]
