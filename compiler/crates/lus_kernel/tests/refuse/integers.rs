@@ -1,7 +1,7 @@
 //! A literal of an integer type (`lang.md` 2.11): its type is `Integer` at
 //! its sign and its width, and its bits are zero above the width.
 
-use lus_core::ids::{Class, CtorId, GlobalId, TermId};
+use lus_core::ids::{Class, CtorId, GlobalId, TermId, TypeConId};
 use lus_core::integer::{IntegerType, Sign, Width};
 use lus_core::signature::GlobalKind;
 use lus_core::term::{SortClass, Term};
@@ -11,15 +11,17 @@ use crate::fixture::{Case, Fx};
 
 /// `Sign`, `Width` and `Integer` of `machine.lus`, as the signature names
 /// them.
-struct Machine {
-    fx: Fx,
-    integer: GlobalId,
-    signs: [CtorId; 2],
-    widths: [CtorId; 4],
+pub struct Machine {
+    pub fx: Fx,
+    pub sign: TypeConId,
+    pub width: TypeConId,
+    pub integer: GlobalId,
+    pub signs: [CtorId; 2],
+    pub widths: [CtorId; 4],
 }
 
 impl Machine {
-    fn new() -> Machine {
+    pub fn new() -> Machine {
         let mut fx = Fx::new();
         // Sign = 0 type { Unsigned, Signed };
         // Width = 0 type { W8, W16, W32, W64 };
@@ -45,6 +47,8 @@ impl Machine {
         builtins.widths = widths.map(Some);
         Machine {
             fx,
+            sign,
+            width,
             integer,
             signs,
             widths,
@@ -52,7 +56,7 @@ impl Machine {
     }
 
     /// `Integer(sign, width)` at the constructors of `ty`.
-    fn ty(&mut self, ty: IntegerType) -> TermId {
+    pub fn ty(&mut self, ty: IntegerType) -> TermId {
         let sign = match ty.sign {
             Sign::Unsigned => self.signs[0],
             Sign::Signed => self.signs[1],
@@ -69,7 +73,7 @@ impl Machine {
     }
 
     /// The literal of `ty` with those bits, at `HERE`.
-    fn literal(&mut self, ty: IntegerType, bits: u64) -> TermId {
+    pub fn literal(&mut self, ty: IntegerType, bits: u64) -> TermId {
         let literal = self.fx.b.add(Term::Integer(ty, bits));
         self.fx.here(literal)
     }

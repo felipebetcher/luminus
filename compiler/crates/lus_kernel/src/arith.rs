@@ -19,6 +19,7 @@ use lus_core::arith::linear::{Linear, Unknown};
 use lus_core::arith::problem;
 use lus_core::arith::rational::Rational;
 use lus_core::ids::{DecidedId, Lvl, Origin};
+use lus_core::integer::{Sign, Width};
 use lus_core::store::{Evidence, LexCase};
 use lus_decide::omega::{Decision, decide};
 use num_bigint::{BigInt, BigUint};
@@ -26,7 +27,7 @@ use num_bigint::{BigInt, BigUint};
 use crate::eval::{self, binder_type, binders, enter, eval, fresh, leave, open, whnf};
 use crate::typing::{self, Context, Local};
 use crate::value::{Elim, Env, Value, ValueKind};
-use crate::{Kernel, Refusal, Why, depth, forms, objective, size};
+use crate::{Kernel, Refusal, Why, depth, forms, integers, objective, size};
 
 /// Checks the evidence of the decided hole `id` against its goal, closed:
 /// none is `Why::Unproved`, and evidence that does not prove the goal is
@@ -938,8 +939,9 @@ enum Kind {
 struct Translation {
     problem: Problem,
     kinds: Vec<Kind>,
-    /// The unknowns that are atoms `nat(x)`, each once.
-    bounded: Vec<u32>,
+    /// The unknowns that are atoms `nat(x)`, each with the highest value of
+    /// the type of `x`.
+    bounded: BTreeMap<u32, BigInt>,
     depth: Lvl,
     /// The locals of the goal, which the layout of a type reads the classes
     /// of.
@@ -954,7 +956,7 @@ fn translate(kernel: &mut Kernel, scope: &Scope, goal: &Value) -> Result<Option<
     let mut work = Translation {
         problem: Problem::default(),
         kinds: Vec::new(),
-        bounded: Vec::new(),
+        bounded: BTreeMap::new(),
         depth: scope.depth,
         cx: scope.cx.clone(),
     };
@@ -973,7 +975,6 @@ fn translate(kernel: &mut Kernel, scope: &Scope, goal: &Value) -> Result<Option<
         };
         work.state(kernel, &negated)?;
     }
-    let top = (BigInt::from(1u32) << 64u32) - 1u32;
     // Unknowns are numbered as they are met, so their order is the order
     // they were met.
     for (number, kind) in work.kinds.iter().enumerate() {
@@ -984,11 +985,13 @@ fn translate(kernel: &mut Kernel, scope: &Scope, goal: &Value) -> Result<Option<
                 work.problem.strict.insert(fact);
                 work.problem.facts.push(Lin::unknown(unknown));
             }
-            Kind::Atom(_) if work.bounded.contains(&unknown) => {
-                let bound = Lin::constant(top.clone()).minus(&Lin::unknown(unknown));
-                work.problem.facts.push(bound);
+            Kind::Atom(_) => {
+                if let Some(top) = work.bounded.get(&unknown) {
+                    let bound = Lin::constant(top.clone()).minus(&Lin::unknown(unknown));
+                    work.problem.facts.push(bound);
+                }
             }
-            Kind::Atom(_) | Kind::Sub(..) | Kind::Half(_) => {}
+            Kind::Sub(..) | Kind::Half(_) => {}
         }
     }
     work.problem.unknowns = u32::try_from(work.kinds.len()).unwrap_or(u32::MAX);
@@ -1276,12 +1279,30 @@ impl Translation {
                         [of] if id == builtins.align => {
                             return self.align(kernel, value, of);
                         }
-                        [machine] if id == builtins.nat_of_u64 => {
-                            let machine = whnf(kernel, machine)?;
-                            if let ValueKind::U64(number) = machine.kind() {
-                                return Ok(Lin::constant(BigInt::from(*number)));
+                        // `nat` of a literal is that literal, and of anything
+                        // else an atom with the bound of its type.
+                        [.., machine] if id == builtins.nat_of_u64 => {
+                            if let Some((ty, bits)) = integers::literal(kernel, machine)?
+                                && ty.sign == Sign::Unsigned
+                            {
+                                return Ok(Lin::constant(BigInt::from(bits)));
                             }
-                            return self.atom(kernel, value, true);
+                            return self.atom(kernel, value);
+                        }
+                        // The `op` of a `nat_op` is written at each use, so
+                        // the call is the function it names (`lang.md`
+                        // 2.11): a sum and a difference are read, and any
+                        // other is the atom its function is.
+                        [op, a, b] if id == builtins.nat_op => {
+                            match integers::arith_op(kernel, op)? {
+                                Some(integers::Arith::Add) => {
+                                    let a = self.term(kernel, a)?;
+                                    let b = self.term(kernel, b)?;
+                                    return Ok(a.plus(&b));
+                                }
+                                Some(integers::Arith::Sub) => return self.sub(kernel, a, b),
+                                _ => {}
+                            }
                         }
                         _ => {}
                     }
@@ -1305,7 +1326,7 @@ impl Translation {
             {
                 self.term(kernel, &normal)
             }
-            _ => self.atom(kernel, value, false),
+            _ => self.atom(kernel, value),
         }
     }
 
@@ -1315,7 +1336,7 @@ impl Translation {
     fn align(&mut self, kernel: &mut Kernel, value: &Value, of: &Value) -> Result<Lin, Refusal> {
         match size::layout(kernel, &self.cx, of)? {
             Some(layout) => Ok(Lin::constant(BigInt::from(layout.align))),
-            None => self.atom(kernel, value, false),
+            None => self.atom(kernel, value),
         }
     }
 
@@ -1333,7 +1354,7 @@ impl Translation {
     fn size(&mut self, kernel: &mut Kernel, value: &Value, of: &Value) -> Result<Lin, Refusal> {
         let builtins = *kernel.signature.builtins();
         let Some(size) = builtins.size else {
-            return self.atom(kernel, value, false);
+            return self.atom(kernel, value);
         };
         if let Some(layout) = size::layout(kernel, &self.cx, of)? {
             return Ok(Lin::constant(BigInt::from(layout.size)));
@@ -1344,17 +1365,17 @@ impl Translation {
             ValueKind::Global(id, spine) if Some(*id) == builtins.array => match spine.as_slice() {
                 [Elim::App(args)] => match args.as_slice() {
                     [elem, len] => (elem.clone(), len.clone()),
-                    _ => return self.atom(kernel, value, false),
+                    _ => return self.atom(kernel, value),
                 },
-                _ => return self.atom(kernel, value, false),
+                _ => return self.atom(kernel, value),
             },
-            _ => return self.atom(kernel, value, false),
+            _ => return self.atom(kernel, value),
         };
         let of_elem = Value::new(ValueKind::Global(size, vec![Elim::App(vec![elem])]));
         let e = self.term(kernel, &of_elem)?;
         let n = self.term(kernel, &len)?;
         let before = self.kinds.len();
-        let s = self.atom(kernel, value, false)?;
+        let s = self.atom(kernel, value)?;
         if self.kinds.len() > before {
             self.problem.guarded.push(Guarded {
                 guard: s.shifted(-1),
@@ -1369,14 +1390,14 @@ impl Translation {
     }
 
     /// The unknown of an atom: the one of an earlier atom it converts with, or
-    /// a new one. An atom whose normal form is `nat(x)` has
-    /// `2^64 - 1 - nat(x) >= 0` (`lang.md` 3.1, "Built in"), whatever
-    /// spelling it was met under first: `len_nat(x)`, whose body is
-    /// `nat(x)`, is bounded when it is created, and an atom met first under
-    /// a spelling not seen to be `nat(..)` is bounded when a `nat(x)` merges
-    /// into it.
-    fn atom(&mut self, kernel: &mut Kernel, value: &Value, bounded: bool) -> Result<Lin, Refusal> {
-        let bounded = bounded || self.is_machine_number(kernel, value)?;
+    /// a new one. An atom whose normal form is `nat(x)` has the bound of the
+    /// type of `x`, `pow2(w) - 1 - nat(x) >= 0` at a width of `w` bits
+    /// (`lang.md` 3.1, "Built in"), whatever spelling it was met under
+    /// first: `len_nat(x)`, whose body is `nat(x)`, is bounded when it is
+    /// created, and an atom met first under a spelling not seen to be
+    /// `nat(..)` is bounded when a `nat(x)` merges into it.
+    fn atom(&mut self, kernel: &mut Kernel, value: &Value) -> Result<Lin, Refusal> {
+        let bound = self.machine_bound(kernel, value)?;
         let mut found = None;
         for (number, kind) in self.kinds.iter().enumerate() {
             if let Kind::Atom(earlier) = kind
@@ -1390,23 +1411,37 @@ impl Translation {
             Some(unknown) => unknown,
             None => self.fresh(Kind::Atom(value.clone())),
         };
-        if bounded && !self.bounded.contains(&unknown) {
-            self.bounded.push(unknown);
+        if let Some(bound) = bound {
+            self.bounded.entry(unknown).or_insert(bound);
         }
         Ok(Lin::unknown(unknown))
     }
 
-    /// True when `value` computes to `nat(x)` of `machine.lus`.
-    fn is_machine_number(&self, kernel: &mut Kernel, value: &Value) -> Result<bool, Refusal> {
-        let Some(nat_of_u64) = kernel.signature.builtins().nat_of_u64 else {
-            return Ok(false);
+    /// The highest value of the type of `x` when `value` computes to
+    /// `nat(x)` of `machine.lus`: `pow2` of the bits of its width, less
+    /// one. A `nat` that takes no width is of a `u64`. A width that is not
+    /// closed gives no number, and no bound.
+    fn machine_bound(&self, kernel: &mut Kernel, value: &Value) -> Result<Option<BigInt>, Refusal> {
+        let builtins = *kernel.signature.builtins();
+        let Some(nat_of_u64) = builtins.nat_of_u64 else {
+            return Ok(None);
         };
         let normal = whnf(kernel, value)?;
-        Ok(matches!(
-            normal.kind(),
-            ValueKind::Global(id, spine)
-                if *id == nat_of_u64 && matches!(spine.as_slice(), [Elim::App(args)] if args.len() == 1)
-        ))
+        let ValueKind::Global(id, spine) = normal.kind() else {
+            return Ok(None);
+        };
+        let [Elim::App(args)] = spine.as_slice() else {
+            return Ok(None);
+        };
+        if *id != nat_of_u64 {
+            return Ok(None);
+        }
+        let width = match args.as_slice() {
+            [_] => Some(Width::W64),
+            [width, _] => integers::width_of(kernel, width)?,
+            _ => None,
+        };
+        Ok(width.map(|width| BigInt::from(integers::highest(width))))
     }
 
     /// `sub(a, b)`: an unknown `d` with `d = a - b` when `a - b >= 0`, and
