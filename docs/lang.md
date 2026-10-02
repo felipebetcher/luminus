@@ -4361,7 +4361,11 @@ prelude, so the chain stays a term the core checks.
 names with the address of each candidate (section 4.6). Two addresses are **the
 same** when `Eq(p, q)` is decided here. Inside an array it is decided with 3.1:
 `at_cell(at, i)` and `at_cell(at, j)` are the same when 3.1 decides `Eq(i, j)`,
-and so for the two numbers of an `at_offset`. An address inside a range of a
+and so for the `from` of an `at_offset`. Its count stands in the type of the
+address, `Ref(Array(T, count))`, so two ranges are compared at one count: the
+two counts are the same by computation, and a program that names a range a cut
+left writes its count as the cut leaves it, `sub(sub(n, k), 1)` for the cells
+after the cell at `k`. An address inside a range of a
 range is brought to an address inside the array by the three laws of addresses
 of `memory.lus` (section 2.10), which the checker states where it cuts. Two
 addresses are **apart** when
@@ -6202,6 +6206,7 @@ pub lend = function (
     access: Access(vector, held),
     index: u64,
     in_bounds: Lt(nat(index), length(held.items)),
+    flat: Lt(depth(T), 1),
 ) -> (
     element: Ref(T),
     same: Eq(element, at_cell(held.buf, nat(index))),
@@ -6213,6 +6218,10 @@ pub lend = function (
 first = element.deref;
 trade.use();                                             // `back` and `piece` go, and the access to `numbers` is back
 ```
+
+`flat` says that `T` reaches no `Mask`: the kept part holds cells of `T`, and
+`make` owes its depth (section 3.6). A call writes nothing for it, and it is
+decided at the `T` of the call.
 
 What `back` keeps is the access to the `Vec`, cut: the cells of its three
 fields and its shell, the block before the element and the block after it,

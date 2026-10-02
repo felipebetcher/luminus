@@ -139,6 +139,13 @@ Found by the sixth pass, and not fixed:
 
 ## `std/` and `examples/`, taken by the next agent that writes it
 
+- **`lend` of `vec.lus` takes `flat: Lt(depth(T), 1)`**, so a `Vec` of
+  a `T` that reaches a `Mask` is not lent. The general form puts the
+  depth in the trade, `bound = depth(T)`; nothing uses it yet. A program
+  that names the range after a cell writes its count as the cut leaves
+  it, `sub(sub(n, k), 1)`: a count spelled another way is an error that
+  says nothing of why. The checker should say it, or write the counts of
+  its cuts in one normal form.
 - **`ghost.lus:252`, `step`** captures `from: S` with `S: 0 Type` and no
   `Objective(S)` in scope (LUS4028, reported in every file that imports
   it): the lambda takes `from` as a binder, or the fact is in scope.
@@ -172,6 +179,13 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the core lane
 
+- **From `grow` and `lend`**: a result left out at an exit below part 1
+  is still LUS2001: conversion has no eta for tuples, in the core and in
+  the kernel, and a mend below part 1 gives only the content of the
+  shell, so `Access(v, held, p)` is not `Access(v, (held.items,
+  held.self), p)`. `Term::Array`, `Term::List` and `Term::Repeat` are
+  read by `lus_decide/src/proof.rs` as mentioning what their parts do
+  (they blocked congruence at `from` of `at_offset`).
 - **For `words.lus`** (the moves between a cell and its bytes are built:
   `as_bytes`, `as_value`, `as_uninit`, with `placed` called inside the
   move): `size(u64)` is an atom to 3.1 in the checker
