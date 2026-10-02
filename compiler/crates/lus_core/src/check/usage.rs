@@ -1569,22 +1569,8 @@ impl<'a> Walk<'a> {
     /// The name of each field of a record type, a tuple or a type with one
     /// constructor that refines no index (`lang.md` 2.10).
     fn record_fields(&mut self, ty: &Value, rec: u32) -> Result<Vec<Name>, CoreError> {
-        let forced = force_at(self.cx, ty.clone(), rec)?;
-        let telescope = match forced {
-            Value::TupleTy(closure, _) => closure.telescope,
-            Value::TypeCon(id, _) => {
-                let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
-                let [only] = decl.ctors.as_slice() else {
-                    return Err(CoreError::Malformed);
-                };
-                let ctor = *self.cx.signature().ctor(*only).ok_or(CoreError::BadId)?;
-                if !ctor.result_indices.is_empty() {
-                    return Err(CoreError::Malformed);
-                }
-                ctor.fields
-            }
-            _ => return Err(CoreError::Malformed),
-        };
+        let telescope = self.record_telescope(ty, rec)?;
+        let telescope = telescope.ok_or(CoreError::Malformed)?;
         Ok(self
             .cx
             .store()
@@ -1593,6 +1579,79 @@ impl<'a> Walk<'a> {
             .iter()
             .map(|binder| binder.name)
             .collect())
+    }
+
+    /// The fields of a type a path goes into, a tuple or a type with one
+    /// constructor that refines no index (`lang.md` 2.10), and nothing for
+    /// any other type.
+    fn record_telescope(&mut self, ty: &Value, rec: u32) -> Result<Option<TelescopeId>, CoreError> {
+        match force_at(self.cx, ty.clone(), rec)? {
+            Value::TupleTy(closure, _) => Ok(Some(closure.telescope)),
+            Value::TypeCon(id, _) => {
+                let decl = self.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+                let [only] = decl.ctors.as_slice() else {
+                    return Ok(None);
+                };
+                let ctor = *self.cx.signature().ctor(*only).ok_or(CoreError::BadId)?;
+                Ok(ctor.result_indices.is_empty().then_some(ctor.fields))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// What a branch used of the binders around it, with every binder that
+    /// is a record only inside the branch read as a whole.
+    ///
+    /// A branch gives the scrutinee a constructor, so a type that is a
+    /// `match` on it computes there and a path may go into the value
+    /// (`lang.md` 2.6, 2.10). Outside the branch the type is no record and
+    /// the fields have no number to be joined by. So the paths are checked
+    /// here, each against the class it is held at in the branch, and the
+    /// binder leaves the branch used once as a whole, which is one use of
+    /// every field of it, or not used at all.
+    fn close_refined(
+        &mut self,
+        (data, branch): (&MatchData, &BranchData),
+        mut delta: Vec<Tree>,
+        flow: Flow,
+        rec: u32,
+    ) -> Result<Vec<Tree>, CoreError> {
+        let mut refined = Vec::new();
+        for (at, tree) in delta.iter().enumerate() {
+            if tree.fields().is_empty() {
+                continue;
+            }
+            let ty = self.locals.ty(Lvl(count(at))).cloned();
+            let ty = ty.ok_or(CoreError::BadId)?;
+            if self.record_telescope(&ty, rec)?.is_none() {
+                refined.push(at);
+            }
+        }
+        if refined.is_empty() {
+            return Ok(delta);
+        }
+        let entered = enter_branch_at(self.cx, self.levels, &mut self.locals, *data, *branch, rec)?;
+        for at in refined {
+            let slot = self.slots.get(at).cloned().ok_or(CoreError::BadId)?;
+            let level = Lvl(count(at));
+            let ty = self.locals.ty(level).cloned().ok_or(CoreError::BadId)?;
+            let tree = delta.get_mut(at).ok_or(CoreError::BadId)?;
+            let leaves = self.leaves_of(tree, (level, slot.class), &ty, rec)?;
+            let leaves = keep_of(leaves, flow);
+            self.report_leaves(&slot, &leaves);
+            let used = leaves
+                .iter()
+                .find(|leaf| leaf.held != Class::Zero && !leaf.uses.count.is_none());
+            *tree = match used {
+                Some(leaf) => {
+                    let first = leaf.uses.first.unwrap_or(slot.origin);
+                    Tree::whole(Uses::once(Count::One, first, &[]))
+                }
+                None => Tree::new(),
+            };
+        }
+        leave_branch(self.cx, &mut self.locals, entered);
+        Ok(delta)
     }
 
     /// Checks one variable on its way out of scope (`lang.md` 1.1), while it
@@ -2479,6 +2538,7 @@ impl<'a> Walk<'a> {
         self.cx.leave_program(Lvl(count(width)));
         let delta = self.take_trees(width);
         self.put_trees(saved);
+        let delta = self.close_refined((data, branch), delta, flow, rec)?;
         Ok((delta, flow))
     }
 
