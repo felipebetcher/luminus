@@ -342,7 +342,11 @@ module std.bytes
   item pub Unaligned extern after 25
   item pub unaligned_size extern after 26
   item pub unaligned_align extern after 27
-  item pub unaligned_at def after 28
+  item pub pack extern after 28
+  item pub unpack extern after 29
+  item pub unpack_pack extern after 30
+  item pub pack_unpack extern after 31
+  item pub unaligned_at def after 32
 module std.chain
   path std/chain.lus
   state ok
@@ -372,9 +376,12 @@ module std.device
   reaches std.memory
   bound Ref = memory.Ref
   bound Part = memory.Part
+  bound part_sum = memory.part_sum
   item pub Device extern after 1
   item pub read extern after 2
   item pub write extern after 3
+  item pub split_device extern after 4
+  item pub join_device extern after 5
 module std.dlist
   path std/dlist.lus
   state ok
@@ -645,6 +652,15 @@ module std.atomic
   item pub compare_exchange extern after 61
   item pub fetch_add extern after 62
   item pub fetch_sub extern after 63
+  item pub SeqCell extern after 64
+  item pub seq_share extern after 65
+  item pub seq_unshare extern after 66
+  item pub seq_load extern after 67
+  item pub seq_store extern after 68
+  item pub swapped def after 69
+  item pub seq_compare_exchange extern after 70
+  item pub seq_fetch_add extern after 71
+  item pub seq_fetch_sub extern after 72
 module std.arc
   path std/arc.lus
   state ok
