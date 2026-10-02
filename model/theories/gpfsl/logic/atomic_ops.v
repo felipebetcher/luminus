@@ -1112,7 +1112,7 @@ Proof.
 
     iExists (Pr V1). iFrame "Pr". iSplitL "HPr".
     { iDestruct "HPr" as "#PrP". iIntros "!>".
-      destruct vr as [|lr| |]; [done| |done..]. iSplit.
+      destruct vr as [|lr| | |]; [done| |done..]. iSplit.
       - iIntros "Pr". iSpecialize ("PrP" with "Pr"). rewrite bi.and_elim_l.
         iMod "PrP" as (qr Cr ?) ">Pr".
         iIntros "!>". iExists _, _. iApply (own_loc_prim_hist with "Pr").

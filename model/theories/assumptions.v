@@ -149,6 +149,13 @@ Print Assumptions numbers.numbers_apart.
 Print Assumptions numbers.two_cells_spec.
 Print Assumptions numbers.two_cells_safe.
 
+(** Bytes in the machine: the comparison of a piece, and the update in
+    place in its two forms. *)
+Print Assumptions lang.rmw_base_step.
+Print Assumptions base_lifting.pure_eq_piece.
+Print Assumptions base_lifting.iwp_rmw_at_sc.
+Print Assumptions base_lifting.iwp_rmw_byte_sc.
+
 (** The integers of every width, and the operations of [machine.lus]. *)
 From luminus Require widths.
 Print Assumptions widths.int_nat.

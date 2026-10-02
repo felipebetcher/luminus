@@ -35,7 +35,7 @@ Inductive expr :=
 | FenceAcq
 | FenceRel
 | FenceSC
-| Rmw (op : bin_op) (e1 e2 : expr) (or ow : memOrder)
+| RmwAt (w : rmw_form) (op : bin_op) (e1 e2 : expr) (or ow : memOrder)
 | NewProph
 | Resolve (e0 e1 e2 : expr)
 .
@@ -61,7 +61,7 @@ Fixpoint to_expr (e : expr) : base.expr :=
   | FenceAcq => base.FenceAcq
   | FenceRel => base.FenceRel
   | FenceSC => base.FenceSC
-  | Rmw op e1 e2 or ow => base.Rmw op (to_expr e1) (to_expr e2) or ow
+  | RmwAt w op e1 e2 or ow => base.RmwAt w op (to_expr e1) (to_expr e2) or ow
   | NewProph => base.NewProph
   | Resolve e0 e1 e2 => base.Resolve (to_expr e0) (to_expr e1) (to_expr e2)
   end.
@@ -92,8 +92,8 @@ Ltac of_expr e :=
   | base.FenceAcq => constr:(FenceAcq)
   | base.FenceRel => constr:(FenceRel)
   | base.FenceSC => constr:(FenceSC)
-  | base.Rmw ?op ?e1 ?e2 ?or ?ow =>
-     let e1 := of_expr e1 in let e2 := of_expr e2 in constr:(Rmw op e1 e2 or ow)
+  | base.RmwAt ?w ?op ?e1 ?e2 ?or ?ow =>
+     let e1 := of_expr e1 in let e2 := of_expr e2 in constr:(RmwAt w op e1 e2 or ow)
   | base.NewProph => constr:(NewProph)
   | base.Resolve ?e0 ?e1 ?e2 =>
      let e0 := of_expr e0 in let e1 := of_expr e1 in let e2 := of_expr e2 in
@@ -113,7 +113,7 @@ Fixpoint is_closed (X : list string) (e : expr) : bool :=
   | Var x => bool_decide (x ∈ X)
   | Rec f xl e => is_closed (f :b: xl +b+ X) e
   | UnOp _ e | Fork e | Read _ e | Alloc e => is_closed X e
-  | BinOp _ e1 e2 | Write _ e1 e2 | Free e1 e2 | Rmw _ e1 e2 _ _ =>
+  | BinOp _ e1 e2 | Write _ e1 e2 | Free e1 e2 | RmwAt _ _ e1 e2 _ _ =>
      is_closed X e1 && is_closed X e2
   | App e el | Case e el => is_closed X e && forallb (is_closed X) el
   | CAS e0 e1 e2 _ _ _ | Resolve e0 e1 e2 =>
@@ -173,7 +173,7 @@ Fixpoint subst (x : string) (es : expr) (e : expr)  : expr :=
   | FenceAcq => FenceAcq
   | FenceRel => FenceRel
   | FenceSC => FenceSC
-  | Rmw op e1 e2 or ow => Rmw op (subst x es e1) (subst x es e2) or ow
+  | RmwAt w op e1 e2 or ow => RmwAt w op (subst x es e1) (subst x es e2) or ow
   | NewProph => NewProph
   | Resolve e0 e1 e2 => Resolve (subst x es e0) (subst x es e1) (subst x es e2)
   end.
@@ -191,7 +191,7 @@ Definition is_atomic_instr (e : expr) :=
   match e with
   | Read NonAtomic _ | Write NonAtomic _ _  => false
   | Read _ e | Alloc e => bool_decide (is_Some (to_val e))
-  | Write _ e1 e2 | Free e1 e2 | Rmw _ e1 e2 _ _ =>
+  | Write _ e1 e2 | Free e1 e2 | RmwAt _ _ e1 e2 _ _ =>
      bool_decide (is_Some (to_val e1) ∧ is_Some (to_val e2))
   | CAS e0 e1 e2 _ _ _ =>
      bool_decide (is_Some (to_val e0) ∧ is_Some (to_val e1) ∧ is_Some (to_val e2))
@@ -321,9 +321,9 @@ Ltac reshape_expr e tac :=
   | Free ?e1 ?e2 => reshape_val e1 ltac:(fun v1 => go (FreeRCtx v1 :: K) e2)
   | Free ?e1 ?e2 => go (FreeLCtx e2 :: K) e1
   | Case ?e ?el => go (CaseCtx el :: K) e
-  | Rmw ?op ?e1 ?e2 ?or ?ow =>
-    reshape_val e1 ltac:(fun v1 => go (RmwRCtx op or ow v1 :: K) e2)
-  | Rmw ?op ?e1 ?e2 ?or ?ow => go (RmwLCtx op or ow e2 :: K) e1
+  | RmwAt ?w ?op ?e1 ?e2 ?or ?ow =>
+    reshape_val e1 ltac:(fun v1 => go (RmwRCtx w op or ow v1 :: K) e2)
+  | RmwAt ?w ?op ?e1 ?e2 ?or ?ow => go (RmwLCtx w op or ow e2 :: K) e1
   | Resolve ?e0 ?e1 ?e2 =>
     reshape_val e2 ltac:(fun v2 => go (ResolveMCtx e0 v2 :: K) e1)
   | Resolve ?e0 ?e1 ?e2 => go (ResolveRCtx e0 e1 :: K) e2

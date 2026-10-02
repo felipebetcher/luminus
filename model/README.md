@@ -91,9 +91,9 @@ other files of `logic/` are not used and not copied.
 
 | File | Change |
 |---|---|
-| `lang/lang.v` | `CAS` gives the value it read, in both cases: `CasFailS`, `CasSucS`. `update_base_step` says so. A new expression, `Rmw op e1 e2 or ow`, the update in place, with its two contexts, its step `RmwS`, `rmw_eval`, and its progress lemma `rmw_base_step`. |
-| `lang/tactics.v` | `Rmw` in the reified expressions and in `reshape_expr`. |
-| `base_logic/base_lifting.v` | `iwp_cas` gives the value read. New: `rmw_base_reducible`, `iwp_rmw`. |
+| `lang/lang.v` | `CAS` gives the value it read, in both cases: `CasFailS`, `CasSucS`. `update_base_step` says so. A new expression, `RmwAt w op e1 e2 or ow`, the update in place, with its two contexts, its step `RmwS`, `rmw_eval`, and its progress lemma `rmw_base_step`. `Rmw` is its form on a word and `RmwB` its form on a byte (see "Bytes"). |
+| `lang/tactics.v` | `RmwAt` in the reified expressions and in `reshape_expr`. |
+| `base_logic/base_lifting.v` | `iwp_cas` gives the value read. New: `rmw_base_reducible`, `iwp_rmw`, and for the two forms `iwp_rmw_at_sc`, `iwp_rmw_byte_sc`. |
 | `logic/atomic_ops.v` | The twelve rules of a compare-and-exchange give the value read. New: `AtomicSeen_RMWX_later`, `AtomicSeen_CON_RMW`. |
 | `lang/lang.v` | Prophecies: the expressions `NewProph` and `Resolve e0 e1 e2`, the two contexts of a `Resolve`, the state `pstate` and the observations, the step `proph_step` of the machine over the step of memory, and `Atomic` over `atomic_instr`. The language of Iris is now that of `proph_step`; `nopro_mem_lang` is the language of the steps of memory. |
 | `lang/tactics.v` | `NewProph` and `Resolve` in the reified expressions, in `reshape_expr` and in `inv_base_step`. |
@@ -227,10 +227,53 @@ holds of poison, of a number below 256 and of a piece below 8. `ByteOp`
 gives byte `k` of a number or of an address, `NumOp` the number of a byte,
 `JoinIntOp` a number from its bytes, and `HighOp` then `JoinRefOp` an
 address from its pieces 7 down to 0, or zero from zeros. The pieces joined
-so far are `LitPiece l (8 + k)`, which is not a byte. `bytes.v` has the
-laws: the bytes of a number joined give the number, the pieces of an
-address joined give the address and nothing else does, and their numbers
-joined give the number of the address when it is below `2^64`.
+so far are `LitPart l k`, the pieces from 7 down to `k`: a literal of its
+own, which is not a byte, so a `LitPiece` is a byte or nothing. `bytes.v`
+has the laws: the bytes of a number joined give the number, the pieces of
+an address joined give the address and nothing else does, and their
+numbers joined give the number of the address when it is below `2^64`.
+
+**The comparison of bytes.** `EqOp`, and the compare-and-exchange with
+it, compares two numbers as numbers, and finds a piece equal to itself:
+the same `k` of the same address. A piece against a number, against a
+piece of another address or of another `k`, and poison against anything,
+is not comparable, and the comparison has no step (`lit_eq`, `lit_neq`,
+`lit_comparable`; `eq_op_bytes`, `piece_comparable` and
+`poison_not_comparable` in `bytes.v`).
+
+- Why. Whether byte 3 of an address is 7 depends on the number of the
+  address. A comparison that answered would expose the address without
+  saying so. The program that wants the answer takes `NumOp` of the piece
+  first, and that is where the address is exposed. Two pieces that are the
+  same literal are the same byte whatever the number is, so that case is
+  decided with no number. Two different pieces may be the same number or
+  not, so that case is not decided.
+- A compare-and-exchange asks, as before, that every write it may read is
+  comparable with the value expected. On a byte cell that holds only
+  numbers this is the rule that was there, and it is used as it was: the
+  invariant of the cell says "a number below 256". On a byte cell that may
+  hold a piece it needs more: with a number expected, the invariant has to
+  rule out a piece and poison in every write the thread may read; with the
+  piece `LitPiece l k` expected, every such write has to be that same
+  piece. A cell that may hold a number or a piece, at the choice of another
+  thread, has no compare-and-exchange. The program cannot take `NumOp` of
+  the cell inside the instruction, so there is nothing to offer it. An
+  atomic cell of an address is not this case: it is eight cells compared
+  as one address, in the step over several cells.
+
+**The update in place of a byte.** `RmwAt w op e1 e2 or ow` has two forms.
+`Rmw` is `RmwAt RmwWord`, the form that was there: it reads any number and
+writes the result. `RmwB` is `RmwAt RmwByte`: it reads a number below 256
+and writes the result modulo 256 (`rmw_reads`, `rmw_at_eval`). It has no
+step where a write it may read holds a piece or poison, as the word form
+has none on an address. The step `RmwS`, the progress lemma
+`rmw_base_step` and the base rule `iwp_rmw_at_sc` are stated once for both
+forms. `iwp_rmw_sc` and `iwp_rmw` are the word form with the statements
+they had, and `iwp_rmw_byte_sc` is the byte form: the value read is below
+256 and the value written is `zn mod 256`. The cells of the model are
+still words, so everything above the base rule uses `Rmw`. When a cell
+becomes a byte, the rules of `atomic_ops.v` are restated over
+`iwp_rmw_byte_sc`, and nothing of the machine changes.
 
 Then `ty_size` counts bytes, the layout has padding, and the integers
 have a width. Arithmetic by width needs no byte: it is a program over the

@@ -46,7 +46,7 @@ Proof. repeat constructor. Qed.
 Lemma is_byte_num b : is_byte b ↔ b = LitPoison ∨ is_Some (byte_num b).
 Proof.
   split.
-  - destruct b; simpl; [by left|done|..]; intros; right; by rewrite decide_True.
+  - destruct b; simpl; [by left|done|..|done]; intros; right; by rewrite decide_True.
   - intros [->|[n ?]]; [done|]. by eapply byte_num_is_byte.
 Qed.
 
@@ -129,10 +129,10 @@ Proof.
   intros (a & Hb & Hj). inversion Hb; subst. by apply IH.
 Qed.
 
-(* From the pieces from 7 down to [S k] of [l0], the join gives an address
+(* From the part from 7 down to [S k] of [l0], the join gives an address
    only of the pieces from [k] down to 0 of [l0], and that address is [l0]. *)
 Lemma joins_ref_part M l0 k bs l :
-  joins M JoinRefOp (LitPiece l0 (8 + S k)) bs (LitLoc l) →
+  joins M JoinRefOp (LitPart l0 (S k)) bs (LitLoc l) →
   l = l0 ∧ bs = LitPiece l0 <$> reverse (seq 0 (S k)).
 Proof.
   revert bs. induction k as [|k IH]; intros [|b bs] Hj; try done.
@@ -156,6 +156,50 @@ Proof.
   - by apply joins_ref_zero in Hj.
 Qed.
 
+(** A part is not a byte: no cell of bytes holds an address half made. *)
+Lemma part_not_byte l k : ¬ is_byte (LitPart l k).
+Proof. intros []. Qed.
+
+(** The comparison of two bytes. Where it has a step, the two are two numbers
+    or one piece twice, and it gives what the comparison of their numbers
+    gives. *)
+Lemma lit_comparable_bytes a b :
+  is_byte a → is_byte b → lit_comparable a b →
+  (∃ z1 z2, a = LitInt z1 ∧ b = LitInt z2) ∨ (∃ l k, a = LitPiece l k ∧ b = a).
+Proof. intros Ha Hb. inversion 1; subst; naive_solver. Qed.
+
+Lemma eq_op_bytes M a b r :
+  is_byte a → is_byte b → bin_op_eval M EqOp a b r →
+  ∃ n1 n2, byte_num a = Some n1 ∧ byte_num b = Some n2 ∧
+    r = lit_of_bool (bool_decide (n1 = n2)).
+Proof.
+  intros Ha Hb He. inversion He as [| | | | | |?? Heq|?? Hne| | | | | | | | | |];
+    subst; [inversion Heq|inversion Hne]; subst; try done; simpl in Ha, Hb.
+  - eexists _, _. rewrite !byte_num_int; [|done..].
+    by rewrite bool_decide_true.
+  - eexists _, _. rewrite !byte_num_piece; [|done..].
+    by rewrite bool_decide_true.
+  - eexists _, _. rewrite !byte_num_int; [|done..].
+    by rewrite bool_decide_false.
+Qed.
+
+(* A piece has no comparison with a number, with another piece or with
+   poison. *)
+Lemma piece_comparable l k b : lit_comparable (LitPiece l k) b → b = LitPiece l k.
+Proof. by inversion 1. Qed.
+
+Lemma poison_not_comparable b :
+  ¬ lit_comparable LitPoison b ∧ ¬ lit_comparable b LitPoison.
+Proof. split; inversion 1. Qed.
+
+(** What an update in place of a byte writes is a byte: the result of the
+    operator modulo 256. *)
+Lemma rmw_byte_is_byte op z1 z2 zn :
+  rmw_at_eval RmwByte op z1 z2 = Some zn → is_byte (LitInt zn).
+Proof.
+  intros (z & _ & ->)%rmw_at_eval_byte. simpl. by apply Z.mod_pos_bound.
+Qed.
+
 (** What the laws stand on: nothing is assumed, and no proof is left open. *)
 Print Assumptions byte_op_is_byte.
 Print Assumptions is_byte_num.
@@ -164,3 +208,8 @@ Print Assumptions join_num_loc_pieces.
 Print Assumptions join_loc_pieces.
 Print Assumptions join_zero_pieces.
 Print Assumptions join_ref_loc_inv.
+Print Assumptions lit_comparable_bytes.
+Print Assumptions eq_op_bytes.
+Print Assumptions piece_comparable.
+Print Assumptions poison_not_comparable.
+Print Assumptions rmw_byte_is_byte.

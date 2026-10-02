@@ -63,12 +63,15 @@ Lemma with_address_twice l a b :
 Proof. done. Qed.
 
 (** Literals **)
-(* [LitPiece l k] with [k] below 8 is byte [k] of the address [l], lowest
-   first: a byte that keeps the block of the address it is a piece of.
-   [LitPiece l (8 + k)] is the pieces from 7 down to [k] of [l], joined: what
-   the making of an address from its pieces holds between two steps. *)
+(* [LitPiece l k] is byte [k] of the address [l], lowest first: a byte that
+   keeps the block of the address it is a piece of. It is a byte for [k]
+   below 8, and no operator gives one with another [k].
+   [LitPart l k] is the pieces from 7 down to [k] of [l], joined: what the
+   making of an address from its pieces holds between two steps. It is not a
+   byte. *)
 Inductive lit :=
-  | LitPoison | LitLoc (l : loc) | LitInt (n : Z) | LitPiece (l : loc) (k : nat).
+  | LitPoison | LitLoc (l : loc) | LitInt (n : Z) | LitPiece (l : loc) (k : nat)
+  | LitPart (l : loc) (k : nat).
 
 Global Instance lit_inhabited : Inhabited lit := populate LitPoison.
 
@@ -79,7 +82,7 @@ Definition is_byte (b : lit) : Prop :=
   | LitPoison => True
   | LitInt n => 0 ≤ n < 256
   | LitPiece _ k => (k < 8)%nat
-  | LitLoc _ => False
+  | LitLoc _ | LitPart _ _ => False
   end.
 
 Global Instance is_byte_dec b : Decision (is_byte b).
@@ -120,8 +123,8 @@ Qed.
 
 (* [AddrOp] gives the number of an address. [NumOp] gives the number of a
    byte. [HighOp] starts the making of an address from its bytes, with the
-   highest: of piece 7 of an address it gives the pieces from 7 down to 7,
-   and of the number zero it gives zero. *)
+   highest: of piece 7 of an address it gives the part from 7 down to 7, and
+   of the number zero it gives zero. *)
 Inductive un_op := | NegOp | MinusUnOp | AddrOp | NumOp | HighOp.
 
 (* [WithAddrOp] gives the address of the same block that has a given number.
@@ -131,13 +134,18 @@ Inductive un_op := | NegOp | MinusUnOp | AddrOp | NumOp | HighOp.
    [ByteOp] gives byte [k] of a word: of a number, or of an address.
    [JoinIntOp] puts the number of one byte more under a number: it makes a
    number of its bytes, highest first. [JoinRefOp] puts the next piece under
-   the pieces already joined: the pieces from 7 down to 0 of one address make
+   the part already joined: the pieces from 7 down to 0 of one address make
    that address, and zeros make the zero. It has no step on the bytes of two
    addresses, on a piece out of its place, or on a number that is not zero. *)
 Inductive bin_op :=
   | PlusOp | MinusOp | MultOp | ModOp | LeOp | LtOp | EqOp | OffsetOp
   | WithAddrOp | AtAddrOp | EqAddrOp
   | ByteOp | JoinIntOp | JoinRefOp.
+
+(* The two forms of an update in place: on a word, and on a byte. *)
+Inductive rmw_form := RmwWord | RmwByte.
+Global Instance rmw_form_dec_eq : EqDecision rmw_form.
+Proof. solve_decision. Defined.
 
 Module base.
   (** Base expression language without views *)
@@ -165,13 +173,17 @@ Module base.
   | Alloc (e : expr)
   | Free (e1 e2 : expr)
   (* An update in place: it reads the cell, writes the result of [op] on what
-     it read and [e2], and gives what it read. *)
-  | Rmw (op : bin_op) (e1 e2 : expr) (or ow : memOrder)
+     it read and [e2], and gives what it read.
+     [Rmw] is the form on a word, and [RmwB] the form on a byte. *)
+  | RmwAt (w : rmw_form) (op : bin_op) (e1 e2 : expr) (or ow : memOrder)
   (* Prophecies. [NewProph] gives the name of a new prophecy. [Resolve e0 e1
      e2] runs the one step of the instruction [e0], and resolves the prophecy
      whose name is [e1] with the value [e0] gives and with [e2]. *)
   | NewProph
   | Resolve (e0 e1 e2 : expr).
+
+  Notation Rmw := (RmwAt RmwWord).
+  Notation RmwB := (RmwAt RmwByte).
 
   Bind Scope expr_scope with expr.
   Delimit Scope expr_scope with E.
@@ -187,7 +199,7 @@ Module base.
   #[global] Arguments CAS _%_E _%_E _%_E _ _.
   #[global] Arguments Alloc _%_E.
   #[global] Arguments Free _%_E _%_E.
-  #[global] Arguments Rmw _ _%_E _%_E _ _.
+  #[global] Arguments RmwAt _ _ _%_E _%_E _ _.
   #[global] Arguments Resolve _%_E _%_E _%_E.
 
   Fixpoint is_closed (X : list string) (e : expr) : bool :=
@@ -195,7 +207,7 @@ Module base.
     | Var x => bool_decide (x ∈ X)
     | Lit _ | NdInt | FenceAcq | FenceRel | FenceSC | NewProph => true
     | Rec f xl e => is_closed (f :b: xl +b+ X) e
-    | BinOp _ e1 e2 | Write _ e1 e2 | Free e1 e2 | Rmw _ e1 e2 _ _ =>
+    | BinOp _ e1 e2 | Write _ e1 e2 | Free e1 e2 | RmwAt _ _ e1 e2 _ _ =>
       is_closed X e1 && is_closed X e2
     | App e el | Case e el => is_closed X e && forallb (is_closed X) el
     | UnOp _ e | Read _ e | Fork e | Alloc e => is_closed X e
@@ -247,8 +259,8 @@ Module base.
   | FreeLCtx (e2 : expr)
   | FreeRCtx (v1 : val)
   | CaseCtx (el : list expr)
-  | RmwLCtx (op : bin_op) (or ow : memOrder) (e2 : expr)
-  | RmwRCtx (op : bin_op) (or ow : memOrder) (v1 : val)
+  | RmwLCtx (w : rmw_form) (op : bin_op) (or ow : memOrder) (e2 : expr)
+  | RmwRCtx (w : rmw_form) (op : bin_op) (or ow : memOrder) (v1 : val)
   (* The instruction under a [Resolve] is not evaluated in a context: it is
      an instruction already, and it takes its one step with the [Resolve]. *)
   | ResolveMCtx (e0 : expr) (vr : val)
@@ -271,8 +283,8 @@ Module base.
     | FreeLCtx e2 => Free e e2
     | FreeRCtx v1 => Free (of_val v1) e
     | CaseCtx el => Case e el
-    | RmwLCtx op or ow e2 => Rmw op e e2 or ow
-    | RmwRCtx op or ow v1 => Rmw op (of_val v1) e or ow
+    | RmwLCtx w op or ow e2 => RmwAt w op e e2 or ow
+    | RmwRCtx w op or ow v1 => RmwAt w op (of_val v1) e or ow
     | ResolveMCtx e0 vr => Resolve e0 e (of_val vr)
     | ResolveRCtx e0 e1 => Resolve e0 e1 e
     end.
@@ -297,7 +309,7 @@ Module base.
     | Fork e => Fork (subst x es e)
     | Alloc e => Alloc (subst x es e)
     | Free e1 e2 => Free (subst x es e1) (subst x es e2)
-    | Rmw op e1 e2 or ow => Rmw op (subst x es e1) (subst x es e2) or ow
+    | RmwAt w op e1 e2 or ow => RmwAt w op (subst x es e1) (subst x es e2) or ow
     | NewProph => NewProph
     | Resolve e0 e1 e2 => Resolve (subst x es e0) (subst x es e1) (subst x es e2)
     | FenceAcq => FenceAcq
@@ -348,7 +360,7 @@ Module base.
   | UnOpNum b n :
       byte_num b = Some n → un_op_eval NumOp b (LitInt n)
   | UnOpHighPiece l :
-      un_op_eval HighOp (LitPiece l 7) (LitPiece l (8 + 7))
+      un_op_eval HighOp (LitPiece l 7) (LitPart l 7)
   | UnOpHighZero :
       un_op_eval HighOp (LitInt 0) (LitInt 0).
 
@@ -357,10 +369,15 @@ Module base.
 
   Implicit Type (M: memory).
 
+  (* Two numbers compare as numbers. A piece is equal to itself: the same
+     byte of the same address. A piece against a number or another piece, and
+     poison against anything, is not compared: that would take the number of
+     an address, which [NumOp] gives and a comparison does not. *)
   Inductive lit_eq M : lit → lit → Prop :=
   (* No refl case for poison *)
   | IntRefl z : lit_eq M (LitInt z) (LitInt z)
   | LocRefl l : lit_eq M (LitLoc l) (LitLoc l)
+  | PieceRefl l k : lit_eq M (LitPiece l k) (LitPiece l k)
   (* Comparing unallocated pointers can non-deterministically say they are equal
      even if they are not.  This is the most
      conservative choice that avoids UB (and we cannot use UB as this operation is
@@ -389,7 +406,8 @@ Module base.
   | IntComp z1 z2 : lit_comparable (LitInt z1) (LitInt z2)
   | LocComp l1 l2 : lit_comparable (LitLoc l1) (LitLoc l2)
   | LocIntComp l  : lit_comparable (LitLoc l) (LitInt 0)
-  | IntLocComp l  : lit_comparable (LitInt 0) (LitLoc l).
+  | IntLocComp l  : lit_comparable (LitInt 0) (LitLoc l)
+  | PieceComp l k : lit_comparable (LitPiece l k) (LitPiece l k).
 
   Lemma lit_int_comparable M z1 z2 :
     lit_eq M (LitInt z1) (LitInt z2) ∨ lit_neq (LitInt z1) (LitInt z2).
@@ -406,6 +424,7 @@ Module base.
     - apply lit_loc_comparable.
     - right. constructor.
     - right. constructor.
+    - left. constructor.
   Qed.
 
   (* No reduction for poison *)
@@ -450,10 +469,10 @@ Module base.
       byte_num b = Some n →
       bin_op_eval M JoinIntOp (LitInt z) b (LitInt (z * 256 + n))
   | BinOpJoinPiece l k :
-      bin_op_eval M JoinRefOp (LitPiece l (8 + S (S k))) (LitPiece l (S k))
-                  (LitPiece l (8 + S k))
+      bin_op_eval M JoinRefOp (LitPart l (S (S k))) (LitPiece l (S k))
+                  (LitPart l (S k))
   | BinOpJoinLast l :
-      bin_op_eval M JoinRefOp (LitPiece l (8 + 1)) (LitPiece l 0) (LitLoc l)
+      bin_op_eval M JoinRefOp (LitPart l 1) (LitPiece l 0) (LitLoc l)
   | BinOpJoinZero :
       bin_op_eval M JoinRefOp (LitInt 0) (LitInt 0) (LitInt 0).
 
@@ -472,6 +491,28 @@ Module base.
     | MinusOp => Some (z1 - z2)
     | _ => None
     end.
+
+  (* What the form of an update reads, and what it writes. On a word it
+     reads any number and writes the result. On a byte it reads a number
+     below 256 and writes the result modulo 256: it has no step on a piece
+     or on poison, as it has none on an address. *)
+  Definition rmw_reads (w : rmw_form) (z : Z) : Prop :=
+    match w with RmwWord => True | RmwByte => 0 ≤ z < 256 end.
+
+  Definition rmw_at_eval (w : rmw_form) (op : bin_op) (z1 z2 : Z) : option Z :=
+    match w with
+    | RmwWord => rmw_eval op z1 z2
+    | RmwByte => (λ z, z `mod` 256) <$> rmw_eval op z1 z2
+    end.
+
+  Lemma rmw_at_eval_byte op z1 z2 zn :
+    rmw_at_eval RmwByte op z1 z2 = Some zn ↔
+    ∃ z, rmw_eval op z1 z2 = Some z ∧ zn = z `mod` 256.
+  Proof.
+    rewrite /rmw_at_eval. destruct (rmw_eval op z1 z2) as [z|]; simpl.
+    - split; [intros [= <-]; by eexists|by intros (? & [= <-] & ->)].
+    - split; [done|by intros (? & ? & _)].
+  Qed.
 
   (* turn AVal to poison *)
   Inductive memval_val_rel : value.val → val → Prop :=
@@ -571,14 +612,14 @@ Module base.
                   (Some $ event.Update l (LitV lito) v2 or ow)
                   (Lit lito)
                   []
-  | RmwS (l : loc) op e2 (z2 zo zn : Z) or ow :
+  | RmwS (l : loc) w op e2 (z2 zo zn : Z) or ow :
       Relaxed ⊑ or → Relaxed ⊑ ow →
       to_val e2 = Some $ LitV $ LitInt z2 →
-      rmw_eval op zo z2 = Some zn →
-      (* all readable values must be integers *)
+      rmw_at_eval w op zo z2 = Some zn →
+      (* all readable values must be integers, of the form of the update *)
       (∀ t m, M !! (l,t) = Some m → 𝓥.(cur) !!w l ⊑ Some t
-          → ∃ z : Z, memval_val_rel m.(mval) (LitV $ LitInt z)) →
-      base_step M 𝓥 (Rmw op (Lit $ LitLoc l) e2 or ow)
+          → ∃ z : Z, memval_val_rel m.(mval) (LitV $ LitInt z) ∧ rmw_reads w z) →
+      base_step M 𝓥 (RmwAt w op (Lit $ LitLoc l) e2 or ow)
                   (Some $ event.Update l (LitV $ LitInt zo) (LitV $ LitInt zn) or ow)
                   (Lit $ LitInt zo)
                   []
@@ -756,13 +797,15 @@ Module base.
           | LitPoison => inl ()
           | LitLoc l => inr (inl l)
           | LitInt n => inr (inr (inl n))
-          | LitPiece l k => inr (inr (inr (l, k)))
+          | LitPiece l k => inr (inr (inr (inl (l, k))))
+          | LitPart l k => inr (inr (inr (inr (l, k))))
           end)
       (λ s, match s with
           | inl () => Some LitPoison
           | inr (inl l) => Some $ LitLoc l
           | inr (inr (inl n)) => Some $ LitInt n
-          | inr (inr (inr (l, k))) => Some $ LitPiece l k
+          | inr (inr (inr (inl (l, k)))) => Some $ LitPiece l k
+          | inr (inr (inr (inr (l, k)))) => Some $ LitPart l k
           end) _); by intros [].
   Qed.
 
@@ -794,8 +837,8 @@ Module base.
       expr_beq e0 e0' && expr_beq e1 e1' && expr_beq e2 e2'
     | Fork e, Fork e' | Alloc e, Alloc e' => expr_beq e e'
     | Free e1 e2, Free e1' e2' => expr_beq e1 e1' && expr_beq e2 e2'
-    | Rmw op e1 e2 or ow, Rmw op' e1' e2' or' ow' =>
-      bool_decide (op = op') && bool_decide (or = or') && bool_decide (ow = ow') &&
+    | RmwAt w op e1 e2 or ow, RmwAt w' op' e1' e2' or' ow' =>
+      bool_decide (w = w') && bool_decide (op = op') && bool_decide (or = or') && bool_decide (ow = ow') &&
       expr_beq e1 e1' && expr_beq e2 e2'
     | NewProph, NewProph => true
     | Resolve e0 e1 e2, Resolve e0' e1' e2' =>
@@ -852,8 +895,9 @@ Module base.
        | Alloc e => GenNode 14 [go e]
        | Free e1 e2 => GenNode 15 [go e1; go e2]
        | NdInt => GenNode 16 []
-       | Rmw op e1 e2 or ow =>
-         GenNode 17 [GenLeaf $ inr $ inl $ inr op; go e1; go e2;
+       | RmwAt w op e1 e2 or ow =>
+         GenNode (match w with RmwWord => 17 | RmwByte => 20 end)
+                    [GenLeaf $ inr $ inl $ inr op; go e1; go e2;
                      GenLeaf $ inr $ inr or; GenLeaf $ inr $ inr ow]
        | NewProph => GenNode 18 []
        | Resolve e0 e1 e2 => GenNode 19 [go e0; go e1; go e2]
@@ -882,11 +926,15 @@ Module base.
        | GenNode 17 [GenLeaf (inr (inl (inr op))); e1; e2;
                      GenLeaf (inr (inr or)); GenLeaf (inr (inr ow))] =>
          Rmw op (go e1) (go e2) or ow
+       | GenNode 20 [GenLeaf (inr (inl (inr op))); e1; e2;
+                     GenLeaf (inr (inr or)); GenLeaf (inr (inr ow))] =>
+         RmwB op (go e1) (go e2) or ow
        | GenNode 18 [] => NewProph
        | GenNode 19 [e0; e1; e2] => Resolve (go e0) (go e1) (go e2)
        | _ => Lit LitPoison
        end) _).
-    fix FIX 1. intros []; f_equal=>//; revert select (list expr); clear -FIX.
+    fix FIX 1. intros []; try (rename select rmw_form into w; destruct w);
+      f_equal=>//; revert select (list expr); clear -FIX.
     - fix FIX_INNER 1. intros []; [done|]. by f_equal/=.
     - fix FIX_INNER 1. intros []; [done|]. by f_equal/=.
   Qed.
@@ -922,7 +970,7 @@ Module base.
     match e with
     | Read NonAtomic _ | Write NonAtomic _ _  => False
     | Read _ e | Alloc e => is_Some (to_val e)
-    | Write _ e1 e2 | Free e1 e2 | Rmw _ e1 e2 _ _ =>
+    | Write _ e1 e2 | Free e1 e2 | RmwAt _ _ e1 e2 _ _ =>
       is_Some (to_val e1) ∧ is_Some (to_val e2)
     | CAS e0 e1 e2 _ _ _ =>
       is_Some (to_val e0) ∧ is_Some (to_val e1) ∧ is_Some (to_val e2)
@@ -1782,7 +1830,7 @@ Section Progress.
       eapply (nopro_lang.impure_step σ 𝓥 𝓝2 _ σ.(mem) σ.(sc) (Some tr) []
                 _ (event.Read l (VVal (LitV vo)) orf)); [done| | | | |done].
       + eapply CasFailS; eauto.
-        inversion COMP; subst; constructor; clear -Eqvo; naive_solver.
+        inversion COMP; subst; try done; constructor; clear -Eqvo; naive_solver.
       + subst l. rewrite -Eqvm. by eapply (PStepR _ _ _ 𝑚).
       + rewrite /sc_pre. intros ->. destruct RS as [READ _ _]. subst l.
         rewrite (read_helper_cur_write _ _ _ _ _ _ _ _ READ); [|done].
@@ -1791,8 +1839,9 @@ Section Progress.
   Qed.
 
   (* An update in place requires allocated, and that every readable value is
-     an integer. It reads the latest write, and puts its own right after. *)
-  Lemma rmw_base_step l op ew (zw : Z) or ow σ 𝓥
+     an integer that the form of the update reads. It reads the latest write,
+     and puts its own right after. *)
+  Lemma rmw_base_step l w op ew (zw : Z) or ow σ 𝓥
     (WFM: Wf σ.(mem)) (CLOSED: 𝓥 ∈ σ.(mem)) (SC: σ.(sc) ∈ σ.(mem))
     (AINV: alloc_inv σ.(mem))
     (ALLOC: allocated l σ.(mem)) (NE: σ.(mem) !!c l ≠ ∅)
@@ -1804,9 +1853,9 @@ Section Progress.
     (σ.(na) !!w l ⊑ ot !!w l) →
     (∃ t m, σ.(mem) !! (l,t) = Some m) →
     (∀ (t: time) (m: baseMessage), σ.(mem) !! (l,t) = Some m → ot !!w l ⊑ Some t
-      → ∃ z : Z, memval_val_rel m.(mval) (LitV $ LitInt z)) →
+      → ∃ z : Z, memval_val_rel m.(mval) (LitV $ LitInt z) ∧ rmw_reads w z) →
     ∃ σ' 𝓥' (z : Z),
-      nopro_lang.base_step (mkExpr (Rmw op (Lit $ LitLoc l) ew or ow) 𝓥) σ []
+      nopro_lang.base_step (mkExpr (RmwAt w op (Lit $ LitLoc l) ew or ow) 𝓥) σ []
                            (mkExpr (Lit $ LitInt z) 𝓥') σ' [].
   Proof.
     move => NAR ot NA INIT NUB.
@@ -1820,9 +1869,10 @@ Section Progress.
     have IN: 𝑚 ∈ σ.(mem) by inversion RS as [READ]; inversion READ.
     have PLN: ot !!w l ⊑ Some 𝑚.(mto).
     { destruct RS as [[PLN] _]. by rewrite -EQL. }
-    destruct (NUB 𝑚.(mto) 𝑚.(mbase)) as [zo REL]; [by rewrite -EQL|done|].
+    destruct (NUB 𝑚.(mto) 𝑚.(mbase)) as [zo [REL _]]; [by rewrite -EQL|done|].
     have Eqvm: 𝑚.(mbase).(mval) = VVal (LitV (LitInt zo)) by inversion REL.
-    destruct (OP zo) as [zn Eqzn].
+    have [zn Eqzn] : is_Some (rmw_at_eval w op zo zw).
+    { destruct (OP zo) as [z Eqz]. rewrite /rmw_at_eval Eqz. by destruct w. }
     have LE':= read_step_tview_sqsubseteq _ _ _ _ _ _ RS.
     have ?: 𝓝2 = add_aread_id σ.(na) l tr. {
       clear - DRFPS RLXR. inversion DRFPS as [? POST]. subst.

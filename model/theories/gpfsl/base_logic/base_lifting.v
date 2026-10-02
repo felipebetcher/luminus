@@ -359,7 +359,7 @@ Qed.
 
 Global Instance pure_high_piece (l : loc) 𝓥 :
   PureExec True 1 (UnOp HighOp #(LitPiece l 7) at 𝓥)
-           (#(LitPiece l (8 + 7)) at 𝓥).
+           (#(LitPart l 7) at 𝓥).
 Proof. solve_pure_exec. Qed.
 
 Global Instance pure_high_zero 𝓥 :
@@ -368,8 +368,8 @@ Proof. solve_pure_exec. Qed.
 
 Global Instance pure_join_ref_piece (l : loc) (k : nat) 𝓥 :
   PureExec True 1
-           (BinOp JoinRefOp #(LitPiece l (8 + S (S k))) #(LitPiece l (S k)) at 𝓥)
-           (#(LitPiece l (8 + S k)) at 𝓥).
+           (BinOp JoinRefOp #(LitPart l (S (S k))) #(LitPiece l (S k)) at 𝓥)
+           (#(LitPart l (S k)) at 𝓥).
 Proof.
   intros ?; apply nsteps_once, pure_base_step_pure_step;
     constructor; [solve_exec_safe; apply BinOpJoinPiece|solve_exec_puredet].
@@ -377,12 +377,18 @@ Qed.
 
 Global Instance pure_join_ref_last (l : loc) 𝓥 :
   PureExec True 1
-           (BinOp JoinRefOp #(LitPiece l (8 + 1)) #(LitPiece l 0) at 𝓥)
+           (BinOp JoinRefOp #(LitPart l 1) #(LitPiece l 0) at 𝓥)
            (#l at 𝓥).
 Proof. solve_pure_exec. Qed.
 
 Global Instance pure_join_ref_zero 𝓥 :
   PureExec True 1 (BinOp JoinRefOp #0 #0 at 𝓥) (#0 at 𝓥).
+Proof. solve_pure_exec. Qed.
+
+(* A piece is equal to itself. A comparison has no other step on a piece. *)
+Global Instance pure_eq_piece (l : loc) (k : nat) 𝓥 :
+  PureExec True 1 (BinOp EqOp #(LitPiece l k) #(LitPiece l k) at 𝓥)
+           (#true at 𝓥).
 Proof. solve_pure_exec. Qed.
 
 (* Stateful reductions *)
@@ -1167,38 +1173,21 @@ Proof.
       rewrite -EQT. apply SCPre; [by right|]. by apply list_elem_of_singleton. }
     iDestruct "HΦ" as (P) "(P & HP & HΦ)".
     match goal with
-    | H : lit_eq _ _ _ |- _ => inversion H as [| |lr|lr l2]; clear H
+    | H : lit_eq _ _ _ |- _ => inversion H as [| | |lr|lr l2]; clear H
     end.
-    + (* accessing hist_ctx *)
-      iMod (hist_interp_open _ _ SUB with "Hσ") as "[Hσ HClose]".
-      iMod ("VS" with "Hσ hist") as "(Hσ' & hist' & at' & aw' & #seen')".
-      iDestruct (hist_ctx_hist_good with "Hσ' hist'") as %WFC'.
+    1-3: (iMod (hist_interp_open _ _ SUB with "Hσ") as "[Hσ HClose]";
+      iMod ("VS" with "Hσ hist") as "(Hσ' & hist' & at' & aw' & #seen')";
+      iDestruct (hist_ctx_hist_good with "Hσ' hist'") as %WFC';
       lazymatch type of SCPre with sc_pre _ ?evt _ _ =>
         iMod (hist_ctx_sc_post_write sco _ _ _ evt l 𝑚 ow 𝓥'
                 with "Hσ' seen'") as "[Hσ' SC']"; [naive_solver|done|done|]
-      end.
-      iMod ("HClose" with "Hσ'") as "Hσ".
-      iMod (time_interp_step with "Htime") as "Htime".
-      iFrame "Hσ Htime". rewrite EQT.
-      (* done accessing hist_ctx *)
-      iMod ("HΦ" with "[%//] P seen' hist' at' na aw' [SC'] [%//]") as "HΦ".
-      { by rewrite andb_true_r. }
-      iIntros "!> !>". by iMod "HΦ" as "$".
-    + (* accessing hist_ctx *)
-      iMod (hist_interp_open _ _ SUB with "Hσ") as "[Hσ HClose]".
-      iMod ("VS" with "Hσ hist") as "(Hσ' & hist' & at' & aw' & #seen')".
-      iDestruct (hist_ctx_hist_good with "Hσ' hist'") as %WFC'.
-      lazymatch type of SCPre with sc_pre _ ?evt _ _ =>
-        iMod (hist_ctx_sc_post_write sco _ _ _ evt l 𝑚 ow 𝓥'
-                with "Hσ' seen'") as "[Hσ' SC']"; [naive_solver|done|done|]
-      end.
-      iMod ("HClose" with "Hσ'") as "Hσ".
-      iMod (time_interp_step with "Htime") as "Htime".
-      iFrame "Hσ Htime". rewrite EQT.
-      (* done accessing hist_ctx *)
-      iMod ("HΦ" with "[%//] P seen' hist' at' na aw' [SC'] [%//]") as "HΦ".
-      { by rewrite andb_true_r. }
-      iIntros "!> !>". by iMod "HΦ" as "$".
+      end;
+      iMod ("HClose" with "Hσ'") as "Hσ";
+      iMod (time_interp_step with "Htime") as "Htime";
+      iFrame "Hσ Htime"; rewrite EQT;
+      iMod ("HΦ" with "[%//] P seen' hist' at' na aw' [SC'] [%//]") as "HΦ";
+        [by rewrite andb_true_r|];
+      iIntros "!> !>"; by iMod "HΦ" as "$").
     + subst. iClear "HΦ seen".
       rewrite bi.and_elim_l.
       iMod ("HP" with "P") as "Hl". iDestruct "Hl" as (??) "Hl".
@@ -1289,15 +1278,15 @@ Qed.
 (** An update in place. It is the case of the CAS that succeeds, with no
     value expected: it reads a write, puts its own right after it, and gives
     the value it read. *)
-Lemma rmw_base_reducible σ l q C rs op (zw : Z) or ow 𝓥
+Lemma rmw_base_reducible σ l q C rs w op (zw : Z) or ow 𝓥
   (OR: Relaxed ⊑ or) (OW: Relaxed ⊑ ow)
   (ALLOC: alloc_local l C 𝓥.(cur))
   (NA: na_local l rs 𝓥.(cur))
   (OP: ∀ z, is_Some (rmw_eval op z zw))
   (INT: ∀ t m v, C !! t = Some m → 𝓥.(cur) !!w l ⊑ Some t →
-                memval_val_rel m.(mval) v → ∃ z : Z, v = #z) :
+                memval_val_rel m.(mval) v → ∃ z : Z, v = #z ∧ rmw_reads w z) :
   seen 𝓥 -∗ hist_ctx σ -∗ hist l q C -∗ naread l 1 rs
-  -∗ ⌜base_reducible (Rmw op #l #zw or ow at 𝓥)%E σ⌝.
+  -∗ ⌜base_reducible (RmwAt w op #l #zw or ow at 𝓥)%E σ⌝.
 Proof.
   iIntros "seen Hσ hist na".
   iDestruct (hist_ctx_hist_allocated with "Hσ hist") as %MALLOC.
@@ -1305,7 +1294,7 @@ Proof.
   iDestruct (hist_ctx_seen_wf with "Hσ seen") as %(WF & HC).
   iDestruct (hist_ctx_hist_good with "Hσ hist") as %GOOD.
   iDestruct (hist_ctx_naread_eq with "Hσ na") as %Eqna.
-  destruct (rmw_base_step l op #zw zw or ow σ 𝓥 (global_wf_mem _ WF) HC)
+  destruct (rmw_base_step l w op #zw zw or ow σ 𝓥 (global_wf_mem _ WF) HC)
     as [σ2 [𝓥2 [z STEP]]];
     [apply WF|apply WF|exact MALLOC|done|done|done|done|done|..].
   - by rewrite Eqna.
@@ -1322,18 +1311,124 @@ Proof.
     { rewrite EqC. apply cell_cut_lookup_Some.
       split; [by rewrite -memory_lookup_cell|done]. }
     destruct m.(mval) as [| |v] eqn:Eqv.
-    + by destruct (INT t m #☠ CE LEt) as [z' ?]; [by rewrite Eqv; constructor|].
+    + by destruct (INT t m #☠ CE LEt) as [z' [? _]]; [by rewrite Eqv; constructor|].
     + exfalso. apply (good_alloc _ GOOD).
       have EqM: cell_max C = Some (t, m) by apply GOOD.
       by rewrite /cell_deallocated EqM.
-    + destruct (INT t m v CE LEt) as [z' ->]; [by rewrite Eqv; constructor|].
-      exists z'. constructor.
+    + destruct (INT t m v CE LEt) as [z' [-> ?]]; [by rewrite Eqv; constructor|].
+      exists z'. split; [constructor|done].
   - iPureIntro. econstructor. do 3 eexists. exact STEP.
 Qed.
 
-(* The rule of an update in place. With [sco] its two orders are [SeqCst],
-   its write is above what [𝓢0] holds of the cell, and the view of all the
-   threads holds the write. *)
+(* The rule of an update in place, in either form. With [sco] its two orders
+   are [SeqCst], its write is above what [𝓢0] holds of the cell, and the view
+   of all the threads holds the write. *)
+Lemma iwp_rmw_at_sc (sco : bool) 𝓢0 l w op (zw : Z) or ow C q
+  rsa rsn ws Va Vw E E' 𝓥 Φ
+  (OR: Relaxed ⊑ or) (OW: Relaxed ⊑ ow)
+  (SCO: sco → or = SeqCst ∧ ow = SeqCst)
+  (ALL: alloc_local l C 𝓥.(cur))
+  (ATR: atr_local l rsa Va)
+  (ATW: atw_local l ws Vw)
+  (NA: na_local l rsn 𝓥.(cur))
+  (OP: ∀ z, is_Some (rmw_eval op z zw))
+  (INT: ∀ t m v, C !! t = Some m → 𝓥.(cur) !!w l ⊑ Some t →
+                memval_val_rel m.(mval) v → ∃ z : Z, v = #z ∧ rmw_reads w z)
+  (SUB: ↑histN ⊆ E) :
+  ▷ seen 𝓥 -∗ ▷ hist l 1 C -∗ atread l q rsa -∗ naread l 1 rsn -∗ atwrite l 1 ws -∗
+  (if sco then sc_view 𝓢0 else True) -∗
+  (∀ tr (zo zn : Z) 𝓥' C' t',
+    let t := (t'+1)%positive in
+    ⌜good_hist C ∧ (sco → 𝓢0 !!w l ⊏ Some t)
+        ∧ rmw_at_eval w op zo zw = Some zn ∧ rmw_reads w zo
+        ∧ ∃ m' 𝓥x, C !! t' = Some m' ∧ m'.(mval) = VVal #zo
+        ∧ 𝓥 ⊑ 𝓥x ∧ 𝓥x ⊑ 𝓥'
+        ∧ atr_local l (rsa ∪ {[tr]}) (Va ⊔ 𝓥'.(cur))
+        ∧ read_helper 𝓥 or l t' tr (default ∅ m'.(mrel)) 𝓥x
+        ∧ ∃ (m: baseMessage), C' = <[t:= m]> C
+        ∧ C !! t = None ∧ m.(mval) = VVal #zn
+        ∧ m'.(mrel) ⊏ m.(mrel)
+        ∧ 𝓥.(cur) !!w l ⊏ Some t ∧ Some t ⊑ 𝓥'.(cur) !!w l
+        ∧ default ∅ m'.(mrel) !!w l ⊏ Some t
+        ∧ (¬ 𝓥'.(cur) ⊑ default ∅ m'.(mrel))
+        ∧ cell_addins t m C C'
+        ∧ (if decide (Relaxed = or) then m.(mrel) ⊑ Some 𝓥'.(acq) else True)
+        ∧ (if decide (AcqRel = or) then m.(mrel) ⊑ Some 𝓥'.(cur) else True)
+        ∧ atw_local l (ws ∪ {[t]}) (Vw ⊔ 𝓥'.(cur))
+        ∧ write_helper 𝓥x ow l t (default ∅ m'.(mrel)) m.(mrel) 𝓥'⌝ -∗
+      seen 𝓥' -∗
+      hist l 1 C' -∗ atread l q (rsa ∪ {[tr]}) -∗ naread l 1 rsn -∗
+      atwrite l 1 (ws ∪ {[t]}) -∗
+      (if sco then ∃ 𝓢', sc_view 𝓢' ∗ ⌜Some t ⊑ 𝓢' !!w l⌝ else True) -∗
+      ⌜good_hist C'⌝ ={E}[E']▷=∗
+      Φ (mkVal #zo 𝓥'))
+  -∗ WP RmwAt w op #l #zw or ow at 𝓥 @ E {{ Φ }}.
+Proof.
+  iIntros ">seen >hist ar na aw SC HΦ".
+  iApply wp_lift_atomic_mem_step_no_fork_fupd; first auto.
+  iIntros (σ1 ? κ κs ?) "[Hσ Htime]".
+  (* accessing hist_ctx *)
+  iMod (hist_interp_open _ _ SUB with "Hσ") as "[Hσ HClose]".
+  iDestruct (hist_ctx_seen_wf with "Hσ seen") as %(WF & HC).
+  iDestruct (hist_ctx_sc_view_below with "Hσ SC") as %SCI.
+  iDestruct (rmw_base_reducible _ _ _ _ _ w op zw or ow
+                with "seen Hσ hist na") as %?; [done..|].
+  iDestruct (hist_ctx_cas with "Hσ hist") as "#VSC".
+  iMod ("HClose" with "Hσ") as "Hσ".
+  (* done accessing hist_ctx *)
+  iModIntro. iSplit; [done|]. iIntros (v2 σ2 efs Hstep) "_"; inv_base_step.
+  rename select (drf_post _ _ _ _ _) into DRFPost.
+  rename select (option positive) into ot.
+  rename select (list message) into 𝑚s.
+  lazymatch goal with [ X : context[drf_pre _ _ _ _] |- _] => rename X into DRFPre end.
+
+  rename select (sc_pre _ _ _ _) into SCPre.
+  assert (∃ tr 𝑚, ot = Some tr ∧ 𝑚s = [𝑚]) as [tr [𝑚 [? ?]]].
+  { inversion_clear DRFPost. by do 2 eexists. } subst ot 𝑚s.
+  sc_same.
+  iDestruct ("VSC" $! (mkGB _ _ _) with "[%] ar aw") as (C') "[FACTS VS] {VSC}".
+  { split; [done|]. split; last split; last split;
+      [..|done|done|split]; [..|by inversion DRFPost|done].
+    eapply (DRFPre _ _ []); eauto. }
+  iDestruct "FACTS" as
+    %(GH&t'&m'&𝓥x&Eqm&Eqv'&?&Extx&RH&m&?&EQT&?&?&?&SEENt&?&?&?&?&RLX&ACQ&WH).
+
+  lazymatch goal with [ X : context[𝓥x ⊑ ?V] |- _] => rename V into 𝓥' end.
+
+  have ?: atw_local l (ws ∪ {[𝑚.(mto)]}) (Vw ⊔ 𝓥'.(cur)).
+  { by eapply write_helper_atw_local; eauto. }
+  iSpecialize ("HΦ" with "[%]").
+  { split; [done|]. split; last first.
+    { split; [done|]. split.
+      { have PLN : 𝓥.(cur) !!w l ⊑ Some t' by inversion RH.
+        move: (INT t' m') => INT'. rewrite Eqv' in INT'.
+        destruct (INT' _ Eqm PLN (memval_val_VVal _)) as (z & Hz & Hr).
+        by simplify_eq. }
+      do 2 eexists. do 4 (split; [done|]). split.
+      - have ATL:= read_helper_atr_local _ _ _ _ _ _ _ _ _ RH ATR.
+        rewrite decide_True in ATL; [|done].
+        eapply atr_local_mono; [done|..|apply ATL]. by rewrite Extx.
+      - split; [done|]. rewrite -EQT. by eexists. }
+    intros Hs. destruct (SCO Hs) as (_ & ->).
+    eapply strict_trans_r; [apply view_sqsubseteq_write, (SCI Hs)|].
+    rewrite -EQT. apply SCPre; [by right|]. by apply list_elem_of_singleton. }
+  (* accessing hist_ctx *)
+  iMod (hist_interp_open _ _ SUB with "Hσ") as "[Hσ HClose]".
+  iMod ("VS" with "Hσ hist") as "(Hσ' & hist' & at' & aw' & #seen')".
+  iDestruct (hist_ctx_hist_good with "Hσ' hist'") as %WFC'.
+  lazymatch type of SCPre with sc_pre _ ?evt _ _ =>
+    iMod (hist_ctx_sc_post_write sco _ _ _ evt l 𝑚 ow 𝓥'
+            with "Hσ' seen'") as "[Hσ' SC']"; [naive_solver|done|done|]
+  end.
+  iMod ("HClose" with "Hσ'") as "Hσ".
+  iMod (time_interp_step with "Htime") as "Htime".
+  iFrame "Hσ Htime". rewrite EQT.
+  (* done accessing hist_ctx *)
+  iMod ("HΦ" with "seen' hist' at' na aw' SC' [%//]") as "HΦ".
+  iIntros "!> !>". by iMod "HΦ" as "$".
+Qed.
+
+(* The rule of an update in place of a word. *)
 Lemma iwp_rmw_sc (sco : bool) 𝓢0 l op (zw : Z) or ow C q
   rsa rsn ws Va Vw E E' 𝓥 Φ
   (OR: Relaxed ⊑ or) (OW: Relaxed ⊑ ow)
@@ -1374,63 +1469,65 @@ Lemma iwp_rmw_sc (sco : bool) 𝓢0 l op (zw : Z) or ow C q
       Φ (mkVal #zo 𝓥'))
   -∗ WP Rmw op #l #zw or ow at 𝓥 @ E {{ Φ }}.
 Proof.
-  iIntros ">seen >hist ar na aw SC HΦ".
-  iApply wp_lift_atomic_mem_step_no_fork_fupd; first auto.
-  iIntros (σ1 ? κ κs ?) "[Hσ Htime]".
-  (* accessing hist_ctx *)
-  iMod (hist_interp_open _ _ SUB with "Hσ") as "[Hσ HClose]".
-  iDestruct (hist_ctx_seen_wf with "Hσ seen") as %(WF & HC).
-  iDestruct (hist_ctx_sc_view_below with "Hσ SC") as %SCI.
-  iDestruct (rmw_base_reducible _ _ _ _ _ op zw or ow
-                with "seen Hσ hist na") as %?; [done..|].
-  iDestruct (hist_ctx_cas with "Hσ hist") as "#VSC".
-  iMod ("HClose" with "Hσ") as "Hσ".
-  (* done accessing hist_ctx *)
-  iModIntro. iSplit; [done|]. iIntros (v2 σ2 efs Hstep) "_"; inv_base_step.
-  rename select (drf_post _ _ _ _ _) into DRFPost.
-  rename select (option positive) into ot.
-  rename select (list message) into 𝑚s.
-  lazymatch goal with [ X : context[drf_pre _ _ _ _] |- _] => rename X into DRFPre end.
+  iIntros "seen hist ar na aw SC HΦ".
+  iApply (iwp_rmw_at_sc sco 𝓢0 _ RmwWord _ _ _ _ _ _ _ _ _ _ _ _ E'
+            with "seen hist ar na aw SC"); [done..| |done|].
+  { intros t m v ???. destruct (INT t m v) as [z ->]; [done..|]. by exists z. }
+  iIntros (tr zo zn 𝓥' C' t' F) "s h ar na aw SC H2".
+  iApply ("HΦ" $! tr zo zn 𝓥' C' t' with "[%] s h ar na aw SC H2").
+  destruct F as (?&?&?&_&?). done.
+Qed.
 
-  rename select (sc_pre _ _ _ _) into SCPre.
-  assert (∃ tr 𝑚, ot = Some tr ∧ 𝑚s = [𝑚]) as [tr [𝑚 [? ?]]].
-  { inversion_clear DRFPost. by do 2 eexists. } subst ot 𝑚s.
-  sc_same.
-  iDestruct ("VSC" $! (mkGB _ _ _) with "[%] ar aw") as (C') "[FACTS VS] {VSC}".
-  { split; [done|]. split; last split; last split;
-      [..|done|done|split]; [..|by inversion DRFPost|done].
-    eapply (DRFPre _ _ []); eauto. }
-  iDestruct "FACTS" as
-    %(GH&t'&m'&𝓥x&Eqm&?&?&Extx&RH&m&?&EQT&?&?&?&SEENt&?&?&?&?&RLX&ACQ&WH).
-
-  lazymatch goal with [ X : context[𝓥x ⊑ ?V] |- _] => rename V into 𝓥' end.
-
-  have ?: atw_local l (ws ∪ {[𝑚.(mto)]}) (Vw ⊔ 𝓥'.(cur)).
-  { by eapply write_helper_atw_local; eauto. }
-  iSpecialize ("HΦ" with "[%]").
-  { split; [done|]. split; last first.
-    { split; [done|]. do 2 eexists. do 4 (split; [done|]). split.
-      - have ATL:= read_helper_atr_local _ _ _ _ _ _ _ _ _ RH ATR.
-        rewrite decide_True in ATL; [|done].
-        eapply atr_local_mono; [done|..|apply ATL]. by rewrite Extx.
-      - split; [done|]. rewrite -EQT. by eexists. }
-    intros Hs. destruct (SCO Hs) as (_ & ->).
-    eapply strict_trans_r; [apply view_sqsubseteq_write, (SCI Hs)|].
-    rewrite -EQT. apply SCPre; [by right|]. by apply list_elem_of_singleton. }
-  (* accessing hist_ctx *)
-  iMod (hist_interp_open _ _ SUB with "Hσ") as "[Hσ HClose]".
-  iMod ("VS" with "Hσ hist") as "(Hσ' & hist' & at' & aw' & #seen')".
-  iDestruct (hist_ctx_hist_good with "Hσ' hist'") as %WFC'.
-  lazymatch type of SCPre with sc_pre _ ?evt _ _ =>
-    iMod (hist_ctx_sc_post_write sco _ _ _ evt l 𝑚 ow 𝓥'
-            with "Hσ' seen'") as "[Hσ' SC']"; [naive_solver|done|done|]
-  end.
-  iMod ("HClose" with "Hσ'") as "Hσ".
-  iMod (time_interp_step with "Htime") as "Htime".
-  iFrame "Hσ Htime". rewrite EQT.
-  (* done accessing hist_ctx *)
-  iMod ("HΦ" with "seen' hist' at' na aw' SC' [%//]") as "HΦ".
-  iIntros "!> !>". by iMod "HΦ" as "$".
+(* The rule of an update in place of a byte. Every value it may read is a
+   number below 256: not a piece, and not poison. It writes the result modulo
+   256, and gives the byte it read. *)
+Lemma iwp_rmw_byte_sc (sco : bool) 𝓢0 l op (zw : Z) or ow C q
+  rsa rsn ws Va Vw E E' 𝓥 Φ
+  (OR: Relaxed ⊑ or) (OW: Relaxed ⊑ ow)
+  (SCO: sco → or = SeqCst ∧ ow = SeqCst)
+  (ALL: alloc_local l C 𝓥.(cur))
+  (ATR: atr_local l rsa Va)
+  (ATW: atw_local l ws Vw)
+  (NA: na_local l rsn 𝓥.(cur))
+  (OP: ∀ z, is_Some (rmw_eval op z zw))
+  (INT: ∀ t m v, C !! t = Some m → 𝓥.(cur) !!w l ⊑ Some t →
+                memval_val_rel m.(mval) v → ∃ z : Z, v = #z ∧ 0 ≤ z < 256)
+  (SUB: ↑histN ⊆ E) :
+  ▷ seen 𝓥 -∗ ▷ hist l 1 C -∗ atread l q rsa -∗ naread l 1 rsn -∗ atwrite l 1 ws -∗
+  (if sco then sc_view 𝓢0 else True) -∗
+  (∀ tr (zo zn : Z) 𝓥' C' t',
+    let t := (t'+1)%positive in
+    ⌜good_hist C ∧ (sco → 𝓢0 !!w l ⊏ Some t)
+        ∧ rmw_eval op zo zw = Some zn ∧ 0 ≤ zo < 256
+        ∧ ∃ m' 𝓥x, C !! t' = Some m' ∧ m'.(mval) = VVal #zo
+        ∧ 𝓥 ⊑ 𝓥x ∧ 𝓥x ⊑ 𝓥'
+        ∧ atr_local l (rsa ∪ {[tr]}) (Va ⊔ 𝓥'.(cur))
+        ∧ read_helper 𝓥 or l t' tr (default ∅ m'.(mrel)) 𝓥x
+        ∧ ∃ (m: baseMessage), C' = <[t:= m]> C
+        ∧ C !! t = None ∧ m.(mval) = VVal #(zn `mod` 256)
+        ∧ m'.(mrel) ⊏ m.(mrel)
+        ∧ 𝓥.(cur) !!w l ⊏ Some t ∧ Some t ⊑ 𝓥'.(cur) !!w l
+        ∧ default ∅ m'.(mrel) !!w l ⊏ Some t
+        ∧ (¬ 𝓥'.(cur) ⊑ default ∅ m'.(mrel))
+        ∧ cell_addins t m C C'
+        ∧ (if decide (Relaxed = or) then m.(mrel) ⊑ Some 𝓥'.(acq) else True)
+        ∧ (if decide (AcqRel = or) then m.(mrel) ⊑ Some 𝓥'.(cur) else True)
+        ∧ atw_local l (ws ∪ {[t]}) (Vw ⊔ 𝓥'.(cur))
+        ∧ write_helper 𝓥x ow l t (default ∅ m'.(mrel)) m.(mrel) 𝓥'⌝ -∗
+      seen 𝓥' -∗
+      hist l 1 C' -∗ atread l q (rsa ∪ {[tr]}) -∗ naread l 1 rsn -∗
+      atwrite l 1 (ws ∪ {[t]}) -∗
+      (if sco then ∃ 𝓢', sc_view 𝓢' ∗ ⌜Some t ⊑ 𝓢' !!w l⌝ else True) -∗
+      ⌜good_hist C'⌝ ={E}[E']▷=∗
+      Φ (mkVal #zo 𝓥'))
+  -∗ WP RmwB op #l #zw or ow at 𝓥 @ E {{ Φ }}.
+Proof.
+  iIntros "seen hist ar na aw SC HΦ".
+  iApply (iwp_rmw_at_sc sco 𝓢0 _ RmwByte _ _ _ _ _ _ _ _ _ _ _ _ E'
+            with "seen hist ar na aw SC"); [done..|].
+  iIntros (tr zo zn' 𝓥' C' t' F) "s h ar na aw SC H2".
+  destruct F as (?&?&(zn & ? & ->)%rmw_at_eval_byte&?&?).
+  iApply ("HΦ" $! tr zo zn 𝓥' C' t' with "[%] s h ar na aw SC H2"). done.
 Qed.
 
 Lemma iwp_rmw l op (zw : Z) or ow C q
