@@ -19,9 +19,11 @@
 // with no word in the source but the two facts that the program states:
 //   free                the low bit of the number is zero: a multiple of eight
 //                       is even
-//   number + 1          fits: the cell ends at or before the last number of an
-//                       address, and it has eight bytes
-//   the tagged number   is not zero, so it is the number of an address
+//   number + 1          fits: the cell ends below 2^64, and it has eight bytes
+//   the tagged number   is not zero, and a cell of u64 at it ends below 2^64,
+//                       which `with_address` owes: the cell of `at` ends at a
+//                       multiple of eight below 2^64, so eight below it or
+//                       more, and the tag adds one
 //   set                 the tag that is read back is 1: an even number and one
 //                       is odd
 //   seen - tag          does not go below zero, and is the number of `at`
@@ -49,7 +51,7 @@ main = function (host: Host) -> (host) {
     plain_number = seen - tag;
     (to = back) = memory.with_address(at = tagged, a = plain_number);
     // `back` is `at`: the two steps end at the number that `at` has.
-    is_at = memory.with_address_back(tagged_number, plain_number, _, _, _, at = at);
+    is_at = memory.with_address_back(tagged_number, plain_number, _, _, _, _, _, at = at);
     value = back.deref;
     match value == 42 {
         .Yes { puts(text = "the cell is read through the address"); }

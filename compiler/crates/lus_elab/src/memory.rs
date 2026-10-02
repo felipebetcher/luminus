@@ -1432,11 +1432,11 @@ fn static_element(ctx: &mut Ctx, place: &Place, number: TermId) -> Elab<Option<P
     let Value::Array(parts) = ctx.force(&array)? else {
         return Ok(None);
     };
-    // The index is inside the array or one past its end, as `index` of
-    // `memory.lus` owes (`lang.md` 2.10): one that is not is left to the
-    // call of `index`, which refuses it.
+    // The index is inside the array, as `index` of `memory.lus` owes
+    // (`lang.md` 2.10): one that is not is left to the call of `index`,
+    // which refuses it.
     match ctx.force(&parts.1)? {
-        Value::Nat(count) if number <= count => {}
+        Value::Nat(count) if number < count => {}
         _ => return Ok(None),
     }
     let index = Value::Nat(number);
