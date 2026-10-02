@@ -1971,6 +1971,16 @@ pub(crate) fn mentions_outside(
             Stop::Core(error) => error,
             Stop::CutShort | Stop::Stuck(_) => CoreError::TooDeep,
         })?;
+        // A decided hole is applied to the scope it was closed over, and
+        // mentions of it what its goal and the hypotheses it read mention
+        // (`lang.md` 2.5).
+        if let Some(read) = decided_reads(cx, term)? {
+            let mut args = parts.terms.split_off(1).into_iter();
+            parts.terms.clear();
+            parts
+                .terms
+                .extend(read.iter().filter_map(|read| args.next().filter(|_| *read)));
+        }
         let origin = cx
             .store()
             .origin(term)
@@ -1989,6 +1999,50 @@ pub(crate) fn mentions_outside(
         }
     }
     Ok(found)
+}
+
+/// For a decided hole applied to the locals its goal is closed over, which
+/// of those locals the hole reads: the ones that its goal and the hypotheses
+/// of its decision mention. The type of a local is not read, as the type of
+/// a variable that a term names is not. `None` for any other term, and for a
+/// goal that has parameters of its own, whose hypotheses may stand under
+/// them.
+fn decided_reads(cx: &Cx, term: TermId) -> Result<Option<Vec<bool>>, CoreError> {
+    let store = cx.store();
+    let Some(Term::App(fun, args)) = store.term(term) else {
+        return Ok(None);
+    };
+    let Some(Term::Decided(id)) = store.term(fun) else {
+        return Ok(None);
+    };
+    let Some(data) = store.decided(id) else {
+        return Ok(None);
+    };
+    let Some(Term::Pi(telescope, result, _)) = store.term(data.goal) else {
+        return Ok(None);
+    };
+    let count = store.telescope_len(telescope) as usize;
+    if count != store.terms(args).len() || matches!(store.term(result), Some(Term::Pi(..))) {
+        return Ok(None);
+    }
+    let named = |roots: Vec<(TermId, u32)>| {
+        free_variables(cx, roots).map_err(|stop| match stop {
+            Stop::Core(error) => error,
+            Stop::CutShort | Stop::Stuck(_) => CoreError::TooDeep,
+        })
+    };
+    let mut roots = vec![(result, 0)];
+    roots.extend(store.terms(data.hypotheses).iter().map(|&proof| (proof, 0)));
+    let mut read = vec![false; count];
+    // A term under the binders of the goal names the binder `count - 1 - ix`
+    // by the index `ix`.
+    for ix in named(roots)? {
+        let at = count.checked_sub((ix as usize).saturating_add(1));
+        if let Some(slot) = at.and_then(|at| read.get_mut(at)) {
+            *slot = true;
+        }
+    }
+    Ok(Some(read))
 }
 
 /// The variables a term names, each by its index where the term stands. A

@@ -68,16 +68,7 @@ type Owed = (&'static str, &'static str);
 /// those are held against the entry of that file. A file with no entry
 /// gives none.
 const STILL_REPORTS: &[(&str, &[Owed])] = &[
-    (
-        "arc",
-        &[
-            ("LUS4018", "std/arc.lus:672"),
-            ("LUS2018", "std/arc.lus:770"),
-            ("LUS4023", "std/arc.lus:1005"),
-            ("LUS3001", "std/arc.lus:1280"),
-        ],
-    ),
-    ("arc_shared", &[("LUS3001", "examples/arc_shared.lus:85")]),
+    ("arc", &[("LUS7001", "std/arc.lus:1011")]),
     (
         "table",
         &[

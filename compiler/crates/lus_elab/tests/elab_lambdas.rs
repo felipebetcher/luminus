@@ -12,6 +12,9 @@ use lus_elab::{passes, top};
 /// The prelude, with `Objective` as the library declares it.
 const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub Unit = 0 type { pub Unit };\n\
+     pub Eq = type (T: Type, left: T, right: T) {\n\
+     \x20   pub Refl: Self(left, left),\n\
+     };\n\
      pub extern Objective: function (P: tracked Type) -> 0 Type;\n";
 
 /// The machine: `u64` and a sum.
@@ -44,7 +47,7 @@ const ATOMIC: &str = "pub extern View: 0 Type;\n\
      pub extern lemma: tracked function (v: View, f: function (n: Nat) -> In(v)) -> Fact;\n";
 
 /// The names of the library a test writes bare.
-const NAMES: &str = "(Nat, Objective) = std.prelude;\n\
+const NAMES: &str = "(Nat, Eq, Objective) = std.prelude;\n\
      (u64, add) = std.machine;\n\
      (View, Token, Fact, In, ViewLe, At, at_elim, at_step) = std.atomic;\n\
      (Inside, family, apply, run, lemma) = std.atomic;\n";
@@ -293,4 +296,70 @@ fn a_field_of_another_type_does_not_allow_the_capture() {
          };\n",
     );
     assert!(text.contains("variable: p"), "{text}");
+}
+
+// ---- what a hole inside a lambda mentions ---------------------------------------
+
+/// A hole that the checker decides inside a lambda mentions what its goal
+/// and the hypotheses it read mention, and nothing else of the scope
+/// (`lang.md` 2.5): `seen` is in scope where the hole stands, the hole does
+/// not read it, and the lambda does not capture it.
+#[test]
+fn a_decided_hole_inside_a_lambda_does_not_capture_the_scope() {
+    passes(
+        "extern flip: tracked function (a: Nat, b: Nat, same: Eq(b, a)) -> Fact;\n\
+         fine = tracked function (v: View, w: View, a: Nat, b: Nat, known: Eq(a, b),\n\
+         \x20   seen: In(v), stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
+         \x20   at_step(held = stamped, step = function (held = inner) {\n\
+         \x20       shown = flip(a = a, b = b);\n\
+         \x20       (given = inner)\n\
+         \x20   });\n\
+         };\n",
+    );
+}
+
+// ---- a lambda whose binders a token of the call fixes ---------------------------
+
+/// A lambda for a tracked function type whose type still holds an unknown
+/// is checked after the tokens of its call are found (`lang.md` 2.3): the
+/// call leaves `kept` out, the token found fixes `P`, and the body builds
+/// its result from the fields of the binder it did not name.
+#[test]
+fn a_lambda_is_checked_after_the_token_that_fixes_its_binders() {
+    passes(
+        "extern Other: tracked Type;\n\
+         extern under: tracked function (\n\
+         \x20   P: tracked Type,\n\
+         \x20   Q: tracked Type,\n\
+         \x20   v: View,\n\
+         \x20   kept: At(P, v),\n\
+         \x20   step: tracked function (held: P) -> (got: Q),\n\
+         ) -> (kept: At(Q, v));\n\
+         fine = tracked function (v: View, both: At((a: Token, b: Other), v))\n\
+         \x20   -> (kept: At((b: Other, a: Token), v)) {\n\
+         \x20   under(Q = (b: Other, a: Token), step = function () { });\n\
+         };\n",
+    );
+}
+
+// ---- a tuple type over a type variable ------------------------------------------
+
+/// Two tuple types are the same when their fields have the same types in
+/// the same order (`lang.md` 2.13). A field of a type variable is read at
+/// each instance (`lang.md` 1.2): where `Q` is a fact, `(left: P, right: Q)`
+/// is the tuple type that writes the fact, whose field is left out.
+#[test]
+fn a_tuple_type_over_a_type_variable_is_the_tuple_type_of_its_instance() {
+    passes(
+        "extern apart: tracked function (\n\
+         \x20   P: tracked Type,\n\
+         \x20   Q: tracked Type,\n\
+         \x20   v: View,\n\
+         \x20   kept: At((left: P, right: Q), v),\n\
+         ) -> (left: At(P, v), right: At(Q, v));\n\
+         fine = tracked function (v: View, told: At((left: Token, right: Fact), v))\n\
+         \x20   -> (left: At(Token, v), right: At(Fact, v)) {\n\
+         \x20   apart(kept = told);\n\
+         };\n",
+    );
 }

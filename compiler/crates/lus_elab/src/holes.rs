@@ -2000,7 +2000,8 @@ impl Decide<'_> {
         let differ = match differ {
             Some(differ) => differ,
             None => {
-                let found = self.numbers_that_differ(cx, scope)?;
+                let mut found = self.numbers_that_differ(cx, scope)?;
+                found.extend(self.numbers_of_literals(cx, scope)?);
                 *scope.differ.borrow_mut() = Some(found.clone());
                 found
             }
@@ -2207,6 +2208,84 @@ impl Decide<'_> {
             let term = cx
                 .store_mut()
                 .add(Term::Lam(telescope, body), Origin::CHECKER);
+            let ty = eval_at(cx, &fresh_env(depth), goal, 0)?;
+            found.push((term, ty));
+        }
+        Ok(found)
+    }
+
+    /// What every hypothesis `Eq(u64, a, n)` in scope with a literal on one
+    /// side says about numbers: `nat(a)` is the number of the literal
+    /// (`lang.md` 3.1). It is the `yes` branch of `==` against a literal. A
+    /// literal is no atom, so the closure identifies it with none. Between
+    /// two values of a signed type it is `int(a)`.
+    ///
+    /// Each fact carries the term `cong(function (x) { nat(x) }, proof)`.
+    fn numbers_of_literals(
+        &self,
+        cx: &mut Cx,
+        scope: &Scope,
+    ) -> Result<Vec<(TermId, Value)>, CoreError> {
+        let builtins = *cx.signature().builtins();
+        let (Some(cong), Some(nat_of_u64), Some(nat), Some(eq)) = (
+            builtins.cong,
+            builtins.nat_of_u64,
+            builtins.nat,
+            builtins.eq,
+        ) else {
+            return Ok(Vec::new());
+        };
+        // As the facts of the numbers that differ, each stands under the
+        // names in scope at the hole.
+        let depth = scope.arity;
+        let literal = |cx: &mut Cx, value: &Value| -> Result<bool, CoreError> {
+            Ok(matches!(
+                force_at_with(cx, value.clone(), 0, Unfolding::Yes)?,
+                Value::U64(_) | Value::Integer(..)
+            ))
+        };
+        let mut found = Vec::new();
+        for at in 0..scope.held {
+            let Some(fact) = scope.facts.get(at) else {
+                continue;
+            };
+            let (known, proof) = (fact.ty.clone(), fact.value.clone());
+            let Some((of, left, right)) = sides_of_equation(cx, &known)? else {
+                continue;
+            };
+            if literal(cx, &left)? == literal(cx, &right)? {
+                continue;
+            }
+            let (names, keys) = match unsigned(cx, &of)? {
+                Some(keys) => ((nat_of_u64, nat, eq), keys),
+                None => match signed(cx, &of)? {
+                    Some(found) => ((found.int_of, found.int, eq), vec![found.sign, found.width]),
+                    None => continue,
+                },
+            };
+            let goal = numbers_equal(cx, names, &keys, depth, (&left, &right))?;
+            // cong(T, Nat, function (x: T) { nat(x) }, a, b, proof)
+            let whole = quote(cx, depth, &of, QuoteMode::Folded)?;
+            let number = cx.store_mut().add(Term::TypeCon(names.1), Origin::CHECKER);
+            let mut given = key_terms(cx, &keys);
+            given.push(cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER));
+            let args = cx.store_mut().add_terms(&given);
+            let head = cx.store_mut().add(Term::Global(names.0), Origin::CHECKER);
+            let body = cx.store_mut().add(Term::App(head, args), Origin::CHECKER);
+            let telescope =
+                cx.store_mut()
+                    .add_telescope(&[Binder::new(Name(0), whole, Written::None, false)]);
+            let family = cx
+                .store_mut()
+                .add(Term::Lam(telescope, body), Origin::CHECKER);
+            let from = quote(cx, depth, &left, QuoteMode::Folded)?;
+            let to = quote(cx, depth, &right, QuoteMode::Folded)?;
+            let proof = quote(cx, depth, &proof, QuoteMode::Folded)?;
+            let args = cx
+                .store_mut()
+                .add_terms(&[whole, number, family, from, to, proof]);
+            let head = cx.store_mut().add(Term::Global(cong), Origin::CHECKER);
+            let term = cx.store_mut().add(Term::App(head, args), Origin::CHECKER);
             let ty = eval_at(cx, &fresh_env(depth), goal, 0)?;
             found.push((term, ty));
         }

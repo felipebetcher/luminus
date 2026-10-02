@@ -767,7 +767,7 @@ one_more = tracked function (
     w: Write,
     cell: Cell(block.count.ref, id, count_rule, state, w),
     held: At(Guards(block, id, handles, name, value, state), view(w)),
-    got: tracked match ok {
+    got: match ok {
         .Yes { (first: Handle(handles, part_half(mine)), second: Handle(handles, part_half(mine))) }
         .No { (handle: Handle(handles, mine)) }
     },
@@ -847,9 +847,11 @@ pub clone = function (
     .Arc(block, id = cell_id, handles = count_id, name = inv, q = mine, shared = fact) = arc;
     (saw = start) = atomic.in_none();
     (did = quiet) = atomic.released_none(thread = thread);
-    // The handle, its parts and the Mask are captured: a turn that goes on
-    // leaves them as they were.
-    loop (guess: u64 = 1) unbounded {
+    // The parts of the handle and the Mask are captured: a turn that goes on
+    // leaves them as they were. The handle is a state: the exchange that
+    // succeeds gives two for it, so it does not leave that exit as the loop
+    // found it (lang.md 2.14).
+    loop (guess: u64 = 1, handle: Handle(count_id, mine)) unbounded {
         // A value of the count that is zero is .Final: no exchange expects it.
         // No handle finds it while it holds one, and the test says so to the
         // checker.

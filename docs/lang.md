@@ -1111,7 +1111,12 @@ stands, a constructor `.name`, a number, a lambda, a tuple, a `match` or a
 unknown. Implicit arguments written by name are checked before the other
 arguments, so in `cast(value = content, Family = function (x) { Vec(x) },
 eq = same)` the family is known when the type of `content` is compared with
-`Family(from)`.
+`Family(from)`. A lambda for a tracked function type whose type still holds
+an unknown after the other arguments is checked after the tokens of its call
+are found (section 4.6): its tokens are its binders, and a token that the
+call finds may be what fixes their types. In `atomic.at_step(Q = Guards(...),
+step = function () { ... })` the `kept` that is found fixes `P`, and the body
+of `step` then finds its tokens in `held: P`.
 
 **Unification.** Unification is higher-order pattern unification: an
 unknown applied to distinct bound variables is solved, and any other
@@ -1464,6 +1469,12 @@ of a variable, the capture needs the fact `Objective(P)` in scope. So what
 stands behind a function value is true at every view, and a function value
 is objective: it goes to another thread in a field, in the state of `spawn`
 or in a content, as it is.
+
+A hole that the checker decides inside a lambda mentions what its goal
+mentions and what the hypotheses it holds mention (section 3.1), and nothing
+else of the scope. So a fact of the thread that is in scope around a lambda
+is no capture where the body does not name it and no hole of the body holds
+it.
 
 ```
 // in scope: seen: In(v), and a token At(At(Inner, v), w)
@@ -3177,9 +3188,12 @@ function gives back several things, a value, a fact about it and a token:
   argument, a binding with a declared type).
 - **A default** on a field is the default of a parameter (section 2.3):
   `(count: u64, fuel: Acc(Lt, nat(count)) = wf_nat())`.
-- **Equality is structural**: the same types in the same order, up to renaming
-  of fields. Field names still serve for paths, `result.got`, with the rules of
-  2.10.
+- **Equality is structural**: the same types in the same order, with the same
+  marks, up to renaming of fields. Whether a field is found, named or implicit
+  follows from its mark and the class of its type, and is no part of the
+  type: `(left: P, right: Q)` at `Q = Lt(0, n)` is `(left: P, right: Lt(0,
+  n))`, whose `right` is implicit. Field names still serve for paths,
+  `result.got`, with the rules of 2.10.
 - **Not a resource.** Anyone can build a tuple. A resource stays a `type` with
   a private constructor (section 4.1); a tuple only carries resources.
 - **Layout.** The fields in the program, in order. Fields held at `0` or
@@ -3324,7 +3338,8 @@ has to reach this one (section 2.2).
   may use it: read through an access, allocate with the `Heap`, print with the
   `Host`. At every `self` it has the type it had at the entry: it is asked
   there, as a call asks a found binder. At an exit the value of the loop is
-  made first, and may take a captured token as a `tracked` field of it. A
+  made first, and may take a captured token as a `tracked` field of it, or
+  as several where the checker splits it by part for them (section 4.6). A
   captured token that the value does not take has there the type it had at
   the entry, and is asked the same way. Every exit takes the same captured
   tokens. A token that the body leaves with another type is the error "carry
@@ -3924,6 +3939,12 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   of `==` gives, `Not(Eq(nat(a), nat(b)))` on an unsigned type and
   `Not(Eq(int(a), int(b)))` on a signed one, in the order of the scope.
   `nat_inj` and `int_inj` in `machine.lus` are the assumptions behind them.
+  The same group has the values that are literals: for each `Eq(a, b)` in
+  scope between two values of an integer type where exactly one side is a
+  literal, which is what the `.Yes` branch of `x == 5` gives, `Eq(nat(a),
+  nat(b))` on an unsigned type and `Eq(int(a), int(b))` on a signed one,
+  with `cong` of the hypothesis as its proof. A literal is no atom, so the
+  second group says nothing of it.
   The second is of the atoms that are equal. The problem is read once with
   what comes before. Then, for each two atoms of that reading of one type, of
   type `Nat` or of type `Int`, that the closure of 3.2 proves equal from the
@@ -5300,7 +5321,10 @@ taken first, and the others are asked again after them.
 
 - A request whose part is fixed takes exactly that part and leaves the rest.
   The part is fixed by a literal, `1` or `1/2`, or by a binder that the call
-  writes or that another argument fixes. A write asks 1.
+  writes or that another argument fixes. A write asks 1. The rest is the
+  difference of two literals, the other part where what is held is a
+  `part_sum` of the part asked, and `part_half(p)` where `part_half(p)` is
+  asked of a `p`.
 - A request whose part is open takes all that is held. The part is open when
   it is `part = _`, or a binder that only the token found fixes, as `part`
   of `read` is (section 2.10).

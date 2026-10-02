@@ -765,6 +765,13 @@ fn another_part(
         return Err(ElabError::Core(CoreError::Malformed));
     };
     let otherwise = not_whole(ctx, request, asked, (&wanted, Some(&held)), scan)?;
+    // The move is made after the statement is taken back, where an unknown
+    // of this call stands for nothing: the part asked is written with what
+    // each unknown was solved to.
+    let wanted = {
+        let written = ctx.quote(&wanted)?;
+        ctx.eval(written)?
+    };
     Ok(match crate::moves::rest_of(ctx, &wanted, &held)? {
         Some(rest) => moved(
             request,
@@ -1040,12 +1047,26 @@ fn note_use(ctx: &mut Ctx, root: Lvl, fields: Vec<u32>, at: Loc, by: Option<Stri
     if known {
         return;
     }
+    // A name that `as` gave to a value taken apart is the constructor
+    // applied to its fields: using the name is one use of every field
+    // (`lang.md` 2.6), and a field left out of the pattern is in scope by
+    // itself too.
+    let parts: Vec<(Lvl, Vec<u32>)> = match ctx.local_at(root).map(|local| &local.kind) {
+        Some(LocalKind::Defined(Value::Ctor(_, args))) if fields.is_empty() => {
+            args.iter().filter_map(path_of_value).collect()
+        }
+        _ => Vec::new(),
+    };
     ctx.note_token_use(TokenUse {
         root,
         fields,
         at,
-        by,
+        by: by.clone(),
     });
+    for (part, steps) in parts {
+        let (part, steps) = through_aliases(ctx, part, steps);
+        note_use(ctx, part, steps, at, by.clone());
+    }
 }
 
 /// Says that a `match` or a pattern takes the value at a path apart: that
@@ -1465,6 +1486,17 @@ pub fn found(ctx: &mut Ctx, name: &str, ty: &Value, origin: Origin) -> Elab<Term
 
 /// Whether a token of this type is in scope and unused, with nothing taken.
 pub fn holds(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
+    holds_as(ctx, ty, false)
+}
+
+/// Whether a token of this type, or a part of it, is in scope and unused.
+/// A token that the checker split is held in its parts (`lang.md` 4.6): a
+/// candidate that answers but for its part is one of them.
+pub fn holds_a_part(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
+    holds_as(ctx, ty, true)
+}
+
+fn holds_as(ctx: &mut Ctx, ty: &Value, parts: bool) -> Elab<bool> {
     let asked = ctx.force(ty)?;
     let node = ctx.quote(&asked)?;
     let request = Request {
@@ -1492,6 +1524,14 @@ pub fn holds(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
             && fit.casts.is_empty()
             && fit.doubt.is_none()
             && fit.trouble.is_none()
+        {
+            return Ok(true);
+        }
+        if parts
+            && answer == Answer::Chosen
+            && fit.casts.is_empty()
+            && fit.doubt.is_none()
+            && matches!(fit.trouble, Some(crate::memory::Trouble::Part))
         {
             return Ok(true);
         }

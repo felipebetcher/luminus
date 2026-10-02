@@ -1,45 +1,10 @@
 exit 1
-error[LUS4018]: there is no access here: no `memory.Shell(block, Uninit)` is in scope for `shell`
-   --> std/arc.lus:672:45
-    |
-672 |                 step = function () { (got = .Live(left = .Whole)) },
-    |                                             ^^^^^^^^^^^^^^^^^^^^
-    = binder: shell
-    = request: memory.Shell(block, Uninit)
-
-error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: this prefix does not fit `match ok { Yes(ok.proof: ok.proof) with (_: 0 Eq(ok, Yes)) => (first: Handle(handles, memory.part_half(mine)), second: Handle(handles, memory.part_half(mine))), No(ok.refutation: ok.refutation) with (_: 0 Eq(ok, No)) => (handle'1: Handle(handles, mine)), }`, of class `tracked`: the `tracked` says nothing
-   --> std/arc.lus:770:10
-    |
-770 |     got: tracked match ok {
-    |          ^^^^^^^^^^^^^^^^^^
-    = type: match ok { Yes(ok.proof: ok.proof) with (_: 0 Eq(ok, Yes)) => (first: Handle(handles, memory.part_half(mine)), second: Handle(handles, memory.part_half(mine))), No(ok.refutation: ok.refutation) with (_: 0 Eq(ok, No)) => (handle'1: Handle(handles, mine)), }
-    = class: tracked
-
-error[LUS4023]: tokens differ where paths meet: `guards.count`, a `ghost.Own(ghost.algebra(counts), handles, Pieces(Held(Total(nat(count), guards.out)), Nothing))`, does not leave this branch: its type names what only the branch has: give it in the value of the branch
-    --> std/arc.lus:1005:34
+error[LUS7001]: the kernel refuses a definition the checker accepted: the type of this term is not the type its place asks for
+    --> std/arc.lus:1011:62
      |
-1005 |                 .Live as whole { (got = (left = (left = whole, right = unit))) }
-     |                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-     = token: guards.count
-     = type: ghost.Own(ghost.algebra(counts), handles, Pieces(Held(Total(nat(count), guards.out)), Nothing))
-     = fix: give it in the value of the branch
-
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Eq(nat(left), 0)`, and these numbers break it
-    --> std/arc.lus:1280:13
-     |
-1280 |             finish(wrote = final_write, guards = ended);
-     |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-     = goal: Eq(nat(left), 0)
-     = hypotheses: alive(last = last, held = guarded).some, the `some` that `(held = live)` leaves out at line 1224, atomic.fetch_sub( at = block.count.ref, by = 1, order = .Release, released = none, open = open_above(eq(a = count, b = 0), _), saw = seen_shown, did = .Unit, ).taken, took
-     = counterexample: bound = 2, nat(count) = 2, nat(left) = 1
-
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Fits(Add, from_first, from_second)`, and these numbers break it
-  --> examples/arc_shared.lus:85:13
-   |
-85 |     total = from_first + from_second + from_third + from_fourth;
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^
-   = goal: Fits(Add, from_first, from_second)
-   = hypotheses: 
-   = counterexample: nat(from_first) = 9223372036854775808, nat(from_second) = 9223372036854775808
-not checked: std.arc.clone (mentions one_more)
-5 errors
+1011 |     (left = same, right = fact_at) = atomic.at_unpair(kept = told);
+     |                                                              ^^^^
+     = definition: std.arc.alive
+note: this is a bug in the compiler: the file that shows it is worth reporting
+    --> std/arc.lus:977:1
+1 error

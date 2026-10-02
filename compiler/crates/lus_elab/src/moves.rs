@@ -1445,8 +1445,9 @@ fn decided_now(ctx: &mut Ctx, given: &crate::call::Given, origin: Origin, place:
 // ---- parts -----------------------------------------------------------------------
 
 /// What is left of the part `held` when the part `wanted` is taken of it,
-/// when `held` is more: the difference of two literals, or the other part
-/// of a sum that `wanted` is one part of (`lang.md` 4.6). `None` when
+/// when `held` is more: the difference of two literals, the other part of
+/// a sum that `wanted` is one part of, or the other half where `wanted` is
+/// the half of `held` (`lang.md` 4.6). `None` when
 /// `held` is not known to be more.
 pub fn rest_of(ctx: &mut Ctx, wanted: &Value, held: &Value) -> Elab<Option<Value>> {
     let literal = |ctx: &mut Ctx, value: &Value| -> Elab<Option<Rational>> {
@@ -1476,6 +1477,16 @@ pub fn rest_of(ctx: &mut Ctx, wanted: &Value, held: &Value) -> Elab<Option<Value
         if crate::call::converts_as_is(ctx, wanted, other)? {
             return Ok(Some(one.clone()));
         }
+    }
+    // The half of what is held leaves the other half.
+    let part_half = ctx.cx().signature().builtins().part_half;
+    if let Value::Rigid(Head::Global(id), spine) = ctx.force(wanted)?
+        && Some(id) == part_half
+        && let [lus_core::value::Elim::App(args)] = spine.as_slice()
+        && let [whole] = args.as_ref()
+        && crate::call::converts_as_is(ctx, whole, held)?
+    {
+        return Ok(Some(wanted.clone()));
     }
     Ok(None)
 }

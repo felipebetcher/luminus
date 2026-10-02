@@ -373,15 +373,16 @@ pub fn leave_path(ctx: &mut Ctx) {
 }
 
 /// What an exit of a loop holds of each captured token before its value is
-/// made: whether a token of that type is in scope. The end of a branch
-/// needs nothing of it.
+/// made: whether a token of that type is in scope, whole or in the parts
+/// that the checker split it into for the value. The end of a branch needs
+/// nothing of it.
 pub fn before_value(ctx: &mut Ctx, frame: &ExitFrame) -> Elab<Vec<bool>> {
     let Some(Meet::Turns(_)) = frame.meet.and_then(|at| ctx.meets().get(at)) else {
         return Ok(Vec::new());
     };
     let mut held = Vec::with_capacity(frame.tokens.len());
     for token in &frame.tokens {
-        held.push(tokens::holds(ctx, &token.ty)?);
+        held.push(tokens::holds_a_part(ctx, &token.ty)?);
     }
     Ok(held)
 }
@@ -851,7 +852,7 @@ fn exit_of_loop(
             };
             return Err(not_as_found(ctx, here, token, "exit", &went));
         }
-        let held_after = tokens::holds(ctx, &token.ty)?;
+        let held_after = tokens::holds_a_part(ctx, &token.ty)?;
         match (back, held_after) {
             (true, true) => match tokens::meet(ctx, &token.text, &token.ty, &[], origin)? {
                 Met::Found(term) => terms.push(term),

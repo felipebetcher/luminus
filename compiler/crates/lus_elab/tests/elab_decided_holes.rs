@@ -237,3 +237,34 @@ truncated: Eq(sub(3, 5), 0) = _;
 ");
     assert_eq!(left.errors, Vec::<(String, String)>::new());
 }
+
+/// An `Eq` in scope between an integer and a literal says what the number
+/// of the integer is (`lang.md` 3.1): the `yes` branch of `==` against a
+/// literal knows it, by itself and through another `Eq` of the scope. On a
+/// signed type it is `int` that is known.
+#[test]
+fn an_integer_that_is_a_literal_has_the_number_of_the_literal() {
+    let left = run("\
+pub direct = function (x: u64) -> u64 {
+    match x == 5 {
+        .Yes {
+            shown: Eq(nat(x), 5) = _;
+            x
+        }
+        .No { x }
+    }
+};
+pub through = function (x: u64, y: 0 u64, was: Eq(x, y), n: 0 Nat, taken: Eq(n, sub(nat(y), 1))) -> u64 {
+    match x == 1 {
+        .Yes {
+            shown: Eq(n, 0) = _;
+            x
+        }
+        .No { x }
+    }
+};
+pub signed = function (x: i32, same: Eq(x, -3)) -> IntLt(int(x), 0) { _ };
+");
+    assert_eq!(left.errors, Vec::<(String, String)>::new());
+    assert_eq!(left.with_unknowns, Vec::<String>::new());
+}

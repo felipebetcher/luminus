@@ -199,6 +199,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A `match` and a `loop` whose type is unknown are checked after the other arguments.** They take their type from where they stand, as a constructor and a lambda do.
 
+**A lambda for a tracked function type whose type holds an unknown is checked after the tokens of its call.** The tokens of such a lambda are its binders, and the search reads a token by its type. In `at_step` and in `trade.make` only the kept part that is found says what the binder of `step` holds, so a body checked before it found nothing in a binder of no known type. A lambda captures no token, so checking it later changes no request of the call. Rejected: asking the call to write `P`, a type that the token in scope already states; and checking every lambda after the tokens, since an erased lambda is often the family that a request of the same call needs.
+
 **An equation that waits to the end is "cannot infer", not a mismatch.** Nothing showed its sides different, and "mismatch" sends the writer to repair a type that may be right. "Cannot infer", with the waiting equations, says what to write: the argument by name.
 
 **Two lambdas are the same when their binders are, and then their bodies.** The binders are the type. What changes what runs is compared; names, defaults and roles are how a call is written. Rejected: bodies only, which equates two functions of different types.
@@ -240,6 +242,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **A lambda may mention a key.** A key has one value per copy of the definition, so nothing is captured. Refusing it makes `ord.less` unusable in a lambda, the case keys exist for.
 
 **No lambda captures a fact that is not objective.** A function value is objective (3.8) and goes to another thread, in a field, in the state of `spawn` or in a content. So what stands behind it has to be true at every view, and an `In`, an `Acquires` or a `Releases` is true of one thread. `step` of `at_step` is the sharpest case: it runs under the view of a stamp that its thread may not have seen, and a captured `In(v)` would take a token out there with `at_elim`. A lambda that needs such a fact takes it as a binder, and its caller gives its own. Rejected: naming the thread in `In(v, thread)` and asking the `Mask` at `at_intro` and `at_elim`. It makes every fact objective, but it puts a mask in every tracked helper, and `at_elim` is then the rule of an instruction in the model and not a move.
+
+**A hole decided inside a lambda mentions what it reads.** The term of a decided hole is closed over the scope it stands in, so read by its letter it mentions every variable around the lambda, and any hole in a body made a capture of an `In` that the body never names. What the proof rests on is its goal and the hypotheses it holds, so those are what it mentions. Rejected: asking the program to keep such a fact out of scope, which no lambda can do for a fact that a call before it left.
 
 **A lambda where an erased value is expected only mentions what is outside.** A family written at a call, `P = function (name) { Inside(block, id, name) }`, is a type: nothing of it runs, and a type mentions a variable of any class. The rule that a lambda captures no variable of the program is about a code address with nothing behind it, so it is for a lambda that runs. The text said this of a lambda for a tracked function type only, and by the letter refused a family that names a parameter of a function that runs.
 
@@ -507,6 +511,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A tuple type has the class its fields give.** It is a `type` with one constructor (2.4), so it needs no tag, and the two answers of 1.1 are read off its fields.
 
+**Two tuple types are the same when their fields are, whatever role each field has.** The role of a field is read off its mark and the class of its type, and the class of a type variable is known at the instance only (1.2). Compared with its role, `(left: P, right: Q)` of `at_unpair` was another type than the tuple that `at_step` made with a fact for `Q`, and no call could take that pair apart. The mark stays compared: it changes the layout. Rejected: a second `at_unpair` for a pair that holds a fact.
+
 **A tuple value and a tuple pattern follow the class of the tuple type.** As every call does (2.3).
 
 **A some-type is a tuple type.** The parameters left out and the value are a tuple, packing is building it, and going through to the value is a projection. So the core gains nothing for it.
@@ -658,6 +664,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **The index equation and the `Eq` of a branch are hypotheses.** 3.1 is what refutes an impossible branch.
 
 **`nat_inj` and `int_inj` are assumed, and `Not(Eq(a, b))` is read as numbers.** Each is true of the machine and cannot be proved, since `Integer`, `nat` and `int` are declared. Without them the `.No` branch of `==` tells the arithmetic nothing: `nat_inj` says it of an unsigned type and `int_inj` of a signed one. Each reading is a hypothesis the checker makes, with its proof, so the problem is built from propositions alone and an `Eq` between two words merges no unknowns. `int_nat` is assumed the same way: it is what `int` means on an unsigned type.
+
+**An `Eq` between an integer and a literal is read as numbers.** The closure of 3.2 gives arithmetic the pairs of atoms that the equations of the scope make equal, and a literal is no atom. So the `.Yes` branch of `x == 5` told the arithmetic nothing, where its `.No` branch said `nat(x)` is not 5: `drop` of `arc.lus` tests `old == 1` and could not show that the count it left is zero. The fact is `cong` of the hypothesis, so it rests on nothing assumed. Once `nat(x)` is in the problem, the closure ties it to the atoms that the other equations make equal to `x`. Rejected: stating `Eq(nat(a), nat(b))` for every `Eq` between two integers in scope, which puts two atoms in every problem for each such equation whether the goal reads them or not; and asking the program to match the proof on `.Refl`, which rewrites a variable only.
 
 **A `decided` term is equal to any other with the same goal.** Otherwise two reads of one index differ by which certificate was found, and nothing tells two proofs of a fact about numbers apart. It is not `Prop`: a proof written by hand is still compared as a term. The goals are what is compared, and not the place each was decided at: a hole is decided under the names in scope where it stands, and two holes one line apart stand under different names, so comparing what each term is applied to would tell apart two proofs of one fact. Rejected: closing a `decided` term over only the names its goal mentions, which gives the same answer by a longer way and makes the term depend on which hypotheses the certificate happened to use.
 

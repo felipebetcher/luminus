@@ -1,0 +1,7 @@
+extern keep_alloc : tracked function (at: Ref(u64), half: Alloc(u64, at, heap, 1/2)) -> Unit
+roles keep_alloc(at named, half found)
+extern keep : tracked function (name: Name, q: Part, stake: Stake(name, q)) -> Unit
+roles keep(name implicit, q implicit, stake found)
+halve : tracked function (name: Name, mine: Part, stake: Stake(name, mine)) -> (rest: Stake(name, part_half(mine)))
+roles halve(name implicit, mine implicit, stake found)
+halve = function (name: Name, mine: Part, stake: Stake(name, mine)) { { name.parts: (left: Stake(name, part_half(mine)), right: Stake(name, part_half(mine))) = split_stake(name, part_half(mine), part_half(mine), cast(Part, mine, part_sum(part_half(mine), part_half(mine)), function (part: Part) { Stake(name, part); }, stake, _)); match name.parts as _ return (rest: Stake(name, part_half(mine))) { (name'1, name'2) with (_: 0 Eq((left: Stake(name, part_half(mine)), right: Stake(name, part_half(mine))), name.parts, (name'1, name'2))) => { _'1: Unit = keep(name, part_half(mine), name'1); (name'2); }, }; }; }

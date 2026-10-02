@@ -1,0 +1,10 @@
+extern Counted : function (n: Nat) -> tracked Type
+roles Counted(n positional)
+Guard : function (state: Nat) -> Type
+roles Guard(state positional)
+Guard = function (state: Nat) { Guard(state); }
+keep : tracked function (state: Nat, guard: Guard(state)) -> (got: Guard(state))
+roles keep(state implicit, guard found)
+keep = function (state: Nat, guard: Guard(state)) { match guard as _ return (got: Guard(state)) { Live(guard.count, guard.out: guard.out) with (_: 0 Eq(Guard(state), guard, Live(state, guard.out, guard.count))) => (Live(state, guard.out, guard.count)), Over(guard.zero: guard.zero) with (_: 0 Eq(Guard(state), guard, Over(state, guard.zero))) => (Over(state, guard.zero)), }; }
+roles Guard.Live(out implicit, count found)
+roles Guard.Over(zero implicit)
