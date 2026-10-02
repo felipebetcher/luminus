@@ -22,7 +22,7 @@ use std::collections::VecDeque;
 
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at, decided_goal};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, close_body, force_at, open_telescope};
+use crate::eval::{Cx, Unfolding, close_body, force_at, force_at_with, open_telescope};
 use crate::ids::{CtorId, Ix, Lvl, Origin};
 use crate::level::LevelGraph;
 use crate::nat::{self, BigUint};
@@ -163,8 +163,12 @@ fn one(
     right: &Value,
     rec: u32,
 ) -> Result<Step, CoreError> {
-    let left = force_at(cx, left.clone(), rec)?;
-    let right = force_at(cx, right.clone(), rec)?;
+    // Each side as it was written: a call that does not compute is the
+    // value a variable is defined as, and not the `match` it unfolds to.
+    let left_written = force_at_with(cx, left.clone(), rec, Unfolding::No)?;
+    let right_written = force_at_with(cx, right.clone(), rec, Unfolding::No)?;
+    let left = force_at(cx, left_written.clone(), rec)?;
+    let right = force_at(cx, right_written.clone(), rec)?;
     let at = ConvAt {
         depth,
         mode: ConvMode::Full,
@@ -177,10 +181,10 @@ fn one(
         return Ok(Step::Drop);
     }
     if let Some(level) = variable(&left) {
-        return against_variable(cx, level, &right, depth, rec);
+        return against_variable(cx, level, (&right, &right_written), depth, rec);
     }
     if let Some(level) = variable(&right) {
-        return against_variable(cx, level, &left, depth, rec);
+        return against_variable(cx, level, (&left, &left_written), depth, rec);
     }
     constructors(cx, &left, &right)
 }
@@ -197,10 +201,15 @@ fn variable(value: &Value) -> Option<Lvl> {
 
 /// A variable against a value: a definition, or `No` when the value has the
 /// variable under a constructor, or `Open` when it is somewhere no rule reads.
+///
+/// The value comes computed and as it was written. The definition is the
+/// written one, so that a call that does not compute stays the call
+/// (`lang.md` 3.2), unless what it wrote mentions the variable where what it
+/// computes to does not.
 fn against_variable(
     cx: &Cx,
     level: Lvl,
-    other: &Value,
+    (other, written): (&Value, &Value),
     depth: Lvl,
     rec: u32,
 ) -> Result<Step, CoreError> {
@@ -214,9 +223,60 @@ fn against_variable(
         });
     }
     match occurs(cx, level, depth, other, true, rec)? {
-        Occurs::Absent => Ok(Step::Define(level, other.clone())),
+        Occurs::Absent => {
+            let kept = match written {
+                Value::Unfold(UnfoldHead::Global(_), ..)
+                    if written_without(cx, level, written, rec)? =>
+                {
+                    written
+                }
+                _ => other,
+            };
+            Ok(Step::Define(level, kept.clone()))
+        }
         Occurs::UnderCtor => Ok(Step::No),
         Occurs::Elsewhere => Ok(Step::Open),
+    }
+}
+
+/// Whether a value, read as it was written, names `level` nowhere: a call of
+/// a definition is read by its arguments and never unfolded. Only variables,
+/// calls, constructors, type formers and literals are read. Anything else
+/// counts as naming it, which keeps the computed value as the definition.
+fn written_without(cx: &Cx, level: Lvl, value: &Value, rec: u32) -> Result<bool, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    let all = |values: &[Value]| -> Result<bool, CoreError> {
+        for value in values {
+            if !written_without(cx, level, value, next)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    let spine_without = |spine: &Spine| -> Result<bool, CoreError> {
+        for elim in spine {
+            let clear = match elim {
+                Elim::App(args) => all(args)?,
+                Elim::Proj(_, _) => true,
+                Elim::Match(..) => false,
+            };
+            if !clear {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    match force_at_with(cx, value.clone(), next, Unfolding::No)? {
+        Value::Rigid(Head::Var(found), spine) => Ok(found != level && spine_without(&spine)?),
+        Value::Rigid(Head::Global(_), spine) | Value::Unfold(UnfoldHead::Global(_), spine, _) => {
+            spine_without(&spine)
+        }
+        Value::Ctor(_, held) | Value::TypeCon(_, held) => all(&held),
+        Value::Nat(_) | Value::U64(_) | Value::Integer(..) | Value::Str(_) => Ok(true),
+        _ => Ok(false),
     }
 }
 

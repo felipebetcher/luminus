@@ -1,0 +1,10 @@
+error[LUS4001]: usage of `name` does not match its type: `a` is used more than once, and its binder says `tracked`
+ --> main.lus:4:27
+  |
+4 |     (all = .Cons(a, .Cons(a, rest)))
+  |                           ^
+  = path: a
+  = mark: tracked
+  = count: more than once
+note: first use
+ --> main.lus:4:18

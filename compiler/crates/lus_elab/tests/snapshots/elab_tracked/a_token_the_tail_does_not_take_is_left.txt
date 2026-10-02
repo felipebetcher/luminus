@@ -1,0 +1,8 @@
+error[LUS4001]: usage of `name` does not match its type: `b` is used 0 times, and its binder says `tracked`
+ --> main.lus:2:39
+  |
+2 | push = tracked function (a: Token, b: Token, rest: tracked List(Token))
+  |                                       ^^^^^
+  = path: b
+  = mark: tracked
+  = count: 0 times

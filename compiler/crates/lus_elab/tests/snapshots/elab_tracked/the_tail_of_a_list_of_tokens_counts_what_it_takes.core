@@ -1,0 +1,3 @@
+push : tracked function (a: Token, b: Token, rest: tracked List(Box)) -> (all: tracked List(Box))
+roles push(a found, b found, rest found)
+push = function (a: Token, b: Token, rest: tracked List(Box)) { (Cons(Box, Box(a, one), Cons(Box, Box(b, one), rest))); }

@@ -1144,3 +1144,51 @@ fn a_branch_that_uses_the_record_beside_one_that_leaves_it_is_refused() {
         out.text
     );
 }
+
+// ---- a list of tokens that is built --------------------------------------------
+
+/// The tail of a list of tokens is a list of tokens in its turn (`lang.md`
+/// 2.4): a token that the tail takes is counted, one found for a field as
+/// one written.
+#[test]
+fn the_tail_of_a_list_of_tokens_counts_what_it_takes() {
+    accepted(
+        "the_tail_of_a_list_of_tokens_counts_what_it_takes",
+        "push = tracked function (a: Token, b: Token, rest: tracked List(Box))\n\
+         \x20   -> (all: tracked List(Box)) {\n\
+         \x20   (all = .Cons(.Box(seal = one, token = a), .Cons(.Box(seal = one), rest)))\n\
+         };\n",
+    );
+}
+
+/// A token that neither the head nor the tail takes is left.
+#[test]
+fn a_token_the_tail_does_not_take_is_left() {
+    let out = refused(
+        "a_token_the_tail_does_not_take_is_left",
+        "LUS4001",
+        "push = tracked function (a: Token, b: Token, rest: tracked List(Token))\n\
+         \x20   -> (all: tracked List(Token)) {\n\
+         \x20   (all = .Cons(a, rest))\n\
+         };\n",
+    );
+    assert!(out.text.contains("`b` is used 0 times"), "{}", out.text);
+}
+
+/// A token that the head and the tail both take is used twice.
+#[test]
+fn a_token_in_the_head_and_in_the_tail_is_used_twice() {
+    let out = refused(
+        "a_token_in_the_head_and_in_the_tail_is_used_twice",
+        "LUS4001",
+        "push = tracked function (a: Token, rest: tracked List(Token))\n\
+         \x20   -> (all: tracked List(Token)) {\n\
+         \x20   (all = .Cons(a, .Cons(a, rest)))\n\
+         };\n",
+    );
+    assert!(
+        out.text.contains("`a` is used more than once"),
+        "{}",
+        out.text
+    );
+}
