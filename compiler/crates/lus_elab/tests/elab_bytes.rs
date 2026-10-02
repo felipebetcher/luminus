@@ -134,7 +134,7 @@ fn bytes_that_are_a_value_answer_at_the_cell() {
          \x20   (count) = peek(at = bytes.value_at(raw, T = u64));\n\
          \x20   (count)\n\
          };\n",
-        &["Evidence at ``"],
+        &[],
     );
     assert!(out.dump.contains("as_value("), "{}", out.dump);
 }
@@ -190,7 +190,7 @@ fn bytes_that_nothing_defined_are_an_empty_cell() {
          \x20   -> (at: Ref(u64), access: Access(at, .Uninit)) {\n\
          \x20   (at = bytes.value_at(raw, T = u64))\n\
          };\n",
-        &["Evidence at ``"],
+        &[],
     );
     assert!(out.dump.contains("as_uninit("), "{}", out.dump);
 }
@@ -209,7 +209,7 @@ fn the_bytes_of_a_cell_are_the_cell_again() {
          \x20   (count) = peek(at = word);\n\
          \x20   (count)\n\
          };\n",
-        &["Evidence at ``"],
+        &[],
     );
     for call in ["as_bytes(", "as_value(", "value_at_bytes_of("] {
         assert!(out.dump.contains(call), "{call} in\n{}", out.dump);

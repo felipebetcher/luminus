@@ -5,4 +5,4 @@ error[LUS3001]: an arithmetic hole fails: this hole has to prove `Aligned(u64, r
    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = goal: Aligned(u64, raw)
    = hypotheses: 
-   = counterexample: rem(nat(address(at = raw)), align(u64)) = 1
+   = counterexample: nat(address(at = raw)) = 1
