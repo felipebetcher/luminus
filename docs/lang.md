@@ -6027,7 +6027,10 @@ array: two accesses at `at_offset(at, i, count = m)` and `at_offset(at, j,
 count = k)`, with `m` and `k` not zero, of a `T` that has a size, and with
 parts that sum above 1. Its fact is that the ranges do not meet: from
 `Lt(j, add(i, m))` follows `Le(add(j, k), i)`. 3.1 reads it as a guarded
-fact.
+fact. It is a definition, proved from `apart`: where the ranges meet, the
+cell where the later one starts is in both, the pieces of one cell cut there
+from each are at one address by the laws of addresses, and `apart` refutes
+that.
 
 **Where a fact of two tokens is stated.** `apart`, `apart_ranges` and
 `agree` speak of two tokens, and the pairs in scope grow as the square of
@@ -6203,6 +6206,10 @@ built in, and are no declaration.
 | `freeze`, `thaw` | makes a `Frozen`, and reads through one |
 | `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen`, `placed` | states the five facts |
 | `offset_of_offset`, `cell_of_offset`, `offset_whole` | states the laws of addresses where it cuts (section 2.10). These three are erased functions |
+
+`forget_at` is a definition, proved from the others: it cuts the access
+around the cell, forgets the cell, and mends the pieces. `apart_ranges` is
+one too (above).
 
 `memory.lus`, `bytes.lus`, `invariant.lus` and `atomic.lus` have the signature
 of each. A
@@ -7121,9 +7128,13 @@ pub extern released_at: tracked function (P: tracked Type, v: View, thread: Thre
 pub extern released_view: tracked function (P: tracked Type, thread: ThreadId, bound: Nat,
                                             released: Released(P, thread), mask: Mask(thread, bound))
     -> (v: View, saw: In(v), did: Releases(v, thread), kept: At(P, v), mask);
-pub extern released_objective: tracked function (P: tracked Type, thread: ThreadId, objective: Objective(P),
-                                                 held: P)
-    -> (released: Released(P, thread));
+pub released_objective = tracked function (P: tracked Type, thread: ThreadId, objective: Objective(P),
+                                          held: P)
+    -> (released: Released(P, thread)) {
+    (did = nothing) = released_none(thread = thread);
+    (kept = stamped) = at_plain(P = P, v = none, objective = objective, held = held);
+    released_at(P = P, v = none, thread = thread, did = nothing, kept = stamped)
+};
 pub extern released_pair: tracked function (P: tracked Type, Q: tracked Type, thread: ThreadId,
                                             left: Released(P, thread), right: Released(Q, thread))
     -> (released: Released((left: P, right: Q), thread));
@@ -7149,6 +7160,9 @@ pub extern released_unpair: tracked function (P: tracked Type, Q: tracked Type, 
   gives the view back, with the `In` of it. That `In` is of the thread that
   runs, so `released_view` takes the `Mask` of its thread and gives it back
   (below).
+- `released_objective` is proved from the others: what is objective goes
+  under the stamp of `none` by `at_plain`, and `released_none` says that
+  every thread has released `none`.
 - `In`, `ViewLe`, `Acquires` and `Releases` are facts that no search reads
   (section 4.6): a call gives one by name, `saw = seen`.
 

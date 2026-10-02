@@ -8,8 +8,10 @@
 // right to free it. A call never writes a token: the checker finds it by its
 // address (lang.md 4.6).
 //
-// Everything here is `extern` but `Allocator` and `malloc`. The types say what
-// the checker assumes of each, and what exists when the program runs:
+// Everything here is `extern` but `Allocator`, `malloc`, `Aligned`, and the
+// laws that are proved from the others: `with_address_back`, `forget_at` and
+// `apart_ranges`. The types say what the checker assumes of each extern, and
+// what exists when the program runs:
 //   a function that runs   a read, a write, an address inside an array, the
 //                          number of an address, an allocator: an instruction
 //                          of the backend's table
@@ -673,16 +675,6 @@ pub extern forget: tracked function (
     access: Access(at, content),
 ) -> (access: Access(at, .Uninit));
 
-pub extern forget_at: tracked function (
-    T: * Type,
-    n: Nat,
-    at: Ref(Array(T, n)),
-    cells: 0 Array(T, n),
-    i: Nat,
-    inside: Lt(i, n),
-    access: Access(at, cells),
-) -> (access: Access(at, update(cells, i, .Uninit)));
-
 // An array that is .Uninit is n cells that are .Uninit, and back. Both take the
 // whole access: two parts of one cell never spell its content two ways, which
 // `agree` below would make an equation between .Uninit and a list.
@@ -774,6 +766,20 @@ pub extern as_array: tracked function (
     access: Access(at_cell(at, 0), content, part),
 ) -> (access: Access(at, [content], part));
 
+// One cell of an array forgotten in place. It is no assumption: the access is
+// cut around the cell, the cell is forgotten, and the pieces are mended.
+pub forget_at = tracked function (
+    T: * Type,
+    n: Nat,
+    at: Ref(Array(T, n)),
+    cells: 0 Array(T, n),
+    i: Nat,
+    inside: Lt(i, n),
+    access: Access(at, cells),
+) -> (access: Access(at, update(cells, i, .Uninit))) {
+    forget(at = at_cell(at, i));
+};
+
 // freeze takes any part of an access and gives the fact. That part never comes
 // back. thaw reads through the fact: it gives an access of some part with the
 // content of the Frozen, which `below_frozen` says is below 1. Each thaw gives
@@ -834,11 +840,192 @@ pub extern apart: tracked function (
     right: Access(b, y, q),
 ) -> (left, right, fact: Not(Eq(a, b)));
 
+// Whether `a` is at most `b`. Recursion is on `a`.
+le_nat = 0 function (a: Nat, b: Nat) -> Dec(Le(a, b)) {
+    match a {
+        .Zero { .Yes(proof = le_zero(n = b)) }
+        .Succ(a1) {
+            match b {
+                .Zero { .No(refutation = function (le) { absurd() }) }
+                .Succ(b1) {
+                    match self(a = a1, b = b1) {
+                        .Yes(proof = le) { .Yes(proof = le_succ_both(le)) }
+                        .No(refutation = not) {
+                            .No(refutation = function (le) { not(le_pred_both(le)) })
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// The two pieces of a cut mended are the access that was cut.
+mend_whole = tracked function (
+    T: 1 Type,
+    n: Nat,
+    at: Ref(Array(T, n)),
+    cells: 0 Array(T, n),
+    part: Part,
+    k: Nat,
+    within: Le(k, n),
+    left: Access(at_offset(at, 0, count = k), take(k, cells), part),
+    right: Access(at_offset(at, k, count = sub(n, k)), drop(k, cells), part),
+) -> (access: Access(at, cells, part)) {
+    (access = whole) = mend(
+        at,
+        n = n,
+        k = k,
+        front = take(k, cells),
+        back = drop(k, cells),
+        part = part,
+        left = left,
+        right = right,
+    );
+    (
+        access = cast(
+            value = whole,
+            Family = function (c: Array(T, n)) -> Type { Access(at, c, part) },
+            eq = array_eq(append_take_drop(k, items = cells)),
+        ),
+    )
+};
+
+// The first cell of a range that starts at `j`, at or after `i`, is the cell
+// at `j - i` of the range that starts at `i`.
+meet_address = function (
+    T: 1 Type,
+    n: Nat,
+    at: Ref(Array(T, n)),
+    i: Nat,
+    m: Nat,
+    j: Nat,
+    k: Nat,
+    starts: Le(i, j),
+) -> Eq(
+    at_offset(
+        at_offset(at_offset(at, i, count = m), sub(j, i), count = sub(m, sub(j, i))),
+        0,
+        count = 1,
+    ),
+    at_offset(at_offset(at, j, count = k), 0, count = 1),
+) {
+    inner = offset_of_offset(at_offset(at, i, count = m), sub(j, i), sub(m, sub(j, i)), 0, 1);
+    outer = offset_of_offset(at, i, m, add(sub(j, i), 0), 1);
+    there = offset_of_offset(at, j, k, 0, 1);
+    trans(
+        trans(inner, outer),
+        trans(cong(function (z) { at_offset(at, z, count = 1) }, _), sym(there)),
+    )
+};
+
+// Two arrays, neither of them empty, whose parts sum above 1 do not start at
+// one address: the pieces of their first cells are apart.
+apart_first = tracked function (
+    T: 1 Type,
+    m: Nat,
+    k: Nat,
+    a: Ref(Array(T, m)),
+    b: Ref(Array(T, k)),
+    x: 0 Array(T, m),
+    y: 0 Array(T, k),
+    p: Part,
+    q: Part,
+    above: PartLt(1, part_sum(p, q)),
+    sized: Lt(0, size(T)),
+    first: Lt(0, m),
+    second: Lt(0, k),
+    left: Access(a, x, p),
+    right: Access(b, y, q),
+) -> (left, right, fact: Not(Eq(at_offset(a, 0, count = 1), at_offset(b, 0, count = 1)))) {
+    (left = one, right = ones) = cut(at = a, cells = x, part = p, k = 1, access = left);
+    (left = other, right = others) = cut(at = b, cells = y, part = q, k = 1, access = right);
+    (left = one_back, right = other_back, fact = differ) = apart(
+        a = at_offset(a, 0, count = 1),
+        b = at_offset(b, 0, count = 1),
+        T = Array(T, 1),
+        above = above,
+        left = one,
+        right = other,
+    );
+    (access = left_back) = mend_whole(
+        at = a,
+        cells = x,
+        part = p,
+        k = 1,
+        left = one_back,
+        right = ones,
+    );
+    (access = right_back) = mend_whole(
+        at = b,
+        cells = y,
+        part = q,
+        k = 1,
+        left = other_back,
+        right = others,
+    );
+    (left = left_back, right = right_back, fact = differ)
+};
+
+// Two ranges where the second starts inside the first hold its first cell
+// twice. The range of the first from there and the second start at one
+// address by the laws of addresses, and `apart_first` says that they do not.
+meet_apart = tracked function (
+    T: 1 Type,
+    n: Nat,
+    at: Ref(Array(T, n)),
+    i: Nat,
+    m: Nat,
+    j: Nat,
+    k: Nat,
+    x: 0 Array(T, m),
+    y: 0 Array(T, k),
+    p: Part,
+    q: Part,
+    above: PartLt(1, part_sum(p, q)),
+    sized: Lt(0, size(T)),
+    second: Lt(0, k),
+    starts: Le(i, j),
+    meet: Lt(j, add(i, m)),
+    left: Access(at_offset(at, i, count = m), x, p),
+    right: Access(at_offset(at, j, count = k), y, q),
+) -> (left, right, never: Empty) {
+    (left = front, right = rest) = cut(
+        at = at_offset(at, i, count = m),
+        cells = x,
+        part = p,
+        k = sub(j, i),
+        access = left,
+    );
+    (left = rest_back, right = right_back, fact = differ) = apart_first(
+        a = at_offset(at_offset(at, i, count = m), sub(j, i), count = sub(m, sub(j, i))),
+        b = at_offset(at, j, count = k),
+        x = drop(sub(j, i), x),
+        y = y,
+        above = above,
+        sized = sized,
+        left = rest,
+        right = right,
+    );
+    (access = left_back) = mend_whole(
+        at = at_offset(at, i, count = m),
+        cells = x,
+        part = p,
+        k = sub(j, i),
+        left = front,
+        right = rest_back,
+    );
+    (left = left_back, right = right_back, never = differ(meet_address(at, m, k, starts)))
+};
+
 // The same of two ranges of one array, neither of them empty: they do not meet.
 // The fact is in the form the arithmetic of the checker reads (lang.md 3.1): if
 // the second range starts before the end of the first, it ends at or before
 // its start.
-pub extern apart_ranges: tracked function (
+//
+// It is no assumption. Where the ranges meet, the cell where the later one
+// starts is in both, and `meet_apart` refutes that.
+pub apart_ranges = tracked function (
     T: 1 Type,
     n: Nat,
     at: Ref(Array(T, n)),
@@ -856,7 +1043,66 @@ pub extern apart_ranges: tracked function (
     second: Lt(0, k),
     left: Access(at_offset(at, i, count = m), x, p),
     right: Access(at_offset(at, j, count = k), y, q),
-) -> (left, right, fact: function (meet: Lt(j, add(i, m))) -> Le(add(j, k), i));
+) -> (left, right, fact: function (meet: Lt(j, add(i, m))) -> Le(add(j, k), i)) {
+    match le_nat(a = add(j, k), b = i) {
+        .Yes(proof = before) { (fact = function (meet) { before }) }
+        .No(refutation = after) {
+            match le_nat(a = add(i, m), b = j) {
+                .Yes(proof = past) { (fact = function (meet) { absurd() }) }
+                .No(refutation = met) {
+                    match le_nat(a = i, b = j) {
+                        .Yes(proof = starts) {
+                            (left = back, right = other, never = contra) = meet_apart(
+                                at,
+                                i = i,
+                                m = m,
+                                j = j,
+                                k = k,
+                                x = x,
+                                y = y,
+                                p = p,
+                                q = q,
+                                above = above,
+                                sized = sized,
+                                second = second,
+                                starts = starts,
+                                left = left,
+                                right = right,
+                            );
+                            (
+                                left = back,
+                                right = other,
+                                fact = function (meet) { absurd(e = contra) },
+                            )
+                        }
+                        .No(refutation = later) {
+                            (left = other, right = back, never = contra) = meet_apart(
+                                at,
+                                i = j,
+                                m = k,
+                                j = i,
+                                k = m,
+                                x = y,
+                                y = x,
+                                p = q,
+                                q = p,
+                                sized = sized,
+                                second = first,
+                                left = right,
+                                right = left,
+                            );
+                            (
+                                left = back,
+                                right = other,
+                                fact = function (meet) { absurd(e = contra) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
 
 // Two accesses at one address hold the same content.
 pub extern agree: tracked function (

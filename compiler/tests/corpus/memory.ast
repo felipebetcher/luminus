@@ -2841,73 +2841,6 @@
                     (name at))
                   (arg
                     (ctor Uninit)))))))))))
-(extern (pub) forget_at
-  (type
-    (mark tracked
-      (function
-        (binder T
-          (type
-            (mark *
-              (type))))
-        (binder n
-          (type
-            (name Nat)))
-        (binder at
-          (type
-            (call
-              (name Ref)
-              (arg
-                (call
-                  (name Array)
-                  (arg
-                    (name T))
-                  (arg
-                    (name n)))))))
-        (binder cells
-          (type
-            (mark 0
-              (call
-                (name Array)
-                (arg
-                  (name T))
-                (arg
-                  (name n))))))
-        (binder i
-          (type
-            (name Nat)))
-        (binder inside
-          (type
-            (call
-              (name Lt)
-              (arg
-                (name i))
-              (arg
-                (name n)))))
-        (binder access
-          (type
-            (call
-              (name Access)
-              (arg
-                (name at))
-              (arg
-                (name cells)))))
-        (result
-          (tuple_type
-            (binder access
-              (type
-                (call
-                  (name Access)
-                  (arg
-                    (name at))
-                  (arg
-                    (call
-                      (name update)
-                      (arg
-                        (name cells))
-                      (arg
-                        (name i))
-                      (arg
-                        (ctor Uninit)))))))))))))
 (extern (pub) spread
   (type
     (mark tracked
@@ -3455,6 +3388,84 @@
                       (name content)))
                   (arg
                     (name part)))))))))))
+(def (pub) forget_at
+  (mark tracked
+    (function
+      (binder T
+        (type
+          (mark *
+            (type))))
+      (binder n
+        (type
+          (name Nat)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name T))
+                (arg
+                  (name n)))))))
+      (binder cells
+        (type
+          (mark 0
+            (call
+              (name Array)
+              (arg
+                (name T))
+              (arg
+                (name n))))))
+      (binder i
+        (type
+          (name Nat)))
+      (binder inside
+        (type
+          (call
+            (name Lt)
+            (arg
+              (name i))
+            (arg
+              (name n)))))
+      (binder access
+        (type
+          (call
+            (name Access)
+            (arg
+              (name at))
+            (arg
+              (name cells)))))
+      (result
+        (tuple_type
+          (binder access
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name at))
+                (arg
+                  (call
+                    (name update)
+                    (arg
+                      (name cells))
+                    (arg
+                      (name i))
+                    (arg
+                      (ctor Uninit)))))))))
+      (body
+        (block
+          (expr
+            (call
+              (name forget)
+              (arg at
+                (call
+                  (name at_cell)
+                  (arg
+                    (name at))
+                  (arg
+                    (name i)))))))))))
 (extern (pub) freeze
   (type
     (mark tracked
@@ -3692,109 +3703,939 @@
                         (name a))
                       (arg
                         (name b)))))))))))))
-(extern (pub) apart_ranges
-  (type
-    (mark tracked
-      (function
-        (binder T
-          (type
-            (mark 1
-              (type))))
-        (binder n
-          (type
-            (name Nat)))
-        (binder at
-          (type
+(def le_nat
+  (mark 0
+    (function
+      (binder a
+        (type
+          (name Nat)))
+      (binder b
+        (type
+          (name Nat)))
+      (result
+        (call
+          (name Dec)
+          (arg
             (call
-              (name Ref)
+              (name Le)
               (arg
+                (name a))
+              (arg
+                (name b))))))
+      (body
+        (block
+          (tail
+            (match
+              (name a)
+              (branch
+                (ctor Zero)
+                (block
+                  (tail
+                    (call
+                      (ctor Yes)
+                      (arg proof
+                        (call
+                          (name le_zero)
+                          (arg n
+                            (name b))))))))
+              (branch
+                (ctor Succ
+                  (fields
+                    (field_pat
+                      (name a1))))
+                (block
+                  (tail
+                    (match
+                      (name b)
+                      (branch
+                        (ctor Zero)
+                        (block
+                          (tail
+                            (call
+                              (ctor No)
+                              (arg refutation
+                                (lambda
+                                  (field_pat
+                                    (name le))
+                                  (body
+                                    (block
+                                      (tail
+                                        (call
+                                          (name absurd)))))))))))
+                      (branch
+                        (ctor Succ
+                          (fields
+                            (field_pat
+                              (name b1))))
+                        (block
+                          (tail
+                            (match
+                              (call
+                                (self_fn)
+                                (arg a
+                                  (name a1))
+                                (arg b
+                                  (name b1)))
+                              (branch
+                                (ctor Yes
+                                  (fields
+                                    (field_pat proof
+                                      (name le))))
+                                (block
+                                  (tail
+                                    (call
+                                      (ctor Yes)
+                                      (arg proof
+                                        (call
+                                          (name le_succ_both)
+                                          (arg
+                                            (name le))))))))
+                              (branch
+                                (ctor No
+                                  (fields
+                                    (field_pat refutation
+                                      (name not))))
+                                (block
+                                  (tail
+                                    (call
+                                      (ctor No)
+                                      (arg refutation
+                                        (lambda
+                                          (field_pat
+                                            (name le))
+                                          (body
+                                            (block
+                                              (tail
+                                                (call
+                                                  (name not)
+                                                  (arg
+                                                    (call
+                                                      (name le_pred_both)
+                                                      (arg
+                                                        (name le)))))))))))))))))))))))))))))
+(def mend_whole
+  (mark tracked
+    (function
+      (binder T
+        (type
+          (mark 1
+            (type))))
+      (binder n
+        (type
+          (name Nat)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name T))
+                (arg
+                  (name n)))))))
+      (binder cells
+        (type
+          (mark 0
+            (call
+              (name Array)
+              (arg
+                (name T))
+              (arg
+                (name n))))))
+      (binder part
+        (type
+          (name Part)))
+      (binder k
+        (type
+          (name Nat)))
+      (binder within
+        (type
+          (call
+            (name Le)
+            (arg
+              (name k))
+            (arg
+              (name n)))))
+      (binder left
+        (type
+          (call
+            (name Access)
+            (arg
+              (call
+                (name at_offset)
+                (arg
+                  (name at))
+                (arg
+                  (number 0))
+                (arg count
+                  (name k))))
+            (arg
+              (call
+                (name take)
+                (arg
+                  (name k))
+                (arg
+                  (name cells))))
+            (arg
+              (name part)))))
+      (binder right
+        (type
+          (call
+            (name Access)
+            (arg
+              (call
+                (name at_offset)
+                (arg
+                  (name at))
+                (arg
+                  (name k))
+                (arg count
+                  (call
+                    (name sub)
+                    (arg
+                      (name n))
+                    (arg
+                      (name k))))))
+            (arg
+              (call
+                (name drop)
+                (arg
+                  (name k))
+                (arg
+                  (name cells))))
+            (arg
+              (name part)))))
+      (result
+        (tuple_type
+          (binder access
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name at))
+                (arg
+                  (name cells))
+                (arg
+                  (name part)))))))
+      (body
+        (block
+          (let
+            (tuple
+              (field_pat access
+                (name whole)))
+            (call
+              (name mend)
+              (arg
+                (name at))
+              (arg n
+                (name n))
+              (arg k
+                (name k))
+              (arg front
+                (call
+                  (name take)
+                  (arg
+                    (name k))
+                  (arg
+                    (name cells))))
+              (arg back
+                (call
+                  (name drop)
+                  (arg
+                    (name k))
+                  (arg
+                    (name cells))))
+              (arg part
+                (name part))
+              (arg left
+                (name left))
+              (arg right
+                (name right))))
+          (tail
+            (tuple
+              (arg access
+                (call
+                  (name cast)
+                  (arg value
+                    (name whole))
+                  (arg Family
+                    (function
+                      (binder c
+                        (type
+                          (call
+                            (name Array)
+                            (arg
+                              (name T))
+                            (arg
+                              (name n)))))
+                      (result
+                        (type))
+                      (body
+                        (block
+                          (tail
+                            (call
+                              (name Access)
+                              (arg
+                                (name at))
+                              (arg
+                                (name c))
+                              (arg
+                                (name part))))))))
+                  (arg eq
+                    (call
+                      (name array_eq)
+                      (arg
+                        (call
+                          (name append_take_drop)
+                          (arg
+                            (name k))
+                          (arg items
+                            (name cells)))))))))))))))
+(def meet_address
+  (function
+    (binder T
+      (type
+        (mark 1
+          (type))))
+    (binder n
+      (type
+        (name Nat)))
+    (binder at
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (name T))
+              (arg
+                (name n)))))))
+    (binder i
+      (type
+        (name Nat)))
+    (binder m
+      (type
+        (name Nat)))
+    (binder j
+      (type
+        (name Nat)))
+    (binder k
+      (type
+        (name Nat)))
+    (binder starts
+      (type
+        (call
+          (name Le)
+          (arg
+            (name i))
+          (arg
+            (name j)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name at_offset)
+            (arg
+              (call
+                (name at_offset)
+                (arg
+                  (call
+                    (name at_offset)
+                    (arg
+                      (name at))
+                    (arg
+                      (name i))
+                    (arg count
+                      (name m))))
+                (arg
+                  (call
+                    (name sub)
+                    (arg
+                      (name j))
+                    (arg
+                      (name i))))
+                (arg count
+                  (call
+                    (name sub)
+                    (arg
+                      (name m))
+                    (arg
+                      (call
+                        (name sub)
+                        (arg
+                          (name j))
+                        (arg
+                          (name i))))))))
+            (arg
+              (number 0))
+            (arg count
+              (number 1))))
+        (arg
+          (call
+            (name at_offset)
+            (arg
+              (call
+                (name at_offset)
+                (arg
+                  (name at))
+                (arg
+                  (name j))
+                (arg count
+                  (name k))))
+            (arg
+              (number 0))
+            (arg count
+              (number 1))))))
+    (body
+      (block
+        (let
+          (name inner)
+          (call
+            (name offset_of_offset)
+            (arg
+              (call
+                (name at_offset)
+                (arg
+                  (name at))
+                (arg
+                  (name i))
+                (arg count
+                  (name m))))
+            (arg
+              (call
+                (name sub)
+                (arg
+                  (name j))
+                (arg
+                  (name i))))
+            (arg
+              (call
+                (name sub)
+                (arg
+                  (name m))
+                (arg
+                  (call
+                    (name sub)
+                    (arg
+                      (name j))
+                    (arg
+                      (name i))))))
+            (arg
+              (number 0))
+            (arg
+              (number 1))))
+        (let
+          (name outer)
+          (call
+            (name offset_of_offset)
+            (arg
+              (name at))
+            (arg
+              (name i))
+            (arg
+              (name m))
+            (arg
+              (call
+                (name add)
+                (arg
+                  (call
+                    (name sub)
+                    (arg
+                      (name j))
+                    (arg
+                      (name i))))
+                (arg
+                  (number 0))))
+            (arg
+              (number 1))))
+        (let
+          (name there)
+          (call
+            (name offset_of_offset)
+            (arg
+              (name at))
+            (arg
+              (name j))
+            (arg
+              (name k))
+            (arg
+              (number 0))
+            (arg
+              (number 1))))
+        (tail
+          (call
+            (name trans)
+            (arg
+              (call
+                (name trans)
+                (arg
+                  (name inner))
+                (arg
+                  (name outer))))
+            (arg
+              (call
+                (name trans)
+                (arg
+                  (call
+                    (name cong)
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name z))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name at_offset)
+                                (arg
+                                  (name at))
+                                (arg
+                                  (name z))
+                                (arg count
+                                  (number 1))))))))
+                    (arg
+                      (hole))))
+                (arg
+                  (call
+                    (name sym)
+                    (arg
+                      (name there))))))))))))
+(def apart_first
+  (mark tracked
+    (function
+      (binder T
+        (type
+          (mark 1
+            (type))))
+      (binder m
+        (type
+          (name Nat)))
+      (binder k
+        (type
+          (name Nat)))
+      (binder a
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name T))
+                (arg
+                  (name m)))))))
+      (binder b
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name T))
+                (arg
+                  (name k)))))))
+      (binder x
+        (type
+          (mark 0
+            (call
+              (name Array)
+              (arg
+                (name T))
+              (arg
+                (name m))))))
+      (binder y
+        (type
+          (mark 0
+            (call
+              (name Array)
+              (arg
+                (name T))
+              (arg
+                (name k))))))
+      (binder p
+        (type
+          (name Part)))
+      (binder q
+        (type
+          (name Part)))
+      (binder above
+        (type
+          (call
+            (name PartLt)
+            (arg
+              (number 1))
+            (arg
+              (call
+                (name part_sum)
+                (arg
+                  (name p))
+                (arg
+                  (name q)))))))
+      (binder sized
+        (type
+          (call
+            (name Lt)
+            (arg
+              (number 0))
+            (arg
+              (call
+                (name size)
+                (arg
+                  (name T)))))))
+      (binder first
+        (type
+          (call
+            (name Lt)
+            (arg
+              (number 0))
+            (arg
+              (name m)))))
+      (binder second
+        (type
+          (call
+            (name Lt)
+            (arg
+              (number 0))
+            (arg
+              (name k)))))
+      (binder left
+        (type
+          (call
+            (name Access)
+            (arg
+              (name a))
+            (arg
+              (name x))
+            (arg
+              (name p)))))
+      (binder right
+        (type
+          (call
+            (name Access)
+            (arg
+              (name b))
+            (arg
+              (name y))
+            (arg
+              (name q)))))
+      (result
+        (tuple_type
+          (given left)
+          (given right)
+          (binder fact
+            (type
+              (call
+                (name Not)
+                (arg
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name at_offset)
+                        (arg
+                          (name a))
+                        (arg
+                          (number 0))
+                        (arg count
+                          (number 1))))
+                    (arg
+                      (call
+                        (name at_offset)
+                        (arg
+                          (name b))
+                        (arg
+                          (number 0))
+                        (arg count
+                          (number 1)))))))))))
+      (body
+        (block
+          (let
+            (tuple
+              (field_pat left
+                (name one))
+              (field_pat right
+                (name ones)))
+            (call
+              (name cut)
+              (arg at
+                (name a))
+              (arg cells
+                (name x))
+              (arg part
+                (name p))
+              (arg k
+                (number 1))
+              (arg access
+                (name left))))
+          (let
+            (tuple
+              (field_pat left
+                (name other))
+              (field_pat right
+                (name others)))
+            (call
+              (name cut)
+              (arg at
+                (name b))
+              (arg cells
+                (name y))
+              (arg part
+                (name q))
+              (arg k
+                (number 1))
+              (arg access
+                (name right))))
+          (let
+            (tuple
+              (field_pat left
+                (name one_back))
+              (field_pat right
+                (name other_back))
+              (field_pat fact
+                (name differ)))
+            (call
+              (name apart)
+              (arg a
+                (call
+                  (name at_offset)
+                  (arg
+                    (name a))
+                  (arg
+                    (number 0))
+                  (arg count
+                    (number 1))))
+              (arg b
+                (call
+                  (name at_offset)
+                  (arg
+                    (name b))
+                  (arg
+                    (number 0))
+                  (arg count
+                    (number 1))))
+              (arg T
                 (call
                   (name Array)
                   (arg
                     (name T))
                   (arg
-                    (name n)))))))
-        (binder i
-          (type
-            (name Nat)))
-        (binder m
-          (type
-            (name Nat)))
-        (binder j
-          (type
-            (name Nat)))
-        (binder k
-          (type
-            (name Nat)))
-        (binder x
-          (type
-            (mark 0
-              (call
-                (name Array)
-                (arg
-                  (name T))
-                (arg
-                  (name m))))))
-        (binder y
-          (type
-            (mark 0
-              (call
-                (name Array)
-                (arg
-                  (name T))
-                (arg
-                  (name k))))))
-        (binder p
-          (type
-            (name Part)))
-        (binder q
-          (type
-            (name Part)))
-        (binder above
-          (type
+                    (number 1))))
+              (arg above
+                (name above))
+              (arg left
+                (name one))
+              (arg right
+                (name other))))
+          (let
+            (tuple
+              (field_pat access
+                (name left_back)))
             (call
-              (name PartLt)
-              (arg
+              (name mend_whole)
+              (arg at
+                (name a))
+              (arg cells
+                (name x))
+              (arg part
+                (name p))
+              (arg k
                 (number 1))
-              (arg
-                (call
-                  (name part_sum)
-                  (arg
-                    (name p))
-                  (arg
-                    (name q)))))))
-        (binder sized
-          (type
+              (arg left
+                (name one_back))
+              (arg right
+                (name ones))))
+          (let
+            (tuple
+              (field_pat access
+                (name right_back)))
             (call
-              (name Lt)
-              (arg
-                (number 0))
-              (arg
-                (call
-                  (name size)
-                  (arg
-                    (name T)))))))
-        (binder first
-          (type
+              (name mend_whole)
+              (arg at
+                (name b))
+              (arg cells
+                (name y))
+              (arg part
+                (name q))
+              (arg k
+                (number 1))
+              (arg left
+                (name other_back))
+              (arg right
+                (name others))))
+          (tail
+            (tuple
+              (arg left
+                (name left_back))
+              (arg right
+                (name right_back))
+              (arg fact
+                (name differ)))))))))
+(def meet_apart
+  (mark tracked
+    (function
+      (binder T
+        (type
+          (mark 1
+            (type))))
+      (binder n
+        (type
+          (name Nat)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name T))
+                (arg
+                  (name n)))))))
+      (binder i
+        (type
+          (name Nat)))
+      (binder m
+        (type
+          (name Nat)))
+      (binder j
+        (type
+          (name Nat)))
+      (binder k
+        (type
+          (name Nat)))
+      (binder x
+        (type
+          (mark 0
             (call
-              (name Lt)
+              (name Array)
               (arg
-                (number 0))
+                (name T))
               (arg
-                (name m)))))
-        (binder second
-          (type
+                (name m))))))
+      (binder y
+        (type
+          (mark 0
             (call
-              (name Lt)
+              (name Array)
               (arg
-                (number 0))
+                (name T))
               (arg
-                (name k)))))
-        (binder left
-          (type
+                (name k))))))
+      (binder p
+        (type
+          (name Part)))
+      (binder q
+        (type
+          (name Part)))
+      (binder above
+        (type
+          (call
+            (name PartLt)
+            (arg
+              (number 1))
+            (arg
+              (call
+                (name part_sum)
+                (arg
+                  (name p))
+                (arg
+                  (name q)))))))
+      (binder sized
+        (type
+          (call
+            (name Lt)
+            (arg
+              (number 0))
+            (arg
+              (call
+                (name size)
+                (arg
+                  (name T)))))))
+      (binder second
+        (type
+          (call
+            (name Lt)
+            (arg
+              (number 0))
+            (arg
+              (name k)))))
+      (binder starts
+        (type
+          (call
+            (name Le)
+            (arg
+              (name i))
+            (arg
+              (name j)))))
+      (binder meet
+        (type
+          (call
+            (name Lt)
+            (arg
+              (name j))
+            (arg
+              (call
+                (name add)
+                (arg
+                  (name i))
+                (arg
+                  (name m)))))))
+      (binder left
+        (type
+          (call
+            (name Access)
+            (arg
+              (call
+                (name at_offset)
+                (arg
+                  (name at))
+                (arg
+                  (name i))
+                (arg count
+                  (name m))))
+            (arg
+              (name x))
+            (arg
+              (name p)))))
+      (binder right
+        (type
+          (call
+            (name Access)
+            (arg
+              (call
+                (name at_offset)
+                (arg
+                  (name at))
+                (arg
+                  (name j))
+                (arg count
+                  (name k))))
+            (arg
+              (name y))
+            (arg
+              (name q)))))
+      (result
+        (tuple_type
+          (given left)
+          (given right)
+          (binder never
+            (type
+              (name Empty)))))
+      (body
+        (block
+          (let
+            (tuple
+              (field_pat left
+                (name front))
+              (field_pat right
+                (name rest)))
             (call
-              (name Access)
-              (arg
+              (name cut)
+              (arg at
                 (call
                   (name at_offset)
                   (arg
@@ -3803,15 +4644,61 @@
                     (name i))
                   (arg count
                     (name m))))
-              (arg
+              (arg cells
                 (name x))
-              (arg
-                (name p)))))
-        (binder right
-          (type
+              (arg part
+                (name p))
+              (arg k
+                (call
+                  (name sub)
+                  (arg
+                    (name j))
+                  (arg
+                    (name i))))
+              (arg access
+                (name left))))
+          (let
+            (tuple
+              (field_pat left
+                (name rest_back))
+              (field_pat right
+                (name right_back))
+              (field_pat fact
+                (name differ)))
             (call
-              (name Access)
-              (arg
+              (name apart_first)
+              (arg a
+                (call
+                  (name at_offset)
+                  (arg
+                    (call
+                      (name at_offset)
+                      (arg
+                        (name at))
+                      (arg
+                        (name i))
+                      (arg count
+                        (name m))))
+                  (arg
+                    (call
+                      (name sub)
+                      (arg
+                        (name j))
+                      (arg
+                        (name i))))
+                  (arg count
+                    (call
+                      (name sub)
+                      (arg
+                        (name m))
+                      (arg
+                        (call
+                          (name sub)
+                          (arg
+                            (name j))
+                          (arg
+                            (name i))))))))
+              (arg b
                 (call
                   (name at_offset)
                   (arg
@@ -3820,42 +4707,444 @@
                     (name j))
                   (arg count
                     (name k))))
-              (arg
+              (arg x
+                (call
+                  (name drop)
+                  (arg
+                    (call
+                      (name sub)
+                      (arg
+                        (name j))
+                      (arg
+                        (name i))))
+                  (arg
+                    (name x))))
+              (arg y
                 (name y))
+              (arg above
+                (name above))
+              (arg sized
+                (name sized))
+              (arg left
+                (name rest))
+              (arg right
+                (name right))))
+          (let
+            (tuple
+              (field_pat access
+                (name left_back)))
+            (call
+              (name mend_whole)
+              (arg at
+                (call
+                  (name at_offset)
+                  (arg
+                    (name at))
+                  (arg
+                    (name i))
+                  (arg count
+                    (name m))))
+              (arg cells
+                (name x))
+              (arg part
+                (name p))
+              (arg k
+                (call
+                  (name sub)
+                  (arg
+                    (name j))
+                  (arg
+                    (name i))))
+              (arg left
+                (name front))
+              (arg right
+                (name rest_back))))
+          (tail
+            (tuple
+              (arg left
+                (name left_back))
+              (arg right
+                (name right_back))
+              (arg never
+                (call
+                  (name differ)
+                  (arg
+                    (call
+                      (name meet_address)
+                      (arg
+                        (name at))
+                      (arg
+                        (name m))
+                      (arg
+                        (name k))
+                      (arg
+                        (name starts)))))))))))))
+(def (pub) apart_ranges
+  (mark tracked
+    (function
+      (binder T
+        (type
+          (mark 1
+            (type))))
+      (binder n
+        (type
+          (name Nat)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name T))
+                (arg
+                  (name n)))))))
+      (binder i
+        (type
+          (name Nat)))
+      (binder m
+        (type
+          (name Nat)))
+      (binder j
+        (type
+          (name Nat)))
+      (binder k
+        (type
+          (name Nat)))
+      (binder x
+        (type
+          (mark 0
+            (call
+              (name Array)
               (arg
-                (name q)))))
-        (result
-          (tuple_type
-            (given left)
-            (given right)
-            (binder fact
-              (type
-                (function
-                  (binder meet
-                    (type
+                (name T))
+              (arg
+                (name m))))))
+      (binder y
+        (type
+          (mark 0
+            (call
+              (name Array)
+              (arg
+                (name T))
+              (arg
+                (name k))))))
+      (binder p
+        (type
+          (name Part)))
+      (binder q
+        (type
+          (name Part)))
+      (binder above
+        (type
+          (call
+            (name PartLt)
+            (arg
+              (number 1))
+            (arg
+              (call
+                (name part_sum)
+                (arg
+                  (name p))
+                (arg
+                  (name q)))))))
+      (binder sized
+        (type
+          (call
+            (name Lt)
+            (arg
+              (number 0))
+            (arg
+              (call
+                (name size)
+                (arg
+                  (name T)))))))
+      (binder first
+        (type
+          (call
+            (name Lt)
+            (arg
+              (number 0))
+            (arg
+              (name m)))))
+      (binder second
+        (type
+          (call
+            (name Lt)
+            (arg
+              (number 0))
+            (arg
+              (name k)))))
+      (binder left
+        (type
+          (call
+            (name Access)
+            (arg
+              (call
+                (name at_offset)
+                (arg
+                  (name at))
+                (arg
+                  (name i))
+                (arg count
+                  (name m))))
+            (arg
+              (name x))
+            (arg
+              (name p)))))
+      (binder right
+        (type
+          (call
+            (name Access)
+            (arg
+              (call
+                (name at_offset)
+                (arg
+                  (name at))
+                (arg
+                  (name j))
+                (arg count
+                  (name k))))
+            (arg
+              (name y))
+            (arg
+              (name q)))))
+      (result
+        (tuple_type
+          (given left)
+          (given right)
+          (binder fact
+            (type
+              (function
+                (binder meet
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name j))
+                      (arg
+                        (call
+                          (name add)
+                          (arg
+                            (name i))
+                          (arg
+                            (name m)))))))
+                (result
+                  (call
+                    (name Le)
+                    (arg
                       (call
-                        (name Lt)
+                        (name add)
                         (arg
                           (name j))
                         (arg
+                          (name k))))
+                    (arg
+                      (name i)))))))))
+      (body
+        (block
+          (tail
+            (match
+              (call
+                (name le_nat)
+                (arg a
+                  (call
+                    (name add)
+                    (arg
+                      (name j))
+                    (arg
+                      (name k))))
+                (arg b
+                  (name i)))
+              (branch
+                (ctor Yes
+                  (fields
+                    (field_pat proof
+                      (name before))))
+                (block
+                  (tail
+                    (tuple
+                      (arg fact
+                        (lambda
+                          (field_pat
+                            (name meet))
+                          (body
+                            (block
+                              (tail
+                                (name before))))))))))
+              (branch
+                (ctor No
+                  (fields
+                    (field_pat refutation
+                      (name after))))
+                (block
+                  (tail
+                    (match
+                      (call
+                        (name le_nat)
+                        (arg a
                           (call
                             (name add)
                             (arg
                               (name i))
                             (arg
-                              (name m)))))))
-                  (result
-                    (call
-                      (name Le)
-                      (arg
-                        (call
-                          (name add)
-                          (arg
-                            (name j))
-                          (arg
-                            (name k))))
-                      (arg
-                        (name i)))))))))))))
+                              (name m))))
+                        (arg b
+                          (name j)))
+                      (branch
+                        (ctor Yes
+                          (fields
+                            (field_pat proof
+                              (name past))))
+                        (block
+                          (tail
+                            (tuple
+                              (arg fact
+                                (lambda
+                                  (field_pat
+                                    (name meet))
+                                  (body
+                                    (block
+                                      (tail
+                                        (call
+                                          (name absurd)))))))))))
+                      (branch
+                        (ctor No
+                          (fields
+                            (field_pat refutation
+                              (name met))))
+                        (block
+                          (tail
+                            (match
+                              (call
+                                (name le_nat)
+                                (arg a
+                                  (name i))
+                                (arg b
+                                  (name j)))
+                              (branch
+                                (ctor Yes
+                                  (fields
+                                    (field_pat proof
+                                      (name starts))))
+                                (block
+                                  (let
+                                    (tuple
+                                      (field_pat left
+                                        (name back))
+                                      (field_pat right
+                                        (name other))
+                                      (field_pat never
+                                        (name contra)))
+                                    (call
+                                      (name meet_apart)
+                                      (arg
+                                        (name at))
+                                      (arg i
+                                        (name i))
+                                      (arg m
+                                        (name m))
+                                      (arg j
+                                        (name j))
+                                      (arg k
+                                        (name k))
+                                      (arg x
+                                        (name x))
+                                      (arg y
+                                        (name y))
+                                      (arg p
+                                        (name p))
+                                      (arg q
+                                        (name q))
+                                      (arg above
+                                        (name above))
+                                      (arg sized
+                                        (name sized))
+                                      (arg second
+                                        (name second))
+                                      (arg starts
+                                        (name starts))
+                                      (arg left
+                                        (name left))
+                                      (arg right
+                                        (name right))))
+                                  (tail
+                                    (tuple
+                                      (arg left
+                                        (name back))
+                                      (arg right
+                                        (name other))
+                                      (arg fact
+                                        (lambda
+                                          (field_pat
+                                            (name meet))
+                                          (body
+                                            (block
+                                              (tail
+                                                (call
+                                                  (name absurd)
+                                                  (arg e
+                                                    (name contra))))))))))))
+                              (branch
+                                (ctor No
+                                  (fields
+                                    (field_pat refutation
+                                      (name later))))
+                                (block
+                                  (let
+                                    (tuple
+                                      (field_pat left
+                                        (name other))
+                                      (field_pat right
+                                        (name back))
+                                      (field_pat never
+                                        (name contra)))
+                                    (call
+                                      (name meet_apart)
+                                      (arg
+                                        (name at))
+                                      (arg i
+                                        (name j))
+                                      (arg m
+                                        (name k))
+                                      (arg j
+                                        (name i))
+                                      (arg k
+                                        (name m))
+                                      (arg x
+                                        (name y))
+                                      (arg y
+                                        (name x))
+                                      (arg p
+                                        (name q))
+                                      (arg q
+                                        (name p))
+                                      (arg sized
+                                        (name sized))
+                                      (arg second
+                                        (name first))
+                                      (arg left
+                                        (name right))
+                                      (arg right
+                                        (name left))))
+                                  (tail
+                                    (tuple
+                                      (arg left
+                                        (name back))
+                                      (arg right
+                                        (name other))
+                                      (arg fact
+                                        (lambda
+                                          (field_pat
+                                            (name meet))
+                                          (body
+                                            (block
+                                              (tail
+                                                (call
+                                                  (name absurd)
+                                                  (arg e
+                                                    (name contra)))))))))))))))))))))))))))
 (extern (pub) agree
   (type
     (mark tracked

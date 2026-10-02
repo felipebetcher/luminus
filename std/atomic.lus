@@ -215,12 +215,18 @@ pub extern released_view: tracked function (
     mask: Mask(thread, bound),
 ) -> (v: View, saw: In(v), did: Releases(v, thread), kept: At(P, v), mask);
 
-pub extern released_objective: tracked function (
+// It is no assumption: what is objective goes under the stamp of no view, and
+// every thread has released that view.
+pub released_objective = tracked function (
     P: tracked Type,
     thread: ThreadId,
     objective: Objective(P),
     held: P,
-) -> (released: Released(P, thread));
+) -> (released: Released(P, thread)) {
+    (did = nothing) = released_none(thread = thread);
+    (kept = stamped) = at_plain(P = P, v = none, objective = objective, held = held);
+    released_at(P = P, v = none, thread = thread, did = nothing, kept = stamped)
+};
 
 pub extern released_pair: tracked function (
     P: tracked Type,

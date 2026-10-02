@@ -924,36 +924,72 @@
                   (arg
                     (name v)))))
             (given mask)))))))
-(extern (pub) released_objective
-  (type
-    (mark tracked
-      (function
-        (binder P
-          (type
-            (mark tracked
-              (type))))
-        (binder thread
-          (type
-            (name ThreadId)))
-        (binder objective
-          (type
+(def (pub) released_objective
+  (mark tracked
+    (function
+      (binder P
+        (type
+          (mark tracked
+            (type))))
+      (binder thread
+        (type
+          (name ThreadId)))
+      (binder objective
+        (type
+          (call
+            (name Objective)
+            (arg
+              (name P)))))
+      (binder held
+        (type
+          (name P)))
+      (result
+        (tuple_type
+          (binder released
+            (type
+              (call
+                (name Released)
+                (arg
+                  (name P))
+                (arg
+                  (name thread)))))))
+      (body
+        (block
+          (let
+            (tuple
+              (field_pat did
+                (name nothing)))
             (call
-              (name Objective)
-              (arg
-                (name P)))))
-        (binder held
-          (type
-            (name P)))
-        (result
-          (tuple_type
-            (binder released
-              (type
-                (call
-                  (name Released)
-                  (arg
-                    (name P))
-                  (arg
-                    (name thread)))))))))))
+              (name released_none)
+              (arg thread
+                (name thread))))
+          (let
+            (tuple
+              (field_pat kept
+                (name stamped)))
+            (call
+              (name at_plain)
+              (arg P
+                (name P))
+              (arg v
+                (name none))
+              (arg objective
+                (name objective))
+              (arg held
+                (name held))))
+          (tail
+            (call
+              (name released_at)
+              (arg P
+                (name P))
+              (arg v
+                (name none))
+              (arg thread
+                (name thread))
+              (arg did
+                (name nothing))
+              (arg kept
+                (name stamped)))))))))
 (extern (pub) released_pair
   (type
     (mark tracked
