@@ -17,7 +17,7 @@ use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::signature::{GlobalDecl, GlobalKind};
 use lus_core::term::{PiClass, SortClass, Term, Unfold, Written};
-use lus_core::value::{Env, Value};
+use lus_core::value::{Env, Head, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk, zonk_type_con};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic, sort};
@@ -615,8 +615,35 @@ fn value_kind(ctx: &mut Ctx, ty: TermId, kind: GlobalKind, loc: Loc) -> Elab<Glo
     }
     match roles::class_here(ctx, &value)? {
         class @ (Class4::One | Class4::Tracked) => Err(value_used_once(ctx, &value, class, loc)),
-        Class4::Zero | Class4::Many | Class4::Unknown => Ok(kind),
+        Class4::Zero => Ok(kind),
+        // A declared value in the program is an address, which the linker
+        // gives: any other would be a load from a symbol at each mention
+        // (`lang.md` 2.2).
+        Class4::Many | Class4::Unknown => {
+            let reference = ctx.cx().signature().builtins().ref_type;
+            match &forced {
+                Value::Rigid(Head::Global(former), _) if Some(*former) == reference => Ok(kind),
+                _ => Err(value_from_a_symbol(ctx, &value, loc)),
+            }
+        }
     }
+}
+
+/// LUS2031: a declared value in the program whose type is no `Ref(T)`
+/// (`lang.md` 2.2).
+fn value_from_a_symbol(ctx: &mut Ctx, ty: &Value, loc: Loc) -> ElabError {
+    let names = ctx.names();
+    let text = ctx.show(ty, &names);
+    ElabError::of(
+        Diagnostic::new(
+            codes::TOP_LEVEL_VALUE_OF_CLASS_ONE,
+            loc,
+            format!(
+                "a declared value of `{text}` would be a load from a symbol at each mention: declare its address, a `Ref({text})`, and read it with `.deref`"
+            ),
+        )
+        .with_data("type", Data::str(text)),
+    )
 }
 
 /// LUS2031: a declared or top-level value of a class that is used once, `1`

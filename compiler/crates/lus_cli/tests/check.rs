@@ -343,22 +343,19 @@ fn dump_core_writes_every_definition_of_the_file() {
     write_lib(&dir);
     write(
         &dir.join("main.lus"),
-        "pub flip = 0 function (b: Bit) -> Bit {\n    match b {\n        .off { .on }\n        .on { .off }\n    }\n};\npub extern always: Bit;\npub extern outside: function (b: Bit) -> Bit;\n",
+        "pub flip = 0 function (b: Bit) -> Bit {\n    match b {\n        .off { .on }\n        .on { .off }\n    }\n};\npub extern outside: function (b: Bit) -> Bit;\n",
     );
 
     let (status, out, err) = dump("core", &dir, "main.lus");
     assert_eq!(status, 0, "{err}");
     assert!(err.is_empty(), "{err}");
     snapshot(&snapshot_path("dump_core.txt"), &out);
-    // The two that have no body write their type alone, with the word that
-    // declares them. `always` is a declared value of a type with a size, so
-    // it is a symbol and is not erased (`lang.md` 2.2); `flip` is a
-    // `0 function`, erased whatever its result (`lang.md` 1.2).
-    assert!(out.contains("extern always : Bit\n"), "{out}");
-    assert!(!out.contains("always erased"), "{out}");
+    // The one that has no body writes its type alone, with the word that
+    // declares it. `flip` is a `0 function`, erased whatever its result
+    // (`lang.md` 1.2).
     assert!(out.contains("flip erased : "), "{out}");
-    assert!(!out.contains("always ="), "{out}");
     assert!(out.contains("extern outside : "), "{out}");
+    assert!(!out.contains("outside ="), "{out}");
 }
 
 #[test]
@@ -588,7 +585,7 @@ fn dump_holes_writes_every_hole_of_the_file() {
 
 #[test]
 fn dump_holes_of_a_file_with_no_hole_writes_nothing() {
-    let dir = with_le("dump_holes_none", "pub extern n: Nat;\n");
+    let dir = with_le("dump_holes_none", "pub extern next: function (n: Nat) -> Nat;\n");
 
     let (status, out, err) = dump("holes", &dir, "main.lus");
     assert_eq!(status, 0, "{err}");
@@ -1210,6 +1207,45 @@ pub h = function (n: Nat, items: List(u64), x: u64) -> u64 {
 };
 ";
     let (status, out, _) = check_on_the_library("zero_where_it_says_something", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}
+
+// ---- a declared value in the program ---------------------------------------------
+
+/// A declared value in the program is an address, which the linker gives
+/// (`lang.md` 2.2): one of any other type of class `*` would be a load from
+/// a symbol at each mention.
+#[test]
+fn a_declared_value_in_the_program_that_is_no_address_is_refused() {
+    for (name, text) in [
+        ("declared_number", "pub extern ticks: u64;\n"),
+        (
+            "declared_record",
+            "pub extern both: (first: u64, second: u64);\n",
+        ),
+        ("declared_option", "pub extern maybe: Option(u64);\n"),
+    ] {
+        let (status, out, _) = check_on_the_library(name, text);
+        assert_eq!(status, 1, "{name}: {out}");
+        assert!(out.contains("error[LUS2031]"), "{name}: {out}");
+        assert!(out.contains("declare its address"), "{name}: {out}");
+        assert!(out.ends_with("1 error\n"), "{name}: {out}");
+    }
+}
+
+/// The address of what a symbol holds, an erased constant and a function
+/// are what a declaration gives (`lang.md` 2.2).
+#[test]
+fn a_declared_address_an_erased_constant_and_a_function_are_accepted() {
+    let text = "\
+(Ref) = std.memory;
+pub extern ticks: Ref(u64);
+pub extern limit: Nat;
+pub extern step: function (x: u64) -> u64;
+pub below = function (x: u64, small: Lt(nat(x), limit)) -> u64 { step(x) };
+";
+    let (status, out, _) = check_on_the_library("declared_address", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
 }

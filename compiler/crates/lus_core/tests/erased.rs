@@ -654,7 +654,8 @@ fn a_declared_function_that_runs_is_never_erased() {
 #[test]
 fn a_declared_value_of_class_many_is_a_symbol_and_never_erased() {
     let mut s = Setup::new();
-    // `extern limit: u64;` is a symbol: a value with a size (`lang.md` 2.2).
+    // A declared value of a type in the program is a symbol: it has a
+    // size, as `extern port: Ref(u64);` has (`lang.md` 2.2).
     let limit = s.b.declare("limit", s.num);
     let mut run = Run::of(s);
     let answer = run.check(&[limit]);

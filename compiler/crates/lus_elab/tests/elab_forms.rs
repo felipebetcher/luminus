@@ -40,7 +40,7 @@ const WRITTEN: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub extern Heap: 1 Type;\n";
 
 /// The machine of those tests: `u64` and one value of it.
-const WRITTEN_MACHINE: &str = "pub extern u64: * Type;\npub extern one: u64;\n";
+const WRITTEN_MACHINE: &str = "pub extern u64: * Type;\npub one: u64 = 1;\n";
 
 /// A run over [`WRITTEN`] and one file of the caller's own, with nothing
 /// built by hand.
@@ -54,9 +54,12 @@ fn written(text: &str) -> Out {
 
 #[test]
 fn a_tuple_type_is_a_telescope() {
-    let out = written("extern both: (first: u64, second: u64);\n");
+    let out = written("extern both: function () -> (first: u64, second: u64);\n");
     assert_eq!(out.codes(), Vec::<String>::new());
-    assert_eq!(out.dump, "extern both : (first: u64, second: u64)\n");
+    assert_eq!(
+        out.dump.lines().next(),
+        Some("extern both : function () -> (first: u64, second: u64)")
+    );
 }
 
 #[test]
@@ -76,7 +79,7 @@ fn a_field_hides_an_outer_name_to_the_end_of_the_tuple() {
     // The outer `len` is a `u64`, which `Vec` does not take: only the field
     // of type `Nat` fits there.
     let out = written(
-        "extern len: u64;\n\
+        "len: u64 = one;\n\
          extern sized: 0 (len: Nat, items: Vec(Nat, len));\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -807,7 +810,7 @@ fn a_field_a_later_field_names_is_implicit() {
 fn a_path_reaches_a_field_of_a_type_written_in_the_source() {
     let out = written(
         "pub Holder = type { Held(content: u64, count: u64) };\n\
-         extern it: Holder;\n\
+         it: Holder = .Held(content = one, count = one);\n\
          pub n: u64 = it.count;\n",
     );
     assert_eq!(out.codes(), Vec::<String>::new());
@@ -824,10 +827,11 @@ const RECORDS: &str = "pub extern Fam: function (n: u64) -> 0 Type;\n\
      pub Sized = type { pub Made(len: u64, proof: Fam(len)) };\n\
      pub Same = type (n: Nat) { pub Only(got: u64): Self(.Zero) };\n\
      pub Shut = type { Hidden(inside: u64) };\n\
-     pub extern holder: Holder;\n\
-     pub extern sized: Sized;\n\
-     pub extern same: Same(.Zero);\n\
-     pub extern shut: Shut;\n";
+     pub extern fam: function (n: u64) -> Fam(n);\n\
+     pub holder: Holder = .Held(content = one, count = one);\n\
+     pub sized: Sized = .Made(len = one, proof = fam());\n\
+     pub same: Same(.Zero) = .Only(got = one);\n\
+     pub shut: Shut = .Hidden(inside = one);\n";
 
 /// A run over [`WRITTEN`], with [`RECORDS`] in the machine, and one file of
 /// the caller's own.
@@ -1090,10 +1094,12 @@ fn a_declaration_writes_the_class_of_what_it_declares() {
 
 #[test]
 fn a_declared_value_is_read_by_the_class_of_its_type() {
-    let out = classes("extern r: Region;\nextern k: u64;\n");
+    let out = classes("extern r: Region;\n");
     assert!(out.errors.is_empty(), "{:?}", out.errors);
-    assert_eq!(out.dump, "extern r : Region\nextern k : u64\n");
+    assert_eq!(out.dump, "extern r : Region\n");
     assert_eq!(code_of("extern h: Heap;\n"), Some("LUS2031".to_string()));
+    // A declared value in the program is an address (`lang.md` 2.2).
+    assert_eq!(code_of("extern k: u64;\n"), Some("LUS2031".to_string()));
 }
 
 #[test]

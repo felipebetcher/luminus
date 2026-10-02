@@ -271,41 +271,25 @@ pub use_it = function (a: u64, b: u64) -> u64 {
 }
 
 #[test]
-fn an_operator_in_the_value_of_a_definition_is_bound_in_front_of_it() {
+fn an_operator_in_the_value_of_a_definition_is_a_closed_computation() {
+    // No variable of the program is in scope at the top level, so an
+    // operator there depends on nothing (`lang.md` 2.2 and 2.15).
     let out = run("\
-pub extern one: u64;
+pub one: u64 = 1;
 pub two: u64 = one + one;
 ");
-    assert_eq!(out.codes(), Vec::<String>::new());
-    let body = body(&out, "two");
-    assert!(body.contains("add_u64(one, one, _)"), "{body}");
-    assert!(
-        body.contains(concat!(
-            "(sum, eq) with (_'1: 0 Eq((sum'1: u64, eq'1: Eq(Nat, nat(sum'1), ",
-            "add(nat(one), nat(one)))), _, (sum, eq))) =>"
-        )),
-        "{body}"
-    );
+    assert_eq!(out.codes(), vec!["LUS2028"]);
 }
 
 #[test]
 fn a_definition_with_no_declared_type_takes_the_type_of_its_value() {
-    // The bindings in front of the value are written out with the type of
-    // what follows them, which the value itself settles here.
+    // The checker computes the sum, and the value settles the type.
     let out = run("\
-pub extern one: u64;
-pub two = one + one;
+pub one: u64 = 1;
+pub two = const { one + one };
 ");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert!(out.dump.contains("two : u64"), "{}", out.dump);
-    assert!(
-        body(&out, "two").contains(concat!(
-            "(sum, eq) with (_'1: 0 Eq((sum'1: u64, eq'1: Eq(Nat, nat(sum'1), ",
-            "add(nat(one), nat(one)))), _, (sum, eq))) =>"
-        )),
-        "{}",
-        out.dump
-    );
 }
 
 #[test]

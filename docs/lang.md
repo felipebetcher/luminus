@@ -772,13 +772,19 @@ The backend's table has it with no size of its own, so a `Str` is never a
 local or a field, and it is held behind a `Ref`. `Ref(Str)` is `char *` in a
 C prototype (section 5).
 
-**Declared values.** A declared value of a type in the program is a symbol:
+**Declared values.** A declared value in the program is an address:
 `extern UART0: Ref(u64);` is the address the linker gives that name, of
-class `*`, and section 4.2 says what gives the right to use it. A declared
-value of class `1` or `tracked`, `extern token: Heap;`, is an error
-(LUS2031): it would be a value used once from nothing. A declared value of
-class `0` is an erased constant: `extern heap: Region;` is the identity of
-the `malloc` allocator.
+class `*`, and section 4.2 says what gives the right to use it. Its type is
+a `Ref(T)` and no other type of class `*`: `extern ticks: u64;` is an error
+(LUS2031), since each mention would be a load from the symbol that nothing
+writes. What a symbol holds is declared by its address, `extern ticks:
+Ref(u64);`, and read as `ticks.deref`. A declared value of class `1` or
+`tracked`, `extern token: Heap;`, is an error (LUS2031): it would be a value
+used once from nothing. A declared value of class `0` is an erased constant:
+`extern heap: Region;` is the identity of the `malloc` allocator. A
+declaration takes no mark: a number that only the checker reads is a `Nat`,
+`extern limit: Nat;`, as no erased function gives a value with a size
+(section 3.3).
 
 **What a declaration may not assume.** The assumed types have to be true
 together, because the checker believes them. One shape is always false, and
@@ -8141,7 +8147,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2028 | a closed computation without `const` | The subterm: "`crc_step(crc = 255)` depends on nothing: write `const crc_step(crc = 255)` for the checker to compute it, or give it an input". |
 | LUS2029 | a `const` is stuck | The head that stopped it, and what it is: "stuck at `input`, a parameter", "stuck at `puts`, an extern with no equation", "stuck at `spin`, which may not end". |
 | LUS2030 | a key given a term that is not closed | The key and the variable of the program the term mentions: "`n` is a key: give it a constant". For an instance, the instances of that type in scope: "`ord` is a key: give it an instance, `ord = ord.of_u64`". |
-| LUS2031 | a declared value that nothing can give | The declaration or the definition, and its type. A declared or top-level value of class `1` or `tracked`: each mention would be a fresh value used once, from nothing; a module that hands out a resource writes a function. A declared value of type `Empty`: it would prove anything (section 2.2). |
+| LUS2031 | a declared value that nothing can give | The declaration or the definition, and its type. A declared or top-level value of class `1` or `tracked`: each mention would be a fresh value used once, from nothing; a module that hands out a resource writes a function. A declared value of class `*` whose type is no `Ref(T)`: each mention would be a load from a symbol; "declare its address". A declared value of type `Empty`: it would prove anything (section 2.2). |
 | LUS2032 | a binding takes a name already in scope | The name and where it was bound: "`x` already exists: write `mut x = e`". There is no shadowing (section 2.7). |
 | LUS2033 | a function the checker runs has a binder in the program that is not `const` | The function and the binder: "`f` runs in the checker: write `x: const u64`" (section 2.15). |
 | LUS2034 | a write to a constant, or a call the checker runs, on a path that depends on the input | The write or the call, and the `match` on a value of the program or the loop that runs around it (section 2.15). |

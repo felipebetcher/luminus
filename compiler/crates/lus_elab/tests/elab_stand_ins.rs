@@ -322,7 +322,7 @@ fn an_extern_is_read_by_its_type() {
     // Every declaration is an `extern`: what exists at runtime is the class
     // of its type (`lang.md` 2.2).
     let out = main(
-        "extern a: * Type;\nextern b: 0 Type;\nextern c: 1 Type;\nextern e: u64;\nextern f: function (x: u64) -> u64;\nextern g: 0 function (x: u64) -> u64;\n",
+        "extern a: * Type;\nextern b: 0 Type;\nextern c: 1 Type;\nextern e: Nat;\nextern f: function (x: u64) -> u64;\nextern g: 0 function (x: u64) -> u64;\n",
     );
     assert!(out.diagnostics.is_empty(), "{:?}", out.messages());
     let heads: Vec<&str> = out
