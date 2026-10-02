@@ -35,6 +35,8 @@ Print Assumptions as_array.
 Print Assumptions freeze.
 Print Assumptions thaw.
 Print Assumptions leak.
+Print Assumptions open_heap.
+Print Assumptions close_heap.
 
 (** A piece of an array, and the size of an array. *)
 Print Assumptions piece.
