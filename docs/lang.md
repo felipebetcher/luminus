@@ -3693,7 +3693,9 @@ allowed in what the checker runs and nowhere else (LUS2035).
 in the checker at every call, as a `consteval` function of C++ does. A call
 writes no `const`. Each binder of such a function declared `1` or `*` is a
 `const`, or its declaration is LUS2033: "`f` runs in the checker: write `x:
-const u64`". Every argument is then closed, and a binder may be an address of
+const u64`". Such a binder is no key: the function is not compiled once per
+value, and a call writes the binder by name as it writes any other. Every
+argument is then closed, and a binder may be an address of
 the checker's memory or a token of it, which never reach code that runs. Its
 body runs with the checker's memory. A call stands on a path the checker
 decides, as a write to a constant does (LUS2034), and its result is
@@ -3718,7 +3720,9 @@ and it holds no token. The call stands as the value of a definition at the top
 level and nowhere else (section 2.2), and it is no term: each definition is a
 cell of its own, and its name is a new address that only its type speaks of.
 The access to the cell is not in the result: section 4.2 says where it is in
-scope.
+scope. A call that is not the whole value of a definition at the top level is
+LUS2029, "stuck at `static`", and so is a mention of `memory.static` that is
+not called.
 
 **The top level.** A definition at the top level follows the rules of this
 section with no variable of the program in scope, and section 2.2 states them.
@@ -4372,7 +4376,9 @@ addresses are **apart** when
 the closure holds `Not(Eq(p, q))`, which the facts the checker states of the
 tokens in scope give (section 4.6); or when they are two cells of one array at
 indices 3.1 decides different, or two ranges of one array that 3.1 decides do
-not overlap. A candidate proved at the address asked answers. Where none is
+not overlap; or when they are the names of two cells of static memory (section
+2.2), or addresses inside two of them, which the checker states of the two
+names with no token asked. A candidate proved at the address asked answers. Where none is
 proved the same, a candidate whose address is not proved apart is LUS4008,
 with the counterexample of 3.1: "I do not know that `p` is `q`: `p = 16`, `q
 = 24`". Nothing is guessed either way.
@@ -4898,7 +4904,9 @@ starts with, and with no name: with `pub counter = memory.static(value =
 0, T = u64);` it is `Access(counter, 0)`. A function that reads or writes the cell
 takes the access as it takes any other, `read: Access(counter, value, part =
 _)`, and `main` or what `main` called passes it on. Where no access to the
-cell is in scope, a read or a write of it is LUS4018. A constant has no
+cell is in scope, a read or a write of it is LUS4018. Two cells of static
+memory are apart (section 3.2), so a read of one where only the access to
+another is in scope is LUS4018 too, and never LUS4008. A constant has no
 access: it gives its `Frozen` wherever its address is made (section 2.15).
 
 **Devices.** The right to use a register of the hardware is a token of
@@ -4932,9 +4940,10 @@ first statement, with no name: the access to each cell of static memory, the
 `Device` of each declared value, and the `RootMask` of the first thread,
 `RootMask(invariant.first)` (section 4.8).
 
-**What `main` may leave.** At the `}` of `main` the accesses of the cells of
-static memory, the `Device`s and the `RootMask` may be left in scope: those
-cells do not end, and the mask ends with the thread. Everything else that
+**What `main` may leave.** At the `}` of `main` any token at an address inside
+a cell of static memory, the `Device`s and the `RootMask` may be left in
+scope: the access to the cell, an access to a field or to a range of it, and
+its `Shell`. Those cells do not end, and the mask ends with the thread. Everything else that
 `main` took or made is given back or used. The `Host` is given back, and any
 other token left there is the usage error of 1.1 (LUS4001).
 

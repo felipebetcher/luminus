@@ -577,7 +577,9 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A function whose result is `const` runs in the checker at every call.** A helper that only computes says so in its signature, as C++'s `consteval` and a Zig function whose return type exists only at compile time. The stage is read off the result, never off the body. Only its result reaches the program, so its binders may be addresses and tokens of the checker's memory. Rejected: a word such as `comptime fn`.
 
-**`memory.static` runs in the checker.** The top level stays the checker's (2.2), and the value a cell of static memory starts with is computed, as every value at the top level is.
+**`memory.static` runs in the checker.** The top level stays the checker's (2.2), and the value a cell of static memory starts with is computed, as every value at the top level is. A call anywhere but as the whole value of a top-level definition is stuck, the error of every `const` that has no value: a cell made inside a function would be made once per call or once per program, and neither is what the text shows. Rejected: a silent hoist of the call to the top level.
+
+**A `const` binder of a function the checker runs is no key.** The whole function runs in the checker, so there is nothing to compile once per value, and the call writes the binder as it writes any other.
 
 **A materialized value holds no token.** It is pasted into every place it stands, the `!` of linear logic, and a copied token is a resource from nothing (LUS2031). A constant of class `1` with no token is allowed, fresh at each mention: its copy duplicates nothing that exists. A constructor of a `tracked type` is a token, with fields or with none, so an empty `Stack`, which holds the `.Nil` of `Holds`, is no constant: copied, it would be a token that its module did not make. Inside what the checker runs nothing is copied, and a token is fine.
 
@@ -767,7 +769,9 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A `Device` is a token.** A volatile read is no function of its arguments, so it takes a token (1.3). A value read has no fact, since the hardware changes the cell. It is cut by field, by range and by part as an access is, so a block of registers is one record.
 
-**`main` may leave the accesses of static cells, the `Device`s and its `RootMask`.** Nothing ends static memory or a register, so nothing takes their tokens back. The `RootMask` is in scope with no name, as they are, and it ends with the thread: `main` has the one type of LUS6005, which names no mask.
+**`main` may leave the accesses of static cells, the `Device`s and its `RootMask`.** Nothing ends static memory or a register, so nothing takes their tokens back. The `RootMask` is in scope with no name, as they are, and it ends with the thread: `main` has the one type of LUS6005, which names no mask. A piece of such an access is left the same way: a program that cut a static record by field or an array by range owes no mend before it ends, since the mend would run only to satisfy the count.
+
+**Two cells of static memory are apart with no token asked.** The linker gives each definition its own bytes, so the fact holds of the two names whoever holds their accesses. `apart` asks two whole accesses, which a function that holds one of them cannot show, and it would then stop at LUS4008 on a search the program can never help. Rejected: a lemma the program calls with the two names, which every function that reads two static cells would write.
 
 **A thread gets a `Host` of its own.** Its function runs after the call returned. What a thread may do is what `main` may. Between two `Host`s there is no order until a `join`, a mutex or a channel gives one; Iris's `spawn` and `join` are this. Rejected: a smaller type for what a thread may do, a list of what it may not, which nobody has.
 

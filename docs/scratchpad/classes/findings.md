@@ -874,17 +874,6 @@ The library states these, and the model proves another statement or none:
   the list of the contents of its cells", and the checker does not apply
   it to a global.
 
-- **Static memory, decided and not written** (2.2, 2.15, 4.2, 3.2, 8):
-  a call of `memory.static` that is not the whole value of a definition
-  at the top level is LUS2029, "stuck at `static`", and so is a bare
-  mention of `memory.static`; two cells of static memory are apart, a
-  fact the checker states of the two names with no token asked, so a
-  read of one through the access to the other is LUS4018 and not
-  LUS4008; `main` may leave any token at an address inside a cell of
-  static memory, an access to a field or a range of it and its `Shell`
-  included; `const T` on a binder of a function the checker runs makes a
-  binder written by name, not a key (the checker does so now).
-
 - **2.15 and the row of LUS2029** list three ways a `const` is stuck and
   none for an operation whose operands do not meet what it owes; the
   compiler says "stuck at `add_exact`, whose result does not fit the type
