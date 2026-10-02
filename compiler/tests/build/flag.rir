@@ -1,0 +1,93 @@
+variant Result_ptr_ptr { Ok(ptr); Error(ptr); }
+variant ptr_test { equal; differ; }
+variant Dec { Yes; No; }
+layout thread = struct { i64, code, ptr }
+symbol malloc(i64) -> ptr
+symbol free(ptr)
+symbol exit(int)
+
+function examples_dflag_dmain() -> () {
+b0():
+    v0 = const 0
+    v1 = slot i64
+    store v1, v0
+    v2 = code examples_dflag_dset
+    v4 = sizeof thread
+    v5 = callsymbol malloc(v4)
+    v6 = null
+    v7 = equal v5, v6 : ptr_test
+    switch v7 { equal => b4, differ => b1 }
+b1():
+    v8 = fieldaddr v5, thread, 1
+    store v8, v2
+    v9 = fieldaddr v5, thread, 2
+    store v9, v1
+    v10 = threadcreate v5, thread_entry, v5
+    v11 = const 0
+    v12 = compare eq i64 v10, v11 : ptr_test
+    switch v12 { equal => b3, differ => b2 }
+b2():
+    callsymbol free(v5)
+    jump b4()
+b3():
+    v13 = make Result_ptr_ptr.Ok(v5)
+    jump b5(v13)
+b4():
+    v14 = make Result_ptr_ptr.Error(v1)
+    jump b5(v14)
+b5(v3: Result_ptr_ptr):
+    switch v3 { Ok => b6, Error => b7 }
+b6(v15: ptr):
+    call examples_dflag_dwait(v1)
+    v17 = load v15 : i64
+    threadjoin v17
+    callsymbol free(v15)
+    v18 = load v1 : i64
+    callsymbol exit(v18)
+    unreachable
+b7(v16: ptr):
+    v19 = const 1
+    call std_deffects_dabort(v19)
+    unreachable
+}
+
+function thread_entry(v0: ptr) -> () {
+b0(v0: ptr):
+    v1 = fieldaddr v0, thread, 1
+    v2 = load v1 : code
+    v3 = fieldaddr v0, thread, 2
+    v4 = load v3 : ptr
+    callcode v2(v4) : (ptr) -> ()
+    return
+}
+
+function examples_dflag_dset(v0: ptr nonnull) -> () total {
+b0(v0: ptr):
+    v1 = const 1
+    atomicstore release v0, v1
+    return
+}
+
+function examples_dflag_dwait(v0: ptr nonnull) -> () {
+b0(v0: ptr):
+    jump b1()
+b1():
+    v1 = atomicload acquire v0
+    v2 = const 0
+    v3 = compare eq i64 v1, v2 : Dec
+    switch v3 { Yes => b2, No => b3 }
+b2():
+    jump b1()
+b3():
+    return
+}
+
+function std_deffects_dabort(v0: i64) -> () {
+b0(v0: i64):
+    jump b1()
+b1():
+    callsymbol exit(v0)
+    unreachable
+}
+
+main = examples_dflag_dmain

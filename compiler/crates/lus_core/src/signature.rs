@@ -430,6 +430,10 @@ pub struct Builtins {
     /// `Ref` of `memory.lus`, the former of the type of an address: one word,
     /// never null, of class `*` whatever it points to (`lang.md` 2.10).
     pub ref_type: Option<GlobalId>,
+    /// `Thread` of `threads.lus`, the former of the type of the handle of a
+    /// thread: one word, the address of its block, whatever it gives
+    /// (`lang.md` section 5).
+    pub thread: Option<GlobalId>,
     /// `Part` of `memory.lus`, the positive rationals: how much of a right a
     /// token is.
     pub part: Option<GlobalId>,
