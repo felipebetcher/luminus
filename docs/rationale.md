@@ -721,6 +721,10 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **An erased or a tracked field fails the hole.** It has no bytes, so no list of bytes is a value of a type that needs one. Rejected: skipping the field, which builds a token or a proof from bytes.
 
+**The tag is read from closed numbers.** A `match` jumps on the tag, so bytes that are a value of a tagged type name one constructor, and the checker must know which to read the fields. Full bytes of unknown numbers may be a number no constructor has. Rejected: a hypothesis `Lt(n, k)` on the number of the tag, which would choose the layout of the fields by a case split over every constructor; it can be added as a reading of the same rule and no program asks it.
+
+**What a smaller constructor leaves is free.** Nothing reads those bytes: a `match` reads the fields of the constructor the tag names. So `.Uninit` there is a value, as padding is.
+
 ### 3.6 Depth
 
 **The level of an invariant is above the depth of its content, and the checker computes the depth.** Levels keep a content from opening the invariant that holds it. PulseCore has a scheme by levels, mechanized. Verus avoids the paradox by having no closure in erased code. A `Trade` is one, so it counts in the depth. Without the premise on depth the rules prove `False`: the model has that proof, so the premise is needed and not only enough. Rejected: a level written by hand, with the rule of one more for each nesting.
@@ -1050,6 +1054,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **The compiler works `noalias` out from the body.** It is written where the body shows that every use of the access goes through the parameter. Rejected: `noalias` from an access in a signature; scoped `noalias` metadata on each load and store, which has an open bug in loops in LLVM.
 
 **`--no-attributes` drops what the optimizer is told.** Each attribute is only as true as the checker, so a program is built and run both ways, and the two have to agree.
+
+**A tag is one word at offset 0, and the constructors share one offset.** The number is the place in the declaration, so a `match` is a jump table with no translation, and the fields of every constructor start at one offset, so the address of a field does not depend on a second read. A word keeps the payload aligned for an address with no padding the program did not expect. Rejected: the smallest tag that holds the count, which saves bytes only where every field is narrower than a word and makes the layout depend on the count of constructors; a tag packed into the padding of a field, which no address of a field survives.
 
 ## 6. System library
 

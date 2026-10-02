@@ -4523,8 +4523,15 @@ is:
   padding are free, and may be `.Uninit`. A type with a field
   that is erased or tracked fails the hole, which names the field: no bytes
   give that field;
-- at a `type` with a tag, when the bytes of the tag are those of one of its
-  constructors and the bytes of the fields of that constructor are `Valid`;
+- at a `type` with a tag (section 5), when the bytes of the tag are
+  `bytes.number`s that make the number of one of its constructors, in the
+  byte order of the target, and the bytes of the fields of that constructor
+  are `Valid`. Every other byte is free: the padding after the tag, the
+  padding of that constructor, and what the largest constructor has past
+  it. So the tag is read from closed numbers: bytes that are full and whose
+  numbers are not known choose no constructor, and fail the hole;
+- at a type of the one-word shape of section 5, when the bytes are the
+  eight pieces of one address, in order, or eight `bytes.number(0)`;
 - at `Unaligned(T)`, when they are `Valid` at `T`;
 - at a function type, never: no bytes are a code address;
 - at a type whose layout is not known, a type variable, it is not decided.
@@ -4533,7 +4540,11 @@ is:
 `value`. At another type the rules above are read on the bytes as far as they
 are known: on `to_bytes(value)` byte by byte, by the layout of the type of
 `value`. The bytes of a field of `value` that is an address are the eight
-pieces of that address, and the bytes of its padding are `.Uninit`. A byte
+pieces of that address, and the bytes of its padding are `.Uninit`. The
+bytes of a `value` whose type has a tag are known where `value` computes to
+a constructor: the tag is the bytes of its number, the fields are read by
+the layout of that constructor, and every other byte is `.Uninit`. Where it
+does not compute to one, no rule reads its bytes at another type. A byte
 that no rule reads fails the hole, and the error names it.
 
 **The length.** The hole owes `Eq(length(bytes), size(T))` first, a goal of
@@ -6911,6 +6922,15 @@ definition and every tracked function. After that:
   the constructor with none. `Option(Ref(T))` and `Option((at: Ref(T),
   access: Access(at, .Uninit), alloc: Alloc(at)))` are one word, and a
   `match` on one compares with zero. A `Ref` is never zero (section 2.10);
+- every other type with more than one constructor has a tag: one word at
+  offset 0 that holds the number of the constructor, its place in the
+  declaration counted from 0. The fields in the program of each constructor
+  are laid out as a struct of their own, and every one of these starts at
+  the same offset, the first after the tag that the largest alignment among
+  them divides. The alignment of the type is the largest of the word's and
+  theirs, and its size is that offset plus the largest of their sizes,
+  rounded up to the alignment. A type whose constructors have no field in
+  the program is the tag alone;
 - a some-type is a tuple type in the core, which has no form of its own for
   it: it is told by its last field, `self` (section 2.13). The parameters
   left out are erased, so a value of `Vec(T = u64)` has the layout of a
