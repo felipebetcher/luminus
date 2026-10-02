@@ -143,8 +143,9 @@ fn owned_tag(fx: &mut Fx) -> (TypeConId, CtorId) {
 
 /// `extern spend: function (t: ty) -> u64;` and
 /// `use_key = function (x: u64, k: const ty) -> u64 { spend(k) }`, which uses
-/// the key's value once at runtime.
-fn through_a_key(fx: &mut Fx, ty: TermId) -> (GlobalId, GlobalId) {
+/// the key's value once at runtime. Both are actions where `ty` is of class
+/// `1` (rule 6 of `lang.md` 1.3), and `owned` says so.
+fn through_a_key(fx: &mut Fx, ty: TermId, owned: bool) -> (GlobalId, GlobalId) {
     let u64 = fx.u64_ty();
     let t = fx.many("t", ty);
     let spend = external(fx, "spend", &[t], u64);
@@ -153,6 +154,10 @@ fn through_a_key(fx: &mut Fx, ty: TermId) -> (GlobalId, GlobalId) {
     let k_var = fx.var(0);
     let body = fx.call(spend, &[k_var]);
     let use_key = function(fx, "use_key", &[x, k], u64, body);
+    if owned {
+        fx.action(spend);
+        fx.action(use_key);
+    }
     (spend, use_key)
 }
 
@@ -167,7 +172,8 @@ fn token(broken: bool) -> Case {
     let body = if broken {
         let token = fx.b.global(fx.token);
         let make = external(&mut fx, "make", &[], token);
-        let (spend, use_key) = through_a_key(&mut fx, token);
+        fx.action(make);
+        let (spend, use_key) = through_a_key(&mut fx, token, true);
         // Under [x, t]: `use_key(x, k = t)`; under [x, t, a]: `spend(t)`.
         let (x_var, t_var) = (fx.var(1), fx.var(0));
         let t_var = fx.here(t_var);
@@ -180,13 +186,14 @@ fn token(broken: bool) -> Case {
     } else {
         let (one, mk) = owned_tag(&mut fx);
         let one_ty = fx.b.type_con(one);
-        let (_, use_key) = through_a_key(&mut fx, one_ty);
+        let (_, use_key) = through_a_key(&mut fx, one_ty, true);
         let x_var = fx.var(0);
         let tag = fx.ctor(mk);
         let tag = fx.here(tag);
         fx.call(use_key, &[x_var, tag])
     };
     let run = function(&mut fx, "run", &[x], u64, body);
+    fx.action(run);
     let info = fx.info();
     fx.case(info, run)
 }
@@ -210,7 +217,7 @@ fn owned_name(broken: bool) -> Case {
     let u64 = fx.u64_ty();
     let (one, mk) = owned_tag(&mut fx);
     let one_ty = fx.b.type_con(one);
-    let (spend, use_key) = through_a_key(&mut fx, one_ty);
+    let (spend, use_key) = through_a_key(&mut fx, one_ty, true);
     let x = fx.many("x", u64);
     // Under [x, o]: `use_key(x, k = ...)`; under [x, o, a]: `spend(o)`.
     let x_var = fx.var(1);
@@ -223,6 +230,7 @@ fn owned_name(broken: bool) -> Case {
     let tag = fx.ctor(mk);
     let body = fx.binding("o", Written::None, one_ty, tag, rest);
     let run = function(&mut fx, "run", &[x], u64, body);
+    fx.action(run);
     let info = fx.info();
     fx.case(info, run)
 }
@@ -244,7 +252,7 @@ fn closed_argument(broken: bool) -> Case {
     let mut fx = Fx::new();
     let not = not(&mut fx);
     let bool_ty = fx.b.type_con(fx.boolean);
-    let (_, use_key) = through_a_key(&mut fx, bool_ty);
+    let (_, use_key) = through_a_key(&mut fx, bool_ty, false);
     let u64 = fx.u64_ty();
     let x = fx.many("x", u64);
     let yes = fx.ctor(fx.yes);

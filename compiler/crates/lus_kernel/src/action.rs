@@ -8,10 +8,6 @@
 //! A call is a term only when its callee is no action and every argument
 //! that holds a code address is closed and holds no action. Typing asks here
 //! which calls are terms, and refuses the others where no code is.
-//!
-//! Two of these rules speak of what the program holds once and of a function
-//! value that is not known. They are read only where the signature says that
-//! whatever is held once acts as a token does.
 
 use std::collections::BTreeSet;
 
@@ -216,13 +212,6 @@ fn holds_action(kernel: &Kernel, term: TermId) -> bool {
     false
 }
 
-/// True when no call of this program can be anything but a term: the
-/// signature holds no action, and it leaves off the rules that speak of a
-/// function value that is not known.
-fn all_terms(kernel: &Kernel) -> bool {
-    !kernel.signature.has_actions() && !kernel.signature.resources_act()
-}
-
 /// True when the call of `fun` with `args`, typed already in `cx`, is a term
 /// (rule 6 of `lang.md` 1.3): its callee is no action, and every argument
 /// that holds a code address is closed and holds no action. A call through a
@@ -235,11 +224,7 @@ pub(crate) fn is_term(
     fun: TermId,
     args: &[TermId],
 ) -> Result<bool, Refusal> {
-    if all_terms(kernel) {
-        return Ok(true);
-    }
     let store = kernel.store;
-    let strict = kernel.signature.resources_act();
     match store.term(fun) {
         Some(Term::Ctor(_) | Term::TypeCon(_) | Term::Decided(_)) => return Ok(true),
         Some(Term::Global(id)) => {
@@ -261,7 +246,7 @@ pub(crate) fn is_term(
             if holds_action(kernel, fun) {
                 return Ok(false);
             }
-            if strict && !typing::is_closed(kernel, cx, fun)? {
+            if !typing::is_closed(kernel, cx, fun)? {
                 return Ok(false);
             }
         }
@@ -297,7 +282,7 @@ pub(crate) fn is_term(
             if holds_action(kernel, arg) {
                 return Ok(false);
             }
-            if strict && !typing::is_closed(kernel, cx, arg)? {
+            if !typing::is_closed(kernel, cx, arg)? {
                 return Ok(false);
             }
         }
@@ -316,9 +301,6 @@ pub(crate) fn is_action_call(
 ) -> Result<bool, Refusal> {
     if forms::form_of(kernel, term).is_some_and(Form::acts) {
         return Ok(true);
-    }
-    if all_terms(kernel) {
-        return Ok(false);
     }
     let Some(Term::App(fun, args)) = kernel.store.term(term) else {
         return Ok(false);

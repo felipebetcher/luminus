@@ -112,6 +112,8 @@ fn a_cell_that_no_binding_binds_is_refused() {
         fm.unit(),
         PiClass::Computed,
     );
+    // It takes a value used once, so it is an action.
+    fm.action(take);
     let body = call(E::Global(take), &[here(cell(u))]);
     let id = fm.acting("give", &[], fm.unit(), body);
     fm.refused(id, Why::FrameMark);
@@ -718,4 +720,62 @@ fn a_cut_taken_apart_where_it_stands_has_no_hypothesis_to_state() {
     let id = fm.acting("again", &params, result, here(body));
     fm.refused(id, Why::Malformed);
     forms::point(whole(), Point::Same).0.accepted();
+}
+
+// ---- the goal of a decided hole ----------------------------------------------------
+
+/// `lemma = function (token: 0 Heap, f: 0 function (x: u64) -> u64, h: 0
+/// Eq(u64, <left>, <right>)) -> Splits(u64) { _ }`, where the hole is decided
+/// in the scope `[token, f, h]`: its goal is the `Pi` over that scope to
+/// `Splits(u64)`. The goal states a fact and nothing of it is in the program,
+/// so each binder is only mentioned there, `token`, which is declared used
+/// once, as the others (`lang.md` 1.2, 3.1). A call through `f` is a term in
+/// it, and a call of an action is not (rule 6 of `lang.md` 1.3).
+fn hole_over_a_scope(through_an_action: bool) -> (Fm, lus_core::ids::GlobalId) {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let heap = E::Global(fm.heap_token);
+    let fun = E::Pi(
+        vec![("x".to_string(), Written::None, u.clone())],
+        Box::new(u.clone()),
+    );
+    // `act: function (heap: Heap) -> u64`, an action.
+    let act = fm.declare(
+        "act",
+        &[plain("heap", heap.clone())],
+        u.clone(),
+        PiClass::Computed,
+    );
+    fm.action(act);
+    let (left, right) = if through_an_action {
+        (
+            here(call(E::Global(act), &[v("token")])),
+            call(E::Global(act), &[v("token")]),
+        )
+    } else {
+        (call(v("f"), &[lit(1)]), call(v("f"), &[lit(1)]))
+    };
+    let same = fm.eq(u.clone(), left, right);
+    let locals = [
+        plain("token", heap.clone()),
+        plain("f", fun.clone()),
+        plain("h", same.clone()),
+    ];
+    let goal = call(E::Global(fm.c.splits), &[u]);
+    let hole = fm.decided(&locals, goal.clone(), Evidence::Splits, Some(forms::HERE));
+    let params = [ghost("token", heap), ghost("f", fun), ghost("h", same)];
+    let body = call(hole, &[v("token"), v("f"), v("h")]);
+    let id = fm.lemma("lemma", &params, goal, body);
+    (fm, id)
+}
+
+#[test]
+fn a_call_through_a_binder_of_the_scope_of_a_hole_is_a_term_in_its_goal() {
+    hole_over_a_scope(false).0.accepted();
+}
+
+#[test]
+fn a_call_of_an_action_in_the_goal_of_a_hole_is_no_term() {
+    let (fm, id) = hole_over_a_scope(true);
+    fm.refused_for(id, Why::Action);
 }

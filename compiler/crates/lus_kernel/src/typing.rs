@@ -355,7 +355,17 @@ fn type_of_term(
             if class == PiClass::Runs {
                 return Err(kernel.refuse(at, Why::Malformed));
             }
-            let (inner, mut levels) = open_telescope(kernel, cx, telescope, Kind::Runs, at)?;
+            // The type of a binder may speak of the binders before it, and
+            // an erased function holds each of them at `0`: a call through
+            // one is a term there (`lang.md` 1.2, rule 6 of 1.3). So the
+            // kind is read before the binders are typed. A type that cannot
+            // be read is refused where its parts are typed, so here it only
+            // counts as one that runs.
+            let kind = eval(kernel, cx.env(), term)
+                .and_then(|ty| class::kind_of_function(kernel, cx, &ty))
+                .unwrap_or(None)
+                .unwrap_or(Kind::Runs);
+            let (inner, mut levels) = open_telescope(kernel, cx, telescope, kind, at)?;
             let inner = held_by_kind(kernel, cx, &inner, term)?;
             levels.push((is_type(kernel, &inner.erased(), body)?, place(kernel, body)));
             if class == PiClass::Zero {
@@ -677,9 +687,7 @@ fn written_function(kernel: &Kernel, term: TermId) -> bool {
 /// says nothing on a function that its result erases already. An erased
 /// function holds every binder at `0`, so a binder of a type known to be used
 /// once writes its `0`: with nothing written the function
-/// would seem to take what it only mentions. While the signature says that
-/// only tokens act, a `0 function` still moves what it takes, and neither is
-/// asked: both speak of the function that holds every binder at `0`.
+/// would seem to take what it only mentions.
 fn zero_function(
     kernel: &mut Kernel,
     cx: &Context,
@@ -688,9 +696,6 @@ fn zero_function(
     telescope: TelescopeId,
     at: Origin,
 ) -> Result<(), Refusal> {
-    if !kernel.signature.resources_act() {
-        return Ok(());
-    }
     let ty = eval(kernel, cx.env(), term)?;
     if class::erased_unwritten(kernel, cx, &ty)? {
         return Err(kernel.refuse(at, Why::Class));
@@ -706,7 +711,7 @@ fn zero_function(
             return Err(kernel.refuse(at, Why::Malformed));
         };
         let class = class::class_of(kernel, inner, &binder_ty)?;
-        if class::acts(kernel, class) {
+        if class::acts(class) {
             return Err(kernel.refuse_at(binder.ty, Why::Class));
         }
     }
@@ -718,18 +723,13 @@ fn zero_function(
 /// the kind of the function type holds it (`lang.md` 1.2): every binder of an
 /// erased function is held at `0`, and so is a binder of a tracked function
 /// declared `*`. A binder held at `0` is closed, so a call through it is a
-/// term (rule 6 of 1.3). Only the rules that speak of a function value that
-/// is not known read it, so while the signature leaves those off nothing is
-/// asked.
+/// term (rule 6 of 1.3).
 fn held_by_kind(
     kernel: &mut Kernel,
     cx: &Context,
     inner: &Context,
     term: TermId,
 ) -> Result<Context, Refusal> {
-    if !kernel.signature.resources_act() {
-        return Ok(inner.clone());
-    }
     // The result of the type is not typed yet. A type that cannot be read is
     // refused where its result is typed, so here it only counts as one that
     // runs.
@@ -1066,23 +1066,16 @@ fn app_type(
         _ => Callee::Function,
     };
     // The kind of the function called. A tracked one is written so. Whether
-    // any other is erased or runs is read off its whole type, and only where
-    // a rule asks: while the signature says that only tokens act, a `0
-    // function` still takes each argument at the class of its binder, and
-    // only a tracked function has to call nothing that runs.
+    // any other is erased or runs is read off its whole type.
     let counted = cx.position() != Position::Erased;
     let kind = match (callee, fun_ty.kind()) {
         (Callee::Function, ValueKind::Pi(_, _, PiClass::Tracked)) => Some(Kind::Tracked),
-        (Callee::Function, _)
-            if kernel.signature.resources_act() || (counted && cx.in_tracked_function()) =>
-        {
-            class::kind_of_function(kernel, cx, &fun_ty)?
-        }
+        (Callee::Function, _) => class::kind_of_function(kernel, cx, &fun_ty)?,
         _ => None,
     };
     let holder = match kind {
         Some(Kind::Tracked) => cx.under(Class::Tracked),
-        Some(Kind::Erased) if kernel.signature.resources_act() => cx.erased(),
+        Some(Kind::Erased) => cx.erased(),
         _ => cx.clone(),
     };
     let mut values = Vec::with_capacity(args.len());
@@ -1384,18 +1377,22 @@ pub fn is_closed(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool
             if !read.insert(lvl) {
                 continue;
             }
-            match cx.closedness(lvl) {
-                Closedness::Closed | Closedness::Key => {}
+            let closedness = cx.closedness(lvl);
+            if matches!(closedness, Closedness::Closed | Closedness::Key) {
+                continue;
+            }
+            // A variable held at `0` is no variable of the program, whatever
+            // bound it: a parameter, a binding or a pattern.
+            let Some(local) = cx.at_level(lvl) else {
+                return Err(kernel.refuse_at(at, Why::Malformed));
+            };
+            let ty = local.ty.clone();
+            if class::class_of(kernel, cx, &ty)? == class::Class4::Zero {
+                continue;
+            }
+            match closedness {
                 Closedness::As(value, below) => todo.push((value, below, 0)),
-                Closedness::ByType => {
-                    let Some(local) = cx.at_level(lvl) else {
-                        return Err(kernel.refuse_at(at, Why::Malformed));
-                    };
-                    let ty = local.ty.clone();
-                    if class::class_of(kernel, cx, &ty)? != class::Class4::Zero {
-                        return Ok(false);
-                    }
-                }
+                _ => return Ok(false),
             }
             continue;
         }
@@ -1897,8 +1894,24 @@ fn decided_goal(kernel: &mut Kernel, id: DecidedId, at: Origin) -> Result<Value,
     let Some(data) = kernel.store.decided(id) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    is_type(kernel, &Context::new().erased(), data.goal)?;
+    goal_is_type(kernel, data.goal)?;
     eval(kernel, &Env::new(), data.goal)
+}
+
+/// The goal of a hole is a type: the `Pi` over the scope of the hole to what
+/// the hole proves. It states a fact and nothing of it is in the program, so
+/// each binder of the scope is only mentioned there, whatever its class, as
+/// a binder of an erased function is (`lang.md` 1.2, 3.1). A call through
+/// one, which was a term where the scope stands, is a term in the goal
+/// (rule 6 of 1.3).
+fn goal_is_type(kernel: &mut Kernel, goal: TermId) -> Result<(), Refusal> {
+    let cx = Context::new().erased();
+    let Some(Term::Pi(telescope, body, PiClass::Computed)) = kernel.store.term(goal) else {
+        return is_type(kernel, &cx, goal).map(|_| ());
+    };
+    let at = place(kernel, goal);
+    let (inner, _) = open_telescope(kernel, &cx, telescope, Kind::Erased, at)?;
+    is_type(kernel, &inner.erased(), body).map(|_| ())
 }
 
 // ---- the signature ----------------------------------------------------------

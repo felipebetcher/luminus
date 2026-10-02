@@ -775,10 +775,6 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, Co
 /// code address is closed and holds no action. A call that is no term never
 /// reduces.
 ///
-/// Where what the program holds once does not act
-/// (`Signature::resources_act`), an argument that is not closed is taken as
-/// it is: only an action it holds makes the call no term.
-///
 /// An argument is closed when it mentions no variable of the program
 /// (`lang.md` 2.15), which [`Cx::hold_in_program`] says of a variable.
 pub fn call_is_term(cx: &Cx, id: GlobalId, args: &[Value], depth: u32) -> Result<bool, CoreError> {
@@ -796,11 +792,7 @@ fn arguments_are_known(
     args: &[Value],
     depth: u32,
 ) -> Result<bool, CoreError> {
-    Ok(match code_given(cx, id, args, depth)? {
-        Code::Closed => true,
-        Code::Action => false,
-        Code::Open => !cx.signature.resources_act(),
-    })
+    Ok(code_given(cx, id, args, depth)? == Code::Closed)
 }
 
 /// Whether the value of a binding gives a new value: it runs an action on
@@ -826,10 +818,6 @@ pub fn gives_a_new_value(cx: &Cx, env: &Env, value: TermId, depth: u32) -> Resul
             return Ok(true);
         }
     }
-    let resources_act = cx.signature.resources_act();
-    if !resources_act && !cx.signature.has_actions() {
-        return Ok(false);
-    }
     let acts = |id: GlobalId| cx.signature.is_action(id);
     let runs = crate::check::action::runs_an_action(&cx.store, &cx.signature, &acts, value, depth)?;
     if runs.is_some() {
@@ -851,9 +839,6 @@ pub fn gives_a_new_value(cx: &Cx, env: &Env, value: TermId, depth: u32) -> Resul
     if let Some(id) = called {
         let values = eval_list(cx, env, cx.store.terms(args).to_vec(), depth)?;
         return Ok(!call_is_term(cx, id, &values, depth)?);
-    }
-    if !resources_act {
-        return Ok(false);
     }
     // A variable of the program that is called holds a code address, and
     // which one is not known.
@@ -894,10 +879,6 @@ pub fn callee_global(cx: &Cx, callee: Value, depth: u32) -> Result<Option<Global
 /// What the arguments of a call of a global hold of code, in the binders
 /// that may hold a code address: the worst of them.
 pub fn code_given(cx: &Cx, id: GlobalId, args: &[Value], depth: u32) -> Result<Code, CoreError> {
-    // With no action to hold, an argument can only fail to be closed.
-    if !cx.signature.resources_act() && !cx.signature.has_actions() {
-        return Ok(Code::Closed);
-    }
     if cx.signature.code_binders(id).is_none() {
         let found = code_binders(cx, id, depth)?;
         cx.signature.keep_code_binders(id, found);

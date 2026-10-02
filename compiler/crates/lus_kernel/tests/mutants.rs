@@ -1465,7 +1465,6 @@ fn with_body(signature: &Signature, global: GlobalId, body: TermId) -> Signature
         }
     }
     *out.builtins_mut() = *signature.builtins();
-    out.set_resources_act(signature.resources_act());
     out
 }
 

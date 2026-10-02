@@ -345,6 +345,9 @@ fn array_used_twice(owned_element: bool, len: u64) -> Case {
     let first = m.fx.var(0);
     let outer = m.fx.binding("x", Written::None, made[1], first, inner);
     let f = m.func("f", &[a], unit, outer, false);
+    if owned_element && len > 0 {
+        m.fx.action(f);
+    }
     m.case(f)
 }
 
@@ -392,6 +395,9 @@ fn repeat_of(owned: bool, count: u64) -> Case {
     let n = m.fx.lit(count);
     let result = m.fx.b.array(item_ty, n);
     let f = m.func("f", &[p], result, body, false);
+    if owned {
+        m.fx.action(f);
+    }
     m.case(f)
 }
 

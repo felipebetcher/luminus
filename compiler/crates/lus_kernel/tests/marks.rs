@@ -48,8 +48,8 @@ struct Fx {
     option: TypeConId,
     none: CtorId,
     some: CtorId,
-    /// `extern drop: 0 function (t: Token) -> Unit;`, which is nothing at
-    /// runtime: nothing it takes or gives has a size.
+    /// `extern drop: function (t: Token) -> Unit;`, a call that takes the
+    /// token.
     drop: GlobalId,
     /// `extern eat: function (t: Token) -> u64;`, a call.
     eat: GlobalId,
@@ -102,11 +102,11 @@ impl Fx {
         let t_in_value = b.var(0);
         let value = b.written(Written::None, "value", t_in_value);
         let some = b.declare_ctor(option, "some", &[value], &[]);
-        // extern drop: 0 function (t: Token) -> Unit;
+        // extern drop: function (t: Token) -> Unit;
         let token_ty = b.global(token);
         let t = b.written(Written::None, "t", token_ty);
         let unit_ty = b.type_con(unit);
-        let drop_ty = b.pi_of(&[t], unit_ty, PiClass::Zero);
+        let drop_ty = b.pi(&[t], unit_ty);
         let drop = b.declare_global(
             "drop",
             drop_ty,
@@ -206,7 +206,7 @@ impl Fx {
         self.b.app(head, &[ty, left, right])
     }
 
-    /// `drop(t)`, which gives `unit` and is nothing at runtime.
+    /// `drop(t)`, which takes `t` and gives `unit`.
     fn drop_of(&mut self, t: TermId) -> TermId {
         let head = self.b.global(self.drop);
         self.b.app(head, &[t])
@@ -1165,8 +1165,9 @@ fn an_erased_definition_called_in_an_erased_one_passes() {
 }
 
 /// `extern ghost: 0 function (x: u64) -> u64;` and `user = function (y: u64)
-/// -> u64 { ghost(y) }`: a `0 function` whose call has a binder with a size
-/// is no call runtime code may make (`lang.md` 2.2).
+/// -> u64 { ghost(y) }`: an erased function is mentioned in erased positions
+/// only (`lang.md` 1.2), and `ghost` takes a value with a size (`lang.md`
+/// 2.2).
 #[test]
 fn a_zero_function_declaration_with_a_sized_binder_called_at_runtime_is_refused() {
     let mut fx = Fx::new();
@@ -1188,33 +1189,30 @@ fn a_zero_function_declaration_with_a_sized_binder_called_at_runtime_is_refused(
     assert_eq!(fx.check(user), refused(user, Why::ErasedUse));
 }
 
-/// `function (t: Token) -> Unit { drop(t) }`: `drop` is a `0 function` over
-/// a token and gives `Unit`, none of which has a size, so the call is nothing
-/// and still takes `t` (`lang.md` 2.2).
+/// `extern lose: 0 function (t: 0 Token) -> Unit;` and `user = function (t: 0
+/// Token) -> Unit { lose(t) }`: an erased function is mentioned in erased
+/// positions only, though nothing it takes or gives has a size (`lang.md`
+/// 1.2).
 #[test]
-fn a_zero_function_declaration_over_what_has_no_size_is_called_at_runtime() {
+fn a_zero_function_declaration_over_what_has_no_size_called_at_runtime_is_refused() {
     let mut fx = Fx::new();
     let token = fx.token_ty();
     let unit = fx.unit_ty();
-    let t = fx.plain("t", token);
-    let t_use = fx.var(0);
-    let body = fx.drop_of(t_use);
+    let t = fx.ghost("t", token);
+    let lose_ty = fx.b.pi_of(&[t], unit, PiClass::Zero);
+    let lose = fx.b.declare_global(
+        "lose",
+        lose_ty,
+        None,
+        Unfold::Transparent,
+        GlobalKind::Extern,
+    );
+    let head = fx.b.global(lose);
+    let head = fx.at(head, HERE);
+    let arg = fx.var(0);
+    let body = fx.b.app(head, &[arg]);
     let user = fx.function("user", &[t], unit, body);
-    assert_eq!(fx.check(user), Ok(()));
-    // The call counts its argument: dropping `t` twice uses it twice.
-    let mut fx = Fx::new();
-    let token = fx.token_ty();
-    let unit = fx.unit_ty();
-    let two_units = fx.two(unit);
-    let t = fx.plain("t", token);
-    let t_use = fx.var(0);
-    let first = fx.drop_of(t_use);
-    let t_use = fx.var(0);
-    let t_use = fx.at(t_use, HERE);
-    let second = fx.drop_of(t_use);
-    let body = fx.b.tuple(two_units, &[first, second]);
-    let user = fx.function("user", &[t], two_units, body);
-    assert_eq!(fx.check(user), refused(user, Why::Marks));
+    assert_eq!(fx.check(user), refused(user, Why::ErasedUse));
 }
 
 /// `f = function (x: u64) -> u64 { x };` with the table saying it is erased:
@@ -1742,11 +1740,8 @@ fn a_copyable_field_of_a_value_held_tracked_is_only_mentioned() {
         let branches = [(tk.t.entry_of, branch)];
         let body = tk.match_on(scrutinee, tk.t.entry, entry_ty, pair, &branches);
         let f = tk.function("f", &[entry], pair, body, Kind::Runs);
-        // A binder declared `tracked` makes the function an action. One of
-        // class `1` does not, while only tokens act.
-        if written == Written::Tracked {
-            tk.action(f);
-        }
+        // A binder declared `1` or `tracked` makes the function an action.
+        tk.action(f);
         (tk, f)
     };
     let (tk, _) = build(Written::None);

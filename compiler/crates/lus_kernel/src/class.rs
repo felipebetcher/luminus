@@ -316,14 +316,9 @@ pub fn field_held(
 
 /// True when a binder or a result declared of class `class` makes what takes
 /// or gives it act as a token does (`lang.md` 1.2, rule 6 of 1.3): its type
-/// is known to be used once, whether its class is known or not. While the
-/// signature says that only tokens act, a class known to be `1` does not;
-/// a type of a class not known that is known to be used once holds a token.
-pub fn acts(kernel: &Kernel, class: Class4) -> bool {
-    match class {
-        Class4::One => kernel.signature.resources_act(),
-        other => other.known_once(),
-    }
+/// is known to be used once, whether its class is known or not.
+pub fn acts(class: Class4) -> bool {
+    class.known_once()
 }
 
 /// Checks what is written at the head of a binder's type against the type
@@ -495,7 +490,7 @@ pub fn takes_or_gives_once_in(
     let (inner, vars) = open_binders(walk.kernel, cx, telescope)?;
     let result = open(walk.kernel, closure, &vars, Origin::CHECKER)?;
     let class = walk.class_of(&inner, &result)?;
-    Ok(acts(walk.kernel, class))
+    Ok(acts(class))
 }
 
 /// True when a value of the type `ty` holds a code address: `ty` is a
@@ -898,7 +893,7 @@ impl Walk<'_, '_> {
         for binder in &list {
             let ty = binder_type(self.kernel, telescope, binder, &vars)?;
             let class = self.field(&inner, binder, &ty)?;
-            if acts(self.kernel, class) {
+            if acts(class) {
                 return Ok(true);
             }
             vars.push(Value::var(inner.depth()));
@@ -1719,7 +1714,7 @@ impl Walk<'_, '_> {
             Formula::Takes(taken, otherwise) => {
                 for binder in taken {
                     let class = self.evaluate(cx, binder, args)?;
-                    if acts(self.kernel, class) {
+                    if acts(class) {
                         return Ok(Class4::Many);
                     }
                 }
@@ -2713,19 +2708,16 @@ mod tokens {
         // function (T: Type, x: T) -> Option(T)
         let option = t.option_of(in_result);
         let open = t.b.pi(&[variable, x], option);
-        for acting in [false, true] {
-            t.b.signature.set_resources_act(acting);
-            let info = CheckInfo::default();
-            let mut kernel = Kernel::new(&t.b.store, &t.b.signature, &info);
-            let mut once = |ty: TermId| {
-                eval(&mut kernel, &Env::new(), ty)
-                    .and_then(|ty| takes_or_gives_once(&mut kernel, &ty))
-                    .ok()
-            };
-            assert_eq!(once(gives), Some(true));
-            assert_eq!(once(takes), Some(true));
-            assert_eq!(once(open), Some(false));
-        }
+        let info = CheckInfo::default();
+        let mut kernel = Kernel::new(&t.b.store, &t.b.signature, &info);
+        let mut once = |ty: TermId| {
+            eval(&mut kernel, &Env::new(), ty)
+                .and_then(|ty| takes_or_gives_once(&mut kernel, &ty))
+                .ok()
+        };
+        assert_eq!(once(gives), Some(true));
+        assert_eq!(once(takes), Some(true));
+        assert_eq!(once(open), Some(false));
     }
 
     #[test]
@@ -2756,12 +2748,9 @@ mod tokens {
         let mentioned = t.b.written(Written::Ghost, "heap", t.heap_ty);
         let lemma = t.b.pi(&[mentioned], t.fact_ty);
         assert_eq!(class(&t, lemma), Class4::Zero);
-        // A binder declared `1` makes it run only once whatever is held
-        // once acts as a token does.
+        // A binder declared `1` makes it run too.
         let thread = t.b.written(Written::None, "t", t.thread_ty);
         let waits = t.b.pi(&[thread], t.fact_ty);
-        assert_eq!(class(&t, waits), Class4::Zero);
-        t.b.signature.set_resources_act(true);
         assert_eq!(class(&t, waits), Class4::Many);
     }
 

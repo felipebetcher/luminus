@@ -1286,28 +1286,25 @@ fn a_function_type_is_zero_when_it_is_erased_or_tracked_and_many_when_it_runs() 
 /// erased.
 #[test]
 fn a_binder_of_a_class_that_is_not_known_does_not_make_a_function_run() {
-    for acts in [false, true] {
-        for sort in [SortClass::Any, SortClass::One, SortClass::Tracked] {
-            let mut t = Tokens::new();
-            t.b.signature.set_resources_act(acts);
-            // function (T: <sort>, a: T, made: Option(T)) -> Fact
-            let sort_ty = t.b.sort_of(sort);
-            let param = t.b.erased("T", sort_ty);
-            let t_var = t.b.var(0);
-            let a = t.b.written(Written::None, "a", t_var);
-            let t_var = t.b.var(1);
-            let option = t.option_of(t_var);
-            let made = t.b.written(Written::None, "made", option);
-            let generic = t.b.pi(&[param, a, made], t.fact_ty);
-            assert_eq!(
-                {
-                    let cx = t.b.take_cx();
-                    closed_class(&cx, generic)
-                },
-                Class4::Zero,
-                "{sort:?}, acts: {acts}"
-            );
-        }
+    for sort in [SortClass::Any, SortClass::One, SortClass::Tracked] {
+        let mut t = Tokens::new();
+        // function (T: <sort>, a: T, made: Option(T)) -> Fact
+        let sort_ty = t.b.sort_of(sort);
+        let param = t.b.erased("T", sort_ty);
+        let t_var = t.b.var(0);
+        let a = t.b.written(Written::None, "a", t_var);
+        let t_var = t.b.var(1);
+        let option = t.option_of(t_var);
+        let made = t.b.written(Written::None, "made", option);
+        let generic = t.b.pi(&[param, a, made], t.fact_ty);
+        assert_eq!(
+            {
+                let cx = t.b.take_cx();
+                closed_class(&cx, generic)
+            },
+            Class4::Zero,
+            "{sort:?}"
+        );
     }
     // A type that holds a token beside the variable is known to be used
     // once: function (T: Type, both: (first: T, heap: Heap)) -> Fact.
@@ -1324,59 +1321,49 @@ fn a_binder_of_a_class_that_is_not_known_does_not_make_a_function_run() {
     assert_eq!(closed_class(&cx, takes), Class4::Many);
 }
 
-/// A binder declared `1` makes a function with a fact for a result run where
-/// whatever the program holds once acts, and not where it does not.
+/// A binder declared `1` makes a function with a fact for a result run
+/// (`lang.md` 1.2).
 #[test]
-fn a_binder_declared_one_makes_a_function_run_only_where_resources_act() {
-    for (acts, expected) in [(false, Class4::Zero), (true, Class4::Many)] {
-        let mut t = Tokens::new();
-        t.b.signature.set_resources_act(acts);
-        let thread = t.b.written(Written::None, "thread", t.thread_ty);
-        let takes = t.b.pi(&[thread], t.fact_ty);
-        let once = t.b.written(Written::Once, "n", t.u64_ty);
-        let marked = t.b.pi(&[once], t.fact_ty);
-        let cx = t.b.take_cx();
-        assert_eq!(closed_class(&cx, takes), expected, "acts: {acts}");
-        assert_eq!(closed_class(&cx, marked), expected, "acts: {acts}");
-    }
+fn a_binder_declared_one_makes_a_function_run() {
+    let mut t = Tokens::new();
+    let thread = t.b.written(Written::None, "thread", t.thread_ty);
+    let takes = t.b.pi(&[thread], t.fact_ty);
+    let once = t.b.written(Written::Once, "n", t.u64_ty);
+    let marked = t.b.pi(&[once], t.fact_ty);
+    let cx = t.b.take_cx();
+    assert_eq!(closed_class(&cx, takes), Class4::Many);
+    assert_eq!(closed_class(&cx, marked), Class4::Many);
 }
 
 /// `Taker = type (R: Type) { taker(f: function (x: R) -> Fact) }`: the field
 /// is a function that runs at an argument used once.
 #[test]
 fn a_function_field_runs_where_its_binder_is_used_once() {
-    for acts in [false, true] {
-        let mut t = Tokens::new();
-        t.b.signature.set_resources_act(acts);
-        let sort = t.b.sort();
-        let r = t.b.erased("R", sort);
-        let taker = t.b.declare_type("Taker", &[r], &[]);
-        let r_var = t.b.var(0);
-        let x = t.b.written(Written::None, "x", r_var);
-        let function = t.b.pi(&[x], t.fact_ty);
-        let field = t.b.written(Written::None, "f", function);
-        t.b.declare_ctor(taker, "taker", &[field], &[]);
-        let types = one_of_each(&t);
-        let applied: Vec<TermId> = types
-            .iter()
-            .map(|(ty, _)| {
-                let head = t.b.type_con(taker);
-                t.b.app(head, &[*ty])
-            })
-            .collect();
-        let cx = t.b.take_cx();
-        assert_eq!(
-            ok(formula(&cx, taker)),
-            ClassFormula::Takes(Box::new(ClassFormula::Param(0)))
-        );
-        let of_thread = match acts {
-            true => Class4::Many,
-            false => Class4::Zero,
-        };
-        let expected = [Class4::Zero, of_thread, Class4::Many, Class4::Zero];
-        for (ty, expected) in applied.iter().zip(expected) {
-            assert_eq!(closed_class(&cx, *ty), expected, "acts: {acts}");
-        }
+    let mut t = Tokens::new();
+    let sort = t.b.sort();
+    let r = t.b.erased("R", sort);
+    let taker = t.b.declare_type("Taker", &[r], &[]);
+    let r_var = t.b.var(0);
+    let x = t.b.written(Written::None, "x", r_var);
+    let function = t.b.pi(&[x], t.fact_ty);
+    let field = t.b.written(Written::None, "f", function);
+    t.b.declare_ctor(taker, "taker", &[field], &[]);
+    let types = one_of_each(&t);
+    let applied: Vec<TermId> = types
+        .iter()
+        .map(|(ty, _)| {
+            let head = t.b.type_con(taker);
+            t.b.app(head, &[*ty])
+        })
+        .collect();
+    let cx = t.b.take_cx();
+    assert_eq!(
+        ok(formula(&cx, taker)),
+        ClassFormula::Takes(Box::new(ClassFormula::Param(0)))
+    );
+    let expected = [Class4::Zero, Class4::Many, Class4::Many, Class4::Zero];
+    for (ty, expected) in applied.iter().zip(expected) {
+        assert_eq!(closed_class(&cx, *ty), expected);
     }
 }
 
@@ -1385,7 +1372,6 @@ fn a_function_field_runs_where_its_binder_is_used_once() {
 #[test]
 fn a_function_field_at_a_variable_takes_nothing_that_is_known() {
     let mut t = Tokens::new();
-    t.b.signature.set_resources_act(true);
     let sort = t.b.sort();
     let r = t.b.erased("R", sort);
     let taker = t.b.declare_type("Taker", &[r], &[]);

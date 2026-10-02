@@ -98,15 +98,6 @@ impl Tk {
         tk
     }
 
-    /// The fixture where whatever the program holds once acts as a token
-    /// does: the rules of `lang.md` 1.2 and of rule 6 of 1.3 that speak of
-    /// class `1` and of a function value that is not known are on.
-    pub fn acting() -> Tk {
-        let mut tk = Tk::new();
-        tk.t.b.signature.set_resources_act(true);
-        tk
-    }
-
     // ---- terms -------------------------------------------------------------
 
     /// The same node again, at `HERE`.
