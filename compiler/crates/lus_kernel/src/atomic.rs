@@ -1,0 +1,845 @@
+//! What stands while an atomic invariant is open (`lang.md` 4.8). An
+//! `Opened` of an `.Atomic` or a `.Sequential` invariant is held from the
+//! call that gives it to the call that takes it. While one is held the code
+//! admits calls of tracked and erased functions, constructors, statements on
+//! erased or tracked values, a binding with a pattern that one constructor
+//! fits, at most one atomic instruction (4.10), and `resolve`, which runs
+//! and compiles to nothing. Anything else that runs is refused where it
+//! stands: a second instruction, any other call that runs, a `match` that
+//! more than one constructor fits, a loop, a read or a write of a cell, and
+//! the frame of a local cell.
+//!
+//! One walk over the body of a global does it, in the order the program
+//! runs. A call gives an `Opened` when its result type is one, or a tuple
+//! type with one among its fields, and takes one for each binder of that
+//! type that it does not hold at `0`; both are read at the instance of the
+//! call. A function holds from its first statement each `Opened` among its
+//! binders, and one it gives back is held to its end, so code that never
+//! closes is checked as far as it goes. An `Opened` whose kind is not a
+//! constructor, the kind of a parameter `kind: Kind`, follows the rule; one
+//! of any other constructor of `Kind`, `.Local(thread)`, does not.
+//!
+//! The walk counts the `Opened`s held and the instructions that ran since
+//! one was first held. A call that takes one and gives one in its place
+//! keeps the count, and so does an invariant opened inside another: the
+//! outer one is open across what the inner one admits. A call that runs and
+//! takes or gives an `Opened` stands under it: its body ran while the
+//! invariant was open.
+//!
+//! An erased position is not walked, and neither is the body of a tracked
+//! function: nothing in them runs (`lang.md` 1.2, 2.5). The uses of every
+//! binder are checked before this walk, so a `match` that more than one
+//! constructor fits is on a value in the program: rule 5 of 1.3 gives a
+//! value that is erased or held `tracked` at most one.
+
+use lus_core::check::Kind;
+use lus_core::ids::{Class, FixId, GlobalId, MatchId, Origin, TelescopeId, TermId};
+use lus_core::term::{FixKind, Form, PiClass, Range, Term};
+
+use crate::class::{self, open_binders};
+use crate::eval::{binder_type, binders, enter, eval, leave, open, whnf};
+use crate::marks::times;
+use crate::matching::{self, Fit};
+use crate::typing::{self, Context, Local};
+use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
+use crate::{Kernel, Refusal, Why, action};
+
+/// Checks what stands in the global `id` while an `Opened` of an `.Atomic`
+/// or a `.Sequential` invariant is held (`Why::Atomic`).
+pub fn check_atomic(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
+    kernel.global = id;
+    kernel.cache.clear();
+    let checked = Walk::new(kernel).global(id);
+    kernel.cache.clear();
+    checked
+}
+
+/// Where the walk stands on one path of the program.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct State {
+    /// How many `Opened`s that follow the rule are held.
+    held: u32,
+    /// How many instructions ran since the first of them was held.
+    ran: u32,
+    /// True after a `match` that no constructor fits: the path never gets
+    /// here (`lang.md` 2.6), so nothing on it runs.
+    dead: bool,
+}
+
+impl State {
+    /// The state a function starts in, holding `held` of its binders.
+    fn holding(held: u32) -> State {
+        State {
+            held,
+            ran: 0,
+            dead: false,
+        }
+    }
+
+    /// The state after one of several paths: the most that any path that
+    /// gets there holds and ran.
+    fn join(paths: &[State]) -> State {
+        let mut joined = State {
+            held: 0,
+            ran: 0,
+            dead: true,
+        };
+        for path in paths.iter().filter(|path| !path.dead) {
+            joined.held = joined.held.max(path.held);
+            joined.ran = joined.ran.max(path.ran);
+            joined.dead = false;
+        }
+        joined
+    }
+
+    /// True when what stands here stands under an open invariant.
+    fn open(self) -> bool {
+        self.held > 0 && !self.dead
+    }
+}
+
+/// The class a value built at the scale `scale` is held at (`lang.md` 2.4).
+fn built_at(scale: Class) -> Class {
+    match scale {
+        Class::Tracked => Class::Tracked,
+        Class::Zero => Class::Zero,
+        Class::One | Class::Many => Class::One,
+    }
+}
+
+struct Walk<'k, 'a> {
+    kernel: &'k mut Kernel<'a>,
+    /// The tracked functions typing met in the global being checked. Nothing
+    /// in one runs, so the walk passes over each where it stands.
+    tracked: Vec<TermId>,
+}
+
+impl<'k, 'a> Walk<'k, 'a> {
+    fn new(kernel: &'k mut Kernel<'a>) -> Self {
+        Walk {
+            kernel,
+            tracked: Vec::new(),
+        }
+    }
+
+    fn origin(&self, term: TermId) -> Origin {
+        self.kernel.store.origin(term).unwrap_or(Origin::CHECKER)
+    }
+
+    fn refuse(&self, at: Origin, why: Why) -> Refusal {
+        self.kernel.refuse(at, why)
+    }
+
+    /// Refuses what runs at `at` when an invariant is open there.
+    fn runs(&self, state: State, at: Origin) -> Result<(), Refusal> {
+        if state.open() {
+            return Err(self.refuse(at, Why::Atomic));
+        }
+        Ok(())
+    }
+
+    // ---- a global ---------------------------------------------------------
+
+    /// The body of a definition that runs. An erased definition and a
+    /// tracked function run nothing, and a declaration has no body.
+    fn global(&mut self, id: GlobalId) -> Result<(), Refusal> {
+        // With no `Opened` in the program no invariant is ever open.
+        if self.kernel.signature.builtins().opened.is_none() {
+            return Ok(());
+        }
+        let Some(decl) = self.kernel.signature.global(id).copied() else {
+            return Err(self.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let Some(body) = decl.body else {
+            return Ok(());
+        };
+        let ty = eval(self.kernel, &Env::new(), decl.ty)?;
+        if action::kind_of(self.kernel, id, &ty)? != Kind::Runs {
+            return Ok(());
+        }
+        self.tracked = self
+            .kernel
+            .tracked_functions
+            .iter()
+            .filter(|(global, _, _)| *global == id)
+            .map(|(_, term, _)| *term)
+            .collect();
+        let mut state = State::holding(0);
+        self.walk(&Context::new(), body, Class::Many, &mut state)
+    }
+
+    // ---- what a type holds --------------------------------------------------
+
+    /// True when `ty` is an `Opened` that follows the rule: `Opened(name,
+    /// kind, thread, bound)` whose kind is `.Atomic`, `.Sequential`, or no
+    /// constructor at all (`lang.md` 4.8).
+    fn follows(&mut self, ty: &Value) -> Result<bool, Refusal> {
+        let builtins = *self.kernel.signature.builtins();
+        let ty = whnf(self.kernel, ty)?;
+        let ValueKind::Global(id, spine) = ty.kind() else {
+            return Ok(false);
+        };
+        if Some(*id) != builtins.opened {
+            return Ok(false);
+        }
+        let kind = match spine.as_slice() {
+            [Elim::App(args)] => args.get(1).cloned(),
+            _ => None,
+        };
+        let Some(kind) = kind else {
+            return Ok(true);
+        };
+        let kind = whnf(self.kernel, &kind)?;
+        Ok(match kind.kind() {
+            ValueKind::Ctor(ctor, _) => {
+                Some(*ctor) == builtins.kind_atomic || Some(*ctor) == builtins.kind_sequential
+            }
+            _ => true,
+        })
+    }
+
+    /// How many `Opened`s that follow the rule a value of the type `ty`
+    /// gives: `ty` itself, or the fields of a tuple type that are not held
+    /// at `0`.
+    fn gives(&mut self, cx: &Context, ty: &Value, at: Origin) -> Result<u32, Refusal> {
+        enter(self.kernel, at)?;
+        let found = self.gives_in(cx, ty, at);
+        leave(self.kernel);
+        found
+    }
+
+    fn gives_in(&mut self, cx: &Context, ty: &Value, at: Origin) -> Result<u32, Refusal> {
+        if self.follows(ty)? {
+            return Ok(1);
+        }
+        let ty = whnf(self.kernel, ty)?;
+        let ValueKind::TupleTy(telescope, _) = ty.kind() else {
+            return Ok(0);
+        };
+        let list = binders(self.kernel, telescope, at)?;
+        let (inner, vars) = open_binders(self.kernel, cx, telescope)?;
+        let mut found: u32 = 0;
+        for (number, binder) in list.iter().enumerate() {
+            let earlier = vars.get(..number).unwrap_or(&[]);
+            let field = binder_type(self.kernel, telescope, binder, earlier)?;
+            if class::counting(self.kernel, &inner, binder.written, &field)? == Class::Zero {
+                continue;
+            }
+            found = found.saturating_add(self.gives(&inner, &field, at)?);
+        }
+        Ok(found)
+    }
+
+    // ---- terms ------------------------------------------------------------
+
+    /// Walks `term` at the scale `scale`, from `state` to the state after
+    /// it. An erased position is not walked.
+    fn walk(
+        &mut self,
+        cx: &Context,
+        term: TermId,
+        scale: Class,
+        state: &mut State,
+    ) -> Result<(), Refusal> {
+        if scale == Class::Zero {
+            return Ok(());
+        }
+        let at = self.origin(term);
+        enter(self.kernel, at)?;
+        let walked = self.walk_term(cx, term, scale, state, at);
+        leave(self.kernel);
+        walked
+    }
+
+    fn walk_term(
+        &mut self,
+        cx: &Context,
+        term: TermId,
+        scale: Class,
+        state: &mut State,
+        at: Origin,
+    ) -> Result<(), Refusal> {
+        let store = self.kernel.store;
+        let Some(node) = store.term(term) else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        if self.tracked.contains(&term) {
+            return Ok(());
+        }
+        match node {
+            Term::Form(id) => {
+                let Some(form) = store.form(id) else {
+                    return Err(self.refuse(at, Why::Malformed));
+                };
+                for part in store.form_code_parts(form) {
+                    self.walk(cx, part, scale, state)?;
+                }
+                // The cell of a local is made in the frame and ended there
+                // (`lang.md` 2.10).
+                if matches!(form, Form::Cell(_) | Form::End(..)) {
+                    self.runs(*state, at)?;
+                }
+                Ok(())
+            }
+            Term::Read(_) => self.runs(*state, at),
+            Term::Write(_, value) => {
+                self.walk(cx, value, scale, state)?;
+                self.runs(*state, at)
+            }
+            Term::List(_, items) => {
+                for &item in store.terms(items) {
+                    self.walk(cx, item, scale, state)?;
+                }
+                Ok(())
+            }
+            Term::Repeat(_, item, _) => self.walk(cx, item, scale, state),
+            // The term of a `const` never runs; its value form does
+            // (`lang.md` 2.15).
+            Term::Const(_, form) => self.walk(cx, form, scale, state),
+            Term::Proj(base, _, _) => self.walk(cx, base, scale, state),
+            Term::Meta(_) => Err(self.refuse(at, Why::Meta)),
+            // A name, a literal, a type, a place and a proof run nothing.
+            Term::Var(_)
+            | Term::Global(_)
+            | Term::TypeCon(_)
+            | Term::Ctor(_)
+            | Term::Sort(..)
+            | Term::Pi(..)
+            | Term::TupleTy(..)
+            | Term::Nat(_)
+            | Term::U64(_)
+            | Term::Str(_)
+            | Term::Decided(_)
+            | Term::Place(_)
+            | Term::Array(..)
+            | Term::Ref(..)
+            | Term::Mut(..)
+            | Term::Lend(..)
+            | Term::Val(_) => Ok(()),
+            // A function written here runs where it is called. Its body is
+            // a function of its own.
+            Term::Lam(telescope, body) => self.function(cx, telescope, None, body, at),
+            Term::App(fun, args) => self.call(cx, fun, args, scale, state, at),
+            Term::Let(id) => {
+                let Some(data) = store.let_data(id) else {
+                    return Err(self.refuse(at, Why::Malformed));
+                };
+                let ty = eval(self.kernel, cx.env(), data.ty)?;
+                // A binding of an erased value does not run, unless its
+                // value is a call that stands in code whatever it gives
+                // (`lang.md` 2.7, rule 6 of 1.3).
+                let tracked = scale == Class::Tracked;
+                let in_code = self.kernel.code_bindings.contains(&id);
+                let runs = typing::binding_scale_in(
+                    self.kernel,
+                    cx,
+                    tracked,
+                    Some(in_code),
+                    data.written,
+                    &ty,
+                    data.value,
+                )?;
+                self.walk(cx, data.value, times(scale, runs), state)?;
+                let value = eval(self.kernel, cx.env(), data.value)?;
+                let inner = cx.push(Local {
+                    ty,
+                    definition: Some(value),
+                });
+                self.walk(&inner, data.body, scale, state)
+            }
+            Term::Tuple(ty, fields) => {
+                let tuple_ty = crate::eval::whnf_term(self.kernel, cx.env(), ty)?;
+                let ValueKind::TupleTy(telescope, _) = tuple_ty.kind() else {
+                    return Err(self.refuse(at, Why::Malformed));
+                };
+                let fields = store.terms(fields);
+                let list = binders(self.kernel, telescope, at)?;
+                if list.len() != fields.len() {
+                    return Err(self.refuse(at, Why::Arity));
+                }
+                let whole = built_at(scale);
+                let mut values = Vec::with_capacity(fields.len());
+                for (binder, &field) in list.iter().zip(fields) {
+                    let field_ty = binder_type(self.kernel, telescope, binder, &values)?;
+                    let class =
+                        class::field_held(self.kernel, cx, whole, binder.written, &field_ty)?;
+                    self.walk(cx, field, times(scale, class), state)?;
+                    values.push(eval(self.kernel, cx.env(), field)?);
+                }
+                Ok(())
+            }
+            Term::Match(id) => self.matched(cx, id, scale, state, at),
+            Term::Fix(id) => {
+                let Some(data) = store.fix_data(id) else {
+                    return Err(self.refuse(at, Why::Malformed));
+                };
+                match data.kind {
+                    FixKind::Function => self.function(cx, data.telescope, Some(id), data.body, at),
+                    // A loop with no state runs where it is written
+                    // (`lang.md` 2.14).
+                    FixKind::Loop if store.telescope_len(data.telescope) == 0 => {
+                        self.looped(cx, id, &[], scale, state, at)
+                    }
+                    FixKind::Loop => Err(self.refuse(at, Why::Malformed)),
+                }
+            }
+        }
+    }
+
+    // ---- functions ----------------------------------------------------------
+
+    /// The body of a function, or of a local function that may call itself:
+    /// a walk of its own, which starts holding each `Opened` among its
+    /// binders that is not held at `0`.
+    fn function(
+        &mut self,
+        cx: &Context,
+        telescope: TelescopeId,
+        fix: Option<FixId>,
+        body: TermId,
+        at: Origin,
+    ) -> Result<(), Refusal> {
+        let (mut inner, held) = self.open_state(cx, telescope, at)?;
+        if let Some(id) = fix {
+            let ty = self.fix_type(cx, id, at)?;
+            inner = inner.push(Local {
+                ty,
+                definition: None,
+            });
+        }
+        let mut state = State::holding(held);
+        self.walk(&inner, body, Class::One, &mut state)
+    }
+
+    /// Goes under the binders of a telescope written in `cx`, and counts
+    /// the `Opened`s that follow the rule among the ones not held at `0`.
+    fn open_state(
+        &mut self,
+        cx: &Context,
+        telescope: TelescopeId,
+        at: Origin,
+    ) -> Result<(Context, u32), Refusal> {
+        let Some(list) = self.kernel.store.telescope(telescope) else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        let mut inner = cx.clone();
+        let mut held: u32 = 0;
+        for binder in list {
+            let ty = eval(self.kernel, inner.env(), binder.ty)?;
+            let class = class::counting(self.kernel, &inner, binder.written, &ty)?;
+            if class != Class::Zero && self.follows(&ty)? {
+                held = held.saturating_add(1);
+            }
+            inner = inner.push(Local {
+                ty,
+                definition: None,
+            });
+        }
+        Ok((inner, held))
+    }
+
+    /// The type of the name a `Fix` calls itself by.
+    fn fix_type(&self, cx: &Context, id: FixId, at: Origin) -> Result<Value, Refusal> {
+        let Some(data) = self.kernel.store.fix_data(id) else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        let env = cx.env().clone();
+        Ok(Value::new(ValueKind::Pi(
+            Telescope::of_term(env.clone(), data.telescope),
+            Closure::Term {
+                env,
+                term: data.result,
+            },
+            PiClass::Computed,
+        )))
+    }
+
+    /// A loop, run where it is written (`lang.md` 2.14). Its first values
+    /// run before it, and it is refused while an invariant is open, one its
+    /// first values open or its result leaves open included. Its body is
+    /// walked as a function is.
+    fn looped(
+        &mut self,
+        cx: &Context,
+        id: FixId,
+        firsts: &[TermId],
+        scale: Class,
+        state: &mut State,
+        at: Origin,
+    ) -> Result<(), Refusal> {
+        let Some(data) = self.kernel.store.fix_data(id) else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        let telescope = Telescope::of_term(cx.env().clone(), data.telescope);
+        let list = binders(self.kernel, &telescope, at)?;
+        if list.len() != firsts.len() {
+            return Err(self.refuse(at, Why::Arity));
+        }
+        let mut values = Vec::with_capacity(firsts.len());
+        for (binder, &first) in list.iter().zip(firsts) {
+            let ty = binder_type(self.kernel, &telescope, binder, &values)?;
+            let class = class::counting(self.kernel, cx, binder.written, &ty)?;
+            self.walk(cx, first, times(scale, class), state)?;
+            values.push(eval(self.kernel, cx.env(), first)?);
+        }
+        self.runs(*state, at)?;
+        let result = eval(self.kernel, &cx.env().extend(&values), data.result)?;
+        let given = self.gives(cx, &result, at)?;
+        state.held = state.held.saturating_add(given);
+        self.runs(*state, at)?;
+        let (mut inner, held) = self.open_state(cx, data.telescope, at)?;
+        let ty = self.fix_type(cx, id, at)?;
+        inner = inner.push(Local {
+            ty,
+            definition: None,
+        });
+        let mut body = State::holding(held);
+        self.walk(&inner, data.body, Class::One, &mut body)
+    }
+
+    // ---- calls --------------------------------------------------------------
+
+    /// A call: the head, then each argument in order, then the call itself.
+    /// It takes the `Opened`s it is given and gives the ones of its result.
+    /// A call of a tracked or an erased function, a constructor and a type
+    /// run nothing. A call that runs is an instruction, `resolve`, or
+    /// something else, which no open invariant admits.
+    fn call(
+        &mut self,
+        cx: &Context,
+        fun: TermId,
+        args: Range<TermId>,
+        scale: Class,
+        state: &mut State,
+        at: Origin,
+    ) -> Result<(), Refusal> {
+        let store = self.kernel.store;
+        let args = store.terms(args).to_vec();
+        match store.term(fun) {
+            Some(Term::Fix(id))
+                if store.fix_data(id).map(|data| data.kind) == Some(FixKind::Loop) =>
+            {
+                let fix_at = self.origin(fun);
+                return self.looped(cx, id, &args, scale, state, fix_at);
+            }
+            Some(Term::TypeCon(_) | Term::Decided(_)) => return Ok(()),
+            Some(Term::Ctor(_)) => return self.built(cx, fun, &args, scale, state, at),
+            Some(Term::Global(_)) => {}
+            _ => self.walk(cx, fun, scale, state)?,
+        }
+        let (telescope, closure, kind) = self.head(cx, fun, at)?;
+        let list = binders(self.kernel, &telescope, at)?;
+        if list.len() != args.len() {
+            return Err(self.refuse(at, Why::Arity));
+        }
+        let mut values = Vec::with_capacity(args.len());
+        let mut taken: u32 = 0;
+        for (binder, &arg) in list.iter().zip(&args) {
+            let ty = binder_type(self.kernel, &telescope, binder, &values)?;
+            let declared = class::counting(self.kernel, cx, binder.written, &ty)?;
+            // A function that runs holds each binder at the class it is
+            // declared of, a tracked one as the fields of a value held
+            // `tracked` are, and an erased one at `0` (`lang.md` 1.2).
+            let class = match kind {
+                Kind::Runs => declared,
+                Kind::Tracked => class::held(Class::Tracked, declared),
+                Kind::Erased => Class::Zero,
+            };
+            let class = times(scale, class);
+            self.walk(cx, arg, class, state)?;
+            if class != Class::Zero && self.follows(&ty)? {
+                taken = taken.saturating_add(1);
+            }
+            values.push(eval(self.kernel, cx.env(), arg)?);
+        }
+        let given = match kind {
+            Kind::Erased => 0,
+            Kind::Runs | Kind::Tracked => {
+                let result = open(self.kernel, &closure, &values, at)?;
+                self.gives(cx, &result, at)?
+            }
+        };
+        // The call stands under an invariant that is open before it, and
+        // under one it leaves open.
+        let before = *state;
+        state.held = state.held.saturating_sub(taken).saturating_add(given);
+        if kind == Kind::Runs && (before.open() || state.open()) {
+            let builtins = self.kernel.signature.builtins();
+            let callee = match store.term(fun) {
+                Some(Term::Global(id)) => Some(id),
+                _ => None,
+            };
+            let instruction = callee.is_some() && builtins.instructions.contains(&callee);
+            let resolve = callee.is_some() && builtins.resolve == callee;
+            if instruction {
+                state.ran = state.ran.saturating_add(1);
+                if state.ran > 1 {
+                    return Err(self.refuse(at, Why::Atomic));
+                }
+            } else if !resolve {
+                return Err(self.refuse(at, Why::Atomic));
+            }
+        }
+        if state.held == 0 {
+            state.ran = 0;
+        }
+        Ok(())
+    }
+
+    /// The binders a head takes its arguments with, its result under them,
+    /// and its kind (`lang.md` 1.2): of a definition as its type and the
+    /// tables say, of a function written where it is called as one that
+    /// runs, and of any other head as its function type says. A function
+    /// type that leaves its kind open is taken to run.
+    fn head(
+        &mut self,
+        cx: &Context,
+        fun: TermId,
+        at: Origin,
+    ) -> Result<(Telescope, Closure, Kind), Refusal> {
+        let store = self.kernel.store;
+        let ty = match store.term(fun) {
+            Some(Term::Var(ix)) => match cx.at_index(ix) {
+                Some(local) => local.ty.clone(),
+                None => return Err(self.refuse(at, Why::Malformed)),
+            },
+            Some(Term::Global(id)) => match self.kernel.signature.global(id) {
+                Some(decl) => eval(self.kernel, &Env::new(), decl.ty)?,
+                None => return Err(self.refuse(at, Why::Malformed)),
+            },
+            Some(Term::Fix(id)) => self.fix_type(cx, id, at)?,
+            _ => typing::type_of(self.kernel, cx, fun)?,
+        };
+        let kind = match store.term(fun) {
+            Some(Term::Global(id)) => action::kind_of(self.kernel, id, &ty)?,
+            Some(Term::Lam(..) | Term::Fix(_)) if self.tracked.contains(&fun) => Kind::Tracked,
+            Some(Term::Lam(..) | Term::Fix(_)) => Kind::Runs,
+            _ => class::kind_of_function(self.kernel, cx, &ty)?.unwrap_or(Kind::Runs),
+        };
+        let ty = whnf(self.kernel, &ty)?;
+        match ty.kind() {
+            ValueKind::Pi(telescope, closure, _) => Ok((telescope.clone(), closure.clone(), kind)),
+            _ => Err(self.refuse(at, Why::Malformed)),
+        }
+    }
+
+    /// A constructor applied to the parameters of its type, which are
+    /// erased, and then to its fields, each walked where the value is built
+    /// (`lang.md` 2.4). It runs nothing of its own.
+    fn built(
+        &mut self,
+        cx: &Context,
+        fun: TermId,
+        args: &[TermId],
+        scale: Class,
+        state: &mut State,
+        at: Origin,
+    ) -> Result<(), Refusal> {
+        let store = self.kernel.store;
+        let signature = self.kernel.signature;
+        let Some(Term::Ctor(ctor)) = store.term(fun) else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        let found = signature.ctor(ctor).and_then(|decl| {
+            let owner = signature.type_con(decl.type_con)?;
+            let params = store.telescope(owner.params)?.len();
+            let fields = store.telescope(decl.fields)?.to_vec();
+            Some((params, fields))
+        });
+        let Some((params, fields)) = found else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        if args.len() != params + fields.len() {
+            return Err(self.refuse(at, Why::Arity));
+        }
+        let mut values = Vec::with_capacity(args.len());
+        for &arg in args.iter().take(params) {
+            values.push(eval(self.kernel, cx.env(), arg)?);
+        }
+        let whole = built_at(scale);
+        for (binder, &arg) in fields.iter().zip(args.iter().skip(params)) {
+            let ty = eval(self.kernel, &Env::new().extend(&values), binder.ty)?;
+            let class = class::field_held(self.kernel, cx, whole, binder.written, &ty)?;
+            self.walk(cx, arg, times(scale, class), state)?;
+            values.push(eval(self.kernel, cx.env(), arg)?);
+        }
+        Ok(())
+    }
+
+    // ---- a match ------------------------------------------------------------
+
+    /// A `match`: the scrutinee, then each branch from the state after it,
+    /// and the join of the branches. One that more than one constructor
+    /// fits chooses a branch on a value in the program, which is a jump,
+    /// and no open invariant admits it; one that a single constructor fits
+    /// binds its fields and is no jump; one that none fits ends the path
+    /// (`lang.md` 2.6, rule 5 of 1.3).
+    fn matched(
+        &mut self,
+        cx: &Context,
+        id: MatchId,
+        scale: Class,
+        state: &mut State,
+        at: Origin,
+    ) -> Result<(), Refusal> {
+        let store = self.kernel.store;
+        let signature = self.kernel.signature;
+        let Some(data) = store.match_data(id) else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        self.walk(cx, data.scrutinee, scale, state)?;
+        let ty = self.type_of(cx, data.scrutinee)?;
+        let ty = whnf(self.kernel, &ty)?;
+        let branches = store.branches(data.branches).to_vec();
+
+        // The constructors that fit, and the fields of each one that has a
+        // branch of its own.
+        let mut fitting = 0usize;
+        let mut opened: Vec<Context> = Vec::with_capacity(branches.len());
+        match ty.kind() {
+            ValueKind::TypeCon(type_con, args) => {
+                let Some(decl) = signature.type_con(*type_con) else {
+                    return Err(self.refuse(at, Why::Malformed));
+                };
+                let count = store.telescope_len(decl.params) as usize;
+                let params: Vec<Value> = args.iter().take(count).cloned().collect();
+                for &ctor in &decl.ctors {
+                    let has_branch = branches.iter().any(|branch| branch.ctor == Some(ctor));
+                    let fits = has_branch
+                        || (data.default.is_some()
+                            && matches!(matching::fits(self.kernel, cx, &ty, ctor)?, Fit::Fits(_)));
+                    if fits {
+                        fitting += 1;
+                    }
+                }
+                for branch in &branches {
+                    let fields = branch
+                        .ctor
+                        .and_then(|ctor| signature.ctor(ctor))
+                        .map(|decl| decl.fields);
+                    let Some(fields) = fields else {
+                        return Err(self.refuse(at, Why::Malformed));
+                    };
+                    let telescope = Telescope::of_term(Env::new().extend(&params), fields);
+                    opened.push(open_binders(self.kernel, cx, &telescope)?.0);
+                }
+            }
+            ValueKind::TupleTy(telescope, _) => {
+                fitting = 1;
+                for _ in &branches {
+                    opened.push(open_binders(self.kernel, cx, telescope)?.0);
+                }
+            }
+            _ => return Err(self.refuse(at, Why::Malformed)),
+        }
+        if fitting > 1 {
+            self.runs(*state, at)?;
+        }
+
+        let mut paths = Vec::with_capacity(branches.len() + 1);
+        for (branch, fields) in branches.iter().zip(opened) {
+            let Some(hypotheses) = store.telescope(branch.hypotheses) else {
+                return Err(self.refuse(at, Why::Malformed));
+            };
+            let mut inner = fields;
+            for binder in hypotheses {
+                let ty = eval(self.kernel, inner.env(), binder.ty)?;
+                inner = inner.push(Local {
+                    ty,
+                    definition: None,
+                });
+            }
+            let mut path = *state;
+            self.walk(&inner, branch.body, scale, &mut path)?;
+            paths.push(path);
+        }
+        if let Some(default) = data.default {
+            let mut path = *state;
+            self.walk(cx, default, scale, &mut path)?;
+            paths.push(path);
+        }
+        *state = State::join(&paths);
+        Ok(())
+    }
+
+    // ---- types --------------------------------------------------------------
+
+    /// The type of a term that typing checked already. The common shapes
+    /// are read directly, so that nothing is checked twice; the rest asks
+    /// typing.
+    fn type_of(&mut self, cx: &Context, term: TermId) -> Result<Value, Refusal> {
+        let store = self.kernel.store;
+        let at = self.origin(term);
+        let Some(node) = store.term(term) else {
+            return Err(self.refuse(at, Why::Malformed));
+        };
+        match node {
+            Term::Var(ix) => match cx.at_index(ix) {
+                Some(local) => Ok(local.ty.clone()),
+                None => Err(self.refuse(at, Why::Malformed)),
+            },
+            Term::App(fun, args)
+                if !matches!(
+                    store.term(fun),
+                    Some(Term::Ctor(_) | Term::TypeCon(_) | Term::Decided(_))
+                ) =>
+            {
+                let (_, closure, _) = self.head(cx, fun, at)?;
+                let mut values = Vec::with_capacity(args.len() as usize);
+                for &arg in store.terms(args) {
+                    values.push(eval(self.kernel, cx.env(), arg)?);
+                }
+                open(self.kernel, &closure, &values, at)
+            }
+            Term::Let(id) => {
+                let Some(data) = store.let_data(id) else {
+                    return Err(self.refuse(at, Why::Malformed));
+                };
+                let ty = eval(self.kernel, cx.env(), data.ty)?;
+                let value = eval(self.kernel, cx.env(), data.value)?;
+                let inner = cx.push(Local {
+                    ty,
+                    definition: Some(value),
+                });
+                self.type_of(&inner, data.body)
+            }
+            Term::Match(id) => {
+                let Some(data) = store.match_data(id) else {
+                    return Err(self.refuse(at, Why::Malformed));
+                };
+                let scrutinee = eval(self.kernel, cx.env(), data.scrutinee)?;
+                eval(self.kernel, &cx.env().push(scrutinee), data.motive)
+            }
+            _ => typing::type_of(self.kernel, cx, term),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OPEN: State = State {
+        held: 1,
+        ran: 1,
+        dead: false,
+    };
+
+    #[test]
+    fn a_join_keeps_the_most_that_a_path_holds_and_ran() {
+        let closed = State::holding(0);
+        assert_eq!(State::join(&[closed, OPEN]), OPEN);
+        assert_eq!(State::join(&[OPEN, closed]), OPEN);
+    }
+
+    #[test]
+    fn a_path_that_never_gets_there_is_left_out_of_a_join() {
+        let dead = State { dead: true, ..OPEN };
+        let closed = State::holding(0);
+        assert_eq!(State::join(&[dead, closed]), closed);
+        // With no path that gets there, nothing after the join runs.
+        assert!(State::join(&[dead]).dead);
+        assert!(State::join(&[]).dead);
+        assert!(!State::join(&[dead]).open());
+    }
+}
