@@ -1530,6 +1530,130 @@ fn the_cut_and_the_mend_of_a_record_emit_no_instruction() {
     });
 }
 
+#[test]
+fn a_record_with_an_erased_field_before_its_last_keeps_its_own_fields_in_a_cell() {
+    with_big_stack(|| {
+        let mut w = World::new();
+        let (u64_ty, point, host_ty) = (w.c.u64_ty, w.ty(w.point), w.host_ty);
+        // Keyed = (k: 0 u64, v: Point): the marks of a value with parameters
+        // of its type left out, and a record all the same, since its last
+        // field is not named `self` (`lang.md` 2.3 and 2.10). `v` is its
+        // field 1, and the one field of its struct.
+        let keyed = {
+            let k = w.c.b.written(Written::Ghost, "k", u64_ty);
+            let v = w.c.b.written(Written::None, "v", point);
+            w.c.b.tuple_ty(&[k, v])
+        };
+        // moved = function (a: u64, b: u64, c: u64) -> Point: a local
+        // `(k = a, v = Point(a, b))` whose `v.y` is written with `c` through
+        // its address, and whose `v` is then read through its own.
+        let mut body = Body::default();
+        for name in ["a", "b", "c"] {
+            w.param(&mut body, Written::None, name, u64_ty);
+        }
+        w.local(&mut body, "cell", keyed);
+        let (at, access, a, b) = (
+            w.field(&body, "cell", CELL_AT),
+            w.field(&body, "cell", CELL_ACCESS),
+            w.v(&body, "a"),
+            w.v(&body, "b"),
+        );
+        let first = w.point_at(a, b);
+        let first = w.c.b.tuple(keyed, &[a, first]);
+        w.write(&mut body, "wrote", keyed, (at, access), first);
+        let access = w.field(&body, "wrote", 0);
+        let cut = w.c.b.cut(access);
+        w.bind(&mut body, "pieces", cut);
+        // The erased `k` is kept by the shell: the one piece is `v`.
+        let access = w.field(&body, "pieces", 1);
+        let cut = w.c.b.cut(access);
+        w.bind(&mut body, "inner", cut);
+        // mut cell.v.y = c;
+        let (at, b, access, c) = (
+            w.field(&body, "cell", CELL_AT),
+            w.v(&body, "b"),
+            w.field(&body, "inner", 2),
+            w.v(&body, "c"),
+        );
+        let v = w.c.b.field_ref(at, 1, "v");
+        let (y, content) = (w.c.b.field_ref(v, 1, "y"), w.c.init_of(u64_ty, b));
+        let set = w.c.call(w.c.set, &[u64_ty, y, content, access, c]);
+        w.bind(&mut body, "set_y", set);
+        let (a, c) = (w.v(&body, "a"), w.v(&body, "c"));
+        let second = w.point_at(a, c);
+        let (content, shell, x, y) = (
+            w.c.init_of(point, second),
+            w.field(&body, "inner", 0),
+            w.field(&body, "inner", 1),
+            w.field(&body, "set_y", 0),
+        );
+        let mend = w.c.b.mend(content, shell, &[x, y]);
+        w.bind(&mut body, "mended", mend);
+        // got = cell.v;
+        let (at, access, a, c) = (
+            w.field(&body, "cell", CELL_AT),
+            w.v(&body, "mended"),
+            w.v(&body, "a"),
+            w.v(&body, "c"),
+        );
+        let (v, second) = (w.c.b.field_ref(at, 1, "v"), w.point_at(a, c));
+        w.read(&mut body, "got", point, (v, access), second);
+        let (a, c) = (w.v(&body, "a"), w.v(&body, "c"));
+        let second = w.point_at(a, c);
+        let second = w.c.b.tuple(keyed, &[a, second]);
+        let (content, shell, v) = (
+            w.c.init_of(keyed, second),
+            w.field(&body, "pieces", 0),
+            w.field(&body, "got", 2),
+        );
+        let mend = w.c.b.mend(content, shell, &[v]);
+        w.bind(&mut body, "whole", mend);
+        let access = w.v(&body, "whole");
+        w.end(&mut body, "done", "cell", access);
+        let value = w.field(&body, "got", 0);
+        let moved = w.define("moved", body, point, value);
+
+        // main = function (host: Host) -> (host) { exit(status = moved(1, 2, 9).y) }
+        let mut body = Body::default();
+        w.param(&mut body, Written::None, "host", host_ty);
+        let (head, one, two, nine) = (
+            w.c.b.global(moved),
+            w.c.b.u64_lit(1),
+            w.c.b.u64_lit(2),
+            w.c.b.u64_lit(9),
+        );
+        let call = w.c.b.app(head, &[one, two, nine]);
+        w.bind(&mut body, "p", call);
+        let (host, status) = (w.v(&body, "host"), w.field(&body, "p", 1));
+        let value = w.c.call(w.exit, &[host, status]);
+        let (result, _) = w.host_back(host);
+        let main = w.define("main", body, result, value);
+
+        let program = w.lower_main(main);
+        let found = function(&program, "moved");
+        let ops = ops_of(found);
+        // The slot holds the struct of the record, whose one field is the
+        // struct of the `Point`.
+        let Some(Op::Slot(Lay::Struct(of))) = ops.iter().find(|op| is_slot(op)) else {
+            panic!("no slot of a struct in {ops:?}");
+        };
+        let fields = &program.layout(*of).expect("a struct").fields;
+        let [Lay::Struct(inside)] = fields.as_slice() else {
+            panic!("the record holds {fields:?}");
+        };
+        // The address of `v` is field 0 of the record, and the address of
+        // `v.y` field 1 of the `Point` there: once for the write and once
+        // for the read of `v` whole, which loads its two leaves.
+        let to_v = |op: &Op| matches!(op, Op::FieldAddr { of: at, field: 0, .. } if at == of);
+        let to_y = |op: &Op| matches!(op, Op::FieldAddr { of: at, field: 1, .. } if at == inside);
+        assert!(count(found, to_v) >= 2, "{ops:?}");
+        assert!(count(found, to_y) >= 2, "{ops:?}");
+        assert_eq!(count(found, is_load), 2, "{ops:?}");
+        assert_eq!(ran(&program, "moved", &[1, 2, 9]).0, words(&[1, 9]));
+        assert_eq!(ran_whole(&program, "keyed_record"), "exit 9\n");
+    });
+}
+
 // ---- an array in a cell -------------------------------------------------------------
 
 #[test]

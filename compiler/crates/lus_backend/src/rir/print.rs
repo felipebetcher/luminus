@@ -4,10 +4,18 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use super::parse::LINE_LIMIT;
 use super::{
     Block, CArg, CType, Datum, End, Function, Inst, Lay, LayoutId, Op, Program, Ty, ValueId,
     VariantId,
 };
+
+/// How wide a row of a constant written over lines is, the comma at its end
+/// counted.
+const ROW_WIDTH: usize = 100;
+
+/// What stands before a row of a constant written over lines.
+const ROW_INDENT: &str = "    ";
 
 /// The program in the text form. The same program always gives the same text.
 /// An id with no definition prints as `?` and its number, which no program the
@@ -69,12 +77,19 @@ pub fn print_program(program: &Program) -> String {
             .iter()
             .map(|datum| datum_text(program, datum))
             .collect();
-        let _ = writeln!(
-            out,
-            "data d{index}: {} = {}",
-            lay_text(program, &def.lay),
-            braces(&leaves)
-        );
+        let head = format!("data d{index}: {} = ", lay_text(program, &def.lay));
+        // On one line the leaves stand between `{ ` and ` }`, two bytes
+        // between each two of them.
+        let length = leaves.iter().fold(head.len() + 2, |length, leaf| {
+            length.saturating_add(leaf.len()).saturating_add(2)
+        });
+        out.push_str(&head);
+        if length <= LINE_LIMIT {
+            out.push_str(&braces(&leaves));
+            out.push('\n');
+        } else {
+            print_rows(&leaves, &mut out);
+        }
     }
     for function in &program.functions {
         if !out.is_empty() {
@@ -93,6 +108,31 @@ pub fn print_program(program: &Program) -> String {
         let _ = writeln!(out, "main = {name}");
     }
     out
+}
+
+/// The leaves of a constant too long for one line, from the `{` that ends
+/// its first line to the `}` that is its last: rows of at most [`ROW_WIDTH`]
+/// bytes, each with a comma at its end but the last. A leaf wider than a row
+/// is a row of its own.
+fn print_rows(leaves: &[String], out: &mut String) {
+    out.push_str("{\n");
+    let mut width = 0usize;
+    for (number, leaf) in leaves.iter().enumerate() {
+        if number == 0 {
+            out.push_str(ROW_INDENT);
+            width = ROW_INDENT.len();
+        } else if width + 2 + leaf.len() + 1 > ROW_WIDTH {
+            out.push_str(",\n");
+            out.push_str(ROW_INDENT);
+            width = ROW_INDENT.len();
+        } else {
+            out.push_str(", ");
+            width += 2;
+        }
+        out.push_str(leaf);
+        width = width.saturating_add(leaf.len());
+    }
+    out.push_str("\n}\n");
 }
 
 /// The value of one leaf of a constant. The walk keeps its own stack: a

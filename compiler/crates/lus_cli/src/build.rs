@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use lus_backend::driver::{self, BuildJob, Clang, OptLevel};
 use lus_backend::layout::Target;
-use lus_backend::llvm::{EmitOptions, emit};
+use lus_backend::llvm::{EmitOptions, emit_for};
 use lus_backend::lower::lower;
 use lus_backend::rir::Program;
 use lus_backend::rir::print::print_program;
@@ -58,14 +58,15 @@ fn build_with(build: &Build, settings: &Settings, clock: &mut Clock, err: &mut d
         Ok(program) => program,
         Err(status) => return status,
     };
-    let ir = match emitted(&program, target, build.attributes, err) {
+    // The C compiler is found first: the IR is written for the LLVM it has.
+    let Some(clang) = found_clang(settings, err) else {
+        return 2;
+    };
+    let ir = match emitted(&program, target, build.attributes, &clang, err) {
         Ok(ir) => ir,
         Err(status) => return status,
     };
     clock.lap("emit");
-    let Some(clang) = found_clang(settings, err) else {
-        return 2;
-    };
     let object_only = Target::host() != Some(target);
     if object_only {
         output::io_error(
@@ -114,12 +115,12 @@ pub(crate) fn run(
         Ok(program) => program,
         Err(status) => return status,
     };
-    let ir = match emitted(&program, target, true, err) {
-        Ok(ir) => ir,
-        Err(status) => return status,
-    };
     let Some(clang) = found_clang(settings, err) else {
         return 2;
+    };
+    let ir = match emitted(&program, target, true, &clang, err) {
+        Ok(ir) => ir,
+        Err(status) => return status,
     };
     let dir = match Scratch::new() {
         Ok(dir) => dir,
@@ -299,15 +300,19 @@ pub(crate) fn qualified_names(
     }
 }
 
-/// The LLVM IR of a lowered program. The lowering gives only programs that
-/// verify and have a layout, so a refusal here is a defect of the compiler.
+/// The LLVM IR of a lowered program, as the LLVM of `clang` reads it: an
+/// instruction or a type only a newer LLVM has is written where `clang` has
+/// it. The lowering gives only programs that verify and have a layout, so a
+/// refusal here is a defect of the compiler.
 fn emitted(
     program: &Program,
     target: Target,
     attributes: bool,
+    clang: &Clang,
     err: &mut dyn Write,
 ) -> Result<String, u8> {
-    emit(program, target, EmitOptions { facts: attributes }).map_err(|error| {
+    let options = EmitOptions { facts: attributes };
+    emit_for(program, target, options, clang.dialect()).map_err(|error| {
         let _ = writeln!(
             err,
             "lus: internal error: no LLVM IR for the program: {error}"
