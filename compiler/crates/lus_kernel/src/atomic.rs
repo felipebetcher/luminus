@@ -33,8 +33,8 @@
 //! value that is erased or held `tracked` at most one.
 
 use lus_core::check::Kind;
-use lus_core::ids::{Class, FixId, GlobalId, MatchId, Origin, TelescopeId, TermId};
-use lus_core::term::{FixKind, Form, PiClass, Range, Term};
+use lus_core::ids::{Class, CtorId, FixId, GlobalId, MatchId, Origin, TelescopeId, TermId};
+use lus_core::term::{FixKind, Form, MatchData, PiClass, Range, Term};
 
 use crate::class::{self, open_binders};
 use crate::eval::{binder_type, binders, enter, eval, leave, open, whnf};
@@ -704,21 +704,17 @@ impl<'k, 'a> Walk<'k, 'a> {
                     }
                 }
                 for branch in &branches {
-                    let fields = branch
-                        .ctor
-                        .and_then(|ctor| signature.ctor(ctor))
-                        .map(|decl| decl.fields);
-                    let Some(fields) = fields else {
+                    let Some(ctor) = branch.ctor else {
                         return Err(self.refuse(at, Why::Malformed));
                     };
-                    let telescope = Telescope::of_term(Env::new().extend(&params), fields);
-                    opened.push(open_binders(self.kernel, cx, &telescope)?.0);
+                    let taking = Some((ctor, params.as_slice()));
+                    opened.push(self.branch(cx, &data, &ty, taking, at)?);
                 }
             }
-            ValueKind::TupleTy(telescope, _) => {
+            ValueKind::TupleTy(..) => {
                 fitting = 1;
                 for _ in &branches {
-                    opened.push(open_binders(self.kernel, cx, telescope)?.0);
+                    opened.push(self.branch(cx, &data, &ty, None, at)?);
                 }
             }
             _ => return Err(self.refuse(at, Why::Malformed)),
@@ -751,6 +747,34 @@ impl<'k, 'a> Walk<'k, 'a> {
         }
         *state = State::join(&paths);
         Ok(())
+    }
+
+    /// The context of a branch that takes the scrutinee apart: the one
+    /// around the `match` as the branch reads it, then its fields
+    /// (`lang.md` 2.6). A type that is a `match` on the scrutinee computes
+    /// there.
+    fn branch(
+        &mut self,
+        cx: &Context,
+        data: &MatchData,
+        ty: &Value,
+        taking: Option<(CtorId, &[Value])>,
+        at: Origin,
+    ) -> Result<Context, Refusal> {
+        let branch = matching::branch_scope(self.kernel, cx, data, ty, taking, at)?;
+        let mut inner = branch.outer;
+        for field in branch.fields {
+            let lvl = inner.depth();
+            let defined = field.definition.is_some();
+            inner = inner.push(Local {
+                ty: field.ty,
+                definition: field.definition,
+            });
+            if defined {
+                inner = inner.with_refined([lvl]);
+            }
+        }
+        Ok(inner)
     }
 
     // ---- types --------------------------------------------------------------
