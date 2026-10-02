@@ -30,7 +30,6 @@ use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_core::arith::linear::Unknown;
 use lus_core::ids::{Class, CtorId, GlobalId, Mark, Origin, TermId};
 use lus_core::signature::GlobalKind;
-use lus_core::store::Evidence;
 use lus_core::term::SortClass;
 use lus_kernel::typing::check_global;
 use lus_kernel::{Kernel, Why};
@@ -354,7 +353,7 @@ type Open = dyn Fn(&mut Ints, TermId) -> (Vec<TermId>, TermId);
 fn verdict(build: &dyn Fn(&mut Ints) -> Stated, certificate: Certificate) -> Result<(), Why> {
     let mut ints = ints();
     let (goal, hypotheses) = build(&mut ints);
-    let evidence = Some(Evidence::Arithmetic(certificate));
+    let evidence = Some(ints.fx.refuted(goal, &hypotheses, certificate));
     let hole = ints.fx.decided(goal, &hypotheses, evidence);
     let hole = ints.fx.here(hole);
     let lemma = ints.fx.define("lemma", goal, hole, true);

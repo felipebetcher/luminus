@@ -11,12 +11,13 @@
 //! the one term that breaks a rule at `HERE`, so that a refusal can be read as
 //! the line it stands on.
 
+use lus_core::arith::certificate::Certificate;
 use lus_core::check::CheckInfo;
 use lus_core::ids::{
     Class, CtorId, GlobalId, Ix, LevelId, Mark, Origin, TelescopeId, TermId, TypeConId,
 };
 use lus_core::signature::GlobalKind;
-use lus_core::store::Evidence;
+use lus_core::store::{Evidence, Refutation};
 use lus_core::term::{
     Binder, DecidedData, FixKind, Form, LetData, MatchData, Range, SortClass, Term, Unfold,
 };
@@ -26,6 +27,15 @@ use lus_kernel::class::erased_by_type;
 use lus_kernel::eval::eval;
 use lus_kernel::value::Env;
 use lus_kernel::{Kernel, Refusal, Why, check_named};
+
+/// A certificate with no problem beside it yet: [`Fx::read`] writes the
+/// one the kernel reads.
+pub fn unread(certificate: Certificate) -> Evidence {
+    Evidence::Refuted(Box::new(Refutation {
+        problem: Default::default(),
+        certificate,
+    }))
+}
 
 /// The place of the one term a test breaks a rule with.
 pub const HERE: u32 = 1;
@@ -551,6 +561,39 @@ impl Fx {
             certificate,
         });
         self.b.add(Term::Decided(id))
+    }
+
+    /// `evidence` for a hole of the closed `goal` that read `hypotheses`,
+    /// each certificate in it with the problem the kernel reads where it is
+    /// checked beside it, as the checker writes its own reading (`lang.md`
+    /// 3.1). Write each certificate with [`unread`].
+    pub fn read(&self, goal: TermId, hypotheses: &[TermId], evidence: Evidence) -> Evidence {
+        let info = self.info();
+        let mut kernel = Kernel::new(&self.b.store, &self.b.signature, &info);
+        lus_kernel::arith::read(&mut kernel, goal, hypotheses, evidence)
+    }
+
+    /// The evidence of a hole of the closed `goal` that read `hypotheses`,
+    /// refuted with `certificate`, with the problem the kernel reads.
+    pub fn refuted(
+        &self,
+        goal: TermId,
+        hypotheses: &[TermId],
+        certificate: Certificate,
+    ) -> Evidence {
+        self.read(goal, hypotheses, unread(certificate))
+    }
+
+    /// A decided hole of `goal` refuted with `certificate`, with the problem
+    /// the kernel reads (`Fx::refuted`).
+    pub fn decided_refuted(
+        &mut self,
+        goal: TermId,
+        hypotheses: &[TermId],
+        certificate: Certificate,
+    ) -> TermId {
+        let evidence = self.refuted(goal, hypotheses, certificate);
+        self.decided(goal, hypotheses, Some(evidence))
     }
 
     // ---- the answers of the checker ----------------------------------------

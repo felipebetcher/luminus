@@ -42,7 +42,6 @@ use lus_core::eval::{Cx, eval};
 use lus_core::ids::{GlobalId, Lvl, Origin, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::store::Evidence;
 use lus_core::term::{Binder, PiClass, SortClass, Term, Written};
 use lus_core::testing::Scope;
 use lus_core::value::{Env, Value};
@@ -460,7 +459,7 @@ fn within(
         &locals,
         &[v("small")],
         goal.clone(),
-        Evidence::Arithmetic(certificate.clone()),
+        forms::unread(certificate.clone()),
         Some(HERE),
     );
     let id = fm.lemma("within", &locals, goal, call(hole, &[v("p"), v("small")]));

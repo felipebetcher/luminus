@@ -11,7 +11,7 @@
 #[path = "refuse/fixture.rs"]
 mod fixture;
 
-use fixture::Fx;
+use fixture::{Fx, unread};
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_core::ids::{GlobalId, Lvl, TermId};
 use lus_core::store::Evidence;
@@ -52,6 +52,7 @@ impl Holes {
         let sum = self.fx.call(self.add, &[again, more]);
         let conclusion = self.fx.le_of(a, sum);
         let goal = self.fx.b.pi(&binders, conclusion);
+        let evidence = evidence.map(|evidence| self.fx.read(goal, &[], evidence));
         self.fx.decided(goal, &[], evidence)
     }
 
@@ -75,7 +76,7 @@ impl Holes {
 /// Evidence of some kind: the certificate that ends at the first fact.
 fn some_evidence() -> Option<Evidence> {
     let certificate = Certificate::End(EndAt::Negative(FactRef::Problem(0)));
-    Some(Evidence::Arithmetic(certificate))
+    Some(unread(certificate))
 }
 
 #[test]

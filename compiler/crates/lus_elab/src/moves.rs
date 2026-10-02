@@ -36,6 +36,25 @@ use crate::tokens::Unused;
 /// error it would be with no move.
 const MAX_MOVES: u32 = 64;
 
+/// The error of a request that the moves of one statement did not answer
+/// before their limit, with a note that says the limit was met: the moves
+/// that would answer it may be past it (`lang.md` 4.6).
+fn at_the_most_moves(error: ElabError) -> ElabError {
+    match error {
+        ElabError::Plain(diagnostic) if diagnostic.code != codes::CONTENT_SPLIT_TOO_OFTEN => {
+            let loc = diagnostic.loc;
+            ElabError::Plain(Box::new(diagnostic.with_note(
+                loc,
+                format!(
+                    "the checker wrote {MAX_MOVES} moves in front of this statement, the most it \
+                     writes for one, and stopped: a limit of the compiler"
+                ),
+            )))
+        }
+        other => other,
+    }
+}
+
 /// What a message calls the cut of a record by field, where it says what
 /// took a token.
 pub const CUT: &str = "the cut by field";
@@ -294,12 +313,13 @@ fn retried_at(ctx: &mut Ctx, expected: &Value, body: Rest<'_>, moves: u32) -> El
         other => return other,
     };
     if moves >= MAX_MOVES {
-        return Err(match failed {
+        let error = match failed {
             ElabError::Open(opening) => ElabError::of(opening.otherwise),
             ElabError::Forget(forgetting) => ElabError::of(forgetting.otherwise),
             ElabError::Move(made) => made.error(),
             other => other,
-        });
+        };
+        return Err(at_the_most_moves(error));
     }
     // The request stands in what is undone, and its place with it: the
     // move is written at the same place of the source.
@@ -5000,5 +5020,45 @@ fn owed_valid(ctx: &mut Ctx, cell: &Value, content: &Value, origin: Origin) -> E
             let loc = ctx.loc(origin);
             Err(ElabError::of(crate::holes::diagnostic(loc, &error)))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lus_diag::span::{FileId, Loc, Span};
+
+    use super::*;
+
+    fn at() -> Loc {
+        Loc::new(FileId::new(0), Span::new(0, 1))
+    }
+
+    #[test]
+    fn a_request_left_at_the_limit_of_moves_says_so() {
+        let error = ElabError::of(Diagnostic::new(codes::NO_ACCESS_HERE, at(), "no access"));
+        let ElabError::Plain(made) = at_the_most_moves(error) else {
+            panic!("the error is no longer the one of the request");
+        };
+        assert_eq!(made.code, codes::NO_ACCESS_HERE);
+        assert!(
+            made.notes
+                .iter()
+                .any(|note| note.message.contains("64 moves in front of this statement")),
+            "{:?}",
+            made.notes
+        );
+    }
+
+    #[test]
+    fn a_fact_left_unstated_at_the_limit_is_its_own_limit() {
+        let error = ElabError::of(Diagnostic::new(
+            codes::CONTENT_SPLIT_TOO_OFTEN,
+            at(),
+            "the facts",
+        ));
+        let ElabError::Plain(made) = at_the_most_moves(error) else {
+            panic!("the error is no longer the one of the facts");
+        };
+        assert!(made.notes.is_empty(), "{:?}", made.notes);
     }
 }

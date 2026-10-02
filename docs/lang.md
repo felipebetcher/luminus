@@ -6216,6 +6216,11 @@ of each. A
 `Shell` is made and taken by the cut and the mend of a record, which are
 built in: no declaration gives one.
 
+The checker writes at most 64 moves in front of one statement. It is a
+limit of the compiler, not of the language. A request that is not answered
+when the limit is met is the error it would be with no move, with a note
+that says the limit was met: the moves that answer it may be past it.
+
 ### 4.7 Traits and instances
 
 A trait is a `type` with one constructor, over the type it constrains. Its
@@ -8331,7 +8336,10 @@ left it (with the operator), a loop owes the decrease of its measure, or the
 checker tried a cast of 3.4. Where a limit of the compiler kept it from
 reading a hypothesis (section 3.1), a note says which: "the hypotheses after
 the 128th were not read", "the fields of `v.a.b.c` were not read: a path is
-read 3 fields deep".
+read 3 fields deep". The error of a request that the moves of one statement
+left unanswered at their limit (section 4.6) has the note "the checker wrote
+64 moves in front of this statement, the most it writes for one, and
+stopped: a limit of the compiler".
 
 **What a run reports.** Every syntax error of every file. A file with a
 syntax error is not checked further, and neither is a module that reaches

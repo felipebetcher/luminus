@@ -193,6 +193,15 @@ pub fn ghost(name: &str, ty: E) -> Param<'_> {
     (name, Written::Ghost, ty)
 }
 
+/// A certificate with no problem beside it yet: [`Fm::decided_from`]
+/// writes the one the kernel reads.
+pub fn unread(certificate: lus_core::arith::certificate::Certificate) -> Evidence {
+    Evidence::Refuted(Box::new(lus_core::store::Refutation {
+        problem: Default::default(),
+        certificate,
+    }))
+}
+
 /// The fixture, and the answers of the checker a test gives with it.
 pub struct Fm {
     /// The declarations the forms are read against.
@@ -703,12 +712,18 @@ impl Fm {
             .iter()
             .map(|hypothesis| self.term(&mut scope, hypothesis))
             .collect();
-        let hypotheses = self.c.b.store.add_terms(&hypotheses);
         let goal = self.term(&mut scope, &goal);
         let goal = match binders.as_slice() {
             [] => goal,
             binders => self.c.b.pi(binders, goal),
         };
+        // Each certificate gets the problem the kernel reads beside it.
+        let evidence = {
+            let info = self.info();
+            let mut kernel = lus_kernel::Kernel::new(&self.c.b.store, &self.c.b.signature, &info);
+            lus_kernel::arith::read(&mut kernel, goal, &hypotheses, evidence)
+        };
+        let hypotheses = self.c.b.store.add_terms(&hypotheses);
         let certificate = Some(self.c.b.store.add_evidence(evidence));
         let id = self.c.b.store.add_decided(DecidedData {
             goal,
@@ -1592,13 +1607,7 @@ pub fn whole_by_proof(how: Proof) -> (Fm, GlobalId) {
         Proof::Right | Proof::Wrong => vec![v("most"), v("least")],
     };
     let goal = fm.eq(part.clone(), v("q"), whole());
-    let hole = fm.decided_from(
-        &locals,
-        &hypotheses,
-        goal,
-        Evidence::Arithmetic(certificate),
-        Some(HERE),
-    );
+    let hole = fm.decided_from(&locals, &hypotheses, goal, unread(certificate), Some(HERE));
     let proof = call(hole, &[v("q"), v("most"), v("least")]);
     let family = E::Lam(
         vec![("x".to_string(), Written::None, part.clone())],

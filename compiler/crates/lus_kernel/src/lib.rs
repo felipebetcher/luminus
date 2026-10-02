@@ -333,6 +333,10 @@ pub struct Kernel<'a> {
     /// that is asked again inside its own layout holds itself, and has no
     /// layout (`lang.md` section 5).
     pub sizing: Vec<TypeConId>,
+    /// When set, the problem read for each certificate, in the order the
+    /// evidence is walked, and no certificate is run: what [`arith::read`]
+    /// fills a hand-built evidence with.
+    pub readings: Option<Vec<Option<lus_core::arith::problem::Problem>>>,
 }
 
 /// The answer of a kernel that was told no name: no field is the value of a
@@ -368,6 +372,7 @@ impl<'a> Kernel<'a> {
             some_value: &no_name,
             mains: None,
             sizing: Vec::new(),
+            readings: None,
         }
     }
 
