@@ -49,16 +49,20 @@ trade = std.trade;
 // ---- The type --------------------------------------------------------------
 // The type is exported, the constructor is not: outside this file a Vec is only
 // made by `new` and ended by `free`. `id` is found from the type of `A`.
+//
+// The two facts stand before `buf_access`: its content is given for an array
+// of nat(cap) cells, so it owes that length, and the two facts are what decide
+// it (lang.md 2.10).
 
 pub Vec = type (T: 1 Type, items: List(T), id: Region, A: Allocator(id) = memory.malloc) {
     Vec(
         len: u64,
         cap: u64,
         buf: Ref(Array(T, nat(cap))),
-        buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
-        alloc: Alloc(buf, id),
         len_ok: Eq(nat(len), length(items)),
         cap_ok: Le(nat(len), nat(cap)),
+        buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
+        alloc: Alloc(buf, id),
     ),
 };
 

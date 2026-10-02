@@ -38,7 +38,7 @@ atomic = std.atomic;
 // of `unlock`: a compare and exchange that leaves 1 gives the Turn to its
 // thread.
 pub rule = function (value: u64) -> Phase {
-    match eq_u64(a = value, b = 0) {
+    match eq(a = value, b = 0) {
         .Yes { .Open }
         .No { .Held }
     }
