@@ -787,3 +787,23 @@ fn the_kernel_checks_a_sum_with_a_difference() {
          };\n",
     );
 }
+
+/// The parameters of a goal of function type are read off the goal, after
+/// the hypotheses the decided hole holds (`lang.md` 3.1): a division owes
+/// `NotZero`, and its parameter comes after the scope and after what the
+/// checker makes of the scope.
+#[test]
+fn the_kernel_reads_the_parameters_of_a_goal_after_the_hypotheses() {
+    accepted_over_the_library(
+        "parameters_of_a_goal",
+        "pub third = function (x: u16, small: Lt(nat(x), 100)) -> u16 { x / 3 };\n\
+         pub padded = function (x: u16, small: Lt(nat(x), 100), pad: u16) -> u16 { x / 3 };\n\
+         pub differ = function (\n\
+         \x20   x: u16, y: u16, d: u16, other: Not(Eq(x, y)), nz: Not(Eq(nat(d), 0)),\n\
+         ) -> u16 { x / d };\n\
+         pub equal = function (x: u16, y: u16, same: Eq(x, y), above: Lt(0, nat(y))) -> u16 {\n\
+         \x20   7 / x\n\
+         };\n\
+         kept: function (n: Nat, p: Lt(n, 3)) -> Lt(n, 5) = _;\n",
+    );
+}

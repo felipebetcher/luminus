@@ -561,8 +561,13 @@ struct Scope {
     written: Value,
     /// How many binders that type stands under.
     arity: Lvl,
-    /// Every fact in scope.
+    /// Every fact in scope: those of the scope of the hole, then the
+    /// parameters of a goal that is a function type.
     facts: Vec<Fact>,
+    /// How many of `facts` are of the scope of the hole. A decided hole of
+    /// `lang.md` 3.1 holds those and no parameter: who checks it reads the
+    /// parameters off the goal, after the hypotheses it holds.
+    held: usize,
     /// The hypotheses that are no fact yet: the proof of each mentions an
     /// unknown.
     set_aside: Vec<SetAside>,
@@ -725,6 +730,7 @@ impl Decide<'_> {
             written,
             arity,
             facts: Vec::new(),
+            held: 0,
             set_aside: Vec::new(),
             // What the scope of the `_` could not be read whole is a limit of
             // this hole like any other.
@@ -800,9 +806,10 @@ impl Decide<'_> {
                 }
             }
         }
+        scope.held = scope.facts.len();
         // A `_` of a function type to a proposition is decided under its own
-        // parameters, and they are hypotheses like the rest of the scope
-        // (`lang.md` section 3).
+        // parameters, and they are hypotheses too, read after the others
+        // (`lang.md` 3.1, "Numbering").
         self.under_the_parameters(cx, &mut scope)?;
         Ok(scope)
     }
@@ -1477,8 +1484,10 @@ impl Decide<'_> {
         if let Some(facts) = fixed {
             return self.refute_under(cx, levels, scope, goal, facts);
         }
+        // The hypotheses the decided hole holds: those of the scope, then the
+        // ones made of them (`lang.md` 3.1).
         let mut facts: Facts = Vec::new();
-        for fact in &scope.facts {
+        for fact in scope.facts.iter().take(scope.held) {
             facts.push((fact.term, fact.ty.clone()));
         }
         let differ = scope.differ.borrow().clone();
@@ -1491,7 +1500,7 @@ impl Decide<'_> {
             }
         };
         facts.extend(differ);
-        let first = match translate_goal(cx, levels, scope.depth, goal, &facts)? {
+        let first = match translate_goal(cx, levels, scope.depth, goal, &read_of(scope, &facts))? {
             Ok(found) => found,
             Err(NotInFragment::Goal(reason)) => {
                 return Ok(Refuted::Failed(
@@ -1508,7 +1517,7 @@ impl Decide<'_> {
             true => first,
             false => {
                 facts.extend(added);
-                match translate_goal(cx, levels, scope.depth, goal, &facts)? {
+                match translate_goal(cx, levels, scope.depth, goal, &read_of(scope, &facts))? {
                     Ok(found) => found,
                     // The second reading gave nothing, so the certificate is
                     // about the first problem and only the facts that problem
@@ -1534,7 +1543,7 @@ impl Decide<'_> {
         goal: &Value,
         facts: Facts,
     ) -> Result<Refuted, CoreError> {
-        match translate_goal(cx, levels, scope.depth, goal, &facts)? {
+        match translate_goal(cx, levels, scope.depth, goal, &read_of(scope, &facts))? {
             Ok(translated) => self.settle(cx, scope, goal, &translated, facts),
             Err(NotInFragment::Goal(reason)) => Ok(Refuted::Failed(
                 self.not_arithmetic(cx, scope, goal, reason)?,
@@ -1563,7 +1572,8 @@ impl Decide<'_> {
     }
 
     /// Decides a translated problem, and gives its certificate with the facts
-    /// it was built from, or the counterexample.
+    /// the hole holds, or the counterexample. The problem was read from those
+    /// facts and then from the parameters of the goal.
     fn settle(
         &self,
         cx: &mut Cx,
@@ -1591,9 +1601,13 @@ impl Decide<'_> {
                 }
                 Ok(Refuted::Proved(certificate, facts))
             }
-            Decision::Counterexample(values) => Ok(Refuted::Failed(
-                self.counterexample(cx, scope, goal, translated, &values)?,
-            )),
+            Decision::Counterexample(values) => Ok(Refuted::Failed(self.counterexample(
+                cx,
+                scope,
+                goal,
+                (translated, facts.len()),
+                &values,
+            )?)),
             Decision::Fault(what) => Ok(Refuted::Failed(Box::new(self.fault(what)))),
         }
     }
@@ -1623,13 +1637,16 @@ impl Decide<'_> {
         ) else {
             return Ok(Vec::new());
         };
-        let depth = scope.depth;
+        // Each fact is made of a hypothesis of the scope and is held by the
+        // decided hole, so its term stands under the names in scope at the
+        // hole and under no parameter of the goal (`lang.md` 3.1).
+        let depth = scope.arity;
         // The body of the proof stands under one more binder, the
         // refutation's own parameter, so the two sides are written again
         // there. The type of that parameter stands outside it, at `depth`.
         let under = Lvl(depth.0.saturating_add(1));
         let mut found = Vec::new();
-        for at in 0..scope.facts.len() {
+        for at in 0..scope.held {
             let Some(fact) = scope.facts.get(at) else {
                 continue;
             };
@@ -1746,6 +1763,20 @@ impl Decide<'_> {
         }
         let mut nodes = Vec::with_capacity(atoms.len());
         for (atom, _) in atoms {
+            // The equality of two atoms is a hypothesis the hole holds, a
+            // term under the names in scope at the hole (`lang.md` 3.1). An
+            // atom that names a parameter of the goal cannot be written
+            // there, so it is compared with none.
+            if scope.depth != scope.arity {
+                match quote(cx, scope.arity, atom, QuoteMode::Folded) {
+                    Ok(_) => {}
+                    Err(CoreError::BadId) => {
+                        nodes.push(None);
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
             let node = self.curried(cx, levels, scope, &mut run, atom)?;
             nodes.push(node);
         }
@@ -1774,7 +1805,7 @@ impl Decide<'_> {
                     &run.reasons,
                     one,
                     two,
-                    scope.depth,
+                    run.depth,
                 )?;
                 let (Some(term), Some((a, a_int)), Some((b, b_int))) =
                     (made, atoms.get(left), atoms.get(right))
@@ -1812,7 +1843,7 @@ impl Decide<'_> {
         run: &mut Run,
         value: &Value,
     ) -> Result<Option<Node>, CoreError> {
-        let node = run.add(cx, levels, scope.depth, value)?;
+        let node = run.add(cx, levels, run.depth, value)?;
         if node.is_none() {
             let shown = self.show(cx, scope, value)?;
             scope.note(format!(
@@ -1825,6 +1856,12 @@ impl Decide<'_> {
 
     /// The closure over every equality in scope, with the proof term of each
     /// one (`lang.md` 3.2), read into the table it is given.
+    ///
+    /// For a goal of 3.2, `at_nat`, it is read under every binder of the
+    /// goal, with the parameters of a function type among the equalities.
+    /// For the atoms of a goal of 3.1 it is read under the names in scope at
+    /// the hole, from the equalities of that scope alone: what it proves is
+    /// a hypothesis the decided hole holds.
     fn closure_of(
         &self,
         cx: &mut Cx,
@@ -1834,14 +1871,19 @@ impl Decide<'_> {
         terms: Terms,
     ) -> Result<Run, CoreError> {
         let builtins = *cx.signature().builtins();
+        let (depth, read) = match at_nat {
+            true => (scope.depth, scope.facts.len()),
+            false => (scope.arity, scope.held),
+        };
         let mut run = Run {
             closure: Closure::new(),
             terms,
             reasons: Reasons::new(),
-            locals: locals_of(scope),
+            locals: locals_of(scope, depth),
+            depth,
             too_deep: false,
         };
-        for fact in &scope.facts {
+        for fact in scope.facts.iter().take(read) {
             let Some((ty, left, right)) = sides_of_equation(cx, &fact.ty)? else {
                 continue;
             };
@@ -1880,6 +1922,11 @@ impl Decide<'_> {
         run: &mut Run,
         sides: (&Value, &Value),
     ) -> Result<(), CoreError> {
+        // Under the parameters of a function type no term is written for the
+        // goal, so nothing is asked.
+        if scope.depth != scope.arity {
+            return Ok(());
+        }
         let builtins = *cx.signature().builtins();
         let Some(nat_con) = builtins.nat else {
             return Ok(());
@@ -2018,9 +2065,10 @@ impl Decide<'_> {
         cx: &mut Cx,
         scope: &Scope,
         goal: &Value,
-        translated: &Translated,
+        read: (&Translated, usize),
         values: &[Rational],
     ) -> Result<Box<HoleError>, CoreError> {
+        let (translated, held) = read;
         let shown = self.show(cx, scope, goal)?;
         let mut lines = Vec::new();
         for (at, value) in translated.unknowns.iter().enumerate() {
@@ -2037,7 +2085,7 @@ impl Decide<'_> {
         // For `Empty` every hypothesis is read, and the numbers are a model of
         // them all (`lang.md` 3.1).
         let refuting = is_empty_type(cx, &force(cx, goal.clone())?);
-        let shared = self.shared_with_the_goal(cx, scope, translated, refuting)?;
+        let shared = self.shared_with_the_goal(cx, scope, (translated, held), refuting)?;
         let mut data = vec![
             ("goal", Data::str(shown.clone())),
             (
@@ -2091,13 +2139,27 @@ impl Decide<'_> {
     /// operators of one expression leave behind are all `eq`
     /// (`lang.md` 2.12). A name that stands for more than one of them is
     /// written with what it states, so that a reader knows which is which.
+    ///
+    /// The problem was read from `held` hypotheses, those of the scope first,
+    /// and then from the parameters of the goal. A hypothesis the checker
+    /// made of the scope has no name and is not listed.
     fn shared_with_the_goal(
         &self,
         cx: &mut Cx,
         scope: &Scope,
-        translated: &Translated,
+        read: (&Translated, usize),
         every: bool,
     ) -> Result<Vec<String>, CoreError> {
+        let (translated, held) = read;
+        // The fact of the scope a hypothesis of the problem is.
+        let fact_of = |at: u32| -> Option<&Fact> {
+            let at = at as usize;
+            if at < scope.held {
+                return scope.facts.get(at);
+            }
+            let parameter = at.checked_sub(held)?;
+            scope.facts.get(scope.held.checked_add(parameter)?)
+        };
         let goal: Vec<u32> = goal_facts(translated);
         let mut wanted: Vec<lus_core::arith::linear::Unknown> = Vec::new();
         for at in &goal {
@@ -2137,12 +2199,12 @@ impl Decide<'_> {
         }
         let names: Vec<String> = found
             .iter()
-            .filter_map(|at| scope.facts.get(*at as usize))
+            .filter_map(|at| fact_of(*at))
             .map(|fact| fact.text.clone())
             .collect();
         let mut shown = Vec::with_capacity(found.len());
         for at in &found {
-            let Some(fact) = scope.facts.get(*at as usize) else {
+            let Some(fact) = fact_of(*at) else {
                 continue;
             };
             let (text, ty) = (fact.text.clone(), fact.ty.clone());
@@ -2462,6 +2524,17 @@ type Proved = Result<(Evidence, Facts), Box<HoleError>>;
 /// proves, in the order the translation numbers them.
 type Facts = Vec<(TermId, Value)>;
 
+/// What the problem of a goal is read from: the hypotheses the decided hole
+/// holds, then the parameters of a goal that is a function type, in their
+/// order (`lang.md` 3.1, "Numbering"). The negated goal is read after them.
+fn read_of(scope: &Scope, held: &Facts) -> Facts {
+    let mut read = held.clone();
+    for fact in scope.facts.iter().skip(scope.held) {
+        read.push((fact.term, fact.ty.clone()));
+    }
+    read
+}
+
 /// The proof terms of some facts, in order.
 fn terms_of(facts: &Facts) -> Vec<TermId> {
     facts.iter().map(|(term, _)| *term).collect()
@@ -2486,8 +2559,9 @@ fn union(scope: &Scope, first: Facts, second: Facts) -> Facts {
 
 /// What refuting one goal of linear arithmetic left.
 enum Refuted {
-    /// The certificate, and the hypotheses the problem was built from, in the
-    /// order the translation numbered them.
+    /// The certificate, and the hypotheses the decided hole holds, in the
+    /// order the translation numbered them. The parameters of the goal were
+    /// read after them and are not among them.
     Proved(Certificate, Facts),
     /// Why it was not refuted.
     Failed(Box<HoleError>),
@@ -2499,6 +2573,8 @@ struct Run {
     terms: Terms,
     reasons: Reasons,
     locals: Locals,
+    /// How many binders every value of the run stands under.
+    depth: Lvl,
     /// Whether some value went deeper than the checker goes on its way in.
     too_deep: bool,
 }
@@ -2581,11 +2657,12 @@ fn goal_facts(translated: &Translated) -> Vec<u32> {
         .collect()
 }
 
-/// The scope of a goal as the typing pass reads it, which is what the closure
-/// needs to find the type of a term (`lang.md` 3.2).
-fn locals_of(scope: &Scope) -> Locals {
+/// The first `depth` binders of the scope of a goal as the typing pass reads
+/// them, which is what the closure needs to find the type of a term
+/// (`lang.md` 3.2).
+fn locals_of(scope: &Scope, depth: Lvl) -> Locals {
     let mut locals = Locals::new();
-    for ty in &scope.types {
+    for ty in scope.types.iter().take(depth.0 as usize) {
         locals.push_bound(ty.clone());
     }
     locals
@@ -2775,7 +2852,7 @@ fn nat_terms(
     }
     let folded = force_at_with(cx, value.clone(), 0, Unfolding::No)?;
     if is_a_number(cx, levels, scope, run, &folded)?
-        && let Some(node) = run.add(cx, levels, scope.depth, &folded)?
+        && let Some(node) = run.add(cx, levels, run.depth, &folded)?
         && !out.iter().any(|(found, _)| *found == node)
     {
         out.push((node, folded.clone()));
@@ -3149,7 +3226,8 @@ fn closing(
     let goal_term = unfolded(cx, depth, &unfold, goal)?;
     let mut proofs = Vec::with_capacity(hypotheses.len());
     for &term in hypotheses {
-        let proof = match scope.facts.iter().find(|fact| fact.term == term) {
+        let held = scope.facts.iter().take(scope.held);
+        let proof = match held.into_iter().find(|fact| fact.term == term) {
             Some(fact) => fact.value.clone(),
             None => match value_of(cx, scope.arity, term) {
                 Some(value) => value,

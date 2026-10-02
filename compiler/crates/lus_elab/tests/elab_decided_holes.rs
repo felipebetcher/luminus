@@ -183,3 +183,57 @@ fn a_bound_a_read_decides_is_the_hole_of_a_lemma_stated_before_it() {
     assert_eq!(left.errors, Vec::<(String, String)>::new());
     assert_eq!(left.with_unknowns, Vec::<String>::new());
 }
+
+/// A division by a literal owes `NotZero(3)`, a function type: its parameter
+/// is a hypothesis read after `small`, which the scope gives
+/// (`lang.md` 3.1). The second writes one more name after `small`.
+const UNDER_A_PARAMETER: &str = "\
+pub third = function (x: u16, small: Lt(nat(x), 100)) -> u16 { x / 3 };
+pub padded = function (x: u16, small: Lt(nat(x), 100), pad: u16) -> u16 { x / 3 };
+";
+
+#[test]
+fn a_goal_of_function_type_is_decided_under_its_parameters() {
+    let left = run(UNDER_A_PARAMETER);
+    assert_eq!(left.errors, Vec::<(String, String)>::new());
+    assert_eq!(left.with_unknowns, Vec::<String>::new());
+}
+
+/// Goals of function type with hypotheses the checker makes of the scope: a
+/// `Not(Eq)` between two integers, and an `Eq` between two that makes two
+/// atoms equal. The parameter of the goal is read after them.
+const MADE_BEFORE_THE_PARAMETER: &str = "\
+pub differ = function (x: u16, y: u16, d: u16, other: Not(Eq(x, y)), nz: Not(Eq(nat(d), 0))) -> u16 {
+    x / d
+};
+pub equal = function (x: u16, y: u16, same: Eq(x, y), above: Lt(0, nat(y))) -> u16 { 7 / x };
+kept: function (n: Nat, p: Lt(n, 3)) -> Lt(n, 5) = _;
+";
+
+#[test]
+fn the_hypotheses_the_checker_makes_come_before_the_parameters() {
+    let left = run(MADE_BEFORE_THE_PARAMETER);
+    assert_eq!(left.errors, Vec::<(String, String)>::new());
+    assert_eq!(left.with_unknowns, Vec::<String>::new());
+}
+
+/// A goal of function type that its parameter does not give is refused with
+/// a counterexample, as any goal is.
+#[test]
+fn a_goal_of_function_type_that_does_not_hold_is_refused() {
+    let left = run("lost: function (n: Nat, p: Lt(n, 3)) -> Lt(n, 2) = _;\n");
+    let codes: Vec<&str> = left.errors.iter().map(|(code, _)| code.as_str()).collect();
+    assert_eq!(codes, vec!["LUS3001"]);
+}
+
+/// A call of closed numbers is its number before any other rule
+/// (`lang.md` 3.1): `int_floor(5, 0)` is no atom and `div(7, 2)` no quotient.
+#[test]
+fn a_call_of_closed_numbers_is_decided_as_its_number() {
+    let left = run("\
+floor: Eq(int_floor(5, 0), 0) = _;
+quotient: Eq(div(7, 2), 3) = _;
+truncated: Eq(sub(3, 5), 0) = _;
+");
+    assert_eq!(left.errors, Vec::<(String, String)>::new());
+}
