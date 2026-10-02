@@ -5,7 +5,7 @@
 // The error shows the equation, with the names of the fields.
 // The marker is on the hole.
 
-extern f: 0 function (n: Nat) -> Nat;
+extern f: function (n: Nat) -> Nat;
 
 U = type (i: Nat, j: Nat) {
     D1(a: Nat): Self(f(a), .Zero),
