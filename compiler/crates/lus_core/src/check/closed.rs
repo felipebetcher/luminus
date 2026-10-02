@@ -21,6 +21,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::check::action::binds_a_new_value;
 use crate::check::typing::{
     Locals, callee_binders_at, class_at, enter_branch_at, leave_branch, type_of_at,
 };
@@ -494,6 +495,8 @@ pub fn closed_computations(
         ghost: Vec::new(),
         reaching: Vec::new(),
         skip,
+        read: None,
+        typed: None,
     };
     let info = walk.visit(value, 0)?;
     walk.finish(value, info)
@@ -512,6 +515,28 @@ struct Walk<'a> {
     /// checker knows no value of it, so what reads it runs as written.
     reaching: Vec<bool>,
     skip: &'a dyn Fn(Origin) -> bool,
+    /// The type the last [`Walk::finish`] read, when it read one.
+    read: Option<Value>,
+    /// The type of the binding the walk left last, when it is known.
+    typed: Option<Typed>,
+}
+
+/// The type of a binding, read off its body while the walk stood under it.
+///
+/// A binding whose value is no new value has the type its body has under
+/// it, with the name defined as that value, which is how the walk brings
+/// it into scope too. So the type the walk read of the body is the type of
+/// the binding where the same locals and the same local definitions stand,
+/// and a block of bindings is typed once and not once from each of them.
+struct Typed {
+    /// The binding.
+    term: TermId,
+    /// How many locals stood around it.
+    len: usize,
+    /// The innermost local definition in force around it.
+    defs: Option<crate::eval::DefStamp>,
+    /// Its type.
+    ty: Value,
 }
 
 impl Walk<'_> {
@@ -554,7 +579,17 @@ impl Walk<'_> {
         if (self.skip)(origin) {
             return Ok(info.found);
         }
-        let ty = type_of_at(self.cx, self.levels, &mut self.locals, term, 0)?;
+        let ty = match self.typed.take() {
+            Some(typed)
+                if typed.term == term
+                    && typed.len == self.locals.len()
+                    && typed.defs == self.cx.innermost_def() =>
+            {
+                typed.ty
+            }
+            _ => type_of_at(self.cx, self.levels, &mut self.locals, term, 0)?,
+        };
+        self.read = Some(ty.clone());
         if !class_at(self.cx, &self.locals, Written::None, &ty)?.in_program() {
             return Ok(Vec::new());
         }
@@ -684,8 +719,11 @@ impl Walk<'_> {
                 // The body gives its own computations where it stands, under
                 // the binding, so that its type is read with the binding in
                 // scope and a mention of the name counts where it is.
+                let mut body_type = None;
                 let body = self.visit(data.body, next).and_then(|info| {
+                    self.read = None;
                     let found = self.finish(data.body, info.clone())?;
+                    body_type = self.read.take();
                     Ok(Info { found, ..info })
                 });
                 self.truncate(len);
@@ -702,6 +740,24 @@ impl Walk<'_> {
                     ));
                 }
                 parts.push((data.body, body_info));
+                // A binding of a new value is typed with its name a
+                // variable, which is another type than the one read here.
+                self.typed = match body_type {
+                    Some(ty)
+                        if matches!(
+                            binds_a_new_value(self.cx, &self.locals, data.value, next),
+                            Ok(false)
+                        ) =>
+                    {
+                        Some(Typed {
+                            term,
+                            len: self.locals.len(),
+                            defs: self.cx.innermost_def(),
+                            ty,
+                        })
+                    }
+                    _ => None,
+                };
                 Ok(Walk::combine_finished(parts, true, false))
             }
             Term::Tuple(ty, fields) => {

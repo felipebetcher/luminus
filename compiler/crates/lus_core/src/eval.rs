@@ -295,6 +295,14 @@ impl Cx {
         self.def_reads.set(self.def_reads.get().saturating_add(1));
     }
 
+    /// The level each local definition in force defines and the number it
+    /// was pushed with, the outermost first. A value that mentions no
+    /// variable past a level reads the same while the definitions at or
+    /// below that level are the same ones.
+    pub fn defs_in_force(&self) -> impl Iterator<Item = (Lvl, u64)> + '_ {
+        self.defs.iter().map(|def| (def.level, def.number))
+    }
+
     /// The stamp of the innermost local definition in force, or `None` when
     /// there is none. A value computed under it is kept with this stamp.
     pub fn innermost_def(&self) -> Option<DefStamp> {

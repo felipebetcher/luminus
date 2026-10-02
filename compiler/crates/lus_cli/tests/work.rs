@@ -94,43 +94,39 @@ fn compared(count: usize) -> String {
     text
 }
 
-/// The most calls `main` of forty such statements may take. It takes about
-/// 138,000, and one hundred and sixty take about 1,700,000: each statement
-/// asks for the token of `host` again, and the search reads the scope the
-/// statements before it left. A check that read every path through the
-/// statements would pass any bound.
-const FORTY_STATEMENTS: u64 = 500_000;
-
-/// The same for one hundred and sixty of them.
-const MANY_STATEMENTS: u64 = 4_000_000;
+/// The most calls each statement of [`compared`] may take, at twenty, forty,
+/// one hundred and sixty and three hundred and twenty statements. They take
+/// about 1,290, 1,460, 2,480 and 3,840.
+///
+/// Each statement asks for the token of `host` again. What the search read
+/// under a local it keeps with the local (`lang.md` 4.6), so a request reads
+/// what came into scope since the one before it, and three hundred and
+/// twenty statements take about 1,230,000 calls where reading the scope
+/// again for each request took 6,430,000.
+///
+/// What still grows with the statements before is read once for each
+/// statement: the block after a call that gives a new value is typed again
+/// from that call to find what is closed (`lang.md` 2.15), each goal the
+/// checker asks for the literal is decided under the hypotheses in scope,
+/// and each unknown is closed over the binders in scope.
+const CALLS_PER_COMPARISON: [(usize, u64); 4] =
+    [(20, 1_600), (40, 1_800), (160, 3_000), (320, 4_600)];
 
 /// Statements that each end in a `match` are checked one after the other,
-/// and not once for each path through the ones before.
+/// and not once for each path through the ones before: a check that read
+/// every path through the statements would pass any bound.
 #[test]
 fn a_statement_is_checked_once_whatever_the_branches_before_it() {
-    let twenty = check(&compared(20));
-    let forty = check(&compared(40));
-    let many = check(&compared(160));
-    for run in [&twenty, &forty, &many] {
-        assert_eq!(run.codes, Vec::<String>::new());
+    for (count, most) in CALLS_PER_COMPARISON {
+        let run = check(&compared(count));
+        assert_eq!(run.codes, Vec::<String>::new(), "{count} statements");
+        let each = run.work / u64::try_from(count).unwrap_or(1);
+        assert!(
+            each <= most,
+            "{count} statements took {} calls, {each} for each",
+            run.work
+        );
     }
-    assert!(
-        forty.work <= FORTY_STATEMENTS,
-        "forty statements took {} calls",
-        forty.work
-    );
-    assert!(
-        many.work <= MANY_STATEMENTS,
-        "one hundred and sixty statements took {} calls",
-        many.work
-    );
-    // Twice the statements is at most a few times the work.
-    assert!(
-        forty.work <= twenty.work.saturating_mul(8),
-        "twenty statements took {} calls and forty took {}",
-        twenty.work,
-        forty.work
-    );
 }
 
 /// A function of `count` statements with a hole at each: every statement
@@ -146,16 +142,18 @@ fn decided(count: usize) -> String {
 }
 
 /// The most calls each statement of [`decided`] may take, at twenty, forty,
-/// one hundred and sixty and three hundred statements. They take about
-/// 385, 450, 1,470 and 1,900. A decided hole holds the hypotheses its
+/// one hundred and sixty and three hundred and twenty statements. They take
+/// about 385, 450, 1,470 and 1,930. A decided hole holds the hypotheses its
 /// certificate names and the locals they mention (`lang.md` section 3), so
 /// what is stored for a statement does not grow with the function. What
 /// still grows is the reading: a hole is decided under every hypothesis in
-/// scope, and each is read once for it. A hole that held the whole scope
-/// passed the limit of LUS9002 before one hundred statements.
-const CALLS_PER_HOLE: [(usize, u64); 4] = [(20, 600), (40, 700), (160, 2_200), (300, 2_900)];
+/// scope, up to the limit of a scope, and under every binder, and each is
+/// read once for it. The decision itself takes about twenty calls. A hole
+/// that held the whole scope passed the limit of LUS9002 before one hundred
+/// statements.
+const CALLS_PER_HOLE: [(usize, u64); 4] = [(20, 600), (40, 700), (160, 2_200), (320, 2_900)];
 
-/// Three hundred statements with a hole at each check, and the work of one
+/// Three hundred and twenty statements with a hole at each check, and the work of one
 /// statement stays within a few times the work of one of twenty.
 #[test]
 fn a_hole_costs_what_it_reads_and_not_what_the_scope_holds() {

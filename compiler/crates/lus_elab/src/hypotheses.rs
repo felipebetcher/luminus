@@ -212,6 +212,7 @@ impl InScope {
 pub fn in_scope(ctx: &mut Ctx, site: &HoleSite, goal: Option<&Value>) -> InScope {
     let mut found = InScope::default();
     let mut stated = Vec::new();
+    let defs = crate::tokens::Defs::in_force(ctx);
     for at in 0..site.locals.len() {
         let Some(local) = site.locals.get(at).cloned() else {
             continue;
@@ -223,11 +224,11 @@ pub fn in_scope(ctx: &mut Ctx, site: &HoleSite, goal: Option<&Value>) -> InScope
         // What the checker states of a token is read after the rest, where
         // the scope speaks of what it speaks of.
         if let Some(Anonymous::Token(spoken)) = local.anonymous {
-            stated.push((local, spoken));
+            stated.push((at, local, spoken));
             continue;
         }
         if let Some(origin) = local.anonymous {
-            if decides_a_hole(ctx.cx(), &local.ty, 0).is_none() {
+            if !crate::tokens::is_goal_form(ctx, at, &local, &defs) {
                 // What a call used as a statement gives stays in scope, and
                 // each fact of it is a hypothesis (`lang.md` 2.7), listed
                 // by the call and the field.
@@ -240,7 +241,8 @@ pub fn in_scope(ctx: &mut Ctx, site: &HoleSite, goal: Option<&Value>) -> InScope
                 continue;
             };
             let text = origin_text(ctx, origin);
-            gather(ctx, site, &mut found, (term, &value, &local.ty), text, 0);
+            let at = (term, &value, &local.ty);
+            gather(ctx, site, &mut found, at, text, (0, Some(true)));
             continue;
         }
         // Any other local with no name is one the checker made, such as the
@@ -253,16 +255,18 @@ pub fn in_scope(ctx: &mut Ctx, site: &HoleSite, goal: Option<&Value>) -> InScope
             continue;
         };
         let text = ctx.text_of(local.name);
-        gather(ctx, site, &mut found, (term, &value, &local.ty), text, 0);
+        let is = crate::tokens::is_goal_form(ctx, at, &local, &defs);
+        let at = (term, &value, &local.ty);
+        gather(ctx, site, &mut found, at, text, (0, Some(is)));
     }
     // The facts read so far say what the hole speaks of: a stated fact is
     // no part of that.
     let read = found.hypotheses.len();
     let mut speaks_of_it: [Option<bool>; 2] = [None, None];
-    for (local, spoken) in stated {
+    for (at, local, spoken) in stated {
         // The tuple the call gave holds the same facts as its fields, which
         // are locals of their own.
-        if decides_a_hole(ctx.cx(), &local.ty, 0).is_none() {
+        if !crate::tokens::is_goal_form(ctx, at, &local, &defs) {
             continue;
         }
         let slot = match spoken {
@@ -288,7 +292,8 @@ pub fn in_scope(ctx: &mut Ctx, site: &HoleSite, goal: Option<&Value>) -> InScope
             continue;
         };
         let text = ctx.text_of(local.name);
-        gather(ctx, site, &mut found, (term, &value, &local.ty), text, 0);
+        let at = (term, &value, &local.ty);
+        gather(ctx, site, &mut found, at, text, (0, Some(true)));
     }
     found
 }
@@ -421,7 +426,14 @@ fn facts_of_a_statement(ctx: &mut Ctx, site: &HoleSite, out: &mut InScope, local
                 at,
             },
         );
-        gather(ctx, site, out, (term, &field_value, &field_ty), text, 0);
+        gather(
+            ctx,
+            site,
+            out,
+            (term, &field_value, &field_ty),
+            text,
+            (0, None),
+        );
     }
 }
 
@@ -450,14 +462,16 @@ fn root_of(ctx: &mut Ctx, site: &HoleSite, local: &Local) -> Option<(TermId, Val
 }
 
 /// One value of the scope: the fact itself when its type is a goal form, and
-/// the fields of a record otherwise (`lang.md` 2.10).
+/// the fields of a record otherwise (`lang.md` 2.10). `depth` is how many
+/// fields deep the value is, and `is` whether its type is a goal form, when
+/// the caller read it.
 fn gather(
     ctx: &mut Ctx,
     site: &HoleSite,
     out: &mut InScope,
     at: (TermId, &Value, &Value),
     text: String,
-    depth: u32,
+    (depth, is): (u32, Option<bool>),
 ) {
     if out.hypotheses.len() >= MAX_HYPOTHESES {
         out.note(format!(
@@ -466,7 +480,7 @@ fn gather(
         return;
     }
     let (term, value, ty) = at;
-    if decides_a_hole(ctx.cx(), ty, 0).is_some() {
+    if is.unwrap_or_else(|| decides_a_hole(ctx.cx(), ty, 0).is_some()) {
         // A proof holds no field a hole would read, so this is the leaf.
         if let Some(hypothesis) = moved(ctx, site, text, value, ty) {
             out.hypotheses.push(hypothesis);
@@ -502,7 +516,7 @@ fn gather(
             out,
             (term, &field_value, &field_ty),
             format!("{text}.{name}"),
-            depth.saturating_add(1),
+            (depth.saturating_add(1), None),
         );
     }
 }
