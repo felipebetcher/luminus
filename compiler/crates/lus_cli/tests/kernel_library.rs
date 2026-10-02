@@ -60,8 +60,15 @@ const USES: &str = "the uses of a binder do not fit the class of its type";
 ///
 /// `push` and `free` of `vec.lus` give the access to the block where its
 /// content is asked in another spelling, equal by the steps of the contents
-/// (`lang.md` 3.1): refused as `set` is. In `set` a hole decided with those
-/// steps comes first, and its evidence is what the kernel refuses.
+/// (`lang.md` 3.1). The access is cast along an equation between the two
+/// contents of the block, made by `cong` from the one between the two lists:
+/// the function of that `cong` takes `x: List(Content(T))` and gives `x` for
+/// the content of an `Array(T, nat(cap))`. Nothing decides the length of
+/// `x`, and that is the term the kernel refuses. The equation between the
+/// two arrays is the one `array_eq` of the prelude gives, each list owing
+/// its length there (`lang.md` 2.10), so the term the checker made is the
+/// one that is wrong, as in `set`. In `set` a hole decided with those steps
+/// comes first, and its evidence is what the kernel refuses.
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
     ("std/vec.lus", "set", EVIDENCE),
