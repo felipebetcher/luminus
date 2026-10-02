@@ -4133,9 +4133,12 @@ the integer `u - v` of its two unknowns, and an `int(x)` of a signed type of
 In the core the filled hole is a `decided` term: the goal, the hypotheses it
 used and the certificate. The certificate speaks of the atoms as unknown
 numbers, so it stays valid whatever the atoms turn out to be later. Two
-`decided` terms with the same goal are the same term, whatever they used:
-`nth(items, index, _)` written twice is one value. It produces no code, like
-every other proof.
+`decided` terms with the same goal are the same term, whatever they used and
+wherever each was decided: conversion compares the goals of the two, and
+nothing else of them. So `nth(items, index, _)` written twice is one value,
+and so is the bound a read at an index decides and the `_` of a lemma that
+asks the same fact one line before. It produces no code, like every other
+proof.
 
 **Contents.** The content of an array is the list of the contents of its cells
 (section 2.10), and what a read needs is the content at an index. Before a goal
