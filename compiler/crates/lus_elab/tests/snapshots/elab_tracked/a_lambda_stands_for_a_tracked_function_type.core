@@ -1,6 +1,6 @@
 apply : function (f: tracked function (token: Token) -> (token'1: Token), token: Token) -> (token'1: Token)
 roles apply(f implicit, token found)
-apply = function (f: tracked function (token: Token) -> (token'1: Token), token: Token) { ({ _: (token'1: Token) = f(token); _.token; }); }
+apply = function (f: tracked function (token: Token) -> (token'1: Token), token: Token) { { f(token): (token'1: Token) = f(token); (f(token).token); }; }
 uses : function (token: Token) -> (token'1: Token)
 roles uses(token found)
 uses = function (token: Token) { { apply(token = token): (token'1: Token) = apply(function (token'1: Token) { (token'1); }, token); match apply(token = token) as _ return (token'1: Token) { (back) with (_: 0 Eq((token'1: Token), apply(token = token), (back))) => (back), }; }; }

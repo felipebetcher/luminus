@@ -619,6 +619,69 @@ fn a_call_of_an_action_in_a_type_is_refused() {
     assert!(out.text.contains("stands in a type"), "{}", out.text);
 }
 
+/// A record of functions over a state of its own, as an allocator is: `grab`
+/// and `spend` take or give a token, and `double` does not.
+const KIT: &str = "Kit = * type {\n\
+     \x20   Kit(\n\
+     \x20       State: tracked Type,\n\
+     \x20       grab: function (state: State) -> (state, got: Token),\n\
+     \x20       spend: function (token: Token, x: u64) -> u64,\n\
+     \x20       double: function (x: u64) -> u64,\n\
+     \x20   )\n\
+     };\n\
+     Is = type (x: u64) { Is };\n";
+
+/// A call through a field of a key whose type takes or gives a token is an
+/// action, by the type of its callee (rule 6 of `lang.md` 1.3): it is bound
+/// in front of its statement, so what it gives back beside the field that
+/// is read is in scope again.
+#[test]
+fn a_call_through_a_field_of_a_key_that_gives_a_token_is_an_action() {
+    let out = run(&format!(
+        "{KIT}\
+         both = function (K: const Kit, state: K.State) -> (state, got: Token) {{\n\
+         \x20   kept = K.grab().got;\n\
+         \x20   (got = kept)\n\
+         }};\n"
+    ));
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+}
+
+/// Such a call in a type is LUS4021, and a call through a field that takes
+/// and gives no token is a term there.
+#[test]
+fn a_call_through_a_field_of_a_key_is_a_term_by_the_type_of_the_field() {
+    let out = run(&format!(
+        "{KIT}\
+         typed = function (K: const Kit, token: Token, y: u64) -> (token) {{\n\
+         \x20   proof: Is(K.spend(x = y, token = token)) = .Is;\n\
+         \x20   (token)\n\
+         }};\n"
+    ));
+    assert_eq!(out.codes, vec!["LUS4021".to_string()], "{}", out.text);
+    let out = run(&format!(
+        "{KIT}\
+         typed = function (K: const Kit, y: u64) -> u64 {{\n\
+         \x20   proof: Is(K.double(x = y)) = .Is;\n\
+         \x20   y\n\
+         }};\n"
+    ));
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+}
+
+/// A call through a parameter whose type is a tracked function type that
+/// takes a token counts that token, so it is no term either: it stands in
+/// no type.
+#[test]
+fn a_call_through_a_parameter_whose_type_takes_a_token_is_no_term() {
+    let out = run("Shown = type (fact: Fact) { Shown };\n\
+         typed = function (step: tracked function (token: Token) -> Fact, token: Token, y: u64) -> u64 {\n\
+         \x20   proof: Shown(step(token = token)) = .Shown;\n\
+         \x20   y\n\
+         };\n");
+    assert_eq!(out.codes, vec!["LUS4021".to_string()], "{}", out.text);
+}
+
 /// The same in a binding written `0`.
 #[test]
 fn a_call_of_an_action_in_a_binding_written_zero_is_refused() {

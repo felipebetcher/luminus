@@ -2216,11 +2216,14 @@ impl<'s> Ctx<'s> {
 
     fn push(&mut self, local: Local) {
         if local.kind.binds() {
-            let value = match &local.kind {
-                LocalKind::Defined(value) => value.clone(),
-                _ => Value::var(local.level),
+            // The environment keeps the type of a variable: a call through
+            // it is read by that type (rule 6 of `lang.md` 1.3).
+            self.env = match &local.kind {
+                LocalKind::Defined(value) => self.env.push(value.clone()),
+                _ => self
+                    .env
+                    .push_typed(Value::var(local.level), local.ty.clone()),
             };
-            self.env = self.env.push(value);
             self.depth = Lvl(self.depth.0.saturating_add(1));
             if local.in_program {
                 self.cx.hold_in_program(local.level);

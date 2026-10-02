@@ -125,13 +125,16 @@ impl Locals {
     /// of a branch, the self name of a local function.
     pub fn push_bound(&mut self, ty: Value) -> Lvl {
         let level = self.depth();
+        // The environment keeps the type too: a call through the variable
+        // is read by it (rule 6 of `lang.md` 1.3).
+        let env = self.env.push_typed(Value::var(level), ty.clone());
         self.entries.push(Entry {
             ty,
             value: None,
             env_before: self.env.clone(),
             twin_of: None,
         });
-        self.env = self.env.push(Value::var(level));
+        self.env = env;
         level
     }
 

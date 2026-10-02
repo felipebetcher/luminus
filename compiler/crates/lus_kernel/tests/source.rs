@@ -311,9 +311,6 @@ fn accepted(text: &str) {
 // ---- an action is not a term ----------------------------------------------------
 
 #[test]
-#[ignore = "rule 6 of 1.3, 2.15, 4.7: an instance has no binder, a result that is not used \
-            once, and a body that calls nothing, so it is no action; the checker lists \
-            `malloc`, `plain` and `odd` in the table of actions"]
 fn an_instance_listed_as_an_action_is_where_the_checkers_differ() {
     assert_eq!(kernel_says(""), Vec::new());
 }
@@ -346,9 +343,6 @@ fn a_type_applied_to_an_instance_that_holds_actions_stands_in_a_type() {
 }
 
 #[test]
-#[ignore = "1.2, rule 6 of 1.3: every binder of an erased function is held at `0`, so a call \
-            of one is a term whatever its arguments hold; the checker refuses `Kept(odd)` in \
-            a type (LUS4021)"]
 fn an_erased_function_given_an_instance_is_where_the_checkers_differ() {
     accepted(
         "pub Kept = function (id: Region, K: Keeper(id)) -> 0 Type { Eq(K, K) };\n\
@@ -357,8 +351,6 @@ fn an_erased_function_given_an_instance_is_where_the_checkers_differ() {
 }
 
 #[test]
-#[ignore = "4.7: `State` of `malloc` is `Heap`, by conversion; the checker lists `malloc` as an \
-            action, so it never unfolds, and refuses the projection in a type (LUS4021)"]
 fn the_state_of_an_instance_is_where_the_checkers_differ() {
     assert_eq!(
         kernel_says("pub same: Eq(memory.malloc.State, memory.Heap) = .Refl;\n"),

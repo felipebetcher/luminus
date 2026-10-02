@@ -35,7 +35,7 @@
 //! [`fill_actions`] writes its answers there too.
 
 use super::CheckInfo;
-use super::erased::{erased_by_type, used_once};
+use super::erased::{erased_by_type, used_once_under};
 use super::typing::{Locals, field_type_at};
 use crate::class::{self, Class4, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
@@ -116,19 +116,45 @@ pub fn global_is_action(info: &CheckInfo, id: GlobalId) -> bool {
 /// neither is what its type erases, which has no such binder. A type that
 /// is no function type is the type of no call.
 pub fn action_by_type(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
-    let mut value = force_at(cx, eval_at(cx, &Env::empty(), ty, 0)?, 0)?;
+    let value = eval_at(cx, &Env::empty(), ty, 0)?;
+    acts_by_type(cx, Lvl(0), &|_| None, &value, false)
+}
+
+/// The same of a type that stands under variables: `depth` of them, each
+/// with the type `outer` gives. It is how a call through a variable is
+/// read, a parameter, a field of a key or a function value held at `0`:
+/// the call is no term when the type of its callee is such a type,
+/// whatever its head (rule 6 of `lang.md` 1.3). With `once`, a binder or a
+/// result of a class known to be `1` counts as one declared `tracked`
+/// does: a type known to be used once (rule 2).
+pub fn acts_by_type(
+    cx: &Cx,
+    depth: Lvl,
+    outer: &dyn Fn(Lvl) -> Option<Value>,
+    ty: &Value,
+    once: bool,
+) -> Result<bool, CoreError> {
+    let mut value = force_at(cx, ty.clone(), 0)?;
     if !matches!(value, Value::Pi(..)) {
         return Ok(false);
     }
+    // The types of the binders opened so far, which stand after `depth`.
     let mut types: Vec<Value> = Vec::new();
-    for depth in 0..MAX_DEPTH {
+    for step in 0..MAX_DEPTH {
+        let under = Lvl(depth.0.saturating_add(count(types.len())));
+        let known = types.clone();
+        let lookup = move |level: Lvl| match level.0.checked_sub(depth.0) {
+            Some(inner) => known.get(inner as usize).cloned(),
+            None => outer(level),
+        };
         let Value::Pi(closure, class) = value else {
             // The result: a type gives no value to hold, and anything else
             // is held at the class it is known to have.
             if matches!(value, Value::Sort(..)) {
                 return Ok(false);
             }
-            return Ok(used_once(cx, &types, Written::None, &value)?.is_some());
+            let locals = class::Locals::Lookup(under, &lookup);
+            return Ok(used_once_under(cx, locals, Written::None, &value, once)?.is_some());
         };
         if class == PiClass::Zero {
             return Ok(false);
@@ -139,19 +165,52 @@ pub fn action_by_type(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
             .ok_or(CoreError::BadId)?
             .to_vec();
         let vars: Vec<Value> = (0..binders.len())
-            .map(|at| Value::var(Lvl(count(types.len().saturating_add(at)))))
+            .map(|at| Value::var(Lvl(under.0.saturating_add(count(at)))))
             .collect();
-        let opened = open_telescope(cx, &closure, &vars, depth)?;
+        let opened = open_telescope(cx, &closure, &vars, step)?;
         for (binder, open) in binders.iter().zip(opened) {
-            if used_once(cx, &types, binder.written, &open.ty)?.is_some() {
+            let known = types.clone();
+            let lookup = move |level: Lvl| match level.0.checked_sub(depth.0) {
+                Some(inner) => known.get(inner as usize).cloned(),
+                None => outer(level),
+            };
+            let here = Lvl(depth.0.saturating_add(count(types.len())));
+            let locals = class::Locals::Lookup(here, &lookup);
+            if used_once_under(cx, locals, binder.written, &open.ty, once)?.is_some() {
                 return Ok(true);
             }
             types.push(open.ty);
         }
-        value = force_at(cx, close_body(cx, &closure, &vars, depth)?, depth)?;
+        value = force_at(cx, close_body(cx, &closure, &vars, step)?, step)?;
     }
     // A type nested that deep is one no source wrote.
     Err(CoreError::TooDeep)
+}
+
+/// Whether a call through this callee is no term by the type of the callee
+/// (rule 6 of `lang.md` 1.3): the callee is a variable, or a field of one,
+/// whose type the environment knows, and that type is a function type that
+/// acts. A callee the environment knows no type of is not read.
+pub fn callee_acts(cx: &Cx, env: &Env, callee: &Value, rec: u32) -> Result<bool, CoreError> {
+    let Value::Rigid(crate::value::Head::Var(level), spine) = callee else {
+        return Ok(false);
+    };
+    let Some(ty) = env.type_at(*level) else {
+        return Ok(false);
+    };
+    let mut ty = ty.clone();
+    let mut base = Value::var(*level);
+    for elim in spine {
+        let crate::value::Elim::Proj(field, name) = elim else {
+            return Ok(false);
+        };
+        let Ok((_, field_ty)) = field_type_at(cx, &base, &ty, *field, rec) else {
+            return Ok(false);
+        };
+        base = project_at(cx, base, *field, *name, rec)?;
+        ty = field_ty;
+    }
+    acts_by_type(cx, env.level(), &|at| env.type_at(at).cloned(), &ty, true)
 }
 
 /// Writes the answer for one global, growing the table to it.
@@ -188,6 +247,19 @@ pub fn runs_an_action(
     let next = rec.saturating_add(1);
     let all = |parts: &[TermId]| -> Result<Option<Origin>, CoreError> {
         for part in parts {
+            if let Some(origin) = runs_an_action(store, signature, acts, *part, next)? {
+                return Ok(Some(origin));
+            }
+        }
+        Ok(None)
+    };
+    // The fields of a value that is built: one that is the bare name of a
+    // definition is held, not run.
+    let held = |parts: &[TermId]| -> Result<Option<Origin>, CoreError> {
+        for part in parts {
+            if matches!(store.term(*part), Some(Term::Global(_))) {
+                continue;
+            }
             if let Some(origin) = runs_an_action(store, signature, acts, *part, next)? {
                 return Ok(Some(origin));
             }
@@ -233,21 +305,27 @@ pub fn runs_an_action(
             if let Some(origin) = all(&[fun])? {
                 return Ok(Some(origin));
             }
-            let skip = match store.term(fun).ok_or(CoreError::BadId)? {
+            let fields = match store.term(fun).ok_or(CoreError::BadId)? {
                 Term::Ctor(id) => {
                     let ctor = signature.ctor(id).ok_or(CoreError::BadId)?;
                     let decl = signature.type_con(ctor.type_con).ok_or(CoreError::BadId)?;
-                    store.telescope(decl.params).ok_or(CoreError::BadId)?.len()
+                    Some(store.telescope(decl.params).ok_or(CoreError::BadId)?.len())
                 }
-                _ => 0,
+                _ => None,
             };
-            all(store.terms(args).get(skip..).unwrap_or_default())
+            let Some(skip) = fields else {
+                return all(store.terms(args));
+            };
+            // A constructor applied to the name of an action holds it and
+            // calls nothing: an instance of a trait is a value form, and no
+            // action (`lang.md` 2.15 and 4.7).
+            held(store.terms(args).get(skip..).unwrap_or_default())
         }
         Term::Let(id) => {
             let data = store.let_data(id).ok_or(CoreError::BadId)?;
             all(&[data.value, data.body])
         }
-        Term::Tuple(_, fields) => all(store.terms(fields)),
+        Term::Tuple(_, fields) => held(store.terms(fields)),
         Term::Proj(base, _, _) => all(&[base]),
         Term::Match(id) => {
             let data = store.match_data(id).ok_or(CoreError::BadId)?;
@@ -368,9 +446,6 @@ pub fn call_in_erased(
     rec: u32,
 ) -> Result<Option<NoTerm>, CoreError> {
     let resources_act = cx.signature().resources_act();
-    if !resources_act && !cx.signature().has_actions() {
-        return Ok(None);
-    }
     let mut scan = Scan {
         cx,
         outer: locals,
@@ -676,12 +751,38 @@ impl Scan<'_> {
                     Code::Open => found.filter(|_| self.resources_act),
                 })
             }
-            Term::Var(_) | Term::Proj(..) if self.resources_act => {
-                match self.through_unknown(fun, rec)? {
-                    true => Ok(Some(NoTerm {
+            Term::Var(_) | Term::Proj(..) => {
+                let found = Some(NoTerm {
+                    origin,
+                    callee: None,
+                });
+                // A field of an instance is the definition it holds there.
+                let callee = eval_at(self.cx, &self.env, fun, rec)?;
+                if let Some(id) = crate::eval::callee_global(self.cx, callee.clone(), rec)? {
+                    let mut values = Vec::new();
+                    for arg in self.cx.store().terms(args).to_vec() {
+                        values.push(eval_at(self.cx, &self.env, arg, rec)?);
+                    }
+                    let found = Some(NoTerm {
                         origin,
-                        callee: None,
-                    })),
+                        callee: Some(id),
+                    });
+                    if self.cx.signature().is_action(id) {
+                        return Ok(found);
+                    }
+                    return Ok(match code_given(self.cx, id, &values, rec)? {
+                        Code::Closed => None,
+                        Code::Action => found,
+                        Code::Open => found.filter(|_| self.resources_act),
+                    });
+                }
+                // By the type of the callee, whatever holds it.
+                let callee = force_at(self.cx, callee, rec)?;
+                if callee_acts(self.cx, &self.env, &callee, rec)? {
+                    return Ok(found);
+                }
+                match self.resources_act && self.through_unknown(fun, rec)? {
+                    true => Ok(found),
                     false => Ok(None),
                 }
             }

@@ -1184,6 +1184,17 @@ pub fn gives_a_new_value(cx: &Cx, env: &Env, value: TermId, depth: u32) -> Resul
     {
         return Ok(true);
     }
+    // A call through a variable, or a field of one, is read by the type of
+    // its callee, whatever the signature holds.
+    if let Some(Term::App(fun, _)) = cx.store.term(value)
+        && !matches!(cx.store.term(fun), Some(Term::Global(_) | Term::Ctor(_)))
+    {
+        let callee = eval_at(cx, env, fun, depth)?;
+        let callee = force_at(cx, callee, depth)?;
+        if crate::check::action::callee_acts(cx, env, &callee, depth)? {
+            return Ok(true);
+        }
+    }
     let resources_act = cx.signature.resources_act();
     if !resources_act && !cx.signature.has_actions() {
         return Ok(false);
@@ -1196,24 +1207,57 @@ pub fn gives_a_new_value(cx: &Cx, env: &Env, value: TermId, depth: u32) -> Resul
     let Some(Term::App(fun, args)) = cx.store.term(value) else {
         return Ok(false);
     };
-    match cx.store.term(fun).ok_or(CoreError::BadId)? {
-        Term::Global(id) => {
-            let values = eval_list(cx, env, cx.store.terms(args).to_vec(), depth)?;
-            Ok(!call_is_term(cx, id, &values, depth)?)
-        }
-        // A variable of the program that is called holds a code address,
-        // and which one is not known.
-        _ if resources_act => {
+    let called = match cx.store.term(fun).ok_or(CoreError::BadId)? {
+        Term::Global(id) => Some(id),
+        Term::Ctor(_) => return Ok(false),
+        // A field of an instance is the definition the instance holds
+        // there (`lang.md` 4.7).
+        _ => {
             let callee = eval_at(cx, env, fun, depth)?;
-            Ok(match force_at(cx, callee, depth)? {
-                Value::Rigid(Head::Var(level), spine) => {
-                    cx.in_program(level) && spine.iter().all(|elim| matches!(elim, Elim::Proj(..)))
-                }
-                _ => false,
-            })
+            callee_global(cx, callee, depth)?
         }
-        _ => Ok(false),
+    };
+    if let Some(id) = called {
+        let values = eval_list(cx, env, cx.store.terms(args).to_vec(), depth)?;
+        return Ok(!call_is_term(cx, id, &values, depth)?);
     }
+    if !resources_act {
+        return Ok(false);
+    }
+    // A variable of the program that is called holds a code address, and
+    // which one is not known.
+    let callee = eval_at(cx, env, fun, depth)?;
+    Ok(match force_at(cx, callee, depth)? {
+        Value::Rigid(Head::Var(level), spine) => {
+            cx.in_program(level) && spine.iter().all(|elim| matches!(elim, Elim::Proj(..)))
+        }
+        _ => false,
+    })
+}
+
+/// The definition a callee is, when it computes to the bare name of one: a
+/// field of an instance is the definition the instance was built with
+/// (`lang.md` 4.7). The name itself is not unfolded.
+pub fn callee_global(cx: &Cx, callee: Value, depth: u32) -> Result<Option<GlobalId>, CoreError> {
+    let mut current = callee;
+    for step in 0..MAX_DEPTH {
+        let at = depth.saturating_add(step);
+        current = force_at_with(cx, current, at, Unfolding::No)?;
+        match &current {
+            Value::Rigid(Head::Global(id), spine) if spine.is_empty() => return Ok(Some(*id)),
+            Value::Unfold(UnfoldHead::Global(id), spine, _) if spine.is_empty() => {
+                return Ok(Some(*id));
+            }
+            // A path of fields on a definition: the definition is read.
+            Value::Unfold(UnfoldHead::Global(_), spine, work)
+                if spine.iter().all(|elim| matches!(elim, Elim::Proj(..))) =>
+            {
+                current = work.get(cx, at)?;
+            }
+            _ => return Ok(None),
+        }
+    }
+    Err(CoreError::TooDeep)
 }
 
 /// What the arguments of a call of a global hold of code, in the binders
