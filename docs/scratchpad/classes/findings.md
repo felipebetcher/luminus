@@ -172,6 +172,19 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the core lane
 
+- **From the reads through a record at a part**: `known_at_index`
+  defines `got` before the pattern, trusting that the core solves the
+  same equation; the closed pass binds every `Let` with `push_defined`
+  where typing uses `push_let`, which gives no definition to a call that
+  is no term; the value inside an asked `.Init(v)`, and the values other
+  moves carry across a rewind, can hold unknowns that the rewind undid
+  (only the type of the cell is rewritten, `at_cell_type`); `occurs` of
+  `index_unify.rs` now reads an array type through its two parts, which
+  also reaches `Matcher::mentions_an_unknown` of `nosize.rs`. A record
+  freed with a field used once still in it is LUS3002, not the LUS4006
+  of 2.10: no `free` reaches LUS4006 today. `drop` of `arc.lus` is
+  LUS3001 at 1280 (`Eq(nat(left), 0)`); `pop_front` and `pop_back` of
+  `dlist.lus` are LUS4023 at 507 and 672.
 - **The work of checking**: what a goal reads of its scope is read once
   per scope, and `lus_cli/tests/work.rs` bounds the checker's own count
   (N statements, `grow` of `vec.lus`). Left: `tokens::scan` walks every
