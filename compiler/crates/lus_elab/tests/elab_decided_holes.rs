@@ -1,0 +1,185 @@
+//! Decided holes from source, beside the library, so that the reads go
+//! through the real `memory` (`lang.md` 3.1):
+//!
+//! - two holes with one goal are one proof, whatever scope each was decided
+//!   under;
+//! - what a definition hands on holds no unknown of the elaborator: a solved
+//!   one is replaced by its solution everywhere, and one nothing solved is
+//!   LUS2002.
+
+use lus_core::ids::{GlobalId, Lvl};
+use lus_core::zonk::{has_unsolved_meta, zonk};
+use lus_elab::files::{DiskFiles, Files, ReadError};
+use lus_elab::{collect, load, top};
+
+/// The disk with one file that is not on it, beside the library.
+struct WithSource {
+    path: String,
+    text: String,
+}
+
+impl Files for WithSource {
+    fn read(&self, path: &str) -> Result<String, ReadError> {
+        if path == self.path {
+            return Ok(self.text.clone());
+        }
+        DiskFiles.read(path)
+    }
+
+    fn identity(&self, path: &str) -> Option<String> {
+        if path == self.path {
+            return Some(self.path.clone());
+        }
+        DiskFiles.identity(path)
+    }
+
+    fn list(&self, dir: &str) -> Option<Vec<String>> {
+        let mut found = DiskFiles.list(dir)?;
+        if let Some(name) = self.path.strip_prefix(&format!("{dir}/")) {
+            found.push(name.to_string());
+            found.sort();
+        }
+        Some(found)
+    }
+}
+
+/// What a run of one source left: the errors of the elaborator and of the
+/// passes, as code and message, and the definitions of the source whose type
+/// or body still holds an unknown, solved or not.
+struct Left {
+    errors: Vec<(String, String)>,
+    with_unknowns: Vec<String>,
+}
+
+/// Elaborates `text` beside the library and runs the passes over its core.
+fn run(text: &str) -> Left {
+    let text = text.to_string();
+    lus_testkit::with_big_stack(move || {
+        let root = lus_testkit::repo_root();
+        let library = root.join("std").to_string_lossy().to_string();
+        let path = format!("{library}/one_source_of_the_decided_holes.lus");
+        let files = WithSource {
+            path: path.clone(),
+            text,
+        };
+        let mut session = load(
+            &files,
+            &[("std".to_string(), library)],
+            std::slice::from_ref(&path),
+        );
+        collect(&mut session);
+        assert!(
+            session.diagnostics().is_empty(),
+            "{:?}",
+            session.diagnostics()
+        );
+        let mut run = top::elaborate(&session);
+        let passes = lus_elab::passes::run(&mut run);
+        let module = session
+            .modules()
+            .iter()
+            .find(|module| session.sources.path(module.file) == path)
+            .map(|module| module.id);
+        let errors: Vec<(String, String)> = run
+            .diagnostics()
+            .iter()
+            .chain(passes.iter())
+            .filter(|diag| session.module_of_file(diag.loc.file) == module)
+            .map(|diag| (diag.code.to_string(), diag.message.clone()))
+            .collect();
+        let globals: Vec<GlobalId> = run
+            .definitions()
+            .iter()
+            .filter(|defined| Some(defined.module) == module && !run.failed(defined.item))
+            .map(|defined| defined.global)
+            .collect();
+        let mut with_unknowns = Vec::new();
+        for global in globals {
+            let ctx = run.ctx_mut();
+            let Some(decl) = ctx.cx().signature().global(global).cloned() else {
+                continue;
+            };
+            let name = ctx.text_of(decl.name);
+            for term in [Some(decl.ty), decl.body].into_iter().flatten() {
+                // A solved unknown comes back as its solution, so a term that
+                // holds one is another term once it is written again.
+                let open = has_unsolved_meta(ctx.cx(), term).is_some();
+                let again = zonk(ctx.cx_mut(), Lvl(0), term);
+                if open || again.ok() != Some(term) {
+                    with_unknowns.push(name.clone());
+                }
+            }
+        }
+        with_unknowns.dedup();
+        Left {
+            errors,
+            with_unknowns,
+        }
+    })
+}
+
+/// The cells of an array summed, as `examples/halves.lus` writes it: the
+/// operators of the loop owe holes, and the read stands between them.
+const SUM_OF: &str = "\
+memory = std.memory;
+(Ref, Access) = std.memory;
+(Host, abort) = std.effects;
+
+sum_of = function (
+    n: Nat,
+    items: List(u64),
+    values: Ref(Array(u64, n)),
+    long: Eq(length(items), n),
+    read: Access(values, items, part = _),
+    count: u64,
+    count_ok: Eq(nat(count), n),
+    host: Host,
+) -> (total: u64, read, host) {
+    loop (i: u64 = 0, total: u64 = 0) {
+        .Yes = i < count else {
+            .No { (total) }
+        };
+        .Ok(value = (sum = next)) = add_checked(a = total, b = values[i]) else {
+            .Error { match abort(status = 1) { } }
+        };
+        self(i = i + 1, total = next)
+    }
+};
+";
+
+#[test]
+fn a_loop_that_reads_and_adds_hands_on_no_unknown() {
+    let left = run(SUM_OF);
+    assert_eq!(left.errors, Vec::<(String, String)>::new());
+    assert_eq!(left.with_unknowns, Vec::<String>::new());
+}
+
+/// One element read through the access to an array, as `get` of
+/// `std/vec.lus` reads it. The read decides its bound under the scope of the
+/// result, and the `_` of `any_bound` is decided one line before, under a
+/// scope with one name less: the two are one proof of `Lt(nat(index),
+/// length(items))`, and that is what closes `same`.
+const GET: &str = "\
+(Ref, Access) = std.memory;
+
+get = function (
+    T: * Type,
+    n: Nat,
+    items: List(T),
+    values: Ref(Array(T, n)),
+    long: Eq(length(items), n),
+    read: Access(values, items, part = _),
+    index: u64,
+    in_bounds: Lt(nat(index), length(items)),
+) -> (got: T, same: Eq(got, nth(items, nat(index), in_bounds)), read) {
+    any_bound = nth_same(items, nat(index), in_bounds, _);
+    (got = values[index])
+};
+";
+
+#[test]
+fn a_bound_a_read_decides_is_the_hole_of_a_lemma_stated_before_it() {
+    let left = run(GET);
+    assert_eq!(left.errors, Vec::<(String, String)>::new());
+    assert_eq!(left.with_unknowns, Vec::<String>::new());
+}

@@ -255,12 +255,16 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
         Term::Decided(id) => {
             let data = cx.store().decided(id).ok_or(CoreError::BadId)?;
             let goal = zonk_at(cx, Lvl(0), data.goal, next)?;
-            if goal == data.goal {
+            // The hypotheses are part of what the term holds, as the goal is:
+            // one may have been written before an unknown in it was solved.
+            let under = decided_binders(cx, data.goal, data.hypotheses);
+            let hypotheses = zonk_terms_at(cx, under, data.hypotheses, next)?;
+            if goal == data.goal && hypotheses == data.hypotheses {
                 return Ok(term);
             }
             let made = cx.store_mut().add_decided(DecidedData {
                 goal,
-                hypotheses: data.hypotheses,
+                hypotheses,
                 certificate: data.certificate,
             });
             add_like(cx, term, Term::Decided(made))
@@ -359,6 +363,19 @@ fn zonk_twin(
     match twin_of {
         Some(place) => Ok(Some(zonk_place_parts(cx, depth, place, rec)?)),
         None => Ok(None),
+    }
+}
+
+/// How many binders the hypotheses of a decided hole stand under: the locals
+/// its goal is closed over, which are the binders of the goal when there is a
+/// hypothesis at all, since a hypothesis is a local or is read off one.
+fn decided_binders(cx: &Cx, goal: TermId, hypotheses: Range<TermId>) -> Lvl {
+    if hypotheses.is_empty() {
+        return Lvl(0);
+    }
+    match cx.store().term(goal) {
+        Some(Term::Pi(telescope, _, _)) => Lvl(cx.store().telescope_len(telescope)),
+        _ => Lvl(0),
     }
 }
 
@@ -550,11 +567,17 @@ fn same_count(cx: &Cx, old: TelescopeId, new: TelescopeId) -> Result<(), CoreErr
 
 /// The solution of a meta node, applied to the arguments the node gives it:
 /// the node is evaluated under a fresh variable for each binder it stands
-/// under, and written back out with no glued call unfolded.
+/// under, and written back out with no glued call unfolded and no solved
+/// unknown left in it.
 fn solution_of(cx: &mut Cx, depth: Lvl, node: TermId, rec: u32) -> Result<TermId, CoreError> {
     let env = fresh_env(depth);
     let value = eval_at(cx, &env, node, rec)?;
-    quote_at(cx, depth, &value, QuoteMode::Folded, rec)
+    let written = quote_at(cx, depth, &value, QuoteMode::Folded, rec)?;
+    // A solution may hold a decided hole whose goal was written before an
+    // unknown in it was solved, and quoting writes that hole as it stands.
+    // So what was written is read again: a solved unknown is replaced
+    // wherever it stands, inside a solution too.
+    zonk_at(cx, depth, written, rec.saturating_add(1))
 }
 
 /// An environment of `depth` fresh variables: the context the term stands in.
@@ -640,7 +663,11 @@ fn unsolved_in_term(cx: &Cx, term: TermId, rec: u32) -> Option<MetaId> {
         Term::Place(place) => unsolved_in_place(cx, place, next),
         // The goal of a decided hole is part of the term: a goal with an
         // unknown left in it is a hole nothing settled.
-        Term::Decided(id) => unsolved_in_term(cx, cx.store().decided(id)?.goal, next),
+        Term::Decided(id) => {
+            let data = cx.store().decided(id)?;
+            unsolved_in_term(cx, data.goal, next)
+                .or_else(|| unsolved_in_terms(cx, cx.store().terms(data.hypotheses), next))
+        }
         Term::Match(id) => {
             let data = cx.store().match_data(id)?;
             let branches = cx.store().branches(data.branches);
@@ -748,10 +775,10 @@ fn unsolved_in_value(cx: &Cx, value: &Value, rec: u32) -> Option<MetaId> {
                 Head::Bound(_, env) => unsolved_in_env(cx, env, next),
                 // The goal is a term of this store, and `zonk` goes into it,
                 // so what is left open there is left open here.
-                Head::Decided(id) => cx
-                    .store()
-                    .decided(*id)
-                    .and_then(|data| unsolved_in_term(cx, data.goal, next)),
+                Head::Decided(id) => cx.store().decided(*id).and_then(|data| {
+                    unsolved_in_term(cx, data.goal, next)
+                        .or_else(|| unsolved_in_terms(cx, cx.store().terms(data.hypotheses), next))
+                }),
                 Head::Memory(stuck) => unsolved_in_values(cx, &stuck.values(), next),
                 Head::Form(form) => unsolved_in_values(cx, &form.values(), next),
             };
