@@ -13,6 +13,7 @@
 From iris.proofmode Require Import proofmode.
 From luminus.gpfsl.logic Require Import lifting proofmode.
 From luminus Require Export access.
+From luminus Require Import wide.
 From iris.prelude Require Import options.
 
 Section instructions.
@@ -218,6 +219,147 @@ Section instructions.
     (access (array T n) l (Init (<[i := Init v]> cs)) 1 -∗ Φ) -∗
     stores tid E (at_cell T l i) ws Φ.
   Proof. intros ? _. by apply store_at. Qed.
+
+  (** * A value of several bytes *)
+
+  Lemma bytes_vals (bs : list byte) :
+    (λ b, LitV (byte_lit b)) <$> bs = LitV <$> (byte_lit <$> bs).
+  Proof. by rewrite -list_fmap_compose. Qed.
+
+  (** A load of an integer is [load_int] over its bytes, and gives the
+      pattern of its value: the value itself where it is unsigned. Any part
+      reads. *)
+  Lemma read_integer s k Hk tid E l z q :
+    ↑histN ⊆ E →
+    {{{ access (integer s k Hk) l (Init z) q }}}
+      load_int [ #l; #k; #0] @ tid; E
+    {{{ RET #(z `mod` 256 ^ k); access (integer s k Hk) l (Init z) q }}}.
+  Proof.
+    iIntros (? Φ) "[(%ws & Hl & %Hz) Hf] Post". destruct Hz as [Hr ->].
+    iEval (rewrite bytes_vals num_bytes_lit) in "Hl".
+    iDestruct (cells_vec_acc with "Hl") as "[Hl Hclose]".
+    have Hk' : Z.of_nat k = Z.of_nat (length (mem_int z k))
+      by rewrite mem_int_length.
+    rewrite Hk'.
+    iApply (load_int_spec with "Hl"); [done|apply mem_int_nums|].
+    iIntros "!> Hl". rewrite mem_int_length le_num_bytes Z.mul_0_l Z.add_0_l.
+    iApply "Post". iFrame "Hf". iExists _. iSplitL.
+    - iApply ("Hclose" with "[] Hl"). by rewrite !length_fmap.
+    - iPureIntro. split; [done|]. by rewrite bytes_vals num_bytes_lit.
+  Qed.
+
+  (** A store of an integer is [store_word] of its [k] bytes, over any
+      content. *)
+  Lemma write_integer s k Hk tid E l (c : content (integer s k Hk)) z :
+    ↑histN ⊆ E → in_width s k z →
+    {{{ access (integer s k Hk) l c 1 }}}
+      store_word [ #l; #k; #z] @ tid; E
+    {{{ RET #☠; access (integer s k Hk) l (Init z) 1 }}}.
+  Proof.
+    iIntros (? Hz Φ) "H Post".
+    iDestruct (access_put with "H") as (ws0) "(Hl & %Hlen & Hclose)".
+    simpl in Hlen. iDestruct (cells_vec_acc with "Hl") as "[Hl Hcells]".
+    iApply wp_fupd.
+    have Hk' : Z.of_nat k = Z.of_nat (length ws0) by rewrite Hlen.
+    rewrite Hk'.
+    iApply (store_int_spec with "Hl"); [done|]. iIntros "!> Hl".
+    iMod ("Hclose" $! (LitV <$> mem_int z (length ws0)) z
+      with "[Hl Hcells] []") as "H".
+    { iApply ("Hcells" with "[] Hl"). by rewrite length_fmap mem_int_length. }
+    { iPureIntro. split; [done|]. by rewrite Hlen bytes_vals num_bytes_lit. }
+    iModIntro. by iApply "Post".
+  Qed.
+
+  (** A load of an address is [load_ref] over its eight pieces. *)
+  Lemma read_ref T tid E l l' q :
+    ↑histN ⊆ E →
+    {{{ access (ref T) l (Init l') q }}}
+      load_ref [ #l] @ tid; E
+    {{{ RET #l'; access (ref T) l (Init l') q }}}.
+  Proof.
+    iIntros (? Φ) "[(%ws & Hl & %Hz) Hf] Post". destruct Hz as [Hr ->].
+    iEval (rewrite bytes_vals pieces_lit) in "Hl".
+    iDestruct (cells_vec_acc with "Hl") as "[Hl Hclose]".
+    iApply (load_ref_spec with "Hl"); [done|].
+    iIntros "!> Hl". iApply "Post". iFrame "Hf". iExists _. iSplitL.
+    - iApply ("Hclose" with "[] Hl"). by rewrite !length_fmap.
+    - iPureIntro. split; [done|]. by rewrite bytes_vals pieces_lit.
+  Qed.
+
+  (** A store of an address is [store_word] of its eight pieces. The
+      address has the bound of [T]. *)
+  Lemma write_ref T tid E l (c : content (ref T)) l' :
+    ↑histN ⊆ E → fits_at (ty_size T) l' →
+    {{{ access (ref T) l c 1 }}}
+      store_word [ #l; #8; #l'] @ tid; E
+    {{{ RET #☠; access (ref T) l (Init l') 1 }}}.
+  Proof.
+    iIntros (? Hz Φ) "H Post".
+    iDestruct (access_put with "H") as (ws0) "(Hl & %Hlen & Hclose)".
+    simpl in Hlen. iDestruct (cells_vec_acc with "Hl") as "[Hl Hcells]".
+    iApply wp_fupd.
+    iApply (store_ref_spec with "Hl"); [done..|]. iIntros "!> Hl".
+    iMod ("Hclose" $! (LitV <$> mem_loc l' 8) l' with "[Hl Hcells] []") as "H".
+    { iApply ("Hcells" with "[] Hl"). by rewrite length_fmap mem_loc_length. }
+    { iPureIntro. split; [done|]. by rewrite bytes_vals pieces_lit. }
+    iModIntro. by iApply "Post".
+  Qed.
+
+  (** Eight zero bytes, as the machine writes them. *)
+  Lemma zeros_lit : byte_lit <$> replicate 8 (Num 0) = mem_int 0 8.
+  Proof. done. Qed.
+
+  (** A load of the one-word shape gives the address, or the zero. *)
+  Lemma read_option_ref T tid E l o q :
+    ↑histN ⊆ E →
+    {{{ access (option_ref T) l (Init o) q }}}
+      load_ref [ #l] @ tid; E
+    {{{ RET (match o with None => #0 | Some l' => #l' end);
+        access (option_ref T) l (Init o) q }}}.
+  Proof.
+    iIntros (? Φ) "[(%ws & Hl & %Hz) Hf] Post". destruct Hz as [Hr ->].
+    iEval (rewrite bytes_vals) in "Hl".
+    iDestruct (cells_vec_acc with "Hl") as "[Hl Hclose]".
+    destruct o as [l'|].
+    - iEval (change (opt_bytes (Some l')) with (pieces l'); rewrite pieces_lit)
+        in "Hl". iApply (load_ref_spec with "Hl"); [done|].
+      iIntros "!> Hl". iApply "Post". iFrame "Hf". iExists _. iSplitL.
+      + iApply ("Hclose" with "[] Hl"). by rewrite !length_fmap.
+      + iPureIntro. split; [done|]. by rewrite bytes_vals /opt_bytes pieces_lit.
+    - iApply (load_ref_zero with "Hl"); [done|].
+      iIntros "!> Hl". iApply "Post". iFrame "Hf". iExists _. iSplitL.
+      + iApply ("Hclose" with "[] Hl"). done.
+      + iPureIntro. split; [done|]. done.
+  Qed.
+
+  (** A store of the one-word shape: the pieces of the address, or eight
+      zeros. *)
+  Lemma write_option_ref T tid E l (c : content (option_ref T)) o :
+    ↑histN ⊆ E → opt_ok (ty_size T) o →
+    {{{ access (option_ref T) l c 1 }}}
+      store_word [ #l; #8; match o with None => #0 | Some l' => #l' end]
+        @ tid; E
+    {{{ RET #☠; access (option_ref T) l (Init o) 1 }}}.
+  Proof.
+    iIntros (? Hz Φ) "H Post".
+    iDestruct (access_put with "H") as (ws0) "(Hl & %Hlen & Hclose)".
+    simpl in Hlen. iDestruct (cells_vec_acc with "Hl") as "[Hl Hcells]".
+    iApply wp_fupd. destruct o as [l'|].
+    - iApply (store_ref_spec with "Hl"); [done..|]. iIntros "!> Hl".
+      iMod ("Hclose" $! (LitV <$> mem_loc l' 8) (Some l')
+        with "[Hl Hcells] []") as "H".
+      { iApply ("Hcells" with "[] Hl"). by rewrite length_fmap mem_loc_length. }
+      { iPureIntro. split; [done|]. by rewrite bytes_vals /opt_bytes pieces_lit. }
+      iModIntro. by iApply "Post".
+    - have H8 : 8%Z = Z.of_nat (length ws0) by rewrite Hlen.
+      rewrite H8. iApply (store_int_spec with "Hl"); [done|].
+      iIntros "!> Hl".
+      iMod ("Hclose" $! (LitV <$> mem_int 0 (length ws0)) None
+        with "[Hl Hcells] []") as "H".
+      { iApply ("Hcells" with "[] Hl"). by rewrite length_fmap mem_int_length. }
+      { iPureIntro. split; [done|]. by rewrite Hlen bytes_vals /opt_bytes zeros_lit. }
+      iModIntro. by iApply "Post".
+  Qed.
 
   (** * Addresses inside an array *)
 

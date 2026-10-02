@@ -14,6 +14,14 @@ Print Assumptions move_out_at.
 Print Assumptions write_at.
 Print Assumptions set_at.
 
+(** A value of several bytes. *)
+Print Assumptions read_integer.
+Print Assumptions write_integer.
+Print Assumptions read_ref.
+Print Assumptions write_ref.
+Print Assumptions read_option_ref.
+Print Assumptions write_option_ref.
+
 (** Addresses inside an array. *)
 Print Assumptions index.
 Print Assumptions slice.

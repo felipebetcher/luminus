@@ -11,6 +11,7 @@ From iris.bi Require Import fractional.
 From iris.proofmode Require Import proofmode.
 From luminus.gpfsl.logic Require Import lifting proofmode.
 From luminus Require Export machine.
+From luminus Require Import wide.
 From iris.prelude Require Import options.
 
 (** * Lists *)
@@ -524,17 +525,208 @@ Section types.
   Proof. by intros ?? [= ?]. Qed.
   Local Instance ref_inj : Inj (=) (=) (λ l : loc, #l).
   Proof. by intros ?? [= ?]. Qed.
-  Local Instance option_ref_inj :
-    Inj (=) (=) (λ o : option loc, match o with None => #0 | Some l => #l end).
-  Proof. intros [?|] [?|] ?; by simplify_eq. Qed.
-
-  (** A machine integer. *)
+  (** A machine word in one cell. It is the cell of an atomic integer,
+      which an instruction of the machine reads and writes whole. An integer
+      of the program in a cell is [integer] below: its bytes. *)
   Definition int : type := word Z (λ z, #z).
-  (** [Ref(T)]: a location. It is one word, and no word of it is the zero. *)
-  Definition ref : type := word loc (λ l, #l).
-  (** [Option(Ref(T))]: one word, and [.None] is the zero. *)
-  Definition option_ref : type :=
-    word (option loc) (λ o, match o with None => #0 | Some l => #l end).
+
+  (** * Runs of bytes *)
+
+  Local Instance byte_val_inj : Inj (=) (=) (λ b, LitV (byte_lit b)).
+  Proof. intros ?? [= ?%(inj byte_lit)]. done. Qed.
+
+  (** A type whose value is a run of [k] bytes in its cells, at the
+      alignment [a]. [f x] are the bytes of [x], and [P] says which values
+      the type has. Two values of the type have two runs of bytes. The cells
+      of a value are full, and it has no erased part. *)
+  Program Definition run (A : Type) (P : A → Prop) (k a : nat)
+      (f : A → list byte) (Hf : ∀ x y, P x → P y → f x = f y → x = y)
+      (Hk : ∀ x, length (f x) = k) (Ha : is_align a) (Hak : (a | k)%nat) :
+      type := {|
+    ty_car := A;
+    ty_size := k;
+    ty_rep x q ws := ⌜P x ∧ ws = (λ b, LitV (byte_lit b)) <$> f x⌝%I;
+    ty_fill _ := replicate k 0%nat;
+    ty_empty := replicate k 1%nat;
+    ty_heights := replicate k 0%nat;
+    ty_ghost _ := replicate k [];
+    ty_code _ := blank;
+    ty_align := a;
+    ty_bytes x := Some <$> f x;
+  |}.
+  Next Obligation.
+    iIntros (A P k a f Hf Hk Ha Hak x q ws [_ ->]). by rewrite length_fmap Hk.
+  Qed.
+  Next Obligation.
+    iIntros (A P k a f Hf Hk Ha Hak x q ws) "_". by rewrite length_replicate.
+  Qed.
+  Next Obligation. intros. by rewrite length_replicate. Qed.
+  Next Obligation. intros. by rewrite length_replicate. Qed.
+  Next Obligation.
+    iIntros (A P k a f Hf Hk Ha Hak x q ws) "_". by rewrite fmap_replicate.
+  Qed.
+  Next Obligation.
+    iIntros (A P k a f Hf Hk Ha Hak x q ws) "_". iPureIntro. intros ? j.
+    rewrite fmap_replicate. destruct k as [|k]; [lia|]. simpl.
+    intros [= ?]. lia.
+  Qed.
+  Next Obligation.
+    iIntros (A P k a f Hf Hk Ha Hak x1 x2 q1 q2 ws [H1 ->] [H2 Heq]).
+    iPureIntro. intros _ _ _. apply Hf; [done..|].
+    by apply (inj (fmap (λ b, LitV (byte_lit b)))).
+  Qed.
+  Next Obligation. by iIntros (A P k a f Hf Hk Ha Hak x p q ws) "$ _". Qed.
+  Next Obligation. intros. done. Qed.
+  Next Obligation. intros. done. Qed.
+  Next Obligation.
+    iIntros (A P k a f Hf Hk Ha Hak x q ws) "_". by rewrite length_fmap Hk.
+  Qed.
+  Solve All Obligations with (intros; apply _).
+
+  Global Instance run_copy A P k a f Hf Hk Ha Hak :
+    Copy (run A P k a f Hf Hk Ha Hak).
+  Proof. split; [apply _|done]. Qed.
+
+  (** ** Integers *)
+
+  (** The values of an integer of [k] bytes, unsigned or signed. *)
+  Definition in_width (signed : bool) (k : nat) (z : Z) : Prop :=
+    if signed then (- 256 ^ k ≤ 2 * z < 256 ^ k)%Z else (0 ≤ z < 256 ^ k)%Z.
+
+  (** The bytes of a number, lowest first: its [k] low bytes, which are
+      those of its pattern of [8 * k] bits. *)
+  Definition num_bytes (z : Z) (k : nat) : list byte :=
+    (λ j, Num (byte_of z j)) <$> seq 0 k.
+
+  Lemma num_bytes_length z k : length (num_bytes z k) = k.
+  Proof. by rewrite /num_bytes length_fmap length_seq. Qed.
+
+  Lemma num_bytes_lit z k : byte_lit <$> num_bytes z k = mem_int z k.
+  Proof. by rewrite /num_bytes /mem_int -list_fmap_compose. Qed.
+
+  Lemma num_bytes_mod z k :
+    (λ b, match b with Num n => n | Piece _ _ => 0%Z end) <$> num_bytes z k =
+    (λ j, byte_of z j) <$> seq 0 k.
+  Proof. by rewrite /num_bytes -list_fmap_compose. Qed.
+
+  Lemma num_bytes_inj signed k z1 z2 :
+    in_width signed k z1 → in_width signed k z2 →
+    num_bytes z1 k = num_bytes z2 k → z1 = z2.
+  Proof.
+    intros H1 H2 Heq.
+    assert (z1 `mod` 256 ^ k = z2 `mod` 256 ^ k)%Z as Hm.
+    { rewrite -!le_num_bytes -!num_bytes_mod. by rewrite Heq. }
+    assert (0 < 256 ^ k)%Z by (apply Z.pow_pos_nonneg; lia).
+    assert ((256 ^ k | z1 - z2)%Z) as [c Hc].
+    { apply Z.mod_divide; [lia|]. by rewrite Zminus_mod Hm Z.sub_diag. }
+    set (M := (256 ^ k)%Z) in *.
+    assert (- M < z1 - z2 < M)%Z by (destruct signed; simpl in *; lia).
+    assert (c = 0)%Z as ->; [|lia].
+    destruct (Z.lt_trichotomy c 0) as [?|[?|?]]; [nia|done|nia].
+  Qed.
+
+  (** [Integer(sign, width)]: [k] bytes, at the alignment [k]. *)
+  Definition integer (signed : bool) (k : nat) (Hk : is_align k) : type :=
+    run Z (in_width signed k) k k (λ z, num_bytes z k)
+      (num_bytes_inj signed k) (λ z, num_bytes_length z k) Hk
+      (Nat.divide_refl k).
+
+  Definition u8 : type := integer false 1 is_align_1.
+  Definition u64 : type := integer false 8 is_align_8.
+  Definition i64 : type := integer true 8 is_align_8.
+
+  (** ** [Byte] *)
+
+  (** A byte is a number below 256, or one of the eight pieces of an
+      address. *)
+  Definition byte_ok (b : byte) : Prop :=
+    match b with Num n => (0 ≤ n < 256)%Z | Piece _ k => (k < 8)%nat end.
+
+  Lemma byte_single_inj (x y : byte) :
+    byte_ok x → byte_ok y → [x] = [y] → x = y.
+  Proof. by intros _ _ [= ->]. Qed.
+
+  (** [Byte]: one byte, at the alignment 1. *)
+  Definition byte_ty : type :=
+    run byte byte_ok 1 1 (λ b, [b]) byte_single_inj (λ _, eq_refl) is_align_1
+      (Nat.divide_refl 1).
+
+  (** ** Addresses *)
+
+  (** The eight pieces of an address, in order. *)
+  Definition pieces (l : loc) : list byte := Piece l <$> seq 0 8.
+
+  Lemma pieces_lit l : byte_lit <$> pieces l = mem_loc l 8.
+  Proof. by rewrite /pieces /mem_loc -list_fmap_compose. Qed.
+
+  Lemma pieces_length l : length (pieces l) = 8%nat.
+  Proof. done. Qed.
+
+  Lemma pieces_inj (P : loc → Prop) l1 l2 :
+    P l1 → P l2 → pieces l1 = pieces l2 → l1 = l2.
+  Proof. by intros _ _ [= ->]. Qed.
+
+  (** What the number of a [Ref(T)] says, with [n] the size of [T]: it is
+      above zero, and a cell of [T] there ends below [2^64] ([lang.md]
+      2.10). *)
+  Definition fits_at (n : nat) (l : loc) : Prop :=
+    (0 < addr l ∧ addr l + n < 2 ^ 64)%Z.
+
+  (** [Ref(T)]: the eight pieces of an address, at the alignment 8. Its
+      number has the bound of [T]. *)
+  Definition ref (T : type) : type :=
+    run loc (fits_at (ty_size T)) 8 8 pieces (pieces_inj _) pieces_length
+      is_align_8 (Nat.divide_refl 8).
+
+  (** The one-word shape, [Option(Ref(T))]: the pieces of the address, or
+      eight zeros for [.None]. *)
+  Definition opt_ok (n : nat) (o : option loc) : Prop :=
+    match o with None => True | Some l => fits_at n l end.
+
+  Definition opt_bytes (o : option loc) : list byte :=
+    match o with None => replicate 8 (Num 0) | Some l => pieces l end.
+
+  Lemma opt_bytes_inj n o1 o2 :
+    opt_ok n o1 → opt_ok n o2 → opt_bytes o1 = opt_bytes o2 → o1 = o2.
+  Proof. destruct o1, o2; simpl; by intros _ _ [=]; subst. Qed.
+
+  Lemma opt_bytes_length o : length (opt_bytes o) = 8%nat.
+  Proof. by destruct o. Qed.
+
+  Definition option_ref (T : type) : type :=
+    run (option loc) (opt_ok (ty_size T)) 8 8 opt_bytes
+      (opt_bytes_inj _) opt_bytes_length is_align_8 (Nat.divide_refl 8).
+
+  (** ** [Unaligned(T)] *)
+
+  (** [T] at the alignment 1: the same values, cells and bytes. *)
+  Program Definition unaligned (T : type) : type := {|
+    ty_car := ty_car T;
+    ty_size := ty_size T;
+    ty_rep := ty_rep T;
+    ty_fill := ty_fill T;
+    ty_empty := ty_empty T;
+    ty_heights := ty_heights T;
+    ty_ghost := ty_ghost T;
+    ty_code := ty_code T;
+    ty_align := 1;
+    ty_bytes := ty_bytes T;
+  |}.
+  Next Obligation. intros T. apply ty_rep_size. Qed.
+  Next Obligation. intros T. apply ty_fill_size. Qed.
+  Next Obligation. intros T. apply ty_empty_size. Qed.
+  Next Obligation. intros T. apply ty_heights_size. Qed.
+  Next Obligation. intros T. apply ty_ghost_heights. Qed.
+  Next Obligation. intros T. apply ty_fill_mark. Qed.
+  Next Obligation. intros T. apply ty_agree. Qed.
+  Next Obligation. intros T. apply ty_join. Qed.
+  Next Obligation. intros. apply is_align_1. Qed.
+  Next Obligation. intros. apply Nat.divide_1_l. Qed.
+  Next Obligation. intros T. apply ty_bytes_size. Qed.
+  Solve All Obligations with (intros; apply _).
+
+  Global Instance unaligned_copy T : Copy T → Copy (unaligned T).
+  Proof. intros [??]. split; [apply _|done]. Qed.
 
   (** An erased field: a value the content names and no cell holds. [f]
       says which erased value it is. *)
