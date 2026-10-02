@@ -2374,12 +2374,14 @@ impl Numbers {
         let address = hand.function_of("memory.address", &binders, word);
 
         // pub extern with_address: function (T: Type, at: Ref(T), a: u64,
-        //     not_null: Not(Eq(nat(a), 0))) -> (to: Ref(T), same: Eq(address(to), a));
+        //     not_null: Not(Eq(nat(a), 0)), fits: Lt(add(nat(a), size(T)), pow2(64)))
+        //     -> (to: Ref(T), same: Eq(address(to), a));
         let mut binders = with_cell(hand, "at", false);
         binders.push(hand.binder("a", Word));
         binders.push(hand.binder("not_null", Erased));
-        // Under `T`, `at`, `a` and `not_null`.
-        let under = hand.b.var(3);
+        binders.push(hand.binder("fits", Erased));
+        // Under `T`, `at`, `a`, `not_null` and `fits`.
+        let under = hand.b.var(4);
         let to = hand.ref_of(under);
         let to = hand.b.written(Written::None, "to", to);
         let same = hand.binder("same", Erased);
@@ -2485,7 +2487,13 @@ impl Hand {
     /// `name = with_address(u64, at, a).to`, of the address and the number
     /// in scope under those names.
     fn at_number(&mut self, numbers: &Numbers, body: &mut Body, name: &str, at: &str, a: &str) {
-        let args = [self.word, self.v(body, at), self.v(body, a), self.erased()];
+        let args = [
+            self.word,
+            self.v(body, at),
+            self.v(body, a),
+            self.erased(),
+            self.erased(),
+        ];
         let call = self.call(numbers.with_address, &args);
         let to = self.b.proj(call, 0, "to");
         let cell = self.ref_of(self.word);
