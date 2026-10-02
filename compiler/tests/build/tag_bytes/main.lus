@@ -42,6 +42,11 @@ main = function (host: Host) -> (host) {
     // A write reads no byte, so the bytes are forgotten and the cell holds
     // a `Shape` again (lang.md 4.6).
     mut shape = .Narrow(byte = 5);
+    match shape {
+        .Empty { puts(text = "the cell is empty"); }
+        .Narrow { puts(text = "the cell is narrow again"); }
+        .Wide { puts(text = "the cell is wide"); }
+    };
     link: Link = .End;
     word = bytes.bytes_of(at = link.ref);
     (values = zeros) = bytes.freeze_bytes(count = 8, at = word);

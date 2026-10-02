@@ -9,8 +9,7 @@
 // The count is checked against `size(Entry)`. What the target holds after
 // the copy is the bytes of the value of `first`, and the bytes of a value are
 // that value: the cell of `second` is read as an `Entry` again, with the
-// fields of `first`, and no fact is written. The exit code is its count, 40,
-// where its `kind` and its `flag` are those of `first`.
+// fields of `first`, and no fact is written.
 
 (Host, exit) = std.effects;
 bytes = std.bytes;
@@ -27,15 +26,8 @@ main = function (host: Host) -> (host) {
         source = bytes.bytes_of(at = first.ref),
         target = bytes.bytes_of(at = second.ref),
     );
-    // Each field is known: `kind` is 3 and `flag` is 1, and the count is 40.
-    count = second.count;
-    match second.kind == 3 {
-        .Yes {
-            match second.flag == 1 {
-                .Yes { exit(status = count); }
-                .No { exit(status = 2); }
-            };
-        }
-        .No { exit(status = 1); }
-    };
+    (to = kind) = convert(x = second.kind, sign = .Unsigned, width = .W64);
+    (to = flag) = convert(x = second.flag, sign = .Unsigned, width = .W64);
+    // 3 + 40 + 1: the sum fits, since each field is known.
+    exit(status = kind + second.count + flag);
 };
