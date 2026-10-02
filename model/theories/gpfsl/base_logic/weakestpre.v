@@ -118,6 +118,25 @@ Proof.
   by apply (nopro_lang.proph_step_tview_sqsubseteq _ _ _ _ _ _ _ _ STEP).
 Qed.
 
+(* What an allocation gives is the first cell of a block. *)
+Lemma iwp_alloc_offset_post E (n : Z) (Φ: nopro_lang.val → iProp Σ) 𝓥 :
+  WP Alloc #n at 𝓥 @ E {{ Φ }} -∗
+  WP Alloc #n at 𝓥 @ E
+    {{ λ v𝓥', ⌜∃ l : loc, nopro_lang.val_val v𝓥' = #l ∧ l.2 = 0⌝ ∗ Φ v𝓥' }}%V.
+Proof.
+  iIntros "WP".
+  rewrite !wp_unfold /wp_pre /= /nopro_lang.to_val /=.
+  iIntros (σ ns κ κs n') "Hσ". iMod ("WP" $! σ ns κ κs n' with "Hσ") as "[$ WP]".
+  iIntros "!>" (e' σ' efs STEP) "Hlc".
+  iMod ("WP" $! e' σ' efs with "[//] [$]") as "WP".
+  iIntros "!> !>". iApply (step_fupdN_wand with "WP").
+  iIntros ">(Hσ & WP & Hefs)".
+  apply alloc_prim_step in STEP as (l & 𝓥' & -> & Hl).
+  iModIntro. iFrame "Hσ Hefs".
+  rewrite !wp_unfold /wp_pre /= /nopro_lang.to_val /=.
+  iMod "WP" as "$". iPureIntro. by exists l.
+Qed.
+
 Lemma wp_seen_post E e (Φ: nopro_lang.val → iProp Σ) 𝓥 (SUB: ↑histN ⊆ E) :
   seen 𝓥 -∗
   WP e at 𝓥 @ E {{ Φ }} -∗
@@ -208,6 +227,18 @@ Proof.
   iIntros ([v 𝓥']) "/= (% & $ & HΦ)". iSpecialize ("H" $! v).
   rewrite (monPred_mono _ _ _ H𝓥) (monPred_mono _ _ _ (cur_mono 𝓥 𝓥' _)) //.
   iApply ("H" with "HΦ").
+Qed.
+
+(* What an allocation gives is the first cell of a block. *)
+Lemma wp_alloc_offset_post tid E (n : Z) Φ :
+  wp tid E (Alloc #n) Φ -∗
+  wp tid E (Alloc #n) (λ v, ⌜∃ l : loc, v = #l ∧ l.2 = 0⌝ ∗ Φ v)%I.
+Proof.
+  rewrite wp_eq /wp_def. iStartProof (iProp _).
+  iIntros "% WP" (𝓥 H𝓥) "H𝓥 #Hs".
+  iDestruct (iwp_alloc_offset_post with "[-]") as "WP";
+    [by iApply ("WP" with "[//] H𝓥")|].
+  iApply wp_mono; [|by iApply "WP"]. iIntros ([v 𝓥']) "(% & $ & $)". done.
 Qed.
 
 Lemma fupd_wp tid E e Φ :

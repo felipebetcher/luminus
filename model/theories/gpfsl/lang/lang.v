@@ -27,6 +27,41 @@ Open Scope loc_scope.
 
 Open Scope Z_scope.
 
+(** The number of an address. The blocks are placed at numbers by a function
+    fixed once. A number counts cells: a cell of this machine is one word, so
+    every address is aligned. [place b] is the number of the cell of block [b]
+    at offset 0. *)
+Definition place (b : location.block) : Z := Z.pos b.
+Definition addr (l : loc) : Z := place l.1 + l.2.
+(* The address of the block of [l] whose number is [a]. *)
+Definition with_address (l : loc) (a : Z) : loc := (l.1, a - place l.1).
+
+Lemma place_pos b : 0 < place b.
+Proof. rewrite /place. lia. Qed.
+
+Lemma addr_shift l (n : nat) : addr (l >> n) = addr l + n.
+Proof. rewrite /addr /shift /=. lia. Qed.
+
+(* Inside one block, two addresses with one number are one address. *)
+Lemma addr_inj_block l1 l2 : l1.1 = l2.1 → addr l1 = addr l2 → l1 = l2.
+Proof.
+  destruct l1 as [b1 o1], l2 as [b2 o2]. rewrite /addr /=.
+  intros -> ?. f_equal. lia.
+Qed.
+
+Lemma with_address_addr l a : addr (with_address l a) = a.
+Proof. rewrite /addr /with_address /=. lia. Qed.
+
+Lemma with_address_block l a : (with_address l a).1 = l.1.
+Proof. done. Qed.
+
+Lemma with_address_same l : with_address l (addr l) = l.
+Proof. destruct l as [b o]. rewrite /with_address /addr /=. f_equal. lia. Qed.
+
+Lemma with_address_twice l a b :
+  with_address (with_address l a) b = with_address l b.
+Proof. done. Qed.
+
 (** Literals **)
 Inductive lit := | LitPoison | LitLoc (l : loc) | LitInt (n : Z).
 
@@ -34,9 +69,16 @@ Global Instance lit_inhabited : Inhabited lit := populate LitPoison.
 
 (** Expressions and values. *)
 
-Inductive un_op := | NegOp | MinusUnOp.
+(* [AddrOp] gives the number of an address. *)
+Inductive un_op := | NegOp | MinusUnOp | AddrOp.
 
-Inductive bin_op := | PlusOp | MinusOp | MultOp | ModOp | LeOp | LtOp | EqOp | OffsetOp.
+(* [WithAddrOp] gives the address of the same block that has a given number.
+   [AtAddrOp] takes a number and the address it means, and gives the address;
+   it has no step where the number is not the number of the address.
+   [EqAddrOp] compares the numbers of two addresses. *)
+Inductive bin_op :=
+  | PlusOp | MinusOp | MultOp | ModOp | LeOp | LtOp | EqOp | OffsetOp
+  | WithAddrOp | AtAddrOp | EqAddrOp.
 
 Module base.
   (** Base expression language without views *)
@@ -241,7 +283,9 @@ Module base.
   | UnOpNeg z :
       un_op_eval NegOp (LitInt z) (lit_of_bool $ bool_decide (z = 0))
   | UnOpMinus z :
-      un_op_eval MinusUnOp (LitInt z) (LitInt (-z)).
+      un_op_eval MinusUnOp (LitInt z) (LitInt (-z))
+  | UnOpAddr l :
+      un_op_eval AddrOp (LitLoc l) (LitInt (addr l)).
 
   Notation memory := (@memory loc lblock_loc val).
   Notation event := (@event loc val).
@@ -318,7 +362,25 @@ Module base.
   | BinOpEqFalse l1 l2 :
       lit_neq l1 l2 → bin_op_eval M EqOp l1 l2 (lit_of_bool false)
   | BinOpOffset l z :
-      bin_op_eval M OffsetOp (LitLoc l) (LitInt z) (LitLoc $ l >> Z.to_nat z).
+      bin_op_eval M OffsetOp (LitLoc l) (LitInt z) (LitLoc $ l >> Z.to_nat z)
+  | BinOpWithAddr l a :
+      bin_op_eval M WithAddrOp (LitLoc l) (LitInt a) (LitLoc $ with_address l a)
+  (* The number is an operand of the program. The address it means is an
+     operand that a compiled program does not have. *)
+  | BinOpAtAddr l :
+      bin_op_eval M AtAddrOp (LitInt (addr l)) (LitLoc l) (LitLoc l)
+  (* The comparison of two addresses is that of their numbers. It does not
+     read the memory. *)
+  | BinOpEqAddr l1 l2 :
+      bin_op_eval M EqAddrOp (LitLoc l1) (LitLoc l2)
+                  (lit_of_bool $ bool_decide (addr l1 = addr l2)).
+
+  (* What an allocation asks of the address it gives: it is the first cell of
+     its block, and no cell that is live has the number of one of its cells. *)
+  Definition alloc_fits M (l : loc) (n : nat) : Prop :=
+    l.2 = 0 ∧
+    ∀ l', l' ∈ dom M → ¬ cell_deallocated (M !!c l') →
+      ∀ i : nat, (i < n)%nat → addr l' ≠ addr (l >> i).
 
   (* What an update in place writes. It adds or subtracts, and no other
      operator is an instruction of a processor here. *)
@@ -374,6 +436,7 @@ Module base.
                   [e]
   | AllocS n l:
       0 < n →
+      alloc_fits M l (Z.to_nat n) →
       base_step M 𝓥 (Alloc $ Lit $ LitInt n)
                   (Some $ event.Alloc l (Z.to_pos n))
                   (Lit $ LitLoc l)
@@ -580,10 +643,12 @@ Module base.
     refine (inj_countable'
       (λ o, match o with PlusOp => 0 | MinusOp => 1 | MultOp => 2 |
                     LeOp => 3 | LtOp => 4 | EqOp => 5 | OffsetOp => 6 |
-                    ModOp => 7 end)
+                    ModOp => 7 | WithAddrOp => 8 | AtAddrOp => 9 |
+                    EqAddrOp => 10 end)
       (λ x, match x with 0 => PlusOp | 1 => MinusOp | 2 => MultOp |
                     3 => LeOp | 4 => LtOp | 5 => EqOp | 6 => OffsetOp |
-                    _ => ModOp end) _);
+                    7 => ModOp | 8 => WithAddrOp | 9 => AtAddrOp |
+                    _ => EqAddrOp end) _);
     by intros [].
   Qed.
   Global Instance un_op_dec_eq : EqDecision un_op.
@@ -591,8 +656,9 @@ Module base.
   Global Instance un_op_countable : Countable un_op.
   Proof.
     refine (inj_countable'
-      (λ o, match o with NegOp => true | MinusUnOp => false end)
-      (λ x, match x with true => NegOp | false => MinusUnOp end) _); by intros [].
+      (λ o, match o with NegOp => 0 | MinusUnOp => 1 | AddrOp => 2 end)
+      (λ x, match x with 0 => NegOp | 1 => MinusUnOp | _ => AddrOp end) _);
+    by intros [].
   Qed.
 
   Global Instance lit_dec_eq : EqDecision lit.
@@ -1258,6 +1324,116 @@ Proof.
     by econstructor.
 Qed.
 
+(** An allocation gives the first cell of a block. *)
+Lemma alloc_prim_step (n : Z) 𝓥 (ρ : pstate) κ e2 (ρ2 : pstate) efs :
+  language.prim_step (mkExpr (Alloc (Lit (LitInt n))) 𝓥) ρ κ e2 ρ2 efs →
+  ∃ (l : loc) 𝓥', e2 = mkExpr (Lit (LitLoc l)) 𝓥' ∧ l.2 = 0.
+Proof.
+  intros [K e1' e2' Heq1 Heq2 STEP].
+  assert (K = []) as ->.
+  { eapply (atomic_instr_sub_redexes (Alloc (Lit (LitInt n))) 𝓥);
+      [by eexists|done|].
+    by eapply (val_base_stuck e1'). }
+  simpl in *. subst e1' e2.
+  inversion STEP as [?? κ0 ???? MemStep| |]; subst.
+  inversion MemStep; subst;
+    lazymatch goal with [ X : base_step _ _ _ _ _ _ |- _] => inversion X end;
+    subst.
+  lazymatch goal with [ X : alloc_fits _ _ _ |- _] => destruct X end.
+  by eexists _, _.
+Qed.
+
+(** Two live cells have two numbers. A cell is live where it was allocated
+    and not freed. An allocation adds the cells it gives and no other step
+    adds a cell, so every step keeps this. *)
+Definition live (M : memory) (l : loc) : Prop :=
+  M !!c l ≠ ∅ ∧ ¬ cell_deallocated (M !!c l).
+Definition numbers_inv (M : memory) : Prop :=
+  ∀ l1 l2, live M l1 → live M l2 → addr l1 = addr l2 → l1 = l2.
+
+Lemma numbers_inv_empty : numbers_inv ∅.
+Proof. intros l1 l2 [NE _]. by destruct NE. Qed.
+
+(* A cell that is live after a step was live before it, or the step is the
+   allocation that gave it. *)
+Lemma machine_step_live 𝓥 (M : memory) 𝓢 evt ot 𝑚s 𝓥' (M' : memory) 𝓢' l :
+  lbl_machine_step 𝓥 M 𝓢 evt ot 𝑚s 𝓥' M' 𝓢' →
+  live M' l →
+  live M l ∨
+  ∃ (l0 : loc) (n : positive) (i : nat),
+    evt = event.Alloc l0 n ∧ l = l0 >> i ∧ (i < Pos.to_nat n)%nat.
+Proof.
+  have WRITE : ∀ 𝑚 M2, memory_write M 𝑚 M2 → live M2 l → live M l.
+  { intros 𝑚 M2 [MEM _ _ _ ALLOC [t' [IS _]]] LIVE.
+    destruct (decide (l = mloc 𝑚)) as [->|NEq].
+    - split.
+      + intros EqE. rewrite memory_lookup_cell EqE lookup_empty in IS.
+        by destruct IS.
+      + intros (t & m & Eqm & EqD & _)%cell_deallocated_correct1.
+        rewrite -memory_lookup_cell in Eqm. by apply (ALLOC _ _ Eqm).
+    - by rewrite /live (lookup_mem_addins_old_first_eq _ _ _ _ MEM NEq). }
+  intros STEP LIVE. inversion STEP; subst; try by left.
+  - (* An allocation. *)
+    rename select (alloc_step _ _ _ _ _ _ _) into ALLOC.
+    inversion ALLOC. subst.
+    rename select (memory_alloc _ _ _ _ _) into MEMALL.
+    inversion MEMALL as [LEN AMES ADD _].
+    destruct (decide (l ∈ (mloc <$> 𝑚s))) as [IN|NIN].
+    + right. apply list_elem_of_fmap in IN as (𝑚 & -> & IN).
+      apply list_elem_of_lookup in IN as [i Eqi].
+      destruct (AMES _ _ Eqi) as [Eql _].
+      eexists _, _, i. split; [done|]. split; [done|].
+      rewrite -LEN. by eapply lookup_lt_Some.
+    + left. rewrite /live (mem_list_addins_old _ _ _ l ADD); [done|].
+      intros 𝑚 IN ->. apply NIN, list_elem_of_fmap. by eexists.
+  - (* A free. *)
+    rename select (dealloc_step _ _ _ _ _ _ _) into DEALLOC.
+    inversion DEALLOC. subst.
+    rename select (memory_dealloc _ _ _ _ _) into MEMALL.
+    inversion MEMALL as [LEN DMES ADD _].
+    left. destruct (decide (l ∈ (mloc <$> 𝑚s))) as [IN|NIN].
+    + apply list_elem_of_fmap in IN as (𝑚 & -> & IN).
+      apply list_elem_of_lookup in IN as [i Eqi].
+      destruct (DMES _ _ Eqi) as (_ & _ & _ & ND & t' & IS). split.
+      * intros EqE. rewrite memory_lookup_cell EqE lookup_empty in IS.
+        by destruct IS.
+      * intros (t & m & Eqm & EqD & _)%cell_deallocated_correct1.
+        rewrite -memory_lookup_cell in Eqm. by destruct (ND _ _ Eqm).
+    + rewrite /live (mem_list_addins_old _ _ _ l ADD); [done|].
+      intros 𝑚 IN ->. apply NIN, list_elem_of_fmap. by eexists.
+  - (* A store. *)
+    rename select (write_step _ _ _ _ _ _ _) into WSTEP.
+    left. destruct WSTEP as [W _]. by eapply WRITE.
+  - (* An update. *)
+    rename select (write_step _ _ _ _ _ _ _) into WSTEP.
+    left. destruct WSTEP as [W _]. by eapply WRITE.
+Qed.
+
+Lemma base_step_numbers_inv e σ κ e' σ' efs :
+  nopro_lang.base_step e σ κ e' σ' efs →
+  numbers_inv σ.(mem) → numbers_inv σ'.(mem).
+Proof.
+  intros STEP INV. inversion STEP; subst; [done|]. simpl.
+  have OLD := machine_step_live _ _ _ _ _ _ _ _ _ _ PStep.
+  have LEN : ∀ n : Z, 0 < n → Pos.to_nat (Z.to_pos n) = Z.to_nat n.
+  { intros n ?. by rewrite -Z2Nat.inj_pos Z2Pos.id. }
+  intros l1 l2 L1 L2 EqA.
+  destruct (OLD _ L1) as [O1|(l0 & n & i1 & -> & -> & Lt1)].
+  - destruct (OLD _ L2) as [O2|(l0 & n & i2 & -> & -> & Lt2)]; [by apply INV|].
+    exfalso. inversion ExprStep as [| | | | | |n' ?? [_ FITS]| | | | | | | | |].
+    subst. destruct O1 as [NE ND].
+    apply (FITS l1) with (i := i2);
+      [by apply memory_loc_elem_of_dom|done| |done].
+    rewrite LEN in Lt2; done.
+  - inversion ExprStep as [| | | | | |n' ?? [_ FITS]| | | | | | | | |]. subst.
+    destruct (OLD _ L2) as [[NE ND]|(l0' & n0 & i2 & [= <- <-] & -> & Lt2)].
+    + exfalso.
+      apply (FITS l2) with (i := i1);
+        [by apply memory_loc_elem_of_dom|done| |done].
+      rewrite LEN in Lt1; done.
+    + by apply addr_inj_block.
+Qed.
+
 Lemma fill_base_nopro (K : list nopro_lang.ectx_item) e 𝓥 :
   mkExpr (fill K e) 𝓥 = ectxi_language.fill K (mkExpr e 𝓥).
 Proof.
@@ -1266,17 +1442,57 @@ Qed.
 
 Section Progress.
   (** Lemmas for progress *)
+  (* A number that no address of the memory is above, and no block of it. *)
+  Definition number_bound (M : memory) : Z :=
+    foldr (λ (l : loc) z, z `max` (place l.1 `max` addr l)) 0 (elements (dom M)).
+  (* A block that has no cell in the memory, and whose cells from offset 0 on
+     have numbers that no cell of the memory has. *)
+  Definition fresh_number_block (M : memory) : location.block :=
+    Z.to_pos (number_bound M + 1).
+
+  Lemma number_bound_spec (M : memory) :
+    0 ≤ number_bound M ∧
+    ∀ l : loc, l ∈ dom M → place l.1 ≤ number_bound M ∧ addr l ≤ number_bound M.
+  Proof.
+    rewrite /number_bound. setoid_rewrite <-elem_of_elements.
+    induction (elements (dom M)) as [|l' ls [IH0 IH]]; simpl.
+    - split; [done|]. by intros ? ?%elem_of_nil.
+    - split; [lia|]. intros l [->|IN%IH]%elem_of_cons; lia.
+  Qed.
+
+  Lemma fresh_number_block_fresh (M : memory) i :
+    (fresh_number_block M, i) ∉ dom M.
+  Proof.
+    destruct (number_bound_spec M) as [Ge0 Le].
+    intros [Lt _]%Le. revert Lt.
+    rewrite /fresh_number_block /place /=. lia.
+  Qed.
+
+  Lemma fresh_number_block_fits (M : memory) (n : nat) :
+    alloc_fits M (fresh_number_block M, 0) n.
+  Proof.
+    destruct (number_bound_spec M) as [Ge0 Le].
+    split; [done|]. intros l' [_ Lt]%Le _ i _.
+    rewrite addr_shift.
+    have -> : addr (fresh_number_block M, 0) = number_bound M + 1.
+    { rewrite /addr /fresh_number_block /place /=. lia. }
+    lia.
+  Qed.
+
+  (* The machine never fails to allocate: there is a block that is new and
+     that is placed above every address of the memory. *)
   Lemma alloc_fresh_base_step n σ 𝓥
     (CLOSED: 𝓥 ∈ σ.(mem)):
-    let l := (fresh_block σ.(mem), 0) in
+    let l := (fresh_number_block σ.(mem), 0) in
     0 < n →
     ∃ σ' 𝓥', nopro_lang.base_step (mkExpr (Alloc $ Lit n) 𝓥) σ []
                                   (mkExpr (Lit $ LitLoc l) 𝓥') σ' [].
   Proof.
     intros l Hn.
     have ALLOC : alloc σ.(mem) (Pos.to_nat $ Z.to_pos n) l.
-    { apply lblock_alloc_fresh. lia. }
+    { constructor; [lia|]. intros i. apply fresh_number_block_fresh. }
     have STEP := (alloc_progress 𝓥 σ.(mem) σ.(sc) l (Z.to_pos n) CLOSED ALLOC).
+    have FITS := fresh_number_block_fits σ.(mem) (Z.to_nat n).
     eexists _, _. econstructor 2; [by econstructor..|done|done|constructor|].
     move => evt2 e2 efs2 ots 𝑚s2 𝓥2 M2 𝓢2 STEP' MSTEP'.
     inversion STEP'. constructor.

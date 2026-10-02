@@ -41,12 +41,13 @@ Theorem vlwp_adequacy Σ code `{!noprolGpreS Σ, !levGpreS Σ code}
     e (σ : state) ps 𝓥 (φ : val → Prop) :
   Wf σ →
   𝓥 ∈ σ.(mem) →
+  numbers_inv σ.(mem) →
   (∀ `{!noprolG Σ, !levGS Σ code} tid,
      ⎡time_ctx⎤ -∗ closed (Thread 0) -∗
      vlwp (Universe0:=U) tid ⊤ e (λ v, ⌜φ v⌝)) →
   adequate NotStuck (e at 𝓥) (mkPState σ ps) (λ v _, φ v).
 Proof.
-  intros WFσ H𝓥 Hwp. apply (lwp_adequacy Σ nopro_lang _ _ _ (λ n, n)).
+  intros WFσ H𝓥 NUM Hwp. apply (lwp_adequacy Σ nopro_lang _ _ _ (λ n, n)).
   intros Hinv κs.
   set (M := mem_cut σ.(mem) σ.(na)).
   iMod (gen_heap_init (to_hist M)) as (HEAPG) "(Hist & hists & metas)".
@@ -87,7 +88,7 @@ Proof.
   iExists (@noprolG_irisG Σ NOPROLG), (weak_at_rest (Universe0:=U NOPROLG LEVG)).
   do 2 (iSplit; [done|]).
   iSplitL "HAσ Htime Hproph".
-  { rewrite /= /hist_interp /=. iFrame "HAσ Htime HInv Hproph". }
+  { rewrite /= /hist_interp /=. by iFrame "HAσ Htime HInv Hproph". }
   iSplitL "Hr Hp".
   { iSplitL "Hr"; [|by iExists _]. iExists 𝓥.(cur).
     iApply (monPred_in_entails with "[Hr]"); [apply reg_rest_closed|].
@@ -107,13 +108,14 @@ Corollary vlwp_safe Σ code `{!noprolGpreS Σ, !levGpreS Σ code}
     e (σ : state) ps 𝓥 t2 σ2 e2 :
   Wf σ →
   𝓥 ∈ σ.(mem) →
+  numbers_inv σ.(mem) →
   (∀ `{!noprolG Σ, !levGS Σ code} tid,
      ⎡time_ctx⎤ -∗ closed (Thread 0) -∗
      vlwp (Universe0:=U) tid ⊤ e (λ _, True)) →
   rtc erased_step ([(e at 𝓥)%E], mkPState σ ps) (t2, σ2) →
   e2 ∈ t2 → not_stuck e2 σ2.
 Proof.
-  intros ?? Hwp Hsteps He2.
+  intros ??? Hwp Hsteps He2.
   eapply (adequate_not_stuck NotStuck (e at 𝓥)%E (mkPState σ ps) (λ _ _, True));
     [|done..].
   apply (vlwp_adequacy Σ code U e σ ps 𝓥 (λ _, True)); [done..|].
@@ -141,7 +143,7 @@ Corollary vlwp_adequacy_start Σ code `{!noprolGpreS Σ, !levGpreS Σ code}
   adequate NotStuck (e at init_tview) (mkPState (mkGB ∅ ∅ ∅) ∅) (λ v _, φ v).
 Proof.
   intros Hwp. destruct start_wf.
-  by apply (vlwp_adequacy Σ code U e _ _ _ φ).
+  by apply (vlwp_adequacy Σ code U e _ _ _ φ); [..|apply numbers_inv_empty|].
 Qed.
 
 Corollary vlwp_safe_start Σ code `{!noprolGpreS Σ, !levGpreS Σ code}
@@ -153,5 +155,6 @@ Corollary vlwp_safe_start Σ code `{!noprolGpreS Σ, !levGpreS Σ code}
   rtc erased_step ([(e at init_tview)%E], mkPState (mkGB ∅ ∅ ∅) ∅) (t2, σ2) →
   e2 ∈ t2 → not_stuck e2 σ2.
 Proof.
-  intros Hwp. destruct start_wf. by eapply (vlwp_safe Σ code U).
+  intros Hwp. destruct start_wf.
+  pose proof numbers_inv_empty. by eapply (vlwp_safe Σ code U).
 Qed.

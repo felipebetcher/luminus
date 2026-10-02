@@ -63,13 +63,15 @@ Global Instance subG_noprolGpreS {Σ} : subG noprolΣ Σ → noprolGpreS Σ.
 Proof. solve_inG. Qed.
 
 Implicit Type (φ : val → Prop) (tid : thread_id).
+(* The memory the machine starts from has two numbers for two live cells. *)
 Lemma noprol_adequacy Σ `{!noprolGpreS Σ} e (σ : state) ps 𝓥 φ :
   Wf σ →
   𝓥 ∈ σ.(mem) →
+  numbers_inv σ.(mem) →
   (∀ `{noprolG Σ} tid, ⎡ time_ctx ⎤ -∗ WP e @ tid; ⊤ {{ v, ⌜φ v⌝ }}) →
   adequate NotStuck (e at 𝓥) (mkPState σ ps) (λ v _, φ v).
 Proof.
-  intros WFσ H𝓥 Hwp. apply adequate_alt.
+  intros WFσ H𝓥 NUM Hwp. apply adequate_alt.
   intros t2 σ2 [n [κs Hsteps]]%erased_steps_nsteps.
   eapply (wp_strong_adequacy Σ _); [|done]=> Hinv.
   set (M := mem_cut σ.(mem) σ.(na)).
@@ -112,7 +114,7 @@ Proof.
           (@state_interp_mono _ nopro_lang Σ NoprolIrisG).
   simpl.
   iSplitL "HAσ Htime Hproph".
-  - rewrite /hist_interp /=. iFrame "HAσ Htime HInv Hproph".
+  - rewrite /hist_interp /=. by iFrame "HAσ Htime HInv Hproph".
   - iSplitL "hV2 TIME tid".
     + iSplitL "hV2 tid"; last done.
       iDestruct (Hwp _ tid with "TIME") as "H".
@@ -130,10 +132,11 @@ Qed.
 Lemma noprol_adequacy_no_time Σ `{!noprolGpreS Σ} e (σ : state) ps 𝓥 φ :
   Wf σ →
   𝓥 ∈ σ.(mem) →
+  numbers_inv σ.(mem) →
   (∀ `{noprolG Σ} tid, ⊢ WP e @ tid; ⊤ {{ v, ⌜φ v⌝ }}) →
   adequate NotStuck (e at 𝓥) (mkPState σ ps) (λ v _, φ v).
 Proof.
-  intros ?? Hwp. eapply noprol_adequacy; [done..|].
+  intros ??? Hwp. eapply noprol_adequacy; [done..|].
   intros HG tid. iIntros "_". by iApply Hwp.
 Qed.
 
@@ -141,7 +144,8 @@ Lemma noprol_adequacy' Σ `{!noprolGpreS Σ} e φ:
   (∀ `{noprolG Σ} tid, ⎡ time_ctx ⎤ -∗ WP e @ tid; ⊤ {{ v, ⌜φ v⌝ }}) →
   adequate NotStuck (e at init_tview) (mkPState (mkGB ∅ ∅ ∅) ∅) (λ v _, φ v).
 Proof.
-  intros. eapply noprol_adequacy=>//. split=>//. split=> l /=.
+  intros. eapply noprol_adequacy=>//; [|apply numbers_inv_empty].
+  split=>//. split=> l /=.
   - destruct (memory_loc_not_elem_of_dom (VAL := val) l ∅) as [EQ _].
     rewrite EQ //. intros t m. naive_solver.
   - destruct (memory_loc_not_elem_of_dom (VAL := val) l ∅) as [EQ _].
@@ -152,7 +156,8 @@ Lemma noprol_adequacy_no_time' Σ `{!noprolGpreS Σ} e φ:
   (∀ `{noprolG Σ} tid, ⊢ WP e @ tid; ⊤ {{ v, ⌜φ v⌝ }}) →
   adequate NotStuck (e at init_tview) (mkPState (mkGB ∅ ∅ ∅) ∅) (λ v _, φ v).
 Proof.
-  intros. eapply noprol_adequacy_no_time=>//. split=>//. split=> l /=.
+  intros. eapply noprol_adequacy_no_time=>//; [|apply numbers_inv_empty].
+  split=>//. split=> l /=.
   - destruct (memory_loc_not_elem_of_dom (VAL := val) l ∅) as [EQ _].
     rewrite EQ //. intros t m. naive_solver.
   - destruct (memory_loc_not_elem_of_dom (VAL := val) l ∅) as [EQ _].

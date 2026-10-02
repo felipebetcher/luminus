@@ -19,6 +19,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `builtin.v` | The cell of a local, the address of a field, the cut of a record by field with its shell, and its mend. |
 | `adequacy.v` | Soundness: a program proved with the lemmas has no undefined behaviour. |
 | `example.v` | Two small programs proved with the lemmas and nothing else, and safe by soundness. |
+| `numbers.v` | The number of an address: `address`, `with_address`, `expose`, `from_exposed`, `==`, `placed`, and two programs proved safe. |
 | `assumptions.v` | `Print Assumptions` on each lemma of the tables below. |
 | `gpfsl/` | The language and the logic of gpfsl, copied, with the instructions the model adds. |
 
@@ -45,8 +46,8 @@ reaches:
 | `fetch_add` and `fetch_sub` as one instruction | No. A load and a compare-and-exchange in a loop are several steps, and several steps do not stand where an invariant of kind `.Atomic` is open. | Yes: one instruction more in `lang.v`. ORC11 has its event already, the update. |
 | An access at `.Sequential` that reads the last write at that order | No. Which write a load reads is the step of the machine. | Yes, and ORC11 is not copied for it: the step of the language, in `lang.v`, asks more of the step of ORC11 where the order is `SeqCst`. |
 | Prophecies | No. A step of the language has no observation: their type is empty. | Yes: observations in `lang.v`, and the prophecies beside the state in `weakestpre.v`. |
-| A number for an address | In part. A placement of the blocks at numbers, taken as a parameter as the layout is, states `address` and alignment. It gives `expose`, `from_exposed` and `==` no step, and the allocator does not know it. | Yes: the placement is in the state, an allocation chooses it, and a cast reads it. |
-| Bytes | In part. A reading of a word cell as bytes states `to_bytes`. A cell of 1, 2 or 4 bytes that is atomic, a raw byte in a cell and arithmetic that wraps need values and cells of the machine. | Yes: the value of a cell and the unit of an address are the parameters of ORC11. |
+| A number for an address | In part. A placement of the blocks at numbers, taken as a parameter as the layout is, states `address` and alignment. It gives `expose`, `from_exposed` and `==` no step, and the allocator does not know it. | Yes: the placement is a function fixed once, the step of an allocation gives a block whose numbers no live cell has, and four operators read the numbers. |
+| Bytes | In part. A reading of a word cell as bytes states `to_bytes`. A cell of 1, 2 or 4 bytes that is atomic, a raw byte in a cell and arithmetic that wraps need values and cells of the machine. | Yes, and it is not done: the cell of ORC11 has to be the byte, and an access of several bytes a step over several cells. See "Bytes" below. |
 
 So the copy is the way that reaches all six, and the model takes it.
 
@@ -172,6 +173,57 @@ backend owes that an access at `.Sequential` is not moved across another
 access of its thread, as it owes that a `.Relaxed` load does not pass a
 later store.
 
+**The number of an address.** `place b` is the number of the first cell of
+the block `b`, a function fixed once, as the layout is: `Z.pos b`. `addr
+l` is `place l.1 + l.2`. Numbers count cells, since a cell of this machine
+is one word, so every address is aligned.
+
+- An allocation gives a block that starts at offset 0 and whose numbers no
+  live cell has (`alloc_fits`, a premise of `AllocS`). The machine always
+  has such a block (`fresh_number_block_fits`). The numbers of a block
+  that was freed are given again.
+- Four operators are pure steps. `AddrOp` gives the number of an address.
+  `WithAddrOp` gives the address of the same block at another number.
+  `EqAddrOp` compares the numbers of two addresses, and does not read the
+  memory. `AtAddrOp` takes a number and an address, and gives the address
+  where the number is its own: the compiled program has the number alone,
+  and the address is an operand of the machine of the model only.
+- Beside the state the logic keeps that two live cells have two numbers
+  (`numbers_inv`), which every step of memory keeps
+  (`base_step_numbers_inv`).
+
+The files changed for it: `lang/lang.v` (`place`, `addr`, `with_address`,
+the operators, `alloc_fits`, `numbers_inv`, and `alloc_fresh_base_step`,
+which names another block), `lang/notation.v`, `base_logic/history.v` (the
+state interpretation holds `numbers_inv`), `base_logic/base_lifting.v`
+(the four `PureExec` instances, and `wp_lift_atomic_mem_step_fupd_numbers`,
+which keeps the invariant at each step of memory), `base_logic/weakestpre.v`
+(`iwp_alloc_offset_post`, `wp_alloc_offset_post`), `base_logic/adequacy.v`
+(the start memory has `numbers_inv`), `logic/lifting.v` (`wp_alloc_offset`,
+`wp_eq_addr_live`) and `logic/new_delete.v` (`wp_new_offset`).
+
+**Bytes.** Not done. A cell of this machine is a word with no width. What
+the language has needs three things, each a change of the copy and none
+of ORC11, whose cell and whose value are its parameters.
+
+- The cell of ORC11 is the byte, and its value a byte: a number, a piece
+  of an address, or poison. A cell is then cut by range and its bytes go
+  to different threads, which a word of eight bytes with one history does
+  not allow: two stores to two bytes of one word would race.
+- A load or a store of several bytes that is not atomic is a program over
+  the machine, as `loads` and `stores` are today, with a pure operator
+  that makes a value of its bytes. No rule of the logic changes for it.
+- An atomic access of 2, 4 or 8 bytes is one step over that many cells,
+  whose writes go together: one stamp in each cell. It is a new
+  instruction of `lang.v` over several steps of ORC11, as `SCPre` wraps
+  one, with its base rule and the rules of `atomic_ops.v` for a run of
+  cells. This is the part that is new work and not a change of a rule
+  that exists.
+
+Then `ty_size` counts bytes, the layout has padding, and the integers
+have a width. Arithmetic that wraps by width is a pure operator and needs
+no byte; it is not done either.
+
 What the machine still lacks is in the last section of "Atomics", and in
 "What it costs" below.
 
@@ -234,10 +286,7 @@ Iris would be smaller, and would be thrown away at the first weak order.
 - A cell holds a whole word. The machine has no byte, no width and no
   padding, so a size is a count of cells and the layout in bytes is outside
   the model (below).
-- A location has no number. The machine has no cast from an address to an
-  integer, so `address`, `with_address`, `expose`, `from_exposed` and `==`
-  on two addresses have no step to be a lemma of, and alignment cannot be
-  said.
+- The number of an address counts cells, so alignment says nothing yet.
 - An allocation never fails and is never resized, so `alloc` and
   `resize_array` are small programs over it: `alloc_cells`, which may
   refuse, and `resize`, which allocates, copies and frees.
@@ -458,6 +507,12 @@ premise of the signature that the proof does not use.
 | the mend at part 1 | `record_mend_whole`, `record_uninit_mend_whole` | `builtin.v` | |
 | a token inside a content | `token_out`, `access_token_out`, `alloc_token_out`, `whole_token_out` | `builtin.v` | |
 | a piece of an array | `piece`, `piece_same`, `cell_piece` | `access.v` | |
+| `address` | `address_spec`, with `addr` | `numbers.v` | |
+| `with_address` | `with_address_spec`, with `with_address`; its laws `with_address_address`, `with_address_with_address` | `numbers.v` | `not_null` |
+| `expose` | `expose_spec` | `numbers.v` | |
+| `from_exposed` | `from_exposed_spec` | `numbers.v` | `exposed` |
+| `==` on two addresses | `eq_ref_spec`; of two live cells, `numbers_apart` | `numbers.v` | |
+| `placed` | `placed` | `numbers.v` | |
 
 The lemmas on a record take the layout: `tiles 0 Ts os`.
 
@@ -529,10 +584,18 @@ Each of these is a lemma, and each shows that a premise is needed.
   holds a token with no part, gives one access at part 2 with one content:
   one of the two tokens is dropped. The logic does not see it. The count of
   the checker does, if it ever proves the two addresses equal.
-- `address`, `with_address`, `expose`, `from_exposed`, `eq_ref` and the
-  alignment of `placed` have no lemma: an address of the machine has no
-  number. `access_in_block` is the rest of `placed`: the address of an
-  access is not the zero, and each of its cells is inside an allocation.
+- `Exposed(at)` is `True`. An address of the machine keeps its block, so
+  nothing of the machine depends on what was exposed: it is what LLVM is
+  told. `from_exposed` runs `AtAddrOp`, which takes the address as an
+  operand; that the compiled program, which has the number alone, runs the
+  same is not proved.
+- `placed` gives that the number is above zero, that the cell is inside
+  its allocation, and that its number is the number of its block plus its
+  offset. It says nothing of alignment: numbers count cells.
+- `numbers_apart` says more than `lang.md` 2.12: `==` on the addresses of
+  two live cells decides whether they are one cell. `eq_ref_spec` is the
+  rule of `lang.md`, which compares numbers and gives no more.
+  `renumber_safe` and `two_cells_safe` are the two on programs.
 
 ## Soundness
 
@@ -810,7 +873,8 @@ so `soundness_memory` gives `soundness` back from this theorem: the one
 statement covers both.
 
 It stands on `vlwp_adequacy`, in `invariants/soundness.v`, which is the
-same for any universe of codes, any well formed state `σ` of the memory,
+same for any universe of codes, any well formed state `σ` of the memory
+whose live cells have two numbers each (`numbers_inv`),
 any view `𝓥` in it, and any set `ps` of names of prophecies already given:
 
 ```

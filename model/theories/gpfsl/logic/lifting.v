@@ -188,6 +188,27 @@ Proof. (* in iProp *)
   iApply ("Post" $! l). by iFrame.
 Qed.
 
+(* An allocation gives the first cell of a block. *)
+Lemma wp_alloc_offset tid E n:
+  ↑histN ⊆ E → 0 < n →
+  {{{ True }}}
+    Alloc #n @ tid; E
+  {{{ (l: loc), RET #l;
+      ⌜l.2 = 0⌝ ∗ ⎡†l…(Z.to_nat n)⎤ ∗ l ↦∗ repeat #☠ (Z.to_nat n)
+      ∗ [∗ list] i ∈ seq 0 (Z.to_nat n), meta_token (l >> i) ⊤ }}}.
+Proof.
+  iIntros (SUB ? Φ) "_ Post".
+  iAssert (WP Alloc #n @ tid; E {{ v, ∃ l : loc, ⌜v = #l⌝ ∗
+      ⎡†l…(Z.to_nat n)⎤ ∗ l ↦∗ repeat #☠ (Z.to_nat n)
+      ∗ [∗ list] i ∈ seq 0 (Z.to_nat n), meta_token (l >> i) ⊤ }})%I as "W".
+  { iApply wp_alloc; [done..|]. iIntros "!>" (l) "H". iExists l. by iFrame. }
+  iDestruct (wp_alloc_offset_post with "W") as "W2".
+  iDestruct (wp_frame_step_l' with "[$Post $W2]") as "W3"; [done|].
+  iApply (wp_wand with "W3").
+  iIntros (v) "(Post & %Hl & %l & -> & H)".
+  destruct Hl as (l' & [= <-] & ?). iApply "Post". by iFrame.
+Qed.
+
 (** Deallocation *)
 Lemma wp_free tid E n (l: loc) :
   ↑histN ⊆ E → 0 ≤ n →
@@ -661,6 +682,47 @@ Proof.
       by intuition.
     + iMod (time_interp_step with "Htime") as "Htime".
       iModIntro. iDestruct "HP" as "[_ [_ $]]". by iFrame.
+Qed.
+
+(** The comparison of the numbers of two addresses whose cells are both
+    live: two live cells have two numbers, so it says whether the two
+    addresses are one. *)
+Lemma wp_eq_addr_live tid E (l1 l2 : loc) q1 q2 P Φ (SUB: ↑histN ⊆ E):
+  (P ⊢ ▷ l1 ↦{q1} ?) →
+  (P ⊢ ▷ l2 ↦{q2} ?) →
+  (P ⊢ ▷ Φ (#(bool_decide (l1 = l2)))) →
+  P ⊢ WP #l1 =ₙ #l2 @ tid; E {{ Φ }}.
+Proof.
+  iIntros (Hl1 Hl2 Hpost). iStartProof (iProp _).
+  iIntros (?) "HP". rewrite wp_eq /wp_def. iIntros (𝓥 ->) "H𝓥 _".
+  iApply wp_lift_atomic_mem_step_fupd_numbers; [done|].
+  iIntros (σ1 ? κ κs ?) "(Hσ1 & Htime & %NUM) !>".
+  iSplitR.
+  { iPureIntro. eexists _, _, _, []. constructor; [|by simpl].
+    apply BinOpS, BinOpEqAddr. }
+  iAssert (((▷ ∃ q, l1 ↦{q} ?) ∧ (▷ ∃ q, l2 ↦{q} ?)
+              ∧ ▷ Φ (LitV (bool_decide (l1 = l2)))) 𝓥.(cur))%I with "[HP]" as "HP".
+  { iSplit; last iSplit.
+    + iExists _. by iApply Hl1.
+    + iExists _. by iApply Hl2.
+    + by iApply Hpost. }
+  clear Hl1 Hl2. iIntros (e2 σ2 efs Hs) "_ !> !>".
+  inv_base_step. inv_bin_op_eval.
+  iMod (hist_interp_open with "Hσ1") as "[Hσ1 HClose]"; [done|].
+  iAssert (⌜live σ2.(mem) l1 ∧ live σ2.(mem) l2⌝)%I with "[#]" as %[L1 L2].
+  { setoid_rewrite own_loc_own_loc_prim. setoid_rewrite own_loc_prim_hist.
+    iSplit.
+    - iDestruct "HP" as "[Hl1 _]". iDestruct "Hl1" as (t C) "Hl1".
+      iDestruct (hist_ctx_hist_cut with "Hσ1 Hl1") as %(?&?&?&_&_&_&?&?&_).
+      done.
+    - iDestruct "HP" as "[_ [Hl2 _]]". iDestruct "Hl2" as (t C) "Hl2".
+      iDestruct (hist_ctx_hist_cut with "Hσ1 Hl2") as %(?&?&?&_&_&_&?&?&_).
+      done. }
+  iMod ("HClose" with "Hσ1") as "Hσ1".
+  iMod (time_interp_step with "Htime") as "Htime".
+  iModIntro. iDestruct "HP" as "[_ [_ HΦ]]". iFrame "Hσ1 Htime".
+  rewrite (bool_decide_ext (addr l1 = addr l2) (l1 = l2)); [by iFrame|].
+  split; [by apply NUM|by intros ->].
 Qed.
 
 (** Proof rules for working on the n-ary argument list. *)

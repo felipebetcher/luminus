@@ -378,7 +378,8 @@ Section weak.
     intros ?. iStartProof (iProp _). iIntros (V) "WP". iIntros (V1 Ext1) "HΦ".
     iIntros (𝓥 Ext) "H𝓥 #s". rewrite /lwp.
     iApply (wp_lift_atomic_base_step (irisGS_gen0:=lev_irisGS)); [done|].
-    iIntros ([σ1 ps] ????) "[(Hσ & Htime & Hpr) [Hw [%k Hp]]] !>". iSplit.
+    iIntros ([σ1 ps] ????) "[(Hσ & Htime & Hpr & %NUM) [Hw [%k Hp]]] !>".
+    iSplit.
     - iPureIntro. destruct (fork_base_step e σ1 𝓥) as [σ2 [𝓥2 STEP]].
       apply nopro_lang.mem_reducible_reducible.
       econstructor. do 3 eexists. exact STEP.
@@ -394,7 +395,8 @@ Section weak.
       iSpecialize ("WP" $! (nopro_lang.forkView 𝓥).(cur) with "[%] [Hk]");
         [by etrans|by iApply thread_root|].
       iSpecialize ("WP" with "[//] H𝓥' s'").
-      iModIntro. iFrame "Hσ Htime Hpr Hw H𝓥 s". iSplitL "Hp"; [by iExists _|].
+      iModIntro. iFrame (NUM) "Hσ Htime Hpr Hw H𝓥 s".
+      iSplitL "Hp"; [by iExists _|].
       iSplitL "HΦ".
       { iSplit; [done|]. iApply (monPred_mono with "HΦ"). by etrans. }
       iSplitL; [|done]. iApply (lwp_wand with "WP"). by iIntros (?) "_".

@@ -475,4 +475,16 @@ Section access.
     iApply big_sepL_forall. iIntros (k ? [-> ?]%lookup_seq).
     by iApply (cells_in_block with "Hl").
   Qed.
+
+  (** An access to a cell holds a part of the first cell, as the machine
+      has it: the cell is live. *)
+  Lemma access_live T l (c : content T) q :
+    (0 < ty_size T)%nat → access T l c q ⊢ l ↦{q} ?.
+  Proof.
+    iIntros (?) "[(%ws & Hl & Hc) _]".
+    iDestruct (content_rep_size with "Hc") as %Hlen.
+    destruct ws as [|w ws]; [simpl in *; lia|]. rewrite cells_cons /cell.
+    iDestruct "Hl" as "[Hl _]". iDestruct "Hl" as "[Hl _]".
+    by iApply own_loc_na_own_loc.
+  Qed.
 End access.

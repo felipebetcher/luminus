@@ -195,16 +195,17 @@ Definition hist_interp `{!noprolG Σ} σ : iProp Σ :=
 
 Global Program Instance noprolG_irisG `{!noprolG Σ} : irisGS nopro_lang Σ := {
   iris_invGS := ownP_invG;
-  (* The state of the memory, and the prophecies: what the steps to come
-     resolve each name with. *)
+  (* The state of the memory, the prophecies: what the steps to come
+     resolve each name with, and that two live cells have two numbers. *)
   state_interp ρ ns κs _ :=
     (hist_interp ρ.(pst) ∗ time_interp ns ∗
-     proph_map_interp κs ρ.(used_proph))%I;
+     proph_map_interp κs ρ.(used_proph) ∗
+     ⌜numbers_inv ρ.(pst).(mem)⌝)%I;
   num_laters_per_step n := n;
   fork_post := (λ _, True)%I;
 }.
 Next Obligation.
-  intros. iIntros "[$ [Htime $]]".
+  intros. iIntros "($ & Htime & $ & $)".
   by iMod (time_interp_step with "Htime") as "$".
 Qed.
 
