@@ -1,0 +1,511 @@
+//! `Valid` (`lang.md` 3.5), from source: a hole of type `Valid(T, bytes)`
+//! is decided by looking at `T`, then at the bytes. Each rule is accepted
+//! on bytes that are a value of the type, and refused with LUS3005 on
+//! bytes that are not, with the byte that no rule reads or the field that
+//! is not made from bytes.
+//!
+//! The library is the one of `std/` at the root of the repository.
+
+mod memory_lib;
+
+use memory_lib::{Out, run_over};
+
+const PRELUDE: &str = include_str!("../../../../std/prelude.lus");
+const MACHINE: &str = include_str!("../../../../std/machine.lus");
+const MEMORY: &str = include_str!("../../../../std/memory.lus");
+const EFFECTS: &str = include_str!("../../../../std/effects.lus");
+const BYTES: &str = include_str!("../../../../std/bytes.lus");
+
+/// The names of the library a test writes bare, and three types: one with
+/// padding, one with a proof and one with a token.
+const NAMES: &str = "\
+(Ref, Access) = std.memory;
+bytes = std.bytes;
+(Byte, Valid, Unaligned) = std.bytes;
+pub Pair = type { pub Pair(low: u8, high: u32), };
+pub Proved = type { pub Proved(n: u64, small: Lt(nat(n), 10)), };
+pub Held = type (at: Ref(u64)) { pub Held(n: u64, access: Access(at, .Init(n))), };
+";
+
+fn run(text: &str) -> Out {
+    run_over(
+        &[
+            ("lib/prelude.lus", PRELUDE),
+            ("lib/machine.lus", MACHINE),
+            ("lib/memory.lus", MEMORY),
+            ("lib/effects.lus", EFFECTS),
+            ("lib/bytes.lus", BYTES),
+        ],
+        &format!("{NAMES}{text}"),
+    )
+}
+
+/// A definition whose result is `Valid(ty, list)`, proved by a hole.
+fn hole(binders: &str, ty: &str, list: &str) -> String {
+    format!("pub proof = function ({binders}) -> Valid({ty}, {list}) {{ _ }};\n")
+}
+
+/// The hole is decided. The kernel does not read the rule yet, and says so
+/// of the one decided hole.
+fn accepted(binders: &str, ty: &str, list: &str) {
+    let out = run(&hole(binders, ty, list));
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, vec!["NotBuilt at ``"], "{}", out.dump);
+}
+
+/// The hole fails with LUS3005, and the error holds each of `said`.
+fn refused(binders: &str, ty: &str, list: &str, said: &[&str]) {
+    let out = run(&hole(binders, ty, list));
+    assert_eq!(out.codes, vec!["LUS3005".to_string()], "{}", out.text);
+    for one in said {
+        assert!(out.text.contains(one), "`{one}` in\n{}", out.text);
+    }
+}
+
+/// The eight pieces of the address `at`, with piece `first` at byte 0 and
+/// piece `second` at byte 1.
+fn pieces(first: u32, second: u32) -> String {
+    let mut all = vec![first, second];
+    all.extend(2..8);
+    let all: Vec<String> = all
+        .iter()
+        .map(|k| format!(".Init(bytes.piece(at, {k}))"))
+        .collect();
+    format!("[{}]", all.join(", "))
+}
+
+// ---- an integer type ----------------------------------------------------------
+
+#[test]
+fn bytes_that_are_full_are_an_integer() {
+    accepted(
+        "a: u8, b: Byte",
+        "u16",
+        "[.Init(bytes.number(n = a)), .Init(b)]",
+    );
+}
+
+/// A piece of an address is full: an integer read from it is a number.
+#[test]
+fn the_pieces_of_an_address_are_an_integer() {
+    accepted("at: Ref(u64)", "u64", &pieces(0, 1));
+}
+
+/// A list of numbers of a length that is no number is full at every byte.
+#[test]
+fn numbers_are_an_integer() {
+    accepted("values: List(u8)", "u64", "contents(bytes.numbers(values))");
+}
+
+#[test]
+fn an_empty_byte_is_no_byte_of_an_integer() {
+    refused(
+        "a: Byte",
+        "u16",
+        "[.Init(a), .Uninit]",
+        &[
+            "byte 1 is `.Uninit`",
+            "at an integer type every byte is full",
+            "byte: 1",
+        ],
+    );
+}
+
+#[test]
+fn bytes_that_nothing_says_are_full_are_no_integer() {
+    refused(
+        "cells: List(Content(Byte))",
+        "u16",
+        "cells",
+        &["`cells` is not known to be full"],
+    );
+}
+
+#[test]
+fn fewer_bytes_than_the_type_has_are_no_value() {
+    refused(
+        "a: Byte",
+        "u16",
+        "[.Init(a)]",
+        &[
+            "they are 1 byte, and the type has 2 bytes",
+            "byte 1 is missing",
+        ],
+    );
+}
+
+#[test]
+fn more_bytes_than_the_type_has_are_no_value() {
+    refused(
+        "a: Byte",
+        "u16",
+        "[.Init(a); 3]",
+        &["the type has 2 bytes, and no rule reads byte 2", "byte: 2"],
+    );
+}
+
+// ---- `Byte` -------------------------------------------------------------------
+
+#[test]
+fn a_full_byte_is_a_byte() {
+    accepted("a: Byte", "Byte", "[.Init(a)]");
+}
+
+#[test]
+fn an_empty_byte_is_no_byte() {
+    refused(
+        "",
+        "Byte",
+        "[.Uninit]",
+        &["byte 0 is `.Uninit`", "at `Byte` the byte is full"],
+    );
+}
+
+// ---- `Unaligned(T)` -----------------------------------------------------------
+
+#[test]
+fn bytes_are_read_at_the_type_under_unaligned() {
+    accepted("a: Byte", "Unaligned(u32)", "[.Init(a); 4]");
+}
+
+#[test]
+fn an_empty_byte_is_no_byte_of_an_unaligned_integer() {
+    refused(
+        "a: Byte",
+        "Unaligned(u32)",
+        "append([.Init(a); 3], [.Uninit])",
+        &["byte 3 is `.Uninit`"],
+    );
+}
+
+/// `Unaligned(T)` is `T` at alignment 1, so no padding stands before it.
+#[test]
+fn an_unaligned_field_has_no_padding_before_it() {
+    accepted(
+        "a: Byte",
+        "(low: u8, high: Unaligned(u32))",
+        "[.Init(a); 5]",
+    );
+}
+
+// ---- `Array(T, n)` ------------------------------------------------------------
+
+#[test]
+fn the_bytes_of_each_element_are_read_at_its_type() {
+    accepted("a: Byte", "Array(u16, 2)", "[.Init(a); 4]");
+}
+
+#[test]
+fn an_empty_byte_in_an_element_is_no_array() {
+    refused(
+        "a: Byte",
+        "Array(u16, 2)",
+        "[.Init(a), .Init(a), .Uninit, .Init(a)]",
+        &["byte 2 is `.Uninit`", "byte: 2"],
+    );
+}
+
+/// The padding of each element is free.
+#[test]
+fn the_padding_of_an_element_is_free() {
+    accepted(
+        "a: Byte",
+        "Array((low: u8, high: u16), 2)",
+        "[.Init(a), .Uninit, .Init(a), .Init(a), .Init(a), .Uninit, .Init(a), .Init(a)]",
+    );
+}
+
+#[test]
+fn an_array_of_a_length_that_is_no_number_is_not_decided() {
+    refused(
+        "n: Nat, a: Byte",
+        "Array(u8, n)",
+        "[.Init(a)]",
+        &["the layout of `Array(u8, n)` is not known"],
+    );
+}
+
+// ---- a tuple type and a `type` with one constructor ---------------------------
+
+#[test]
+fn the_bytes_of_padding_are_free_in_a_tuple() {
+    accepted(
+        "a: Byte",
+        "(low: u8, high: u16)",
+        "[.Init(a), .Uninit, .Init(a), .Init(a)]",
+    );
+}
+
+#[test]
+fn an_empty_byte_in_a_field_is_no_tuple() {
+    refused(
+        "a: Byte",
+        "(low: u8, high: u16)",
+        "[.Init(a), .Uninit, .Init(a), .Uninit]",
+        &[
+            "byte 3 is `.Uninit`, in the field `high`",
+            "byte: 3",
+            "field: high",
+        ],
+    );
+}
+
+#[test]
+fn the_bytes_of_padding_are_free_in_a_type_with_one_constructor() {
+    accepted(
+        "a: Byte",
+        "Pair",
+        "append([.Init(a)], append([.Uninit; 3], [.Init(a); 4]))",
+    );
+}
+
+/// The size is rounded up to the largest alignment: the padding at the end
+/// is bytes of the type, and free.
+#[test]
+fn the_padding_at_the_end_is_bytes_of_the_type() {
+    accepted(
+        "a: Byte",
+        "(high: u32, low: u8)",
+        "append([.Init(a); 5], [.Uninit; 3])",
+    );
+    refused(
+        "a: Byte",
+        "(high: u32, low: u8)",
+        "[.Init(a); 5]",
+        &["they are 5 bytes, and the type has 8 bytes"],
+    );
+}
+
+#[test]
+fn an_empty_byte_in_a_field_is_no_value_of_the_type() {
+    refused(
+        "a: Byte",
+        "Pair",
+        "append([.Init(a)], [.Uninit; 7])",
+        &["byte 4 is `.Uninit`, in the field `high`", "field: high"],
+    );
+}
+
+/// A field inside a field is named by its path.
+#[test]
+fn a_field_of_a_field_is_named_by_its_path() {
+    refused(
+        "a: Byte",
+        "(first: u8, rest: (low: u8, high: u8))",
+        "[.Init(a), .Init(a), .Uninit]",
+        &["in the field `rest.high`", "field: rest.high"],
+    );
+}
+
+/// A proof is not made from bytes.
+#[test]
+fn a_type_with_an_erased_field_is_no_type_of_bytes() {
+    refused(
+        "values: List(u8)",
+        "Proved",
+        "contents(bytes.numbers(values))",
+        &["the field `small` is erased", "field: small"],
+    );
+    refused(
+        "a: Byte",
+        "(n: u8, ghost: 0 u8)",
+        "[.Init(a)]",
+        &["the field `ghost` is erased", "field: ghost"],
+    );
+}
+
+/// Not even the bytes of a value of the type are.
+#[test]
+fn the_bytes_of_a_value_with_an_erased_field_are_not_valid() {
+    refused(
+        "item: Proved",
+        "Proved",
+        "bytes.to_bytes(item)",
+        &["the field `small` is erased"],
+    );
+}
+
+/// A token is not made from bytes.
+#[test]
+fn a_type_with_a_tracked_field_is_no_type_of_bytes() {
+    refused(
+        "at: Ref(u64), values: List(u8)",
+        "Held(at)",
+        "contents(bytes.numbers(values))",
+        &["the field `access` is tracked", "field: access"],
+    );
+}
+
+/// An empty byte may stand at the padding, but where it stands is not known
+/// when the length of a part before it is no number.
+#[test]
+fn an_empty_byte_with_no_place_is_not_decided() {
+    refused(
+        "values: List(u8)",
+        "(low: u8, high: u16)",
+        "append(contents(bytes.numbers(values)), [.Uninit])",
+        &["the length of `numbers(values)` is no number"],
+    );
+}
+
+// ---- a `type` with a tag ------------------------------------------------------
+
+/// The rule of a tag is not read yet, and the error says so.
+#[test]
+fn a_type_with_a_tag_is_not_read_yet() {
+    let out = run(&hole(
+        "values: List(u8)",
+        "Option(u64)",
+        "contents(bytes.numbers(values))",
+    ));
+    assert_eq!(out.codes, vec!["LUS9001".to_string()], "{}", out.text);
+    assert!(out.text.contains("a `type` with a tag"), "{}", out.text);
+}
+
+// ---- `Ref(T)` -----------------------------------------------------------------
+
+#[test]
+fn the_eight_pieces_of_one_address_in_order_are_an_address() {
+    accepted("at: Ref(u64)", "Ref(u64)", &pieces(0, 1));
+}
+
+#[test]
+fn pieces_out_of_order_are_no_address() {
+    refused(
+        "at: Ref(u64)",
+        "Ref(u64)",
+        &pieces(1, 0),
+        &["byte 0 is not piece 0 of an address", "byte: 0"],
+    );
+}
+
+#[test]
+fn pieces_of_two_addresses_are_no_address() {
+    let list = pieces(0, 1).replace(".Init(bytes.piece(at, 5))", ".Init(bytes.piece(other, 5))");
+    refused(
+        "at: Ref(u64), other: Ref(u64)",
+        "Ref(u64)",
+        &list,
+        &[
+            "byte 5 is not piece 5 of the address of the pieces before it",
+            "byte: 5",
+        ],
+    );
+}
+
+/// No list of numbers is an address.
+#[test]
+fn a_number_is_no_address() {
+    refused(
+        "k: u8",
+        "Ref(u64)",
+        "[.Init(bytes.number(n = k)); 8]",
+        &[
+            "byte 0 is a number, and a number is no address",
+            "the eight pieces of one address, in order",
+        ],
+    );
+}
+
+#[test]
+fn an_address_in_a_field_is_read_at_its_offset() {
+    let list = format!("append([.Init(a); 8], {})", pieces(0, 1));
+    accepted(
+        "a: Byte, at: Ref(u64)",
+        "(count: u64, next: Ref(u64))",
+        &list,
+    );
+    refused(
+        "a: Byte",
+        "(count: u64, next: Ref(u64))",
+        "[.Init(a); 16]",
+        &[
+            "byte 8 is not known to be a piece of an address, in the field `next`",
+            "field: next",
+        ],
+    );
+}
+
+// ---- a function type and a type variable --------------------------------------
+
+#[test]
+fn no_bytes_are_a_function() {
+    refused(
+        "a: Byte",
+        "function (n: u64) -> u64",
+        "[.Init(a); 8]",
+        &["no bytes are a code address"],
+    );
+    refused(
+        "a: Byte",
+        "(n: u64, run: function (n: u64) -> u64)",
+        "[.Init(a); 16]",
+        &["the field `run` is a function", "field: run"],
+    );
+}
+
+#[test]
+fn a_type_variable_is_not_decided() {
+    refused(
+        "T: Type, a: Byte",
+        "T",
+        "[.Init(a)]",
+        &[
+            "not known to be a value of `T`",
+            "the layout of `T` is not known",
+        ],
+    );
+}
+
+// ---- `to_bytes` ---------------------------------------------------------------
+
+/// The bytes of a value of `T` are `Valid` at `T`, whatever `T` is.
+#[test]
+fn the_bytes_of_a_value_are_valid_at_its_type() {
+    accepted("T: Type, item: T", "T", "bytes.to_bytes(item)");
+    accepted("item: Option(u64)", "Option(u64)", "bytes.to_bytes(item)");
+}
+
+/// At another type they are read byte by byte, by the layout of the type
+/// of the value.
+#[test]
+fn the_bytes_of_a_value_are_read_at_another_type() {
+    accepted("item: u32", "(low: u16, high: u16)", "bytes.to_bytes(item)");
+    accepted("item: Ref(u8)", "u64", "bytes.to_bytes(item)");
+    accepted("item: Ref(u8)", "Ref(u64)", "bytes.to_bytes(item)");
+}
+
+/// The padding of the value is `.Uninit`, and no integer holds it.
+#[test]
+fn the_padding_of_a_value_is_no_byte_of_an_integer() {
+    refused(
+        "item: (low: u8, high: u16)",
+        "u32",
+        "bytes.to_bytes(item)",
+        &["byte 1 is `.Uninit`", "byte: 1"],
+    );
+}
+
+/// The bytes of a number are no address.
+#[test]
+fn the_bytes_of_a_number_are_no_address() {
+    refused(
+        "item: u64",
+        "Ref(u64)",
+        "bytes.to_bytes(item)",
+        &["byte 0 is not known to be a piece of an address"],
+    );
+}
+
+// ---- a fact in scope ----------------------------------------------------------
+
+/// A fact in scope that is the goal is the proof, at a type the rules do
+/// not decide.
+#[test]
+fn a_fact_in_scope_is_the_proof() {
+    let out = run(
+        "pub proof = function (T: Type, cells: List(Content(Byte)), known: Valid(T, cells))\n\
+         \x20   -> Valid(T, cells) { _ };\n",
+    );
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+}

@@ -70,6 +70,7 @@ use lus_core::signature::Builtins;
 use lus_core::store::{Evidence, LexCase};
 use lus_core::strict::variables_named;
 use lus_core::term::{Binder, DecidedData, PiClass, SortClass, Term, Written};
+use lus_core::valid::{Fails, Found, Leaf, Valid, Why, valid, valid_of};
 use lus_core::value::{Args, Elim, Env, Head, UnfoldHead, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_decide::cells::{self, ContentNames};
@@ -100,6 +101,8 @@ pub enum GoalKind {
     Depth,
     /// `Splits`: LUS4019.
     Parts,
+    /// `Valid`: LUS3005.
+    Bytes,
 }
 
 impl GoalKind {
@@ -112,6 +115,7 @@ impl GoalKind {
             GoalKind::Objective => codes::OBJECTIVE_FAILS,
             GoalKind::Depth => codes::DEPTH_NOT_BELOW_A_LEVEL,
             GoalKind::Parts => codes::ACCESS_NOT_WHOLE,
+            GoalKind::Bytes => codes::VALID_FAILS,
         }
     }
 }
@@ -712,6 +716,9 @@ impl Decide<'_> {
             Some(Shape::Objective(ty)) => self.objective_hole(cx, levels, &scope, &ty, closed)?,
             Some(Shape::Depth { of, level }) => {
                 self.depth_hole(cx, levels, &scope, (&of, &level), closed)?
+            }
+            Some(Shape::Valid(ty, bytes)) => {
+                self.valid_hole(cx, levels, &scope, (&ty, &bytes), closed)?
             }
             // The type is no goal form after all: nothing here decides it, and
             // the unknown is reported as the unknown it is (`lang.md` 2.2).
@@ -1408,6 +1415,172 @@ impl Decide<'_> {
             message,
             data,
             notes,
+        }))
+    }
+
+    /// A goal `Valid(T, bytes)` (`lang.md` 3.5), decided by looking at `T`
+    /// and then at the bytes. A fact in scope that is the goal is the proof,
+    /// and is stored with the decision.
+    fn valid_hole(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        (ty, bytes): (&Value, &Value),
+        closed: TermId,
+    ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
+        let at = ConvAt {
+            depth: scope.depth,
+            mode: ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        for fact in &scope.facts {
+            let Some((of, held)) = valid_of(cx, &fact.ty, 0)? else {
+                continue;
+            };
+            if convert(cx, levels, at, &of, ty, &mut NoSolving)?.is_equal()
+                && convert(cx, levels, at, &held, bytes, &mut NoSolving)?.is_equal()
+            {
+                return Ok(Ok(decided_meta(
+                    cx,
+                    scope,
+                    closed,
+                    &[fact.term],
+                    Evidence::Valid,
+                )?));
+            }
+        }
+        let locals = lus_core::class::Locals::Types(&scope.types);
+        let (decided, fails) = match valid(cx, levels, locals, ty, bytes)? {
+            Valid::Yes => {
+                return Ok(Ok(decided_meta(cx, scope, closed, &[], Evidence::Valid)?));
+            }
+            Valid::No(fails) => (true, fails),
+            Valid::Open(fails) => (false, fails),
+        };
+        Ok(Err(self.valid_error(
+            cx,
+            scope,
+            (ty, bytes),
+            decided,
+            &fails,
+        )?))
+    }
+
+    /// LUS3005: the type, the bytes, and the byte that no rule reads or the
+    /// field that is not made from bytes (`lang.md` 3.5).
+    fn valid_error(
+        &self,
+        cx: &mut Cx,
+        scope: &Scope,
+        (ty, bytes): (&Value, &Value),
+        decided: bool,
+        fails: &Fails,
+    ) -> Result<Box<HoleError>, CoreError> {
+        let shown = self.show(cx, scope, ty)?;
+        let listed = self.show(cx, scope, bytes)?;
+        let field = self.path_text(&fails.path);
+        let stands = match fails.path.is_empty() {
+            true => String::new(),
+            false => format!(", in the field `{field}`"),
+        };
+        let byte = match fails.byte {
+            Some(byte) => format!("byte {byte}"),
+            None => "a byte".to_string(),
+        };
+        let full = |leaf: &Leaf| match leaf {
+            Leaf::Integer => "at an integer type every byte is full",
+            Leaf::Byte => "at `Byte` the byte is full",
+        };
+        let pieces = "at a `Ref` the bytes are the eight pieces of one address, in order";
+        let part = |this: &Self, cx: &mut Cx, ty: &Value, under: &[Name]| {
+            let mut names = scope.names.clone();
+            names.extend(under.iter().copied());
+            let depth = Lvl(u32::try_from(names.len()).unwrap_or(u32::MAX));
+            this.show_at(cx, depth, &names, ty)
+        };
+        let mut code = codes::VALID_FAILS;
+        let mut tag = None;
+        let why = match &fails.why {
+            Why::Uninit(leaf) => format!("{byte} is `.Uninit`{stands}, and {}", full(leaf)),
+            Why::NotFull(leaf, from) => {
+                let from = self.show(cx, scope, from)?;
+                format!(
+                    "`{from}` is not known to be full{stands}, and {}",
+                    full(leaf)
+                )
+            }
+            Why::NotPiece(found, piece) => {
+                let is = match found {
+                    Found::Uninit => "is `.Uninit`".to_string(),
+                    Found::Number => "is a number, and a number is no address".to_string(),
+                    Found::NotKnown => "is not known to be a piece of an address".to_string(),
+                    Found::OtherPiece => match piece {
+                        0 => "is not piece 0 of an address".to_string(),
+                        _ => format!("is not piece {piece} of the address of the pieces before it"),
+                    },
+                };
+                format!("{byte} {is}{stands}: {pieces}")
+            }
+            Why::Short(have, size) => {
+                let (have, size) = (counted(*have), counted(*size));
+                format!("they are {have}, and the type has {size}: {byte} is missing{stands}")
+            }
+            Why::Long(size) => {
+                let size = counted(*size);
+                format!("the type has {size}, and no rule reads {byte}")
+            }
+            Why::NoPlace(from) => {
+                let from = self.show(cx, scope, from)?;
+                format!(
+                    "the length of `{from}` is no number, so the place of each byte past it \
+                     is not known{stands}"
+                )
+            }
+            Why::Function => match fails.path.is_empty() {
+                true => "no bytes are a code address".to_string(),
+                false => {
+                    format!("the field `{field}` is a function, and no bytes are a code address")
+                }
+            },
+            Why::Erased => {
+                format!("the field `{field}` is erased, and a proof is not made from bytes")
+            }
+            Why::Tracked => {
+                format!("the field `{field}` is tracked, and a token is not made from bytes")
+            }
+            Why::Tag(of, under) => {
+                code = codes::NOT_BUILT_YET;
+                let of = part(self, cx, of, under)?;
+                tag = Some(format!(
+                    "the bytes of `{of}`{stands}, a `type` with a tag, are not read yet"
+                ));
+                String::new()
+            }
+            Why::Layout(of, under) => {
+                let of = part(self, cx, of, under)?;
+                format!("the layout of `{of}`{stands} is not known")
+            }
+        };
+        let message = match (tag, decided) {
+            (Some(tag), _) => tag,
+            (None, true) => format!("these bytes are no value of `{shown}`: {why}"),
+            (None, false) => {
+                format!("these bytes are not known to be a value of `{shown}`: {why}")
+            }
+        };
+        let mut data = vec![("type", Data::str(shown)), ("bytes", Data::str(listed))];
+        if let Some(byte) = fails.byte {
+            data.push(("byte", Data::str(byte.to_string())));
+        }
+        if !fails.path.is_empty() {
+            data.push(("field", Data::str(field)));
+        }
+        Ok(Box::new(HoleError {
+            code,
+            message,
+            data,
+            notes: Vec::new(),
         }))
     }
 
@@ -2826,6 +2999,14 @@ pub(crate) fn why_it_has_a_size(
     }
 }
 
+/// A count of bytes, as an error says it.
+fn counted(count: u64) -> String {
+    match count {
+        1 => "1 byte".to_string(),
+        _ => format!("{count} bytes"),
+    }
+}
+
 /// What one goal of `lang.md` 3.1 or 2.8 left: the evidence and the
 /// hypotheses it read, or why it was not proved.
 type Proved = Result<(Evidence, Facts), Box<HoleError>>;
@@ -4114,6 +4295,8 @@ pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
         }
         // `Splits` is declared the same way (`lang.md` 3.7).
         Value::Rigid(Head::Global(id), _) if builtins.splits == Some(id) => Some(GoalKind::Parts),
+        // And so is `Valid` (`lang.md` 3.5).
+        Value::Rigid(Head::Global(id), _) if builtins.valid == Some(id) => Some(GoalKind::Bytes),
         // The orders of parts are declared, and stay stuck as well.
         Value::Rigid(Head::Global(id), _) if is_part_order(&builtins, id) => {
             Some(GoalKind::Arithmetic)
@@ -4190,6 +4373,8 @@ enum Shape {
     Objective(Value),
     /// `Lt(depth(P), level)`.
     Depth { of: Value, level: Value },
+    /// `Valid(T, bytes)`.
+    Valid(Value, Value),
 }
 
 /// Which procedure decides a goal, with what it needs out of the type.
@@ -4282,6 +4467,9 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
         ref forced @ Value::Rigid(Head::Global(id), _) if builtins.objective == Some(id) => {
             Ok(objective_of(cx, forced, 0)?.map(Shape::Objective))
         }
+        ref forced @ Value::Rigid(Head::Global(id), _) if builtins.valid == Some(id) => {
+            Ok(valid_of(cx, forced, 0)?.map(|(ty, bytes)| Shape::Valid(ty, bytes)))
+        }
         _ => Ok(None),
     }
 }
@@ -4295,6 +4483,7 @@ fn kind_of(shape: &Shape) -> GoalKind {
         Shape::Objective(_) => GoalKind::Objective,
         Shape::Depth { .. } => GoalKind::Depth,
         Shape::Splits(_) => GoalKind::Parts,
+        Shape::Valid(..) => GoalKind::Bytes,
     }
 }
 
