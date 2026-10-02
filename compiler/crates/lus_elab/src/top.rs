@@ -1074,7 +1074,8 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
             ("std.invariant", "Invariant" | "Permanent" | "Stake")
             | ("std.ghost", "Own")
             | ("std.memory", "Alloc")
-            | ("std.atomic", "Cell" | "Wrote") => Some(true),
+            | ("std.atomic", "Cell" | "Wrote")
+            | ("std.threads", "Thread") => Some(true),
             ("std.memory", "Access" | "Frozen")
             | ("std.invariant", "Mask" | "Above")
             | (

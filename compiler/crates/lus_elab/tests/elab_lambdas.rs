@@ -161,6 +161,35 @@ fn an_erased_lambda_captures_no_fact_of_its_thread() {
          };\n",
     );
     assert!(text.contains("variable: seen"), "{text}");
+    assert!(text.contains("part: In"), "{text}");
+}
+
+/// A local function is a function value too, and captures none.
+#[test]
+fn a_local_function_captures_no_fact_of_its_thread() {
+    let text = fails(
+        "LUS4028",
+        "bad = tracked function (v: View, seen: In(v)) -> Fact {\n\
+         \x20   inner = function (n: Nat) -> In(v) { seen };\n\
+         \x20   lemma(f = inner)\n\
+         };\n",
+    );
+    assert!(text.contains("variable: seen"), "{text}");
+}
+
+/// The error shows the part of the type that is not objective, and the
+/// field it stands in.
+#[test]
+fn the_error_shows_the_part_that_is_not_objective() {
+    let text = fails(
+        "LUS4028",
+        "bad = tracked function (v: View, both: (le: ViewLe(v, v), saw: In(v))) -> Fact {\n\
+         \x20   lemma(f = function (n) { both.saw })\n\
+         };\n",
+    );
+    assert!(text.contains("variable: both"), "{text}");
+    assert!(text.contains("part: In"), "{text}");
+    assert!(text.contains("field: saw"), "{text}");
 }
 
 /// A fact that is objective is captured: a `ViewLe` and any other declared

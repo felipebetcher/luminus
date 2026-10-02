@@ -260,3 +260,36 @@ fn the_kernel_checks_a_match_on_a_call_branch_by_branch() {
     let codes = lus_testkit::with_big_stack(|| codes_of("branches", &library, main));
     assert_eq!(codes, Vec::<String>::new());
 }
+
+/// A hole of type `Objective(P)` is decided by looking at `P` (`lang.md`
+/// 3.8), and its evidence says so: it is checked again by running the
+/// judgment under the facts `Objective` the decision stored.
+#[test]
+#[ignore = "waits for the kernel to check the evidence of an `Objective` goal (lang.md 3.8)"]
+fn the_kernel_checks_a_hole_of_objective() {
+    let library = [
+        (
+            "prelude.lus",
+            "pub Unit = 0 type { pub Unit };\n\
+             pub extern Objective: function (P: tracked Type) -> 0 Type;\n",
+        ),
+        ("machine.lus", "pub extern u64: * Type;\n"),
+        (
+            "atomic.lus",
+            "pub extern View: 0 Type;\n\
+             pub extern Token: tracked Type;\n\
+             pub extern At: function (P: tracked Type, v: View) -> tracked Type;\n\
+             pub extern share: tracked function (P: tracked Type, objective: Objective(P), held: P)\n\
+             \x20   -> (held: P);\n",
+        ),
+    ];
+    let main = "(View, Token, At, share) = std.atomic;\n\
+         stamped = tracked function (v: View, held: At(Token, v)) -> (held: At(Token, v)) {\n\
+         \x20   share(held = held)\n\
+         };\n\
+         generic = tracked function (P: tracked Type, known: Objective(P), held: P) -> (held: P) {\n\
+         \x20   share(held = held)\n\
+         };\n";
+    let codes = lus_testkit::with_big_stack(|| codes_of("objective", &library, main));
+    assert_eq!(codes, Vec::<String>::new());
+}

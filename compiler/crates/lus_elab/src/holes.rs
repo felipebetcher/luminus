@@ -57,6 +57,7 @@ use lus_core::ids::{
     CtorId, DecidedId, GlobalId, Ix, Lvl, Mark, MetaId, Name, Origin, TermId, TypeConId,
 };
 use lus_core::level::LevelGraph;
+use lus_core::objective::{Objective, Part, objective, objective_of};
 use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::Builtins;
@@ -85,6 +86,8 @@ pub enum GoalKind {
     Equality,
     /// `NoSize`: LUS3003.
     Layout,
+    /// `Objective`: LUS3007.
+    Objective,
 }
 
 impl GoalKind {
@@ -94,6 +97,7 @@ impl GoalKind {
             GoalKind::Arithmetic => codes::ARITHMETIC_HOLE_FAILS,
             GoalKind::Equality => codes::EQUALITY_HOLE_FAILS,
             GoalKind::Layout => codes::NO_SIZE_FAILS,
+            GoalKind::Objective => codes::OBJECTIVE_FAILS,
         }
     }
 }
@@ -640,6 +644,7 @@ impl Decide<'_> {
             })),
             Some(Shape::NoSize(ty)) => self.no_size_hole(cx, levels, &scope, &ty, closed)?,
             Some(Shape::Lex(args)) => self.lex_hole(cx, levels, &scope, &args, closed)?,
+            Some(Shape::Objective(ty)) => self.objective_hole(cx, levels, &scope, &ty, closed)?,
             // The type is no goal form after all: nothing here decides it, and
             // the unknown is reported as the unknown it is (`lang.md` 2.2).
             None => return Ok((None, hole)),
@@ -1058,6 +1063,95 @@ impl Decide<'_> {
                 })))
             }
         }
+    }
+
+    /// A goal `Objective(P)` (`lang.md` 3.8), decided by looking at `P`. A
+    /// fact `Objective` in scope answers for the part the rules do not
+    /// decide, so every one of them is stored with the decision.
+    fn objective_hole(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        ty: &Value,
+        closed: TermId,
+    ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
+        let mut facts = Vec::new();
+        let mut known = Vec::new();
+        for fact in &scope.facts {
+            if let Some(of) = objective_of(cx, &fact.ty, 0)? {
+                facts.push(fact.term);
+                known.push(of);
+            }
+        }
+        let locals = lus_core::class::Locals::Types(&scope.types);
+        let (decided, part) = match objective(cx, levels, locals, ty, &known)? {
+            Objective::Yes => {
+                return Ok(Ok(decided_meta(
+                    cx,
+                    scope,
+                    closed,
+                    &facts,
+                    Evidence::Objective,
+                )?));
+            }
+            Objective::No(part) => (true, part),
+            Objective::Open(part) => (false, part),
+        };
+        let shown = self.show(cx, scope, ty)?;
+        let (held, stands) = self.shown_part(cx, scope, &part)?;
+        let message = match decided {
+            true => format!("the content holds `{held}`{stands}: put it under `At`"),
+            false => format!(
+                "nothing says that `{held}`{stands} is objective: a fact `Objective({held})` \
+                 in scope decides it"
+            ),
+        };
+        let mut data = vec![
+            ("type", Data::str(shown)),
+            ("holds", Data::str(held)),
+            (
+                "objective",
+                Data::str(match decided {
+                    true => "no",
+                    false => "not decided",
+                }),
+            ),
+        ];
+        if !part.path.is_empty() {
+            data.push(("field", Data::str(self.path_text(&part.path))));
+        }
+        Ok(Err(Box::new(HoleError {
+            code: codes::OBJECTIVE_FAILS,
+            message,
+            data,
+            notes: Vec::new(),
+        })))
+    }
+
+    /// A part of a type as LUS3007 shows it: the part, under the names of
+    /// the fields before it, and where it stands.
+    fn shown_part(
+        &self,
+        cx: &mut Cx,
+        scope: &Scope,
+        part: &Part,
+    ) -> Result<(String, String), CoreError> {
+        let mut names = scope.names.clone();
+        names.extend(part.under.iter().copied());
+        let depth = Lvl(u32::try_from(names.len()).unwrap_or(u32::MAX));
+        let held = self.show_at(cx, depth, &names, &part.ty)?;
+        let stands = match part.path.is_empty() {
+            true => String::new(),
+            false => format!(", in the field `{}`", self.path_text(&part.path)),
+        };
+        Ok((held, stands))
+    }
+
+    /// The fields a walk went into, as a path.
+    fn path_text(&self, path: &[Name]) -> String {
+        let fields: Vec<String> = path.iter().map(|name| self.text_of(*name)).collect();
+        fields.join(".")
     }
 
     /// A goal `Lex(A, B, less_a, less_b, small, big)` (`lang.md` 2.8), decided
@@ -3090,6 +3184,10 @@ pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
         Value::TypeCon(id, _) => type_con_kind(&builtins, id),
         // `NoSize` is an `axiom`, so it has no body and stays stuck.
         Value::Rigid(Head::Global(id), _) if builtins.no_size == Some(id) => Some(GoalKind::Layout),
+        // `Objective` is declared, and stays stuck as well (`lang.md` 3.8).
+        Value::Rigid(Head::Global(id), _) if builtins.objective == Some(id) => {
+            Some(GoalKind::Objective)
+        }
         // The orders of parts are declared, and stay stuck as well.
         Value::Rigid(Head::Global(id), _) if is_part_order(&builtins, id) => {
             Some(GoalKind::Arithmetic)
@@ -3160,6 +3258,8 @@ enum Shape {
     NoSize(Value),
     /// `Lex(A, B, less_a, less_b, small, big)`.
     Lex(Box<[Value; 6]>),
+    /// `Objective(P)`.
+    Objective(Value),
 }
 
 /// Which procedure decides a goal, with what it needs out of the type.
@@ -3229,6 +3329,9 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
         Value::Rigid(Head::Global(id), _) if is_part_order(&builtins, id) => {
             Ok(Some(Shape::Arithmetic))
         }
+        ref forced @ Value::Rigid(Head::Global(id), _) if builtins.objective == Some(id) => {
+            Ok(objective_of(cx, forced, 0)?.map(Shape::Objective))
+        }
         _ => Ok(None),
     }
 }
@@ -3239,6 +3342,7 @@ fn kind_of(shape: &Shape) -> GoalKind {
         Shape::Arithmetic | Shape::Lex(_) => GoalKind::Arithmetic,
         Shape::Equality { .. } | Shape::NotEquality => GoalKind::Equality,
         Shape::NoSize(_) => GoalKind::Layout,
+        Shape::Objective(_) => GoalKind::Objective,
     }
 }
 

@@ -290,6 +290,8 @@ fn prove_goal(
                 Err(refused)
             }
         }
+        // No rule here reads this evidence yet, so its goal is not proved.
+        Evidence::Objective => Err(refused),
     }
 }
 

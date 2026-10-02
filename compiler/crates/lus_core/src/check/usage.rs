@@ -71,17 +71,16 @@ use super::typing::type_of_at;
 use super::typing::{Locals, class_at, enter_branch_at, field_type_at, held_at, leave_branch};
 use super::{CheckCode, CheckError, CheckInfo, Datum, Kind};
 use crate::class::{self, Class4, class_of};
-use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, close_body, eval_at, force_at, open_telescope, project_at};
 use crate::ids::{Class, FixId, FormId, GlobalId, Ix, LetId, Lvl, Mark, MatchId, Name, Origin};
 use crate::ids::{PlaceId, TelescopeId, TermId};
 use crate::level::LevelGraph;
-use crate::objective::{Objective, objective};
+use crate::objective::{Objective, objective, objective_of};
 use crate::strict::{lambdas_in, mentions_outside};
 use crate::term::{BranchData, FixData, FixKind, Form, LendKind, MatchData, PiClass, Place};
 use crate::term::{Range, Term, Written};
-use crate::value::{Elim, Env, Head, Value};
+use crate::value::{Env, Head, Value};
 
 /// The three errors that only mean "this definition is erased" (`lang.md` 1.2).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -1752,6 +1751,17 @@ impl<'a> Walk<'a> {
         rec: u32,
     ) -> Result<(), CoreError> {
         let under = self.cx.store().telescope_len(telescope);
+        self.facts_mentioned((under, body), (here, past), origin, rec)
+    }
+
+    /// The same for a body that stands under `under` binders of its own.
+    fn facts_mentioned(
+        &mut self,
+        (under, body): (u32, TermId),
+        (here, past): (usize, u32),
+        origin: Origin,
+        rec: u32,
+    ) -> Result<(), CoreError> {
         for (ix, at) in mentions_outside(self.cx, body, under)? {
             let Some(ix) = ix.checked_sub(past) else {
                 continue;
@@ -1766,23 +1776,19 @@ impl<'a> Walk<'a> {
             }
             let ty = self.locals.ty(Lvl(count(level))).cloned();
             let ty = ty.ok_or(CoreError::BadId)?;
+            let known = self.objective_facts(rec)?;
             let found = {
                 let lookup = |level: Lvl| self.locals.ty(level).cloned();
                 let seen = class::Locals::Lookup(self.locals.depth(), &lookup);
                 if class_of(self.cx, seen, &ty)? != Class4::Zero {
                     continue;
                 }
-                objective(self.cx, seen, &ty)?
+                objective(self.cx, self.levels, seen, &ty, &known)?
             };
-            let decided = match found {
+            let (decided, part) = match found {
                 Objective::Yes => continue,
-                Objective::No(_) => true,
-                Objective::Open(part) => {
-                    if part.under.is_empty() && self.objective_in_scope(&part.ty, rec)? {
-                        continue;
-                    }
-                    false
-                }
+                Objective::No(part) => (true, part),
+                Objective::Open(part) => (false, part),
             };
             let stands = match at.is_checker() {
                 true => origin,
@@ -1802,6 +1808,12 @@ impl<'a> Walk<'a> {
             let mut error = CheckError::new(stands, CheckCode::CapturesAFact)
                 .with("variable", Datum::Name(name))
                 .with("objective", Datum::Text(answer));
+            if let Some(head) = self.head_of(&part.ty) {
+                error = error.with("part", head);
+            }
+            if let Some((first, rest)) = part.path.split_first() {
+                error = error.with("field", Datum::Path(*first, rest.to_vec()));
+            }
             if !origin.is_checker() && origin != stands {
                 error = error.at(origin, CAPTURED_BY);
             }
@@ -1810,39 +1822,32 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
-    /// Whether a variable in scope is the fact `Objective(P)` for this `P`.
-    fn objective_in_scope(&mut self, part: &Value, rec: u32) -> Result<bool, CoreError> {
-        let Some(former) = self.cx.signature().builtins().objective else {
-            return Ok(false);
-        };
-        let depth = self.locals.depth();
-        for level in 0..depth.0 {
+    /// The head of a type as an error names it: a declared type, a type
+    /// former, or a variable of the scope.
+    fn head_of(&self, ty: &Value) -> Option<Datum> {
+        match ty {
+            Value::Rigid(Head::Global(id), _) => Some(Datum::Global(*id)),
+            Value::TypeCon(id, _) => Some(Datum::TypeCon(*id)),
+            Value::Rigid(Head::Var(level), _) => {
+                let slot = self.slots.get(level.0 as usize)?;
+                Some(Datum::Name(slot.name))
+            }
+            _ => None,
+        }
+    }
+
+    /// The `P` of each fact `Objective(P)` in scope.
+    fn objective_facts(&mut self, rec: u32) -> Result<Vec<Value>, CoreError> {
+        let mut known = Vec::new();
+        for level in 0..self.locals.depth().0 {
             let Some(ty) = self.locals.ty(Lvl(level)).cloned() else {
                 continue;
             };
-            let Value::Rigid(Head::Global(id), spine) = force_at(self.cx, ty, rec)? else {
-                continue;
-            };
-            let [Elim::App(args)] = spine.as_slice() else {
-                continue;
-            };
-            let [of] = &args[..] else {
-                continue;
-            };
-            if id != former {
-                continue;
-            }
-            let at = ConvAt {
-                depth,
-                mode: ConvMode::Full,
-                origin: Origin::CHECKER,
-            };
-            let same = convert_at(self.cx, self.levels, at, of, part, &mut NoSolving, rec)?;
-            if same.is_equal() {
-                return Ok(true);
+            if let Some(of) = objective_of(self.cx, &ty, rec)? {
+                known.push(of);
             }
         }
-        Ok(false)
+        Ok(known)
     }
 
     /// The position the body of a function stands in: tracked in a tracked
@@ -2043,6 +2048,13 @@ impl<'a> Walk<'a> {
     ) -> Result<Vec<Class>, CoreError> {
         let self_ty = self.self_type(data, rec)?;
         let here = self.locals.len();
+        // A local function is a function value, and captures no fact that is
+        // not objective, as a lambda captures none (`lang.md` 2.5). Its body
+        // stands under its binders and its own name.
+        if data.kind == FixKind::Function {
+            let under = self.cx.store().telescope_len(data.telescope);
+            self.facts_mentioned((under.saturating_add(1), data.body), (here, 0), origin, rec)?;
+        }
         let classes = self.open_telescope(data.telescope, origin, rec)?;
         // The result type stands under the binders, before the name, and is
         // an erased position there.

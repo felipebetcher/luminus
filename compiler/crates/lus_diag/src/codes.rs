@@ -162,6 +162,9 @@ codes! {
     /// A type that reaches a `Mask` whose bound is not below the level that
     /// section 3.6 asks.
     DEPTH_NOT_BELOW_A_LEVEL = 3006, "the depth of a type is not below a level";
+    /// A hole of type `Objective(P)` at a `P` that holds what depends on
+    /// what a thread has seen, or that nothing decides.
+    OBJECTIVE_FAILS = 3007, "`Objective` fails";
     /// A variable used more or fewer times than the class of its type allows.
     USAGE_DOES_NOT_MATCH = 4001, "usage of `name` does not match its type";
     /// A runtime mention of a definition that only works erased, or of a
