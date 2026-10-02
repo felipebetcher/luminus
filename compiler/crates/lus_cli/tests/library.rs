@@ -8,9 +8,10 @@
 //! stay open (`lang.md` section 3). The errors are in the `.check` snapshot
 //! alone, so that one of them shows up as one diff and not as two.
 //!
-//! Both runs leave the proof holes open, because that is what the library
-//! elaborates to until the checker decides them: a run with them closed would
-//! pin an error for every `_` of the source and hide everything else.
+//! Both runs decide the proof holes. The dump writes a decided hole as `_`,
+//! so the core of a file does not change with the certificate that closed a
+//! hole, and a hole that fails is an error of `check`. No file of the
+//! library gives one: every `.check` snapshot is `exit 0`.
 //!
 //! Write `LUS_BLESS=1` in the environment to record the snapshots again, and
 //! read each one against the source it came from before it is kept.

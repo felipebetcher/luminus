@@ -52,7 +52,8 @@
 //! cell `i`, marked in bounds since the call owes `Lt(nat(i), n)`. A leaf
 //! of a cell of `Unaligned(T)`, or under a field of that type, is loaded and
 //! stored as one whose address may be any. `index` and `slice` are that
-//! address alone, which may be one past the end.
+//! address alone. The one of `index` is in bounds, and the one of `slice`
+//! may be one past the end.
 //!
 //! **Variants.** A decision (`Dec`), an `Option` and a `Result` are the
 //! variants that the table of leaves makes for the result type at this call,
@@ -2629,7 +2630,8 @@ impl Emit<'_, '_, '_> {
 
     /// The address of the cell an instruction works on: the address in
     /// argument `at`, or of cell `index` of the array there. The index is in
-    /// bounds or one past the end, which the call owes (`lang.md` 2.10).
+    /// bounds, which the call owes; only `slice` may start one past the end
+    /// (`lang.md` 2.10).
     fn cell(
         &mut self,
         at: usize,

@@ -1234,8 +1234,9 @@ pub(crate) fn frame_mark_ends(kernel: &Kernel, body: TermId) -> Result<(), Refus
                     continue;
                 }
             }
-            // A decided hole is applied to the variables of its scope, and
-            // uses none of them.
+            // A decided hole is closed over the locals its goal and its
+            // hypotheses mention and applied to them (`lang.md` section 3).
+            // It uses none of them.
             Term::App(head, args) if matches!(store.term(head), Some(Term::Decided(_))) => {
                 for &arg in store.terms(args) {
                     if !ending::in_scope_of_hole(store, head, arg) {

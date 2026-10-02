@@ -705,7 +705,7 @@ fn code_of(code: CheckCode) -> Code {
         CheckCode::CapturesAFact => codes::CAPTURES_A_FACT_NOT_OBJECTIVE,
         CheckCode::NotOfSequentialInvariant => codes::NOT_AN_INSTRUCTION_OF_A_SEQUENTIAL_INVARIANT,
         CheckCode::NoPlace | CheckCode::ContentDiffers | CheckCode::AccessNotWhole => {
-            unreachable!("the elaborator writes no built-in form of memory yet")
+            unreachable!("no pass over the core raises this code: the elaborator reports it")
         }
         CheckCode::NotStructural => codes::RECURSION_NOT_STRUCTURAL,
         CheckCode::NotInTailPosition => codes::LOOP_NAME_NOT_IN_TAIL_POSITION,

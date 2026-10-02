@@ -1521,8 +1521,9 @@ pub fn is_closed(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool
             }
             continue;
         }
-        // A decided hole is applied to the variables of its scope by
-        // construction, and what it proves is closed on its own.
+        // A decided hole is closed over the locals its goal and its
+        // hypotheses mention and applied to them (`lang.md` section 3), and
+        // what it proves is closed on its own.
         if let Term::App(head, _) = node
             && matches!(store.term(head), Some(Term::Decided(_)))
         {
