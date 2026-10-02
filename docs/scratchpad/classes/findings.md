@@ -373,6 +373,17 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the backend lane
 
+- **The tables of the library are keyed by file and name, with any root**
+  (`file_and_name` in `lower/names.rs`): `machine.add_exact`,
+  `memory.read_at`. A file `memory.lus` under another root with an
+  `extern read_at` is taken for the library's. The elaborator names the
+  library by its root, `std`; the backend should read the same thing, or
+  read the declarations from `Builtins` as the kernel does. An extern the
+  tables do not know falls back to a C symbol of its own name, which is
+  how `puts` linked while every row was missed. A `load` carries no
+  `align`. `binary_search.lus` is not a case of the build suite yet: it
+  runs through `lus_cli/tests/backend.rs`, which skips the kernel.
+
 - **For slice 1 and 2**: `Term::Integer(ty, bits)` lowers to `Op::Const {
   ty, bits }` beside `Term::U64` (today "a term with no runtime form");
   `Integer(sign, width)` gets its layout by width; `lower/types.rs:950`

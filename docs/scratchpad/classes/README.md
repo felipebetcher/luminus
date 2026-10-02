@@ -321,10 +321,12 @@ Measured on the tree of this file, in the old language.
   3.1 decides `Int`, the bound of `nat` at every width, and `mul`, `div`,
   `rem` by a literal; the kernel computes integers on literals, reads
   every declaration from the signature and has the leave rule of `main`.
-  What stands between `binary_search.lus` and a run: the value read at an
-  index is not yet the item of the list (LUS2001 at its line 120), and the
-  kernel does not read `Int` and division by a literal (LUS7001 on the
-  signed instances of `ord.lus`).
+  **`binary_search.lus` passes the checker and runs through the backend**,
+  prints its two lines and exits with 2; at `-O2` its loop is nine
+  instructions a turn, one load, no call and no check. What stands
+  between it and `lus build`: the kernel does not read `Int` and a
+  quotient by a literal yet (LUS7001 on the signed instances of `ord.lus`
+  and on the search), and refuses the array literal of its `main`.
 - The core and the elaborator have what the fifth pass of `lang.md` wrote:
   a mark before `match`, the class of a call and of a `match` that do not
   reduce, a `match` checked branch by branch, a mark read at each instance,
