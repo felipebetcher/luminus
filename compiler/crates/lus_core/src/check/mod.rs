@@ -101,6 +101,8 @@ pub enum CheckCode {
     /// LUS4021: a call that is no term stands where no code is: in a type,
     /// in an erased position, in an erased function.
     ActionNotInCode,
+    /// LUS4028: a lambda captures a fact that is not objective.
+    CapturesAFact,
     /// LUS5001: recursion is not structural.
     NotStructural,
     /// LUS5002: the loop name is not in tail position.
@@ -136,6 +138,7 @@ impl CheckCode {
             CheckCode::LeavesItsFrame => 4013,
             CheckCode::AccessNotWhole => 4019,
             CheckCode::ActionNotInCode => 4021,
+            CheckCode::CapturesAFact => 4028,
             CheckCode::NotStructural => 5001,
             CheckCode::NotInTailPosition => 5002,
             CheckCode::MayNotEndInErasedPosition => 5003,

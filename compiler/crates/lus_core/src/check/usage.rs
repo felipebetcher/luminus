@@ -70,14 +70,18 @@ use super::tokens::{form_type, is_frame};
 use super::typing::type_of_at;
 use super::typing::{Locals, class_at, enter_branch_at, field_type_at, held_at, leave_branch};
 use super::{CheckCode, CheckError, CheckInfo, Datum, Kind};
+use crate::class::{self, Class4, class_of};
+use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, close_body, eval_at, force_at, open_telescope, project_at};
 use crate::ids::{Class, FixId, FormId, GlobalId, Ix, LetId, Lvl, Mark, MatchId, Name, Origin};
 use crate::ids::{PlaceId, TelescopeId, TermId};
 use crate::level::LevelGraph;
+use crate::objective::{Objective, objective};
+use crate::strict::{lambdas_in, mentions_outside};
 use crate::term::{BranchData, FixData, FixKind, Form, LendKind, MatchData, PiClass, Place};
 use crate::term::{Range, Term, Written};
-use crate::value::{Env, Value};
+use crate::value::{Elim, Env, Head, Value};
 
 /// The three errors that only mean "this definition is erased" (`lang.md` 1.2).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -831,6 +835,12 @@ impl<'a> Walk<'a> {
                 error: CheckError::new(at, CheckCode::MayNotEndInErasedPosition),
                 kind: None,
             });
+        }
+        // An erased lambda captures no fact that is not objective either
+        // (`lang.md` 2.5).
+        let here = self.locals.len();
+        for (telescope, body, past, origin) in lambdas_in(self.cx, term)? {
+            self.facts_captured((telescope, body), (here, past), origin, rec)?;
         }
         // A call that is no term stands in code only (rule 6 of `lang.md`
         // 1.3).
@@ -1691,6 +1701,7 @@ impl<'a> Walk<'a> {
             self.ends(body, origin, rec)?;
         }
         let here = self.locals.len();
+        self.facts_captured((telescope, body), (here, 0), origin, rec)?;
         let classes = self.open_telescope(telescope, origin, rec)?;
         let saved = self.take_trees(here);
         // The result of the type, at the binders of the lambda.
@@ -1720,6 +1731,118 @@ impl<'a> Walk<'a> {
         let (delta, captured) = self.captures(delta, origin, rec)?;
         self.merge(delta, scale, rec)?;
         self.count_captures(&captured, rec)
+    }
+
+    /// LUS4028 for each variable bound outside a lambda that its body
+    /// mentions and whose type is of class `0` and is not objective: an `In`,
+    /// an `Acquires`, a `Releases`, or a type that holds one (`lang.md` 2.5
+    /// and 3.8). Every mention counts, in a lambda that runs, in one for a
+    /// tracked function type and in an erased one. Where `Objective` is not
+    /// decided for the type, the capture needs the fact `Objective` of the
+    /// part that is not decided in scope.
+    ///
+    /// The lambda stands under `here` variables of the scope and then under
+    /// `past` binders of the term the walk does not open: a variable those
+    /// bind is not read.
+    fn facts_captured(
+        &mut self,
+        (telescope, body): (TelescopeId, TermId),
+        (here, past): (usize, u32),
+        origin: Origin,
+        rec: u32,
+    ) -> Result<(), CoreError> {
+        let under = self.cx.store().telescope_len(telescope);
+        for (ix, at) in mentions_outside(self.cx, body, under)? {
+            let Some(ix) = ix.checked_sub(past) else {
+                continue;
+            };
+            let Some(level) = here.checked_sub((ix as usize).saturating_add(1)) else {
+                continue;
+            };
+            let slot = self.slots.get(level).ok_or(CoreError::BadId)?;
+            let (name, code) = (slot.name, slot.code);
+            if code {
+                continue;
+            }
+            let ty = self.locals.ty(Lvl(count(level))).cloned();
+            let ty = ty.ok_or(CoreError::BadId)?;
+            let found = {
+                let lookup = |level: Lvl| self.locals.ty(level).cloned();
+                let seen = class::Locals::Lookup(self.locals.depth(), &lookup);
+                if class_of(self.cx, seen, &ty)? != Class4::Zero {
+                    continue;
+                }
+                objective(self.cx, seen, &ty)?
+            };
+            let decided = match found {
+                Objective::Yes => continue,
+                Objective::No(_) => true,
+                Objective::Open(part) => {
+                    if part.under.is_empty() && self.objective_in_scope(&part.ty, rec)? {
+                        continue;
+                    }
+                    false
+                }
+            };
+            let stands = match at.is_checker() {
+                true => origin,
+                false => at,
+            };
+            // A lambda inside this one reported the mention already.
+            let seen = self.errors.iter().any(|found| {
+                found.error.code == CheckCode::CapturesAFact && found.error.origin == stands
+            });
+            if seen {
+                continue;
+            }
+            let answer = match decided {
+                true => "no",
+                false => "not decided",
+            };
+            let mut error = CheckError::new(stands, CheckCode::CapturesAFact)
+                .with("variable", Datum::Name(name))
+                .with("objective", Datum::Text(answer));
+            if !origin.is_checker() && origin != stands {
+                error = error.at(origin, CAPTURED_BY);
+            }
+            self.push_error(UsageError { error, kind: None });
+        }
+        Ok(())
+    }
+
+    /// Whether a variable in scope is the fact `Objective(P)` for this `P`.
+    fn objective_in_scope(&mut self, part: &Value, rec: u32) -> Result<bool, CoreError> {
+        let Some(former) = self.cx.signature().builtins().objective else {
+            return Ok(false);
+        };
+        let depth = self.locals.depth();
+        for level in 0..depth.0 {
+            let Some(ty) = self.locals.ty(Lvl(level)).cloned() else {
+                continue;
+            };
+            let Value::Rigid(Head::Global(id), spine) = force_at(self.cx, ty, rec)? else {
+                continue;
+            };
+            let [Elim::App(args)] = spine.as_slice() else {
+                continue;
+            };
+            let [of] = &args[..] else {
+                continue;
+            };
+            if id != former {
+                continue;
+            }
+            let at = ConvAt {
+                depth,
+                mode: ConvMode::Full,
+                origin: Origin::CHECKER,
+            };
+            let same = convert_at(self.cx, self.levels, at, of, part, &mut NoSolving, rec)?;
+            if same.is_equal() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The position the body of a function stands in: tracked in a tracked

@@ -1,6 +1,6 @@
 // marks_on_types.lus
 // A mark is written on a type, never on a binder (lang.md 2.1). `0`, `1` or
-// `*` is a mark when the next token is a name, `Type`, `type`, `function`,
+// `*` is a mark when the next token is a name, `Type`, `type`, `function`, `match`,
 // `(`, `Ref`, `Mut`, `Const` or `Self`. Before any other token a number
 // is a literal: `0;`, `1,` and `1 +` below are numbers.
 

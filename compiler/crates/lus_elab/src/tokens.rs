@@ -677,7 +677,11 @@ pub fn held_in(ctx: &Ctx, holder: Held, written: Written, ty: &Value) -> Elab<Op
     Ok(match holder {
         Held::Tracked => crate::roles::held_once(ctx, ty)?.then_some(Held::Tracked),
         Held::Program => match crate::roles::class_here(ctx, ty)? {
-            _ if written == Written::Tracked => Some(Held::Tracked),
+            // A mark is read at each instance: on a type of class `0` there
+            // the field holds a fact (`lang.md` 1.2).
+            _ if written == Written::Tracked => {
+                crate::roles::held_once(ctx, ty)?.then_some(Held::Tracked)
+            }
             Class4::Tracked => Some(Held::Tracked),
             Class4::One | Class4::Unknown => Some(Held::Program),
             Class4::Zero | Class4::Many => None,

@@ -748,8 +748,11 @@ fn match_with(
     crate::twins::fill_twins(ctx, &list, &known, origin)?;
 
     // A default the call left out is put in once the other entries are
-    // known, and checked against its binder's type at this call.
-    if !call.inside {
+    // known, and checked against its binder's type at this call. A binder
+    // of a counted callee that has a default is implicit, and unification
+    // comes first for it (`lang.md` 2.3): its default waits for the search.
+    let counted = kind_of(&list, call) == Callee::Runtime;
+    if !call.inside && !counted {
         for (at, binder) in list.iter().enumerate() {
             let (Some(default), None) = (binder.default, plan.given.get(at).copied().flatten())
             else {
@@ -761,6 +764,8 @@ fn match_with(
             }
         }
     }
+    let left_out: Vec<bool> = plan.given.iter().map(Option::is_none).collect();
+    build_units(ctx, binders, &list, &metas, &left_out, origin)?;
     stale_holes(
         ctx,
         binders,
@@ -772,7 +777,6 @@ fn match_with(
     // A token the call leaves out is asked of the tokens in scope, now that
     // the other entries fixed what they fix (`lang.md` 2.3 and 4.6). What the
     // token found fixes is known to the slots decided below.
-    let left_out: Vec<bool> = plan.given.iter().map(Option::is_none).collect();
     requests(
         ctx,
         binders,
@@ -782,6 +786,25 @@ fn match_with(
         call,
     )?;
     crate::tokens::settle_call(ctx, asked_before)?;
+    // The default of an implicit binder is what the call gets where nothing
+    // fixed the binder: no argument, no token found and no expected type
+    // (`lang.md` 2.3).
+    if !call.inside && counted {
+        for (at, binder) in list.iter().enumerate() {
+            let (Some(default), true) = (binder.default, left_out.get(at) == Some(&true)) else {
+                continue;
+            };
+            let Some(meta) = metas.get(at) else {
+                continue;
+            };
+            if !matches!(ctx.force(meta)?, Value::Flex(..)) {
+                continue;
+            }
+            let value = default_here(ctx, binders, &list, &metas, at, default, origin)?;
+            ctx.unify(origin, &value, meta)?;
+        }
+        build_units(ctx, binders, &list, &metas, &left_out, origin)?;
+    }
     // A slot the entries left open whose type is a goal form, now that the
     // other entries fixed what they fix, is decided by 3.1 to 3.3 as a hole
     // is (`lang.md` 2.3).
@@ -859,6 +882,66 @@ fn match_with(
         values,
         given: given_at,
     })
+}
+
+/// Whether what is called is a counted callee or an erased one: what the
+/// call says, or else what the roles say, since a telescope with a named or
+/// a found binder is a counted callee's (`lang.md` 2.3).
+fn kind_of(list: &[Binder], call: &Call) -> Callee {
+    call.callee.unwrap_or_else(|| {
+        let counted = list
+            .iter()
+            .any(|binder| matches!(binder.role, Role::Named | Role::Found));
+        match counted {
+            true => Callee::Runtime,
+            false => Callee::Erased,
+        }
+    })
+}
+
+/// Builds each binder the call leaves out whose type is `Unit` at this
+/// call: the checker gives it `.Unit`, the one value of `Unit`, an implicit
+/// binder and one that a mark holds `tracked` alike (`lang.md` 2.3).
+fn build_units(
+    ctx: &mut Ctx,
+    binders: &Binders,
+    list: &[Binder],
+    metas: &[Value],
+    left_out: &[bool],
+    origin: Origin,
+) -> Elab<()> {
+    let Some(unit) = ctx.cx().signature().builtins().unit else {
+        return Ok(());
+    };
+    let only = ctx
+        .cx()
+        .signature()
+        .type_con(unit)
+        .map(|decl| decl.ctors.clone());
+    let Some(&[ctor]) = only.as_deref() else {
+        return Ok(());
+    };
+    for (at, binder) in list.iter().enumerate() {
+        if left_out.get(at) != Some(&true) {
+            continue;
+        }
+        let Some(meta) = metas.get(at) else {
+            continue;
+        };
+        if !matches!(ctx.force(meta)?, Value::Flex(..)) {
+            continue;
+        }
+        let ty = binder_type(ctx, binders, metas, at, *binder)?;
+        let is_unit = matches!(
+            ctx.force(&ty)?,
+            Value::TypeCon(id, ref args) if id == unit && args.is_empty()
+        );
+        if is_unit {
+            let value = Value::Ctor(ctor, Vec::new().into());
+            ctx.unify(origin, &value, meta)?;
+        }
+    }
+    Ok(())
 }
 
 /// The requests of one call: each binder declared `tracked` that the call
@@ -1265,15 +1348,7 @@ fn read_entries(
     call: &Call,
     leaving_out: bool,
 ) -> Elab<Plan> {
-    let kind = call.callee.unwrap_or_else(|| {
-        let counted = list
-            .iter()
-            .any(|binder| matches!(binder.role, Role::Named | Role::Found));
-        match counted {
-            true => Callee::Runtime,
-            false => Callee::Erased,
-        }
-    });
+    let kind = kind_of(list, call);
     let callee = match &call.name {
         Some(name) => format!("`{name}`"),
         None => what.to_string(),
@@ -2037,12 +2112,16 @@ fn given(
 /// one written `0`, a key, and one whose type is of class `0` (`lang.md`
 /// 1.1). The caller puts back what this gives.
 fn position_of(ctx: &mut Ctx, binder: Binder, ty: &Value) -> Elab<Position> {
-    // A binder written `tracked` holds a token whatever the class of its
-    // type: its argument is counted (`lang.md` 1.2).
+    // A binder written `tracked` holds a token, and its argument is counted.
+    // The mark is read at each instance: where the type is of class `0`
+    // here the binder holds a fact, as one with nothing written does
+    // (`lang.md` 1.2).
     let tracked = binder.written == lus_core::term::Written::Tracked;
-    let erased = binder.written == lus_core::term::Written::Ghost
-        || binder.key
-        || (!tracked && crate::roles::class_here(ctx, ty)? == lus_core::class::Class4::Zero);
+    let fact = match tracked {
+        true => !crate::roles::held_once(ctx, ty)?,
+        false => crate::roles::class_here(ctx, ty)? == lus_core::class::Class4::Zero,
+    };
+    let erased = binder.written == lus_core::term::Written::Ghost || binder.key || fact;
     Ok(if erased {
         ctx.set_erased(ErasedAs::Argument)
     } else {
