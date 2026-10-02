@@ -172,6 +172,19 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the core lane
 
+- **For `words.lus`** (the moves between a cell and its bytes are built:
+  `as_bytes`, `as_value`, `as_uninit`, with `placed` called inside the
+  move): `size(u64)` is an atom to 3.1 in the checker
+  (`arith/translate.rs` says "the layouts are not known here"), so
+  `freeze_bytes(count = 8, ..)` cannot owe `Eq(8, size(u64))` and the
+  read at line 30 is LUS4005. Behind it: `Valid(T, bytes)` is taken only
+  from a fact in scope; the decision of 3.5 is not built in the checker
+  nor the kernel (a new `Evidence` variant, which the kernel matches
+  exhaustively). Behind that: LUS9003 from a definition keyed by level
+  that `known_at_index` leaves and a renumbering of `Ctx::rename` lands
+  on, with the whole example. No test for a request at a range of
+  `bytes_of(at)`. The checker writes `const A` for a key given a key only
+  after an `as` pattern; without it the call carries bare `A`.
 - **For slice 6, from `table.lus`**: a function with a `const` result
   is LUS9001 (`call.rs`, "the checker, which has no memory yet").
   `strict.rs` stops at `Stuck::Cell` for a function that runs with a
@@ -605,6 +618,13 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the kernel lane
 
+- **`main` is told to the kernel** (`check_program`, a list of globals):
+  `check_named` still exists and reads `main` by type and bindings, for
+  the tests of `lus_elab` and of the kernel that call it; once they call
+  `check_program` the fallback goes. A loop that is an action is not
+  unfolded, by a set filled while typing: a loop inside a global the run
+  does not type is still unfolded if that global is; a stateless loop is
+  no call and unfolds to its body.
 - **Time**: a substitution reads only what mentions its variables
   (`Reach` on values and environments), and `lus_kernel/tests/matching.rs`
   bounds the work of a run of statements. The kernel takes 140 ms on

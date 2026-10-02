@@ -83,7 +83,6 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
         ],
     ),
     ("bytes", &[("LUS7001", "std/bytes.lus:72")]),
-    ("chain", &[("LUS7001", "std/chain.lus:172")]),
     (
         "dlist",
         &[
