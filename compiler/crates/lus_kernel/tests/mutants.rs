@@ -1454,6 +1454,9 @@ fn with_body(signature: &Signature, global: GlobalId, body: TermId) -> Signature
             let _ = out.set_action(added);
         }
     }
+    for (id, cell) in signature.statics() {
+        let _ = out.set_static(id, *cell);
+    }
     for index in 0..signature.type_con_count() {
         if let Some(decl) = signature.type_con(TypeConId::new(index)) {
             out.add_type_con(decl.clone());
