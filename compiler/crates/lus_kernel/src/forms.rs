@@ -160,6 +160,12 @@ enum Slot {
     Field(usize),
 }
 
+/// True when the binders of a tuple type are those of a some-type.
+pub(crate) fn is_some_type(kernel: &Kernel, telescope: &Telescope) -> Result<bool, Refusal> {
+    let list = binders(kernel, telescope, Origin::CHECKER)?;
+    Ok(some_type(kernel, telescope, &list).is_some())
+}
+
 /// The type of a cell read as a record (`lang.md` 2.10): its fields, each a
 /// variable of a context that extends the one the type stands in, so that
 /// the type of a field is read with the fields before it as unknowns.

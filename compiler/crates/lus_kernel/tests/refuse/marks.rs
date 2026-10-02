@@ -1126,6 +1126,38 @@ fn a_branch_that_is_a_match_is_checked_branch_by_branch() {
     tk.refused(pick, Why::Class);
 }
 
+/// `pick = function (b: Bool) -> tracked Type { c: Bool = b; match c { Yes =>
+/// Heap, No => <no> } };`: a block gives what its last expression gives, so
+/// the `match` after the binding is the one the sort asks, and each branch
+/// of it is checked against the sort (rule 2 of `lang.md` 1.3, 2.7). A
+/// `match` on a call has this shape: the call is bound in front of it.
+fn former_by_cases_after_a_binding(no: TermId) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let heap_ty = tk.t.heap_ty;
+    let bool_ty = tk.bool_ty();
+    let b = tk.plain("b", bool_ty);
+    let sort = tk.t.b.sort_of(SortClass::Tracked);
+    // Under `b` and `c`.
+    let scrutinee = tk.var(0);
+    let motive = tk.t.b.sort();
+    let no = tk.here(no);
+    let matched = tk.by_cases(scrutinee, motive, heap_ty, no);
+    let value = tk.var(0);
+    let bool_ty = tk.bool_ty();
+    let body = tk.binding(Written::None, "c", bool_ty, value, matched);
+    let pick = tk.function("pick", &[b], sort, body, Kind::Erased);
+    (tk, pick)
+}
+
+#[test]
+fn a_match_after_a_binding_is_checked_branch_by_branch() {
+    let t = Tk::new().t;
+    // A token and a fact differ in class, and both are out of the program.
+    former_by_cases_after_a_binding(t.fact_ty).0.accepted();
+    let (tk, pick) = former_by_cases_after_a_binding(t.u64_ty);
+    tk.refused(pick, Why::Class);
+}
+
 /// `extern seal: function (P: tracked Type) -> Fact;` and `sealed = function
 /// (b: Bool) -> Fact { seal(match b { Yes => Heap, No => <no> }) };`: a
 /// `match` given for a binder of a marked sort is checked branch by branch.

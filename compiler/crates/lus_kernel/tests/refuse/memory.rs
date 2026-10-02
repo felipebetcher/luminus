@@ -660,19 +660,19 @@ fn a_cut_is_no_function_to_call() {
 
 /// `data_at = function (p: Ref(Buf)) -> Ref(<cell>) { p.data.ref }`: the
 /// cell of `data` holds a `Rows(c)` at any `c`, the type of the field with
-/// `cap` left out (`lang.md` 2.3, 2.10). With `stated` false the result says
-/// the cell holds a `Rows(0)`.
-fn address_of_a_dependent_field(stated: bool) -> (Fm, GlobalId) {
+/// `cap` left out (`lang.md` 2.3, 2.10): the tuple type of `cap`, erased,
+/// and of the value, whose name `value` is. With no name the result says
+/// that the cell holds a `Rows(0)`.
+fn address_of_a_dependent_field(value: Option<&str>) -> (Fm, GlobalId) {
     let mut fm = Fm::new();
     let u = fm.u64();
     let rows = |of: E| call(E::Global(fm.rows), &[of]);
-    let cell_ty = if stated {
-        E::TupleTy(vec![
+    let cell_ty = match value {
+        Some(value) => E::TupleTy(vec![
             ("#cap".to_string(), Written::Ghost, u),
-            ("self".to_string(), Written::None, rows(v("#cap"))),
-        ])
-    } else {
-        rows(lit(0))
+            (value.to_string(), Written::None, rows(v("#cap"))),
+        ]),
+        None => rows(lit(0)),
     };
     let params = [plain("p", fm.ref_of(E::Con(fm.buf)))];
     let result = fm.ref_of(cell_ty);
@@ -682,12 +682,22 @@ fn address_of_a_dependent_field(stated: bool) -> (Fm, GlobalId) {
 
 #[test]
 fn the_address_of_a_dependent_field_that_is_the_body_of_a_function_passes() {
-    address_of_a_dependent_field(true).0.accepted();
+    address_of_a_dependent_field(Some("self")).0.accepted();
 }
 
 #[test]
 fn the_address_of_a_dependent_field_is_no_address_of_the_field_at_one_value() {
-    let (fm, id) = address_of_a_dependent_field(false);
+    let (fm, id) = address_of_a_dependent_field(None);
+    fm.refused_for(id, Why::Mismatch);
+}
+
+#[test]
+fn a_tuple_type_whose_value_is_not_named_self_is_a_record_and_no_some_type() {
+    // A some-type is told by the name of its value, `self`, which no source
+    // writes (`lang.md` 2.3). `(cap: 0 u64, data: Rows(cap))` is a record
+    // of two fields, whose cell is cut field by field, and the cell of
+    // `data` is a cell of the some-type.
+    let (fm, id) = address_of_a_dependent_field(Some("data"));
     fm.refused_for(id, Why::Mismatch);
 }
 
