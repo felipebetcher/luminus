@@ -35,6 +35,9 @@ const MISMATCH: &str = "the type of this term is not the type its place asks for
 /// allow.
 const USES: &str = "the uses of a binder do not fit the class of its type";
 
+/// The reason of a refusal for what a key is given that is no value form.
+const CONST: &str = "a constant is not a value form its term computes to";
+
 /// The refusals that are known: the file, the declaration and the reason.
 ///
 /// `no_turn` of `arc.lus` takes a `turn` whose type is an `At` of a `match`
@@ -64,8 +67,13 @@ const USES: &str = "the uses of a binder do not fit the class of its type";
 /// two arrays is the one `array_eq` of the prelude gives, each list owing
 /// its length there (`lang.md` 2.10), so the term the checker made is the
 /// one that is wrong, as in `set`.
+///
+/// `drain` of `chain.lus` calls `pop` with `A = A`, the allocator it took as
+/// a key itself: the kernel does not read a key given a key as a value form
+/// (`lang.md` 2.15).
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
+    ("std/chain.lus", "drain", CONST),
     ("std/vec.lus", "set", MISMATCH),
     ("std/vec.lus", "push", MISMATCH),
     ("std/vec.lus", "free", MISMATCH),

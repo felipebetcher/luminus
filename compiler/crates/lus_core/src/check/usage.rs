@@ -2352,8 +2352,18 @@ impl<'a> Walk<'a> {
             .telescope(branch.hypotheses)
             .ok_or(CoreError::BadId)?
             .to_vec();
-        for binder in &hypotheses {
-            self.erased_position(binder.ty, rec)?;
+        for (at, binder) in hypotheses.iter().enumerate() {
+            // The type of a hypothesis stands under the fields and the
+            // hypotheses before it (`lang.md` 2.6), and the branch brought
+            // every hypothesis into scope: it is read with the ones from it
+            // on left out.
+            let whole = self.locals.clone();
+            if let Some(level) = entered.hypotheses.get(at) {
+                self.locals.truncate(level.0 as usize);
+            }
+            let read = self.erased_position(binder.ty, rec);
+            self.locals = whole;
+            read?;
             self.slots.push(Slot {
                 tree: Tree::new(),
                 class: Class::Zero,

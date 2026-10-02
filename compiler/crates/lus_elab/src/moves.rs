@@ -843,7 +843,7 @@ fn mend(
     // took, by the number of their field.
     let mut built: Vec<(u32, TermId)> = Vec::new();
     let target = match asked {
-        Some(asked) => asked.clone(),
+        Some(asked) => at_cell_type(ctx, cell, asked)?,
         None => {
             // A request that fixes a parameter the type of the cell leaves
             // out to another value than the shell has asks another content.
@@ -967,6 +967,27 @@ fn mend(
     let rest = body(ctx);
     ctx.truncate_locals(here);
     Ok(binding(ctx, name, ty, Written::None, value, rest?, origin))
+}
+
+/// A content that a request asks, written at the type of the cell it is
+/// asked of. The request wrote `.Uninit` and `.Init(v)` at the type its
+/// callee names the cell by, which a generic callee was still finding where
+/// it asked: `free` names it `T`. The move is written where that statement
+/// is undone, and nothing solves that unknown there. The content of a mend
+/// is one of the cell the shell is of (`lang.md` 2.10), and that type is
+/// known.
+fn at_cell_type(ctx: &mut Ctx, cell: &Value, content: &Value) -> Elab<Value> {
+    let builtins = *ctx.cx().signature().builtins();
+    Ok(match ctx.force(content)? {
+        Value::Ctor(id, _) if Some(id) == builtins.uninit => {
+            Value::Ctor(id, std::rc::Rc::from(vec![cell.clone()]))
+        }
+        Value::Ctor(id, args) if Some(id) == builtins.init => match args.as_ref() {
+            [_, value] => Value::Ctor(id, std::rc::Rc::from(vec![cell.clone(), value.clone()])),
+            _ => content.clone(),
+        },
+        _ => content.clone(),
+    })
 }
 
 /// LUS4019: below part 1 a record is mended to the content of its shell

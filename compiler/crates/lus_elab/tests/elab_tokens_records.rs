@@ -476,3 +476,48 @@ fn a_mend_that_would_change_the_content_below_part_one_is_refused() {
         out.text
     );
 }
+
+/// A record in a cell is forgotten field by field (`lang.md` 2.10): `free`
+/// asks the cell empty while the access to it is cut, each field of class
+/// `*` is forgotten, and the record is mended empty at the type of its
+/// cell, which `free` names `T`.
+#[test]
+fn a_record_cut_by_field_is_forgotten_field_by_field_where_it_is_freed() {
+    let out = passes(
+        "a_record_cut_by_field_is_forgotten_field_by_field_where_it_is_freed",
+        "pub take = function (state: Heap, p: Ref(Point), old: 0 Point, access: Access(p, old), alloc: Alloc(p))\n\
+         \x20   -> (state, got: u64, same: Eq(got, old.x)) {\n\
+         \x20   got = p.x;\n\
+         \x20   memory.free(at = p);\n\
+         \x20   (got)\n\
+         };\n",
+    );
+    assert!(out.dump.contains("forget("), "{}", out.dump);
+    assert!(out.dump.contains("mend("), "{}", out.dump);
+}
+
+/// A field used once must have been moved out before the record is
+/// forgotten (`lang.md` 2.10): only a field of class `*` is. `free` asks
+/// the cell of `inner` empty, and it still holds its value.
+#[test]
+fn a_record_freed_with_a_field_used_once_still_in_it_is_refused() {
+    let out = fails(
+        "a_record_freed_with_a_field_used_once_still_in_it_is_refused",
+        "LUS3002",
+        "pub Once = 1 type { Once(word: u64) };\n\
+         pub Kept = type { Kept(count: u64, inner: Once) };\n\
+         pub take = function (state: Heap, p: Ref(Kept), old: 0 Kept, access: Access(p, old), alloc: Alloc(p))\n\
+         \x20   -> (state, got: u64) {\n\
+         \x20   got = p.count;\n\
+         \x20   memory.free(at = p);\n\
+         \x20   (got)\n\
+         };\n",
+    );
+    assert!(
+        out.text.contains(
+            "asks the field `inner` of `p` to hold `Uninit`, and its cell holds `old.inner`"
+        ),
+        "{}",
+        out.text
+    );
+}

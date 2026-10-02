@@ -6,7 +6,7 @@
 
 mod memory_lib;
 
-use memory_lib::{Out, accepted, refused};
+use memory_lib::{Out, accepted, accepted_but, refused};
 
 const FILE: &str = "elab_tokens_by_part";
 
@@ -201,4 +201,69 @@ fn a_part_asked_that_is_more_than_what_is_held_is_refused() {
         "{}",
         out.text
     );
+}
+
+/// A record whose content holds the access to its block, as `Vec` of
+/// `vec.lus` does.
+const BLOCK: &str = "\
+pub Row = type (T: 1 Type, items: List(T)) {
+    Row(
+        len: u64,
+        cap: u64,
+        buf: Ref(Array(T, nat(cap))),
+        len_ok: Eq(nat(len), length(items)),
+        cap_ok: Le(nat(len), nat(cap)),
+        buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
+    ),
+};
+";
+
+/// What the kernel says of a function that cuts and mends the access to a
+/// `Row`: it refuses a term the checker made there.
+const ROW_KERNEL: &[&str] = &["Mismatch at ``"];
+
+/// A token inside a content is used by following the path (`lang.md`
+/// 2.10): the address of the block is read through `read`, cut by field,
+/// and the element through the access to the block, which comes out of
+/// `held` at the part of `read` and goes back where `read` is given back.
+/// The value read is the item at the index, by conversion.
+#[test]
+fn a_read_through_a_field_of_a_record_held_at_any_part_goes_through_the_token_inside() {
+    let out = accepted_but(
+        FILE,
+        "a_read_through_a_field_of_a_record_held_at_any_part_goes_through_the_token_inside",
+        &format!(
+            "{READERS}{BLOCK}pub get = function (\n\
+             \x20   T: * Type, row: Ref(Row(T = T)), held: 0 Row(T = T),\n\
+             \x20   read: Access(row, held, part = _),\n\
+             \x20   index: u64, in_bounds: Lt(nat(index), length(held.items)),\n\
+             ) -> (got: T, same: Eq(got, nth(held.items, nat(index), in_bounds)), read) {{\n\
+             \x20   any_bound = nth_same(held.items, nat(index), in_bounds, _);\n\
+             \x20   (got = row.buf[index])\n\
+             }};\n"
+        ),
+        ROW_KERNEL,
+    );
+    assert!(out.dump.contains("part_of("), "{}", out.dump);
+    assert!(out.dump.contains("mend("), "{}", out.dump);
+}
+
+/// The same read at an index that is only inside the block: the cell there
+/// is not known to be full, so it is not read (LUS4005).
+#[test]
+fn a_read_through_the_token_inside_of_a_cell_not_known_full_is_refused() {
+    let out = fails(
+        "a_read_through_the_token_inside_of_a_cell_not_known_full_is_refused",
+        "LUS4005",
+        &format!(
+            "{BLOCK}pub get = function (\n\
+             \x20   T: * Type, row: Ref(Row(T = T)), held: 0 Row(T = T),\n\
+             \x20   read: Access(row, held, part = _),\n\
+             \x20   index: u64, in_block: Lt(nat(index), nat(held.cap)),\n\
+             ) -> (got: T, read) {{\n\
+             \x20   (got = row.buf[index])\n\
+             }};\n"
+        ),
+    );
+    assert!(out.text.contains("is not known to be full"), "{}", out.text);
 }

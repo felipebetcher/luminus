@@ -25,12 +25,14 @@ error[LUS4006]: a cell that cannot die: `old.prev` holds a `Option(memory.Ref(No
     = cell: old.prev
     = type: Option(memory.Ref(Node))
 
-error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
-   --> std/dlist.lus:465:5
+error[LUS4023]: tokens differ where paths meet: `further`, a `Chained(beyond_second, Some(value = second), None, take_first(at = second, nodes = others).tail)`, does not leave this branch: its type names what only the branch has: give it in the value of the branch
+   --> std/dlist.lus:507:13
     |
-465 | pub pop_front = function (
-    |     ^^^^^^^^^
-    = what: a core term that cannot be
+507 |             (got, list = .DList(
+    |             ^^^^^^^^^^^^^^^^^^^^
+    = token: further
+    = type: Chained(beyond_second, Some(value = second), None, take_first(at = second, nodes = others).tail)
+    = fix: give it in the value of the branch
 
 error[LUS4006]: a cell that cannot die: `old.next` holds a `Option(memory.Ref(Node))`: it cannot be dropped
    --> std/dlist.lus:560:17
@@ -40,10 +42,12 @@ error[LUS4006]: a cell that cannot die: `old.next` holds a `Option(memory.Ref(No
     = cell: old.next
     = type: Option(memory.Ref(Node))
 
-error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
-   --> std/dlist.lus:605:5
+error[LUS4023]: tokens differ where paths meet: `innermost`, a `Chained(least, None, Some(value = second), fewer)`, does not leave this branch: its type names what only the branch has: give it in the value of the branch
+   --> std/dlist.lus:672:13
     |
-605 | pub pop_back = function (
-    |     ^^^^^^^^
-    = what: a core term that cannot be
+672 |             (
+    |             ^
+    = token: innermost
+    = type: Chained(least, None, Some(value = second), fewer)
+    = fix: give it in the value of the branch
 6 errors

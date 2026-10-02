@@ -410,9 +410,13 @@ pub(crate) fn occurs(
             let held = in_values(cx, level, depth, &form.values(), false, next)?;
             Ok(held.and(in_spine(cx, level, depth, &spine, next)?))
         }
-        // Not built for the array type yet: an occurrence there is taken
-        // to be an occurrence elsewhere, which only keeps an index unsolved.
-        Value::Array(_) => Ok(Occurs::Elsewhere),
+        // The array type is a type former: an occurrence in the type of
+        // its cells or in its length is one nothing reads back out, and a
+        // variable that is in neither is not in it (`lang.md` 2.6).
+        Value::Array(parts) => {
+            let parts = [parts.0.clone(), parts.1.clone()];
+            in_values(cx, level, depth, &parts, false, next)
+        }
     }
 }
 

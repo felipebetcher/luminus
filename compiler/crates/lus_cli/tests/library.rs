@@ -79,20 +79,20 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
             ("LUS2018", "std/arc.lus:770"),
             ("LUS4023", "std/arc.lus:1005"),
             ("LUS4018", "std/arc.lus:1086"),
-            ("LUS9003", "std/arc.lus:1211"),
+            ("LUS3001", "std/arc.lus:1280"),
         ],
     ),
     ("bytes", &[("LUS2024", "std/bytes.lus:70")]),
-    ("chain", &[("LUS9003", "std/chain.lus:111")]),
+    ("chain", &[("LUS7001", "std/chain.lus:172")]),
     (
         "dlist",
         &[
             ("LUS4001", "std/dlist.lus:320"),
             ("LUS4001", "std/dlist.lus:374"),
             ("LUS4006", "std/dlist.lus:448"),
-            ("LUS9003", "std/dlist.lus:465"),
+            ("LUS4023", "std/dlist.lus:507"),
             ("LUS4006", "std/dlist.lus:560"),
-            ("LUS9003", "std/dlist.lus:605"),
+            ("LUS4023", "std/dlist.lus:672"),
         ],
     ),
     ("ghost", &[("LUS4028", "std/ghost.lus:252")]),
@@ -100,7 +100,6 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
     (
         "vec",
         &[
-            ("LUS9003", "std/vec.lus:113"),
             ("LUS2001", "std/vec.lus:244"),
             ("LUS4018", "std/vec.lus:413"),
         ],
