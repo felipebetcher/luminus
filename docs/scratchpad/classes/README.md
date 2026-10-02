@@ -327,7 +327,14 @@ Measured on the tree of this file, in the old language.
   integers on literals, reads every declaration from the signature and
   has the leave rule of `main`. The gate has no known failure. Still off: the flag `resources_act`
   (rule 6 of 1.3 for a value of class `1`), which no production path
-  sets. Slice 2 is open: `vec.lus` first.
+  sets. Slice 2 is open. `exposed.lus` builds and runs. Of `vec.lus`,
+  `new`, `size`, `set`, `clear`, `push` and `free` pass the checker (the
+  kernel still refuses the cut and the mend of the record in them); `get`
+  is LUS9003, `grow` is past its holes and stops at the move of the
+  block, `Rest` and `lend` wait. `tagged.lus` waits for the facts the
+  checker states of a cell (`placed`, section 4.6): none is stated yet.
+  `counter.lus` and `table.lus` wait for `static` and a table that is a
+  closed computation; `words.lus` for the bytes of a cell.
 - The core and the elaborator have what the fifth pass of `lang.md` wrote:
   a mark before `match`, the class of a call and of a `match` that do not
   reduce, a `match` checked branch by branch, a mark read at each instance,

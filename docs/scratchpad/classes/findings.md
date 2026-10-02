@@ -172,6 +172,17 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the core lane
 
+- **For slice 2, not started**: the facts the checker states of the
+  tokens in scope (`fn facts` of `memory.rs` is empty): `tagged.lus` line
+  37 needs `placed`, with `Aligned` read by 3.1 (`align(u64)` is an atom
+  there). A field of a call of a definition is one leaf in the closure of
+  3.2 (of a declared function it is read through). The conditions of a
+  step of the contents do not identify `nat(len)` with `nat(held.len)`
+  through an equation at `u64`. No split on an undecided `Eq(i, j)` for a
+  goal that is not `Full`. `memory.static` is LUS9001 ("a function with a
+  `const` result"): `counter.lus`. A table that is a closed computation
+  and its address: `table.lus` (LUS2028, LUS2038). The bytes of a cell:
+  `words.lus`.
 - **The old language is deleted from the core.** Left: the flag
   `resources_act`, which production never sets: forced on, 58 tests
   outside `lus_cli` fail and three of its targets change. A call through
