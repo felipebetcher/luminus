@@ -545,6 +545,61 @@ fn the_bytes_of_a_value_are_read_at_another_type() {
     accepted("item: Ref(u8)", "Ref(u64)", "bytes.to_bytes(item)");
 }
 
+/// The bytes of a field that is an address are the eight pieces of that
+/// address: read at the same offset, they are an address again.
+#[test]
+fn an_address_in_a_field_of_a_value_keeps_its_pieces() {
+    accepted(
+        "item: (count: u64, next: Ref(u64))",
+        "(length: u64, link: Ref(u8))",
+        "bytes.to_bytes(item)",
+    );
+    accepted(
+        "item: Array(Ref(u64), 2)",
+        "(first: Ref(u8), second: Ref(u8))",
+        "bytes.to_bytes(item)",
+    );
+    accepted(
+        "item: (count: u64, next: Ref(u64))",
+        "Array(u64, 2)",
+        "bytes.to_bytes(item)",
+    );
+    accepted(
+        "item: (next: Ref(u64), low: u8), a: Byte",
+        "(next: Ref(u64), low: u8)",
+        "append(bytes.to_bytes(item), [.Init(a); 0])",
+    );
+}
+
+/// The bytes of a number in a field are no address, and two halves of two
+/// addresses are no address.
+#[test]
+fn the_bytes_of_a_field_that_is_no_address_are_no_address() {
+    refused(
+        "item: (count: u64, next: Ref(u64))",
+        "(link: Ref(u8), length: u64)",
+        "bytes.to_bytes(item)",
+        &["byte 0 is not known to be a piece of an address, in the field `link`"],
+    );
+    refused(
+        "item: (low: u32, first: Unaligned(Ref(u64)), second: Unaligned(Ref(u64)), high: u32)",
+        "(low: u64, link: Ref(u8), high: u64)",
+        "bytes.to_bytes(item)",
+        &["byte 8 is not piece 0 of an address"],
+    );
+}
+
+/// The padding of a value with an address in a field is `.Uninit`.
+#[test]
+fn the_padding_of_a_value_with_an_address_is_no_byte_of_an_integer() {
+    refused(
+        "item: (next: Ref(u64), low: u8)",
+        "Array(u64, 2)",
+        "bytes.to_bytes(item)",
+        &["byte 9 is `.Uninit`", "byte: 9"],
+    );
+}
+
 /// The padding of the value is `.Uninit`, and no integer holds it.
 #[test]
 fn the_padding_of_a_value_is_no_byte_of_an_integer() {

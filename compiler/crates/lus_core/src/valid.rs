@@ -272,6 +272,9 @@ enum Kind {
     Number,
     /// This piece of this address.
     Piece(Value, u64),
+    /// This piece of the address that this value holds in the field at
+    /// this offset.
+    Held(Value, u64, u64),
     /// Full, and no more is known.
     Full,
     /// Nothing is known.
@@ -842,8 +845,8 @@ impl Judge<'_> {
     }
 
     /// The bytes of a value, by the layout of its type: a byte of padding
-    /// is `.Uninit`, the bytes of an address are its pieces, and any other
-    /// is full.
+    /// is `.Uninit`, the bytes of an address are its eight pieces, and any
+    /// other is full (`lang.md` 3.5).
     fn bytes_of_value(
         &mut self,
         of: Value,
@@ -869,23 +872,27 @@ impl Judge<'_> {
             });
             return Ok(());
         };
-        // The pieces are those of the value where the value is the address.
-        // An address in a field is full, and which address it is is not
-        // said.
+        // The pieces are those of the value where the value is the address,
+        // and those of the address it holds where one stands in a field.
         let whole = matches!(laid.runs.as_slice(), [only] if only.need == Need::Address);
+        let mut offset = 0u64;
         for run in &laid.runs {
             match run.need {
-                Need::Address if whole => {
-                    for piece in 0..8 {
+                Need::Address => {
+                    for piece in 0..run.count {
+                        let kind = match whole {
+                            true => Kind::Piece(value.clone(), piece),
+                            false => Kind::Held(value.clone(), offset, piece),
+                        };
                         into.push(Given {
-                            kind: Kind::Piece(value.clone(), piece),
+                            kind,
                             count: Some(1),
                             long: None,
                             from: from.clone(),
                         });
                     }
                 }
-                Need::Address | Need::Full(_) => into.push(Given {
+                Need::Full(_) => into.push(Given {
                     kind: Kind::Full,
                     count: Some(run.count),
                     long: None,
@@ -898,6 +905,7 @@ impl Judge<'_> {
                     from: from.clone(),
                 }),
             }
+            offset = offset.saturating_add(run.count);
         }
         Ok(())
     }
@@ -916,7 +924,7 @@ impl Judge<'_> {
         };
         for (at, asked) in layout.runs.iter().enumerate() {
             let mut left = asked.count;
-            let mut address: Option<Value> = None;
+            let mut address: Option<(Value, Option<u64>)> = None;
             while left > 0 {
                 let byte = bytes.offset;
                 let stops = |why: Why| Fails {
@@ -938,7 +946,10 @@ impl Judge<'_> {
                 };
                 match (asked.need, &run.kind) {
                     (Need::Free, _) => {}
-                    (Need::Full(_), Kind::Number | Kind::Piece(..) | Kind::Full) => {}
+                    (
+                        Need::Full(_),
+                        Kind::Number | Kind::Piece(..) | Kind::Held(..) | Kind::Full,
+                    ) => {}
                     (Need::Full(leaf), Kind::Uninit) => {
                         return Ok(Valid::No(stops(Why::Uninit(leaf))));
                     }
@@ -952,10 +963,19 @@ impl Judge<'_> {
                             Kind::Uninit => Some(Found::Uninit),
                             Kind::Number => Some(Found::Number),
                             Kind::Full | Kind::Unknown => Some(Found::NotKnown),
-                            Kind::Piece(of, number) => {
+                            Kind::Piece(..) | Kind::Held(..) => {
+                                let (of, field, number) = match kind {
+                                    Kind::Held(of, field, number) => (of, Some(*field), *number),
+                                    Kind::Piece(of, number) => (of, None, *number),
+                                    _ => return Err(CoreError::Malformed),
+                                };
                                 let of = of.clone();
-                                let first = address.get_or_insert_with(|| of.clone()).clone();
-                                match *number == piece && self.same(&first, &of)? {
+                                let first = address.get_or_insert_with(|| (of.clone(), field));
+                                let first = first.clone();
+                                let same = number == piece
+                                    && first.1 == field
+                                    && self.same(&first.0, &of)?;
+                                match same {
                                     true => None,
                                     false => Some(Found::OtherPiece),
                                 }
@@ -1020,7 +1040,7 @@ impl Judge<'_> {
                 why,
             };
             let why = match (&run.kind, &leaf) {
-                (Kind::Number | Kind::Piece(..) | Kind::Full, _) => None,
+                (Kind::Number | Kind::Piece(..) | Kind::Held(..) | Kind::Full, _) => None,
                 (Kind::Unknown, Some((leaf, _))) => {
                     return Valid::Open(fails(Why::NotFull(*leaf, run.from.clone())));
                 }
