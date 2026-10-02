@@ -106,6 +106,9 @@ pub enum Kind {
         shell: Token,
         /// The content that is asked, where the request fixes it.
         asked: Option<Value>,
+        /// Where it does not, the parameters the type of the cell leaves
+        /// out that the request fixes, in order.
+        params: Vec<Option<Value>>,
     },
     /// An access is split into two halves of what it is (`lang.md` 4.6):
     /// two requests of any part of it, in one call, take a half each.
@@ -302,7 +305,11 @@ fn retried_at(ctx: &mut Ctx, expected: &Value, body: Rest<'_>, moves: u32) -> El
 fn make(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> Elab<TermId> {
     match &made.kind {
         Kind::Cut { token, to } => cut(ctx, made, token, to.as_ref(), expected, body),
-        Kind::Mend { shell, asked } => mend(ctx, made, shell, asked.as_ref(), expected, body),
+        Kind::Mend {
+            shell,
+            asked,
+            params,
+        } => mend(ctx, made, shell, (asked.as_ref(), params), expected, body),
         Kind::Halve { token } => split(ctx, made, token, None, expected, body),
         Kind::Split { token, part, rest } => {
             split(ctx, made, token, Some((part, rest)), expected, body)
@@ -801,12 +808,14 @@ fn holds_every_piece(ctx: &mut Ctx, made: &Move, pieces: &[CutPiece], place: &st
 /// request fixes it; otherwise the content of the shell, where each field
 /// holds what that content has; otherwise the constructor applied to the
 /// fields as they are, with its erased fields found or decided. A mend to
-/// another content than the shell has asks part 1.
+/// another content than the shell has asks part 1. `params` are the
+/// parameters the type of the cell leaves out, where the request fixes them
+/// and not the content: the constructor is applied at those.
 fn mend(
     ctx: &mut Ctx,
     made: &Move,
     shell: &Token,
-    asked: Option<&Value>,
+    (asked, params): (Option<&Value>, &[Option<Value>]),
     expected: &Value,
     body: Rest<'_>,
 ) -> Elab<TermId> {
@@ -836,10 +845,17 @@ fn mend(
     let target = match asked {
         Some(asked) => asked.clone(),
         None => {
-            let as_cut = match pieces_of(ctx, record, held)? {
-                Ok(pieces) => holds_every_piece(ctx, made, &pieces, &place)?,
-                Err(_) => false,
-            };
+            // A request that fixes a parameter the type of the cell leaves
+            // out to another value than the shell has asks another content.
+            let others = asks_other_params(ctx, cell, held, params)?;
+            if others && !is_whole(ctx, part)? {
+                return Err(another_content(ctx, made, &place, part));
+            }
+            let as_cut = !others
+                && match pieces_of(ctx, record, held)? {
+                    Ok(pieces) => holds_every_piece(ctx, made, &pieces, &place)?,
+                    Err(_) => false,
+                };
             match as_cut {
                 true => held.clone(),
                 false => {
@@ -851,14 +867,22 @@ fn mend(
                         Ok(cells) => cells,
                         Err(_) => return Err(made.error()),
                     };
-                    match as_they_are(ctx, made, (cell, ctor), &cells, &place)? {
+                    match as_they_are(ctx, made, (cell, ctor), &cells, (&place, params))? {
                         Built::Empty => empty,
                         Built::Full(content, tokens) => {
                             built = tokens;
                             content
                         }
                         Built::Before(first) => {
-                            return before(ctx, made, first, shell, asked, expected, body);
+                            return before(
+                                ctx,
+                                made,
+                                first,
+                                shell,
+                                (asked, params),
+                                expected,
+                                body,
+                            );
                         }
                     }
                 }
@@ -867,20 +891,7 @@ fn mend(
     };
     let same = crate::call::converts_as_is(ctx, &target, held)?;
     if !same && !is_whole(ctx, part)? {
-        let names = ctx.names();
-        let shown = ctx.show(part, &names);
-        let binder = &made.binder;
-        return Err(ElabError::of(
-            Diagnostic::new(
-                codes::ACCESS_NOT_WHOLE,
-                loc,
-                format!(
-                    "`{binder}` asks `{place}` whole with another content than it was cut with, which needs part 1: {shown} is here"
-                ),
-            )
-            .with_data("binder", Data::str(binder))
-            .with_data("part", Data::str(shown)),
-        ));
+        return Err(another_content(ctx, made, &place, part));
     }
     let pieces = match pieces_of(ctx, record, &target)? {
         Ok(pieces) => pieces,
@@ -901,11 +912,11 @@ fn mend(
             }
             Part::Inner(inner) => {
                 let first = First::Mend(inner);
-                return before(ctx, made, first, shell, asked, expected, body);
+                return before(ctx, made, first, shell, (asked, params), expected, body);
             }
             Part::Forget(token) => {
                 let first = First::Forget(token);
-                return before(ctx, made, first, shell, asked, expected, body);
+                return before(ctx, made, first, shell, (asked, params), expected, body);
             }
             Part::Gone(why) => {
                 let binder = &made.binder;
@@ -958,6 +969,63 @@ fn mend(
     Ok(binding(ctx, name, ty, Written::None, value, rest?, origin))
 }
 
+/// LUS4019: below part 1 a record is mended to the content of its shell
+/// and to no other (`lang.md` 2.10).
+fn another_content(ctx: &mut Ctx, made: &Move, place: &str, part: &Value) -> ElabError {
+    let names = ctx.names();
+    let shown = ctx.show(part, &names);
+    let binder = &made.binder;
+    ElabError::of(
+        Diagnostic::new(
+            codes::ACCESS_NOT_WHOLE,
+            ctx.loc(made.at),
+            format!(
+                "`{binder}` asks `{place}` whole with another content than it was cut with, which needs part 1: {shown} is here"
+            ),
+        )
+        .with_data("binder", Data::str(binder))
+        .with_data("part", Data::str(shown)),
+    )
+}
+
+/// Whether a request fixes a parameter that the type of the cell leaves
+/// out to another value than the content of the shell has there.
+fn asks_other_params(
+    ctx: &mut Ctx,
+    cell: &Value,
+    held: &Value,
+    params: &[Option<Value>],
+) -> Elab<bool> {
+    if params.iter().all(Option::is_none) {
+        return Ok(false);
+    }
+    let Value::TupleTy(closure, _) = ctx.force(cell)? else {
+        return Ok(false);
+    };
+    let names: Vec<Name> = ctx
+        .cx()
+        .store()
+        .telescope(closure.telescope)
+        .ok_or(CoreError::BadId)?
+        .iter()
+        .map(|binder| binder.name)
+        .collect();
+    let Some(value) = held_value(ctx, held)? else {
+        return Ok(true);
+    };
+    for (at, (asked, name)) in params.iter().zip(names).enumerate() {
+        let Some(asked) = asked else {
+            continue;
+        };
+        let number = u32::try_from(at).unwrap_or(u32::MAX);
+        let has = lus_core::eval::project(ctx.cx(), value.clone(), number, name)?;
+        if !crate::call::converts_as_is(ctx, asked, &has)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// What comes before a mend.
 enum First {
     /// The record in the cell of a field is mended.
@@ -973,13 +1041,13 @@ fn before(
     made: &Move,
     first: First,
     shell: &Token,
-    asked: Option<&Value>,
+    asked: (Option<&Value>, &[Option<Value>]),
     expected: &Value,
     body: Rest<'_>,
 ) -> Elab<TermId> {
     let mut again = |ctx: &mut Ctx| mend(ctx, made, shell, asked, expected, &mut *body);
     match first {
-        First::Mend(inner) => mend(ctx, made, &inner, None, expected, &mut again),
+        First::Mend(inner) => mend(ctx, made, &inner, (None, &[]), expected, &mut again),
         First::Forget(token) => {
             let forgetting = crate::memory::Forgetting {
                 root: token.root,
@@ -1013,7 +1081,7 @@ fn as_they_are(
     made: &Move,
     (cell, ctor): (&Value, Option<CtorId>),
     cells: &[CutPiece],
-    place: &str,
+    (place, params): (&str, &[Option<Value>]),
 ) -> Elab<Built> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(access), Some(shell)) = (builtins.access, builtins.shell) else {
@@ -1098,7 +1166,7 @@ fn as_they_are(
         .iter()
         .map(|(name, term, ty)| (name.as_str(), Entry::Term(*term, ty.clone())))
         .collect();
-    let (value, tokens) = constructed(ctx, (cell, ctor), &entries, origin, place)?;
+    let (value, tokens) = constructed(ctx, (cell, ctor), &entries, origin, (place, params))?;
     let init = builtins.init.ok_or(ElabError::Core(CoreError::BadId))?;
     let content = Value::Ctor(init, std::rc::Rc::from(vec![cell.clone(), value]));
     Ok(Built::Full(content, tokens))
@@ -1113,7 +1181,7 @@ fn constructed(
     (cell, ctor): (&Value, Option<CtorId>),
     entries: &[(&str, Entry)],
     origin: Origin,
-    place: &str,
+    (place, params): (&str, &[Option<Value>]),
 ) -> Elab<(Value, Vec<(u32, TermId)>)> {
     let what = format!("the mend of `{place}`");
     let tokens_of = |ctx: &Ctx, given: &crate::call::Given| -> Vec<(u32, TermId)> {
@@ -1147,7 +1215,9 @@ fn constructed(
                 telescope: decl.fields,
             };
             debug_assert_eq!(decl.type_con, type_con);
+            let waiting = ctx.requests_len();
             let given = apply_binders(ctx, &binders, entries, origin, &what)?;
+            crate::tokens::settle_statement(ctx, waiting)?;
             decided_now(ctx, &given, origin, place)?;
             let mut whole: Vec<Value> = args.to_vec();
             whole.extend(given.values.iter().cloned());
@@ -1163,7 +1233,9 @@ fn constructed(
                 .to_vec();
             if !lus_core::check::tokens::is_some_type(ctx.cx(), &list) {
                 let binders = Binders::of(&closure);
+                let waiting = ctx.requests_len();
                 let given = apply_binders(ctx, &binders, entries, origin, &what)?;
+                crate::tokens::settle_statement(ctx, waiting)?;
                 decided_now(ctx, &given, origin, place)?;
                 let tokens = tokens_of(ctx, &given);
                 let ty = Lazy::ready(cell.clone());
@@ -1175,17 +1247,24 @@ fn constructed(
             };
             let mut env = closure.env.clone();
             let mut values = Vec::with_capacity(list.len());
-            for binder in left {
-                let ty = ctx.eval_in(&env, binder.ty)?;
-                let was = ctx.set_erased(crate::ctx::ErasedAs::Argument);
-                let fresh = ctx.fresh_meta(&ty, origin);
-                ctx.set_position(was);
-                let (_, value) = fresh?;
+            for (at, binder) in left.iter().enumerate() {
+                // One that the request fixes is that one: the type of the
+                // value that is asked says it.
+                let value = match params.get(at) {
+                    Some(Some(asked)) => asked.clone(),
+                    _ => {
+                        let ty = ctx.eval_in(&env, binder.ty)?;
+                        let was = ctx.set_erased(crate::ctx::ErasedAs::Argument);
+                        let fresh = ctx.fresh_meta(&ty, origin);
+                        ctx.set_position(was);
+                        fresh?.1
+                    }
+                };
                 env = env.push(value.clone());
                 values.push(value);
             }
             let inner = ctx.eval_in(&env, last.ty)?;
-            let (value, tokens) = constructed(ctx, (&inner, ctor), entries, origin, place)?;
+            let (value, tokens) = constructed(ctx, (&inner, ctor), entries, origin, (place, &[]))?;
             values.push(value);
             let ty = Lazy::ready(cell.clone());
             let _: &Closure = &closure;
@@ -1606,8 +1685,9 @@ fn one_token(
 
 /// Forgets each full cell of an array of a type of class `*`, around what
 /// `body` makes: one call of `forget_at` of `memory.lus` for each
-/// (`lang.md` 2.10). The cells are known one by one: the array has a closed
-/// number of them, and the content at each index computes.
+/// (`lang.md` 2.10), where the cells are known one by one: the array has a
+/// closed number of them, and the content at each index computes. Where
+/// they are not, one call of `forget` for the array.
 fn forget_cells(
     ctx: &mut Ctx,
     made: &Move,
@@ -1635,11 +1715,25 @@ fn forget_cells(
     let Some(cells) = held_value(ctx, content)? else {
         return Err(made.error());
     };
-    let Value::Nat(count) = ctx.force(&parts.1)? else {
-        return Err(made.error());
+    // An array of a type of class `*` is of class `*` itself: where its
+    // cells are not known one by one, its content is forgotten whole, and
+    // the request then finds the array `.Uninit`, which is that many cells
+    // that are.
+    let whole = |ctx: &mut Ctx, body: Rest<'_>| {
+        let forgetting = crate::memory::Forgetting {
+            root: token.root,
+            steps: token.steps.clone(),
+            at: made.at,
+            otherwise: made.otherwise.clone(),
+        };
+        crate::memory::forget(ctx, &forgetting, body)
     };
-    let Ok(count) = u32::try_from(count) else {
-        return Err(made.error());
+    let count = match ctx.force(&parts.1)? {
+        Value::Nat(count) => u32::try_from(count).ok(),
+        _ => None,
+    };
+    let Some(count) = count else {
+        return whole(ctx, body);
     };
     // The first full cell is forgotten, and the rest after it, in the
     // content the call left.
@@ -1655,7 +1749,7 @@ fn forget_cells(
             continue;
         }
         if held_value(ctx, &held)?.is_none() {
-            return Err(made.error());
+            return whole(ctx, body);
         }
         let index = ctx.quote(&index)?;
         let nat_ty = Value::TypeCon(nat, std::rc::Rc::from(Vec::new()));

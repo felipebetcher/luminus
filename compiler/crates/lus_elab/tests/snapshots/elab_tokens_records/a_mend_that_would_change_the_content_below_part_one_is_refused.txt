@@ -1,0 +1,7 @@
+error[LUS4019]: an access is not whole: `read` asks `s` whole with another content than it was cut with, which needs part 1: 1/2 is here
+  --> main.lus:18:5
+   |
+18 |     (got = count)
+   |     ^^^^^^^^^^^^^
+   = binder: read
+   = part: 1/2

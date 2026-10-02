@@ -102,10 +102,8 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
         "vec",
         &[
             ("LUS9003", "std/vec.lus:113"),
-            ("LUS4018", "std/vec.lus:147"),
-            ("LUS4018", "std/vec.lus:238"),
-            ("LUS4018", "std/vec.lus:281"),
-            ("LUS4018", "std/vec.lus:311"),
+            ("LUS3001", "std/vec.lus:214"),
+            ("LUS3002", "std/vec.lus:283"),
             ("LUS3002", "std/vec.lus:327"),
             ("LUS2001", "std/vec.lus:364"),
             ("LUS4018", "std/vec.lus:412"),

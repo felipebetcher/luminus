@@ -4,9 +4,13 @@
 
 mod memory_lib;
 
-use memory_lib::{Out, accepted, refused, refused_beside};
+use memory_lib::{Out, accepted, accepted_but, refused, refused_beside};
 
 const FILE: &str = "elab_tokens_records";
+
+/// What the kernel says of a function that cuts and mends the access to a
+/// `Stack` (below): it refuses a term the checker made there.
+const STACK_KERNEL: &[&str] = &["Mismatch at ``"];
 
 /// A record of two words, and one whose constructor is its module's alone.
 const POINT: &str = "\
@@ -262,6 +266,107 @@ fn a_field_that_mentions_another_is_read_at_the_type_of_the_field() {
     );
 }
 
+/// A record whose type has a parameter, the items it holds, that the type
+/// of its address leaves out, and that holds the access to its block: the
+/// content of the block is what the items ask.
+const STACK: &str = "\
+pub Stack = type (items: List(u64)) {
+    Stack(
+        len: u64,
+        cap: u64,
+        buf: Ref(Array(u64, nat(cap))),
+        len_ok: Eq(nat(len), length(items)),
+        cap_ok: Le(nat(len), nat(cap)),
+        buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
+    ),
+};
+";
+
+/// One store to a field, and a result that asks the whole with a content
+/// the mend itself gives (`lang.md` 2.10): `after` is the constructor
+/// applied to the fields as they are, and its items are the ones its type
+/// says. The block is asked empty, and its cells are forgotten.
+#[test]
+fn a_store_to_one_field_and_the_whole_asked_with_the_content_the_mend_gives() {
+    let out = accepted_but(
+        FILE,
+        "a_store_to_one_field_and_the_whole_asked_with_the_content_the_mend_gives",
+        &format!(
+            "{STACK}pub clear = function (s: Ref(Stack), held: 0 Stack, access: Access(s, held))\n\
+             \x20   -> (after: 0 Stack(.Nil), access: Access(s, after)) {{\n\
+             \x20   mut s.len = 0;\n\
+             }};\n"
+        ),
+        STACK_KERNEL,
+    );
+    assert!(out.dump.contains("mend(Init("), "{}", out.dump);
+    assert!(out.dump.contains("forget("), "{}", out.dump);
+}
+
+/// A store to a cell of the block, and the whole asked with the items the
+/// store leaves (`lang.md` 2.10): the access to the block holds the old
+/// content with one cell written, and the equation in scope says it is
+/// what the new items ask. The token is cast along it.
+#[test]
+fn a_field_whose_content_needs_an_equation_in_scope_is_cast_along_it() {
+    let out = accepted_but(
+        FILE,
+        "a_field_whose_content_needs_an_equation_in_scope_is_cast_along_it",
+        &format!(
+            "{STACK}pub set = function (s: Ref(Stack), held: 0 Stack, access: Access(s, held), index: u64, value: u64,\n\
+             \x20                  in_bounds: Lt(nat(index), length(held.items)))\n\
+             \x20   -> (after: 0 Stack(set_nth(held.items, nat(index), value)), access: Access(s, after)) {{\n\
+             \x20   mut s.buf[index] = value;\n\
+             \x20   same_len = length_set_nth(held.items, nat(index), value);\n\
+             \x20   stored = set_nth_append(held.items, [.Uninit; sub(nat(held.cap), nat(held.len))], nat(index), value, in_bounds);\n\
+             }};\n"
+        ),
+        STACK_KERNEL,
+    );
+    assert!(out.dump.contains("cast("), "{}", out.dump);
+}
+
+/// The same with a hole in the equation (`lang.md` 3.1): the type of the
+/// hole is fixed where the mend asks for the fact, so the hole is decided
+/// there and the fact is read.
+#[test]
+fn an_equation_in_scope_whose_proof_holds_a_hole_is_read_by_the_mend() {
+    accepted_but(
+        FILE,
+        "an_equation_in_scope_whose_proof_holds_a_hole_is_read_by_the_mend",
+        &format!(
+            "{STACK}pub set = function (s: Ref(Stack), held: 0 Stack, access: Access(s, held), index: u64, value: u64,\n\
+             \x20                  in_bounds: Lt(nat(index), length(held.items)))\n\
+             \x20   -> (after: 0 Stack(set_nth(held.items, nat(index), value)), access: Access(s, after)) {{\n\
+             \x20   mut s.buf[index] = value;\n\
+             \x20   same_len = length_set_nth(held.items, nat(index), value);\n\
+             \x20   stored = set_nth_append(held.items, [.Uninit; sub(nat(held.cap), nat(held.len))], nat(index), value, _);\n\
+             }};\n"
+        ),
+        STACK_KERNEL,
+    );
+}
+
+/// A hole of such an equation that does not hold is the error, at the `_`,
+/// and not the content the mend could not reach (LUS3001).
+#[test]
+fn a_hole_that_fails_in_an_equation_the_mend_needs_is_the_error() {
+    let out = fails(
+        "a_hole_that_fails_in_an_equation_the_mend_needs_is_the_error",
+        "LUS3001",
+        &format!(
+            "{STACK}pub set = function (s: Ref(Stack), held: 0 Stack, access: Access(s, held), index: u64, value: u64,\n\
+             \x20                  in_cap: Lt(nat(index), nat(held.cap)))\n\
+             \x20   -> (after: 0 Stack(set_nth(held.items, nat(index), value)), access: Access(s, after)) {{\n\
+             \x20   mut s.buf[index] = value;\n\
+             \x20   same_len = length_set_nth(held.items, nat(index), value);\n\
+             \x20   stored = set_nth_append(held.items, [.Uninit; sub(nat(held.cap), nat(held.len))], nat(index), value, _);\n\
+             }};\n"
+        ),
+    );
+    assert!(out.text.contains("Lt(nat(index), length("), "{}", out.text);
+}
+
 // ---- what is refused ------------------------------------------------------------
 
 /// The module of a record whose constructor is its own.
@@ -340,6 +445,29 @@ fn a_mend_to_another_content_below_part_one_is_refused() {
          \x20   value = p.x;\n\
          \x20   (got = value)\n\
          };\n",
+    );
+    assert!(
+        out.text.contains("which needs part 1: 1/2 is here"),
+        "{}",
+        out.text
+    );
+}
+
+/// Below part 1 the parameters that the type of a cell leaves out are not
+/// chosen again (`lang.md` 2.10): a result that asks the whole with other
+/// items than the record was cut with, and a content to find, is LUS4019.
+#[test]
+fn a_mend_that_would_change_the_content_below_part_one_is_refused() {
+    let out = fails(
+        "a_mend_that_would_change_the_content_below_part_one_is_refused",
+        "LUS4019",
+        &format!(
+            "{STACK}pub other = function (s: Ref(Stack), held: 0 Stack, read: Access(s, held, 1/2))\n\
+             \x20   -> (got: u64, after: 0 Stack(.Nil), read: Access(s, after, 1/2)) {{\n\
+             \x20   count = s.len;\n\
+             \x20   (got = count)\n\
+             }};\n"
+        ),
     );
     assert!(
         out.text.contains("which needs part 1: 1/2 is here"),

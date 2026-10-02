@@ -45,6 +45,8 @@ const USES: &str = "the uses of a binder do not fit the class of its type";
 /// `size` of `vec.lus` reads a field through the address of a `Vec` with
 /// its `items` left out: the access to that cell is cut and mended
 /// (`lang.md` 2.10), and the kernel refuses a term the checker made there.
+/// `set` and `clear` store through a field and give the access to the whole
+/// back, mended to the content its fields give: refused the same way.
 ///
 /// `Summed` of `halves.lus` holds the content of a half of an array, a list
 /// whose length the kernel does not read equal to the length of the array
@@ -57,6 +59,8 @@ const USES: &str = "the uses of a binder do not fit the class of its type";
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
     ("std/vec.lus", "size", MISMATCH),
+    ("std/vec.lus", "set", MISMATCH),
+    ("std/vec.lus", "clear", MISMATCH),
     ("examples/halves.lus", "Summed", MISMATCH),
     ("examples/widths.lus", "main", MISMATCH),
 ];

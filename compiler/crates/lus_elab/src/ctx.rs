@@ -2245,7 +2245,68 @@ impl<'s> Ctx<'s> {
     ///
     /// The error is the compiler's own, and no answer: a goal that passes
     /// the budget of work is LUS9003 here as it is at the end.
+    ///
+    /// A hypothesis whose proof holds a hole of the program is read once
+    /// that hole is decided. A hole is decided last so that unification
+    /// fixes its type first (`lang.md` 3.1, "When"): one whose type is
+    /// fixed here is decided here, where a goal needs the fact it stands
+    /// in, and the answer is the one the end of the definition gives.
     pub fn ask(&mut self, goal: &Value, origin: Origin) -> Elab<Asked> {
+        loop {
+            let asked = self.ask_once(goal, origin)?;
+            let Asked::Waits(waits) = &asked else {
+                return Ok(asked);
+            };
+            let crate::holes::MentionedBy::Hypothesis { set_aside, .. } = &waits.mentioned_by
+            else {
+                return Ok(asked);
+            };
+            let mut decided = false;
+            for aside in set_aside {
+                decided |= self.decide_hole_here(aside.unknown)?;
+            }
+            if !decided {
+                return Ok(asked);
+            }
+        }
+    }
+
+    /// Decides one hole of the program before the end of its definition,
+    /// when its type is fixed, and says whether it holds. One that was not
+    /// decided with every hypothesis read is left for the end.
+    fn decide_hole_here(&mut self, meta: MetaId) -> Elab<bool> {
+        if self.cx.metas().is_solved(meta) || self.cx.metas().mode(meta) != Some(MetaMode::Erased) {
+            return Ok(false);
+        }
+        let base = self.meta_base;
+        let found = self.found_holes.len();
+        let Ctx {
+            cx,
+            levels,
+            hole_sites,
+            found_holes,
+            hole_budget,
+            texts,
+            ..
+        } = self;
+        let mut holes = Decide::new(hole_sites, found_holes, texts, base).within(*hole_budget);
+        let solved = crate::unify::HoleSolver::solve(&mut holes, cx, levels, meta)?;
+        if !solved {
+            // A hole that fails with every hypothesis read fails the same
+            // way at the end: its error is the first of the definition,
+            // before that of the goal that asked for its fact.
+            let fails = self.found_holes.get(found).is_some_and(|hole| {
+                hole.error.is_some() && hole.set_aside.is_empty() && hole.asked_by.is_none()
+            });
+            if fails {
+                return Err(ElabError::Hole(u32::try_from(found).unwrap_or(u32::MAX)));
+            }
+            self.found_holes.truncate(found);
+        }
+        Ok(solved)
+    }
+
+    fn ask_once(&mut self, goal: &Value, origin: Origin) -> Elab<Asked> {
         let abstraction = self.abstraction();
         let closed = self.closed_over(&abstraction, goal, origin)?;
         let site = self.site_here(&abstraction, origin, true);
