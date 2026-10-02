@@ -592,6 +592,12 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
         if let Some((_, fit)) = doubted.first()
             && let Some(doubt) = &fit.doubt
         {
+            // The question names the address of the candidate, and may
+            // name the address of a second token through a hypothesis: the
+            // fact of the pair is stated in front of the statement, and the
+            // request is asked again under it (`lang.md` 4.6).
+            let (question, held) = &doubt.question;
+            crate::facts::pairs_read(ctx, question, request.origin, Some(held))?;
             return Err(crate::memory::not_known(ctx, request, doubt));
         }
     }

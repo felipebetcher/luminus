@@ -2731,6 +2731,9 @@ pub struct Doubt {
     pub asked: String,
     /// The counterexample, as the arithmetic of `lang.md` 3.1 writes it.
     pub counterexample: Option<String>,
+    /// The question that was not decided: the equation of the two
+    /// addresses, and the address of the candidate.
+    pub question: (Value, Value),
 }
 
 /// Whether an address that is asked is the address of a candidate, where
@@ -2843,6 +2846,10 @@ pub fn same_address(
         held: ctx.show(held, &names),
         asked: ctx.show(asked, &names),
         counterexample,
+        question: (
+            Value::TypeCon(eq, Rc::from(vec![ty.clone(), held.clone(), asked.clone()])),
+            held.clone(),
+        ),
     }))
 }
 
@@ -2978,6 +2985,7 @@ pub fn not_known(ctx: &Ctx, request: &Request, doubt: &Doubt) -> ElabError {
         held,
         asked,
         counterexample,
+        ..
     } = doubt;
     let message = match counterexample {
         Some(found) => format!("I do not know that `{held}` is `{asked}`: {found}"),

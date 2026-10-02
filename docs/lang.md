@@ -4636,6 +4636,17 @@ scope, and the hypothesis `Eq(e, .C(fields))` of each branch (section 2.6).
   **contradiction**: it gives `Empty`, by the `match` with no branch on it
   (section 2.6). A contradiction in scope decides every goal of 3.1 and of
   3.2 there.
+- The closure reads a hypothesis that two values differ, `Not(Eq(c, d))`
+  at a type 3.1 does not read. A goal `Not(Eq(a, b))` is decided under its
+  parameter: with `Eq(a, b)` among the hypotheses, it holds where the
+  closure then makes the two sides of such a hypothesis equal. So from
+  `Not(Eq(p, q))` and `Eq(r, q)` it has `Not(Eq(p, r))`. The proof is a
+  term the core checks: the function of the equation that applies the
+  hypothesis to the chain of the closure between `c` and `d`.
+- A hypothesis `Not(Eq(c, d))` whose two sides the closure makes equal is a
+  contradiction too. It decides every goal of 3.2 in scope: an equality,
+  and a `Not` of one. A goal of 3.1 is decided by it only where the
+  program brings the `Empty` into scope, `none: Empty = _;`.
 - Both hold of what the closure makes equal: where the hypotheses say
   `Eq(e, .Some(a))` and `Eq(e, .Some(b))`, the two values written with a
   constructor are equal, and their equation is read as a hypothesis is.
@@ -6000,7 +6011,12 @@ where the problem names what the fact speaks of in each token.
 
 So a request at `r`, with a hypothesis in scope that ties `r` to `q`, reads
 `apart(p, q)` where it compares `r` with the address `p` of a candidate: the
-question names `p`, and `q` through the hypothesis. A request at an `r` that
+question names `p`, and `q` through the hypothesis. The search reads a pair
+only where the question would stop it: no candidate is proved at the
+address asked, and the candidate at `p` is neither proved there nor apart.
+The pair is of that candidate and a second token. With it the comparison is
+decided apart, and the request is answered as if the candidate were not
+there: by a `Frozen`, by a build, or by LUS4018. A request at an `r` that
 nothing ties to a second token reads no pair, and is LUS4008 where it is not
 decided: `apart` says nothing of an address no token is at.
 
