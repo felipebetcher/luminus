@@ -1513,6 +1513,18 @@ impl Machine {
     }
 }
 
+/// The operations that have a checked form, in the order the library names
+/// the forms and the proofs of their `.Error` (`lang.md` 2.11).
+const CHECKED: [Operation; 7] = [
+    Operation::Add,
+    Operation::Sub,
+    Operation::Mul,
+    Operation::Div,
+    Operation::Rem,
+    Operation::Shl,
+    Operation::Shr,
+];
+
 /// Which machine extern this global is, when the library named it.
 pub fn machine(kernel: &Kernel, id: GlobalId) -> Option<Machine> {
     let builtins = kernel.signature.builtins();
@@ -1548,7 +1560,7 @@ pub fn machine(kernel: &Kernel, id: GlobalId) -> Option<Machine> {
     };
     let checked = || {
         let at = builtins.checked.iter().position(named)?;
-        checked.get(at).copied().map(Machine::Checked)
+        CHECKED.get(at).copied().map(Machine::Checked)
     };
     let conversion = || {
         let at = builtins.conversions.iter().position(named)?;
@@ -1687,6 +1699,9 @@ pub enum Hole {
     EqNo,
     /// `add_u64_checked(a, b)` is `.Error` of it when the sum does not fit.
     NoRoom,
+    /// The checked form of that operation is `.Error` of it when the two
+    /// literals break what the operator owes (`lang.md` 2.11).
+    Misses(Operation),
 }
 
 /// Which proof of an equation the decided hole `id` is, when it is one.
@@ -1698,15 +1713,29 @@ pub fn equation_hole(kernel: &Kernel, id: DecidedId) -> Option<Hole> {
         (equations.eq_no, Hole::EqNo),
         (equations.no_room, Hole::NoRoom),
     ];
+    let misses = || {
+        let at = equations.misses.iter().position(|hole| *hole == Some(id))?;
+        CHECKED.get(at).copied().map(Hole::Misses)
+    };
     known
         .iter()
         .find(|(hole, _)| *hole == Some(id))
         .map(|&(_, which)| which)
+        .or_else(misses)
+}
+
+/// The proof the `.Error` of the checked form of `operation` holds: the
+/// decided hole the library names for it, or `None` when it names none.
+pub(crate) fn misses_hole(kernel: &Kernel, operation: Operation) -> Option<DecidedId> {
+    let at = CHECKED.iter().position(|each| *each == operation)?;
+    let misses = kernel.signature.builtins().equations.misses;
+    misses.get(at).copied().flatten()
 }
 
 /// The extern whose equation gives the proof `hole`, by how many arguments
 /// the proof is applied to: two for an extern over `u64`, and four, the two
-/// keys first, for an operation of the eight types (`lang.md` 2.11).
+/// keys first, for an operation or a checked form of the eight types
+/// (`lang.md` 2.11).
 pub fn hole_extern(kernel: &Kernel, hole: Hole, count: usize) -> Option<GlobalId> {
     let builtins = kernel.signature.builtins();
     let of = |operation: Operation| {
@@ -1722,6 +1751,10 @@ pub fn hole_extern(kernel: &Kernel, hole: Hole, count: usize) -> Option<GlobalId
         (Hole::NoRoom, 2) => builtins.add_u64_checked,
         (Hole::LtYes | Hole::LtNo, 4) => of(Operation::Lt),
         (Hole::EqNo, 4) => of(Operation::Eq),
+        (Hole::Misses(operation), 4) => {
+            let at = CHECKED.iter().position(|each| *each == operation)?;
+            builtins.checked.get(at).copied().flatten()
+        }
         _ => None,
     }
 }
@@ -1751,10 +1784,11 @@ pub fn hole_type(
                 Hole::LtNo => a >= b,
                 Hole::EqNo => a != b,
                 Hole::NoRoom => a.checked_add(b).is_none(),
+                Hole::Misses(_) => false,
             }
         }
         _ => {
-            let Some((_, a, b)) = integers::operands(kernel, args)? else {
+            let Some((ty, a, b)) = integers::operands(kernel, args)? else {
                 return Ok(None);
             };
             match hole {
@@ -1762,6 +1796,7 @@ pub fn hole_type(
                 Hole::LtNo => a >= b,
                 Hole::EqNo => a != b,
                 Hole::NoRoom => false,
+                Hole::Misses(operation) => integers::misses(operation, ty, a, b),
             }
         }
     };
@@ -1774,7 +1809,9 @@ pub fn hole_type(
     Ok(match hole {
         Hole::LtYes => decision(kernel, &result)?.map(|(_, (_, yes), _)| yes),
         Hole::LtNo | Hole::EqNo => decision(kernel, &result)?.map(|(_, _, (_, no))| no),
-        Hole::NoRoom => sum_or_not(kernel, &result)?.map(|(_, _, (_, error))| error),
+        Hole::NoRoom | Hole::Misses(_) => {
+            sum_or_not(kernel, &result)?.map(|(_, _, (_, error))| error)
+        }
     })
 }
 

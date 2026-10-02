@@ -941,13 +941,16 @@ fn a_wrapping_form_gives_the_value_modulo_pow2_of_the_width() {
     }
 }
 
-/// `Result`, and a checked sum whose `.Error` carries a `Miss`.
+/// `Result`, and a checked sum whose `.Error` carries a `Miss`, with the
+/// proof its equation puts in the `.Error`.
 struct Checked {
     world: World,
     result: TypeConId,
     ok: CtorId,
+    error: CtorId,
     miss: GlobalId,
     add_checked: GlobalId,
+    misses: DecidedId,
 }
 
 impl Checked {
@@ -965,7 +968,7 @@ impl Checked {
         let ok = fx.b.declare_ctor(result, "Ok", &[value], &[]);
         let e_var = fx.var(0);
         let error = fx.erased("error", e_var);
-        let _ = fx.b.declare_ctor(result, "Error", &[error], &[]);
+        let error = fx.b.declare_ctor(result, "Error", &[error], &[]);
         // extern Miss: Type;
         let sort = fx.sort();
         let miss = fx.declare("Miss", sort, None, GlobalKind::Extern, true);
@@ -977,14 +980,62 @@ impl Checked {
         let either = fx.type_app(result, &[pair, reason]);
         let ty = fx.b.pi(&operands, either);
         let add_checked = fx.declare("add_checked", ty, None, GlobalKind::Extern, false);
-        fx.b.signature.builtins_mut().checked[0] = Some(add_checked);
+        // The proof of the `.Error`: a `Miss`, under the binders of the
+        // extern.
+        let reason = fx.b.global(miss);
+        let goal = fx.b.pi(&operands, reason);
+        let misses = fx.b.store.add_decided(DecidedData {
+            goal,
+            hypotheses: Range::empty(),
+            certificate: None,
+        });
+        let builtins = fx.b.signature.builtins_mut();
+        builtins.checked[0] = Some(add_checked);
+        builtins.equations.misses[0] = Some(misses);
         Checked {
             world,
             result,
             ok,
+            error,
             miss,
             add_checked,
+            misses,
         }
+    }
+
+    /// `add_checked(a, b)` at `ty` is `.Error` of the proof its equation
+    /// gives, taken at the literals `at`.
+    fn gives_error(mut self, ty: IntegerType, (a, b): (i128, i128), at: (i128, i128)) -> Case {
+        let [sign, width] = self.world.keys(ty);
+        let (a, b) = (self.world.lit(ty, a), self.world.lit(ty, b));
+        let found = self.world.m.fx.call(self.add_checked, &[sign, width, a, b]);
+        let at = [
+            sign,
+            width,
+            self.world.lit(ty, at.0),
+            self.world.lit(ty, at.1),
+        ];
+        let pair = self.pair(ty);
+        let fx = &mut self.world.m.fx;
+        let head = fx.b.add(Term::Decided(self.misses));
+        let proof = fx.b.app(head, &at);
+        let proof = fx.here(proof);
+        let reason = fx.b.global(self.miss);
+        let wanted = fx.ctor_app(self.error, &[pair, reason, proof]);
+        let either = fx.type_app(self.result, &[pair, reason]);
+        self.world.same(either, found, wanted)
+    }
+
+    /// The pair type of the `.Ok` at the keys of `ty`: no binder stands
+    /// before it.
+    fn pair(&mut self, ty: IntegerType) -> TermId {
+        let of = self.world.m.ty(ty);
+        let fx = &mut self.world.m.fx;
+        let first = fx.many("result", of);
+        let (left, right) = (fx.var(0), fx.var(0));
+        let equation = fx.eq_of(of, left, right);
+        let same = fx.erased("same", equation);
+        fx.b.tuple_ty(&[first, same])
     }
 
     /// `add_checked(a, b)` at `ty` is `.Ok` of the literal of `wanted`
@@ -1029,7 +1080,32 @@ fn a_checked_form_is_ok_of_the_result_where_it_fits() {
 }
 
 #[test]
-fn a_checked_form_stays_stuck_where_the_result_does_not_fit() {
+fn a_checked_form_is_error_where_the_result_does_not_fit() {
+    // 250 + 15 does not fit a `u8`, and 127 + 1 is above the highest `i8`.
+    Checked::new()
+        .gives_error(U8, (250, 15), (250, 15))
+        .accepted();
+    Checked::new()
+        .gives_error(I8, (127, 1), (127, 1))
+        .accepted();
+    Checked::new()
+        .gives_error(I8, (-128, -1), (-128, -1))
+        .accepted();
+}
+
+#[test]
+fn the_proof_of_an_error_stands_only_at_literals_that_miss() {
+    // 200 + 55 fits a `u8`: the proof would state what is false.
+    Checked::new()
+        .gives_error(U8, (200, 55), (200, 55))
+        .refused(Why::Evidence);
+    Checked::new()
+        .gives_error(U8, (250, 15), (200, 55))
+        .refused(Why::Evidence);
+}
+
+#[test]
+fn a_checked_form_is_no_ok_where_the_result_does_not_fit() {
     // 250 + 15 does not fit a `u8`: the call is no `.Ok`, whatever sum is
     // put in it.
     Checked::new()
