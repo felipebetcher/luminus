@@ -327,24 +327,23 @@ Measured on the tree of this file, in the old language.
   integers on literals, reads every declaration from the signature and
   has the leave rule of `main`. Rule 6 of 1.3 holds for a value of class
   `1` as for a token: the flag that kept it off is gone.
-  Slice 2 is open. Eight programs build from source and run: `hello`,
-  `binary_search`, `exposed`, `files`, `counter`, `widths`, `heap` and
-  `tagged`. **`vec.lus`, `chain.lus`, `bytes.lus` and `ghost.lus` pass the
-  checker and the kernel whole.** A cell of static memory is a data
+  **Slices 2, 3 and 4 are closed.** Twelve programs build from source
+  and run: `hello`, `binary_search`, `exposed`, `files`, `counter`,
+  `widths`, `heap`, `tagged`, `words`, `halves`, `flag` and
+  `mutex_counter`. Every file of `std/` but `arc.lus` and `dlist.lus`
+  passes the checker and the kernel whole, and the kernel refuses nothing
+  the checker accepts in the library. A cell of static memory is a data
   symbol, and `bump` is a load, an add and a store at a fixed address. A
   function whose result is a type is erased whatever its binders are. The
-  checker states `placed` of the accesses in scope, and `size` and
-  `align` of a closed type are numbers in 3.1 for the checker and the
-  kernel; it states `bounded` and `below_frozen` too. The checker
-  decides `Valid` (3.5) but for a `type` with a tag, and `words.lus`
-  passes the checker. Left of slice 2: the kernel on `words.lus` (the
-  rule of `Valid` and a limit it reaches on `main`, in work).
-  `table.lus` went to slice 6 with the checker's memory. Slice 3:
-  `threads.lus` and `halves.lus` pass the checker; the kernel refuses
-  `main` of `halves.lus` (in work). Slice 4: the two internal errors of
-  `mutex.lus` and `flag.lus` are gone; the kernel refuses `settle` and
-  `lock` (its uses walk under a `match`, in work), and a `Stake` is not
-  found in `flag.lus` and `mutex_counter.lus` (in work).
+  checker states `placed`, `bounded` and `below_frozen` of the accesses
+  in scope; `size` and `align` of a closed type are numbers in 3.1;
+  `Valid` (3.5) is decided by the checker and read by the kernel, but for
+  a `type` with a tag; an `Alloc`, a `Stake` and a `Seen` are split and
+  joined by part as an access is; the kernel counts uses in a branch with
+  what the branch says of the scrutinee. Slice 5 is open: `ghost.lus`
+  passes; `arc.lus` reports eight errors, `dlist.lus` three,
+  `arc_shared.lus` one (all in work). `table.lus` is in slice 6 with the
+  checker's memory.
 - The core and the elaborator have what the fifth pass of `lang.md` wrote:
   a mark before `match`, the class of a call and of a `match` that do not
   reduce, a `match` checked branch by branch, a mark read at each instance,

@@ -604,6 +604,20 @@ Found by the sixth pass, and not fixed:
   says pieces. A `valid` left as a hole inside the content of a cell is
   LUS9003 in `branch_hypotheses` (`check/typing.rs`).
 
+- **A pattern binding over a `match`**: `(a = x) = match c { .Yes { f() }
+  .No { match abort(status = 1) { } } };` reports LUS4018, "`host` went to
+  `abort`", at the next use of the `Host`; bound to a plain name it is
+  accepted.
+- **`Device`** is split by part by 4.6, and `std/device.lus` declares no
+  split or join.
+- **`0 Nat`** is not refused, and 1.2 calls `0` on a type of class `0`
+  with no token in it an error.
+- **`Eq(length(items), 4)`** fails (LUS3001) where a proof taken apart
+  defines `items` as a written list: the atoms of 3.1 do not see the
+  definition the closure of 3.2 has.
+- **The `.Error` branch of `halves.lus`** is checked and was never taken
+  at run time.
+
 ## `compiler/`, taken by the next agent of the backend lane
 
 - **The tables of the library are keyed by file and name, with any root**
@@ -752,6 +766,16 @@ Found by the sixth pass, and not fixed:
   `Allocator` that holds it, and `Summed` of `halves.lus`.
 - **`lus_decide` is a dependency of the kernel** now: it proposes the
   certificate of a length, and the kernel's own checker runs it.
+
+- **Conversion of two calls that differ by unfolding.** The arguments of
+  the outermost call are compared in full before the calls unfold; a
+  `bitwise` inside the argument of another, with operands that differ
+  only by unfolding, can still reach the limit. The cure is a memo of
+  compared pairs in `conv.rs`.
+- **`branch_scope` in `matching.rs`** repeats the first half of
+  `ctor_branch` and `tuple_match`; factor it. The change of `atomic.rs`
+  (the walk of open invariants opens a branch through it) has no test of
+  its own, and neither has `Thread` in `in_table` of `size.rs`.
 
 ## `model/`, taken by the next agent that writes it
 
