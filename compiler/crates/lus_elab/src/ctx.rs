@@ -6,6 +6,7 @@
 //! it keeps the map from an `Origin` back to the place in the source that an
 //! error points at.
 
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -269,6 +270,9 @@ pub struct Local {
     /// The environment as it was before this local. Leaving a scope puts it
     /// back, which costs one pointer copy.
     env_before: Env,
+    /// Which local of the run this is: each one that comes into scope takes
+    /// the next number, and a copy of a scope keeps the numbers.
+    pushed: u64,
 }
 
 /// How a binder holds its value where it comes into scope.
@@ -623,6 +627,9 @@ pub struct Ctx<'s> {
     env: Env,
     depth: Lvl,
     names: Option<Rc<[Name]>>,
+    /// The type of every binder in scope, the outermost first, read once
+    /// for the scope as it stands.
+    scope_types: RefCell<Option<Rc<[Value]>>>,
     position: Position,
     origins: Vec<OriginSite>,
     origin_of: BTreeMap<(u32, u8, u32), Origin>,
@@ -640,6 +647,16 @@ pub struct Ctx<'s> {
     /// The work the search of one goal of 3.1 may do, where a test lowers
     /// it: a goal that passes it is LUS9003 (`lang.md` 3.1).
     hole_budget: Option<u64>,
+    /// The most calls the checking of one definition applied so far.
+    most_work: Cell<u64>,
+    /// How many locals came into scope in the run.
+    pushes: u64,
+    /// The type of a local as a binder of a metavariable, by the number of
+    /// the local: the place it took among the binders, and the type written
+    /// there. The locals are a stack, so one local at one place stands under
+    /// the same binders every time, and a type that holds no unknown is
+    /// written the same way every time.
+    binder_types: BTreeMap<u64, (usize, TermId)>,
     /// The first hole site of the definition being elaborated. The sites are
     /// those of the whole run, and only its own are a definition's business.
     first_hole_site: usize,
@@ -795,6 +812,7 @@ impl<'s> Ctx<'s> {
             env: Env::empty(),
             depth: Lvl(0),
             names: None,
+            scope_types: RefCell::new(None),
             position: Position::Runtime,
             origins: Vec::new(),
             origin_of: BTreeMap::new(),
@@ -808,6 +826,9 @@ impl<'s> Ctx<'s> {
             asks_holes_in_place: false,
             asked_in_place: Vec::new(),
             hole_budget: None,
+            most_work: Cell::new(0),
+            pushes: 0,
+            binder_types: BTreeMap::new(),
             casts: Vec::new(),
             deferred: Vec::new(),
             searches: Vec::new(),
@@ -1235,6 +1256,7 @@ impl<'s> Ctx<'s> {
             tracked,
             once,
             env_before: self.env.clone(),
+            pushed: 0,
         });
         level
     }
@@ -1264,12 +1286,7 @@ impl<'s> Ctx<'s> {
         if !self.body_runs && !self.body_tracked {
             return none;
         }
-        let types: Vec<Value> = self
-            .locals
-            .iter()
-            .filter(|local| local.kind.binds())
-            .map(|local| local.ty.clone())
-            .collect();
+        let types = self.types_in_scope();
         match lus_core::class::class_of(&self.cx, ClassLocals::Types(&types), ty) {
             Ok(Class4::Zero) => none,
             Ok(Class4::Tracked) => token,
@@ -1342,6 +1359,7 @@ impl<'s> Ctx<'s> {
             tracked,
             once,
             env_before: self.env.clone(),
+            pushed: 0,
         });
         level
     }
@@ -1368,6 +1386,7 @@ impl<'s> Ctx<'s> {
             tracked: false,
             once: false,
             env_before: self.env.clone(),
+            pushed: 0,
         });
         level
     }
@@ -1396,6 +1415,7 @@ impl<'s> Ctx<'s> {
             tracked: false,
             once: false,
             env_before: self.env.clone(),
+            pushed: 0,
         });
         level
     }
@@ -1417,6 +1437,7 @@ impl<'s> Ctx<'s> {
             tracked: false,
             once: false,
             env_before: self.env.clone(),
+            pushed: 0,
         });
     }
 
@@ -1521,11 +1542,28 @@ impl<'s> Ctx<'s> {
         }
         self.locals.truncate(len);
         self.names = None;
+        self.scope_types.replace(None);
         self.cx.leave_program(self.depth);
         // A use of a local that is gone says nothing of the one that takes
         // its level next.
         let depth = self.depth;
         self.token_uses.retain(|used| used.root < depth);
+    }
+
+    /// The type of every binder in scope, the outermost first: what the
+    /// class of a type of this scope is read under.
+    pub fn types_in_scope(&self) -> Rc<[Value]> {
+        if let Some(types) = self.scope_types.borrow().as_ref() {
+            return Rc::clone(types);
+        }
+        let types: Rc<[Value]> = self
+            .locals
+            .iter()
+            .filter(|local| local.kind.binds())
+            .map(|local| local.ty.clone())
+            .collect();
+        self.scope_types.replace(Some(Rc::clone(&types)));
+        types
     }
 
     /// The scope as it stands here.
@@ -1555,6 +1593,7 @@ impl<'s> Ctx<'s> {
         self.token_uses = scope.uses;
         self.cx.swap_defs(scope.defs);
         self.names = None;
+        self.scope_types.replace(None);
         self.tell_program();
         was
     }
@@ -1562,6 +1601,8 @@ impl<'s> Ctx<'s> {
     /// Drops every local. A definition starts with none.
     pub fn clear_locals(&mut self) {
         self.locals.clear();
+        // No local of the definition before this one comes back.
+        self.binder_types.clear();
         self.opened.clear();
         self.token_uses.clear();
         self.requests.clear();
@@ -1573,6 +1614,7 @@ impl<'s> Ctx<'s> {
         self.env = Env::empty();
         self.depth = Lvl(0);
         self.names = None;
+        self.scope_types.replace(None);
         self.cx.leave_program(Lvl(0));
     }
 
@@ -2055,7 +2097,9 @@ impl<'s> Ctx<'s> {
         Ok((term, value))
     }
 
-    fn push(&mut self, local: Local) {
+    fn push(&mut self, mut local: Local) {
+        self.pushes = self.pushes.saturating_add(1);
+        local.pushed = self.pushes;
         if local.kind.binds() {
             // The environment keeps the type of a variable: a call through
             // it is read by that type (rule 6 of `lang.md` 1.3).
@@ -2075,6 +2119,7 @@ impl<'s> Ctx<'s> {
         }
         self.locals.push(local);
         self.names = None;
+        self.scope_types.replace(None);
     }
 
     // ---- the position ------------------------------------------------------
@@ -2162,7 +2207,20 @@ impl<'s> Ctx<'s> {
                 return Err(ElabError::Core(CoreError::BadId));
             };
             let place = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
-            let ty = self.rename(&local.ty, abstraction, place)?;
+            // Every unknown made in a scope stands under the binders of
+            // that scope, so the type of each is written once.
+            let ty = match self.binder_types.get(&local.pushed) {
+                Some((known, ty)) if *known == at => *ty,
+                _ => {
+                    let ty = self.rename(&local.ty, abstraction, place)?;
+                    // A type that holds an unknown is written again once
+                    // the unknown is solved.
+                    if lus_core::zonk::has_unsolved_meta(&self.cx, ty).is_none() {
+                        self.binder_types.insert(local.pushed, (at, ty));
+                    }
+                    ty
+                }
+            };
             // The marks of the context ride along for printing. Resource checking reads
             // the term a meta was solved with, never this type.
             let written = Written::from_mark(local.mark.unwrap_or(Mark::Many));
@@ -3158,6 +3216,9 @@ impl<'s> Ctx<'s> {
         self.module = module;
         self.statement = statement;
         self.cx.store_mut().rewind(store);
+        // A type written since the checkpoint is gone with the store.
+        let terms = self.cx.store().term_count();
+        self.binder_types.retain(|_, (_, ty)| ty.index() < terms);
         self.cx.signature_mut().rewind(signature);
         self.cx.metas_mut().rewind(metas);
         self.levels.rewind(levels);
@@ -3181,6 +3242,7 @@ impl<'s> Ctx<'s> {
         self.position = position;
         self.cx.swap_defs(defs);
         self.names = None;
+        self.scope_types.replace(None);
         self.tell_program();
         // Origin `n` is the site at `n - 1`, so the ones kept are those up to
         // the number of sites there were.
@@ -3269,9 +3331,23 @@ impl<'s> Ctx<'s> {
         self.cx.set_work(WORK_OF_A_DEFINITION);
     }
 
+    /// The most calls the checking of one definition applied, of the
+    /// definitions checked so far. The count is the one LUS9002 limits, and
+    /// one program gives one count.
+    pub fn most_work(&self) -> u64 {
+        self.most_work.get()
+    }
+
     /// Stops counting: what runs between two definitions is the compiler's
     /// own.
     pub fn free_work(&self) {
+        // What the definition that ends here took is kept: the most of the
+        // run is what a reader of its cost asks for.
+        let left = self.cx.work_left();
+        if left <= WORK_OF_A_DEFINITION {
+            let took = WORK_OF_A_DEFINITION.saturating_sub(left);
+            self.most_work.set(self.most_work.get().max(took));
+        }
         self.cx.set_work(u64::MAX);
     }
 

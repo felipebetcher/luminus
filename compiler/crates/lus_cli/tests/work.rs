@@ -1,0 +1,223 @@
+//! How much work the checking of one definition takes, counted in the calls
+//! the checker evaluates: the count LUS9002 limits (`lang.md` section 8).
+//! One program gives one count on every machine, so a bound on it says that
+//! the work grows as the definition does, where a bound on the time would
+//! say how busy the machine was.
+//!
+//! Each program is checked from its source over the real `std/`.
+
+use std::path::Path;
+
+use lus_elab::{DiskFiles, Files, ReadError, collect, load};
+use lus_testkit::{repo_root, with_big_stack};
+
+/// The path the program of a test is read at.
+const MAIN: &str = "main.lus";
+
+/// The files of the disk, and one program that is not on it.
+struct WithMain {
+    text: String,
+}
+
+impl Files for WithMain {
+    fn read(&self, path: &str) -> Result<String, ReadError> {
+        match path == MAIN {
+            true => Ok(self.text.clone()),
+            false => DiskFiles.read(path),
+        }
+    }
+
+    fn identity(&self, path: &str) -> Option<String> {
+        match path == MAIN {
+            true => Some(MAIN.to_string()),
+            false => DiskFiles.identity(path),
+        }
+    }
+
+    fn list(&self, dir: &str) -> Option<Vec<String>> {
+        DiskFiles.list(dir)
+    }
+}
+
+/// What checking one program left: the code of each error of the
+/// elaborator, and the most calls one definition of the run took.
+struct Checked {
+    codes: Vec<String>,
+    work: u64,
+}
+
+/// Elaborates one program over `std/`.
+fn check(text: &str) -> Checked {
+    let files = WithMain {
+        text: text.to_string(),
+    };
+    let std = repo_root().join("std");
+    with_big_stack(move || {
+        let roots = vec![("std".to_string(), path_text(&std))];
+        let inputs = vec![MAIN.to_string()];
+        let mut session = load(&files, &roots, &inputs);
+        collect(&mut session);
+        let phase_one: Vec<String> = session
+            .diagnostics()
+            .iter()
+            .map(|diag| format!("{}: {}", diag.code, diag.message))
+            .collect();
+        assert!(phase_one.is_empty(), "phase 1 reported {phase_one:?}");
+        let run = lus_elab::elaborate(&session);
+        Checked {
+            codes: run
+                .diagnostics()
+                .iter()
+                .map(|diag| diag.code.to_string())
+                .collect(),
+            work: run.ctx().most_work(),
+        }
+    })
+}
+
+fn path_text(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+/// A `main` of `count` statements of one shape: a call with a closed
+/// argument is compared, and one branch of the `match` writes a line.
+fn compared(count: usize) -> String {
+    let mut text = String::from(
+        "(Host, puts) = std.effects;\n\
+         id = function (x: u64) -> u64 { x };\n\
+         main = function (host: Host) -> (host) {\n",
+    );
+    for _ in 0..count {
+        text.push_str("    match id(x = 7) == 0 { .Yes { } .No { puts(text = \"wrong\"); } };\n");
+    }
+    text.push_str("};\n");
+    text
+}
+
+/// The most calls `main` of forty such statements may take. It takes about
+/// 125,000: each statement reads the scope the ones before it left. A
+/// check that read every path through the statements would pass any bound.
+const FORTY_STATEMENTS: u64 = 500_000;
+
+/// Forty statements that each end in a `match` are checked one after the
+/// other, and not once for each path through the ones before.
+#[test]
+fn a_statement_is_checked_once_whatever_the_branches_before_it() {
+    let twenty = check(&compared(20));
+    let forty = check(&compared(40));
+    assert_eq!(twenty.codes, Vec::<String>::new());
+    assert_eq!(forty.codes, Vec::<String>::new());
+    assert!(
+        forty.work <= FORTY_STATEMENTS,
+        "forty statements took {} calls",
+        forty.work
+    );
+    // Twice the statements is at most a few times the work.
+    assert!(
+        forty.work <= twenty.work.saturating_mul(8),
+        "twenty statements took {} calls and forty took {}",
+        twenty.work,
+        forty.work
+    );
+}
+
+/// `Vec` and `grow` of `std/vec.lus`: a record behind an address, the facts
+/// of five lemmas about its content in scope, and two branches that each
+/// store through two fields and mend the record.
+const GROW: &str = r#"
+memory = std.memory;
+(Ref, Region, Access, Alloc, Allocator) = std.memory;
+
+pub Vec = type (T: 1 Type, items: List(T), id: Region, A: Allocator(id) = memory.malloc) {
+    Vec(
+        len: u64,
+        cap: u64,
+        buf: Ref(Array(T, nat(cap))),
+        len_ok: Eq(nat(len), length(items)),
+        cap_ok: Le(nat(len), nat(cap)),
+        buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
+        alloc: Alloc(buf, id),
+    ),
+};
+
+pub grow = function (
+    T: 1 Type,
+    id: Region,
+    A: const Allocator(id),
+    state: A.State,
+    vector: Ref(Vec(T = T, A = A)),
+    held: 0 Vec(T = T, A = A),
+    access: Access(vector, held),
+) -> (
+    state,
+    after: 0 Vec(held.items, A = A),
+    access: Access(vector, after),
+    room: Maybe(Lt(nat(after.len), nat(after.cap))),
+) {
+    len = vector.len;
+    cap = vector.cap;
+    .No = len < cap else {
+        .Yes { (room = .Yes) }
+    };
+    .Ok(value = (sum = double)) = add_checked(a = cap, b = cap) else {
+        .Error { (room = .No) }
+    };
+    bigger = double + 1;
+    cells = append(contents(held.items), [.Uninit; sub(nat(cap), nat(len))]);
+    nothing_dropped = drop_past(cells, .Uninit, _, n = nat(bigger));
+    all_kept = take_past(_, list = cells, n = nat(bigger));
+    regrouped = append_assoc(
+        contents(held.items),
+        [.Uninit; sub(nat(cap), nat(len))],
+        [.Uninit; sub(nat(bigger), nat(cap))],
+    );
+    joined = replicate_split(
+        .Uninit,
+        _,
+        T = Content(T),
+        count = sub(nat(bigger), nat(len)),
+        first = sub(nat(cap), nat(len)),
+    );
+    buf = vector.buf;
+    match A.resize(at = buf, count = bigger).made {
+        .Ok(value = (to)) {
+            mut vector.cap = bigger;
+            mut vector.buf = to;
+            (room = .Yes)
+        }
+        .Error(reason = old) {
+            .Some(value = (at = fresh)) = A.alloc_array(count = bigger, T = T).made else {
+                .None { (room = .No) }
+            };
+            fresh_front = take_replicate(.Uninit, _, T = Content(T), m = nat(cap), n = nat(bigger));
+            fresh_back = drop_replicate(nat(cap), nat(bigger), .Uninit, T = Content(T));
+            (piece = front, same = front_at) = memory.slice(at = fresh, from = 0, count = cap);
+            memory.move_array(count = cap, source = buf, target = front);
+            A.free_array(at = buf);
+            mut vector.cap = bigger;
+            mut vector.buf = fresh;
+            (room = .Yes)
+        }
+    }
+};
+"#;
+
+/// The most calls `grow` may take. It takes about 1,500,000, and LUS9002
+/// stops a definition at 10,000,000.
+const GROW_WORK: u64 = 4_000_000;
+
+/// Every request of `grow` for an access is answered in the scope of some
+/// thirty facts, under branches that defined names. What a goal reads of
+/// that scope is read once for the goal, and not once for each pair of
+/// numbers it compares: the definition stays far from the limit of
+/// LUS9002.
+#[test]
+fn a_definition_with_many_facts_in_scope_stays_within_the_work_of_one() {
+    let grow = check(GROW);
+    assert!(
+        !grow.codes.iter().any(|code| code == "LUS9002"),
+        "{:?}",
+        grow.codes
+    );
+    assert!(grow.work <= GROW_WORK, "`grow` took {} calls", grow.work);
+}

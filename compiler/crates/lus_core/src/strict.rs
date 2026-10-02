@@ -1869,6 +1869,15 @@ pub(crate) fn mentions_outside(
     Ok(found)
 }
 
+/// The variables a term names, each by its index where the term stands. A
+/// variable it does not name is one no reading of the term looks up.
+pub fn variables_named(cx: &Cx, term: TermId) -> Result<BTreeSet<u32>, CoreError> {
+    free_variables(cx, vec![(term, 0)]).map_err(|stop| match stop {
+        Stop::Core(error) => error,
+        Stop::CutShort | Stop::Stuck(_) => CoreError::TooDeep,
+    })
+}
+
 /// The variables that the terms `roots` name, each with how many binders it
 /// stands under, by their index where the roots stand. The walk keeps its own list, and a part shared under the same
 /// binders is read once.

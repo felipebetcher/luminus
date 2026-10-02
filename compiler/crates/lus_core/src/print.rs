@@ -23,6 +23,7 @@
 //! the erased one is written `0`, which the source never writes: a reader of
 //! a dump wants to tell "inferred erased" from "nothing was inferred".
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use crate::error::MAX_DEPTH;
@@ -437,8 +438,14 @@ impl<'a> Printer<'a> {
         // binder before it meets what hides it, so there the inner one takes
         // the mark.
         let mut texts: Vec<String> = Vec::with_capacity(scope.len());
+        // The texts given so far, and for each name the first mark that may
+        // still be free: the texts only grow, so a mark that was taken stays
+        // taken, and a long scope of entries with one name is read once.
+        let mut taken: BTreeSet<String> = BTreeSet::new();
+        let mut marks: BTreeMap<String, u32> = BTreeMap::new();
         for name in scope.iter().rev() {
-            let text = free_text(&names(*name), &texts);
+            let text = free_text(&names(*name), &taken, &mut marks);
+            taken.insert(text.clone());
             texts.push(text);
         }
         texts.reverse();
@@ -1618,14 +1625,16 @@ impl<'a> Printer<'a> {
 ///
 /// A mark can never be a name of the source: an identifier is `_`, a letter or
 /// a digit (`lus_syntax::lexer`), so no name holds a `'`.
-fn free_text(base: &str, taken: &[String]) -> String {
-    if !taken.iter().any(|text| text == base) {
+fn free_text(base: &str, taken: &BTreeSet<String>, marks: &mut BTreeMap<String, u32>) -> String {
+    if !taken.contains(base) {
         return base.to_string();
     }
-    let mut tick: u32 = 1;
+    // Every mark below this one is taken already.
+    let mut tick: u32 = marks.get(base).copied().unwrap_or(1);
     loop {
         let candidate = format!("{base}'{tick}");
         if !taken.contains(&candidate) {
+            marks.insert(base.to_string(), tick);
             return candidate;
         }
         // The context is finite, so some number is free.

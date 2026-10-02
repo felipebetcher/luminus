@@ -31,10 +31,6 @@ const ENDLESS: &[&str] = &[];
 /// The reason of a refusal for a type that is not the one its place asks.
 const MISMATCH: &str = "the type of this term is not the type its place asks for";
 
-/// The reason of a refusal for a decided hole whose evidence the kernel does
-/// not read as a proof of its goal.
-const EVIDENCE: &str = "the evidence of a decided hole does not prove its goal";
-
 /// The reason of a refusal for a binder that is used as its class does not
 /// allow.
 const USES: &str = "the uses of a binder do not fit the class of its type";
@@ -67,11 +63,10 @@ const USES: &str = "the uses of a binder do not fit the class of its type";
 /// `x`, and that is the term the kernel refuses. The equation between the
 /// two arrays is the one `array_eq` of the prelude gives, each list owing
 /// its length there (`lang.md` 2.10), so the term the checker made is the
-/// one that is wrong, as in `set`. In `set` a hole decided with those steps
-/// comes first, and its evidence is what the kernel refuses.
+/// one that is wrong, as in `set`.
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
-    ("std/vec.lus", "set", EVIDENCE),
+    ("std/vec.lus", "set", MISMATCH),
     ("std/vec.lus", "push", MISMATCH),
     ("std/vec.lus", "free", MISMATCH),
     ("examples/widths.lus", "main", MISMATCH),
