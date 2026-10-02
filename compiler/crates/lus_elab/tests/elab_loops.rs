@@ -689,7 +689,6 @@ fn the_unbounded_loop_of_the_library_elaborates() {
 }
 
 #[test]
-#[ignore = "waits for `pop` of chain.lus, which the checker answers with LUS9003"]
 fn the_loop_of_the_library_over_a_structure_elaborates() {
     // `drain` walks a `Stack` with the length of what is left as its measure,
     // which the checker infers (`lang.md` 2.14).

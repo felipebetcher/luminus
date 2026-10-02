@@ -1,8 +1,10 @@
 exit 1
-error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
-   --> std/chain.lus:111:5
+error[LUS7001]: the kernel refuses a definition the checker accepted: a constant is not a value form its term computes to
+   --> std/chain.lus:172:71
     |
-111 | pub pop = function (
-    |     ^^^
-    = what: a core term that cannot be
+172 |         (stack = left) = pop(stack = .Stack(head, nodes = whole), A = A);
+    |                                                                       ^
+    = definition: std.chain.drain
+note: this is a bug in the compiler: the file that shows it is worth reporting
+   --> std/chain.lus:148:5
 1 error

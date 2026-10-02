@@ -1,0 +1,6 @@
+error[LUS4005]: a read of a cell that is not full: `row.buf[..]` is not known to be full
+  --> main.lus:26:12
+   |
+26 |     (got = row.buf[index])
+   |            ^^^^^^^^^^^^^^
+   = path: row.buf[..]

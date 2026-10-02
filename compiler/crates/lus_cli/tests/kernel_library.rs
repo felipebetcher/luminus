@@ -35,6 +35,10 @@ const MISMATCH: &str = "the type of this term is not the type its place asks for
 /// allow.
 const USES: &str = "the uses of a binder do not fit the class of its type";
 
+/// The reason of a refusal for a constant whose term does not compute to
+/// its value form.
+const CONSTANT: &str = "a constant is not a value form its term computes to";
+
 /// The refusals that are known: the file, the declaration and the reason.
 ///
 /// `no_turn` of `arc.lus` takes a `turn` whose type is an `At` of a `match`
@@ -42,9 +46,15 @@ const USES: &str = "the uses of a binder do not fit the class of its type";
 /// on that `Dec`: the kernel reads a use of `turn` that the class of its
 /// type does not allow (`lang.md` 1.3).
 ///
+/// `drain` of `chain.lus` calls `pop` with the allocator the `Stack` was
+/// given, a key (`lang.md` 2.15): the kernel refuses the constant the
+/// checker made of it.
+///
 /// `size` of `vec.lus` reads a field through the address of a `Vec` with
 /// its `items` left out: the access to that cell is cut and mended
 /// (`lang.md` 2.10), and the kernel refuses a term the checker made there.
+/// `get` reads a field the same way, and a cell of the block through the
+/// access the content holds: refused the same way.
 /// `set` and `clear` store through a field and give the access to the whole
 /// back, mended to the content its fields give: refused the same way.
 /// `push` stores through a field and at a cell of the block, and is mended
@@ -62,7 +72,9 @@ const USES: &str = "the uses of a binder do not fit the class of its type";
 /// that it accepts where the binding stands alone in a function.
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
+    ("std/chain.lus", "drain", CONSTANT),
     ("std/vec.lus", "size", MISMATCH),
+    ("std/vec.lus", "get", MISMATCH),
     ("std/vec.lus", "set", MISMATCH),
     ("std/vec.lus", "push", MISMATCH),
     ("std/vec.lus", "clear", MISMATCH),

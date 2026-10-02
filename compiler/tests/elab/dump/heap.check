@@ -1,11 +1,4 @@
 exit 1
-error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
-   --> std/vec.lus:113:5
-    |
-113 | pub get = function (
-    |     ^^^
-    = what: a core term that cannot be
-
 error[LUS9002]: a term is too deep for the checker: this definition is deeper than the checker goes, or evaluates more calls than it counts
    --> std/vec.lus:183:5
     |
@@ -36,4 +29,4 @@ error[LUS4018]: there is no access here: no `memory.Heap` is in scope for `state
    = binder: state
    = request: memory.Heap
    = went: `open_heap().heap` went to `new` at line 15
-5 errors
+4 errors
