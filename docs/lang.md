@@ -3847,9 +3847,10 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   not closed, an `int(x)` of a signed type whose width is not closed, an
   `int_mul` of two terms that are not literals, an
   `int_op` whose `op` is not closed. `size(T)` and `align(T)` at a closed `T` are
-  closed numbers where the layouts of the target are known, and atoms otherwise
-  (section 2.10). The kernel knows no layout: to it every `size(T)` and every
-  `align(T)` is an atom. `size(Array(T, n))` is above zero exactly when `n` and
+  the closed numbers the layouts of section 5 give, and atoms where `T` is
+  not closed (section 2.10). Whoever checks a certificate computes the same
+  layout from the same section: `size(u64)` is `8` in every reading of a
+  problem. `size(Array(T, n))` is above zero exactly when `n` and
   `size(T)` are: `Lt(0, size(Array(T, n)))` is read as `Lt(0, n)` and `Lt(0,
   size(T))`.
   A `size(Array(T, n))` that is met twice is one unknown, and its facts are

@@ -35,24 +35,12 @@ const USES: &str = "the uses of a binder do not fit the class of its type";
 /// The reason of a refusal for a type that is not the one its place asks.
 const MISMATCH: &str = "the type of this term is not the type its place asks for";
 
-/// The reason of a refusal for what a key is given that is no value form.
-const CONST: &str = "a constant is not a value form its term computes to";
-
 /// The refusals that are known: the file, the declaration and the reason.
 ///
 /// `no_turn` of `arc.lus` takes a `turn` whose type is an `At` of a `match`
 /// on a `Dec`, and gives it to `at_objective` under each branch of a `match`
 /// on that `Dec`: the kernel reads a use of `turn` that the class of its
 /// type does not allow (`lang.md` 1.3).
-///
-/// `drain` of `chain.lus` calls `pop` with `A = A`, the allocator it took as
-/// a key itself: the kernel does not read a key given a key as a value form
-/// (`lang.md` 2.15).
-///
-/// `powers` of `table.lus` fills a local array in a loop whose start values
-/// are closed, and reads the array whole after it. The kernel unfolds the
-/// loop as a term, and a loop that takes an access is none (rule 6 of
-/// `lang.md` 1.3): what it gives is a new value.
 ///
 /// `content_bytes` of `bytes.lus` gives a list for the bytes of a content,
 /// under a binding that states its length: the kernel reads the length of a
@@ -61,8 +49,6 @@ const CONST: &str = "a constant is not a value form its term computes to";
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
     ("std/bytes.lus", "content_bytes", MISMATCH),
-    ("std/chain.lus", "drain", CONST),
-    ("examples/table.lus", "powers", MISMATCH),
 ];
 
 /// One refusal of the kernel: the file under the library, the declaration,
@@ -217,12 +203,21 @@ fn read(library: &Path, file: &str) -> Read {
     left.asked = asked.len();
     let ctx = run.ctx();
     let some_value = |name| ctx.text_of(name) == SOME_VALUE;
-    let answer = lus_kernel::check_named(
+    // Each definition named `main` is the `main` of its program
+    // (`lang.md` 4.2).
+    let mains: Vec<GlobalId> = run
+        .definitions()
+        .iter()
+        .filter(|defined| ctx.text_of(defined.name) == "main")
+        .map(|defined| defined.global)
+        .collect();
+    let answer = lus_kernel::check_program(
         cx.store(),
         cx.signature(),
         run.check_info(),
         &asked,
         &some_value,
+        &mains,
     );
     for refusal in answer.err().unwrap_or_default() {
         let declaration = cx

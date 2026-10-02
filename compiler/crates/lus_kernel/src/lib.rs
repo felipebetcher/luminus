@@ -41,7 +41,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use lus_core::check::CheckInfo;
-use lus_core::ids::{CtorId, GlobalId, LetId, Lvl, MatchId, Name, Origin, TermId, TypeConId};
+use lus_core::ids::{
+    CtorId, FixId, GlobalId, LetId, Lvl, MatchId, Name, Origin, TermId, TypeConId,
+};
 use lus_core::signature::Signature;
 use lus_core::store::TermStore;
 use lus_core::term::SortClass;
@@ -277,6 +279,11 @@ pub struct Kernel<'a> {
     /// call that is no term: each stands in code whatever the class of what
     /// it gives (rule 6 of `lang.md` 1.3).
     pub code_bindings: BTreeSet<LetId>,
+    /// The loops typing found to be actions: a loop is a function called
+    /// where it is written (`lang.md` 2.14), and one that takes or gives a
+    /// value used once, calls an action or binds a local with an address
+    /// never unfolds (rule 6 of 1.3). Evaluation reads it.
+    pub action_loops: BTreeSet<FixId>,
     /// The `match`es being checked where a sort with a class is expected,
     /// each with that class: every branch of one is checked against the
     /// sort (`lang.md` 1.3, rule 2). An entry stands while its `match` is
@@ -290,6 +297,12 @@ pub struct Kernel<'a> {
     /// (`lang.md` 2.3, 2.13). The core carries a name as a number, and what
     /// made the terms knows its text.
     pub some_value: &'a dyn Fn(Name) -> bool,
+    /// The globals that are `main`, when the kernel was told them: one for
+    /// each program among the globals, and none for a library. `main` alone
+    /// starts with the `RootMask` of the first thread and the access to each
+    /// cell of static memory (`lang.md` 4.2). The core carries a name as a
+    /// number, and what made the terms knows which definition has that name.
+    pub mains: Option<&'a [GlobalId]>,
 }
 
 /// The answer of a kernel that was told no name: no field is the value of a
@@ -319,10 +332,26 @@ impl<'a> Kernel<'a> {
             refinements: BTreeMap::new(),
             tracked_functions: Vec::new(),
             code_bindings: BTreeSet::new(),
+            action_loops: BTreeSet::new(),
             sorts_asked: BTreeMap::new(),
             laws: BTreeMap::new(),
             some_value: &no_name,
+            mains: None,
         }
+    }
+
+    /// The same kernel, told which globals are `main` (`lang.md` 4.2).
+    #[must_use]
+    pub fn with_mains(mut self, mains: &'a [GlobalId]) -> Self {
+        self.mains = Some(mains);
+        self
+    }
+
+    /// True when the global `id` may be `main`: it is one of the globals the
+    /// kernel was told. A kernel that was told none reads `main` by its type
+    /// and by the bindings its body starts with.
+    pub fn is_main(&self, id: GlobalId) -> bool {
+        self.mains.is_none_or(|mains| mains.contains(&id))
     }
 
     /// The same kernel, told which name is `self`, the value among the
@@ -379,7 +408,33 @@ pub fn check_named(
     globals: &[GlobalId],
     some_value: &dyn Fn(Name) -> bool,
 ) -> Result<(), Vec<Refusal>> {
-    let mut kernel = Kernel::new(store, signature, info).naming(some_value);
+    let kernel = Kernel::new(store, signature, info).naming(some_value);
+    check_with(kernel, globals)
+}
+
+/// The same, told also which globals are `main` (`lang.md` 4.2): the
+/// definition of that name in each program among `globals`, and none for a
+/// library. The `RootMask` of the first thread and the access to each cell of
+/// static memory are bound at the head of those globals and of no other, so a
+/// second function of the type of `main` that began with the same bindings is
+/// refused. This is how a program is checked: [`check_named`] is told no
+/// `main`, and reads as one any function of its type that starts so.
+pub fn check_program(
+    store: &TermStore,
+    signature: &Signature,
+    info: &CheckInfo,
+    globals: &[GlobalId],
+    some_value: &dyn Fn(Name) -> bool,
+    mains: &[GlobalId],
+) -> Result<(), Vec<Refusal>> {
+    let kernel = Kernel::new(store, signature, info)
+        .naming(some_value)
+        .with_mains(mains);
+    check_with(kernel, globals)
+}
+
+/// Checks `globals` with a kernel that was told what it is told.
+fn check_with(mut kernel: Kernel, globals: &[GlobalId]) -> Result<(), Vec<Refusal>> {
     let mut refusals: Vec<Refusal> = Vec::new();
     let refused = |refusals: &[Refusal], id: GlobalId| refusals.iter().any(|r| r.global == id);
     // Typing comes first for every global: the rules of recursion of a cycle

@@ -7,8 +7,8 @@
 //! no action that runs.
 
 use lus_core::check::Kind;
-use lus_core::ids::GlobalId;
-use lus_core::term::{PiClass, Written};
+use lus_core::ids::{GlobalId, TermId};
+use lus_core::term::{FixKind, PiClass, Unfold, Written};
 use lus_kernel::Why;
 
 use crate::tokens::Tk;
@@ -389,6 +389,58 @@ fn two_bindings_of_one_function_of_its_arguments_are_one_value() {
     let body = tk.binding(Written::None, "a", u64, first, body);
     tk.function("f", &[], u64, body, Kind::Runs);
     tk.accepted();
+}
+
+/// `f = function (x: ty) -> ty { a: ty = loop (s: ty = x) { s }; same:
+/// Eq(ty, a, x) = Refl; a }`. The start value is bound in front of the loop,
+/// so the value of `a` is a block that ends with the loop called: `{ start:
+/// ty = x; once(start) }`. A loop is a function called where it is written
+/// (`lang.md` 2.14): it is a term exactly when a call of that function is.
+fn loop_that_gives_its_state(ty: TermId) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let x = tk.plain("x", ty);
+    let s = tk.plain("s", ty);
+    // The body of the loop stands under [x, start, s, once].
+    let state = tk.var(1);
+    let once =
+        tk.t.b
+            .fix_of_kind("once", FixKind::Loop, &[s], ty, state, Unfold::Transparent);
+    // Under [x, start].
+    let start = tk.var(0);
+    let looped = tk.t.b.app(once, &[start]);
+    let from = tk.var(0);
+    let looped = tk.binding(Written::None, "start", ty, from, looped);
+    // Under [x, a].
+    let (left, right) = (tk.var(0), tk.var(1));
+    let proof_ty = tk.eq_of(ty, left, right);
+    let witness = tk.var(0);
+    let proof = tk.refl_of(ty, witness);
+    let proof = tk.here(proof);
+    // Under [x, a, same].
+    let rest = tk.var(1);
+    let body = tk.binding(Written::None, "same", proof_ty, proof, rest);
+    let body = tk.binding(Written::None, "a", ty, looped, body);
+    let f = tk.function("f", &[x], ty, body, Kind::Runs);
+    (tk, f)
+}
+
+/// A loop over a number is a function of its states: it unfolds, and what
+/// it gives is the state it was started with.
+#[test]
+fn a_loop_over_plain_numbers_unfolds() {
+    let u64 = Tk::new().t.u64_ty;
+    let (tk, _) = loop_that_gives_its_state(u64);
+    tk.accepted();
+}
+
+/// A loop that takes a token is an action by its type, so it never unfolds:
+/// what it gives is a new value, and nothing says it is the token it took.
+#[test]
+fn a_loop_over_a_token_never_unfolds() {
+    let heap = Tk::new().t.heap_ty;
+    let (mut tk, f) = loop_that_gives_its_state(heap);
+    tk.action(f);
+    tk.refused(f, Why::Mismatch);
 }
 
 /// `noisy = function (n: u64) -> u64 { spend(fresh()) };` is an action by its

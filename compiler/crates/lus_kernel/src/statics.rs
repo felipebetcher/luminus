@@ -27,8 +27,9 @@ use crate::{Kernel, Refusal, Why};
 /// The bindings at the start of the body of `main` in the global `id`, each
 /// with the term it is, its value and the declared value it binds: the
 /// `RootMask` of the first thread, then the access to each cell of static
-/// memory. `main` is read by its type, `function (host: Host) -> (host)`
-/// takes the `Host` and nothing else (`lang.md` 4.2).
+/// memory. No other global has them: the kernel is told which global is
+/// `main`, and `function (host: Host) -> (host)` takes the `Host` and
+/// nothing else (`lang.md` 4.2).
 fn start_of_main(
     kernel: &mut Kernel,
     id: GlobalId,
@@ -38,6 +39,9 @@ fn start_of_main(
     let Some(host) = builtins.host else {
         return Ok(Vec::new());
     };
+    if !kernel.is_main(id) {
+        return Ok(Vec::new());
+    }
     let first_root = builtins.first_root;
     let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
         return Ok(Vec::new());

@@ -177,10 +177,18 @@ impl Masks {
     /// `main`, with the `RootMask` of the first thread bound around `body`,
     /// which stands under `host` and then `root`.
     fn main(&mut self, body: TermId) -> GlobalId {
+        self.starts_as_main("main", body)
+    }
+
+    /// A function of the type of `main` with that name, with the `RootMask`
+    /// of the first thread bound around `body` as `main` has it. The value
+    /// bound stands at the place a test names.
+    fn starts_as_main(&mut self, name: &str, body: TermId) -> GlobalId {
         let ty = self.root_ty();
         let value = self.tk.t.b.global(self.first_root);
+        let value = self.tk.here(value);
         let bound = self.tk.binding(Written::None, "root", ty, value, body);
-        self.function("main", bound)
+        self.function(name, bound)
     }
 }
 
@@ -246,6 +254,35 @@ fn the_first_root_mentioned_in_another_function_is_refused() {
     let body = m.take(root, give);
     let other = m.function("other", body);
     m.tk.refused(other, Why::Root);
+}
+
+#[test]
+fn the_first_root_bound_by_a_second_function_of_the_type_of_main_is_refused() {
+    // `other` has the type of `main` and starts with the binding `main`
+    // starts with: a second `RootMask` of the first thread.
+    let mut m = Masks::new();
+    let body = m.result(1);
+    m.main(body);
+    let body = m.result(1);
+    let other = m.starts_as_main("other", body);
+    m.tk.refused(other, Why::Root);
+}
+
+#[test]
+fn the_first_root_bound_where_no_function_is_main_is_refused() {
+    let mut m = Masks::new();
+    let body = m.result(1);
+    let other = m.starts_as_main("other", body);
+    m.tk.refused(other, Why::Root);
+}
+
+#[test]
+fn a_program_with_no_main_that_binds_no_root_is_accepted() {
+    // `other = function (host: Host) -> (host) { (host) };`
+    let mut m = Masks::new();
+    let body = m.result(0);
+    m.function("other", body);
+    m.tk.accepted();
 }
 
 #[test]

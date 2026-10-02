@@ -597,6 +597,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 ### 3.1 Decided arithmetic
 
+**`size(T)` and `align(T)` at a closed type are numbers to both checkers.** `freeze_bytes(count = 8, ..)` on the bytes of a `u64` owes `Eq(8, size(u64))`, and an address aligned for `u64` has a remainder of zero by `8`: with the layout an atom, neither is decided, and the bytes of a cell could not be read. The layout of a closed type is section 5, a table, so the kernel computes it as the checker does and nothing is trusted. Rejected: an atom in the kernel, which made every certificate that used a size unreadable to it.
+
 **The equations of the steps of the contents are hypotheses of the problem, held by the hole.** A step rewrites `length(append(l, r))` to a sum, and the certificate is over the problem after the step. Who checks the certificate builds the problem again from what the `decided` term holds, so the equation has to be there, with its chain of lemmas, at a place the text fixes: after the hypotheses of the scope, before the ones made of them. Rejected: rewriting the terms where they are read and holding nothing, which makes every reader of the problem take the same steps in the same order with no term to show for them.
 
 **The checker decides linear arithmetic; nothing else is automated.** Bounds and overflow are most of what machine code proves, and the fragment is decidable: a proof or a counterexample, never a timeout. It is erased, so it hides nothing that runs.
