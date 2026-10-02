@@ -68,6 +68,18 @@ const CONST: &str = "a constant is not a value form its term computes to";
 /// its length there (`lang.md` 2.10), so the term the checker made is the
 /// one that is wrong, as in `set`.
 ///
+/// `grow` of `vec.lus` stores to `cap` and to `buf` and gives the access
+/// to the whole back, mended to the content its fields give: the access to
+/// the new block is cast to the content the record asks of it, along an
+/// equation between two lists, as in `set`.
+///
+/// `lend` of `vec.lus` gives a lambda that mends the block from the two
+/// ranges and the cell that came back, which leaves `update` of its content
+/// at the index, and then mends the record, which asks the block with the
+/// content it had. The access is cast along the equation between the two,
+/// made by `cong` from the one between the two lists, as in `push`. The
+/// mend of the block alone is accepted.
+///
 /// `drain` of `chain.lus` calls `pop` with `A = A`, the allocator it took as
 /// a key itself: the kernel does not read a key given a key as a value form
 /// (`lang.md` 2.15).
@@ -75,8 +87,10 @@ const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
     ("std/chain.lus", "drain", CONST),
     ("std/vec.lus", "set", MISMATCH),
+    ("std/vec.lus", "grow", MISMATCH),
     ("std/vec.lus", "push", MISMATCH),
     ("std/vec.lus", "free", MISMATCH),
+    ("std/vec.lus", "lend", MISMATCH),
     ("examples/widths.lus", "main", MISMATCH),
 ];
 

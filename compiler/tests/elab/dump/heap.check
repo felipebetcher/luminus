@@ -1,18 +1,46 @@
 exit 1
-error[LUS2001]: type mismatch: expected `memory.Access(vector, ?212(T, id, A, state, vector, held, access, vector.cut, the shell of vector, vector.len'1, vector.cap'1, vector.buf'2, vector.buf_access, vector.alloc, _'15, vector.len, vector.len.got, vector.len.same, vector.len.access, _'14, _'13, vector.cap, vector.cap.got, vector.cap.same, vector.cap.access, _'12, _'11, refutation, _'9, add_checked(a = cap, b = cap), _'8, _'7, double, _'1.same, _'6, _'5, bigger, same, _'4, vector.buf'1, vector.buf.got, vector.buf.same, vector.buf.access, _'3, _'2, A.resize(at = buf, count = bigger), old, _'1, A.alloc_array(count = bigger, T = T), _, vector.access))`, found `memory.Access(vector, held)`
-   --> std/vec.lus:244:25
+error[LUS7001]: the kernel refuses a definition the checker accepted: the type of this term is not the type its place asks for
+   --> std/vec.lus:134:5
     |
-244 |                 .None { (room = .No) }
-    |                         ^^^^^^^^^^^^
-    = expected: memory.Access(vector, ?212(T, id, A, state, vector, held, access, vector.cut, the shell of vector, vector.len'1, vector.cap'1, vector.buf'2, vector.buf_access, vector.alloc, _'15, vector.len, vector.len.got, vector.len.same, vector.len.access, _'14, _'13, vector.cap, vector.cap.got, vector.cap.same, vector.cap.access, _'12, _'11, refutation, _'9, add_checked(a = cap, b = cap), _'8, _'7, double, _'1.same, _'6, _'5, bigger, same, _'4, vector.buf'1, vector.buf.got, vector.buf.same, vector.buf.access, _'3, _'2, A.resize(at = buf, count = bigger), old, _'1, A.alloc_array(count = bigger, T = T), _, vector.access))
-    = found: memory.Access(vector, held)
-    = difference: at = argument 2, argument 1, expected = ?212(T, id, A, state, vector, held, access, vector.cut, the shell of vector, vector.len'1, vector.cap'1, vector.buf'2, vector.buf_access, vector.alloc, _'15, vector.len, vector.len.got, vector.len.same, vector.len.access, _'14, _'13, vector.cap, vector.cap.got, vector.cap.same, vector.cap.access, _'12, _'11, refutation, _'9, add_checked(a = cap, b = cap), _'8, _'7, double, _'1.same, _'6, _'5, bigger, same, _'4, vector.buf'1, vector.buf.got, vector.buf.same, vector.buf.access, _'3, _'2, A.resize(at = buf, count = bigger), old, _'1, A.alloc_array(count = bigger, T = T), _, vector.access), found = held
+134 | pub set = function (
+    |     ^^^
+    = definition: std.vec.set
+note: this is a bug in the compiler: the file that shows it is worth reporting
+   --> std/vec.lus:134:5
 
-error[LUS4018]: there is no access here: no `memory.Access(held.buf, append(held.items, replicate(sub(nat(held.cap), nat(held.len)), Uninit)))` is in scope for `vector.buf_access`
-   --> std/vec.lus:413:28
+error[LUS7001]: the kernel refuses a definition the checker accepted: the type of this term is not the type its place asks for
+   --> std/vec.lus:183:5
     |
-413 |         step = function () { },
-    |                            ^^^
-    = binder: vector.buf_access
-    = request: memory.Access(held.buf, append(held.items, replicate(sub(nat(held.cap), nat(held.len)), Uninit)))
-2 errors
+183 | pub grow = function (
+    |     ^^^^
+    = definition: std.vec.grow
+note: this is a bug in the compiler: the file that shows it is worth reporting
+   --> std/vec.lus:183:5
+
+error[LUS7001]: the kernel refuses a definition the checker accepted: the type of this term is not the type its place asks for
+   --> std/vec.lus:269:5
+    |
+269 | pub push = function (
+    |     ^^^^
+    = definition: std.vec.push
+note: this is a bug in the compiler: the file that shows it is worth reporting
+   --> std/vec.lus:269:5
+
+error[LUS7001]: the kernel refuses a definition the checker accepted: the type of this term is not the type its place asks for
+   --> std/vec.lus:319:5
+    |
+319 | pub free = function (
+    |     ^^^^
+    = definition: std.vec.free
+note: this is a bug in the compiler: the file that shows it is worth reporting
+   --> std/vec.lus:319:5
+
+error[LUS7001]: the kernel refuses a definition the checker accepted: the type of this term is not the type its place asks for
+   --> std/vec.lus:384:5
+    |
+384 | pub lend = function (
+    |     ^^^^
+    = definition: std.vec.lend
+note: this is a bug in the compiler: the file that shows it is worth reporting
+   --> std/vec.lus:384:5
+5 errors
