@@ -6,7 +6,7 @@ wrong, where, and who found it. It goes when it is fixed.
 
 ## `docs/lang.md`, taken by the next agent that writes it
 
-Everything found before the fifth pass is written, but these:
+Everything found before the sixth pass is written, but these:
 
 - **Section 8**: three codes, LUS3007, LUS4026 and LUS4027, with their
   constants, in the commit of the lane that raises them.
@@ -21,103 +21,63 @@ Everything found before the fifth pass is written, but these:
   field's cell. The entry names the report of the kernel as its source, and
   the report is not in the tree: each needs its sentence from the lane that
   found it.
-- **`rationale.md`** has no entry for `AtomicUpdate`, for "mentions" and for
-  the frame mark: no reason was given. Nor for what the fifth pass wrote
-  with no reason in hand: `Self` of 3.7 at all the same parameters, the
-  access asked by a result after the cell of a local ended (LUS4018), how a
-  token leaves a branch, two constants at one address.
+- **`rationale.md`** has no entry for `AtomicUpdate`: no reason was given,
+  and the rule has no signature to read one off.
 - **LUS2018 in section 8** still lists "`const` on a term of class `0`"
   with no word of the head of a result (2.15).
-- **Rule 2 of 1.3, from the kernel's writer.** Decided: a call that unfolds
-  to a `match` that does not reduce has the class of the sort its
-  definition declares, the call's rule first; a declared sort `1 Type` or
-  `tracked Type` gives "counts as", as a variable; a branch that is the same
-  `match` again is read at the class the others share; a type known to be
-  used once and of a class not known counts as `1`, and `1` written on it is
-  LUS2018, since no instance is of class `*`.
-- **2.3 and 2.10, what a some-type is in the core.** Decided: a tuple type
-  whose last field is named `self` and whose other fields are erased. No
-  source field has that name, so a tuple written with erased fields, `(k: 0
-  u64, v: Point)`, is a record and is cut field by field. The cell type of
-  a dependent field is a some-type, with its value in `self`. Today both
-  checkers tell a some-type by its marks, and differ on that tuple.
-  Also from the writer of some-types: only a `type` leaves parameters out,
-  not a declared former; a former with a positional parameter that is a
-  type has no some-type by a bare name; LUS2037 is raised for an index as
-  for a parameter; `x.ref` leaves out every positional value parameter.
-- **2.10, a list of contents for an array.** "Of length `n`" is what a list
-  given for `Array(T, n)` owes: the length is decided equal to `n`, from a
-  list written out, `[e; n]`, or `length(v)` with a proof in scope.
-- **2.2, 2.11, the integers.** Decided: one declared former,
-  `Integer(sign, width)`, of class `*`, and `u8` to `i64` are its eight
-  definitions, so a call finds its keys from the type of an operand. The
-  conversions are three, generic in both ends: `convert` (owes that the
-  value fits), `convert_checked`, `convert_wrap`; today there is none
-  between signs. `Int` division rounds towards zero, with `int_floor` and
-  `int_mod` beside it. Section 6 and 2.11 list no name of `Int`, no `mul`,
-  `div`, `rem`, `bitwise` of `Nat`, no operation of `machine.lus` by name;
-  3.1 names `nat_inj` and not `int_inj`; a shift on a signed type owes
-  `int(b)` in range, not `nat(b)`; signed division owes that the divisor is
-  not `-1` where the dividend is the lowest, not "the quotient fits".
-- **4.6, addresses.** Decided: `align(T)` beside `size(T)`, and `Aligned(T,
-  at)` is the definition `Eq(rem(nat(address(at)), align(T)), 0)`, so a tag
-  in the low bits is proved free. "Inside its allocation" of `placed` is
-  `Le(add(nat(address(at)), size(T)), pow2(64))`. The laws that bring an
-  address back (`with_address_same`, `with_address_twice`) have no name in
-  2.10. `address(to)` and `address(a)` are `address(at = ..)`;
-  `memory.static(value = 0)` gives the literal no type; line 681 names
-  `u64_bound`; the example of 2.12 leaves `half(nat(t1))` for a division.
 
-- **4.9, ghost state, from `ghost.lus`.** The text gives rules and the file
-  the signatures: `Algebra(M)` with a total `core`, `Own`, `make`, `cut`,
-  `join`, `valid`, `update`, `forget`, `Law(S)`, `Token`, `Fits`, `start`,
-  `step`, `Variable`. As written, 4.9 is not sound: `valid` gives
-  `Valid(value)` and an `Own` is objective, so an algebra whose `Valid` is
-  an `In(v)` carries it to another thread. `valid` owes
-  `Objective(algebra.Valid(value))`. An `Own` is ended by `forget`.
-- **4.8, a local invariant.** `Runs(kind, thread)` is `Eq(owner, thread)` at
-  `.Local(owner)` and `Unit` otherwise; `create`, `open`, `open_permanent`
-  and `cancel` take it. The four formers declare `-> 0 Type`.
-- **4.2, `spawn`.** `.Error` gives the state with the fact that it is the
-  state given, `(back: S, same: Eq(back, state))`: with no equation an
-  access that comes back is at an address the caller cannot relate to its
-  own. Section 5 does not say what the block of a thread holds (the handle,
-  the result, the code address, the state), nor that `join` frees it.
-- **Rule 2 of 1.3**: an application whose head is a projection,
-  `algebra.Valid(value)`, has the class of the sort that ends the type of
-  the field, as an applied variable has. **2.3**: the head of an
-  application is no occurrence that makes a binder implicit. **3.8**: a
-  hole of `Objective(P)` reads the facts `Objective` in scope for what is
-  not decided. **4.6**: two tokens that are definitions over one `Own`
-  differ in a value argument; a request that leaves it open is LUS4020.
-- **Section 5, the branch after a read.** It follows every read whose order
-  does not acquire, `Reads(order) = .No`: a `.Relaxed` load, and the read
-  of a `fetch_add`, a `fetch_sub` and a `compare_exchange` at `.Relaxed` or
-  `.Release`. The text says `.Relaxed` only. `bytes.value` is a `freeze`
-  where a byte is `i8`, and no instruction.
-- **Section 6**: the new names of `ghost.lus`, `prophecy.lus`, `dlist.lus`,
-  `machine.lus`, `prelude.lus`, `memory.lus`, `device.lus`, `ord.lus`.
+Found by the sixth pass, and not fixed:
+
+- **3.1, `Int` in the problem.** "Every unknown of the integer sort carries
+  `x >= 0`", and an `Int` atom is of that sort with "no at least zero": the
+  text of the problem does not say how `int(x)` of a signed `x` is stated.
+  Nor does it give the facts of `int_div`, `int_rem`, `int_floor` and
+  `int_mod` by a literal, which 3.1 now names as interpreted, nor of
+  `magnitude`. `half_up` of `widths.lus` and every shift of a signed
+  integer rest on them.
+- **3.1, `align` in the kernel.** `size(T)` and `align(T)` are atoms to the
+  kernel. `tagged.lus` is decided from `align(u64)` being eight and
+  `size(u64)` being eight, so its certificate is one that the kernel cannot
+  check as the text stands.
+- **3.8, a `* type` over a fact.** "A type of class `*` is objective", and
+  `Dec(In(v))` is of class `*`: its `.Yes` holds a fact of one thread. In a
+  content it is only mentioned, and a tracked function takes it apart.
+- **3.8, `Array(T, n)`** is written as objective when `T` is, by the rule
+  of `Splits` for an array. Nobody decided it.
+- **2.10, the code of a length that is not decided.** The text says
+  LUS3001, since the equality goes to 3.1. Nobody decided the code.
+- **2.3, a positional parameter that is a type, written by name.** With
+  `Guarded = tracked type (P: tracked Type, state: u64)`, the text does not
+  say whether `Guarded(P = Q)` is the some-type that leaves `state` out.
+- **2.11, a literal at `Integer(sign, width)` under keys that are not
+  closed.** The text asks a closed sign and width. A function that is
+  generic in both and writes `0` has no rule.
+- **4.9 and section 6** name `AtomicUpdate`, which `trade.lus` does not
+  have (the entry of "waiting" below).
 
 ## `docs/scratchpad/classes/lib/`, taken by the next agent that writes it
 
-- **`machine.lus`**: `Integer(sign, width)` becomes one declared former and
-  `u8` to `i64` its definitions; the keys lose their defaults and are found
-  from an operand; `nat` is over `Integer(.Unsigned, width)` and `int` over
-  any `Integer`; `widen`, `narrow` and `narrow_checked` become `convert`,
-  `convert_checked` and `convert_wrap`, generic in both ends. **`memory.lus`**:
-  `align(T)`, and `Aligned` as a definition over it.
-- **`arc.lus` and `mutex.lus`** name `eq_u64` and `add_u64_checked`, which
-  are `eq` and `add_checked` now.
 - **No example uses `device.lus` or `eq_ref`.** `Int` has no lemma.
 - **Every body of `mutex.lus` and `arc.lus`** is one reading of the rules: no
   checker has accepted it, nor `dlist.lus`, nor the four examples of
-  threads.
-- **`ghost.lus`**: a move that ends an `Own`, `forget`, which `count_end`
-  of `arc.lus` uses in place of a permanent invariant, and gives its `Mask`
-  up. Only `Variable` is written of the fields of a `Law`: a map and a
-  multiset have no form under `Eq`. **`threads.lus`**: `.Error` of `spawn`
-  gives `(back: S, same: Eq(back, state))`; the examples abort there today.
-  **`trade.lus`**: `AtomicUpdate` is not written.
+  threads. The same holds of what the sixth pass wrote: `length_take_any`
+  of `prelude.lus`, `aligned_bytes`, `unaligned_at`, `numbers_len` and
+  `content_bytes` of `bytes.lus`, `with_address_back` of `memory.lus`, and
+  the bodies of `tagged.lus`, `halves.lus` and `widths.lus`.
+- **`ghost.lus`**: only `Variable` is written of the fields of a `Law`: a
+  map and a multiset have no form under `Eq`. **`trade.lus`**:
+  `AtomicUpdate` is not written.
+- **`threads.lus`**: `mutex_counter.lus`, `flag.lus` and `arc_shared.lus`
+  still abort where `spawn` gives the state back. `halves.lus` goes on.
+- **A list given for an array** owes its length (`lang.md` 2.10). The
+  signatures of `memory.lus`, `bytes.lus` and `vec.lus` were brought to the
+  rule. The bodies of `vec.lus` were not read against it: `grow`, `push`
+  and `lend` give contents by `append`, `take` and `drop`, and each length
+  has to be decided there.
+- **`Fits`** is a name of `machine.lus`, in scope in every file, and of
+  `ghost.lus`. `arc.lus` takes the second by name and hides the first.
+- **`machine.lus`**: `int_inj` is over a signed type only. On an unsigned
+  type it follows from `nat_inj` and `int_nat`, and no lemma says so.
 
 ## `compiler/`, taken by the next agent of the core lane
 
