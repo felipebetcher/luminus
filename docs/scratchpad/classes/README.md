@@ -232,6 +232,18 @@ Measured on the tree of this file, in the old language.
   and the eight types are its definitions, so that a call finds its keys;
   three conversions generic in both ends, between signs too; `align(T)`,
   and `Aligned` a definition over the number of the address.
+- The library has ghost state (`Own` over an `Algebra`, `Law`, `Token`), the
+  count of `arc.lus` proved over it with no extern, `prophecy.lus`,
+  `dlist.lus`, `Runs` for a local invariant, and four examples of threads.
+  Decided from it: `valid` owes that `Valid` is objective, since an `Own`
+  is; an `Own` is ended by `forget`; `.Error` of `spawn` gives the state
+  with the fact that it is the one given. How a prophecy is resolved at an
+  atomic instruction waits for the machine of the model.
+- The backend has the atomic instructions with their orders, `spawn` and
+  `join` over `pthread`, the numbers of addresses, `u8` and `Byte` with the
+  rows of `bytes.lus`, each run both ways from core terms. On arm64 a read
+  whose order does not acquire is followed by a branch on its value. The
+  core gives `Thread`, the other widths and `Byte` no size yet.
 
 ## Decided, not written yet
 
