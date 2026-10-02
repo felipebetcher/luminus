@@ -127,12 +127,27 @@ pub extern join_stake: tracked function (
 // What `create` and `close` owe of a content, by the kind of the invariant:
 // the fact `Q` where any thread opens it, and nothing where one thread does.
 // Where the kind is known the type is `Q`, which the checker decides, or Unit,
-// which the checker builds: a call leaves `objective` out.
-pub Owed = function (kind: Kind, Q: 0 Type) -> Type {
+// which the checker builds: a call leaves `objective` out. Both branches are of
+// class `0`, so a binder of this type writes no mark.
+pub Owed = function (kind: Kind, Q: 0 Type) -> 0 Type {
     match kind {
         .Atomic { Q }
         .Local(_) { Unit }
         .Sequential(_) { Q }
+    }
+};
+
+// What the thread of a Mask owes to the kind of an invariant: an invariant of
+// the kind .Local(owner) is made, opened and cancelled with the Mask of
+// `owner`, and of no other. Where the kind is known the type is the equation,
+// which the checker decides, or Unit: a call leaves `runs` out. With the Mask
+// of another thread the equation fails, and the call is an error. `close`
+// takes the Opened, which records the thread of its `open`.
+pub Runs = function (kind: Kind, thread: ThreadId) -> 0 Type {
+    match kind {
+        .Atomic { Unit }
+        .Local(owner) { Eq(owner, thread) }
+        .Sequential(_) { Unit }
     }
 };
 
@@ -169,7 +184,8 @@ pub extern create: tracked function (
     bound: Nat,
     deep: function (name: Name) -> Lt(depth(P(name)), level),
     above: Lt(level, bound),
-    objective: 0 Owed(kind, function (name: Name) -> Objective(P(name))),
+    runs: Runs(kind, thread),
+    objective: Owed(kind, function (name: Name) -> Objective(P(name))),
     kept: Kept,
     fill: tracked function (name: Name, stake: Stake(name, 1), kept: Kept)
         -> (inside: P(name), left: Left(name)),
@@ -196,6 +212,7 @@ pub extern open: tracked function (
     bound: Nat,
     handle: Invariant(name, P, kind, level),
     above: Lt(level, bound),
+    runs: Runs(kind, thread),
     stake: Stake(name, _),
     mask: Mask(thread, bound),
 ) -> (inside: P, opened: Opened(name, kind, thread, bound), stake, mask: Mask(thread, level));
@@ -212,6 +229,7 @@ pub extern open_permanent: tracked function (
     bound: Nat,
     handle: Invariant(name, P, kind, level),
     above: Lt(level, bound),
+    runs: Runs(kind, thread),
     permanent: Permanent(name),
     mask: Mask(thread, bound),
 ) -> (inside: P, opened: Opened(name, kind, thread, bound), mask: Mask(thread, level));
@@ -227,7 +245,7 @@ pub extern close: tracked function (
     thread: ThreadId,
     bound: Nat,
     handle: Invariant(name, P, kind, level),
-    objective: 0 Owed(kind, Objective(P)),
+    objective: Owed(kind, Objective(P)),
     opened: Opened(name, kind, thread, bound),
     inside: P,
     mask: Mask(thread, level),
@@ -246,6 +264,7 @@ pub extern cancel: tracked function (
     bound: Nat,
     handle: Invariant(name, P, kind, level),
     above: Lt(level, bound),
+    runs: Runs(kind, thread),
     stake: Stake(name, 1),
     mask: Mask(thread, bound),
 ) -> (inside: P, mask);
