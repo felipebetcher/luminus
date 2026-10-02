@@ -172,6 +172,28 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the core lane
 
+- **Since the operators are calls of `machine.lus`**: the old path of an
+  operator stays in `hoist.rs` and `top.rs` (`add_u64`, `sub_u64`,
+  `half_u64`, `lt_u64`, `eq_u64`, `succ_u64`, `add_u64_checked`,
+  `note_equations`) for the test libraries of the elaborator that still
+  declare those names; it goes when those tests read the real library.
+  `lus_elab/tests/memory_lib/` keeps copies of `machine.lus` and
+  `memory.lus`: with the real two, twelve tests fail, since `memory.rs`
+  builds `nat(x)` with one argument (near lines 1504 and 2395) and tests
+  `u64` by name. `examples/widths.lus` takes minutes in the checker
+  (types and holes 45 s, passes 74 s), not in the kernel. `sum_of` of
+  `halves.lus` is accepted with an unknown left in its term, which the
+  kernel refuses. The kernel computes what the checker does not: `const
+  add_exact(..)` on literals is stuck, `const lt(..)` and `const eq(..)`
+  are LUS9003, `const xor(..)` and `const shl(..)` do not end in
+  `strict.rs`, and `mul`, `div`, `rem` of large closed numbers are
+  LUS9002. The `_checked` and `_wrap` forms and the conversions do not
+  reduce on literals. Three LUS9003 where a function used to stop
+  earlier: `drop` of `arc.lus` (`form_type` of `memory.rs`), `set` of
+  `flag.lus` (the hypothesis of a branch `.Refl` between two `Write`),
+  `settle` of `mutex.lus` (the contents pass). `magnitude` is an atom to
+  3.1; shifts, `bitwise` and a product of two unknowns are as they were.
+
 - **`check/erased.rs`** still tries a function whose result is of a class
   not known as one that runs, and erases it when every error is of an
   erased kind. `lang.md` 1.2 says it runs. It goes when the library is
@@ -386,6 +408,15 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the kernel lane
 
+- **Arithmetic**: the kernel reads `nat_op` at `.Add` and `.Sub` and the
+  bound of `nat` at a width, and nothing of `Int`, nor `mul`, `div`, `rem`
+  by a literal: every hole the checker decides with them is LUS7001
+  (`of_i8..of_i64` of `ord.lus`, `unaligned_at` of `bytes.lus`). It waits
+  for 3.1 to say how an `Int` unknown and a quotient stand in a problem.
+  A sum of two `u64` after a difference does not end in
+  `arith::Translation::term`. A checked form whose result does not fit
+  stays stuck: its `.Error` needs an equation hole that `note_equations`
+  makes only for `add_u64_checked`.
 - **For the slices**: the kernel reads `main` by its type and by the `Let`
   its body starts with, not by name, so another function of type
   `function (host: Host) -> (host)` that starts with the same `Let` passes.

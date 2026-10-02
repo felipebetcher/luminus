@@ -312,14 +312,19 @@ Measured on the tree of this file, in the old language.
   model proves the moves of `invariant.lus`, and that one `Mask` is not
   enough for an invariant any thread opens: the rule of LUS4024 is what
   stands for the mask a step lends, and the library keeps one token.
-- Since the order changed: the old language is gone from the kernel and
-  the backend; the model stands at 371 closed statements and waits.
-  **`hello.lus` builds from source and prints its two lines**: checker,
-  kernel, lowering, `clang`, run. The kernel has the rule of a literal of
-  an integer type, reads every declaration of the library from the
-  signature, and has the leave rule of `main`. What stands between
-  `binary_search.lus` and a run: the operators still name the old
-  operations.
+- Since the order changed: the library is `std/` and `examples/` at the
+  root; the old language is gone from the parser, the elaborator, the
+  kernel and the backend, and is being deleted from the core; the model
+  stands at 371 closed statements and waits. **`hello.lus` builds from
+  source and prints its two lines**: checker, kernel, lowering, `clang`,
+  run. An operator is a call of `machine.lus` at the type of its operands;
+  3.1 decides `Int`, the bound of `nat` at every width, and `mul`, `div`,
+  `rem` by a literal; the kernel computes integers on literals, reads
+  every declaration from the signature and has the leave rule of `main`.
+  What stands between `binary_search.lus` and a run: the value read at an
+  index is not yet the item of the list (LUS2001 at its line 120), and the
+  kernel does not read `Int` and division by a literal (LUS7001 on the
+  signed instances of `ord.lus`).
 - The core and the elaborator have what the fifth pass of `lang.md` wrote:
   a mark before `match`, the class of a call and of a `match` that do not
   reduce, a `match` checked branch by branch, a mark read at each instance,
