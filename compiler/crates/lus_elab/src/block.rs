@@ -1040,6 +1040,7 @@ fn parts_of(ctx: &Ctx, ast: &Ast, expr: ExprId, found: &mut Vec<Part>) {
         // A lend reads nothing: it names a cell.
         Expr::Ref(_) | Expr::Mut { .. } => {}
         Expr::Number(_)
+        | Expr::Negative(_)
         | Expr::Str(_)
         | Expr::Ctor(_)
         | Expr::Hole
@@ -1807,9 +1808,11 @@ pub(crate) fn tail_value(ctx: &mut Ctx, tail: ExprId, expected: &Value) -> Elab<
         return check(ctx, tail, expected);
     }
     match ctx.expr(tail) {
-        Expr::Number(_) | Expr::Str(_) | Expr::Tuple(_) | Expr::Lambda { .. } => {
-            Err(block_has_a_value(ctx, tail, None))
-        }
+        Expr::Number(_)
+        | Expr::Negative(_)
+        | Expr::Str(_)
+        | Expr::Tuple(_)
+        | Expr::Lambda { .. } => Err(block_has_a_value(ctx, tail, None)),
         Expr::Block { .. }
         | Expr::Match { .. }
         | Expr::Loop(_)
@@ -2230,7 +2233,11 @@ fn written_value(ctx: &mut Ctx, target: ExprId, value: ExprId) -> Elab<(TermId, 
 /// type of the target (`lang.md` 2.3).
 fn takes_the_target_type(ctx: &Ctx, expr: ExprId) -> bool {
     match ctx.expr(expr) {
-        Expr::Number(_) | Expr::Ctor(_) | Expr::Tuple(_) | Expr::Lambda { .. } => true,
+        Expr::Number(_)
+        | Expr::Negative(_)
+        | Expr::Ctor(_)
+        | Expr::Tuple(_)
+        | Expr::Lambda { .. } => true,
         Expr::Call { head, .. } => matches!(ctx.expr(head), Expr::Ctor(_)),
         _ => false,
     }

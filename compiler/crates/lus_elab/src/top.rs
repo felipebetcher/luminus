@@ -1135,6 +1135,12 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.prelude", "wf_nat", Builtin::Global(id)) => builtins.wf_nat = Some(id),
         ("std.prelude", "wf_lex", Builtin::Global(id)) => builtins.wf_lex = Some(id),
         ("std.machine", "u64", Builtin::Global(id)) => builtins.u64_type = Some(id),
+        // The one former of the integer types and the types of its two
+        // keys (`lang.md` 2.11), and `Int`, which a literal may be.
+        ("std.machine", "Integer", Builtin::Global(id)) => builtins.integer = Some(id),
+        ("std.machine", "Sign", Builtin::Type(id)) => builtins.sign = Some(id),
+        ("std.machine", "Width", Builtin::Type(id)) => builtins.width = Some(id),
+        ("std.prelude", "Int", Builtin::Type(id)) => builtins.int = Some(id),
         ("std.machine", "nat", Builtin::Global(id)) => builtins.nat_of_u64 = Some(id),
         ("std.machine", "nat_inj", Builtin::Global(id)) => builtins.nat_inj = Some(id),
         // What the five operators are sugar for (`lang.md` 2.12).

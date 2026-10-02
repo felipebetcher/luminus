@@ -10,11 +10,10 @@ use lus_core::ids::TermId;
 use lus_core::ids::{Class, GlobalId};
 use lus_core::nat::BigUint;
 use lus_core::term::{LendKind, PiClass, SortClass, Term};
-use lus_core::value::{Env, Head, Value};
+use lus_core::value::{Env, Value};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_syntax::ast::{Expr, ExprId, Ident, Mark as AstMark};
-use lus_syntax::intern::Symbol;
 
 use crate::block;
 use crate::call;
@@ -131,7 +130,8 @@ fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
         Expr::Repeat { value, count } => {
             check_list(ctx, expr, Literal::Repeat(value, count), expected)
         }
-        Expr::Number(digits) => check_number(ctx, expr, digits, expected),
+        Expr::Number(digits) => crate::literal::check(ctx, expr, digits, false, expected),
+        Expr::Negative(digits) => crate::literal::check(ctx, expr, digits, true, expected),
         Expr::Name(name) => check_name(ctx, expr, name, expected),
         Expr::Path { base, field } => check_path(ctx, expr, base, field, expected),
         Expr::Ctor(name) => check_ctor(ctx, expr, name, expected),
@@ -203,6 +203,7 @@ fn value_for_content(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<ForC
             _ => return Ok(ForContent::Infer),
         },
         Expr::Number(_)
+        | Expr::Negative(_)
         | Expr::Tuple(_)
         | Expr::Lambda { .. }
         | Expr::List(_)
@@ -692,9 +693,9 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
             ctx.expr_loc(expr),
             "a literal takes its type from where it is used",
         )),
-        Expr::Negative(_) => Err(ElabError::not_built_yet(
+        Expr::Negative(_) => Err(ElabError::cannot_infer(
             ctx.expr_loc(expr),
-            "a negative literal",
+            "a literal takes its type from where it is used",
         )),
         Expr::AddressOf(inner) => crate::memory::address(ctx, expr, inner),
         // The type of a bare entry of a result is read with its binder.
@@ -733,51 +734,6 @@ fn memory_path(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value)>> {
         return crate::memory::read(ctx, expr);
     }
     crate::places::read_path(ctx, expr)
-}
-
-/// A number, which has no type of its own: `Nat`, or the `u64` of
-/// `machine.lus` (`lang.md` 2.11).
-fn check_number(ctx: &mut Ctx, expr: ExprId, digits: Symbol, expected: &Value) -> Elab<TermId> {
-    let text = ctx.text(digits);
-    let Ok(number) = text.parse::<BigUint>() else {
-        return Err(ElabError::Core(CoreError::Malformed));
-    };
-    let origin = ctx.origin_of_expr(expr);
-    let forced = ctx.force(expected)?;
-    let builtins = *ctx.cx().signature().builtins();
-    match forced {
-        Value::TypeCon(id, _) if builtins.nat == Some(id) => {
-            let nat = ctx.cx_mut().store_mut().add_nat(number);
-            Ok(ctx.add(Term::Nat(nat), origin))
-        }
-        Value::Rigid(Head::Global(id), ref spine)
-            if spine.is_empty() && builtins.u64_type == Some(id) =>
-        {
-            let digits = number.to_u64_digits();
-            if digits.len() > 1 {
-                let loc = ctx.expr_loc(expr);
-                return Err(ElabError::of(
-                    Diagnostic::new(
-                        codes::U64_LITERAL_DOES_NOT_FIT,
-                        loc,
-                        format!("`{text}` is more than a `u64` holds"),
-                    )
-                    .with_data("literal", Data::str(text)),
-                ));
-            }
-            let value = digits.first().copied().unwrap_or(0);
-            Ok(ctx.add(Term::U64(value), origin))
-        }
-        _ => {
-            let loc = ctx.expr_loc(expr);
-            Err(ctx.takes_its_type(
-                loc,
-                "a literal takes its type from where it is used",
-                "a number",
-                expected,
-            ))
-        }
-    }
 }
 
 /// A name in `check`. A bare name is never a constructor (`lang.md` 2.3).
@@ -1047,6 +1003,7 @@ pub(crate) fn written_value_form(ctx: &Ctx, expr: ExprId) -> bool {
     while let Some(expr) = todo.pop() {
         match ctx.expr(expr) {
             Expr::Number(_)
+            | Expr::Negative(_)
             | Expr::Str(_)
             | Expr::Lambda { .. }
             | Expr::Ctor(_)
