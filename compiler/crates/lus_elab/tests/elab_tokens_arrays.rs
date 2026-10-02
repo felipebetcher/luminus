@@ -177,6 +177,121 @@ fn the_address_of_an_element_cuts_the_array_around_one_cell() {
     assert!(out.dump.contains("cell_of_offset(u64,"), "{}", out.dump);
 }
 
+/// A function that writes 7 in a cell.
+const SEVEN: &str = "pub extern seven: function (at: Ref(u64), old: 0 Content(u64), access: Access(at, old))\n\
+                     \x20   -> (access: Access(at, 7));\n";
+
+/// The address of an element given to a call that writes it, and the whole
+/// access asked afterwards (`lang.md` 4.6): the pieces are mended into the
+/// access to the array, whose content is `update` of what it was at that
+/// index (`lang.md` 2.10), by `mend_update` of the prelude.
+///
+/// The kernel refuses it, as it refuses the cut: the content is cast along
+/// a lemma about lists, under a family whose variable is a list, and a
+/// list that stands for the content of an array owes a length the kernel
+/// decides, which a variable has not.
+#[test]
+fn a_cell_written_by_a_call_is_mended_into_the_array_updated() {
+    let out = passes(
+        "a_cell_written_by_a_call_is_mended_into_the_array_updated",
+        &format!(
+            "{SEVEN}pub write = function (n: Nat, buf: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(buf, cells),\n\
+             \x20                     i: u64, inside: Lt(nat(i), n))\n\
+             \x20   -> (access: Access(buf, update(cells, nat(i), 7))) {{\n\
+             \x20   seven(at = buf[i].ref);\n\
+             }};\n"
+        ),
+        &["Mismatch at ``"],
+    );
+    assert!(out.dump.contains("= as_array(u64,"), "{}", out.dump);
+    assert_eq!(out.dump.matches("= mend(u64,").count(), 2, "{}", out.dump);
+    assert!(out.dump.contains("mend_update("), "{}", out.dump);
+}
+
+/// The same, with a read at that index after the call (`lang.md` 2.10):
+/// the read asks the access to the array, which is mended first, and the
+/// content at the index is what the call wrote, by `content_at_update_same`.
+/// The kernel refuses it where it refuses the mend above.
+#[test]
+fn a_cell_written_by_a_call_is_read_at_its_index() {
+    let out = passes(
+        "a_cell_written_by_a_call_is_read_at_its_index",
+        &format!(
+            "{SEVEN}pub write = function (n: Nat, buf: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(buf, cells),\n\
+             \x20                     i: u64, inside: Lt(nat(i), n))\n\
+             \x20   -> (got: u64, same: Eq(got, 7), access: Access(buf, update(cells, nat(i), 7))) {{\n\
+             \x20   seven(at = buf[i].ref);\n\
+             \x20   back = buf[i];\n\
+             \x20   (got = back, same = .Refl)\n\
+             }};\n"
+        ),
+        &["Mismatch at ``"],
+    );
+    assert!(out.dump.contains("mend_update("), "{}", out.dump);
+    assert!(out.dump.contains("content_at_update_same("), "{}", out.dump);
+}
+
+/// A function that fills a range of an array with zeros.
+const CLEAR: &str = "pub extern clear: function (k: Nat, at: Ref(Array(u64, k)), old: 0 Array(u64, k), access: Access(at, old))\n\
+                     \x20   -> (access: Access(at, [.Init(0); k]));\n";
+
+/// A function that takes the access to a range of an array and gives it
+/// back as it was.
+const LOOK: &str = "pub extern look_at: function (k: Nat, at: Ref(Array(u64, k)), old: 0 Array(u64, k), access: Access(at, old))\n\
+                    \x20   -> (access: Access(at, old));\n";
+
+/// The address of a range cuts the access to the array at an index
+/// (`lang.md` 4.6), and the two halves, each given to a call that leaves
+/// it as it was, are mended into the access they were cut from: its
+/// content is the one it had (`lang.md` 2.10), by `append_take_drop`. A
+/// half that a call gave back is at the address the call was given, and is
+/// cast to the address the cut gave it. The addresses of the halves are
+/// parameters, each with the equation that says which range it is.
+///
+/// The kernel refuses the cast along `append_take_drop`, whose family is
+/// over a list of no decided length.
+#[test]
+fn two_halves_given_to_two_calls_are_mended_as_they_were_cut() {
+    let out = passes(
+        "two_halves_given_to_two_calls_are_mended_as_they_were_cut",
+        &format!(
+            "{LOOK}pub halves = function (buf: Ref(Array(u64, 4)), cells: 0 Array(u64, 4), access: Access(buf, cells),\n\
+             \x20                      left: Ref(Array(u64, 2)), is_left: Eq(left, at_offset(buf, 0, count = 2)),\n\
+             \x20                      right: Ref(Array(u64, 2)), is_right: Eq(right, at_offset(buf, 2, count = 2)))\n\
+             \x20   -> (access: Access(buf, cells)) {{\n\
+             \x20   look_at(at = left);\n\
+             \x20   look_at(at = right);\n\
+             }};\n"
+        ),
+        &["Mismatch at ``"],
+    );
+    assert_eq!(out.dump.matches("= cut(u64,").count(), 1, "{}", out.dump);
+    assert_eq!(out.dump.matches("= mend(u64,").count(), 1, "{}", out.dump);
+    assert!(out.dump.contains("append_take_drop("), "{}", out.dump);
+}
+
+/// The same where each call changes its half (`lang.md` 2.10): the array
+/// holds the two contents one after the other, and the length of each is
+/// the one its range has. No content is cast, and the kernel accepts it.
+#[test]
+fn two_halves_written_by_two_calls_are_mended_into_the_two_contents() {
+    let out = passes(
+        "two_halves_written_by_two_calls_are_mended_into_the_two_contents",
+        &format!(
+            "{CLEAR}pub halves = function (buf: Ref(Array(u64, 4)), cells: 0 Array(u64, 4), access: Access(buf, cells),\n\
+             \x20                      left: Ref(Array(u64, 2)), is_left: Eq(left, at_offset(buf, 0, count = 2)),\n\
+             \x20                      right: Ref(Array(u64, 2)), is_right: Eq(right, at_offset(buf, 2, count = 2)))\n\
+             \x20   -> (access: Access(buf, append([.Init(0); 2], [.Init(0); 2], T = Content(u64)))) {{\n\
+             \x20   clear(at = left);\n\
+             \x20   clear(at = right);\n\
+             }};\n"
+        ),
+        &[],
+    );
+    assert_eq!(out.dump.matches("= cut(u64,").count(), 1, "{}", out.dump);
+    assert_eq!(out.dump.matches("= mend(u64,").count(), 1, "{}", out.dump);
+}
+
 // ---- what is refused ------------------------------------------------------------
 
 /// A request at a cell of an array, where the access in scope is to

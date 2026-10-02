@@ -2379,8 +2379,8 @@ fn type_of(ctx: &mut Ctx, value: &Value) -> Elab<Value> {
 const MAX_MENDS: u32 = 64;
 
 /// The unused access in scope at an address, by conversion, or by a proof
-/// that the address is the one asked.
-fn found_at(ctx: &mut Ctx, at: &Value, origin: Origin) -> Elab<Option<Unused>> {
+/// that its address is the one asked, which is given with it.
+fn found_at(ctx: &mut Ctx, at: &Value, origin: Origin) -> Elab<Option<(Unused, Option<TermId>)>> {
     let access = ctx
         .cx()
         .signature()
@@ -2388,7 +2388,7 @@ fn found_at(ctx: &mut Ctx, at: &Value, origin: Origin) -> Elab<Option<Unused>> {
         .access
         .ok_or(ElabError::Core(CoreError::BadId))?;
     if let Some((token, _)) = token_at(ctx, access, at)? {
-        return Ok(Some(token));
+        return Ok(Some((token, None)));
     }
     let Some(at_ty) = crate::memory::type_of_value(ctx, at) else {
         return Ok(None);
@@ -2404,13 +2404,36 @@ fn found_at(ctx: &mut Ctx, at: &Value, origin: Origin) -> Elab<Option<Unused>> {
         if !crate::call::converts_as_is(ctx, &held_ty, &at_ty)? {
             continue;
         }
-        if let crate::memory::Same::Proved(_) =
+        if let crate::memory::Same::Proved(proof) =
             crate::memory::same_address(ctx, at, address, &at_ty, origin)?
         {
-            return Ok(Some(token));
+            return Ok(Some((token, Some(proof))));
         }
     }
     Ok(None)
+}
+
+/// A piece of an array as a mend takes it: the token as it stands in
+/// scope, and the term and the type it is given as, at the address `at`
+/// (`lang.md` 4.6). A piece that a call gave back at another spelling of
+/// its address is cast along the proof that the two are one.
+fn piece_at(
+    ctx: &mut Ctx,
+    made: &Move,
+    at: &Value,
+    (token, proof): &(Unused, Option<TermId>),
+) -> Elab<(TermId, TermId, Value)> {
+    let origin = made.at;
+    let (path, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+    let Some(proof) = *proof else {
+        return Ok((path, path, ty));
+    };
+    let Some((cast, cast_ty)) =
+        crate::equal_types::cast_along(ctx, origin, path, &ty, (1, at), proof)?
+    else {
+        return Err(made.error());
+    };
+    Ok((path, cast, cast_ty))
 }
 
 /// Where the array at `at` was cut, read off a piece of it in scope: the
@@ -2524,18 +2547,31 @@ fn restore(
         if !crate::call::converts_as_is(ctx, held, &elem)? {
             continue;
         }
-        let same = crate::call::converts_as_is(ctx, address, &cell_at)?
-            || matches!(
-                crate::memory::same_address(ctx, &cell_at, address, &cell_ty, origin)?,
-                crate::memory::Same::Proved(_)
-            );
-        if !same {
-            continue;
-        }
+        // The cell is known at the address the outermost array gives it,
+        // or at the one a call gave back: the access is cast along the
+        // proof that it is cell 0 of this range.
+        let proof = match crate::call::converts_as_is(ctx, address, &cell_at)? {
+            true => None,
+            false => match crate::memory::same_address(ctx, &cell_at, address, &cell_ty, origin)? {
+                crate::memory::Same::Proved(proof) => Some(proof),
+                _ => continue,
+            },
+        };
         let (path, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+        let (given, given_ty) = match proof {
+            None => (path, ty),
+            Some(proof) => {
+                let Some(cast) =
+                    crate::equal_types::cast_along(ctx, origin, path, &ty, (1, &cell_at), proof)?
+                else {
+                    return Err(made.error());
+                };
+                cast
+            }
+        };
         let entries = [
             ("at", Entry::Term(ctx.quote(at)?, at_ty.clone())),
-            ("access", Entry::Term(path, ty)),
+            ("access", Entry::Term(given, given_ty)),
         ];
         let floor = ctx.request_floor();
         let called = crate::call::apply_named(ctx, as_array, &entries, origin, "as_array")?;
@@ -2593,9 +2629,8 @@ fn mend_two(
     else {
         return Err(made.error());
     };
-    let (first_path, _, first_ty) = crate::tokens::at_path(ctx, first.root, &first.steps, origin)?;
-    let (second_path, _, second_ty) =
-        crate::tokens::at_path(ctx, second.root, &second.steps, origin)?;
+    let (first_path, first_given, first_ty) = piece_at(ctx, made, left, &first)?;
+    let (second_path, second_given, second_ty) = piece_at(ctx, made, right, &second)?;
     let front = block_of(ctx, made, &first_ty)?;
     let back = block_of(ctx, made, &second_ty)?;
     let at_ty = type_of(ctx, at)?;
@@ -2603,8 +2638,8 @@ fn mend_two(
     let entries = [
         ("at", Entry::Term(ctx.quote(at)?, at_ty)),
         ("k", Entry::Term(ctx.quote(k)?, nat_ty)),
-        ("left", Entry::Term(first_path, first_ty)),
-        ("right", Entry::Term(second_path, second_ty)),
+        ("left", Entry::Term(first_given, first_ty)),
+        ("right", Entry::Term(second_given, second_ty)),
     ];
     let floor = ctx.request_floor();
     let called = crate::call::apply_named(
@@ -2680,6 +2715,19 @@ fn spelled(
             && crate::call::converts_as_is(ctx, count, from)?
             && crate::call::converts_as_is(ctx, items, cells)?)
     };
+    // The back of a mend around one cell is the cell and then the cells
+    // after it: `append([v], rest)`, which is `.Cons(v, append([], rest))`.
+    let after_nil = |ctx: &mut Ctx, value: &Value| -> Elab<Value> {
+        if let Some((id, args)) = folded_call(ctx, value)?
+            && Some(id) == builtins.append
+            && let [_, left, right] = args.as_slice()
+            && let Value::Ctor(nil, _) = ctx.force(left)?
+            && Some(nil) == builtins.nil
+        {
+            return Ok(right.clone());
+        }
+        Ok(value.clone())
+    };
     // The lemma, and what the content is spelled as.
     let (lemma, to) = if dropped(ctx, &back.cells, k)? {
         let lemma = stated(
@@ -2693,9 +2741,10 @@ fn spelled(
         && Some(id) == builtins.cons
         && let [_, value, tail] = args.as_ref()
         && let Some(succ) = builtins.succ
+        && let tail = after_nil(ctx, tail)?
         && dropped(
             ctx,
-            tail,
+            &tail,
             &Value::Ctor(succ, std::rc::Rc::from(vec![k.clone()])),
         )?
     {
