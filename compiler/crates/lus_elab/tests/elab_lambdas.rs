@@ -235,3 +235,62 @@ fn a_capture_of_a_type_that_is_not_decided_needs_the_fact_in_scope() {
          };\n",
     );
 }
+
+/// A fact `Objective(P)` that a record in scope holds in a field is in
+/// scope, as one a variable holds is (`lang.md` 3.8): a generic record
+/// carries the fact of its own parameter, and a lambda captures a value of
+/// that type wherever the record is.
+#[test]
+fn a_fact_in_a_field_of_a_record_in_scope_allows_the_capture() {
+    passes(
+        "Law = 0 type (S: 0 Type) { pub Law(empty: S, plain: Objective(S)) };\n\
+         closed = tracked function (S: 0 Type, law: Law(S), v: View, w: View, p: S,\n\
+         \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
+         \x20   at_step(held = stamped, step = function (held = inner) {\n\
+         \x20       again: S = p;\n\
+         \x20       (given = inner)\n\
+         \x20   });\n\
+         };\n",
+    );
+    passes(
+        "Law = 0 type (S: 0 Type) { pub Law(empty: S, plain: Objective(S)) };\n\
+         nested = tracked function (S: 0 Type, both: (law: Law(S), le: Fact), v: View, w: View,\n\
+         \x20   p: S, stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
+         \x20   at_step(held = stamped, step = function (held = inner) {\n\
+         \x20       again: S = p;\n\
+         \x20       (given = inner)\n\
+         \x20   });\n\
+         };\n",
+    );
+}
+
+/// The field says it of one type: a record that holds the fact of another
+/// type, or no fact, leaves the capture not decided.
+#[test]
+fn a_field_of_another_type_does_not_allow_the_capture() {
+    let text = fails(
+        "LUS4028",
+        "Law = 0 type (S: 0 Type) { pub Law(empty: S, plain: Objective(S)) };\n\
+         open = tracked function (S: 0 Type, P: 0 Type, law: Law(S), v: View, w: View, p: P,\n\
+         \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
+         \x20   at_step(held = stamped, step = function (held = inner) {\n\
+         \x20       again: P = p;\n\
+         \x20       (given = inner)\n\
+         \x20   });\n\
+         };\n",
+    );
+    assert!(text.contains("variable: p"), "{text}");
+    assert!(text.contains("objective: not decided"), "{text}");
+    let text = fails(
+        "LUS4028",
+        "Bare = 0 type (S: 0 Type) { pub Bare(empty: S) };\n\
+         open = tracked function (S: 0 Type, bare: Bare(S), v: View, w: View, p: S,\n\
+         \x20   stamped: At(At(Token, v), w)) -> (given: At(At(Token, v), w)) {\n\
+         \x20   at_step(held = stamped, step = function (held = inner) {\n\
+         \x20       again: S = p;\n\
+         \x20       (given = inner)\n\
+         \x20   });\n\
+         };\n",
+    );
+    assert!(text.contains("variable: p"), "{text}");
+}
