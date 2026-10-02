@@ -59,11 +59,11 @@ extern:
 | `threads.lus` | 3 | 1 | | 2 | | 2 | |
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
 | `device.lus` | 3 | 1 | | 2 | | | 2 |
-| `effects.lus` | 6 | 2 | | 4 | | | 4 |
+| `effects.lus` | 6 | 2 | | 4 | 2 | | 2 |
 | `bytes.lus` | 23 | 6 | | 17 | | | 17 |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 5 | 5 | | | | | |
-| all | 233 | 67 | 3 | 163 | 128 | 11 | 24 |
+| all | 233 | 67 | 3 | 163 | 130 | 11 | 22 |
 
 ### Where a statement of the library is not proved as written
 
@@ -213,7 +213,8 @@ Names: `ThreadId` (`thread`), `first`, `Invariant`, `Stake`, `Permanent`,
 
 ### `ghost.lus`, `trade.lus`, `prophecy.lus`, `threads.lus`
 
-Names: `Name` (`gname`), `Own` (`Own A γ a`), `Trade` (`Trade Give Get`),
+Names: `Name` (`gname`), `Own` (`Own A γ a`), `Trade` (the code `CTrade
+give get`, read as `Trade M give get`),
 `Prophecy` (`Prophecy p vs`), `Thread` (`thread h Q`).
 
 | Extern | Kind | Lemma | File | Statement | Not used |
@@ -223,8 +224,8 @@ Names: `Name` (`gname`), `Own` (`Own A γ a`), `Trade` (`Trade Give Get`),
 | `ghost.valid` | move | `valid` | `std/ghost.v` | same | `objective` |
 | `ghost.update` | move | `update` | `std/ghost.v` | same | |
 | `ghost.forget` | move | `forget` | `std/ghost.v` | same | |
-| `trade.make` | move | `make` | `std/trade.v` | same | `bound`, `shallow` |
-| `trade.use` | move | `use` | `std/trade.v` | same | `bound` |
+| `trade.make` | move | `make` | `std/trade.v` | same | `shallow` |
+| `trade.use` | move | `use` | `std/trade.v` | same | |
 | `prophecy.new` | move | `new_spec` | `atomics/prophecy.v` | less | |
 | `prophecy.resolve` | instruction | `resolve_spec` | `atomics/prophecy.v` | less | `V: * Type` |
 | `prophecy.end` | move | `prophecy_end` | `atomics/prophecy.v` | same | |
@@ -248,12 +249,22 @@ objective, with no premise: `Prophecy_objective`. `prophecy_resolve` and
 `prophecy_resolve_atomic` are the rule of a `Resolve` around any atomic
 instruction, which the library does not have.
 
-A `Trade` is a proposition here and no code, so it is not yet the content
-of an invariant: `bound` and `shallow` are what that needs.
+A `Trade` is a code, so it may be the content of an invariant. Its code
+is a wand, from `give` to `get` after an update: a wand owns its kept part
+and does not name it. `Give`, `Get` and `Kept` are codes, and `shallow` is
+`below kept (S bound)`. The depth of the code is that of `give` and of
+`get` (`trade_below`). The library adds `bound` to the depth and asks
+`shallow`. The model needs neither, so every level the library allows for
+a trade the model allows (`trade_depth`, `trade_local`), and `make` does
+not use `shallow`. The lemmas are over the codes of `props.v`, for any
+tokens and any masks.
 
 ### `bytes.lus`, `device.lus`, `effects.lus`
 
-No extern of these has a lemma. The section "The machine" says what the
+`open_heap` and `close_heap` of `effects.lus` are `open_heap` and
+`close_heap` of `heap.v`, the same: `Heap` is `True`, and `Host` has no
+reading, so the two hold whatever `Host` is. No other extern of these
+files has a lemma. The section "The machine" says what the
 machine has of bytes: the values and the operators, and no cell of a byte.
 
 | File | Names | Instructions | Calls to C | Facts | Moves |
@@ -341,6 +352,8 @@ other files of `logic/` are not used and not copied.
 
 | File | Change |
 |---|---|
+| `lang/lang.v` | The operators on bits `AndOp`, `OrOp` and `XorOp`, and the shifts `ShlOp` and `ShrOp`, each a case of `bin_op_eval`. |
+| `base_logic/base_lifting.v` | New: `pure_and`, `pure_or`, `pure_xor`, `pure_shl`, `pure_shr`. |
 | `lang/lang.v` | `CAS` gives the value it read, in both cases: `CasFailS`, `CasSucS`. `update_base_step` says so. A new expression, `RmwAt w op e1 e2 or ow`, the update in place, with its two contexts, its step `RmwS`, `rmw_eval`, and its progress lemma `rmw_base_step`. `Rmw` is its form on a word and `RmwB` its form on a byte (see "Bytes"). |
 | `lang/tactics.v` | `RmwAt` in the reified expressions and in `reshape_expr`. |
 | `base_logic/base_lifting.v` | `iwp_cas` gives the value read. New: `rmw_base_reducible`, `iwp_rmw`, and for the two forms `iwp_rmw_at_sc`, `iwp_rmw_byte_sc`. |
@@ -1422,7 +1435,7 @@ by a free `tid`, and are what these stand on.
 | `std/moves.v` | `kind`, `Invariant`, `Stake`, `Permanent`, `Opened`, `Lent`, and one lemma for each move of `std/invariant.lus`. |
 | `std/atomic.v` | `Pending`, `Released`, `Acquires`, `Releases`, the fences and the instructions on a cell, each with the `Mask`. |
 | `std/ghost.v` | `Algebra`, `Own`, and the moves of `std/ghost.lus`. |
-| `std/trade.v` | `Trade`, `make` and `use`. |
+| `std/trade.v` | The code of a `Trade`, `make` and `use`, and its depth. |
 | `std/assumptions.v` | `Print Assumptions` on each lemma of this section. |
 
 **The reading.** A `ThreadId` is a `thread`: the name of the view of the
