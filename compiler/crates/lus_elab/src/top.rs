@@ -1216,8 +1216,22 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.prelude", "Int", Builtin::Type(id)) => builtins.int = Some(id),
         ("std.machine", "nat", Builtin::Global(id)) => builtins.nat_of_u64 = Some(id),
         ("std.machine", "nat_inj", Builtin::Global(id)) => builtins.nat_inj = Some(id),
+        ("std.machine", "int_inj", Builtin::Global(id)) => builtins.int_inj = Some(id),
         ("std.machine", "int", Builtin::Global(id)) => builtins.int_of = Some(id),
         ("std.machine", "nat_op", Builtin::Global(id)) => builtins.nat_op = Some(id),
+        ("std.machine", "int_op", Builtin::Global(id)) => builtins.int_op = Some(id),
+        // The functions and the orders decided arithmetic interprets beside
+        // `add`, `sub` and `half` (`lang.md` 3.1).
+        ("std.prelude", "int_neg", Builtin::Global(id)) => builtins.int_neg = Some(id),
+        ("std.prelude", "int_add", Builtin::Global(id)) => builtins.int_add = Some(id),
+        ("std.prelude", "int_sub", Builtin::Global(id)) => builtins.int_sub = Some(id),
+        ("std.prelude", "int_mul", Builtin::Global(id)) => builtins.int_mul = Some(id),
+        ("std.prelude", "int_div", Builtin::Global(id)) => builtins.int_div = Some(id),
+        ("std.prelude", "int_rem", Builtin::Global(id)) => builtins.int_rem = Some(id),
+        ("std.prelude", "int_floor", Builtin::Global(id)) => builtins.int_floor = Some(id),
+        ("std.prelude", "int_mod", Builtin::Global(id)) => builtins.int_mod = Some(id),
+        ("std.prelude", "IntLe", Builtin::Global(id)) => builtins.int_le = Some(id),
+        ("std.prelude", "IntLt", Builtin::Global(id)) => builtins.int_lt = Some(id),
         ("std.memory", "eq_ref", Builtin::Global(id)) => builtins.eq_ref = Some(id),
         // What the operators are sugar for (`lang.md` 2.12): each operation
         // once for the eight types, or the five of a library that has `u64`

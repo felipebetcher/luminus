@@ -39,6 +39,13 @@ const MISMATCH: &str = "the type of this term is not the type its place asks for
 /// allow.
 const USES: &str = "the uses of a binder do not fit the class of its type";
 
+/// The reason of a refusal for a decided hole whose evidence the kernel does
+/// not read as a proof of its goal.
+const EVIDENCE: &str = "the evidence of a decided hole does not prove its goal";
+
+/// The reason of a refusal for a term that still holds an unknown.
+const UNKNOWN: &str = "an unknown of the elaborator reached the kernel";
+
 /// The refusals that are known: the file, the declaration and the reason.
 ///
 /// `no_turn` of `arc.lus` takes a `turn` whose type is an `At` of a `match`
@@ -54,9 +61,26 @@ const USES: &str = "the uses of a binder do not fit the class of its type";
 /// whose length the kernel does not read equal to the length of the array
 /// (`lang.md` 2.10). The list is no `take`: its length is a field of the
 /// record it is a field of.
+///
+/// Decided arithmetic reads more than the kernel does yet (`lang.md` 3.1),
+/// so the kernel reads no proof in the evidence of these holes:
+///
+/// - The orders of `Int` and `int(x)` with the bounds of its type: the two
+///   laws of `of_i8`, `of_i16`, `of_i32` and `of_i64` of `ord.lus`.
+/// - `rem` by a literal: `unaligned_at` of `bytes.lus`, where `1` divides
+///   every address.
+///
+/// `sum_of` of `halves.lus` adds one to a `u64` that is below another. Its
+/// term holds an unknown that no error of the elaborator names.
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
+    ("std/bytes.lus", "unaligned_at", EVIDENCE),
+    ("std/ord.lus", "of_i8", EVIDENCE),
+    ("std/ord.lus", "of_i16", EVIDENCE),
+    ("std/ord.lus", "of_i32", EVIDENCE),
+    ("std/ord.lus", "of_i64", EVIDENCE),
     ("std/vec.lus", "size", MISMATCH),
+    ("examples/halves.lus", "sum_of", UNKNOWN),
     ("examples/halves.lus", "Summed", MISMATCH),
 ];
 

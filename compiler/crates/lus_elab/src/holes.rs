@@ -46,7 +46,7 @@ use std::collections::BTreeMap;
 use lus_core::arith::certificate::{Certificate, check};
 use lus_core::arith::rational::Rational;
 use lus_core::arith::translate::{
-    Kind, NotInFragment, Translated, is_part, translate, translate_empty,
+    Kind, NotInFragment, Translated, int_order, is_int, is_part, translate, translate_empty,
 };
 use lus_core::check::nosize::{NoSize, SizeReason, covers, is_hypothesis, no_size};
 use lus_core::check::typing::{Locals, type_of};
@@ -57,7 +57,7 @@ use lus_core::eval::{Cx, Unfolding, close_body, eval_at, force, force_at_with, o
 use lus_core::ids::{
     CtorId, DecidedId, GlobalId, Ix, Lvl, Mark, MetaId, Name, Origin, TermId, TypeConId,
 };
-use lus_core::integer::{Integer, integer_at, nat_keys};
+use lus_core::integer::{Integer, Sign, Width, integer_at, nat_keys};
 use lus_core::level::LevelGraph;
 use lus_core::nat::BigUint;
 use lus_core::objective::{Objective, Part, objective, objective_of};
@@ -1601,11 +1601,13 @@ impl Decide<'_> {
     /// What every hypothesis `Not(Eq(u64, a, b))` in scope says about numbers:
     /// `nat(a)` and `nat(b)` differ (`lang.md` 3.1). It is the `no` branch of
     /// `==`, and without this reading a loop that runs while two numbers
-    /// differ has nothing to show that it ends.
+    /// differ has nothing to show that it ends. Between two values of a
+    /// signed type it is `int(a)` and `int(b)` that differ.
     ///
     /// `nat_inj` of `machine.lus` is the assumption behind it, so each fact
     /// carries the term `function (p) { d(nat_inj(a, b, p)); }`, which proves
-    /// what the fact states and names the assumption it rests on.
+    /// what the fact states and names the assumption it rests on. On a
+    /// signed type the assumption is `int_inj`.
     fn numbers_that_differ(
         &self,
         cx: &mut Cx,
@@ -1635,10 +1637,21 @@ impl Decide<'_> {
             let Some((of, left, right)) = not_of_an_equation(cx, &known)? else {
                 continue;
             };
-            let Some(keys) = unsigned(cx, &of)? else {
-                continue;
+            // What gives the value of an integer of this type, with the
+            // keys it takes and the type of the value, and what says two
+            // integers of one value are one, with the keys it takes.
+            let (names, keys, inj, inj_keys) = match unsigned(cx, &of)? {
+                Some(keys) => ((nat_of_u64, nat, eq), keys.clone(), nat_inj, keys),
+                None => match signed(cx, &of)? {
+                    Some(found) => (
+                        (found.int_of, found.int, eq),
+                        vec![found.sign, found.width],
+                        found.int_inj,
+                        vec![found.width],
+                    ),
+                    None => continue,
+                },
             };
-            let names = (nat_of_u64, nat, eq);
             let goal = numbers_differ(cx, names, not, &keys, depth, (&left, &right))?;
             let inner = numbers_equal(cx, names, &keys, depth, (&left, &right))?;
             let a = quote(cx, under, &left, QuoteMode::Folded)?;
@@ -1647,11 +1660,12 @@ impl Decide<'_> {
             // The parameter of the refutation is the innermost binder, so it
             // is index zero there.
             let p = cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
-            // `nat_inj` takes what `nat` takes before the two integers.
-            let mut given = key_terms(cx, &keys);
+            // `nat_inj` takes what `nat` takes before the two integers, and
+            // `int_inj` the width.
+            let mut given = key_terms(cx, &inj_keys);
             given.extend([a, b, p]);
             let args = cx.store_mut().add_terms(&given);
-            let head = cx.store_mut().add(Term::Global(nat_inj), Origin::CHECKER);
+            let head = cx.store_mut().add(Term::Global(inj), Origin::CHECKER);
             let same = cx.store_mut().add(Term::App(head, args), Origin::CHECKER);
             let args = cx.store_mut().add_terms(&[same]);
             let body = cx
@@ -1671,7 +1685,8 @@ impl Decide<'_> {
     }
 
     /// The `Eq(Nat, a, b)` facts that the closure proves between two atoms of
-    /// a problem, each with the proof term that stands behind it.
+    /// a problem, each with the proof term that stands behind it. Between two
+    /// atoms of type `Int` the fact is an `Eq(Int, a, b)`.
     fn identified_atoms(
         &self,
         cx: &mut Cx,
@@ -1679,12 +1694,16 @@ impl Decide<'_> {
         scope: &Scope,
         translated: &Translated,
     ) -> Result<Vec<(TermId, Value)>, CoreError> {
-        let all: Vec<Value> = translated
+        // Each atom with true when its type is `Int`.
+        let all: Vec<(Value, bool)> = translated
             .kinds
             .iter()
             .zip(translated.unknowns.iter())
-            .filter(|(kind, _)| **kind == Kind::Atom)
-            .map(|(_, value)| value.clone())
+            .filter_map(|(kind, value)| match kind {
+                Kind::Atom => Some((value.clone(), false)),
+                Kind::Int | Kind::IntOf(_) => Some((value.clone(), true)),
+                _ => None,
+            })
             .collect();
         if all.len() > MAX_ATOMS {
             scope.note(format!(
@@ -1692,7 +1711,7 @@ impl Decide<'_> {
                  equality between two of them was not read"
             ));
         }
-        let atoms: Vec<Value> = all.into_iter().take(MAX_ATOMS).collect();
+        let atoms: Vec<(Value, bool)> = all.into_iter().take(MAX_ATOMS).collect();
         if atoms.len() < 2 {
             return Ok(Vec::new());
         }
@@ -1718,7 +1737,7 @@ impl Decide<'_> {
         cx: &mut Cx,
         levels: &mut LevelGraph,
         scope: &Scope,
-        atoms: &[Value],
+        atoms: &[(Value, bool)],
         terms: Terms,
     ) -> Result<Option<Vec<(TermId, Value)>>, CoreError> {
         let mut run = self.closure_of(cx, levels, scope, false, terms)?;
@@ -1726,7 +1745,7 @@ impl Decide<'_> {
             return Ok((!run.cut()).then(Vec::new));
         }
         let mut nodes = Vec::with_capacity(atoms.len());
-        for atom in atoms {
+        for (atom, _) in atoms {
             let node = self.curried(cx, levels, scope, &mut run, atom)?;
             nodes.push(node);
         }
@@ -1735,6 +1754,9 @@ impl Decide<'_> {
             return Ok(Some(Vec::new()));
         };
         let nat = Value::TypeCon(nat, Vec::new().into());
+        let int = builtins
+            .int
+            .map(|int| Value::TypeCon(int, Vec::new().into()));
         let mut found = Vec::new();
         for left in 0..nodes.len() {
             for right in (left + 1)..nodes.len() {
@@ -1754,11 +1776,18 @@ impl Decide<'_> {
                     two,
                     scope.depth,
                 )?;
-                let (Some(term), Some(a), Some(b)) = (made, atoms.get(left), atoms.get(right))
+                let (Some(term), Some((a, a_int)), Some((b, b_int))) =
+                    (made, atoms.get(left), atoms.get(right))
                 else {
                     continue;
                 };
-                found.push((term, equation(cx, &nat, a, b)));
+                // Two atoms of two types are never one number to 3.1.
+                let of = match (a_int, b_int, &int) {
+                    (false, false, _) => &nat,
+                    (true, true, Some(int)) => int,
+                    _ => continue,
+                };
+                found.push((term, equation(cx, of, a, b)));
             }
         }
         if found.is_empty() && run.cut() {
@@ -1994,14 +2023,12 @@ impl Decide<'_> {
     ) -> Result<Box<HoleError>, CoreError> {
         let shown = self.show(cx, scope, goal)?;
         let mut lines = Vec::new();
-        for (at, kind) in translated.kinds.iter().enumerate() {
+        for (at, value) in translated.unknowns.iter().enumerate() {
             // A `sub` or a `half` is an unknown the reading made, and not an
             // atom a reader wrote. A part and a product of two parts are
-            // written, and each is given a part.
-            if !matches!(kind, Kind::Atom | Kind::Part | Kind::Product) {
-                continue;
-            }
-            let (Some(value), Some(number)) = (translated.unknowns.get(at), values.get(at)) else {
+            // written, and each is given a part. An atom of type `Int` is
+            // given the integer its unknowns stand for.
+            let Some(number) = translated.value_of(at, values) else {
                 continue;
             };
             let text = self.show(cx, scope, value)?;
@@ -2667,6 +2694,56 @@ fn key_terms(cx: &mut Cx, keys: &[CtorId]) -> Vec<TermId> {
 pub(crate) fn unsigned(cx: &Cx, ty: &Value) -> Result<Option<Vec<CtorId>>, CoreError> {
     Ok(match integer_at(cx, ty, 0)? {
         Integer::Closed(found) => nat_keys(cx, found),
+        _ => None,
+    })
+}
+
+/// What reads a value of a signed integer type as an `Int`.
+struct Signed {
+    /// `int` of `machine.lus`.
+    int_of: GlobalId,
+    /// `Int` of the prelude.
+    int: TypeConId,
+    /// `int_inj` of `machine.lus`.
+    int_inj: GlobalId,
+    /// `.Signed`, the first key `int` takes before the value.
+    sign: CtorId,
+    /// The width of the type: the second key of `int`, and what `int_inj`
+    /// takes.
+    width: CtorId,
+}
+
+/// The names that read a value of this type as an `Int`, when the type is a
+/// signed integer type whose width is closed. `None` for any other type, and
+/// for a library that declares none of them.
+fn signed(cx: &Cx, ty: &Value) -> Result<Option<Signed>, CoreError> {
+    let Integer::Closed(found) = integer_at(cx, ty, 0)? else {
+        return Ok(None);
+    };
+    if found.sign != Sign::Signed {
+        return Ok(None);
+    }
+    let builtins = cx.signature().builtins();
+    let width = Width::ALL
+        .into_iter()
+        .zip(builtins.widths)
+        .find(|(width, _)| *width == found.width)
+        .and_then(|(_, ctor)| ctor);
+    let names = (
+        builtins.int_of,
+        builtins.int,
+        builtins.int_inj,
+        builtins.signed,
+        width,
+    );
+    Ok(match names {
+        (Some(int_of), Some(int), Some(int_inj), Some(sign), Some(width)) => Some(Signed {
+            int_of,
+            int,
+            int_inj,
+            sign,
+            width,
+        }),
         _ => None,
     })
 }
@@ -3428,6 +3505,11 @@ pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
             return Some(GoalKind::Arithmetic);
         }
     }
+    // The orders of `Int` are definitions by cases, so a forced one names
+    // neither (`lang.md` 3.1).
+    if matches!(int_order(cx, ty), Ok(Some(_))) {
+        return Some(GoalKind::Arithmetic);
+    }
     match force_at_with(cx, ty.clone(), 0, Unfolding::Yes).ok()? {
         // `Empty` is decided from the hypotheses alone (`lang.md` 3.1).
         ref forced @ Value::TypeCon(..) if is_empty_type(cx, forced) => Some(GoalKind::Arithmetic),
@@ -3551,6 +3633,9 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
             return Ok(Some(Shape::Arithmetic));
         }
     }
+    if int_order(cx, ty)?.is_some() {
+        return Ok(Some(Shape::Arithmetic));
+    }
     let forced = force_at_with(cx, ty.clone(), 0, Unfolding::Yes)?;
     if is_empty_type(cx, &forced) {
         return Ok(Some(Shape::Arithmetic));
@@ -3565,7 +3650,10 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
                     return Ok(None);
                 };
                 let (ty, left, right) = (ty.clone(), left.clone(), right.clone());
-                if is_nat(cx, &builtins, &ty)? || is_part(cx, &builtins, &ty)? {
+                if is_nat(cx, &builtins, &ty)?
+                    || is_int(cx, &builtins, &ty)?
+                    || is_part(cx, &builtins, &ty)?
+                {
                     return Ok(Some(Shape::Arithmetic));
                 }
                 return Ok(Some(Shape::Equality { ty, left, right }));

@@ -5,7 +5,8 @@
 //!
 //! The library of a test is two small files. The prelude declares what the
 //! formers of `machine.lus` speak of, and the functions of `Nat` and of `Int`
-//! that no test computes are declared with no body. The machine module
+//! that no test computes are declared with no body. A hole reads each by its
+//! name. The machine module
 //! writes the formers and the twelve operations as `machine.lus` does
 //! (`lang.md` 2.11).
 
@@ -20,6 +21,28 @@ pub Not = function (P: Type) -> Type {
     function (proof: P) -> Empty
 };
 pub Eq = type (T: Type, left: T, right: T) { pub Refl: Self(left, left) };
+pub sym = function (T: Type, a: T, b: T, eq: Eq(a, b)) -> Eq(b, a) {
+    match eq {
+        .Refl { .Refl }
+    }
+};
+pub trans = function (T: Type, a: T, b: T, c: T, ab: Eq(a, b), bc: Eq(b, c)) -> Eq(a, c) {
+    match bc {
+        .Refl { ab }
+    }
+};
+pub cong = function (
+    A: Type,
+    B: Type,
+    f: 0 function (x: A) -> B,
+    a: A,
+    b: A,
+    eq: Eq(a, b),
+) -> Eq(f(a), f(b)) {
+    match eq {
+        .Refl { .Refl }
+    }
+};
 pub Nat = type {
     pub Zero,
     pub Succ(pred: Self),
@@ -43,7 +66,17 @@ pub extern pow2: function (w: Nat) -> Nat;
 pub Bitwise = type { pub And, pub Or, pub Xor };
 pub extern bitwise: function (op: Bitwise, w: Nat, a: Nat, b: Nat) -> Nat;
 pub extern magnitude: function (x: Int) -> Nat;
-pub extern int_diff: function (a: Nat, b: Nat) -> Int;
+pub int_diff = function (a: Nat, b: Nat) -> Int {
+    match b {
+        .Zero { .NonNeg(a) }
+        .Succ(b1) {
+            match a {
+                .Zero { .Neg(b1) }
+                .Succ(a1) { self(a1, b1) }
+            }
+        }
+    }
+};
 pub extern int_add: function (x: Int, y: Int) -> Int;
 pub extern int_sub: function (x: Int, y: Int) -> Int;
 pub extern int_mul: function (x: Int, y: Int) -> Int;
@@ -82,6 +115,12 @@ pub extern nat_inj: function (
     a: Integer(.Unsigned, width),
     b: Integer(.Unsigned, width),
     same: Eq(nat(a), nat(b)),
+) -> Eq(a, b);
+pub extern int_inj: function (
+    width: Width,
+    a: Integer(.Signed, width),
+    b: Integer(.Signed, width),
+    same: Eq(int(a), int(b)),
 ) -> Eq(a, b);
 pub int_low = function (width: Width) -> Int { int_diff(.Zero, pow2(sub(bits(width), 1))) };
 pub int_high = function (width: Width) -> Int { .NonNeg(pow2(sub(bits(width), 1))) };
@@ -355,13 +394,6 @@ fn pow2(bits: u32) -> String {
     (1u128 << bits).to_string()
 }
 
-/// The only error of a run whose one error is a binder nothing gave: its
-/// binder and the type it asks.
-fn left_open(out: &Out) -> (Vec<String>, Vec<String>) {
-    assert_eq!(out.codes(), vec!["LUS2002"]);
-    (out.field("binder"), out.field("type"))
-}
-
 // ---- the operators that owe nothing ----------------------------------------
 
 #[test]
@@ -566,32 +598,292 @@ fn a_shift_of_an_unsigned_type_owes_that_the_count_is_below_the_width() {
 
 #[test]
 fn arithmetic_of_a_signed_type_owes_its_two_bounds_over_int() {
-    for (name, _) in signed() {
-        for (op, former) in [("+", "Add"), ("-", "Sub"), ("*", "Mul")] {
-            let out = run(&format!(
+    for (name, width) in signed() {
+        for (op, former, operation) in [("+", "Add", "add_exact"), ("-", "Sub", "sub_exact")] {
+            // With nothing in scope the lower bound, the first of the two,
+            // is what fails.
+            let bare = run(&format!(
                 "pub f = function (a: {name}, b: {name}) -> {name} {{ a {op} b }};\n"
             ));
-            // The lower bound is the first of the two, and it is a fact of
-            // `Int` that nothing in scope gives.
-            let (binder, ty) = left_open(&out);
-            assert_eq!(binder, vec!["fits"], "{name} {op}");
-            assert_eq!(ty, vec![format!("Fits({former}, a, b)")], "{name} {op}");
+            assert_eq!(bare.codes(), vec!["LUS3001"], "{name} {op}");
+            let goal = format!("Fits({former}, a, b)");
+            assert_eq!(bare.field("goal"), vec![goal], "{name} {op}");
+            // Of two operands that are small both bounds are decided.
+            let out = run(&format!(
+                "pub f = function (\n\
+                 \x20   a: {name},\n\
+                 \x20   b: {name},\n\
+                 \x20   a_low: IntLe(-100, int(a)),\n\
+                 \x20   a_high: IntLt(int(a), 100),\n\
+                 \x20   b_low: IntLe(-100, int(b)),\n\
+                 \x20   b_high: IntLt(int(b), 100),\n\
+                 ) -> {name} {{ a {op} b }};\n"
+            ));
+            assert_eq!(codes(&out), none(), "{name} {op}");
+            let call = format!("{operation}(Signed, {width}, a, b, ");
+            assert!(out.dump.contains(&call), "{name} {op}: {}", out.dump);
         }
     }
+}
+
+#[test]
+fn a_sum_of_a_signed_type_that_does_not_fit_is_refused() {
+    for (name, _) in signed() {
+        // Two numbers that are not below zero: the sum is not below the
+        // lowest value, and nothing says it is not above the highest.
+        let above = run(&format!(
+            "pub f = function (a: {name}, b: {name}, a_low: IntLe(0, int(a)), b_low: IntLe(0, int(b)))\n\
+             \x20   -> {name} {{ a + b }};\n"
+        ));
+        assert_eq!(above.codes(), vec!["LUS3001"], "{name}");
+        assert_eq!(above.field("goal"), vec!["Under(Add, a, b)"], "{name}");
+        // Two numbers that are not above zero: the lower bound fails.
+        let below = run(&format!(
+            "pub f = function (a: {name}, b: {name}, a_high: IntLe(int(a), 0), b_high: IntLe(int(b), 0))\n\
+             \x20   -> {name} {{ a + b }};\n"
+        ));
+        assert_eq!(below.codes(), vec!["LUS3001"], "{name}");
+        assert_eq!(below.field("goal"), vec!["Fits(Add, a, b)"], "{name}");
+        // One of each sign always fits.
+        let mixed = run(&format!(
+            "pub f = function (a: {name}, b: {name}, a_low: IntLe(0, int(a)), b_high: IntLe(int(b), 0))\n\
+             \x20   -> {name} {{ a + b }};\n"
+        ));
+        assert_eq!(codes(&mixed), none(), "{name}");
+    }
+}
+
+#[test]
+fn a_product_of_a_signed_type_is_decided_by_a_literal_and_not_of_two_variables() {
+    for (name, _) in signed() {
+        let out = run(&format!(
+            "pub f = function (a: {name}, low: IntLe(-100, int(a)), high: IntLt(int(a), 100))\n\
+             \x20   -> {name} {{ a * 3 }};\n\
+             pub g = function (a: {name}, low: IntLe(-100, int(a)), high: IntLt(int(a), 100))\n\
+             \x20   -> {name} {{ -3 * a }};\n"
+        ));
+        assert_eq!(codes(&out), none(), "{name}");
+        // A product of two variables is one atom, which nothing bounds.
+        let two = run(&format!(
+            "pub f = function (a: {name}, b: {name}, a_is: Eq(int(a), 2), b_is: Eq(int(b), 3))\n\
+             \x20   -> {name} {{ a * b }};\n"
+        ));
+        assert_eq!(two.codes(), vec!["LUS3001"], "{name}");
+        assert_eq!(two.field("goal"), vec!["Fits(Mul, a, b)"], "{name}");
+    }
+}
+
+#[test]
+fn a_division_of_a_signed_type_by_a_literal_is_decided_and_rounds_towards_zero() {
+    let out = run("pub f = function (a: i16) -> i16 {\n\
+         \x20   h = a / 2;\n\
+         \x20   high: IntLe(int(h), 16383) = _;\n\
+         \x20   low: IntLe(-16384, int(h)) = _;\n\
+         \x20   h\n\
+         };\n\
+         pub g = function (a: i16, below: IntLt(int(a), 0)) -> i16 {\n\
+         \x20   r = a % 4;\n\
+         \x20   sign: IntLe(int(r), 0) = _;\n\
+         \x20   least: IntLe(-3, int(r)) = _;\n\
+         \x20   r\n\
+         };\n");
+    assert_eq!(codes(&out), none());
+    assert!(
+        out.dump.contains("div_exact(Signed, W16, a, 2, "),
+        "{}",
+        out.dump
+    );
+    // The quotient of the highest value is the highest quotient.
+    let tight = run("pub f = function (a: i16) -> i16 {\n\
+         \x20   h = a / 2;\n\
+         \x20   high: IntLe(int(h), 16382) = _;\n\
+         \x20   h\n\
+         };\n");
+    assert_eq!(tight.codes(), vec!["LUS3001"]);
+    assert_eq!(
+        tight.field("counterexample"),
+        vec!["int(h)=16383", "int(a)=32766"]
+    );
+    let zero = run("pub f = function (a: i16) -> i16 { a / 0 };\n");
+    assert_eq!(zero.codes().len(), 1);
 }
 
 #[test]
 fn a_shift_of_a_signed_type_owes_two_facts_of_its_count() {
     for (name, _) in signed() {
         for op in ["<<", ">>"] {
-            let out = run(&format!(
+            // That the count is not below zero is the first of the two.
+            let bare = run(&format!(
                 "pub f = function (a: {name}, b: {name}) -> {name} {{ a {op} b }};\n"
             ));
-            let (binder, ty) = left_open(&out);
-            assert_eq!(binder, vec!["counts"], "{name} {op}");
-            assert_eq!(ty, vec!["Counts(b)"], "{name} {op}");
+            assert_eq!(bare.codes(), vec!["LUS3001"], "{name} {op}");
+            assert_eq!(bare.field("goal"), vec!["Counts(b)"], "{name} {op}");
+            // That it is below the width is the second.
+            let half = run(&format!(
+                "pub f = function (a: {name}, b: {name}, low: IntLe(0, int(b)))\n\
+                 \x20   -> {name} {{ a {op} b }};\n"
+            ));
+            assert_eq!(half.codes(), vec!["LUS3001"], "{name} {op}");
+            assert_eq!(half.field("goal"), vec!["Shifts(b)"], "{name} {op}");
+            let out = run(&format!(
+                "pub f = function (a: {name}, b: {name}, low: IntLe(0, int(b)), high: IntLt(int(b), 16))\n\
+                 \x20   -> {name} {{ a {op} b }};\n"
+            ));
+            assert_eq!(codes(&out), none(), "{name} {op}");
         }
     }
+}
+
+// ---- the value of an integer is in the range of its type -------------------
+
+#[test]
+fn a_nat_is_below_pow2_of_the_width_of_its_type() {
+    for (name, _, bits) in unsigned() {
+        let bound = pow2(bits);
+        let out = run(&format!(
+            "pub f = function (a: {name}) -> {name} {{ keep: Lt(nat(a), {bound}) = _; a }};\n"
+        ));
+        assert_eq!(codes(&out), none(), "{name}");
+        // One less is the highest value, which the type holds.
+        let highest = (1u128 << bits) - 1;
+        let tight = run(&format!(
+            "pub f = function (a: {name}) -> {name} {{ keep: Lt(nat(a), {highest}) = _; a }};\n"
+        ));
+        assert_eq!(tight.codes(), vec!["LUS3001"], "{name}");
+        assert_eq!(
+            tight.field("counterexample"),
+            vec![format!("nat(a)={highest}")],
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn an_int_of_a_signed_type_is_within_the_range_of_the_type() {
+    let out = run("pub f = function (a: i16) -> i16 {\n\
+         \x20   low: IntLe(-32768, int(a)) = _;\n\
+         \x20   high: IntLt(int(a), 32768) = _;\n\
+         \x20   a\n\
+         };\n");
+    assert_eq!(codes(&out), none());
+    let low = run("pub f = function (a: i16) -> i16 { low: IntLe(-32767, int(a)) = _; a };\n");
+    assert_eq!(low.codes(), vec!["LUS3001"]);
+    assert_eq!(low.field("counterexample"), vec!["int(a)=-32768"]);
+    let high = run("pub f = function (a: i16) -> i16 { high: IntLt(int(a), 32767) = _; a };\n");
+    assert_eq!(high.codes(), vec!["LUS3001"]);
+    assert_eq!(high.field("counterexample"), vec!["int(a)=32767"]);
+}
+
+#[test]
+fn an_int_of_an_unsigned_type_is_its_nat() {
+    let out = run("pub f = function (a: u8, small: Lt(nat(a), 10)) -> u8 {\n\
+         \x20   low: IntLe(0, int(a)) = _;\n\
+         \x20   high: IntLt(int(a), 256) = _;\n\
+         \x20   same: IntLt(int(a), 10) = _;\n\
+         \x20   a\n\
+         };\n");
+    assert_eq!(codes(&out), none());
+}
+
+#[test]
+fn the_order_of_a_signed_type_is_decided() {
+    for (name, _) in signed() {
+        // It is transitive, and of two values that differ one is below the
+        // other.
+        let out = run(&format!(
+            "pub trans = function (\n\
+             \x20   a: {name},\n\
+             \x20   b: {name},\n\
+             \x20   c: {name},\n\
+             \x20   ab: IntLt(int(a), int(b)),\n\
+             \x20   bc: IntLt(int(b), int(c)),\n\
+             ) -> {name} {{ keep: IntLt(int(a), int(c)) = _; a }};\n\
+             pub total = function (\n\
+             \x20   a: {name},\n\
+             \x20   b: {name},\n\
+             \x20   no_lt: Not(IntLt(int(a), int(b))),\n\
+             \x20   no_eq: Not(Eq(a, b)),\n\
+             ) -> {name} {{ keep: IntLt(int(b), int(a)) = _; a }};\n"
+        ));
+        assert_eq!(codes(&out), none(), "{name}");
+        // Without the hypothesis that the two differ they may be the same.
+        let same = run(&format!(
+            "pub total = function (a: {name}, b: {name}, no_lt: Not(IntLt(int(a), int(b))))\n\
+             \x20   -> {name} {{ keep: IntLt(int(b), int(a)) = _; a }};\n"
+        ));
+        assert_eq!(same.codes(), vec!["LUS3001"], "{name}");
+    }
+}
+
+#[test]
+fn two_integers_that_are_equal_have_one_value() {
+    // An `Eq` between two integers identifies their values (`lang.md` 3.1),
+    // on an unsigned type and on a signed one.
+    for (name, sign, _, _) in TYPES {
+        let (value, order) = match sign {
+            "Unsigned" => ("nat", "Le"),
+            _ => ("int", "IntLe"),
+        };
+        let out = run(&format!(
+            "pub f = function (a: {name}, b: {name}, same: Eq(a, b)) -> {name} {{\n\
+             \x20   keep: Eq({value}(a), {value}(b)) = _;\n\
+             \x20   also: {order}({value}(a), {value}(b)) = _;\n\
+             \x20   a\n\
+             }};\n"
+        ));
+        assert_eq!(codes(&out), none(), "{name}");
+        let apart = run(&format!(
+            "pub f = function (a: {name}, b: {name}) -> {name} {{\n\
+             \x20   keep: {order}({value}(a), {value}(b)) = _;\n\
+             \x20   a\n\
+             }};\n"
+        ));
+        assert_eq!(apart.codes(), vec!["LUS3001"], "{name}");
+    }
+}
+
+// ---- a division by a literal -----------------------------------------------
+
+#[test]
+fn a_quotient_and_a_remainder_by_a_literal_are_interpreted() {
+    for (name, _, _) in unsigned() {
+        let out = run(&format!(
+            "pub f = function (a: {name}) -> {name} {{\n\
+             \x20   h = a / 2;\n\
+             \x20   keep: Le(nat(h), nat(a)) = _;\n\
+             \x20   h\n\
+             }};\n\
+             pub g = function (a: {name}) -> {name} {{\n\
+             \x20   r = a % 8;\n\
+             \x20   keep: Lt(nat(r), 8) = _;\n\
+             \x20   r\n\
+             }};\n"
+        ));
+        assert_eq!(codes(&out), none(), "{name}");
+        let tight = run(&format!(
+            "pub g = function (a: {name}) -> {name} {{\n\
+             \x20   r = a % 8;\n\
+             \x20   keep: Lt(nat(r), 7) = _;\n\
+             \x20   r\n\
+             }};\n"
+        ));
+        assert_eq!(tight.codes(), vec!["LUS3001"], "{name}");
+    }
+}
+
+#[test]
+fn the_middle_of_two_bounds_is_between_them() {
+    // The sum of the two bounds may not fit, so the middle is written from
+    // the lower one.
+    let out = run(
+        "pub mid = function (lower: u64, upper: u64, low: Lt(nat(lower), nat(upper))) -> u64 {\n\
+         \x20   mid = lower + { upper - lower } / 2;\n\
+         \x20   above: Le(nat(lower), nat(mid)) = _;\n\
+         \x20   below: Lt(nat(mid), nat(upper)) = _;\n\
+         \x20   mid\n\
+         };\n",
+    );
+    assert_eq!(codes(&out), none());
 }
 
 // ---- the equation an operator leaves ---------------------------------------
