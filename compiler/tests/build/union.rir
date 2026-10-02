@@ -1,0 +1,49 @@
+variant ptr_test { equal; differ; }
+layout Halves = struct { i32, i32 }
+symbol exit(int)
+
+function main_dmain() -> () {
+b0():
+    v0 = const 8589934593
+    v1 = slot i64
+    store v1, v0
+    v2 = const 8
+    v4 = const 0
+    jump b1(v4)
+b1(v3: i64):
+    v5 = compare ult i64 v3, v2 : ptr_test
+    switch v5 { equal => b2, differ => b3 }
+b2():
+    v6 = elemaddr inbounds v1, byte, v3
+    v7 = load v6 : byte
+    v8 = freeze v7
+    store v6, v8
+    v9 = const 1
+    v10 = int addnuw i64 v3, v9
+    jump b1(v10)
+b3():
+    v11 = fieldaddr v1, Halves, 0
+    v12 = load v11 : i32
+    v13 = convert i32 to i64 v12
+    v14 = fieldaddr v1, Halves, 1
+    v15 = load v14 : i32
+    v16 = convert i32 to i64 v15
+    v17 = fieldaddr v1, Halves, 0
+    v18 = const i32 4
+    store v17, v18
+    v19 = fieldaddr v1, Halves, 1
+    v20 = const i32 3
+    store v19, v20
+    v21 = load v1 : i64
+    v22 = const 32
+    v23 = int lshr i64 v21, v22
+    v24 = const 255
+    v25 = int and i64 v21, v24
+    v26 = int add i64 v13, v16
+    v27 = int add i64 v23, v25
+    v28 = int add i64 v26, v27
+    callsymbol exit(v28)
+    unreachable
+}
+
+main = main_dmain

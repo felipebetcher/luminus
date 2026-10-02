@@ -601,6 +601,9 @@ pub struct Builtins {
     /// `value_at_bytes_of` of `bytes.lus`, the law that the cell over the
     /// bytes of a cell is that cell.
     pub value_at_bytes_of: Option<GlobalId>,
+    /// `bytes_of_value_at` of `bytes.lus`, the law that the bytes of the
+    /// cell over some bytes are those bytes (`lang.md` 2.10).
+    pub bytes_of_value_at: Option<GlobalId>,
     /// `from_to_bytes` of `bytes.lus`, the law that the value the bytes of
     /// a value are is that value.
     pub from_to_bytes: Option<GlobalId>,

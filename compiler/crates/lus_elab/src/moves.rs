@@ -193,6 +193,9 @@ pub enum Kind {
         /// The address of the cell where the bytes are at `bytes_of` of
         /// it: the access is brought to it.
         to: Option<Value>,
+        /// The address of the bytes as the request writes it, where the
+        /// token is only proved to be at it.
+        raw: Option<Value>,
     },
 }
 
@@ -418,9 +421,19 @@ fn write_move(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> E
         Kind::MendArray { at } => restore(ctx, made, at, 0, expected, body),
         Kind::Thaw { frozen } => thaw(ctx, made, frozen, expected, body),
         Kind::AsBytes { token } => as_bytes(ctx, made, token, expected, body),
-        Kind::AsValue { token, cell, to } => {
-            as_value(ctx, made, token, (cell, to.as_ref()), expected, body)
-        }
+        Kind::AsValue {
+            token,
+            cell,
+            to,
+            raw,
+        } => as_value(
+            ctx,
+            made,
+            token,
+            (cell, to.as_ref(), raw.as_ref()),
+            expected,
+            body,
+        ),
     }
 }
 
@@ -4004,6 +4017,12 @@ fn address_under(
     })
 }
 
+/// The bytes a cell at `value_at(raw)` stands over: `raw`.
+pub fn bytes_under(ctx: &Ctx, at: &Value) -> Elab<Option<Value>> {
+    let value_at = ctx.cx().signature().builtins().value_at;
+    Ok(address_under(ctx, value_at, at)?.map(|(_, raw)| raw))
+}
+
 /// The move that answers a request between a cell and its bytes
 /// (`lang.md` 4.6). A request at `bytes_of(at)`, or at a range or a cell of
 /// it, takes the access to the cell at `at` as the access to its bytes. A
@@ -4014,7 +4033,13 @@ fn address_under(
 /// empty or ends it: bytes that are full are forgotten first, as any
 /// content of class `*` is (`lang.md` 2.10), and owe no `Valid`.
 /// `Ok(None)` where no such move answers.
-pub fn bytes_move(ctx: &mut Ctx, at: &Value, held: &[Unused], empties: bool) -> Elab<Option<Kind>> {
+pub fn bytes_move(
+    ctx: &mut Ctx,
+    at: &Value,
+    held: &[Unused],
+    empties: bool,
+    origin: Origin,
+) -> Elab<Option<Kind>> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(access), Some(bytes_of)) = (builtins.access, builtins.bytes_of) else {
         return Ok(None);
@@ -4030,6 +4055,9 @@ pub fn bytes_move(ctx: &mut Ctx, at: &Value, held: &[Unused], empties: bool) -> 
         };
         let place = inside(ctx, address)?;
         tokens.push((token, ctx.force(address)?, content.clone(), place));
+    }
+    if let Some(kind) = cell_over_bytes(ctx, at, &asked, &None, held)? {
+        return Ok(Some(kind));
     }
     if let Some((_, of)) = address_under(ctx, Some(bytes_of), &asked.root)? {
         // The bytes, or pieces of them, are held already: what is asked of
@@ -4049,8 +4077,26 @@ pub fn bytes_move(ctx: &mut Ctx, at: &Value, held: &[Unused], empties: bool) -> 
         return Ok(None);
     }
     let over = address_under(ctx, builtins.value_at, at)?;
-    for (token, _, content, place) in &tokens {
+    // A cell over bytes is held, and the request is at those bytes or at
+    // another cell over them: the cell is taken as its bytes first, mended
+    // from its fields where it was cut.
+    if let Some(kind) = cell_over_bytes(ctx, at, &asked, &over, held)? {
+        return Ok(Some(kind));
+    }
+    for (token, address, content, place) in &tokens {
+        // The bytes that are asked may be a range of an array: the access
+        // to that very range is the bytes of the cell, and is no piece to
+        // mend. It is at the range by conversion, or by a proof it is cast
+        // along.
+        let exact = match &over {
+            Some((_, raw)) if place.steps > 0 => {
+                let raw_ty = type_of(ctx, raw)?;
+                crate::memory::at_this_address(ctx, raw, address, &raw_ty, origin)?
+            }
+            _ => None,
+        };
         let (cell, to) = match (&over, address_under(ctx, Some(bytes_of), &place.root)?) {
+            (Some((cell, _)), _) if exact.is_some() => (cell.clone(), None),
             (Some((cell, raw)), _) if crate::call::converts_as_is(ctx, &place.root, raw)? => {
                 (cell.clone(), None)
             }
@@ -4059,7 +4105,12 @@ pub fn bytes_move(ctx: &mut Ctx, at: &Value, held: &[Unused], empties: bool) -> 
             }
             _ => continue,
         };
-        if place.steps > 0 {
+        let raw = match (&over, exact) {
+            (Some((_, raw)), Some(true)) => Some(raw.clone()),
+            _ => None,
+        };
+        let exact = exact.is_some();
+        if place.steps > 0 && !exact {
             return Ok(Some(Kind::MendArray {
                 at: place.root.clone(),
             }));
@@ -4078,7 +4129,74 @@ pub fn bytes_move(ctx: &mut Ctx, at: &Value, held: &[Unused], empties: bool) -> 
             token: Token::of(token),
             cell,
             to,
+            raw,
         }));
+    }
+    Ok(None)
+}
+
+/// The move that takes a cell at `value_at(raw)` back to its bytes, where
+/// the request is at `raw`, at a range or a cell of it, at another cell
+/// over `raw`, or at the cell that `raw` is the bytes of (`lang.md` 4.6).
+/// The access to the cell is taken as its bytes, and where the cell was cut
+/// by field its shell mends it first. `over` is the type and the bytes of a
+/// request at `value_at(raw)`.
+fn cell_over_bytes(
+    ctx: &mut Ctx,
+    at: &Value,
+    asked: &Inside,
+    over: &Option<(Value, Value)>,
+    held: &[Unused],
+) -> Elab<Option<Kind>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(access), Some(bytes_of)) = (builtins.access, builtins.bytes_of) else {
+        return Ok(None);
+    };
+    for token in held {
+        for former in [Some(access), builtins.shell].into_iter().flatten() {
+            let Some(args) = arguments_of(ctx, &token.ty, former, 4)? else {
+                continue;
+            };
+            let Some(address) = args.get(1) else {
+                continue;
+            };
+            let Some((_, raw)) = address_under(ctx, builtins.value_at, address)? else {
+                continue;
+            };
+            // The request is answered by this very cell, by a cut or as
+            // it is: nothing goes through the bytes.
+            if crate::call::converts_as_is(ctx, address, at)? {
+                continue;
+            }
+            // The bytes of the cell may be a range of an array: what is
+            // asked is told by the array they are in.
+            let root = inside(ctx, &raw)?.root;
+            let same_bytes = crate::call::converts_as_is(ctx, &root, &asked.root)?
+                || match over {
+                    Some((_, other)) => {
+                        let other = inside(ctx, other)?.root;
+                        crate::call::converts_as_is(ctx, &root, &other)?
+                    }
+                    None => false,
+                }
+                || match address_under(ctx, Some(bytes_of), &root)? {
+                    Some((_, of)) => crate::call::converts_as_is(ctx, &of, at)?,
+                    None => false,
+                };
+            if !same_bytes {
+                continue;
+            }
+            return Ok(Some(match former == access {
+                true => Kind::AsBytes {
+                    token: Token::of(token),
+                },
+                false => Kind::Mend {
+                    shell: Token::of(token),
+                    asked: None,
+                    params: Vec::new(),
+                },
+            }));
+        }
     }
     Ok(None)
 }
@@ -4195,7 +4313,38 @@ fn as_bytes(
                     origin,
                     expected,
                     Some(&labels),
-                    &mut |ctx, _| body(ctx),
+                    &mut |ctx, levels| {
+                        // The bytes of the cell over some bytes are those
+                        // bytes: bytes_of(value_at(raw)) is raw.
+                        let (Some((over, raw)), [given]) = (
+                            address_under(ctx, builtins.value_at, at)?,
+                            levels.as_slice(),
+                        ) else {
+                            return body(ctx);
+                        };
+                        let law = stated(
+                            ctx,
+                            builtins.bytes_of_value_at,
+                            &[over, raw.clone()],
+                            origin,
+                        )?;
+                        let given_term = crate::memory::var(ctx, *given, origin)?;
+                        let given_ty = local_type(ctx, *given)?;
+                        let Some(cast) = cast_token(
+                            ctx,
+                            origin,
+                            given_term,
+                            &given_ty,
+                            (1, &raw),
+                            Along::Argument(law.0),
+                        )?
+                        else {
+                            return Err(made.error());
+                        };
+                        crate::tokens::used_by(ctx, given_term, loc, "as_bytes");
+                        let text = address_text(ctx, &raw);
+                        bound_token(ctx, &text, cast, origin, &mut *body)
+                    },
                 )
             })
         },
@@ -4212,7 +4361,7 @@ fn as_value(
     ctx: &mut Ctx,
     made: &Move,
     token: &Token,
-    (cell, to): (&Value, Option<&Value>),
+    (cell, to, asked_raw): (&Value, Option<&Value>, Option<&Value>),
     expected: &Value,
     body: Rest<'_>,
 ) -> Elab<TermId> {
@@ -4224,7 +4373,29 @@ fn as_value(
     };
     let origin = made.at;
     let loc = ctx.loc(origin);
-    let (path, _, ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+    let (path, _, mut ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+    let mut given = path;
+    // The bytes are at the address that is asked by a proof: the access is
+    // brought to it first.
+    if let Some(asked) = asked_raw {
+        let Some(held) = arguments_of(ctx, &ty, access, 4)?.and_then(|args| args.get(1).cloned())
+        else {
+            return Err(made.error());
+        };
+        let raw_ty = type_of(ctx, asked)?;
+        let crate::memory::Same::Proved(proof) =
+            crate::memory::same_address(ctx, asked, &held, &raw_ty, origin)?
+        else {
+            return Err(made.error());
+        };
+        let Some((cast, cast_ty)) =
+            crate::equal_types::cast_along(ctx, origin, given, &ty, (1, asked), proof)?
+        else {
+            return Err(made.error());
+        };
+        given = cast;
+        ty = cast_ty;
+    }
     let Some(args) = arguments_of(ctx, &ty, access, 4)? else {
         return Err(made.error());
     };
@@ -4243,7 +4414,7 @@ fn as_value(
     let cell_ty = type_of(ctx, cell)?;
     let mut entries = vec![
         ("T", Entry::Term(ctx.quote(cell)?, cell_ty)),
-        ("access", Entry::Term(path, ty.clone())),
+        ("access", Entry::Term(given, ty.clone())),
     ];
     // The proof that the bytes are a value, where it was made here.
     let mut proved = None;

@@ -3396,7 +3396,7 @@ pub fn pieces(
             }
         }
         // The bytes of the record are held: they are the record first.
-        if let Some(kind) = crate::moves::bytes_move(ctx, &record, held, false)? {
+        if let Some(kind) = crate::moves::bytes_move(ctx, &record, held, false, request.origin)? {
             return stop(kind);
         }
         base = field_base(&record);
@@ -3410,7 +3410,14 @@ pub fn pieces(
     // takes them as the access to the cell. One that asks the cell empty,
     // and the end of the cell, read no byte: the bytes are forgotten.
     let empties = ends || is_uninit(ctx, content)?;
-    if let Some(kind) = crate::moves::bytes_move(ctx, &at, held, empties)? {
+    if let Some(kind) = crate::moves::bytes_move(ctx, &at, held, empties, request.origin)? {
+        return stop(kind);
+    }
+    // A request at a cell over a range of bytes cuts the access that
+    // covers the range first, as a request at the range does.
+    if let Some(raw) = crate::moves::bytes_under(ctx, &at)?
+        && let Some(kind) = crate::moves::array_move(ctx, &raw, held, request.origin)?
+    {
         return stop(kind);
     }
     // A request at a cell or at a range of an array cuts the access that
@@ -3517,7 +3524,7 @@ fn params_asked(ctx: &mut Ctx, cell: &Value, content: &Value) -> Elab<Vec<Option
 /// Whether a token at `held` is at the address `asked`: by conversion,
 /// which is `Some(false)`, or by a proof the token is cast along, which is
 /// `Some(true)`.
-fn at_this_address(
+pub(crate) fn at_this_address(
     ctx: &mut Ctx,
     asked: &Value,
     held: &Value,
