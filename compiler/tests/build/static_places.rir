@@ -1,0 +1,79 @@
+variant Dec { Yes; No; }
+layout Pair = struct { i64, i64 }
+symbol puts(const ptr) -> int
+symbol exit(int)
+string s0 = "the fields are written in place"
+string s1 = "the cell is wrong"
+cell d0: Pair = { 5, 6 }
+data d1: [i64; 4] = { 1, 2, 4, 8 }
+data d2: Pair = { 3, 4 }
+
+function main_dmain() -> () {
+b0():
+    v0 = data d0
+    v1 = fieldaddr v0, Pair, 0
+    v2 = load v1 : i64
+    v3 = data d0
+    v4 = fieldaddr v3, Pair, 0
+    v5 = const 20
+    store v4, v5
+    v6 = data d0
+    v7 = fieldaddr v6, Pair, 1
+    v8 = const 10
+    store v7, v8
+    v9 = data d0
+    v10 = fieldaddr v9, Pair, 0
+    v11 = load v10 : i64
+    v12 = data d0
+    v13 = fieldaddr v12, Pair, 1
+    v14 = load v13 : i64
+    v15 = const 5
+    v16 = compare eq i64 v2, v15 : Dec
+    switch v16 { Yes => b1, No => b2 }
+b1():
+    v17 = string s0
+    v18 = callsymbol puts(v17)
+    jump b3()
+b2():
+    v19 = string s1
+    v20 = callsymbol puts(v19)
+    jump b3()
+b3():
+    v21 = int add i64 v11, v14
+    v22 = call main_dsecond()
+    v23 = call main_dlast()
+    v24 = int add i64 v22, v23
+    v25 = int add i64 v21, v24
+    v26 = call main_dright__of__pair()
+    v27 = int add i64 v25, v26
+    callsymbol exit(v27)
+    unreachable
+}
+
+function main_dsecond() -> (i64) total {
+b0():
+    v0 = data d1
+    v1 = const 1
+    v2 = elemaddr v0, i64, v1
+    v3 = load v2 : i64
+    return v3
+}
+
+function main_dlast() -> (i64) total {
+b0():
+    v0 = data d1
+    v1 = const 3
+    v2 = elemaddr v0, i64, v1
+    v3 = load v2 : i64
+    return v3
+}
+
+function main_dright__of__pair() -> (i64) total {
+b0():
+    v0 = data d2
+    v1 = fieldaddr v0, Pair, 1
+    v2 = load v1 : i64
+    return v2
+}
+
+main = main_dmain
