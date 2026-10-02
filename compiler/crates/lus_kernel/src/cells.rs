@@ -759,6 +759,7 @@ pub(crate) fn content_list(
 /// | `replicate(k, e)` | `k` | `length_replicate` |
 /// | `append(a, b)` | `add` of the two lengths | `length_append` |
 /// | `take(k, a)`, where `k` is decided at most the length of `a` | `k` | `length_take` |
+/// | any other `take(k, a)` | `sub(n, sub(n, k))`, with `n` the length of `a` | `length_take_any` |
 /// | `drop(k, a)` | `sub(length(a), k)`: it truncates | `length_drop` |
 /// | `update(a, i, c)` | the length of `a` | `length_update` |
 /// | `set_nth(a, i, v)` | the length of `a` | `length_set_nth` |
@@ -912,8 +913,8 @@ type Inner<'a> = dyn FnMut(&mut Kernel, usize, &Value) -> Result<Option<Value>, 
 
 /// The length of the call of `id` with `args`, when `id` is a list function
 /// of the prelude whose equation the library states: `Some` of what
-/// [`list_length`] gives for it. `None` for any other call, and for a
-/// `take` that nothing decides to fit, which are read as any list is.
+/// [`list_length`] gives for it. `None` for any other call, which is read
+/// as any list is.
 fn call_length(
     kernel: &mut Kernel,
     cx: &Context,
@@ -946,22 +947,31 @@ fn call_length(
             }
         }
         [of, count, _] if id == builtins.take => {
-            // The prelude proves the length of a `take` that fits, so the
-            // count has to be decided at most the length taken from.
-            let Some(le) = builtins.le else {
-                return Ok(None);
-            };
-            if !law_stated(kernel, cx, Law::Take)? {
-                return Ok(None);
-            }
             let Some(whole) = inner(kernel, 2, of)? else {
                 return Ok(None);
             };
-            let fits = Value::new(ValueKind::TypeCon(le, vec![count.clone(), whole]));
-            if !arith::decides(kernel, cx, &fits)? {
+            // The prelude proves that a `take` that fits is as long as its
+            // count, so the count has to be decided at most the length
+            // taken from.
+            if let Some(le) = builtins.le
+                && law_stated(kernel, cx, Law::Take)?
+            {
+                let fits = Value::new(ValueKind::TypeCon(le, vec![count.clone(), whole.clone()]));
+                if arith::decides(kernel, cx, &fits)? {
+                    return Ok(Some(Some(count.clone())));
+                }
+            }
+            // And of any `take`, that it is as long as its list less what
+            // the count leaves of it: the smaller of the two, in the
+            // truncated `sub` that 3.1 reads.
+            let Some(sub) = builtins.sub else {
+                return Ok(None);
+            };
+            if !law_stated(kernel, cx, Law::TakeAny)? {
                 return Ok(None);
             }
-            Some(count.clone())
+            let left = call(sub, vec![whole.clone(), count.clone()]);
+            Some(call(sub, vec![whole, left]))
         }
         [of, count, _] if id == builtins.drop => {
             let Some(sub) = builtins.sub else {
@@ -1012,6 +1022,9 @@ pub enum Law {
     /// `length(take(count, items))` is `count`, given
     /// `Le(count, length(items))`.
     Take,
+    /// `length(take(count, items))` is
+    /// `sub(length(items), sub(length(items), count))`.
+    TakeAny,
     /// `length(drop(count, items))` is `sub(length(items), count)`.
     Drop,
     /// `length(update(c, i, value))` is `length(c)`.
@@ -1083,6 +1096,11 @@ fn read_law(kernel: &mut Kernel, depth: Lvl, law: Law) -> Result<bool, Refusal> 
             builtins.length_take,
             builtins.take,
             &[Of::Type, Of::Items, Of::Nat, Of::Fits],
+        ),
+        Law::TakeAny => (
+            kernel.named.length_take_any,
+            builtins.take,
+            &[Of::Type, Of::Items, Of::Nat],
         ),
         Law::Drop => (
             builtins.length_drop,
@@ -1189,6 +1207,18 @@ fn read_law(kernel: &mut Kernel, depth: Lvl, law: Law) -> Result<bool, Refusal> 
             call(function, vec![of.clone(), second.clone(), first.clone()]),
             second.clone(),
         ),
+        Law::TakeAny => {
+            let Some(sub) = builtins.sub else {
+                return Ok(false);
+            };
+            let whole = length_of(of, first);
+            let left = call(sub, vec![whole.clone(), second.clone()]);
+            (
+                of.clone(),
+                call(function, vec![of.clone(), second.clone(), first.clone()]),
+                call(sub, vec![whole, left]),
+            )
+        }
         Law::Drop => {
             let Some(sub) = builtins.sub else {
                 return Ok(false);

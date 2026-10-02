@@ -340,6 +340,35 @@ pub struct Kernel<'a> {
     /// (`lang.md` 2.3, 2.13). The core carries a name as a number, and what
     /// made the terms knows its text.
     pub some_value: &'a dyn Fn(Name) -> bool,
+    /// The declarations of the library the kernel reads and the signature
+    /// has no entry for.
+    pub named: Named,
+}
+
+/// The declarations of the library that a rule of the kernel reads and the
+/// signature has no entry for. Each is told to the kernel by what made the
+/// terms, as the name of `self` is, and a rule that needs one that is not
+/// told does not fire: the length of a `take` that is not decided to fit is
+/// the length of any list, and `align(T)` and the size of an integer of
+/// another width than that of `u64` are atoms.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Named {
+    /// `length_take_any` of the prelude: the length of a `take`, with no
+    /// premise (`lang.md` 2.10).
+    pub length_take_any: Option<GlobalId>,
+    /// `align` of `memory.lus`, the alignment of a type in bytes
+    /// (`lang.md` 2.10).
+    pub align: Option<GlobalId>,
+    /// `Integer` of `machine.lus`, the former of the type of a sign and a
+    /// width (`lang.md` 2.11).
+    pub integer: Option<GlobalId>,
+    /// The four widths of `machine.lus`, in order: 8, 16, 32 and 64 bits.
+    pub widths: [Option<CtorId>; 4],
+    /// `Byte` of `bytes.lus`, one byte (`lang.md` 2.10).
+    pub byte: Option<GlobalId>,
+    /// `Unaligned` of `bytes.lus`: a type at alignment 1 (`lang.md`
+    /// section 5).
+    pub unaligned: Option<GlobalId>,
 }
 
 /// The answer of a kernel that was told no name: no field is the value of a
@@ -372,7 +401,16 @@ impl<'a> Kernel<'a> {
             sorts_asked: BTreeMap::new(),
             laws: BTreeMap::new(),
             some_value: &no_name,
+            named: Named::default(),
         }
+    }
+
+    /// The same kernel, told the declarations of the library the signature
+    /// has no entry for.
+    #[must_use]
+    pub fn knowing(mut self, named: Named) -> Self {
+        self.named = named;
+        self
     }
 
     /// The same kernel, told which name is `self`, the value among the
@@ -428,7 +466,29 @@ pub fn check_named(
     globals: &[GlobalId],
     some_value: &dyn Fn(Name) -> bool,
 ) -> Result<(), Vec<Refusal>> {
-    let mut kernel = Kernel::new(store, signature, info).naming(some_value);
+    check_knowing(
+        store,
+        signature,
+        info,
+        globals,
+        some_value,
+        Named::default(),
+    )
+}
+
+/// [`check_named`], by a kernel told the declarations of the library the
+/// signature has no entry for ([`Named`]).
+pub fn check_knowing(
+    store: &TermStore,
+    signature: &Signature,
+    info: &CheckInfo,
+    globals: &[GlobalId],
+    some_value: &dyn Fn(Name) -> bool,
+    named: Named,
+) -> Result<(), Vec<Refusal>> {
+    let mut kernel = Kernel::new(store, signature, info)
+        .naming(some_value)
+        .knowing(named);
     let mut refusals: Vec<Refusal> = Vec::new();
     let refused = |refusals: &[Refusal], id: GlobalId| refusals.iter().any(|r| r.global == id);
     // Typing comes first for every global: the rules of recursion of a cycle

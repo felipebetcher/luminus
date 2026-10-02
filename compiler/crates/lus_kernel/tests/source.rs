@@ -648,7 +648,9 @@ fn over_cells(rest: &str) -> String {
 /// array, and for nothing else: by the checker, with the one type mismatch
 /// of that list (LUS2001), which leaves the kernel nothing to read, or by
 /// the kernel, which refuses `f` for a type that is not the one its place
-/// asks for.
+/// asks for. Either way the two checkers agree that the program is wrong;
+/// the rule of the kernel alone is asked of terms built by hand, in
+/// `refuse/lengths.rs`.
 #[track_caller]
 fn wrong_length(text: &str) {
     wrong_length_over(PRELUDE, text);
