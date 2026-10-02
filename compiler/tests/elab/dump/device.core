@@ -4,3 +4,7 @@ extern read : function (T: * Type, at: Ref(T), part: Part, device: Device(T, at,
 roles read(T implicit, at named, part implicit, device found)
 extern write : function (T: * Type, at: Ref(T), part: Part, device: Device(T, at, part), value: T) -> (device'1: Device(T, at, part))
 roles write(T implicit, at named, part implicit, device found, value named)
+extern split_device : tracked function (T: Type, at: Ref(T), p: Part, q: Part, device: Device(T, at, part_sum(p, q))) -> (left: Device(T, at, p), right: Device(T, at, q))
+roles split_device(T implicit, at named, p implicit, q implicit, device found)
+extern join_device : tracked function (T: Type, at: Ref(T), p: Part, q: Part, left: Device(T, at, p), right: Device(T, at, q)) -> (device: Device(T, at, part_sum(p, q)))
+roles join_device(T implicit, at named, p implicit, q implicit, left found, right found)
