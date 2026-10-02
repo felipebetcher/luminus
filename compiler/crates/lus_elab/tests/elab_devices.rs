@@ -281,3 +281,153 @@ fn the_address_of_a_register_of_a_block_is_a_value_form() {
     assert!(out.dump.contains("status_at : Ref(u64)"), "{}", out.dump);
     assert!(out.dump.contains("BLOCK.data.ref"), "{}", out.dump);
 }
+
+// ---- a `Device` cut and mended by field (`lang.md` 4.6) ---------------------------
+
+/// A block of two registers behind one declared value, and one with a
+/// block inside.
+const BLOCK: &str = "\
+pub Block = type { Block(status: u64, data: u64) };\n\
+pub Outer = type { Outer(first: u64, inner: Block) };\n\
+pub extern BLOCK: Ref(Block);\n\
+pub extern OUTER: Ref(Outer);\n";
+
+/// A register of a block is written and read at its own address: the
+/// `Device` of the block is cut by field, with no shell, and `main` leaves
+/// the `Device`s of the fields.
+#[test]
+fn a_register_of_a_block_is_written_and_read() {
+    let text = format!(
+        "{BLOCK}\
+         pub main = function (host: Host) -> (host) {{\n\
+         \x20   device.write(at = BLOCK.status.ref, value = 1);\n\
+         \x20   got = device.read(at = BLOCK.data.ref).got;\n\
+         \x20   device.write(at = BLOCK.data.ref, value = got);\n\
+         }};\n"
+    );
+    let out = passes("a_register_of_a_block_is_written_and_read", &text);
+    assert!(
+        out.dump.contains("cut(the device of `BLOCK`)"),
+        "{}",
+        out.dump
+    );
+    assert!(
+        out.dump.contains("Device(u64, BLOCK.status.ref, 1)"),
+        "{}",
+        out.dump
+    );
+    assert!(
+        out.dump.contains("Device(u64, BLOCK.data.ref, 1)"),
+        "{}",
+        out.dump
+    );
+    assert!(!out.dump.contains("Shell("), "{}", out.dump);
+}
+
+/// A request at the address of the block mends its `Device` from the
+/// `Device`s of its fields.
+#[test]
+fn the_device_of_a_block_is_mended_from_its_fields() {
+    let text = format!(
+        "{BLOCK}\
+         reset = function (held: Device(BLOCK)) -> (held) {{\n\
+         \x20   device.write(at = BLOCK.status.ref, value = 0);\n\
+         }};\n\
+         pub main = function (host: Host) -> (host) {{\n\
+         \x20   device.write(at = BLOCK.status.ref, value = 1);\n\
+         \x20   reset();\n\
+         }};\n"
+    );
+    let out = passes("the_device_of_a_block_is_mended_from_its_fields", &text);
+    assert!(out.dump.contains("mend(BLOCK, "), "{}", out.dump);
+}
+
+/// A register of a block inside a block cuts the outer block first, and
+/// the outer block is mended once the inner one is.
+#[test]
+fn a_block_inside_a_block_is_cut_and_mended() {
+    let text = format!(
+        "{BLOCK}\
+         whole = function (held: Device(OUTER)) -> (held) {{\n\
+         \x20   device.write(at = OUTER.inner.data.ref, value = 3);\n\
+         }};\n"
+    );
+    let out = passes("a_block_inside_a_block_is_cut_and_mended", &text);
+    assert!(out.dump.contains("mend(OUTER.inner.ref, "), "{}", out.dump);
+    assert!(out.dump.contains("mend(OUTER, "), "{}", out.dump);
+}
+
+/// The cut keeps the part: a half of the block reads a register of it, and
+/// is mended into a half.
+#[test]
+fn a_part_of_a_block_is_cut_at_that_part() {
+    let text = format!(
+        "{BLOCK}\
+         peek = function (held: Device(BLOCK, 1/2)) -> (got: u64, held) {{\n\
+         \x20   got = device.read(at = BLOCK.data.ref).got;\n\
+         \x20   (got)\n\
+         }};\n"
+    );
+    let out = passes("a_part_of_a_block_is_cut_at_that_part", &text);
+    assert!(
+        out.dump.contains("Device(u64, BLOCK.data.ref, 1/2)"),
+        "{}",
+        out.dump
+    );
+}
+
+/// The `Device` of one register does not answer for another register of
+/// the block.
+#[test]
+fn the_device_of_one_field_does_not_answer_for_another() {
+    let text = format!(
+        "{BLOCK}\
+         poke = function (held: Device(BLOCK.status.ref)) -> (held) {{\n\
+         \x20   device.write(at = BLOCK.data.ref, value = 0);\n\
+         }};\n"
+    );
+    fails(
+        "the_device_of_one_field_does_not_answer_for_another",
+        "LUS4018",
+        &text,
+    );
+}
+
+/// The block is mended from every field: one that went elsewhere is said.
+#[test]
+fn a_block_is_not_mended_where_a_field_is_missing() {
+    let text = format!(
+        "{BLOCK}\
+         extern keep: function (held: Device(BLOCK.status.ref)) -> Unit;\n\
+         lose = function (held: Device(BLOCK)) -> (held) {{\n\
+         \x20   keep();\n\
+         }};\n"
+    );
+    let out = fails(
+        "a_block_is_not_mended_where_a_field_is_missing",
+        "LUS4018",
+        &text,
+    );
+    assert!(
+        out.text.contains("a field of it is not here"),
+        "{}",
+        out.text
+    );
+}
+
+/// A function that is not `main` does not leave the `Device` of a field.
+#[test]
+fn a_function_that_is_not_main_does_not_leave_the_device_of_a_field() {
+    let text = format!(
+        "{BLOCK}\
+         extern keep: function (held: Device(BLOCK.status.ref)) -> Unit;\n\
+         lose = function (held: Device(BLOCK)) {{\n\
+         \x20   keep();\n\
+         }};\n"
+    );
+    fails(
+        "a_function_that_is_not_main_does_not_leave_the_device_of_a_field",
+        "LUS4001",
+        &text,
+    );
+}

@@ -110,6 +110,21 @@ pub enum Kind {
         /// out that the request fixes, in order.
         params: Vec<Option<Value>>,
     },
+    /// The `Device` of a record is cut into the `Device` of each field in
+    /// the program (`lang.md` 4.6). `to` is the address that is asked,
+    /// where the token is only proved to be at it.
+    CutDevice {
+        /// The `Device` of the record.
+        token: Token,
+        /// The address of the record as the request writes it.
+        to: Option<Value>,
+    },
+    /// The `Device` of the record at an address is mended from the
+    /// `Device`s of its fields.
+    MendDevice {
+        /// The address of the record.
+        at: Value,
+    },
     /// An access is split into two halves of what it is (`lang.md` 4.6):
     /// two requests of any part of it, in one call, take a half each.
     Halve {
@@ -201,6 +216,7 @@ impl Move {
     fn tokens(&self) -> Vec<&Token> {
         match &self.kind {
             Kind::Cut { token, .. }
+            | Kind::CutDevice { token, .. }
             | Kind::Halve { token }
             | Kind::Split { token, .. }
             | Kind::Spread { token }
@@ -212,7 +228,7 @@ impl Move {
             | Kind::AsValue { token, .. } => {
                 vec![token]
             }
-            Kind::MendArray { .. } => Vec::new(),
+            Kind::MendArray { .. } | Kind::MendDevice { .. } => Vec::new(),
             Kind::Mend { shell, .. } => vec![shell],
             Kind::Thaw { frozen } => vec![frozen],
             Kind::Join { left, right } => vec![left, right],
@@ -386,6 +402,8 @@ fn write_move(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> E
             asked,
             params,
         } => mend(ctx, made, shell, (asked.as_ref(), params), expected, body),
+        Kind::CutDevice { token, to } => cut_device(ctx, made, token, to.as_ref(), expected, body),
+        Kind::MendDevice { at } => mend_device(ctx, made, at, 0, expected, body),
         Kind::Halve { token } => split(ctx, made, token, None, expected, body),
         Kind::Split { token, part, rest } => {
             split(ctx, made, token, Some((part, rest)), expected, body)
@@ -661,6 +679,233 @@ fn cut(
         Some(&labels),
         &mut |ctx, _| body(ctx),
     )
+}
+
+/// The cut of the `Device` of a record by field (`Form::Cut`), around what
+/// `body` makes: the `Device` of each field in the program comes into scope
+/// with no name, at the part of the one that is cut (`lang.md` 4.6). A
+/// `Device` has no content, so there is no shell.
+fn cut_device(
+    ctx: &mut Ctx,
+    made: &Move,
+    token: &Token,
+    to: Option<&Value>,
+    expected: &Value,
+    body: Rest<'_>,
+) -> Elab<TermId> {
+    let Some(device) = ctx.cx().signature().builtins().device else {
+        return Err(made.error());
+    };
+    let origin = made.at;
+    let loc = ctx.loc(origin);
+    let (path, _, mut ty) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+    let Some(args) = arguments_of(ctx, &ty, device, 3)? else {
+        return Err(made.error());
+    };
+    let [cell, at, _] = args.as_slice() else {
+        return Err(made.error());
+    };
+    match record_ctor(ctx, cell)? {
+        None => return Err(made.error()),
+        Some(Some((_, false))) => {
+            let asked = to.unwrap_or(at);
+            return Err(not_visible(ctx, made, cell, asked, "by field"));
+        }
+        Some(_) => {}
+    }
+    let mut term = path;
+    let mut place = address_text(ctx, at);
+    if let Some(to) = to {
+        let at_ty = crate::memory::ref_of(ctx, cell.clone())?;
+        let crate::memory::Same::Proved(proof) =
+            crate::memory::same_address(ctx, to, at, &at_ty, origin)?
+        else {
+            return Err(made.error());
+        };
+        let Some((cast, cast_ty)) =
+            crate::equal_types::cast_along(ctx, origin, term, &ty, (1, to), proof)?
+        else {
+            return Err(made.error());
+        };
+        term = cast;
+        ty = cast_ty;
+        place = address_text(ctx, to);
+    }
+    let labels: Vec<String> = {
+        let mut locals = ctx.scope_locals();
+        let (cx, levels) = ctx.core_mut();
+        match lus_core::check::tokens::device_pieces(cx, levels, &mut locals, &ty, 0) {
+            Ok(pieces) => pieces,
+            Err(_) => return Err(made.error()),
+        }
+    }
+    .into_iter()
+    .map(|(_, name, _)| format!("{place}.{}", ctx.text_of(name)))
+    .collect();
+    let form = Form::Cut(term);
+    let cut_ty = match form_type_owing(ctx, form)? {
+        Ok(found) => found,
+        Err(_) => return Err(made.error()),
+    };
+    crate::tokens::used_by(ctx, path, loc, CUT);
+    let form = ctx.cx_mut().store_mut().add_form(form);
+    let value = ctx.add(Term::Form(form), origin);
+    let name = ctx.made_name(&format!("{place}.cut"));
+    with_tuple(
+        ctx,
+        (value, cut_ty),
+        name,
+        origin,
+        expected,
+        Some(&labels),
+        &mut |ctx, _| body(ctx),
+    )
+}
+
+/// The unused `Device` in scope whose address is `at`, by conversion, with
+/// its part.
+fn device_at(ctx: &mut Ctx, at: &Value) -> Elab<Option<(Unused, Value)>> {
+    let Some(device) = ctx.cx().signature().builtins().device else {
+        return Ok(None);
+    };
+    for token in crate::tokens::unused(ctx)? {
+        let Some(args) = arguments_of(ctx, &token.ty, device, 3)? else {
+            continue;
+        };
+        let [_, address, part] = args.as_slice() else {
+            continue;
+        };
+        if crate::call::converts_as_is(ctx, address, at)? {
+            return Ok(Some((token, part.clone())));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether an unused `Device` in scope is at the address of a field of the
+/// record at `at`, at any depth: the record was cut.
+fn device_inside(ctx: &mut Ctx, at: &Value) -> Elab<bool> {
+    let Some(device) = ctx.cx().signature().builtins().device else {
+        return Ok(false);
+    };
+    for token in crate::tokens::unused(ctx)? {
+        let Some(args) = arguments_of(ctx, &token.ty, device, 3)? else {
+            continue;
+        };
+        let Some(address) = args.get(1) else {
+            continue;
+        };
+        let mut base = crate::memory::field_base(&ctx.force(address)?);
+        while let Some(record) = base {
+            let record = ctx.force(&record)?;
+            if crate::call::converts_as_is(ctx, &record, at)? {
+                return Ok(true);
+            }
+            base = crate::memory::field_base(&record);
+        }
+    }
+    Ok(false)
+}
+
+/// The mend of the `Device` of the record at `at` from the `Device`s of its
+/// fields (`Form::Mend`), around what `body` makes (`lang.md` 4.6). A field
+/// that is a record that was cut is mended first. Every field is given at
+/// one part, which is the part of what is mended.
+fn mend_device(
+    ctx: &mut Ctx,
+    made: &Move,
+    at: &Value,
+    nested: u32,
+    expected: &Value,
+    body: Rest<'_>,
+) -> Elab<TermId> {
+    let Some(device) = ctx.cx().signature().builtins().device else {
+        return Err(made.error());
+    };
+    if nested >= MAX_MENDS {
+        return Err(made.error());
+    }
+    let origin = made.at;
+    let loc = ctx.loc(origin);
+    let at_ty = type_of(ctx, at)?;
+    let Some(cell) = crate::memory::pointee(ctx, &at_ty)? else {
+        return Err(made.error());
+    };
+    let place = address_text(ctx, at);
+    match record_ctor(ctx, &cell)? {
+        None => return Err(made.error()),
+        Some(Some((_, false))) => return Err(not_visible(ctx, made, &cell, at, "whole")),
+        Some(_) => {}
+    }
+    // The addresses of the fields do not depend on the part.
+    let whole = applied(
+        ctx,
+        device,
+        vec![cell, at.clone(), lus_core::check::tokens::whole()],
+    )?;
+    let pieces = {
+        let mut locals = ctx.scope_locals();
+        let (cx, levels) = ctx.core_mut();
+        match lus_core::check::tokens::device_pieces(cx, levels, &mut locals, &whole, 0) {
+            Ok(pieces) => pieces,
+            Err(_) => return Err(made.error()),
+        }
+    };
+    let mut parts = Vec::with_capacity(pieces.len());
+    for (_, name, ty) in &pieces {
+        let Some(args) = arguments_of(ctx, ty, device, 3)? else {
+            return Err(ElabError::Core(CoreError::Malformed));
+        };
+        let Some(address) = args.get(1) else {
+            return Err(ElabError::Core(CoreError::Malformed));
+        };
+        if let Some((token, _)) = device_at(ctx, address)? {
+            let (path, _, _) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+            parts.push(path);
+            continue;
+        }
+        if device_inside(ctx, address)? {
+            let inner = address.clone();
+            let next = nested.saturating_add(1);
+            return mend_device(ctx, made, &inner, next, expected, &mut |ctx| {
+                mend_device(ctx, made, at, next, expected, &mut *body)
+            });
+        }
+        let binder = &made.binder;
+        let field = ctx.text_of(*name);
+        let went = crate::tokens::went_at(ctx, device, address)?;
+        let why = match went.is_empty() {
+            true => format!("no `Device` of `{place}.{field}` is in scope"),
+            false => went.join(", "),
+        };
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::NO_ACCESS_HERE,
+                loc,
+                format!("`{binder}` asks `{place}` whole, and a field of it is not here: {why}"),
+            )
+            .with_data("binder", Data::str(binder)),
+        ));
+    }
+    let at_term = ctx.quote(at)?;
+    let range = ctx.cx_mut().store_mut().add_terms(&parts);
+    let form = Form::Mend(at_term, range);
+    let mended = match form_type_owing(ctx, form)? {
+        Ok(found) => found,
+        Err(_) => return Err(made.error()),
+    };
+    for path in parts {
+        crate::tokens::used_by(ctx, path, loc, MEND);
+    }
+    let form = ctx.cx_mut().store_mut().add_form(form);
+    let value = ctx.add(Term::Form(form), origin);
+    let here = ctx.locals_len();
+    let name = ctx.made_name(&format!("{place}.device"));
+    let ty = ctx.quote(&mended)?;
+    ctx.push_bound(None, name, mended, None);
+    let rest = body(ctx);
+    ctx.truncate_locals(here);
+    Ok(binding(ctx, name, ty, Written::None, value, rest?, origin))
 }
 
 /// How a message names each thing a cut gives: the shell of the record,

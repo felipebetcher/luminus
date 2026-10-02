@@ -543,6 +543,25 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: usize) -> Elab<Aske
                 crate::memory::pieces(ctx, request, &asked, &held, &otherwise)?;
             }
         }
+        // A `Device` is cut and mended by field as an access is, where no
+        // `Device` at the address asked is in scope (`lang.md` 4.6).
+        if chosen.is_empty() && is_device(ctx, &asked) {
+            let held: Vec<Unused> = scan
+                .candidates
+                .iter()
+                .filter(|one| one.used.is_none())
+                .map(|one| Unused {
+                    root: one.root,
+                    steps: one.steps.clone(),
+                    text: path_text(ctx, one.root, &one.steps),
+                    ty: one.ty.clone(),
+                })
+                .collect();
+            let none = no_token(ctx, request, &asked, &scan, pass == Pass::Last);
+            if let ElabError::Plain(otherwise) = none {
+                crate::memory::device_pieces(ctx, request, &asked, &held, &otherwise)?;
+            }
+        }
         if let Some((_, fit)) = doubted.first()
             && let Some(doubt) = &fit.doubt
         {
@@ -605,6 +624,12 @@ fn fact(
         }
     }
     Ok(Asked::Taken)
+}
+
+/// Whether a request is for a `Device`.
+fn is_device(ctx: &Ctx, asked: &Value) -> bool {
+    let device = ctx.cx().signature().builtins().device;
+    device.is_some() && matches!(asked, Value::Rigid(Head::Global(id), _) if Some(*id) == device)
 }
 
 /// Whether a request is for an `Access`, which its address chooses.

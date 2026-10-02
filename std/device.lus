@@ -12,7 +12,8 @@
 // functions below. A Device is found by its address, and it is cut by field,
 // by range and by part as an access is (lang.md 4.6): a block of registers is
 // one record, declared once, and the Device of one register is cut from the
-// Device of the block.
+// Device of the block. The cut by field leaves no shell: the Device of the
+// block is mended from the Devices of all its fields, at one part.
 //
 // What the backend does with each (lang.md section 5):
 //   read    a volatile load
