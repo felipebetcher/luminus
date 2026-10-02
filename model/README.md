@@ -1148,6 +1148,7 @@ by a free `tid`, and are what these stand on.
 |---|---|
 | `invariants/thread.v` | `running`, `thread_wp`, `instr`, and their rules. |
 | `std/invariant.v` | `RootMask`, `Mask`, `Above`, `take_mask`, `give_mask`, and soundness with the thread named. |
+| `std/moves.v` | `kind`, `Invariant`, `Stake`, `Permanent`, `Opened`, `Lent`, and one lemma for each move of `std/invariant.lus`. |
 | `std/atomic.v` | `Pending`, `Released`, `Acquires`, `Releases`, the fences and the instructions on a cell, each with the `Mask`. |
 | `std/assumptions.v` | `Print Assumptions` on each lemma of this section. |
 
@@ -1181,6 +1182,13 @@ So holding the `Mask` of a thread is running as that thread:
 |---|---|---|
 | `Mask(thread, bound)`, `RootMask(thread)`, `Above(thread, bound)` | `Mask th b`, `RootMask th`, `Above th b` | `std/invariant.v` |
 | `take_mask`, `give_mask` | `take_mask`, `give_mask` | `std/invariant.v` |
+| `Kind`, `Runs(kind, thread)`, `Owed(kind, Q)` | `kind`, `Runs kd th`, `Owed kd Q` | `std/moves.v` |
+| `Invariant(name, P, kind, level)`, `Stake(name, part)`, `Permanent(name)` | `Invariant n c kd l`, `Stake n q`, `Permanent n` | `std/moves.v` |
+| `Opened(name, kind, thread, bound)` | `Opened n kd th b bs` | `std/moves.v` |
+| `split_stake`, `join_stake` | `split_stake`, `join_stake` | `std/moves.v` |
+| `create`, `open`, `open_permanent`, `close`, `cancel`, `make_permanent` | the same names | `std/moves.v` |
+| an invariant that any thread opens is closed before the step ends | `opened_not_lent` | `std/moves.v` |
+| one token is not enough for the two families | `one_mask_twice` | `std/moves.v` |
 | an invariant that is open is not beside the `RootMask` | `opened_not_root` | `std/invariant.v` |
 | a rule of the machine, for the holder of the `Mask` | `instr_mask`, `thread_wp_mask` | `std/invariant.v` |
 | `released_view` | `released_view`, `running_released_view` | `std/invariant.v`, `invariants/thread.v` |
@@ -1217,10 +1225,24 @@ open the same invariant a second time: its content is held twice.
 
 **Where it differs from the library.**
 
-- An invariant of the kind `.Atomic` is still opened with two masks: the
-  `Mask` of the thread and the mask of the family `Shared`, which a step
-  lends (`thread_wp_atomic`). `load_open_thread` is the reading on one
-  instruction.
+- An invariant of the kind `.Atomic` or `.Sequential` is in the family
+  `Shared`, and its moves take two tokens: the `Mask` of the thread and
+  `Lent kd bs`, the mask of the family `Shared` at the bound `bs`, which a
+  step lends and takes back at `bs` (`thread_wp_atomic`,
+  `thread_wp_tracked`). So `create`, `open`, `open_permanent` and `cancel`
+  have one more premise, `Under kd l bs`: the level is below `bs`. `open`
+  gives `Lent kd l`, and `close` takes it and gives `Lent kd bs`. The
+  `Opened` records `bs` beside the bound of the `Mask`. At the kind
+  `.Local` the token and the premise are nothing, and the statement is the
+  one of the library. `load_open_thread` is the reading on one instruction.
+- One token cannot stand for both. Between two steps the mask of `Shared`
+  is beside the state of the machine, so the token a thread keeps has
+  none of it. Within a step, a token that `open` lowers and that the end
+  of the step accepts at any bound gives a content twice
+  (`one_mask_twice`): the token given back says the bound of the lent
+  mask in its type, and the one `open` gives is at another.
+- `fill` of `create` is an entailment with an update:
+  `Stake n 1 ∗ Kept ⊢ |==> interp mask (c n) ∗ L n`.
 - The lemmas of an instruction are stated at an order of the machine.
   The shapes of `std/atomic.lus`, with `Order`, `Did`, `Carries` and
   `Exchanged`, are not stated yet.

@@ -1,7 +1,7 @@
 (** What the lemmas that name the thread stand on. Each line prints "Closed
     under the global context": no axiom, and nothing admitted. *)
 
-From luminus.std Require Import invariant atomic.
+From luminus.std Require Import invariant atomic moves.
 From luminus.invariants Require Import world.
 
 (** The thread that runs. *)
@@ -57,3 +57,17 @@ Print Assumptions store_thread.
 Print Assumptions compare_exchange_thread.
 Print Assumptions rmw_thread.
 Print Assumptions load_open_thread.
+
+(** The moves of an invariant, over every kind. *)
+Print Assumptions opened_agree.
+Print Assumptions split_stake.
+Print Assumptions join_stake.
+Print Assumptions moves.create.
+Print Assumptions open_any.
+Print Assumptions moves.open.
+Print Assumptions open_permanent.
+Print Assumptions moves.close.
+Print Assumptions moves.cancel.
+Print Assumptions moves.make_permanent.
+Print Assumptions opened_not_lent.
+Print Assumptions one_mask_twice.
