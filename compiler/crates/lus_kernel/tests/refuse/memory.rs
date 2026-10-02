@@ -2,13 +2,14 @@
 //! of a form, broken once. The program with the rule kept is accepted beside
 //! the other programs that keep them.
 
+use lus_core::ids::GlobalId;
 use lus_core::store::Evidence;
-use lus_core::term::PiClass;
+use lus_core::term::{PiClass, Written};
 use lus_kernel::Why;
 
 use crate::forms::{
     self, E, Fm, Local, Point, Proof, Resource, TwoCells, block, call, cell, cut, end, field,
-    frame, ghost, half, here, lit, mend, of, plain, tuple_ty, v, whole,
+    fields, frame, ghost, half, here, lit, mend, of, plain, tuple, tuple_ty, v, whole,
 };
 
 // ---- the cell of a local ------------------------------------------------------
@@ -100,7 +101,8 @@ fn the_binder_of_a_cell_used_whole_is_refused() {
 
 #[test]
 fn a_cell_that_no_binding_binds_is_refused() {
-    // The cell is given to a function, with its frame mark.
+    // The cell is given to a function, with its frame mark, which only the
+    // end of that cell takes, in the body of its binding (`lang.md` 2.10).
     let mut fm = Fm::new();
     let u = fm.u64();
     let cell_ty = fm.cell_ty(u.clone());
@@ -112,7 +114,7 @@ fn a_cell_that_no_binding_binds_is_refused() {
     );
     let body = call(E::Global(take), &[here(cell(u))]);
     let id = fm.acting("give", &[], fm.unit(), body);
-    fm.refused(id, Why::Malformed);
+    fm.refused(id, Why::FrameMark);
 }
 
 #[test]
@@ -580,4 +582,142 @@ fn the_bytes_of_a_string_literal_in_code_are_refused() {
     let text = E::Closed(fm.c.str_ty);
     let id = fm.function("bytes", &[], text, here(E::Bytes("hello".to_string())));
     fm.refused(id, Why::ErasedUse);
+}
+
+// ---- a form whose place states no type ----------------------------------------------
+
+/// The pieces the cut of an access to a `Buf` at `p` that holds `old` gives
+/// (`lang.md` 2.10): the shell, the access to the cell of `cap`, and the
+/// access to the cell of `data`, whose type mentions `cap` and so is a
+/// some-type. With `swapped` the two accesses stand in the other order.
+fn pieces_of_a_buf(fm: &Fm, swapped: bool) -> E {
+    let u = fm.u64();
+    let ty = E::Con(fm.buf);
+    let cell_ty = E::TupleTy(vec![
+        ("#cap".to_string(), Written::Ghost, u.clone()),
+        (
+            "self".to_string(),
+            Written::None,
+            call(E::Global(fm.rows), &[v("#cap")]),
+        ),
+    ]);
+    let old = fm.init(ty.clone(), v("old"));
+    let held = tuple(cell_ty.clone(), &[of("old", 0), of("old", 1)]);
+    let held = fm.init(cell_ty.clone(), held);
+    let cap = fm.access(
+        u.clone(),
+        field(v("p"), 0),
+        fm.init(u, of("old", 0)),
+        whole(),
+    );
+    let data = fm.access(cell_ty, field(v("p"), 1), held, whole());
+    let shell = fm.shell(ty, v("p"), old, whole());
+    if swapped {
+        tuple_ty(&[("#shell", shell), ("#data", data), ("#cap", cap)])
+    } else {
+        tuple_ty(&[("#shell", shell), ("#cap", cap), ("#data", data)])
+    }
+}
+
+/// `split = function (p: Ref(Buf), old: 0 Buf, access: Access(p, old)) ->
+/// <pieces> { <body> }`.
+fn over_a_buf(result: fn(&Fm) -> E, body: E) -> (Fm, GlobalId) {
+    let mut fm = Fm::new();
+    let ty = E::Con(fm.buf);
+    let old = fm.init(ty.clone(), v("old"));
+    let params = [
+        plain("p", fm.ref_of(ty.clone())),
+        ghost("old", ty.clone()),
+        plain("access", fm.access(ty, v("p"), old, whole())),
+    ];
+    let result = result(&fm);
+    let id = fm.acting("split", &params, result, body);
+    (fm, id)
+}
+
+#[test]
+fn a_cut_that_is_the_body_of_a_function_gives_the_pieces_of_its_record() {
+    // No binding states the type of the cut: what a cut gives is read off
+    // the access it takes (`lang.md` 2.10).
+    let (fm, _) = over_a_buf(|fm| pieces_of_a_buf(fm, false), cut(v("access")));
+    fm.accepted();
+}
+
+#[test]
+fn a_cut_that_is_the_body_of_a_function_gives_its_pieces_in_the_order_of_the_fields() {
+    let (fm, id) = over_a_buf(|fm| pieces_of_a_buf(fm, true), cut(v("access")));
+    fm.refused_for(id, Why::Mismatch);
+}
+
+#[test]
+fn a_cut_is_no_function_to_call() {
+    let (fm, id) = over_a_buf(
+        |fm| pieces_of_a_buf(fm, false),
+        here(call(cut(v("access")), &[])),
+    );
+    fm.refused(id, Why::Arity);
+}
+
+/// `data_at = function (p: Ref(Buf)) -> Ref(<cell>) { p.data.ref }`: the
+/// cell of `data` holds a `Rows(c)` at any `c`, the type of the field with
+/// `cap` left out (`lang.md` 2.3, 2.10). With `stated` false the result says
+/// the cell holds a `Rows(0)`.
+fn address_of_a_dependent_field(stated: bool) -> (Fm, GlobalId) {
+    let mut fm = Fm::new();
+    let u = fm.u64();
+    let rows = |of: E| call(E::Global(fm.rows), &[of]);
+    let cell_ty = if stated {
+        E::TupleTy(vec![
+            ("#cap".to_string(), Written::Ghost, u),
+            ("self".to_string(), Written::None, rows(v("#cap"))),
+        ])
+    } else {
+        rows(lit(0))
+    };
+    let params = [plain("p", fm.ref_of(E::Con(fm.buf)))];
+    let result = fm.ref_of(cell_ty);
+    let id = fm.function("data_at", &params, result, field(v("p"), 1));
+    (fm, id)
+}
+
+#[test]
+fn the_address_of_a_dependent_field_that_is_the_body_of_a_function_passes() {
+    address_of_a_dependent_field(true).0.accepted();
+}
+
+#[test]
+fn the_address_of_a_dependent_field_is_no_address_of_the_field_at_one_value() {
+    let (fm, id) = address_of_a_dependent_field(false);
+    fm.refused_for(id, Why::Mismatch);
+}
+
+/// `again = function (p: Ref(Point), old: 0 Point, access: Access(p, old))
+/// -> Access(p, old) { match cut(access) { (shell, x, y) { mend(old, shell,
+/// x, y) } } }`. A branch has a hypothesis between its scrutinee and what it
+/// matched (`lang.md` 2.6), and a cut stands in code only, so no type states
+/// it: a cut that is taken apart is bound in front of its statement (2.7),
+/// as `point` binds it, and the branch then speaks of the name.
+#[test]
+fn a_cut_taken_apart_where_it_stands_has_no_hypothesis_to_state() {
+    let mut fm = Fm::new();
+    let ty = E::Con(fm.point);
+    let old = fm.init(ty.clone(), v("old"));
+    let params = [
+        plain("p", fm.ref_of(ty.clone())),
+        ghost("old", ty.clone()),
+        plain(
+            "access",
+            fm.access(ty.clone(), v("p"), old.clone(), whole()),
+        ),
+    ];
+    let result = fm.access(ty, v("p"), old.clone(), whole());
+    let body = fields(
+        cut(v("access")),
+        result.clone(),
+        &["shell", "x", "y"],
+        mend(old, v("shell"), &[v("x"), v("y")]),
+    );
+    let id = fm.acting("again", &params, result, here(body));
+    fm.refused(id, Why::Malformed);
+    forms::point(whole(), Point::Same).0.accepted();
 }

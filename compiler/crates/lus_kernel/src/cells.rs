@@ -1746,6 +1746,7 @@ fn layout_params(
             id: params,
             rest: Some(fields),
             implicit_first: true,
+            made: None,
         };
         // The parameters are the variables of the first levels, and the
         // fields those after them.

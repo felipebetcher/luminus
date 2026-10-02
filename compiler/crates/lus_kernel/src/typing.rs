@@ -997,6 +997,7 @@ fn type_con_type(kernel: &mut Kernel, id: TypeConId, at: Origin) -> Result<Value
             id: params,
             rest: Some(indices),
             implicit_first: false,
+            made: None,
         },
         Closure::Value {
             first,
@@ -1042,6 +1043,7 @@ fn ctor_type(kernel: &mut Kernel, id: CtorId, at: Origin) -> Result<Value, Refus
             id: owner_params,
             rest: Some(decl.fields),
             implicit_first: true,
+            made: None,
         },
         Closure::Value {
             first,
@@ -1715,6 +1717,7 @@ fn ctor_telescope(kernel: &Kernel, ctor: CtorId) -> Option<Telescope> {
         id: owner.params,
         rest: Some(decl.fields),
         implicit_first: true,
+        made: None,
     })
 }
 

@@ -9,11 +9,13 @@
 //! here is a rule of typing: what a form takes and what it gives. The count
 //! of uses says that a token given is used once.
 //!
-//! The cell of a field whose type mentions other fields has a tuple type
-//! that no term of the store writes, and the kernel adds no term. So the
-//! forms that give such a type, the cell of a local, a cut and the address
-//! of a field, are checked against the type their place asks for, piece by
-//! piece, and a mend is typed from its pieces.
+//! What a cut gives is a tuple, and the cell of a field whose type mentions
+//! other fields has a tuple type, that no term of the store writes. The
+//! kernel adds no term, so it holds the binders of such a type in the value
+//! (`value::Made`). A cut and the address of a field are typed from their
+//! parts, wherever they stand, and checked piece by piece where their place
+//! states the type. The cell of a local is typed where it is bound and
+//! nowhere else: only there does its frame mark have an end.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,7 +28,7 @@ use crate::class::{self, Class4};
 use crate::conv::conv;
 use crate::eval::{self, binder_type, binders, enter, eval, fresh, leave, whnf};
 use crate::typing::{self, Closedness, Context, Local, Position, check, type_of};
-use crate::value::{Elim, Env, FIRST_PLACEHOLDER, Telescope, Value, ValueKind};
+use crate::value::{Elim, Env, FIRST_PLACEHOLDER, Made, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, ending, size};
 
 // ---- the names the forms are read against ------------------------------------
@@ -239,12 +241,23 @@ fn one_constructor(
 /// tuple type whose last field is named `self` and whose other fields are
 /// erased (`lang.md` 2.3, 2.13). No field of the source has that name, so a
 /// tuple written with erased fields and then one more is no some-type.
-fn some_type<'b>(kernel: &Kernel, fields: &'b [Binder]) -> Option<(&'b Binder, &'b [Binder])> {
+///
+/// A some-type that typing computed says that it is one: no name of its
+/// binders is one a source wrote.
+fn some_type<'b>(
+    kernel: &Kernel,
+    telescope: &Telescope,
+    fields: &'b [Binder],
+) -> Option<(&'b Binder, &'b [Binder])> {
     let (last, left_out) = fields.split_last()?;
     let erased = left_out
         .iter()
         .all(|binder| binder.written == Written::Ghost);
-    ((kernel.some_value)(last.name) && erased).then_some((last, left_out))
+    let named = match &telescope.made {
+        Some(made) => made.some,
+        None => (kernel.some_value)(last.name),
+    };
+    (named && erased).then_some((last, left_out))
 }
 
 /// Reads the type of a cell as a record, or `None` when it has no fields.
@@ -260,7 +273,7 @@ fn record_of(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<Option<Rec
     // value. Any other tuple type is a record, cut field by field.
     if let ValueKind::TupleTy(some, _) = normal.kind() {
         let list = binders(kernel, some, Origin::CHECKER)?;
-        if let Some((last, left_out)) = some_type(kernel, &list) {
+        if let Some((last, left_out)) = some_type(kernel, some, &list) {
             let mut opened = cx.clone();
             let mut vars = Vec::with_capacity(left_out.len());
             let mut types = Vec::with_capacity(left_out.len());
@@ -511,7 +524,7 @@ fn is_cell_type(
         return Ok(false);
     };
     let list = binders(kernel, telescope, Origin::CHECKER)?;
-    let Some((last, left_out)) = some_type(kernel, &list) else {
+    let Some((last, left_out)) = some_type(kernel, telescope, &list) else {
         return Ok(false);
     };
     if left_out.len() != mentioned.len() {
@@ -543,6 +556,65 @@ fn is_cell_type(
     let given = binder_type(kernel, telescope, last, earlier)?;
     let under = Lvl(depth.0.saturating_add(count(left_out.len())));
     conv(kernel, under, &given, &wanted)
+}
+
+/// A binder of a tuple type that typing computed: its type is kept beside
+/// it, so the term it names is one the store does not hold.
+fn made_binder(name: lus_core::ids::Name, written: Written) -> Binder {
+    Binder::new(name, TermId::new(u32::MAX), written, false)
+}
+
+/// The tuple type of fields of those types, in order, each under the
+/// variables `first`, `first + 1`, and so on for the fields before it, with
+/// what is written at the head of each.
+fn made_tuple(binders: Vec<Binder>, first: Lvl, types: Vec<Value>, some: bool) -> Value {
+    let telescope = Telescope::of_made(Made {
+        binders,
+        first,
+        types,
+        some,
+    });
+    Value::new(ValueKind::TupleTy(telescope, None))
+}
+
+/// The type of the cell of field `number` of the record (`lang.md` 2.10):
+/// the type of the field when it mentions nothing, and otherwise a
+/// some-type, the tuple type of what it mentions, each erased, in order,
+/// and of the field as its value. It is the type [`is_cell_type`] accepts.
+fn cell_type(
+    kernel: &mut Kernel,
+    record: &Record,
+    number: usize,
+    at: Origin,
+) -> Result<Value, Refusal> {
+    let (Some((_, field_ty)), Some(field), Some(mentioned)) = (
+        record.vars.get(number),
+        record.fields.get(number),
+        record.mentions.get(number),
+    ) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    if mentioned.is_empty() {
+        return Ok(field_ty.clone());
+    }
+    let first = eval::placeholders(kernel, count(mentioned.len() + 1), at)?;
+    let mut renamed: BTreeMap<Lvl, Value> = BTreeMap::new();
+    let mut made = Vec::with_capacity(mentioned.len() + 1);
+    let mut types = Vec::with_capacity(mentioned.len() + 1);
+    for (place, slot) in mentioned.iter().enumerate() {
+        let Some((var, ty)) = record.slot(*slot) else {
+            return Err(kernel.refuse(at, Why::Malformed));
+        };
+        types.push(eval::substitute(kernel, ty, &renamed)?);
+        made.push(made_binder(field.name, Written::Ghost));
+        if let Some(lvl) = level_of(var) {
+            let stands = Value::var(Lvl(first.0.saturating_add(count(place))));
+            renamed.insert(lvl, stands);
+        }
+    }
+    types.push(eval::substitute(kernel, field_ty, &renamed)?);
+    made.push(made_binder(field.name, field.written));
+    Ok(made_tuple(made, first, types, true))
 }
 
 /// The value of a record that a full content holds: the parameters left
@@ -777,12 +849,10 @@ pub(crate) fn form_of(kernel: &Kernel, term: TermId) -> Option<Form> {
     }
 }
 
-/// The type of a form whose type can be read off its parts: a `Part`
-/// literal, the type of a frame mark, the end of a cell, a mend, the address
-/// of a field whose type mentions no other, and the two erased readings of a
-/// string literal. The cell of a local and a cut give a tuple of tokens
-/// whose type their place states, so they stand where a type is asked for
-/// (`Why::Malformed` here).
+/// The type of a form, read off its parts: a `Part` literal, the type of a
+/// frame mark, the end of a cell, a cut, a mend, the address of a field, and
+/// the two erased readings of a string literal. The cell of a local stands
+/// as the value of a binding only (`Why::FrameMark` here).
 pub(crate) fn type_of_form(
     kernel: &mut Kernel,
     cx: &Context,
@@ -838,13 +908,61 @@ pub(crate) fn type_of_form(
             let literal = Value::new(ValueKind::Str(id));
             Ok(applied_to(frozen, vec![text, literal, content]))
         }
-        Form::Cell(_) | Form::Cut(_) => Err(kernel.refuse(at, Why::Malformed)),
+        Form::Cut(access) => cut_type(kernel, cx, access, at),
+        // The cell of a local is the cell of a binding: its frame mark is
+        // taken by the end of that cell, in the body of the binding, and by
+        // nothing else (`lang.md` 2.10). Anywhere else the mark has no end.
+        Form::Cell(_) => Err(kernel.refuse(at, Why::FrameMark)),
     }
 }
 
-/// Checks a form whose type its place states against `expected`, and says
-/// whether `term` was one: the cell of a local, which stands only as the
-/// value of a binding (`binding`), a cut, and the address of a field.
+/// The type of the cut by field of an access to a record (`lang.md` 2.10):
+/// the tuple of the shell of the record and of what [`cutting`] gives for
+/// each field that is not erased, in order. A field that is a token writes
+/// no mark: an `Access` and a `Shell` are of class `tracked` by their type.
+fn cut_type(
+    kernel: &mut Kernel,
+    cx: &Context,
+    access: TermId,
+    at: Origin,
+) -> Result<Value, Refusal> {
+    in_code(kernel, cx, at)?;
+    let builtins = *kernel.signature.builtins();
+    let access_ty = type_of(kernel, cx, access)?;
+    let Some(args) = arguments(kernel, &access_ty, builtins.access, 4)? else {
+        return Err(kernel.refuse_at(access, Why::Mismatch));
+    };
+    let [ty, record_at, content, part] = args.as_slice() else {
+        return Err(kernel.refuse_at(access, Why::Mismatch));
+    };
+    let cut = cutting(kernel, cx, [ty, record_at, content, part], Why::Cut, at)?;
+    let shell_id = named(kernel, builtins.shell, at)?;
+    let mut types = vec![applied_to(shell_id, args.clone())];
+    for piece in &cut.pieces {
+        types.push(match piece {
+            Piece::Token(token) => token.clone(),
+            Piece::Cell(number) => {
+                let cell_ty = cell_type(kernel, &cut.record, *number, at)?;
+                let field_at = Value::new(ValueKind::FieldAt(cut.at.clone(), count(*number)));
+                let content = cell_content(kernel, &cut, *number, &cell_ty, at)?;
+                access_to(kernel, [cell_ty, field_at, content, cut.part.clone()], at)?
+            }
+        });
+    }
+    // No piece of a cut speaks of another, so no type names a binder.
+    let first = eval::placeholders(kernel, count(types.len()), at)?;
+    let name = lus_core::ids::Name(0);
+    let made = types
+        .iter()
+        .map(|_| made_binder(name, Written::None))
+        .collect();
+    Ok(made_tuple(made, first, types, false))
+}
+
+/// Checks a form against the type `expected` that its place states, piece
+/// by piece, and says whether `term` was one: the cell of a local, which
+/// stands only as the value of a binding (`binding`), a cut, and the address
+/// of a field.
 pub(crate) fn checked(
     kernel: &mut Kernel,
     cx: &Context,
@@ -856,7 +974,7 @@ pub(crate) fn checked(
     match form_of(kernel, term) {
         Some(Form::Cell(ty)) => {
             if !binding {
-                return Err(kernel.refuse(at, Why::Malformed));
+                return Err(kernel.refuse(at, Why::FrameMark));
             }
             check_cell(kernel, cx, ty, expected, at)?;
         }
@@ -1141,8 +1259,7 @@ fn place_names(kernel: &Kernel, place: Place, binder: u32) -> bool {
 /// The address of a field (`lang.md` 2.10): from the `Ref` of a record to
 /// the `Ref` of the cell of one of its fields in the program (`Why::Cell`
 /// else). The type of the cell is checked against `expected` when the place
-/// states one, and read off the field otherwise, which only a field whose
-/// type mentions no other allows.
+/// states one, and read off the field otherwise ([`cell_type`]).
 fn field_type(
     kernel: &mut Kernel,
     cx: &Context,
@@ -1180,12 +1297,10 @@ fn field_type(
             }
             Ok(expected.clone())
         }
-        None => match (read.vars.get(number), read.mentions.get(number)) {
-            (Some((_, ty)), Some(mentioned)) if mentioned.is_empty() => {
-                ref_to(kernel, ty.clone(), at)
-            }
-            _ => Err(kernel.refuse(at, Why::Malformed)),
-        },
+        None => {
+            let cell = cell_type(kernel, &read, number, at)?;
+            ref_to(kernel, cell, at)
+        }
     }
 }
 

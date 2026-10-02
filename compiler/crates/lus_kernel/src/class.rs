@@ -1425,6 +1425,7 @@ impl Walk<'_, '_> {
             id: ctor.fields,
             rest: None,
             implicit_first: false,
+            made: None,
         };
         Ok(Some((telescope, list.to_vec())))
     }

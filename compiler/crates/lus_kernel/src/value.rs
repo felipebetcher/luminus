@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use lus_core::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, Lvl, MatchId, StrId};
 use lus_core::ids::{TelescopeId, TermId, TypeConId};
-use lus_core::term::{LendKind, PiClass, SortClass};
+use lus_core::term::{Binder, LendKind, PiClass, SortClass};
 use num_bigint::BigUint;
 
 use crate::level::Level;
@@ -233,6 +233,29 @@ pub struct Telescope {
     /// True when every binder of the first part is read as erased and
     /// implicit: the parameters of a type in the type of its constructor.
     pub implicit_first: bool,
+    /// The binders themselves, when no telescope of the store writes them:
+    /// `id` then names nothing.
+    pub made: Option<Rc<Made>>,
+}
+
+/// The binders of a tuple type that typing computed and no term writes: what
+/// the cut of an access gives, and the type of the cell of a field whose
+/// type mentions other fields (`lang.md` 2.10). The kernel adds no telescope
+/// to the store, so the value holds them.
+#[derive(Debug)]
+pub struct Made {
+    /// One binder for each field. The type of each is in `types`: its `ty`
+    /// is a term the store does not hold.
+    pub binders: Vec<Binder>,
+    /// The variable that stands for the first binder in `types`; the binder
+    /// of number `i` is `first + i`. No context reaches these levels.
+    pub first: Lvl,
+    /// The type of each binder, in which those variables stand for the
+    /// binders before it.
+    pub types: Vec<Value>,
+    /// True when the tuple type is a some-type: its last binder is the
+    /// value, and the others are the parameters left out (`lang.md` 2.3).
+    pub some: bool,
 }
 
 impl Telescope {
@@ -243,6 +266,18 @@ impl Telescope {
             id,
             rest: None,
             implicit_first: false,
+            made: None,
+        }
+    }
+
+    /// The binders `made`, which no telescope of the store writes.
+    pub fn of_made(made: Made) -> Self {
+        Telescope {
+            env: Env::new(),
+            id: TelescopeId::new(u32::MAX),
+            rest: None,
+            implicit_first: false,
+            made: Some(Rc::new(made)),
         }
     }
 }
