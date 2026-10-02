@@ -227,6 +227,9 @@ codes! {
     /// state given to `spawn`, of the content of an invariant or of the kept
     /// part of a `Trade`.
     MASK_OR_OPEN_INVARIANT_STORED = 4025, "a mask or an open invariant is stored";
+    /// A mention inside a lambda of a variable of the enclosing scope whose
+    /// type is of class `0` and is not objective.
+    CAPTURES_A_FACT_NOT_OBJECTIVE = 4028, "a lambda captures a fact that is not objective";
     /// A recursive call that no argument makes smaller.
     RECURSION_NOT_STRUCTURAL = 5001, "recursion is not structural";
     /// A call to a loop that something runs after.

@@ -1049,8 +1049,31 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
     {
         ctx.note_read_fact(id);
     }
+    // The declared types of the library that `Objective` answers by name
+    // and not by their class (`lang.md` 3.8): a token that every thread
+    // holds as it is, and a fact that says what its thread has seen.
+    if let Some(id) = global {
+        let answer = match (module.as_str(), name.as_str()) {
+            ("std.invariant", "Invariant" | "Permanent" | "Stake")
+            | ("std.ghost", "Own")
+            | ("std.memory", "Alloc")
+            | ("std.atomic", "Cell" | "Wrote") => Some(true),
+            ("std.memory", "Access" | "Frozen")
+            | ("std.invariant", "Mask" | "Above")
+            | (
+                "std.atomic",
+                "In" | "Seen" | "Turn" | "Pending" | "Released" | "Acquires" | "Releases",
+            ) => Some(false),
+            _ => None,
+        };
+        if let Some(answer) = answer {
+            ctx.cx_mut().signature_mut().set_objective(id, answer);
+        }
+    }
     let builtins = ctx.cx_mut().signature_mut().builtins_mut();
     match (module.as_str(), name.as_str(), what) {
+        ("std.prelude", "Objective", Builtin::Global(id)) => builtins.objective = Some(id),
+        ("std.atomic", "At", Builtin::Global(id)) => builtins.at = Some(id),
         ("std.prelude", "Nat", Builtin::Type(id)) => builtins.nat = Some(id),
         ("std.prelude", "add", Builtin::Global(id)) => builtins.add = Some(id),
         ("std.prelude", "sub", Builtin::Global(id)) => builtins.sub = Some(id),

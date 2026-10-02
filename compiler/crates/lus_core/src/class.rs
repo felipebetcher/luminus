@@ -1476,7 +1476,7 @@ impl<'a, 'f> Walk<'a, 'f> {
         let mut shared: Option<Sym> = None;
         let mut differ = false;
         self.matches.push(id);
-        let bodies = self.branch_bodies(id, env, next);
+        let bodies = branch_bodies(self.cx, self.level(), id, env, next);
         let mut failed = None;
         for body in bodies? {
             let opened = body.under.len();
@@ -1522,55 +1522,6 @@ impl<'a, 'f> Walk<'a, 'f> {
         })
     }
 
-    /// The body of each branch of a `match`, and of its catch-all, each
-    /// under fresh variables for the fields of its constructor and then for
-    /// its hypotheses (`lang.md` 2.6), the first at the next level of the
-    /// walk.
-    fn branch_bodies(&self, id: MatchId, env: &Env, rec: u32) -> Result<Vec<Body>, CoreError> {
-        let data = self.cx.store().match_data(id).ok_or(CoreError::BadId)?;
-        let branches: Vec<BranchData> = self.cx.store().branches(data.branches).to_vec();
-        let mut found = Vec::with_capacity(branches.len().saturating_add(1));
-        for branch in branches {
-            let mut under: Vec<Name> = match branch.ctor {
-                Some(ctor) => {
-                    let decl = self.cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
-                    let fields = self.cx.store().telescope(decl.fields);
-                    let fields = fields.ok_or(CoreError::BadId)?;
-                    fields.iter().map(|binder| binder.name).collect()
-                }
-                None => self.cx.store().names(branch.names).to_vec(),
-            };
-            let mut level = self.level().0;
-            let mut fresh = Vec::with_capacity(under.len());
-            for _ in &under {
-                fresh.push(Value::var(Lvl(level)));
-                level = level.saturating_add(1);
-            }
-            let binders = ctor_binders(self.cx, branch.ctor);
-            let mut inner = bind_fields(self.cx, env, binders, &fresh, rec)?;
-            let hypotheses = self.cx.store().telescope(branch.hypotheses);
-            for binder in hypotheses.ok_or(CoreError::BadId)? {
-                inner = inner.push(Value::var(Lvl(level)));
-                level = level.saturating_add(1);
-                under.push(binder.name);
-            }
-            found.push(Body {
-                value: eval_at(self.cx, &inner, branch.body, rec)?,
-                under,
-                term: branch.body,
-            });
-        }
-        // A catch-all stands under no binder.
-        if let Some(body) = data.default {
-            found.push(Body {
-                value: eval_at(self.cx, env, body, rec)?,
-                under: Vec::new(),
-                term: body,
-            });
-        }
-        Ok(found)
-    }
-
     /// The first type a sort does not hold, in `ty` (rules 2 of `lang.md`
     /// 1.3 and 1.4). A `match` that does not reduce and is no call of a
     /// definition belongs to the sort when each of its branches does, so it
@@ -1600,7 +1551,7 @@ impl<'a, 'f> Walk<'a, 'f> {
             _ => return self.whole_misfit(ty, sort, under, term, rec),
         };
         self.matches.push(id);
-        let bodies = self.branch_bodies(id, &env, next);
+        let bodies = branch_bodies(self.cx, self.level(), id, &env, next);
         let mut found = Ok(None);
         for body in bodies? {
             let mut names = under.to_vec();
@@ -1678,12 +1629,66 @@ impl<'a, 'f> Walk<'a, 'f> {
 }
 
 /// The body of one branch of a `match` under fresh variables.
-struct Body {
-    value: Value,
+pub(crate) struct Body {
+    pub(crate) value: Value,
     /// The names of the variables the branch binds, the outermost first.
-    under: Vec<Name>,
+    pub(crate) under: Vec<Name>,
     /// The body as the `match` holds it.
-    term: TermId,
+    pub(crate) term: TermId,
+}
+
+/// The body of each branch of a `match`, and of its catch-all, each under
+/// fresh variables for the fields of its constructor and then for its
+/// hypotheses (`lang.md` 2.6), the first at `level`.
+pub(crate) fn branch_bodies(
+    cx: &Cx,
+    level: Lvl,
+    id: MatchId,
+    env: &Env,
+    rec: u32,
+) -> Result<Vec<Body>, CoreError> {
+    let data = cx.store().match_data(id).ok_or(CoreError::BadId)?;
+    let branches: Vec<BranchData> = cx.store().branches(data.branches).to_vec();
+    let mut found = Vec::with_capacity(branches.len().saturating_add(1));
+    for branch in branches {
+        let mut under: Vec<Name> = match branch.ctor {
+            Some(ctor) => {
+                let decl = cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
+                let fields = cx.store().telescope(decl.fields);
+                let fields = fields.ok_or(CoreError::BadId)?;
+                fields.iter().map(|binder| binder.name).collect()
+            }
+            None => cx.store().names(branch.names).to_vec(),
+        };
+        let mut level = level.0;
+        let mut fresh = Vec::with_capacity(under.len());
+        for _ in &under {
+            fresh.push(Value::var(Lvl(level)));
+            level = level.saturating_add(1);
+        }
+        let binders = ctor_binders(cx, branch.ctor);
+        let mut inner = bind_fields(cx, env, binders, &fresh, rec)?;
+        let hypotheses = cx.store().telescope(branch.hypotheses);
+        for binder in hypotheses.ok_or(CoreError::BadId)? {
+            inner = inner.push(Value::var(Lvl(level)));
+            level = level.saturating_add(1);
+            under.push(binder.name);
+        }
+        found.push(Body {
+            value: eval_at(cx, &inner, branch.body, rec)?,
+            under,
+            term: branch.body,
+        });
+    }
+    // A catch-all stands under no binder.
+    if let Some(body) = data.default {
+        found.push(Body {
+            value: eval_at(cx, env, body, rec)?,
+            under: Vec::new(),
+            term: body,
+        });
+    }
+    Ok(found)
 }
 
 /// The definition a glued value is a call of, with its arguments, when
