@@ -51,6 +51,7 @@ theories/invariants/mutex.v
 theories/invariants/paradox.v
 theories/invariants/weak.v
 theories/invariants/soundness.v
+theories/invariants/thread.v
 theories/machine.v
 theories/types.v
 theories/access.v
@@ -79,3 +80,6 @@ theories/numbers.v
 theories/atomics/sequential.v
 theories/atomics/assumptions.v
 theories/threads/assumptions.v
+theories/std/invariant.v
+theories/std/atomic.v
+theories/std/assumptions.v
