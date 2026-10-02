@@ -133,7 +133,7 @@ type Signature = (u32, u32, bool);
 /// Nodes are hash-consed, [`Closure::merge`] propagates congruences,
 /// [`Closure::same`] answers, and [`Closure::explain`] gives the chain of steps
 /// a proof term is built from.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Closure {
     /// What each node stands for, by node number.
     shapes: Vec<Shape>,

@@ -76,6 +76,7 @@ enum HeadKind {
 
 /// One head or leaf of the table: the value it stands for and, for each of its
 /// argument positions, whether congruence may be taken there.
+#[derive(Clone)]
 struct Leaf {
     /// The value, so that the head can be written out again under one more
     /// binder when a family for `cong` is built. A field has none: the core
@@ -89,6 +90,7 @@ struct Leaf {
 }
 
 /// What a node of the closure stands for, when it stands for a whole term.
+#[derive(Clone)]
 struct Known {
     /// The value, as the source wrote it.
     value: Value,
@@ -104,7 +106,7 @@ struct Known {
 ///
 /// One table belongs to one scope: every value is curried under the same
 /// binders, which is the scope of the hole being decided.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Terms {
     /// The binders every value of this table stands under.
     depth: Option<Lvl>,

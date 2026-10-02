@@ -42,6 +42,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use lus_core::arith::certificate::{Certificate, check};
 use lus_core::arith::rational::Rational;
@@ -67,6 +68,7 @@ use lus_core::print::{PrintOptions, print_open_term};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::Builtins;
 use lus_core::store::{Evidence, LexCase};
+use lus_core::strict::variables_named;
 use lus_core::term::{Binder, DecidedData, PiClass, SortClass, Term, Written};
 use lus_core::value::{Args, Elim, Env, Head, UnfoldHead, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
@@ -589,12 +591,54 @@ struct Scope {
     fixed: RefCell<Option<Facts>>,
     /// Whether two cases of a `Lex` were refuted under different facts.
     mixed: Cell<bool>,
+    /// The closure over the equalities the hole holds, as the atoms of a
+    /// goal of 3.1 are read into it, for each of the two readings of
+    /// `lang.md` 3.2: computed, then folded. The facts of a scope do not
+    /// change while its goal is decided, so it is read once and each goal of
+    /// arithmetic starts from a copy.
+    atoms: RefCell<[Option<Rc<Read>>; 2]>,
+    /// The limits that are being written down for a closure that is kept.
+    noting: RefCell<Option<Vec<String>>>,
+    /// What closing a goal reads of the scope, by the depth it is closed at.
+    unfolded: RefCell<BTreeMap<Lvl, Rc<Unfolded>>>,
+    /// True while a goal is asked whose failure nobody reads: the error is
+    /// then not written out.
+    unexplained: Cell<bool>,
+}
+
+/// What closing a goal at one depth reads of the scope and not of the goal:
+/// it is the same for every goal closed there.
+struct Unfolded {
+    /// Every local as what the branches define it to be.
+    unfold: Env,
+    /// The locals no branch defines.
+    open: Vec<Lvl>,
+    /// For the proof of a hypothesis, by its term: the proof with every
+    /// definition unfolded, whether it names a parameter of the goal, and
+    /// the locals it mentions.
+    proofs: RefCell<BTreeMap<TermId, Mentions>>,
+    /// For a binder: its type with every definition unfolded, and the locals
+    /// the type mentions.
+    types: RefCell<BTreeMap<Lvl, (TermId, Vec<Lvl>)>>,
+}
+
+/// A proof written with every definition unfolded, whether it names a
+/// parameter of the goal, and the locals it mentions.
+type Mentions = (TermId, bool, Vec<Lvl>);
+
+/// A closure that is kept, with the limits its reading met.
+struct Read {
+    run: Run,
+    notes: Vec<String>,
 }
 
 impl Scope {
     /// Writes down a limit, once. One limit is reached by many values of one
     /// hole and says the same thing each time.
     fn note(&self, said: String) {
+        if let Some(kept) = self.noting.borrow_mut().as_mut() {
+            kept.push(said.clone());
+        }
         let mut notes = self.notes.borrow_mut();
         if !notes.contains(&said) {
             notes.push(said);
@@ -744,6 +788,10 @@ impl Decide<'_> {
             differ: RefCell::new(None),
             fixed: RefCell::new(None),
             mixed: Cell::new(false),
+            atoms: RefCell::new([None, None]),
+            noting: RefCell::new(None),
+            unfolded: RefCell::new(BTreeMap::new()),
+            unexplained: Cell::new(false),
         };
         // The type of binder `i` stands under the binders before it.
         for (at, ty) in parts.types.iter().enumerate() {
@@ -1646,6 +1694,9 @@ impl Decide<'_> {
         goal: &Value,
         reason: String,
     ) -> Result<Box<HoleError>, CoreError> {
+        if scope.unexplained.get() {
+            return Ok(Box::new(unexplained()));
+        }
         let shown = self.show(cx, scope, goal)?;
         Ok(Box::new(HoleError {
             code: codes::ARITHMETIC_HOLE_FAILS,
@@ -1687,6 +1738,9 @@ impl Decide<'_> {
                     )))));
                 }
                 Ok(Refuted::Proved(certificate, facts))
+            }
+            Decision::Counterexample(_) if scope.unexplained.get() => {
+                Ok(Refuted::Failed(Box::new(unexplained())))
             }
             Decision::Counterexample(values) => Ok(Refuted::Failed(self.counterexample(
                 cx,
@@ -1844,7 +1898,7 @@ impl Decide<'_> {
         atoms: &[(Value, bool)],
         terms: Terms,
     ) -> Result<Option<Vec<(TermId, Value)>>, CoreError> {
-        let mut run = self.closure_of(cx, levels, scope, false, terms)?;
+        let mut run = self.atoms_closure(cx, levels, scope, terms)?;
         if run.reasons.hypotheses.is_empty() {
             return Ok((!run.cut()).then(Vec::new));
         }
@@ -1939,6 +1993,44 @@ impl Decide<'_> {
             ));
         }
         Ok(node)
+    }
+
+    /// The closure the atoms of a goal of 3.1 are read into: the one over
+    /// the equalities the hole holds, read once for the scope and copied for
+    /// each goal. `terms` is empty and says which reading it is.
+    fn atoms_closure(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        terms: Terms,
+    ) -> Result<Run, CoreError> {
+        let reading = usize::from(terms.is_folded());
+        let kept = scope
+            .atoms
+            .borrow()
+            .get(reading)
+            .and_then(|kept| kept.clone());
+        if let Some(read) = kept {
+            // The limits the reading met are limits of every goal that
+            // starts from it.
+            for said in &read.notes {
+                scope.note(said.clone());
+            }
+            return Ok(read.run.clone());
+        }
+        let outer = scope.noting.replace(Some(Vec::new()));
+        let made = self.closure_of(cx, levels, scope, false, terms);
+        let notes = scope.noting.replace(outer).unwrap_or_default();
+        let run = made?;
+        let read = Rc::new(Read {
+            run: run.clone(),
+            notes,
+        });
+        if let Some(slot) = scope.atoms.borrow_mut().get_mut(reading) {
+            *slot = Some(read);
+        }
+        Ok(run)
     }
 
     /// The closure over every equality in scope, with the proof term of each
@@ -2144,8 +2236,12 @@ impl Decide<'_> {
                     continue;
                 }
                 let goal = equation(cx, &nat, a, b);
-                let Refuted::Proved(certificate, facts) = self.refute(cx, levels, scope, &goal)?
-                else {
+                // Two leaves that arithmetic does not prove equal are left
+                // apart, and nothing is said of why.
+                let was = scope.unexplained.replace(true);
+                let refuted = self.refute(cx, levels, scope, &goal);
+                scope.unexplained.set(was);
+                let Refuted::Proved(certificate, facts) = refuted? else {
                     continue;
                 };
                 let terms = terms_of(&facts);
@@ -2725,6 +2821,16 @@ fn terms_of(facts: &Facts) -> Vec<TermId> {
     facts.iter().map(|(term, _)| *term).collect()
 }
 
+/// The error of a goal of arithmetic whose failure nobody reads.
+fn unexplained() -> HoleError {
+    HoleError {
+        code: codes::ARITHMETIC_HOLE_FAILS,
+        message: String::new(),
+        data: Vec::new(),
+        notes: Vec::new(),
+    }
+}
+
 /// The facts of two cases of a `Lex` as one list: the first, then what the
 /// second read that the first did not. It notes on the scope when the two
 /// differ, since then neither certificate numbers the list.
@@ -2753,6 +2859,7 @@ enum Refuted {
 }
 
 /// The closure of one hole, with the table and the reasons behind it.
+#[derive(Clone)]
 struct Run {
     closure: Closure,
     terms: Terms,
@@ -3381,23 +3488,55 @@ fn env_of(values: &[Value]) -> Env {
 /// mentioned when reading the term with that one local moved out of the scope
 /// cannot be written back.
 fn mentioned(cx: &mut Cx, depth: Lvl, term: TermId, open: &[Lvl]) -> Result<Vec<Lvl>, CoreError> {
-    // A level no scope reaches, so that it is never taken for a binder the
-    // value opens itself.
-    let away = Value::var(Lvl(1 << 30));
+    // A local the term does not name is never looked up, so reading the
+    // term gives one answer for all of those: it is asked once for them,
+    // and once for each local the term names.
+    let named: Option<Vec<Lvl>> = match variables_named(cx, term) {
+        Ok(found) => Some(
+            found
+                .into_iter()
+                .filter_map(|ix| depth.0.checked_sub(ix.saturating_add(1)).map(Lvl))
+                .collect(),
+        ),
+        Err(_) => None,
+    };
+    let mut others: Option<bool> = None;
     let mut found = Vec::new();
     for &level in open {
-        let mut values: Vec<Value> = (0..depth.0).map(|at| Value::var(Lvl(at))).collect();
-        if let Some(slot) = values.get_mut(level.0 as usize) {
-            *slot = away.clone();
-        }
-        let moved = eval_at(cx, &env_of(&values), term, 0)?;
-        match quote(cx, depth, &moved, QuoteMode::Folded) {
-            Ok(_) => {}
-            Err(CoreError::BadId) => found.push(level),
-            Err(error) => return Err(error),
+        let is_named = named.as_ref().is_none_or(|named| named.contains(&level));
+        let mentions = match (is_named, others) {
+            (false, Some(known)) => known,
+            _ => {
+                let mentions = mentions_one(cx, depth, term, level)?;
+                if !is_named {
+                    others = Some(mentions);
+                }
+                mentions
+            }
+        };
+        if mentions {
+            found.push(level);
         }
     }
     Ok(found)
+}
+
+/// Whether reading a term at `depth` with one local moved out of the scope
+/// cannot be written back.
+fn mentions_one(cx: &mut Cx, depth: Lvl, term: TermId, level: Lvl) -> Result<bool, CoreError> {
+    // A level no scope reaches, so that it is never taken for a binder the
+    // value opens itself.
+    let away = Value::var(Lvl(1 << 30));
+    let mut values: Vec<Value> = (0..depth.0).map(|at| Value::var(Lvl(at))).collect();
+    if let Some(slot) = values.get_mut(level.0 as usize) {
+        *slot = away;
+    }
+    let moved = eval_at(cx, &env_of(&values), term, 0)?;
+    match quote(cx, depth, &moved, QuoteMode::Folded) {
+        Ok(_) => Ok(false),
+        Err(CoreError::BadId) => Ok(true),
+        Err(error) => Err(error),
+    }
 }
 
 /// A value at `depth`, read with every definition of a branch unfolded and
@@ -3435,18 +3574,43 @@ fn closing(
     if !(0..depth.0).any(|at| cx.def(Lvl(at)).is_some()) {
         return Ok(None);
     }
-    let unfold = unfolding_env(cx, depth)?;
-    let open: Vec<Lvl> = (0..depth.0)
-        .map(Lvl)
-        .filter(|level| cx.def(*level).is_none())
-        .collect();
-    let goal_term = unfolded(cx, depth, &unfold, goal)?;
+    // The definitions of the branches, the proofs of the scope and the types
+    // of its binders are the same for every goal closed at this depth, so
+    // each is read once.
+    let kept = scope.unfolded.borrow().get(&depth).cloned();
+    let read = match kept {
+        Some(read) => read,
+        None => {
+            let unfold = unfolding_env(cx, depth)?;
+            let open: Vec<Lvl> = (0..depth.0)
+                .map(Lvl)
+                .filter(|level| cx.def(*level).is_none())
+                .collect();
+            let read = Rc::new(Unfolded {
+                unfold,
+                open,
+                proofs: RefCell::new(BTreeMap::new()),
+                types: RefCell::new(BTreeMap::new()),
+            });
+            scope.unfolded.borrow_mut().insert(depth, read.clone());
+            read
+        }
+    };
+    let (unfold, open) = (&read.unfold, &read.open);
+    let goal_term = unfolded(cx, depth, unfold, goal)?;
     // The parameters of the goal, which a proof may name, stay as they are.
     let inner = Lvl(scope.depth.0.max(depth.0));
     let unfold_inner =
         (depth.0..inner.0).fold(unfold.clone(), |env, at| env.push(Value::var(Lvl(at))));
     let mut proofs = Vec::with_capacity(hypotheses.len());
+    let mut waiting = mentioned(cx, depth, goal_term, open)?;
     for &term in hypotheses {
+        let known = read.proofs.borrow().get(&term).cloned();
+        if let Some((written, names_parameter, mentions)) = known {
+            waiting.extend(mentions);
+            proofs.push((written, names_parameter));
+            continue;
+        }
         let held = scope.facts.iter().take(scope.held);
         let proof = match held.into_iter().find(|fact| fact.term == term) {
             Some(fact) => fact.value.clone(),
@@ -3457,35 +3621,46 @@ fn closing(
         };
         // A proof that cannot be written under the locals alone names a
         // parameter of the goal.
-        let (term, names_parameter) = match unfolded(cx, depth, &unfold, &proof) {
+        let (written, names_parameter) = match unfolded(cx, depth, unfold, &proof) {
             Ok(term) => (term, false),
             Err(CoreError::BadId) if inner.0 > depth.0 => {
                 (unfolded(cx, inner, &unfold_inner, &proof)?, true)
             }
             Err(error) => return Err(error),
         };
-        proofs.push((term, names_parameter));
+        let at = if names_parameter { inner } else { depth };
+        let mentions = mentioned(cx, at, written, open)?;
+        waiting.extend(mentions.iter().copied());
+        read.proofs
+            .borrow_mut()
+            .insert(term, (written, names_parameter, mentions));
+        proofs.push((written, names_parameter));
     }
     // What each binder kept needs, found from the goal and the proofs and then
     // from the types of what they found.
     let mut needs: BTreeMap<Lvl, Vec<Lvl>> = BTreeMap::new();
     let mut types: BTreeMap<Lvl, TermId> = BTreeMap::new();
-    let mut waiting = mentioned(cx, depth, goal_term, &open)?;
-    for &(proof, names_parameter) in &proofs {
-        let at = if names_parameter { inner } else { depth };
-        waiting.extend(mentioned(cx, at, proof, &open)?);
-    }
     while let Some(level) = waiting.pop() {
         if needs.contains_key(&level) {
             continue;
         }
-        let ty = scope
-            .types
-            .get(level.0 as usize)
-            .ok_or(CoreError::BadId)?
-            .clone();
-        let ty = unfolded(cx, depth, &unfold, &ty)?;
-        let mentions = mentioned(cx, depth, ty, &open)?;
+        let known = read.types.borrow().get(&level).cloned();
+        let (ty, mentions) = match known {
+            Some(known) => known,
+            None => {
+                let ty = scope
+                    .types
+                    .get(level.0 as usize)
+                    .ok_or(CoreError::BadId)?
+                    .clone();
+                let ty = unfolded(cx, depth, unfold, &ty)?;
+                let mentions = mentioned(cx, depth, ty, open)?;
+                read.types
+                    .borrow_mut()
+                    .insert(level, (ty, mentions.clone()));
+                (ty, mentions)
+            }
+        };
         waiting.extend(mentions.iter().copied());
         types.insert(level, ty);
         needs.insert(level, mentions);
