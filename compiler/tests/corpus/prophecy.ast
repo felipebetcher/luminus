@@ -59,16 +59,13 @@
       (binder name
         (type
           (name Name)))
-      (binder next
+      (binder values
         (type
           (mark 0
-            (name V))))
-      (binder rest
-        (type
-          (call
-            (name List)
-            (arg
-              (name V)))))
+            (call
+              (name List)
+              (arg
+                (name V))))))
       (binder value
         (type
           (name V)))
@@ -79,22 +76,29 @@
             (arg
               (name name))
             (arg
-              (call
-                (ctor Cons)
-                (arg
-                  (name next))
-                (arg
-                  (name rest)))))))
+              (name values)))))
       (result
         (tuple_type
+          (binder rest
+            (type
+              (mark 0
+                (call
+                  (name List)
+                  (arg
+                    (name V))))))
           (binder same
             (type
               (call
                 (name Eq)
                 (arg
-                  (name next))
+                  (name values))
                 (arg
-                  (name value)))))
+                  (call
+                    (ctor Cons)
+                    (arg
+                      (name value))
+                    (arg
+                      (name rest)))))))
           (binder prophecy
             (type
               (call
@@ -103,3 +107,27 @@
                   (name name))
                 (arg
                   (name rest))))))))))
+(extern (pub) end
+  (type
+    (mark tracked
+      (function
+        (binder V
+          (type
+            (type)))
+        (binder name
+          (type
+            (name Name)))
+        (binder values
+          (type
+            (call
+              (name List)
+              (arg
+                (name V)))))
+        (binder prophecy
+          (type
+            (call
+              (name Prophecy)
+              (arg
+                (name name))
+              (arg
+                (name values)))))))))

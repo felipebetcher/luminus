@@ -1978,7 +1978,7 @@ struct Registers {
     resolve: GlobalId,
     /// `(device)`, what `write` gives.
     written: TermId,
-    /// `(same, prophecy)`, what `resolve` gives.
+    /// `(rest, same, prophecy)`, what `resolve` gives.
     resolved: TermId,
     /// `(low: u64, high: u64)`, a block of two registers.
     pair: TermId,
@@ -2017,16 +2017,17 @@ impl Registers {
         let written = hand.tuple_ty(&[("device", Token)]);
         let write = hand.declare_of("device.write", &binders, written);
 
-        // pub extern resolve: function (V: * Type, name: Name, next: 0 V,
-        //     rest: List(V), value: V, prophecy: Prophecy(name, .Cons(next, rest)))
-        //     -> (same: Eq(next, value), prophecy: Prophecy(name, rest));
+        // pub extern resolve: function (V: * Type, name: Name, values: 0 List(V),
+        //     value: V, prophecy: Prophecy(name, values))
+        //     -> (rest: 0 List(V), same: Eq(values, .Cons(value, rest)),
+        //         prophecy: Prophecy(name, rest));
         let sort = hand.b.sort();
         let mut binders = vec![hand.b.written(Written::None, "V", sort)];
-        binders.extend(hand.binders(&[("name", Erased), ("next", Erased), ("rest", Erased)]));
-        let under = hand.b.var(3);
+        binders.extend(hand.binders(&[("name", Erased), ("values", Erased)]));
+        let under = hand.b.var(2);
         binders.push(hand.b.written(Written::None, "value", under));
         binders.push(hand.binder("prophecy", Token));
-        let resolved = hand.tuple_ty(&[("same", Erased), ("prophecy", Token)]);
+        let resolved = hand.tuple_ty(&[("rest", Erased), ("same", Erased), ("prophecy", Token)]);
         let resolve = hand.declare_of("prophecy.resolve", &binders, resolved);
         let pair = hand.tuple_ty(&[("low", Word), ("high", Word)]);
         Registers {
@@ -2121,13 +2122,12 @@ impl Hand {
             self.word,
             self.erased(),
             self.erased(),
-            self.erased(),
             self.field(&body, "read", 0),
             self.v(&body, "held"),
         ];
         let call = self.call(registers.resolve, &args);
         self.bind(&mut body, "did", registers.resolved, call);
-        let prophecy = self.field(&body, "did", 1);
+        let prophecy = self.field(&body, "did", 2);
         self.define("told", body, self.token, prophecy)
     }
 
@@ -2142,13 +2142,12 @@ impl Hand {
             self.word,
             self.erased(),
             self.erased(),
-            self.erased(),
             self.v(&body, "value"),
             self.v(&body, "held"),
         ];
         let call = self.call(registers.resolve, &args);
         self.bind(&mut body, "did", registers.resolved, call);
-        let prophecy = self.field(&body, "did", 1);
+        let prophecy = self.field(&body, "did", 2);
         self.define("known", body, self.token, prophecy)
     }
 }
