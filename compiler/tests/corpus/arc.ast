@@ -1610,7 +1610,9 @@
                 (name ghost)
                 join)
               (arg left
-                (name count))))
+                (name count))
+              (arg right
+                (name handle))))
           (let
             (tuple
               (field_pat fact
@@ -1814,7 +1816,9 @@
                 (name ghost)
                 join)
               (arg left
-                (name count))))
+                (name count))
+              (arg right
+                (name handle))))
           (expr
             (call
               (path
@@ -1872,7 +1876,9 @@
           (let
             (tuple
               (field_pat left
-                (name one)))
+                (name one))
+              (field_pat right
+                (name other)))
             (call
               (path
                 (name ghost)
@@ -1912,7 +1918,9 @@
           (tail
             (tuple
               (arg first
-                (name one)))))))))
+                (name one))
+              (arg second
+                (name other)))))))))
 (def count_drop
   (mark tracked
     (function
@@ -3862,7 +3870,10 @@
                       (field_pat above
                         (name carried)))
                     (name outcome))
-                  (expr
+                  (let
+                    (tuple
+                      (field_pat kept
+                        (name handle_at)))
                     (call
                       (path
                         (name atomic)
@@ -3898,7 +3909,9 @@
                         (name atomic)
                         at_pair)
                       (arg left
-                        (name held_at))))
+                        (name held_at))
+                      (arg right
+                        (name handle_at))))
                   (let
                     (tuple
                       (field_pat kept
@@ -4148,18 +4161,12 @@
               (field_pat shared
                 (name fact))))
           (name arc))
-        (let
-          (tuple
-            (field_pat saw
-              (name start)))
+        (expr
           (call
             (path
               (name atomic)
               in_none)))
-        (let
-          (tuple
-            (field_pat did
-              (name quiet)))
+        (expr
           (call
             (path
               (name atomic)
@@ -4246,9 +4253,7 @@
                     (field_pat
                       (name ok))
                     (field_pat now
-                      (name here))
-                    (field_pat saw
-                      (name seen_here)))
+                      (name here)))
                   (call
                     (path
                       (name atomic)
@@ -4515,7 +4520,10 @@
                       (name count)))))))))
       (body
         (block
-          (expr
+          (let
+            (tuple
+              (field_pat kept
+                (name handle_at)))
             (call
               (path
                 (name atomic)
@@ -4533,7 +4541,9 @@
                 (name atomic)
                 at_pair)
               (arg left
-                (name held))))
+                (name held))
+              (arg right
+                (name handle_at))))
           (let
             (tuple
               (field_pat kept
@@ -5003,7 +5013,10 @@
                 at_mono)
               (arg le
                 (name reaches))))
-          (expr
+          (let
+            (tuple
+              (field_pat kept
+                (name seen_at)))
             (call
               (path
                 (name atomic)
@@ -5041,7 +5054,9 @@
                 (name atomic)
                 at_pair)
               (arg left
-                (name two))))
+                (name two))
+              (arg right
+                (name seen_at))))
           (let
             (tuple
               (field_pat kept
@@ -5721,10 +5736,7 @@
             (name alive)
             (arg last
               (name last))))
-        (let
-          (tuple
-            (field_pat saw
-              (name seen_shown)))
+        (expr
           (call
             (path
               (name atomic)
@@ -5850,10 +5862,7 @@
                       cancel)
                     (arg handle
                       (name fact))))
-                (let
-                  (tuple
-                    (field_pat saw
-                      (name seen_end)))
+                (expr
                   (call
                     (path
                       (name atomic)

@@ -170,7 +170,6 @@ settle = tracked function (
             (
                 same = was_free,
                 above = carried,
-                read = acquired,
             ) = outcome;
             .Refl = was_free;
             (saw = seen_written) = atomic.in_mono(saw = saw);
@@ -217,8 +216,8 @@ pub lock = function (
 ) -> (inner: P, guard: Guard(flag, id), stake, seen, mask) {
     // The exchange reads at .Acquire and does not release: its write
     // publishes nothing.
-    (saw = start) = atomic.in_none();
-    (did = quiet) = atomic.released_none(thread = thread);
+    atomic.in_none();
+    atomic.released_none(thread = thread);
     // The Stake, the Seen and the Mask are captured: each turn takes them and
     // gives them back as they were.
     loop () unbounded {
@@ -311,7 +310,7 @@ pub unlock = function (
     inner: P,
     mask: Mask(thread, bound),
 ) -> (stake, seen, mask) {
-    .Guard(saw = seen_mine) = guard;
+    .Guard = guard;
     // The `P` goes under a view that the thread has seen, which the store
     // takes as the view before it.
     (saw = seen_shown) = atomic.at_intro(P = Guarded(P, 0), held = .Free);

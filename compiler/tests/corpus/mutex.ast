@@ -601,9 +601,7 @@
                       (field_pat same
                         (name was_free))
                       (field_pat above
-                        (name carried))
-                      (field_pat read
-                        (name acquired)))
+                        (name carried)))
                     (name outcome))
                   (let
                     (ctor Refl)
@@ -812,18 +810,12 @@
         (given mask)))
     (body
       (block
-        (let
-          (tuple
-            (field_pat saw
-              (name start)))
+        (expr
           (call
             (path
               (name atomic)
               in_none)))
-        (let
-          (tuple
-            (field_pat did
-              (name quiet)))
+        (expr
           (call
             (path
               (name atomic)
@@ -1185,10 +1177,7 @@
     (body
       (block
         (let
-          (ctor Guard
-            (fields
-              (field_pat saw
-                (name seen_mine))))
+          (ctor Guard)
           (name guard))
         (let
           (tuple
