@@ -748,8 +748,11 @@ fn match_with(
     crate::twins::fill_twins(ctx, &list, &known, origin)?;
 
     // A default the call left out is put in once the other entries are
-    // known, and checked against its binder's type at this call.
-    if !call.inside {
+    // known, and checked against its binder's type at this call. A binder
+    // of a counted callee that has a default is implicit, and unification
+    // comes first for it (`lang.md` 2.3): its default waits for the search.
+    let counted = kind_of(&list, call) == Callee::Runtime;
+    if !call.inside && !counted {
         for (at, binder) in list.iter().enumerate() {
             let (Some(default), None) = (binder.default, plan.given.get(at).copied().flatten())
             else {
@@ -761,6 +764,7 @@ fn match_with(
             }
         }
     }
+    let left_out: Vec<bool> = plan.given.iter().map(Option::is_none).collect();
     stale_holes(
         ctx,
         binders,
@@ -772,7 +776,6 @@ fn match_with(
     // A token the call leaves out is asked of the tokens in scope, now that
     // the other entries fixed what they fix (`lang.md` 2.3 and 4.6). What the
     // token found fixes is known to the slots decided below.
-    let left_out: Vec<bool> = plan.given.iter().map(Option::is_none).collect();
     requests(
         ctx,
         binders,
@@ -782,6 +785,24 @@ fn match_with(
         call,
     )?;
     crate::tokens::settle_call(ctx, asked_before)?;
+    // The default of an implicit binder is what the call gets where nothing
+    // fixed the binder: no argument, no token found and no expected type
+    // (`lang.md` 2.3).
+    if !call.inside && counted {
+        for (at, binder) in list.iter().enumerate() {
+            let (Some(default), true) = (binder.default, left_out.get(at) == Some(&true)) else {
+                continue;
+            };
+            let Some(meta) = metas.get(at) else {
+                continue;
+            };
+            if !matches!(ctx.force(meta)?, Value::Flex(..)) {
+                continue;
+            }
+            let value = default_here(ctx, binders, &list, &metas, at, default, origin)?;
+            ctx.unify(origin, &value, meta)?;
+        }
+    }
     // A slot the entries left open whose type is a goal form, now that the
     // other entries fixed what they fix, is decided by 3.1 to 3.3 as a hole
     // is (`lang.md` 2.3).
@@ -858,6 +879,21 @@ fn match_with(
         terms,
         values,
         given: given_at,
+    })
+}
+
+/// Whether what is called is a counted callee or an erased one: what the
+/// call says, or else what the roles say, since a telescope with a named or
+/// a found binder is a counted callee's (`lang.md` 2.3).
+fn kind_of(list: &[Binder], call: &Call) -> Callee {
+    call.callee.unwrap_or_else(|| {
+        let counted = list
+            .iter()
+            .any(|binder| matches!(binder.role, Role::Named | Role::Found));
+        match counted {
+            true => Callee::Runtime,
+            false => Callee::Erased,
+        }
     })
 }
 
@@ -1265,15 +1301,7 @@ fn read_entries(
     call: &Call,
     leaving_out: bool,
 ) -> Elab<Plan> {
-    let kind = call.callee.unwrap_or_else(|| {
-        let counted = list
-            .iter()
-            .any(|binder| matches!(binder.role, Role::Named | Role::Found));
-        match counted {
-            true => Callee::Runtime,
-            false => Callee::Erased,
-        }
-    });
+    let kind = kind_of(list, call);
     let callee = match &call.name {
         Some(name) => format!("`{name}`"),
         None => what.to_string(),
