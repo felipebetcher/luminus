@@ -99,6 +99,19 @@ Found by the sixth pass, and not fixed:
   `dmb ish`, after a `compare_exchange` whose success order is
   `.Sequential` too, done or not; `device.read` and `device.write` are one
   volatile access for each leaf.
+- **4.8, the mask a step lends.** The model proves each move of an
+  `.Atomic` or `.Sequential` invariant with a second token, the shared mask
+  that one step of the machine lends and takes back, and proves that no
+  statement with the thread's `Mask` alone is true. Decided: the library
+  keeps its one `Mask`; the rule of what stands while such an `Opened` is
+  held is what supplies the lent mask, and 4.8 and its rationale say so.
+  With it, decided from the kernel's reading: a function that runs neither
+  takes nor gives the `Opened` of an `.Atomic` or `.Sequential` invariant,
+  only a tracked function passes it on; there is one count of instructions
+  while any such `Opened` is held, so a nested invariant shares it, and a
+  tracked call that takes one and gives one does not start it again. The
+  text does not name erased calls, constructors and `resolve` among what
+  is admitted, nor a list literal, a lend or the address of a field.
 - **4.9, a prophecy is resolved beside the instruction.** `prophecy.resolve`
   stands between `open` and `close` with the one atomic instruction and is
   not counted by LUS4024. **4.10**: `fetch_add` and `fetch_sub` owe that
@@ -176,10 +189,29 @@ Found by the sixth pass, and not fixed:
   `Mask` in**: with `Far(t, n) { Halt, Step(m: Mask(t, n), other: Self(t,
   9)) }` the core accepts `Lt(depth(Far(t, 3)), 4)`; the kernel computes
   the bounds 3 and 9 and refuses.
-- **LUS4024 is in** (`check/atomic.rs`). Left: a read, a write and a frame
-  instruction are not refused; an `Opened` whose kind is not forced has no
-  rule; a tracked local function of no binder called while an invariant is
-  open is not told from a jump; no test runs the real `mutex.lus`.
+- **LUS4024 has three holes the kernel refuses** (`lus_kernel/tests/
+  atomic.rs`, the tests named `..is_where_the_checkers_differ`): an
+  `Opened` passed through a tracked call starts a new count; a function
+  that runs and returns the `Opened`, or takes it, lets a second
+  instruction in. Also left: a call inside an index of a place is not
+  followed; a tracked local function of no binder is not told from a jump;
+  no test runs the real `mutex.lus`. `depth` stops at 256 formers nested
+  or 10,000 read (LUS9002), and the row of LUS9002 does not say so.
+- **The moves of memory in the elaborator, left** (`moves.rs`): the mend of
+  the pieces of an array (`restore`, `mend_two`, `spelled`) fails after
+  `as_array`; the cut by range has no test; `forget_at` for a length that
+  is not closed needs a lemma in `memory.lus`; the facts (`facts()` is
+  empty); a read through a `Frozen` (LUS9001; `thaw` before and `freeze`
+  after); an address that is a `match`; `split_alloc` and `join_alloc`; a
+  content that is a variable of a some-type is not taken apart; three
+  requests of one access in one call are halved again and again; at most
+  64 moves in a statement, and `forget_at` is one for each cell. The
+  kernel refuses, as a mismatch at a checker-made term: a local array
+  bound to a list literal; the address of an element; a fact of a record
+  decided again after a write; a part that is a variable halved and
+  joined; `size` of `vec.lus`. `Not(Eq)` of two addresses is never proved
+  by `Ctx::ask`. `tests/memory_lib/` holds old copies of the prelude and
+  of `machine.lus`.
 - **A list whose length only 3.1 decides** is accepted by the elaborator
   and `Malformed` to the core's `of_type` (an item of a list literal, a
   `const`): the proof has no place in the term. `fill_actions` reads bodies
@@ -330,8 +362,11 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the kernel lane
 
-- **LUS4024 is not in the kernel**: a walk in program order that sees an
-  `Opened` given and taken, from 4.8. **Eleven length tests of
+- **LUS4024 is in the kernel** (`atomic.rs`). A list literal, a repeat, a
+  lend and the address of a field are admitted while an `Opened` is held,
+  pending the text; a constructor field of type `Opened` is not a take, and
+  LUS4025 is not in the kernel; no test has the frame of a local cell.
+  `depth` has no count of formers read. **Eleven length tests of
   `tests/source.rs`** take either the checker's refusal or the kernel's,
   since the elaborator now refuses first: they need core terms built by
   hand. A stuck `match` whose head is a hole or a local function is not
@@ -414,10 +449,14 @@ The library states these, and the model proves another statement or none:
   of an `.Atomic` invariant needs two bounds, or one token has to be found
   for both; the instructions are at machine orders, not `Order`, `Did`,
   `Carries`, `Exchanged`.
-- **Next, each a small task, with what the last writer learned**: the
-  moves of `invariant.lus` (`kind` with `Sequential` on the shared family;
-  `Runs` and `Owed`; `Opened` hides the content; `create` with `Kept` from
-  `create_named`; `open_permanent` is `open` at a discarded fraction);
+- **Done: the moves of `invariant.lus`** (`std/moves.v`), each with a
+  second token `Lent kd bs` at the kinds any thread opens, and
+  `one_mask_twice`: with one token an invariant is opened twice. The
+  library keeps one `Mask`, and the rule of the checker stands for `Lent`;
+  the model does not prove that rule, only that an open invariant blocks
+  the end of a step (`opened_not_lent`). `.Sequential(cells)` is read as
+  `.Atomic`: nothing ties the cells to the access.
+- **Next, each a small task, with what the last writer learned**:
   `at_step` under an objective context, and a function value as a closure
   `∃ C, Objective C ∗ C ∗ (C ∗ P ⊢ Q)`; the atomics in the shape of the
   library (orders mapped by `Reads` and `Writes`; `fetch_add` with a bound

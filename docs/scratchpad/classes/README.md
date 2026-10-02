@@ -304,6 +304,14 @@ Measured on the tree of this file, in the old language.
   that runs, and the integers of every width. The moves of the elaborator
   for records, parts and arrays are written on a lane that is being
   brought onto the tree.
+- The moves of memory are in the elaborator and on the tree: a record in a
+  cell cut by field and mended, an access split and joined by part, a read
+  and a write at an index, an array spread and gathered, the cut around one
+  cell. `binary_search.lus` checks but for its `Frozen`. LUS4024 is in both
+  checkers, and the kernel's reading found three holes in the core's. The
+  model proves the moves of `invariant.lus`, and that one `Mask` is not
+  enough for an invariant any thread opens: the rule of LUS4024 is what
+  stands for the mask a step lends, and the library keeps one token.
 - The core and the elaborator have what the fifth pass of `lang.md` wrote:
   a mark before `match`, the class of a call and of a `match` that do not
   reduce, a `match` checked branch by branch, a mark read at each instance,
