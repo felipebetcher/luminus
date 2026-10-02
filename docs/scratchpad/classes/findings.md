@@ -172,6 +172,17 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the core lane
 
+- **The work of checking**: what a goal reads of its scope is read once
+  per scope, and `lus_cli/tests/work.rs` bounds the checker's own count
+  (N statements, `grow` of `vec.lus`). Left: `tokens::scan` walks every
+  token in scope for each request, and `path::fields_of` opens a record
+  telescope per candidate, so past a hundred statements the cost per
+  statement grows with the scope (N=160: 4.2 s); the same goal is asked
+  several times in one scope (`same_address` asks `Eq`, then `Not`, per
+  candidate, and a retried statement asks all again), with no memo, since
+  the store is not interned. `grow` of `vec.lus` reports LUS2001 at line
+  244, `.None { (room = .No) }`: expected `Access(vector, ?)`, found
+  `Access(vector, held)`, which LUS9002 hid.
 - **Rule 6 of 1.3 is on for a value of class `1`** (the flag is gone).
   A call found to be no term is bound in front of its statement by a
   rewind of the hoist point (`ElabError::Bind`); each point with a call
@@ -548,6 +559,10 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the kernel lane
 
+- **Time**: on `widths.lus` the kernel takes 8 to 17 s where the checker
+  takes under 1 s, in `matching::refine` and `eval::substitute`. The
+  limit of the test over the library is 300 s for that; 30 s would do
+  once it is fixed.
 - **Under `const`**: the `.Error` of a checked form (`const {
   add_checked(a = 250, b = 6) }` at `u8`) is refused, "a decided hole
   carries no evidence": the checker's refutation is a decided hole with
