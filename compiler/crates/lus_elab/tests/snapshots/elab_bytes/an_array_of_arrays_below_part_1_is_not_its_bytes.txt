@@ -1,0 +1,8 @@
+error[LUS4019]: an access is not whole: `access` asks `rows` as its bytes, and its access is below part 1: `Array(Array(bytes.Byte, 2), 2)` is not known to hold no array of arrays, and an array inside one may be empty: 1/2 is here
+  --> main.lus:16:5
+   |
+16 |     (raw = bytes.bytes_of(at = rows))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = binder: access
+   = type: Array(Array(bytes.Byte, 2), 2)
+   = part: 1/2

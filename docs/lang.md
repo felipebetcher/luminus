@@ -2573,6 +2573,13 @@ spell one content two ways. A `List(T)` where a `List(Content(T))` is expected
 is the list of its full cells, `contents(items)`, and the printer shows
 `items`. Unification goes under `contents` (section 2.3).
 
+A write of an array leaves the content its value says. An array that is
+written out, `[a, b, c]` or `[e; n]`, is a list of values, and the cell holds
+`contents` of it: every cell full. An array that is not written out, a name
+or the result of a call, is no `List(T)`: the cell holds `.Init` of it, the
+list of the contents of its cells, and nothing says that a cell of it is
+full.
+
 **The length of a content.** An erased value of `Array(T, n)` is a list of
 contents whose length is known to be `n`, and it stands wherever a
 `List(Content(T))` is expected. So a binder that stands for the content of an
@@ -2863,7 +2870,11 @@ byte of an address.
 - `to_bytes(value)`, with `value: T`, is the bytes that the value is: a list
   of `size(T)` contents of `Byte`, with `.Uninit` for each byte of padding. It
   is erased, and it is always there. `size` is of `memory.lus` (above), and
-  the law `bytes_len` says that the list has `size(T)` entries.
+  the law `bytes_len` says that the list has `size(T)` entries. A value of
+  an `Array(U, n)` is the list of the contents of its cells (above), so its
+  bytes are those of each cell in turn: the bytes of `x` for a cell
+  `.Init(x)`, and `size(U)` bytes `.Uninit` for a cell `.Uninit`. The bytes
+  of a value are full only where its cells are.
   `content_bytes(content)` is the bytes of the content of a cell: `to_bytes`
   of its value, and `[.Uninit; size(T)]` where the content is `.Uninit`. Its
   result is an erased `Array(Byte, size(T))`: the content of the bytes of a
@@ -4857,6 +4868,22 @@ it computes to the other, and eight full bytes of no known number where it
 computes to neither. A byte
 that no rule reads fails the hole, and the error names it.
 
+**The bytes of an array.** A `value` of an `Array(U, n)` is the list of the
+contents of its cells (section 2.10), and a cell may be `.Uninit`. So its
+bytes are read cell by cell, as the list is written: a list written out,
+`append`, `replicate` and `contents`. A cell `.Init(x)` is the bytes of `x`,
+read as the bytes of any value of `U` are. A cell `.Uninit` is `size(U)` bytes
+`.Uninit`. Every cell of `contents(l)` is full: its bytes are those of a value
+of `U` that is not written out. Of a cell that is not written, and of every
+cell from the first part of the list that is not written on, nothing is
+known: the bytes are not known to be full, and they fail the hole wherever
+the type asks a full byte. The same holds of an array in a field of a
+`value` that is not written out, at any depth. So `to_bytes(cells)` with
+`cells: Array(u8, 4)` a variable is no `u32`: `[.Uninit; 4]` is such an
+array. At the type of `value` the first sentence above stands: an array is
+`Valid` at its own type whatever its cells hold, and `from_bytes` of its
+bytes is that array, with the cells it had.
+
 **The bound of an address.** A `Ref(T)` says that a cell of `T` at its number
 ends below `2^64` (section 2.10), and the pieces of an address `of: Ref(U)` say
 it of a cell of `U`. So bytes that are the eight pieces of `of` are `Valid` at
@@ -4888,6 +4915,19 @@ takes it. So a `Ref` read from a cell of bytes, a `Ref` field read through a
 union, and a `Ref` in a record copied by its bytes owe the bound here.
 `from_to_bytes` asks `Valid` of `to_bytes(item)` at the type of `item`, which
 is the first case at every address in it.
+
+The pieces may be those of an erased address that no bound holds of:
+`at_cell(at, i)` and `at_offset(at, from, count = k)` name an address at any
+`i` and `from` (section 2.10), and the first two cases ask nothing of the
+number. Nothing in the program comes of it. The `Ref` that `from_bytes` gives
+there is erased, as `from_bytes` is. A `Ref` in the program is read from a
+cell, through an access whose content is those bytes, and the content of an
+access holds the pieces of an address only where a `Ref` in the program was
+stored: by a write, or by `copy_bytes` from such a cell. That `Ref` was made
+by one of the ways of 2.10, `index` and `slice` among them, which owe the
+bound. An equation that brings the content to the pieces of `at_cell(at, i)`
+at another `i` is an equation between the two addresses, and then the bound
+of one is the bound of the other.
 
 **`Plain`.** `Plain(T)` of `bytes.lus` says that every list of `size(T)`
 numbers is a value of `T`:
@@ -6030,7 +6070,17 @@ move goes between them at part 1 only: `as_bytes` takes the whole access, and
 below part 1 the move is `as_full_bytes`, which takes a content `.Init(value)`.
 A content that is not known to be `.Init` below part 1 is LUS4019, the error a
 write gives there. An empty cell below part 1 is neither read nor written, so
-nothing is lost. Where a request asks
+nothing is lost. A cell of an array type inside `value` may be empty too: an
+array is the list of the contents of its cells, so a cell of an array of
+arrays is `.Uninit` or `.Init` of a list. So below part 1 the checker writes
+the move only where the type of the cell holds no array of arrays: no array
+whose cells hold an array, at any depth, through the fields of a record, of a
+tuple and of each constructor, and under `Unaligned`. A type whose layout is
+not known, a type variable among them, may hold one, and is LUS4019 too. An
+array of cells that hold no array goes at any part, whatever its cells hold:
+an empty cell of a `u8` is one content, spelled one way. `as_full_bytes` does
+not state this of its `T`: the checker asks it where it writes the move, and
+a call written by hand owes it to nobody yet. Where a request asks
 the cell, an access at `value_at(raw)`, and the access at `raw` is held,
 `as_value` gives the access to the cell. It owes `Valid(T, bytes)` (section
 3.5) and `Aligned(T, raw)`, and the content is then `from_bytes(valid)`.

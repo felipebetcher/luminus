@@ -389,6 +389,40 @@ fn full_bytes_are_no_address() {
 
 // ---- records and arrays -------------------------------------------------------
 
+/// An array in a value is the list of the contents of its cells: the bytes
+/// of one that is not written are not known to be full, an `.Uninit` cell
+/// is empty bytes, and an `.Init` cell is the bytes of its value.
+#[test]
+fn the_bytes_of_an_array_are_those_of_the_contents_of_its_cells() {
+    let mut fx = Fx::new();
+    let eight = fx.m.b.nat_lit(8);
+    let ty = fx.m.b.array(fx.byte_ty, eight);
+    let cells = fx.m.b.declare("cells", ty);
+    let cells = fx.m.b.global(cells);
+    let bytes = fx.bytes_of(ty, cells);
+    fx.no(fx.m.u64_ty, bytes);
+    // At its own type it is its bytes.
+    fx.yes(ty, bytes);
+    let (full, empty) = (fx.full(), fx.empty());
+    let written = fx.run(full, 8);
+    let bytes = fx.bytes_of(ty, written);
+    fx.yes(fx.m.u64_ty, bytes);
+    let left = fx.run(full, 7);
+    let right = fx.list(&[empty]);
+    let holed = fx.append(left, right);
+    let bytes = fx.bytes_of(ty, holed);
+    fx.no(fx.m.u64_ty, bytes);
+    // In a field of a record that is not taken apart.
+    let low = fx.m.b.binder(Mark::Many, "low", fx.m.u64_ty);
+    let rest = fx.m.b.binder(Mark::Many, "rest", ty);
+    let record = fx.m.b.tuple_ty(&[low, rest]);
+    let item = fx.m.b.declare("item", record);
+    let item = fx.m.b.global(item);
+    let bytes = fx.bytes_of(record, item);
+    let two = fx.two_words();
+    fx.no(two, bytes);
+}
+
 #[test]
 fn the_bytes_of_padding_are_free() {
     let mut fx = Fx::new();

@@ -464,9 +464,12 @@ fn a_register_is_read_at_a_type_every_number_is_a_value_of() {
          pub Frame = type { Frame(kind: u8, length: Unaligned(u32), body: Array(u16, 3)) };\n\
          pub extern FRAME: Ref(Frame);\n\
          pub extern PAIR: Ref((low: u8, high: u64));\n\
+         pub extern RAW: Ref(Array(Byte, 4));\n\
          pub main = function (host: Host) -> (host) {\n\
          \x20   frame = device.read(at = FRAME).got;\n\
          \x20   pair = device.read(at = PAIR).got;\n\
+         \x20   raw = device.read(at = RAW).got;\n\
+         \x20   body = device.read(at = FRAME.body.ref).got;\n\
          \x20   length = device.read(at = FRAME.length.ref).got;\n\
          };\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);

@@ -2185,6 +2185,21 @@ fn written_content(ctx: &mut Ctx, global: GlobalId, made: &Applied, cell: &Value
     let Some(slot) = values.get_mut(at) else {
         return Ok(made.result.clone());
     };
+    // `contents` takes a list. An array that is not written out, a name or
+    // the result of a call, is no list of values: in the content it stands
+    // as it is, the list of the contents of its cells.
+    let builtins = *ctx.cx().signature().builtins();
+    let written = match ctx.force(slot)? {
+        Value::Ctor(id, _) => builtins.cons == Some(id) || builtins.nil == Some(id),
+        Value::Rigid(lus_core::value::Head::Global(id), _)
+        | Value::Unfold(lus_core::value::UnfoldHead::Global(id), _, _) => {
+            builtins.replicate == Some(id) || builtins.append == Some(id)
+        }
+        _ => false,
+    };
+    if !written {
+        return Ok(made.result.clone());
+    }
     *slot = crate::content::contents(ctx, parts.0.clone(), slot.clone())?;
     ctx.close(&closure, &values)
 }

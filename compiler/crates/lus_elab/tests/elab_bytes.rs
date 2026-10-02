@@ -565,3 +565,49 @@ fn an_empty_cell_at_part_1_is_its_bytes_and_back() {
         &[],
     );
 }
+
+/// A cell of an array type inside a value may be empty too: an element of
+/// an array of arrays. Such a cell is its bytes at part 1 only, and a type
+/// that is not known may be one.
+#[test]
+fn an_array_of_arrays_below_part_1_is_not_its_bytes() {
+    let out = fails(
+        "an_array_of_arrays_below_part_1_is_not_its_bytes",
+        "LUS4019",
+        "pub half = function (rows: Ref(Array(Array(Byte, 2), 2)),\n\
+         \x20                     held: 0 Array(Array(Byte, 2), 2),\n\
+         \x20                     access: Access(rows, held, 1/2))\n\
+         \x20   -> (raw: Ref(Array(Byte, 4)), access: Access(raw, bytes.content_bytes(held, T = Array(Array(Byte, 2), 2)), 1/2)) {\n\
+         \x20   (raw = bytes.bytes_of(at = rows))\n\
+         };\n",
+    );
+    assert!(out.text.contains("array of arrays"), "{}", out.text);
+    let out = run(
+        "pub half = function (T: Type, at: Ref(T), held: 0 T, access: Access(at, held, 1/2))\n\
+         \x20   -> (raw: Ref(Array(Byte, size(T))),\n\
+         \x20       access: Access(raw, bytes.content_bytes(held), 1/2)) {\n\
+         \x20   (raw = bytes.bytes_of(at))\n\
+         };\n",
+    );
+    assert_eq!(out.codes, vec!["LUS4019".to_string()], "{}", out.text);
+}
+
+/// An array of cells that hold no array is its bytes at any part, whatever
+/// its cells hold, and so is an array of arrays at part 1.
+#[test]
+fn an_array_of_cells_is_its_bytes_at_any_part() {
+    passes(
+        "an_array_of_cells_is_its_bytes_at_any_part",
+        "pub half = function (words: Ref(Array(u16, 2)), held: 0 Array(u16, 2),\n\
+         \x20                     access: Access(words, held, 1/2))\n\
+         \x20   -> (raw: Ref(Array(Byte, 4)), access: Access(raw, bytes.content_bytes(held, T = Array(u16, 2)), 1/2)) {\n\
+         \x20   (raw = bytes.bytes_of(at = words))\n\
+         };\n\
+         pub whole = function (rows: Ref(Array(Array(Byte, 2), 2)),\n\
+         \x20                      held: 0 Array(Array(Byte, 2), 2), access: Access(rows, held))\n\
+         \x20   -> (raw: Ref(Array(Byte, 4)), access: Access(raw, bytes.content_bytes(held, T = Array(Array(Byte, 2), 2)))) {\n\
+         \x20   (raw = bytes.bytes_of(at = rows))\n\
+         };\n",
+        &[],
+    );
+}
