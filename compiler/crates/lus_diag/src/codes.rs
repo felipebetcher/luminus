@@ -129,7 +129,7 @@ codes! {
     KEY_NOT_CLOSED = 2030, "a key given a term that is not closed";
     /// A declared or top-level value whose type is used once: of class `1`
     /// or `tracked`.
-    TOP_LEVEL_VALUE_OF_CLASS_ONE = 2031, "a declared or top-level value of class `1`";
+    TOP_LEVEL_VALUE_OF_CLASS_ONE = 2031, "a declared value that nothing can give";
     /// A binding whose name is already bound in its scope: a change is
     /// written `mut x = e`, and there is no shadowing.
     NAME_ALREADY_BOUND = 2032, "a binding takes a name already in scope";
