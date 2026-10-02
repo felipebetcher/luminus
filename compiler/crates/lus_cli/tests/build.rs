@@ -311,6 +311,58 @@ fn an_address_is_noalias_only_where_the_body_reaches_its_cell_through_it() {
     }
 }
 
+/// The lines of the IR that hold this instruction.
+fn lines_with<'a>(ir: &'a str, instruction: &str) -> Vec<&'a str> {
+    ir.lines()
+        .filter(|line| line.trim_start().starts_with(instruction) || line.contains(instruction))
+        .collect()
+}
+
+#[test]
+fn a_load_and_a_store_of_a_packed_field_are_at_alignment_one() {
+    require_clang();
+    let dir = scratch("packed-ir");
+    let ir = ir_of(&dir, "packed", true);
+    // The two fields of `stamp` are stored through the address of the
+    // record, and `main` loads them back: none of the four may be told
+    // aligned for its type (`lang.md` section 5).
+    for (instruction, ty) in [("store i32", "i32"), ("store i64", "i64")] {
+        let found = lines_with(&ir, instruction);
+        assert!(!found.is_empty(), "no {ty} is stored in\n{ir}");
+        for line in found {
+            assert!(line.ends_with(", align 1"), "{line}");
+        }
+    }
+    for instruction in ["= load i32", "= load i64"] {
+        let found = lines_with(&ir, instruction);
+        assert!(!found.is_empty(), "no `{instruction}` in\n{ir}");
+        for line in found {
+            assert!(line.ends_with(", align 1"), "{line}");
+        }
+    }
+    // The byte before them needs no mark: every address is aligned for it.
+    assert!(ir.contains("alloca [13 x i8], align 1"), "{ir}");
+}
+
+#[test]
+fn copy_bytes_is_memcpy_and_freeze_bytes_a_load_a_freeze_and_a_store() {
+    require_clang();
+    let dir = scratch("bytes-ir");
+    let ir = ir_of(&dir, "copy_padding", true);
+    // The whole record, padding included, in one call.
+    let copies = lines_with(&ir, "call ptr @memcpy(");
+    assert_eq!(copies.len(), 1, "{ir}");
+    assert!(copies[0].ends_with("i64 noundef 24)"), "{}", copies[0]);
+    let ir = ir_of(&dir, "frozen", true);
+    let at = |text: &str| {
+        ir.lines()
+            .position(|line| line.contains(text))
+            .unwrap_or_else(|| panic!("no `{text}` in\n{ir}"))
+    };
+    let (load, freeze, store) = (at("= load i8"), at("= freeze i8"), at("store i8"));
+    assert!(load < freeze && freeze < store, "{ir}");
+}
+
 #[test]
 fn a_cell_written_through_a_copy_of_its_address_is_read_again_at_every_level() {
     require_clang();

@@ -1,0 +1,42 @@
+layout Packet = struct { i8, unaligned i32, unaligned i64 }
+symbol exit(int)
+
+function main_dmain() -> () {
+b0():
+    v0 = const i8 1
+    v1 = const i32 0
+    v2 = const 0
+    v3 = slot Packet
+    v4 = fieldaddr v3, Packet, 0
+    store v4, v0
+    v5 = fieldaddr v3, Packet, 1
+    store unaligned v5, v1
+    v6 = fieldaddr v3, Packet, 2
+    store unaligned v6, v2
+    v7 = const i32 30
+    v8 = const 11
+    call main_dstamp(v3, v7, v8)
+    v9 = fieldaddr v3, Packet, 1
+    v10 = load unaligned v9 : i32
+    v11 = fieldaddr v3, Packet, 2
+    v12 = load unaligned v11 : i64
+    v13 = convert i32 to i64 v10
+    v14 = fieldaddr v3, Packet, 0
+    v15 = load v14 : i8
+    v16 = convert i8 to i64 v15
+    v17 = int addnuw i64 v13, v12
+    v18 = int addnuw i64 v17, v16
+    callsymbol exit(v18)
+    unreachable
+}
+
+function main_dstamp(v0: ptr noalias nonnull deref 13, v1: i32, v2: i64) -> () total {
+b0(v0: ptr, v1: i32, v2: i64):
+    v3 = fieldaddr v0, Packet, 1
+    store unaligned v3, v1
+    v4 = fieldaddr v0, Packet, 2
+    store unaligned v4, v2
+    return
+}
+
+main = main_dmain

@@ -1,0 +1,51 @@
+// A packed record (lang.md 2.10 and section 5).
+//
+// `Unaligned(T)` is `T` at alignment 1, so a `Packet` is thirteen bytes with
+// no padding: the `u32` at offset 1 and the `u64` at offset 5. A load and a
+// store of either field say so: each is at alignment 1.
+//
+// `pack` gives a value as the same value at alignment 1, and `unpack` gives
+// it back. Neither is an instruction. The law `unpack_pack` says that what
+// was packed is what is unpacked, so the sum below is known to fit.
+
+(Host, exit) = std.effects;
+(Ref, Access) = std.memory;
+bytes = std.bytes;
+(Unaligned) = std.bytes;
+
+Packet = type {
+    Packet(kind: u8, length: Unaligned(u32), stamp: Unaligned(u64)),
+};
+
+// Two stores through the address of the record, each at alignment 1.
+stamp = function (
+    at: Ref(Packet),
+    kind: 0 u8,
+    old_length: 0 Unaligned(u32),
+    old_stamp: 0 Unaligned(u64),
+    access: Access(at, .Packet(kind, length = old_length, stamp = old_stamp)),
+    length: u32,
+    time: u64,
+) -> (
+    access: Access(
+        at,
+        .Packet(kind, length = bytes.pack(item = length), stamp = bytes.pack(item = time)),
+    ),
+) {
+    mut at.length = bytes.pack(item = length);
+    mut at.stamp = bytes.pack(item = time);
+};
+
+main = function (host: Host) -> (host) {
+    packet: Packet = .Packet(kind = 1, length = bytes.pack(item = 0), stamp = bytes.pack(item = 0));
+    stamp(at = packet.ref, length = 30, time = 11);
+    // Two loads at alignment 1.
+    length = bytes.unpack(item = packet.length);
+    time = bytes.unpack(item = packet.stamp);
+    same_length = bytes.unpack_pack(T = u32, item = 30);
+    same_time = bytes.unpack_pack(T = u64, item = 11);
+    (to = wide) = convert(x = length, sign = .Unsigned, width = .W64);
+    (to = kind) = convert(x = packet.kind, sign = .Unsigned, width = .W64);
+    // 30 + 11 + 1.
+    exit(status = wide + time + kind);
+};

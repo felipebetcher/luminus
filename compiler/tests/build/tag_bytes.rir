@@ -69,64 +69,59 @@ b8():
     v36 = callsymbol puts(v35)
     jump b9()
 b9():
-    v37 = make Link_ptr.End()
-    v38 = slot Link_ptr
-    store v38, v37
-    v39 = const 8
-    v41 = const 0
-    jump b10(v41)
-b10(v40: i64):
-    v42 = compare ult i64 v40, v39 : ptr_test
-    switch v42 { equal => b11, differ => b12 }
+    v37 = const i8 5
+    v38 = make Shape_i8_i64_i64.Narrow(v37)
+    store v3, v38
+    v39 = make Link_ptr.End()
+    v40 = slot Link_ptr
+    store v40, v39
+    v41 = const 8
+    v43 = const 0
+    jump b10(v43)
+b10(v42: i64):
+    v44 = compare ult i64 v42, v41 : ptr_test
+    switch v44 { equal => b11, differ => b12 }
 b11():
-    v43 = elemaddr inbounds v38, byte, v40
-    v44 = load v43 : byte
-    v45 = freeze v44
-    store v43, v45
-    v46 = const 1
-    v47 = int addnuw i64 v40, v46
-    jump b10(v47)
+    v45 = elemaddr inbounds v40, byte, v42
+    v46 = load v45 : byte
+    v47 = freeze v46
+    store v45, v47
+    v48 = const 1
+    v49 = int addnuw i64 v42, v48
+    jump b10(v49)
 b12():
-    v48 = const 0
-    v49 = const i8 0
-    jump b13(v48, v49)
-b13(v50: i64, v51: i8):
-    v52 = const 8
-    v53 = compare ult i64 v50, v52 : Dec
-    switch v53 { Yes => b14, No => b15 }
+    v50 = const 0
+    v51 = const i8 0
+    jump b13(v50, v51)
+b13(v52: i64, v53: i8):
+    v54 = const 8
+    v55 = compare ult i64 v52, v54 : Dec
+    switch v55 { Yes => b14, No => b15 }
 b14():
-    v54 = elemaddr inbounds v38, byte, v50
-    v55 = load v54 : byte
-    v56 = numberof v55
-    v57 = const 1
-    v58 = int addnuw i64 v50, v57
-    v59 = int or i8 v51, v56
-    jump b13(v58, v59)
+    v56 = elemaddr inbounds v40, byte, v52
+    v57 = load v56 : byte
+    v58 = numberof v57
+    v59 = const 1
+    v60 = int addnuw i64 v52, v59
+    v61 = int or i8 v53, v58
+    jump b13(v60, v61)
 b15():
-    jump b16(v51)
-b16(v60: i8):
-    v61 = const i8 0
-    v62 = compare eq i8 v60, v61 : Dec
-    switch v62 { Yes => b17, No => b18 }
+    jump b16(v53)
+b16(v62: i8):
+    v63 = const i8 0
+    v64 = compare eq i8 v62, v63 : Dec
+    switch v64 { Yes => b17, No => b18 }
 b17():
-    v63 = string s4
-    v64 = callsymbol puts(v63)
-    jump b19()
-b18():
-    v65 = string s5
+    v65 = string s4
     v66 = callsymbol puts(v65)
     jump b19()
+b18():
+    v67 = string s5
+    v68 = callsymbol puts(v67)
+    jump b19()
 b19():
-    v67 = convert i8 to i64 v16
-    call std_deffects_dabort(v67)
-    unreachable
-}
-
-function std_deffects_dabort(v0: i64) -> () {
-b0(v0: i64):
-    jump b1()
-b1():
-    callsymbol exit(v0)
+    v69 = convert i8 to i64 v16
+    callsymbol exit(v69)
     unreachable
 }
 
