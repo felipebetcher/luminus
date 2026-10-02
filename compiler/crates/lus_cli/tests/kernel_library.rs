@@ -50,6 +50,9 @@ const BRANCHES: &str = "the branches of a match are not exactly the constructors
 /// not read as a proof of its goal.
 const EVIDENCE: &str = "the evidence of a decided hole does not prove its goal";
 
+/// The reason of a refusal for a term that still holds an unknown.
+const UNKNOWN: &str = "an unknown of the elaborator reached the kernel";
+
 /// The refusals that are known: the file, the declaration and the reason.
 ///
 /// `no_turn` of `arc.lus` takes a `turn` whose type is an `At` of a `match`
@@ -82,17 +85,35 @@ const EVIDENCE: &str = "the evidence of a decided hole does not prove its goal";
 ///   a use that the class of the type does not allow.
 /// - A hole whose goal is the phase of a literal: `unlock` of `mutex.lus`,
 ///   which stores `0`.
+///
+/// Decided arithmetic reads more than the kernel does yet (`lang.md` 3.1),
+/// so the kernel reads no proof in the evidence of these holes:
+///
+/// - The orders of `Int` and `int(x)` with the bounds of its type: the two
+///   laws of `of_i8`, `of_i16`, `of_i32` and `of_i64` of `ord.lus`.
+/// - `rem` by a literal: `unaligned_at` of `bytes.lus`, where `1` divides
+///   every address.
+///
+/// `sum_of` of `halves.lus` adds one to a `u64` that is below another, which
+/// is decided by the bound of `nat` at 64 bits. Its term holds an unknown
+/// that no error of the elaborator names.
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "open_above", MISMATCH),
     ("std/arc.lus", "final_at", MISMATCH),
     ("std/arc.lus", "no_turn", USES),
+    ("std/bytes.lus", "unaligned_at", EVIDENCE),
     ("std/mutex.lus", "make", USES),
     ("std/mutex.lus", "was_held", BRANCHES),
     ("std/mutex.lus", "unlock", EVIDENCE),
     ("std/mutex.lus", "was_free", BRANCHES),
+    ("std/ord.lus", "of_i8", EVIDENCE),
+    ("std/ord.lus", "of_i16", EVIDENCE),
+    ("std/ord.lus", "of_i32", EVIDENCE),
+    ("std/ord.lus", "of_i64", EVIDENCE),
     ("std/vec.lus", "new", MISMATCH),
     ("std/vec.lus", "size", MISMATCH),
     ("examples/flag.lus", "start", MISMATCH),
+    ("examples/halves.lus", "sum_of", UNKNOWN),
     ("examples/halves.lus", "Summed", MISMATCH),
 ];
 
