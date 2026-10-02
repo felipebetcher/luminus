@@ -124,8 +124,9 @@ Qed.
 (* [AddrOp] gives the number of an address. [NumOp] gives the number of a
    byte. [HighOp] starts the making of an address from its bytes, with the
    highest: of piece 7 of an address it gives the part from 7 down to 7, and
-   of the number zero it gives zero. *)
-Inductive un_op := | NegOp | MinusUnOp | AddrOp | NumOp | HighOp.
+   of the number zero it gives zero. [FreezeOp] gives a number for any byte,
+   poison too. *)
+Inductive un_op := | NegOp | MinusUnOp | AddrOp | NumOp | HighOp | FreezeOp.
 
 (* [WithAddrOp] gives the address of the same block that has a given number.
    [AtAddrOp] takes a number and the address it means, and gives the address;
@@ -363,7 +364,14 @@ Module base.
   | UnOpHighPiece l :
       un_op_eval HighOp (LitPiece l 7) (LitPart l 7)
   | UnOpHighZero :
-      un_op_eval HighOp (LitInt 0) (LitInt 0).
+      un_op_eval HighOp (LitInt 0) (LitInt 0)
+  (* [FreezeOp] makes a number of a byte. A number stays, and a piece gives
+     that byte of the number of its address. Poison gives any number below
+     256: the operator is not a function of its operand. *)
+  | UnOpFreezeNum b n :
+      byte_num b = Some n → un_op_eval FreezeOp b (LitInt n)
+  | UnOpFreezePoison n :
+      0 ≤ n < 256 → un_op_eval FreezeOp LitPoison (LitInt n).
 
   Notation memory := (@memory loc lblock_loc val).
   Notation event := (@event loc val).
@@ -814,9 +822,9 @@ Module base.
   Proof.
     refine (inj_countable'
       (λ o, match o with NegOp => 0 | MinusUnOp => 1 | AddrOp => 2 |
-                    NumOp => 3 | HighOp => 4 end)
+                    NumOp => 3 | HighOp => 4 | FreezeOp => 5 end)
       (λ x, match x with 0 => NegOp | 1 => MinusUnOp | 2 => AddrOp |
-                    3 => NumOp | _ => HighOp end) _);
+                    3 => NumOp | 4 => HighOp | _ => FreezeOp end) _);
     by intros [].
   Qed.
 

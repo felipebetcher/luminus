@@ -124,6 +124,7 @@ Print Assumptions base_lifting.pure_with_addr.
 Print Assumptions base_lifting.pure_at_addr.
 Print Assumptions base_lifting.pure_eq_addr.
 Print Assumptions new_delete.wp_new_at_offset.
+Print Assumptions lifting.wp_freeze_poison.
 Print Assumptions new_delete.wp_new_offset.
 Print Assumptions machine.in_block_offset.
 Print Assumptions machine.in_block_number.

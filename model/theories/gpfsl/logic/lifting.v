@@ -62,6 +62,20 @@ Proof. (* in iProp *)
   by iApply ("Post" $! z).
 Qed.
 
+(** [FreezeOp] on poison gives some number below 256. *)
+Lemma wp_freeze_poison tid E :
+  {{{ True }}}
+    UnOp FreezeOp #☠ @ tid; E
+  {{{ (n : Z), RET #n; ⌜0 ≤ n < 256⌝ }}}.
+Proof. (* in iProp *)
+  iIntros (Φ). iStartProof (iProp _). iIntros (?) "_". iIntros (V ?) "Post".
+  rewrite wp_eq /wp_def. iIntros (𝓥 ?) "H𝓥 s".
+  iApply (iwp_freeze_poison with "s"); [done..|].
+  iNext. iIntros (n) "[% ?]".
+  iFrame.
+  by iApply ("Post" $! n).
+Qed.
+
 (** FIXME: [own_alloc] in the lemma below breaks abstraction, and relies on the
 following instances. *)
 Local Existing Instances histGpreS_at_write histGpreS_tview hist_inG.

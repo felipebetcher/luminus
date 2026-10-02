@@ -298,6 +298,27 @@ Section stores.
     iIntros "!> H". iApply "Post". iApply (zeros_S _ _ 7). iFrame.
   Qed.
 
+  (** * [freeze] *)
+
+  (** [FreezeOp] makes a number of any byte. The number of a byte that has
+      one stays, and poison gives some number below 256. *)
+  Lemma freeze_spec tid E (b : lit) :
+    is_byte b →
+    {{{ True }}}
+      UnOp FreezeOp #b @ tid; E
+    {{{ (n : Z), RET #n;
+        ⌜(0 ≤ n < 256)%Z ∧ ∀ m, byte_num b = Some m → n = m⌝ }}}.
+  Proof.
+    iIntros (Hb Φ) "_ Post". destruct b as [|?|n|l' k|??]; simpl in Hb; [|done|..|done].
+    - iApply (wp_freeze_poison with "[//]"). iIntros "!>" (n) "%".
+      iApply "Post". iPureIntro. split; [done|]. by intros m [=].
+    - wp_pure (UnOp _ _). iApply ("Post" $! n). iPureIntro. split; [done|].
+      intros m. rewrite /= decide_True; [|done]. by intros [= <-].
+    - wp_pure (UnOp _ _). iApply ("Post" $! (byte_of (addr l') k)).
+      iPureIntro. split; [apply byte_of_range|].
+      intros m. rewrite /= decide_True; [|done]. by intros [= <-].
+  Qed.
+
   (** What a store of a number leaves, a load of an integer reads back,
       modulo [256 ^ k]. *)
   Lemma le_num_bytes z (k : nat) :
@@ -315,3 +336,4 @@ Print Assumptions store_ref_spec.
 Print Assumptions load_ref_spec.
 Print Assumptions load_ref_zero.
 Print Assumptions le_num_bytes.
+Print Assumptions freeze_spec.
