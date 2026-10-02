@@ -3937,6 +3937,12 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   of `==` gives, `Not(Eq(nat(a), nat(b)))` on an unsigned type and
   `Not(Eq(int(a), int(b)))` on a signed one, in the order of the scope.
   `nat_inj` and `int_inj` in `machine.lus` are the assumptions behind them.
+  The same group has the values that are literals: for each `Eq(a, b)` in
+  scope between two values of an integer type where exactly one side is a
+  literal, which is what the `.Yes` branch of `x == 5` gives, `Eq(nat(a),
+  nat(b))` on an unsigned type and `Eq(int(a), int(b))` on a signed one,
+  with `cong` of the hypothesis as its proof. A literal is no atom, so the
+  second group says nothing of it.
   The second is of the atoms that are equal. The problem is read once with
   what comes before. Then, for each two atoms of that reading of one type, of
   type `Nat` or of type `Int`, that the closure of 3.2 proves equal from the
