@@ -3836,49 +3836,48 @@
                       (name w)))))))
           (binder got
             (type
-              (mark tracked
-                (match
-                  (name ok)
-                  (branch
-                    (ctor Yes)
-                    (block
-                      (tail
-                        (tuple_type
-                          (binder first
-                            (type
-                              (call
-                                (name Handle)
-                                (arg
-                                  (name handles))
-                                (arg
-                                  (call
-                                    (name part_half)
-                                    (arg
-                                      (name mine)))))))
-                          (binder second
-                            (type
-                              (call
-                                (name Handle)
-                                (arg
-                                  (name handles))
-                                (arg
-                                  (call
-                                    (name part_half)
-                                    (arg
-                                      (name mine)))))))))))
-                  (branch
-                    (ctor No)
-                    (block
-                      (tail
-                        (tuple_type
-                          (binder handle
-                            (type
-                              (call
-                                (name Handle)
-                                (arg
-                                  (name handles))
-                                (arg
-                                  (name mine)))))))))))))))
+              (match
+                (name ok)
+                (branch
+                  (ctor Yes)
+                  (block
+                    (tail
+                      (tuple_type
+                        (binder first
+                          (type
+                            (call
+                              (name Handle)
+                              (arg
+                                (name handles))
+                              (arg
+                                (call
+                                  (name part_half)
+                                  (arg
+                                    (name mine)))))))
+                        (binder second
+                          (type
+                            (call
+                              (name Handle)
+                              (arg
+                                (name handles))
+                              (arg
+                                (call
+                                  (name part_half)
+                                  (arg
+                                    (name mine)))))))))))
+                (branch
+                  (ctor No)
+                  (block
+                    (tail
+                      (tuple_type
+                        (binder handle
+                          (type
+                            (call
+                              (name Handle)
+                              (arg
+                                (name handles))
+                              (arg
+                                (name mine))))))))))))))
       (body
         (block
           (tail
@@ -4241,6 +4240,14 @@
               (type
                 (name u64))
               (number 1))
+            (loop_state handle
+              (type
+                (call
+                  (name Handle)
+                  (arg
+                    (name count_id))
+                  (arg
+                    (name mine)))))
             (unbounded)
             (body
               (block
