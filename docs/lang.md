@@ -2056,9 +2056,10 @@ pub extern Ref: function (T: Type) -> * Type;
 ```
 
 `Ref(T)` is one word, the address of a cell of `T`. It is of class `*` whatever
-`T` is: an address is copied, stored and passed as a `u64` is. It is never
-null, so `Option(Ref(T))` is one word too, `.None` the zero (section 5). `T` is
-what the address points to. A `type` with erased value parameters is written
+`T` is: an address is copied, stored and passed as a `u64` is. Its number is
+above zero, and the cell ends below `2^64`: the number plus `size(T)` is below
+`2^64` (below). So it is never null, and `Option(Ref(T))` is one word too,
+`.None` the zero (section 5). `T` is what the address points to. A `type` with erased value parameters is written
 there with them left out, `Ref(Vec(T = u64))`: they are no part of what the
 cell holds (section 2.3). A declared former keeps its arguments:
 `Ref(Array(u64, 4))`.
@@ -2071,6 +2072,33 @@ the source. Two `Ref` of two allocations are never equal, whatever their
 numbers. There is no `+` on a `Ref`: an address inside an allocation is made by
 `.ref`, a field step, an index step and `slice` only (below), so it stays in
 its allocation.
+
+**What a `Ref` says of its number.** With `a` the number of a `Ref(T)`, `0 < a`
+and `a + size(T) < 2^64`. It holds of every `Ref` in the program, with an
+access or with none, and nothing tests it when the program runs. An address
+computed with no access is then never null: it lies in the cell, or at its
+end, and the end is below `2^64`.
+
+| A `Ref` is made by | Why it holds |
+|---|---|
+| the cell of a local, of static memory, of an allocator, of `alloca`; an address constant | No allocation holds the address zero, and none ends at `2^64`. An `extern` that gives a `Ref` assumes it, as it assumes its type |
+| `p.f.ref`, the address of a field | The field lies inside the record: its offset plus its size is at most the size of the record |
+| `index`, and `x[i].ref` | It owes `Lt(nat(i), n)`, so the cell lies inside the array |
+| `slice` | It owes `Le(add(nat(from), nat(count)), n)`, so the range lies inside the array. A range of no cell at the end of the array has the number of that end, which is below `2^64` and above zero |
+| `bytes_of`, `value_at` | The same number, and `size(Array(Byte, size(T)))` is `size(T)` |
+| a cast between equal types (section 3.4) | The same number, and equal types have one size |
+| a read of a cell that holds a `Ref`; `from_exposed` | The word is a `Ref` that was made before |
+| `with_address` | It owes both: `not_null` and `fits` (below) |
+
+`pack` and `unpack` take a value and no address, and `Unaligned(T)` has the
+size of `T`: an address of one is an address as any other.
+
+`at_cell(at, i)` and `at_offset(at, from, count = k)` ask nothing of `i` and
+`from`, and name an address at any number. Both are erased (below), so what
+they name is no word of the program: a call of an erased function stands in a
+type and in a proof only (section 1.3), and never where a `Ref` that runs is
+expected. A `Ref` in the program at such an address is made by `index` or
+`slice`, which owe the bound.
 
 **A cell and its content.** A **cell** is a place in memory that holds a `T`:
 what a `Ref(T)` points to. An allocation makes one (section 4.2), a local with
@@ -2219,8 +2247,9 @@ place, `f(x).ref`, is the error "keep the value in a variable first" (LUS2038).
   `pp.deref.deref` the point. `p` alone is the word, and `p` where a `T` is
   expected is a type error, never a coercion.
 - `x[i]` with `i: u64` owes `Lt(nat(i), n)`, a hole of 3.1. `x[i].ref` owes
-  `Le(nat(i), n)`: the address one past the end is an address, and no access is
-  at it.
+  the same: the address of an element is the address of a cell inside the
+  array. The address one past the end is `memory.slice(at, from = n, count =
+  0).piece`, the address of an array of no cell, and no access is at it.
 - `memory.slice` gives the address of a range of an array, and `memory.index`
   is the function `x[i].ref` stands for (below).
 
@@ -2575,7 +2604,7 @@ pub extern at_cell: 0 function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: Nat)
 pub extern at_offset: 0 function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), from: Nat, count: Nat)
     -> Ref(Array(T, count));
 
-pub extern index: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: u64, within: Le(nat(i), n))
+pub extern index: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), i: u64, inside: Lt(nat(i), n))
     -> (cell: Ref(T), same: Eq(cell, at_cell(at, nat(i))));
 
 pub extern slice: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), from: u64, count: u64,
@@ -2596,7 +2625,9 @@ each an erased function whose result is an equation:
 
 None of the three has a condition: the laws ask nothing of the numbers `i`,
 `j`, `m` and `k`. What keeps an address inside its array is what `index` and
-`slice` owe, and what a cut owes. The checker states the laws where it cuts an
+`slice` owe, and what a cut owes. `index` gives no address one past the end: a
+cell of `T` there may end above `2^64`, and the address of a field of it would
+be zero. The checker states the laws where it cuts an
 access (section 4.6), and 3.2 reads them where it compares two addresses.
 
 `x[i].ref` is `index(at = x.ref, i).cell`. An access to an array is cut at an
@@ -2670,7 +2701,9 @@ address and its number:
 ```
 pub extern address: function (T: Type, at: Ref(T)) -> u64;
 
-pub extern with_address: function (T: Type, at: Ref(T), a: u64, not_null: Not(Eq(nat(a), 0)))
+pub extern with_address: function (T: Type, at: Ref(T), a: u64,
+                                   not_null: Not(Eq(nat(a), 0)),
+                                   fits: Lt(add(nat(a), size(T)), pow2(64)))
     -> (to: Ref(T), same: Eq(address(at = to), a));
 
 pub extern Exposed: function (T: Type, at: Ref(T)) -> 0 Type;
@@ -2687,7 +2720,10 @@ pub extern from_exposed: function (T: Type, a: u64, at: 0 Ref(T), exposed: Expos
 - `address(at)` is the number of an address. It is a function of its argument
   and exposes nothing: it is no way back to the address.
 - `with_address(at, a)` is the address of the same allocation at another
-  number: a byte offset by the difference. It owes that `a` is not zero. No
+  number: a byte offset by the difference. It makes a `Ref` from a number, so
+  it owes what a `Ref` says (above): `not_null`, that `a` is not zero, and
+  `fits`, that a cell of `T` at `a` ends below `2^64`. Each is a hole of 3.1,
+  decided from what `placed` gives of an access in scope (section 4.6). No
   access is at the address it gives, unless a law says which address that is.
   It is how a tag is kept in the low bits of an address and taken out again
   (below).
@@ -2696,7 +2732,9 @@ pub extern from_exposed: function (T: Type, a: u64, at: 0 Ref(T), exposed: Expos
   of its argument (rule 6 of 1.3).
 - `from_exposed` takes a number, an erased `at`, its `Exposed` and the proof
   that the number is that of `at`, and gives `at` back. It is the only way from
-  a number to an address.
+  a number to an address. It owes nothing of the number: `Exposed(at)` is given
+  by `expose` only, which took an access at `at`, so `at` is the address of a
+  cell, and `placed` holds of it whether the cell is still there or not.
 
 `==` on two addresses compares their numbers (section 2.12).
 
@@ -2709,8 +2747,12 @@ result is an equation, and a lemma is proved from them:
 | `with_address_twice` | two moves are the second one alone: `with_address(at = with_address(at, a).to, a = b).to` is `with_address(at, a = b).to` |
 | `with_address_back` | an address moved to the number `a`, and then to a number that is the one it had, is the address it was. It is proved from the two laws and `nat_inj` |
 
+Each law takes the two premises of every `with_address` it names: `not_null`
+and `fits` for the first, and `first`, `first_fits`, `second` and
+`second_fits` for the other two. A call gives each as a hole.
+
 **A tag in the low bits.** The address of an access is aligned for its type,
-is not null and is inside its allocation: `placed` (section 4.6). `Aligned(T,
+is not null and its cell ends below `2^64`: `placed` (section 4.6). `Aligned(T,
 at)` is an equation of numbers (below), so 3.1 decides from it that the low
 bits of the number of the address are zero. With `at: Ref(u64)` and its access
 in scope, `free: Eq(rem(nat(address(at)), 2), 0) = _;` is decided: the
@@ -2718,7 +2760,10 @@ alignment of a `u64`, eight, divides the number. `tagged.lus` keeps one bit of
 the program in the low bit of an address this way. It adds the tag with `+` and
 `with_address`, reads it back with `%`, takes it out with `-`, and
 `with_address_back` says that the address it has then is the one it started
-from. Nothing is tested when the program runs.
+from. The tagged number owes `fits`, and 3.1 decides it from the two facts
+together: the cell of a `u64` ends at a multiple of eight that is below `2^64`,
+so eight below it or more, and the tag adds one. Nothing is tested when the
+program runs.
 
 **Bytes.** A value in a cell is its bytes, and raw memory is cells of `Byte`.
 `Byte` of `bytes.lus` is the type of one byte of memory:
@@ -3555,8 +3600,8 @@ value in the program, the name of a cell of static memory, `.ref` of a constant
 one of those three: `UART0`, a `Ref(u64)`, is an address constant the linker
 resolves, as in C. `BLOCK.status.ref`, `cell.left.ref`, `pair.right.ref` and
 `table[3].ref` are such addresses: a symbol and a constant offset. A closed
-index is a number the checker knows, inside the array or one past its end,
-as `index` owes (section 2.10). The address is then `at_cell(table.ref, 3)`
+index is a number the checker knows, inside the array, as `index` owes
+(section 2.10). The address is then `at_cell(table.ref, 3)`
 itself: no call of `index` is made, nothing is bound and nothing runs. Two
 mentions of one such address are one address by computation.
 
@@ -5580,7 +5625,7 @@ holds.
 | `apart`, `apart_ranges` | two accesses whose parts sum above 1, on ranges that are not empty | 2. Their ranges are apart. So two whole accesses to two cells are at two addresses: `Not(Eq(a, b))`. |
 | `agree` | two accesses at one address | 3. They hold the same content: `Eq(x, y)`. |
 | `below_frozen` | an access and the `Frozen` of its cell | 4. The part is below 1, `PartLt(part, 1)`, and the access holds what the `Frozen` says. |
-| `placed` | an access | 5. Its address is aligned for its type, `Aligned(T, at)`; is not null, `Not(Eq(nat(address(at)), 0))`; and is inside its allocation, `Le(add(nat(address(at)), size(T)), pow2(64))`: the cell ends at or before the end of the numbers of addresses. |
+| `placed` | an access | 5. Its address is aligned for its type, `Aligned(T, at)`; is not null, `Not(Eq(nat(address(at)), 0))`; and is inside its allocation, `Lt(add(nat(address(at)), size(T)), pow2(64))`: the cell ends below `2^64`. The last two are what the type of the address says (section 2.10), as facts that 3.1 reads. |
 
 The first four are facts of a cell that is not empty. Each of their
 declarations takes `sized: Lt(0, size(T))`, and the checker states the fact
@@ -7268,7 +7313,9 @@ definition and every tracked function. After that:
   one leaf in the program is a `Ref`, is one word: the address, and zero for
   the constructor with none. `Option(Ref(T))` and `Option((at: Ref(T),
   access: Access(at, .Uninit), alloc: Alloc(at)))` are one word, and a
-  `match` on one compares with zero. A `Ref` is never zero (section 2.10);
+  `match` on one compares with zero. A `Ref` is never zero: its number is
+  above zero and its cell ends below `2^64`, so no address computed inside
+  the cell wraps to zero (section 2.10);
 - every other type that needs a tag (section 3.3) has it as one word at
   offset 0 that holds the number of the constructor, its place in the
   declaration counted from 0. The fields in the program of each constructor
