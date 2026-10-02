@@ -214,6 +214,27 @@
                 (name bytes)))))
         (result
           (name T))))))
+(extern (pub) Kept
+  (type
+    (function
+      (binder T
+        (type
+          (type)))
+      (binder bytes
+        (type
+          (call
+            (name List)
+            (arg
+              (call
+                (name Content)
+                (arg
+                  (name Byte)))))))
+      (binder part
+        (type
+          (name Part)))
+      (result
+        (mark 0
+          (type))))))
 (extern (pub) from_to_bytes
   (type
     (function
@@ -595,6 +616,16 @@
                 (name T))
               (arg
                 (name bytes)))))
+        (binder kept
+          (type
+            (call
+              (name Kept)
+              (arg
+                (name T))
+              (arg
+                (name bytes))
+              (arg
+                (name part)))))
         (binder aligned
           (type
             (call

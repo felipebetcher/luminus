@@ -132,8 +132,9 @@ fn size_of(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<Option<usize
 /// What a type asks of some of its bytes.
 #[derive(Clone, Debug)]
 enum Ask {
-    /// Each byte is full: the bytes of an integer type, and a `Byte`.
-    Full,
+    /// Each byte is full: the bytes of an integer type, where `integer`
+    /// holds, and a `Byte`.
+    Full { integer: bool },
     /// The eight bytes are the pieces of one address, in order: a `Ref` to
     /// this type.
     Address(Target),
@@ -230,8 +231,9 @@ fn leaves_of(
                 [Elim::App(args)] => args,
                 _ => return Ok(false),
             };
-            let full = (args.is_empty() && (id == builtins.u64_type || id == builtins.byte))
+            let integer = (args.is_empty() && id == builtins.u64_type)
                 || (args.len() == 2 && id == builtins.integer);
+            let full = integer || (args.is_empty() && id == builtins.byte);
             match args {
                 _ if full => {
                     let Some(size) = size_of(kernel, cx, &ty)? else {
@@ -240,7 +242,7 @@ fn leaves_of(
                     out.leaves.push(Leaf {
                         at: base,
                         size,
-                        ask: Ask::Full,
+                        ask: Ask::Full { integer },
                     });
                     Ok(true)
                 }
@@ -463,6 +465,8 @@ enum Cell {
     Full,
     /// `.Init(number(n))` at a closed `n`.
     Number(u8),
+    /// `.Init(number(n))` at an `n` that is not closed.
+    Numeral,
     /// `.Uninit`.
     Empty,
     /// A content nothing is known of.
@@ -478,8 +482,12 @@ impl Cell {
     fn is_full(&self) -> bool {
         matches!(
             self,
-            Cell::Full | Cell::Number(_) | Cell::Piece(..) | Cell::Held(..)
+            Cell::Full | Cell::Number(_) | Cell::Numeral | Cell::Piece(..) | Cell::Held(..)
         )
+    }
+
+    fn is_number(&self) -> bool {
+        matches!(self, Cell::Number(_) | Cell::Numeral)
     }
 }
 
@@ -492,6 +500,8 @@ struct Rest {
     closed: usize,
     /// True while every byte read is full.
     full: bool,
+    /// True while every byte read is a number.
+    numbers: bool,
 }
 
 struct Bytes {
@@ -520,18 +530,21 @@ impl Bytes {
             Some(rest) => {
                 rest.closed += 1;
                 rest.full &= cell.is_full();
+                rest.numbers &= cell.is_number();
             }
         }
     }
 
-    fn stretch(&mut self, count: Value, full: bool) {
+    fn stretch(&mut self, count: Value, cell: &Cell) {
         let rest = self.rest.get_or_insert(Rest {
             counts: Vec::new(),
             closed: 0,
             full: true,
+            numbers: true,
         });
         rest.counts.push(count);
-        rest.full &= full;
+        rest.full &= cell.is_full();
+        rest.numbers &= cell.is_number();
     }
 
     /// Reads a list of contents of `Byte`.
@@ -614,7 +627,7 @@ impl Bytes {
                             self.push(cell.clone());
                         }
                     }
-                    None => self.stretch(count.clone(), cell.is_full()),
+                    None => self.stretch(count.clone(), &cell),
                 }
                 Ok(())
             }
@@ -629,11 +642,15 @@ impl Bytes {
 
     /// `contents(items)`: each byte is `.Init` of an item, so each is full.
     /// Items that are not written are a stretch of `length(items)` full
-    /// bytes.
+    /// bytes, and of numbers where they are `numbers(values)`.
     fn items(&mut self, kernel: &mut Kernel, of: &Value, items: &Value) -> Result<(), Refusal> {
         let builtins = *kernel.signature.builtins();
         let mut items = items.clone();
+        let mut numbers = false;
         loop {
+            if call_of(&items, &[builtins.numbers]).is_some() {
+                numbers = true;
+            }
             if self.unread {
                 return Ok(());
             }
@@ -658,7 +675,11 @@ impl Bytes {
                             let args = vec![of.clone(), items.clone()];
                             let count =
                                 Value::new(ValueKind::Global(length, vec![Elim::App(args)]));
-                            self.stretch(count, true);
+                            let cell = match numbers {
+                                true => Cell::Numeral,
+                                false => Cell::Full,
+                            };
+                            self.stretch(count, &cell);
                         }
                         None => self.unread = true,
                     }
@@ -732,7 +753,7 @@ impl Bytes {
         let end = leaf.at + leaf.size;
         match &leaf.ask {
             // A byte past the ones with a place is full: `long` saw to it.
-            Ask::Full => Ok(self
+            Ask::Full { .. } => Ok(self
                 .cells
                 .iter()
                 .skip(leaf.at)
@@ -792,6 +813,168 @@ impl Bytes {
             }
             Ask::Cells => Ok(false),
         }
+    }
+}
+
+impl Bytes {
+    /// True when the bytes of `leaf` are those of the value they make
+    /// (`lang.md` 3.5, `Kept`): a byte of an integer is a number, the tag
+    /// and the word of one word are read as `Valid` reads them, and the
+    /// fields of the constructor a tag names are read again so. Each byte a
+    /// leaf reads is marked in `covered`.
+    fn keeps(
+        &self,
+        kernel: &mut Kernel,
+        cx: &Context,
+        leaf: &Leaf,
+        covered: &mut [bool],
+    ) -> Result<bool, Refusal> {
+        let end = leaf.at + leaf.size;
+        match &leaf.ask {
+            Ask::Full { integer } => {
+                let mut cells = self.cells.iter().skip(leaf.at).take(leaf.size);
+                let read = match integer {
+                    true => cells.all(Cell::is_number),
+                    false => cells.all(Cell::is_full),
+                };
+                // Past the bytes with a place, a byte of an integer is a
+                // number where every byte there is.
+                let past = end > self.cells.len();
+                let rest = self.rest.as_ref().is_none_or(|rest| rest.numbers);
+                if !read || (*integer && past && !rest) {
+                    return Ok(false);
+                }
+            }
+            Ask::Address(_) => match self.cells.get(leaf.at..end) {
+                Some(cells) if one_address(kernel, cx, cells)? => {}
+                _ => return Ok(false),
+            },
+            Ask::Tag(alternatives) => {
+                let Some(cells) = self.cells.get(leaf.at..end) else {
+                    return Ok(false);
+                };
+                let mut tag = [0u8; TAG];
+                if cells.len() != tag.len() {
+                    return Ok(false);
+                }
+                for (byte, cell) in tag.iter_mut().zip(cells) {
+                    let Cell::Number(known) = cell else {
+                        return Ok(false);
+                    };
+                    *byte = *known;
+                }
+                let number = usize::try_from(u64::from_le_bytes(tag)).ok();
+                let Some(Some(fields)) = number.and_then(|number| alternatives.get(number)) else {
+                    return Ok(false);
+                };
+                for field in fields {
+                    if !self.keeps(kernel, cx, field, covered)? {
+                        return Ok(false);
+                    }
+                }
+            }
+            Ask::Word { address, zero, .. } => {
+                let Some(cells) = self.cells.get(leaf.at..end) else {
+                    return Ok(false);
+                };
+                let zeros = cells.iter().all(|cell| matches!(cell, Cell::Number(0)));
+                let read = match zeros {
+                    true => *zero,
+                    false => *address && one_address(kernel, cx, cells)?,
+                };
+                if !read {
+                    return Ok(false);
+                }
+            }
+            Ask::Cells => return Ok(false),
+        }
+        for mark in covered.iter_mut().skip(leaf.at).take(leaf.size) {
+            *mark = true;
+        }
+        Ok(true)
+    }
+}
+
+/// The part 1, the whole.
+fn whole() -> Value {
+    let one = BigUint::from(1u32);
+    Value::new(ValueKind::Part(one.clone(), one))
+}
+
+/// True when an access at `part` to `bytes` may become the access to a cell
+/// of `ty`, by the rule `Kept` of `lang.md` 3.5. At part 1 it may. Below it
+/// the bytes are the bytes of the value they make: `to_bytes(value)` with
+/// `value: ty`, or bytes read at the layout of `ty` where each byte of an
+/// integer is a number, each byte of padding is `.Uninit`, and the rest is
+/// read as `Valid` reads it, but for the bound of an address, which `Valid`
+/// asks. Past a stretch whose count is no number no byte has a place: the
+/// type has no padding there, and a byte of an integer there is a number.
+pub fn kept(
+    kernel: &mut Kernel,
+    cx: &Context,
+    (ty, bytes, part): (&Value, &Value, &Value),
+    facts: &[Value],
+) -> Result<bool, Refusal> {
+    if conv(kernel, cx.depth(), part, &whole())? {
+        return Ok(true);
+    }
+    let to_bytes = kernel.signature.builtins().to_bytes;
+    let written = whnf_to(kernel, bytes, &[to_bytes])?;
+    if let Some((_, [of, _])) = call_of(&written, &[to_bytes])
+        && conv(kernel, cx.depth(), of, ty)?
+    {
+        return Ok(true);
+    }
+    let mut asked = Asked::default();
+    if !leaves(kernel, cx, ty, 0, DEPTH, &mut asked)? {
+        return Ok(false);
+    }
+    let Some(size) = size_of(kernel, cx, ty)? else {
+        return Ok(false);
+    };
+    let mut read = Bytes {
+        cells: Vec::new(),
+        rest: None,
+        unread: false,
+        most: size,
+    };
+    read.list(kernel, cx, bytes)?;
+    if read.unread || !read.long(kernel, cx, facts, size)? {
+        return Ok(false);
+    }
+    let mut covered = vec![false; size];
+    for leaf in &asked.leaves {
+        if !read.keeps(kernel, cx, leaf, &mut covered)? {
+            return Ok(false);
+        }
+    }
+    // A byte no leaf reads is padding: `.Uninit`, and with a place.
+    for (at, mark) in covered.iter().enumerate() {
+        if !*mark && !matches!(read.cells.get(at), Some(Cell::Empty)) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// `(T, bytes, part)` when `fact` is `Kept(T, bytes, part)`.
+pub(crate) fn kept_of(
+    kernel: &mut Kernel,
+    fact: &Value,
+) -> Result<Option<(Value, Value, Value)>, Refusal> {
+    let Some(kept) = kernel.signature.builtins().kept else {
+        return Ok(None);
+    };
+    let normal = whnf(kernel, fact)?;
+    let ValueKind::Global(id, spine) = normal.kind() else {
+        return Ok(None);
+    };
+    match spine.as_slice() {
+        [Elim::App(args)] if *id == kept => match args.as_slice() {
+            [ty, bytes, part] => Ok(Some((ty.clone(), bytes.clone(), part.clone()))),
+            _ => Ok(None),
+        },
+        _ => Ok(None),
     }
 }
 
@@ -1279,7 +1462,9 @@ fn as_laid(
                 return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
             };
             *cell = match &leaf.ask {
-                Ask::Full | Ask::Word { .. } => Cell::Full,
+                // The bytes of an integer are numbers.
+                Ask::Full { integer: true } => Cell::Numeral,
+                Ask::Full { integer: false } | Ask::Word { .. } => Cell::Full,
                 Ask::Cells => Cell::Unknown,
                 Ask::Address(points) if whole => Cell::Piece(
                     item.clone(),

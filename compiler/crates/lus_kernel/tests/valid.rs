@@ -11,7 +11,7 @@ use lus_kernel::Kernel;
 use lus_kernel::Why;
 use lus_kernel::eval::eval;
 use lus_kernel::typing::Context;
-use lus_kernel::valid::valid;
+use lus_kernel::valid::{kept, valid};
 use lus_kernel::value::Env;
 
 /// The declarations the rules name: `Byte`, `Ref`, `piece`, `append` and
@@ -272,6 +272,19 @@ impl Fx {
         let answer = eval(&mut kernel, &Env::new(), ty).and_then(|ty| {
             let bytes = eval(&mut kernel, &Env::new(), bytes)?;
             valid(&mut kernel, &Context::new(), &ty, &bytes, &[])
+        });
+        answer.map_err(|refusal| refusal.why)
+    }
+
+    /// What `Kept` says of the closed type `ty`, the closed `bytes` and the
+    /// part `part`.
+    fn keeps(&self, ty: TermId, bytes: TermId, part: TermId) -> Result<bool, Why> {
+        let info = self.info();
+        let mut kernel = Kernel::new(&self.m.b.store, &self.m.b.signature, &info);
+        let answer = eval(&mut kernel, &Env::new(), ty).and_then(|ty| {
+            let bytes = eval(&mut kernel, &Env::new(), bytes)?;
+            let part = eval(&mut kernel, &Env::new(), part)?;
+            kept(&mut kernel, &Context::new(), (&ty, &bytes, &part), &[])
         });
         answer.map_err(|refusal| refusal.why)
     }
@@ -793,4 +806,65 @@ fn an_erased_field_of_a_value_has_no_bytes() {
     let bytes = fx.bytes_of(ty, item);
     fx.yes(word, bytes);
     fx.no(ty, bytes);
+}
+
+// ---- `Kept` -----------------------------------------------------------------------
+
+/// The pieces of an address are a `u64`, but not the bytes of one: the
+/// `u64` they make has bytes that are numbers. Below part 1 another holder
+/// keeps the pieces, and the two contents would be made one. At part 1 no
+/// other holder is.
+#[test]
+fn the_pieces_of_an_address_are_kept_as_an_integer_at_part_one_only() {
+    let mut fx = Fx::new();
+    let address = fx.address();
+    let bytes = fx.bytes_of(address, fx.at);
+    let (half, whole) = (fx.m.b.part(1, 2), fx.m.b.whole());
+    assert_eq!(fx.keeps(fx.m.u64_ty, bytes, half), Ok(false));
+    assert_eq!(fx.keeps(fx.m.u64_ty, bytes, whole), Ok(true));
+    // At the type of the address they are its bytes.
+    assert_eq!(fx.keeps(address, bytes, half), Ok(true));
+    let pieces = fx.pieces(fx.at);
+    let bytes = fx.list(&pieces);
+    assert_eq!(fx.keeps(fx.m.u64_ty, bytes, half), Ok(false));
+    assert_eq!(fx.keeps(address, bytes, half), Ok(true));
+}
+
+/// Numbers are the bytes of the integer they make, at any part. A full
+/// byte that is not known to be a number may be a piece.
+#[test]
+fn numbers_are_kept_as_an_integer_below_part_one() {
+    let mut fx = Fx::new();
+    let half = fx.m.b.part(1, 2);
+    let numbers: Vec<TermId> = (0..8).map(|n| fx.number(n)).collect();
+    let bytes = fx.list(&numbers);
+    assert_eq!(fx.keeps(fx.m.u64_ty, bytes, half), Ok(true));
+    let item = fx.m.b.declare("word", fx.m.u64_ty);
+    let item = fx.m.b.global(item);
+    let bytes = fx.bytes_of(fx.m.u64_ty, item);
+    assert_eq!(fx.keeps(fx.m.u64_ty, bytes, half), Ok(true));
+    let full = fx.full();
+    let bytes = fx.run(full, 8);
+    assert_eq!(fx.keeps(fx.m.u64_ty, bytes, half), Ok(false));
+}
+
+/// A full byte of padding is not kept below part 1: the value it makes
+/// has `.Uninit` there.
+#[test]
+fn a_full_byte_of_padding_is_kept_at_part_one_only() {
+    let mut fx = Fx::new();
+    let ty = fx.padded();
+    let (half, whole) = (fx.m.b.part(1, 2), fx.m.b.whole());
+    let numbers: Vec<TermId> = (0..16).map(|n| fx.number(n)).collect();
+    let bytes = fx.list(&numbers);
+    fx.yes(ty, bytes);
+    assert_eq!(fx.keeps(ty, bytes, half), Ok(false));
+    assert_eq!(fx.keeps(ty, bytes, whole), Ok(true));
+    let mut cells = vec![fx.number(1)];
+    for _ in 0..7 {
+        cells.push(fx.empty());
+    }
+    cells.extend((0..8).map(|n| fx.number(n)));
+    let bytes = fx.list(&cells);
+    assert_eq!(fx.keeps(ty, bytes, half), Ok(true));
 }

@@ -471,6 +471,26 @@ fn prove_goal(
         // The goal is its own evidence: the type and the bytes are read
         // again here (`lang.md` 3.5). A fact in scope that says it is a
         // proof of it as it stands.
+        // The same of a `Kept` goal: the part, the type and the bytes are
+        // read again (`lang.md` 3.5).
+        Evidence::Kept => {
+            for fact in &scope.hypotheses {
+                if crate::conv::conv(kernel, scope.depth, fact, goal)? {
+                    return Ok(());
+                }
+            }
+            let Some((of, bytes, part)) = valid::kept_of(kernel, goal)? else {
+                return Err(refused);
+            };
+            match valid::kept(kernel, &scope.cx, (&of, &bytes, &part), &scope.hypotheses) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(refused),
+                Err(refusal) if refusal.why == Why::NotBuilt => {
+                    Err(kernel.refuse(scope.at, Why::NotBuilt))
+                }
+                Err(refusal) => Err(refusal),
+            }
+        }
         Evidence::Valid => {
             for fact in &scope.hypotheses {
                 if crate::conv::conv(kernel, scope.depth, fact, goal)? {

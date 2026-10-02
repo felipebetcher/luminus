@@ -1,0 +1,36 @@
+hole compiler/tests/holes/ok/the_bytes_of_a_value_read_as_that_value_through_a_shared_access/main.lus:24:14
+  goal Valid(u64, content_bytes(w))
+  hypothesis aligned: Aligned(u64, at)
+  hypothesis the hypothesis of the branch `(bytes = held)` at line 23: Eq((held'1), (held'1))
+  hypothesis placed(access).aligned: Aligned(u64, at)
+  hypothesis placed(access).not_null: Not(Eq(nat(address(at)), 0))
+  hypothesis placed(access).inside: Lt(add(nat(address(at)), 8), 18446744073709551616)
+  hypothesis placed(held).aligned: Aligned(Array(Byte, 8), bytes_of(at))
+  hypothesis placed(held).not_null: Not(Eq(nat(address(at = bytes_of(at))), 0))
+  hypothesis placed(held).inside: Lt(add(nat(address(at = bytes_of(at))), 8), 18446744073709551616)
+  decided
+hole compiler/tests/holes/ok/the_bytes_of_a_value_read_as_that_value_through_a_shared_access/main.lus:24:14
+  goal Kept(u64, content_bytes(w), p)
+  hypothesis aligned: Aligned(u64, at)
+  hypothesis the hypothesis of the branch `(bytes = held)` at line 23: Eq((held'1), (held'1))
+  hypothesis placed(access).aligned: Aligned(u64, at)
+  hypothesis placed(access).not_null: Not(Eq(nat(address(at)), 0))
+  hypothesis placed(access).inside: Lt(add(nat(address(at)), 8), 18446744073709551616)
+  hypothesis placed(held).aligned: Aligned(Array(Byte, 8), bytes_of(at))
+  hypothesis placed(held).not_null: Not(Eq(nat(address(at = bytes_of(at))), 0))
+  hypothesis placed(held).inside: Lt(add(nat(address(at = bytes_of(at))), 8), 18446744073709551616)
+  decided
+hole compiler/tests/holes/ok/the_bytes_of_a_value_read_as_that_value_through_a_shared_access/main.lus:39:14
+  goal Valid(Padded, replicate(16, number(n = 0)))
+  hypothesis aligned: Aligned(Padded, raw)
+  hypothesis placed(access).aligned: Aligned(Array(Byte, 16), raw)
+  hypothesis placed(access).not_null: Not(Eq(nat(address(at = raw)), 0))
+  hypothesis placed(access).inside: Lt(add(nat(address(at = raw)), 16), 18446744073709551616)
+  decided
+hole compiler/tests/holes/ok/the_bytes_of_a_value_read_as_that_value_through_a_shared_access/main.lus:39:14
+  goal Kept(Padded, replicate(16, number(n = 0)), 1)
+  hypothesis aligned: Aligned(Padded, raw)
+  hypothesis placed(access).aligned: Aligned(Array(Byte, 16), raw)
+  hypothesis placed(access).not_null: Not(Eq(nat(address(at = raw)), 0))
+  hypothesis placed(access).inside: Lt(add(nat(address(at = raw)), 16), 18446744073709551616)
+  decided

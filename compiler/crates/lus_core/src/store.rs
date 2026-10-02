@@ -57,6 +57,9 @@ pub enum Evidence {
     /// evidence, and it is checked again by reading them. A hypothesis it
     /// holds is a fact in scope that is the goal itself.
     Valid,
+    /// A `Kept` goal, decided by reading the type, the bytes and the part
+    /// (`lang.md` 3.5). It leaves nothing, as a `Valid` goal does.
+    Kept,
 }
 
 /// A certificate with the problem it refutes, as the one who found it read

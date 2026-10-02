@@ -87,6 +87,15 @@ pub extern Valid: function (T: Type, bytes: List(Content(Byte))) -> 0 Type;
 pub extern from_bytes: 0 function (T: Type, bytes: List(Content(Byte)), valid: Valid(T, bytes))
     -> T;
 
+// Kept(T, bytes, part) says that an access at `part` to `bytes` may become a
+// cell of T. At part 1 it always holds: the move changes the content, and no
+// other holder sees the old one. Below part 1 the bytes are the bytes of the
+// value they make: no piece of an address where T reads a number, no full
+// byte where T has padding. Another holder keeps `bytes`, and `agree` makes
+// the two contents one (lang.md 3.5). A hole fills it by looking at T, the
+// bytes and the part, as it fills Valid.
+pub extern Kept: function (T: Type, bytes: List(Content(Byte)), part: Part) -> 0 Type;
+
 // The bytes of a value are that value.
 pub extern from_to_bytes: function (T: Type, item: T, valid: Valid(T, to_bytes(item)))
     -> Eq(from_bytes(valid), item);
@@ -161,13 +170,15 @@ pub extern as_full_bytes: tracked function (
 ) -> (bytes: Access(bytes_of(at), content_bytes(.Init(item), T = T), part));
 
 // The access to bytes that are a value of T, at an address aligned for T, is
-// the access to a cell of T that holds that value.
+// the access to a cell of T that holds that value. Below part 1 the bytes are
+// those of the value: `kept`.
 pub extern as_value: tracked function (
     T: Type,
     raw: Ref(Array(Byte, size(T))),
     bytes: 0 Array(Byte, size(T)),
     part: Part,
     valid: Valid(T, bytes),
+    kept: Kept(T, bytes, part),
     aligned: Aligned(T, raw),
     access: Access(raw, bytes, part),
 ) -> (cell: Access(value_at(raw, T = T), from_bytes(valid), part));

@@ -1,0 +1,41 @@
+// Below part 1 an access to bytes becomes a cell where the bytes are those of
+// the value they make (lang.md 3.5, `Kept`). The bytes of a `u64` are, so a
+// holder of a part of the access to a `u64` reads its bytes as a `u64` again
+// while another holder reads the cell. At part 1 no other holder is: sixteen
+// numbers become a record of a `u8` and a `u64`, padding and all.
+
+bytes = std.bytes;
+(Ref, Access, Part, Aligned) = std.memory;
+(Byte) = std.bytes;
+
+Padded = type {
+    Padded(low: u8, high: u64),
+};
+
+same_word = function (
+    at: Ref(u64),
+    w: 0 u64,
+    p: Part,
+    aligned: Aligned(u64, at),
+    access: Access(at, w, p),
+) -> (item: 0 u64, cell: Access(bytes.value_at(raw = bytes.bytes_of(at), T = u64), item, p)) {
+    raw = bytes.bytes_of(at);
+    (bytes = held) = bytes.as_full_bytes(at, item = w, part = p, access = access);
+    (cell) = bytes.as_value(
+        raw,
+        T = u64,
+        part = p,
+        aligned = bytes.aligned_bytes(at, aligned),
+        access = held,
+    );
+    (cell)
+};
+
+whole = function (
+    raw: Ref(Array(Byte, 16)),
+    aligned: Aligned(Padded, raw),
+    access: Access(raw, [.Init(bytes.number(n = 0)); 16]),
+) -> (item: 0 Padded, cell: Access(bytes.value_at(raw, T = Padded), item)) {
+    (cell) = bytes.as_value(raw, T = Padded, part = 1, aligned = aligned, access = access);
+    (cell)
+};
