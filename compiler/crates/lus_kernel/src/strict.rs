@@ -408,6 +408,7 @@ fn ctor_telescope(kernel: &Kernel, ctor: lus_core::ids::CtorId) -> Result<Telesc
         id: owner.params,
         rest: Some(decl.fields),
         implicit_first: true,
+        made: None,
     })
 }
 

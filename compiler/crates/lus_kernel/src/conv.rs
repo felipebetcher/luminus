@@ -248,6 +248,16 @@ fn structural(
         (V::TupleTy(_, one_class), V::TupleTy(_, other_class)) if one_class != other_class => {
             Ok(Answer::Different)
         }
+        // A some-type is told from a record by the name of its value, and a
+        // cell of one is cut through to the fields of that value, where a
+        // record is cut field by field (`lang.md` 2.3, 2.10). So the two are
+        // two types, though no other name of a tuple type counts (2.13).
+        (V::TupleTy(one, _), V::TupleTy(other, _))
+            if crate::forms::is_some_type(kernel, one)?
+                != crate::forms::is_some_type(kernel, other)? =>
+        {
+            Ok(Answer::Different)
+        }
         (V::TupleTy(one, _), V::TupleTy(other, _)) => {
             Ok(telescopes(kernel, depth, one, other, mode)?.0)
         }

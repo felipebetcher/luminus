@@ -647,23 +647,17 @@ fn a_local_function_that_uses_its_own_parameter_passes() {
 
 // ---- what is written about a class fits the type -----------------------------
 
-/// `function (x: 1 Token) -> Token { x }` against `function (x: 1 u64) ->
-/// u64 { x }`: `1` before a type of class `1` says what the type says
-/// (`lang.md` 1.2).
-fn once_on(broken: bool) -> Case {
+/// `function (x: 1 <type>) -> <type> { x }`. `1` is written on a type of
+/// class `*`, and a mark on a type of a class not known is read at each
+/// instance, where the type may be of class `1` too: `x: 1 Token` is what
+/// `x: 1 T` gives at `T = Token`. A type that is not in the program cannot
+/// have the mark (`lang.md` 1.2).
+fn once_on(ty: fn(&mut Fx) -> TermId) -> Case {
     let mut fx = Fx::new();
-    let ty = if broken {
-        fx.b.global(fx.token)
-    } else {
-        fx.u64_ty()
-    };
-    let ty = fx.here(ty);
-    let x = fx.one("x", ty);
-    let result = if broken {
-        fx.b.global(fx.token)
-    } else {
-        fx.u64_ty()
-    };
+    let written = ty(&mut fx);
+    let written = fx.here(written);
+    let x = fx.one("x", written);
+    let result = ty(&mut fx);
     let body = fx.var(0);
     let f = function(&mut fx, "f", &[x], result, body, false);
     let info = fx.info();
@@ -671,13 +665,18 @@ fn once_on(broken: bool) -> Case {
 }
 
 #[test]
-fn once_written_before_an_owned_type_is_refused() {
-    once_on(true).refused(Why::Class);
+fn once_written_before_a_type_that_is_not_in_the_program_is_refused() {
+    once_on(|fx| fx.nat_ty()).refused(Why::Class);
+}
+
+#[test]
+fn once_written_before_an_owned_type_passes() {
+    once_on(|fx| fx.b.global(fx.token)).accepted();
 }
 
 #[test]
 fn once_written_before_a_copyable_type_passes() {
-    once_on(false).accepted();
+    once_on(|fx| fx.u64_ty()).accepted();
 }
 
 /// `Box = type (T: * Type) { box(v: T) };` and `function (b: Box(Token)) ->
@@ -1127,6 +1126,38 @@ fn a_branch_that_is_a_match_is_checked_branch_by_branch() {
     tk.refused(pick, Why::Class);
 }
 
+/// `pick = function (b: Bool) -> tracked Type { c: Bool = b; match c { Yes =>
+/// Heap, No => <no> } };`: a block gives what its last expression gives, so
+/// the `match` after the binding is the one the sort asks, and each branch
+/// of it is checked against the sort (rule 2 of `lang.md` 1.3, 2.7). A
+/// `match` on a call has this shape: the call is bound in front of it.
+fn former_by_cases_after_a_binding(no: TermId) -> (Tk, GlobalId) {
+    let mut tk = Tk::new();
+    let heap_ty = tk.t.heap_ty;
+    let bool_ty = tk.bool_ty();
+    let b = tk.plain("b", bool_ty);
+    let sort = tk.t.b.sort_of(SortClass::Tracked);
+    // Under `b` and `c`.
+    let scrutinee = tk.var(0);
+    let motive = tk.t.b.sort();
+    let no = tk.here(no);
+    let matched = tk.by_cases(scrutinee, motive, heap_ty, no);
+    let value = tk.var(0);
+    let bool_ty = tk.bool_ty();
+    let body = tk.binding(Written::None, "c", bool_ty, value, matched);
+    let pick = tk.function("pick", &[b], sort, body, Kind::Erased);
+    (tk, pick)
+}
+
+#[test]
+fn a_match_after_a_binding_is_checked_branch_by_branch() {
+    let t = Tk::new().t;
+    // A token and a fact differ in class, and both are out of the program.
+    former_by_cases_after_a_binding(t.fact_ty).0.accepted();
+    let (tk, pick) = former_by_cases_after_a_binding(t.u64_ty);
+    tk.refused(pick, Why::Class);
+}
+
 /// `extern seal: function (P: tracked Type) -> Fact;` and `sealed = function
 /// (b: Bool) -> Fact { seal(match b { Yes => Heap, No => <no> }) };`: a
 /// `match` given for a binder of a marked sort is checked branch by branch.
@@ -1156,13 +1187,16 @@ fn a_match_given_for_a_marked_sort_gives_a_type_of_it_in_each_branch() {
     tk.refused(sealed, Why::Class);
 }
 
-/// `extern take: tracked function (x: tracked <type>) -> Fact;`: `tracked` is
-/// written on a type of class `1`, on a `0 type` whose fields may be used
-/// once and on a type of a class not known. On a type of class `*` it would
-/// have to be `0`, and on a type of class `tracked` or any other of class
-/// `0` it says nothing (`lang.md` 1.2).
+/// `skip = tracked function (T: 0 Type, x: tracked <type>) -> u64 { 0 }`,
+/// which never uses `x`. A mark is read at each instance, so `tracked`
+/// stands on any type, and the class of the type says how the binder holds
+/// the value (`lang.md` 1.2). On a type of class `1` or `tracked`, on a `0
+/// type` whose fields may be used once and on a type of a class not known,
+/// the binder owns the value, and not using it is refused. On a type of
+/// class `*` the binder only mentions the value, and on any other type of
+/// class `0` it holds a fact: nothing is counted.
 #[test]
-fn tracked_is_written_only_where_it_changes_how_a_value_is_held() {
+fn tracked_is_read_at_the_class_of_the_type_it_stands_on() {
     #[derive(Clone, Copy, Debug)]
     enum On {
         Word,
@@ -1177,14 +1211,14 @@ fn tracked_is_written_only_where_it_changes_how_a_value_is_held() {
     let cases = [
         (On::Word, false),
         (On::Thread, true),
-        (On::Heap, false),
+        (On::Heap, true),
         (On::Fact, false),
         (On::Entry, true),
         (On::ListOfHeap, true),
         (On::ListOfWord, false),
         (On::NotKnown, true),
     ];
-    for (on, fits) in cases {
+    for (on, owned) in cases {
         let mut tk = Tk::new();
         let sort = tk.t.b.sort();
         let variable = tk.ghost("T", sort);
@@ -1204,16 +1238,15 @@ fn tracked_is_written_only_where_it_changes_how_a_value_is_held() {
             }
             On::NotKnown => tk.var(0),
         };
-        let ty = tk.here(ty);
         let x = tk.tracked("x", ty);
-        let fact = tk.t.fact_ty;
-        let take_ty = tk.t.b.tracked_pi(&[variable, x], fact);
-        let take = tk.t.b.declare("take", take_ty);
-        tk.action(take);
-        if fits {
-            tk.accepted();
+        let word = tk.t.u64_ty;
+        let body = tk.lit(0);
+        let skip = tk.function("skip", &[variable, x], word, body, Kind::Tracked);
+        if owned {
+            tk.action(skip);
+            tk.refused_for(skip, Why::Marks);
         } else {
-            tk.refused(take, Why::Class);
+            tk.accepted();
         }
     }
 }

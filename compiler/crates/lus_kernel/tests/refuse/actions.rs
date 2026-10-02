@@ -699,11 +699,44 @@ fn a_call_of_a_tracked_action_from_a_tracked_function_passes() {
     tracked_caller(false).0.accepted();
 }
 
-/// `t = tracked function (heap: Heap, n: u64, same: Eq(u64, n, 0)) -> u64 {
-/// match same { Refl => spend(heap) } }`: the branch makes `n` the number
-/// `0`, and it is still the body of a tracked function, where nothing runs.
+/// `extern pass: function (T: Type, x: T) -> T;` and `t = tracked function
+/// (heap: Heap) -> Heap { pass(Heap, heap) }`. `pass` runs, since its result
+/// is of a class not known, and it is no action, since nothing it takes or
+/// gives is known to be used once. Its call in the body of a tracked
+/// function is a term, as it is in a type: nothing of it is in the program.
 #[test]
-fn a_call_of_an_action_that_runs_in_a_branch_of_a_tracked_function_is_refused() {
+fn a_call_of_a_function_that_runs_and_is_no_action_from_a_tracked_function_passes() {
+    let mut tk = Tk::new();
+    let heap_ty = tk.t.heap_ty;
+    let sort = tk.t.b.sort();
+    let ty = tk.t.b.erased("T", sort);
+    let of = tk.var(0);
+    let x = tk.plain("x", of);
+    let result = tk.var(1);
+    let pass_ty = tk.t.b.pi_of(&[ty, x], result, PiClass::Computed);
+    let pass = tk.t.b.declare("pass", pass_ty);
+    tk.kind(pass, Kind::Runs);
+    let heap = tk.plain("heap", heap_ty);
+    let token = tk.var(0);
+    let body = tk.call(pass, &[heap_ty, token]);
+    let caller = tk.function_of(
+        "caller",
+        &[heap],
+        heap_ty,
+        body,
+        PiClass::Tracked,
+        Kind::Tracked,
+    );
+    tk.action(caller);
+    tk.accepted();
+}
+
+/// `t = tracked function (heap: Heap, n: u64, same: Eq(u64, n, 0)) ->
+/// <result> { match same { Refl => <call> } }`, where the call is
+/// `spend(heap)`, which runs, or `renew(heap, 0)`, which is tracked. The
+/// branch makes `n` the number `0`, and it is still the body of a tracked
+/// function, where nothing runs.
+fn tracked_caller_in_a_branch(broken: bool) -> (Tk, GlobalId) {
     let mut tk = Tk::new();
     let (heap_ty, u64) = (tk.t.heap_ty, tk.t.u64_ty);
     let heap = tk.plain("heap", heap_ty);
@@ -715,19 +748,35 @@ fn a_call_of_an_action_that_runs_in_a_branch_of_a_tracked_function_is_refused() 
     let (left, right) = (tk.var(1), tk.lit(0));
     let scrutinee_ty = tk.eq_of(u64, left, right);
     let token = tk.var(2);
-    let call = tk.call(tk.t.spend, &[token]);
-    let call = tk.here(call);
+    let (result, call) = if broken {
+        let call = tk.call(tk.t.spend, &[token]);
+        (u64, tk.here(call))
+    } else {
+        let at = tk.lit(0);
+        (heap_ty, tk.call(tk.t.renew, &[token, at]))
+    };
     let scrutinee = tk.var(0);
     let (eq, refl) = (tk.eq, tk.refl);
-    let body = tk.match_on(scrutinee, eq, scrutinee_ty, u64, &[(refl, call)]);
+    let body = tk.match_on(scrutinee, eq, scrutinee_ty, result, &[(refl, call)]);
     let caller = tk.function_of(
         "caller",
         &[heap, n, same],
-        u64,
+        result,
         body,
         PiClass::Tracked,
         Kind::Tracked,
     );
     tk.action(caller);
+    (tk, caller)
+}
+
+#[test]
+fn a_call_of_an_action_that_runs_in_a_branch_of_a_tracked_function_is_refused() {
+    let (tk, caller) = tracked_caller_in_a_branch(true);
     tk.refused(caller, Why::Action);
+}
+
+#[test]
+fn a_call_of_a_tracked_action_in_a_branch_of_a_tracked_function_passes() {
+    tracked_caller_in_a_branch(false).0.accepted();
 }

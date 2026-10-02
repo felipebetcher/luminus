@@ -18,6 +18,7 @@ use lus_core::arith::problem;
 use lus_core::arith::rational::Rational;
 use lus_core::ids::{DecidedId, Lvl, Origin};
 use lus_core::store::{Evidence, LexCase};
+use lus_decide::omega::{Decision, decide};
 use num_bigint::{BigInt, BigUint};
 
 use crate::eval::{self, binder_type, binders, enter, eval, fresh, leave, open, whnf};
@@ -100,6 +101,31 @@ pub fn problem_of(
         at: Origin::CHECKER,
     };
     Ok(translate(kernel, &scope, goal)?.map(|problem| problem.stated()))
+}
+
+/// True when the arithmetic of 3.1 decides `goal` in `cx`, under the facts
+/// in scope there: the types of its locals (`lang.md` 3.1). No hole stands
+/// for such a goal, so no certificate was written for it. The decision
+/// procedure proposes one for the problem the kernel reads the goal as, and
+/// the kernel's own checker runs it: a goal is decided only by a
+/// certificate that refutes its negation here. A goal that is not of the
+/// fragment, a counterexample and a search that fails all decide nothing.
+pub(crate) fn decides(kernel: &mut Kernel, cx: &Context, goal: &Value) -> Result<bool, Refusal> {
+    let hypotheses: Vec<Value> = cx.locals().map(|local| local.ty.clone()).collect();
+    let scope = Scope {
+        depth: cx.depth(),
+        cx: cx.clone(),
+        known: hypotheses.clone(),
+        hypotheses,
+        at: Origin::CHECKER,
+    };
+    let Some(problem) = translate(kernel, &scope, goal)? else {
+        return Ok(false);
+    };
+    Ok(match decide(&problem.stated(), &[]) {
+        Decision::Proved(certificate) => refutes(&problem, &certificate) == Checked::Refuted,
+        Decision::Counterexample(_) | Decision::Fault(_) => false,
+    })
 }
 
 /// What every goal of one hole is proved under.

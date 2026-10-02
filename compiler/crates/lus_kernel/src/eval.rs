@@ -21,7 +21,7 @@ use num_bigint::BigUint;
 
 use crate::level::Level;
 use crate::value::{Closure, Elim, Env, FIRST_PLACEHOLDER, MemoryHead, PlaceValue, Spine};
-use crate::value::{Telescope, Value, ValueKind};
+use crate::value::{Made, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
 /// How many steps one outermost `eval`, `whnf` or `conv` may take. A step is
@@ -930,6 +930,9 @@ fn read_cell(kernel: &Kernel, env: &Env, cell: PlaceValue) -> Value {
 /// The binders of a telescope, its second part included. A constructor's
 /// copies of its type's parameters are erased and implicit (`lang.md` 2.3).
 pub fn binders(kernel: &Kernel, telescope: &Telescope, at: Origin) -> Result<Vec<Binder>, Refusal> {
+    if let Some(made) = &telescope.made {
+        return Ok(made.binders.clone());
+    }
     let store = kernel.store;
     let Some(first) = store.telescope(telescope.id) else {
         return Err(kernel.refuse(at, Why::Malformed));
@@ -958,6 +961,18 @@ pub fn binder_type(
     binder: &Binder,
     earlier: &[Value],
 ) -> Result<Value, Refusal> {
+    // The binders that typing computed hold their types: the one after
+    // `earlier`, with those values for the binders before it.
+    if let Some(made) = &telescope.made {
+        let Some(ty) = made.types.get(earlier.len()) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let map: BTreeMap<Lvl, Value> = (0u32..)
+            .zip(earlier)
+            .map(|(number, value)| (Lvl(made.first.0.saturating_add(number)), value.clone()))
+            .collect();
+        return substitute(kernel, ty, &map);
+    }
     let env = telescope_env(kernel, telescope, earlier)?;
     eval(kernel, &env, binder.ty)
 }
@@ -1216,11 +1231,21 @@ fn subst_telescope(
     work: &mut Substitution<'_>,
     telescope: &Telescope,
 ) -> Result<Telescope, Refusal> {
+    let made = match &telescope.made {
+        Some(made) => Some(Rc::new(Made {
+            binders: made.binders.clone(),
+            first: made.first,
+            types: subst_values(kernel, work, &made.types)?,
+            some: made.some,
+        })),
+        None => None,
+    };
     Ok(Telescope {
         env: subst_env(kernel, work, &telescope.env)?,
         id: telescope.id,
         rest: telescope.rest,
         implicit_first: telescope.implicit_first,
+        made,
     })
 }
 

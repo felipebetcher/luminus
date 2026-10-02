@@ -1004,7 +1004,9 @@ impl Walk<'_, '_> {
             let ty = type_of(self.kernel, cx, *tail)?;
             let ty = whnf(self.kernel, &ty)?;
             let (outs, stated) = match ty.kind() {
-                ValueKind::TupleTy(telescope, _) if telescope.rest.is_none() => {
+                ValueKind::TupleTy(telescope, _)
+                    if telescope.rest.is_none() && telescope.made.is_none() =>
+                {
                     let telescope = telescope.clone();
                     let outs = self.twins_in(cx, &telescope, &writers, at)?;
                     (outs, stated_fields(store, telescope.id))
@@ -1183,7 +1185,9 @@ impl Walk<'_, '_> {
                     stated_fields(store, ctor.fields),
                 )
             }
-            ValueKind::TupleTy(telescope, _) if telescope.rest.is_none() => {
+            ValueKind::TupleTy(telescope, _)
+                if telescope.rest.is_none() && telescope.made.is_none() =>
+            {
                 (telescope.clone(), stated_fields(store, telescope.id))
             }
             _ => return Ok(()),
