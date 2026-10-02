@@ -2444,30 +2444,68 @@ spell one content two ways. A `List(T)` where a `List(Content(T))` is expected
 is the list of its full cells, `contents(items)`, and the printer shows
 `items`. Unification goes under `contents` (section 2.3).
 
+**The length of a content.** An erased value of `Array(T, n)` is a list of
+contents whose length is known to be `n`, and it stands wherever a
+`List(Content(T))` is expected. So a binder that stands for the content of an
+array is written as an erased array, `cells: 0 Array(T, n)`, and never as a
+bare `List(Content(T))`: `array_len` writes `a` so, and `fill` above writes
+`old` so.
+
+A list given where an erased `Array(T, n)` is expected owes that its length is
+`n`: the content of an access to an array, and an argument for such a binder.
+The checker decides it, in two steps. It first reads the length of the list off
+its form, by the equations of the prelude:
+
+| The list | Its length |
+|---|---|
+| `.Nil`, `.Cons(c, rest)` | `0`, and one more than the length of `rest` |
+| `[e; k]` | `k` |
+| `append(l, r)` | the sum of the two lengths |
+| `take(k, c)` | `k`, or the length of `c` where `c` is shorter: `sub(length(c), sub(length(c), k))` |
+| `drop(k, c)` | `sub(length(c), k)` |
+| `update(c, i, v)` | the length of `c` |
+| `contents(items)` | `length(items)` |
+| a term of type `Array(T, m)` | `m` |
+
+Each row is a lemma of the prelude, `length_append`, `length_replicate`,
+`length_take_any`, `length_drop`, `length_update` and `length_contents`, but the
+last, which is `array_len`. A list of any other form is an atom: a variable of
+type `List`, a call of another function. The equality of that length with `n`
+then goes to 3.1, with the facts in scope, so a list that is an atom needs an
+`Eq(length(v), n)` in scope. A length that is not decided is the error of 3.1,
+with its counterexample (LUS3001).
+
+In a type the facts in scope are the binders before it. `binary_search` of
+section 4.7 takes `values: Ref(Array(T, length(items)))`, so the content
+`contents(items)` has the length that is asked. A `Vec` declares `len_ok` and
+`cap_ok` before `buf_access`: the content of its block is
+`append(contents(items), [.Uninit; sub(nat(cap), nat(len))])`, which is
+`nat(cap)` cells long only by those two facts (section 4.7).
+
 A read or a write at an index is one of four more functions of `memory.lus`,
 `read_at`, `move_out_at`, `write_at` and `set_at`. Each is its function above
 at an index, takes the access to the array, owes `inside`, and leaves `update`
-in the content:
+in the content. `cells` is the content of the array, an erased array:
 
 ```
-pub extern read_at: function (T: * Type, n: Nat, at: Ref(Array(T, n)), cells: List(Content(T)),
+pub extern read_at: function (T: * Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n),
                               part: Part, i: u64, inside: Lt(nat(i), n),
                               full: Full(content_at(cells, nat(i))), access: Access(at, cells, part))
     -> (got: T, same: Eq(.Init(got), content_at(cells, nat(i))), access);
 
-pub extern move_out_at: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), cells: List(Content(T)),
+pub extern move_out_at: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n),
                                   i: u64, inside: Lt(nat(i), n),
                                   full: Full(content_at(cells, nat(i))), access: Access(at, cells))
     -> (got: T, same: Eq(.Init(got), content_at(cells, nat(i))),
         access: Access(at, update(cells, nat(i), .Uninit)));
 
-pub extern write_at: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), cells: List(Content(T)),
+pub extern write_at: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n),
                                i: u64, inside: Lt(nat(i), n),
                                empty: Eq(content_at(cells, nat(i)), .Uninit),
                                access: Access(at, cells), value: T)
     -> (access: Access(at, update(cells, nat(i), value)));
 
-pub extern set_at: function (T: * Type, n: Nat, at: Ref(Array(T, n)), cells: List(Content(T)),
+pub extern set_at: function (T: * Type, n: Nat, at: Ref(Array(T, n)), cells: 0 Array(T, n),
                              i: u64, inside: Lt(nat(i), n), access: Access(at, cells), value: T)
     -> (access: Access(at, update(cells, nat(i), value)));
 ```
@@ -2548,10 +2586,11 @@ What the pieces hold when they are mended is spelled one way too:
 The lemmas that say so are proved in the prelude, and the checker calls them
 where it cuts and where it mends.
 
-**Size.** `size(T)` of `memory.lus` is the size of `T` in bytes by the layout
-of section 5, a `Nat`. It is an erased function. 3.1 reads it as a closed
-number when `T` is closed, and as an atom otherwise. `Lt(0, size(T))` says that
-a cell of `T` has a size. `size(Array(T, n))` is above zero exactly when `n` and
+**Size and alignment.** `size(T)` of `memory.lus` is the size of `T` in bytes
+by the layout of section 5, a `Nat`, and `align(T)` beside it is the alignment
+of `T` in bytes. Each is an erased function. 3.1 reads each as a closed number
+when `T` is closed, and as an atom otherwise. `Lt(0, size(T))` says that a cell
+of `T` has a size. `size(Array(T, n))` is above zero exactly when `n` and
 `size(T)` are, and 3.1 knows it for a `T` and an `n` that are not closed.
 
 **Parts.** `Part` is the positive rationals, a declared type of class `0`.
@@ -2580,7 +2619,7 @@ address and its number:
 pub extern address: function (T: Type, at: Ref(T)) -> u64;
 
 pub extern with_address: function (T: Type, at: Ref(T), a: u64, not_null: Not(Eq(nat(a), 0)))
-    -> (to: Ref(T), same: Eq(address(to), a));
+    -> (to: Ref(T), same: Eq(address(at = to), a));
 
 pub extern Exposed: function (T: Type, at: Ref(T)) -> 0 Type;
 
@@ -2596,9 +2635,10 @@ pub extern from_exposed: function (T: Type, a: u64, at: 0 Ref(T), exposed: Expos
 - `address(at)` is the number of an address. It is a function of its argument
   and exposes nothing: it is no way back to the address.
 - `with_address(at, a)` is the address of the same allocation at another
-  number: a byte offset by the difference. It owes that `a` is not zero. It is
-  how a tag is kept in the low bits of an address and taken out again; the laws
-  that bring an address back are lemmas of `memory.lus`.
+  number: a byte offset by the difference. It owes that `a` is not zero. No
+  access is at the address it gives, unless a law says which address that is.
+  It is how a tag is kept in the low bits of an address and taken out again
+  (below).
 - `expose` takes any part of the access to the cell and gives it back, with the
   number and the fact `Exposed(at)`. It takes a token because it is no function
   of its argument (rule 6 of 1.3).
@@ -2607,6 +2647,26 @@ pub extern from_exposed: function (T: Type, a: u64, at: 0 Ref(T), exposed: Expos
   a number to an address.
 
 `==` on two addresses compares their numbers (section 2.12).
+
+Two laws of `memory.lus` bring an address back, each an erased function whose
+result is an equation, and a lemma is proved from them:
+
+| | |
+|---|---|
+| `with_address_same` | an address moved to its own number is that address: `with_address(at, a = address(at)).to` is `at` |
+| `with_address_twice` | two moves are the second one alone: `with_address(at = with_address(at, a).to, a = b).to` is `with_address(at, a = b).to` |
+| `with_address_back` | an address moved to the number `a`, and then to a number that is the one it had, is the address it was. It is proved from the two laws and `nat_inj` |
+
+**A tag in the low bits.** The address of an access is aligned for its type,
+is not null and is inside its allocation: `placed` (section 4.6). `Aligned(T,
+at)` is an equation of numbers (below), so 3.1 decides from it that the low
+bits of the number of the address are zero. With `at: Ref(u64)` and its access
+in scope, `free: Eq(rem(nat(address(at)), 2), 0) = _;` is decided: the
+alignment of a `u64`, eight, divides the number. `tagged.lus` keeps one bit of
+the program in the low bit of an address this way. It adds the tag with `+` and
+`with_address`, reads it back with `%`, takes it out with `-`, and
+`with_address_back` says that the address it has then is the one it started
+from. Nothing is tested when the program runs.
 
 **Bytes.** A value in a cell is its bytes, and raw memory is cells of `Byte`.
 `Byte` of `bytes.lus` is the type of one byte of memory:
@@ -2641,7 +2701,9 @@ byte of an address.
   is erased, and it is always there. `size` is of `memory.lus` (above), and
   the law `bytes_len` says that the list has `size(T)` entries.
   `content_bytes(content)` is the bytes of the content of a cell: `to_bytes`
-  of its value, and `[.Uninit; size(T)]` where the content is `.Uninit`.
+  of its value, and `[.Uninit; size(T)]` where the content is `.Uninit`. Its
+  result is an erased `Array(Byte, size(T))`: the content of the bytes of a
+  cell, of a length that is known (above).
 - `from_bytes(valid)`, with `valid: Valid(T, bytes)`, is the value of `T` that
   the bytes are. It is erased. `bytes` is implicit: it is found from the type
   of `valid`, a goal form that the checker decides by looking at `T` (section
@@ -2655,10 +2717,13 @@ byte of an address.
   content of the cell. It is an `Access` as any other: it is cut by range,
   split by part and found by the search, with no rule of its own (section
   4.6).
-- `Aligned(T, at)` of `memory.lus` is a fact: the address `at` is aligned for
-  `T`, whatever the type that `at` points to. `placed` gives it of the address
-  of an access (section 4.6), and `bytes_of` keeps it: the law `aligned_bytes`
-  gives `Aligned(T, bytes_of(at))` from `Aligned(T, at)`.
+- `Aligned(T, at)` of `memory.lus` says that the address `at` is aligned for
+  `T`, whatever the type that `at` points to. It is a definition, the equation
+  `Eq(rem(nat(address(at)), align(T)), 0)`: the alignment of `T` divides the
+  number of the address. `placed` gives it of the address of an access (section
+  4.6). `bytes_of` keeps the number of an address, the law `bytes_of_address`,
+  so it keeps the fact: the lemma `aligned_bytes` gives `Aligned(T,
+  bytes_of(at))` from `Aligned(T, at)`.
 - `value_at(raw)`, with `raw: Ref(Array(Byte, size(T)))`, is a `Ref(T)` at the
   same address. An access at `raw` whose content is `bytes` is an access to a
   cell of `T` at `value_at(raw)` when `Valid(T, bytes)` and `Aligned(T, raw)`
@@ -2685,11 +2750,13 @@ byte of an address.
   n))`. A byte that nothing defined becomes some number, which stays. A number
   stays. A piece of an address becomes that byte of its number. What it leaves
   is numbers: `numbers(values)` is the bytes that a list of `u8` is, and the
-  content it leaves is `contents(numbers(values))` for some `values`.
+  content it leaves is `contents(numbers(values))` for some `values`, as many
+  as the bytes it was given: `long`. The lemma `numbers_len` says that
+  `numbers(values)` is as long as `values`.
 - `Unaligned(T)`, with `T: * Type`, is `T` at alignment 1, for packed data: the
-  same bytes, at any address. It is of class `*`. The law `unaligned_size`
-  says that it has the size of `T`, and `unaligned_at` that every address is
-  aligned for it.
+  same bytes, at any address. It is of class `*`. The laws `unaligned_size`
+  and `unaligned_align` say that it has the size of `T` and the alignment 1,
+  and the lemma `unaligned_at` that every address is aligned for it.
 - A union is a cell of bytes, read with `from_bytes` and written with
   `to_bytes`. There is no union type.
 
@@ -3994,9 +4061,10 @@ Each asks 3.1 for its condition and uses the decided proof:
 - `length(update(c, i, v))` is `length(c)`, `length(append(l, r))` is
   `add(length(l), length(r))`, `length([e; n])` is `n`,
   `length(contents(items))` is `length(items)`, `length(take(n, c))` is `n`
-  when 3.1 decides `Le(n, length(c))`, `length(drop(n, c))` is `sub(length(c),
-  n)`, `length(set_nth(items, i, v))` is `length(items)`, and `length(a)` of
-  the content of an `Array(T, n)` is `n` (section 2.10).
+  when 3.1 decides `Le(n, length(c))` and `sub(length(c), sub(length(c), n))`
+  where it does not, `length(drop(n, c))` is `sub(length(c), n)`,
+  `length(set_nth(items, i, v))` is `length(items)`, and `length(a)` of an
+  erased `Array(T, n)` is `n` (section 2.10).
 
 When 3.1 decides neither `Eq(i, j)` nor its negation, the goal is checked
 twice, once under each, as 3.1 splits a `sub`. It holds when both sides hold,
@@ -4477,7 +4545,7 @@ pub extern resize_array: function (
     n: Nat,
     state: Heap,
     at: Ref(Array(T, n)),
-    cells: List(Content(T)),
+    cells: 0 Array(T, n),
     count: u64,
     spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
     access: Access(at, cells),
@@ -4507,7 +4575,7 @@ pub extern move_array: function (
     n: Nat,
     count: u64,
     same: Eq(nat(count), n),
-    cells: List(Content(T)),
+    cells: 0 Array(T, n),
     source: Ref(Array(T, n)),
     target: Ref(Array(T, n)),
     from: Access(source, cells),
@@ -5083,7 +5151,7 @@ used gives no fact. From there on the facts are hypotheses of 3.1 and of
 | `apart`, `apart_ranges` | two accesses whose parts sum above 1, on ranges that are not empty | 2. Their ranges are apart. So two whole accesses to two cells are at two addresses: `Not(Eq(a, b))`. |
 | `agree` | two accesses at one address | 3. They hold the same content: `Eq(x, y)`. |
 | `below_frozen` | an access and the `Frozen` of its cell | 4. The part is below 1, `PartLt(part, 1)`, and the access holds what the `Frozen` says. |
-| `placed` | an access | 5. Its address is aligned for its type, `Aligned(T, at)`, is not null, and is inside its allocation. |
+| `placed` | an access | 5. Its address is aligned for its type, `Aligned(T, at)`; is not null, `Not(Eq(nat(address(at)), 0))`; and is inside its allocation, `Le(add(nat(address(at)), size(T)), pow2(64))`: the cell ends at or before the end of the numbers of addresses. |
 
 The first four are facts of a cell that is not empty. Each of their
 declarations takes `sized: Lt(0, size(T))`, and the checker states the fact
@@ -5345,13 +5413,17 @@ pub Vec = type (T: 1 Type, items: List(T), id: Region, A: Allocator(id) = memory
         len: u64,
         cap: u64,
         buf: Ref(Array(T, nat(cap))),
-        buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
-        alloc: Alloc(buf, id),
         len_ok: Eq(nat(len), length(items)),
         cap_ok: Le(nat(len), nat(cap)),
+        buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
+        alloc: Alloc(buf, id),
     ),
 };
 ```
+
+`len_ok` and `cap_ok` stand before `buf_access`: the content of the block is
+given for an array of `nat(cap)` cells, and the two facts are what decide its
+length (section 2.10).
 
 `Vec(items)` is a `Vec` of `malloc`, and `Vec(items, A = mine)` one of
 another allocator, which is another type by its `id`. `id` is implicit,
