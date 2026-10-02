@@ -171,18 +171,19 @@ Proof.
 Qed.
 
 (** Allocation. It gives the zero and nothing, or the first cell of a block
-    that ends below [2^64]. *)
-Lemma wp_alloc tid E n:
-  ↑histN ⊆ E → 0 < n →
+    that ends below [2^64], at a number that the alignment divides. *)
+Lemma wp_alloc tid E a n:
+  ↑histN ⊆ E → 0 < a → 0 < n →
   {{{ True }}}
-    Alloc #n @ tid; E
+    Alloc a #n @ tid; E
   {{{ (v : lit), RET #v;
       ⌜v = LitInt 0⌝ ∨ ∃ l : loc,
-        ⌜v = LitLoc l ∧ l.2 = 0 ∧ addr l + Z.to_nat n < 2 ^ 64⌝ ∗
+        ⌜v = LitLoc l ∧ l.2 = 0 ∧ (a | addr l) ∧
+         addr l + Z.to_nat n < 2 ^ 64⌝ ∗
         ⎡†l…(Z.to_nat n)⎤ ∗ l ↦∗ repeat #☠ (Z.to_nat n)
         ∗ [∗ list] i ∈ seq 0 (Z.to_nat n), meta_token (l >> i) ⊤ }}}.
 Proof. (* in iProp *)
-  iIntros (SUB ? Φ). iStartProof (iProp _). iIntros (?) "_". iIntros (V ?) "Post".
+  iIntros (SUB ?? Φ). iStartProof (iProp _). iIntros (?) "_". iIntros (V ?) "Post".
   rewrite wp_eq /wp_def. iIntros (𝓥 ?) "H𝓥 s". iApply iwp_fupd.
   iApply (iwp_alloc with "s"); [done..|].
   iNext. iIntros (v 𝓥') "(% & s' & H)".

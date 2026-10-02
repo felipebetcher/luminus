@@ -171,7 +171,7 @@ Module base.
   | FenceAcq
   | FenceRel
   | FenceSC
-  | Alloc (e : expr)
+  | Alloc (a : Z) (e : expr)
   | Free (e1 e2 : expr)
   (* An update in place: it reads the cell, writes the result of [op] on what
      it read and [e2], and gives what it read.
@@ -198,7 +198,7 @@ Module base.
   #[global] Arguments Read _ _%_E.
   #[global] Arguments Write _ _%_E _%_E.
   #[global] Arguments CAS _%_E _%_E _%_E _ _.
-  #[global] Arguments Alloc _%_E.
+  #[global] Arguments Alloc _%_Z _%_E.
   #[global] Arguments Free _%_E _%_E.
   #[global] Arguments RmwAt _ _ _%_E _%_E _ _.
   #[global] Arguments Resolve _%_E _%_E _%_E.
@@ -211,7 +211,7 @@ Module base.
     | BinOp _ e1 e2 | Write _ e1 e2 | Free e1 e2 | RmwAt _ _ e1 e2 _ _ =>
       is_closed X e1 && is_closed X e2
     | App e el | Case e el => is_closed X e && forallb (is_closed X) el
-    | UnOp _ e | Read _ e | Fork e | Alloc e => is_closed X e
+    | UnOp _ e | Read _ e | Fork e | Alloc _ e => is_closed X e
     | CAS e0 e1 e2 _ _ _ | Resolve e0 e1 e2 =>
       is_closed X e0 && is_closed X e1 && is_closed X e2
     end.
@@ -256,7 +256,7 @@ Module base.
   | CasLCtx (orf or ow : memOrder) (e1 e2: expr)
   | CasMCtx (orf or ow : memOrder) (v0 : val) (e2 : expr)
   | CasRCtx (orf or ow : memOrder) (v0 : val) (v1 : val)
-  | AllocCtx
+  | AllocCtx (a : Z)
   | FreeLCtx (e2 : expr)
   | FreeRCtx (v1 : val)
   | CaseCtx (el : list expr)
@@ -280,7 +280,7 @@ Module base.
     | CasLCtx orf or ow e1 e2 => CAS e e1 e2 orf or ow
     | CasMCtx orf or ow v0 e2 => CAS (of_val v0) e e2 orf or ow
     | CasRCtx orf or ow v0 v1 => CAS (of_val v0) (of_val v1) e orf or ow
-    | AllocCtx => Alloc e
+    | AllocCtx a => Alloc a e
     | FreeLCtx e2 => Free e e2
     | FreeRCtx v1 => Free (of_val v1) e
     | CaseCtx el => Case e el
@@ -308,7 +308,7 @@ Module base.
     | CAS e0 e1 e2 orf or ow => CAS (subst x es e0) (subst x es e1) (subst x es e2) orf or ow
     | Case e el => Case (subst x es e) (map (subst x es) el)
     | Fork e => Fork (subst x es e)
-    | Alloc e => Alloc (subst x es e)
+    | Alloc a e => Alloc a (subst x es e)
     | Free e1 e2 => Free (subst x es e1) (subst x es e2)
     | RmwAt w op e1 e2 or ow => RmwAt w op (subst x es e1) (subst x es e2) or ow
     | NewProph => NewProph
@@ -494,11 +494,12 @@ Module base.
       bin_op_eval M ShrOp (LitInt z) (LitInt k) (LitInt (Z.shiftr z k)).
 
   (* What an allocation asks of the address it gives: it is the first cell of
-     its block, the block ends below [2^64], and no cell that is live has the
-     number of one of its cells. The address one past the end of the block is
-     then a number of 64 bits, and is not the zero. *)
-  Definition alloc_fits M (l : loc) (n : nat) : Prop :=
-    l.2 = 0 ∧ addr l + n < 2 ^ 64 ∧
+     its block, the alignment [a] divides its number, the block ends below
+     [2^64], and no cell that is live has the number of one of its cells. The
+     address one past the end of the block is then a number of 64 bits, and
+     is not the zero. *)
+  Definition alloc_fits M (l : loc) (a : Z) (n : nat) : Prop :=
+    l.2 = 0 ∧ (a | addr l) ∧ addr l + n < 2 ^ 64 ∧
     ∀ l', l' ∈ dom M → ¬ cell_deallocated (M !!c l') →
       ∀ i : nat, (i < n)%nat → addr l' ≠ addr (l >> i).
 
@@ -576,18 +577,20 @@ Module base.
                   None
                   (Lit LitPoison)
                   [e]
-  | AllocS n l:
-      0 < n →
-      alloc_fits M l (Z.to_nat n) →
-      base_step M 𝓥 (Alloc $ Lit $ LitInt n)
+  (* An allocation names its alignment, a constant of the instruction, as
+     the order of a load is. *)
+  | AllocS a n l:
+      0 < a → 0 < n →
+      alloc_fits M l a (Z.to_nat n) →
+      base_step M 𝓥 (Alloc a $ Lit $ LitInt n)
                   (Some $ event.Alloc l (Z.to_pos n))
                   (Lit $ LitLoc l)
                   []
   (* An allocation may give no block, and gives the zero then. It is the
      only step where no block fits. *)
-  | AllocFailS n :
-      0 < n →
-      base_step M 𝓥 (Alloc $ Lit $ LitInt n)
+  | AllocFailS a n :
+      0 < a → 0 < n →
+      base_step M 𝓥 (Alloc a $ Lit $ LitInt n)
                   None
                   (Lit $ LitInt 0)
                   []
@@ -864,7 +867,8 @@ Module base.
     | CAS e0 e1 e2 orf or ow, CAS e0' e1' e2' orf' or' ow' =>
       bool_decide (orf = orf') && bool_decide (or = or') && bool_decide (ow = ow') &&
       expr_beq e0 e0' && expr_beq e1 e1' && expr_beq e2 e2'
-    | Fork e, Fork e' | Alloc e, Alloc e' => expr_beq e e'
+    | Fork e, Fork e' => expr_beq e e'
+    | Alloc a e, Alloc a' e' => bool_decide (a = a') && expr_beq e e'
     | Free e1 e2, Free e1' e2' => expr_beq e1 e1' && expr_beq e2 e2'
     | RmwAt w op e1 e2 or ow, RmwAt w' op' e1' e2' or' ow' =>
       bool_decide (w = w') && bool_decide (op = op') && bool_decide (or = or') && bool_decide (ow = ow') &&
@@ -921,7 +925,7 @@ Module base.
        | FenceAcq => GenNode 11 []
        | FenceRel => GenNode 12 []
        | FenceSC => GenNode 13 []
-       | Alloc e => GenNode 14 [go e]
+       | Alloc a e => GenNode 14 [GenLeaf $ inl $ inr $ inr (LitInt a); go e]
        | Free e1 e2 => GenNode 15 [go e1; go e2]
        | NdInt => GenNode 16 []
        | RmwAt w op e1 e2 or ow =>
@@ -949,7 +953,7 @@ Module base.
        | GenNode 11 [] => FenceAcq
        | GenNode 12 [] => FenceRel
        | GenNode 13 [] => FenceSC
-       | GenNode 14 [e] => Alloc (go e)
+       | GenNode 14 [GenLeaf (inl (inr (inr (LitInt a)))); e] => Alloc a (go e)
        | GenNode 15 [e1; e2] => Free (go e1) (go e2)
        | GenNode 16 [] => NdInt
        | GenNode 17 [GenLeaf (inr (inl (inr op))); e1; e2;
@@ -998,7 +1002,7 @@ Module base.
   Definition atomic_instr (e : expr) : Prop :=
     match e with
     | Read NonAtomic _ | Write NonAtomic _ _  => False
-    | Read _ e | Alloc e => is_Some (to_val e)
+    | Read _ e | Alloc _ e => is_Some (to_val e)
     | Write _ e1 e2 | Free e1 e2 | RmwAt _ _ e1 e2 _ _ =>
       is_Some (to_val e1) ∧ is_Some (to_val e2)
     | CAS e0 e1 e2 _ _ _ =>
@@ -1491,15 +1495,15 @@ Qed.
 
 (** An allocation gives the zero, or the first cell of a block that ends
     below [2^64]. *)
-Lemma alloc_prim_step (n : Z) 𝓥 (ρ : pstate) κ e2 (ρ2 : pstate) efs :
-  language.prim_step (mkExpr (Alloc (Lit (LitInt n))) 𝓥) ρ κ e2 ρ2 efs →
+Lemma alloc_prim_step (a n : Z) 𝓥 (ρ : pstate) κ e2 (ρ2 : pstate) efs :
+  language.prim_step (mkExpr (Alloc a (Lit (LitInt n))) 𝓥) ρ κ e2 ρ2 efs →
   ∃ 𝓥', e2 = mkExpr (Lit (LitInt 0)) 𝓥' ∨
     ∃ l : loc, e2 = mkExpr (Lit (LitLoc l)) 𝓥' ∧ l.2 = 0 ∧
-      addr l + Z.to_nat n < 2 ^ 64.
+      (a | addr l) ∧ addr l + Z.to_nat n < 2 ^ 64.
 Proof.
   intros [K e1' e2' Heq1 Heq2 STEP].
   assert (K = []) as ->.
-  { eapply (atomic_instr_sub_redexes (Alloc (Lit (LitInt n))) 𝓥);
+  { eapply (atomic_instr_sub_redexes (Alloc a (Lit (LitInt n))) 𝓥);
       [by eexists|done|].
     by eapply (val_base_stuck e1'). }
   simpl in *. subst e1' e2.
@@ -1508,7 +1512,7 @@ Proof.
     lazymatch goal with [ X : base_step _ _ _ _ _ _ |- _] => inversion X end;
     subst.
   - by eexists; left.
-  - lazymatch goal with [ X : alloc_fits _ _ _ |- _] => destruct X as (?&?&?) end.
+  - lazymatch goal with [ X : alloc_fits _ _ _ _ |- _] => destruct X as (?&?&?&?) end.
     eexists. right. by eexists.
 Qed.
 
@@ -1589,12 +1593,12 @@ Proof.
   intros l1 l2 L1 L2 EqA.
   destruct (OLD _ L1) as [O1|(l0 & n & i1 & -> & -> & Lt1)].
   - destruct (OLD _ L2) as [O2|(l0 & n & i2 & -> & -> & Lt2)]; [by apply INV|].
-    exfalso. inversion ExprStep as [| | | | | |n' ?? [_ [_ FITS]]| | | | | | | | | |].
+    exfalso. inversion ExprStep as [| | | | | |a' n' ??? [_ [_ [_ FITS]]]| | | | | | | | | |].
     subst. destruct O1 as [NE ND].
     apply (FITS l1) with (i := i2);
       [by apply memory_loc_elem_of_dom|done| |done].
     rewrite LEN in Lt2; done.
-  - inversion ExprStep as [| | | | | |n' ?? [_ [_ FITS]]| | | | | | | | | |]. subst.
+  - inversion ExprStep as [| | | | | |a' n' ??? [_ [_ [_ FITS]]]| | | | | | | | | |]. subst.
     destruct (OLD _ L2) as [[NE ND]|(l0' & n0 & i2 & [= <- <-] & -> & Lt2)].
     + exfalso.
       apply (FITS l2) with (i := i1);
@@ -1614,10 +1618,21 @@ Section Progress.
   (* A number that no address of the memory is above, and no block of it. *)
   Definition number_bound (M : memory) : Z :=
     foldr (λ (l : loc) z, z `max` (place l.1 `max` addr l)) 0 (elements (dom M)).
-  (* A block that has no cell in the memory, and whose cells from offset 0 on
-     have numbers that no cell of the memory has. *)
-  Definition fresh_number_block (M : memory) : location.block :=
-    Z.to_pos (number_bound M + 1).
+  (* A block that has no cell in the memory, whose cells from offset 0 on
+     have numbers that no cell of the memory has, and whose number the
+     alignment [a] divides: the first multiple of [a] above the bound. *)
+  Definition fresh_number (M : memory) (a : Z) : Z :=
+    a * (number_bound M `div` a + 1).
+  Definition fresh_number_block (M : memory) (a : Z) : location.block :=
+    Z.to_pos (fresh_number M a).
+
+  Lemma fresh_number_above (M : memory) (a : Z) :
+    0 < a → number_bound M < fresh_number M a.
+  Proof.
+    intros Ha. rewrite /fresh_number.
+    pose proof (Z.mod_pos_bound (number_bound M) a Ha).
+    pose proof (Z.div_mod (number_bound M) a). lia.
+  Qed.
 
   Lemma number_bound_spec (M : memory) :
     0 ≤ number_bound M ∧
@@ -1629,48 +1644,51 @@ Section Progress.
     - split; [lia|]. intros l [->|IN%IH]%elem_of_cons; lia.
   Qed.
 
-  Lemma fresh_number_block_fresh (M : memory) i :
-    (fresh_number_block M, i) ∉ dom M.
+  Lemma fresh_number_block_fresh (M : memory) a i :
+    0 < a → (fresh_number_block M a, i) ∉ dom M.
   Proof.
-    destruct (number_bound_spec M) as [Ge0 Le].
+    intros Ha. destruct (number_bound_spec M) as [Ge0 Le].
+    pose proof (fresh_number_above M a Ha).
     intros [Lt _]%Le. revert Lt.
     rewrite /fresh_number_block /place /=. lia.
   Qed.
 
-  Lemma fresh_number_block_fits (M : memory) (n : nat) :
-    number_bound M + 1 + n < 2 ^ 64 →
-    alloc_fits M (fresh_number_block M, 0) n.
+  Lemma fresh_number_block_fits (M : memory) a (n : nat) :
+    0 < a → fresh_number M a + n < 2 ^ 64 →
+    alloc_fits M (fresh_number_block M a, 0) a n.
   Proof.
-    destruct (number_bound_spec M) as [Ge0 Le]. intros Room.
-    have EqA : addr (fresh_number_block M, 0) = number_bound M + 1.
+    intros Ha Room. destruct (number_bound_spec M) as [Ge0 Le].
+    pose proof (fresh_number_above M a Ha).
+    have EqA : addr (fresh_number_block M a, 0) = fresh_number M a.
     { rewrite /addr /fresh_number_block /place /=. lia. }
-    split; [done|]. split; [by rewrite EqA|]. intros l' [_ Lt]%Le _ i _.
+    split; [done|]. split; [rewrite EqA; by eexists; rewrite /fresh_number Z.mul_comm|].
+    split; [by rewrite EqA|]. intros l' [_ Lt]%Le _ i _.
     rewrite addr_shift EqA. lia.
   Qed.
 
   (* An allocation always has a step: the one that gives no block. *)
-  Lemma alloc_fail_base_step n σ 𝓥 :
-    0 < n →
-    nopro_lang.base_step (mkExpr (Alloc $ Lit n) 𝓥) σ []
+  Lemma alloc_fail_base_step a n σ 𝓥 :
+    0 < a → 0 < n →
+    nopro_lang.base_step (mkExpr (Alloc a $ Lit n) 𝓥) σ []
                          (mkExpr (Lit $ LitInt 0) 𝓥) σ [].
-  Proof. intros Hn. constructor; [by constructor|constructor]. Qed.
+  Proof. intros Ha Hn. constructor; [by constructor|constructor]. Qed.
 
   (* Where the numbers above every address of the memory have room for it,
      the machine allocates: there is a block that is new and that is placed
      there. *)
-  Lemma alloc_fresh_base_step n σ 𝓥
+  Lemma alloc_fresh_base_step a n σ 𝓥
     (CLOSED: 𝓥 ∈ σ.(mem)):
-    let l := (fresh_number_block σ.(mem), 0) in
-    0 < n → number_bound σ.(mem) + 1 + n < 2 ^ 64 →
-    ∃ σ' 𝓥', nopro_lang.base_step (mkExpr (Alloc $ Lit n) 𝓥) σ []
+    let l := (fresh_number_block σ.(mem) a, 0) in
+    0 < a → 0 < n → fresh_number σ.(mem) a + n < 2 ^ 64 →
+    ∃ σ' 𝓥', nopro_lang.base_step (mkExpr (Alloc a $ Lit n) 𝓥) σ []
                                   (mkExpr (Lit $ LitLoc l) 𝓥') σ' [].
   Proof.
-    intros l Hn Room.
+    intros l Ha Hn Room.
     have ALLOC : alloc σ.(mem) (Pos.to_nat $ Z.to_pos n) l.
-    { constructor; [lia|]. intros i. apply fresh_number_block_fresh. }
+    { constructor; [lia|]. intros i. by apply fresh_number_block_fresh. }
     have STEP := (alloc_progress 𝓥 σ.(mem) σ.(sc) l (Z.to_pos n) CLOSED ALLOC).
-    have FITS : alloc_fits σ.(mem) (fresh_number_block σ.(mem), 0) (Z.to_nat n).
-    { apply fresh_number_block_fits. lia. }
+    have FITS : alloc_fits σ.(mem) (fresh_number_block σ.(mem) a, 0) a (Z.to_nat n).
+    { apply fresh_number_block_fits; [done|]. lia. }
     eexists _, _. econstructor 2; [by econstructor..|done|done|constructor|].
     move => evt2 e2 efs2 ots 𝑚s2 𝓥2 M2 𝓢2 STEP' MSTEP'.
     inversion STEP'. constructor.

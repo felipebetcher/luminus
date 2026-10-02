@@ -428,18 +428,19 @@ Proof.
     by iApply "HΦ".
 Qed.
 
-Lemma iwp_alloc E n 𝓥:
-  ↑histN ⊆ E → 0 < n →
-  {{{ ▷ seen 𝓥 }}} Alloc #n at 𝓥 @ E
+Lemma iwp_alloc E a n 𝓥:
+  ↑histN ⊆ E → 0 < a → 0 < n →
+  {{{ ▷ seen 𝓥 }}} Alloc a #n at 𝓥 @ E
   {{{ (v : lit) 𝓥', RET #v at 𝓥';
         ⌜𝓥 ⊑ 𝓥'⌝ ∗ seen 𝓥'
       ∗ (⌜v = LitInt 0⌝ ∨ ∃ l : loc,
-          ⌜v = LitLoc l ∧ l.2 = 0 ∧ addr l + Z.to_nat n < 2 ^ 64⌝
+          ⌜v = LitLoc l ∧ l.2 = 0 ∧ (a | addr l) ∧
+           addr l + Z.to_nat n < 2 ^ 64⌝
         ∗ †l…(Z.to_nat n)
         ∗ (l ↦∗ repeat #☠ (Z.to_nat n)
         ∗ [∗ list] i ∈ seq 0 (Z.to_nat n), meta_token (l >> i) ⊤) 𝓥'.(cur)) }}}.
 Proof.
-  iIntros (SUB ? Φ) ">#Seen HΦ". iApply wp_lift_atomic_mem_step_no_fork; auto.
+  iIntros (SUB ?? Φ) ">#Seen HΦ". iApply wp_lift_atomic_mem_step_no_fork; auto.
   iIntros (σ1 ? κ κs ?) "[Hσ Htime]".
   iMod (hist_interp_seen_wf _ _ _ SUB with "Hσ Seen") as "[Hσ [%WF %HC]]".
   iModIntro. iSplit; [iPureIntro|iNext].
@@ -449,7 +450,8 @@ Proof.
       iMod (time_interp_step with "Htime") as "Htime".
       iModIntro. iSplit; [done|]. iFrame "Hσ Htime".
       iApply ("HΦ" $! (LitInt 0)). iFrame "Seen". iSplit; [done|]. by iLeft. }
-    rename select (alloc_fits _ _ _) into FITS. destruct FITS as (Hl0 & Hend & _).
+    rename select (alloc_fits _ _ _ _) into FITS.
+    destruct FITS as (Hl0 & Hal & Hend & _).
     (* accessing hist_ctx *)
     iMod (hist_interp_open _ _ SUB with "Hσ") as "[Hσ HClose]".
     rename select (drf_post _ _ _ _ _) into DRFPost.

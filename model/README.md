@@ -464,17 +464,21 @@ the block `b`, a function fixed once, as the layout is: `Z.pos b`. `addr
 l` is `place l.1 + l.2`. Numbers count cells, since a cell of this machine
 is one word, so every address is aligned.
 
-- An allocation gives a block that starts at offset 0, that ends below
-  `2^64`, and whose numbers no live cell has (`alloc_fits`, a premise of
-  `AllocS`). So the address one past the end of a block is a number of 64
+- An allocation names its alignment, `Alloc a n`, a constant of the
+  instruction as the order of a load is. It gives a block that starts at
+  offset 0, at a number that `a` divides, that ends below `2^64`, and
+  whose numbers no live cell has (`alloc_fits`, a premise of `AllocS`). So the address one past the end of a block is a number of 64
   bits and is not zero. The numbers of a block that was freed are given
   again.
 - An allocation may give no block: it gives the word of zero then
   (`AllocFailS`), as `malloc` does. It is the step the machine always has
-  (`alloc_fail_base_step`). Where the numbers above every address of the
-  memory have room, it has the other too (`alloc_fresh_base_step`). `new`
-  asks again until it has a block, so the rule of `new` is the one it had,
-  and a program that finds no room for a local does not go on.
+  (`alloc_fail_base_step`). Where the first multiple of the alignment
+  above every address of the memory has room after it, it has the other
+  too (`alloc_fresh_base_step`, `fresh_number_above`). `new_at a` asks
+  again until it has a block, and gives for a block of no cell the address
+  whose number is `a` (`wp_new_at_offset`). `new` is `new_at 1`, so the
+  rule of `new` is the one it had, and a program that finds no room for a
+  local does not go on.
 - Four operators are pure steps. `AddrOp` gives the number of an address.
   `WithAddrOp` gives the address of the same block at another number.
   `EqAddrOp` compares the numbers of two addresses, and does not read the
@@ -486,8 +490,9 @@ is one word, so every address is aligned.
   (`base_step_numbers_inv`).
 
 The files changed for it: `lang/lang.v` (`place`, `addr`, `with_address`,
-the operators, `alloc_fits`, `AllocFailS`, `numbers_inv`, and
-`alloc_fresh_base_step`, which names another block), `lang/notation.v`,
+the operators, `Alloc` with its alignment, `alloc_fits`, `AllocFailS`,
+`numbers_inv`, and `alloc_fresh_base_step`, which names another block),
+`lang/tactics.v` (`Alloc` in the reified expressions), `lang/notation.v`,
 `base_logic/history.v` (the state interpretation holds `numbers_inv`),
 `base_logic/base_lifting.v` (the four `PureExec` instances,
 `wp_lift_atomic_mem_step_fupd_numbers`, which keeps the invariant at each
@@ -495,8 +500,8 @@ step of memory, and `iwp_alloc`, which gives the zero or a block with the
 facts of its address), `base_logic/adequacy.v` (the start memory has
 `numbers_inv`), `logic/lifting.v` (`wp_alloc`, the same, and
 `wp_eq_addr_live`), `logic/proofmode.v` (the tactic `wp_alloc` is gone)
-and `logic/new_delete.v` (`new` is a loop, and `wp_new_offset` gives the
-facts).
+and `logic/new_delete.v` (`new_at` is a loop, and `wp_new_at_offset` and
+`wp_new_offset` give the facts).
 
 **Bytes.** The design, and how far it is done. The route is the one of the
 table above: the copy is changed until the cell of ORC11 is the byte. A
@@ -608,7 +613,7 @@ the part it changes.
 | Step | Changed | Stands on it, proved again |
 |---|---|---|
 | 1. The placement: the bound, the failure of an allocation | `lang.v` (`alloc_fits`, `AllocS`, `AllocFailS`), `iwp_alloc`, `wp_alloc`, `new`, `in_block` | Nothing above `new_spec`: `new` still gives a block. `placed` gains `inside`. |
-| 2. The alignment of an allocation | `Alloc` takes a constant: `lang.v`, `tactics.v`, the three rules above, `new` | The callers of `new`: `local_begin`, `alloca`, `alloc_cells`, `resize`, and the programs of the examples. |
+| 2. The alignment of an allocation | `Alloc` takes a constant: `lang.v`, `tactics.v`, the three rules above, `new_at` | Nothing yet: `new` is `new_at 1`. The callers of `new` name the alignment of their type in step 5: `local_begin`, `alloca`, `alloc_cells`, `resize`, and the programs of the examples. |
 | 3. A load and a store of several bytes | Two programs in `machine.v`, with their rules over `cells` | Nothing: they are new. `loads` and `stores` are stated over them in step 5. |
 | 4. `FreezeOp` | `lang.v`, one base rule | Nothing. |
 | 5. `types.v` in bytes | `type` gains `ty_align` and `ty_bytes`; `word` is a run of bytes; `record` computes its offsets and owns its padding; `access` has the three facts | `access.v`, `instructions.v`, `heap.v`, `frozen.v`, `builtin.v`, `numbers.v`: 2400 lines whose statements stay and whose proofs read `ty_size` and `tiles`. `invariants/tokens.v` for the codes of the types. |
@@ -654,9 +659,12 @@ changed for the second.
   only where the marks and the erased part of each byte are the same on
   both sides, and are updates at part 1 elsewhere.
 
-**How far.** Step 1 is done. `in_block`, the mark of a cell, says that
-its block ends below `2^64` (`in_block_number`), and `placed` gives the
-bound of a cell that has a size. Of step 3 the load of an integer is
+**How far.** Steps 1 and 2 are done. `in_block`, the mark of a cell, says
+that its block ends below `2^64` (`in_block_number`), and `placed` gives
+the bound of a cell that has a size. `Alloc` takes its alignment, and
+`new_at a` gives an address whose number `a` divides. Every program of the
+model allocates with `new`, at the alignment 1: a cell is still a word,
+and the alignment of a type comes with step 5. Of step 3 the load of an integer is
 done: `load_int`, in `wide.v`, joins `k` bytes read highest first, and
 `load_int_spec` gives the number that the bytes are, lowest first
 (`le_num`), from any part of them, a piece read as that byte of the

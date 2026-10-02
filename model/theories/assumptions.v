@@ -113,6 +113,7 @@ Print Assumptions lang.addr_inj_block.
 Print Assumptions lang.with_address_addr.
 Print Assumptions lang.with_address_same.
 Print Assumptions lang.with_address_twice.
+Print Assumptions lang.fresh_number_above.
 Print Assumptions lang.fresh_number_block_fresh.
 Print Assumptions lang.fresh_number_block_fits.
 Print Assumptions lang.alloc_fresh_base_step.
@@ -122,6 +123,7 @@ Print Assumptions base_lifting.pure_addr.
 Print Assumptions base_lifting.pure_with_addr.
 Print Assumptions base_lifting.pure_at_addr.
 Print Assumptions base_lifting.pure_eq_addr.
+Print Assumptions new_delete.wp_new_at_offset.
 Print Assumptions new_delete.wp_new_offset.
 Print Assumptions machine.in_block_offset.
 Print Assumptions machine.in_block_number.

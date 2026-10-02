@@ -30,7 +30,7 @@ Inductive expr :=
 | Read (o : memOrder) (e : expr)
 | Write (o : memOrder) (e1 e2: expr)
 | CAS (e0 e1 e2 : expr) (orf or or: memOrder)
-| Alloc (e : expr)
+| Alloc (a : Z) (e : expr)
 | Free (e1 e2 : expr)
 | FenceAcq
 | FenceRel
@@ -56,7 +56,7 @@ Fixpoint to_expr (e : expr) : base.expr :=
   | Read o e => base.Read o (to_expr e)
   | Write o e1 e2 => base.Write o (to_expr e1) (to_expr e2)
   | CAS e0 e1 e2 orf or ow => base.CAS (to_expr e0) (to_expr e1) (to_expr e2) orf or ow
-  | Alloc e => base.Alloc (to_expr e)
+  | Alloc a e => base.Alloc a (to_expr e)
   | Free e1 e2 => base.Free (to_expr e1) (to_expr e2)
   | FenceAcq => base.FenceAcq
   | FenceRel => base.FenceRel
@@ -86,7 +86,7 @@ Ltac of_expr e :=
   | base.CAS ?e0 ?e1 ?e2 ?orf ?or ?ow =>
      let e0 := of_expr e0 in let e1 := of_expr e1 in let e2 := of_expr e2 in
      constr:(CAS e0 e1 e2 orf or ow)
-  | base.Alloc ?e => let e := of_expr e in constr:(Alloc e)
+  | base.Alloc ?a ?e => let e := of_expr e in constr:(Alloc a e)
   | base.Free ?e1 ?e2 =>
      let e1 := of_expr e1 in let e2 := of_expr e2 in constr:(Free e1 e2)
   | base.FenceAcq => constr:(FenceAcq)
@@ -112,7 +112,7 @@ Fixpoint is_closed (X : list string) (e : expr) : bool :=
   | NewProph => true
   | Var x => bool_decide (x ∈ X)
   | Rec f xl e => is_closed (f :b: xl +b+ X) e
-  | UnOp _ e | Fork e | Read _ e | Alloc e => is_closed X e
+  | UnOp _ e | Fork e | Read _ e | Alloc _ e => is_closed X e
   | BinOp _ e1 e2 | Write _ e1 e2 | Free e1 e2 | RmwAt _ _ e1 e2 _ _ =>
      is_closed X e1 && is_closed X e2
   | App e el | Case e el => is_closed X e && forallb (is_closed X) el
@@ -168,7 +168,7 @@ Fixpoint subst (x : string) (es : expr) (e : expr)  : expr :=
   | Write o e1 e2 => Write o (subst x es e1) (subst x es e2)
   | CAS e0 e1 e2 orf or ow =>
       CAS (subst x es e0) (subst x es e1) (subst x es e2) orf or ow
-  | Alloc e => Alloc (subst x es e)
+  | Alloc a e => Alloc a (subst x es e)
   | Free e1 e2 => Free (subst x es e1) (subst x es e2)
   | FenceAcq => FenceAcq
   | FenceRel => FenceRel
@@ -190,7 +190,7 @@ Qed.
 Definition is_atomic_instr (e : expr) :=
   match e with
   | Read NonAtomic _ | Write NonAtomic _ _  => false
-  | Read _ e | Alloc e => bool_decide (is_Some (to_val e))
+  | Read _ e | Alloc _ e => bool_decide (is_Some (to_val e))
   | Write _ e1 e2 | Free e1 e2 | RmwAt _ _ e1 e2 _ _ =>
      bool_decide (is_Some (to_val e1) ∧ is_Some (to_val e2))
   | CAS e0 e1 e2 _ _ _ =>
@@ -317,7 +317,7 @@ Ltac reshape_expr e tac :=
      [ reshape_val e1 ltac:(fun v1 => go (CasRCtx orf or ow v0 v1 :: K) e2)
      | go (CasMCtx orf or ow v0 e2 :: K) e1 ])
   | CAS ?e0 ?e1 ?e2 ?orf ?or ?ow => go (CasLCtx orf or ow e1 e2 :: K) e0
-  | Alloc ?e => go (AllocCtx :: K) e
+  | Alloc ?a ?e => go (AllocCtx a :: K) e
   | Free ?e1 ?e2 => reshape_val e1 ltac:(fun v1 => go (FreeRCtx v1 :: K) e2)
   | Free ?e1 ?e2 => go (FreeLCtx e2 :: K) e1
   | Case ?e ?el => go (CaseCtx el :: K) e
