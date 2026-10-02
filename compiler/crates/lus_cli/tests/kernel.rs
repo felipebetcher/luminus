@@ -641,6 +641,27 @@ fn the_kernel_reduces_an_operation_on_two_literals() {
     );
 }
 
+/// A checked form on two literals is `.Ok` of the value where it fits and
+/// `.Error` where it does not (`lang.md` 2.15), so a `match` on one takes
+/// its branch: each way, on a sum and on a division by zero.
+#[test]
+fn the_kernel_takes_the_branch_of_a_checked_form_on_two_literals() {
+    accepted_over_the_library(
+        "literal_checked_forms",
+        "sum = function (v: u8, w: u8) -> Nat {\n\
+         \x20   match add_checked(a = v, b = w) { .Ok { 1 } .Error { 2 } }\n\
+         };\n\
+         fits: Eq(sum(200, 55), 1) = .Refl;\n\
+         misses: Eq(sum(250, 15), 2) = .Refl;\n\
+         quotient = function (v: i8, w: i8) -> Nat {\n\
+         \x20   match div_checked(a = v, b = w) { .Ok { 1 } .Error { 2 } }\n\
+         };\n\
+         divides: Eq(quotient(-7, 2), 1) = .Refl;\n\
+         by_zero: Eq(quotient(-7, 0), 2) = .Refl;\n\
+         lowest: Eq(quotient(-128, -1), 2) = .Refl;\n",
+    );
+}
+
 /// A sum of two integers owes that it is below `pow2` of the bits of its
 /// width (`lang.md` 2.12). The kernel reads that bound as a closed number
 /// at every width, and the `nat_op` of the goal as the sum it names, so the
