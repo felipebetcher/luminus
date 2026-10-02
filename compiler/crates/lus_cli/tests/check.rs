@@ -585,7 +585,10 @@ fn dump_holes_writes_every_hole_of_the_file() {
 
 #[test]
 fn dump_holes_of_a_file_with_no_hole_writes_nothing() {
-    let dir = with_le("dump_holes_none", "pub extern next: function (n: Nat) -> Nat;\n");
+    let dir = with_le(
+        "dump_holes_none",
+        "pub extern next: function (n: Nat) -> Nat;\n",
+    );
 
     let (status, out, err) = dump("holes", &dir, "main.lus");
     assert_eq!(status, 0, "{err}");
@@ -1333,7 +1336,10 @@ pub run = function (count: u64) -> u64 {
     let (status, out, _) = check_on_the_library("checker_call_in_a_branch", text);
     assert_eq!(status, 1, "{out}");
     assert!(out.contains("error[LUS2034]"), "{out}");
-    assert!(out.contains("a branch of a `match` on a value of the program"), "{out}");
+    assert!(
+        out.contains("a branch of a `match` on a value of the program"),
+        "{out}"
+    );
     assert!(out.ends_with("1 error\n"), "{out}");
 }
 

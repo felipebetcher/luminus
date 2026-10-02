@@ -956,8 +956,10 @@ fn constant_type(
         return Err(kernel.refuse(at, Why::Malformed));
     };
     let defined = decl.kind == GlobalKind::Def && decl.body.is_some();
-    let named = decl.kind == GlobalKind::Extern && decl.body.is_none();
-    if !defined && !(named && crate::statics::points_to(kernel, global)?.is_some()) {
+    let named = decl.kind == GlobalKind::Extern
+        && decl.body.is_none()
+        && crate::statics::points_to(kernel, global)?.is_some();
+    if !defined && !named {
         return Err(kernel.refuse(at, Why::Mismatch));
     }
     crate::ending::mention_in(kernel, cx, global, at)?;
