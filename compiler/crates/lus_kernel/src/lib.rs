@@ -32,6 +32,7 @@ pub mod matching;
 pub mod memory;
 pub mod objective;
 pub mod positivity;
+pub mod reading;
 pub mod root;
 pub mod size;
 pub mod statics;
@@ -96,6 +97,10 @@ pub enum Why {
     /// does not owe what it says, or a `NoSize` goal whose type has a size
     /// (3.3).
     Evidence,
+    /// The problem the kernel reads from the goal and the hypotheses of a
+    /// decided hole is not the one its certificate came with, and where the
+    /// two first differ (`lang.md` 3.1). The certificate is not run.
+    Reading(reading::Differs),
     /// The universe levels form a cycle through a strict step (`lang.md` 1.4).
     Universe,
     /// A type former is mentioned where it is not strictly positive, or a
@@ -225,6 +230,10 @@ impl fmt::Display for Why {
             Why::Coverage(_) => "the branches of a match are not exactly the constructors that fit",
             Why::Unproved => "a decided hole carries no evidence",
             Why::Evidence => "the evidence of a decided hole does not prove its goal",
+            Why::Reading(_) => {
+                "the kernel reads another problem for a decided hole than its certificate was \
+                 found for"
+            }
             Why::Universe => "the universe levels form a cycle",
             Why::Positivity { .. } => "a type is mentioned where it is not strictly positive",
             Why::Recursion => "a recursive call or a loop call breaks the rules of recursion",
@@ -803,6 +812,13 @@ mod tests {
             Why::Coverage(CtorId::new(0)),
             Why::Unproved,
             Why::Evidence,
+            Why::Reading(reading::Differs {
+                statement: reading::Statement::Fact,
+                number: 0,
+                from: reading::From::Goal,
+                stated: 0,
+                read: 0,
+            }),
             Why::Universe,
             Why::Positivity {
                 ctor: CtorId::new(0),
@@ -847,6 +863,7 @@ mod tests {
                 | Why::Coverage(_)
                 | Why::Unproved
                 | Why::Evidence
+                | Why::Reading(_)
                 | Why::Universe
                 | Why::Positivity { .. }
                 | Why::Recursion
@@ -875,7 +892,7 @@ mod tests {
                 | Why::Device => 1,
             };
         }
-        assert_eq!(counted, 37);
+        assert_eq!(counted, 38);
         all
     }
 

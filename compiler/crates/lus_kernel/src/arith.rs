@@ -21,6 +21,8 @@ use lus_core::arith::rational::Rational;
 use lus_core::ids::{DecidedId, GlobalId, Lvl, Origin};
 use lus_core::integer::{Sign, Width};
 use lus_core::store::{Evidence, LexCase};
+
+use crate::reading::{Differs, From, Statement};
 use lus_decide::omega::{Decision, decide};
 use num_bigint::{BigInt, BigUint};
 
@@ -415,6 +417,24 @@ fn prove_goal(
                 Checked::TooDeep => Err(kernel.refuse(scope.at, Why::Limit)),
             }
         }
+        Evidence::Refuted(found) => {
+            let Some(problem) = translate(kernel, scope, goal)? else {
+                return Err(refused);
+            };
+            // The problem is read here from the goal and the hypotheses, and
+            // the certificate runs on that reading alone. The one the
+            // certificate came with is only compared: a reader that numbered
+            // the unknowns apart is told so where the two first differ
+            // (`lang.md` 3.1).
+            if let Some(differs) = problem.differs_from(&found.problem) {
+                return Err(kernel.refuse(scope.at, Why::Reading(differs)));
+            }
+            match refutes(&problem, &found.certificate) {
+                Checked::Refuted => Ok(()),
+                Checked::Wrong | Checked::Unfit => Err(refused),
+                Checked::TooDeep => Err(kernel.refuse(scope.at, Why::Limit)),
+            }
+        }
         Evidence::Lex(case) => prove_lex(kernel, scope, goal, case),
         Evidence::NoSize => {
             let Some(of) = size::no_size_of(kernel, goal)? else {
@@ -548,7 +568,7 @@ fn prove_lex(
                 eq,
                 vec![a.clone(), small_first, big_first],
             ));
-            prove(kernel, scope, &equal, &Evidence::Arithmetic(same.clone()))?;
+            prove(kernel, scope, &equal, same)?;
             let small_second = eval::project(kernel, &small, 1, at)?;
             let big_second = eval::project(kernel, &big, 1, at)?;
             let owed = eval::apply(kernel, less_b, vec![small_second, big_second], at)?;
@@ -824,7 +844,7 @@ impl Frac {
 // ---- problems -----------------------------------------------------------------
 
 /// Facts that hold only when a guard does.
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 struct Guarded {
     guard: Lin,
     then: Vec<Lin>,
@@ -847,9 +867,102 @@ struct Problem {
     /// Each means `t != 0`.
     differ: Vec<Lin>,
     guarded: Vec<Guarded>,
+    /// How much of the problem stood after each thing it was read from, in
+    /// the order of the reading: each hypothesis, then the goal. Only a
+    /// problem the kernel read has them.
+    read: Vec<Mark>,
+}
+
+/// How many statements a problem had at one point of its reading.
+#[derive(Clone, Copy, Debug)]
+struct Mark {
+    from: From,
+    facts: usize,
+    differ: usize,
+    guarded: usize,
 }
 
 impl Problem {
+    /// Where this problem, read here, first differs from `stated`, the
+    /// problem a certificate came with (`lang.md` 3.1). The statements are
+    /// compared one list at a time, and the difference named is the one that
+    /// was read first here. Two problems with the same statements differ in
+    /// their unknowns alone.
+    fn differs_from(&self, stated: &problem::Problem) -> Option<Differs> {
+        let differs = |statement: Statement, number: usize, from: From| Differs {
+            statement,
+            number: unknown_number(number),
+            from,
+            stated: stated.unknowns,
+            read: self.unknowns,
+        };
+        let Some(other) = Problem::of(stated) else {
+            return Some(differs(Statement::Written, 0, From::Bounds));
+        };
+        let first = |here: usize, there: usize, same: &dyn Fn(usize) -> bool| {
+            (0..here.max(there)).find(|&at| at >= here || at >= there || !same(at))
+        };
+        let fact = first(self.facts.len(), other.facts.len(), &|at| {
+            self.facts.get(at) == other.facts.get(at)
+                && self.strict.contains(&unknown_number(at))
+                    == other.strict.contains(&unknown_number(at))
+        });
+        let differ = first(self.differ.len(), other.differ.len(), &|at| {
+            self.differ.get(at) == other.differ.get(at)
+        });
+        let guarded = first(self.guarded.len(), other.guarded.len(), &|at| {
+            self.guarded.get(at) == other.guarded.get(at)
+        });
+        let found = [
+            fact.map(|at| (self.step_of(at, |mark| mark.facts), Statement::Fact, at)),
+            differ.map(|at| {
+                (
+                    self.step_of(at, |mark| mark.differ),
+                    Statement::Difference,
+                    at,
+                )
+            }),
+            guarded.map(|at| {
+                (
+                    self.step_of(at, |mark| mark.guarded),
+                    Statement::Guarded,
+                    at,
+                )
+            }),
+        ];
+        if let Some((step, statement, at)) = found.into_iter().flatten().min_by_key(|found| found.0)
+        {
+            let from = self.read.get(step).map_or(From::Bounds, |mark| mark.from);
+            return Some(differs(statement, at, from));
+        }
+        if self.unknowns != other.unknowns {
+            let at = self.unknowns.min(other.unknowns);
+            return Some(differs(Statement::Unknown, at as usize, From::Bounds));
+        }
+        let sort = (0..self.unknowns)
+            .find(|unknown| self.rational.contains(unknown) != other.rational.contains(unknown));
+        sort.map(|unknown| differs(Statement::Unknown, unknown as usize, From::Bounds))
+    }
+
+    /// Which step of the reading stated the statement `at` of one list:
+    /// the first whose mark is past it. A statement no step stated is past
+    /// every one, where the bounds are.
+    fn step_of(&self, at: usize, count: impl Fn(&Mark) -> usize) -> usize {
+        self.read
+            .iter()
+            .position(|mark| count(mark) > at)
+            .unwrap_or(self.read.len())
+    }
+
+    fn mark(&mut self, from: From) {
+        self.read.push(Mark {
+            from,
+            facts: self.facts.len(),
+            differ: self.differ.len(),
+            guarded: self.guarded.len(),
+        });
+    }
+
     /// A problem `lus_core` states, read as data: every term in normal form
     /// over the unknowns the problem has, or `None`.
     fn of(stated: &problem::Problem) -> Option<Problem> {
@@ -871,6 +984,7 @@ impl Problem {
             strict: stated.strict.clone(),
             differ: read(&stated.differ)?,
             guarded,
+            read: Vec::new(),
         })
     }
 
@@ -1152,10 +1266,11 @@ fn translate(kernel: &mut Kernel, scope: &Scope, goal: &Value) -> Result<Option<
         depth: scope.depth,
         cx: scope.cx.clone(),
     };
-    for hypothesis in &scope.hypotheses {
+    for (number, hypothesis) in scope.hypotheses.iter().enumerate() {
         if let Some(prop) = proposition(kernel, hypothesis)? {
             work.state(kernel, &prop)?;
         }
+        work.problem.mark(From::Hypothesis(unknown_number(number)));
     }
     if let Some(premise) = premise(kernel, goal)? {
         // `Not(P)` is a function type from `P` to `Empty`: `P` is a
@@ -1170,6 +1285,7 @@ fn translate(kernel: &mut Kernel, scope: &Scope, goal: &Value) -> Result<Option<
         };
         work.state(kernel, &Prop::Not(Box::new(prop)))?;
     }
+    work.problem.mark(From::Goal);
     // Unknowns are numbered as they are met, so their order is the order
     // they were met.
     for (number, kind) in work.kinds.iter().enumerate() {

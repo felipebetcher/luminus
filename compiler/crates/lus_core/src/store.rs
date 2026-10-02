@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use num_bigint::BigUint;
 
 use crate::arith::certificate::Certificate;
+use crate::arith::problem::Problem;
 use crate::ids::{CertificateId, DecidedId, FixId, FormId, LetId, MatchId, Name, NatId, Origin};
 use crate::ids::{StrId, TelescopeId, TermId};
 use crate::term::{
@@ -25,8 +26,14 @@ use crate::term::{
 /// and writes down no proof, so the type itself is the evidence.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Evidence {
-    /// A goal of linear arithmetic, refuted with this certificate.
+    /// A goal of linear arithmetic, refuted with this certificate. Nothing
+    /// says what problem the certificate was found for, so whoever checks it
+    /// runs it on the problem it reads and compares nothing.
     Arithmetic(Certificate),
+    /// A goal of linear arithmetic, refuted with a certificate, with the
+    /// problem the certificate was found for (`lang.md` 3.1, "The reading
+    /// is compared"). The checker writes this one.
+    Refuted(Box<Refutation>),
     /// A `Lex` goal, decided as one of its two cases.
     Lex(Box<LexCase>),
     /// A `NoSize` goal, decided by reading the type.
@@ -52,6 +59,22 @@ pub enum Evidence {
     Valid,
 }
 
+/// A certificate with the problem it refutes, as the one who found it read
+/// that problem from the goal and the hypotheses (`lang.md` 3.1).
+///
+/// The problem proves nothing. Whoever checks the certificate reads the
+/// problem again from the goal and the hypotheses, runs the certificate on
+/// its own reading, and compares that reading with this one: two readers
+/// that number the unknowns apart are told so at the first statement that
+/// differs.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Refutation {
+    /// The problem as it was read where the certificate was found.
+    pub problem: Problem,
+    /// The steps that refute it.
+    pub certificate: Certificate,
+}
+
 /// Which case of `Lex` was proved, with what each case owes.
 ///
 /// `lex_first` owes one goal and `lex_second` owes two, so the two cases do
@@ -65,7 +88,7 @@ pub enum LexCase {
     /// The first measure stays and the second goes down.
     Second {
         /// That the two first measures are equal.
-        same: Certificate,
+        same: Evidence,
         /// That the second measure goes down.
         smaller: Evidence,
     },

@@ -19,11 +19,13 @@ mod fixture;
 use fixture::{Fx, HERE, shift};
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
 use lus_core::arith::linear::{BigInt, Linear, Unknown};
+use lus_core::arith::problem::Problem;
 use lus_core::ids::{GlobalId, Mark, Origin, TermId};
 use lus_core::signature::GlobalKind;
-use lus_core::store::{Evidence, LexCase};
+use lus_core::store::{Evidence, LexCase, Refutation};
 use lus_core::term::{SOME_VALUE, SortClass};
 use lus_elab::{DiskFiles, collect, load};
+use lus_kernel::reading::{Differs, From, Statement};
 use lus_kernel::typing::check_global;
 use lus_kernel::{Kernel, Refusal, Why};
 use num_bigint::BigUint;
@@ -176,6 +178,98 @@ fn the_same_certificate_on_another_goal_is_refused() {
     });
     let lemma = ar.lemma(goal, &[], Some(Evidence::Arithmetic(ends_at(0))));
     ar.refused(lemma, Why::Evidence);
+}
+
+// ---- the problem a certificate came with is compared ---------------------------
+
+/// `function (a: Nat) -> Le(a, add(a, 1))`, refuted at fact 0, with
+/// `stated` as the problem the certificate came with. The kernel reads one
+/// unknown, `a`, and one fact, `-2 >= 0`.
+fn stated_as(stated: Problem) -> (Arith, GlobalId) {
+    let mut ar = arith();
+    let goal = over_a(&mut ar, |ar| {
+        let a = ar.fx.var(0);
+        let one = ar.fx.lit(1);
+        let a_plus_one = ar.call(ar.add, &[a, one]);
+        ar.fx.le_of(a, a_plus_one)
+    });
+    let evidence = Evidence::Refuted(Box::new(Refutation {
+        problem: stated,
+        certificate: ends_at(0),
+    }));
+    let lemma = ar.lemma(goal, &[], Some(evidence));
+    (ar, lemma)
+}
+
+/// A problem of `unknowns` unknowns and the one fact `constant >= 0`.
+fn one_fact(unknowns: u32, constant: i32) -> Problem {
+    Problem {
+        unknowns,
+        facts: vec![Linear {
+            constant: BigInt::from(constant),
+            terms: Vec::new(),
+        }],
+        ..Problem::default()
+    }
+}
+
+#[test]
+fn a_certificate_with_the_problem_the_kernel_reads_checks() {
+    let (ar, lemma) = stated_as(one_fact(1, -2));
+    ar.accepted(lemma);
+}
+
+#[test]
+fn a_stated_problem_with_another_fact_is_refused_at_that_fact() {
+    // The certificate ends at `-3 >= 0` as well as at `-2 >= 0`: it holds on
+    // both readings, and the two still differ.
+    let (ar, lemma) = stated_as(one_fact(1, -3));
+    ar.refused(
+        lemma,
+        Why::Reading(Differs {
+            statement: Statement::Fact,
+            number: 0,
+            from: From::Goal,
+            stated: 1,
+            read: 1,
+        }),
+    );
+}
+
+#[test]
+fn a_stated_problem_with_fewer_unknowns_is_refused_at_the_unknown() {
+    // Every statement is the same, and the certificate names no unknown.
+    let (ar, lemma) = stated_as(one_fact(0, -2));
+    ar.refused(
+        lemma,
+        Why::Reading(Differs {
+            statement: Statement::Unknown,
+            number: 0,
+            from: From::Bounds,
+            stated: 0,
+            read: 1,
+        }),
+    );
+}
+
+#[test]
+fn a_stated_problem_with_one_more_fact_is_refused_past_the_last() {
+    let mut stated = one_fact(1, -2);
+    stated.facts.push(Linear {
+        constant: BigInt::from(0),
+        terms: Vec::new(),
+    });
+    let (ar, lemma) = stated_as(stated);
+    ar.refused(
+        lemma,
+        Why::Reading(Differs {
+            statement: Statement::Fact,
+            number: 1,
+            from: From::Bounds,
+            stated: 1,
+            read: 1,
+        }),
+    );
 }
 
 // ---- a truncated sub is two cases ----------------------------------------------------
@@ -727,7 +821,7 @@ fn a_lex_second_case_owes_the_same_first_and_a_smaller_second() {
     let mut ar = arith();
     let goal = lex_goal(&mut ar, [3, 1], [3, 5]);
     let case = LexCase::Second {
-        same: same_number(),
+        same: Evidence::Arithmetic(same_number()),
         smaller: Evidence::Arithmetic(ends_at(0)),
     };
     let lemma = ar.lemma(goal, &[], Some(Evidence::Lex(Box::new(case))));
@@ -736,7 +830,7 @@ fn a_lex_second_case_owes_the_same_first_and_a_smaller_second() {
     let mut ar = arith();
     let goal = lex_goal(&mut ar, [3, 5], [3, 1]);
     let case = LexCase::Second {
-        same: same_number(),
+        same: Evidence::Arithmetic(same_number()),
         smaller: Evidence::Arithmetic(ends_at(0)),
     };
     let lemma = ar.lemma(goal, &[], Some(Evidence::Lex(Box::new(case))));
@@ -745,7 +839,7 @@ fn a_lex_second_case_owes_the_same_first_and_a_smaller_second() {
     let mut ar = arith();
     let goal = lex_goal(&mut ar, [2, 1], [3, 5]);
     let case = LexCase::Second {
-        same: same_number(),
+        same: Evidence::Arithmetic(same_number()),
         smaller: Evidence::Arithmetic(ends_at(0)),
     };
     let lemma = ar.lemma(goal, &[], Some(Evidence::Lex(Box::new(case))));

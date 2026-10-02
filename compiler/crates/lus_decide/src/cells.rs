@@ -33,7 +33,7 @@ use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TermId, TypeC
 use lus_core::level::LevelGraph;
 use lus_core::quote::{QuoteMode, quote_at};
 use lus_core::signature::Builtins;
-use lus_core::store::Evidence;
+use lus_core::store::{Evidence, Refutation};
 use lus_core::term::{Binder, BranchData, DecidedData, MatchData, PiClass, Term, Written};
 use lus_core::value::{Elim, Head, UnfoldHead, Value};
 
@@ -1122,7 +1122,10 @@ impl Run<'_, '_> {
         if depth == self.scope.outer
             && let Some(close) = self.scope.close.as_mut()
         {
-            let evidence = Evidence::Arithmetic(certificate);
+            let evidence = Evidence::Refuted(Box::new(Refutation {
+                problem: translated.problem.clone(),
+                certificate,
+            }));
             return Ok(Some(close(self.cx, goal, &terms, evidence)?));
         }
         Ok(Some(decided(
@@ -1131,7 +1134,10 @@ impl Run<'_, '_> {
             depth,
             goal,
             &terms,
-            Evidence::Arithmetic(certificate),
+            Evidence::Refuted(Box::new(Refutation {
+                problem: translated.problem.clone(),
+                certificate,
+            })),
         )?))
     }
 

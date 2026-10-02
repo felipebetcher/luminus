@@ -845,7 +845,7 @@ fn lex_case(broken: bool) -> Case {
     let goal = fx.type_app(fx.lex, &[nat, nat, less, less, small, big]);
     let case = if broken {
         LexCase::Second {
-            same: at_once(),
+            same: Evidence::Arithmetic(at_once()),
             smaller: Evidence::Arithmetic(at_once()),
         }
     } else {
