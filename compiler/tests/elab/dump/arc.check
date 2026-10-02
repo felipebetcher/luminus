@@ -58,24 +58,6 @@ note: hypotheses: the hypothesis of the branch `(own = both)` at line 382, the h
 note: difference: at = argument 1, argument 1, the scrutinee, left = q, right = part_sum
    --> std/arc.lus:398:15
 
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Empty`, and these numbers satisfy every hypothesis
-   --> std/arc.lus:494:13
-    |
-494 |             absurd()
-    |             ^^^^^^^^
-    = goal: Empty
-    = hypotheses: some
-    = counterexample: nat(0) = 1
-
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Empty`, and these numbers satisfy every hypothesis
-   --> std/arc.lus:505:15
-    |
-505 |         .No { absurd() }
-    |               ^^^^^^^^
-    = goal: Empty
-    = hypotheses: at_zero
-    = counterexample: nat(value) = 0
-
 error[LUS4018]: there is no access here: no `memory.Shell(block, Uninit)` is in scope for `shell`
    --> std/arc.lus:672:45
     |
@@ -91,16 +73,6 @@ error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a lar
     |          ^^^^^^^^^^^^^^^^^^
     = type: match ok { Yes(ok.proof: ok.proof) with (_: 0 Eq(ok, Yes)) => (first: Handle(handles, memory.part_half(mine)), second: Handle(handles, memory.part_half(mine))), No(ok.refutation: ok.refutation) with (_: 0 Eq(ok, No)) => (handle'1: Handle(handles, mine)), }
     = class: tracked
-
-error[LUS1004]: unknown name: `eq_u64` is not a name in scope
-   --> std/arc.lus:856:15
-    |
-856 |         .No = guess == 0 else {
-    |               ^^^^^^^^^^
-    = name: eq_u64
-    = where: machine
-note: `==` is `eq_u64` of the module `machine`
-   --> std/arc.lus:856:15
 
 error[LUS4023]: tokens differ where paths meet: `guards.count`, a `ghost.Own(ghost.algebra(counts), handles, Pieces(Held(Total(nat(count), guards.out)), Nothing))`, does not leave this branch: its type names what only the branch has: give it in the value of the branch
     --> std/arc.lus:1005:34
@@ -119,18 +91,11 @@ error[LUS4018]: there is no access here: no `invariant.Stake(name, 1)` is in sco
      = binder: stake
      = request: invariant.Stake(name, 1)
 
-error[LUS2001]: type mismatch: expected `Eq(nat(left), sub(nat(count), 1))`, found `Eq(nat(left), sub(nat(count), nat(1)))`
-    --> std/arc.lus:1260:17
+error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
+    --> std/arc.lus:1211:5
      |
-1260 |         taken = took,
-     |                 ^^^^
-     = expected: Eq(nat(left), sub(nat(count), 1))
-     = found: Eq(nat(left), sub(nat(count), nat(1)))
-     = difference: at = argument 2, argument 1, expected = count, found = 1
-note: the equation section 3.4 could not prove: `Eq(sub(nat(count), nat(1)), sub(nat(count), 1))`
-    --> std/arc.lus:1260:17
-note: this hole has to prove `Eq(sub(nat(count), nat(1)), sub(nat(count), 1))`, and these numbers break it
-    --> std/arc.lus:1260:17
-note: counterexample: bound = 2, nat(count) = 2, nat(left) = 0, nat(1) = 2
-    --> std/arc.lus:1260:17
-13 errors
+1211 | pub drop = function (
+     |     ^^^^
+     = what: a core term that cannot be
+not checked: std.arc.clone (mentions one_more)
+10 errors

@@ -37,53 +37,74 @@ type Found = (String, u32, String);
 /// asserts that this is exactly the set of cases that do not check, so a case
 /// that starts or stops checking is seen here.
 const WAITS_OK: &[(&str, &str)] = &[
-    ("a_binding_of_a_runtime_value_is_no_constant", INTEGERS),
-    ("a_call_into_a_cycle_that_reaches_an_extern", INTEGERS),
-    ("a_const_in_runtime_code", INTEGERS),
-    ("a_const_over_a_key", INTEGERS),
+    (
+        "a_binding_of_a_runtime_value_is_no_constant",
+        A_DIVISION_IN_A_BRANCH,
+    ),
+    (
+        "a_call_into_a_cycle_that_reaches_an_extern",
+        A_CONST_OF_TWO_LITERALS,
+    ),
+    ("a_const_in_runtime_code", A_CONST_OF_TWO_LITERALS),
     (
         "a_forward_declared_function_with_an_inferred_measure",
-        INTEGERS,
+        THE_KERNEL_ON_A_QUOTIENT,
     ),
-    ("a_ghost_constant_read_by_a_proof", INTEGERS),
-    ("a_hole_that_reads_a_fact_a_pattern_leaves_out", INTEGERS),
-    ("a_hole_that_uses_the_equation_of_an_operator", INTEGERS),
-    ("a_key_given_a_const_over_a_key", INTEGERS),
-    ("a_loop_that_ends_because_two_numbers_differ", INTEGERS),
-    ("a_measure_after_a_test_that_does_not_go_down", INTEGERS),
-    ("a_measure_from_a_test_that_leaves", INTEGERS),
-    ("a_measure_from_a_u64_state", INTEGERS),
-    ("a_measure_from_the_second_of_two_tests", INTEGERS),
-    ("a_measure_of_a_function_from_a_test", INTEGERS),
-    ("a_search_step_with_an_order_given_as_a_key", INTEGERS),
-    ("a_sum_over_a_binding_of_a_million", INTEGERS),
-    ("an_inner_loop_that_jumps_to_the_outer_one", INTEGERS),
-    ("an_outer_loop_whose_second_candidate_goes_down", INTEGERS),
+    (
+        "a_measure_after_a_test_that_does_not_go_down",
+        THE_KERNEL_ON_A_DIVISION_IN_A_BRANCH,
+    ),
+    (
+        "a_measure_from_a_u64_state",
+        THE_KERNEL_ON_A_DIVISION_IN_A_BRANCH,
+    ),
+    (
+        "a_search_step_with_an_order_given_as_a_key",
+        "the kernel to accept the evidence of a hole decided over `Int`: it refuses the laws of \
+         the signed instances of `ord.lus` (`lang.md` 3.1)",
+    ),
+    ("a_sum_over_a_binding_of_a_million", A_CONST_OF_A_SUM),
+    (
+        "an_outer_loop_whose_second_candidate_goes_down",
+        THE_KERNEL_ON_A_QUOTIENT,
+    ),
     (
         "an_unknown_function_of_no_parameter_from_its_call",
-        INTEGERS,
+        A_CONST_OF_A_SUM,
     ),
-    ("const_scan", INTEGERS),
-    ("two_measures_under_wf_lex", INTEGERS),
+    ("const_scan", A_DIVISION_IN_A_BRANCH),
 ];
+
+/// What a case that divides in a branch of a `match` waits for
+/// (`lang.md` 2.12).
+const A_DIVISION_IN_A_BRANCH: &str = "a division in a branch of a `match`: the checker answers \
+     LUS9003 for the function that holds it";
+
+/// What a case that divides after a binding with exits waits for: the rest of
+/// the block is a branch of the `match` the binding stands for (`lang.md` 2.7
+/// and 2.12).
+const THE_KERNEL_ON_A_DIVISION_IN_A_BRANCH: &str = "the kernel to accept a division after a \
+     binding with exits: it refuses the function, LUS7001";
+
+/// What a case whose hole reads the equation a `/` leaves waits for
+/// (`lang.md` 2.12 and 3.1).
+const THE_KERNEL_ON_A_QUOTIENT: &str = "the kernel to accept the evidence of a hole that reads \
+     the equation of a quotient by a literal: it refuses it, LUS7001";
+
+/// What a case that writes `const { 4000 + 96 }` waits for (`lang.md` 2.11
+/// and 2.15).
+const A_CONST_OF_TWO_LITERALS: &str = "an operator on two literals to take an integer type: the \
+     checker answers LUS2002";
+
+/// What a case that adds under `const` waits for (`lang.md` 2.15).
+const A_CONST_OF_A_SUM: &str = "`const` to compute a sum: the checker answers LUS2029, stuck at \
+     `add_exact`";
 
 /// The cases of `fail/` whose markers no build meets yet, each with what it
 /// waits for. The test asserts that this is exactly the set of cases that
 /// disagree with their markers, so a case that stops meeting them is seen
-/// here.
-const WAITS: &[(&str, &str)] = &[
-    (
-        "a_hole_that_lists_facts_with_no_name_by_their_origin",
-        INTEGERS,
-    ),
-    ("a_measure_that_does_not_go_down", INTEGERS),
-    ("a_measure_that_two_candidates_miss", INTEGERS),
-];
-
-/// What a case that computes with the integers of `machine.lus` waits for
-/// (`lang.md` 2.11, 2.12 and 3.1).
-const INTEGERS: &str = "the operations of `machine.lus` at an integer type: an operator finds its \
-     operation there, and a hole reads its numbers";
+/// here. None is left.
+const WAITS: &[(&str, &str)] = &[];
 
 /// The cases of `ok/` and of `fail/` skipped until the compiler builds what
 /// they need, by the name of their folder, under what they wait for. None is

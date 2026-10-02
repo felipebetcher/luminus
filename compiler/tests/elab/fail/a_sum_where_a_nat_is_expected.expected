@@ -1,9 +1,9 @@
-error[LUS2001]: type mismatch: expected `Nat`, found `u64`
+error[LUS2001]: type mismatch: expected `Nat`, found `Integer(Unsigned, W64)`
  --> compiler/tests/elab/fail/a_sum_where_a_nat_is_expected/main.lus:7:5
   |
 7 |     a + b   //~ ERROR LUS2001
   |     ^^^^^
   = expected: Nat
-  = found: u64
-  = difference: at = the whole type, expected = Nat, found = u64
+  = found: Integer(Unsigned, W64)
+  = difference: at = the whole type, expected = Nat, found = Integer(Unsigned, W64)
 1 error

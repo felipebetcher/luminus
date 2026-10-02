@@ -156,7 +156,6 @@ pub stall = function (limit: u64, items: List(u64)) -> Nat {
 ";
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn the_candidates_come_in_the_order_of_the_list() {
     let out = run(EVERY_KIND);
     assert_eq!(
@@ -185,7 +184,6 @@ pub stall = function (limit: u64) -> u64 {
 ";
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_test_whose_sides_both_go_around_is_no_candidate() {
     let out = run(A_TEST_THAT_DOES_NOT_LEAVE);
     assert_eq!(out.tried(), vec!["nat(i)"]);
@@ -206,7 +204,6 @@ pub stall = function (limit: u64) -> u64 {
 ";
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_test_on_a_name_the_body_binds_is_no_candidate() {
     let out = run(A_TEST_ON_A_NAME_OF_THE_BODY);
     assert_eq!(out.tried(), vec!["nat(i)"]);
@@ -250,12 +247,11 @@ pub walk = function (limit: u64) -> u64 {
 ";
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_test_in_a_match_gives_the_width() {
     let out = run(A_TEST_IN_A_MATCH);
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     let body = body_of(&out, "walk");
-    assert!(body.contains("wf_nat(sub(nat(limit), "), "{body}");
+    assert!(body.contains("wf_nat(sub(nat(W64, limit), "), "{body}");
     assert!(
         out.goals()
             .contains(&"Lt(sub(nat(limit), nat(sum)), sub(nat(limit), nat(i)))".to_string()),
@@ -268,13 +264,12 @@ fn a_test_in_a_match_gives_the_width() {
 const NO_CANDIDATE: &str = "\
 pub stall = function (start: Unit) -> Unit {
     loop (state: Unit = start) {
-        self(state)
+        self(state = state)
     }
 };
 ";
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_loop_with_no_candidate_is_an_empty_list() {
     let out = run(NO_CANDIDATE);
     assert_eq!(out.tried(), Vec::<String>::new());
@@ -292,7 +287,6 @@ fn a_loop_with_no_candidate_is_an_empty_list() {
 /// Each candidate comes with the counterexample that ruled it out, as LUS3001
 /// shows it.
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn each_candidate_comes_with_its_counterexample() {
     let out = run(A_TEST_THAT_DOES_NOT_LEAVE);
     let [diag] = out.diagnostics.as_slice() else {
@@ -317,7 +311,6 @@ fn each_candidate_comes_with_its_counterexample() {
 
 /// LUS5005 says which states the structural check tried first.
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn the_error_names_the_states_tried_for_structural_recursion() {
     let out = run(EVERY_KIND);
     let [diag] = out.diagnostics.as_slice() else {
@@ -387,7 +380,6 @@ pub grid = function (rows: u64, cols: u64) -> u64 {
 ";
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn two_loops_have_a_search_each() {
     let out = run(TWO_SEARCHES);
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
@@ -414,7 +406,6 @@ pub up = function (n: u64, limit: u64) -> u64 {
 ";
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_function_asks_for_its_measure_as_a_loop_does() {
     let out = run(A_FUNCTION);
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
@@ -446,13 +437,14 @@ pub f = function (n: u64) -> u64 {
 ";
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_jump_from_an_inner_loop_is_judged_before_the_inner_measure_is_known() {
     let out = run(A_JUMP_HALVING);
     assert!(out.diagnostics.is_empty(), "{:#?}", out.shown());
     let goals = out.goals();
     assert!(
-        goals.iter().any(|goal| goal.starts_with("Lt(sub(nat(h), ")),
+        goals
+            .iter()
+            .any(|goal| goal.starts_with("Lt(sub(nat(quotient), ")),
         "{goals:?}"
     );
     assert!(
@@ -480,7 +472,6 @@ pub f = function (n: u64) -> u64 {
 ";
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_jump_from_an_inner_loop_that_does_not_go_down_rules_out_every_candidate() {
     let out = run(A_JUMP_THAT_STAYS);
     assert_eq!(

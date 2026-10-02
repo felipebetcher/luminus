@@ -1,12 +1,4 @@
 exit 1
-error[LUS3002]: an equality hole fails: `buf_access` asks the cell to hold `append(Nil, replicate(sub(nat(cap), nat(0)), Uninit))`, and `_'1.access` says it holds `replicate(nat(cap), Uninit)`
-  --> std/vec.lus:86:27
-   |
-86 |     (made = .Some(value = .Vec(len = 0, cap, buf)))
-   |                           ^^^^^^^^^^^^^^^^^^^^^^^
-   = left: replicate(nat(cap), Uninit)
-   = right: append(Nil, replicate(sub(nat(cap), nat(0)), Uninit))
-
 error[LUS3002]: an equality hole fails: this hole has to prove `vector.buf[..].got` equal to `nth(held.items, nat(index), in_bounds)`
    --> std/vec.lus:127:5
     |
@@ -26,35 +18,32 @@ error[LUS4018]: there is no access here: no `memory.Access(vector, _)` is in sco
     = request: memory.Access(vector, _)
     = went: `access` went to `the cut by field` at line 148
 
-error[LUS1004]: unknown name: `lt_u64` is not a name in scope
-   --> std/vec.lus:199:11
+error[LUS4018]: there is no access here: no `memory.Access(vector, _)` is in scope for `access`: `access` went to `the cut by field` at line 197
+   --> std/vec.lus:238:13
     |
-199 |     .No = len < cap else {
-    |           ^^^^^^^^^
-    = name: lt_u64
-    = where: machine
-note: `<` is `lt_u64` of the module `machine`
-   --> std/vec.lus:199:11
+238 |             (room = .Yes)
+    |             ^^^^^^^^^^^^^
+    = binder: access
+    = request: memory.Access(vector, _)
+    = went: `access` went to `the cut by field` at line 197
 
-error[LUS1004]: unknown name: `add_u64` is not a name in scope
-   --> std/vec.lus:284:12
+error[LUS4018]: there is no access here: no `memory.Access(vector, _)` is in scope for `access`: `access` went to `the cut by field` at line 282
+   --> std/vec.lus:281:3
     |
-284 |     len1 = len + 1;
-    |            ^^^^^^^
-    = name: add_u64
-    = where: machine
-note: `+` is `add_u64` of the module `machine`
-   --> std/vec.lus:284:12
+281 | ) {
+    |   ^
+    = binder: access
+    = request: memory.Access(vector, _)
+    = went: `access` went to `the cut by field` at line 282
 
-error[LUS3001]: an arithmetic hole fails: the field `cap_ok` of `vector` does not hold where the record is asked whole: this hole has to prove `Le(nat(0), nat(held.cap))`, and these numbers break it
+error[LUS4018]: there is no access here: no `memory.Access(vector, _)` is in scope for `access`: `access` went to `the cut by field` at line 312
    --> std/vec.lus:311:3
     |
 311 | ) {
     |   ^
-    = goal: Le(nat(0), nat(held.cap))
-    = hypotheses: held.self.cap_ok
-    = counterexample: nat(held.len) = 0, length(held.items) = 0, nat(held.cap) = 0, nat(0) = 1
-    = field: cap_ok
+    = binder: access
+    = request: memory.Access(vector, _)
+    = went: `access` went to `the cut by field` at line 312
 
 error[LUS3002]: an equality hole fails: `access` asks the cell to hold `replicate(nat(vector.cap), Uninit)`, and `vector.buf_access` says it holds `append(Nil, replicate(sub(nat(vector.cap), nat(vector.len)), Uninit))`
    --> std/vec.lus:327:5
@@ -88,4 +77,4 @@ error[LUS4018]: there is no access here: no `memory.Heap` is in scope for `state
    = binder: state
    = request: memory.Heap
    = went: `open_heap().heap` went to `new` at line 15
-10 errors
+9 errors

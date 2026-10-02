@@ -1890,16 +1890,16 @@ fn through_the_checker(name: &str, text: &str) -> Result<(), Vec<Refusal>> {
 }
 
 #[test]
-#[ignore = "waits for the operations of machine.lus at an integer type: an operator finds its operation there, and a hole reads its numbers (lang.md 2.11, 2.12 and 3.1)"]
+#[ignore = "waits for `const` of a comparison of two closed integers, which the checker answers with LUS9003 (lang.md 2.15)"]
 fn a_constant_decision_holds_the_proof_of_its_equation() {
     let text = "\
-pub less = const { 3 < 4 };
+three: u64 = 3;
+pub less = const { three < 4 };
 ";
     assert_eq!(through_the_checker("const-decision", text), Ok(()));
 }
 
 #[test]
-#[ignore = "waits for the operations of machine.lus at an integer type: an operator finds its operation there, and a hole reads its numbers (lang.md 2.11, 2.12 and 3.1)"]
 fn a_ghost_taken_from_a_decision_on_literals_is_its_proof() {
     let text = "\
 pub probe = function (x: u64) -> u64 {
@@ -2066,7 +2066,7 @@ fn a_binding_that_may_not_end_is_run_even_when_it_is_erased() {
 }
 
 #[test]
-#[ignore = "waits for the operations of machine.lus at an integer type: an operator finds its operation there, and a hole reads its numbers (lang.md 2.11, 2.12 and 3.1)"]
+#[ignore = "waits for the kernel to accept the evidence of a hole decided over `Int`: it refuses the laws of the signed instances of ord.lus (lang.md 3.1)"]
 fn max_through_a_key_of_an_order_is_accepted() {
     // `ord.less(a, b)` is of class `0`: the field `less` of `Ord(T)` gives a
     // `0 Type`, and `Dec` asks for one (`lang.md` 4.7).

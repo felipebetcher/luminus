@@ -3,7 +3,7 @@
 // side, so `sub(nat(limit), nat(n))` is tried first; `n / 2` makes that width
 // grow, and its counterexample rules it out. The `u64` state `n` comes next,
 // and `nat(n)` goes down.
-// The one hole: the call owes `Lt(nat(h), nat(n))` with `nat(h)` the half of
+// The one hole: the call owes `Lt(nat(quotient), nat(n))` with `nat(quotient)` the half of
 // `nat(n)`, which `differ`, the `.No` branch of `==`, keeps above zero.
 
 pub shrink = function (start: u64, limit: u64) -> u64 {

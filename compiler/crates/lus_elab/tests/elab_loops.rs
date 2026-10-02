@@ -194,7 +194,6 @@ pub count_up = function (upper: u64) -> u64 {
 ";
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_loop_that_is_not_structural_gets_the_fuel_of_its_measure() {
     let out = run(COUNTED_LOOP);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -211,7 +210,7 @@ fn a_loop_that_is_not_structural_gets_the_fuel_of_its_measure() {
     assert_eq!(
         out.goals(),
         vec![
-            "Lt(add(nat(lower), 1), pow2_64)",
+            "Fits(Add, lower, 1)",
             "Lt(sub(nat(upper), nat(sum)), sub(nat(upper), nat(lower)))",
         ]
     );
@@ -297,7 +296,6 @@ fn run_and_run_again(text: &str) -> ((Trace, u32), (Trace, u32)) {
 }
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_rewind_leaves_no_trace_of_the_first_attempt() {
     let out = run(A_HOLE_IN_A_LOOP_WITH_A_FUEL);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -339,7 +337,6 @@ pub use_it = function (n: u64) -> u64 {
 ";
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_function_that_is_not_structural_calls_an_inner_fix_with_the_fuel() {
     let out = run(COUNTED_FUNCTION);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -349,7 +346,7 @@ fn a_function_that_is_not_structural_calls_an_inner_fix_with_the_fuel() {
         "{body}"
     );
     assert!(
-        body.contains("wf_nat(sub(nat(upper), nat(index)))"),
+        body.contains("wf_nat(sub(nat(W64, upper), nat(W64, index)))"),
         "{body}"
     );
     assert!(body.contains("below("), "{body}");
@@ -381,12 +378,14 @@ pub outer = function (n: u64) -> u64 {
 ";
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_local_function_keeps_its_fix_around_the_one_with_the_fuel() {
     let out = run(COUNTED_LOCAL_FUNCTION);
     assert!(out.is_clean(), "{:#?}", out.shown());
     let body = body_of(&out, "outer");
-    assert!(body.contains("wf_nat(sub(nat(n), nat(index)))"), "{body}");
+    assert!(
+        body.contains("wf_nat(sub(nat(W64, n), nat(W64, index)))"),
+        "{body}"
+    );
     // The declared `Fix` and the inner one that takes the fuel.
     assert_eq!(body.matches("function _").count(), 2, "{body}");
 }
@@ -405,7 +404,6 @@ pub spin = function (n: u64) -> u64 {
 ";
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_loop_with_no_measure_cannot_be_proved_to_end() {
     let out = run(NO_MEASURE);
     assert_eq!(out.codes(), vec!["LUS5005"], "{:#?}", out.shown());
@@ -491,7 +489,6 @@ pub first_zero = function (n: u64, m: u64) -> u64 {
 ";
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn an_inner_loop_in_tail_position_jumps_to_the_outer_one() {
     let out = run(NESTED);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -565,13 +562,12 @@ pub count_up = function (count: u64) -> u64 {
 ";
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_written_fuel_follows_the_state_before_it() {
     let out = run(A_WRITTEN_FUEL);
     assert!(out.is_clean(), "{:#?}", out.shown());
     let body = body_of(&out, "count_up");
     assert!(
-        body.contains("Acc(Nat, Lt, sub(nat(count), nat(i"),
+        body.contains("Acc(Nat, Lt, sub(nat(W64, count), nat(W64, i"),
         "{body}"
     );
 }
@@ -737,7 +733,6 @@ pub walk = function (n: u64, other: u64) -> u64 {
 ";
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_start_value_sees_the_states_before_it() {
     let out = run(STARTS);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -782,7 +777,6 @@ pub walk = function (count: u64, other: u64) -> u64 {
 ";
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_ghost_state_with_no_start_value_is_found_at_the_entry_and_at_self() {
     let out = run(FOUND_STATE);
     assert!(out.is_clean(), "{:#?}", out.shown());
@@ -817,7 +811,6 @@ pub use_it = function (n: u64) -> u64 { count(n) };
 ";
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_recursion_through_a_forward_declaration_gets_a_fuel() {
     let out = run(THROUGH_A_FORWARD_DECLARATION);
     assert!(out.is_clean(), "{:#?}", out.shown());

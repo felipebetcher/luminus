@@ -37,22 +37,23 @@ type Found = (String, u32, String);
 /// disagrees, so a case that starts passing, or one that breaks, is seen here.
 const WAITS: &[(&str, &str)] = &[
     (
-        "a_call_of_a_loop_with_a_measure_not_in_tail_position",
-        INTEGERS,
-    ),
-    ("a_call_of_the_outer_loop_in_a_start_value", INTEGERS),
-    (
         "a_closed_block_takes_const_on_the_value_of_its_binding",
-        INTEGERS,
+        A_DIVISION_IN_A_BRANCH,
     ),
-    ("a_closed_computation_beside_a_runtime_binding", INTEGERS),
-    ("a_const_stuck_names_what_stopped_it", INTEGERS),
+    (
+        "a_closed_computation_beside_a_runtime_binding",
+        A_DIVISION_IN_A_BRANCH,
+    ),
+    (
+        "a_const_stuck_names_what_stopped_it",
+        A_DIVISION_IN_A_BRANCH,
+    ),
 ];
 
-/// What a case that computes with the integers of `machine.lus` waits for
-/// (`lang.md` 2.11, 2.12 and 3.1).
-const INTEGERS: &str = "the operations of `machine.lus` at an integer type: an operator finds its \
-     operation there, and a hole reads its numbers";
+/// What a case that divides in a branch of a `match` waits for
+/// (`lang.md` 2.12).
+const A_DIVISION_IN_A_BRANCH: &str = "a division in a branch of a `match`: the checker answers \
+     LUS9003 for the function that holds it";
 
 /// The cases skipped until the checker builds the rules they need, by the
 /// name of their folder.

@@ -8,7 +8,7 @@ scan = function (x: u64, m: const u64) -> u64 {
     }
 };
 
-half = function (a: u64) -> u64 { div_exact(a = a, b = 2).quotient };
+half = function (a: u64) -> u64 { div_exact(a, b = 2).quotient };
 
 by_a_binding = function (x: u64, n: const u64) -> u64 {
     h = const { n / 2 };

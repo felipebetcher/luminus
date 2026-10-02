@@ -1,99 +1,10 @@
 exit 1
-error[LUS1004]: unknown name: `lt_u64` is not a name in scope
-  --> std/ord.lus:35:50
-   |
-35 | pub of_u8: Ord(u8) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
-   |                                                  ^^^^^
-   = name: lt_u64
-   = where: machine
-note: `<` is `lt_u64` of the module `machine`
-  --> std/ord.lus:35:50
-
-error[LUS1004]: unknown name: `lt_u64` is not a name in scope
-  --> std/ord.lus:36:52
-   |
-36 | pub of_u16: Ord(u16) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
-   |                                                    ^^^^^
-   = name: lt_u64
-   = where: machine
-note: `<` is `lt_u64` of the module `machine`
-  --> std/ord.lus:36:52
-
-error[LUS1004]: unknown name: `lt_u64` is not a name in scope
-  --> std/ord.lus:37:52
-   |
-37 | pub of_u32: Ord(u32) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
-   |                                                    ^^^^^
-   = name: lt_u64
-   = where: machine
-note: `<` is `lt_u64` of the module `machine`
-  --> std/ord.lus:37:52
-
-error[LUS1004]: unknown name: `lt_u64` is not a name in scope
-  --> std/ord.lus:38:52
-   |
-38 | pub of_u64: Ord(u64) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
-   |                                                    ^^^^^
-   = name: lt_u64
-   = where: machine
-note: `<` is `lt_u64` of the module `machine`
-  --> std/ord.lus:38:52
-
-error[LUS1004]: unknown name: `lt_u64` is not a name in scope
-  --> std/ord.lus:39:50
-   |
-39 | pub of_i8: Ord(i8) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
-   |                                                  ^^^^^
-   = name: lt_u64
-   = where: machine
-note: `<` is `lt_u64` of the module `machine`
-  --> std/ord.lus:39:50
-
-error[LUS1004]: unknown name: `lt_u64` is not a name in scope
-  --> std/ord.lus:40:52
-   |
-40 | pub of_i16: Ord(i16) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
-   |                                                    ^^^^^
-   = name: lt_u64
-   = where: machine
-note: `<` is `lt_u64` of the module `machine`
-  --> std/ord.lus:40:52
-
-error[LUS1004]: unknown name: `lt_u64` is not a name in scope
-  --> std/ord.lus:41:52
-   |
-41 | pub of_i32: Ord(i32) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
-   |                                                    ^^^^^
-   = name: lt_u64
-   = where: machine
-note: `<` is `lt_u64` of the module `machine`
-  --> std/ord.lus:41:52
-
-error[LUS1004]: unknown name: `lt_u64` is not a name in scope
-  --> std/ord.lus:42:52
-   |
-42 | pub of_i64: Ord(i64) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
-   |                                                    ^^^^^
-   = name: lt_u64
-   = where: machine
-note: `<` is `lt_u64` of the module `machine`
-  --> std/ord.lus:42:52
-
-error[LUS1004]: unknown name: `lt_u64` is not a name in scope
-   --> examples/binary_search.lus:113:16
+error[LUS2001]: type mismatch: expected `Eq(nth(items, nat(mid), ?52(T, items, values, _'13, read'2, count, count_ok, key, ord, sorted, lower, upper, upper_ok, read, _'12, proof, _'10, _'9, diff, same'3, _'8, _'7, quotient, same'2, _'6, _'5, mid, same'1, _'4, values[..], values[..].got, values[..].same, values[..].access, _'3, _'2, _'1, same, _)), key)`, found `Eq(values[..].got, key)`
+   --> examples/binary_search.lus:120:63
     |
-113 |         .Yes = lower < upper else {
-    |                ^^^^^^^^^^^^^
-    = name: lt_u64
-    = where: machine
-note: `<` is `lt_u64` of the module `machine`
-   --> examples/binary_search.lus:113:16
-
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Empty`, and the hypotheses do not contradict each other
-   --> examples/binary_search.lus:157:15
-    |
-157 |         .Step(_, .Step(_, .Step(_, .Step(_, .Step(_, .Step(_, .Step(_, .Step(_, .One))))))));
-    |               ^
-    = goal: Empty
-    = hypotheses: 
-10 errors
+120 |                 .Some(value = (index = mid, holds = .Holds(_, same)))
+    |                                                               ^^^^
+    = expected: Eq(nth(items, nat(mid), ?52(T, items, values, _'13, read'2, count, count_ok, key, ord, sorted, lower, upper, upper_ok, read, _'12, proof, _'10, _'9, diff, same'3, _'8, _'7, quotient, same'2, _'6, _'5, mid, same'1, _'4, values[..], values[..].got, values[..].same, values[..].access, _'3, _'2, _'1, same, _)), key)
+    = found: Eq(values[..].got, key)
+    = difference: at = argument 1, the scrutinee, expected = items, found = values[..].got
+1 error

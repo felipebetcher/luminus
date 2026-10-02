@@ -1,7 +1,7 @@
-// `a + b` is `add_u64`, whose value is a `u64` (lang.md 2.12). `Nat` is the
-// number the checker reasons with, and no operator answers one: a `u64` reaches
-// it through `nat`. The marker is on the operator, whose value is compared with
-// the declared result.
+// `a + b` is `add_exact`, whose value has the type of its operands, a `u64`
+// (lang.md 2.12). `Nat` is the number the checker reasons with, and no operator
+// answers one: a `u64` reaches it through `nat`. The marker is on the operator,
+// whose value is compared with the declared result.
 
 bad = function (a: u64, b: u64) -> Nat {
     a + b   //~ ERROR LUS2001

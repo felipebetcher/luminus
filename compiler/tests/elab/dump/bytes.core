@@ -56,3 +56,4 @@ extern unaligned_align : function (T: * Type) -> Eq(Nat, align(Unaligned(T)), 1)
 roles unaligned_align(T positional)
 unaligned_at erased : function (T: * Type, U: Type, raw: Ref(U)) -> Aligned(Unaligned(T), U, raw)
 roles unaligned_at(T positional, U implicit, raw positional)
+unaligned_at = function (T: * Type, U: Type, raw: Ref(U)) { { whole: Eq(Nat, rem(nat(W64, address(U, raw)), 1), 0) = _; cast(Nat, 1, align(Unaligned(T)), function (x: Nat) { Eq(Nat, rem(nat(W64, address(U, raw)), x), 0); }, whole, sym(Nat, align(Unaligned(T)), 1, unaligned_align(T))); }; }
