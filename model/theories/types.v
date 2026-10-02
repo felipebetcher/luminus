@@ -850,54 +850,82 @@ Section types.
     | T :: Ts => (ty_car T * fields Ts)%type
     end.
 
-  Fixpoint fields_size (Ts : list type) : nat :=
+  (** The layout of a record is a C struct of its fields ([lang.md] section
+      5): each field at the next offset its alignment divides, then padding
+      up to the alignment of the record. [A] is that alignment, and [o] the
+      offset a field starts from. *)
+  Definition layout (Ts : list type) : list (nat * nat) :=
+    (λ T, (ty_size T, ty_align T)) <$> Ts.
+
+  Definition record_align (Ts : list type) : nat := struct_align (layout Ts).
+
+  (** The offsets of the fields of a record. *)
+  Definition record_offsets (Ts : list type) : list nat :=
+    struct_offsets 0 (layout Ts).
+
+  (** The offset after the field [T], which starts from [o]. *)
+  Definition next (o : nat) (T : type) : nat :=
+    (round_up o (ty_align T) + ty_size T)%nat.
+
+  Fixpoint fields_size (A o : nat) (Ts : list type) : nat :=
     match Ts with
-    | [] => O
-    | T :: Ts => (ty_size T + fields_size Ts)%nat
+    | [] => pad o A
+    | T :: Ts => (pad o (ty_align T) + ty_size T + fields_size A (next o T) Ts)%nat
     end.
 
-  (** The words of a record are the words of its fields, one after the
-      other. *)
-  Fixpoint fields_rep (Ts : list type) : fields Ts → Qp → list val → vProp :=
+  (** The words of a record are the words of its fields, each after the
+      padding before it, and the padding at the end. The padding holds any
+      words. *)
+  Fixpoint fields_rep (A o : nat) (Ts : list type) :
+      fields Ts → Qp → list val → vProp :=
     match Ts with
-    | [] => λ _ _ ws, ⌜ws = []⌝%I
+    | [] => λ _ _ ws, ⌜length ws = pad o A⌝%I
     | T :: Ts => λ vs q ws,
-      (∃ ws1 ws2, ⌜ws = ws1 ++ ws2⌝ ∗
-        ty_rep T vs.1 q ws1 ∗ fields_rep Ts vs.2 q ws2)%I
+      (∃ wp ws1 ws2, ⌜ws = wp ++ ws1 ++ ws2 ∧ length wp = pad o (ty_align T)⌝ ∗
+        ty_rep T vs.1 q ws1 ∗ fields_rep A (next o T) Ts vs.2 q ws2)%I
     end.
 
-  (** A record fills the cells its fields fill. *)
-  Fixpoint fields_fill (Ts : list type) : fields Ts → list nat :=
+  (** A record fills the cells its fields fill, and its padding. *)
+  Fixpoint fields_fill (A o : nat) (Ts : list type) : fields Ts → list nat :=
     match Ts with
-    | [] => λ _, []
-    | T :: Ts => λ vs, ty_fill T vs.1 ++ fields_fill Ts vs.2
+    | [] => λ _, replicate (pad o A) 0%nat
+    | T :: Ts => λ vs, replicate (pad o (ty_align T)) 0%nat ++ ty_fill T vs.1 ++
+        fields_fill A (next o T) Ts vs.2
     end.
 
-  (** An empty record is its fields, empty. *)
-  Fixpoint fields_empty (Ts : list type) : list nat :=
+  (** An empty record is its fields, empty, and its padding, empty. *)
+  Fixpoint fields_empty (A o : nat) (Ts : list type) : list nat :=
     match Ts with
-    | [] => []
-    | T :: Ts => ty_empty T ++ fields_empty Ts
+    | [] => replicate (pad o A) 1%nat
+    | T :: Ts => replicate (pad o (ty_align T)) 1%nat ++ ty_empty T ++
+        fields_empty A (next o T) Ts
     end.
 
-  Fixpoint fields_heights (Ts : list type) : list nat :=
+  Fixpoint fields_heights (A o : nat) (Ts : list type) : list nat :=
     match Ts with
-    | [] => []
-    | T :: Ts => ty_heights T ++ fields_heights Ts
+    | [] => replicate (pad o A) 0%nat
+    | T :: Ts => replicate (pad o (ty_align T)) 0%nat ++ ty_heights T ++
+        fields_heights A (next o T) Ts
     end.
 
-  (** The erased parts of the fields, on the cells of each. *)
-  Fixpoint fields_ghost (Ts : list type) : fields Ts → list (list erasure) :=
+  (** The erased parts of the fields, on the cells of each. A cell of
+      padding has none. *)
+  Fixpoint fields_ghost (A o : nat) (Ts : list type) :
+      fields Ts → list (list erasure) :=
     match Ts with
-    | [] => λ _, []
-    | T :: Ts => λ vs, ty_ghost T vs.1 ++ fields_ghost Ts vs.2
+    | [] => λ _, replicate (pad o A) []
+    | T :: Ts => λ vs, replicate (pad o (ty_align T)) [] ++ ty_ghost T vs.1 ++
+        fields_ghost A (next o T) Ts vs.2
     end.
 
-  (** The bytes of a record are the bytes of its fields. *)
-  Fixpoint fields_bytes (Ts : list type) : fields Ts → list (option byte) :=
+  (** The bytes of a record are the bytes of its fields, and none for its
+      padding. *)
+  Fixpoint fields_bytes (A o : nat) (Ts : list type) :
+      fields Ts → list (option byte) :=
     match Ts with
-    | [] => λ _, []
-    | T :: Ts => λ vs, ty_bytes T vs.1 ++ fields_bytes Ts vs.2
+    | [] => λ _, replicate (pad o A) None
+    | T :: Ts => λ vs, replicate (pad o (ty_align T)) None ++ ty_bytes T vs.1 ++
+        fields_bytes A (next o T) Ts vs.2
     end.
 
   (** The fields as erased values. An erased field is there whole. *)
@@ -912,104 +940,142 @@ Section types.
   Definition fields_top (Ts : list type) (vs : fields Ts) : erasure :=
     GenNode 1 (fields_codes Ts vs).
 
-  Lemma fields_rep_size Ts vs q ws :
-    fields_rep Ts vs q ws ⊢ ⌜length ws = fields_size Ts⌝.
+  (** The size of a record is where its last field ends, rounded up to its
+      alignment: the size of section 5. *)
+  Lemma fields_size_end A o Ts :
+    (o + fields_size A o Ts)%nat = round_up (struct_end o (layout Ts)) A.
   Proof.
-    revert vs ws. induction Ts as [|T Ts IH]; intros vs ws; simpl.
-    - by iIntros (->).
-    - iIntros "(%ws1 & %ws2 & -> & H1 & H2)".
+    revert o. induction Ts as [|T Ts IH]; intros o; simpl; [done|].
+    rewrite -IH /next /round_up. lia.
+  Qed.
+
+  Lemma record_align_ok Ts : is_align (record_align Ts).
+  Proof.
+    apply struct_align_is_align. apply Forall_fmap, Forall_forall.
+    intros T _. apply ty_align_ok.
+  Qed.
+
+  Lemma record_size_divide Ts :
+    (record_align Ts | fields_size (record_align Ts) 0 Ts)%nat.
+  Proof.
+    pose proof (fields_size_end (record_align Ts) 0 Ts) as H. simpl in H.
+    rewrite H. apply round_up_spec, is_align_pos, record_align_ok.
+  Qed.
+
+  Lemma fields_rep_size A o Ts vs q ws :
+    fields_rep A o Ts vs q ws ⊢ ⌜length ws = fields_size A o Ts⌝.
+  Proof.
+    revert o vs ws. induction Ts as [|T Ts IH]; intros o vs ws; simpl.
+    - by iIntros (?).
+    - iIntros "(%wp & %ws1 & %ws2 & [-> %Hp] & H1 & H2)".
       iDestruct (ty_rep_size with "H1") as %?.
       iDestruct (IH with "H2") as %?. iPureIntro.
-      rewrite length_app. lia.
+      rewrite !length_app. lia.
   Qed.
 
-  Lemma fields_bytes_size Ts vs q ws :
-    fields_rep Ts vs q ws ⊢ ⌜length (fields_bytes Ts vs) = fields_size Ts⌝.
-  Proof.
-    revert vs ws. induction Ts as [|T Ts IH]; intros vs ws; simpl.
-    - by iIntros (->).
-    - iIntros "(%ws1 & %ws2 & -> & H1 & H2)".
-      iDestruct (ty_bytes_size with "H1") as %?.
-      iDestruct (IH with "H2") as %?. iPureIntro.
-      rewrite length_app. lia.
-  Qed.
+  Global Instance fields_rep_timeless A o Ts vs q ws :
+    Timeless (fields_rep A o Ts vs q ws).
+  Proof. revert o vs ws. induction Ts; intros; apply _. Qed.
 
-  Global Instance fields_rep_timeless Ts vs q ws :
-    Timeless (fields_rep Ts vs q ws).
-  Proof. revert vs ws. induction Ts; intros; apply _. Qed.
-
-  Lemma fields_fill_size Ts vs q ws :
-    fields_rep Ts vs q ws ⊢ ⌜length (fields_fill Ts vs) = fields_size Ts⌝.
+  Lemma fields_fill_size A o Ts vs q ws :
+    fields_rep A o Ts vs q ws ⊢ ⌜length (fields_fill A o Ts vs) = fields_size A o Ts⌝.
   Proof.
-    revert vs ws. induction Ts as [|T Ts IH]; intros vs ws; simpl.
-    - by iIntros (->).
-    - iIntros "(%ws1 & %ws2 & -> & H1 & H2)".
+    revert o vs ws. induction Ts as [|T Ts IH]; intros o vs ws; simpl.
+    - iIntros (?). by rewrite length_replicate.
+    - iIntros "(%wp & %ws1 & %ws2 & [-> %Hp] & H1 & H2)".
       iDestruct (ty_fill_size with "H1") as %?.
       iDestruct (IH with "H2") as %?. iPureIntro.
-      rewrite length_app. lia.
+      rewrite !length_app length_replicate. lia.
   Qed.
 
-  Lemma fields_empty_size Ts : length (fields_empty Ts) = fields_size Ts.
+  Lemma fields_bytes_size A o Ts vs q ws :
+    fields_rep A o Ts vs q ws ⊢ ⌜length (fields_bytes A o Ts vs) = fields_size A o Ts⌝.
   Proof.
-    induction Ts as [|T Ts IH]; [done|].
-    by rewrite /= length_app ty_empty_size IH.
+    revert o vs ws. induction Ts as [|T Ts IH]; intros o vs ws; simpl.
+    - iIntros (?). by rewrite length_replicate.
+    - iIntros "(%wp & %ws1 & %ws2 & [-> %Hp] & H1 & H2)".
+      iDestruct (ty_bytes_size with "H1") as %?.
+      iDestruct (IH with "H2") as %?. iPureIntro.
+      rewrite !length_app length_replicate. lia.
   Qed.
 
-  Lemma fields_heights_size Ts : length (fields_heights Ts) = fields_size Ts.
+  Lemma fields_empty_size A o Ts : length (fields_empty A o Ts) = fields_size A o Ts.
   Proof.
-    induction Ts as [|T Ts IH]; [done|].
-    by rewrite /= length_app ty_heights_size IH.
+    revert o. induction Ts as [|T Ts IH]; intros o; simpl.
+    - by rewrite length_replicate.
+    - rewrite !length_app length_replicate ty_empty_size IH. lia.
   Qed.
 
-  Lemma fields_ghost_heights Ts vs q ws :
-    fields_rep Ts vs q ws ⊢
-    ⌜length <$> fields_ghost Ts vs = fields_heights Ts⌝.
+  Lemma fields_heights_size A o Ts :
+    length (fields_heights A o Ts) = fields_size A o Ts.
   Proof.
-    revert vs ws. induction Ts as [|T Ts IH]; intros vs ws; simpl.
-    - by iIntros (->).
-    - iIntros "(%ws1 & %ws2 & -> & H1 & H2)".
+    revert o. induction Ts as [|T Ts IH]; intros o; simpl.
+    - by rewrite length_replicate.
+    - rewrite !length_app length_replicate ty_heights_size IH. lia.
+  Qed.
+
+  Lemma fields_ghost_heights A o Ts vs q ws :
+    fields_rep A o Ts vs q ws ⊢
+    ⌜length <$> fields_ghost A o Ts vs = fields_heights A o Ts⌝.
+  Proof.
+    revert o vs ws. induction Ts as [|T Ts IH]; intros o vs ws; simpl.
+    - iIntros (?). by rewrite fmap_replicate.
+    - iIntros "(%wp & %ws1 & %ws2 & [-> %Hp] & H1 & H2)".
       iDestruct (ty_ghost_heights with "H1") as %?.
       iDestruct (IH with "H2") as %?. iPureIntro.
-      rewrite fmap_app. congruence.
+      rewrite !fmap_app fmap_replicate /=. congruence.
   Qed.
 
-  Lemma fields_ghost_size Ts vs q ws :
-    fields_rep Ts vs q ws ⊢ ⌜length (fields_ghost Ts vs) = fields_size Ts⌝.
+  Lemma fields_ghost_size A o Ts vs q ws :
+    fields_rep A o Ts vs q ws ⊢
+    ⌜length (fields_ghost A o Ts vs) = fields_size A o Ts⌝.
   Proof.
     rewrite fields_ghost_heights. iIntros (Heq). iPureIntro.
-    by rewrite -(fields_heights_size Ts) -Heq length_fmap.
+    by rewrite -(fields_heights_size A o Ts) -Heq length_fmap.
   Qed.
 
-  Lemma fields_fill_mark Ts vs q ws :
-    fields_rep Ts vs q ws ⊢
-    ⌜(0 < fields_size Ts)%nat →
-     ∀ k : nat, fields_fill Ts vs ≠ plus k <$> fields_empty Ts⌝.
+  (** A cell of padding is marked full in a value and empty in an empty
+      record. *)
+  Lemma pad_mark (p k : nat) (xs ys : list nat) :
+    (0 < p)%nat → replicate p 0%nat ++ xs ≠ plus k <$> (replicate p 1%nat ++ ys).
+  Proof. destruct p as [|p]; [lia|]. simpl. intros _ [= ?]. lia. Qed.
+
+  Lemma fields_fill_mark A o Ts vs q ws :
+    fields_rep A o Ts vs q ws ⊢
+    ⌜(0 < fields_size A o Ts)%nat →
+     ∀ k : nat, fields_fill A o Ts vs ≠ plus k <$> fields_empty A o Ts⌝.
   Proof.
-    revert vs ws. induction Ts as [|T Ts IH]; intros vs ws; simpl.
-    { iIntros (->). iPureIntro. lia. }
-    iIntros "(%ws1 & %ws2 & -> & H1 & H2)".
+    revert o vs ws. induction Ts as [|T Ts IH]; intros o vs ws; simpl.
+    { iIntros (?). iPureIntro. intros ? k.
+      destruct (pad o A); [lia|]. simpl. intros [= ?]. lia. }
+    iIntros "(%wp & %ws1 & %ws2 & [-> %Hp] & H1 & H2)".
     iDestruct (ty_fill_size with "H1") as %Hf.
     iDestruct (ty_fill_mark with "H1") as %Hm.
     iDestruct (IH with "H2") as %Hms. iPureIntro.
-    intros Hs k. rewrite fmap_app. intros [H1 H2]%app_inj_1; last first.
+    intros Hs k. destruct (decide (0 < pad o (ty_align T))%nat).
+    { by apply pad_mark. }
+    assert (pad o (ty_align T) = 0)%nat as -> by lia. simpl.
+    rewrite fmap_app. intros [H1 H2]%app_inj_1; last first.
     { by rewrite Hf length_fmap ty_empty_size. }
     destruct (decide (0 < ty_size T)%nat) as [?|?].
     - by apply (Hm ltac:(done) k).
     - apply (Hms ltac:(lia) k). done.
   Qed.
 
-  Lemma fields_agree Ts vs1 vs2 q1 q2 ws :
-    fields_rep Ts vs1 q1 ws -∗ fields_rep Ts vs2 q2 ws -∗
-    ⌜fields_fill Ts vs1 = fields_fill Ts vs2 →
-     fields_ghost Ts vs1 = fields_ghost Ts vs2 →
+  Lemma fields_agree A o Ts vs1 vs2 q1 q2 ws :
+    fields_rep A o Ts vs1 q1 ws -∗ fields_rep A o Ts vs2 q2 ws -∗
+    ⌜fields_fill A o Ts vs1 = fields_fill A o Ts vs2 →
+     fields_ghost A o Ts vs1 = fields_ghost A o Ts vs2 →
      fields_codes Ts vs1 = fields_codes Ts vs2 → vs1 = vs2⌝.
   Proof.
-    revert vs1 vs2 ws. induction Ts as [|T Ts IH]; intros vs1 vs2 ws; simpl.
+    revert o vs1 vs2 ws. induction Ts as [|T Ts IH]; intros o vs1 vs2 ws; simpl.
     { destruct vs1, vs2. by iIntros "_ _ !%". }
     destruct vs1 as [v1 vs1], vs2 as [v2 vs2]; simpl.
-    iIntros "(%ws1 & %ws2 & -> & H1 & H2) (%ws1' & %ws2' & %Heq & H1' & H2')".
+    iIntros "(%wp & %ws1 & %ws2 & [-> %Hp] & H1 & H2)".
+    iIntros "(%wp' & %ws1' & %ws2' & [%Heq %Hp'] & H1' & H2')".
     iDestruct (ty_rep_size with "H1") as %?.
     iDestruct (ty_rep_size with "H1'") as %?.
+    apply app_inj_1 in Heq as [<- Heq]; [|congruence].
     apply app_inj_1 in Heq as [<- <-]; [|congruence].
     iDestruct (ty_fill_size with "H1") as %?.
     iDestruct (ty_fill_size with "H1'") as %?.
@@ -1017,38 +1083,42 @@ Section types.
     iDestruct (ty_ghost_heights with "H1'") as %Hg2.
     iDestruct (ty_agree with "H1 H1'") as %Ha.
     iDestruct (IH with "H2 H2'") as %Has. iPureIntro.
-    intros [Hf Hfs]%app_inj_1 Hg [= Hc Hcs]; [|congruence].
+    intros [_ Hf]%app_inj_1 [_ Hg]%app_inj_1 [= Hc Hcs]; [|done..].
+    apply app_inj_1 in Hf as [Hf Hfs]; [|congruence].
     apply app_inj_1 in Hg as [Hg Hgs]; last first.
     { rewrite -(length_fmap length (ty_ghost T v1)) Hg1 -Hg2.
       by rewrite length_fmap. }
     f_equal; [by apply Ha|by apply Has].
   Qed.
 
-  Lemma fields_join Ts vs p q ws :
-    fields_rep Ts vs p ws -∗ fields_rep Ts vs q ws -∗
-    fields_rep Ts vs (p + q) ws.
+  Lemma fields_join A o Ts vs p q ws :
+    fields_rep A o Ts vs p ws -∗ fields_rep A o Ts vs q ws -∗
+    fields_rep A o Ts vs (p + q) ws.
   Proof.
-    revert vs ws. induction Ts as [|T Ts IH]; intros vs ws; simpl.
+    revert o vs ws. induction Ts as [|T Ts IH]; intros o vs ws; simpl.
     { by iIntros "$ _". }
-    iIntros "(%ws1 & %ws2 & -> & H1 & H2) (%ws1' & %ws2' & %Heq & H1' & H2')".
+    iIntros "(%wp & %ws1 & %ws2 & [-> %Hp] & H1 & H2)".
+    iIntros "(%wp' & %ws1' & %ws2' & [%Heq %Hp'] & H1' & H2')".
     iDestruct (ty_rep_size with "H1") as %?.
     iDestruct (ty_rep_size with "H1'") as %?.
+    apply app_inj_1 in Heq as [<- Heq]; [|congruence].
     apply app_inj_1 in Heq as [<- <-]; [|congruence].
-    iExists _, _. iSplit; [done|].
+    iExists _, _, _. iSplit; [iPureIntro; by split|].
     iSplitL "H1 H1'"; [iApply (ty_join with "H1 H1'")|iApply (IH with "H2 H2'")].
   Qed.
 
   Program Definition record (Ts : list type) : type := {|
     ty_car := fields Ts;
-    ty_size := fields_size Ts;
-    ty_rep := fields_rep Ts;
-    ty_fill := fields_fill Ts;
-    ty_empty := fields_empty Ts;
-    ty_heights := S <$> fields_heights Ts;
-    ty_ghost vs := tops (fields_top Ts vs) (fields_ghost Ts vs);
+    ty_size := fields_size (record_align Ts) 0 Ts;
+    ty_rep := fields_rep (record_align Ts) 0 Ts;
+    ty_fill := fields_fill (record_align Ts) 0 Ts;
+    ty_empty := fields_empty (record_align Ts) 0 Ts;
+    ty_heights := S <$> fields_heights (record_align Ts) 0 Ts;
+    ty_ghost vs :=
+      tops (fields_top Ts vs) (fields_ghost (record_align Ts) 0 Ts vs);
     ty_code := fields_top Ts;
-    ty_align := 1;
-    ty_bytes := fields_bytes Ts;
+    ty_align := record_align Ts;
+    ty_bytes := fields_bytes (record_align Ts) 0 Ts;
   |}.
   Next Obligation. intros. apply fields_rep_size. Qed.
   Next Obligation. intros. apply fields_fill_size. Qed.
@@ -1064,57 +1134,43 @@ Section types.
     iDestruct (fields_ghost_size with "H1") as %Hlen.
     iDestruct (fields_agree with "H1 H2") as %Ha. iPureIntro.
     intros Hf [Hg Ht]%tops_inj Hc. apply Ha; [done..|].
-    destruct (decide (fields_size Ts = O)) as [Hs|Hs].
+    destruct (decide (fields_size (record_align Ts) 0 Ts = O)) as [Hs|Hs].
     - specialize (Hc Hs). rewrite /fields_top in Hc. by simplify_eq.
-    - assert (fields_ghost Ts vs1 ≠ []) as Hne.
+    - assert (fields_ghost (record_align Ts) 0 Ts vs1 ≠ []) as Hne.
       { intros Hnil. rewrite Hnil in Hlen. simpl in Hlen. lia. }
       specialize (Ht Hne). rewrite /fields_top in Ht. by simplify_eq.
   Qed.
   Next Obligation. intros. apply fields_join. Qed.
-  Next Obligation. intros. apply is_align_1. Qed.
-  Next Obligation. intros. apply Nat.divide_1_l. Qed.
+  Next Obligation. intros. apply record_align_ok. Qed.
+  Next Obligation. intros. apply record_size_divide. Qed.
   Next Obligation. intros. apply fields_bytes_size. Qed.
   Solve All Obligations with (intros; apply _).
 
   Global Instance record_copy Ts : TCForall Copy Ts → Copy (record Ts).
   Proof.
     intros HTs. split.
-    - intros vs q ws. revert vs ws.
-      induction HTs; intros vs ws; simpl; apply _.
-    - intros vs q q' ws. revert vs ws.
-      induction HTs as [|T Ts ? ? IH]; intros vs ws; simpl; [done|].
-      iIntros "(%ws1 & %ws2 & -> & H1 & H2)". iExists _, _. iSplit; [done|].
+    - intros vs q ws. simpl. generalize (record_align Ts) 0%nat. revert vs ws.
+      induction HTs; intros vs ws A o; simpl; apply _.
+    - intros vs q q' ws. simpl. generalize (record_align Ts) 0%nat.
+      revert vs ws.
+      induction HTs as [|T Ts ? ? IH]; intros vs ws A o; simpl; [done|].
+      iIntros "(%wp & %ws1 & %ws2 & [-> %Hp] & H1 & H2)". iExists _, _, _.
+      iSplit; [iPureIntro; by split|].
       iSplitL "H1"; [by iApply copy_part|by iApply IH].
   Qed.
 
   Global Instance record_splits Ts : TCForall Splits Ts → Splits (record Ts).
   Proof.
-    intros HTs vs ws. revert vs ws.
-    induction HTs as [|T Ts ? ? IH]; intros vs ws p q; simpl.
+    intros HTs vs ws. simpl. generalize (record_align Ts) 0%nat. revert vs ws.
+    induction HTs as [|T Ts ? ? IH]; intros vs ws A o p q; simpl.
     { iSplit; [iIntros "#$"|iIntros "[$ _]"]. }
     iSplit.
-    - iIntros "(%ws1 & %ws2 & -> & H1 & H2)".
+    - iIntros "(%wp & %ws1 & %ws2 & [-> %Hp] & H1 & H2)".
       iDestruct (splits with "H1") as "[H1 H1']".
       iDestruct (IH with "H2") as "[H2 H2']".
-      iSplitL "H1 H2"; iExists _, _; by iFrame.
-    - iIntros "[(%ws1 & %ws2 & -> & H1 & H2) (%ws1' & %ws2' & %Heq & H1' & H2')]".
-      iDestruct (ty_rep_size with "H1") as %?.
-      iDestruct (ty_rep_size with "H1'") as %?.
-      apply app_inj_1 in Heq as [<- <-]; [|congruence].
-      iExists _, _. iSplit; [done|].
-      iSplitL "H1 H1'"; [iApply splits|iApply IH]; iFrame.
+      iSplitL "H1 H2"; iExists _, _, _; iFrame; iPureIntro; by split.
+    - iIntros "[H H']". iApply (fields_join A o (T :: Ts) with "H H'").
   Qed.
-
-  (** The layout of a record is the offset of each of its fields, in
-      cells. The model asks one thing of it: the fields tile the record.
-      The first is at [o], and each next one starts where the one before
-      it ends. *)
-  Fixpoint tiles (o : nat) (Ts : list type) (os : list nat) : Prop :=
-    match Ts, os with
-    | [], [] => True
-    | T :: Ts, o' :: os => o' = o ∧ tiles (o + ty_size T) Ts os
-    | _, _ => False
-    end.
 
   (** One content for each field. *)
   Fixpoint contents (Ts : list type) : Type :=

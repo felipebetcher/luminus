@@ -921,7 +921,7 @@ A type has three laws, and every lemma below holds of every `type`:
 | `size(T)` | `ty_size T`, counted in cells and not in bytes. The library reads one thing of it, whether it is zero, and a type takes no cell when it takes no byte. |
 | `at_cell(at, i)`, `at_offset(at, from, count)` | `at_cell T l i` and `at_offset T l from`: `l >> (i * ty_size T)`. The count of a range is in its type only. |
 | `Access(at, content, part)` | `access T l c q`: the part `q` of the cells at `l` with the words the content says, of the tokens the content holds, of the marks `content_fill T c`, and of the towers `content_ghost T c` |
-| `Shell(at, content, part)` | `shell Ts l c q`: on each cell of the record, the part `q` of the level above the levels of its field, which holds the fields of `c` as erased values |
+| `Shell(at, content, part)` | `shell Ts l c q`: on each cell of the record, the part `q` of the level above the levels of its field, which holds the fields of `c` as erased values, and the part `q` of the cells of padding |
 | `Alloc(at, by = heap, part)` | `alloc T l q`: `block l (ty_size T) q` |
 | `Frozen(at, content)` | `frozen T l c`: `∃ V, ⊒V ∗ inv memN (∃ q, @{V} access T l c q)`, an invariant that keeps some part of the access for ever |
 | `Heap` | `True`. The allocator of the machine keeps nothing. |
@@ -969,21 +969,19 @@ The types the lemmas are stated over:
   `whole_token P` is a token with no part: it is in a content only at a
   part that is not below 1.
 
-**The layout is a parameter.** The language trusts its table of layouts, so
-the model does not compute one. The layout of a record is the list `os` of
-the offsets of its fields, in cells, and a lemma on a record takes it with
-one property, `tiles 0 Ts os`:
-
-- the first field is at offset 0;
-- each next field starts where the one before it ends.
-
-So the fields are apart, inside the record, and cover it. The model has no
-padding: the machine has no byte, and a cell is a word of a field. So the
-shell of the model is the erased fields alone. For an array the model fixes
-what the language states: element `i` is at `i * ty_size T`, and the array
-takes `n * ty_size T` cells. A `word` is one cell. The table of the backend
-counts bytes and the model counts cells. The model speaks of a target as
-far as each cell of the model is a range of bytes of its own.
+**The layout is computed.** The layout of a record is that of section 5 of
+`lang.md`: each field at the next offset its alignment divides, then
+padding up to the alignment of the record, the largest of its fields'.
+`record_offsets Ts` is the list of the offsets, and a lemma on a record
+takes the offsets `os` with `os = record_offsets Ts`. The cells of padding
+are cells of the record: an access to it holds them with any words, full
+in a value and empty in an empty record, and with no erased part. Its cut
+gives them to the shell (`pads`). The bytes of the padding are `None`. For
+an array the model fixes what the language states: element `i` is at
+`i * ty_size T`, and the array takes `n * ty_size T` cells, at the
+alignment of `T`. `ty_size` counts bytes. `int` is the one type whose
+cell holds a word: an atomic cell, until the atomic instructions are
+stated over several bytes.
 
 ## The form of a statement
 
@@ -1057,7 +1055,7 @@ use.
 | a token inside a content | `token_out`, `access_token_out`, `alloc_token_out`, `whole_token_out` | `builtin.v` | |
 | a piece of an array | `piece`, `piece_same`, `cell_piece` | `access.v` | |
 
-The lemmas on a record take the layout: `tiles 0 Ts os`.
+The lemmas on a record take the layout: `os = record_offsets Ts`.
 
 What each row says, where the name does not:
 
