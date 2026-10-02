@@ -108,6 +108,40 @@ impl Lowering<'_> {
         Ok(made)
     }
 
+    /// The place in read-only static data of the value of a top-level
+    /// definition, which `.ref` of it is the address of (`lang.md` 2.15 and
+    /// 5). The value goes there once: the place is made the first time the
+    /// program takes the address, and it is that one place at every mention
+    /// after.
+    pub(super) fn constant_data(
+        &mut self,
+        leaves: &mut Leaves,
+        global: GlobalId,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<DataId, LowerError> {
+        let global = alias_target(self.cx, global);
+        if let Some(found) = self.constants.get(&global) {
+            return Ok(*found);
+        }
+        let decl = *self
+            .cx
+            .signature()
+            .global(global)
+            .ok_or_else(|| internal(origin, "a global the signature does not hold"))?;
+        let Some(value) = decl.body else {
+            return Err(internal(origin, "a constant that has no value"));
+        };
+        let ty = self.eval_closed(decl.ty, origin)?;
+        let (lay, data) = self.static_data(leaves, value, &ty, rec)?;
+        let made = leaves
+            .builder_mut()
+            .data(lay, data)
+            .map_err(|_| internal(origin, "the runtime IR refused a constant"))?;
+        self.constants.insert(global, made);
+        Ok(made)
+    }
+
     /// What a place of static data that holds a closed value form of the
     /// type `ty` is: its layout, and the value of each of its leaves.
     fn static_data(

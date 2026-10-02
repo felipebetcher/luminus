@@ -310,7 +310,11 @@ impl TermStore {
     /// written. None of them stands under a binder of the form.
     pub fn form_parts(&self, form: Form) -> Vec<TermId> {
         match form {
-            Form::Part(..) | Form::Bytes(_) | Form::Frozen(_) => Vec::new(),
+            Form::Part(..)
+            | Form::Bytes(_)
+            | Form::Frozen(_)
+            | Form::ConstantRef(_)
+            | Form::ConstantFrozen(_) => Vec::new(),
             Form::Cell(part) | Form::Frame(part) | Form::Field(part, ..) | Form::Cut(part) => {
                 vec![part]
             }
@@ -330,7 +334,14 @@ impl TermStore {
     /// [`form_parts`]: TermStore::form_parts
     pub fn form_with_parts(&mut self, form: Form, parts: &[TermId]) -> Option<Form> {
         Some(match (form, parts) {
-            (Form::Part(..) | Form::Bytes(_) | Form::Frozen(_), []) => form,
+            (
+                Form::Part(..)
+                | Form::Bytes(_)
+                | Form::Frozen(_)
+                | Form::ConstantRef(_)
+                | Form::ConstantFrozen(_),
+                [],
+            ) => form,
             (Form::Cell(_), [part]) => Form::Cell(*part),
             (Form::Frame(_), [part]) => Form::Frame(*part),
             (Form::Field(_, field, name), [part]) => Form::Field(*part, field, name),
@@ -350,9 +361,13 @@ impl TermStore {
     /// which are erased.
     pub fn form_code_parts(&self, form: Form) -> Vec<TermId> {
         match form {
-            Form::Part(..) | Form::Bytes(_) | Form::Frozen(_) | Form::Cell(_) | Form::Frame(_) => {
-                Vec::new()
-            }
+            Form::Part(..)
+            | Form::Bytes(_)
+            | Form::Frozen(_)
+            | Form::ConstantRef(_)
+            | Form::ConstantFrozen(_)
+            | Form::Cell(_)
+            | Form::Frame(_) => Vec::new(),
             Form::Field(part, ..) | Form::Cut(part) => vec![part],
             Form::End(frame, access) => vec![frame, access],
             Form::Mend(_, parts) => self.terms(parts).to_vec(),

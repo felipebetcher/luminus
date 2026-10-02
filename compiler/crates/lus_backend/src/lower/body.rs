@@ -182,6 +182,7 @@ pub fn lower_program(
         current: first.unwrap_or(GlobalId::new(0)),
         current_args: Vec::new(),
         statics: BTreeMap::new(),
+        constants: BTreeMap::new(),
         consts: BTreeSet::new(),
         ending: closed::Table::new(),
         closed_lambdas: BTreeMap::new(),
@@ -978,6 +979,9 @@ struct Lowering<'a> {
     /// The cells of static memory the program mentions, each made the first
     /// time it is met (`lang.md` 2.2).
     statics: BTreeMap<GlobalId, DataId>,
+    /// The constants whose address the program takes, each put in
+    /// read-only static data the first time, by the definition it is.
+    constants: BTreeMap<GlobalId, DataId>,
     /// How many local functions got a cycle of their own.
     local_cycles: u32,
     /// The `self` of each local function whose body is being walked, by the

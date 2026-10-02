@@ -1,0 +1,5 @@
+limit : u64
+limit = 4096
+at : function (seed: u64) -> Ref(u64)
+roles at(seed named)
+at = function (seed: u64) { { _: 0 Frozen(u64, limit.ref, Init(u64, limit)) = Frozen(limit.ref); limit.ref; }; }

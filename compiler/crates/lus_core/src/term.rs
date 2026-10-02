@@ -209,6 +209,13 @@ pub enum Form {
     /// The fact `Frozen` that holds of a string literal: its bytes are read
     /// through it, and nobody writes or frees them.
     Frozen(StrId),
+    /// `.ref` of a constant: the address of the value of that top-level
+    /// definition in read-only static data (`lang.md` 2.15). It is a value
+    /// form, and two of one definition are one address.
+    ConstantRef(GlobalId),
+    /// The fact `Frozen` that holds of the address of a constant: its value
+    /// is read through it, and nobody writes or frees it (`lang.md` 4.6).
+    ConstantFrozen(GlobalId),
 }
 
 /// The name of the value among the fields of a some-type, the tuple type of

@@ -273,7 +273,11 @@ impl Rename {
         // and each part is then written again under the binders of the
         // solution.
         let written = match form {
-            FormValue::Part(_) | FormValue::Bytes(_) | FormValue::Frozen(_) => {
+            FormValue::Part(_)
+            | FormValue::Bytes(_)
+            | FormValue::Frozen(_)
+            | FormValue::ConstantRef(_)
+            | FormValue::ConstantFrozen(_) => {
                 let value = Value::Rigid(Head::Form(std::rc::Rc::new(form.clone())), Vec::new());
                 return Ok(quote_at(cx, depth, &value, QuoteMode::Folded, rec)?);
             }

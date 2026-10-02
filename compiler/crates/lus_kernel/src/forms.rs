@@ -423,7 +423,9 @@ fn occurring_in(
         | ValueKind::Str(_)
         | ValueKind::Part(..)
         | ValueKind::Bytes(_)
-        | ValueKind::FrozenStr(_) => {}
+        | ValueKind::FrozenStr(_)
+        | ValueKind::ConstantAt(_)
+        | ValueKind::FrozenConstant(_) => {}
         ValueKind::Pi(telescope, closure, _) | ValueKind::Lam(telescope, closure) => {
             let vars = occurring_telescope(kernel, telescope, range, depth, found)?;
             let under = Lvl(depth.0.saturating_add(count(vars.len())));
@@ -903,11 +905,65 @@ pub(crate) fn type_of_form(
             let literal = Value::new(ValueKind::Str(id));
             Ok(applied_to(frozen, vec![text, literal, content]))
         }
+        // `.ref` of a constant is the address of its value in read-only
+        // static data (`lang.md` 2.15).
+        Form::ConstantRef(global) => {
+            let ty = constant_type(kernel, cx, global, at)?;
+            let ref_type = named(kernel, builtins.ref_type, at)?;
+            Ok(applied_to(ref_type, vec![ty]))
+        }
+        // The address of a constant comes with its `Frozen`, wherever it is
+        // made: the cell holds the value of the constant, and nobody writes
+        // or frees it (`lang.md` 2.15, 4.6). An array in an erased position
+        // is the list of the contents of its cells, all full (2.10).
+        Form::ConstantFrozen(global) => {
+            let ty = constant_type(kernel, cx, global, at)?;
+            let frozen = named(kernel, builtins.frozen, at)?;
+            let value = Value::new(ValueKind::Global(global, Vec::new()));
+            let normal = whnf(kernel, &ty)?;
+            let held = match normal.kind() {
+                ValueKind::Array(elem, _) => {
+                    let contents = named(kernel, builtins.contents, at)?;
+                    applied_to(contents, vec![elem.clone(), value])
+                }
+                _ => value,
+            };
+            let content = init(kernel, &ty, held, at)?;
+            let address = Value::new(ValueKind::ConstantAt(global));
+            Ok(applied_to(frozen, vec![ty, address, content]))
+        }
         Form::Cut(access) => cut_type(kernel, cx, access, at),
         // The cell of a local is the cell of a binding: its frame mark is
         // taken by the end of that cell, in the body of the binding, and by
         // nothing else (`lang.md` 2.10). Anywhere else the mark has no end.
         Form::Cell(_) => Err(kernel.refuse(at, Why::FrameMark)),
+    }
+}
+
+/// The type of the constant `global` (`lang.md` 2.15): a top-level definition
+/// that is a value in the program. So it has a value, it is no function, and
+/// its type is of class `1` or `*`: what is erased is not in static data.
+fn constant_type(
+    kernel: &mut Kernel,
+    cx: &Context,
+    global: GlobalId,
+    at: Origin,
+) -> Result<Value, Refusal> {
+    let Some(decl) = kernel.signature.global(global) else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    if decl.kind != GlobalKind::Def || decl.body.is_none() {
+        return Err(kernel.refuse(at, Why::Mismatch));
+    }
+    crate::ending::mention_in(kernel, cx, global, at)?;
+    let ty = typing::global_type(kernel, global, at)?;
+    let normal = whnf(kernel, &ty)?;
+    if matches!(normal.kind(), ValueKind::Pi(..)) {
+        return Err(kernel.refuse(at, Why::Mismatch));
+    }
+    match class::class_of(kernel, cx, &ty)? {
+        Class4::One | Class4::Many => Ok(ty),
+        _ => Err(kernel.refuse(at, Why::Class)),
     }
 }
 
