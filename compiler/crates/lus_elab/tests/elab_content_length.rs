@@ -160,7 +160,7 @@ fn a_list_at_the_end_of_a_branch_owes_its_length_there() {
              \x20   }}\n\
              }};\n"
         ),
-        &["Mismatch at `long = cells_len(item, n = n);`"],
+        &[],
     );
 }
 

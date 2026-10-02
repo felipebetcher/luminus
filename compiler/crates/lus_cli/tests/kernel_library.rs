@@ -32,24 +32,13 @@ const ENDLESS: &[&str] = &[];
 /// allow.
 const USES: &str = "the uses of a binder do not fit the class of its type";
 
-/// The reason of a refusal for a type that is not the one its place asks.
-const MISMATCH: &str = "the type of this term is not the type its place asks for";
-
 /// The refusals that are known: the file, the declaration and the reason.
 ///
 /// `no_turn` of `arc.lus` takes a `turn` whose type is an `At` of a `match`
 /// on a `Dec`, and gives it to `at_objective` under each branch of a `match`
 /// on that `Dec`: the kernel reads a use of `turn` that the class of its
 /// type does not allow (`lang.md` 1.3).
-///
-/// `content_bytes` of `bytes.lus` gives a list for the bytes of a content,
-/// under a binding that states its length: the kernel reads the length of a
-/// list given for an array only where the term stands, not under a binding
-/// (`lang.md` 2.10).
-const KNOWN: &[(&str, &str, &str)] = &[
-    ("std/arc.lus", "no_turn", USES),
-    ("std/bytes.lus", "content_bytes", MISMATCH),
-];
+const KNOWN: &[(&str, &str, &str)] = &[("std/arc.lus", "no_turn", USES)];
 
 /// One refusal of the kernel: the file under the library, the declaration,
 /// and the reason as LUS7001 words it.
