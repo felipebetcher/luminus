@@ -540,3 +540,28 @@ fn a_read_that_needs_a_ninth_split_is_a_limit_of_the_compiler() {
     assert!(out.text.contains("more than 8 splits"), "{}", out.text);
     assert!(out.text.contains("nat(i0) = nat(j)"), "{}", out.text);
 }
+
+/// A read over a write at an index that 3.1 decides neither equal to the
+/// one read nor apart from it is checked on both sides (`lang.md` 3.1).
+/// Where they differ the cell read is the one of `cells`, which nothing
+/// says is full: the error is that side, with numbers that put the read
+/// there (LUS4008).
+#[test]
+fn a_read_whose_side_of_a_split_is_not_full_shows_that_side() {
+    let out = fails(
+        "a_read_whose_side_of_a_split_is_not_full_shows_that_side",
+        "LUS4008",
+        "pub store = function (n: Nat, a: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(a, cells),\n\
+         \x20                     i: u64, in_i: Lt(nat(i), n), j: u64, in_j: Lt(nat(j), n))\n\
+         \x20   -> (got: u64, access: Access(a, _)) {\n\
+         \x20   mut a[i] = 0;\n\
+         \x20   back = a[j];\n\
+         \x20   (got = back)\n\
+         };\n",
+    );
+    assert!(
+        out.text.contains("where `nat(i) != nat(j)`"),
+        "{}",
+        out.text
+    );
+}

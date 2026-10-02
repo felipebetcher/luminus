@@ -256,6 +256,9 @@ pub struct Scope<'a> {
     /// splits, when one did: the caller reports the limit and not a cell
     /// that is not full.
     limit: Option<Vec<(Value, Value)>>,
+    /// The splits above the side of a read that gave no constructor, when
+    /// one did not: each the two indices and whether they are equal there.
+    failed: Option<Vec<(Value, Value, bool)>>,
 }
 
 /// Writes the decided term of a goal in the scope of the caller: the goal,
@@ -293,6 +296,7 @@ impl<'a> Scope<'a> {
             outer_facts,
             close: None,
             limit: None,
+            failed: None,
         })
     }
 
@@ -301,6 +305,13 @@ impl<'a> Scope<'a> {
     /// in the scope the scope was made with.
     pub fn limit(&self) -> Option<&[(Value, Value)]> {
         self.limit.as_deref()
+    }
+
+    /// The splits above the side that failed, when a read under this scope
+    /// split and one side gave no constructor (`lang.md` 3.1). Each pair
+    /// stands in the scope the scope was made with.
+    pub fn failed_side(&self) -> Option<&[(Value, Value, bool)]> {
+        self.failed.as_deref()
     }
 
     /// The same scope, whose decided terms the caller writes.
@@ -2262,6 +2273,7 @@ pub fn full_cell(
                 }
             }
             Reach::Limit { pairs } => scope.limit = Some(pairs),
+            Reach::Fails { cases, .. } if !cases.is_empty() => scope.failed = Some(cases),
             Reach::Holds { joined: None, .. } | Reach::Fails { .. } => {}
         }
     }

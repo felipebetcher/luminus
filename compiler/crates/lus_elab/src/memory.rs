@@ -1817,7 +1817,7 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
         return ctx.unify(origin, &proof, &unknown);
     }
     let names = lus_decide::cells::ContentNames::from_builtins(ctx.cx().signature().builtins());
-    let (proof, limit) = match names {
+    let (proof, limit, failed) = match names {
         Some(names) => {
             let mut facts = hypotheses_in_scope(ctx)?;
             facts.extend(length_of_cells(ctx, made, origin)?);
@@ -1825,9 +1825,10 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
             let (cx, levels) = ctx.core_mut();
             let mut scope = lus_decide::cells::Scope::new(cx, &names, levels, &mut locals, &facts)?;
             let proof = lus_decide::full::decide(cx, &mut scope, &goal)?;
-            (proof, scope.limit().map(<[(Value, Value)]>::to_vec))
+            let failed = scope.failed_side().map(<[(Value, Value, bool)]>::to_vec);
+            (proof, scope.limit().map(<[(Value, Value)]>::to_vec), failed)
         }
-        None => (None, None),
+        None => (None, None, None),
     };
     if let Some(proof) = proof {
         let proof = ctx.eval(proof)?;
@@ -1835,6 +1836,9 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
     }
     if let Some(pairs) = limit {
         return Err(split_too_often(ctx, &goal, &pairs, origin));
+    }
+    if let Some(cases) = failed {
+        return Err(side_not_full(ctx, text, &cases, origin)?);
     }
     let loc = ctx.loc(origin);
     let empty = match made.argument(ctx, "content") {
@@ -1868,6 +1872,70 @@ fn full(ctx: &mut Ctx, made: &Applied, text: &str, origin: Origin) -> Elab<()> {
     Err(ElabError::of(
         Diagnostic::new(codes::CELL_NOT_FULL, loc, message).with_data("path", Data::str(text)),
     ))
+}
+
+/// LUS4008: a read that split on two indices, and a side of the split
+/// whose content gives no constructor (`lang.md` 3.1): the side, and the
+/// numbers of 3.1 that put the read on it.
+fn side_not_full(
+    ctx: &mut Ctx,
+    text: &str,
+    cases: &[(Value, Value, bool)],
+    origin: Origin,
+) -> Elab<ElabError> {
+    let names = ctx.names();
+    let mut sides = Vec::with_capacity(cases.len());
+    for (left, right, holds) in cases {
+        let (left, right) = (ctx.show(left, &names), ctx.show(right, &names));
+        let relation = if *holds { "=" } else { "!=" };
+        sides.push(format!("{left} {relation} {right}"));
+    }
+    let side = sides.join(", ");
+    // A counterexample of the other relation is a point of this side.
+    let builtins = *ctx.cx().signature().builtins();
+    let mut counterexample = None;
+    if let (Some((left, right, holds)), Some(eq), Some(nat), Some(not)) =
+        (cases.last(), builtins.eq, builtins.nat, builtins.not)
+    {
+        let nat = Value::TypeCon(nat, Rc::from(Vec::new()));
+        let same = Value::TypeCon(eq, Rc::from(vec![nat, left.clone(), right.clone()]));
+        let other = match holds {
+            true => applied(ctx, not, vec![same])?,
+            false => same,
+        };
+        if let Asked::Refuted(failed) = ctx.ask(&other, origin)? {
+            counterexample = failed.data.iter().find_map(|(name, data)| match data {
+                Data::Map(numbers) if *name == "counterexample" => Some(
+                    numbers
+                        .iter()
+                        .filter_map(|(atom, number)| match number {
+                            Data::Str(number) => Some(format!("`{atom} = {number}`")),
+                            _ => None,
+                        })
+                        .collect::<Vec<String>>()
+                        .join(", "),
+                ),
+                _ => None,
+            });
+        }
+    }
+    let message = match &counterexample {
+        Some(found) => format!(
+            "`{text}` is not known to be full where `{side}`: the indices may be there, {found}"
+        ),
+        None => format!("`{text}` is not known to be full where `{side}`"),
+    };
+    let mut diagnostic = Diagnostic::new(
+        codes::INDICES_NEITHER_EQUAL_NOR_APART,
+        ctx.loc(origin),
+        message,
+    )
+    .with_data("path", Data::str(text))
+    .with_data("side", Data::str(side));
+    if let Some(found) = counterexample {
+        diagnostic = diagnostic.with_data("counterexample", Data::str(found));
+    }
+    Ok(ElabError::of(diagnostic))
 }
 
 /// LUS9006: a read whose content takes more splits on an undecided
