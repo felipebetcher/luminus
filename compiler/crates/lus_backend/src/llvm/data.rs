@@ -1,6 +1,7 @@
 //! The constants of read-only static data in LLVM IR.
 //!
-//! A constant is one global, `@d.N`, that nothing writes. Its initializer is
+//! A constant is one global, `@d.N`, that nothing writes. A cell of static
+//! memory is one too, written by the program, with the same initializer. Its initializer is
 //! a packed struct of the scalars the constant holds, each at the offset
 //! [`crate::layout`] gives it, with the bytes between two of them written as
 //! zero: the bytes are those a `load` of the same layout reads, whatever
@@ -96,17 +97,17 @@ pub fn constant(program: &Program, layouts: &Layouts, index: usize) -> Result<St
         .ok_or_else(|| broken("its values go past its layout"))?;
     zeroes(&mut types, &mut values, rest);
     let mut out = String::new();
+    // A cell of static memory is written by the program, so it is no
+    // constant of LLVM: it is a global that starts with these bytes.
+    let kind = if def.cell { "global" } else { "constant" };
     // A constant of no byte still has an address.
     if types.is_empty() {
-        let _ = write!(
-            out,
-            "@d.{index} = private constant [0 x i8] zeroinitializer"
-        );
+        let _ = write!(out, "@d.{index} = private {kind} [0 x i8] zeroinitializer");
         return Ok(out);
     }
     let _ = write!(
         out,
-        "@d.{index} = private constant <{{ {} }}> <{{ {} }}>, align {}",
+        "@d.{index} = private {kind} <{{ {} }}> <{{ {} }}>, align {}",
         types.join(", "),
         values.join(", "),
         whole.align.max(1)

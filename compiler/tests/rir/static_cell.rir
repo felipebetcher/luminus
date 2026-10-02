@@ -1,0 +1,41 @@
+// static_cell.rir
+// What it shows: cells of static memory. A cell is a place in static data
+// that the program writes, and it holds the value written beside it when the
+// program starts. Two cells that start alike are two places: a write to one
+// leaves the other as it was.
+// What it stands for: `pub counter = memory.static(value = 0, T = u64);`
+// (lang.md 2.2 and 5): the name is the address of a data symbol, and a
+// function that bumps the counter is a load, an add and a store at that
+// address.
+// What it prints: nothing. The status is 3: the first cell after three bumps,
+// plus the second, which nothing wrote.
+
+symbol exit(int)
+cell d0: i64 = { 0 }
+cell d1: i64 = { 0 }
+
+function bump() -> () {
+b0():
+    v0 = data d0
+    v1 = load v0 : i64
+    v2 = const 1
+    v3 = int addnuw i64 v1, v2
+    store v0, v3
+    return
+}
+
+function start() -> () {
+b0():
+    call bump()
+    call bump()
+    call bump()
+    v0 = data d0
+    v1 = load v0 : i64
+    v2 = data d1
+    v3 = load v2 : i64
+    v4 = int addnuw i64 v1, v3
+    callsymbol exit(v4)
+    return
+}
+
+main = start

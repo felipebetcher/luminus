@@ -287,7 +287,37 @@ impl Builder {
     /// its id comes back: a value goes into static data once (`lang.md`
     /// 2.15).
     pub fn data(&mut self, lay: Lay, leaves: Vec<Datum>) -> Result<DataId, BuildError> {
-        self.check_lay(&lay)?;
+        self.check_data(&lay, &leaves)?;
+        let def = DataDef {
+            lay,
+            leaves,
+            cell: false,
+        };
+        if let Some(found) = self.program.data.iter().position(|held| *held == def) {
+            return Ok(DataId::new(as_index(found)));
+        }
+        let id = DataId::new(as_index(self.program.data.len()));
+        self.program.data.push(def);
+        Ok(id)
+    }
+
+    /// Adds a cell of static memory that holds these values when the
+    /// program starts, and gives back its id. Each call makes a cell of its
+    /// own: two cells that start alike are two addresses (`lang.md` 2.2).
+    pub fn cell(&mut self, lay: Lay, leaves: Vec<Datum>) -> Result<DataId, BuildError> {
+        self.check_data(&lay, &leaves)?;
+        let id = DataId::new(as_index(self.program.data.len()));
+        self.program.data.push(DataDef {
+            lay,
+            leaves,
+            cell: true,
+        });
+        Ok(id)
+    }
+
+    /// Checks that a place of static data names only what the program has.
+    fn check_data(&self, lay: &Lay, leaves: &[Datum]) -> Result<(), BuildError> {
+        self.check_lay(lay)?;
         // The values nest only as deep as the variants do, which the
         // verifier bounds; the walk keeps its own stack all the same.
         let mut todo: Vec<&Datum> = leaves.iter().collect();
@@ -320,13 +350,7 @@ impl Builder {
                 }
             }
         }
-        let def = DataDef { lay, leaves };
-        if let Some(found) = self.program.data.iter().position(|held| *held == def) {
-            return Ok(DataId::new(as_index(found)));
-        }
-        let id = DataId::new(as_index(self.program.data.len()));
-        self.program.data.push(def);
-        Ok(id)
+        Ok(())
     }
 
     /// Declares a function with no body. Every function is declared before any
@@ -1159,6 +1183,25 @@ mod tests {
                     ]
                 )
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn two_cells_that_start_alike_are_two_places() {
+        let mut builder = Builder::new();
+        let word = || (Lay::Leaf(Ty::I64), vec![Datum::I64(0)]);
+        let (lay, leaves) = word();
+        let first = builder.cell(lay, leaves);
+        assert_eq!(first, Ok(DataId::new(0)));
+        let (lay, leaves) = word();
+        assert_eq!(builder.cell(lay, leaves), Ok(DataId::new(1)));
+        // A constant with the same values is neither of them, and a cell
+        // names only what the program has, as a constant does.
+        let (lay, leaves) = word();
+        assert_eq!(builder.data(lay, leaves), Ok(DataId::new(2)));
+        assert_eq!(
+            builder.cell(Lay::Leaf(Ty::Ptr), vec![Datum::Data(DataId::new(9))]),
+            Err(unknown("constant", 9))
         );
     }
 

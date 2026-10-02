@@ -19,7 +19,7 @@
 use std::collections::BTreeMap;
 
 use lus_core::ids::{GlobalId, Lvl, Origin, TermId};
-use lus_core::signature::GlobalKind;
+use lus_core::signature::{GlobalKind, StaticCell};
 use lus_core::value::Value;
 
 use super::super::leaves::Leaves;
@@ -76,6 +76,48 @@ impl Lowering<'_> {
         rec: u32,
     ) -> Result<DataId, LowerError> {
         let origin = self.origin(value);
+        let (lay, data) = self.static_data(leaves, value, ty, rec)?;
+        leaves
+            .builder_mut()
+            .data(lay, data)
+            .map_err(|_| internal(origin, "the runtime IR refused a constant"))
+    }
+
+    /// The cell of static memory a definition made, which holds the value
+    /// form it was given when the program starts (`lang.md` 2.2 and 5). A
+    /// cell is made the first time the program mentions it, and it is that
+    /// one place at every mention after.
+    pub(super) fn static_cell(
+        &mut self,
+        leaves: &mut Leaves,
+        global: GlobalId,
+        cell: StaticCell,
+        origin: Origin,
+        rec: u32,
+    ) -> Result<DataId, LowerError> {
+        if let Some(found) = self.statics.get(&global) {
+            return Ok(*found);
+        }
+        let ty = self.eval_closed(cell.ty, origin)?;
+        let (lay, data) = self.static_data(leaves, cell.value, &ty, rec)?;
+        let made = leaves
+            .builder_mut()
+            .cell(lay, data)
+            .map_err(|_| internal(origin, "the runtime IR refused a cell of static memory"))?;
+        self.statics.insert(global, made);
+        Ok(made)
+    }
+
+    /// What a place of static data that holds a closed value form of the
+    /// type `ty` is: its layout, and the value of each of its leaves.
+    fn static_data(
+        &mut self,
+        leaves: &mut Leaves,
+        value: TermId,
+        ty: &Value,
+        rec: u32,
+    ) -> Result<(Lay, Vec<Datum>), LowerError> {
+        let origin = self.origin(value);
         let len = self.scope.len();
         let defs = self.cx.def_count();
         let depth = self.scope.depth();
@@ -114,10 +156,7 @@ impl Lowering<'_> {
             .into_blocks()
             .map_err(|_| internal(origin, "the runtime IR refused the value of a constant"))?;
         let data = folded(&blocks, &results, origin)?;
-        leaves
-            .builder_mut()
-            .data(lay, data)
-            .map_err(|_| internal(origin, "the runtime IR refused a constant"))
+        Ok((lay, data))
     }
 
     /// What the place of a constant holds: the layout of its type. A value

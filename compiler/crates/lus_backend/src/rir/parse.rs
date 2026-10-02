@@ -31,6 +31,11 @@
 //!                                                     `{` ends the first, each
 //!                                                     row is a line, and `}`
 //!                                                     is the last, alone
+//!            | "cell" DATAID ":" lay "=" ...          a cell of static memory,
+//!                                                     written as a constant
+//!                                                     is: the program writes
+//!                                                     it, and these are the
+//!                                                     values it starts with
 //! row      ::= datum {"," datum} [ "," ]
 //! datum    ::= NUM                                    a 64 bit word
 //!            | int NUM                                an integer of that width
@@ -735,6 +740,8 @@ struct RawString {
 }
 
 struct RawData {
+    /// True for a cell of static memory, written `cell`.
+    cell: bool,
     id: Tagged,
     lay: RawTyAt,
     leaves: Vec<RawDatum>,
@@ -1050,11 +1057,11 @@ fn read_top(line: &mut Line, raw: &mut RawProgram, errors: &mut Errors) -> State
                 Err(found) => Err(found),
             }
         }
-        "data" => {
+        "data" | "cell" => {
             // The last token is read before the line is: a first line that
             // is wrong still opens the rows after it.
             let opens = matches!(line.tokens.last(), Some(token) if token.tok == Tok::Punct("{"));
-            match read_data(line) {
+            match read_data(line, head == "cell") {
                 Ok((data, false)) => {
                     raw.data.push(data);
                     Ok(())
@@ -1205,18 +1212,30 @@ fn read_in_string(
 /// `data d0: lay = { datum, datum }`, or `data d0: lay = {` and nothing
 /// more, the first line of a constant written over lines. True for the
 /// second.
-fn read_data(line: &mut Line) -> Result<(RawData, bool), TextError> {
+fn read_data(line: &mut Line, cell: bool) -> Result<(RawData, bool), TextError> {
     let id = line.tagged('d', "the name of a constant")?;
     line.punct(":")?;
     let lay = read_ty(line)?;
     line.punct("=")?;
     if line.opens() {
         let leaves = Vec::new();
-        return Ok((RawData { id, lay, leaves }, true));
+        let data = RawData {
+            cell,
+            id,
+            lay,
+            leaves,
+        };
+        return Ok((data, true));
     }
     let leaves = line.list("{", "}", |line| read_datum(line, 0))?;
     line.nothing_more("a constant")?;
-    Ok((RawData { id, lay, leaves }, false))
+    let data = RawData {
+        cell,
+        id,
+        lay,
+        leaves,
+    };
+    Ok((data, false))
 }
 
 /// Reads one line inside a constant written over lines: a row of its leaves,
@@ -2396,6 +2415,7 @@ fn resolve_data(raw: &RawProgram, names: &Names, program: &mut Program, errors: 
         program.data.push(DataDef {
             lay: lay.unwrap_or(Lay::Leaf(Ty::I64)),
             leaves,
+            cell: item.cell,
         });
     }
 }

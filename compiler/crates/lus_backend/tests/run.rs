@@ -43,6 +43,7 @@ const RUNS: &[&str] = &[
     "stack_array",
     "stack_array_returned",
     "stack_slot",
+    "static_cell",
     "static_data",
     "struct_after_six",
     "struct_memory",
