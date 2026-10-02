@@ -1,4 +1,6 @@
-//! A default on an implicit binder (`lang.md` 2.3), from source.
+//! A mark on a type of a class not known, read at each instance (`lang.md`
+//! 1.2), a binder whose type is `Unit` at a call, and a default on an
+//! implicit binder (`lang.md` 2.3), from source.
 //!
 //! Every test runs over one small library, the module `std.tokens`, whose
 //! `fence` takes and gives what its order says: each of its four binders
@@ -92,21 +94,134 @@ fn fails(code: &str, text: &str) -> String {
     shown
 }
 
-// ---- a default on an implicit binder ------------------------------------------
+// ---- a binder whose type is `Unit` at the call ---------------------------------
 
-/// The library elaborates: a binder declared `0` of a counted callee takes
-/// a default.
+/// The library elaborates: `tracked`, `0` and `1` stand before a type that
+/// is a `match` (`lang.md` 2.1), and a `match` whose branches differ is of
+/// a class not known, which takes the mark (`lang.md` 1.2).
 #[test]
 fn the_library_elaborates() {
     passes("");
 }
 
-/// Unification comes first (`lang.md` 2.3): a token the search finds fixes
-/// the binder, and its default is not put in.
+/// `fence(.Left)` takes a `Pending(P)` and gives a `P`. `held` is `Unit`
+/// there, so the call leaves it out and the checker builds it; `released`
+/// is `Unit` there, so the pattern leaves it out and nothing comes into
+/// scope (`lang.md` 2.3).
+#[test]
+fn a_binder_and_a_field_of_type_unit_at_the_call_are_left_out() {
+    passes(
+        "acquire = function (waiting: Pending(Token)) -> (got: Token) {\n\
+         \x20   (got = out) = fence(order = .Left, pending = waiting);\n\
+         \x20   (got = out)\n\
+         };\n\
+         release = function (mine: Token) -> (released: Released(Token)) {\n\
+         \x20   (released = out) = fence(order = .Right, held = mine);\n\
+         \x20   (released = out)\n\
+         };\n",
+    );
+}
+
+/// The field that is no `Unit` there is a token: left in scope with no
+/// use, it is the usage error of `lang.md` 1.1.
+#[test]
+fn the_field_that_is_a_token_at_the_call_is_counted() {
+    let text = fails(
+        "LUS4001",
+        "leak = function (waiting: Pending(Token), x: u64) -> u64 {\n\
+         \x20   (got = out) = fence(order = .Left, pending = waiting);\n\
+         \x20   x\n\
+         };\n",
+    );
+    assert!(text.contains("out"), "{text}");
+}
+
+/// Where the type at the instance is of class `0`, the binder holds a fact
+/// and nothing is counted (`lang.md` 1.2): the `got` of a `Pending(Fact)`
+/// is a `Fact`, which nothing has to use, and a `Fact` given for `held` is
+/// only mentioned.
+#[test]
+fn a_tracked_binder_holds_a_fact_where_its_type_is_of_class_zero() {
+    passes(
+        "quiet = function (waiting: Pending(Fact), x: u64) -> u64 {\n\
+         \x20   (got = seen) = fence(order = .Left, pending = waiting);\n\
+         \x20   x\n\
+         };\n\
+         publish = function (known: Fact) -> (released: Released(Fact)) {\n\
+         \x20   (released = out) = fence(order = .Right, held = known);\n\
+         \x20   (released = out)\n\
+         };\n",
+    );
+}
+
+/// In a generic body the type counts as `1`, and the binder is held as its
+/// mark says: a `Q` given for `held` is used by the call.
+#[test]
+fn a_tracked_binder_counts_in_a_generic_body() {
+    passes(
+        "release = function (Q: tracked Type, mine: tracked Q) -> (released: Released(Q)) {\n\
+         \x20   (released = out) = fence(order = .Right, held = mine);\n\
+         \x20   (released = out)\n\
+         };\n",
+    );
+    let text = fails(
+        "LUS4001",
+        "twice = function (Q: tracked Type, mine: tracked Q) -> (released: Released(Q)) {\n\
+         \x20   (released = first) = fence(order = .Right, held = mine);\n\
+         \x20   (released = out) = fence(order = .Right, held = mine);\n\
+         \x20   drop(gone = first);\n\
+         \x20   (released = out)\n\
+         };\n",
+    );
+    assert!(text.contains("mine"), "{text}");
+}
+
+// ---- the marks on a type of a class not known -----------------------------------
+
+/// `tracked` and `1` are accepted on a type whose class a sort only says
+/// what it counts as, and are errors on a type whose class is known
+/// (`lang.md` 1.2).
+#[test]
+fn a_mark_is_accepted_on_a_type_that_only_counts_as_its_class() {
+    passes(
+        "extern keep: tracked function (Q: tracked Type, mine: tracked Q) -> (mine);\n\
+         extern once: function (T: 1 Type, x: 1 T) -> T;\n",
+    );
+    fails(
+        "LUS2018",
+        "extern keep: tracked function (mine: tracked Token) -> (mine);\n",
+    );
+    fails(
+        "LUS2018",
+        "extern keep: tracked function (known: tracked Fact) -> Fact;\n",
+    );
+}
+
+// ---- a default on an implicit binder ------------------------------------------
+
+/// Unification comes first (`lang.md` 2.3): the `Pending` that is given
+/// fixes `P`, whose default is not put in, and no type of the call mentions
+/// `Q`, which takes its default.
+#[test]
+fn a_default_is_what_the_call_gets_where_nothing_fixes_the_binder() {
+    passes(
+        "acquire = function (P: tracked Type, waiting: Pending(P)) -> (got: P) {\n\
+         \x20   (got = out) = fence(order = .Left, pending = waiting);\n\
+         \x20   (got = out)\n\
+         };\n",
+    );
+}
+
+/// A token the search finds fixes the binder too: the default comes after
+/// the search.
 #[test]
 fn a_token_found_fixes_a_binder_before_its_default() {
     passes(
-        "bound = tracked function (n: Nat, mask: Mask(n)) -> (mask) {\n\
+        "found = function (P: tracked Type, waiting: Pending(P)) -> (got: P) {\n\
+         \x20   (got = out) = fence(order = .Left);\n\
+         \x20   (got = out)\n\
+         };\n\
+         bound = tracked function (n: Nat, mask: Mask(n)) -> (mask) {\n\
          \x20   bounded();\n\
          };\n",
     );

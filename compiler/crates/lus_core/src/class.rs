@@ -13,6 +13,8 @@
 //!   (`lang.md` 1.2).
 //! - A tuple type is the class written in front of it, or the class its
 //!   fields give: used once when a field is, in the program when a field is.
+//!   A field written `tracked` whose type is of class `0` where the type
+//!   stands holds a fact, and adds nothing (`lang.md` 1.2).
 //! - A type former applied to its arguments is its declared class, or the
 //!   structural fixed point over its constructors with the parameters
 //!   replaced by the arguments. One that is used once and has more than one
@@ -972,7 +974,7 @@ impl<'a, 'f> Walk<'a, 'f> {
             let class = match binder.written {
                 Written::Ghost => Sym::zero(),
                 Written::Once => Sym::constant(Class4::One),
-                Written::Tracked => Sym::constant(Class4::Tracked),
+                Written::Tracked => self.marked_tracked(ty.clone(), rec)?,
                 Written::None => self.class(ty.clone(), rec)?,
             };
             found = found.join(class);
@@ -981,6 +983,20 @@ impl<'a, 'f> Walk<'a, 'f> {
             *pushed = pushed.saturating_add(1);
         }
         Ok(found)
+    }
+
+    /// What a field written `tracked` adds: `tracked`, and nothing where its
+    /// type is of class `0` here and holds nothing used once, since a mark
+    /// is read at each instance and the field holds a fact there (`lang.md`
+    /// 1.2).
+    fn marked_tracked(&mut self, ty: Value, rec: u32) -> Result<Sym, CoreError> {
+        let around = std::mem::replace(&mut self.held, true);
+        let found = self.class(ty, rec);
+        self.held = around;
+        Ok(match found? == Sym::zero() {
+            true => Sym::zero(),
+            false => Sym::constant(Class4::Tracked),
+        })
     }
 
     /// A type former applied to its arguments: its declared class, or what

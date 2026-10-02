@@ -765,6 +765,7 @@ fn match_with(
         }
     }
     let left_out: Vec<bool> = plan.given.iter().map(Option::is_none).collect();
+    build_units(ctx, binders, &list, &metas, &left_out, origin)?;
     stale_holes(
         ctx,
         binders,
@@ -802,6 +803,7 @@ fn match_with(
             let value = default_here(ctx, binders, &list, &metas, at, default, origin)?;
             ctx.unify(origin, &value, meta)?;
         }
+        build_units(ctx, binders, &list, &metas, &left_out, origin)?;
     }
     // A slot the entries left open whose type is a goal form, now that the
     // other entries fixed what they fix, is decided by 3.1 to 3.3 as a hole
@@ -895,6 +897,51 @@ fn kind_of(list: &[Binder], call: &Call) -> Callee {
             false => Callee::Erased,
         }
     })
+}
+
+/// Builds each binder the call leaves out whose type is `Unit` at this
+/// call: the checker gives it `.Unit`, the one value of `Unit`, an implicit
+/// binder and one that a mark holds `tracked` alike (`lang.md` 2.3).
+fn build_units(
+    ctx: &mut Ctx,
+    binders: &Binders,
+    list: &[Binder],
+    metas: &[Value],
+    left_out: &[bool],
+    origin: Origin,
+) -> Elab<()> {
+    let Some(unit) = ctx.cx().signature().builtins().unit else {
+        return Ok(());
+    };
+    let only = ctx
+        .cx()
+        .signature()
+        .type_con(unit)
+        .map(|decl| decl.ctors.clone());
+    let Some(&[ctor]) = only.as_deref() else {
+        return Ok(());
+    };
+    for (at, binder) in list.iter().enumerate() {
+        if left_out.get(at) != Some(&true) {
+            continue;
+        }
+        let Some(meta) = metas.get(at) else {
+            continue;
+        };
+        if !matches!(ctx.force(meta)?, Value::Flex(..)) {
+            continue;
+        }
+        let ty = binder_type(ctx, binders, metas, at, *binder)?;
+        let is_unit = matches!(
+            ctx.force(&ty)?,
+            Value::TypeCon(id, ref args) if id == unit && args.is_empty()
+        );
+        if is_unit {
+            let value = Value::Ctor(ctor, Vec::new().into());
+            ctx.unify(origin, &value, meta)?;
+        }
+    }
+    Ok(())
 }
 
 /// The requests of one call: each binder declared `tracked` that the call
@@ -2065,12 +2112,16 @@ fn given(
 /// one written `0`, a key, and one whose type is of class `0` (`lang.md`
 /// 1.1). The caller puts back what this gives.
 fn position_of(ctx: &mut Ctx, binder: Binder, ty: &Value) -> Elab<Position> {
-    // A binder written `tracked` holds a token whatever the class of its
-    // type: its argument is counted (`lang.md` 1.2).
+    // A binder written `tracked` holds a token, and its argument is counted.
+    // The mark is read at each instance: where the type is of class `0`
+    // here the binder holds a fact, as one with nothing written does
+    // (`lang.md` 1.2).
     let tracked = binder.written == lus_core::term::Written::Tracked;
-    let erased = binder.written == lus_core::term::Written::Ghost
-        || binder.key
-        || (!tracked && crate::roles::class_here(ctx, ty)? == lus_core::class::Class4::Zero);
+    let fact = match tracked {
+        true => !crate::roles::held_once(ctx, ty)?,
+        false => crate::roles::class_here(ctx, ty)? == lus_core::class::Class4::Zero,
+    };
+    let erased = binder.written == lus_core::term::Written::Ghost || binder.key || fact;
     Ok(if erased {
         ctx.set_erased(ErasedAs::Argument)
     } else {
