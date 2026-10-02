@@ -282,8 +282,17 @@ fn pending(ctx: &mut Ctx, origin: Origin, left: &[(Lvl, Vec<u32>)]) -> Elab<Opti
         .iter()
         .map(|one| one.part)
         .collect();
+    // A name of an `as` is its constructor over the fields, and a use of the
+    // name is a use of each (`lang.md` 2.6): the call would take a field
+    // from under the name.
+    let mut held = Vec::new();
+    for local in ctx.locals() {
+        if let (Some(_), LocalKind::Defined(value)) = (local.sym, &local.kind) {
+            fields_of(value, &mut held, 0);
+        }
+    }
     for token in unspent(ctx)? {
-        if own.is_some_and(|own| token.root < own) {
+        if own.is_some_and(|own| token.root < own) || held.contains(&token.root) {
             continue;
         }
         let Some(args) = arguments_of(ctx, &token.ty, access, 4)? else {
@@ -385,6 +394,25 @@ fn pending(ctx: &mut Ctx, origin: Origin, left: &[(Lvl, Vec<u32>)]) -> Elab<Opti
         }
     }
     Ok(None)
+}
+
+/// The variables that a value built by a constructor or as a tuple holds as
+/// its fields, at any depth. A value that is a path holds none: it is
+/// another name of what it names.
+fn fields_of(value: &Value, into: &mut Vec<Lvl>, rec: u32) {
+    if rec >= crate::path::MAX_PATH {
+        return;
+    }
+    let fields = match value {
+        Value::Ctor(_, fields) | Value::Tuple(_, fields) => fields,
+        _ => return,
+    };
+    for field in fields.iter() {
+        match field {
+            Value::Rigid(Head::Var(level), _) => into.push(*level),
+            other => fields_of(other, into, rec.saturating_add(1)),
+        }
+    }
 }
 
 /// Whether a part is the literal `1`.
