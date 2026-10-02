@@ -4,7 +4,7 @@ roles send(byte named, held found)
 send = function (byte: u64, held: Device(u64, UART0, 1)) { { device.write(at = UART0, value = byte): (device: Device(u64, UART0, 1)) = write(u64, UART0, 1, held, byte); (device.write(at = UART0, value = byte).device); }; }
 peek : function (part: 0 Part, held: Device(u64, UART0, part)) -> (got: u64, held'1: Device(u64, UART0, part))
 roles peek(part implicit, held found)
-peek = function (part: 0 Part, held: Device(u64, UART0, part)) { { device.read(at = UART0): (got: u64, device: Device(u64, UART0, part)) = read(u64, UART0, part, held); { seen: u64 = device.read(at = UART0).got; { device.write(at = UART0, value = seen): (device: Device(u64, UART0, part)) = write(u64, UART0, part, device.read(at = UART0).device, seen); (seen, device.write(at = UART0, value = seen).device); }; }; }; }
+peek = function (part: 0 Part, held: Device(u64, UART0, part)) { { device.read(at = UART0): (got: u64, device: Device(u64, UART0, part)) = read(u64, UART0, part, held, _); { seen: u64 = device.read(at = UART0).got; { device.write(at = UART0, value = seen): (device: Device(u64, UART0, part)) = write(u64, UART0, part, device.read(at = UART0).device, seen); (seen, device.write(at = UART0, value = seen).device); }; }; }; }
 main : function (host: Host) -> (host'1: Host)
 roles main(host found)
 main = function (host: Host) { { the device of `UART0`: Device(u64, UART0, 1) = the device of `UART0`; { send(byte = 65): (held: Device(u64, UART0, 1)) = send(65, the device of `UART0`); { peek(): (got: u64, held: Device(u64, UART0, 1)) = peek(1, send(byte = 65).held); { last: u64 = peek().got; { send(byte = last): (held: Device(u64, UART0, 1)) = send(last, peek().held); (host); }; }; }; }; }; }

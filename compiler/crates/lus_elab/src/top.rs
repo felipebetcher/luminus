@@ -1354,6 +1354,7 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.memory", "PartLe", Builtin::Global(id)) => builtins.part_le = Some(id),
         ("std.memory", "PartLt", Builtin::Global(id)) => builtins.part_lt = Some(id),
         ("std.memory", "size", Builtin::Global(id)) => builtins.size = Some(id),
+        ("std.memory", "address", Builtin::Global(id)) => builtins.address = Some(id),
         ("std.memory", "align", Builtin::Global(id)) => builtins.align = Some(id),
         ("std.bytes", "Byte", Builtin::Global(id)) => builtins.byte = Some(id),
         ("std.bytes", "Unaligned", Builtin::Global(id)) => builtins.unaligned = Some(id),
@@ -1440,6 +1441,9 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.bytes", "number", Builtin::Global(id)) => builtins.byte_number = Some(id),
         ("std.bytes", "piece", Builtin::Global(id)) => builtins.byte_piece = Some(id),
         ("std.bytes", "as_bytes", Builtin::Global(id)) => builtins.as_bytes = Some(id),
+        ("std.bytes", "as_full_bytes", Builtin::Global(id)) => {
+            builtins.as_full_bytes = Some(id);
+        }
         ("std.bytes", "as_value", Builtin::Global(id)) => builtins.as_value = Some(id),
         ("std.bytes", "as_uninit", Builtin::Global(id)) => builtins.as_uninit = Some(id),
         // The type of an array, which the checker knows as it knows `Ref`

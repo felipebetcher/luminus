@@ -475,6 +475,9 @@ pub struct Builtins {
     pub splits: Option<GlobalId>,
     /// `size` of `memory.lus`, the size of a type in bytes.
     pub size: Option<GlobalId>,
+    /// `address` of `memory.lus`, the number of an address (`lang.md`
+    /// 2.10).
+    pub address: Option<GlobalId>,
     /// `align` of `memory.lus`, the alignment of a type in bytes
     /// (`lang.md` 2.10).
     pub align: Option<GlobalId>,
@@ -622,6 +625,9 @@ pub struct Builtins {
     /// `as_bytes` of `bytes.lus`, the move from the access to a cell to the
     /// access to its bytes (`lang.md` 4.6).
     pub as_bytes: Option<GlobalId>,
+    /// `as_full_bytes` of `bytes.lus`, the same move below part 1, from a
+    /// cell that holds a value.
+    pub as_full_bytes: Option<GlobalId>,
     /// `as_value` of `bytes.lus`, the move from the access to bytes that
     /// are a value to the access to the cell.
     pub as_value: Option<GlobalId>,

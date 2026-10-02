@@ -230,8 +230,8 @@ pub enum Row {
     /// `seq_fetch_sub(at, by, ..)` of `atomic.lus`: `AtomicSub` at
     /// `.Sequential`.
     SeqFetchSub,
-    /// `read(T, at, part, device)` of `device.lus`: a volatile load of each
-    /// leaf of `T`.
+    /// `read(T, at, part, device, plain)` of `device.lus`: a volatile load of
+    /// each leaf of `T`.
     DeviceRead,
     /// `write(T, at, part, device, value)` of `device.lus`: a volatile store
     /// of each leaf of `T`.
@@ -600,8 +600,9 @@ impl Row {
             | Row::Pack
             | Row::Unpack => 2,
             Row::AllocArray | Row::EqRef => 3,
-            Row::FreeLibc | Row::Write | Row::ThreadSpawn | Row::DeviceRead => 4,
+            Row::FreeLibc | Row::Write | Row::ThreadSpawn => 4,
             Row::Puts
+            | Row::DeviceRead
             | Row::WithAddress
             | Row::Free
             | Row::MoveOut

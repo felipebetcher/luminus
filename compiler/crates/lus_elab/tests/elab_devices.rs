@@ -8,21 +8,41 @@
 mod memory_lib;
 
 use lus_testkit::snapshot;
-use memory_lib::{Out, run_beside, snapshot_path};
+use memory_lib::{Out, run_over, snapshot_path};
 
 const FILE: &str = "elab_devices";
 
+// The library is the one of `std/` at the root of the repository: `read`
+// names `Plain` of `bytes.lus`, which reads the layouts of `memory.lus`.
+const PRELUDE: &str = include_str!("../../../../std/prelude.lus");
+const MACHINE: &str = include_str!("../../../../std/machine.lus");
+const MEMORY: &str = include_str!("../../../../std/memory.lus");
+const EFFECTS: &str = include_str!("../../../../std/effects.lus");
+const BYTES: &str = include_str!("../../../../std/bytes.lus");
 const DEVICE: &str = include_str!("../../../../std/device.lus");
 
 /// The names a test writes bare, and the register every program here has.
 const NAMES: &str = "\
+memory = std.memory;
+(Ref, Part, Access) = std.memory;
+(Host, Str, puts) = std.effects;
 device = std.device;
 (Device) = std.device;
 pub extern UART0: Ref(u64);
 ";
 
 fn run(text: &str) -> Out {
-    run_beside(&[("lib/device.lus", DEVICE)], &format!("{NAMES}{text}"))
+    run_over(
+        &[
+            ("lib/prelude.lus", PRELUDE),
+            ("lib/machine.lus", MACHINE),
+            ("lib/memory.lus", MEMORY),
+            ("lib/effects.lus", EFFECTS),
+            ("lib/bytes.lus", BYTES),
+            ("lib/device.lus", DEVICE),
+        ],
+        &format!("{NAMES}{text}"),
+    )
 }
 
 fn passes(name: &str, text: &str) -> Out {
@@ -430,4 +450,127 @@ fn a_function_that_is_not_main_does_not_leave_the_device_of_a_field() {
         "LUS4001",
         &text,
     );
+}
+
+// ---- the type a register is read at ---------------------------------------------
+
+/// The hardware gives any bits, so a register is read at a type of which
+/// every list of `size(T)` numbers is a value (`lang.md` 4.2): an integer
+/// type, `Byte`, an `Unaligned` of one, and an array, a tuple or a record
+/// of those. The checker fills `plain`, and the kernel decides it again.
+#[test]
+fn a_register_is_read_at_a_type_every_number_is_a_value_of() {
+    let out = run("(Byte, Unaligned) = std.bytes;\n\
+         pub Frame = type { Frame(kind: u8, length: Unaligned(u32), body: Array(u16, 3)) };\n\
+         pub extern FRAME: Ref(Frame);\n\
+         pub extern PAIR: Ref((low: u8, high: u64));\n\
+         pub main = function (host: Host) -> (host) {\n\
+         \x20   frame = device.read(at = FRAME).got;\n\
+         \x20   pair = device.read(at = PAIR).got;\n\
+         \x20   length = device.read(at = FRAME.length.ref).got;\n\
+         };\n");
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+}
+
+/// Read at a `Ref`, the bits would be an address that nothing bounds, the
+/// null one among them.
+#[test]
+fn a_register_is_not_read_at_an_address() {
+    let out = fails(
+        "a_register_is_not_read_at_an_address",
+        "LUS3005",
+        "pub extern POINTER: Ref(Ref(u64));\n\
+         pub main = function (host: Host) -> (host) {\n\
+         \x20   at = device.read(at = POINTER).got;\n\
+         };\n",
+    );
+    assert!(
+        out.text
+            .contains("the type asks the eight pieces of one address"),
+        "{}",
+        out.text
+    );
+}
+
+/// Read at a type with a tag, the bits may be the number of no constructor.
+#[test]
+fn a_register_is_not_read_at_a_type_with_a_tag() {
+    let out = fails(
+        "a_register_is_not_read_at_a_type_with_a_tag",
+        "LUS3005",
+        "pub Shape = type { Dot, Line(length: u8) };\n\
+         pub extern SHAPE: Ref(Shape);\n\
+         pub main = function (host: Host) -> (host) {\n\
+         \x20   shape = device.read(at = SHAPE).got;\n\
+         };\n",
+    );
+    assert!(out.text.contains("the type asks a tag"), "{}", out.text);
+}
+
+/// The word of a type of one word is an address or zero, and the bits may
+/// be neither.
+#[test]
+fn a_register_is_not_read_at_a_type_of_one_word() {
+    let out = fails(
+        "a_register_is_not_read_at_a_type_of_one_word",
+        "LUS3005",
+        "pub extern LINK: Ref(Option(Ref(u64)));\n\
+         pub main = function (host: Host) -> (host) {\n\
+         \x20   link = device.read(at = LINK).got;\n\
+         };\n",
+    );
+    assert!(
+        out.text.contains("the word of a type of one word"),
+        "{}",
+        out.text
+    );
+}
+
+/// A field of a block that is an address is not read, and the fields
+/// beside it are.
+#[test]
+fn a_field_of_a_block_that_is_an_address_is_not_read() {
+    let block = "pub Mixed = type { pub Mixed(count: u64, next: Ref(u64)) };\n\
+         pub extern MIXED: Ref(Mixed);\n";
+    let out = run(&format!(
+        "{block}pub main = function (host: Host) -> (host) {{\n\
+         \x20   count = device.read(at = MIXED.count.ref).got;\n\
+         }};\n"
+    ));
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
+    for field in ["MIXED", "MIXED.next.ref"] {
+        let out = run(&format!(
+            "{block}pub main = function (host: Host) -> (host) {{\n\
+             \x20   got = device.read(at = {field}).got;\n\
+             }};\n"
+        ));
+        assert_eq!(out.codes, vec!["LUS3005".to_string()], "{}", out.text);
+    }
+}
+
+/// A type that is not known is not decided. A generic function takes
+/// `Plain(T)` as a premise and passes it on, and who calls it at a closed
+/// type leaves it to the checker.
+#[test]
+fn a_generic_read_takes_the_premise_and_passes_it_on() {
+    let lacks = fails(
+        "a_register_is_not_read_at_a_type_that_is_not_known",
+        "LUS3005",
+        "pub fetch = function (T: * Type, at: Ref(T), held: Device(at)) -> (got: T, held) {\n\
+         \x20   device.read(at)\n\
+         };\n",
+    );
+    assert!(lacks.text.contains("the layout of `T`"), "{}", lacks.text);
+    let out = run("(Plain) = std.bytes;\n\
+         pub fetch = function (T: * Type, at: Ref(T), held: Device(at), plain: Plain(T))\n\
+         \x20   -> (got: T, held) {\n\
+         \x20   device.read(at, plain = plain)\n\
+         };\n\
+         pub main = function (host: Host) -> (host) {\n\
+         \x20   got = fetch(at = UART0).got;\n\
+         };\n");
+    assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
+    assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
 }

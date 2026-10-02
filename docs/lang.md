@@ -2140,12 +2140,17 @@ end, and the end is below `2^64`.
 | `index`, and `x[i].ref` | It owes `Lt(nat(i), n)`, so the cell lies inside the array |
 | `slice` | It owes `Le(add(nat(from), nat(count)), n)`, so the range lies inside the array. A range of no cell at the end of the array has the number of that end, which is below `2^64` and above zero |
 | `bytes_of`, `value_at` | The same number, and `size(Array(Byte, size(T)))` is `size(T)` |
-| a cast between equal types (section 3.4) | The same number, and equal types have one size |
-| a read of a cell that holds a `Ref`; `from_exposed` | The word is a `Ref` that was made before |
+| a cast between equal types (section 3.4) | The same number, and equal types have one size: a cast goes between `Ref(A)` and `Ref(B)` only with a proof that `A` is `B` |
+| a read of a cell that holds a `Ref(T)` | The word is a `Ref(T)` that was made before |
+| `from_exposed` | It gives back `at: Ref(T)`, the address of an access that `expose` took, and `placed` holds of that address at `T` |
+| `from_bytes`, and a read of a cell whose access came from an access to bytes by `as_value`: a `Ref` in a union, in a buffer, in a record copied by its bytes | `Valid` at `Ref(T)` owes the bound: the pieces are those of a `Ref(U)`, and a cell of `T` at that address ends below `2^64` (section 3.5) |
 | `with_address` | It owes both: `not_null` and `fits` (below) |
 
-`pack` and `unpack` take a value and no address, and `Unaligned(T)` has the
-size of `T`: an address of one is an address as any other.
+`pack` and `unpack` take a value and no address, and give it at the same `T`:
+a `Ref` in it points to the type it pointed to. `Unaligned(T)` has the size of
+`T`: an address of one is an address as any other. `to_bytes` makes no `Ref`:
+it gives the pieces of each address in the value, and each piece names the
+type its address points to.
 
 `at_cell(at, i)` and `at_offset(at, from, count = k)` ask nothing of `i` and
 `from`, and name an address at any number. Both are erased (below), so what
@@ -2898,7 +2903,8 @@ byte of an address.
 - An integer read from the bytes of an address is the number of that address,
   and exposes nothing. No bytes are `Valid` at a `Ref` but the eight pieces of
   one address, in order: a number becomes an address by `with_address` or
-  `from_exposed` only.
+  `from_exposed` only. The pieces of a `Ref(U)` are a `Ref(T)` where a cell of
+  `T` at that address ends below `2^64` (section 3.5).
 - `copy_bytes` is `memcpy` between two `Ref(Array(Byte, n))`. It reads the
   source through any part of its access, and writes the target through its
   whole access. It copies a byte that nothing defined and a piece of an address
@@ -4800,9 +4806,10 @@ is:
   an address is that number, and exposes nothing;
 - at `Byte`, one byte is `Valid` when it is full;
 - at a `Ref(T)`, bytes are `Valid` only when they are the eight pieces of one
-  address, in order: `bytes.piece(of, 0)` to `bytes.piece(of, 7)`. No list of
-  numbers is: a number is no address. The type of `of` is not asked: an
-  address is a value of every `Ref(T)`, and no access comes with it;
+  address, in order: `bytes.piece(of, 0)` to `bytes.piece(of, 7)`, and a cell
+  of `T` at that address ends below `2^64` (the bound of an address, below).
+  No list of numbers is: a number is no address. No access comes with the
+  address;
 - at an `Array(T, n)`, when the bytes of each element are `Valid` at `T`;
 - at a tuple type and at a `type` with one constructor, when the bytes of each
   field in the program are `Valid` at the type of the field. The bytes of
@@ -4821,9 +4828,9 @@ is:
   the hole fails at its number, and names the field. The other
   constructors are chosen as ever;
 - at a type of the one-word shape of section 5, when the bytes are the
-  eight pieces of one address, in order, or eight `bytes.number(0)`. Each
-  of the two fails where its constructor has a field that is erased or
-  tracked;
+  eight pieces of one address, in order, or eight `bytes.number(0)`. The
+  address owes the bound of the `Ref` that the type holds. Each of the two
+  fails where its constructor has a field that is erased or tracked;
 - at `Unaligned(T)`, when they are `Valid` at `T`;
 - at a function type, never: no bytes are a code address;
 - at a type whose layout is not known, a type variable, it is not decided.
@@ -4847,6 +4854,63 @@ it computes to the constructor that holds one, eight `bytes.number(0)` where
 it computes to the other, and eight full bytes of no known number where it
 computes to neither. A byte
 that no rule reads fails the hole, and the error names it.
+
+**The bound of an address.** A `Ref(T)` says that a cell of `T` at its number
+ends below `2^64` (section 2.10), and the pieces of an address `of: Ref(U)` say
+it of a cell of `U`. So bytes that are the eight pieces of `of` are `Valid` at
+`Ref(T)` when one of these holds, asked in this order:
+
+- `T` is `U`;
+- `size(T)` and `size(U)` are both numbers, and `size(T)` is at most `size(U)`;
+- `Lt(add(nat(address(of)), size(T)), pow2(64))` is decided by 3.1 with the
+  hypotheses in scope, as the length is (below). What `placed` gives of an
+  access in scope is such a hypothesis.
+
+Otherwise the hole fails (LUS3005). The error names the address, the type it
+points to and the bound, with what LUS3001 shows of the goal. The rule is read
+at every `Ref` of the type: a field, an element, the `Ref` under an
+`Unaligned`, the field of a constructor that a tag names, and the address of a
+type of the one-word shape. `U` is the type that `bytes.piece(of, k)` is
+written at, and for the bytes of a value the type of the address in it.
+
+The bytes of a value that is not written out hold the address of a field that
+no term names: `to_bytes(item)` with `item: (count: u64, next: Ref(U))` and no
+more known of `item`. Such an address has the second case only: the two sizes
+are compared, and nothing else is asked. To read it at a larger type, the
+program reads the field first and states the bound of that address. At the
+type of `item` the bytes are `Valid` whole (below).
+
+Every `Ref(T)` made from bytes goes through `Valid`: `from_bytes` takes it,
+and the access to bytes becomes the access to a cell by `as_value`, which
+takes it. So a `Ref` read from a cell of bytes, a `Ref` field read through a
+union, and a `Ref` in a record copied by its bytes owe the bound here.
+`from_to_bytes` asks `Valid` of `to_bytes(item)` at the type of `item`, which
+is the first case at every address in it.
+
+**`Plain`.** `Plain(T)` of `bytes.lus` says that every list of `size(T)`
+numbers is a value of `T`:
+
+```
+pub Plain = function (T: Type) -> 0 Type {
+    function (values: List(u8), long: Eq(length(numbers(values)), size(T)))
+        -> Valid(T, contents(numbers(values)))
+};
+```
+
+It is a definition, and no judgment of its own: a hole of that type is the
+hole of `Valid` under the two binders, with `long` in scope for the length
+(below), and the kernel decides it as it decides any `Valid`. The bytes are
+full, of numbers that are not known, and none has a place. So the hole is
+decided when `T` asks no more of each byte than to be full or free: an integer
+type, `Byte`, an `Unaligned` of one, and an array, a tuple or a record of
+those, with their padding. It fails at a `Ref` and at a type of the one-word
+shape, since a number is no address; at a type with a tag, since the tag is
+read from closed numbers; at a function type; at a field that is erased or
+tracked; and at a type whose layout is not known. The error is LUS3005, and
+says what the type asks there. A type variable has no `Plain` by a hole: a
+generic function takes it as a premise, and a fact of that type in scope is
+passed by name. It is what a source of bits that the program does not control
+owes: `device.read` takes it (section 4.2).
 
 **The length.** The hole owes `Eq(length(bytes), size(T))` first, a goal of
 3.1 with the hypotheses in scope: a list that is short or long fails there,
@@ -5270,7 +5334,8 @@ access: it gives its `Frozen` wherever its address is made (section 2.15).
 ```
 pub extern Device: function (T: Type, at: Ref(T), part: Part = 1) -> tracked Type;
 
-pub extern read: function (T: * Type, at: Ref(T), part: Part, device: Device(at, part))
+pub extern read: function (T: * Type, at: Ref(T), part: Part, device: Device(at, part),
+                           plain: Plain(T))
     -> (got: T, device);
 
 pub extern write: function (T: * Type, at: Ref(T), part: Part, device: Device(at, part), value: T)
@@ -5289,7 +5354,19 @@ part of it and give it back. They are volatile: each is a load or a store
 that is kept as it is written (section 5). A value read has no fact: the
 result says nothing of `got`, since the hardware changes the cell.
 `device.read` is no function of its arguments, so it takes a token (rule 6
-of 1.3). A `Device` has a part and no content, and no `Access` is at a
+of 1.3).
+
+The hardware gives any bits, so a register is read at a type of which every
+list of `size(T)` numbers is a value: `plain: Plain(T)` of `bytes.lus`
+(section 3.5). It is an integer type, `Byte`, an `Unaligned` of one, and an
+array, a tuple or a record of those. A `Ref`, a type with a tag, a type of the
+one-word shape and a function type are none: `device.read` at one is LUS3005.
+`plain` is erased, and a call leaves it to the checker. A function that reads
+at a type variable takes `plain: Plain(T)` and passes it on, `device.read(at,
+plain = plain)`. `device.write` asks nothing of `T`: it stores a value that
+the program has, and the hardware reads its bytes as numbers.
+
+A `Device` has a part and no content, and no `Access` is at a
 declared value: `UART0.deref` is LUS4018. A `Device` is cut by field, by
 range and by part, as an access is (section 4.6): a block of registers is
 one record, declared once, and the `Device` of one register is cut from the
@@ -5675,7 +5752,10 @@ fields in the program: all of them, at one part, which is the part of the
 `Device` the mend gives. A record with no field in the program is not cut:
 its mend would make a `Device` from nothing. Each piece is a `Device`, so
 `main` may leave it (section 4.2). A `Device` is cut by range as an access
-is, with no content to spell.
+is, with no content to spell. The cut says nothing of what a register is read
+at: `device.read` asks `Plain` of the type of the piece it reads, so a field
+that is an address is not read, and the fields beside it are. Where the record
+is `Plain`, each field in the program and each element is.
 
 The pieces of a cut stay in scope as tokens with no name. They are mended
 into what they were cut from where it is asked: the access to an array where
@@ -5913,7 +5993,13 @@ Where a request asks the bytes of a cell, an access at `bytes_of(at)` or at
 a range of it, and the access to the cell at `at` is held, the checker gives
 the bytes for it, at the same part, by `as_bytes` of `bytes.lus`. What they
 hold is `content_bytes` of the content of the cell: `to_bytes` of its value,
-and `[.Uninit; size(T)]` where the content is `.Uninit`. Where a request asks
+and `[.Uninit; size(T)]` where the content is `.Uninit`. An empty cell and
+its bytes spell one state two ways, `.Uninit` and `[.Uninit; size(T)]`, so the
+move goes between them at part 1 only: `as_bytes` takes the whole access, and
+below part 1 the move is `as_full_bytes`, which takes a content `.Init(value)`.
+A content that is not known to be `.Init` below part 1 is LUS4019, the error a
+write gives there. An empty cell below part 1 is neither read nor written, so
+nothing is lost. Where a request asks
 the cell, an access at `value_at(raw)`, and the access at `raw` is held,
 `as_value` gives the access to the cell. It owes `Valid(T, bytes)` (section
 3.5) and `Aligned(T, raw)`, and the content is then `from_bytes(valid)`.
@@ -5933,7 +6019,8 @@ that was cut by field is mended first. So two cells of two types over the
 same bytes are read and written in turn, with no call: that is a union
 (section 2.10).
 Where the bytes are all `.Uninit` the move is `as_uninit`: it owes
-`Aligned(T, raw)` and no `Valid`, and the content is `.Uninit`. A request
+`Aligned(T, raw)` and no `Valid`, and the content is `.Uninit`. It takes the
+whole access, as `as_bytes` does, and below part 1 it is LUS4019. A request
 that asks the cell `.Uninit`, and the end of the cell of a local, read no
 byte: bytes that are full are forgotten first, as any content of class `*` is
 (section 2.10), and the move is `as_uninit`. A write to a cell whose bytes
@@ -5972,7 +6059,7 @@ built in, and are no declaration.
 | `split_seen`, `join_seen` | splits a `Seen` by part, and joins two parts. These two are of `atomic.lus` (section 4.10) |
 | `cut`, `mend` | cuts an access to an array by range, and mends it |
 | `as_cell`, `as_array` | goes between the access to an array of one cell and the access to that cell |
-| `as_bytes`, `as_value`, `as_uninit` | goes between the access to a cell and the access to its bytes. These three are of `bytes.lus` |
+| `as_bytes`, `as_full_bytes`, `as_value`, `as_uninit` | goes between the access to a cell and the access to its bytes. These four are of `bytes.lus` |
 | `freeze`, `thaw` | makes a `Frozen`, and reads through one |
 | `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen`, `placed` | states the five facts |
 | `offset_of_offset`, `cell_of_offset`, `offset_whole` | states the laws of addresses where it cuts (section 2.10). These three are erased functions |
@@ -7817,7 +7904,7 @@ All of it is `extern` declarations plus definitions. The library is in
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
 | `atomic.lus` | `Order`, `Reads`, `Writes`; `View`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add`, `seq_fetch_sub` (section 4.10) |
-| `bytes.lus` | `Byte`, `number`, `piece`, `value`, `value_number`; `to_bytes`, `bytes_len`, `content_bytes`, `Valid`, `from_bytes`, `from_to_bytes`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the three moves of the checker `as_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`, `freeze_bytes`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
+| `bytes.lus` | `Byte`, `number`, `piece`, `value`, `value_number`; `to_bytes`, `bytes_len`, `content_bytes`, `Valid`, `from_bytes`, `from_to_bytes`, `Plain`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`, `freeze_bytes`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write`, `split_device`, `join_device` (section 4.2) |
 | `dlist.lus` | a doubly linked list of `u64`: `DList`, with `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
 | `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free. `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`; `lock`, a compare and exchange at `.Acquire` in a loop, which gives the `P` and the guard; `unlock`, which takes the guard and the `P`, and is a store at `.Release`; `cancel`, which takes the whole `Stake` and the whole `Seen`, and gives the access to the flag back, with what it guarded; `was_free` and `was_taken`, which take that apart by whether the flag held 0 (section 4.10) |
@@ -8033,7 +8120,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found (section 4.6). |
 | LUS3003 | `NoSize` fails | The field that has a size, or the two constructors whose results unify or may unify. |
 | LUS3004 | retired | Was "cannot infer the measure". A recursion that no rule proves to end is LUS5005. |
-| LUS3005 | `Valid` fails | The type, and the byte that no rule reads: a byte that is `.Uninit` at an integer, a number at a `Ref`, a tag of no constructor (section 3.5). Where the length is what fails, what LUS3001 shows of `Eq(length(bytes), size(T))`. |
+| LUS3005 | `Valid` fails | The type, and the byte that no rule reads: a byte that is `.Uninit` at an integer, a number at a `Ref`, a tag of no constructor (section 3.5). Where the length is what fails, what LUS3001 shows of `Eq(length(bytes), size(T))`. Where the bound of an address is, the address, the type it points to, and what LUS3001 shows of `Lt(add(nat(address(of)), size(T)), pow2(64))`. |
 | LUS3006 | the depth of a type is not below a level | The type, the level, and the `Mask` that the type reaches, with the field it stands in, and what LUS3001 shows of the `Lt(bound, level)` that failed. Where a part of the type is not computed, a type variable or an application of a variable, that part: the fact `Lt(depth(P), level)` of it in scope decides it. A level of `0` is above no depth (section 3.6). |
 | LUS3007 | `Objective` fails | The type, the token or the fact in it that is not objective, and the field it stands in: "the content holds an `Access`: put it under `At`". Where a part of the type is not decided, a type variable or an application of a variable, that part, and the fact `Objective(P)` that would decide it (section 3.8). |
 | LUS4001 | usage of `name` does not match its type | The path (`vector.buf`), the class of its type, the count that was found, and the branch or exit where it differs, with its line. A token left at a `}` with nowhere to go: an `Alloc` is a leak, a `Thread` was not joined, a `Stake` was neither cancelled nor made permanent. `[e; n]` with `e` of class `1`: `e` is used `n` times. A token given where a value has to exist (rule 6 of 1.3). |
@@ -8054,7 +8141,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4016 | the `U` of a `mut` does not fit the cell | The two types, and where their layouts differ: "`U` does not fit the cell of `T`". A write `mut x = e` whose `e` has another layout is the same error. |
 | LUS4017 | a lend type names no cell where it must | The result or the field, and its type: a `Ref T` or a `Mut T` whose operand is a type, "name the cell: `-> Ref p.deref`" (section 4.6). |
 | LUS4018 | there is no access here | The request, and where the token went: "there is no access to `b` here: `read_b` went to `spawn` at line 12, and comes back at the `join`". An access to the cell of a local that the result asks: "it went to the `}` of `x`" (section 2.10). A token of any other type that no candidate answers is the same error. So are a read through an address and a second `free`, after a `free` (section 4.6). |
-| LUS4019 | an access is not whole | The address, the part that is asked, and where each part went: "`data` needs part 1: 1/2 is here, 1/2 went to `keep_half` at line 8". The cell of a local whose access is not whole at its `}`. A content that is cut below 1 and holds a token with no part, and a split by part of an access whose type does not split: "the content holds a `Prophecy`" (sections 2.10, 3.7 and 4.6). Any other token that has a part and is asked whole: `unshare` asks the whole `Seen` (section 4.10). |
+| LUS4019 | an access is not whole | The address, the part that is asked, and where each part went: "`data` needs part 1: 1/2 is here, 1/2 went to `keep_half` at line 8". The cell of a local whose access is not whole at its `}`. A content that is cut below 1 and holds a token with no part, and a split by part of an access whose type does not split: "the content holds a `Prophecy`" (sections 2.10, 3.7 and 4.6). Any other token that has a part and is asked whole: `unshare` asks the whole `Seen` (section 4.10). An empty cell taken as its bytes, or empty bytes taken as the cell, below part 1 (section 4.6). |
 | LUS4020 | several tokens answer a request | The request and the candidates that answer it. The call names the one it means: `access = mine`. |
 | LUS4021 | a call that takes or gives a value used once stands where nothing is counted | The call, and where it stands: a type, a binding written `0`, an erased function. A call through a function value that is not known is the same, unless the value is held at `0` and its type neither takes nor gives a value used once. So is a call of an action that runs in the body of a tracked function (rule 6 of 1.3). |
 | LUS4022 | a value that holds tokens is opened outside its module | The request, the content it would open, and the module that sees its constructor: "the access to the buffer is inside a `Vec`, which only `vec.lus` opens". A `tracked` value that the search would open or build outside the module of its constructor is the same error (section 4.6). |

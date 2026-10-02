@@ -78,7 +78,8 @@ pub content_bytes = 0 function (T: Type, content: Content(T)) -> Array(Byte, siz
 // Valid(T, bytes) says that `bytes` is a value of T. A hole fills it by
 // looking at T, as it fills NoSize (lang.md 3.5): at an integer type every
 // byte is full; at a Ref(T) the bytes are the eight pieces of one address, in
-// order, and no list of numbers is; the bytes of padding are free.
+// order, where a cell of T at that address ends below 2^64, and no list of
+// numbers is; the bytes of padding are free.
 pub extern Valid: function (T: Type, bytes: List(Content(Byte))) -> 0 Type;
 
 // The value of T that those bytes are. `bytes` occurs in the type of `valid`,
@@ -127,20 +128,36 @@ pub aligned_bytes = function (T: Type, at: Ref(T), aligned: Aligned(T, at))
 // ---- The moves of the checker ----------------------------------------------
 // Where a request asks the bytes of a cell, an access at bytes_of(at) or at a
 // range of it, and the access to the cell is held, the checker writes
-// `as_bytes`. Where a request asks the cell, an access at value_at(raw), and
-// the access at `raw` is held, it writes `as_value`, or `as_uninit` where the
-// bytes are all .Uninit. None is code, and a program has no need to call one.
-// The access to the bytes of a cell is the access to an array of Byte: it is
-// cut by range, split by part and found by its address as any access is.
+// `as_bytes`, or `as_full_bytes` below part 1. Where a request asks the cell,
+// an access at value_at(raw), and the access at `raw` is held, it writes
+// `as_value`, or `as_uninit` where the bytes are all .Uninit. None is code,
+// and a program has no need to call one. The access to the bytes of a cell is
+// the access to an array of Byte: it is cut by range, split by part and found
+// by its address as any access is.
+//
+// An empty cell and its bytes spell one state two ways: .Uninit, and
+// [.Uninit; size(T)]. So an empty cell goes to its bytes, and back, through
+// its whole access only: part 1 (lang.md 2.10). An empty cell below part 1 is
+// neither read nor written.
 
-// The access to a cell is the access to its bytes, at the same part.
+// The whole access to a cell is the whole access to its bytes, whatever the
+// cell holds.
 pub extern as_bytes: tracked function (
     T: Type,
     at: Ref(T),
     content: Content(T),
+    access: Access(at, content),
+) -> (bytes: Access(bytes_of(at), content_bytes(content)));
+
+// The access to a cell that holds a value is the access to its bytes, at the
+// same part.
+pub extern as_full_bytes: tracked function (
+    T: Type,
+    at: Ref(T),
+    item: 0 T,
     part: Part,
-    access: Access(at, content, part),
-) -> (bytes: Access(bytes_of(at), content_bytes(content), part));
+    access: Access(at, .Init(item), part),
+) -> (bytes: Access(bytes_of(at), content_bytes(.Init(item), T = T), part));
 
 // The access to bytes that are a value of T, at an address aligned for T, is
 // the access to a cell of T that holds that value.
@@ -154,14 +171,14 @@ pub extern as_value: tracked function (
     access: Access(raw, bytes, part),
 ) -> (cell: Access(value_at(raw, T = T), from_bytes(valid), part));
 
-// Bytes that nothing defined are an empty cell again, and owe no Valid.
+// Bytes that nothing defined are an empty cell again, and owe no Valid. The
+// access is whole.
 pub extern as_uninit: tracked function (
     T: Type,
     raw: Ref(Array(Byte, size(T))),
-    part: Part,
     aligned: Aligned(T, raw),
-    access: Access(raw, [.Uninit; size(T)], part),
-) -> (cell: Access(value_at(raw, T = T), .Uninit, part));
+    access: Access(raw, [.Uninit; size(T)]),
+) -> (cell: Access(value_at(raw, T = T), .Uninit));
 
 // ---- Copying and freezing --------------------------------------------------
 
@@ -217,6 +234,17 @@ pub extern freeze_bytes: function (
         -> Eq(content_at(contents(numbers(values)), i), .Init(number(n = k))),
     access: Access(at, contents(numbers(values))),
 );
+
+// Plain(T) says that every list of size(T) numbers is a value of T: an
+// integer type, Byte, an Unaligned of one, and an array, a tuple or a record
+// of those. No address, no tag and no function is in it. It is what a source
+// of bits that the program does not control owes, as a register of the
+// hardware is (lang.md 3.5, 4.2). A hole fills it, by the rules of Valid, and
+// a generic function takes it as a premise and passes it on.
+pub Plain = function (T: Type) -> 0 Type {
+    function (values: List(u8), long: Eq(length(numbers(values)), size(T)))
+        -> Valid(T, contents(numbers(values)))
+};
 
 // ---- Packed data -----------------------------------------------------------
 // Unaligned(T) is T at alignment 1: the same bytes, at any address. Bytes are

@@ -61,10 +61,10 @@ extern:
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
 | `device.lus` | 5 | 1 | | 4 | | 2 | 2 |
 | `effects.lus` | 6 | 2 | | 4 | 2 | | 2 |
-| `bytes.lus` | 27 | 6 | | 21 | | | 21 |
+| `bytes.lus` | 28 | 6 | | 22 | | | 22 |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 5 | 5 | | | | | |
-| all | 247 | 68 | 3 | 176 | 137 | 13 | 26 |
+| all | 248 | 68 | 3 | 177 | 137 | 13 | 27 |
 
 ### Where a statement of the library is not proved as written
 
@@ -291,7 +291,7 @@ machine has of bytes: the values and the operators, and no cell of a byte.
 
 | File | Names | Instructions | Calls to C | Facts | Moves |
 |---|---|---|---|---|---|
-| `bytes.lus` | `Byte`, `piece`, `to_bytes`, `Valid`, `from_bytes`, `Unaligned` | `number`, `value`, `bytes_of`, `value_at`, `freeze_bytes`, `pack`, `unpack` | `copy_bytes` | `value_number`, `bytes_len`, `from_to_bytes`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `unaligned_size`, `unaligned_align`, `unpack_pack`, `pack_unpack` | `as_bytes`, `as_value`, `as_uninit` |
+| `bytes.lus` | `Byte`, `piece`, `to_bytes`, `Valid`, `from_bytes`, `Unaligned` | `number`, `value`, `bytes_of`, `value_at`, `freeze_bytes`, `pack`, `unpack` | `copy_bytes` | `value_number`, `bytes_len`, `from_to_bytes`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `unaligned_size`, `unaligned_align`, `unpack_pack`, `pack_unpack` | `as_bytes`, `as_full_bytes`, `as_value`, `as_uninit` |
 | `device.lus` | `Device` | `read`, `write` | | | `split_device`, `join_device` |
 | `effects.lus` | `Host`, `Str` | | `puts`, `exit` | | `open_heap`, `close_heap` |
 
@@ -628,9 +628,9 @@ model builds after each. Step 5 moves the types to bytes while the
 machine still lets a word in a cell, which no type puts there. Step 7
 closes that.
 
-**What the library owes.** Three things found while the design was
-written. The library was changed for the first, and no extern was
-changed for the other two.
+**What the library owes.** Four things found while the design was
+written. The library was changed for each: an extern for the first, the
+second and the fourth, and the rule of `Valid` for the third.
 
 - **`index`, `slice` and the address of a field take no access**, and
   each adds to a number. `with_address(at, a)` gave a `Ref` at any `a`
@@ -650,7 +650,7 @@ changed for the other two.
   `index`, `slice` and `with_address` use none of the new premises. To
   prove them with a bounded number, the reading of `Ref(T)` has to
   carry the bound, which is not done.
-- **`as_bytes` and `as_uninit` at a part below 1** give a content spelled
+- **`as_bytes` and `as_uninit` at a part below 1** gave a content spelled
   another way: `.Uninit` becomes `[.Uninit; size(T)]` and back. The
   library derives nothing false from it: the two accesses are at
   `at` and at `bytes_of(at)`, two terms, and no law makes them one. The
@@ -667,17 +667,40 @@ changed for the other two.
   updates at part 1. The library is proved as written only if it asks
   part 1 of `as_uninit`, and of `as_bytes` where the content, or a cell
   of an array type inside it, is `.Uninit`. An empty cell below part 1
-  is neither read nor written, so no program loses a use.
-- **`Valid` at `Ref(T)` does not ask the type of the address** whose
+  is neither read nor written, so no program loses a use. The library
+  now asks part 1 of `as_uninit`, and of `as_bytes`, which takes any
+  content; below part 1 the move is `as_full_bytes`, which takes a
+  content `.Init(item)` (`lang.md` 4.6). A cell of an array type inside
+  `item` that is `.Uninit`, an element of an array of arrays, is not
+  asked yet: `as_full_bytes` takes it at any part.
+- **`Valid` at `Ref(T)` did not ask the type of the address** whose
   pieces the bytes are (`lang.md` 3.5), and the bound of a `Ref(T)`
   names `size(T)`. `with_address` gives a `Ref(Byte)` at `2^64 - 8`:
   `fits` holds, since a byte there ends below `2^64`. It is written in a
   cell, the cell is taken as its bytes, and the bytes are `Valid` at
   `Ref(P)` with `P` a record of two `u64`. The `Ref(P)` read back has
   the number `2^64 - 8`, and the address of its second field is zero.
-  The model will ask, in the reading of `Valid` at `Ref(T)`, that a cell
-  of `T` at the number of the address ends below `2^64`, which the
-  library does not give.
+  The library now asks it (`lang.md` 3.5, "The bound of an address"):
+  the pieces of `of: Ref(U)` are `Valid` at `Ref(T)` where `T` is `U`,
+  where `size(T)` is at most `size(U)`, or where
+  `Lt(add(nat(address(of)), size(T)), pow2(64))` is decided, and the same
+  at a `Ref` in a field and at the address of a type of one word. Every
+  `Ref` made from bytes goes through `Valid`, by `from_bytes` or
+  `as_value`. `value_at`, `bytes_of`, `pack`, `unpack`, `from_exposed`
+  and a cast between equal types keep the type the address points to, or
+  its size. The model will ask the same in its reading of `Valid` at
+  `Ref(T)`: that a cell of `T` at the number of the address ends below
+  `2^64`. That reading is not written yet.
+
+- **`device.read` gave any bits at any type.** The model has no
+  register, so it has no lemma of `read`. Any reading of it gives bits
+  that the program did not write, and at `T = Ref(U)` those are a `Ref`
+  with no bound, and at a type with a tag a tag of no constructor.
+  `read` now takes `plain: Plain(T)`, a definition of `bytes.lus`: every
+  list of `size(T)` numbers is `Valid` at `T` (`lang.md` 3.5). So the
+  lemma the model owes for `read` is over a list of numbers and the
+  reading of `Valid`, and gives `from_bytes` of them. `write` is
+  unchanged.
 
 **How far.** Steps 1 to 4 are done. `in_block`, the mark of a cell, says
 that its block ends below `2^64` (`in_block_number`), and `placed` gives

@@ -475,3 +475,93 @@ fn a_conversion_of_a_field_moved_as_bytes_is_the_number() {
          };\n",
     );
 }
+
+// ---- an empty cell below part 1 -------------------------------------------------
+
+/// An empty cell and its bytes spell one state two ways: `.Uninit`, and
+/// `[.Uninit; size(T)]`. At `T = Array(Byte, n)` the two are one cell at one
+/// type, so half of the access taken through the move and the other half
+/// kept would agree on two contents. An empty cell below part 1 is neither
+/// read nor written, so the move asks part 1 (`lang.md` 2.10): the error is
+/// the one a write gives.
+#[test]
+fn empty_bytes_below_part_1_are_no_empty_cell() {
+    let out = fails(
+        "empty_bytes_below_part_1_are_no_empty_cell",
+        "LUS4019",
+        "pub half = function (raw: Ref(Array(Byte, size(u64))), aligned: Aligned(u64, raw),\n\
+         \x20                     access: Access(raw, [.Uninit; size(u64)], 1/2))\n\
+         \x20   -> (at: Ref(u64), access: Access(at, .Uninit, 1/2)) {\n\
+         \x20   (at = bytes.value_at(raw, T = u64))\n\
+         };\n",
+    );
+    assert!(out.text.contains("below part 1"), "{}", out.text);
+}
+
+#[test]
+fn an_empty_cell_below_part_1_is_not_its_bytes() {
+    let out = fails(
+        "an_empty_cell_below_part_1_is_not_its_bytes",
+        "LUS4019",
+        "pub half = function (word: Ref(u64), access: Access(word, .Uninit, 1/2))\n\
+         \x20   -> (raw: Ref(Array(Byte, size(u64))),\n\
+         \x20       access: Access(raw, [.Uninit; size(u64)], 1/2)) {\n\
+         \x20   (raw = bytes.bytes_of(at = word))\n\
+         };\n",
+    );
+    assert!(out.text.contains("below part 1"), "{}", out.text);
+}
+
+/// A content that is not known to be full is taken as its bytes at part 1
+/// only: it may be empty.
+#[test]
+fn a_content_not_known_to_be_full_below_part_1_is_not_its_bytes() {
+    fails(
+        "a_content_not_known_to_be_full_below_part_1_is_not_its_bytes",
+        "LUS4019",
+        "pub half = function (word: Ref(u64), content: 0 Content(u64),\n\
+         \x20                     access: Access(word, content, 1/2))\n\
+         \x20   -> (raw: Ref(Array(Byte, size(u64))),\n\
+         \x20       access: Access(raw, bytes.content_bytes(content), 1/2)) {\n\
+         \x20   (raw = bytes.bytes_of(at = word))\n\
+         };\n",
+    );
+}
+
+/// A cell that holds a value is its bytes at any part, and the bytes of a
+/// value are the cell again at that part.
+#[test]
+fn a_full_cell_is_its_bytes_at_any_part() {
+    passes(
+        "a_full_cell_is_its_bytes_at_any_part",
+        "memory = std.memory;\n\
+         pub half = function (word: Ref(u64), held: 0 u64, part: 0 Part,\n\
+         \x20                     access: Access(word, held, part))\n\
+         \x20   -> (raw: Ref(Array(Byte, size(u64))),\n\
+         \x20       access: Access(raw, bytes.content_bytes(held), part)) {\n\
+         \x20   (raw = bytes.bytes_of(at = word))\n\
+         };\n\
+         pub back = function (word: Ref(u64), held: 0 u64, access: Access(word, held, 1/2))\n\
+         \x20   -> (count: u64, access: Access(word, held, 1/2)) {\n\
+         \x20   raw = bytes.bytes_of(at = word);\n\
+         \x20   (number = seen) = memory.expose(at = raw);\n\
+         \x20   peek(at = word)\n\
+         };\n",
+        &[],
+    );
+}
+
+/// An empty cell at part 1 is its bytes, and empty bytes at part 1 are the
+/// cell.
+#[test]
+fn an_empty_cell_at_part_1_is_its_bytes_and_back() {
+    passes(
+        "an_empty_cell_at_part_1_is_its_bytes_and_back",
+        "pub there = function (word: Ref(u64), access: Access(word, .Uninit))\n\
+         \x20   -> (raw: Ref(Array(Byte, size(u64))),\n\
+         \x20       access: Access(raw, [.Uninit; size(u64)])) {\n\
+         \x20   (raw = bytes.bytes_of(at = word))\n\
+         };\n",
+        &[],
+    );
+}

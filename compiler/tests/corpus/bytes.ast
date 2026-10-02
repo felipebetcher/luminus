@@ -471,6 +471,47 @@
               (name Content)
               (arg
                 (name T)))))
+        (binder access
+          (type
+            (call
+              (name Access)
+              (arg
+                (name at))
+              (arg
+                (name content)))))
+        (result
+          (tuple_type
+            (binder bytes
+              (type
+                (call
+                  (name Access)
+                  (arg
+                    (call
+                      (name bytes_of)
+                      (arg
+                        (name at))))
+                  (arg
+                    (call
+                      (name content_bytes)
+                      (arg
+                        (name content)))))))))))))
+(extern (pub) as_full_bytes
+  (type
+    (mark tracked
+      (function
+        (binder T
+          (type
+            (type)))
+        (binder at
+          (type
+            (call
+              (name Ref)
+              (arg
+                (name T)))))
+        (binder item
+          (type
+            (mark 0
+              (name T))))
         (binder part
           (type
             (name Part)))
@@ -481,7 +522,10 @@
               (arg
                 (name at))
               (arg
-                (name content))
+                (call
+                  (ctor Init)
+                  (arg
+                    (name item))))
               (arg
                 (name part)))))
         (result
@@ -499,7 +543,12 @@
                     (call
                       (name content_bytes)
                       (arg
-                        (name content))))
+                        (call
+                          (ctor Init)
+                          (arg
+                            (name item))))
+                      (arg T
+                        (name T))))
                   (arg
                     (name part)))))))))))
 (extern (pub) as_value
@@ -605,9 +654,6 @@
                       (name size)
                       (arg
                         (name T)))))))))
-        (binder part
-          (type
-            (name Part)))
         (binder aligned
           (type
             (call
@@ -628,9 +674,7 @@
                   (call
                     (name size)
                     (arg
-                      (name T)))))
-              (arg
-                (name part)))))
+                      (name T))))))))
         (result
           (tuple_type
             (binder cell
@@ -645,9 +689,7 @@
                       (arg T
                         (name T))))
                   (arg
-                    (ctor Uninit))
-                  (arg
-                    (name part)))))))))))
+                    (ctor Uninit)))))))))))
 (extern (pub) copy_bytes
   (type
     (function
@@ -973,6 +1015,54 @@
                 (name Access)
                 (arg
                   (name at))
+                (arg
+                  (call
+                    (name contents)
+                    (arg
+                      (call
+                        (name numbers)
+                        (arg
+                          (name values))))))))))))))
+(def (pub) Plain
+  (function
+    (binder T
+      (type
+        (type)))
+    (result
+      (mark 0
+        (type)))
+    (body
+      (block
+        (tail
+          (function
+            (binder values
+              (type
+                (call
+                  (name List)
+                  (arg
+                    (name u8)))))
+            (binder long
+              (type
+                (call
+                  (name Eq)
+                  (arg
+                    (call
+                      (name length)
+                      (arg
+                        (call
+                          (name numbers)
+                          (arg
+                            (name values))))))
+                  (arg
+                    (call
+                      (name size)
+                      (arg
+                        (name T)))))))
+            (result
+              (call
+                (name Valid)
+                (arg
+                  (name T))
                 (arg
                   (call
                     (name contents)

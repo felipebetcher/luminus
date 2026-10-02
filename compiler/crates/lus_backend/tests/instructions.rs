@@ -2002,9 +2002,10 @@ impl Registers {
             ]
         };
         // pub extern read: function (T: * Type, at: Ref(T), part: Part,
-        //     device: Device(at, part)) -> (got: T, device);
-        let binders = head(hand);
-        let under = hand.b.var(3);
+        //     device: Device(at, part), plain: Plain(T)) -> (got: T, device);
+        let mut binders = head(hand);
+        binders.push(hand.binder("plain", Erased));
+        let under = hand.b.var(4);
         let got = hand.b.written(Written::None, "got", under);
         let device = hand.binder("device", Token);
         let result = hand.b.tuple_ty(&[got, device]);
@@ -2050,7 +2051,13 @@ impl Hand {
 
     /// `name = device.read(of, at, held);`, of the address `at` in scope.
     fn read_register(&mut self, registers: &Registers, body: &mut Body, name: &str, of: TermId) {
-        let args = [of, self.v(body, "at"), self.erased(), self.v(body, "held")];
+        let args = [
+            of,
+            self.v(body, "at"),
+            self.erased(),
+            self.v(body, "held"),
+            self.erased(),
+        ];
         let call = self.call(registers.read, &args);
         let ty = self.got_ty(of);
         self.bind(body, name, ty, call);

@@ -1,0 +1,21 @@
+// The hardware gives any bits. Read at `Ref(u64)` they would be an address
+// that nothing bounds, the null one among them: `.Some` of it may be the
+// word of `.None`. A register is read at a type of which every list of
+// `size(T)` numbers is a value, and a `Ref` is none (lang.md 3.5, 4.2).
+
+(Host, puts) = std.effects;
+(Ref) = std.memory;
+device = std.device;
+
+extern POINTER: Ref(Ref(u64));
+extern WORDS: Ref((low: u32, high: u64));
+
+main = function (host: Host) -> (host) {
+    words = device.read(at = WORDS).got;
+    at = device.read(at = POINTER).got;   //~ ERROR LUS3005
+    link: Option(Ref(u64)) = .Some(value = at);
+    match link {
+        .Some { puts(text = "an address"); }
+        .None { puts(text = "null"); }
+    };
+};
