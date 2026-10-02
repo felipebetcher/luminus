@@ -415,6 +415,153 @@ fn the_bound_of_a_machine_number_comes_after_every_other_fact() {
     ar.accepted(lemma);
 }
 
+/// `Sign`, `Width` and `Integer` of `machine.lus`, with `nat` declared for
+/// every width: `function (width: Width, x: Integer(.Unsigned, width)) ->
+/// Nat`. It gives the type `Integer(.Unsigned, width)` at the width of that
+/// number among the four, and that width.
+fn widths(ar: &mut Arith, number: usize) -> (TermId, TermId) {
+    use lus_core::ids::Class;
+    let fx = &mut ar.fx;
+    let sign = fx.b.declare_type_of("Sign", &[], &[], Some(Class::Zero));
+    let signs = ["Unsigned", "Signed"].map(|name| fx.b.declare_ctor(sign, name, &[], &[]));
+    let width = fx.b.declare_type_of("Width", &[], &[], Some(Class::Zero));
+    let all = ["W8", "W16", "W32", "W64"].map(|name| fx.b.declare_ctor(width, name, &[], &[]));
+    let sign_ty = fx.b.type_con(sign);
+    let sign_key = fx.erased("sign", sign_ty);
+    let width_ty = fx.b.type_con(width);
+    let width_key = fx.erased("width", width_ty);
+    let many = fx.b.sort_of(SortClass::Many);
+    let former = fx.b.pi(&[sign_key, width_key], many);
+    let integer = fx.declare("Integer", former, None, GlobalKind::Extern, true);
+    let unsigned = fx.ctor(signs[0]);
+    let width_var = fx.var(0);
+    let word = fx.call(integer, &[unsigned, width_var]);
+    let x = fx.many("x", word);
+    let nat = fx.nat_ty();
+    let of_width = fx.b.pi(&[width_key, x], nat);
+    let nat_of = fx.b.declare("nat", of_width);
+    let builtins = fx.b.signature.builtins_mut();
+    builtins.integer = Some(integer);
+    builtins.sign = Some(sign);
+    builtins.unsigned = Some(signs[0]);
+    builtins.signed = Some(signs[1]);
+    builtins.width = Some(width);
+    builtins.widths = all.map(Some);
+    builtins.nat_of_u64 = Some(nat_of);
+    ar.nat_of_u64 = nat_of;
+    let unsigned = ar.fx.ctor(signs[0]);
+    let chosen = ar.fx.ctor(all[number]);
+    (ar.fx.call(integer, &[unsigned, chosen]), chosen)
+}
+
+#[test]
+fn the_bound_of_a_machine_number_is_that_of_its_width() {
+    // `function (x: Integer(.Unsigned, width)) -> Lt(nat(x), top)`: fact 0
+    // is the negated goal, `nat(x) - top >= 0`, and fact 1 the bound of the
+    // width, `pow2(bits) - 1 - nat(x) >= 0`. Their sum is below zero when
+    // `top` is `pow2(bits)`, and at no lower `top`.
+    let lemma_at = |number: usize, top: BigUint| {
+        let mut ar = arith();
+        let (word, width) = widths(&mut ar, number);
+        let x = ar.fx.erased("x", word);
+        let x_in_goal = ar.fx.var(0);
+        let nat_x = ar.call(ar.nat_of_u64, &[width, x_in_goal]);
+        let top = ar.fx.b.big_nat_lit(top);
+        let conclusion = ar.fx.lt_of(nat_x, top);
+        let goal = ar.fx.b.pi(&[x], conclusion);
+        let certificate = add_then(
+            &[FactRef::Problem(0), FactRef::Problem(1)],
+            Certificate::End(EndAt::Negative(FactRef::Derived(0))),
+        );
+        let lemma = ar.lemma(goal, &[], Some(Evidence::Arithmetic(certificate)));
+        (ar, lemma)
+    };
+    for (number, bits) in [(0, 8u32), (1, 16), (2, 32), (3, 64)] {
+        let (ar, lemma) = lemma_at(number, one() << bits);
+        ar.accepted(lemma);
+        let (ar, lemma) = lemma_at(number, (one() << bits) - one());
+        ar.refused(lemma, Why::Evidence);
+    }
+}
+
+/// `Arith` and `nat_op` of `machine.lus`, declared with no body: the
+/// translation reads the call by the operation it names. It gives
+/// `nat_op(op, a, b)` at the operation of that number among the five.
+fn nat_op(ar: &mut Arith, number: usize, a: TermId, b: TermId) -> TermId {
+    let fx = &mut ar.fx;
+    let ops = fx.b.declare_type("Arith", &[], &[]);
+    let all =
+        ["Add", "Sub", "Mul", "Div", "Rem"].map(|name| fx.b.declare_ctor(ops, name, &[], &[]));
+    let ops_ty = fx.b.type_con(ops);
+    let nat = fx.nat_ty();
+    let op = fx.many("op", ops_ty);
+    let x = fx.many("a", nat);
+    let y = fx.many("b", nat);
+    let ty = fx.b.pi(&[op, x, y], nat);
+    let function = fx.b.declare("nat_op", ty);
+    fx.b.signature.builtins_mut().nat_op = Some(function);
+    let op = fx.ctor(all[number]);
+    fx.call(function, &[op, a, b])
+}
+
+/// `function (a: Nat, b: Nat, h: Le(add(a, b), 10)) -> Le(nat_op(op, a, b),
+/// 10)` at the operation of that number, with the certificate that adds
+/// its two facts.
+fn below_ten(number: usize) -> (Arith, GlobalId) {
+    let mut ar = arith();
+    let nat = ar.fx.nat_ty();
+    let a = ar.fx.erased("a", nat);
+    let b = ar.fx.erased("b", nat);
+    let (a_in_h, b_in_h) = (ar.fx.var(1), ar.fx.var(0));
+    let sum = ar.call(ar.add, &[a_in_h, b_in_h]);
+    let ten = ar.fx.lit(10);
+    let bounded = ar.fx.le_of(sum, ten);
+    let h = ar.fx.erased("h", bounded);
+    let (a_in_goal, b_in_goal) = (ar.fx.var(2), ar.fx.var(1));
+    let computed = nat_op(&mut ar, number, a_in_goal, b_in_goal);
+    let ten = ar.fx.lit(10);
+    let conclusion = ar.fx.le_of(computed, ten);
+    let goal = ar.fx.b.pi(&[a, b, h], conclusion);
+    let h_in_goal = ar.fx.var(0);
+    let certificate = add_then(
+        &[FactRef::Problem(0), FactRef::Problem(1)],
+        Certificate::End(EndAt::Negative(FactRef::Derived(0))),
+    );
+    let lemma = ar.lemma(goal, &[h_in_goal], Some(Evidence::Arithmetic(certificate)));
+    (ar, lemma)
+}
+
+#[test]
+fn a_nat_op_is_read_as_the_function_its_operation_names() {
+    // Fact 0 is the hypothesis, `10 - a - b >= 0`, and fact 1 the negated
+    // goal. At `.Add` that is `a + b - 11 >= 0`, and the two sum to
+    // `-1 >= 0`.
+    let (ar, lemma) = below_ten(0);
+    ar.accepted(lemma);
+    // A product of two numbers that are not closed is an atom: the sum of
+    // the two facts still names it.
+    let (ar, lemma) = below_ten(2);
+    ar.refused(lemma, Why::Evidence);
+}
+
+#[test]
+fn a_nat_op_at_sub_is_the_truncated_difference() {
+    // `function (a: Nat, b: Nat) -> Le(nat_op(.Sub, a, b), sub(a, b))`: the
+    // two sides are one unknown, so the negated goal is `-1 >= 0`.
+    let mut ar = arith();
+    let nat = ar.fx.nat_ty();
+    let a = ar.fx.erased("a", nat);
+    let b = ar.fx.erased("b", nat);
+    let (a_in_goal, b_in_goal) = (ar.fx.var(1), ar.fx.var(0));
+    let computed = nat_op(&mut ar, 1, a_in_goal, b_in_goal);
+    let (a_in_goal, b_in_goal) = (ar.fx.var(1), ar.fx.var(0));
+    let difference = ar.call(ar.sub, &[a_in_goal, b_in_goal]);
+    let conclusion = ar.fx.le_of(computed, difference);
+    let goal = ar.fx.b.pi(&[a, b], conclusion);
+    let lemma = ar.lemma(goal, &[], Some(Evidence::Arithmetic(ends_at(0))));
+    ar.accepted(lemma);
+}
+
 #[test]
 fn an_equation_states_its_left_side_minus_its_right_first() {
     // `function (a: Nat, b: Nat, h: Eq(Nat, a, b)) -> Le(a, b)`: fact 0 is
