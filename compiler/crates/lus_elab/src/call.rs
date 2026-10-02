@@ -157,22 +157,23 @@ fn call(
             ),
         ));
     }
-    // A function whose result is `Const U` runs in the checker, which has no
-    // memory yet (`lang.md` 2.15). `memory.static` is the one that needs
-    // none: it stands as the value of a definition at the top level, where
-    // it makes a cell, and anywhere else it is an extern with no equation
-    // (`lang.md` 2.2 and 2.15).
+    // A function whose result is `const U` runs in the checker: its call is
+    // computed where it stands (`lang.md` 2.15). `memory.static` is the one
+    // that is not run: it stands as the value of a definition at the top
+    // level, where it makes a cell, and anywhere else it is an extern with
+    // no equation (`lang.md` 2.2 and 2.15).
     if let Some(Term::Global(global)) = ctx.cx().store().term(fun)
         && ctx.cx().signature().runs_in_checker(global)
     {
         let makes_a_cell = ctx.cx().signature().builtins().static_cell == Some(global);
-        if !makes_a_cell {
-            return Err(ElabError::not_built_yet(
-                ctx.expr_loc(expr),
-                "a function with a `const` result",
-            ));
+        if !makes_a_cell && crate::checker_call::stands_alone(ctx) {
+            let name = callee_name(ctx, callee).unwrap_or_default();
+            let expected = expected.cloned();
+            return crate::checker_call::stand(ctx, expr, &name, &mut |ctx| {
+                call(ctx, expr, callee, args, expected.as_ref())
+            });
         }
-        if !ctx.take_static_site(expr) {
+        if makes_a_cell && !ctx.take_static_site(expr) {
             return Err(static_is_stuck(ctx, expr, callee));
         }
     }

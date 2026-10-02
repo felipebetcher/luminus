@@ -362,6 +362,9 @@ pub struct ConstSite {
     pub node: TermId,
     /// The type of `e`.
     pub ty: Value,
+    /// True for a call of a function the checker runs, which writes no
+    /// `const`.
+    pub call: bool,
 }
 
 /// An argument given to a key at a call (`lang.md` 2.15): it has to be
@@ -700,6 +703,8 @@ pub struct Ctx<'s> {
     key_sites: Vec<KeySite>,
     /// How many `const` the expression being elaborated stands inside.
     inside_const: u32,
+    /// True in the body of a function the checker runs (`lang.md` 2.15).
+    checker_body: bool,
     /// The value of the top-level definition being elaborated, while a call
     /// of `memory.static` may still stand there (`lang.md` 2.2).
     static_site: Option<ExprId>,
@@ -850,6 +855,7 @@ impl<'s> Ctx<'s> {
             const_sites: Vec::new(),
             key_sites: Vec::new(),
             inside_const: 0,
+            checker_body: false,
             static_site: None,
             erased_as: ErasedAs::Type,
             body_runs: true,
@@ -2934,6 +2940,18 @@ impl<'s> Ctx<'s> {
         self.inside_const
     }
 
+    /// Says whether the body being elaborated is the body of a function the
+    /// checker runs, and gives what was said before, which the caller puts
+    /// back.
+    pub fn set_checker_body(&mut self, runs: bool) -> bool {
+        std::mem::replace(&mut self.checker_body, runs)
+    }
+
+    /// True in the body of a function the checker runs (`lang.md` 2.15).
+    pub fn checker_body(&self) -> bool {
+        self.checker_body
+    }
+
     /// Marks the local at that level as a key.
     pub fn set_key(&mut self, level: Lvl) {
         if let Some(local) = self
@@ -3447,6 +3465,7 @@ impl<'s> Ctx<'s> {
         self.limit_work();
         self.position = Position::Runtime;
         self.body_runs = true;
+        self.checker_body = false;
         self.parameters = None;
         self.in_code.clear();
         self.bind_first.clear();

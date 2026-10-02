@@ -3713,7 +3713,9 @@ const u64`". Such a binder is no key: the function is not compiled once per
 value, and a call writes the binder by name as it writes any other. Every
 argument is then closed, and a binder may be an address of
 the checker's memory or a token of it, which never reach code that runs. Its
-body runs with the checker's memory. A call stands on a path the checker
+body runs with the checker's memory. The body is no code that runs, so nothing
+in it is a closed computation, and no call in it writes `const` (LUS2028). A
+call stands on a path the checker
 decides, as a write to a constant does (LUS2034), and its result is
 materialized where code that runs uses it:
 

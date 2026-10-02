@@ -585,6 +585,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`memory.static` runs in the checker.** The top level stays the checker's (2.2), and the value a cell of static memory starts with is computed, as every value at the top level is. A call anywhere but as the whole value of a top-level definition is stuck, the error of every `const` that has no value: a cell made inside a function would be made once per call or once per program, and neither is what the text shows. Rejected: a silent hoist of the call to the top level.
 
+**The body of a function the checker runs has no closed computation.** LUS2028 keeps work from moving between the checker and the machine with no word. In this body nothing can move: all of it is the checker's, and its `const` binders are closed, so nearly every line would be one. Rejected: asking `const` there, a word on every statement that says what the signature said.
+
 **A `const` binder of a function the checker runs is no key.** The whole function runs in the checker, so there is nothing to compile once per value, and the call writes the binder as it writes any other.
 
 **A materialized value holds no token.** It is pasted into every place it stands, the `!` of linear logic, and a copied token is a resource from nothing (LUS2031). A constant of class `1` with no token is allowed, fresh at each mention: its copy duplicates nothing that exists. A constructor of a `tracked type` is a token, with fields or with none, so an empty `Stack`, which holds the `.Nil` of `Holds`, is no constant: copied, it would be a token that its module did not make. Inside what the checker runs nothing is copied, and a token is fine.

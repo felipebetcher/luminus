@@ -799,7 +799,14 @@ fn define(
     let ghost = ctx
         .global_of_item(item)
         .is_some_and(|global| ctx.cx().signature().is_ghost(global));
-    if !ghost && roles::class_here(ctx, &ty)? != Class4::Zero {
+    // The body of a function the checker runs is no code that runs: every
+    // call in it is computed already, so none is asked a `const` (`lang.md`
+    // 2.15).
+    let checker_runs = declared.into_iter().chain([value]).any(|written| {
+        ctx.ast()
+            .is_some_and(|ast| function::result_is_const(ast, written))
+    });
+    if !ghost && !checker_runs && roles::class_here(ctx, &ty)? != Class4::Zero {
         crate::constant::closed_computations(ctx, closed, term, &skipped)?;
     }
     let global = match ctx.global_of_item(item) {

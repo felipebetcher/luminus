@@ -40,13 +40,15 @@ use crate::class::{ClassFormula, Locals, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{self, Cx, force, open_telescope, reduce_builtin};
 use crate::ids::{
-    CtorId, FixId, GlobalId, Lvl, MatchId, MetaId, Name, TelescopeId, TermId, TypeConId,
+    Class, CtorId, FixId, GlobalId, Lvl, MatchId, MetaId, Name, TelescopeId, TermId, TypeConId,
 };
 use crate::nat;
 use crate::quote::{QuoteMode, quote};
 use crate::signature::GlobalKind;
 use crate::term::{Binder, FixKind, PiClass, Term, Unfold, Written};
 use crate::value::{Args, Closure, Elim, Env, Head, Lazy, UnfoldHead, Value};
+
+mod memory;
 
 /// How many steps a `const` may take before it is cut short (`lang.md`
 /// 2.15).
@@ -77,6 +79,9 @@ pub enum Stuck {
     /// hold of: the result does not fit, the divisor is zero, the count is
     /// not below the width (`lang.md` 2.12). It has no value to compute.
     Owes(GlobalId),
+    /// An address of the checker's memory, or a token of it, in the value
+    /// that leaves: neither has a value form (`lang.md` 2.15, LUS2035).
+    Memory,
 }
 
 /// Why a strict evaluation did not give a value form.
@@ -339,6 +344,8 @@ struct Run<'c, 's> {
     ends: BTreeMap<TermId, Option<Stuck>>,
     /// Whether each global read is erased by its type.
     erased_globals: BTreeMap<GlobalId, bool>,
+    /// The checker's memory (`lang.md` 2.15).
+    memory: memory::Memory,
 }
 
 /// How many turns [`Run::whnf`] takes that are no reduction, such as seeing
@@ -358,6 +365,7 @@ impl<'c, 's> Run<'c, 's> {
             heads: BTreeMap::new(),
             ends: BTreeMap::new(),
             erased_globals: BTreeMap::new(),
+            memory: memory::Memory::default(),
         }
     }
 
@@ -492,6 +500,29 @@ impl<'c, 's> Run<'c, 's> {
         }
         let ty = self.lazy(vars, ty)?;
         self.erased_value(&ty)
+    }
+
+    /// True when a binder that is not in the program holds a token: it is
+    /// written `tracked`, or its type is of class `tracked` (`lang.md` 1.1).
+    /// What gives a token may write, so it runs where it is written, in the
+    /// order of its block (`lang.md` 2.15); only what is of class `0` waits
+    /// to be read.
+    fn token(&mut self, written: Written, ty: TermId, vars: &Vars) -> Result<bool, Stop> {
+        match written {
+            Written::Tracked => Ok(true),
+            Written::Ghost => Ok(false),
+            Written::Once | Written::None => {
+                let ty = self.lazy(vars, ty)?;
+                let class = class_of(self.cx, Locals::Types(self.scope.types), &ty)?;
+                Ok(class.counts_as() == Class::Tracked)
+            }
+        }
+    }
+
+    /// True when a binder is neither in the program nor a token: nothing of
+    /// it runs.
+    fn waits(&mut self, written: Written, ty: TermId, vars: &Vars) -> Result<bool, Stop> {
+        Ok(self.erased(written, ty, vars)? && !self.token(written, ty, vars)?)
     }
 
     /// True when a value of the type `ty` is erased.
@@ -710,7 +741,9 @@ impl<'c, 's> Run<'c, 's> {
                 }
                 Term::Let(id) => {
                     let data = self.cx.store().let_data(id).ok_or(CoreError::BadId)?;
-                    let slot = if self.erased(data.written, data.ty, &vars)? {
+                    let slot = if let Some(cell) = self.cell_of_let(&vars, data.value, data.ty)? {
+                        cell
+                    } else if self.waits(data.written, data.ty, &vars)? {
                         // A binding whose value may not end runs where it is
                         // written, whatever its class, so it is not erased,
                         // and what reaches it is stuck there (`lang.md` 2.8).
@@ -767,6 +800,14 @@ impl<'c, 's> Run<'c, 's> {
                     vars = vars.push(Slot::Ready(value));
                     term = data.body;
                 }
+                // `[a, b]` and `[e; n]` that run: the list of their elements,
+                // each one run (`lang.md` 2.10 and 2.11).
+                Term::List(elem, items) => {
+                    return Ok(Next::Done(self.list_term(&vars, elem, items)?));
+                }
+                Term::Repeat(elem, item, count) => {
+                    return Ok(Next::Done(self.repeat_term(&vars, term, [elem, item, count])?));
+                }
                 // What is left is a type, a literal, a function, a constructor
                 // alone or a proof: the lazy evaluator's value is the value.
                 Term::Ctor(_)
@@ -781,16 +822,74 @@ impl<'c, 's> Run<'c, 's> {
                 | Term::Integer(..)
                 | Term::Str(_)
                 | Term::Decided(_)
-                // An array type, a list and a built-in form of memory evaluate as
-                // erased evaluation has them: `lang.md` 2.10 gives them no
-                // closed value of their own. A `const` is its value form.
+                // An array type and a built-in form of memory evaluate as
+                // erased evaluation has them. A `const` is its value form.
                 | Term::Array(..)
-                | Term::List(..)
-                | Term::Repeat(..)
                 | Term::Form(_)
                 | Term::Const(..) => return Ok(Next::Done(self.lazy(&vars, term)?)),
             }
         }
+    }
+
+    /// The cell of a local with an address, when the value of a binding is
+    /// one: it is made in the checker's memory (`lang.md` 2.10 and 2.15).
+    /// It is apart from [`Run::eval_tail`] so that the frame of that one
+    /// stays small.
+    #[inline(never)]
+    fn cell_of_let(
+        &mut self,
+        vars: &Vars,
+        value: TermId,
+        ty: TermId,
+    ) -> Result<Option<Slot>, Stop> {
+        let Some(Term::Form(form)) = self.cx.store().term(value) else {
+            return Ok(None);
+        };
+        if !matches!(self.cx.store().form(form), Some(crate::term::Form::Cell(_))) {
+            return Ok(None);
+        }
+        let env = self.env_for(vars, ty)?;
+        Ok(Some(Slot::Ready(self.new_cell(env, ty)?)))
+    }
+
+    /// `[a, b]` that runs: the list of its elements, each one run.
+    #[inline(never)]
+    fn list_term(
+        &mut self,
+        vars: &Vars,
+        elem: TermId,
+        items: crate::term::Range<TermId>,
+    ) -> Result<Value, Stop> {
+        let elem = self.lazy(vars, elem)?;
+        let terms = self.cx.store().terms(items).to_vec();
+        let mut values = Vec::with_capacity(terms.len());
+        for term in terms {
+            let value = self.eval(vars, term)?;
+            values.push(self.whnf(value)?);
+        }
+        self.list_of(elem, values)
+    }
+
+    /// `[e; n]` that runs, by its element type, its element and its count:
+    /// the list of `n` times the value of `e`. A count that is no number is
+    /// left as the lazy evaluator has it.
+    #[inline(never)]
+    fn repeat_term(
+        &mut self,
+        vars: &Vars,
+        term: TermId,
+        parts: [TermId; 3],
+    ) -> Result<Value, Stop> {
+        let [elem, item, count] = parts;
+        let elem = self.lazy(vars, elem)?;
+        let count = self.lazy(vars, count)?;
+        let Some(count) = eval::number_of(self.cx, count, 0)? else {
+            return self.lazy(vars, term);
+        };
+        let count = usize::try_from(count).map_err(|_| Stop::CutShort)?;
+        let item = self.eval(vars, item)?;
+        let item = self.whnf(item)?;
+        self.repeated(elem, item, count)
     }
 
     /// The declared type of a global, forced.
@@ -855,7 +954,7 @@ impl<'c, 's> Run<'c, 's> {
             let erased = match at.checked_sub(lazy_first) {
                 None => true,
                 Some(place) => match binders.get(place) {
-                    Some(binder) => self.erased(binder.written, binder.ty, &binder_vars)?,
+                    Some(binder) => self.waits(binder.written, binder.ty, &binder_vars)?,
                     None => false,
                 },
             };
@@ -938,7 +1037,7 @@ impl<'c, 's> Run<'c, 's> {
         let mut values = Vec::with_capacity(terms.len());
         for (at, &term) in terms.iter().enumerate() {
             let erased = match binders.get(at) {
-                Some(binder) => self.erased(binder.written, binder.ty, &binder_vars)?,
+                Some(binder) => self.waits(binder.written, binder.ty, &binder_vars)?,
                 None => false,
             };
             let value = if erased {
@@ -1042,6 +1141,9 @@ impl<'c, 's> Run<'c, 's> {
     /// one fires, the body when there is one that may be run, and stuck
     /// otherwise.
     fn call_global(&mut self, id: GlobalId, args: Vec<Slot>) -> Result<Next, Stop> {
+        if let Some(op) = self.memory_op(id) {
+            return self.run_memory(op, id, args);
+        }
         if self.has_rule(id) {
             // A rule reads the literals it computes on and never a proof
             // among the arguments, so an erased argument is not made for it:
@@ -1158,6 +1260,11 @@ impl<'c, 's> Run<'c, 's> {
             _ => false,
         };
         if !full {
+            // A field of a token, or of what a tracked function gave, is a
+            // name as the whole is.
+            if self.is_a_name(&value)? {
+                return Ok(eval::project(self.cx, value, field, name)?);
+            }
             return Err(Stop::Stuck(self.stuck_at(&value)?));
         }
         self.step()?;
@@ -1214,6 +1321,20 @@ impl<'c, 's> Run<'c, 's> {
                 // only one (`lang.md` 2.6).
                 if let Some((ctor, 0)) = self.only_ctor(data.type_con)? {
                     (Some(ctor), Vec::new())
+                } else if data.type_con.is_none() && self.is_a_name(&other)? {
+                    // A tuple of tokens that a tracked function gave: each
+                    // field is a name, as the whole is.
+                    let branches = self.cx.store().branches(data.branches);
+                    let names = match branches.first() {
+                        Some(branch) => self.cx.store().names(branch.names).to_vec(),
+                        None => Vec::new(),
+                    };
+                    let mut fields = Vec::with_capacity(names.len());
+                    for (at, name) in names.into_iter().enumerate() {
+                        let at = u32::try_from(at).map_err(|_| CoreError::Malformed)?;
+                        fields.push(eval::project(self.cx, other.clone(), at, name)?);
+                    }
+                    (None, fields)
                 } else {
                     return Err(Stop::Stuck(self.stuck_at(&other)?));
                 }
@@ -1434,6 +1555,7 @@ impl<'c, 's> Run<'c, 's> {
     /// The head a stuck value stopped at.
     fn stuck_at(&self, value: &Value) -> Result<Stuck, Stop> {
         match value {
+            Value::Rigid(Head::Var(level), _) if memory::is_symbol(*level) => Ok(Stuck::Memory),
             Value::Rigid(Head::Var(level), _) => Ok(Stuck::Var(*level)),
             Value::Rigid(Head::Global(id), _) => {
                 let decl = self.cx.signature().global(*id).ok_or(CoreError::BadId)?;
@@ -1517,6 +1639,9 @@ impl<'c, 's> Run<'c, 's> {
     /// is erased and captured freely.
     fn captured(&mut self, value: Value, todo: &mut Vec<Look>) -> Result<(), Stop> {
         match value {
+            Value::Rigid(Head::Var(level), _) if memory::is_symbol(level) => {
+                Err(Stop::Stuck(Stuck::Memory))
+            }
             Value::Rigid(Head::Var(level), _) => {
                 if self.runs(level)? {
                     return Err(Stop::Stuck(Stuck::Var(level)));

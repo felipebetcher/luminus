@@ -81,9 +81,8 @@ const STILL_REPORTS: &[(&str, &[Owed])] = &[
     (
         "table",
         &[
-            ("LUS9001", "examples/table.lus:39"),
-            ("LUS2038", "examples/table.lus:43"),
-            ("LUS2038", "examples/table.lus:50"),
+            ("LUS9001", "examples/table.lus:43"),
+            ("LUS9001", "examples/table.lus:50"),
         ],
     ),
 ];
