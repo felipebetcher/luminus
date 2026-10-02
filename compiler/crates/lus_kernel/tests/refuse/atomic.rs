@@ -11,11 +11,95 @@
 
 use lus_core::ids::{Class, CtorId, GlobalId, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{SortClass, Unfold, Written};
+use lus_core::term::{Binder, SortClass, Unfold, Written};
 use lus_kernel::Why;
 
-use crate::fixture::Case;
-use crate::lends::{Blk, Cell, Lw};
+use crate::fixture::{Case, Fx};
+
+/// The fixture, with the shorthands the programs are written in.
+pub struct World {
+    pub fx: Fx,
+}
+
+impl World {
+    pub fn new() -> World {
+        World { fx: Fx::new() }
+    }
+
+    pub fn word(&mut self) -> TermId {
+        self.fx.u64_ty()
+    }
+
+    pub fn nat(&mut self) -> TermId {
+        self.fx.nat_ty()
+    }
+
+    /// The name `name = function (params) -> result { body }`, which runs.
+    pub fn func(
+        &mut self,
+        name: &str,
+        params: &[Binder],
+        result: TermId,
+        body: TermId,
+    ) -> GlobalId {
+        let ty = self.fx.b.pi(params, result);
+        let value = self.fx.b.lam(params, body);
+        self.fx.define(name, ty, value, false)
+    }
+
+    /// An `extern` that runs, of this type.
+    pub fn extern_fn(&mut self, name: &str, params: &[Binder], result: TermId) -> GlobalId {
+        let ty = self.fx.b.pi(params, result);
+        self.fx.declare(name, ty, None, GlobalKind::Extern, false)
+    }
+
+    pub fn case(self, global: GlobalId) -> Case {
+        let info = self.fx.info();
+        self.fx.case(info, global)
+    }
+}
+
+/// The bindings of a block, and the names in scope for each one. A term made
+/// for a binding stands under the names before it.
+pub struct Blk {
+    names: Vec<&'static str>,
+    lets: Vec<(&'static str, Written, TermId, TermId)>,
+}
+
+impl Blk {
+    pub fn new(names: &[&'static str]) -> Blk {
+        Blk {
+            names: names.to_vec(),
+            lets: Vec::new(),
+        }
+    }
+
+    /// The de Bruijn index of the last variable of that name.
+    pub fn ix(&self, name: &str) -> u32 {
+        let Some(at) = self.names.iter().rposition(|known| *known == name) else {
+            panic!("no variable {name}");
+        };
+        u32::try_from(self.names.len() - 1 - at).unwrap_or(0)
+    }
+
+    pub fn var(&self, world: &mut World, name: &str) -> TermId {
+        world.fx.var(self.ix(name))
+    }
+
+    pub fn bind(&mut self, name: &'static str, written: Written, ty: TermId, value: TermId) {
+        self.lets.push((name, written, ty, value));
+        self.names.push(name);
+    }
+
+    /// The block with `tail` as its last term, under all the names.
+    pub fn finish(self, world: &mut World, tail: TermId) -> TermId {
+        let mut body = tail;
+        for (name, written, ty, value) in self.lets.into_iter().rev() {
+            body = world.fx.binding(name, written, ty, value, body);
+        }
+        body
+    }
+}
 
 /// The kind of an invariant, as a statement writes it.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -53,10 +137,6 @@ pub enum Stmt {
     Match,
     /// `v = loop { cell };`.
     Loop,
-    /// `v = read cell;`.
-    Read,
-    /// `write cell = 1;`.
-    Write,
 }
 
 /// What a function takes and gives beside `cell: u64` and `flag: Bool`.
@@ -74,7 +154,7 @@ pub struct Shape {
 /// The fixture with the declarations the rule reads, each known to the
 /// kernel as a builtin of the signature.
 pub struct At {
-    pub m: Lw,
+    pub m: World,
     kind: TypeConId,
     atomic: CtorId,
     local: CtorId,
@@ -91,7 +171,7 @@ pub struct At {
 
 impl At {
     pub fn new() -> At {
-        let mut m = Lw::new();
+        let mut m = World::new();
         // Kind = 0 type { Atomic; Local; Sequential; };
         let kind = m.fx.b.declare_type_of("Kind", &[], &[], Some(Class::Zero));
         let atomic = m.fx.b.declare_ctor(kind, "Atomic", &[], &[]);
@@ -284,18 +364,6 @@ impl At {
                     .loop_fix("loop", &[], result, cell, Unfold::Transparent);
                 self.value(blk, value, fault);
             }
-            Stmt::Read => {
-                let word = self.m.word();
-                blk.at_fault(fault);
-                self.m.read_into(blk, "v", word, Cell::Var("cell"));
-                blk.at_fault(false);
-            }
-            Stmt::Write => {
-                let one = self.m.fx.u64_lit(1);
-                blk.at_fault(fault);
-                self.m.write_to(blk, Cell::Var("cell"), one);
-                blk.at_fault(false);
-            }
         }
     }
 
@@ -358,7 +426,7 @@ fn plain(stmts: &[Stmt], fault: Option<usize>) -> Case {
 }
 
 /// `open; load; <stmt>; close` at `kind`, with `stmt` at `HERE`, and its
-/// twin `open; load; close; <stmt>`.
+/// counterpart `open; load; close; <stmt>`.
 fn under_and_after(kind: K, stmt: Stmt) -> (Case, Case) {
     let (open, close) = (Stmt::Open(kind, "key"), Stmt::Close(kind, "key"));
     let broken = plain(&[open, Stmt::Load, stmt, close], Some(2));
@@ -399,20 +467,6 @@ fn a_match_that_chooses_a_branch_is_refused_and_one_after_the_close_passes() {
 #[test]
 fn a_loop_is_refused_and_one_after_the_close_passes() {
     let (broken, kept) = under_and_after(K::Atomic, Stmt::Loop);
-    broken.refused(Why::Atomic);
-    kept.accepted();
-}
-
-#[test]
-fn a_read_of_a_cell_is_refused_and_one_after_the_close_passes() {
-    let (broken, kept) = under_and_after(K::Atomic, Stmt::Read);
-    broken.refused(Why::Atomic);
-    kept.accepted();
-}
-
-#[test]
-fn a_write_of_a_cell_is_refused_and_one_after_the_close_passes() {
-    let (broken, kept) = under_and_after(K::Atomic, Stmt::Write);
     broken.refused(Why::Atomic);
     kept.accepted();
 }
@@ -529,7 +583,6 @@ fn a_local_invariant_is_held_across_several_instructions() {
         Stmt::Store,
         Stmt::Match,
         Stmt::Loop,
-        Stmt::Read,
         Stmt::Close(K::Local, "key"),
     ];
     plain(&stmts, None).accepted();

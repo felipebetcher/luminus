@@ -1,6 +1,0 @@
-hole compiler/tests/holes/ok/cells_a_lend_of_a_lend/main.lus:15:9
-  goal Eq(pair, pair)
-  decided
-hole compiler/tests/holes/ok/cells_a_lend_of_a_lend/main.lus:16:9
-  goal Eq(pair, pair)
-  decided

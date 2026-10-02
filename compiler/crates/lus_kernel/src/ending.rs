@@ -64,7 +64,7 @@ pub(crate) struct Part {
 
 /// The parts of a term in the order they are written, each with the number of
 /// binders it stands under. `None` when an id of the term is not in the store
-/// or the signature.
+/// or the signature, or the term is none of the language.
 pub(crate) fn parts(store: &TermStore, signature: &Signature, term: Term) -> Option<Vec<Part>> {
     let plain = |term: TermId, under: u32| Part {
         term,
@@ -82,20 +82,18 @@ pub(crate) fn parts(store: &TermStore, signature: &Signature, term: Term) -> Opt
     };
     let mut out = Vec::new();
     match term {
-        // A memory term, a built-in form of memory or a `const` binds nothing,
-        // so each of its parts stands under no binder of it.
-        Term::Form(_)
-        | Term::Array(..)
-        | Term::Ref(..)
+        // A term that names a cell by a place is of no rule of the language
+        // (`lang.md` 2.10), and has no parts.
+        Term::Ref(..)
         | Term::Mut(..)
         | Term::Lend(..)
         | Term::Read(_)
         | Term::Write(..)
         | Term::Val(_)
-        | Term::Place(_)
-        | Term::List(..)
-        | Term::Repeat(..)
-        | Term::Const(..) => {
+        | Term::Place(_) => return None,
+        // An array type, a list, a built-in form of memory or a `const`
+        // binds nothing, so each of its parts stands under no binder of it.
+        Term::Form(_) | Term::Array(..) | Term::List(..) | Term::Repeat(..) | Term::Const(..) => {
             out.extend(
                 store
                     .flat_parts(term)?

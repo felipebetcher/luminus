@@ -450,14 +450,7 @@ fn ctor_branch(
             definition: map.get(&lvl).cloned(),
         };
         // A pattern on a closed value binds closed names (`lang.md` 2.15).
-        inner = crate::cells::push_binder(
-            kernel,
-            &inner,
-            local,
-            Closedness::As(data.scrutinee, depth),
-            binder.twin_of,
-            at,
-        )?;
+        inner = inner.push_as(local, Closedness::As(data.scrutinee, depth));
         if solved {
             inner = inner.with_refined([lvl]);
         }
@@ -687,14 +680,7 @@ fn tuple_match(
             ty,
             definition: map.get(&lvl).filter(|_| known).cloned(),
         };
-        inner = crate::cells::push_binder(
-            kernel,
-            &inner,
-            local,
-            Closedness::As(data.scrutinee, depth),
-            binder.twin_of,
-            at,
-        )?;
+        inner = inner.push_as(local, Closedness::As(data.scrutinee, depth));
         if known {
             inner = inner.with_refined([lvl]);
         }
@@ -799,12 +785,7 @@ fn refine(
             (None, Some(value)) => Some(eval::substitute(kernel, value, map)?),
             (None, None) => None,
         };
-        let local = Local { ty, definition };
-        // A twin stays the twin of its cell under the new definitions.
-        refined = match cx.twin_at(Lvl(level)) {
-            Some(cell) => refined.push_twin(local, cell),
-            None => refined.push(local),
-        };
+        refined = refined.push(Local { ty, definition });
     }
     // What an enclosing branch defined stays defined, and what this one
     // defines joins it.
@@ -1206,18 +1187,8 @@ pub(crate) fn mentions(value: &Value, lvl: Lvl) -> bool {
                     | ValueKind::Ctor(_, args) => {
                         stack.extend(args.iter().cloned().map(Item::Value));
                     }
-                    ValueKind::Array(..)
-                    | ValueKind::Ref(..)
-                    | ValueKind::Mut(..)
-                    | ValueKind::Lent(..)
-                    | ValueKind::Place(_)
-                    | ValueKind::Frame(_)
-                    | ValueKind::FieldAt(..) => {
+                    ValueKind::Array(..) | ValueKind::Frame(_) | ValueKind::FieldAt(..) => {
                         stack.extend(value.memory_parts().into_iter().map(Item::Value));
-                    }
-                    ValueKind::Memory(_, spine) => {
-                        stack.extend(value.memory_parts().into_iter().map(Item::Value));
-                        push_spine(&mut stack, spine);
                     }
                     ValueKind::Fix(_, env, spine) => {
                         stack.push(Item::Env(env.clone()));

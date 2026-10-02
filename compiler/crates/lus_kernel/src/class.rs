@@ -376,10 +376,10 @@ enum ByType {
 }
 
 /// Reads the kind off a definition's type (`lang.md` 1.2, 2.5). `0 function`
-/// is erased and `tracked function` is tracked. A function type with a `mut`
-/// parameter, or with a binder declared of a type known to be used once,
-/// runs. Any other is read down its chain of results: it is
-/// erased when what it finally gives is of class `0` or is a type.
+/// is erased and `tracked function` is tracked. A function type with a
+/// binder declared of a type known to be used once runs. Any other is read
+/// down its chain of results: it is erased when what it finally gives is of
+/// class `0` or is a type.
 fn by_type(kernel: &mut Kernel, ty: &Value) -> Result<ByType, Refusal> {
     let mut walk = Walk::new(kernel, false);
     let mut cx = Context::new();
@@ -405,9 +405,7 @@ fn by_type(kernel: &mut Kernel, ty: &Value) -> Result<ByType, Refusal> {
             PiClass::Tracked => return Ok(ByType::Known(Kind::Tracked)),
             PiClass::Runs => return Ok(ByType::Known(Kind::Runs)),
             PiClass::Computed => {
-                if crate::typing::lends_to_write(walk.kernel, telescope)?
-                    || walk.takes_once(&cx, telescope)?
-                {
+                if walk.takes_once(&cx, telescope)? {
                     return Ok(ByType::Known(Kind::Runs));
                 }
             }
@@ -649,18 +647,6 @@ pub enum Formula {
     Former(TypeConId, Box<Formula>),
     /// The fields of a former whose constructors need a tag.
     Tagged(Box<Formula>),
-    /// A `Ptr` whose region is the argument at position `region`: copyable
-    /// in static memory, where its content `item` must be copyable too, and
-    /// owned anywhere else (`lang.md` 2.10).
-    Region {
-        /// The position of the region among the arguments.
-        region: usize,
-        /// The class of what the `Ptr` points to.
-        item: Box<Formula>,
-    },
-    /// A `Ptr` into static memory whose content has that class: `*`, and
-    /// refused when the content is not copyable (`lang.md` 2.10).
-    Static(Box<Formula>),
     /// A field written `tracked T`, read at the instance (`lang.md` 1.2).
     Marked {
         /// The class of `T`.
@@ -772,9 +758,6 @@ impl Walk<'_, '_> {
                 if Some(*id) == builtins.str_type && spine.is_empty() {
                     return Ok(Class4::Many);
                 }
-                if Some(*id) == builtins.ptr && self.in_static(spine)? {
-                    return self.static_pointer(cx, spine);
-                }
                 self.global(cx, *id, spine)
             }
             ValueKind::Var(lvl, spine) => self.variable(cx, *lvl, spine),
@@ -796,15 +779,9 @@ impl Walk<'_, '_> {
                 }
                 self.class_of(cx, elem)
             }
-            // A reader is copied and a writer is unique (`lang.md` 4.6).
-            ValueKind::Ref(..) => Ok(Class4::Many),
-            ValueKind::Mut(..) => Ok(Class4::One),
             // A frame mark is a token: counted, and not in the program
             // (`lang.md` 2.10).
             ValueKind::Frame(_) => Ok(Class4::Tracked),
-            ValueKind::Lent(..) | ValueKind::Place(_) | ValueKind::Memory(..) => {
-                Err(self.refuse(Why::Malformed))
-            }
             ValueKind::Lam(..)
             | ValueKind::Tuple(_)
             | ValueKind::Ctor(..)
@@ -883,9 +860,9 @@ impl Walk<'_, '_> {
 
     /// The kind of one function type (`lang.md` 1.2, 2.5): as the mark before
     /// `function` states it, and with none, erased when its result is of
-    /// class `0` or is a type, it lends no cell to write, and no binder is
-    /// declared of a type known to be used once. A result of a class
-    /// not known counts as `1`, so the function runs.
+    /// class `0` or is a type and no binder is declared of a type known to
+    /// be used once. A result of a class not known counts as `1`, so the
+    /// function runs.
     fn pi_kind(
         &mut self,
         cx: &Context,
@@ -898,10 +875,7 @@ impl Walk<'_, '_> {
             PiClass::Tracked => Ok(Kind::Tracked),
             PiClass::Runs => Ok(Kind::Runs),
             PiClass::Computed => {
-                // A function that writes a cell runs, whatever it gives.
-                if crate::typing::lends_to_write(self.kernel, telescope)?
-                    || self.takes_once(cx, telescope)?
-                {
+                if self.takes_once(cx, telescope)? {
                     return Ok(Kind::Runs);
                 }
                 let (inner, vars) = open_binders(self.kernel, cx, telescope)?;
@@ -1040,52 +1014,6 @@ impl Walk<'_, '_> {
         self.holds_code(cx, ty, seen)
     }
 
-    /// True when a `Ptr` is into static memory: its region, the argument
-    /// after the type, is the builtin `static` (`lang.md` 2.10).
-    fn in_static(&mut self, spine: &[Elim]) -> Result<bool, Refusal> {
-        let [Elim::App(args)] = spine else {
-            return Ok(false);
-        };
-        let Some(region) = args.get(1) else {
-            return Ok(false);
-        };
-        self.is_static(region)
-    }
-
-    /// A `Ptr` into static memory is copied, so what it points to must be
-    /// copyable too (`lang.md` 2.10): two copies would move one owned value
-    /// out twice.
-    fn static_pointer(&mut self, cx: &Context, spine: &[Elim]) -> Result<Class4, Refusal> {
-        let item = match spine {
-            [Elim::App(args)] => args.first().cloned(),
-            _ => None,
-        };
-        let Some(item) = item else {
-            return Err(self.refuse(Why::Malformed));
-        };
-        let class = self.class_of(cx, &item)?;
-        self.copied_through_static(class)
-    }
-
-    /// The class of a `Ptr` into static memory whose content is of class
-    /// `item`: `*`, or `Why::Class` when the content is not copyable.
-    fn copied_through_static(&self, item: Class4) -> Result<Class4, Refusal> {
-        match item {
-            Class4::Many => Ok(Class4::Many),
-            _ => Err(self.refuse(Why::Class)),
-        }
-    }
-
-    fn is_static(&mut self, region: &Value) -> Result<bool, Refusal> {
-        let Some(static_region) = self.kernel.signature.builtins().static_region else {
-            return Ok(false);
-        };
-        let region = whnf(self.kernel, region)?;
-        Ok(
-            matches!(region.kind(), ValueKind::Global(id, spine) if *id == static_region && spine.is_empty()),
-        )
-    }
-
     /// A global that stays a head (`lang.md` 1.3, rule 2). A declared type
     /// or former has the class it writes in the place of `Type`. A call of
     /// a definition that does not reduce has the class of the sort its
@@ -1119,9 +1047,7 @@ impl Walk<'_, '_> {
         }
         let normal = whnf(self.kernel, ty)?;
         let waits = match normal.kind() {
-            ValueKind::Var(_, spine)
-            | ValueKind::Decided(_, spine)
-            | ValueKind::Memory(_, spine) => {
+            ValueKind::Var(_, spine) | ValueKind::Decided(_, spine) => {
                 spine.iter().any(|elim| matches!(elim, Elim::Match(..)))
             }
             ValueKind::Global(head, spine) => {
@@ -1348,7 +1274,6 @@ impl Walk<'_, '_> {
         id: MatchId,
         env: &Env,
     ) -> Result<Option<Vec<(Context, Value)>>, Refusal> {
-        let at = Origin::CHECKER;
         let store = self.kernel.store;
         let Some(data) = store.match_data(id) else {
             return Err(self.refuse(Why::Malformed));
@@ -1373,12 +1298,12 @@ impl Walk<'_, '_> {
                     let Some(params) = args.get(..count) else {
                         return Err(self.refuse(Why::Malformed));
                     };
-                    let Some(list) = store.telescope(decl.fields) else {
+                    if store.telescope(decl.fields).is_none() {
                         return Err(self.refuse(Why::Malformed));
-                    };
+                    }
                     let fields = Telescope::of_term(Env::new().extend(params), decl.fields);
                     let (inner, vars) = open_binders(self.kernel, cx, &fields)?;
-                    let branch_env = crate::eval::extend_twins(self.kernel, env, list, &vars, at)?;
+                    let branch_env = env.extend(&vars);
                     (inner, branch_env)
                 }
                 (None, None, ValueKind::TupleTy(fields, _)) => {
@@ -1601,7 +1526,6 @@ impl Walk<'_, '_> {
             return Ok(Formula::Constant(class));
         }
         let ty = whnf(self.kernel, ty)?;
-        let builtins = *self.kernel.signature.builtins();
         let param = |lvl: Lvl| (lvl.0 as usize) < params;
         match ty.kind() {
             ValueKind::Var(lvl, spine) if spine.is_empty() && param(*lvl) => {
@@ -1626,9 +1550,6 @@ impl Walk<'_, '_> {
                 self.substitute(cx, &inner, args, params)
             }
             ValueKind::Pi(telescope, closure, PiClass::Computed) => {
-                if crate::typing::lends_to_write(self.kernel, telescope)? {
-                    return Ok(Formula::Constant(Class4::Many));
-                }
                 let list = binders(self.kernel, telescope, Origin::CHECKER)?;
                 let mut inner = cx.clone();
                 let mut vars = Vec::with_capacity(list.len());
@@ -1676,24 +1597,6 @@ impl Walk<'_, '_> {
                     return Ok(Formula::Constant(Class4::Many));
                 }
                 self.formula_of(cx, elem, params)
-            }
-            ValueKind::Global(id, spine) if Some(*id) == builtins.ptr => {
-                if let [Elim::App(args)] = spine.as_slice()
-                    && let (Some(item), Some(region)) = (args.first(), args.get(1))
-                {
-                    let region = whnf(self.kernel, region)?;
-                    if let ValueKind::Var(lvl, inner) = region.kind()
-                        && inner.is_empty()
-                        && param(*lvl)
-                    {
-                        let item = self.formula_of(cx, item, params)?;
-                        return Ok(Formula::Region {
-                            region: lvl.0 as usize,
-                            item: Box::new(item),
-                        });
-                    }
-                }
-                Ok(Formula::Constant(self.class_of(cx, &ty)?))
             }
             _ => Ok(Formula::Constant(self.class_of(cx, &ty)?)),
         }
@@ -1750,29 +1653,6 @@ impl Walk<'_, '_> {
             }
             Formula::Tagged(fields) => simplify(Formula::Tagged(Box::new(
                 self.substitute(cx, fields, args, params)?,
-            ))),
-            Formula::Region { region: at, item } => {
-                let Some(region) = args.get(*at) else {
-                    return Err(self.refuse(Why::Malformed));
-                };
-                let region = whnf(self.kernel, region)?;
-                match region.kind() {
-                    ValueKind::Var(lvl, spine) if spine.is_empty() && (lvl.0 as usize) < params => {
-                        let item = self.substitute(cx, item, args, params)?;
-                        Formula::Region {
-                            region: lvl.0 as usize,
-                            item: Box::new(item),
-                        }
-                    }
-                    _ if self.is_static(&region)? => {
-                        let item = self.substitute(cx, item, args, params)?;
-                        simplify(Formula::Static(Box::new(item)))
-                    }
-                    _ => Formula::Constant(Class4::One),
-                }
-            }
-            Formula::Static(item) => simplify(Formula::Static(Box::new(
-                self.substitute(cx, item, args, params)?,
             ))),
             Formula::Marked { class, held } => {
                 let class = self.substitute(cx, class, args, params)?;
@@ -1852,18 +1732,6 @@ impl Walk<'_, '_> {
                 Ok(class.tagged())
             }
             Formula::Tagged(fields) => Ok(self.evaluate(cx, fields, args)?.tagged()),
-            Formula::Region { region: at, item } => match args.get(*at) {
-                Some(region) if self.is_static(region)? => {
-                    let item = self.evaluate(cx, item, args)?;
-                    self.copied_through_static(item)
-                }
-                Some(_) => Ok(Class4::One),
-                None => Err(self.refuse(Why::Malformed)),
-            },
-            Formula::Static(item) => {
-                let item = self.evaluate(cx, item, args)?;
-                self.copied_through_static(item)
-            }
             Formula::Marked { class, held } => {
                 let class = self.evaluate(cx, class, args)?;
                 let held = match class {
@@ -1937,16 +1805,6 @@ fn simplify(formula: Formula) -> Formula {
         Formula::Tagged(fields) => match simplify(*fields) {
             Formula::Constant(class) => Formula::Constant(class.tagged()),
             other => Formula::Tagged(Box::new(other)),
-        },
-        // A content known to be copyable leaves nothing to check at the
-        // instance; any other is checked, and refused, where it is evaluated.
-        Formula::Static(item) => match simplify(*item) {
-            Formula::Constant(Class4::Many) => Formula::Constant(Class4::Many),
-            other => Formula::Static(Box::new(other)),
-        },
-        Formula::Region { region, item } => Formula::Region {
-            region,
-            item: Box::new(simplify(*item)),
         },
         // A mark on a type whose class no argument changes is read once.
         Formula::Marked { class, held } => match (simplify(*class), simplify(*held)) {
@@ -2141,9 +1999,6 @@ mod rules {
         b: Builder,
         u64: GlobalId,
         token: GlobalId,
-        ptr: GlobalId,
-        static_region: GlobalId,
-        heap: GlobalId,
         nat: TypeConId,
         zero: lus_core::ids::CtorId,
         succ: lus_core::ids::CtorId,
@@ -2158,19 +2013,6 @@ mod rules {
             let u64 = declare(&mut b, "u64", sort);
             let sort = b.sort_of(SortClass::One);
             let token = declare(&mut b, "Token", sort);
-            // extern Region: 0 Type; extern static: Region; extern heap: Region;
-            let sort = b.sort_of(SortClass::Zero);
-            let region = declare(&mut b, "Region", sort);
-            let region_ty = b.global(region);
-            let static_region = declare(&mut b, "static", region_ty);
-            let heap = declare(&mut b, "heap", region_ty);
-            // extern Ptr: function (T: 1 Type, id: Region) -> 1 Type;
-            let sort = b.sort_of(SortClass::One);
-            let t = b.erased("T", sort);
-            let id = b.erased("id", region_ty);
-            let sort = b.sort_of(SortClass::One);
-            let ptr_ty = b.pi(&[t, id], sort);
-            let ptr = declare(&mut b, "Ptr", ptr_ty);
             // Nat = type Nat { zero; succ(pred: Nat); };
             let nat = b.declare_type("Nat", &[], &[]);
             let zero = b.declare_ctor(nat, "zero", &[], &[]);
@@ -2187,16 +2029,10 @@ mod rules {
             let _ = b.declare_ctor(option, "some", &[value], &[]);
             let builtins = b.signature.builtins_mut();
             builtins.u64_type = Some(u64);
-            builtins.ptr = Some(ptr);
-            builtins.static_region = Some(static_region);
-            builtins.heap = Some(heap);
             Fx {
                 b,
                 u64,
                 token,
-                ptr,
-                static_region,
-                heap,
                 nat,
                 zero,
                 succ,
@@ -2278,8 +2114,6 @@ mod rules {
         // What is written decides.
         let zero = fx.b.pi_of(&[x], u64, PiClass::Zero);
         assert_eq!(fx.class(zero), Class4::Zero);
-        let runs = fx.b.pi_of(&[x], nat, PiClass::Runs);
-        assert_eq!(fx.class(runs), Class4::Many);
     }
 
     #[test]
@@ -2344,69 +2178,6 @@ mod rules {
             fx.b.app(head, &[u64])
         };
         assert_eq!(fx.class(applied), Class4::Zero);
-    }
-
-    #[test]
-    fn a_pointer_into_static_memory_is_copied() {
-        let mut fx = Fx::new();
-        let pointer = |fx: &mut Fx, region: GlobalId| {
-            let head = fx.b.global(fx.ptr);
-            let u64 = fx.u64_ty();
-            let region = fx.b.global(region);
-            fx.b.app(head, &[u64, region])
-        };
-        let (static_region, heap) = (fx.static_region, fx.heap);
-        let into_static = pointer(&mut fx, static_region);
-        assert_eq!(fx.class(into_static), Class4::Many);
-        let into_heap = pointer(&mut fx, heap);
-        assert_eq!(fx.class(into_heap), Class4::One);
-    }
-
-    #[test]
-    fn a_pointer_into_static_memory_needs_a_copyable_content() {
-        // `Ptr(Token, static)` is refused, directly and as the field of
-        // `Holder = type (T: 1 Type, id: Region) { hold(p: Ptr(T, id)) }` at
-        // those arguments (`lang.md` 2.10).
-        let mut fx = Fx::new();
-        let sort = fx.b.sort_of(SortClass::One);
-        let t = fx.b.erased("T", sort);
-        // `Region`, the declared type of `static`.
-        let Some(region) = fx.b.signature.global(fx.static_region).map(|decl| decl.ty) else {
-            panic!("`static` is not declared");
-        };
-        let id = fx.b.erased("id", region);
-        let holder = fx.b.declare_type("Holder", &[t, id], &[]);
-        let head = fx.b.global(fx.ptr);
-        let t_in_p = fx.b.var(1);
-        let id_in_p = fx.b.var(0);
-        let pointer = fx.b.app(head, &[t_in_p, id_in_p]);
-        let p = fx.b.written(Written::None, "p", pointer);
-        let _ = fx.b.declare_ctor(holder, "hold", &[p], &[]);
-        let answer = |fx: &mut Fx, owned: bool, region: GlobalId| {
-            let content = if owned { fx.token_ty() } else { fx.u64_ty() };
-            let place = fx.b.global(region);
-            let head = fx.b.type_con(holder);
-            let held = fx.b.app(head, &[content, place]);
-            let head = fx.b.global(fx.ptr);
-            let content = if owned { fx.token_ty() } else { fx.u64_ty() };
-            let place = fx.b.global(region);
-            let direct = fx.b.app(head, &[content, place]);
-            let info = CheckInfo::default();
-            let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
-            let mut class = |ty: TermId| {
-                eval(&mut kernel, &Env::new(), ty)
-                    .and_then(|ty| class_of(&mut kernel, &Context::new(), &ty))
-                    .map_err(|refusal| refusal.why)
-            };
-            (class(held), class(direct))
-        };
-        let (static_region, heap) = (fx.static_region, fx.heap);
-        let copied = Ok(Class4::Many);
-        assert_eq!(answer(&mut fx, false, static_region), (copied, copied));
-        let refused = Err(Why::Class);
-        assert_eq!(answer(&mut fx, true, static_region), (refused, refused));
-        let owned = Ok(Class4::One);
-        assert_eq!(answer(&mut fx, true, heap), (owned, owned));
     }
 
     #[test]

@@ -6,7 +6,7 @@
 
 mod memory_lib;
 
-use memory_lib::{Out, accepted, accepted_but, refused};
+use memory_lib::{Out, accepted, refused};
 
 const FILE: &str = "elab_tokens_by_part";
 
@@ -83,7 +83,7 @@ fn a_function_keeps_a_half_and_the_caller_reads_with_the_rest() {
 /// `lang.md` 3.1 proves is `part`, and the token is cast along the proof.
 #[test]
 fn a_part_that_is_a_variable_is_halved_and_joined() {
-    let out = accepted_but(
+    let out = accepted(
         FILE,
         "a_part_that_is_a_variable_is_halved_and_joined",
         &format!(
@@ -92,9 +92,6 @@ fn a_part_that_is_a_variable_is_halved_and_joined() {
              \x20   (got = seen)\n\
              }};\n"
         ),
-        // The kernel does not take the proof that two halves of a part sum
-        // to the part, which the cast of the token rests on.
-        &["Mismatch at ``"],
     );
     assert!(out.dump.contains("part_half(part)"), "{}", out.dump);
     assert!(out.dump.contains("join_part("), "{}", out.dump);

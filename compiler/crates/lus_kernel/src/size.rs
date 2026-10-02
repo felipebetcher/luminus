@@ -36,7 +36,7 @@ pub fn no_size(
 }
 
 /// True when a declared type has a size: it is one of the types whose layout
-/// the backend gives, `u64`, `Ptr`, and `Ref`, one word whatever it points to
+/// the backend gives, `u64` and `Ref`, one word whatever it points to
 /// (`lang.md` 2.2, 2.10, 3.3), and `Integer` and `Byte` where the kernel is
 /// told them (section 5). Every other declared type is a token or an opaque
 /// type, with no bytes the program handles.
@@ -44,11 +44,7 @@ pub fn in_table(kernel: &Kernel, id: GlobalId) -> bool {
     let builtins = kernel.signature.builtins();
     let named = &kernel.named;
     let id = Some(id);
-    builtins.u64_type == id
-        || builtins.ptr == id
-        || builtins.ref_type == id
-        || named.integer == id
-        || named.byte == id
+    builtins.u64_type == id || builtins.ref_type == id || named.integer == id || named.byte == id
 }
 
 /// True when a field or a binder of type `ty`, with `written` at the head of
@@ -63,16 +59,6 @@ pub fn is_erased(
     Ok(matches!(
         class::counting(kernel, cx, binder.written, ty)?,
         Class::Zero | Class::Tracked
-    ))
-}
-
-/// True when the type is `Str`, the bytes of a string.
-fn is_str(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
-    let normal = whnf(kernel, ty)?;
-    Ok(matches!(
-        normal.kind(),
-        ValueKind::Global(id, spine)
-            if Some(*id) == kernel.signature.builtins().str_type && spine.is_empty()
     ))
 }
 
@@ -172,17 +158,6 @@ fn judge_type(
         ValueKind::Array(elem, _) => Some(judge(kernel, cx, elem, known, assumed)?),
         // A frame mark is a token (`lang.md` 2.10).
         ValueKind::Frame(_) => Some(true),
-        // A lend is one word, the address, and none for a `T` with no size:
-        // a lend of a token is nothing. `Str` has no size of its own, but its
-        // bytes lie behind a lend, so a lend of one is a word (`lang.md`
-        // 3.3).
-        ValueKind::Ref(held, _) | ValueKind::Mut(held, _) => {
-            if is_str(kernel, held)? {
-                Some(false)
-            } else {
-                Some(judge(kernel, cx, held, known, assumed)?)
-            }
-        }
         _ => None,
     };
     if by_rules == Some(true) {

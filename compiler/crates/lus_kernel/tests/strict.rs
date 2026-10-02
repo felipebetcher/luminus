@@ -52,7 +52,7 @@ struct Fx {
     puts: GlobalId,
     /// `extern lemma: function (x: u64) -> Lt(nat(x), nat(x));`, a proof.
     lemma: GlobalId,
-    /// `extern scan: function (input: u64, n: Const u64) -> u64;`.
+    /// `extern scan: function (input: u64, n: const u64) -> u64;`.
     scan: GlobalId,
     /// `Not` of the prelude, an extern here.
     not: GlobalId,
@@ -385,7 +385,7 @@ impl Fx {
         let ty = self.b.pi(&[x], fact);
         self.lemma = self.b.declare("lemma", ty);
 
-        // scan(input: u64, n: Const u64) -> u64
+        // scan(input: u64, n: const u64) -> u64
         let word = self.word();
         let input = self.b.binder(Mark::Many, "input", word);
         let word = self.word();
@@ -1080,7 +1080,7 @@ fn a_meta_is_refused() {
 
 // ---- keys ---------------------------------------------------------------------------
 
-/// `function (x: u64, k: Const u64, 0 g: u64) -> u64 { body }`, where `body`
+/// `function (x: u64, k: const u64, 0 g: u64) -> u64 { body }`, where `body`
 /// is made under those three binders.
 fn with_params(fx: &mut Fx, body: impl FnOnce(&mut Fx) -> TermId) -> TermId {
     let word = fx.word();
@@ -1594,61 +1594,6 @@ fn a_match_on_a_proof_of_an_equality_takes_its_only_branch() {
     );
 }
 
-#[test]
-fn a_function_that_takes_a_cell_is_stuck() {
-    let mut fx = Fx::new();
-    // extern Ptr: function (T: Type) -> * Type;
-    let sort = fx.b.sort();
-    let t = fx.b.binder(Mark::Many, "T", sort);
-    let result = fx.b.sort_of(SortClass::Many);
-    let ty = fx.b.pi(&[t], result);
-    let ptr = fx.b.declare("Ptr", ty);
-    fx.b.signature.builtins_mut().ptr = Some(ptr);
-    let head = fx.b.global(ptr);
-    let word = fx.word();
-    let cell = fx.b.app(head, &[word]);
-    // extern origin: Ptr(u64);
-    let origin = fx.b.declare("origin", cell);
-    // peek = function (p: Ptr(u64)) -> u64 { 3 }
-    let p = fx.b.binder(Mark::Many, "p", cell);
-    let three = fx.lit(3);
-    let lam = fx.b.lam(&[p], three);
-    let word = fx.word();
-    let ty = fx.b.pi(&[p], word);
-    let peek = fx.b.define("peek", ty, lam);
-    // fill = function (x: u64) -> u64 { x }, of a type said to run.
-    let word = fx.word();
-    let x = fx.b.binder(Mark::Many, "x", word);
-    let body = fx.b.var(0);
-    let lam_x = fx.b.lam(&[x], body);
-    let word = fx.word();
-    let ty = fx.b.pi_of(&[x], word, lus_core::term::PiClass::Runs);
-    let fill = fx.b.define("fill", ty, lam_x);
-
-    let at = fx.b.global(origin);
-    let head = fx.b.global(peek);
-    let peeked = fx.b.app(head, &[at]);
-    let direct = fx.b.app(lam, &[at]);
-    let head = fx.b.global(fill);
-    let filled = fx.b.app(head, &[three]);
-    let info = CheckInfo::default();
-    let mut kernel = kernel(&fx.b, &info);
-    let word = Value::new(ValueKind::Global(fx.u64, Vec::new()));
-    let cx = Context::new();
-    let cases = [
-        (peeked, Stuck::Cell(Some(peek))),
-        (direct, Stuck::Cell(None)),
-        (filled, Stuck::Cell(Some(fill))),
-    ];
-    for (term, stuck) in cases {
-        let outcome = strict::normalize(&mut kernel, &cx, term, &word);
-        assert!(
-            matches!(outcome, Ok(Outcome::Stuck(found)) if found == stuck),
-            "{term:?}: {outcome:?}"
-        );
-    }
-}
-
 // ---- steps, nesting and deep values -------------------------------------------------
 
 #[test]
@@ -1845,7 +1790,7 @@ fn a_pattern_on_a_closed_constructor_binds_closed_names() {
 
 #[test]
 fn a_refined_context_keeps_what_is_closed() {
-    // function (x: u64, k: Const u64, 0 g: u64, 0 p: Eq(u64, g, 3)) -> u64 {
+    // function (x: u64, k: const u64, 0 g: u64, 0 p: Eq(u64, g, 3)) -> u64 {
     //     match p { refl => scan(x, k) }
     // }
     // The branch defines `g` to `3`, and the context read again under that

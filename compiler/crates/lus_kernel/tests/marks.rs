@@ -1619,52 +1619,6 @@ fn a_tuple_type_written_other_than_zero_is_refused() {
     assert_eq!(fx.check(f), Ok(()));
 }
 
-/// `Ptr = function (T: 1 Type, id: Region) -> 1 Type` declared, and
-/// `function (p: Ptr(<ty>, static)) -> tuple (a: .., b: ..) { (p, p) }`: a
-/// pointer into static memory is copied, and needs a copyable content
-/// (`lang.md` 2.10).
-fn static_pointer(owned: bool) -> (Fx, GlobalId) {
-    let mut fx = Fx::new();
-    let zero = fx.b.sort_of(SortClass::Zero);
-    let region = fx.b.declare("Region", zero);
-    let region_ty = fx.b.global(region);
-    let static_region = fx.b.declare("static", region_ty);
-    let one = fx.b.sort_of(SortClass::One);
-    let t = fx.ghost("T", one);
-    let region_ty = fx.b.global(region);
-    let id = fx.plain("id", region_ty);
-    let one = fx.b.sort_of(SortClass::One);
-    let ptr_ty = fx.b.pi(&[t, id], one);
-    let ptr =
-        fx.b.declare_global("Ptr", ptr_ty, None, Unfold::Transparent, GlobalKind::Extern);
-    let builtins = fx.b.signature.builtins_mut();
-    builtins.ptr = Some(ptr);
-    builtins.static_region = Some(static_region);
-    let head = fx.b.global(ptr);
-    let content = if owned { fx.token_ty() } else { fx.u64_ty() };
-    let place = fx.b.global(static_region);
-    let pointer = fx.b.app(head, &[content, place]);
-    let pointer = fx.at(pointer, HERE);
-    let p = fx.plain("p", pointer);
-    let two = fx.two(pointer);
-    let first = fx.var(0);
-    let second = fx.var(0);
-    let body = fx.b.tuple(two, &[first, second]);
-    let f = fx.function("f", &[p], two, body);
-    (fx, f)
-}
-
-#[test]
-fn a_pointer_into_static_memory_over_an_owned_content_is_refused() {
-    let (fx, f) = static_pointer(true);
-    let info = fx.info();
-    let mut kernel = Kernel::new(&fx.b.store, &fx.b.signature, &info);
-    let checked = check_global(&mut kernel, f).and_then(|()| check_marks(&mut kernel, f));
-    assert_eq!(why(checked), Some(Why::Class));
-    let (fx, f) = static_pointer(false);
-    assert_eq!(fx.check(f), Ok(()));
-}
-
 // ---- the fourth class (`lang.md` 1.1, 1.2, 2.4) ------------------------------------
 
 /// `f = function (heap: Heap) -> u64 { spend(heap) }`: a token is used

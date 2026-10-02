@@ -13,14 +13,14 @@ use std::collections::{BTreeMap, HashMap};
 
 use std::rc::Rc;
 
-use lus_core::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, MatchId, Origin, PlaceId};
+use lus_core::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, MatchId, Origin};
 use lus_core::ids::{TermId, TypeConId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, FixKind, Form, Place, Term, Unfold, Written};
+use lus_core::term::{Binder, FixKind, Form, Term, Unfold, Written};
 use num_bigint::BigUint;
 
 use crate::level::Level;
-use crate::value::{Closure, Elim, Env, FIRST_PLACEHOLDER, MemoryHead, PlaceValue, Spine};
+use crate::value::{Closure, Elim, Env, FIRST_PLACEHOLDER, Spine};
 use crate::value::{Made, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why};
 
@@ -207,48 +207,15 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
             let len = eval(kernel, env, len)?;
             Value::new(ValueKind::Array(elem, len))
         }
-        Term::Ref(ty, cell) => {
-            let ty = eval(kernel, env, ty)?;
-            Value::new(ValueKind::Ref(ty, eval_place(kernel, env, cell, at)?))
-        }
-        Term::Mut(ty, cell) => {
-            let ty = eval(kernel, env, ty)?;
-            Value::new(ValueKind::Mut(ty, eval_place(kernel, env, cell, at)?))
-        }
-        Term::Lend(kind, cell) => {
-            Value::new(ValueKind::Lent(kind, eval_place(kernel, env, cell, at)?))
-        }
-        Term::Place(cell) => Value::new(ValueKind::Place(eval_place(kernel, env, cell, at)?)),
-        // A read of a cell whose twin is full is the value in it; with no
-        // twin, or an empty one, the read waits (`lang.md` 2.10).
-        Term::Read(cell) => {
-            let cell = eval_place(kernel, env, cell, at)?;
-            read_cell(kernel, env, cell)
-        }
-        Term::Write(cell, written) => {
-            let cell = eval_place(kernel, env, cell, at)?;
-            let written = eval(kernel, env, written)?;
-            Value::new(ValueKind::Memory(
-                MemoryHead::Write(cell, written),
-                Vec::new(),
-            ))
-        }
-        // The content of the cell a pointer or a lend points to is the twin
-        // in scope, and waits when there is none.
-        Term::Val(pointer) => {
-            let inner = eval_place(kernel, env, pointer, at)?;
-            let cell = env.resolve(&PlaceValue::Val(Rc::new(inner)));
-            match env.twin(&cell) {
-                Some(twin) => twin,
-                None => {
-                    let head = match env.waited_on(&cell) {
-                        Some(lvl) => MemoryHead::ValAt(cell, Value::var(lvl)),
-                        None => MemoryHead::Val(cell),
-                    };
-                    Value::new(ValueKind::Memory(head, Vec::new()))
-                }
-            }
-        }
+        // A term that names a cell by a place is of no rule of the language
+        // (`lang.md` 2.10).
+        Term::Ref(..)
+        | Term::Mut(..)
+        | Term::Lend(..)
+        | Term::Place(_)
+        | Term::Read(_)
+        | Term::Write(..)
+        | Term::Val(_) => return Err(kernel.refuse(at, Why::Malformed)),
         // `[a, b]` is the prelude's `List` of them.
         Term::List(elem, items) => {
             let elem = eval(kernel, env, elem)?;
@@ -321,8 +288,7 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
                 return Err(kernel.refuse(at, Why::Malformed));
             };
             let value = eval(kernel, env, data.value)?;
-            let inner = bind(kernel, env, value, data.twin_of, at)?;
-            eval(kernel, &inner, data.body)?
+            eval(kernel, &env.push(value), data.body)?
         }
         Term::TupleTy(telescope, class) => Value::new(ValueKind::TupleTy(
             Telescope::of_term(env.clone(), telescope),
@@ -455,7 +421,6 @@ fn push_all(kernel: &Kernel, value: &Value, rest: &[Elim]) -> Option<Value> {
             ValueKind::Fix(*id, env.clone(), grow(spine))
         }
         ValueKind::Decided(id, spine) => ValueKind::Decided(*id, grow(spine)),
-        ValueKind::Memory(head, spine) => ValueKind::Memory(head.clone(), grow(spine)),
         _ => return None,
     };
     Some(Value::new(kind))
@@ -467,8 +432,7 @@ fn spine_len(value: &Value) -> usize {
         ValueKind::Var(_, spine)
         | ValueKind::Global(_, spine)
         | ValueKind::Fix(_, _, spine)
-        | ValueKind::Decided(_, spine)
-        | ValueKind::Memory(_, spine) => spine.len(),
+        | ValueKind::Decided(_, spine) => spine.len(),
         _ => 0,
     }
 }
@@ -486,7 +450,6 @@ fn push_elim(value: &Value, elim: Elim) -> Option<Value> {
         ValueKind::Global(id, spine) => ValueKind::Global(*id, grow(spine)),
         ValueKind::Fix(id, env, spine) => ValueKind::Fix(*id, env.clone(), grow(spine)),
         ValueKind::Decided(id, spine) => ValueKind::Decided(*id, grow(spine)),
-        ValueKind::Memory(head, spine) => ValueKind::Memory(head.clone(), grow(spine)),
         _ => return None,
     };
     Some(Value::new(kind))
@@ -508,7 +471,7 @@ pub fn apply(
                 return Err(kernel.refuse(at, Why::Arity));
             }
             step(kernel, at)?;
-            open_call(kernel, telescope, closure, &args, at)
+            open(kernel, closure, &args, at)
         }
         ValueKind::Ctor(id, taken) => {
             let Some((params, fields)) = ctor_shape(kernel, *id) else {
@@ -630,7 +593,7 @@ pub fn take_apart(
             branches
                 .iter()
                 .find(|branch| branch.ctor == Some(*ctor))
-                .map(|branch| (branch.body, branch.hypotheses, fields.to_vec(), Some(*ctor)))
+                .map(|branch| (branch.body, branch.hypotheses, fields.to_vec()))
         }
         ValueKind::Nat(number) => {
             let builtins = kernel.signature.builtins();
@@ -643,12 +606,12 @@ pub fn take_apart(
             branches
                 .iter()
                 .find(|branch| ctor.is_some() && branch.ctor == ctor)
-                .map(|branch| (branch.body, branch.hypotheses, fields, None))
+                .map(|branch| (branch.body, branch.hypotheses, fields))
         }
         ValueKind::Tuple(fields) => branches
             .iter()
             .find(|branch| branch.ctor.is_none())
-            .map(|branch| (branch.body, branch.hypotheses, fields.clone(), None)),
+            .map(|branch| (branch.body, branch.hypotheses, fields.clone())),
         _ => {
             return match push_elim(scrutinee, Elim::Match(id, env.clone())) {
                 Some(value) => Ok(value),
@@ -657,22 +620,11 @@ pub fn take_apart(
         }
     };
     match (taken, data.default) {
-        (Some((body, hypotheses, fields, owner)), _) => {
+        (Some((body, hypotheses, fields)), _) => {
             step(kernel, at)?;
             // The body stands under the fields and then the hypotheses of
             // its branch (`lang.md` 2.6).
-            // The fields of a constructor are twins when their binders say so:
-            // a pattern that binds a pointer binds its content with it.
-            let env = match owner.and_then(|ctor| kernel.signature.ctor(ctor)) {
-                Some(decl) => {
-                    let list = match store.telescope(decl.fields) {
-                        Some(list) => list.to_vec(),
-                        None => return Err(kernel.refuse(at, Why::Malformed)),
-                    };
-                    extend_twins(kernel, env, &list, &fields, at)?
-                }
-                None => env.extend(&fields),
-            };
+            let env = env.extend(&fields);
             let proofs = crate::matching::proofs(kernel, &env, hypotheses, at)?;
             eval(kernel, &env.extend(&proofs), body)
         }
@@ -707,227 +659,6 @@ pub fn replay(
     Ok(value)
 }
 
-// ---- cells and twins ------------------------------------------------------------
-
-/// The place `id` under `env`: every part evaluated, and a `Val` of a
-/// variable that holds a lend replaced by the cell the lend names (`lang.md`
-/// 4.6).
-pub fn eval_place(
-    kernel: &mut Kernel,
-    env: &Env,
-    id: PlaceId,
-    at: Origin,
-) -> Result<PlaceValue, Refusal> {
-    let Some(node) = kernel.store.place(id) else {
-        return Err(kernel.refuse(at, Why::Malformed));
-    };
-    enter(kernel, at)?;
-    let done = eval_place_node(kernel, env, node, at);
-    leave(kernel);
-    done
-}
-
-/// The place `node` under `env`, as [`eval_place`] reads a place of the store.
-pub fn eval_place_node(
-    kernel: &mut Kernel,
-    env: &Env,
-    node: Place,
-    at: Origin,
-) -> Result<PlaceValue, Refusal> {
-    Ok(match node {
-        Place::Cell(ix) => match Lvl::of_index(Lvl(env.len()), ix) {
-            Some(lvl) => PlaceValue::Cell(env.cell_of(lvl)),
-            None => return Err(kernel.refuse(at, Why::Malformed)),
-        },
-        Place::Abstract(ix) => match env.get(ix) {
-            // A call gives the place its callee names by a variable: the
-            // variable then stands for the cell itself.
-            Some(value) => match value.kind() {
-                ValueKind::Place(cell) => cell.clone(),
-                _ => PlaceValue::Abstract(value.clone()),
-            },
-            None => return Err(kernel.refuse(at, Why::Malformed)),
-        },
-        Place::Val(inner) => {
-            let inner = eval_place(kernel, env, inner, at)?;
-            env.resolve(&PlaceValue::Val(Rc::new(inner)))
-        }
-        Place::Proj(inner, field, _) => {
-            PlaceValue::Proj(Rc::new(eval_place(kernel, env, inner, at)?), field)
-        }
-        Place::Index(inner, index) => {
-            let inner = eval_place(kernel, env, inner, at)?;
-            PlaceValue::Index(Rc::new(inner), eval(kernel, env, index)?)
-        }
-        Place::Term(term) => {
-            let value = eval(kernel, env, term)?;
-            let value = whnf(kernel, &value)?;
-            match value.kind() {
-                ValueKind::Place(cell) => cell.clone(),
-                _ => PlaceValue::Term(value),
-            }
-        }
-        Place::Static => PlaceValue::Static,
-    })
-}
-
-/// The environment with `value` bound last, as a twin of `twin_of` when the
-/// binder is one. The place is read under the environment before the binder,
-/// as its type is.
-pub fn bind(
-    kernel: &mut Kernel,
-    env: &Env,
-    value: Value,
-    twin_of: Option<Place>,
-    at: Origin,
-) -> Result<Env, Refusal> {
-    match twin_of {
-        Some(place) => {
-            let place = eval_place_node(kernel, env, place, at)?;
-            Ok(env.push_twin(value, place))
-        }
-        None => Ok(env.push(value)),
-    }
-}
-
-/// The environment with `values` bound after it, one for each binder of
-/// `list` in order, each a twin when its binder is one. What a call and an
-/// opened closure put under their binders goes through here, so that the twin
-/// map sees the twins of a signature (`lang.md` 2.10).
-pub fn extend_twins(
-    kernel: &mut Kernel,
-    env: &Env,
-    list: &[Binder],
-    values: &[Value],
-    at: Origin,
-) -> Result<Env, Refusal> {
-    if list.iter().all(|binder| binder.twin_of.is_none()) {
-        return Ok(env.extend(values));
-    }
-    let mut inner = env.clone();
-    for (at_binder, value) in values.iter().enumerate() {
-        inner = match list.get(at_binder) {
-            Some(binder) => bind_binder(kernel, &inner, value.clone(), binder, at)?,
-            None => inner.push(value.clone()),
-        };
-    }
-    Ok(inner)
-}
-
-/// The environment with `value` bound last for `binder`, as [`bind`] binds
-/// it. A twin binder whose type is not a content, `Content(T)` or
-/// `List(Content(T))`, holds the value of a full cell: the cell's content is
-/// `.Init` of it (`lang.md` 2.14).
-pub fn bind_binder(
-    kernel: &mut Kernel,
-    env: &Env,
-    value: Value,
-    binder: &Binder,
-    at: Origin,
-) -> Result<Env, Refusal> {
-    let Some(place) = binder.twin_of else {
-        return Ok(env.push(value));
-    };
-    let ty = eval(kernel, env, binder.ty)?;
-    match held_content(kernel, &ty, &value)? {
-        Some(content) => {
-            let place = eval_place_node(kernel, env, place, at)?;
-            Ok(env.push_twin_holding(value, place, content))
-        }
-        None => bind(kernel, env, value, Some(place), at),
-    }
-}
-
-/// `.Init(value)` when a twin of type `ty` holds the value of a full cell
-/// and not its content: `ty` is neither `Content(T)` nor
-/// `List(Content(T))`. `None` for a twin of a content.
-pub fn held_content(
-    kernel: &mut Kernel,
-    ty: &Value,
-    value: &Value,
-) -> Result<Option<Value>, Refusal> {
-    let builtins = *kernel.signature.builtins();
-    let ty = whnf(kernel, ty)?;
-    if let ValueKind::TypeCon(id, _) = ty.kind()
-        && (Some(*id) == builtins.content || Some(*id) == builtins.list)
-    {
-        return Ok(None);
-    }
-    let Some(init) = builtins.init else {
-        return Ok(None);
-    };
-    Ok(Some(Value::new(ValueKind::Ctor(
-        init,
-        vec![ty, value.clone()],
-    ))))
-}
-
-/// The environment the binders of `telescope` after the first
-/// `earlier.len()` stand under: the telescope's own, and then those values.
-/// An earlier value that is a bare variable stands for that local's cell as
-/// well as its value, so a later binder's place of it names the local: a
-/// field bound by a pattern, or a local given as a field (`lang.md` 2.10,
-/// 4.6).
-pub fn telescope_env(
-    kernel: &mut Kernel,
-    telescope: &Telescope,
-    earlier: &[Value],
-) -> Result<Env, Refusal> {
-    let list = binders(kernel, telescope, Origin::CHECKER)?;
-    let mut env = telescope.env.clone();
-    for (at_binder, value) in earlier.iter().enumerate() {
-        let binder = list.get(at_binder);
-        let twin_of = binder.and_then(|binder| binder.twin_of);
-        env = match (twin_of, value.kind(), binder) {
-            (None, ValueKind::Var(lvl, spine), _) if spine.is_empty() => {
-                env.push_cell_of(value.clone(), *lvl)
-            }
-            (_, _, Some(binder)) => {
-                bind_binder(kernel, &env, value.clone(), binder, Origin::CHECKER)?
-            }
-            _ => env.push(value.clone()),
-        };
-    }
-    Ok(env)
-}
-
-/// What a closure stands for with `args` for the binders of `telescope`: as
-/// [`open`], and each argument is a twin when its binder is one.
-pub fn open_call(
-    kernel: &mut Kernel,
-    telescope: &Telescope,
-    closure: &Closure,
-    args: &[Value],
-    at: Origin,
-) -> Result<Value, Refusal> {
-    match closure {
-        Closure::Term { env, term } => {
-            let list = binders(kernel, telescope, at)?;
-            let inner = extend_twins(kernel, env, &list, args, at)?;
-            eval(kernel, &inner, *term)
-        }
-        Closure::Value { .. } => open(kernel, closure, args, at),
-    }
-}
-
-/// A read of the cell at `cell`: the value in its twin when the twin is full,
-/// and otherwise a read that waits on the twin in scope, so that it is the
-/// content of that time only (`lang.md` 2.10).
-fn read_cell(kernel: &Kernel, env: &Env, cell: PlaceValue) -> Value {
-    if let Some(twin) = env.twin(&cell)
-        && let ValueKind::Ctor(id, args) = twin.kind()
-        && Some(*id) == kernel.signature.builtins().init
-        && let [_, held] = args.as_slice()
-    {
-        return held.clone();
-    }
-    let head = match env.waited_on(&cell) {
-        Some(lvl) => MemoryHead::ReadAt(cell, Value::var(lvl)),
-        None => MemoryHead::Read(cell),
-    };
-    Value::new(ValueKind::Memory(head, Vec::new()))
-}
-
 // ---- telescopes and closures --------------------------------------------------
 
 /// The binders of a telescope, its second part included. A constructor's
@@ -953,6 +684,11 @@ pub fn binders(kernel: &Kernel, telescope: &Telescope, at: Origin) -> Result<Vec
         };
         all.extend_from_slice(rest);
     }
+    // A binder is a variable and nothing more: one the core ties to a place
+    // is of no rule of the language (`lang.md` 2.10).
+    if all.iter().any(|binder| binder.twin_of.is_some()) {
+        return Err(kernel.refuse(at, Why::Malformed));
+    }
     Ok(all)
 }
 
@@ -976,8 +712,7 @@ pub fn binder_type(
             .collect();
         return substitute(kernel, ty, &map);
     }
-    let env = telescope_env(kernel, telescope, earlier)?;
-    eval(kernel, &env, binder.ty)
+    eval(kernel, &telescope.env.extend(earlier), binder.ty)
 }
 
 /// What a closure stands for with `args` for its binders.
@@ -1128,77 +863,8 @@ fn subst_kind(
             subst_value(kernel, work, elem)?,
             subst_value(kernel, work, len)?,
         ),
-        ValueKind::Ref(ty, cell) => ValueKind::Ref(
-            subst_value(kernel, work, ty)?,
-            subst_place(kernel, work, cell)?,
-        ),
-        ValueKind::Mut(ty, cell) => ValueKind::Mut(
-            subst_value(kernel, work, ty)?,
-            subst_place(kernel, work, cell)?,
-        ),
-        ValueKind::Lent(kind, cell) => ValueKind::Lent(*kind, subst_place(kernel, work, cell)?),
-        ValueKind::Place(cell) => ValueKind::Place(subst_place(kernel, work, cell)?),
-        ValueKind::Memory(head, spine) => {
-            let head = match head {
-                MemoryHead::Val(cell) => MemoryHead::Val(subst_place(kernel, work, cell)?),
-                MemoryHead::Read(cell) => MemoryHead::Read(subst_place(kernel, work, cell)?),
-                MemoryHead::ValAt(cell, twin) => MemoryHead::ValAt(
-                    subst_place(kernel, work, cell)?,
-                    subst_value(kernel, work, twin)?,
-                ),
-                MemoryHead::ReadAt(cell, twin) => MemoryHead::ReadAt(
-                    subst_place(kernel, work, cell)?,
-                    subst_value(kernel, work, twin)?,
-                ),
-                MemoryHead::Write(cell, written) => MemoryHead::Write(
-                    subst_place(kernel, work, cell)?,
-                    subst_value(kernel, work, written)?,
-                ),
-            };
-            ValueKind::Memory(head, subst_spine(kernel, work, spine)?)
-        }
     };
     Ok(Value::new(kind))
-}
-
-/// The place with every variable of the map replaced. A variable that stands
-/// for a cell is replaced by the cell of the variable that replaces it, when
-/// the replacement is one; a place that names an abstract cell by a variable
-/// takes the replacement as it is, and a place value stands for its cell.
-fn subst_place(
-    kernel: &mut Kernel,
-    work: &mut Substitution<'_>,
-    place: &PlaceValue,
-) -> Result<PlaceValue, Refusal> {
-    Ok(match place {
-        PlaceValue::Cell(lvl) => match work.map.get(lvl).map(|value| value.kind()) {
-            Some(ValueKind::Var(now, spine)) if spine.is_empty() => PlaceValue::Cell(*now),
-            _ => PlaceValue::Cell(*lvl),
-        },
-        PlaceValue::Abstract(value) => {
-            let value = subst_value(kernel, work, value)?;
-            match value.kind() {
-                ValueKind::Place(cell) => cell.clone(),
-                _ => PlaceValue::Abstract(value),
-            }
-        }
-        PlaceValue::Term(value) => {
-            let value = subst_value(kernel, work, value)?;
-            match value.kind() {
-                ValueKind::Place(cell) => cell.clone(),
-                _ => PlaceValue::Term(value),
-            }
-        }
-        PlaceValue::Val(inner) => PlaceValue::Val(Rc::new(subst_place(kernel, work, inner)?)),
-        PlaceValue::Proj(inner, field) => {
-            PlaceValue::Proj(Rc::new(subst_place(kernel, work, inner)?), *field)
-        }
-        PlaceValue::Index(inner, index) => PlaceValue::Index(
-            Rc::new(subst_place(kernel, work, inner)?),
-            subst_value(kernel, work, index)?,
-        ),
-        PlaceValue::Static => PlaceValue::Static,
-    })
 }
 
 fn subst_values(
@@ -1297,18 +963,7 @@ fn subst_env(kernel: &mut Kernel, work: &mut Substitution<'_>, env: &Env) -> Res
     for cell in cells.into_iter().rev() {
         if let Some((value, _)) = cell.split() {
             let value = subst_value(kernel, work, value)?;
-            // The place a variable is a twin of, and the cell its type
-            // says it lends, are kept, with the replacements made in them.
-            let (twin_of, lends) = cell.top_notes();
-            let twin_of = match twin_of {
-                Some(place) => Some(Rc::new(subst_place(kernel, work, &place)?)),
-                None => None,
-            };
-            let lends = match lends {
-                Some(place) => Some(Rc::new(subst_place(kernel, work, &place)?)),
-                None => None,
-            };
-            rebuilt = rebuilt.push_noted(value, twin_of, lends);
+            rebuilt = rebuilt.push(value);
             work.envs.insert(cell.address(), rebuilt.clone());
         }
     }
@@ -1469,11 +1124,10 @@ fn unfold_fix(
         return Err(kernel.refuse(at, Why::Arity));
     }
     step(kernel, at)?;
-    let list = match kernel.store.telescope(data.telescope) {
-        Some(list) => list.to_vec(),
-        None => return Err(kernel.refuse(at, Why::Malformed)),
-    };
-    let inner = extend_twins(kernel, env, &list, args, at)?;
+    if kernel.store.telescope(data.telescope).is_none() {
+        return Err(kernel.refuse(at, Why::Malformed));
+    }
+    let inner = env.extend(args);
     let body = eval(kernel, &inner.push(itself), data.body)?;
     replay(kernel, body, rest, at).map(Some)
 }

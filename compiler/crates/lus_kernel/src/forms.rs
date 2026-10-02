@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::ids::{Class, GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
 use lus_core::signature::GlobalKind;
-use lus_core::term::{Binder, CELL_FRAME, Form, Place, Range, SortClass, Term, Written};
+use lus_core::term::{Binder, CELL_FRAME, Form, Range, SortClass, Term, Written};
 use num_bigint::BigUint;
 
 use crate::class::{self, Class4};
@@ -426,7 +426,7 @@ fn occurring_in(
         ValueKind::Pi(telescope, closure, _) | ValueKind::Lam(telescope, closure) => {
             let vars = occurring_telescope(kernel, telescope, range, depth, found)?;
             let under = Lvl(depth.0.saturating_add(count(vars.len())));
-            let body = eval::open_call(kernel, telescope, closure, &vars, Origin::CHECKER)?;
+            let body = eval::open(kernel, closure, &vars, Origin::CHECKER)?;
             occurring(kernel, &body, range, under, found)?;
         }
         ValueKind::TupleTy(telescope, _) => {
@@ -437,22 +437,10 @@ fn occurring_in(
                 occurring(kernel, part, range, depth, found)?;
             }
         }
-        ValueKind::Array(..)
-        | ValueKind::Ref(..)
-        | ValueKind::Mut(..)
-        | ValueKind::Lent(..)
-        | ValueKind::Place(_)
-        | ValueKind::Frame(_)
-        | ValueKind::FieldAt(..) => {
+        ValueKind::Array(..) | ValueKind::Frame(_) | ValueKind::FieldAt(..) => {
             for part in value.memory_parts() {
                 occurring(kernel, &part, range, depth, found)?;
             }
-        }
-        ValueKind::Memory(_, spine) => {
-            for part in value.memory_parts() {
-                occurring(kernel, &part, range, depth, found)?;
-            }
-            spine_of = spine;
         }
         ValueKind::Fix(_, env, spine) => {
             for held in env.values() {
@@ -1151,13 +1139,6 @@ pub(crate) fn frame_mark_ends(kernel: &Kernel, body: TermId) -> Result<(), Refus
             return Err(kernel.refuse_at(term, Why::Malformed));
         };
         let is_binder = |part: TermId| store.term(part) == Some(Term::Var(Ix(binder)));
-        // A place that starts from the binder names it as a variable does.
-        if places_of(kernel, node)
-            .into_iter()
-            .any(|(place, under)| place_names(kernel, place, binder.saturating_add(under)))
-        {
-            return Err(kernel.refuse_at(term, Why::FrameMark));
-        }
         match node {
             Term::Var(ix) if ix.0 == binder => {
                 return Err(kernel.refuse_at(term, Why::FrameMark));
@@ -1199,67 +1180,6 @@ pub(crate) fn frame_mark_ends(kernel: &Kernel, body: TermId) -> Result<(), Refus
         }
     }
     Ok(())
-}
-
-/// The places a term holds itself, each with the number of binders of the
-/// term it stands under: the place of a memory term, and the place a
-/// binding or a binder is the twin of.
-fn places_of(kernel: &Kernel, node: Term) -> Vec<(Place, u32)> {
-    let store = kernel.store;
-    let stored = |id| {
-        store
-            .place(id)
-            .map(|place| (place, 0))
-            .into_iter()
-            .collect()
-    };
-    let twins = |id| -> Vec<(Place, u32)> {
-        let list = store.telescope(id).unwrap_or(&[]);
-        (0u32..)
-            .zip(list)
-            .filter_map(|(under, binder)| binder.twin_of.map(|place| (place, under)))
-            .collect()
-    };
-    match node {
-        Term::Ref(_, place)
-        | Term::Mut(_, place)
-        | Term::Lend(_, place)
-        | Term::Read(place)
-        | Term::Val(place)
-        | Term::Place(place)
-        | Term::Write(place, _) => stored(place),
-        Term::Let(id) => store
-            .let_data(id)
-            .and_then(|data| data.twin_of)
-            .map(|place| (place, 0))
-            .into_iter()
-            .collect(),
-        Term::Pi(id, ..) | Term::Lam(id, _) | Term::TupleTy(id, _) => twins(id),
-        Term::Fix(id) => store
-            .fix_data(id)
-            .map(|data| twins(data.telescope))
-            .unwrap_or_default(),
-        _ => Vec::new(),
-    }
-}
-
-/// True when a place starts from the variable of index `binder`. The terms
-/// a place holds, an index or a computed place, are parts of its term and
-/// are walked with them.
-fn place_names(kernel: &Kernel, place: Place, binder: u32) -> bool {
-    let mut current = place;
-    loop {
-        current = match current {
-            Place::Cell(ix) | Place::Abstract(ix) => return ix.0 == binder,
-            Place::Val(inner) | Place::Proj(inner, ..) | Place::Index(inner, _) => {
-                match kernel.store.place(inner) {
-                    Some(inner) => inner,
-                    None => return true,
-                }
-            }
-            Place::Term(_) | Place::Static => return false,
-        };
-    }
 }
 
 /// The address of a field (`lang.md` 2.10): from the `Ref` of a record to
