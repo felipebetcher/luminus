@@ -255,6 +255,20 @@ Measured on the tree of this file, in the old language.
   a function held at `0` included; an instance of a trait is no action.
   The kernel tells a some-type by the field `self`, and the driver tells
   it which name that is.
+- The machine of the model is a copy of the language and the logic of
+  gpfsl, changed: a compare-and-exchange that gives the value found, an
+  update in place (`fetch_add` is one instruction), prophecies, accesses at
+  `.Sequential`, and a number for an address with `expose`, `from_exposed`
+  and `==`. ORC11 itself is still the installed one. Bytes are not in it
+  yet. Built from clean: 262 statements closed under the global context,
+  no axiom, in under four minutes. Found by it: `fetch_add` needs a rule with no `.Held` value; the
+  `.Sequential` of the model is stronger than `stlr` and `ldar` give on
+  Arm in one case, so until the model states the `seq_cst` of RC11 the
+  backend owes a full barrier after a `.Sequential` store on arm64, and
+  the barrier goes when the weaker statement is proved; that the
+  instructions of prophecies and of `from_exposed` are erased is not
+  proved. A prophecy is resolved beside the atomic instruction, with the
+  invariant open.
 - The core and the elaborator have what the fifth pass of `lang.md` wrote:
   a mark before `match`, the class of a call and of a `match` that do not
   reduce, a `match` checked branch by branch, a mark read at each instance,

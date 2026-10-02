@@ -95,11 +95,23 @@ Everything found before the fifth pass is written, but these:
   of a `fetch_add`, a `fetch_sub` and a `compare_exchange` at `.Relaxed` or
   `.Release`. The text says `.Relaxed` only. `bytes.value` is a `freeze`
   where a byte is `i8`, and no instruction.
+- **4.9, a prophecy is resolved beside the instruction.** `prophecy.resolve`
+  runs and compiles to nothing; it stands between `open` and `close` with
+  the one atomic instruction and is not counted by LUS4024. **4.10**:
+  `fetch_add` and `fetch_sub` owe that the rule has no `.Held` value.
+  **2.12**: `==` on the addresses of two live cells decides whether they
+  are one cell; the text says less. **Section 5**: a `.Sequential` store on
+  arm64 is followed by a full barrier until the model states RC11's order.
 - **Section 6**: the new names of `ghost.lus`, `prophecy.lus`, `dlist.lus`,
   `machine.lus`, `prelude.lus`, `memory.lus`, `device.lus`, `ord.lus`.
 
 ## `docs/scratchpad/classes/lib/`, taken by the next agent that writes it
 
+- **`atomic.lus`, `fetch_add` and `fetch_sub`** owe that the rule has no
+  `.Held` value, `no_turn`, and not only that the present value is `.Open`:
+  an update may land right after a `.Held` write that is not the last. The
+  model proves `cell_rmw` with that premise. **`compare_exchange`** is
+  proved giving the value found.
 - **`machine.lus`**: `Integer(sign, width)` becomes one declared former and
   `u8` to `i64` its definitions; the keys lose their defaults and are found
   from an operand; `nat` is over `Integer(.Unsigned, width)` and `int` over
@@ -288,6 +300,9 @@ Everything found before the fifth pass is written, but these:
   `machine.lus` are keyed on the old names. **The `.Error` path of `spawn`**
   is taken by no test. **The interpreter** runs a thread to its end at its
   `spawn`, so a thread that waits on its parent hits the step bound.
+- **A `.Sequential` store on arm64** is `stlr` and owes a full barrier
+  after it, `dmb ish`, while the model states the stronger order (the entry
+  of `model/`). On x86-64 it is `xchg` and owes nothing.
 - **`b8` and `ptrtoaddr`** are written and run on no LLVM: the clang here
   is 21. `lus_cli/src/build.rs` emits before it finds clang; it has to find
   it first and call `emit_for` with its dialect.
@@ -351,12 +366,28 @@ The library states these, and the model proves another statement or none:
   needs a signature of ghost state that holds the algebras of a program,
   or one universal algebra; the model has three instances. The count of
   `arc.lus` is a `Law` proved in Luminus, so the model owes nothing for it.
-- **`prophecy.lus`**: `new` and `resolve`. **`invariant.lus`**: `Runs(kind,
-  thread)` is `fam n = Thread k` of `threads/local.v`. **`memory.lus`**:
-  `with_address_same`, `with_address_twice`.
+- **`prophecy.lus`**: the model has `prophecy_new`, `prophecy_resolve` and
+  `prophecy_resolve_atomic`; that `NewProph`, `Resolve` and the operator of
+  `from_exposed` are erased from the compiled program is not proved.
+  **`invariant.lus`**: `Runs(kind, thread)` is `fam n = Thread k` of
+  `threads/local.v`. **`memory.lus`**: the model has `with_address_spec`
+  with two laws; numbers count cells, so alignment says nothing, and
+  `Exposed` is `True`.
+- **`.Sequential` of the model is stronger than what `stlr` and `ldar`
+  give on Arm**: a `.Sequential` store reached through a `.Relaxed` load is
+  never ordered before an earlier `.Sequential` store of the same cell, and
+  on Arm `stlr x; str y` may commit `y` first. Until the model states the
+  `seq_cst` of RC11, the backend owes a full barrier after a `.Sequential`
+  store on arm64. `.Sequential(cells)` is read as an `.Atomic` invariant
+  over a `SeqCell` per cell; Peterson is not proved; an access at
+  `.Sequential` to a `Cell` with a rule is stated as `.AcquireRelease`.
+- **Bytes** are not in the machine: the cell of ORC11 becomes the byte, an
+  access that is not atomic is a program over byte accesses, and an atomic
+  access of 2, 4 or 8 bytes is one step over that many cells with one stamp
+  in each. Then `ty_size` in bytes, padding, widths, wrapping arithmetic.
 - **`mutex.lus`**: `Guard` carries `In(view(w))`; `make` takes `Lt(depth(P),
   level)`.
-- **`bytes.lus`**: every extern. The model has no bytes yet.
+- **`bytes.lus`**: every extern.
 - **`placed` and `aligned_bytes`** of `memory.lus` and `bytes.lus`:
   `Aligned(T, at)` is over an address of any type. The model has neither.
 - **`model/README.md`** lists a `mutex.lus` and an `arc.lus` that the rules
@@ -364,10 +395,6 @@ The library states these, and the model proves another statement or none:
 
 ## `docs/lang.md`, waiting
 
-- **4.9, prophecies.** Nothing declared resolves a prophecy at an atomic
-  instruction: `prophecy.resolve` runs, so it is refused while an `.Atomic`
-  invariant is open (LUS4024), and "an erased value that reads no prophecy"
-  has no type. It waits for prophecies in the machine of the model.
 - **4.9, `AtomicUpdate`** has rules and no signature.
 - **Bytes of an address.** No function names byte `k` of the number of an
   address, so `value` of a `piece` and `freeze_bytes` of a piece have no
