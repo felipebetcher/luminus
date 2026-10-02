@@ -312,17 +312,14 @@ Measured on the tree of this file, in the old language.
   model proves the moves of `invariant.lus`, and that one `Mask` is not
   enough for an invariant any thread opens: the rule of LUS4024 is what
   stands for the mask a step lends, and the library keeps one token.
-- Since the order changed: the backend and the kernel are deleting the
-  old language; the model stands at 371 closed statements and waits.
-  `lus check` on the new library: 80 errors; `prelude`, `machine`,
-  `memory`, `effects`, `atomic`, `invariant`, `threads`, `trade`,
-  `prophecy` and `device` have none. Slice 1 is two things from checking:
-  the operators still name the old operations, and a read through a
-  `Frozen`. Literals have the type their place asks, at every width and at
-  `Int`; LUS4025 and the `RootMask` of `main` are in the core; the casts of
-  a content go through `array_eq`, which the kernel accepts; the backend
-  gives a binder the result names back in place and exports the `pub`
-  definitions of the root as C symbols.
+- Since the order changed: the old language is gone from the kernel and
+  the backend; the model stands at 371 closed statements and waits.
+  **`hello.lus` builds from source and prints its two lines**: checker,
+  kernel, lowering, `clang`, run. The kernel has the rule of a literal of
+  an integer type, reads every declaration of the library from the
+  signature, and has the leave rule of `main`. What stands between
+  `binary_search.lus` and a run: the operators still name the old
+  operations.
 - The core and the elaborator have what the fifth pass of `lang.md` wrote:
   a mark before `match`, the class of a call and of a `match` that do not
   reduce, a `match` checked branch by branch, a mark read at each instance,
