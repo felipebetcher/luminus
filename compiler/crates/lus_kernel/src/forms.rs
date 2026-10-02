@@ -387,7 +387,7 @@ fn mentions(kernel: &mut Kernel, cx: &Context, record: &Record) -> Result<Vec<Ve
 /// opened under variables from `depth` on, so a variable their environment
 /// holds and their terms never read is not counted. What a stuck `match` or
 /// a local function holds is read by its environment.
-fn occurring(
+pub(crate) fn occurring(
     kernel: &mut Kernel,
     value: &Value,
     range: (Lvl, Lvl),

@@ -13,7 +13,7 @@
 //! every one after it, up to the first whose two sides have types that do
 //! not convert. The kernel checks that they are exactly those.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use lus_core::ids::{CtorId, Lvl, MatchId, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::term::{BranchData, MatchData, SortClass, Term};
@@ -875,7 +875,7 @@ fn unify_typed(
             let Some(lvl) = variable(var, solvable) else {
                 continue;
             };
-            if !mentions(term, lvl) {
+            if !read_in(kernel, term, lvl, depth)? {
                 bind(kernel, &mut map, lvl, term.clone())?;
                 order.push(lvl);
                 decided = true;
@@ -1119,6 +1119,22 @@ fn rigid_in(kernel: &mut Kernel, term: &Value, lvl: Lvl) -> Result<bool, Refusal
         }
     }
     Ok(false)
+}
+
+/// True when `term` mentions the variable `lvl`, as the first rule of the
+/// unification asks (`lang.md` 2.6). A function or a type with binders holds
+/// the value of every variable that was in scope where it was written, and
+/// mentions only the ones its text reads: `function (at) { T(at) }` written
+/// under `x` does not mention `x`. So where the variable is held somewhere in
+/// the value, the functions and the types are opened and read.
+fn read_in(kernel: &mut Kernel, term: &Value, lvl: Lvl, depth: Lvl) -> Result<bool, Refusal> {
+    if !mentions(term, lvl) {
+        return Ok(false);
+    }
+    let mut found = BTreeSet::new();
+    let range = (lvl, Lvl(lvl.0.saturating_add(1)));
+    crate::forms::occurring(kernel, term, range, depth, &mut found)?;
+    Ok(!found.is_empty())
 }
 
 /// True when the variable `lvl` occurs anywhere in `value`: in its spines,
