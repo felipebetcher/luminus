@@ -1,506 +1,678 @@
 # The Luminus compiler
 
-This file says what the compiler is: the decisions behind it, its pipeline,
-its core, its checker, its kernel and its backend. `lang.md` is the source of
-truth for the language. When the two disagree, `lang.md` wins and this file
-is fixed.
+This file says what the compiler is: its crates, the path of a program from
+source to a binary, the command line, the errors, the limits and the tests.
+`lang.md` is the source of truth for the language. When the two disagree,
+`lang.md` wins and this file is fixed.
 
-The compiler is written in Rust, in `compiler/`. The command is `lus`.
+The compiler is written in Rust, in `compiler/`, a Cargo workspace. The
+command is `lus`. `unsafe` is forbidden in every crate.
 
 ## 1. Decisions
 
 | Decision | Reason |
 |---|---|
 | The backend prints LLVM IR as text and calls `clang` to optimize, assemble and link | No build dependency on LLVM. The `.ll` file can be read, which serves "what you read is what runs". Parity with C is a diff against what `clang` makes of the C file. Inlining, SROA and vectorization are bought, not rebuilt. Rejected: C, which has no guaranteed tail call, and `lang.md` 5 needs one for every recursion cycle; Cranelift, which has no place for `nuw` or `inbounds` and no vectorizer, so the proofs would buy nothing. |
-| The elaborator emits a fully explicit core, and a second checker, the kernel, reads it again | Every implicit argument, cast, written class, hypothesis of a branch and twin is in the core term. Usage, positivity, termination, lends and contents are checked on the core, not on the surface. So a checker that infers nothing can check the same terms (section 6). |
+| The elaborator emits a fully explicit core, and a second checker, the kernel, reads it again | Every implicit argument, cast, written class, hypothesis of a branch, move of a token and decided hole is in the core term. So a checker that infers nothing can check the same terms (section 6). |
 | Explicit phases, no query engine | No macros and no instance search, and an import is a path: a file is parsed alone, and a definition is elaborated once, in order. A query engine pays off for an editor, not for a batch compiler. |
-| No SMT solver | `lang.md` 3.1 promises a proof or a counterexample. Z3 is unstable on 2.6% to 5% of queries (Mariposa). A writer cannot tell a wrong proof from a solver that blinked. |
-| A search is not trusted; what it finds is checked | The arithmetic search gives a certificate, the equality search a term, the steps on contents a chain of lemmas of the prelude. The search is thousands of lines and the checker of certificates is a page. The searches are a crate of their own, `lus_decide`. |
-| The arithmetic search is the Omega test with both shadows | `lang.md` 3.1 promises two outcomes, with atoms that have no upper bound, such as `length(items)`. Omega is complete there. Rejected: branch and bound over simplex, which needs a bound on every atom to end; Lean's `omega`, which leaves the shadows out and may fail on a true goal. The certificate does not name the search, so the search can be replaced. |
-| The checker knows the library by name | `Nat`, `Eq`, `Ptr`, `Content` and the rest are definitions of `std/`. The signature notes each one when the library defines it, and a rule whose name is not set does not fire. |
-| Same input, same output | A hash map is for lookup only and is never iterated. Every limit is a count of steps, never a time. Diagnostics are ordered by module and position. |
+| No SMT solver | `lang.md` 3.1 promises a proof or a counterexample. A writer cannot tell a wrong proof from a solver that gave up. |
+| A search is not trusted; what it finds is checked | The arithmetic search gives a certificate, the equality search a term, the steps on contents a chain of lemmas of the prelude. The searches are a crate of their own, `lus_decide`, and the checker of certificates is a page of `lus_core`. |
+| The arithmetic search is the Omega test with both shadows, and Fourier-Motzkin for rational unknowns | `lang.md` 3.1 promises two outcomes, with atoms that have no upper bound, such as `length(items)`. Omega is complete there. The certificate does not name the search, so the search can be replaced. |
+| The checker knows the library by name | `Nat`, `Eq`, `Ref`, `Access` and the rest are definitions of `std/`. The signature notes each one when the library defines it, and a rule whose name is not set does not fire. |
+| Same input, same output | Every limit is a count of steps, never a time. Diagnostics are ordered by module and position. |
 | Targets: macOS arm64 and Linux x86-64 | One of each instruction set and of each C ABI. `musttail` works on both. A build for the other target stops at the object file. |
 | Crates from outside: `num-bigint`, and `serde_json` in tests | The snapshot helper, the two outputs of a diagnostic and the argument parser are each a page, which is less than the cost of a dependency whose interface moves. No parser generator, no SMT binding, no e-graph library. |
 
-## 2. Pipeline
+## 2. Crates
+
+Each crate is in `compiler/crates/`. The dependencies say who may know what.
+
+| Crate | What it is for | Depends on |
+|---|---|---|
+| `lus_diag` | Spans, the source map, the diagnostic, its text and JSON forms, the table of error codes | nothing |
+| `lus_syntax` | The interner, the lexer, the AST and its printer, the parser | `lus_diag` |
+| `lus_core` | The core: terms, the store, the signature, values, evaluation, conversion, levels, classes, the strict evaluator, the translation of arithmetic and the checker of certificates, and the passes over the core (`check/`) | `num-bigint` |
+| `lus_decide` | The searches behind a decided hole: Omega (`omega`), Fourier-Motzkin (`fourier`), counterexamples (`model`), congruence closure (`closure`) and its proof terms (`proof`), the steps on contents (`cells`, `full`) | `lus_core`, `num-bigint` |
+| `lus_elab` | The module graph, the top-level names and the elaborator: source to core. It drives the passes and makes every diagnostic of the checker | `lus_core`, `lus_decide`, `lus_diag`, `lus_syntax` |
+| `lus_kernel` | The second checker over the core | `lus_core`, `lus_decide`, `num-bigint` |
+| `lus_backend` | The lowering, the runtime IR, the layout, the C ABI, LLVM IR and the `clang` driver | `lus_core` |
+| `lus_cli` | The command `lus` | every crate above but `lus_decide` |
+| `lus_testkit` | Snapshot files, the `//~` markers of a failing file, the path of the repository, files in memory | nothing |
+
+`lus_core` knows no span and no file. Every term has an origin number, and
+`lus_elab` maps an origin to a place. So the core, the kernel and the backend
+answer with data, and `lus_elab` and `lus_cli` make the diagnostics.
+
+**The rule that keeps `lus_kernel` apart from `lus_core`.** The kernel checks
+again what the checker accepted. It is written from `lang.md`, not from the
+pass of `lus_core` it mirrors. Two implementations of one rule agree by
+accident only when both are right, and that holds only while the second is
+not a copy of the first.
+
+The kernel shares data definitions with `lus_core` and nothing that judges:
+
+- `ids`, `term` (`Term`, `Form`, `Binder`, `MatchData`, `BranchData`,
+  `FixKind`, `Unfold`, `Written`, `PiClass`, `SortClass`), `store::TermStore`
+  with `Evidence` and `LexCase`, `signature::Signature` and `GlobalKind`;
+- `check::CheckInfo` and `check::Kind`, the tables of the passes, which it
+  checks entry by entry;
+- the format of a problem and of a certificate: `arith::problem`,
+  `arith::linear`, `arith::rational`, `arith::certificate`;
+- the names of the integer types and operations: `integer::IntegerType`,
+  `Sign`, `Width`, `Operation`.
+
+It does not read `lus_core`'s values, evaluation, conversion, quoting,
+metavariables, level graph, class computation, index unification, strict
+evaluator, translation of arithmetic, checker of certificates, size and
+layout judgments, `valid`, `depth`, `objective`, or any pass of `check/`. It
+has its own of each.
+
+From `lus_decide` it calls one function, `omega::decide`. Where a rule gives
+a goal to the arithmetic of 3.1 and no hole stands for it, the search
+proposes a certificate and the kernel's own checker of certificates runs it.
+The search is not trusted there either.
+
+## 3. The path of a program
 
 ```
 source files
-  -> lex + parse           per file, never fails: a tree and its errors
-  -> module graph          roots, the paths that reach a file, no cycle,
-                           an order
-  -> top-level names       items, names bound from modules, pub
-  -> elaborate             surface -> core, one definition at a time, in
-                           order. At the end of each one: const, the
-                           equations that wait, casts (3.4), measures (2.14),
-                           holes (3.1 to 3.3), classes, keys, closed
-                           computations (2.15), then the structural check of
-                           recursion, which may send the definition back
-                           for a fuel. Universe levels once, at the end
-  -> passes over the core  positivity, recursion, what may not end, usage
-                           with erasure and lends, contents
-  -> kernel                on a run with no error (section 6)
-  ----------------------------------------------------- `lus check` stops here
-  -> lower                 one walk from `main`. Erasure, instances and
-                           layout are judgments the walk asks, not passes
-  -> runtime IR            facts settled over the whole program, verified
-  -> LLVM IR text -> clang optimize, assemble, link
+  -> lex + parse           lus_syntax. Per file, never fails: a tree and
+                           its errors
+  -> module graph          lus_elab::graph. Roots, the paths that reach a
+                           file, no cycle, an order
+  -> top-level names       lus_elab::items. Items, names bound from
+                           modules, pub
+  -> elaborate             lus_elab::top. Source -> core, one definition at
+                           a time, in order
+  -> passes over the core  lus_elab::passes drives lus_core::check
+  -> kernel                lus_kernel, on a run with no error
+  ------------------------------------------------ `lus check` stops here
+  -> lower                 lus_backend::lower. One walk from `main`
+  -> runtime IR            lus_backend::rir, verified
+  -> LLVM IR text          lus_backend::llvm
+  -> clang                 lus_backend::driver. Optimize, assemble, link
 ```
 
-A program has three forms and no more: the AST, which is flat, with 32-bit
-ids and spans; the core (section 3); the runtime IR (section 7).
+A program has three forms and no more: the AST, the core, the runtime IR.
+
+The work of a command runs on one thread with a stack of 1 GiB, since
+evaluation and conversion recurse to the depth limit. What it writes is
+printed when it is done.
+
+### 3.1 Parsing
+
+`lus_syntax::lexer` makes the tokens of one file. `lus_syntax::parser` is
+hand-written recursive descent with a Pratt loop for the operators. It never
+panics and never loops: every loop consumes a token or stops, nesting is
+counted (256 levels, then LUS0007), and an error unwinds to its statement,
+which is skipped to its `;`. One statement gives at most one syntax error.
+
+The AST (`ast`) is flat: nodes live in vectors and name each other by 32-bit
+ids. `print` writes it as S-expressions with no spans, for `lus dump ast`
+and the snapshots.
+
+### 3.2 Modules and names
+
+`lus_elab::graph::load` is `lang.md` 2.9 read as an algorithm. A root is a
+name and a directory, given by `--root NAME=DIR`. A path whose head is the
+name of a root reaches a file: `std.vec` is `vec.lus` of the root `std`.
+`root_paths` finds those paths in a tree. The walk is depth first, each file
+is read once, and a cycle is an error. A module reaches `std.prelude` and
+`std.machine` without writing so. Files come through the trait `Files`
+(`files`), which is the disk for the command and a map in memory for tests.
+
+`lus_elab::items::collect` names the top level of each module: its items,
+the names it binds from other modules, and what is `pub`. `lookup` says what
+a top-level name reaches. The result is the `Session`.
 
 A module is a value the resolver knows. A name bound to a module binds
 nothing in the core, so the core and the backend see no module.
 
-A definition that fails keeps its declared type and no body, so what
-mentions it is still checked. The work of a command runs on one thread with
-a stack of 1 GiB, since evaluation recurses to the depth limit.
+### 3.3 Elaboration
 
-## 3. The core
+`lus_elab::top::elaborate` walks the modules in order and the items in
+source order. Each item gives at most one error. A definition that fails
+keeps its declared type and no body, so what mentions it is still checked.
+With no declared type it is absent, and what mentions it is listed as not
+checked.
 
-**Terms** live in a store and name each other by id. A `Term` is 16 bytes,
-which a test asserts; larger nodes keep their parts aside. Terms are not
-hash-consed. Functions, calls and tuples are n-ary, and a call carries
-every argument. Each term has an origin number. `lus_core` knows no span and
-no file: the elaborator maps an origin to a place.
+Elaboration is bidirectional (`expr`: `check` and `infer`). Everything goes
+through `Ctx` (`ctx`), which owns the core's `Cx`, the locals, the
+metavariables and the side tables.
 
-**Values.** Evaluation is normalization by evaluation: de Bruijn indices in
-terms, levels and closures in values. A call of a definition is glued: the
-value keeps the call as written and its unfolding. Errors print the first,
-conversion uses the second.
-
-**Conversion** is one traversal, and it is unification too: the elaborator
-passes a handler that solves unknowns. Two calls of one definition are
-compared by their arguments first and unfolded only when that fails, so
-there is at most one speculative attempt on a path (smalltt). Level
-equalities found on the way reach the level graph only when the whole
-comparison says equal. Two binders convert when their types, their written
-marks, `implicit` and `key` agree; names, roles, defaults and twins are not
-compared. Two sorts convert by level alone: `X: c Type` is membership by
-class.
-
-**Classes.** A binder carries what is written, `0 T` or `1 T`, and no
-computed mark. Every pass that counts asks the class of the type where the
-binder is used. The class of a type former is a formula over the classes of
-its arguments, kept in the signature, and not kept when it read something
-that may still change.
-
-**The hypotheses of a branch** are erased binders after its fields: the
-`Eq` between the scrutinee and the constructor, and, where index
-unification stopped at an open equation, that equation and every later one.
-Rejected: passing them as arguments of a lambda, which turns a branch that
-runs into a function that captures.
-
-**Recursion.** A local function and a `loop` are one term, a `Fix`. An
-`unbounded` loop is opaque to conversion. A fuel the checker makes for a
-`loop` is one more state. For a `function` it is an inner `Fix` that takes
-the fuel, entered with `wf_nat`, so a caller sees the declared parameters
-only.
-
-**A decided hole** is a term with a closed goal, the hypotheses it read and
-its evidence. A hole that stood under locals has the function type over
-them as its goal and is applied to them. An unknown is such a closed
-function too.
-
-**`const e`** keeps the term written and its value form. Evaluation,
-conversion and the backend read the value form; the term is kept so that
-the kernel computes it again. A strict evaluator runs it: an argument is a
-value before the call, a tail call is an iteration, what is erased is not
-run.
-
-## 4. Memory in the core
-
-**Twins.** The content of a cell that memory can change is an erased twin
-in the core. The cell behind a `Ptr` parameter, the cell of a lend and every
-array have one. A cell further in, behind a pointer held in a cell or in a
-field, has one only where a fact states its content. A cell no twin speaks
-of is full, of a value no fact knows. Static memory has no twin: its content
-is never known. A lend of a token has one, and so has a lend of a content of
-unknown size, so that a generic writer keeps its facts and an instance fits
-its generic type. A twin is a hidden erased binder or binding of type
-`Content(T)`, or `List(Content(T))` for an array, that records which place
-it is the content of. The program cannot name it: `p.deref` in an erased
-position is the twin. A local record or scalar has no twin.
-
-**Full on entry.** When no fact of the parameters states the content of a
-parameter's cell, a hidden `v` and `Eq(twin, .Init(v))` follow its twin, or
-`vs` and `Eq(twin, contents(vs))` for an array. A value stands as `.Init(v)`
-where a content is asked, and a list as `contents(items)`: the elaborator
-inserts both, and there is no subtyping.
-
-**Every operation binds the twin again**, by an erased binding right after
-the statement that runs it. A write leaves `.Init(e)`. A write to `x[j]`
-leaves the array's twin with `update` at `j`. A write to a field leaves the
-record with that field replaced. A read of a content of class `1` leaves
-`.Uninit`. The content pass and the kernel check each binding against the
-operation beside it.
-
-**The forget.** Where a callee asks `.Uninit` of a cell whose content is of
-class `*`, the elaborator binds the twin to `.Uninit` before the call, and
-the fact holds by `.Refl`. It is a change of the content and not an
-equation: deciding `Eq(.Init(v), .Uninit)` would prove `Empty`.
-
-**Places.** A place names a cell. It is a small structure, not a term: a
-local that is a cell, a variable of type `Place`, the cell a pointer or a
-lend in a place points to, a field, an index, static data, or a term of
-type `Place`, which is a `match` whose branches are places. A variable that
-holds a lend is a cell like any other, and `.deref` of a lend is the place
-its type names. The core finds that place by the value of the lend, and the
-kernel by its type.
-
-**Lends.** `Ref e` and `Mut e` are the element type and a place. When `e`
-is a type, the place is a hidden erased binder of type `Place` in front of
-the parameter, one for each occurrence, found at the call by unification;
-in a binding it is an unknown the value solves. `Ref Const T` is a reader
-of the static place.
-
-**Allocations.** Where a `Ptr` type carries a fourth argument, of type
-`Place`, the lend pass and the kernel read it as the allocation the pointer
-came from: the cell behind the pointer is rooted there, whatever path
-reaches the pointer.
-
-**Writers.** A parameter `m: Mut e -> U` has an out twin, `m_out`, a hidden
-erased field at the head of the result. The result of a function with
-writers is the tuple of the out twins and of its value, the value last, and
-`m.deref` in the result type is `m_out`. When no fact of the result states
-it, the cell is full on exit: a hidden `v: 0 U` and `Eq(m_out, .Init(v))`
-follow the out twin. A result that states the content needs no rule of its
-own. A call with writers is bound in front of its statement, and the
-caller's twin of each cell it lent is bound again from the out twin.
-
-**A write to a local** is a rebinding: `mut x = e;` binds a new core
-variable, and the name stands for it from there on. A local record written
-by field is kept as its fields, one variable for each written path, until
-it is used whole: the constructor is then built from the fields as they
-are. Only a path that goes through a pointer or a lend, or into an array,
-is a write to memory.
-
-**How a change leaves a block, a `match` or a loop.** The core has no term
-for a value with no fact, and none is added. A block that changes locals or
-twins from outside it has as its value the tuple of its own value and of
-each of those as it leaves them, the twins as erased fields. The statement
-binds the tuple once and each name from its fields. A `match` is the same,
-with one tuple for each branch. A loop carries each outer local and twin
-its body changes as a hidden state, a runtime one for a local and an erased
-one for a twin, and its exits give them beside its value. The tuple of a
-loop is bound opaque, so no fact reaches past a loop that a state does not
-carry.
-
-**A cell full at every turn** is carried through a loop as the value it
-holds: an erased state of type `T` that is the twin of the cell stands for
-the content `.Init` of itself. An array keeps its twin, since its cells are
-full one by one.
-
-**Twins by index.** A twin keyed by `x[i]` stands beside a twin keyed by
-`x[j]` only where the two indices are decided apart: two closed numbers
-that differ, or a proof of `Not(Eq(Nat, nat(i), nat(j)))` in scope.
-Otherwise the two may be one cell, and the elaborator first binds the twin
-of the whole array again, which ends every twin under it. The kernel
-refuses a twin by index made any other way.
-
-## 5. The checker
-
-**Elaboration** is bidirectional. Equations that pattern unification cannot
-solve wait and are tried again after every solution.
-
-**The end of a definition** runs in the order of section 2. The equations
-that wait and the extra step of `lang.md` 2.3 come before the casts, since
-they tell a cast whether its two types are known. Measures come before the
-other holes, since a candidate is judged by the decrease holes of its
-recursion alone.
-
-**Termination.** The structural check runs on what elaboration made. Each
-recursion it refuses is given a fuel, and the definition is elaborated
-again from a checkpoint of the whole state: terms, unknowns, levels, holes.
-The measure is an unknown of the definition. Each candidate of `lang.md`
-2.14 is given to it in turn and taken back when a decrease fails.
-
-**A hole** reads its hypotheses where the `_` is written and is decided at
-the end of the definition, when that scope is gone. So the hypotheses are
-kept with the hole, written under the binders of its unknown.
-
-**Arithmetic (3.1).** The translation from a goal and its hypotheses to a
-problem is trusted and lives in `lus_core`. Every step of it is exact or
-weaker than the truth: a term it does not interpret is an unknown number,
-and a hypothesis it cannot read is dropped. That can lose a proof and never
-makes one up. The search is in `lus_decide`. An equality with no
-coefficient of one goes by Pugh's `mod hat` step; without it the search has
-a third answer. The search has a budget of work, and past it the answer is
-a fault of the compiler, never a verdict. Every certificate is run through
-the checker before it leaves the search, and every counterexample is
-evaluated against the problem.
-
-**The certificate** is the tree of steps of `lang.md` 3.1. A step names a
-fact of the problem, the `x >= 0` of an unknown, or a fact derived above it
-on its branch, each by number. So the order in which the translation
-numbers facts and unknowns is part of the format, and the kernel's own
-translation numbers them the same way.
-
-**Equality (3.2).** The closure works over a table of its own, with a proof
-forest (Nieuwenhuis and Oliveras). Each call is curried into one-argument
-steps, and each step says whether congruence may be taken there. Leaves are
-told apart by conversion. What comes out is a term the core types like any
-other.
-
-**Contents (3.1).** The steps on `content_at` and `length` are a rewriting
-layer between 3.1 and 3.2, in `lus_decide`. A split on an index that 3.1
-does not decide is an erased `match` on `eq_nat` of the prelude.
-
-**`NoSize` (3.3)** leaves no evidence: the judgment is a walk over the
-type, and whoever checks the hole walks it again.
-
-**The passes** read core terms, change none, and answer with data. They
-run a module at a time, over groups: a group is a cycle of forward
-declarations, and groups run callees first. Positivity runs over the groups
-of type formers. Then, for each group of definitions: recursion, the table
-of what may not end, usage with erasure, which walks the lends of each body
-too, and contents. Typing in the passes finds the type of a position and
-compares none: the elaborator compared, and the kernel compares again. The
-passes leave three tables for the kernel and the backend: which definitions
-are erased, which may not end, and which parameters of each type former are
-positive.
-
-**Limits.** A limit is an answer of the compiler, not a verdict on the
-program.
-
-| Limit | Value |
+| Work | Module |
 |---|---|
-| depth of evaluation, conversion and a certificate | 10,000 |
-| steps of one `const` | 10,000,000 |
-| splits on an undecided index in one content | 8 |
-| instances of one recursion cycle in a chain | 256 |
-| nesting in the parser | 256 |
+| What a name or a `.name` reaches | `names`, `lookup`, `path` |
+| Which binders are implicit, and how a call writes each binder (roles) | `function`, `roles` |
+| Calls: binders matched with arguments, unknowns made for what is left out | `call`, `tuple`, `lambda` |
+| Unification: conversion with a handler that solves unknowns, and the equations that wait | `unify`, `unify/rename` |
+| Blocks, bindings, writes to locals, what a change leaves a block with | `block`, `changes`, `opened`, `pattern` |
+| `match`, index unification, the hypotheses of a branch, where paths meet | `matching`, `meets` |
+| `loop`, local functions, fuels | `loops`, `fix`, `measure`, `measure_search` |
+| `type` definitions, some-types | `inductive`, `some` |
+| Literals, operators and the bindings they are hoisted to | `literal`, `operator`, `hoist` |
+| Memory: `Part` literals, `.ref`, `.deref`, a local with an address, reads and writes | `memory`, `content` |
+| Tokens: what a body holds and the search for the one a `tracked` binder asks | `tokens`, `tokens/scope` |
+| Moves: the cut, mend, split or join the search asks for | `moves` |
+| Facts of tokens | `facts` |
+| Casts between equal types (3.4) | `equal_types` |
+| Holes and their hypotheses | `holes`, `hypotheses`, `reads` |
+| `const`, keys, closed computations, functions the checker runs | `constant`, `checker_call` |
+| Static cells, devices | `statics`, `devices` |
+| `pub` signatures name `pub` things | `pub_signature` |
+| Errors to diagnostics, the dumps | `error`, `closest`, `print`, `dump` |
 
-## 6. The kernel
+**Implicit arguments.** Whether a binder is implicit is read off the text of
+the signature, never off what unification found, so a call is written the
+same way wherever it stands. A binder a call leaves out is an unknown, a
+closed function of the locals in scope.
 
-The kernel, `lus_kernel`, is a second checker over the core. It is given
-the terms, the signature, the three tables of the passes and the
-definitions in the order they were elaborated. It infers nothing and adds
+**Tokens and moves.** A binder declared `tracked` that a call leaves out is
+a request. The search of `tokens` reads the scope as a set, never guesses
+and never goes back: exactly one candidate answers. It never changes a
+token. Where a request needs one cut, mended, split or joined, the search
+stops with a move. `moves` undoes the elaboration of the statement, writes
+the move in front of it, as a call of a `tracked function` of `memory.lus`
+or as a built-in form, and elaborates the statement again. So the core and
+the kernel check a move as they check any call.
+
+**Facts of tokens.** A fact is the result of a `tracked function` that
+`memory.lus` declares. `facts` states it by writing that call in front of a
+statement, as a move is written. Nothing is assumed that the library does
+not declare.
+
+**The end of a definition** (`Ctx::end_of_definition`, then `top::define`),
+in this order:
+
+1. every `const` is run (`constant::settle`): what it runs never reads a
+   proof;
+2. the last requests for tokens are asked;
+3. the equations that wait are tried again;
+4. the casts that waited are settled;
+5. a measure is searched for each recursion that owes one;
+6. the holes are decided;
+7. the types given where `c Type` is expected are checked by class;
+8. the keys are checked;
+9. the body is written with every unknown replaced, and an unknown nothing
+   solved is the error of its hole;
+10. closed computations are asked their `const` (`lus_core::check::closed`).
+
+**Holes.** A hole reads its hypotheses where the `_` is written and is
+decided at the end of the definition. `holes` picks the procedure by the
+head of the goal and stores the evidence in a `Decided` term: the closed
+goal, the hypotheses it read, and the evidence.
+
+| Goal | Procedure | Evidence |
+|---|---|---|
+| `Le`, `Lt`, `Eq` over numbers, parts and sizes, and `Not` of one (3.1) | `lus_core::arith::translate` reads the problem; `lus_decide::omega` and `fourier` search | the certificate with the problem it was found for |
+| `Eq(T, ..)` at another `T` (3.2) | `lus_decide::closure`, then `proof` | a term of `trans`, `sym` and `cong`, typed like any term |
+| `Full(content)`, contents of arrays (3.1) | `lus_decide::cells`, `full` | a term over lemmas of the prelude |
+| `Lex` (2.8) | one of its two cases | the case and its evidence |
+| `NoSize` (3.3), `Splits` (3.7), `Objective` (3.8), `Valid` (3.5) | a walk over the type, in `lus_core` | nothing: whoever checks it walks again |
+| `Lt(depth(P), level)` (3.6) | `lus_core::depth`, then 3.1 for each bound | one evidence for each bound |
+
+The translation of 3.1 is exact or weaker than the truth: a term it does not
+interpret is an unknown number, and a hypothesis it cannot read is dropped.
+That can lose a proof and never makes one up. Every certificate is run
+through `lus_core::arith::certificate` before it leaves the search, and
+every counterexample is evaluated against the problem.
+
+**Termination.** A statement is elaborated with no fuel first, and the
+structural check (`lus_core::check::recursion`) runs on what that made. Each
+recursion it refuses is given a fuel, the context goes back to a checkpoint
+taken before the statement, and the statement is elaborated again, until the
+check refuses nothing new. The fuel of a measure `m` is `Acc(Nat, Lt, m)`,
+started at `wf_nat(m)`. `measure_search` tries a fixed list of candidates
+and takes the first that goes down at every self call. No candidate is
+LUS5005.
+
+**`const` and functions the checker runs.** `const e` keeps the term written
+and its value form (`Term::Const`). `lus_core::strict` runs the term: an
+argument is a value before the call, a tail call is an iteration, what is
+erased is not run. A function whose result is `const U` is run the same way
+at each call (`checker_call`). `lus_core::strict::memory` is the checker's
+memory: the cells such a run makes, where an address is a symbol and not a
+number, and where `read` and `write` of `memory.lus` have their equations.
+
+**Universe levels** are checked once, after the last module
+(`lus_core::level`).
+
+### 3.4 The core and its passes
+
+**The core.** Terms live in a store and name each other by id. A `Term` is
+16 bytes, which a test asserts. Terms are not hash-consed. Functions, calls
+and tuples are n-ary. Evaluation (`eval`) is normalization by evaluation
+with glued values: a call of a definition keeps the call as written and its
+unfolding. Conversion (`conv`) is one traversal and is unification too.
+A local function and a `loop` are one term, a `Fix`, and an `unbounded` one
+is opaque. The hypotheses of a branch are erased binders after its fields.
+The forms of memory the language has built in are `Term::Form`: a `Part`
+literal, the cell of a local with its frame mark and its end, the address of
+a field, the cut and the mend of a record, the bytes of a string, the
+address of a constant.
+
+**The passes** are in `lus_core::check`. They read core terms, change none,
+and answer with data: what they infer goes into `CheckInfo`, and what they
+refuse is a `CheckError`. `lus_elab::passes::run` drives them a module at a
+time. Types are grouped by the mentions in their fields, definitions by the
+mentions in their bodies. A group is a cycle of forward declarations, and
+groups run callees first.
+
+| Pass | Module | What it does |
+|---|---|---|
+| Positivity | `positivity` | A type mentions itself only strictly positively (2.4). Fills the table of positive parameters |
+| Recursion | `recursion` | A recursive call passes a piece of a parameter; a loop name is called in tail position (2.8, 2.14) |
+| What may not end | `ends` | Fills the table. Raises nothing |
+| Actions | `action` | Which definitions are actions (rule 6 of 1.3). Fills the table |
+| Kinds and usage | `erased`, `usage`, `count` | Whether each definition is erased, tracked or runs (1.2), and every variable used as its class says (1.1). `usage` walks a body once |
+| Atomics and invariants | `atomic` | What stands while an `.Atomic` or `.Sequential` invariant is open (4.8). Called by `usage` |
+| Typing | `typing` | Finds the type of a position for the other passes. It compares almost nothing: the elaborator compared, and the kernel compares again |
+| Built-in forms | `tokens` | The types of the forms of memory |
+| No size | `nosize` | The judgment of 3.3. `usage` and `erased` ask it |
+| Closed computations | `closed` | What the checker can compute and what has to be written `const` (2.15). Asked by the elaborator at the end of each definition |
+| Alias walk | `alias` | For each `Ref` parameter, whether every use of the cells behind it goes through it, whether anything writes through it, and whether the function holds its cell from entry to exit. Asked by the backend only |
+
+Classes (`lus_core::class`), objectivity (`objective`), `valid` and `depth`
+are judgments on a type that passes and holes ask. `usage` asks `objective`
+of what a lambda captures (LUS4028).
+
+`CheckInfo` holds six tables: the class of each `Let` and of each loop
+state, the kind of each definition, what may not end, the actions, and the
+positive parameters of each type former. The kernel checks them and the
+backend reads them.
+
+### 3.5 The kernel
+
+`lus_kernel::check_program` is given the store, the signature, `CheckInfo`,
+the definitions in the order they were elaborated, which name is the `self`
+of a some-type, and which definitions are `main`. It infers nothing and adds
 no term. It answers yes, or at most one refusal for each definition: the
-term it stopped at, the definition, and which rule. A limit of depth or
-steps is a refusal too: a program the kernel cannot finish is not one it
-said yes to.
+term it stopped at, the definition, and a reason (`Why`), one for each rule.
 
-What it checks, in this order for each definition:
+What it checks:
 
-1. Typing, one rule for each kind of term. With it: the branches of every
-   `match` are exactly the constructors that fit, with exactly the
-   hypotheses they owe; the evidence of every decided hole proves its goal
-   where the hole stands; every `const` computes to its value form; every
-   written class fits its type.
-2. Positivity, and the table of positive parameters.
-3. Recursion, and the table of what may not end.
-4. The uses of every binder against the class of its type, and the table
-   of what is erased.
-5. Lends.
-6. Contents: every twin is what the operation beside it prescribes, and
-   every read, write and death of a cell finds the content it needs.
+1. Typing of every definition, type former and constructor (`typing`,
+   `matching`, `forms`, `cells`, `class`). With it: the branches of every
+   `match` are exactly the constructors that fit; the evidence of every
+   decided hole proves its goal (`arith`, `size`, `depth`, `objective`,
+   `valid`); every `const` computes to its value form (`strict`, `memory`);
+   every written class fits its type.
+2. Positivity, and the table of positive parameters (`positivity`).
+3. Recursion, and the table of what may not end (`ending`).
+4. The table of actions, and no action where no code is (`action`).
+5. The `RootMask` of the first thread, static cells and devices: each is
+   bound at the start of `main` and mentioned nowhere else (`root`,
+   `statics`, `devices`).
+6. The uses of every binder against the class of its type, and the table of
+   kinds (`marks`).
+7. What stands while an atomic invariant is open (`atomic`).
+8. Universe levels, once, on a graph the kernel builds itself (`level`).
 
 Typing runs over every definition before the rest, since the rules of
 recursion of a cycle read what typing learned in the branches of each
-member. Universe levels are checked once, at the end, on a graph the
-kernel builds itself.
+member.
 
-**Why a second checker and not a proof.** A proof of the checker is out of
-reach. A second implementation that shares no code with the first catches
-the bugs that matter: a wrong inference rule, a cache that lies, a stored
-fact that went stale. nanoda is such a second kernel for Lean.
+**The evidence of an arithmetic hole.** The evidence holds a certificate and
+the problem the checker read. A certificate names unknowns and facts by
+number, so it means something only to a reader that numbers them the same
+way. The kernel reads the problem again from the goal and the hypotheses, by
+its own translation, and compares its reading with the checker's
+(`reading`). A difference is a refusal that names the first statement that
+differs, and the certificate is not run. When the two agree, the kernel's
+own checker of certificates runs the certificate on the kernel's reading.
 
-**It shares no code.** The kernel reads `lus_core` as data: ids, terms,
-the store, the signature, the tables, the certificate format. It has its
-own values, evaluation, conversion, strict evaluator, levels, classes,
-index unification, translation of arithmetic, checker of certificates and
-size judgment. Its values are simpler than the checker's: no glued forms,
-no unknowns, and a stuck `match` is an elimination in a spine.
+**Its values** are simpler than the checker's: no glued forms, no unknowns,
+and a stuck `match` is an elimination in a spine. It keeps a cache of weak
+head normal forms for the check of one definition, and the class formula of
+each type former. It has no cache of conversion.
 
-**It is written without reading the passes of `lus_core` it mirrors.** The
-kernel is written from `lang.md`. Two implementations of one rule agree by
-accident only when both are right, and that holds only while the second is
-not a copy of the first.
+**Its limits.** One outermost evaluation or conversion takes at most
+1,000,000 steps, at a depth of at most 10,000. A `const` takes at most
+10,000,000 steps. A limit is a refusal too: a program the kernel cannot
+finish is not one it said yes to.
 
-**Caches are inference rules.** The kernel has two: the weak head normal
-form of a term in an environment, for the check of one definition, and the
-class formula of a type former, which reads the signature only. It has no
-cache of conversion, which could close a relation that is not transitive.
-One outermost evaluation or conversion takes at most 1,000,000 steps.
-
-**Where it runs.** `lus check` runs it after the passes, only on a run
-with no other error (`lang.md` 8), and then on every definition.
-`lus build` and `lus run` compile only what it accepted. No flag skips it.
-A refusal is LUS7001, and its message says the compiler is wrong, not the
-program.
+**Where it runs.** `lus check` runs it after the passes, only on a run with
+no other error (`lang.md` 8), and then on every definition. `lus build` and
+`lus run` compile only what it accepted. No flag skips it.
 
 **What it does not check.** The translation from the source to the core:
-parsing, names, and what the elaborator makes of a form. The backend. And
-an `unbounded` loop is taken as such.
+parsing, names, and what the elaborator makes of a form. The backend. And an
+`unbounded` loop is taken as such.
 
-## 7. The backend
+### 3.6 Lowering and the runtime IR
 
 `lus_backend` reads the core through the checker's own evaluation and
 conversion.
 
-**Lowering** is one walk from `main` outwards, with no IR in between. An
-instance of a definition is lowered once. It is keyed by its `Type`
-arguments, its families and its keys, with every variable of the caller
-folded into one placeholder, and every place too. A call closed over the
-keys is computed at the instance by the strict evaluator.
+**Lowering** (`lower`) is one walk from `main` outwards. The `pub`
+definitions of the file that holds `main` are exports, entered too. Erasure,
+instances and layout are judgments the walk asks, not passes.
 
-**The runtime IR** is what is left when everything erased is gone: first
-order, monomorphic, SSA with block parameters. A record is its leaves, and
-a leaf is a word, an address, a code address or a variant, so a field
-path, taking a record apart and putting it back are nothing. Struct
-layouts exist for memory alone. A `loop` is a block with parameters. A
-lambda is a function of its own, and a function value is one code address.
-The IR has a text form that reads back as itself, so a test writes a
-program with no checker. A verifier runs on every program before it is
-emitted, and an interpreter runs one in tests.
+| Module | What it does |
+|---|---|
+| `lower/instance` | The table of instances. An instance is keyed by its `Type` arguments, its families and its keys, and is lowered once. A definition that calls itself at a larger type is LUS6004 |
+| `lower/types` | A type as a key, with every variable of the caller folded into one placeholder |
+| `lower/erase` | Whether a binder, a field, a state or a definition exists at runtime: by its class and its size. A token is erased |
+| `lower/leaves` | The leaves of a type and its layout as a C struct. A type with no layout is LUS6002 |
+| `lower/body` | The body of one instance: a `match` is a switch, a `loop` a block and a jump, a lambda a function of its own, a tail call inside a recursion cycle a jump |
+| `lower/externs` | The table of externs that are instructions |
+| `lower/facts` | The facts of a function |
+| `lower/names` | An injective rewriting of a name into one the text form accepts |
 
-**Proven facts** become flags of the runtime IR and then LLVM flags and
-attributes. Each is only as true as the checker, so `--no-attributes`
-turns every one off at once, and the tests build and run each program both
-ways. A difference in behaviour is a bug of the checker.
+**The runtime IR** (`rir`) is what is left when everything erased is gone:
+first order, monomorphic, SSA with block parameters. A record is its leaves,
+so a field path, taking a record apart and putting it back are nothing.
+Struct layouts exist for memory alone. A program holds variants, layouts,
+C symbols, strings, constants of static data, declared values, functions,
+exports and `main`.
 
-| Fact | Source | LLVM |
+- `rir/print` and `rir/parse` are a text form that reads back as itself, so
+  a test writes a program with no checker. `lus dump rir` prints it.
+- `rir/build` builds a program from Rust.
+- `rir/verify` runs on every program before it is emitted and reports every
+  error it finds.
+- `rir/interp` runs a program in tests, on one flat memory laid out as the
+  emitter would. In its strict mode it checks every fact where it is used.
+
+**The layout** (`layout`) gives size, alignment and field offsets for each
+target, from one table of scalars and one struct rule: a struct is laid out
+as the C compiler of the target does. `abi` says how a struct crosses to C
+on each target.
+
+**Externs that are instructions.** An extern of the library is found by its
+qualified name and written in place. Every other extern reached at runtime
+is a C symbol that receives the leaves of its runtime arguments.
+
+| Library | Externs | What they become |
 |---|---|---|
-| `a + b` fits | the proof `add_u64` and `succ_u64` take | `add nuw` |
-| `b <= a` | the proof `sub_u64` takes | `sub nuw` |
-| an index is in bounds | the proof a path owes (2.10) | `getelementptr inbounds`, no check |
-| a field path through an address | 2.10 | `getelementptr inbounds` |
-| a constructor a proof ruled out | 2.6 | no arm in the `switch`; `unreachable` |
-| a `Ptr`, a `Ref` or a `Mut` in a parameter, at any depth of a record | section 4 | `nonnull` |
-| a `Ref` parameter whose cells the body reaches through it alone | section 5 | `noalias` |
-| the same, and nothing writes through it | section 5 | `readonly` |
-| the same, with an access at the parameter itself and a cell of a closed layout | section 5 | `dereferenceable(n)` |
-| the cell of a binder given back in place | section 5 | `dereferenceable(n)` |
-| a definition that ends, and calls only functions that end | 2.8 and the calls of the runtime IR | `mustprogress willreturn` |
-| no uninitialized value exists | the language | `noundef` on every parameter and result |
-| no unwinding | 2.1 | `nounwind` |
-| a tail call in a recursion cycle | section 5 | `musttail`, between `tailcc` functions |
+| `machine` | `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`; `add_wrap`, `sub_wrap`, `mul_wrap`; the `_checked` forms of `add`, `sub`, `mul`, `div`, `rem`, `shl`, `shr`; `and`, `or`, `xor`, `shl`, `shr`, `lt`, `eq`; `convert`, `convert_wrap`, `convert_checked`, `widen`, `narrow`, `narrow_checked` | One instruction on integers. The sign and the width are keys, closed at every instance |
+| `memory` | `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`, `free_libc` | `malloc`, `realloc`, `free` |
+| `memory` | `read`, `move_out`, `write`, `set`, and their `_at` forms | A load or a store of each leaf |
+| `memory` | `index`, `slice`, `move_array`, `alloca` | An address, `memmove`, an array on the stack |
+| `memory` | `address`, `with_address`, `expose`, `from_exposed`, `eq_ref` | The number of an address |
+| `bytes` | `number`, `value`, `bytes_of`, `value_at`, `pack`, `unpack`, `copy_bytes`, `freeze_bytes` | Nothing, the same address, `memcpy`, a loop of `freeze` |
+| `atomic` | `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`, `fence`, and the `seq_` forms | One atomic instruction each |
+| `device` | `read`, `write` | A volatile load or store |
+| `threads` | `spawn`, `join` | `pthread_create`, `pthread_join` over one block from `malloc` |
+| `prophecy` | `resolve` | Nothing |
+| `effects` | `puts`, `exit` | The C functions |
 
-Under `--no-attributes` the first four rows are dropped, the fifth traps,
-and the next six are not written. The last three are not facts of a proof
-and stay.
+### 3.7 What LLVM is told
+
+`llvm` writes one module of text for one target. A function of the program
+is `internal`, `fastcc`, or `tailcc` when it is in a recursion cycle. A tail
+call inside a cycle is `musttail`. `main` is the C `main`.
+
+Proven facts are flags of the runtime IR and then LLVM flags and attributes.
+Each is only as true as the checker, so `--no-attributes` turns every one
+off at once (`llvm::facts::proof_facts_written` is the one place that reads
+it), and the tests build and run each program both ways. A difference in
+behaviour is a bug of the checker.
+
+| Fact | Source | LLVM | Under `--no-attributes` |
+|---|---|---|---|
+| A sum, difference or product fits | the proof an `_exact` operation takes | `nuw` or `nsw` | dropped |
+| An index is in bounds | the proof an access at an index owes | `getelementptr inbounds` | dropped |
+| A field path through an address | 2.10 | `getelementptr inbounds` | dropped |
+| A constructor a proof ruled out | 2.6 | `unreachable` | `llvm.trap`, then `unreachable` |
+| A `Ref` in a parameter | its type | `nonnull` | not written |
+| A `Ref` parameter whose cells the body reaches through it alone | `lus_core::check::alias` | `noalias` | not written |
+| The same, and nothing writes through it | `alias` | `readonly` | not written |
+| The function holds the cell of the parameter from entry to exit, or gives a binder back in place | `alias`, and the layout | `dereferenceable(n)` | not written |
+| A definition that ends, calls only functions that end, calls nothing through a code address and never `exit` | 2.8, then the calls of the whole program | `mustprogress willreturn` | not written |
+
+What is not a fact of a proof stays in both modes: `noundef` on every
+parameter and result but a `byte` and what comes back from C, `nounwind`,
+and the calling conventions.
 
 - **`noalias`, `readonly` and `dereferenceable` come from the body.**
-  `lus_core::check::alias` walks the core of a function once for each
-  `Ref` binder and follows the accesses of that binder (`lang.md` 5). The
-  backend asks it when it declares the function of an instance, and writes
-  nothing where it is silent. Nothing is read off the signature: LLVM's
-  `noalias` follows where a pointer came from, and the right to a cell
-  follows the token.
-- **`willreturn` needs the whole program.** `lang.md` 2.8 counts a loop
-  that may not end against the caller that mentions it. So a function
-  stays total only when everything it calls is total, and it calls nothing
-  through a code address and never `exit`.
+  Nothing is read off the signature: LLVM's `noalias` follows where a
+  pointer came from, and the right to a cell follows the token. The backend
+  writes nothing where the walk is silent.
 - **Facts are written on the definition of a function**, never at a call:
-  every function but `main` is `internal`, so LLVM reads the callee.
-
-Rules of the emitter:
-
+  every function of the program is `internal`, so LLVM reads the callee.
+  Only `main` and the entry of each export are symbols the linker sees.
+- **Volatile.** `read` and `write` of `device.lus` make every access they
+  write `volatile`. An access through `Unaligned(T)` is `align 1`.
+- **Atomics.** The order of an instruction is a key, closed at every
+  instance. `.Relaxed` is LLVM's `monotonic`, then `acquire`, `release`,
+  `acq_rel`, `seq_cst`. On arm64, a read that does not acquire is followed
+  by a branch on the value read, written in assembly so the optimizer keeps
+  it, and a store at `.Sequential` is followed by a `seq_cst` fence. On
+  x86-64 neither is written.
 - **An address is a byte `getelementptr`** over offsets the compiler
-  computes, and never a `ptrtoint`. The layout is checked against `clang`.
-  With typed structs LLVM's own layout would be a second source that has
-  to agree with it.
+  computes. The layout is checked against `clang` in the tests.
 - **A variant with fields is a list of SSA scalars**, its tag and then its
   slots, and never an `alloca`: the address of one's own `alloca` must not
-  reach a `musttail` callee, and a variant is what a loop state in a cycle
-  carries.
-- **A variant moves to and from memory with no branch** when no
-  constructor holds a variant with fields and no payload offset holds two
-  LLVM types. Every payload load is frozen, since the bytes of a
-  constructor that is not live may never have been written. LLVM may not
-  speculate a load or a store, so only the emitter can drop the branch.
-  A tag that is read is frozen too.
-- **A function of a cycle with more than three result scalars** writes
-  its results through an address it is given and passes it along:
-  `musttail` refuses a call whose result LLVM returns through memory of
-  its own, and three is what holds on both targets.
-- **The C ABI** of a struct that crosses to C is the compiler's job in
-  LLVM. Its answers are compared with what `clang` declares for the same C
-  prototype, on both targets. A result that comes back from C is frozen
-  and is never `noundef`.
-- **LLVM 21 is the one supported version.** Textual IR is not stable
-  across versions, and the range is widened only by running the tests on
-  the new one.
+  reach a `musttail` callee.
+- **A variant moves to and from memory with no branch** when no constructor
+  holds a variant with fields and no payload offset holds two LLVM types.
+  Every payload load is frozen, and so is a tag that is read.
+- **A function of a cycle with more than three result scalars** writes its
+  results through an address it is given.
+- **What C hands over or gives back is frozen** and is never `noundef`.
 
-## 8. Crates and tests
+**Static data and declared values** (`llvm/data`). A constant is one
+read-only global, `@d.N`: a packed struct of its scalars at the offsets of
+the layout, with zero between them. A cell of static memory is the same,
+written by the program. A string literal is its bytes and a final 0. A
+declared value whose type is a `Ref` is a data symbol the linker resolves.
 
-There is one crate for each trust level, and the dependencies say who may
-know what. `lus_core` depends on no other crate here. `lus_decide`, the
-searches, `lus_kernel` and `lus_backend` depend on `lus_core` only. Only
-`lus_elab` and `lus_cli` know spans and names: the core, the kernel and the
-backend answer with data, and those two make the diagnostics.
+### 3.8 The call of `clang`
 
-`compiler/check.sh` runs format, lints and every test. Beside the snapshots
-of each phase and the failing programs marked with the code they owe
-(`//~ ERROR LUS3001`), the tests that guard a decision of this file are:
+`driver` finds `clang`: the program `$LUS_CLANG` names, else `clang` on the
+path. It reads the first line of `clang --version`. LLVM 21 is the one
+supported version, since textual IR is not stable across versions; another
+LLVM version is an error. Apple's `clang` numbers itself, so its LLVM is not
+known: the build goes on with a warning.
 
-- **The library is the corpus.** Every file of `std/` and `examples/` has
-  a snapshot of its core and of what `lus check` says of it.
-- **Robustness.** Every file of the repository is cut at every token
-  boundary and each prefix is parsed. Nothing may panic.
-- **The searches against a slow answer.** 5,000 small arithmetic problems
-  from a fixed seed against a search over small numbers, and the closure
-  against one computed the slow way.
-- **Erasure does not change what runs.** Generated programs from a fixed
-  seed are run by an interpreter of the runtime IR, with every fact
-  checked where it is used, and compared with evaluation of the core. The
-  known ways erasure goes wrong each have a test: an unknown in a runtime
-  position solved with an erased variable, a function whose parameters
-  are all erased called early, and a runtime `match` on an erased value
-  outside rule 5 of 1.3.
-- **The kernel against the checker**, on the same core terms: every
-  difference is written down with the rule that settles it. And mutants:
-  one small change to the core or to a table of each checked program,
-  which the kernel has to refuse when it breaks a rule. The kernel's
-  failing cases are core terms built by hand, since no source text gives
-  a wrong core.
+The command line has no shell:
+`clang -O2 -Wno-override-module [-target TRIPLE] [-c | -pthread] -o OUT OUT.ll`.
+`-target` is given when the target is not this machine, and the build then
+stops at the object file (`-c`). `-pthread` is given when the program makes
+threads. The IR is written beside the output as `OUT.ll`; without
+`--emit-ir` the build runs in a directory of its own and only the result is
+copied.
+
+## 4. The command line
+
+```
+lus check [--root NAME=DIR]... [--format text|json] [--timings] PATH...
+lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux]
+          [--no-attributes] [--emit-ir] [--timings] -o OUT FILE
+lus run [--root NAME=DIR]... FILE
+lus dump tokens FILE
+lus dump ast FILE
+lus dump modules [--root NAME=DIR]... PATH...
+lus dump core [--root NAME=DIR]... FILE
+lus dump holes [--root NAME=DIR]... FILE
+lus dump rir [--root NAME=DIR]... FILE
+lus --version
+```
+
+The arguments are read by hand in `lus_cli::args`. An option may come before
+or after the paths. Any wrong use prints these lines and ends with status 2;
+there is no `--help`.
+
+| Flag | Of | What it does |
+|---|---|---|
+| `--root NAME=DIR` | all but `dump tokens`, `dump ast` | A root: `NAME` is the head of every path into `DIR`. `NAME` is an identifier. A root that is no directory, or that has the name or the directory of an earlier one, is LUS1013 and status 2 |
+| `--format text\|json` | `check` | Text is the head line, the source line and the carets. JSON is one object on each line |
+| `--timings` | `check`, `build` | The time of each phase, on standard error |
+| `--target` | `build` | The machine to build for. The default is this one |
+| `--no-attributes` | `build` | No fact a proof gave reaches LLVM |
+| `--emit-ir` | `build` | Keeps the LLVM IR as `OUT.ll` |
+| `-o OUT` | `build` | The file to write. Required |
+
+`lus check` takes files and directories. It prints the diagnostics and what
+was not checked on standard output, and the count of errors on standard
+error. `lus build` and `lus run` take the one file that defines `main`, run
+everything `check` runs, and stop at any error. `lus run` builds for this
+machine into a temporary directory and runs the program; the status is the
+program's. A dump prints what one phase made on standard output and the
+diagnostics on standard error.
+
+| Status | Meaning |
+|---|---|
+| 0 | no error |
+| 1 | the files gave errors |
+| 2 | a wrong use, a file that cannot be read or written, or `clang` could not do its part |
+| 3 | the compiler itself went wrong: a panic, reported as `lus: internal error` |
+
+## 5. Errors
+
+The codes are the table of `lang.md` section 8. `lus_diag::codes` holds each
+code as a constant with its title, word for word the "Error" column. Tests
+in that file read the table of `lang.md` and fail when the two differ. A
+code never changes and is never used again: a retired code keeps its row and
+has no constant.
+
+The first digit is the phase: 0 syntax, 1 names and modules, 2 types,
+3 holes, 4 usage, 5 recursion, 6 layout, 7 the kernel, 9 the compiler's own
+limits and faults.
+
+The message of an error is made where the names and the places are known:
+in `lus_syntax` for syntax, in `lus_elab` (`error`, and `passes` for a
+`CheckError` of the core) for the checker, and in `lus_cli::lowering` for
+the kernel and the lowering. `lus_diag::text` and `lus_diag::json` print it.
+
+**LUS7001 is a refusal of the kernel.** The checker accepted a definition
+and the kernel did not. The program is not wrong: it is a bug in the
+compiler, and the message says so and asks for the file.
+
+**LUS9xxx are limits and faults of the compiler**, never a verdict on the
+program.
+
+| Code | When |
+|---|---|
+| LUS9001 | Something the compiler does not build yet (section 6) |
+| LUS9002 | A term deeper than 10,000, or a definition whose checking evaluates more than 10,000,000 calls. In the lowering, types nested more than 256 deep by value |
+| LUS9003 | The compiler found its own data wrong. Also a hole of 3.1 whose search passed its budget of work |
+| LUS9004 | Has a row and a constant. Nothing raises it |
+| LUS9005 | A `const` that ran more than 10,000,000 steps, nested more than 2,000 calls, or made more than 2^24 cells |
+| LUS9006 | A request for a token nested in more than eight builds |
+
+## 6. Limits of the compiler
+
+A limit is an answer of the compiler, not a verdict on the program. None is
+a rule of the language.
+
+| Limit | Value | Where | What happens |
+|---|---|---|---|
+| Nesting in the parser | 256 | `lus_syntax::parser` | LUS0007 |
+| Size of a source file | 4 GiB | `lus_elab::files` | the file is not read |
+| Depth of evaluation, conversion and a certificate | 10,000 | `lus_core::error::MAX_DEPTH` | LUS9002 |
+| Calls evaluated while one definition is checked | 10,000,000 | `lus_elab::ctx` | LUS9002 |
+| Steps of one `const` | 10,000,000 | `lus_core::strict` | LUS9005 |
+| Nesting of calls not in tail position in one `const` | 2,000 | `lus_core::strict` | LUS9005 |
+| Cells and elements in the checker's memory | 2^24 | `lus_core::strict::memory` | LUS9005 |
+| Hypotheses one hole reads | 128 | `lus_elab::hypotheses` | the rest are not read, and the error of the hole says so in a note |
+| Depth of the fields of a record read for hypotheses | 3 | `lus_elab::hypotheses` | deeper fields are not read |
+| Work of the Omega search | 100,000,000 facts read | `lus_decide::omega` | LUS9003 |
+| Work of the search over rationals | 10,000,000 facts read | `lus_decide::fourier` | LUS9003 |
+| Splits on an undecided index in one content | 8 | `lus_decide::cells` | the goal is not decided; no code of its own is raised |
+| Builds nested in one request for a token | 8 | `lus_elab::tokens` | LUS9006 |
+| Moves written for one statement | 64 | `lus_elab::moves` | the request is the error it would be with no move |
+| Instances of one recursion cycle in a chain | 256 | `lus_backend::lower::instance` | LUS6004 |
+| Types nested by value | 256 | `lus_backend::lower::leaves` | LUS9002 |
+| Leaves of one struct, and elements of an array value outside a cell | 4,096 | `lus_backend::rir` | refused |
+| Steps and depth in the kernel | section 3.5 | `lus_kernel` | LUS7001 |
+
+**What is LUS9001 today.** In the elaborator:
+
+- a call that is no term, a read through an address, or the address of an
+  element, inside an expression that no statement stands in front of. The
+  fix is to bind it first;
+- a loop inside an expression that gives back a token, or that changes a
+  local the block reads after;
+- a change to an outer local made in a branch, when the block reads the
+  local after; a change inside an expression that a later part of the
+  statement reads; a value written inside a block to an outer local that is
+  not a name or a literal; a change that leaves a block with a type that
+  names a local of the block;
+- the address of a local bound where no cell is made for it;
+- a write to a place that is not a local, a path, an address or an index;
+- a mark on a pattern binding;
+- a binding of type `const T` whose value is neither written `const e` nor
+  a value form;
+- a `type` that mentions a name bound outside it;
+- an expression, a statement or a pattern the parser could not read, where
+  one is reached after its syntax error.
+
+In the lowering:
+
+- a declared value with a size whose type is not a `Ref`;
+- an array value whose length is not closed: it has to be allocated;
+- an array of empty cells, or of more than 4,096 leaves, outside a cell.
+
+Five more sites fire only in a library that lacks a declaration `std/` has:
+the operators other than `+`, `-`, `/ 2`, `<`, `==` in a library that
+declares `u64` alone, `.ref` and a write through an index with no `Ref`, a
+list or array literal with no `List`, and a token cast with no `cast`. The
+passes have the code and raise it nowhere.
+
+## 7. Tests
+
+`compiler/check.sh` runs `cargo fmt --all --check`,
+`cargo clippy --workspace --all-targets -- -D warnings` and
+`cargo test --workspace`.
+
+A snapshot is a file a test compares its output with. `LUS_BLESS=1` in the
+environment writes the files instead (`lus_testkit::snapshot`). Read each
+one before it is committed. A failing source file marks the errors it owes
+on their lines, `//~ ERROR LUS3001`, and the set found has to be exactly the
+set marked.
 
 A missing `clang` fails a test and never skips it.
 
-Three measures define good:
+**Fixtures in `compiler/tests/`**
 
-- **Parity with C.** The hot loop of `examples/binary_search.lus` against
-  the one of `examples/binary_search.c`, in the assembly `clang -O2` makes
-  of each, on both targets. `lus build --emit-ir` writes the IR, and the
-  word `internal` is dropped from the function so that it is not folded
-  into `main`. The hot loop is the label a backward branch goes to, up to
-  that branch. The Luminus loop passes when it has no call and no trap, no
-  instruction of a class the C loop has none of, the same number of loads,
-  and at most as many instructions. An instruction count is a verdict a
-  reader checks by eye in the two cut files kept beside the test.
-- **`lus check` over `std/` and `examples/` takes under a second**, the
-  kernel included, in a release build. `--timings` prints each phase.
-- **The step limit of a `const`**, 10,000,000 steps (LUS9005): a proof
-  that a computation ends says nothing of how long it takes.
+| Folder | What it holds | Run by | What it proves |
+|---|---|---|---|
+| `corpus/` | The AST of every file of `std/` and `examples/`, and `modules.txt`, what `lus dump modules` says of the library | `lus_cli/tests/snapshots.rs`, `modules.rs` | The parser and the module graph on the real library |
+| `syntax/ok`, `syntax/fail` | One small file for each form of the grammar, with its AST or its errors | `snapshots.rs`, `syntax_fail.rs`, `lus_syntax/tests/fixtures.rs` | Each rule of 2.1, and each syntax error |
+| `modules/ok`, `modules/fail`, `modules/lib` | Cases of roots, paths and names, over a small library | `modules.rs` | 2.9 and the errors of the top level |
+| `elab/dump` | For every file of `std/` and `examples/`: its core (`.core`) and what `lus check` says of it (`.check`) | `library.rs` | The library is the corpus: any change to what it elaborates to is a diff |
+| `elab/ladder` | `std/prelude.lus` cut into eight steps, each with its core | `lus_elab/tests/ladder.rs` | The prelude elaborates from its first line up |
+| `elab/fail` | Programs the elaborator refuses, over the real `std/` | `elab_fail.rs` | Each error of types |
+| `holes/ok`, `holes/fail` | Programs whose holes are decided, with what `lus dump holes` writes, and programs whose holes fail, with their errors | `holes.rs` | Section 3 |
+| `check/fail`, `check/erased.txt` | Programs the passes refuse; and, for every definition of `prelude.lus` and `machine.lus`, whether it is erased | `check_fail.rs`, `lus_elab/tests/passes.rs` | Usage, recursion, positivity, erasure |
+| `build/` | Programs with what they print and their status (`.expected`) and their runtime IR (`.rir`). `NAME.example` names a file of `examples/` | `build.rs` | Each is built with and without `--no-attributes` and run: the two agree with the expected output |
+| `rir/` | Programs written by hand in the text form of the runtime IR, with their output, and C files some link with | `lus_backend/tests/run.rs`, `interp.rs`, `rir_programs.rs` | The emitter through `clang`, and the interpreter, give the same transcript |
+| `parity/` | A program around `binary_search`, and the hot loops cut from the assembly | `parity.rs` | Parity with C, below |
 
-## 9. Open
+**Suites in `compiler/crates/*/tests`**
 
-- **The measure the checker finds.** Whether the candidates should include
-  `Lex` pairs. And which counterexample to print when several candidates
-  fail: today LUS5005 lists every candidate with the first decrease that
-  failed under it.
-- **The two rules of `lang.md` 2.3 on a runtime unknown.** A `_` in a
-  runtime position is an error, but the rules still have unknowns to apply
-  to. Every runtime binder of a call takes an unknown that stands for its
-  argument until the argument is checked, and the unknown of a `_` given
-  to such a binder is what the error shows as "write `head` here". The
-  unifier keeps both rules for them. Open: whether any accepted program
-  would change without them, since each such unknown ends as the argument
-  written or as an error.
-- **3.2 has no filter on hypotheses.** 3.1 sets aside the hypotheses that
-  share no atom with the goal. The closure of 3.2 takes every `Eq` in
-  scope, the `Eq` of every enclosing branch among them.
-- **A file under no root.** Whether `lus check FILE` should name a root by
-  default.
-- **A prelude name also bound from a module** (`lang.md` 2.9). Two test
-  programs hold it. The one for a name bound to a module would fail under
-  the other reading. The one for a name a pattern takes from a module
-  would not: both definitions are `Type`, so it passes whichever one the
-  name reaches.
+| Crate | Suites | What they hold |
+|---|---|---|
+| `lus_diag` | `render` | The text and JSON of a diagnostic, as snapshots |
+| `lus_syntax` | `rules`, `forms`, `errors`, `fixtures`, `corpus` | Each rule of the parser, recovery after an error, and every cut of every library file: no input makes the parser panic or loop |
+| `lus_core` | one suite for each module: `eval`, `conv`, `typing`, `usage`, `recursion`, `positivity`, `class`, `nosize`, `strict`, `translate`, `arith`, and the rest | Core terms built by hand with `lus_core::testing` |
+| `lus_decide` | `omega`, `rationals`, `parts`, `closure`, `proof`, `computed`, `cells` | Every answer of a search is read back: a certificate through the checker, a counterexample against the problem, a proof term by its type |
+| `lus_elab` | `elab_*.rs`, `unify`, `rollback`, `ladder`, `passes` | Source elaborated over small libraries in memory, with snapshots of the core |
+| `lus_kernel` | by rule: `spine`, `matching`, `marks`, `ending`, `positivity`, `levels`, `size`, `valid`, `strict`, `evidence`, `certificate`, `integers`, `parts`, `memory`, `cells` | Each rule on terms built by hand |
+| `lus_kernel` | `refuse/` | One program for each rule the kernel checks, built by hand to break exactly that rule, beside the same program with the rule kept. The refusal has to name the term. No source text gives a wrong core, so these are core terms |
+| `lus_kernel` | `agree`, `agree_forms`, `atomic`, `source`, `statics`, `devices`, `computed`, `decided`, `same_goal` | The kernel beside the checker on the same terms: what one refuses the other refuses |
+| `lus_kernel` | `mutants` | One small change to the core or to a table of each checked program, which the kernel has to refuse when it breaks a rule |
+| `lus_backend` | `text`, `verify`, `interp`, `run`, `rir_programs` | The runtime IR: its text both ways, its verifier, its interpreter, and each program through `clang` |
+| `lus_backend` | `layout`, `abi` | The layout and the C ABI against what `clang` does, on both targets |
+| `lus_backend` | `llvm`, `facts`, `exports` | Snapshots of the LLVM IR, with the facts on and off, each handed to the real `clang` |
+| `lus_backend` | `erase`, `leaves`, `instance`, `tracked`, `body_tokens`, `instructions`, `integers`, `widths`, `alias` | The lowering on core terms built by hand |
+| `lus_cli` | `cli`, `check`, `erased_states`, `backend` | The command: arguments, output, status |
+| `lus_cli` | `robustness` | Every file of the repository cut at every token boundary, and 2,000 texts of tokens from a fixed seed. Nothing may panic |
+| `lus_cli` | `kernel` | `lus check` over the library, the examples, the build cases, the decided holes and the ladder: the kernel refuses nothing the checker accepts |
+| `lus_cli` | `kernel_library` | The kernel over `std/` and `examples/`, file by file, on every declaration the checker accepted, whatever the rest of the file did. A list of known refusals and of files that do not end in 120 s is compared exactly. Both lists are empty |
+| `lus_cli` | `work` | How many calls the checking of one definition evaluates, which is what LUS9002 limits. It pins three bounds: a statement is checked once whatever the branches before it; a hole costs what it reads and not what the scope holds; a definition with many facts in scope stays within 2,500,000 calls |
 
-## 10. References
+**Parity with C.** `parity.rs` compares the hot loop of
+`examples/binary_search.lus` with the one of `examples/binary_search.c`, in
+the assembly `clang -O2` makes of each, on both targets. The hot loop is the
+label a backward branch goes to, up to that branch. The Luminus loop passes
+when it has no call and no trap, no instruction of a class the C loop has
+none of, the same number of loads, and at most as many instructions. The
+cut loops are kept beside the test.
+
+## 8. References
 
 Those of `lang.md` 7, and:
 
