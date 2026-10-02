@@ -162,6 +162,25 @@ pub struct Builtins {
     /// `Mask` of `invariant.lus`, the right of a thread to open the
     /// invariants below a bound (`lang.md` 4.8).
     pub mask: Option<GlobalId>,
+    /// `RootMask` of `invariant.lus`, where the `Mask` of a thread comes
+    /// from (`lang.md` 4.8).
+    pub root_mask: Option<GlobalId>,
+    /// `Above` of `invariant.lus`, what is left of a `RootMask` while its
+    /// `Mask` is out.
+    pub above: Option<GlobalId>,
+    /// `first` of `invariant.lus`, the thread that runs `main`.
+    pub first: Option<GlobalId>,
+    /// The `RootMask` of the first thread, which no name of a program
+    /// reaches: it is in scope in `main` from its first statement, and
+    /// `main` may leave it (`lang.md` 4.2 and 4.8).
+    pub first_root: Option<GlobalId>,
+    /// `spawn` of `threads.lus`: the state it is given mentions no mask
+    /// (`lang.md` 4.8).
+    pub spawn: Option<GlobalId>,
+    /// `create` of `invariant.lus`: the content mentions no mask.
+    pub create: Option<GlobalId>,
+    /// `make` of `trade.lus`: the kept part mentions no mask.
+    pub trade_make: Option<GlobalId>,
     /// `Invariant` of `invariant.lus`, the fact of an invariant.
     pub invariant: Option<GlobalId>,
     /// `Opened` of `invariant.lus`, what `open` gives and `close` takes:

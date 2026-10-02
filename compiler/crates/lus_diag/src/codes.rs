@@ -226,9 +226,9 @@ codes! {
     /// A second atomic instruction, a call that runs or a loop while the
     /// `Opened` of an `.Atomic` invariant is in scope.
     MORE_THAN_ONE_INSTRUCTION_UNDER_AN_ATOMIC_INVARIANT = 4024, "more than one instruction while an atomic invariant is open";
-    /// A `Mask`, a `RootMask` or an `Opened` in the type of a field, of a
-    /// state given to `spawn`, of the content of an invariant or of the kept
-    /// part of a `Trade`.
+    /// A `Mask`, a `RootMask`, an `Above` or an `Opened` in the type of a
+    /// field, of a state given to `spawn`, of the content of an invariant or
+    /// of the kept part of a `Trade`.
     MASK_OR_OPEN_INVARIANT_STORED = 4025, "a mask or an open invariant is stored";
     /// A mention inside a lambda of a variable of the enclosing scope whose
     /// type is of class `0` and is not objective.

@@ -461,6 +461,10 @@ pub struct ClassCheck {
     /// A region: the check holds only when it is `static`. `None` for a
     /// binder of type `c Type`, whose check always holds.
     pub when_static: Option<TermId>,
+    /// Where the argument is kept, when it is a type given to `spawn`, to
+    /// `create` or to `trade.make`: it is then checked to mention no mask
+    /// and no open invariant (`lang.md` 4.8), and not by class.
+    pub kept: Option<&'static str>,
 }
 
 /// Where a `_` of the source was written and what was in scope there.

@@ -86,7 +86,7 @@ use crate::objective::{Objective, objective, objective_of};
 use crate::strict::{lambdas_in, mentions_outside};
 use crate::term::{BranchData, FixData, FixKind, Form, LendKind, MatchData, PiClass, Place};
 use crate::term::{Range, Term, Written};
-use crate::value::{Env, Head, Value};
+use crate::value::{Elim, Env, Head, Value};
 
 /// The three errors that only mean "this definition is erased" (`lang.md` 1.2).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -329,6 +329,9 @@ struct Leaf {
     held: Class,
     /// What was counted there.
     uses: Uses,
+    /// Whether what stands there is the `RootMask` of the first thread,
+    /// which `main` may leave (`lang.md` 4.2).
+    first_root: bool,
 }
 
 /// One walk over the body of one definition.
@@ -363,6 +366,10 @@ struct Walk<'a> {
     /// What the rule of an atomic invariant reads of this body (`lang.md`
     /// 4.8).
     seen: Seen,
+    /// Whether the walk stands in the body of `main`, past the binding of
+    /// the `RootMask` of the first thread: that token may be left at the
+    /// `}` (`lang.md` 4.2). A lambda written there is no part of it.
+    in_main: bool,
 }
 
 impl<'a> Walk<'a> {
@@ -381,6 +388,7 @@ impl<'a> Walk<'a> {
             expected: None,
             ending: false,
             seen: Seen::default(),
+            in_main: false,
         }
     }
 
@@ -1645,10 +1653,20 @@ impl<'a> Walk<'a> {
         if let Some(slot) = self.slots.last_mut() {
             slot.cell = cell.is_some();
         }
+        // The `RootMask` of the first thread is bound around the body of
+        // `main` and nowhere else (`lang.md` 4.8).
+        let first_root = self.cx.signature().builtins().first_root;
+        let binds_root = matches!(
+            self.cx.store().term(data.value),
+            Some(Term::Global(global)) if Some(global) == first_root
+        );
+        let outside = self.in_main;
+        self.in_main = outside || binds_root;
         let flow = self.count(data.body, scale, rec)?;
         // A binding the rest of the block never reaches is dropped in a body
         // control never gets past, which `lang.md` 2.6 excuses.
         self.check_binder(here, class, flow, rec)?;
+        self.in_main = outside;
         self.shrink(here);
 
         set_let_mark(self.info, id, mark_of(kept));
@@ -1730,10 +1748,12 @@ impl<'a> Walk<'a> {
         }
         let next = rec.saturating_add(1);
         if tree.fields().is_empty() {
+            let first_root = self.is_first_root(base, ty, next)?;
             out.push(Leaf {
                 names: names.clone(),
                 held,
                 uses: tree.rest().clone(),
+                first_root,
             });
             return Ok(());
         }
@@ -1754,14 +1774,19 @@ impl<'a> Walk<'a> {
                 // there to be used (`lang.md` 1.2): moving the record reads
                 // none of them. What reads one is a path that names it, and
                 // such a path reaches the tree, so it is the branch above.
-                _ => out.push(Leaf {
-                    names: names.clone(),
-                    held: here,
-                    uses: match here {
-                        Class::Zero => Uses::none(),
-                        _ => tree.rest().clone(),
-                    },
-                }),
+                _ => {
+                    let field_base = project_at(self.cx, base.clone(), number, *name, next)?;
+                    let first_root = self.is_first_root(&field_base, &field_ty, next)?;
+                    out.push(Leaf {
+                        names: names.clone(),
+                        held: here,
+                        uses: match here {
+                            Class::Zero => Uses::none(),
+                            _ => tree.rest().clone(),
+                        },
+                        first_root,
+                    });
+                }
             }
             names.pop();
         }
@@ -1820,14 +1845,60 @@ impl<'a> Walk<'a> {
         Ok(())
     }
 
+    /// Whether a value of type `ty` is the `RootMask` of the first thread,
+    /// `RootMask(invariant.first)`, or a tuple of nothing else: what a call
+    /// that gives it back gives (`lang.md` 4.8).
+    fn is_first_root(&mut self, base: &Value, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let builtins = *self.cx.signature().builtins();
+        if builtins.first_root.is_none() {
+            return Ok(false);
+        }
+        match force_at(self.cx, ty.clone(), rec)? {
+            Value::Rigid(Head::Global(id), spine) if Some(id) == builtins.root_mask => {
+                let [Elim::App(args)] = spine.as_slice() else {
+                    return Ok(false);
+                };
+                let [thread] = &args[..] else {
+                    return Ok(false);
+                };
+                let thread = force_at(self.cx, thread.clone(), rec)?;
+                Ok(matches!(
+                    thread,
+                    Value::Rigid(Head::Global(id), ref spine)
+                        if Some(id) == builtins.first && spine.is_empty()
+                ))
+            }
+            forced @ Value::TupleTy(..) => {
+                let fields = self.record_fields(&forced, next)?;
+                for (at, name) in fields.iter().enumerate() {
+                    let number = u32::try_from(at).unwrap_or(u32::MAX);
+                    let (_, field_ty) = field_type_at(self.cx, base, &forced, number, next)?;
+                    let field_base = project_at(self.cx, base.clone(), number, *name, next)?;
+                    if !self.is_first_root(&field_base, &field_ty, next)? {
+                        return Ok(false);
+                    }
+                }
+                Ok(!fields.is_empty())
+            }
+            _ => Ok(false),
+        }
+    }
+
     /// Reports every leaf that does not fit the class its path is held at.
     fn report_leaves(&mut self, slot: &Slot, leaves: &[Leaf]) {
         for leaf in leaves {
             let want = leaf.held;
             // A writer is used at most once whole, and unlike another `1` it
-            // may die unused (`lang.md` 4.6).
+            // may die unused (`lang.md` 4.6). So may the `RootMask` of the
+            // first thread at the `}` of `main` (`lang.md` 4.2).
+            let left = self.in_main && leaf.first_root && want.used_once();
             let limit = match (slot.writer, want) {
                 (true, Class::One) => Limit::AtMostOne,
+                _ if left => Limit::AtMostOne,
                 _ => Limit::from(want),
             };
             if leaf.uses.count.fits(limit) {
@@ -1857,7 +1928,7 @@ impl<'a> Walk<'a> {
             for (origin, what) in related {
                 error = error.at(origin, what);
             }
-            if limit == Limit::AtMostOne {
+            if limit == Limit::AtMostOne && slot.writer {
                 error = error.note(UNIQUE);
             }
             self.push_error(UsageError {
@@ -1894,6 +1965,7 @@ impl<'a> Walk<'a> {
             None => None,
         };
         let outside = self.tracked;
+        let in_main = std::mem::replace(&mut self.in_main, false);
         if matches!(expected, Some((_, PiClass::Tracked))) && !outside {
             self.tracked = true;
             self.ends(body, origin, rec)?;
@@ -1928,6 +2000,7 @@ impl<'a> Walk<'a> {
         }
         self.shrink(here);
         self.tracked = outside;
+        self.in_main = in_main;
         let delta = self.take_trees(here);
         self.put_trees(saved);
         let (delta, captured) = self.captures(delta, origin, rec)?;

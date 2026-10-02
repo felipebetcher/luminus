@@ -17,6 +17,12 @@
 //! - a type variable, an application of a variable and a call that does not
 //!   reduce reach `depth` of themselves, which nothing computes;
 //! - any other type reaches nothing.
+//!
+//! The same walk says whether a type mentions a `Mask`, a `RootMask`, an
+//! `Above` or an `Opened`, which are never stored (`lang.md` 4.8). There it
+//! reads no function type, whose binders and result are where those four
+//! stand, and no `Trade`, which is one; and a part that nothing computes
+//! mentions nothing that is known.
 
 use std::rc::Rc;
 
@@ -82,9 +88,49 @@ pub fn reaches(
         formers: Vec::new(),
         matches: Vec::new(),
         found: Vec::new(),
+        stored: false,
     };
     judge.judge(ty.clone(), 0)?;
     Ok(judge.found)
+}
+
+/// The first `Mask`, `RootMask`, `Above` or `Opened` that the type `ty`
+/// mentions (`lang.md` 4.8), with the fields it stands under: `ty` of the
+/// answer is the mention. A family of types is read under its binders.
+pub fn stored(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: Locals<'_>,
+    ty: &Value,
+) -> Result<Option<Reach>, CoreError> {
+    let mut judge = Judge {
+        cx,
+        levels,
+        read: 0,
+        outer: locals,
+        inner: Vec::new(),
+        names: Vec::new(),
+        path: Vec::new(),
+        formers: Vec::new(),
+        matches: Vec::new(),
+        found: Vec::new(),
+        stored: true,
+    };
+    let mut ty = ty.clone();
+    for rec in 0..MAX_DEPTH {
+        let Value::Lam(closure) = force_at(judge.cx, ty.clone(), rec)? else {
+            break;
+        };
+        let binders = judge.cx.store().telescope(closure.telescope);
+        let binders = binders.ok_or(CoreError::BadId)?.to_vec();
+        let fresh: Vec<Value> = binders
+            .iter()
+            .map(|binder| judge.open(binder.name, None))
+            .collect();
+        ty = close_body(judge.cx, &closure, &fresh, rec)?;
+    }
+    judge.judge(ty, 0)?;
+    Ok(judge.found.into_iter().next())
 }
 
 /// The `P` of a value that is `depth(P)`.
@@ -129,6 +175,9 @@ struct Judge<'a> {
     matches: Vec<MatchId>,
     /// What was reached so far.
     found: Vec<Reach>,
+    /// True for the walk that looks for what is never stored
+    /// (`lang.md` 4.8), and not for bounds.
+    stored: bool,
 }
 
 impl Judge<'_> {
@@ -170,6 +219,9 @@ impl Judge<'_> {
 
     /// A part that nothing computes reaches `depth` of itself.
     fn atom(&mut self, ty: Value) -> Result<(), CoreError> {
+        if self.stored {
+            return Ok(());
+        }
         let depth = self.cx.signature().builtins().depth;
         let depth = depth.ok_or(CoreError::Malformed)?;
         let args: Args = Rc::from(vec![ty.clone()]);
@@ -199,6 +251,9 @@ impl Judge<'_> {
             }
             Value::TypeCon(id, args) => self.former(*id, args, next),
             Value::Array(parts) => self.judge(parts.0.clone(), next),
+            // The binders and the result of a function are where a mask
+            // stands (`lang.md` 4.8).
+            Value::Pi(..) if self.stored => Ok(()),
             Value::Pi(closure, _) => {
                 // A function that runs holds a code address and no token.
                 let class = {
@@ -245,6 +300,23 @@ impl Judge<'_> {
         // its level.
         if builtins.invariant == Some(id) {
             return Ok(());
+        }
+        if self.stored {
+            let never = [
+                builtins.mask,
+                builtins.root_mask,
+                builtins.above,
+                builtins.opened,
+            ];
+            if never.contains(&Some(id)) {
+                self.reach(whole.clone(), whole, true);
+                return Ok(());
+            }
+            // A `Trade` is used as a function is called: `Give` is what its
+            // use takes and `Get` what it gives.
+            if builtins.trade == Some(id) {
+                return Ok(());
+            }
         }
         if builtins.mask == Some(id) {
             if let [_, bound] = args {
