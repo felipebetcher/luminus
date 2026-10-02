@@ -399,17 +399,12 @@ fn an_element_address_inside_the_array_is_accepted() {
     assert_eq!(element_at(3), Vec::new());
 }
 
-/// The address one past the end is an address too, as `index` owes
-/// (`lang.md` 2.10).
+/// The length names no element: `index` owes an index below it, so that
+/// no address inside a `Ref` wraps (`lang.md` 2.10). The term is then a
+/// call of `at_cell`, which is erased and does not run.
 #[test]
-fn an_element_address_one_past_the_end_is_accepted() {
-    assert_eq!(element_at(4), Vec::new());
-}
-
-/// A number past that names no address inside the array: the term is then
-/// a call of `at_cell`, which is erased and does not run.
-#[test]
-fn an_element_address_past_the_end_is_refused() {
+fn an_element_address_at_the_end_or_past_it_is_refused() {
+    assert_eq!(element_at(4), vec![("element".to_string(), Why::ErasedUse)]);
     assert_eq!(element_at(5), vec![("element".to_string(), Why::ErasedUse)]);
     assert_eq!(
         element_at(1000),

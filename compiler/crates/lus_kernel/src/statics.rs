@@ -195,8 +195,8 @@ pub fn is_address_form(kernel: &mut Kernel, term: TermId) -> Result<bool, Refusa
             }
             // `at_cell(T, n, at, i)`: the length is the second, the array
             // the third and the index the fourth. The index is a number
-            // inside the array or one past its end, as `index` owes
-            // (`lang.md` 2.10): past that, no symbol and offset names it.
+            // inside the array, as `index` owes (`lang.md` 2.10): at the
+            // length or past it, no element is named.
             let [_, length, array, index] = store.terms(args) else {
                 return Ok(false);
             };
@@ -207,7 +207,7 @@ pub fn is_address_form(kernel: &mut Kernel, term: TermId) -> Result<bool, Refusa
             let (Some(length), Some(index)) = (number(*length), number(*index)) else {
                 return Ok(false);
             };
-            if index > length {
+            if index >= length {
                 return Ok(false);
             }
             is_address_form(kernel, *array)
