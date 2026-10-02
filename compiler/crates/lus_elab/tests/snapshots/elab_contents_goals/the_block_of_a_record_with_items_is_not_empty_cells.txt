@@ -1,0 +1,7 @@
+error[LUS3002]: an equality hole fails: `access` asks the cell to hold `replicate(nat(stack.cap), Uninit)`, and `stack.buf_access` says it holds `append(items, replicate(sub(nat(stack.cap), nat(stack.len)), Uninit))`
+  --> main.lus:17:5
+   |
+17 |     memory.free_array(at = buf);
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = left: append(items, replicate(sub(nat(stack.cap), nat(stack.len)), Uninit))
+   = right: replicate(nat(stack.cap), Uninit)

@@ -367,13 +367,15 @@ const MAX_CALLS: u64 = 1_000_000;
 /// A glued call as what it computes to, one unfolding at a time
 /// (`lang.md` 3.2).
 ///
-/// A constructor, a literal, or a variable with no `match` waiting on it is a
-/// value in normal form at its head, and it is what the call is read as. A
-/// call that unfolds to another call is read again as that one: `shape(items,
-/// spare)` is `append(contents(items), replicate(spare, uninit))`. Anything
-/// else is stuck, most often a `match` on an open variable: an open recursive
-/// call has no finite normal form, so the last call of a definition met on
-/// the way stays as it was written. A local function waiting for its
+/// A constructor, a type former, a literal, or a variable with no `match`
+/// waiting on it is a value in normal form at its head, and it is what the
+/// call is read as. A call that unfolds to another call is read again as that
+/// one: `shape(items, spare)` is `append(contents(items), replicate(spare,
+/// uninit))`. A `match` waiting on a call is read on with that call: `append(
+/// contents(.Nil), spare)` is `spare`, since `contents(.Nil)` is `.Nil`.
+/// Anything else is stuck, most often a `match` on an open variable: an open
+/// recursive call has no finite normal form, so the last call of a definition
+/// met on the way stays as it was written. A local function waiting for its
 /// arguments is left as it is.
 ///
 /// A call whose unfolding goes deeper than the checker does is an error and
@@ -417,21 +419,18 @@ fn computed_within(cx: &Cx, value: Value, rec: u32) -> Result<Value, CoreError> 
         let next = force_at_with(cx, next, at, Unfolding::No)?;
         match &next {
             Value::Ctor(..)
+            | Value::TypeCon(..)
             | Value::Nat(_)
             | Value::U64(_)
             | Value::Integer(..)
             | Value::Str(_) => return Ok(next),
             // A call as the source writes it has one list of arguments and
-            // nothing waiting on it. A `match` waiting on a call is stuck.
+            // nothing waiting on it. A `match` waiting on a call is read on:
+            // it is stuck only where that call is.
             Value::Unfold(UnfoldHead::Global(_), spine, _)
                 if matches!(spine.as_slice(), [Elim::App(_)]) =>
             {
                 written = next.clone();
-            }
-            Value::Unfold(UnfoldHead::Global(_), spine, _)
-                if spine.iter().any(|elim| matches!(elim, Elim::Match(..))) =>
-            {
-                return Ok(written);
             }
             Value::Unfold(..) => {}
             Value::Rigid(Head::Var(_) | Head::Global(_), spine)

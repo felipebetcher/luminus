@@ -1,0 +1,9 @@
+error[LUS3002]: an equality hole fails: this hole has to prove `content_at(append(items, replicate(spare, Uninit)), nat(i))` equal to `Uninit`
+ --> main.lus:8:5
+  |
+8 |     mut buf[i] = item;
+  |     ^^^^^^^^^^^^^^^^^^
+  = left: content_at(append(items, replicate(spare, Uninit)), nat(i))
+  = right: Uninit
+  = hypotheses: inside
+  = difference: at = the whole type, left = match (match (match items { .Nil { Nil } .Cons(head, tail) { Cons(head, tail) } }) { .Nil { replicate(spare, Uninit) } .Cons(head, tail) { Cons(head, append(tail, replicate(spare, Uninit))) } }) { .Nil { Uninit } .Cons(head, tail) { match nat(i) { .Zero { head } .Succ(i1) { content_at(tail, i1) } } } }, right = Uninit

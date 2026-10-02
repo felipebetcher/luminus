@@ -47,6 +47,10 @@ const USES: &str = "the uses of a binder do not fit the class of its type";
 /// (`lang.md` 2.10), and the kernel refuses a term the checker made there.
 /// `set` and `clear` store through a field and give the access to the whole
 /// back, mended to the content its fields give: refused the same way.
+/// `push` stores through a field and at a cell of the block, and is mended
+/// the same way. `free` gives the access to the block of an empty `Vec` to
+/// `free_array`, cast along the equation of the two contents
+/// (`lang.md` 3.2): the kernel refuses the term the checker made there.
 ///
 /// `Summed` of `halves.lus` holds the content of a half of an array, a list
 /// whose length the kernel does not read equal to the length of the array
@@ -60,7 +64,9 @@ const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
     ("std/vec.lus", "size", MISMATCH),
     ("std/vec.lus", "set", MISMATCH),
+    ("std/vec.lus", "push", MISMATCH),
     ("std/vec.lus", "clear", MISMATCH),
+    ("std/vec.lus", "free", MISMATCH),
     ("examples/halves.lus", "Summed", MISMATCH),
     ("examples/widths.lus", "main", MISMATCH),
 ];

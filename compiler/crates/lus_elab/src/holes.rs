@@ -68,6 +68,7 @@ use lus_core::store::{Evidence, LexCase};
 use lus_core::term::{Binder, DecidedData, PiClass, SortClass, Term, Written};
 use lus_core::value::{Args, Elim, Env, Head, UnfoldHead, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
+use lus_decide::cells::{self, ContentNames};
 use lus_decide::closure::{Closure, Node, Reason};
 use lus_decide::omega::{Decision, decide_within};
 use lus_decide::proof::{Reasons, Terms, curry, proof};
@@ -617,10 +618,13 @@ impl Decide<'_> {
         parts: &Parts,
         site: Option<&HoleSite>,
     ) -> Result<(Option<Value>, FoundHole), CoreError> {
-        let scope = self.scope(cx, parts, site)?;
+        let mut scope = self.scope(cx, parts, site)?;
         *self.by_origin.borrow_mut() = self.origins(cx, parts, site);
         let goal = self.show_at(cx, scope.arity, &parts.names, &scope.written)?;
         let hypotheses = self.shown_facts(cx, &scope)?;
+        // The hypotheses a report lists are those of the scope. What the
+        // steps of the contents make of them comes after.
+        self.content_steps(cx, levels, &mut scope)?;
         let mut hole = FoundHole {
             origin: Origin::CHECKER,
             kind: parts.kind,
@@ -805,6 +809,87 @@ impl Decide<'_> {
         // (`lang.md` section 3).
         self.under_the_parameters(cx, &mut scope)?;
         Ok(scope)
+    }
+
+    /// The steps of the contents (`lang.md` 3.1, "Contents"), taken before
+    /// the goal is decided: every `content_at` and every `length` of a
+    /// content, in the goal and in the hypotheses, is brought to a
+    /// constructor where it can. Each equation the steps prove is one more
+    /// fact of the scope, with the chain of lemmas of the prelude as its
+    /// proof, so 3.1 and 3.2 read it as they read any hypothesis and the
+    /// decided term holds it.
+    fn content_steps(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &mut Scope,
+    ) -> Result<(), CoreError> {
+        let builtins = *cx.signature().builtins();
+        let Some(names) = ContentNames::from_builtins(&builtins) else {
+            return Ok(());
+        };
+        let mut read = vec![scope.goal.clone()];
+        for at in 0..scope.facts.len() {
+            let Some(known) = scope.facts.get(at).map(|fact| fact.ty.clone()) else {
+                continue;
+            };
+            // A hypothesis that says a read is a constructor has brought it
+            // there: `Eq(.Init(got), content_at(cells, i))`, which a read at
+            // an index leaves, asks no step.
+            if let Some((_, left, right)) = sides_of_equation(cx, &known)? {
+                for (one, other) in [(&left, &right), (&right, &left)] {
+                    let stands = matches!(
+                        force_at_with(cx, one.clone(), 0, Unfolding::No)?,
+                        Value::Ctor(..) | Value::Nat(_)
+                    );
+                    let other = force_at_with(cx, other.clone(), 0, Unfolding::No)?;
+                    let reads = global_call(&other)
+                        .is_some_and(|(id, _)| id == names.content_at || id == names.length);
+                    if !(stands && reads) {
+                        read.push(other);
+                    }
+                }
+                continue;
+            }
+            read.push(known);
+        }
+        let known: Vec<(TermId, Value)> = scope
+            .facts
+            .iter()
+            .map(|fact| (fact.term, fact.ty.clone()))
+            .collect();
+        let mut locals = locals_of(scope);
+        let found = {
+            // A condition of a step is decided as a `Nat` leaf of 3.2 is:
+            // closed over the binders it needs where a branch defined some.
+            let here: &Scope = scope;
+            let mut close =
+                |cx: &mut Cx, goal: &Value, terms: &[TermId], evidence: Evidence| match closing(
+                    cx, here, here.depth, goal, terms,
+                )? {
+                    Some(closing) => decided_kept(cx, &closing, evidence, here.depth),
+                    None => {
+                        let closed = closed_goal(cx, here, goal)?;
+                        decided_term(cx, closed, terms, evidence, here.depth)
+                    }
+                };
+            let mut under =
+                cells::Scope::new(cx, &names, levels, &mut locals, &known)?.closed_by(&mut close);
+            cells::equations(cx, &mut under, &read)?
+        };
+        for (from, ty, term) in found {
+            let Some(value) = value_of(cx, scope.depth, term) else {
+                continue;
+            };
+            let shown = self.show(cx, scope, &from)?;
+            scope.facts.push(Fact {
+                text: format!("the steps of the contents on `{shown}`"),
+                term,
+                value,
+                ty,
+            });
+        }
+        Ok(())
     }
 
     /// Peels the parameters of a goal that is a function type to a
