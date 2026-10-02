@@ -2215,6 +2215,12 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
                 "the address of a local that is bound where no cell is made for it",
             ));
         }
+        // A top-level definition that is a value in the program is a
+        // constant, and `.ref` of it is the address of its value in static
+        // data (`lang.md` 2.15): it is a place.
+        if is_top_level_constant(ctx, inner)? {
+            return Err(ElabError::not_built_yet(loc, "`.ref` of a constant"));
+        }
         return Err(ElabError::of(
             Diagnostic::new(
                 codes::REF_OF_NO_PLACE,
@@ -2237,6 +2243,37 @@ pub fn address(ctx: &mut Ctx, expr: ExprId, inner: ExprId) -> Elab<(TermId, Valu
     })?;
     let ty = found.ok_or(ElabError::Core(CoreError::Malformed))?;
     Ok((term, ty))
+}
+
+/// Whether `expr` is the bare name of a top-level definition that is a value
+/// in the program: one with a body, of a type of class `1` or `*` that is no
+/// function type (`lang.md` 2.15).
+fn is_top_level_constant(ctx: &mut Ctx, expr: ExprId) -> Elab<bool> {
+    let Expr::Name(name) = ctx.expr(expr) else {
+        return Ok(false);
+    };
+    if ctx.lookup_local(name.sym).is_some() {
+        return Ok(false);
+    }
+    let checkpoint = ctx.checkpoint();
+    let found = infer(ctx, expr);
+    let Ok((term, ty)) = found else {
+        ctx.rewind(checkpoint);
+        return Ok(false);
+    };
+    let Some(Term::Global(global)) = ctx.cx().store().term(term) else {
+        return Ok(false);
+    };
+    let defined = ctx
+        .cx()
+        .signature()
+        .global(global)
+        .is_some_and(|decl| decl.body.is_some());
+    if !defined || matches!(ctx.force(&ty)?, Value::Pi(..)) {
+        return Ok(false);
+    }
+    let class = crate::roles::class_here(ctx, &ty)?;
+    Ok(matches!(class, Class4::One | Class4::Many))
 }
 
 /// A path that names a cell in memory, where no hoist point bound its read.

@@ -1,9 +1,10 @@
-//! A state of a `loop` declared `0`, from source through `lus check` over the
-//! real `std/`.
+//! A state of a `loop` declared `0`, and `.ref` of a top-level name, from
+//! source through `lus check` over the real `std/`.
 //!
 //! The start value of a state declared `0` stands in an erased position
 //! (`lang.md` 1.3 and 2.14), so an array there is the list of the contents
-//! of its cells (`lang.md` 2.10).
+//! of its cells (`lang.md` 2.10). A top-level definition that is a value in
+//! the program is a constant, and it has an address (`lang.md` 2.15).
 
 use std::fs;
 use std::path::PathBuf;
@@ -98,4 +99,43 @@ fn an_erased_state_that_starts_at_another_length_is_refused() {
     assert_eq!(status, 1);
     assert!(err.contains("error[LUS3001]"), "{err}");
     assert!(err.contains("owes that its length is `8`"), "{err}");
+}
+
+/// `.ref` of a constant is a place the checker does not build yet, and it
+/// says so: it is not LUS2038, the error of what has no address.
+#[test]
+fn the_address_of_a_top_level_constant_is_not_the_address_of_no_place() {
+    let (status, err) = check(
+        "the_address_of_a_top_level_constant_is_not_the_address_of_no_place",
+        "(Ref) = std.memory;\n\
+         \n\
+         limit: u64 = 4096;\n\
+         \n\
+         at = function (seed: u64) -> Ref(u64) {\n\
+         \x20   limit.ref\n\
+         };\n",
+    );
+    assert_eq!(status, 1);
+    assert!(err.contains("error[LUS9001]"), "{err}");
+    assert!(err.contains("`.ref` of a constant"), "{err}");
+    assert!(!err.contains("LUS2038"), "{err}");
+}
+
+/// A top-level function is no constant in static data: its `.ref` is
+/// LUS2038.
+#[test]
+fn the_address_of_a_top_level_function_is_refused() {
+    let (status, err) = check(
+        "the_address_of_a_top_level_function_is_refused",
+        "(Ref) = std.memory;\n\
+         \n\
+         double = function (n: u64) -> u64 { n };\n\
+         \n\
+         at = function (seed: u64) -> Ref(u64) {\n\
+         \x20   double.ref\n\
+         };\n",
+    );
+    assert_eq!(status, 1);
+    assert!(err.contains("error[LUS2038]"), "{err}");
+    assert!(err.contains("`double` is no place"), "{err}");
 }
