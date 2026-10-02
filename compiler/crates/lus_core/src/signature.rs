@@ -578,6 +578,12 @@ pub struct Builtins {
     /// `Valid` of `bytes.lus`, a declared type former: bytes that are a
     /// value of a type (`lang.md` 3.5).
     pub valid: Option<GlobalId>,
+    /// `to_bytes` of `bytes.lus`, the bytes that a value is.
+    pub to_bytes: Option<GlobalId>,
+    /// `number` of `bytes.lus`, the byte that is a number.
+    pub byte_number: Option<GlobalId>,
+    /// `piece` of `bytes.lus`, one byte of an address.
+    pub byte_piece: Option<GlobalId>,
     /// `as_bytes` of `bytes.lus`, the move from the access to a cell to the
     /// access to its bytes (`lang.md` 4.6).
     pub as_bytes: Option<GlobalId>,

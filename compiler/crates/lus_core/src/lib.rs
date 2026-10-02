@@ -23,6 +23,7 @@ pub mod signature;
 pub mod store;
 pub mod strict;
 pub mod term;
+pub mod valid;
 pub mod value;
 pub mod zonk;
 

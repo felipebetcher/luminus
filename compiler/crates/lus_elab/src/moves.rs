@@ -3951,8 +3951,8 @@ fn as_value(
         ("T", Entry::Term(ctx.quote(cell)?, cell_ty)),
         ("access", Entry::Term(path, ty.clone())),
     ];
-    if !nothing {
-        entries.push(("valid", owed_valid(ctx, cell, content, origin)?));
+    if !nothing && let Some(valid) = owed_valid(ctx, cell, content, origin)? {
+        entries.push(("valid", valid));
     }
     let floor = ctx.request_floor();
     let called = match crate::call::apply_named(ctx, global, &entries, origin, name) {
@@ -4011,120 +4011,38 @@ fn as_value(
 }
 
 /// The `Valid(T, bytes)` that `as_value` owes (`lang.md` 3.5), as the
-/// entry of its call. A fact in scope of that type is the proof. With none,
-/// bytes that are not known to be full are no value of an integer type:
-/// LUS3005, with the bytes that no rule reads. The proof of any other
-/// `Valid` is not made here yet.
-fn owed_valid(ctx: &mut Ctx, cell: &Value, content: &Value, origin: Origin) -> Elab<Entry> {
+/// entry of its call: a fact in scope of that type, and with none the goal
+/// decided here by looking at the type, which fails with LUS3005. The
+/// content of the cell names the proof, so it is made before the call and
+/// not left to a hole. A goal that waits for an unknown is left out, and
+/// the hole the call makes for it is decided when the unknown is.
+fn owed_valid(ctx: &mut Ctx, cell: &Value, content: &Value, origin: Origin) -> Elab<Option<Entry>> {
     let bytes = match held_value(ctx, content)? {
         Some(bytes) => bytes,
         None => content.clone(),
     };
-    if let Some(valid) = ctx.cx().signature().builtins().valid {
-        let goal = applied(ctx, valid, vec![cell.clone(), bytes.clone()])?;
-        let locals: Vec<(Lvl, Value)> = ctx
-            .locals()
-            .iter()
-            .filter(|local| local.kind.binds())
-            .map(|local| (local.level, local.ty.clone()))
-            .collect();
-        for (level, ty) in locals.into_iter().rev() {
-            if crate::call::converts_as_is(ctx, &ty, &goal)? {
-                let term = crate::memory::var(ctx, level, origin)?;
-                return Ok(Entry::Term(term, ty));
-            }
-        }
-    }
-    let loc = ctx.loc(origin);
-    let shown = show(ctx, cell);
-    let integer = !matches!(
-        lus_core::integer::integer_at(ctx.cx(), cell, 0)?,
-        lus_core::integer::Integer::Other
-    );
-    if integer && let Some(why) = not_full(ctx, &bytes, 0)? {
-        let listed = show(ctx, &bytes);
-        return Err(ElabError::of(
-            Diagnostic::new(
-                codes::VALID_FAILS,
-                loc,
-                format!(
-                    "these bytes are not known to be a value of `{shown}`: {why}, and at an integer type every byte is full"
-                ),
-            )
-            .with_data("type", Data::str(shown))
-            .with_data("bytes", Data::str(listed)),
-        ));
-    }
-    Err(ElabError::not_built_yet(
-        loc,
-        &format!("a proof that bytes are `Valid` at `{shown}` where no fact in scope says so"),
-    ))
-}
-
-/// The first bytes of a list of contents that are not known to be full,
-/// as an error says it. `None` where every byte is full: a list of values
-/// read as contents, a list of full cells, and what is appended of such.
-fn not_full(ctx: &mut Ctx, bytes: &Value, rec: u32) -> Elab<Option<String>> {
-    let builtins = *ctx.cx().signature().builtins();
-    let unknown = |ctx: &mut Ctx| {
-        let shown = show(ctx, bytes);
-        Ok(Some(format!("`{shown}` is not known to be full")))
+    let Some(valid) = ctx.cx().signature().builtins().valid else {
+        return Ok(None);
     };
-    if rec >= crate::path::MAX_PATH {
-        return unknown(ctx);
-    }
-    let next = rec.saturating_add(1);
-    // A function of the prelude over a content is read as it is written.
-    let folded =
-        lus_core::eval::force_at_with(ctx.cx(), bytes.clone(), 0, lus_core::eval::Unfolding::No)?;
-    let call = match &folded {
-        Value::Rigid(Head::Global(id), spine) => Some((*id, spine.clone())),
-        Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _) => {
-            Some((*id, spine.clone()))
-        }
-        _ => None,
-    };
-    if let Some((id, spine)) = call
-        && let [lus_core::value::Elim::App(args)] = spine.as_slice()
-    {
-        if Some(id) == builtins.contents {
-            return Ok(None);
-        }
-        if Some(id) == builtins.append
-            && let [_, left, right] = args.as_ref()
-        {
-            return match not_full(ctx, left, next)? {
-                Some(why) => Ok(Some(why)),
-                None => not_full(ctx, right, next),
-            };
-        }
-        if Some(id) == builtins.replicate
-            && let [_, _, item] = args.as_ref()
-        {
-            if held_value(ctx, item)?.is_some() {
-                return Ok(None);
-            }
-            if is_uninit(ctx, item)? {
-                let shown = show(ctx, bytes);
-                return Ok(Some(format!("each byte of `{shown}` is `.Uninit`")));
-            }
-            return unknown(ctx);
+    let goal = applied(ctx, valid, vec![cell.clone(), bytes])?;
+    let locals: Vec<(Lvl, Value)> = ctx
+        .locals()
+        .iter()
+        .filter(|local| local.kind.binds())
+        .map(|local| (local.level, local.ty.clone()))
+        .collect();
+    for (level, ty) in locals.into_iter().rev() {
+        if crate::call::converts_as_is(ctx, &ty, &goal)? {
+            let term = crate::memory::var(ctx, level, origin)?;
+            return Ok(Some(Entry::Term(term, ty)));
         }
     }
-    match ctx.force(bytes)? {
-        Value::Ctor(id, _) if Some(id) == builtins.nil => Ok(None),
-        Value::Ctor(id, args) if Some(id) == builtins.cons => match args.as_ref() {
-            [_, head, tail] => {
-                if is_uninit(ctx, head)? {
-                    return Ok(Some("a byte is `.Uninit`".to_string()));
-                }
-                if held_value(ctx, head)?.is_none() {
-                    return unknown(ctx);
-                }
-                not_full(ctx, tail, next)
-            }
-            _ => unknown(ctx),
-        },
-        _ => unknown(ctx),
+    match ctx.ask(&goal, origin)? {
+        crate::holes::Asked::Proved(proof) => Ok(Some(Entry::Term(proof, goal))),
+        crate::holes::Asked::Waits(_) => Ok(None),
+        crate::holes::Asked::Refuted(error) => {
+            let loc = ctx.loc(origin);
+            Err(ElabError::of(crate::holes::diagnostic(loc, &error)))
+        }
     }
 }

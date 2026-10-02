@@ -231,3 +231,25 @@ fn bytes_written_over_a_cell_are_not_the_cell_again() {
          };\n",
     );
 }
+
+/// Bytes that are numbers are a `u64` with no fact that says so: the
+/// `Valid` that `as_value` owes is a hole, decided by looking at the type
+/// (`lang.md` 3.5). The kernel does not read that rule yet.
+#[test]
+fn numbers_over_a_cell_are_the_cell_again() {
+    let out = passes(
+        "numbers_over_a_cell_are_the_cell_again",
+        "pub extern fill_numbers: function (at: Ref(Array(Byte, size(u64))),\n\
+         \x20       cells: 0 Array(Byte, size(u64)), access: Access(at, cells))\n\
+         \x20   -> (values: List(u8), long: Eq(length(bytes.numbers(values)), size(u64)),\n\
+         \x20       access: Access(at, contents(bytes.numbers(values))));\n\
+         pub again = function (word: Ref(u64), v: 0 u64, access: Access(word, v))\n\
+         \x20   -> (count: u64, access: Access(word, _)) {\n\
+         \x20   (values) = fill_numbers(at = bytes.bytes_of(at = word));\n\
+         \x20   (count) = peek(at = word);\n\
+         \x20   (count)\n\
+         };\n",
+        &["NotBuilt at ``"],
+    );
+    assert!(out.dump.contains("as_value("), "{}", out.dump);
+}

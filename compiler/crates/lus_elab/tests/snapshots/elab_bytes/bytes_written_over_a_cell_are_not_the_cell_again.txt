@@ -5,3 +5,4 @@ error[LUS3005]: `Valid` fails: these bytes are not known to be a value of `u64`:
    |               ^^^^^^^^^^^^^^^
    = type: u64
    = bytes: values
+   = byte: 0
