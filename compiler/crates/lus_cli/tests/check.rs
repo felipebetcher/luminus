@@ -671,7 +671,6 @@ spend = function (host: Host, flag: Flag) -> (host) {
 ";
 
 #[test]
-#[ignore = "waits for the kernel to accept `resize_array` of memory.lus, which a program that reaches std.effects is checked with (lang.md 2.10)"]
 fn a_value_read_once_on_each_path_is_one() {
     // Once on the path that returns and once on the one that ends in
     // `abort`: exactly one use on every path is `1` (`lang.md` 1.2).
@@ -695,7 +694,6 @@ fn a_value_read_once_on_each_path_is_one() {
 }
 
 #[test]
-#[ignore = "waits for the kernel to accept `resize_array` of memory.lus, which a program that reaches std.effects is checked with (lang.md 2.10)"]
 fn a_value_the_branch_that_never_returns_leaves_unused_stays_one() {
     // The `.No` path ends in `abort` and does not read `flag`: that is the one
     // thing such a branch is excused (`lang.md` 2.6), so the join is the
@@ -720,7 +718,6 @@ fn a_value_the_branch_that_never_returns_leaves_unused_stays_one() {
 // ---- the fields a pattern binds ------------------------------------------------
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_payload_read_in_a_copyable_position_makes_its_binding_many() {
     // `x` is a binding, so the field `.Some(value = v)` binds is a path of it
     // (`lang.md` 2.6). `==` reads `v` in a `*` position, which is more than
@@ -767,7 +764,6 @@ check = function (n: u64) -> u64 {
 }
 
 #[test]
-#[ignore = "waits for the kernel to accept `resize_array` of memory.lus, which a program that reaches std.effects is checked with (lang.md 2.10)"]
 fn a_field_used_once_in_every_branch_leaves_its_binding_one() {
     // The payload is consumed once in `.Some`, and `.None` has no field: taking
     // the value apart is its one use there. So the binding is `1`
@@ -792,7 +788,6 @@ run = function (host: Host, n: u64) -> (host) {{
 }
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_copyable_payload_of_an_owned_parameter_may_be_read_twice() {
     // A parameter of type `1 Option(u64)` is taken apart at `1`, and its
     // field of type `u64` comes into scope at `1 x *`, which is `*`: a `*`
@@ -817,7 +812,6 @@ check = function (x: 1 Option(u64)) -> u64 {
 }
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_tuple_field_of_class_one_read_twice_is_refused_at_the_second_read() {
     // `(a, b) = pair(n)` takes apart a value of class `1`, and no mark is
     // inferred from the uses (`lang.md` 1.2): `a` has the class its field
@@ -855,7 +849,6 @@ once = function (n: u64) -> (a: 1 u64, b: 1 u64) {
 }
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_nested_field_of_class_one_read_twice_is_refused_at_the_second_read() {
     // `.Some(value = (index = index))` is a `match` on the payload inside the
     // branch of `.Some` (`lang.md` 2.6). No mark is inferred from the uses
@@ -914,7 +907,6 @@ make = function (n: u64) -> Flag {
 ";
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_binding_taken_apart_inside_a_loop_body_is_inferred_there() {
     // The binding and its `match` both stand in the body of the loop, so the
     // payload read twice makes it `*` on each turn (`lang.md` 2.6 and 2.14).
@@ -950,7 +942,6 @@ count = function (n: u64) -> u64 {
 /// so both are `*` when their values fit `*` (`lang.md` 1.2), and they do:
 /// `start`, `x` and `7` are data, and `b` is `*` itself.
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn two_data_states_that_feed_each_other_are_both_many() {
     let text = "\
 pub spread_ok = function (x: u64, start: u64) -> u64 {
@@ -975,7 +966,6 @@ pub spread_ok = function (x: u64, start: u64) -> u64 {
 /// by the body that runs many times; `lus check` shows the first error of the
 /// definition in source order (`lang.md` section 8), which is the one of `w`.
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn an_owned_state_dropped_on_the_way_around_stays_one_and_names_that_path() {
     let text = format!(
         "{OWNED}dropped_around = function (n: u64, flag: Flag) -> Flag {{
@@ -1003,7 +993,6 @@ fn an_owned_state_dropped_on_the_way_around_stays_one_and_names_that_path() {
 /// the way around, a state at `1`, so it stays `1` too (`lang.md` 1.2). The
 /// first error in source order is that of `b`, at the way out.
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_state_fed_by_an_owned_parameter_keeps_both_states_at_one() {
     let text = format!(
         "{OWNED}spread = function (n: u64, x: Flag, start: Flag) -> Flag {{
@@ -1029,7 +1018,6 @@ fn a_state_fed_by_an_owned_parameter_keeps_both_states_at_one() {
 /// `total` is read on the way out only, and its values are data, so it is
 /// `*`; the binding that mentions it is never used, so it is `0`.
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_data_state_read_on_the_way_out_only_is_many() {
     let text = "\
 pub count = function (start: u64) -> u64 {
@@ -1054,7 +1042,6 @@ pub count = function (start: u64) -> u64 {
 /// A data loop inside a data loop: each has a state read on its way out only,
 /// and the inner loop feeds the outer one. Both are decided at `*`.
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_nested_data_loop_is_many_at_both_levels() {
     let text = "\
 pub nested = function (start: u64) -> u64 {
@@ -1083,7 +1070,6 @@ pub nested = function (start: u64) -> u64 {
 /// first value would need `world` many times, so it stays `1`, and the error
 /// stands at the way out, where it is not used.
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn an_owned_state_dropped_on_the_way_out_stays_one_and_names_the_exit() {
     let text = format!(
         "{OWNED}dropped_out = function (n: u64, flag: Flag) -> u64 {{
@@ -1111,7 +1097,7 @@ fn an_owned_state_dropped_on_the_way_out_stays_one_and_names_the_exit() {
 /// At `*` the binding is needed many times, which its value, data, allows,
 /// so the state is `*` and the program checks (`lang.md` 1.2).
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
+#[ignore = "waits for the kernel to accept the evidence of a hole that reads the equation of a quotient by a literal (lang.md 3.1)"]
 fn a_state_whose_first_value_is_a_binding_of_data_is_many() {
     let text = "\
 pub through = function (start: u64) -> u64 {

@@ -1,9 +1,9 @@
-error[LUS2001]: type mismatch: expected `u64`, found `Dec(Lt(nat(a), nat(b)))`
+error[LUS2001]: type mismatch: expected `u64`, found `Dec(Less(a, b))`
  --> compiler/tests/elab/fail/a_comparison_where_a_number_is_expected/main.lus:7:5
   |
 7 |     a < b   //~ ERROR LUS2001
   |     ^^^^^
   = expected: u64
-  = found: Dec(Lt(nat(a), nat(b)))
-  = difference: at = the whole type, expected = u64, found = Dec(Lt(nat(a), nat(b)))
+  = found: Dec(Less(a, b))
+  = difference: at = the whole type, expected = Integer(Unsigned, W64), found = Dec(Less(a, b))
 1 error

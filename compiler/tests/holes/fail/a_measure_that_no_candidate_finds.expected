@@ -1,12 +1,12 @@
-error[LUS5005]: cannot prove that it ends: no state of this loop goes down structurally, and the list of measures gives no candidate
+error[LUS5005]: cannot prove that it ends: no state of this loop goes down structurally, and the one candidate measure does not go down at every call
   --> compiler/tests/holes/fail/a_measure_that_no_candidate_finds/main.lus:10:5
    |
 10 |     loop (n) {   //~ ERROR LUS5005
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = structural: n
-   = tried: 
-note: the list is empty: the body has no test `a < b` with a side that leaves, and there is no state or parameter of type `u64`, `Nat` or `List`
-  --> compiler/tests/holes/fail/a_measure_that_no_candidate_finds/main.lus:10:5
+   = tried: measure = nat(n), goal = Lt(nat(n), nat(n)), counterexample = nat(n) = 0
+note: with `nat(n)` this call owes `Lt(nat(n), nat(n))`: nat(n) = 0 breaks it
+  --> compiler/tests/holes/fail/a_measure_that_no_candidate_finds/main.lus:11:9
 note: write a `fuel`, or `unbounded` on a loop
   --> compiler/tests/holes/fail/a_measure_that_no_candidate_finds/main.lus:10:5
 1 error

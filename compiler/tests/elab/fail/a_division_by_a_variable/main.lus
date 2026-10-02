@@ -1,7 +1,8 @@
-// `/` takes only the literal `2` (lang.md 2.12): the operator is one shift, and
-// a division by a number the program computes is neither one instruction nor
-// free of a proof that the divisor is not zero. The marker is on the operator.
+// `a / b` is `div_exact`, which owes that its divisor is not zero, `NotZero(b)`
+// (lang.md 2.12). Nothing in scope says so of `b`, so the hole the operator
+// leaves fails, and the error is the counterexample: `b` is zero (lang.md 3.1).
+// The marker is on the operator.
 
 bad = function (a: u64, b: u64) -> u64 {
-    a / b   //~ ERROR LUS2016
+    a / b   //~ ERROR LUS3001
 };

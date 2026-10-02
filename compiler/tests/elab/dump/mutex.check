@@ -10,52 +10,10 @@ error[LUS4028]: a lambda captures a fact that is not objective: nothing says tha
 note: the function that captures it
    --> std/ghost.lus:252:18
 
-error[LUS4001]: usage of `name` does not match its type: `atomic.share( at = flag, rule = rule, P = Guarded(P, 0), publish = .Free, ).turn` is a token that has no name, and it is used 0 times: a token is used once, by a call that finds it or in the result of the function
-   --> std/mutex.lus:102:5
+error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
+   --> std/mutex.lus:133:1
     |
-102 |     (id = flag_id, w = first) = atomic.share(
-    |     ^^^^^^^^^^^^^^^^^^^^^^^^^
-    = path: atomic.share( at = flag, rule = rule, P = Guarded(P, 0), publish = .Free, ).turn
-    = mark: tracked
-    = count: 0 times
-
-error[LUS2014]: a constructor has no branch: `.Refl` fits here and has no branch
-   --> std/mutex.lus:187:52
-    |
-187 |                         .Taken(busy = held_flag) { match held_flag { } }
-    |                                                    ^^^^^^^^^^^^^^^^^^^
-    = constructors: Refl
-
-error[LUS3002]: an equality hole fails: this hole has to prove `rule(0)` equal to `Open`
-   --> std/mutex.lus:231:76
-    |
-231 |         (ok, now = here, seen = lent, saw = seen_here, outcome = result) = atomic.compare_exchange(
-    |                                                                            ^^^^^^^^^^^^^^^^^^^^^^^^
-    = left: rule(0)
-    = right: Open
-    = hypotheses: above, the hypothesis of the branch `(saw = start)` at line 223, the hypothesis of the branch `(did = quiet)` at line 224, the hypothesis of the branch `(inside = (w = last, held = guarded))` at line 229, the hypothesis of the branch `(w = last, held = guarded)` at line 229
-    = difference: at = the whole type, left = match eq(a = 0, b = 0) { .Yes(proof = proof) { Open } .No(refutation = refutation) { Held } }, right = Open
-
-error[LUS2014]: a constructor has no branch: `.Refl` fits here and has no branch
-   --> std/mutex.lus:298:13
-    |
-298 |             match busy { }
-    |             ^^^^^^^^^^^^^^
-    = constructors: Refl
-
-error[LUS3007]: `Objective` fails: the content holds `Turn(flag, id, written)`: put it under `At`
-   --> std/mutex.lus:351:5
-    |
-351 |     atomic.at_objective(kept = spent);
-    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    = type: TurnOf(flag, id, rule, 0, written)
-    = holds: Turn(flag, id, written)
-    = objective: no
-
-error[LUS2014]: a constructor has no branch: `.Refl` fits here and has no branch
-   --> std/mutex.lus:405:13
-    |
-405 |             match held_flag { }
-    |             ^^^^^^^^^^^^^^^^^^^
-    = constructors: Refl
-7 errors
+133 | settle = tracked function (
+    | ^^^^^^
+    = what: a core term that cannot be
+2 errors

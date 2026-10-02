@@ -33,19 +33,8 @@ type Found = (String, u32, String);
 /// The cases whose errors are not the ones their markers expect, each with
 /// what it waits for. The test asserts that this is exactly the set of cases
 /// that disagree with their markers, so a case that starts passing, or one
-/// that breaks, is seen here.
-const WAITS_FOR_A_FORM: &[(&str, &str)] = &[
-    ("a_comparison_where_a_number_is_expected", INTEGERS),
-    ("a_jump_to_the_outer_loop_that_does_not_go_down", INTEGERS),
-    ("a_sum_where_a_nat_is_expected", INTEGERS),
-    ("an_operand_that_is_a_nat", INTEGERS),
-    ("an_operator_in_an_erased_argument", INTEGERS),
-];
-
-/// What a case that computes with the integers of `machine.lus` waits for
-/// (`lang.md` 2.11, 2.12 and 3.1).
-const INTEGERS: &str = "the operations of `machine.lus` at an integer type: an operator finds its \
-     operation there, and a hole reads its numbers";
+/// that breaks, is seen here. None is left.
+const WAITS_FOR_A_FORM: &[(&str, &str)] = &[];
 
 /// The cases skipped until the checker builds the rules they need, by the
 /// name of their folder. None is left.

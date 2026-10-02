@@ -1,11 +1,1 @@
-exit 1
-error[LUS1004]: unknown name: `eq_u64` is not a name in scope
-  --> examples/files.lus:42:11
-   |
-42 |     match status == 0 {
-   |           ^^^^^^^^^^^
-   = name: eq_u64
-   = where: machine
-note: `==` is `eq_u64` of the module `machine`
-  --> examples/files.lus:42:11
-1 error
+exit 0

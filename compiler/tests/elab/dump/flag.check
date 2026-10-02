@@ -10,33 +10,12 @@ error[LUS4028]: a lambda captures a fact that is not objective: nothing says tha
 note: the function that captures it
    --> std/ghost.lus:252:18
 
-error[LUS2001]: type mismatch: expected `atomic.Turn(at, flag_id, written)`, found `atomic.TurnOf(at, flag_id, phase, 0, written)`
-  --> examples/flag.lus:74:72
+error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
+  --> examples/flag.lus:96:1
    |
-74 |     (id = flag_id, name = made, first = written, shared = fact, turn = held)
-   |                                                                        ^^^^
-   = expected: atomic.Turn(at, flag_id, written)
-   = found: atomic.TurnOf(at, flag_id, phase, 0, written)
-   = difference: at = the scrutinee, expected = atomic.Turn, found = eq
-
-error[LUS3007]: `Objective` fails: the content holds `Turn(flag, state.id, atomic.store( at = flag, value = 1, order = .Release, released = none, saw = start_view, did = .Unit, ).next)`: put it under `At`
-   --> examples/flag.lus:117:5
-    |
-117 |     atomic.at_objective(kept = spent);
-    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    = type: TurnOf(flag, state.id, phase, 1, atomic.store( at = flag, value = 1, order = .Release, released = none, saw = start_view, did = .Unit, ).next)
-    = holds: Turn(flag, state.id, atomic.store( at = flag, value = 1, order = .Release, released = none, saw = start_view, did = .Unit, ).next)
-    = objective: no
-
-error[LUS1004]: unknown name: `eq_u64` is not a name in scope
-   --> examples/flag.lus:144:15
-    |
-144 |         match got == 0 {
-    |               ^^^^^^^^
-    = name: eq_u64
-    = where: machine
-note: `==` is `eq_u64` of the module `machine`
-   --> examples/flag.lus:144:15
+96 | set = function (state: Setter, thread: ThreadId, host: Host, root: RootMask(thread))
+   | ^^^
+   = what: a core term that cannot be
 
 error[LUS4018]: there is no access here: no `invariant.Stake(start(at = done.ref).name, 1/2)` is in scope for `stake`
    --> examples/flag.lus:157:17
@@ -45,4 +24,4 @@ error[LUS4018]: there is no access here: no `invariant.Stake(start(at = done.ref
     |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
     = binder: stake
     = request: invariant.Stake(start(at = done.ref).name, 1/2)
-5 errors
+3 errors

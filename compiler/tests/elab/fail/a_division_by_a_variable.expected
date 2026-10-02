@@ -1,7 +1,9 @@
-error[LUS2016]: an operator cannot be used here: `/` takes only the literal `2`
- --> compiler/tests/elab/fail/a_division_by_a_variable/main.lus:6:5
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `Empty`, and these numbers satisfy every hypothesis
+ --> compiler/tests/elab/fail/a_division_by_a_variable/main.lus:7:5
   |
-6 |     a / b   //~ ERROR LUS2016
+7 |     a / b   //~ ERROR LUS3001
   |     ^^^^^
-  = reason: `/` takes only the literal `2`
+  = goal: Empty
+  = hypotheses: proof
+  = counterexample: nat(b) = 0
 1 error

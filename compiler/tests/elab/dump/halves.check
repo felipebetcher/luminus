@@ -10,33 +10,26 @@ error[LUS4028]: a lambda captures a fact that is not objective: nothing says tha
 note: the function that captures it
    --> std/ghost.lus:252:18
 
-error[LUS1004]: unknown name: `lt_u64` is not a name in scope
-  --> examples/halves.lus:39:16
-   |
-39 |         .Yes = i < count else {
-   |                ^^^^^^^^^
-   = name: lt_u64
-   = where: machine
-note: `<` is `lt_u64` of the module `machine`
-  --> examples/halves.lus:39:16
-
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Eq(nat(4), 4)`, and these numbers break it
+error[LUS2002]: cannot infer: cannot infer `items`; write `items = ...`
   --> examples/halves.lus:67:15
    |
 67 |     (total) = sum_of(values, count = 4);
    |               ^^^^^^^^^^^^^^^^^^^^^^^^^
-   = goal: Eq(nat(4), 4)
-   = hypotheses: 
-   = counterexample: length(state.items) = 4, nat(4) = 0
+   = type: List(u64)
+   = unknown: ?3
+   = binder: items
+   = write: items = ...
+   = waiting: `state.items` = `?3(state, thread, host, root, values, state.items, state.long, state.read, _)`, `?3(state, thread, host, root, values, state.items, state.long, state.read, _'1)` = `state.items`
+note: waits on `state.items` = `?3(state, thread, host, root, values, state.items, state.long, state.read, _)`
+  --> examples/halves.lus:67:15
+note: waits on `?3(state, thread, host, root, values, state.items, state.long, state.read, _'1)` = `state.items`
+  --> examples/halves.lus:68:15
 
-error[LUS2001]: type mismatch: expected `memory.Ref(Array(u64, 4))`, found `memory.Ref(Array(u64, nat(4)))`
-  --> examples/halves.lus:77:68
+error[LUS4018]: there is no access here: no `memory.Access(left, _)` is in scope for `read`
+  --> examples/halves.lus:77:58
    |
 77 |     sums: (a: u64, b: u64) = match threads.spawn(state = (values = left), run = sum_half) {
-   |                                                                    ^^^^
-   = expected: memory.Ref(Array(u64, 4))
-   = found: memory.Ref(Array(u64, nat(4)))
-   = difference: at = argument 0, argument 1, expected = 4, found = nat(4)
-note: the argument that differs is a `Type`, and section 3.4 takes no cast there
-  --> examples/halves.lus:77:68
-4 errors
+   |                                                          ^^^^^^^^^^^^^^^
+   = binder: read
+   = request: memory.Access(left, _)
+3 errors

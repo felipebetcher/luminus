@@ -8,15 +8,6 @@ error[LUS2024]: an unknown constructor: `.Uninit` stands where `Byte` is expecte
    = expected: Byte
    = constructors: 
 
-error[LUS3001]: an arithmetic hole fails: this hole has to prove `Eq(rem(nat(address(at = raw)), 1), 0)`, and these numbers break it
-   --> std/bytes.lus:232:52
-    |
-232 |     whole: Eq(rem(nat(address(at = raw)), 1), 0) = _;
-    |                                                    ^
-    = goal: Eq(rem(nat(address(at = raw)), 1), 0)
-    = hypotheses: 
-    = counterexample: rem(nat(address(at = raw)), 1) = 1
-
 error[LUS4018]: there is no access here: no `memory.Access(bytes.bytes_of(at = word'1.ref), _)` is in scope for `access`
   --> examples/words.lus:28:16
    |
@@ -24,4 +15,4 @@ error[LUS4018]: there is no access here: no `memory.Access(bytes.bytes_of(at = w
    |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = binder: access
    = request: memory.Access(bytes.bytes_of(at = word'1.ref), _)
-3 errors
+2 errors

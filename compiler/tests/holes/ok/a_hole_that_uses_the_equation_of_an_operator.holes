@@ -1,9 +1,9 @@
 hole compiler/tests/holes/ok/a_hole_that_uses_the_equation_of_an_operator/main.lus:8:11
-  goal Lt(add(nat(a), nat(b)), pow2_64)
-  hypothesis fits: Lt(add(nat(a), nat(b)), pow2_64)
+  goal Fits(Add, a, b)
+  hypothesis fits: Lt(add(nat(a), nat(b)), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_hole_that_uses_the_equation_of_an_operator/main.lus:9:35
   goal Le(nat(a), nat(sum))
-  hypothesis fits: Lt(add(nat(a), nat(b)), pow2_64)
-  hypothesis the `eq` of `a + b` at line 8: Eq(nat(sum), add(nat(a), nat(b)))
+  hypothesis fits: Lt(add(nat(a), nat(b)), 18446744073709551616)
+  hypothesis the `same` of `a + b` at line 8: Is(Add, sum, a, b)
   decided

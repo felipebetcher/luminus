@@ -1,8 +1,8 @@
 hole compiler/tests/holes/ok/a_ghost_constant_read_by_a_proof/main.lus:8:5
-  goal Lt(add(nat(x), 1), pow2_64)
+  goal Fits(Add, x, 1)
   hypothesis small: Lt(nat(x), 100)
   decided
 hole compiler/tests/holes/ok/a_ghost_constant_read_by_a_proof/main.lus:15:5
-  goal Lt(add(nat(x), 1), pow2_64)
+  goal Fits(Add, x, 1)
   hypothesis small: Lt(nat(x), twice)
   decided

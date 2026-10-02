@@ -531,16 +531,10 @@ fn the_kernel_lets_main_leave_the_root_mask_of_the_first_thread() {
     assert_eq!(codes, Vec::<String>::new());
 }
 
-/// The variable that says where the library written in the language of
-/// `lang.md` as it stands sits, from the root of the repository. With none
-/// set there is nothing to read.
-const LIBRARY: &str = "LUS_LIBRARY";
-
-/// The codes `lus check` reports on one file over the library that
-/// [`LIBRARY`] names, or `None` when it names none.
-fn codes_over_the_library(name: &str, main: &str) -> Option<Vec<String>> {
-    let library = std::env::var(LIBRARY).ok()?;
-    let std = lus_testkit::repo_root().join(library).join("std");
+/// The codes `lus check` reports on one file over the library of the
+/// repository.
+fn codes_over_the_library(name: &str, main: &str) -> Vec<String> {
+    let std = lus_testkit::repo_root().join("std");
     let dir = std::env::temp_dir().join(format!("lus_{name}_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a directory for the file");
     let path = dir.join("main.lus");
@@ -559,18 +553,16 @@ fn codes_over_the_library(name: &str, main: &str) -> Option<Vec<String>> {
     let out = String::from_utf8_lossy(&out).into_owned();
     assert!(status <= 1, "{args:?}: status {status}\n{out}");
     let _ = std::fs::remove_dir_all(&dir);
-    Some(
-        out.lines()
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .filter_map(|diag| diag.get("code").and_then(Value::as_str).map(str::to_string))
-            .collect(),
-    )
+    out.lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter_map(|diag| diag.get("code").and_then(Value::as_str).map(str::to_string))
+        .collect()
 }
 
 /// The kernel accepts `main` over the library, as the checker does.
 fn accepted_over_the_library(name: &'static str, main: &'static str) {
     let codes = lus_testkit::with_big_stack(move || codes_over_the_library(name, main));
-    assert_eq!(codes.unwrap_or_default(), Vec::<String>::new());
+    assert_eq!(codes, Vec::<String>::new());
 }
 
 /// `nat(x)` and `int(x)` of a literal are that literal as a `Nat` and as an

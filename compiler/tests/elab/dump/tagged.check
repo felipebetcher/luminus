@@ -1,11 +1,9 @@
 exit 1
-error[LUS1004]: unknown name: `add_u64` is not a name in scope
-  --> examples/tagged.lus:38:21
+error[LUS4018]: there is no access here: no `memory.Access(back, _, _)` is in scope for `access`
+  --> examples/tagged.lus:53:13
    |
-38 |     tagged_number = number + 1;
-   |                     ^^^^^^^^^^
-   = name: add_u64
-   = where: machine
-note: `+` is `add_u64` of the module `machine`
-  --> examples/tagged.lus:38:21
+53 |     value = back.deref;
+   |             ^^^^^^^^^^
+   = binder: access
+   = request: memory.Access(back, _, _)
 1 error

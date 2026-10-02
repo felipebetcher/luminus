@@ -27,11 +27,4 @@ error[LUS2038]: `.ref` of what is no place: `table` is no place, so it has no ad
 66 |     entry = table.ref;
    |             ^^^^^^^^^
    = what: table
-
-error[LUS4005]: a read of a cell that is not full: `inputs[..]` is not known to be full
-  --> examples/table.lus:82:26
-   |
-82 |     high = power(index = inputs[0]);
-   |                          ^^^^^^^^^
-   = path: inputs[..]
-5 errors
+4 errors
