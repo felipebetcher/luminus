@@ -2766,9 +2766,9 @@ byte of an address.
 - A union is a cell of bytes, read with `from_bytes` and written with
   `to_bytes`. There is no union type.
 
-`bytes.lus` declares these, but for `Aligned`. What is trusted of them is the
-table of layouts, the order of bytes of the target, what LLVM says of `load`,
-`store`, `memcpy` and `freeze`, and IEEE-754.
+`bytes.lus` has these, but for `Aligned`, which is of `memory.lus`. What is
+trusted of them is the table of layouts, the order of bytes of the target, what
+LLVM says of `load`, `store`, `memcpy` and `freeze`, and IEEE-754.
 
 **Writes in branches and loops.** A write inside a `match` branch reaches the
 enclosing block, and the accesses the branches leave are section 2.6. A write
@@ -5417,7 +5417,11 @@ pub malloc: Allocator(heap) = .Allocator(alloc, alloc_array, resize = resize_arr
 ```
 
 `malloc` is the one instance of the library, and its identity is `heap`, an
-erased constant. `State` is a `tracked Type`: the state of an allocator is a
+erased constant. It is a value form: a constructor applied to the names of
+five functions. A constructor application is no call, so `malloc` is no
+action, though the five are: it unfolds, `memory.malloc.State` reduces to
+`Heap` in a type, and a `Vec`, whose parameter `A` is an instance, stands in
+a type (rule 6 of 1.3). `State` is a `tracked Type`: the state of an allocator is a
 token, taken and given back by each operation. It is erased and found from
 the type of `alloc`: for `malloc` it is `Heap`. A projection to it,
 `A.State`, has the class its sort says, `tracked` (rule 2 of 1.3), so a
@@ -5455,10 +5459,12 @@ another allocator, which is another type by its `id`. `id` is implicit,
 found from the type of `A`. A function that mentions `A` only in types takes
 it erased, `A: 0 Allocator(id)`, and writes it in the type of its vector,
 `Ref(Vec(T = T, A = A))`: `size`, `get`, `set`, `push`, `clear`, `lend`. A
-function that calls through `A` takes it as a key, `A: const Allocator(id)`, and its
-state as a token: `new`, `grow`, `free`. `Allocator` is `*`, so `A:
-Allocator(id)` alone would be a record of code addresses passed at every
-call, and every call through it indirect.
+function that calls through `A` takes it as a key, `A: const Allocator(id)`,
+and its state as a token: `new`, `grow`, `free`. A call through a field of
+the key, `A.alloc(T = Node)`, takes the state and gives it back with a new
+cell: it is no term, by the type of the field (rule 6 of 1.3). `Allocator`
+is `*`, so `A: Allocator(id)` alone would be a record of code addresses
+passed at every call, and every call through it indirect.
 
 ```
 pub new = function (
@@ -7033,7 +7039,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2034 | a write to a constant, or a call the checker runs, on a path that depends on the input | The write or the call, and the `match` on a value of the program or the loop that runs around it (section 2.15). |
 | LUS2035 | a computed value that cannot reach runtime code | The value and what it holds: a token or an address of the checker's memory, in a value that code that runs receives or outside what the checker runs (section 2.15). |
 | LUS2036 | a tuple value where a type is expected | The list: "a tuple type names its fields: `(a: u64, b: u64)`" (section 2.13). A bare entry of a result that names no parameter is the same error: the entry, and the parameters (section 2.1). |
-| LUS2037 | a parameter and a field of a type share a name | The `type`, the parameter and the field. A parameter left out is reached by its name, as a field is (section 2.4). |
+| LUS2037 | a parameter and a field of a type share a name | The `type`, the parameter or the index, and the field. A parameter left out is reached by its name, as a field is, and so is an index (section 2.4). |
 | LUS2038 | `.ref` of what is no place | The expression: "keep the value in a variable first". A place is a variable held at `1` or `*`, a field or an element of a place, or the `.deref` of an address (section 2.10). |
 | LUS2039 | a part written with a zero | The literal: in `m/n` neither number is zero (section 2.11). |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. |
@@ -7062,7 +7068,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4018 | there is no access here | The request, and where the token went: "there is no access to `b` here: `read_b` went to `spawn` at line 12, and comes back at the `join`". An access to the cell of a local that the result asks: "it went to the `}` of `x`" (section 2.10). A token of any other type that no candidate answers is the same error. So are a read through an address and a second `free`, after a `free` (section 4.6). |
 | LUS4019 | an access is not whole | The address, the part that is asked, and where each part went: "`data` needs part 1: 1/2 is here, 1/2 went to `keep_half` at line 8". The cell of a local whose access is not whole at its `}`. A content that is cut below 1 and holds a token with no part, and a split by part of an access whose type does not split: "the content holds a `Prophecy`" (sections 2.10, 3.7 and 4.6). Any other token that has a part and is asked whole: `unshare` asks the whole `Seen` (section 4.10). |
 | LUS4020 | several tokens answer a request | The request and the candidates that answer it. The call names the one it means: `access = mine`. |
-| LUS4021 | a call that takes or gives a value used once stands where nothing is counted | The call, and where it stands: a type, a binding written `0`, an erased function. A call through a function value that is not known is the same, unless the value is held at `0`. So is a call of an action that runs in the body of a tracked function (rule 6 of 1.3). |
+| LUS4021 | a call that takes or gives a value used once stands where nothing is counted | The call, and where it stands: a type, a binding written `0`, an erased function. A call through a function value that is not known is the same, unless the value is held at `0` and its type neither takes nor gives a value used once. So is a call of an action that runs in the body of a tracked function (rule 6 of 1.3). |
 | LUS4022 | a value that holds tokens is opened outside its module | The request, the content it would open, and the module that sees its constructor: "the access to the buffer is inside a `Vec`, which only `vec.lus` opens". A `tracked` value that the search would open or build outside the module of its constructor is the same error (section 4.6). |
 | LUS4023 | tokens differ where paths meet | The token, and the two paths with what each leaves: the branches of a `match`, or a `self` of a loop against its entry, or an exit against its entry for a captured token that the value of the loop does not take. "Carry it as a state" for a token that a loop changes, and for a local with no address from outside that its body rebinds. "Give it in the value of the branch" for a content that names what only a branch has (sections 2.6 and 2.14). |
 | LUS4024 | more than one instruction while an atomic invariant is open | The statement, and the `open` of the `.Atomic` invariant that is still open there: a second atomic instruction, a call that runs, a `match` on a value in the program, or a loop. A statement on an erased or a tracked value is not refused (section 4.8). |
