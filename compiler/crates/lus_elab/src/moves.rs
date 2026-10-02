@@ -302,7 +302,16 @@ fn make(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> Elab<Te
         }
         Kind::ForgetCells { token } => forget_cells(ctx, made, token, expected, body),
         Kind::CutRange { token, at } => {
-            cut_range(ctx, made, token, at, expected, &mut |ctx, _| body(ctx))
+            cut_range(ctx, made, token, at, expected, &mut |ctx, levels| {
+                let [left, right] = levels else {
+                    return Err(ElabError::Core(CoreError::Malformed));
+                };
+                inside_the_array(ctx, made, *left, &mut |ctx| {
+                    inside_the_array(ctx, made, *right, &mut |ctx| {
+                        back_of_back(ctx, made, *right, &mut *body)
+                    })
+                })
+            })
         }
         Kind::CutCell { token, index, to } => {
             cut_cell(ctx, made, token, (index, to), expected, body)
@@ -2040,6 +2049,99 @@ fn cut_cell(
     })
 }
 
+/// The law that says where a range of a range is in the array the outer
+/// range is of (`offset_of_offset` of `memory.lus`), stated for the piece
+/// of a cut, around what `body` makes (`lang.md` 4.6): a piece of a piece
+/// is then known at an address inside the array. A piece of the array
+/// itself needs no law.
+fn inside_the_array(ctx: &mut Ctx, made: &Move, piece: Lvl, body: Rest<'_>) -> Elab<TermId> {
+    let builtins = *ctx.cx().signature().builtins();
+    let ty = local_type(ctx, piece)?;
+    let block = block_of(ctx, made, &ty)?;
+    let Some(Step::Range {
+        base,
+        from: inner_from,
+        count: inner_count,
+    }) = written_step(ctx, &block.at)?
+    else {
+        return body(ctx);
+    };
+    let Some(Step::Range {
+        base: outer,
+        from,
+        count,
+    }) = written_step(ctx, &base)?
+    else {
+        return body(ctx);
+    };
+    let outer_ty = type_of(ctx, &outer)?;
+    let Some((elem, cells)) = crate::memory::pointee(ctx, &outer_ty)?
+        .map(|pointed| array_of(ctx, &pointed))
+        .transpose()?
+        .flatten()
+    else {
+        return body(ctx);
+    };
+    let law = stated(
+        ctx,
+        builtins.offset_of_offset,
+        &[elem, cells, outer, from, count, inner_from, inner_count],
+        made.at,
+    )?;
+    with_fact(ctx, law, made.at, body)
+}
+
+/// The back of a cut of the back of an array, spelled as `lang.md` 2.10
+/// spells the cells from an index on, around what `body` makes:
+/// `drop(count, drop(from, cells))` is `drop(add(from, count), cells)`, by
+/// `drop_drop` of the prelude. Any other piece stands as the cut gave it.
+fn back_of_back(ctx: &mut Ctx, made: &Move, piece: Lvl, body: Rest<'_>) -> Elab<TermId> {
+    let builtins = *ctx.cx().signature().builtins();
+    let Some(drop) = builtins.drop else {
+        return body(ctx);
+    };
+    let origin = made.at;
+    let ty = local_type(ctx, piece)?;
+    let block = block_of(ctx, made, &ty)?;
+    let Some((id, args)) = folded_call(ctx, &block.cells)? else {
+        return body(ctx);
+    };
+    let [held, count, rest] = args.as_slice() else {
+        return body(ctx);
+    };
+    let Some((inner, inner_args)) = folded_call(ctx, rest)? else {
+        return body(ctx);
+    };
+    let [_, from, cells] = inner_args.as_slice() else {
+        return body(ctx);
+    };
+    if id != drop || inner != drop {
+        return body(ctx);
+    }
+    let (lemma, lemma_ty) = stated(
+        ctx,
+        builtins.drop_drop,
+        &[held.clone(), from.clone(), count.clone(), cells.clone()],
+        origin,
+    )?;
+    // The spelling is the right side of the lemma.
+    let Value::TypeCon(_, sides) = ctx.force(&lemma_ty)? else {
+        return body(ctx);
+    };
+    let Some(to) = sides.get(2).cloned() else {
+        return body(ctx);
+    };
+    let term = crate::memory::var(ctx, piece, origin)?;
+    let Some(cast) = cast_cells(ctx, origin, term, &block, &to, lemma)? else {
+        return body(ctx);
+    };
+    let loc = ctx.loc(origin);
+    crate::tokens::used_by(ctx, term, loc, CUT_RANGE);
+    let cast_ty = with_cells(ctx, &block, &to)?;
+    let place = address_text(ctx, &block.at);
+    bound_token(ctx, &place, (cast, cast_ty), origin, body)
+}
+
 /// The type of an access to an array with these cells, at the place and
 /// the part of another.
 fn with_cells(ctx: &mut Ctx, block: &Block, cells: &Value) -> Elab<Value> {
@@ -2053,6 +2155,47 @@ fn with_cells(ctx: &mut Ctx, block: &Block, cells: &Value) -> Elab<Value> {
         ctx,
         access,
         vec![cell, block.at.clone(), full, block.part.clone()],
+    )
+}
+
+/// The access to an array as the access to it with its content spelled
+/// `to`, along a lemma of the prelude that says the two lists are equal.
+/// The content of an array is an erased array (`lang.md` 2.10), a list
+/// whose length is decided, so the family of the cast is over the array
+/// and the equation is the one between the two arrays, by `array_eq` of
+/// the prelude. `None` where the prelude has no `cast`.
+fn cast_cells(
+    ctx: &mut Ctx,
+    origin: Origin,
+    term: TermId,
+    block: &Block,
+    to: &Value,
+    lemma: TermId,
+) -> Elab<Option<TermId>> {
+    let array_eq = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .array_eq
+        .ok_or(ElabError::Core(CoreError::BadId))?;
+    let mut terms = Vec::with_capacity(5);
+    for value in [&block.elem, &block.count, &block.cells, to] {
+        terms.push(ctx.quote(value)?);
+    }
+    terms.push(lemma);
+    let head = ctx.add(Term::Global(array_eq), origin);
+    let range = ctx.cx_mut().store_mut().add_terms(&terms);
+    let proof = ctx.add(Term::App(head, range), origin);
+    let array = Value::Array(std::rc::Rc::new((block.elem.clone(), block.count.clone())));
+    let family = |ctx: &mut Ctx, cells: &Value| with_cells(ctx, block, cells);
+    crate::equal_types::cast_over(
+        ctx,
+        origin,
+        term,
+        &array,
+        (&block.cells, to),
+        &family,
+        proof,
     )
 }
 
@@ -2117,7 +2260,7 @@ fn after_cell(
     };
     let origin = made.at;
     let loc = ctx.loc(origin);
-    let (held, cells_ty) = cells_types(ctx, &outer.elem)?;
+    let (held, _) = cells_types(ctx, &outer.elem)?;
     // drop(1, drop(k, cells)) is drop(.Succ(k), cells).
     let rest_ty = local_type(ctx, rest)?;
     let after = block_of(ctx, made, &rest_ty)?;
@@ -2130,17 +2273,7 @@ fn after_cell(
         origin,
     )?;
     let rest_term = crate::memory::var(ctx, rest, origin)?;
-    let family = |ctx: &mut Ctx, cells: &Value| with_cells(ctx, &after, cells);
-    let Some(cast) = crate::equal_types::cast_over(
-        ctx,
-        origin,
-        rest_term,
-        &cells_ty,
-        (&after.cells, &back),
-        &family,
-        lemma.0,
-    )?
-    else {
+    let Some(cast) = cast_cells(ctx, origin, rest_term, &after, &back, lemma.0)? else {
         return Err(made.error());
     };
     crate::tokens::used_by(ctx, rest_term, loc, CUT_RANGE);
@@ -2197,17 +2330,7 @@ fn as_cell(
     let floor = ctx.request_floor();
     let lemma = crate::call::apply_named(ctx, take_one, &entries, origin, "take_one")?;
     crate::tokens::settle_statement(ctx, floor)?;
-    let family = |ctx: &mut Ctx, cells: &Value| with_cells(ctx, &range, cells);
-    let Some(cast) = crate::equal_types::cast_over(
-        ctx,
-        origin,
-        single_term,
-        &cells_ty,
-        (&range.cells, &alone),
-        &family,
-        lemma.term,
-    )?
-    else {
+    let Some(cast) = cast_cells(ctx, origin, single_term, &range, &alone, lemma.term)? else {
         return Err(made.error());
     };
     let cast_ty = with_cells(ctx, &range, &alone)?;
@@ -2611,9 +2734,9 @@ fn folded_call(ctx: &Ctx, value: &Value) -> Elab<Option<(lus_core::ids::GlobalId
 /// The mend of two ranges of the array at `at`, cut at `k`, around what
 /// `then` makes (`mend` of `memory.lus`). What the array holds then is
 /// spelled one way (`lang.md` 2.10): the pieces as they were cut give the
-/// content they were cut from, by `append_take_drop` and `mend_cell` of
-/// the prelude, and with one cell changed they give `update` of it, by
-/// `mend_update`.
+/// content they were cut from, by `append_take_drop`, `mend_range` and
+/// `mend_cell` of the prelude, and with one cell changed they give `update`
+/// of it, by `mend_update`.
 fn mend_two(
     ctx: &mut Ctx,
     made: &Move,
@@ -2784,23 +2907,40 @@ fn spelled(
         )?;
         crate::tokens::settle_statement(ctx, floor)?;
         (lemma.term, to)
+    } else if let Some((id, args)) = folded_call(ctx, &back.cells)?
+        && Some(id) == builtins.append
+        && let [_, middle, tail] = args.as_slice()
+        && let Some((id, ranged)) = folded_call(ctx, middle)?
+        && id == take
+        && let [_, count, _] = ranged.as_slice()
+    {
+        // Three pieces of a cut around a range, as they were cut:
+        // `take(count, drop(k, cells))` and `drop(add(k, count), cells)`
+        // after the front. With the range changed nothing is cast, and the
+        // content is the one `lang.md` 2.10 writes.
+        let (Some(add), Some(lemma)) = (builtins.add, builtins.pieces_of_range) else {
+            return then(ctx);
+        };
+        let from_k = applied(ctx, drop, vec![held.clone(), k.clone(), cells.clone()])?;
+        let as_cut = applied(ctx, take, vec![held.clone(), count.clone(), from_k])?;
+        let end = applied(ctx, add, vec![k.clone(), count.clone()])?;
+        if !crate::call::converts_as_is(ctx, middle, &as_cut)? || !dropped(ctx, tail, &end)? {
+            return then(ctx);
+        }
+        let lemma = stated(
+            ctx,
+            Some(lemma),
+            &[held.clone(), k.clone(), count.clone(), cells.clone()],
+            origin,
+        )?;
+        (lemma.0, cells.clone())
     } else {
         return then(ctx);
     };
     let ty = local_type(ctx, mended)?;
     let whole = block_of(ctx, made, &ty)?;
-    let family = |ctx: &mut Ctx, cells: &Value| with_cells(ctx, &whole, cells);
     let term = crate::memory::var(ctx, mended, origin)?;
-    let Some(cast) = crate::equal_types::cast_over(
-        ctx,
-        origin,
-        term,
-        &cells_ty,
-        (&whole.cells, &to),
-        &family,
-        lemma,
-    )?
-    else {
+    let Some(cast) = cast_cells(ctx, origin, term, &whole, &to, lemma)? else {
         return then(ctx);
     };
     crate::tokens::used_by(ctx, term, loc, MEND_RANGE);

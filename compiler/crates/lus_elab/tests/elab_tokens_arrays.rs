@@ -152,7 +152,9 @@ const KEEP: &str =
 /// it cuts the access to the array around the cell (`lang.md` 4.6): the
 /// cells before it, the cell, taken as an access to a cell, and the cells
 /// after it. The two ranges hold what `lang.md` 2.10 says: `take(i,
-/// cells)` and `drop(.Succ(i), cells)`.
+/// cells)` and `drop(.Succ(i), cells)`. Each is cast to that spelling along
+/// `array_eq` of the prelude, under a family that binds an erased array,
+/// so the kernel reads the length of what it is given.
 #[test]
 fn the_address_of_an_element_cuts_the_array_around_one_cell() {
     let out = passes(
@@ -170,11 +172,12 @@ fn the_address_of_an_element_cuts_the_array_around_one_cell() {
              \x20   keep(at = buf[i].ref);\n\
              }};\n"
         ),
-        &["Mismatch at ``"],
+        &[],
     );
     assert_eq!(out.dump.matches("= cut(u64,").count(), 2, "{}", out.dump);
     assert!(out.dump.contains("= as_cell(u64,"), "{}", out.dump);
     assert!(out.dump.contains("cell_of_offset(u64,"), "{}", out.dump);
+    assert!(out.dump.contains("array_eq(u64,"), "{}", out.dump);
 }
 
 /// A function that writes 7 in a cell.
@@ -185,11 +188,6 @@ const SEVEN: &str = "pub extern seven: function (at: Ref(u64), old: 0 Content(u6
 /// access asked afterwards (`lang.md` 4.6): the pieces are mended into the
 /// access to the array, whose content is `update` of what it was at that
 /// index (`lang.md` 2.10), by `mend_update` of the prelude.
-///
-/// The kernel refuses it, as it refuses the cut: the content is cast along
-/// a lemma about lists, under a family whose variable is a list, and a
-/// list that stands for the content of an array owes a length the kernel
-/// decides, which a variable has not.
 #[test]
 fn a_cell_written_by_a_call_is_mended_into_the_array_updated() {
     let out = passes(
@@ -201,7 +199,7 @@ fn a_cell_written_by_a_call_is_mended_into_the_array_updated() {
              \x20   seven(at = buf[i].ref);\n\
              }};\n"
         ),
-        &["Mismatch at ``"],
+        &[],
     );
     assert!(out.dump.contains("= as_array(u64,"), "{}", out.dump);
     assert_eq!(out.dump.matches("= mend(u64,").count(), 2, "{}", out.dump);
@@ -211,7 +209,6 @@ fn a_cell_written_by_a_call_is_mended_into_the_array_updated() {
 /// The same, with a read at that index after the call (`lang.md` 2.10):
 /// the read asks the access to the array, which is mended first, and the
 /// content at the index is what the call wrote, by `content_at_update_same`.
-/// The kernel refuses it where it refuses the mend above.
 #[test]
 fn a_cell_written_by_a_call_is_read_at_its_index() {
     let out = passes(
@@ -225,7 +222,7 @@ fn a_cell_written_by_a_call_is_read_at_its_index() {
              \x20   (got = back, same = .Refl)\n\
              }};\n"
         ),
-        &["Mismatch at ``"],
+        &[],
     );
     assert!(out.dump.contains("mend_update("), "{}", out.dump);
     assert!(out.dump.contains("content_at_update_same("), "{}", out.dump);
@@ -247,9 +244,6 @@ const LOOK: &str = "pub extern look_at: function (k: Nat, at: Ref(Array(u64, k))
 /// half that a call gave back is at the address the call was given, and is
 /// cast to the address the cut gave it. The addresses of the halves are
 /// parameters, each with the equation that says which range it is.
-///
-/// The kernel refuses the cast along `append_take_drop`, whose family is
-/// over a list of no decided length.
 #[test]
 fn two_halves_given_to_two_calls_are_mended_as_they_were_cut() {
     let out = passes(
@@ -263,7 +257,7 @@ fn two_halves_given_to_two_calls_are_mended_as_they_were_cut() {
              \x20   look_at(at = right);\n\
              }};\n"
         ),
-        &["Mismatch at ``"],
+        &[],
     );
     assert_eq!(out.dump.matches("= cut(u64,").count(), 1, "{}", out.dump);
     assert_eq!(out.dump.matches("= mend(u64,").count(), 1, "{}", out.dump);
@@ -272,7 +266,7 @@ fn two_halves_given_to_two_calls_are_mended_as_they_were_cut() {
 
 /// The same where each call changes its half (`lang.md` 2.10): the array
 /// holds the two contents one after the other, and the length of each is
-/// the one its range has. No content is cast, and the kernel accepts it.
+/// the one its range has. No content is cast.
 #[test]
 fn two_halves_written_by_two_calls_are_mended_into_the_two_contents() {
     let out = passes(
@@ -290,6 +284,55 @@ fn two_halves_written_by_two_calls_are_mended_into_the_two_contents() {
     );
     assert_eq!(out.dump.matches("= cut(u64,").count(), 1, "{}", out.dump);
     assert_eq!(out.dump.matches("= mend(u64,").count(), 1, "{}", out.dump);
+}
+
+/// A range in the middle of an array cuts its access twice, into three
+/// pieces (`lang.md` 4.6): the cells before the range, the range, and the
+/// cells after it, spelled `drop(add(from, count), cells)` by `drop_drop`
+/// of the prelude (`lang.md` 2.10). The law `offset_of_offset` is stated,
+/// so the range is known at its address in the array. Given to a call that
+/// leaves it as it was, the three are mended into the content they were
+/// cut from, by `mend_range`.
+#[test]
+fn a_range_in_the_middle_given_to_a_call_is_mended_as_it_was_cut() {
+    let out = passes(
+        "a_range_in_the_middle_given_to_a_call_is_mended_as_it_was_cut",
+        &format!(
+            "{LOOK}pub middle = function (buf: Ref(Array(u64, 4)), cells: 0 Array(u64, 4), access: Access(buf, cells),\n\
+             \x20                      mid: Ref(Array(u64, 2)), is_mid: Eq(mid, at_offset(buf, 1, count = 2)))\n\
+             \x20   -> (access: Access(buf, cells)) {{\n\
+             \x20   look_at(at = mid);\n\
+             }};\n"
+        ),
+        &[],
+    );
+    assert_eq!(out.dump.matches("= cut(u64,").count(), 2, "{}", out.dump);
+    assert_eq!(out.dump.matches("= mend(u64,").count(), 2, "{}", out.dump);
+    assert!(out.dump.contains("offset_of_offset(u64,"), "{}", out.dump);
+    assert!(out.dump.contains("drop_drop("), "{}", out.dump);
+    assert!(out.dump.contains("mend_range("), "{}", out.dump);
+}
+
+/// The same where the call changes the range (`lang.md` 2.10): the array
+/// holds the cells before the range, what the call left, and the cells
+/// after it, `append(take(from, cells), append(r, drop(add(from, count),
+/// cells)))`. No lemma says more of it, and `mend_range` is not called.
+#[test]
+fn a_range_in_the_middle_written_by_a_call_is_mended_around_what_it_left() {
+    let out = passes(
+        "a_range_in_the_middle_written_by_a_call_is_mended_around_what_it_left",
+        &format!(
+            "{CLEAR}pub middle = function (buf: Ref(Array(u64, 4)), cells: 0 Array(u64, 4), access: Access(buf, cells),\n\
+             \x20                      mid: Ref(Array(u64, 2)), is_mid: Eq(mid, at_offset(buf, 1, count = 2)))\n\
+             \x20   -> (access: Access(buf, append(take(1, cells), append([.Init(0); 2], drop(3, cells), T = Content(u64))))) {{\n\
+             \x20   clear(at = mid);\n\
+             }};\n"
+        ),
+        &[],
+    );
+    assert_eq!(out.dump.matches("= mend(u64,").count(), 2, "{}", out.dump);
+    assert!(out.dump.contains("drop_drop("), "{}", out.dump);
+    assert!(!out.dump.contains("mend_range("), "{}", out.dump);
 }
 
 // ---- what is refused ------------------------------------------------------------

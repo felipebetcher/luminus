@@ -278,6 +278,15 @@ pub struct Builtins {
     /// `mend_update` of the prelude: mended with the cell changed, they
     /// are the list with that cell written.
     pub mend_update: Option<GlobalId>,
+    /// `array_eq` of the prelude: an equation between two lists is one
+    /// between the arrays they are.
+    pub array_eq: Option<GlobalId>,
+    /// `drop_drop` of the prelude: the back of a back is a back of the
+    /// list.
+    pub drop_drop: Option<GlobalId>,
+    /// `mend_range` of the prelude: the three pieces of a cut around a
+    /// range, mended as they were cut, are the list.
+    pub pieces_of_range: Option<GlobalId>,
     /// `length_update` of the prelude, a step of the contents.
     pub length_update: Option<GlobalId>,
     /// `length_append` of the prelude, a step of the contents.
