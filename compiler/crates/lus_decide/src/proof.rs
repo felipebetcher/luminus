@@ -481,6 +481,10 @@ fn split(forced: &Value) -> (Value, HeadKind, Vec<Value>) {
             // has no term for.
             _ => (forced.clone(), HeadKind::Opaque, Vec::new()),
         },
+        // A decided hole is one leaf with what it is applied to: two of them
+        // are the same when their goals are, and the arguments of each are the
+        // scope it was decided under, which says nothing (`lang.md` 3.1).
+        Value::Rigid(Head::Decided(_), _) => (forced.clone(), HeadKind::Opaque, Vec::new()),
         Value::Rigid(head, spine) => {
             let mut trailing = 0;
             for elim in spine.iter().rev() {

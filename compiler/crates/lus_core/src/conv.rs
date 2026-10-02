@@ -49,7 +49,9 @@ use std::fmt;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, Unfolding, apply_at, close_body, eval_at, force_at, force_at_with};
 use crate::eval::{OpenBinder, bind_fields, ctor_binders, open_telescope};
-use crate::ids::{CtorId, FixId, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin, TelescopeId};
+use crate::ids::{
+    CtorId, DecidedId, FixId, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin, TelescopeId,
+};
 use crate::level::LevelGraph;
 use crate::nat::{self, BigUint};
 use crate::term::BranchData;
@@ -705,6 +707,21 @@ impl Conversion<'_> {
     /// what they are.
     fn shapes(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
         match (left, right) {
+            // Two decided holes are the same when their goals are, whatever
+            // each is applied to (`lang.md` 3.1).
+            (
+                Value::Rigid(Head::Decided(left_id), left_spine),
+                Value::Rigid(Head::Decided(right_id), right_spine),
+            ) if let (Some(left_goal), Some(right_goal)) = (
+                decided_goal(self.cx, *left_id, left_spine, at.rec)?,
+                decided_goal(self.cx, *right_id, right_spine, at.rec)?,
+            ) =>
+            {
+                match self.values(at, &left_goal, &right_goal)? {
+                    Conv::Different { .. } => Ok(self.different(left, right)),
+                    answer => Ok(answer),
+                }
+            }
             (Value::Rigid(left_head, left_spine), Value::Rigid(right_head, right_spine)) => {
                 let heads = if left_spine.is_empty() && right_spine.is_empty() {
                     self.heads(at, left_head, right_head)?
@@ -831,9 +848,9 @@ impl Conversion<'_> {
             (Head::Global(left_id), Head::Global(right_id)) if left_id == right_id => {
                 Ok(Conv::Equal)
             }
-            // Two decided holes with one goal are one proof (`lang.md` 3.1),
-            // and conversion runs on values whose types already agree, so the
-            // ids and the goals are not looked at.
+            // Two decided holes that come here have something else than their
+            // arguments waiting on them, and the goals were not read off them:
+            // what waits on each is compared.
             (Head::Decided(_), Head::Decided(_)) => Ok(Conv::Equal),
             (Head::Memory(left_stuck), Head::Memory(right_stuck)) => {
                 let (bare_left, bare_right) = (bare(left), bare(right));
@@ -1455,6 +1472,34 @@ impl Places {
             Some(meta) => Conv::Stuck(meta),
             None => Conv::Equal,
         }
+    }
+}
+
+/// The goal of a decided hole at what it is applied to: what the term
+/// proves there (`lang.md` 3.1). A hole decided under no binder has its goal
+/// as it stands, and one decided under binders has the result of its `Pi` at
+/// the arguments. `None` when something else waits on the hole, or when the
+/// arguments are not those of its binders.
+pub fn decided_goal(
+    cx: &Cx,
+    id: DecidedId,
+    spine: &[Elim],
+    depth: u32,
+) -> Result<Option<Value>, CoreError> {
+    let data = cx.store().decided(id).ok_or(CoreError::BadId)?;
+    let goal = eval_at(cx, &Env::empty(), data.goal, depth)?;
+    match spine {
+        [] => Ok(Some(goal)),
+        [Elim::App(args)] => {
+            let Value::Pi(closure, _) = force_at(cx, goal, depth)? else {
+                return Ok(None);
+            };
+            if cx.store().telescope_len(closure.telescope) as usize != args.len() {
+                return Ok(None);
+            }
+            Ok(Some(close_body(cx, &closure, args, depth)?))
+        }
+        _ => Ok(None),
     }
 }
 
