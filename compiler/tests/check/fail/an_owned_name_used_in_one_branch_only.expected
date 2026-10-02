@@ -1,11 +1,11 @@
-error[LUS4001]: usage of `name` does not match its binder: `heap` is used 0 times, and its binder says `1`
-  --> compiler/tests/check/fail/an_owned_name_used_in_one_branch_only/main.lus:12:18
+error[LUS4001]: usage of `name` does not match its type: `heap` is used 0 times, and its binder says `1`
+  --> compiler/tests/check/fail/an_owned_name_used_in_one_branch_only/main.lus:12:15
    |
-12 |         no(_) => none,   //~ ERROR LUS4001
-   |                  ^^^^
+12 |         .No { .None }   //~ ERROR LUS4001
+   |               ^^^^^
    = path: heap
    = mark: 1
    = count: 0 times
 note: used here
-  --> compiler/tests/check/fail/an_owned_name_used_in_one_branch_only/main.lus:11:24
+  --> compiler/tests/check/fail/an_owned_name_used_in_one_branch_only/main.lus:11:30
 1 error

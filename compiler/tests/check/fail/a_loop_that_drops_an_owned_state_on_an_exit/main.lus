@@ -3,7 +3,7 @@
 // that leaves, and the branch that leaves does not use it. The error names the
 // exit, so the marker is on that branch.
 
-Heap = std.memory.Heap;
+Heap = 1 type { Heap };
 
 bad = function (heap: Heap, d: Dec(Eq(Nat.Zero, Nat.Zero)), n: u64) -> u64 {
     loop (heap, n) unbounded {

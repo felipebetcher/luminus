@@ -1,17 +1,7 @@
-(def vec
-  (path
-    (name std)
-    vec))
 (def ord
   (path
     (name std)
     ord))
-(def Vec
-  (path
-    (path
-      (name std)
-      vec)
-    Vec))
 (def Ord
   (path
     (path
@@ -21,11 +11,9 @@
 (let
   (tuple
     (field_pat
-      (name Region))
+      (name Ref))
     (field_pat
-      (name Allocator))
-    (field_pat
-      (name Heap)))
+      (name Access)))
   (path
     (name std)
     memory))
@@ -36,13 +24,7 @@
     (field_pat
       (name puts))
     (field_pat
-      (name open_heap))
-    (field_pat
-      (name close_heap))
-    (field_pat
-      (name exit))
-    (field_pat
-      (name abort)))
+      (name exit)))
   (path
     (name std)
     effects))
@@ -251,31 +233,53 @@
           (name List)
           (arg
             (name T)))))
-    (binder id
+    (binder values
       (type
-        (name Region)))
-    (binder A
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (name T))
+              (arg
+                (call
+                  (name length)
+                  (arg
+                    (name items)))))))))
+    (binder read
       (type
-        (mark 0
-          (call
-            (name Allocator)
-            (arg
-              (name id))))))
-    (binder vector
+        (call
+          (name Access)
+          (arg
+            (name values))
+          (arg
+            (name items))
+          (arg part
+            (hole)))))
+    (binder count
       (type
-        (Ref
-          (call
-            (name Vec)
-            (arg
-              (name items))
-            (arg A
-              (name A))))))
+        (name u64)))
+    (binder count_ok
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (name count))))
+          (arg
+            (call
+              (name length)
+              (arg
+                (name items)))))))
     (binder key
       (type
         (name T)))
     (binder ord
       (type
-        (Const
+        (const
           (call
             (name Ord)
             (arg
@@ -291,27 +295,27 @@
           (arg
             (name items)))))
     (result
-      (call
-        (name Found)
-        (arg
-          (name items))
-        (arg
-          (name key))))
+      (tuple_type
+        (binder found
+          (type
+            (call
+              (name Found)
+              (arg
+                (name items))
+              (arg
+                (name key)))))
+        (given read)))
     (body
       (block
         (let
-          (tuple
-            (field_pat
-              (name count))
-            (field_pat same
-              (name count_ok)))
-          (call
-            (path
-              (name vec)
-              size)
-            (arg
-              (name vector))))
-        (tail
+          (name place)
+          (type
+            (call
+              (name Found)
+              (arg
+                (name items))
+              (arg
+                (name key))))
           (loop
             (loop_state lower
               (type
@@ -356,19 +360,10 @@
                         (name lower))
                       (number 2))))
                 (let
-                  (tuple
-                    (field_pat got
-                      (name found))
-                    (field_pat same
-                      (name found_eq)))
-                  (call
-                    (path
-                      (name vec)
-                      get)
-                    (arg
-                      (name vector))
-                    (arg index
-                      (name mid))))
+                  (name probe)
+                  (index
+                    (name values)
+                    (name mid)))
                 (tail
                   (match
                     (call
@@ -376,7 +371,7 @@
                         (name ord)
                         eq)
                       (arg a
-                        (name found))
+                        (name probe))
                       (arg b
                         (name key)))
                     (branch
@@ -398,15 +393,7 @@
                                     (arg
                                       (hole))
                                     (arg
-                                      (call
-                                        (name trans)
-                                        (arg
-                                          (call
-                                            (name sym)
-                                            (arg
-                                              (name found_eq))))
-                                        (arg
-                                          (name same))))))))))))
+                                      (name same))))))))))
                     (branch
                       (ctor No)
                       (block
@@ -419,7 +406,7 @@
                               (arg a
                                 (name key))
                               (arg b
-                                (name found)))
+                                (name probe)))
                             (branch
                               (ctor Yes)
                               (block
@@ -441,251 +428,40 @@
                                         (name mid)
                                         (number 1)))
                                     (arg
-                                      (name upper))))))))))))))))))))
-(def put
-  (function
-    (binder items
-      (type
-        (call
-          (name List)
-          (arg
-            (name u64)))))
-    (binder host
-      (type
-        (Ref
-          (name Host))))
-    (binder heap
-      (type
-        (Mut
-          (name Heap))))
-    (binder vector
-      (type
-        (Mut
-          (call
-            (name Vec)
-            (arg
-              (name items)))
-          (to
-            (call
-              (name Vec)
-              (arg
-                (call
-                  (name snoc)
-                  (arg
-                    (name items))
-                  (arg
-                    (name item)))))))))
-    (binder item
-      (type
-        (name u64)))
-    (body
-      (block
-        (let
-          (ctor Yes
-            (fields
-              (field_pat proof
-                (name room))))
-          (call
-            (path
-              (name vec)
-              grow)
-            (arg state
-              (name heap))
-            (arg
-              (name vector)))
-          (else
-            (branch
-              (ctor No)
-              (block
-                (expr
-                  (call
-                    (name puts)
-                    (arg
-                      (name host))
-                    (arg text
-                      (str "full"))))
-                (tail
-                  (match
-                    (call
-                      (name abort)
-                      (arg
-                        (name host))
-                      (arg status
-                        (number 1)))))))))
-        (expr
-          (call
-            (path
-              (name vec)
-              push)
-            (arg
-              (name vector))
-            (arg
-              (name item))))))))
+                                      (name upper))))))))))))))))
+        (tail
+          (tuple
+            (arg found
+              (name place))))))))
 (def main
   (function
     (binder host
       (type
-        (Ref
-          (name Host))))
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)))
     (body
       (block
         (let
-          (name heap)
-          (call
-            (name open_heap)
-            (arg
-              (name host))))
-        (let
-          (ctor Some
-            (fields
-              (field_pat value
-                (name vector))))
-          (call
-            (path
-              (name vec)
-              new)
-            (arg state
-              (mut
-                (name heap)))
-            (arg cap
-              (number 16))
-            (arg T
-              (name u64)))
-          (else
-            (branch
-              (ctor None)
-              (block
-                (expr
-                  (call
-                    (name puts)
-                    (arg
-                      (name host))
-                    (arg text
-                      (str "out of memory"))))
-                (expr
-                  (call
-                    (name close_heap)
-                    (arg
-                      (name host))
-                    (arg
-                      (name heap))))))))
-        (expr
-          (call
-            (name put)
-            (arg
-              (name host))
-            (arg
-              (mut
-                (name heap)))
-            (arg
-              (mut
-                (name vector)))
-            (arg item
-              (number 0))))
-        (expr
-          (call
-            (name put)
-            (arg
-              (name host))
-            (arg
-              (mut
-                (name heap)))
-            (arg
-              (mut
-                (name vector)))
-            (arg item
-              (number 1))))
-        (expr
-          (call
-            (name put)
-            (arg
-              (name host))
-            (arg
-              (mut
-                (name heap)))
-            (arg
-              (mut
-                (name vector)))
-            (arg item
-              (number 2))))
-        (expr
-          (call
-            (name put)
-            (arg
-              (name host))
-            (arg
-              (mut
-                (name heap)))
-            (arg
-              (mut
-                (name vector)))
-            (arg item
-              (number 2))))
-        (expr
-          (call
-            (name put)
-            (arg
-              (name host))
-            (arg
-              (mut
-                (name heap)))
-            (arg
-              (mut
-                (name vector)))
-            (arg item
-              (number 4))))
-        (expr
-          (call
-            (name put)
-            (arg
-              (name host))
-            (arg
-              (mut
-                (name heap)))
-            (arg
-              (mut
-                (name vector)))
-            (arg item
-              (number 65))))
-        (expr
-          (call
-            (name put)
-            (arg
-              (name host))
-            (arg
-              (mut
-                (name heap)))
-            (arg
-              (mut
-                (name vector)))
-            (arg item
-              (number 83))))
-        (expr
-          (call
-            (name put)
-            (arg
-              (name host))
-            (arg
-              (mut
-                (name heap)))
-            (arg
-              (mut
-                (name vector)))
-            (arg item
-              (number 99))))
-        (expr
-          (call
-            (name put)
-            (arg
-              (name host))
-            (arg
-              (mut
-                (name heap)))
-            (arg
-              (mut
-                (name vector)))
-            (arg item
-              (number 782))))
+          (name numbers)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (number 9))))
+          (list
+            (number 0)
+            (number 1)
+            (number 2)
+            (number 2)
+            (number 4)
+            (number 65)
+            (number 83)
+            (number 99)
+            (number 782)))
         (let
           (name in_order)
           (type
@@ -750,12 +526,16 @@
                                         (arg
                                           (ctor One))))))))))))))))))
         (let
-          (name two)
+          (tuple
+            (field_pat found
+              (name two)))
           (call
             (name binary_search)
-            (arg
-              (ref
-                (name vector)))
+            (arg values
+              (address_of
+                (name numbers)))
+            (arg count
+              (number 9))
             (arg key
               (number 2))
             (arg ord
@@ -774,18 +554,16 @@
               (ctor Some
                 (fields
                   (field_pat value
-                    (name at))))
+                    (name place))))
               (block
                 (expr
                   (call
                     (name puts)
-                    (arg
-                      (name host))
                     (arg text
                       (str "2 is found"))))
                 (tail
                   (path
-                    (name at)
+                    (name place)
                     index))))
             (branch
               (ctor None)
@@ -793,19 +571,21 @@
                 (expr
                   (call
                     (name puts)
-                    (arg
-                      (name host))
                     (arg text
                       (str "2 is not found"))))
                 (tail
                   (number 9))))))
         (let
-          (name five)
+          (tuple
+            (field_pat found
+              (name five)))
           (call
             (name binary_search)
-            (arg
-              (ref
-                (name vector)))
+            (arg values
+              (address_of
+                (name numbers)))
+            (arg count
+              (number 9))
             (arg key
               (number 5))
             (arg ord
@@ -823,8 +603,6 @@
                 (expr
                   (call
                     (name puts)
-                    (arg
-                      (name host))
                     (arg text
                       (str "5 is found"))))))
             (branch
@@ -833,39 +611,10 @@
                 (expr
                   (call
                     (name puts)
-                    (arg
-                      (name host))
                     (arg text
                       (str "5 is not found"))))))))
         (expr
           (call
-            (path
-              (name vec)
-              clear)
-            (arg
-              (mut
-                (name vector)))))
-        (expr
-          (call
-            (path
-              (name vec)
-              free)
-            (arg state
-              (mut
-                (name heap)))
-            (arg
-              (name vector))))
-        (expr
-          (call
-            (name close_heap)
-            (arg
-              (name host))
-            (arg
-              (name heap))))
-        (expr
-          (call
             (name exit)
-            (arg
-              (name host))
             (arg
               (name status))))))))

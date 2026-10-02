@@ -30,8 +30,10 @@
             (name u64)))))
     (binder old
       (type
-        (Ref
-          (name u64))))
+        (call
+          (name Ref)
+          (arg
+            (name u64)))))
     (body
       (block
         (write
@@ -41,7 +43,7 @@
             (name old)))
         (let
           (name r)
-          (ref
+          (address_of
             (name at)))
         (expr
           (call

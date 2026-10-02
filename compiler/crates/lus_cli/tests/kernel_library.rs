@@ -1,7 +1,7 @@
-//! The kernel over the library that is written in the language of
-//! `lang.md` as it stands: every declaration that the elaborator and the
-//! passes over the core accepted, file by file, whatever the other
-//! declarations of the file did.
+//! The kernel over the library, `std/` and `examples/` at the root of the
+//! repository: every declaration that the elaborator and the passes over
+//! the core accepted, file by file, whatever the other declarations of the
+//! file did.
 //!
 //! A refusal is a bug in the compiler (`lang.md` section 8, LUS7001): in the
 //! kernel, or in what made the term. The ones listed here are known, each
@@ -20,10 +20,6 @@ use lus_core::term::SOME_VALUE;
 use lus_diag::span::Loc;
 use lus_elab::items::ItemRef;
 use lus_elab::{DiskFiles, Elaboration, Session, collect, load};
-
-/// The variable that says where the library sits, from the root of the
-/// repository. With none set there is nothing to read.
-const LIBRARY: &str = "LUS_LIBRARY";
 
 /// How long one file may take. A file that does not end is skipped and
 /// named.
@@ -312,10 +308,7 @@ fn files_of(library: &Path, dir: &str) -> Vec<String> {
 
 #[test]
 fn the_kernel_refuses_of_the_library_only_what_is_listed() {
-    let Ok(library) = std::env::var(LIBRARY) else {
-        return;
-    };
-    let library = lus_testkit::repo_root().join(library);
+    let library = lus_testkit::repo_root();
     let mut files = files_of(&library, "std");
     files.extend(files_of(&library, "examples"));
     assert!(!files.is_empty(), "the library holds no file");

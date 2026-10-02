@@ -2,21 +2,25 @@
   (function
     (binder buf
       (type
-        (Mut
-          (name Buf))))
+        (call
+          (name Ref)
+          (arg
+            (name Buf)))))
     (binder cells
       (type
-        (Mut
-          (call
-            (name Array)
-            (arg
-              (name u64))
-            (arg
-              (number 4))))))
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (number 4)))))))
     (binder p
       (type
         (call
-          (name Ptr)
+          (name Ref)
           (arg
             (name u64)))))
     (body
@@ -47,14 +51,10 @@
           (call
             (name f)
             (arg
-              (mut
-                (name buf)))
+              (name buf))
             (arg n
               (number 1))))
-        (expr
-          (mut
-            (name buf)))
         (write
           (name w)
-          (ref
+          (address_of
             (name buf)))))))

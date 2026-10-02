@@ -1,13 +1,11 @@
 // writes.lus
 // A write is `mut name step* = expr ;`, a statement of a block (lang.md
-// 2.1). A statement that starts with `mut` and has no `=` at the depth of the
-// block is an expression statement.
+// 2.1). `mut` stands at the head of a write and nowhere else.
 
-pub bump = function (buf: Mut Buf, cells: Mut Array(u64, 4), p: Ptr(u64)) {
+pub bump = function (buf: Ref(Buf), cells: Ref(Array(u64, 4)), p: Ref(u64)) {
     mut buf.count = 1;
     mut cells[0] = 2;
     mut p.deref = 3;
-    mut buf.rows[i].deref.b = f(mut buf, n = 1);
-    mut buf;
-    mut w = ref buf;
+    mut buf.rows[i].deref.b = f(buf, n = 1);
+    mut w = buf.ref;
 };

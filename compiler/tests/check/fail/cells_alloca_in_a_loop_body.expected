@@ -1,7 +1,0 @@
-error[LUS4014]: `alloca` inside a loop body: the frame would grow at every turn: allocate before the loop
-  --> compiler/tests/check/fail/cells_alloca_in_a_loop_body/main.lus:10:30
-   |
-10 |         (p, fresh = fresh) = alloca(T = u64, count = 4);   //~ ERROR LUS4014
-   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = call: alloca
-1 error

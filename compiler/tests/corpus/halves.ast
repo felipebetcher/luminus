@@ -1,0 +1,471 @@
+(def memory
+  (path
+    (name std)
+    memory))
+(def threads
+  (path
+    (name std)
+    threads))
+(let
+  (tuple
+    (field_pat
+      (name Ref))
+    (field_pat
+      (name Access)))
+  (path
+    (name std)
+    memory))
+(let
+  (tuple
+    (field_pat
+      (name Host))
+    (field_pat
+      (name exit))
+    (field_pat
+      (name abort)))
+  (path
+    (name std)
+    effects))
+(let
+  (tuple
+    (field_pat
+      (name ThreadId))
+    (field_pat
+      (name RootMask)))
+  (path
+    (name std)
+    invariant))
+(def sum_of
+  (function
+    (binder n
+      (type
+        (name Nat)))
+    (binder items
+      (type
+        (call
+          (name List)
+          (arg
+            (name u64)))))
+    (binder values
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (name n)))))))
+    (binder long
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name length)
+              (arg
+                (name items))))
+          (arg
+            (name n)))))
+    (binder read
+      (type
+        (call
+          (name Access)
+          (arg
+            (name values))
+          (arg
+            (name items))
+          (arg part
+            (hole)))))
+    (binder count
+      (type
+        (name u64)))
+    (binder count_ok
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (name count))))
+          (arg
+            (name n)))))
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (binder total
+          (type
+            (name u64)))
+        (given read)
+        (given host)))
+    (body
+      (block
+        (tail
+          (loop
+            (loop_state i
+              (type
+                (name u64))
+              (number 0))
+            (loop_state total
+              (type
+                (name u64))
+              (number 0))
+            (body
+              (block
+                (let
+                  (ctor Yes)
+                  (binary <
+                    (name i)
+                    (name count))
+                  (else
+                    (branch
+                      (ctor No)
+                      (block
+                        (tail
+                          (tuple
+                            (arg
+                              (name total))))))))
+                (let
+                  (ctor Ok
+                    (fields
+                      (field_pat value
+                        (tuple
+                          (field_pat sum
+                            (name next))))))
+                  (call
+                    (name add_checked)
+                    (arg a
+                      (name total))
+                    (arg b
+                      (index
+                        (name values)
+                        (name i))))
+                  (else
+                    (branch
+                      (ctor Error)
+                      (block
+                        (tail
+                          (match
+                            (call
+                              (name abort)
+                              (arg status
+                                (number 1)))))))))
+                (tail
+                  (call
+                    (self_fn)
+                    (arg i
+                      (binary +
+                        (name i)
+                        (number 1)))
+                    (arg total
+                      (name next))))))))))))
+(def Half
+  (tuple_type
+    (binder values
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (number 4)))))))
+    (binder items
+      (type
+        (call
+          (name List)
+          (arg
+            (name u64)))))
+    (binder long
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name length)
+              (arg
+                (name items))))
+          (arg
+            (number 4)))))
+    (binder read
+      (type
+        (call
+          (name Access)
+          (arg
+            (name values))
+          (arg
+            (name items)))))))
+(def Summed
+  (function
+    (binder state
+      (type
+        (name Half)))
+    (result
+      (type))
+    (body
+      (block
+        (tail
+          (tuple_type
+            (binder total
+              (type
+                (name u64)))
+            (binder read
+              (type
+                (call
+                  (name Access)
+                  (arg
+                    (path
+                      (name state)
+                      values))
+                  (arg
+                    (path
+                      (name state)
+                      items)))))))))))
+(def sum_half
+  (function
+    (binder state
+      (type
+        (name Half)))
+    (binder thread
+      (type
+        (name ThreadId)))
+    (binder host
+      (type
+        (name Host)))
+    (binder root
+      (type
+        (call
+          (name RootMask)
+          (arg
+            (name thread)))))
+    (result
+      (tuple_type
+        (given host)
+        (given root)
+        (binder result
+          (type
+            (call
+              (name Summed)
+              (arg
+                (name state)))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name values)))
+          (name state))
+        (let
+          (tuple
+            (field_pat
+              (name total)))
+          (call
+            (name sum_of)
+            (arg
+              (name values))
+            (arg count
+              (number 4))))
+        (tail
+          (tuple
+            (arg result
+              (tuple
+                (arg
+                  (name total))))))))))
+(def main
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)))
+    (body
+      (block
+        (let
+          (name data)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (number 8))))
+          (list
+            (number 1)
+            (number 2)
+            (number 3)
+            (number 4)
+            (number 5)
+            (number 6)
+            (number 7)
+            (number 8)))
+        (let
+          (tuple
+            (field_pat piece
+              (name left)))
+          (call
+            (path
+              (name memory)
+              slice)
+            (arg at
+              (address_of
+                (name data)))
+            (arg from
+              (number 0))
+            (arg count
+              (number 4))))
+        (let
+          (tuple
+            (field_pat piece
+              (name right)))
+          (call
+            (path
+              (name memory)
+              slice)
+            (arg at
+              (address_of
+                (name data)))
+            (arg from
+              (number 4))
+            (arg count
+              (number 4))))
+        (let
+          (name sums)
+          (type
+            (tuple_type
+              (binder a
+                (type
+                  (name u64)))
+              (binder b
+                (type
+                  (name u64)))))
+          (match
+            (call
+              (path
+                (name threads)
+                spawn)
+              (arg state
+                (tuple
+                  (arg values
+                    (name left))))
+              (arg run
+                (name sum_half)))
+            (branch
+              (ctor Ok
+                (fields
+                  (field_pat value
+                    (name worker))))
+              (block
+                (let
+                  (tuple
+                    (field_pat total
+                      (name b)))
+                  (call
+                    (name sum_of)
+                    (arg values
+                      (name right))
+                    (arg count
+                      (number 4))))
+                (let
+                  (tuple
+                    (field_pat total
+                      (name a)))
+                  (call
+                    (path
+                      (name threads)
+                      join)
+                    (arg thread
+                      (name worker))))
+                (tail
+                  (tuple
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))))))
+            (branch
+              (ctor Error
+                (fields
+                  (field_pat reason
+                    (tuple
+                      (field_pat
+                        (name back))
+                      (field_pat
+                        (name same))))))
+              (block
+                (let
+                  (ctor Refl)
+                  (name same))
+                (let
+                  (tuple
+                    (field_pat
+                      (name values)))
+                  (name back))
+                (let
+                  (tuple
+                    (field_pat total
+                      (name a)))
+                  (call
+                    (name sum_of)
+                    (arg
+                      (name values))
+                    (arg count
+                      (number 4))))
+                (let
+                  (tuple
+                    (field_pat total
+                      (name b)))
+                  (call
+                    (name sum_of)
+                    (arg values
+                      (name right))
+                    (arg count
+                      (number 4))))
+                (tail
+                  (tuple
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))))))))
+        (write
+          (index
+            (name data)
+            (number 0))
+          (number 0))
+        (let
+          (ctor Ok
+            (fields
+              (field_pat value
+                (tuple
+                  (field_pat sum
+                    (name total))))))
+          (call
+            (name add_checked)
+            (arg a
+              (path
+                (name sums)
+                a))
+            (arg b
+              (path
+                (name sums)
+                b)))
+          (else
+            (branch
+              (ctor Error)
+              (block
+                (tail
+                  (match
+                    (call
+                      (name abort)
+                      (arg status
+                        (number 1)))))))))
+        (expr
+          (call
+            (name exit)
+            (arg status
+              (name total))))))))

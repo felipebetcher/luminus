@@ -2,13 +2,15 @@
   (function
     (binder buf
       (type
-        (Ref
-          (call
-            (name Array)
-            (arg
-              (name u64))
-            (arg
-              (number 3))))))
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (number 3)))))))
     (result
       (name u64))
     (body
@@ -29,13 +31,15 @@
   (function
     (binder buf
       (type
-        (Mut
-          (call
-            (name Array)
-            (arg
-              (name u64))
-            (arg
-              (number 4))))))
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (number 4)))))))
     (binder i
       (type
         (name u64)))
@@ -65,18 +69,20 @@
   (function
     (binder grid
       (type
-        (Ref
-          (call
-            (name Array)
-            (arg
-              (call
-                (name Array)
-                (arg
-                  (name u64))
-                (arg
-                  (number 4))))
-            (arg
-              (number 4))))))
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (call
+                  (name Array)
+                  (arg
+                    (name u64))
+                  (arg
+                    (number 4))))
+              (arg
+                (number 4)))))))
     (result
       (name u64))
     (body
@@ -91,11 +97,13 @@
   (function
     (binder vector
       (type
-        (Mut
-          (call
-            (name Vec)
-            (arg
-              (name u64))))))
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Vec)
+              (arg
+                (name u64)))))))
     (binder item
       (type
         (name u64)))

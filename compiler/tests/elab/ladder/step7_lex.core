@@ -35,8 +35,14 @@ Dec = function (P: 0 Type) { Dec(P); }
 Maybe erased : function (P: 0 Type) -> Type
 roles Maybe(P positional)
 Maybe = function (P: 0 Type) { Maybe(P); }
+Bool erased : Type
+Bool = Bool
 extern NoSize : function (T: Type) -> 0 Type
 roles NoSize(T positional)
+extern Splits : function (T: Type) -> 0 Type
+roles Splits(T positional)
+extern Objective : function (P: tracked Type) -> 0 Type
+roles Objective(P positional)
 Nat erased : Type
 Nat = Nat
 add erased : function (a: Nat, b: Nat) -> Nat
@@ -48,6 +54,32 @@ sub = function (a: Nat, b: Nat) { match b as _ return Nat { Zero with (_: 0 Eq(N
 half erased : function (n: Nat) -> Nat
 roles half(n positional)
 half = function (n: Nat) { match n as _ return Nat { Zero with (_: 0 Eq(Nat, n, Zero)) => Zero, Succ(n1) with (_: 0 Eq(Nat, n, Succ(n1))) => match n1 as _'1 return Nat { Zero with (_'1: 0 Eq(Nat, n1, Zero)) => Zero, Succ(n2) with (_'1: 0 Eq(Nat, n1, Succ(n2))) => Succ(half(n2)), }, }; }
+pow2 erased : function (w: Nat) -> Nat
+roles pow2(w positional)
+pow2 = function (w: Nat) { match w as _ return Nat { Zero with (_: 0 Eq(Nat, w, Zero)) => 1, Succ(w1) with (_: 0 Eq(Nat, w, Succ(w1))) => add(pow2(w1), pow2(w1)), }; }
+mul erased : function (a: Nat, b: Nat) -> Nat
+roles mul(a positional, b positional)
+mul = function (a: Nat, b: Nat) { match a as _ return Nat { Zero with (_: 0 Eq(Nat, a, Zero)) => Zero, Succ(a1) with (_: 0 Eq(Nat, a, Succ(a1))) => add(b, mul(a1, b)), }; }
+div_count erased : function (a: Nat, d: Nat, q: Nat, u: Nat) -> Nat
+roles div_count(a positional, d positional, q positional, u positional)
+div_count = function (a: Nat, d: Nat, q: Nat, u: Nat) { match a as _ return Nat { Zero with (_: 0 Eq(Nat, a, Zero)) => q, Succ(a1) with (_: 0 Eq(Nat, a, Succ(a1))) => match u as _'1 return Nat { Zero with (_'1: 0 Eq(Nat, u, Zero)) => div_count(a1, d, Succ(q), d), Succ(u1) with (_'1: 0 Eq(Nat, u, Succ(u1))) => div_count(a1, d, q, u1), }, }; }
+rem_count erased : function (a: Nat, d: Nat, u: Nat) -> Nat
+roles rem_count(a positional, d positional, u positional)
+rem_count = function (a: Nat, d: Nat, u: Nat) { match a as _ return Nat { Zero with (_: 0 Eq(Nat, a, Zero)) => u, Succ(a1) with (_: 0 Eq(Nat, a, Succ(a1))) => match u as _'1 return Nat { Zero with (_'1: 0 Eq(Nat, u, Zero)) => rem_count(a1, d, d), Succ(u1) with (_'1: 0 Eq(Nat, u, Succ(u1))) => rem_count(a1, d, u1), }, }; }
+div erased : function (a: Nat, b: Nat) -> Nat
+roles div(a positional, b positional)
+div = function (a: Nat, b: Nat) { match b as _ return Nat { Zero with (_: 0 Eq(Nat, b, Zero)) => Zero, Succ(d) with (_: 0 Eq(Nat, b, Succ(d))) => div_count(a, d, Zero, d), }; }
+rem erased : function (a: Nat, b: Nat) -> Nat
+roles rem(a positional, b positional)
+rem = function (a: Nat, b: Nat) { match b as _ return Nat { Zero with (_: 0 Eq(Nat, b, Zero)) => a, Succ(d) with (_: 0 Eq(Nat, b, Succ(d))) => sub(d, rem_count(a, d, d)), }; }
+Bitwise erased : Type
+Bitwise = Bitwise
+bit erased : function (op: Bitwise, a: Nat, b: Nat) -> Nat
+roles bit(op positional, a positional, b positional)
+bit = function (op: Bitwise, a: Nat, b: Nat) { match op as _ return Nat { And with (_: 0 Eq(Bitwise, op, And)) => match a as _'1 return Nat { Zero with (_'1: 0 Eq(Nat, a, Zero)) => Zero, Succ(_'1) with (_'2: 0 Eq(Nat, a, Succ(_'1))) => b, }, Or with (_: 0 Eq(Bitwise, op, Or)) => match a as _'1 return Nat { Zero with (_'1: 0 Eq(Nat, a, Zero)) => b, Succ(_'1) with (_'2: 0 Eq(Nat, a, Succ(_'1))) => 1, }, Xor with (_: 0 Eq(Bitwise, op, Xor)) => match a as _'1 return Nat { Zero with (_'1: 0 Eq(Nat, a, Zero)) => b, Succ(_'1) with (_'2: 0 Eq(Nat, a, Succ(_'1))) => sub(1, b), }, }; }
+bitwise erased : function (op: Bitwise, w: Nat, a: Nat, b: Nat) -> Nat
+roles bitwise(op positional, w positional, a positional, b positional)
+bitwise = function (op: Bitwise, w: Nat, a: Nat, b: Nat) { match w as _ return Nat { Zero with (_: 0 Eq(Nat, w, Zero)) => Zero, Succ(w1) with (_: 0 Eq(Nat, w, Succ(w1))) => { rest: Nat = bitwise(op, w1, half(a), half(b)); add(bit(op, rem(a, 2), rem(b, 2)), add(rest, rest)); }, }; }
 Le erased : function (m: Nat, n: Nat) -> Type
 roles Le(m positional, n positional)
 Le = function (m: Nat, n: Nat) { Le(m, n); }
@@ -87,6 +119,46 @@ eq_succ = function (a: Nat, b: Nat, known: Dec(Eq(Nat, a, b))) { match known as 
 eq_nat erased : 0 function (a: Nat, b: Nat) -> Dec(Eq(Nat, a, b))
 roles eq_nat(a implicit, b implicit)
 eq_nat = function (a: Nat, b: Nat) { match a as _ return Dec(Eq(Nat, a, b)) { Zero with (_: 0 Eq(Nat, a, Zero)) => match b as _'1 return Dec(Eq(Nat, a, b)) { Zero with (_'1: 0 Eq(Nat, b, Zero)) => Yes(Eq(Nat, a, b), Refl(Nat, a)), Succ(b1) with (_'1: 0 Eq(Nat, b, Succ(b1))) => No(Eq(Nat, a, b), function (proof: Eq(Nat, a, b)) { absurd(Empty, _); }), }, Succ(a1) with (_: 0 Eq(Nat, a, Succ(a1))) => match b as _'1 return Dec(Eq(Nat, a, b)) { Zero with (_'1: 0 Eq(Nat, b, Zero)) => No(Eq(Nat, a, b), function (proof: Eq(Nat, a, b)) { absurd(Empty, _); }), Succ(b1) with (_'1: 0 Eq(Nat, b, Succ(b1))) => eq_succ(a1, b1, eq_nat(a1, b1)), }, }; }
+Int erased : Type
+Int = Int
+int_diff erased : function (a: Nat, b: Nat) -> Int
+roles int_diff(a positional, b positional)
+int_diff = function (a: Nat, b: Nat) { match b as _ return Int { Zero with (_: 0 Eq(Nat, b, Zero)) => NonNeg(a), Succ(b1) with (_: 0 Eq(Nat, b, Succ(b1))) => match a as _'1 return Int { Zero with (_'1: 0 Eq(Nat, a, Zero)) => Neg(b1), Succ(a1) with (_'1: 0 Eq(Nat, a, Succ(a1))) => int_diff(a1, b1), }, }; }
+int_neg erased : function (x: Int) -> Int
+roles int_neg(x positional)
+int_neg = function (x: Int) { match x as _ return Int { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => int_diff(Zero, a), Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => NonNeg(Succ(p)), }; }
+magnitude erased : function (x: Int) -> Nat
+roles magnitude(x positional)
+magnitude = function (x: Int) { match x as _ return Nat { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => a, Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => Succ(p), }; }
+int_add erased : function (x: Int, y: Int) -> Int
+roles int_add(x positional, y positional)
+int_add = function (x: Int, y: Int) { match x as _ return Int { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => match y as _'1 return Int { NonNeg(b) with (_'1: 0 Eq(Int, y, NonNeg(b))) => NonNeg(add(a, b)), Neg(q) with (_'1: 0 Eq(Int, y, Neg(q))) => int_diff(a, Succ(q)), }, Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => match y as _'1 return Int { NonNeg(b) with (_'1: 0 Eq(Int, y, NonNeg(b))) => int_diff(b, Succ(p)), Neg(q) with (_'1: 0 Eq(Int, y, Neg(q))) => Neg(Succ(add(p, q))), }, }; }
+int_sub erased : function (x: Int, y: Int) -> Int
+roles int_sub(x positional, y positional)
+int_sub = function (x: Int, y: Int) { int_add(x, int_neg(y)); }
+int_mul erased : function (x: Int, y: Int) -> Int
+roles int_mul(x positional, y positional)
+int_mul = function (x: Int, y: Int) { match x as _ return Int { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => match y as _'1 return Int { NonNeg(b) with (_'1: 0 Eq(Int, y, NonNeg(b))) => NonNeg(mul(a, b)), Neg(q) with (_'1: 0 Eq(Int, y, Neg(q))) => int_diff(Zero, mul(a, Succ(q))), }, Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => match y as _'1 return Int { NonNeg(b) with (_'1: 0 Eq(Int, y, NonNeg(b))) => int_diff(Zero, mul(Succ(p), b)), Neg(q) with (_'1: 0 Eq(Int, y, Neg(q))) => NonNeg(mul(Succ(p), Succ(q))), }, }; }
+int_div erased : function (x: Int, y: Int) -> Int
+roles int_div(x positional, y positional)
+int_div = function (x: Int, y: Int) { match x as _ return Int { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => match y as _'1 return Int { NonNeg(b) with (_'1: 0 Eq(Int, y, NonNeg(b))) => NonNeg(div(a, b)), Neg(q) with (_'1: 0 Eq(Int, y, Neg(q))) => int_diff(Zero, div(a, Succ(q))), }, Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => match y as _'1 return Int { NonNeg(b) with (_'1: 0 Eq(Int, y, NonNeg(b))) => int_diff(Zero, div(Succ(p), b)), Neg(q) with (_'1: 0 Eq(Int, y, Neg(q))) => NonNeg(div(Succ(p), Succ(q))), }, }; }
+int_rem erased : function (x: Int, y: Int) -> Int
+roles int_rem(x positional, y positional)
+int_rem = function (x: Int, y: Int) { match x as _ return Int { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => NonNeg(rem(a, magnitude(y))), Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => int_diff(Zero, rem(Succ(p), magnitude(y))), }; }
+int_floor erased : function (x: Int, m: Nat) -> Int
+roles int_floor(x positional, m positional)
+int_floor = function (x: Int, m: Nat) { match x as _ return Int { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => NonNeg(div(a, m)), Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => Neg(div(p, m)), }; }
+int_mod erased : function (x: Int, m: Nat) -> Nat
+roles int_mod(x positional, m positional)
+int_mod = function (x: Int, m: Nat) { match x as _ return Nat { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => rem(a, m), Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => sub(sub(m, 1), rem(p, m)), }; }
+IntLe erased : function (x: Int, y: Int) -> 0 Type
+roles IntLe(x positional, y positional)
+IntLe = function (x: Int, y: Int) { match x as _ return 0 Type { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => match y as _'1 return 0 Type { NonNeg(b) with (_'1: 0 Eq(Int, y, NonNeg(b))) => Le(a, b), Neg(q) with (_'1: 0 Eq(Int, y, Neg(q))) => Empty, }, Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => match y as _'1 return 0 Type { NonNeg(b) with (_'1: 0 Eq(Int, y, NonNeg(b))) => Unit, Neg(q) with (_'1: 0 Eq(Int, y, Neg(q))) => Le(q, p), }, }; }
+IntLt erased : function (x: Int, y: Int) -> 0 Type
+roles IntLt(x positional, y positional)
+IntLt = function (x: Int, y: Int) { IntLe(int_add(x, NonNeg(1)), y); }
+extern depth erased : function (P: Type) -> Nat
+roles depth(P positional)
 Acc erased : function (T: Type, less: function (small: T, big: T) -> 0 Type, x: T) -> Type
 roles Acc(T implicit, less positional, x positional)
 Acc = function (T: Type, less: function (small: T, big: T) -> 0 Type, x: T) { Acc(T, less, x); }
@@ -115,10 +187,17 @@ roles Dec.Yes(proof implicit)
 roles Dec.No(refutation implicit)
 roles Maybe.Yes(proof implicit)
 roles Maybe.No()
+roles Bool.Yes()
+roles Bool.No()
 roles Nat.Zero()
 roles Nat.Succ(pred positional)
+roles Bitwise.And()
+roles Bitwise.Or()
+roles Bitwise.Xor()
 roles Le.LeRefl()
 roles Le.LeStep(k implicit, rest positional)
+roles Int.NonNeg(value positional)
+roles Int.Neg(pred positional)
 roles Acc.Acc(below positional)
 roles Lex.LexFirst(smaller positional)
 roles Lex.LexSecond(same positional, smaller positional)

@@ -1,12 +1,19 @@
-(def Heap
+(let
+  (tuple
+    (field_pat
+      (name Ref))
+    (field_pat
+      (name Part))
+    (field_pat
+      (name Access))
+    (field_pat
+      (name Heap)))
   (path
-    (path
-      (name std)
-      memory)
-    Heap))
+    (name std)
+    memory))
 (extern (pub) Host
   (type
-    (mark 1
+    (mark tracked
       (type))))
 (extern (pub) Str
   (type
@@ -17,49 +24,77 @@
     (function
       (binder host
         (type
-          (Ref
-            (name Host))))
+          (name Host)))
       (binder text
         (type
-          (Ref
-            (name Str)))))))
+          (call
+            (name Ref)
+            (arg
+              (name Str)))))
+      (binder bytes
+        (type
+          (mark 0
+            (name Str))))
+      (binder part
+        (type
+          (name Part)))
+      (binder read
+        (type
+          (call
+            (name Access)
+            (arg
+              (name text))
+            (arg
+              (name bytes))
+            (arg
+              (name part)))))
+      (result
+        (tuple_type
+          (given host)
+          (given read))))))
 (extern (pub) open_heap
   (type
-    (mark 0
+    (mark tracked
       (function
         (binder host
           (type
-            (Ref
-              (name Host))))
+            (name Host)))
         (result
-          (name Heap))))))
+          (tuple_type
+            (given host)
+            (binder heap
+              (type
+                (name Heap)))))))))
 (extern (pub) close_heap
   (type
-    (mark 0
+    (mark tracked
       (function
         (binder host
           (type
-            (Ref
-              (name Host))))
+            (name Host)))
         (binder heap
           (type
-            (name Heap)))))))
+            (name Heap)))
+        (result
+          (tuple_type
+            (given host)))))))
 (extern (pub) exit
   (type
     (function
       (binder host
         (type
-          (Ref
-            (name Host))))
+          (name Host)))
       (binder status
         (type
-          (name u64))))))
+          (name u64)))
+      (result
+        (tuple_type
+          (given host))))))
 (def (pub) abort
   (function
     (binder host
       (type
-        (Ref
-          (name Host))))
+        (name Host)))
     (binder status
       (type
         (name u64)))
@@ -75,8 +110,6 @@
                 (expr
                   (call
                     (name exit)
-                    (arg
-                      (name host))
                     (arg
                       (name status))))
                 (tail

@@ -1,0 +1,6 @@
+extern Device erased : function (T: Type, at: Ref(T), part: Part = 1) -> tracked Type
+roles Device(T implicit, at positional, part defaulted)
+extern read : function (T: * Type, at: Ref(T), part: Part, device: Device(T, at, part)) -> (got: T, device'1: Device(T, at, part))
+roles read(T implicit, at named, part implicit, device found)
+extern write : function (T: * Type, at: Ref(T), part: Part, device: Device(T, at, part), value: T) -> (device'1: Device(T, at, part))
+roles write(T implicit, at named, part implicit, device found, value named)

@@ -1,0 +1,144 @@
+(let
+  (tuple
+    (field_pat
+      (name Host))
+    (field_pat
+      (name puts)))
+  (path
+    (name std)
+    effects))
+(let
+  (tuple
+    (field_pat
+      (name Access)))
+  (path
+    (name std)
+    memory))
+(def memory
+  (path
+    (name std)
+    memory))
+(def (pub) counter
+  (call
+    (path
+      (name memory)
+      static)
+    (arg value
+      (number 0))
+    (arg T
+      (name u64))))
+(def bump
+  (function
+    (binder value
+      (type
+        (mark 0
+          (name u64))))
+    (binder room
+      (type
+        (call
+          (name Lt)
+          (arg
+            (call
+              (ctor Succ)
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name value))))))
+          (arg
+            (call
+              (name pow2)
+              (arg
+                (number 64)))))))
+    (binder access
+      (type
+        (call
+          (name Access)
+          (arg
+            (name counter))
+          (arg
+            (name value)))))
+    (result
+      (tuple_type
+        (binder now
+          (type
+            (mark 0
+              (name u64))))
+        (binder next
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name now))))
+              (arg
+                (call
+                  (ctor Succ)
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name value)))))))))
+        (binder access
+          (type
+            (call
+              (name Access)
+              (arg
+                (name counter))
+              (arg
+                (name now)))))))
+    (body
+      (block
+        (write
+          (deref
+            (name counter))
+          (binary +
+            (deref
+              (name counter))
+            (number 1)))))))
+(def main
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)))
+    (body
+      (block
+        (expr
+          (call
+            (name bump)))
+        (expr
+          (call
+            (name bump)))
+        (expr
+          (call
+            (name bump)))
+        (let
+          (name count)
+          (deref
+            (name counter)))
+        (expr
+          (match
+            (binary ==
+              (name count)
+              (number 3))
+            (branch
+              (ctor Yes)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "the counter is 3"))))))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "the counter is wrong"))))))))))))

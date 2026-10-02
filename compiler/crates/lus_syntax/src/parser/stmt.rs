@@ -233,11 +233,13 @@ impl Parser<'_> {
         }
     }
 
-    /// One statement of a block: a binding or an expression with its `;`. A
-    /// statement of the top level is LUS0005 here.
+    /// One statement of a block: a write, a binding or an expression with
+    /// its `;`. A statement of the top level is LUS0005 here.
     fn block_statement_kind(&mut self, start: Span) -> Parsed<StmtId> {
+        if self.at_kind(TokenKind::KwMut) {
+            return self.write(start);
+        }
         match self.shape() {
-            Shape::Binding if self.at_kind(TokenKind::KwMut) => self.write(start),
             Shape::Binding => {
                 self.top_level_only(start)?;
                 self.binding(start)
@@ -251,10 +253,9 @@ impl Parser<'_> {
         }
     }
 
-    /// `mut name step* = expr ;`, a write to the cell the path names. A
-    /// statement that starts with `mut` and has an `=` at the depth of the
-    /// block is one: a `mut` expression has no `=` outside its brackets, so
-    /// the two never meet (`lang.md` 2.1).
+    /// `mut name step* = expr ;`, a write to the place the path names. A
+    /// statement that starts with `mut` is one, and `mut` stands nowhere
+    /// else (`lang.md` 2.1).
     fn write(&mut self, start: Span) -> Parsed<StmtId> {
         self.bump();
         let head = self.name()?;
@@ -296,6 +297,9 @@ impl Parser<'_> {
                     target = self.builder.add_expr(step, span);
                 }
                 TokenKind::Eq => break,
+                TokenKind::Semi | TokenKind::RBrace | TokenKind::Eof => {
+                    return Err(self.syntax_error(&["`=`"]));
+                }
                 _ => return Err(self.syntax_message_here(A_WRITE_TARGET)),
             }
         }
@@ -390,13 +394,8 @@ fn starts_an_expression(kind: TokenKind) -> bool {
             | TokenKind::KwLoop
             | TokenKind::KwSelf
             | TokenKind::KwSelfType
-            | TokenKind::KwRef
-            | TokenKind::KwMut
             | TokenKind::KwConst
             | TokenKind::KwTracked
-            | TokenKind::KwRefType
-            | TokenKind::KwMutType
-            | TokenKind::KwConstType
             | TokenKind::Name
             | TokenKind::Underscore
             | TokenKind::Number

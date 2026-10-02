@@ -3,94 +3,27 @@
     (field_pat
       (name Host))
     (field_pat
-      (name puts))
-    (field_pat
-      (name open_heap))
-    (field_pat
-      (name close_heap)))
+      (name puts)))
   (path
     (name std)
     effects))
-(def vec
-  (path
-    (name std)
-    vec))
 (def main
   (function
     (binder host
       (type
-        (Ref
-          (name Host))))
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)))
     (body
       (block
         (expr
           (call
             (name puts)
-            (arg
-              (name host))
             (arg text
               (str "hello"))))
         (expr
           (call
             (name puts)
-            (arg
-              (name host))
             (arg text
-              (str "world"))))
-        (let
-          (name heap)
-          (call
-            (name open_heap)
-            (arg
-              (name host))))
-        (let
-          (ctor Some
-            (fields
-              (field_pat value
-                (name numbers))))
-          (call
-            (path
-              (name vec)
-              new)
-            (arg state
-              (mut
-                (name heap)))
-            (arg cap
-              (number 16))
-            (arg T
-              (name u64)))
-          (else
-            (branch
-              (ctor None)
-              (block
-                (expr
-                  (call
-                    (name puts)
-                    (arg
-                      (name host))
-                    (arg text
-                      (str "out of memory"))))
-                (expr
-                  (call
-                    (name close_heap)
-                    (arg
-                      (name host))
-                    (arg
-                      (name heap))))))))
-        (expr
-          (call
-            (path
-              (name vec)
-              free)
-            (arg state
-              (mut
-                (name heap)))
-            (arg vector
-              (name numbers))))
-        (expr
-          (call
-            (name close_heap)
-            (arg
-              (name host))
-            (arg
-              (name heap))))))))
+              (str "world"))))))))

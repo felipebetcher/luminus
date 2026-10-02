@@ -1,156 +1,99 @@
 exit 1
-error[LUS2001]: type mismatch: expected `List(?5(T, n, a))`, found `[T; n]`
-  --> std/memory.lus:64:83
+error[LUS1004]: unknown name: `lt_u64` is not a name in scope
+  --> std/ord.lus:35:50
    |
-64 | pub extern array_len: 0 function (T: Type, n: Nat, a: 0 Array(T, n)) -> Eq(length(a), n);
-   |                                                                                   ^
-   = expected: List(?5(T, n, a))
-   = found: [T; n]
-   = difference: at = the whole type, expected = List(?5(T, n, a)), found = [T; n]
+35 | pub of_u8: Ord(u8) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+   |                                                  ^^^^^
+   = name: lt_u64
+   = where: machine
+note: `<` is `lt_u64` of the module `machine`
+  --> std/ord.lus:35:50
 
-error[LUS9001]: this compiler cannot check this yet: a lend
-  --> std/memory.lus:81:44
+error[LUS1004]: unknown name: `lt_u64` is not a name in scope
+  --> std/ord.lus:36:52
    |
-81 |         alloc: function (X: 1 Type, state: Mut State)
-   |                                            ^^^^^^^^^
-   = what: a lend
+36 | pub of_u16: Ord(u16) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+   |                                                    ^^^^^
+   = name: lt_u64
+   = where: machine
+note: `<` is `lt_u64` of the module `machine`
+  --> std/ord.lus:36:52
 
-error[LUS9001]: this compiler cannot check this yet: a lend
-   --> std/memory.lus:112:47
-    |
-112 | pub extern alloc: function (X: 1 Type, state: Mut Heap)
-    |                                               ^^^^^^^^
-    = what: a lend
-
-error[LUS9001]: this compiler cannot check this yet: a lend
-   --> std/memory.lus:115:53
-    |
-115 | pub extern alloc_array: function (T: 1 Type, state: Mut Heap, count: u64)
-    |                                                     ^^^^^^^^
-    = what: a lend
-
-error[LUS9001]: this compiler cannot check this yet: a lend
-   --> std/memory.lus:121:12
-    |
-121 |     state: Mut Heap,
-    |            ^^^^^^^^
-    = what: a lend
-
-error[LUS9001]: this compiler cannot check this yet: a lend
-   --> std/memory.lus:133:46
-    |
-133 | pub extern free: function (X: 1 Type, state: Mut Heap, ptr: Ptr(X), empty: Eq(ptr.deref, .Uninit));
-    |                                              ^^^^^^^^
-    = what: a lend
-
-error[LUS9001]: this compiler cannot check this yet: a lend
-   --> std/memory.lus:138:12
-    |
-138 |     state: Mut Heap,
-    |            ^^^^^^^^
-    = what: a lend
-
-error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
-   --> std/memory.lus:160:12
-    |
-160 | pub extern split: function (
-    |            ^^^^^
-    = what: a core term that cannot be
-
-error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
-   --> std/memory.lus:175:12
-    |
-175 | pub extern join: function (
-    |            ^^^^
-    = what: a core term that cannot be
-
-error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
-   --> std/memory.lus:186:12
-    |
-186 | pub extern whole: function (T: 1 Type, k: Nat, id: Region, p: Ptr(Array(T, k), id, .Part(k, 0)))
-    |            ^^^^^
-    = what: a core term that cannot be
-
-error[LUS9001]: this compiler cannot check this yet: a lend
-   --> std/memory.lus:199:10
-    |
-199 |     src: Mut Array(T, n),
-    |          ^^^^^^^^^^^^^^^
-    = what: a lend
-
-error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
-   --> std/memory.lus:213:12
-    |
-213 | pub extern alloca: function (T: 1 Type, count: u64)
-    |            ^^^^^^
-    = what: a core term that cannot be
-
-error[LUS2011]: a value has no such field: this value has no field `deref`: its type is `Ptr(X, libc)`
-   --> std/memory.lus:220:77
-    |
-220 | pub extern free_libc: function (X: 1 Type, ptr: Ptr(X, libc), empty: Eq(ptr.deref, .Uninit));
-    |                                                                             ^^^^^
-    = name: deref
-    = type: Ptr(X, libc)
-
-error[LUS9001]: this compiler cannot check this yet: a lend
-  --> std/effects.lus:24:34
+error[LUS1004]: unknown name: `lt_u64` is not a name in scope
+  --> std/ord.lus:37:52
    |
-24 | pub extern puts: function (host: Ref Host, text: Ref Str);
-   |                                  ^^^^^^^^
-   = what: a lend
+37 | pub of_u32: Ord(u32) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+   |                                                    ^^^^^
+   = name: lt_u64
+   = where: machine
+note: `<` is `lt_u64` of the module `machine`
+  --> std/ord.lus:37:52
 
-error[LUS9001]: this compiler cannot check this yet: a lend
-  --> std/effects.lus:31:41
+error[LUS1004]: unknown name: `lt_u64` is not a name in scope
+  --> std/ord.lus:38:52
    |
-31 | pub extern open_heap: 0 function (host: Ref Host) -> Heap;
-   |                                         ^^^^^^^^
-   = what: a lend
+38 | pub of_u64: Ord(u64) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+   |                                                    ^^^^^
+   = name: lt_u64
+   = where: machine
+note: `<` is `lt_u64` of the module `machine`
+  --> std/ord.lus:38:52
 
-error[LUS9001]: this compiler cannot check this yet: a lend
-  --> std/effects.lus:32:42
+error[LUS1004]: unknown name: `lt_u64` is not a name in scope
+  --> std/ord.lus:39:50
    |
-32 | pub extern close_heap: 0 function (host: Ref Host, heap: Heap);
-   |                                          ^^^^^^^^
-   = what: a lend
+39 | pub of_i8: Ord(i8) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+   |                                                  ^^^^^
+   = name: lt_u64
+   = where: machine
+note: `<` is `lt_u64` of the module `machine`
+  --> std/ord.lus:39:50
 
-error[LUS9001]: this compiler cannot check this yet: a lend
-  --> std/effects.lus:51:34
+error[LUS1004]: unknown name: `lt_u64` is not a name in scope
+  --> std/ord.lus:40:52
    |
-51 | pub extern exit: function (host: Ref Host, status: u64);
-   |                                  ^^^^^^^^
-   = what: a lend
+40 | pub of_i16: Ord(i16) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+   |                                                    ^^^^^
+   = name: lt_u64
+   = where: machine
+note: `<` is `lt_u64` of the module `machine`
+  --> std/ord.lus:40:52
 
-error[LUS9001]: this compiler cannot check this yet: a lend
-  --> std/effects.lus:53:29
+error[LUS1004]: unknown name: `lt_u64` is not a name in scope
+  --> std/ord.lus:41:52
    |
-53 | pub abort = function (host: Ref Host, status: u64) -> Empty {
-   |                             ^^^^^^^^
-   = what: a lend
+41 | pub of_i32: Ord(i32) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+   |                                                    ^^^^^
+   = name: lt_u64
+   = where: machine
+note: `<` is `lt_u64` of the module `machine`
+  --> std/ord.lus:41:52
 
-error[LUS9001]: this compiler cannot check this yet: a lend
-   --> examples/binary_search.lus:130:11
+error[LUS1004]: unknown name: `lt_u64` is not a name in scope
+  --> std/ord.lus:42:52
+   |
+42 | pub of_i64: Ord(i64) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+   |                                                    ^^^^^
+   = name: lt_u64
+   = where: machine
+note: `<` is `lt_u64` of the module `machine`
+  --> std/ord.lus:42:52
+
+error[LUS1004]: unknown name: `lt_u64` is not a name in scope
+   --> examples/binary_search.lus:113:16
     |
-130 |     host: Ref Host,
-    |           ^^^^^^^^
-    = what: a lend
+113 |         .Yes = lower < upper else {
+    |                ^^^^^^^^^^^^^
+    = name: lt_u64
+    = where: machine
+note: `<` is `lt_u64` of the module `machine`
+   --> examples/binary_search.lus:113:16
 
-error[LUS9001]: this compiler cannot check this yet: a lend
-   --> examples/binary_search.lus:144:24
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `Empty`, and the hypotheses do not contradict each other
+   --> examples/binary_search.lus:157:15
     |
-144 | main = function (host: Ref Host) {
-    |                        ^^^^^^^^
-    = what: a lend
-not checked: std.memory.malloc (mentions Allocator)
-not checked: std.vec.Vec (mentions Allocator)
-not checked: std.vec.new (mentions Allocator)
-not checked: std.vec.size (mentions Allocator)
-not checked: std.vec.get (mentions Allocator)
-not checked: std.vec.set (mentions Allocator)
-not checked: std.vec.grow (mentions Allocator)
-not checked: std.vec.push (mentions Allocator)
-not checked: std.vec.clear (mentions Allocator)
-not checked: std.vec.free (mentions Allocator)
-not checked: binary_search.Vec (mentions Vec)
-not checked: binary_search.binary_search (mentions Allocator)
-20 errors
+157 |         .Step(_, .Step(_, .Step(_, .Step(_, .Step(_, .Step(_, .Step(_, .Step(_, .One))))))));
+    |               ^
+    = goal: Empty
+    = hypotheses: 
+10 errors

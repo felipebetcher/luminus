@@ -1,0 +1,95 @@
+(let
+  (tuple
+    (field_pat
+      (name Host))
+    (field_pat
+      (name puts)))
+  (path
+    (name std)
+    effects))
+(def memory
+  (path
+    (name std)
+    memory))
+(def main
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)))
+    (body
+      (block
+        (let
+          (name cell)
+          (type
+            (name u64))
+          (number 7))
+        (let
+          (name home)
+          (address_of
+            (name cell)))
+        (let
+          (tuple
+            (field_pat
+              (name number)))
+          (call
+            (path
+              (name memory)
+              expose)
+            (arg at
+              (name home))))
+        (let
+          (name handles)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (number 1))))
+          (list
+            (name number)))
+        (let
+          (name stored)
+          (index
+            (name handles)
+            (number 0)))
+        (let
+          (tuple
+            (field_pat
+              (name back)))
+          (call
+            (path
+              (name memory)
+              from_exposed)
+            (arg a
+              (name stored))
+            (arg at
+              (name home))))
+        (let
+          (name value)
+          (deref
+            (name back)))
+        (expr
+          (match
+            (binary ==
+              (name value)
+              (number 7))
+            (branch
+              (ctor Yes)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "the cell is read through the number"))))))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "the cell holds another value"))))))))))))

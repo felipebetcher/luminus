@@ -9,12 +9,11 @@
       items)
     (number 0)))
 (def c
-  (Ref
-    (deref
-      (call
-        (name f)
-        (arg
-          (name x))))))
+  (deref
+    (call
+      (name f)
+      (arg
+        (name x)))))
 (def d
   (path
     (deref

@@ -81,7 +81,7 @@ pub struct Import {
 
 /// A name a module binds that is no item: a module bound by a definition,
 /// `vec = std.vec;`, or a name a pattern on a module takes,
-/// `(Ptr, read = rd) = std.memory;` (`lang.md` 2.9).
+/// `(Ref, read = rd) = std.memory;` (`lang.md` 2.9).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Bound {
     /// The name the file binds, where it is written.

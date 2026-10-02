@@ -1,4 +1,4 @@
-// `c.field = e;` writes one field, and that field has to be one of the type
+// `mut c.field = e;` writes one field, and that field has to be one of the type
 // (lang.md 2.10). `Counter` has `value` and `step`, so there is no `total` to
 // write, and LUS2011 lists the fields, the closest first. The marker is on the
 // name after the dot.
@@ -9,6 +9,6 @@ Counter = type {
 
 bad = function (start: u64) -> u64 {
     c: Counter = .Counter(value = start, step = start);
-    c.total = start;   //~ ERROR LUS2011
+    mut c.total = start;   //~ ERROR LUS2011
     c.value
 };

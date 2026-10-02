@@ -17,7 +17,7 @@
 //!   reaches std.memory           a module a path of the file reaches
 //!   reaches std.gone not found   a path that reaches no file
 //!   bound memory = std.memory    a name the file binds to a module
-//!   bound pub Ptr = memory.Ptr   a name the file binds to a name of a module
+//!   bound pub Ref = memory.Ref   a name the file binds to a name of a module
 //!   item pub new def after 2     `pub` when it is exported, the name, the
 //!                                form that declares it, and the index of the
 //!                                top-level statement it is in scope after

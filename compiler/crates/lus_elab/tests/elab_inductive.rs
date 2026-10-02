@@ -899,22 +899,13 @@ fn the_builtin_types_and_constructors_are_read_by_the_names_of_the_prelude() {
     // and the checker knows them by those names (`lang.md` 2.8, 2.10, 2.11).
     let prelude = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
                    pub Unit = * type { pub Unit };\n\
-                   pub extern Place: 0 Type;\n\
                    pub Content = 0 type (T: Type) { pub Uninit, pub Init(value: T) };\n\
                    pub Acc = 0 type (T: Type, less: function (small: T, big: T) -> 0 Type, x: T) {\n\
                    \x20   pub Acc(below: function (y: T, smaller: less(y, x)) -> Self(less, y)),\n\
                    };\n";
-    let memory = "pub extern Region: 0 Type;\n\
-                  pub extern heap: Region;\n\
-                  pub extern stack: Region;\n\
-                  pub extern static: Region;\n";
     let session = elab_lib::session(&[
         ("lib/prelude.lus", prelude),
-        ("lib/memory.lus", memory),
-        (
-            "main.lus",
-            "x: Nat = .Zero;\nr: std.memory.Region = std.memory.heap;\n",
-        ),
+        ("main.lus", "x: Nat = .Zero;\n"),
     ]);
     let run = top::elaborate(&session);
     assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
@@ -926,10 +917,6 @@ fn the_builtin_types_and_constructors_are_read_by_the_names_of_the_prelude() {
         ("content", known.content.is_some()),
         ("uninit", known.uninit.is_some()),
         ("init", known.init.is_some()),
-        ("place", known.place.is_some()),
-        ("heap", known.heap.is_some()),
-        ("stack", known.stack.is_some()),
-        ("static", known.static_region.is_some()),
         ("unit", known.unit.is_some()),
     ] {
         assert!(set, "{name}");

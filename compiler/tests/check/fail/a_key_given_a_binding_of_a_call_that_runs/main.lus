@@ -4,7 +4,7 @@
 
 extern read: function () -> u64;
 
-scan = function (input: u64, n: Const u64) -> u64 { input };
+scan = function (input: u64, n: const u64) -> u64 { input };
 
 reads = function (x: u64) -> u64 {
     t = read();

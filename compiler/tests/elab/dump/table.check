@@ -1,0 +1,37 @@
+exit 1
+error[LUS2001]: type mismatch: expected `Array(u64, 8)`, found `List(Content(u64))`
+  --> examples/table.lus:39:58
+   |
+39 |     done: (items: 0 List(u64), access: Access(cells.ref, items)) = loop (
+   |                                                          ^^^^^
+   = expected: Array(u64, 8)
+   = found: List(Content(u64))
+
+error[LUS2028]: a closed computation without `const`: `powers()` depends on nothing: write `const powers()` for the checker to compute it, or give it an input
+  --> examples/table.lus:55:9
+   |
+55 | table = powers();
+   |         ^^^^^^^^
+   = term: powers()
+
+error[LUS2038]: `.ref` of what is no place: `table` is no place, so it has no address: a place is a variable held at `1` or `*`, a field or an element of a place, or the `.deref` of an address
+  --> examples/table.lus:59:13
+   |
+59 |     entry = table.ref;
+   |             ^^^^^^^^^
+   = what: table
+
+error[LUS2038]: `.ref` of what is no place: `table` is no place, so it has no address: a place is a variable held at `1` or `*`, a field or an element of a place, or the `.deref` of an address
+  --> examples/table.lus:66:13
+   |
+66 |     entry = table.ref;
+   |             ^^^^^^^^^
+   = what: table
+
+error[LUS4005]: a read of a cell that is not full: `inputs[..]` is not known to be full
+  --> examples/table.lus:82:26
+   |
+82 |     high = power(index = inputs[0]);
+   |                          ^^^^^^^^^
+   = path: inputs[..]
+5 errors

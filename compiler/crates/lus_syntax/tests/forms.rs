@@ -33,7 +33,7 @@ fn declarations() {
     snap(
         "declarations",
         "pub extern u64: * Type;\n\
-         extern exit: function (host: Ref Host, status: u64);\n\
+         extern exit: function (host: Ref(Host), status: u64);\n\
          pub pow2: Nat = 18446744073709551616;\n\
          g: 0 Type;\n\
          x = \"text\";\n",
@@ -44,7 +44,7 @@ fn declarations() {
 fn module_pattern() {
     snap(
         "module_pattern",
-        "(Ptr, pub Heap, size = vec_size) = std.memory;\n\
+        "(Ref, pub Heap, size = vec_size) = std.memory;\n\
          (pub read = rd) = std.memory;\n\
          vec = std.vec;\n",
     );
@@ -54,7 +54,7 @@ fn module_pattern() {
 fn marks() {
     snap(
         "marks",
-        "a = 0 Type;\nb = 1 Vec(u64);\nc = * type { Unit };\nd = 0 (low: Nat, high: Nat);\ne = 1 Ref T;\nf = * Self;\ng = 1 function (x: u64) -> u64;\n",
+        "a = 0 Type;\nb = 1 Vec(u64);\nc = * type { Unit };\nd = 0 (low: Nat, high: Nat);\ne = 1 Ref(T);\nf = * Self;\ng = 1 function (x: u64) -> u64;\n",
     );
 }
 
@@ -67,7 +67,7 @@ fn numbers_that_are_no_marks() {
 fn prefixes() {
     snap(
         "prefixes",
-        "a = ref buf.rows[0];\nb = mut buf;\nc = const f(x) + y;\nd = ref const table();\ne = mut const x;\n",
+        "a = buf.rows[0].ref;\nb = const f(x) + y;\nc = tracked const table();\nd = 1 const x;\ne = * const T;\n",
     );
 }
 
@@ -99,7 +99,7 @@ fn function() {
 fn function_without_a_value() {
     snap(
         "function_no_value",
-        "report = function (host: Ref Host) { puts(ref host, text = \"done\"); };\n\
+        "report = function (host: Ref(Host)) { puts(host.ref, text = \"done\"); };\n\
          start = function begin () { begin(); };\n\
          one = function () -> u64 { 1 };\n",
     );
@@ -109,7 +109,7 @@ fn function_without_a_value() {
 fn function_types() {
     snap(
         "function_types",
-        "Unary = function (a: u64) -> u64;\nAction = function (host: Ref Host);\nThunk = function ();\nMake = function () -> u64;\n",
+        "Unary = function (a: u64) -> u64;\nAction = function (host: Ref(Host));\nThunk = function ();\nMake = function () -> u64;\n",
     );
 }
 
@@ -167,7 +167,7 @@ fn a_block_of_one_expression_keeps_no_node_but_as_a_body() {
 fn match_form() {
     snap(
         "match",
-        "x = match ref cell {\n    .Some(value = p) { p.deref }\n    .Cons(_, _) as whole { first(whole) }\n    (a, b as c) { c }\n    .Yes() { 1 }\n    other { 0 }\n};\ny = match absurd { };\n",
+        "x = match cell.ref {\n    .Some(value = p) { p.deref }\n    .Cons(_, _) as whole { first(whole) }\n    (a, b as c) { c }\n    .Yes() { 1 }\n    other { 0 }\n};\ny = match absurd { };\n",
     );
 }
 
@@ -175,7 +175,7 @@ fn match_form() {
 fn bindings() {
     snap(
         "bindings",
-        "f = function (p: (x: u64, y: u64)) {\n    (x, y) = p;\n    n: u64 = 0;\n    w: Mut Vec(T, items) -> Vec(T, .Nil) = mut v;\n    .Yes(_) = x < n else { .No(_) { n } };\n    (get, set = put) = std.vec;\n    mut buf[i] = buf[i] + 1;\n    mut v.buf[v.len].x = item;\n    f(x);\n};\n",
+        "f = function (p: (x: u64, y: u64)) {\n    (x, y) = p;\n    n: u64 = 0;\n    w: Ref(Vec(T, items)) = v.ref;\n    .Yes(_) = x < n else { .No(_) { n } };\n    (get, set = put) = std.vec;\n    mut buf[i] = buf[i] + 1;\n    mut v.buf[v.len].x = item;\n    f(x);\n};\n",
     );
 }
 
@@ -191,7 +191,7 @@ fn lists_and_arrays() {
 fn loop_form() {
     snap(
         "loop",
-        "a = function () -> u64 {\n    loop (i: u64 = 0, total = 0, seen, host: Ref Host) { self(i = i + 1) }\n};\nb = function () { loop () unbounded { self() } };\n",
+        "a = function () -> u64 {\n    loop (i: u64 = 0, total = 0, seen, host: Ref(Host)) { self(i = i + 1) }\n};\nb = function () { loop () unbounded { self() } };\n",
     );
 }
 
@@ -215,15 +215,7 @@ fn primaries() {
 fn calls() {
     snap(
         "calls",
-        "a = f(x, n = 4, buf = mut b.deref,);\nb = f();\nc = s.below(shorter(t)).x;\n",
-    );
-}
-
-#[test]
-fn lend_types() {
-    snap(
-        "lend_types",
-        "a = Ref Const Str;\nb = Const Ref T;\nc = 0 Ref Str;\nd = Mut Vec(T) -> Vec(T);\ne = Mut buf.deref;\nf = function (x: Mut T, y: Ref x[0]) -> Mut Const T;\n",
+        "a = f(x, n = 4, buf = b.deref,);\nb = f();\nc = s.below(shorter(t)).x;\n",
     );
 }
 
@@ -231,7 +223,7 @@ fn lend_types() {
 fn deref_steps() {
     snap(
         "deref",
-        "a = p.deref;\nb = q.deref.items[0];\nc = Ref f(x).deref;\nd = p.deref.deref.val;\n",
+        "a = p.deref;\nb = q.deref.items[0];\nc = f(x).deref;\nd = p.deref.deref.val;\n",
     );
 }
 
@@ -239,7 +231,7 @@ fn deref_steps() {
 fn writes() {
     snap(
         "writes",
-        "f = function () {\n    mut x = 1;\n    mut buf.rows[i].deref.count = g(mut buf, n = 1);\n    mut x;\n    x\n};\n",
+        "f = function () {\n    mut x = 1;\n    mut buf.rows[i].deref.count = g(buf.ref, n = 1);\n    x\n};\n",
     );
 }
 
@@ -267,7 +259,7 @@ fn ref_and_deref_steps() {
     snap(
         "ref_steps",
         "a = x.ref;\nb = point.x.ref;\nc = buffer[i].ref;\nd = p.deref.ref;\ne = table.ref[i];\n\
-         f = function (at: Ref(u64), old: Ref u64) {\n    mut at.deref = old.deref;\n    r = ref at;\n    swap(a = first.ref, b = second.ref);\n};\n",
+         f = function (at: Ref(u64), old: Ref(u64)) {\n    mut at.deref = old.deref;\n    r = at.ref;\n    swap(a = first.ref, b = second.ref);\n};\n",
     );
 }
 
@@ -326,9 +318,9 @@ fn negative_literals() {
 }
 
 #[test]
-fn ref_as_a_name_and_as_a_word() {
+fn ref_as_a_name() {
     snap(
-        "ref_name_and_word",
-        "pub extern Ref: function (T: Type) -> * Type;\n(Ref, Access) = std.memory;\na = Ref(T);\nb = memory.Ref(T);\nc = Ref T;\nd = Ref { (x: T) };\ne = 1 Ref(T);\ng = function (at: Ref(u64), old: Ref u64) { };\n",
+        "ref_name",
+        "pub extern Ref: function (T: Type) -> * Type;\n(Ref, Access) = std.memory;\na = Ref(T);\nb = memory.Ref(T);\ne = 1 Ref(T);\ng = function (at: Ref(u64), old: Ref(u64)) { };\n",
     );
 }

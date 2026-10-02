@@ -194,8 +194,6 @@ fn type_def(
             &binders,
             global,
             level,
-            // A type that is not in the program holds no cell.
-            matches!(class, Some(Class::Zero | Class::Tracked)),
         )?);
     }
     if base.0 > 0 {
@@ -299,7 +297,6 @@ fn constructor(
     declared: &[Binder],
     global: Option<GlobalId>,
     level: LevelId,
-    erased: bool,
 ) -> Elab<Made> {
     let written = ctx.binders(ctor.fields);
     let outer = ctx.locals_len();
@@ -312,7 +309,6 @@ fn constructor(
         let mut made = elab_binder_waiting(ctx, binder, Some(level))?;
         pending = pending.or(made.pending.take());
         let mark = made.mark();
-        let runtime = made.entry.class != lus_core::class::Class4::Zero;
         let ty = made.value.clone();
         // A field holds no mask and no open invariant (`lang.md` 4.8).
         let types: Vec<Value> = ctx
@@ -334,17 +330,6 @@ fn constructor(
         // make (`lang.md` 2.4).
         defaults.push(made.entry.default_at);
         fields.push(made.binder);
-        // A `Ptr` field whose content a later field states is followed by
-        // the hidden twin of its pointee (`lang.md` 2.10). A field of an
-        // erased type holds no cell.
-        if erased || !runtime {
-            continue;
-        }
-        let stated = crate::twins::stated_depths(ctx, binder.name.sym, &written);
-        if let Some(twin) = crate::twins::field_twin(ctx, &ty, &stated)? {
-            defaults.push(None);
-            fields.push(twin.binder);
-        }
     }
     let field_count = u32::try_from(fields.len()).unwrap_or(u32::MAX);
     let telescope = ctx.cx_mut().store_mut().add_telescope(&fields);

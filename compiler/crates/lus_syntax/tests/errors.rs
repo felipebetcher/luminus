@@ -219,11 +219,9 @@ fn nesting_that_is_too_deep_is_reported_once_and_the_next_statement_parses() {
 
 #[test]
 fn deep_prefixes_and_keywords_are_levels() {
-    let source = format!("x = {}y{};\n", "[ref ".repeat(300), "]".repeat(300));
+    let source = format!("x = {}y{};\n", "[const ".repeat(300), "]".repeat(300));
     assert_eq!(codes(&source), vec![7]);
     let source = format!("x = {}y{};\n", "match ".repeat(400), " { }".repeat(400));
-    assert_eq!(codes(&source), vec![7]);
-    let source = format!("x = {}y{};\n", "[Mut a -> ".repeat(300), "]".repeat(300));
     assert_eq!(codes(&source), vec![7]);
 }
 
@@ -358,7 +356,7 @@ fn as_is_a_level() {
     // two places are tried: a binding, and a branch under a prefix.
     let places = [
         "f = function () { PAT = b; };\n",
-        "f = function () { ref match b { PAT { 0 } }; };\n",
+        "f = function () { tracked match b { PAT { 0 } }; };\n",
     ];
     let tipped = places.iter().any(|place| {
         (1..200).any(|depth| {
@@ -381,14 +379,6 @@ fn a_bad_write_costs_its_statement_only() {
         tree,
         "(def f (lambda (body (block (error) (error) (error) (tail (name k))))))"
     );
-}
-
-#[test]
-fn a_lend_type_nested_too_deep_is_the_nesting_error() {
-    let source = format!("a = {}T;\nb = 1;\n", "Ref ".repeat(400));
-    let (tree, diags) = run(&source);
-    assert_eq!(codes(&source), vec![7], "{diags:?}");
-    assert_eq!(tree, "(error) (def b (number 1))");
 }
 
 #[test]

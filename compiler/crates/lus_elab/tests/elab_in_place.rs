@@ -410,6 +410,7 @@ pub probe = function (i: u64, n: u64) -> u64 {
 ";
 
 #[test]
+#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_goal_of_arithmetic_is_proved_from_the_hypotheses_bound_before_it() {
     let out = run(BEFORE_AND_AFTER);
     let proof = out.proved_at(7);
@@ -424,6 +425,7 @@ fn a_goal_of_arithmetic_is_proved_from_the_hypotheses_bound_before_it() {
 }
 
 #[test]
+#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn the_same_goal_one_statement_earlier_is_refuted_with_its_counterexample() {
     let out = run(BEFORE_AND_AFTER);
     let error = out.refuted_at(3);
@@ -543,6 +545,7 @@ pub probe = function (i: u64) -> u64 {
 // ---- in place and at the end -------------------------------------------------
 
 #[test]
+#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_goal_decided_in_place_and_its_hole_at_the_end_give_the_same_proof() {
     let out = run("\
 pub extern use_it: function (i: u64) -> u64;

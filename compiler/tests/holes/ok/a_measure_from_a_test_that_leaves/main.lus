@@ -2,7 +2,7 @@
 // lang.md 2.8 in order, and the first entry is `sub(nat(b), nat(a))` for a
 // test `a < b` with a side that leaves. Here the test is `lower < upper`, its
 // `.No` side leaves, and the measure is the width of the range.
-// The holes: the sum `lower + 1` needs `Lt(add(nat(lower), 1), pow2_64)`, from
+// The holes: the sum `lower + 1` needs `Lt(add(nat(lower), 1), pow2(64))`, from
 // `nonempty` and the bound on `nat(upper)`; the call owes the decrease, which
 // `nonempty` gives.
 

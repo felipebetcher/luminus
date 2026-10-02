@@ -175,8 +175,8 @@ pub struct Branches {
     from: usize,
     /// What the first walk found.
     found: Found,
-    /// The locals and twins its branches change, which leave in the same
-    /// tuple (`lang.md` 2.7).
+    /// The locals its branches change, which leave in the same tuple
+    /// (`lang.md` 2.7).
     carried: Vec<crate::loops::Carried>,
     /// Whether the branches give a tuple: there is something to leave in.
     wraps: bool,

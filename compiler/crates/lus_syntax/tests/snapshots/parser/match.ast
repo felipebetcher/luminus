@@ -1,6 +1,6 @@
 (def x
   (match
-    (ref
+    (address_of
       (name cell))
     (branch
       (ctor Some

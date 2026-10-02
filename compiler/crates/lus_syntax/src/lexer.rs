@@ -595,9 +595,6 @@ mod tests {
             ("tracked", TokenKind::KwTracked),
             ("ref", TokenKind::KwRef),
             ("mut", TokenKind::KwMut),
-            ("Const", TokenKind::KwConstType),
-            ("Ref", TokenKind::KwRefType),
-            ("Mut", TokenKind::KwMutType),
             ("deref", TokenKind::KwDeref),
         ];
         for (word, kind) in words {
@@ -607,7 +604,16 @@ mod tests {
 
     #[test]
     fn a_word_that_is_no_longer_reserved_is_a_name() {
-        for word in ["tuple", "return", "decreases", "import", "axiom"] {
+        for word in [
+            "tuple",
+            "return",
+            "decreases",
+            "import",
+            "axiom",
+            "Ref",
+            "Mut",
+            "Const",
+        ] {
             assert_eq!(clean(word), vec![TokenKind::Name], "{word}");
         }
     }
@@ -972,15 +978,12 @@ mod tests {
     fn prefixes_lex_in_the_order_they_are_written() {
         use TokenKind::*;
         assert_eq!(
-            clean("* ref const f(x)"),
-            vec![Star, KwRef, KwConst, Name, LParen, Name, RParen]
+            clean("* const f(x)"),
+            vec![Star, KwConst, Name, LParen, Name, RParen]
         );
         assert_eq!(
-            clean("x: Mut Vec(T) -> Vec(U)"),
-            vec![
-                Name, Colon, KwMutType, Name, LParen, Name, RParen, Arrow, Name, LParen, Name,
-                RParen,
-            ]
+            clean("x: tracked const Heap"),
+            vec![Name, Colon, KwTracked, KwConst, Name]
         );
     }
 
@@ -1003,7 +1006,7 @@ mod tests {
             ),
             ("[0; n]", &[LBracket, Number, Semi, Name, RBracket]),
             ("self(n) Self", &[KwSelf, LParen, Name, RParen, KwSelfType]),
-            ("match ref v {", &[KwMatch, KwRef, Name, LBrace]),
+            ("match v.ref {", &[KwMatch, Name, Dot, KwRef, LBrace]),
             ("p as q", &[Name, KwAs, Name]),
             (
                 "loop go () unbounded {",

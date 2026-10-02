@@ -6,11 +6,11 @@
 
 pub extern Region: 0 Type;
 pub extern heap: Region;
-pub extern Whole: 0 Type;
-pub extern Ptr: function (T: 1 Type, id: Region = heap, whole: Whole = .Whole) -> 1 Type;
+pub extern Part: 0 Type;
+pub extern Alloc: function (T: Type, at: Ref(T), by: Region = heap, part: Part = 1) -> tracked Type;
 pub extern malloc: Allocator(heap);
 
-pub Bounded = (len: u64, bound: Nat = pow2_64, fits: Lt(nat(len), bound));
+pub Bounded = (len: u64, bound: Nat = pow2(64), fits: Lt(nat(len), bound));
 
 pub Tagged = type (T: * Type) {
     Tagged(value: T, same: Eq(T, value, value) = .Refl),
@@ -23,7 +23,7 @@ pub walk = function (node: u64, rest: List(u64), fuel: Acc(Nat, Lt, length(rest)
     }
 };
 
-pub reserve = function (cap: u64, id: Region = heap, A: Const Allocator(id) = malloc) -> u64 {
+pub reserve = function (cap: u64, id: Region = heap, A: const Allocator(id) = malloc) -> u64 {
     cap
 };
 

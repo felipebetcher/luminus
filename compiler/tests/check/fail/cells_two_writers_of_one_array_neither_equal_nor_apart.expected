@@ -1,8 +1,0 @@
-error[LUS4008]: two addresses neither the same nor apart: `p[j]` may be `p[i]`, lent at line 23: neither equal nor apart is decided
-  --> compiler/tests/check/fail/cells_two_writers_of_one_array_neither_equal_nor_apart/main.lus:23:32
-   |
-23 |     swap(a = mut p[i], b = mut p[j]);   //~ ERROR LUS4008
-   |                                ^^^^
-   = one: p[i]
-   = other: p[j]
-1 error

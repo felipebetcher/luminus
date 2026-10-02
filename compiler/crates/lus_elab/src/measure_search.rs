@@ -525,18 +525,13 @@ impl Walk<'_, '_> {
             | Expr::Name(_)
             | Expr::Number(_)
             | Expr::Str(_)
-            // The forms of classes, lends, keys and arrays hold no test the
-            // search reads.
+            // The forms of classes, keys, addresses and arrays hold no test
+            // the search reads.
             | Expr::SelfFn
             | Expr::SelfType
             | Expr::Ctor(_)
             | Expr::Marked { .. }
-            | Expr::Ref(_)
-            | Expr::Mut { .. }
             | Expr::Const(_)
-            | Expr::RefType(_)
-            | Expr::MutType { .. }
-            | Expr::ConstType(_)
             | Expr::Deref(_)
             | Expr::AddressOf(_)
             | Expr::Negative(_)
@@ -726,15 +721,9 @@ impl Walk<'_, '_> {
                 .and_then(|data| data.body)
                 .is_some_and(|body| self.calls_in_expr(body, next)),
             Expr::Marked { inner, .. }
-            | Expr::Ref(inner)
             | Expr::Const(inner)
-            | Expr::RefType(inner)
-            | Expr::ConstType(inner)
             | Expr::Deref(inner)
             | Expr::AddressOf(inner) => self.calls_in_expr(inner, next),
-            Expr::Mut { inner, .. } | Expr::MutType { inner, .. } => {
-                self.calls_in_expr(inner, next)
-            }
             Expr::Index { base, index } => {
                 self.calls_in_expr(base, next) || self.calls_in_expr(index, next)
             }

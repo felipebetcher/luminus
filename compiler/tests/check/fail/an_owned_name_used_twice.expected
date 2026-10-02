@@ -1,11 +1,11 @@
-error[LUS4001]: usage of `name` does not match its binder: `heap` is used more than once, and its binder says `1`
-  --> compiler/tests/check/fail/an_owned_name_used_twice/main.lus:15:9
+error[LUS4001]: usage of `name` does not match its type: `heap` is used more than once, and its binder says `1`
+  --> compiler/tests/check/fail/an_owned_name_used_twice/main.lus:15:18
    |
-15 |         heap,   //~ ERROR LUS4001
-   |         ^^^^
+15 |         second = heap,   //~ ERROR LUS4001
+   |                  ^^^^
    = path: heap
    = mark: 1
    = count: more than once
 note: first use
-  --> compiler/tests/check/fail/an_owned_name_used_twice/main.lus:14:9
+  --> compiler/tests/check/fail/an_owned_name_used_twice/main.lus:14:17
 1 error

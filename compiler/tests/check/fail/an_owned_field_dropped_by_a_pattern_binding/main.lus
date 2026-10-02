@@ -4,7 +4,7 @@
 // count is `Zero`, which does not fit `1` (lang.md 1.1). With no single use to
 // blame, the error stands at the binding that binds it.
 
-Heap = std.memory.Heap;
+Heap = 1 type { Heap };
 
 bad = function (held: (first: Heap, second: Heap)) -> Heap {
     (first, second) = held;   //~ ERROR LUS4001

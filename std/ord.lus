@@ -3,14 +3,18 @@
 //
 // A trait is a record over the type it constrains, and an instance is a value
 // of it (lang.md 4.7). There is no instance search: a function that needs
-// an order takes one as a key, `ord: Const Ord(T)`, the call names it or it is
+// an order takes one as a key, `ord: const Ord(T)`, the call names it or it is
 // found from the other arguments, and the function is compiled once per
 // instance, so every call through a field is direct (lang.md 2.15).
 //
-// `less` and the two laws are erased fields. An instance leaves them out when
-// the checker can find them: `less` by unification with the type of `lt`, the
-// laws as holes decided under their parameters (lang.md 3.1). An order that is
-// not arithmetic gives them by name.
+// `less` and the two laws are erased fields. `less` writes `-> 0 Type`, so that
+// `less(a, b)` is a fact and not a value used once. An instance leaves the
+// three out when the checker can find them: `less` by unification with the
+// type of `lt`, the laws as holes decided under their parameters (lang.md 3.1).
+// An order that is not arithmetic gives them by name.
+//
+// `lt` and `eq` are code addresses, so Ord is of class `*`, and `*` before
+// `type` says so: in the program an Ord is two words.
 
 pub Ord = * type (T: Type) {
     pub Ord(
@@ -22,13 +26,24 @@ pub Ord = * type (T: Type) {
     ),
 };
 
-// The order of machine integers: `less` is Lt(nat(a), nat(b)), and the two laws
-// are arithmetic.
-pub of_u64: Ord(u64) = .Ord(lt = lt_u64, eq = eq_u64);
+// The order of machine integers, one instance for each type. `less` is
+// Lt(nat(a), nat(b)) on an unsigned type and IntLt(int(a), int(b)) on a signed
+// one, and the two laws are arithmetic. An instance is named `of_` and its
+// type: a definition named `u64` would hide the prelude's u64 in its own
+// signature. Each lambda is one comparison, `lt` and `eq` of machine.lus at
+// the sign and the width of its type.
+pub of_u8: Ord(u8) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+pub of_u16: Ord(u16) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+pub of_u32: Ord(u32) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+pub of_u64: Ord(u64) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+pub of_i8: Ord(i8) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+pub of_i16: Ord(i16) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+pub of_i32: Ord(i32) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
+pub of_i64: Ord(i64) = .Ord(lt = function (a, b) { a < b }, eq = function (a, b) { a == b });
 
 // The larger of two values, for every instance. `a` and `b` are read by `lt`
 // and one of them is returned, so T is copied: `* Type`.
-pub max = function (T: * Type, ord: Const Ord(T), a: T, b: T) -> T {
+pub max = function (T: * Type, ord: const Ord(T), a: T, b: T) -> T {
     match ord.lt(a, b) {
         .Yes { b }
         .No { a }

@@ -1,105 +1,82 @@
 exit 1
-error[LUS2001]: type mismatch: expected `List(?5(T, n, a))`, found `[T; n]`
-  --> std/memory.lus:64:83
+error[LUS3002]: an equality hole fails: `buf_access` asks the cell to hold `append(Nil, replicate(sub(nat(cap), nat(0)), Uninit))`, and `_'1.access` says it holds `replicate(nat(cap), Uninit)`
+  --> std/vec.lus:86:27
    |
-64 | pub extern array_len: 0 function (T: Type, n: Nat, a: 0 Array(T, n)) -> Eq(length(a), n);
-   |                                                                                   ^
-   = expected: List(?5(T, n, a))
-   = found: [T; n]
-   = difference: at = the whole type, expected = List(?5(T, n, a)), found = [T; n]
+86 |     (made = .Some(value = .Vec(len = 0, cap, buf)))
+   |                           ^^^^^^^^^^^^^^^^^^^^^^^
+   = left: replicate(nat(cap), Uninit)
+   = right: append(Nil, replicate(sub(nat(cap), nat(0)), Uninit))
 
-error[LUS9001]: this compiler cannot check this yet: a lend
-  --> std/memory.lus:81:44
-   |
-81 |         alloc: function (X: 1 Type, state: Mut State)
-   |                                            ^^^^^^^^^
-   = what: a lend
-
-error[LUS9001]: this compiler cannot check this yet: a lend
-   --> std/memory.lus:112:47
+error[LUS3002]: an equality hole fails: this hole has to prove `vector.buf[..].got` equal to `nth(held.items, nat(index), in_bounds)`
+   --> std/vec.lus:127:5
     |
-112 | pub extern alloc: function (X: 1 Type, state: Mut Heap)
-    |                                               ^^^^^^^^
-    = what: a lend
+127 |     (got = vector.buf[index])
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+    = left: vector.buf[..].got
+    = right: nth(held.items, nat(index), in_bounds)
+    = hypotheses: held.self.len_ok, held.self.cap_ok, in_bounds, any_bound, vector.buf.same, the `same` of `vector.buf` at line 127, the hypothesis of the branch `vector.buf` at line 127, vector.buf[..].same, the `same` of `vector.buf[index]` at line 127, the hypothesis of the branch `vector.buf[index]` at line 127
+    = difference: at = the scrutinee, left = vector.buf[..].got, right = held
 
-error[LUS9001]: this compiler cannot check this yet: a lend
-   --> std/memory.lus:115:53
+error[LUS4018]: there is no access here: no `memory.Access(vector, _)` is in scope for `access`: `access` went to `the cut by field` at line 148
+   --> std/vec.lus:147:3
     |
-115 | pub extern alloc_array: function (T: 1 Type, state: Mut Heap, count: u64)
-    |                                                     ^^^^^^^^
-    = what: a lend
+147 | ) {
+    |   ^
+    = binder: access
+    = request: memory.Access(vector, _)
+    = went: `access` went to `the cut by field` at line 148
 
-error[LUS9001]: this compiler cannot check this yet: a lend
-   --> std/memory.lus:121:12
+error[LUS1004]: unknown name: `lt_u64` is not a name in scope
+   --> std/vec.lus:199:11
     |
-121 |     state: Mut Heap,
-    |            ^^^^^^^^
-    = what: a lend
+199 |     .No = len < cap else {
+    |           ^^^^^^^^^
+    = name: lt_u64
+    = where: machine
+note: `<` is `lt_u64` of the module `machine`
+   --> std/vec.lus:199:11
 
-error[LUS9001]: this compiler cannot check this yet: a lend
-   --> std/memory.lus:133:46
+error[LUS1004]: unknown name: `add_u64` is not a name in scope
+   --> std/vec.lus:284:12
     |
-133 | pub extern free: function (X: 1 Type, state: Mut Heap, ptr: Ptr(X), empty: Eq(ptr.deref, .Uninit));
-    |                                              ^^^^^^^^
-    = what: a lend
+284 |     len1 = len + 1;
+    |            ^^^^^^^
+    = name: add_u64
+    = where: machine
+note: `+` is `add_u64` of the module `machine`
+   --> std/vec.lus:284:12
 
-error[LUS9001]: this compiler cannot check this yet: a lend
-   --> std/memory.lus:138:12
+error[LUS3001]: an arithmetic hole fails: the field `cap_ok` of `vector` does not hold where the record is asked whole: this hole has to prove `Le(nat(0), nat(held.cap))`, and these numbers break it
+   --> std/vec.lus:311:3
     |
-138 |     state: Mut Heap,
-    |            ^^^^^^^^
-    = what: a lend
+311 | ) {
+    |   ^
+    = goal: Le(nat(0), nat(held.cap))
+    = hypotheses: held.self.cap_ok
+    = counterexample: nat(held.len) = 0, length(held.items) = 0, nat(held.cap) = 0, nat(0) = 1
+    = field: cap_ok
 
-error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
-   --> std/memory.lus:160:12
+error[LUS3002]: an equality hole fails: `access` asks the cell to hold `replicate(nat(vector.cap), Uninit)`, and `vector.buf_access` says it holds `append(Nil, replicate(sub(nat(vector.cap), nat(vector.len)), Uninit))`
+   --> std/vec.lus:327:5
     |
-160 | pub extern split: function (
-    |            ^^^^^
-    = what: a core term that cannot be
+327 |     A.free_array(at = buf);
+    |     ^^^^^^^^^^^^^^^^^^^^^^
+    = left: append(Nil, replicate(sub(nat(vector.cap), nat(vector.len)), Uninit))
+    = right: replicate(nat(vector.cap), Uninit)
 
-error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
-   --> std/memory.lus:175:12
+error[LUS2001]: type mismatch: expected `Array(T, index)`, found `List(Content(T))`
+   --> std/vec.lus:364:13
     |
-175 | pub extern join: function (
-    |            ^^^^
-    = what: a core term that cannot be
+364 |             take(index, append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))])),
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    = expected: Array(T, index)
+    = found: List(Content(T))
 
-error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
-   --> std/memory.lus:186:12
+error[LUS4018]: there is no access here: no `memory.Access(vector, held)` is in scope for `get`
+   --> std/vec.lus:412:28
     |
-186 | pub extern whole: function (T: 1 Type, k: Nat, id: Region, p: Ptr(Array(T, k), id, .Part(k, 0)))
-    |            ^^^^^
-    = what: a core term that cannot be
-
-error[LUS9001]: this compiler cannot check this yet: a lend
-   --> std/memory.lus:199:10
-    |
-199 |     src: Mut Array(T, n),
-    |          ^^^^^^^^^^^^^^^
-    = what: a lend
-
-error[LUS9003]: an error inside the compiler: the compiler found its own data wrong: a core term that cannot be
-   --> std/memory.lus:213:12
-    |
-213 | pub extern alloca: function (T: 1 Type, count: u64)
-    |            ^^^^^^
-    = what: a core term that cannot be
-
-error[LUS2011]: a value has no such field: this value has no field `deref`: its type is `Ptr(X, libc)`
-   --> std/memory.lus:220:77
-    |
-220 | pub extern free_libc: function (X: 1 Type, ptr: Ptr(X, libc), empty: Eq(ptr.deref, .Uninit));
-    |                                                                             ^^^^^
-    = name: deref
-    = type: Ptr(X, libc)
-not checked: std.memory.malloc (mentions Allocator)
-not checked: std.vec.Vec (mentions Allocator)
-not checked: std.vec.new (mentions Allocator)
-not checked: std.vec.size (mentions Allocator)
-not checked: std.vec.get (mentions Allocator)
-not checked: std.vec.set (mentions Allocator)
-not checked: std.vec.grow (mentions Allocator)
-not checked: std.vec.push (mentions Allocator)
-not checked: std.vec.clear (mentions Allocator)
-not checked: std.vec.free (mentions Allocator)
-13 errors
+412 |         step = function () { },
+    |                            ^^^
+    = binder: get
+    = request: memory.Access(vector, held)
+9 errors

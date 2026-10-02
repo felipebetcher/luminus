@@ -10,10 +10,10 @@ mod elab_lib;
 use std::path::PathBuf;
 
 use elab_lib::{Out, SOLVES, files, main};
-use lus_core::ids::{Ix, Lvl, Mark as CoreMark, Origin, PlaceId, TermId};
+use lus_core::ids::{Ix, Lvl, Mark as CoreMark, Origin, TermId};
 use lus_core::print::PrintOptions;
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::term::{Binder as CoreBinder, Place, Term, Written};
+use lus_core::term::{Binder as CoreBinder, Term, Written};
 use lus_core::value::{Elim, Value};
 use lus_elab::ctx::Ctx;
 use lus_syntax::ast::{Ast, Binder, Expr, ExprId, Stmt};
@@ -311,11 +311,6 @@ fn add(ctx: &mut Ctx, term: Term) -> TermId {
     ctx.cx_mut().store_mut().add(term, Origin::CHECKER)
 }
 
-/// A place, added to the store of the context.
-fn add_place(ctx: &mut Ctx, place: Place) -> PlaceId {
-    ctx.cx_mut().store_mut().add_place(place)
-}
-
 /// Which binders of a telescope of checked terms a later type or the result
 /// finds, where `build` gives the type of each binder and the results, built
 /// under the binders before each one.
@@ -371,59 +366,6 @@ fn a_binder_that_occurs_in_the_result_array_is_implicit() {
         (vec![sort], vec![array])
     });
     assert_eq!(found, vec![true]);
-}
-
-#[test]
-fn a_binder_that_occurs_in_a_lend_type_is_implicit() {
-    // `(T, w, r: ref T at w)` and `(T, w, r: mut T at w)`: the type and the
-    // cell of a lend are both taken apart by unification. A lend of a path
-    // finds its base and every index on the way: `(p, i, r: ref u64 at
-    // p[i])`.
-    for mutable in [false, true] {
-        let found = findable_in(3, |ctx| {
-            let sort = add(ctx, Term::U64(0));
-            let t = add(ctx, Term::Var(Ix(1)));
-            let w = add_place(ctx, Place::Cell(Ix(0)));
-            let lend = if mutable {
-                Term::Mut(t, w)
-            } else {
-                Term::Ref(t, w)
-            };
-            let lend = add(ctx, lend);
-            (vec![sort, sort, lend], Vec::new())
-        });
-        assert_eq!(found, vec![true, true, false], "mutable: {mutable}");
-
-        let found = findable_in(3, |ctx| {
-            let sort = add(ctx, Term::U64(0));
-            let elem = add(ctx, Term::U64(1));
-            let base = add_place(ctx, Place::Cell(Ix(1)));
-            let pointee = add_place(ctx, Place::Val(base));
-            let i = add(ctx, Term::Var(Ix(0)));
-            let at = add_place(ctx, Place::Index(pointee, i));
-            let lend = if mutable {
-                Term::Mut(elem, at)
-            } else {
-                Term::Ref(elem, at)
-            };
-            let lend = add(ctx, lend);
-            (vec![sort, sort, lend], Vec::new())
-        });
-        assert_eq!(found, vec![true, true, false], "mutable: {mutable}");
-    }
-}
-
-#[test]
-fn a_binder_that_occurs_only_in_a_place_of_a_lend_is_implicit() {
-    // `(w, r: ref u64 at w) -> Nat`: only the cell mentions `w`.
-    let found = findable_in(2, |ctx| {
-        let sort = add(ctx, Term::U64(0));
-        let elem = add(ctx, Term::U64(1));
-        let w = add_place(ctx, Place::Abstract(Ix(0)));
-        let lend = add(ctx, Term::Ref(elem, w));
-        (vec![sort, lend], Vec::new())
-    });
-    assert_eq!(found, vec![true, false]);
 }
 
 #[test]

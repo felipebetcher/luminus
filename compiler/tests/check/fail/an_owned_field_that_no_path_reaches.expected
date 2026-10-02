@@ -1,8 +1,8 @@
-error[LUS4001]: usage of `name` does not match its binder: `b.spare` is used 0 times, and its binder says `1`
-  --> compiler/tests/check/fail/an_owned_field_that_no_path_reaches/main.lus:12:10
+error[LUS4001]: usage of `name` does not match its type: `b.spare` is used 0 times, and its binder says `1`
+  --> compiler/tests/check/fail/an_owned_field_that_no_path_reaches/main.lus:12:8
    |
-12 |     1 b: Box,   //~ ERROR LUS4001
-   |          ^^^
+12 |     b: Box,   //~ ERROR LUS4001
+   |        ^^^
    = path: b.spare
    = mark: 1
    = count: 0 times

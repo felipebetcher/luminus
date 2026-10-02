@@ -11,7 +11,7 @@ Rounds = * type {
 rounds = function (left: Rounds, crc: u64) -> u64 {
     match left {
         .Done { crc }
-        .More(rest) { self(left = rest, crc = half_u64(x = crc).h) }
+        .More(rest) { self(left = rest, crc = div_exact(a = crc, b = 2).quotient) }
     }
 };
 
@@ -19,14 +19,14 @@ two: Rounds = .More(rest = .More(rest = .Done));
 
 // `y` is half of a parameter, so the second half runs.
 halves = function (x: u64) -> u64 {
-    y = half_u64(x).h;
-    half_u64(x = y).h
+    y = div_exact(a = x, b = 2).quotient;
+    div_exact(a = y, b = 2).quotient
 };
 
 // The same through a second binding, which is the value.
 bound_twice = function (x: u64) -> u64 {
-    y = half_u64(x).h;
-    z = half_u64(x = y).h;
+    y = div_exact(a = x, b = 2).quotient;
+    z = div_exact(a = y, b = 2).quotient;
     z
 };
 

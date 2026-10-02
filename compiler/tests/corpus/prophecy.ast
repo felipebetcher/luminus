@@ -1,0 +1,105 @@
+(let
+  (tuple
+    (field_pat
+      (name Name)))
+  (path
+    (name std)
+    ghost))
+(extern (pub) Prophecy
+  (type
+    (function
+      (binder V
+        (type
+          (type)))
+      (binder name
+        (type
+          (name Name)))
+      (binder values
+        (type
+          (call
+            (name List)
+            (arg
+              (name V)))))
+      (result
+        (mark tracked
+          (type))))))
+(extern (pub) new
+  (type
+    (mark tracked
+      (function
+        (binder V
+          (type
+            (type)))
+        (result
+          (tuple_type
+            (binder name
+              (type
+                (name Name)))
+            (binder values
+              (type
+                (call
+                  (name List)
+                  (arg
+                    (name V)))))
+            (binder prophecy
+              (type
+                (call
+                  (name Prophecy)
+                  (arg
+                    (name name))
+                  (arg
+                    (name values)))))))))))
+(extern (pub) resolve
+  (type
+    (function
+      (binder V
+        (type
+          (mark *
+            (type))))
+      (binder name
+        (type
+          (name Name)))
+      (binder next
+        (type
+          (mark 0
+            (name V))))
+      (binder rest
+        (type
+          (call
+            (name List)
+            (arg
+              (name V)))))
+      (binder value
+        (type
+          (name V)))
+      (binder prophecy
+        (type
+          (call
+            (name Prophecy)
+            (arg
+              (name name))
+            (arg
+              (call
+                (ctor Cons)
+                (arg
+                  (name next))
+                (arg
+                  (name rest)))))))
+      (result
+        (tuple_type
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (name next))
+                (arg
+                  (name value)))))
+          (binder prophecy
+            (type
+              (call
+                (name Prophecy)
+                (arg
+                  (name name))
+                (arg
+                  (name rest))))))))))

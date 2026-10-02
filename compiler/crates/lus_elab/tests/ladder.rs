@@ -26,12 +26,18 @@ use lus_testkit::{repo_root, snapshot, with_big_stack};
 const LADDER: &[(&str, &str)] = &[
     ("step1_unit", "Unit, Empty, Not, absurd"),
     ("step2_equality", "Eq, sym, trans, cong, cast"),
-    ("step3_option", "Option, Result, Dec, Maybe, NoSize"),
-    ("step4_nat", "Nat, add, sub, half"),
-    ("step5_le", "Le, Lt and the lemmas up to sub_succ"),
-    ("step6_acc", "Acc, acc_below, wf_nat"),
+    (
+        "step3_option",
+        "Option, Result, Dec, Maybe, Bool, NoSize, Splits, Objective",
+    ),
+    ("step4_nat", "Nat and its functions, up to bitwise"),
+    ("step5_le", "Le, Lt, their lemmas and eq_nat"),
+    ("step6_acc", "Int, depth, Acc, acc_below, wf_nat"),
     ("step7_lex", "Lex, lex_acc, wf_lex"),
-    ("step8_list", "List and its lemmas, and the cells"),
+    (
+        "step8_list",
+        "List and its lemmas, the contents and the arrays",
+    ),
 ];
 
 /// The steps skipped until the elaborator checks what they add, each with

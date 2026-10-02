@@ -4,24 +4,31 @@
 // This file and machine.lus are in scope in every file: their `pub` names are
 // bare, below the file's own names.
 //
-// Every type has a class: `0` exists only for the checker, `1` is used exactly
-// once at runtime, `*` is copied freely. A declared type writes its class. A
-// `type` has the largest class of its fields, or the class written before the
-// word `type`. A function whose result is of class `0` or is a type is erased:
-// a lemma, a spec function or a type former. `nth` returns a bare `T`, so it is
-// written `0 function` to be erased whatever `T` is.
+// Every type has a class (lang.md 1.1): `*` is in the program and copied, `1`
+// is in the program and used once, `tracked` is used once and has no bytes,
+// `0` exists only for the checker. A declared type writes its class. A `type`
+// has the class its fields give, or the class written before the word `type`.
+// A function whose result is of class `0` or is a type, and that takes nothing
+// used once, is erased: a lemma, a spec function or a type former. `nth`
+// returns a bare `T`, so it is written `0 function` to be erased whatever `T`
+// is.
 //
 // A call of an erased function is positional. A parameter whose name occurs in
 // the type of a later parameter or in the result, bare or under a constructor
 // or a type, is implicit: the checker finds it, and the call names it when it
 // cannot. An occurrence under a defined function does not count: `index` in
 // `Lt(index, length(items))` stays positional. A call of a function that runs
-// names its runtime arguments and finds its erased ones.
+// names its binders in the program, and its tokens and its erased binders are
+// found (lang.md 2.3).
 //
 // Every lemma here has a body. The only assumptions of the library are its
 // `extern` declarations.
 
-pub Unit = * type { pub Unit };
+// Unit has one value, which holds nothing. It is of class `0`, and `0` before
+// `type` says so of a type with no field: where a type is chosen by a `match`,
+// the branch that holds no token and no fact is Unit, and a binder of that
+// type takes nothing and gives nothing (lang.md 4.8, 4.10).
+pub Unit = 0 type { pub Unit };
 pub Empty = type { };
 
 // Not(P) is the type of functions from a proof of P to the empty type.
@@ -33,3 +40,4 @@ pub Not = function (P: Type) -> Type {
 // from the hypotheses in scope, which contradict each other (lang.md 2.6). It
 // runs, as a `match` with no branch does, and compiles to nothing.
 pub absurd = function (T: Type, e: Empty) -> T { match e { } };
+

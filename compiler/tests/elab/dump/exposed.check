@@ -1,0 +1,8 @@
+exit 1
+error[LUS4005]: a read of a cell that is not full: `handles[..]` is not known to be full
+  --> examples/exposed.lus:29:14
+   |
+29 |     stored = handles[0];
+   |              ^^^^^^^^^^
+   = path: handles[..]
+1 error

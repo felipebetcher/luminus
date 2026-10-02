@@ -10,16 +10,16 @@ Rounds = * type {
 rounds = function (left: Rounds, crc: u64) -> u64 {
     match left {
         .Done { crc }
-        .More(rest) { self(left = rest, crc = half_u64(x = crc).h) }
+        .More(rest) { self(left = rest, crc = div_exact(a = crc, b = 2).quotient) }
     }
 };
 
 two: Rounds = .More(rest = .More(rest = .Done));
 
 beside = function (x: u64) -> u64 {
-    y: (h: u64, eq: Eq(nat(h), half(nat(x)))) = half_u64(x);
-    s = half_u64(x = 9).h;   //~ ERROR LUS2028
-    y.h
+    y = div_exact(a = x, b = 2);
+    s = div_exact(a = 9, b = 2).quotient;   //~ ERROR LUS2028
+    y.quotient
 };
 
 in_a_branch = function (x: u64) -> u64 {

@@ -1,13 +1,11 @@
-error[LUS4001]: usage of `name` does not match its binder: `opt` is used more than once, and its binder says `1`
-  --> compiler/tests/check/fail/a_catch_all_name_used_twice/main.lus:18:30
+error[LUS4001]: usage of `name` does not match its type: `other` is used more than once, and its binder says `1`
+  --> compiler/tests/check/fail/a_catch_all_name_used_twice/main.lus:15:46
    |
-18 |         other => pair(other, other),   //~ ERROR LUS4001
-   |                              ^^^^^
-   = path: opt
+15 |         other { pair(first = other, second = other) }   //~ ERROR LUS4001
+   |                                              ^^^^^
+   = path: other
    = mark: 1
    = count: more than once
 note: first use
-  --> compiler/tests/check/fail/a_catch_all_name_used_twice/main.lus:18:23
-note: the binding
-  --> compiler/tests/check/fail/a_catch_all_name_used_twice/main.lus:18:9
+  --> compiler/tests/check/fail/a_catch_all_name_used_twice/main.lus:15:30
 1 error

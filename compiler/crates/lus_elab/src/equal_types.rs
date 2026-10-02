@@ -245,9 +245,8 @@ pub fn try_cast(
             eq,
             Args::from(vec![step.ty.clone(), step.from.clone(), step.to.clone()]),
         );
-        // An equation that names a cell with no twin here, such as the
-        // pointee of a `loop` state, cannot be stated over the locals in
-        // scope: there is no cast, and the mismatch stands (`lang.md` 3.4).
+        // An equation that cannot be stated over the locals in scope has no
+        // cast, and the mismatch stands (`lang.md` 3.4).
         let (proof, _) = match ctx.hole_asked_by(&goal, origin, Some(AskedBy::Cast(stands_at))) {
             Ok(made) => made,
             Err(ElabError::Core(CoreError::BadId)) => {

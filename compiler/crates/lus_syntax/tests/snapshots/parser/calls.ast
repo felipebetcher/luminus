@@ -6,9 +6,8 @@
     (arg n
       (number 4))
     (arg buf
-      (mut
-        (deref
-          (name b))))))
+      (deref
+        (name b)))))
 (def b
   (call
     (name f)))

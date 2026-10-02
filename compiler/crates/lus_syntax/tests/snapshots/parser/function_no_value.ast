@@ -2,15 +2,17 @@
   (function
     (binder host
       (type
-        (Ref
-          (name Host))))
+        (call
+          (name Ref)
+          (arg
+            (name Host)))))
     (body
       (block
         (expr
           (call
             (name puts)
             (arg
-              (ref
+              (address_of
                 (name host)))
             (arg text
               (str "done"))))))))

@@ -4,7 +4,7 @@
 // proof is not consuming it. The error stands at the binder, since the count
 // is `Zero`, and the marker is on that line.
 
-Heap = std.memory.Heap;
+Heap = 1 type { Heap };
 
 ignore = function (heap: 0 Heap, x: u64) -> u64 {
     x

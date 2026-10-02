@@ -1,9 +1,9 @@
-error[LUS4001]: usage of `name` does not match its binder: `spun` is used 0 times, and its binder says `1`
- --> compiler/tests/check/fail/a_binding_that_may_not_end_and_is_never_used/main.lus:9:5
-  |
-9 |     spun: u64 = loop spin(x) unbounded { spin(x); };   //~ ERROR LUS4001
-  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-  = path: spun
-  = mark: 1
-  = count: 0 times
+error[LUS4001]: usage of `name` does not match its type: `spun` is used 0 times, and its binder says `1`
+  --> compiler/tests/check/fail/a_binding_that_may_not_end_and_is_never_used/main.lus:10:5
+   |
+10 |     spun: Heap = loop () unbounded { self() };   //~ ERROR LUS4001
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = path: spun
+   = mark: 1
+   = count: 0 times
 1 error

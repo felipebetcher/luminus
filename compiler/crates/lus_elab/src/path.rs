@@ -539,3 +539,35 @@ pub(crate) fn nearest_first(written: &str, fields: &[String]) -> Vec<String> {
 fn count(at: usize) -> u32 {
     u32::try_from(at).unwrap_or(u32::MAX)
 }
+
+/// The text of the path an expression is, for a message.
+pub(crate) fn text_of(ctx: &Ctx, expr: ExprId) -> String {
+    let mut parts = Vec::new();
+    let mut at = expr;
+    for _ in 0..MAX_PATH {
+        match ctx.expr(at) {
+            Expr::Name(name) => {
+                parts.push(ctx.text(name.sym).to_string());
+                break;
+            }
+            Expr::Path { base, field } => {
+                parts.push(format!(".{}", ctx.text(field.sym)));
+                at = base;
+            }
+            Expr::Deref(base) => {
+                parts.push(".deref".to_string());
+                at = base;
+            }
+            Expr::Index { base, .. } => {
+                parts.push("[..]".to_string());
+                at = base;
+            }
+            _ => {
+                parts.push("this".to_string());
+                break;
+            }
+        }
+    }
+    parts.reverse();
+    parts.concat()
+}

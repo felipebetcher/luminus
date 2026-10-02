@@ -4,6 +4,6 @@
 // path of `n`. The marker is on the name after the dot.
 
 bad = function (n: Nat, k: Nat) -> Nat {
-    n.pred = k;   //~ ERROR LUS2011
+    mut n.pred = k;   //~ ERROR LUS2011
     n
 };

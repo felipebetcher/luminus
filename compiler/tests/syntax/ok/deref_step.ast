@@ -3,13 +3,18 @@
     (binder p
       (type
         (call
-          (name Ptr)
+          (name Ref)
           (arg
             (name Buf)))))
     (binder q
       (type
-        (Ref
-          (name Buf))))
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Ref)
+              (arg
+                (name Buf)))))))
     (result
       (name u64))
     (body
@@ -28,9 +33,9 @@
             (number 0)))
         (let
           (name c)
-          (Ref
+          (deref
             (deref
-              (name p))))
+              (name q))))
         (let
           (name d)
           (path

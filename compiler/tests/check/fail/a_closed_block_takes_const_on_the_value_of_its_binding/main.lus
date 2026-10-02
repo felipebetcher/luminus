@@ -11,7 +11,7 @@ Rounds = * type {
 rounds = function (left: Rounds, crc: u64) -> u64 {
     match left {
         .Done { crc }
-        .More(rest) { self(left = rest, crc = half_u64(x = crc).h) }
+        .More(rest) { self(left = rest, crc = div_exact(a = crc, b = 2).quotient) }
     }
 };
 

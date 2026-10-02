@@ -1,0 +1,3641 @@
+(let
+  (tuple
+    (field_pat
+      (name Ref))
+    (field_pat
+      (name Access))
+    (field_pat
+      (name Alloc))
+    (field_pat
+      (name Region))
+    (field_pat
+      (name Allocator))
+    (field_pat
+      (name heap))
+    (field_pat
+      (name malloc)))
+  (path
+    (name std)
+    memory))
+(def Node
+  (type_def
+    (ctor_decl Node
+      (fields
+        (binder item
+          (type
+            (name u64)))
+        (binder prev
+          (type
+            (call
+              (name Option)
+              (arg
+                (call
+                  (name Ref)
+                  (arg
+                    (self_type)))))))
+        (binder next
+          (type
+            (call
+              (name Option)
+              (arg
+                (call
+                  (name Ref)
+                  (arg
+                    (self_type)))))))))))
+(def Entry
+  (type_def
+    (params
+      (binder id
+        (type
+          (name Region))))
+    (ctor_decl Entry
+      (fields
+        (binder at
+          (type
+            (call
+              (name Ref)
+              (arg
+                (name Node)))))
+        (binder value
+          (type
+            (mark 0
+              (name Node))))
+        (binder access
+          (type
+            (call
+              (name Access)
+              (arg
+                (name at))
+              (arg
+                (name value)))))
+        (binder alloc
+          (type
+            (call
+              (name Alloc)
+              (arg
+                (name at))
+              (arg
+                (name id)))))))))
+(def first_or
+  (mark 0
+    (function
+      (binder id
+        (type
+          (name Region)))
+      (binder nodes
+        (type
+          (call
+            (name List)
+            (arg
+              (call
+                (name Entry)
+                (arg
+                  (name id)))))))
+      (binder after
+        (type
+          (call
+            (name Option)
+            (arg
+              (call
+                (name Ref)
+                (arg
+                  (name Node)))))))
+      (result
+        (call
+          (name Option)
+          (arg
+            (call
+              (name Ref)
+              (arg
+                (name Node))))))
+      (body
+        (block
+          (tail
+            (match
+              (name nodes)
+              (branch
+                (ctor Nil)
+                (block
+                  (tail
+                    (name after))))
+              (branch
+                (ctor Cons
+                  (fields
+                    (field_pat
+                      (name entry))
+                    (field_pat
+                      (wildcard))))
+                (block
+                  (tail
+                    (call
+                      (ctor Some)
+                      (arg value
+                        (path
+                          (name entry)
+                          at)))))))))))))
+(def last_or
+  (mark 0
+    (function
+      (binder id
+        (type
+          (name Region)))
+      (binder before
+        (type
+          (call
+            (name Option)
+            (arg
+              (call
+                (name Ref)
+                (arg
+                  (name Node)))))))
+      (binder nodes
+        (type
+          (call
+            (name List)
+            (arg
+              (call
+                (name Entry)
+                (arg
+                  (name id)))))))
+      (result
+        (call
+          (name Option)
+          (arg
+            (call
+              (name Ref)
+              (arg
+                (name Node))))))
+      (body
+        (block
+          (tail
+            (match
+              (name nodes)
+              (branch
+                (ctor Nil)
+                (block
+                  (tail
+                    (name before))))
+              (branch
+                (ctor Cons
+                  (fields
+                    (field_pat
+                      (name entry))
+                    (field_pat
+                      (name rest))))
+                (block
+                  (tail
+                    (call
+                      (self_fn)
+                      (arg
+                        (call
+                          (ctor Some)
+                          (arg value
+                            (path
+                              (name entry)
+                              at))))
+                      (arg
+                        (name rest)))))))))))))
+(def Chained
+  (mark 0
+    (type_def
+      (params
+        (binder id
+          (type
+            (name Region)))
+        (binder nodes
+          (type
+            (call
+              (name List)
+              (arg
+                (call
+                  (name Entry)
+                  (arg
+                    (name id)))))))
+        (binder before
+          (type
+            (call
+              (name Option)
+              (arg
+                (call
+                  (name Ref)
+                  (arg
+                    (name Node)))))))
+        (binder after
+          (type
+            (call
+              (name Option)
+              (arg
+                (call
+                  (name Ref)
+                  (arg
+                    (name Node)))))))
+        (binder items
+          (type
+            (call
+              (name List)
+              (arg
+                (name u64))))))
+      (ctor_decl Done
+        (fields
+          (binder from
+            (type
+              (call
+                (name Option)
+                (arg
+                  (call
+                    (name Ref)
+                    (arg
+                      (name Node)))))))
+          (binder to
+            (type
+              (call
+                (name Option)
+                (arg
+                  (call
+                    (name Ref)
+                    (arg
+                      (name Node))))))))
+        (type
+          (call
+            (self_type)
+            (arg
+              (ctor Nil))
+            (arg
+              (name from))
+            (arg
+              (name to))
+            (arg
+              (ctor Nil))
+            (arg id
+              (name id)))))
+      (ctor_decl Link
+        (fields
+          (binder entry
+            (type
+              (mark 0
+                (call
+                  (name Entry)
+                  (arg
+                    (name id))))))
+          (binder rest
+            (type
+              (call
+                (name List)
+                (arg
+                  (call
+                    (name Entry)
+                    (arg
+                      (name id)))))))
+          (binder from
+            (type
+              (call
+                (name Option)
+                (arg
+                  (call
+                    (name Ref)
+                    (arg
+                      (name Node)))))))
+          (binder to
+            (type
+              (call
+                (name Option)
+                (arg
+                  (call
+                    (name Ref)
+                    (arg
+                      (name Node)))))))
+          (binder item
+            (type
+              (name u64)))
+          (binder tail
+            (type
+              (call
+                (name List)
+                (arg
+                  (name u64)))))
+          (binder holds
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (path
+                    (name entry)
+                    value))
+                (arg
+                  (call
+                    (ctor Node)
+                    (arg
+                      (name item))
+                    (arg prev
+                      (name from))
+                    (arg next
+                      (call
+                        (name first_or)
+                        (arg
+                          (name rest))
+                        (arg
+                          (name to)))))))))
+          (binder more
+            (type
+              (call
+                (self_type)
+                (arg
+                  (name rest))
+                (arg
+                  (call
+                    (ctor Some)
+                    (arg value
+                      (path
+                        (name entry)
+                        at))))
+                (arg
+                  (name to))
+                (arg
+                  (name tail))))))
+        (type
+          (call
+            (self_type)
+            (arg
+              (call
+                (ctor Cons)
+                (arg
+                  (name entry))
+                (arg
+                  (name rest))))
+            (arg
+              (name from))
+            (arg
+              (name to))
+            (arg
+              (call
+                (ctor Cons)
+                (arg
+                  (name item))
+                (arg
+                  (name tail))))))))))
+(def first_snoc
+  (function
+    (binder id
+      (type
+        (name Region)))
+    (binder init
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Entry)
+              (arg
+                (name id)))))))
+    (binder last
+      (type
+        (mark 0
+          (call
+            (name Entry)
+            (arg
+              (name id))))))
+    (binder after
+      (type
+        (call
+          (name Option)
+          (arg
+            (call
+              (name Ref)
+              (arg
+                (name Node)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name first_or)
+            (arg
+              (call
+                (name snoc)
+                (arg
+                  (name init))
+                (arg
+                  (name last))))
+            (arg
+              (name after))))
+        (arg
+          (call
+            (name first_or)
+            (arg
+              (name init))
+            (arg
+              (call
+                (ctor Some)
+                (arg value
+                  (path
+                    (name last)
+                    at))))))))
+    (body
+      (block
+        (tail
+          (match
+            (name init)
+            (branch
+              (ctor Nil)
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Cons
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (ctor Refl))))))))))
+(def last_snoc
+  (function
+    (binder id
+      (type
+        (name Region)))
+    (binder before
+      (type
+        (call
+          (name Option)
+          (arg
+            (call
+              (name Ref)
+              (arg
+                (name Node)))))))
+    (binder init
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Entry)
+              (arg
+                (name id)))))))
+    (binder last
+      (type
+        (mark 0
+          (call
+            (name Entry)
+            (arg
+              (name id))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name last_or)
+            (arg
+              (name before))
+            (arg
+              (call
+                (name snoc)
+                (arg
+                  (name init))
+                (arg
+                  (name last))))))
+        (arg
+          (call
+            (ctor Some)
+            (arg value
+              (path
+                (name last)
+                at))))))
+    (body
+      (block
+        (tail
+          (match
+            (name init)
+            (branch
+              (ctor Nil)
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Cons
+                (fields
+                  (field_pat
+                    (name entry))
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (call
+                    (self_fn)
+                    (arg
+                      (call
+                        (ctor Some)
+                        (arg value
+                          (path
+                            (name entry)
+                            at))))
+                    (arg
+                      (name rest))
+                    (arg
+                      (name last))))))))))))
+(def last_some
+  (function
+    (binder id
+      (type
+        (name Region)))
+    (binder at
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name Node)))))
+    (binder nodes
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Entry)
+              (arg
+                (name id)))))))
+    (binder none
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name last_or)
+              (arg
+                (call
+                  (ctor Some)
+                  (arg value
+                    (name at))))
+              (arg
+                (name nodes))))
+          (arg
+            (ctor None)))))
+    (result
+      (name Empty))
+    (body
+      (block
+        (tail
+          (match
+            (name nodes)
+            (branch
+              (ctor Nil)
+              (block
+                (tail
+                  (match
+                    (name none)))))
+            (branch
+              (ctor Cons
+                (fields
+                  (field_pat
+                    (name entry))
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (call
+                    (self_fn)
+                    (arg
+                      (path
+                        (name entry)
+                        at))
+                    (arg
+                      (name rest))
+                    (arg
+                      (name none))))))))))))
+(def chain_snoc
+  (function
+    (binder id
+      (type
+        (name Region)))
+    (binder init
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Entry)
+              (arg
+                (name id)))))))
+    (binder last
+      (type
+        (mark 0
+          (call
+            (name Entry)
+            (arg
+              (name id))))))
+    (binder before
+      (type
+        (call
+          (name Option)
+          (arg
+            (call
+              (name Ref)
+              (arg
+                (name Node)))))))
+    (binder after
+      (type
+        (call
+          (name Option)
+          (arg
+            (call
+              (name Ref)
+              (arg
+                (name Node)))))))
+    (binder items
+      (type
+        (call
+          (name List)
+          (arg
+            (name u64)))))
+    (binder item
+      (type
+        (name u64)))
+    (binder chained
+      (type
+        (call
+          (name Chained)
+          (arg
+            (name init))
+          (arg
+            (name before))
+          (arg
+            (call
+              (ctor Some)
+              (arg value
+                (path
+                  (name last)
+                  at))))
+          (arg
+            (name items)))))
+    (binder holds
+      (type
+        (call
+          (name Eq)
+          (arg
+            (path
+              (name last)
+              value))
+          (arg
+            (call
+              (ctor Node)
+              (arg
+                (name item))
+              (arg prev
+                (call
+                  (name last_or)
+                  (arg
+                    (name before))
+                  (arg
+                    (name init))))
+              (arg next
+                (name after)))))))
+    (result
+      (call
+        (name Chained)
+        (arg
+          (call
+            (name snoc)
+            (arg
+              (name init))
+            (arg
+              (name last))))
+        (arg
+          (name before))
+        (arg
+          (name after))
+        (arg
+          (call
+            (name snoc)
+            (arg
+              (name items))
+            (arg
+              (name item))))))
+    (body
+      (block
+        (tail
+          (match
+            (name init)
+            (branch
+              (ctor Nil)
+              (block
+                (let
+                  (ctor Done)
+                  (name chained))
+                (tail
+                  (call
+                    (ctor Link)
+                    (arg
+                      (name holds))
+                    (arg
+                      (ctor Done))))))
+            (branch
+              (ctor Cons
+                (fields
+                  (field_pat
+                    (name entry))
+                  (field_pat
+                    (name rest))))
+              (block
+                (let
+                  (ctor Link
+                    (fields
+                      (field_pat
+                        (name first))
+                      (field_pat
+                        (name more))
+                      (field_pat item
+                        (name head))
+                      (field_pat tail
+                        (name others))))
+                  (name chained))
+                (let
+                  (name moved)
+                  (call
+                    (name first_snoc)
+                    (arg
+                      (name rest))
+                    (arg
+                      (name last))
+                    (arg
+                      (name after))))
+                (let
+                  (name linked)
+                  (call
+                    (name trans)
+                    (arg
+                      (name first))
+                    (arg
+                      (call
+                        (name cong)
+                        (arg
+                          (lambda
+                            (field_pat
+                              (name next))
+                            (body
+                              (block
+                                (tail
+                                  (call
+                                    (path
+                                      (name Node)
+                                      Node)
+                                    (arg item
+                                      (name head))
+                                    (arg prev
+                                      (name before))
+                                    (arg
+                                      (name next))))))))
+                        (arg
+                          (call
+                            (name sym)
+                            (arg
+                              (name moved))))))))
+                (tail
+                  (call
+                    (ctor Link)
+                    (arg
+                      (name linked))
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name last))
+                        (arg
+                          (name more))
+                        (arg
+                          (name holds))
+                        (arg init
+                          (name rest))))))))))))))
+(def Ended
+  (mark 0
+    (type_def
+      (params
+        (binder id
+          (type
+            (name Region)))
+        (binder init
+          (type
+            (call
+              (name List)
+              (arg
+                (call
+                  (name Entry)
+                  (arg
+                    (name id)))))))
+        (binder last
+          (type
+            (call
+              (name Entry)
+              (arg
+                (name id)))))
+        (binder before
+          (type
+            (call
+              (name Option)
+              (arg
+                (call
+                  (name Ref)
+                  (arg
+                    (name Node)))))))
+        (binder after
+          (type
+            (call
+              (name Option)
+              (arg
+                (call
+                  (name Ref)
+                  (arg
+                    (name Node)))))))
+        (binder items
+          (type
+            (call
+              (name List)
+              (arg
+                (name u64))))))
+      (ctor_decl Ended
+        (fields
+          (binder front
+            (type
+              (call
+                (name List)
+                (arg
+                  (name u64)))))
+          (binder item
+            (type
+              (name u64)))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (name items))
+                (arg
+                  (call
+                    (name snoc)
+                    (arg
+                      (name front))
+                    (arg
+                      (name item)))))))
+          (binder chained
+            (type
+              (call
+                (name Chained)
+                (arg
+                  (name init))
+                (arg
+                  (name before))
+                (arg
+                  (call
+                    (ctor Some)
+                    (arg value
+                      (path
+                        (name last)
+                        at))))
+                (arg
+                  (name front)))))
+          (binder holds
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (path
+                    (name last)
+                    value))
+                (arg
+                  (call
+                    (ctor Node)
+                    (arg
+                      (name item))
+                    (arg prev
+                      (call
+                        (name last_or)
+                        (arg
+                          (name before))
+                        (arg
+                          (name init))))
+                    (arg next
+                      (name after))))))))))))
+(def chain_unsnoc
+  (function
+    (binder id
+      (type
+        (name Region)))
+    (binder init
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Entry)
+              (arg
+                (name id)))))))
+    (binder last
+      (type
+        (mark 0
+          (call
+            (name Entry)
+            (arg
+              (name id))))))
+    (binder before
+      (type
+        (call
+          (name Option)
+          (arg
+            (call
+              (name Ref)
+              (arg
+                (name Node)))))))
+    (binder after
+      (type
+        (call
+          (name Option)
+          (arg
+            (call
+              (name Ref)
+              (arg
+                (name Node)))))))
+    (binder items
+      (type
+        (call
+          (name List)
+          (arg
+            (name u64)))))
+    (binder chained
+      (type
+        (call
+          (name Chained)
+          (arg
+            (call
+              (name snoc)
+              (arg
+                (name init))
+              (arg
+                (name last))))
+          (arg
+            (name before))
+          (arg
+            (name after))
+          (arg
+            (name items)))))
+    (result
+      (call
+        (name Ended)
+        (arg
+          (name init))
+        (arg
+          (name last))
+        (arg
+          (name before))
+        (arg
+          (name after))
+        (arg
+          (name items))))
+    (body
+      (block
+        (tail
+          (match
+            (name init)
+            (branch
+              (ctor Nil)
+              (block
+                (let
+                  (ctor Link
+                    (fields
+                      (field_pat
+                        (name holds))
+                      (field_pat
+                        (name more))
+                      (field_pat item
+                        (name only))))
+                  (name chained))
+                (let
+                  (ctor Done)
+                  (name more))
+                (tail
+                  (call
+                    (ctor Ended)
+                    (arg
+                      (ctor Refl))
+                    (arg
+                      (ctor Done))
+                    (arg
+                      (name holds))
+                    (arg front
+                      (ctor Nil))
+                    (arg item
+                      (name only))))))
+            (branch
+              (ctor Cons
+                (fields
+                  (field_pat
+                    (name entry))
+                  (field_pat
+                    (name rest))))
+              (block
+                (let
+                  (ctor Link
+                    (fields
+                      (field_pat
+                        (name first))
+                      (field_pat
+                        (name more))
+                      (field_pat item
+                        (name head))
+                      (field_pat tail
+                        (name others))))
+                  (name chained))
+                (let
+                  (ctor Ended
+                    (fields
+                      (field_pat
+                        (name same))
+                      (field_pat
+                        (name inner))
+                      (field_pat
+                        (name holds))
+                      (field_pat front
+                        (name shorter))
+                      (field_pat item
+                        (name final))))
+                  (call
+                    (self_fn)
+                    (arg
+                      (name more))
+                    (arg init
+                      (name rest))
+                    (arg last
+                      (name last))))
+                (let
+                  (name moved)
+                  (call
+                    (name first_snoc)
+                    (arg
+                      (name rest))
+                    (arg
+                      (name last))
+                    (arg
+                      (name after))))
+                (let
+                  (name linked)
+                  (call
+                    (name trans)
+                    (arg
+                      (name first))
+                    (arg
+                      (call
+                        (name cong)
+                        (arg
+                          (lambda
+                            (field_pat
+                              (name next))
+                            (body
+                              (block
+                                (tail
+                                  (call
+                                    (path
+                                      (name Node)
+                                      Node)
+                                    (arg item
+                                      (name head))
+                                    (arg prev
+                                      (name before))
+                                    (arg
+                                      (name next))))))))
+                        (arg
+                          (name moved))))))
+                (tail
+                  (call
+                    (ctor Ended)
+                    (arg
+                      (call
+                        (name cong)
+                        (arg
+                          (lambda
+                            (field_pat
+                              (name list))
+                            (body
+                              (block
+                                (tail
+                                  (call
+                                    (path
+                                      (name List)
+                                      Cons)
+                                    (arg
+                                      (name head))
+                                    (arg
+                                      (name list))))))))
+                        (arg
+                          (name same))))
+                    (arg
+                      (call
+                        (ctor Link)
+                        (arg
+                          (name linked))
+                        (arg
+                          (name inner))))
+                    (arg
+                      (name holds))
+                    (arg front
+                      (call
+                        (ctor Cons)
+                        (arg
+                          (name head))
+                        (arg
+                          (name shorter))))
+                    (arg item
+                      (name final))))))))))))
+(def add_last
+  (mark tracked
+    (function
+      (binder id
+        (type
+          (name Region)))
+      (binder init
+        (type
+          (mark tracked
+            (call
+              (name List)
+              (arg
+                (call
+                  (name Entry)
+                  (arg
+                    (name id))))))))
+      (binder last
+        (type
+          (call
+            (name Entry)
+            (arg
+              (name id)))))
+      (result
+        (tuple_type
+          (binder nodes
+            (type
+              (mark tracked
+                (call
+                  (name List)
+                  (arg
+                    (call
+                      (name Entry)
+                      (arg
+                        (name id))))))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (name nodes))
+                (arg
+                  (call
+                    (name snoc)
+                    (arg
+                      (name init))
+                    (arg
+                      (name last)))))))))
+      (body
+        (block
+          (tail
+            (match
+              (name init)
+              (branch
+                (ctor Nil)
+                (block
+                  (tail
+                    (tuple
+                      (arg nodes
+                        (call
+                          (ctor Cons)
+                          (arg
+                            (name last))
+                          (arg
+                            (ctor Nil))))))))
+              (branch
+                (ctor Cons
+                  (fields
+                    (field_pat
+                      (name entry))
+                    (field_pat
+                      (name rest))))
+                (block
+                  (let
+                    (tuple
+                      (field_pat nodes
+                        (name longer))
+                      (field_pat same
+                        (name grown)))
+                    (call
+                      (self_fn)
+                      (arg
+                        (name last))
+                      (arg init
+                        (name rest))))
+                  (tail
+                    (tuple
+                      (arg nodes
+                        (call
+                          (ctor Cons)
+                          (arg
+                            (name entry))
+                          (arg
+                            (name longer)))))))))))))))
+(def split_last
+  (mark tracked
+    (function
+      (binder id
+        (type
+          (name Region)))
+      (binder first
+        (type
+          (call
+            (name Entry)
+            (arg
+              (name id)))))
+      (binder rest
+        (type
+          (mark tracked
+            (call
+              (name List)
+              (arg
+                (call
+                  (name Entry)
+                  (arg
+                    (name id))))))))
+      (result
+        (tuple_type
+          (binder init
+            (type
+              (mark tracked
+                (call
+                  (name List)
+                  (arg
+                    (call
+                      (name Entry)
+                      (arg
+                        (name id))))))))
+          (binder last
+            (type
+              (call
+                (name Entry)
+                (arg
+                  (name id)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (ctor Cons)
+                    (arg
+                      (name first))
+                    (arg
+                      (name rest))))
+                (arg
+                  (call
+                    (name snoc)
+                    (arg
+                      (name init))
+                    (arg
+                      (name last)))))))))
+      (body
+        (block
+          (tail
+            (match
+              (name rest)
+              (branch
+                (ctor Nil)
+                (block
+                  (tail
+                    (tuple
+                      (arg last
+                        (name first))
+                      (arg init
+                        (ctor Nil))))))
+              (branch
+                (ctor Cons
+                  (fields
+                    (field_pat
+                      (name second))
+                    (field_pat
+                      (name others))))
+                (block
+                  (let
+                    (tuple
+                      (field_pat last
+                        (name final))
+                      (field_pat init
+                        (name shorter))
+                      (field_pat same
+                        (name split)))
+                    (call
+                      (self_fn)
+                      (arg first
+                        (name second))
+                      (arg rest
+                        (name others))))
+                  (tail
+                    (tuple
+                      (arg last
+                        (name final))
+                      (arg init
+                        (call
+                          (ctor Cons)
+                          (arg
+                            (name first))
+                          (arg
+                            (name shorter)))))))))))))))
+(def no_items
+  (mark tracked
+    (function
+      (binder id
+        (type
+          (name Region)))
+      (binder nodes
+        (type
+          (mark tracked
+            (call
+              (name List)
+              (arg
+                (call
+                  (name Entry)
+                  (arg
+                    (name id))))))))
+      (binder before
+        (type
+          (mark 0
+            (call
+              (name Option)
+              (arg
+                (call
+                  (name Ref)
+                  (arg
+                    (name Node))))))))
+      (binder after
+        (type
+          (mark 0
+            (call
+              (name Option)
+              (arg
+                (call
+                  (name Ref)
+                  (arg
+                    (name Node))))))))
+      (binder chained
+        (type
+          (call
+            (name Chained)
+            (arg
+              (name nodes))
+            (arg
+              (name before))
+            (arg
+              (name after))
+            (arg
+              (ctor Nil)))))
+      (body
+        (block
+          (tail
+            (match
+              (name nodes)
+              (branch
+                (ctor Nil)
+                (block))
+              (branch
+                (ctor Cons
+                  (fields
+                    (field_pat
+                      (name entry))
+                    (field_pat
+                      (name rest))))
+                (block
+                  (tail
+                    (match
+                      (name chained))))))))))))
+(def no_first
+  (mark tracked
+    (function
+      (binder id
+        (type
+          (name Region)))
+      (binder nodes
+        (type
+          (mark tracked
+            (call
+              (name List)
+              (arg
+                (call
+                  (name Entry)
+                  (arg
+                    (name id))))))))
+      (binder before
+        (type
+          (mark 0
+            (call
+              (name Option)
+              (arg
+                (call
+                  (name Ref)
+                  (arg
+                    (name Node))))))))
+      (binder items
+        (type
+          (call
+            (name List)
+            (arg
+              (name u64)))))
+      (binder starts
+        (type
+          (call
+            (name Eq)
+            (arg
+              (call
+                (name first_or)
+                (arg
+                  (name nodes))
+                (arg
+                  (ctor None))))
+            (arg
+              (ctor None)))))
+      (binder chained
+        (type
+          (call
+            (name Chained)
+            (arg
+              (name nodes))
+            (arg
+              (name before))
+            (arg
+              (ctor None))
+            (arg
+              (name items)))))
+      (result
+        (tuple_type
+          (binder empty
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (name items))
+                (arg
+                  (ctor Nil)))))))
+      (body
+        (block
+          (tail
+            (match
+              (name nodes)
+              (branch
+                (ctor Nil)
+                (block
+                  (let
+                    (ctor Done)
+                    (name chained))
+                  (tail
+                    (tuple
+                      (arg empty
+                        (ctor Refl))))))
+              (branch
+                (ctor Cons
+                  (fields
+                    (field_pat
+                      (name entry))
+                    (field_pat
+                      (name rest))))
+                (block
+                  (tail
+                    (match
+                      (name starts))))))))))))
+(def no_last
+  (mark tracked
+    (function
+      (binder id
+        (type
+          (name Region)))
+      (binder nodes
+        (type
+          (mark tracked
+            (call
+              (name List)
+              (arg
+                (call
+                  (name Entry)
+                  (arg
+                    (name id))))))))
+      (binder after
+        (type
+          (mark 0
+            (call
+              (name Option)
+              (arg
+                (call
+                  (name Ref)
+                  (arg
+                    (name Node))))))))
+      (binder items
+        (type
+          (call
+            (name List)
+            (arg
+              (name u64)))))
+      (binder ends
+        (type
+          (call
+            (name Eq)
+            (arg
+              (call
+                (name last_or)
+                (arg
+                  (ctor None))
+                (arg
+                  (name nodes))))
+            (arg
+              (ctor None)))))
+      (binder chained
+        (type
+          (call
+            (name Chained)
+            (arg
+              (name nodes))
+            (arg
+              (ctor None))
+            (arg
+              (name after))
+            (arg
+              (name items)))))
+      (result
+        (tuple_type
+          (binder empty
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (name items))
+                (arg
+                  (ctor Nil)))))))
+      (body
+        (block
+          (tail
+            (match
+              (name nodes)
+              (branch
+                (ctor Nil)
+                (block
+                  (let
+                    (ctor Done)
+                    (name chained))
+                  (tail
+                    (tuple
+                      (arg empty
+                        (ctor Refl))))))
+              (branch
+                (ctor Cons
+                  (fields
+                    (field_pat
+                      (name entry))
+                    (field_pat
+                      (name rest))))
+                (block
+                  (tail
+                    (match
+                      (call
+                        (name last_some)
+                        (arg
+                          (path
+                            (name entry)
+                            at))
+                        (arg
+                          (name rest))
+                        (arg
+                          (name ends))))))))))))))
+(def take_first
+  (mark tracked
+    (function
+      (binder id
+        (type
+          (name Region)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name Node)))))
+      (binder nodes
+        (type
+          (mark tracked
+            (call
+              (name List)
+              (arg
+                (call
+                  (name Entry)
+                  (arg
+                    (name id))))))))
+      (binder before
+        (type
+          (mark 0
+            (call
+              (name Option)
+              (arg
+                (call
+                  (name Ref)
+                  (arg
+                    (name Node))))))))
+      (binder items
+        (type
+          (call
+            (name List)
+            (arg
+              (name u64)))))
+      (binder starts
+        (type
+          (call
+            (name Eq)
+            (arg
+              (call
+                (name first_or)
+                (arg
+                  (name nodes))
+                (arg
+                  (ctor None))))
+            (arg
+              (call
+                (ctor Some)
+                (arg value
+                  (name at)))))))
+      (binder chained
+        (type
+          (call
+            (name Chained)
+            (arg
+              (name nodes))
+            (arg
+              (name before))
+            (arg
+              (ctor None))
+            (arg
+              (name items)))))
+      (result
+        (tuple_type
+          (binder item
+            (type
+              (mark 0
+                (name u64))))
+          (binder tail
+            (type
+              (call
+                (name List)
+                (arg
+                  (name u64)))))
+          (binder rest
+            (type
+              (mark tracked
+                (call
+                  (name List)
+                  (arg
+                    (call
+                      (name Entry)
+                      (arg
+                        (name id))))))))
+          (binder access
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name at))
+                (arg
+                  (call
+                    (ctor Node)
+                    (arg
+                      (name item))
+                    (arg prev
+                      (name before))
+                    (arg next
+                      (call
+                        (name first_or)
+                        (arg
+                          (name rest))
+                        (arg
+                          (ctor None)))))))))
+          (binder alloc
+            (type
+              (call
+                (name Alloc)
+                (arg
+                  (name at))
+                (arg
+                  (name id)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (name items))
+                (arg
+                  (call
+                    (ctor Cons)
+                    (arg
+                      (name item))
+                    (arg
+                      (name tail)))))))
+          (binder ends
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name last_or)
+                    (arg
+                      (name before))
+                    (arg
+                      (name nodes))))
+                (arg
+                  (call
+                    (name last_or)
+                    (arg
+                      (call
+                        (ctor Some)
+                        (arg value
+                          (name at))))
+                    (arg
+                      (name rest)))))))
+          (binder more
+            (type
+              (call
+                (name Chained)
+                (arg
+                  (name rest))
+                (arg
+                  (call
+                    (ctor Some)
+                    (arg value
+                      (name at))))
+                (arg
+                  (ctor None))
+                (arg
+                  (name tail)))))))
+      (body
+        (block
+          (tail
+            (match
+              (name nodes)
+              (branch
+                (ctor Nil)
+                (block
+                  (tail
+                    (match
+                      (name starts)))))
+              (branch
+                (ctor Cons
+                  (fields
+                    (field_pat
+                      (name entry))
+                    (field_pat
+                      (name others))))
+                (block
+                  (let
+                    (ctor Link
+                      (fields
+                        (field_pat
+                          (name holds))
+                        (field_pat
+                          (name further))
+                        (field_pat item
+                          (name found))
+                        (field_pat tail
+                          (name later))))
+                    (name chained))
+                  (let
+                    (ctor Refl)
+                    (name starts))
+                  (let
+                    (ctor Entry)
+                    (name entry))
+                  (tail
+                    (tuple
+                      (arg item
+                        (name found))
+                      (arg tail
+                        (name later))
+                      (arg rest
+                        (name others))
+                      (arg more
+                        (name further)))))))))))))
+(def take_last
+  (mark tracked
+    (function
+      (binder id
+        (type
+          (name Region)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name Node)))))
+      (binder nodes
+        (type
+          (mark tracked
+            (call
+              (name List)
+              (arg
+                (call
+                  (name Entry)
+                  (arg
+                    (name id))))))))
+      (binder after
+        (type
+          (mark 0
+            (call
+              (name Option)
+              (arg
+                (call
+                  (name Ref)
+                  (arg
+                    (name Node))))))))
+      (binder items
+        (type
+          (call
+            (name List)
+            (arg
+              (name u64)))))
+      (binder ends
+        (type
+          (call
+            (name Eq)
+            (arg
+              (call
+                (name last_or)
+                (arg
+                  (ctor None))
+                (arg
+                  (name nodes))))
+            (arg
+              (call
+                (ctor Some)
+                (arg value
+                  (name at)))))))
+      (binder chained
+        (type
+          (call
+            (name Chained)
+            (arg
+              (name nodes))
+            (arg
+              (ctor None))
+            (arg
+              (name after))
+            (arg
+              (name items)))))
+      (result
+        (tuple_type
+          (binder init
+            (type
+              (mark tracked
+                (call
+                  (name List)
+                  (arg
+                    (call
+                      (name Entry)
+                      (arg
+                        (name id))))))))
+          (binder front
+            (type
+              (call
+                (name List)
+                (arg
+                  (name u64)))))
+          (binder item
+            (type
+              (mark 0
+                (name u64))))
+          (binder access
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name at))
+                (arg
+                  (call
+                    (ctor Node)
+                    (arg
+                      (name item))
+                    (arg prev
+                      (call
+                        (name last_or)
+                        (arg
+                          (ctor None))
+                        (arg
+                          (name init))))
+                    (arg next
+                      (name after)))))))
+          (binder alloc
+            (type
+              (call
+                (name Alloc)
+                (arg
+                  (name at))
+                (arg
+                  (name id)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (name items))
+                (arg
+                  (call
+                    (name snoc)
+                    (arg
+                      (name front))
+                    (arg
+                      (name item)))))))
+          (binder starts
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name first_or)
+                    (arg
+                      (name nodes))
+                    (arg
+                      (name after))))
+                (arg
+                  (call
+                    (name first_or)
+                    (arg
+                      (name init))
+                    (arg
+                      (call
+                        (ctor Some)
+                        (arg value
+                          (name at)))))))))
+          (binder more
+            (type
+              (call
+                (name Chained)
+                (arg
+                  (name init))
+                (arg
+                  (ctor None))
+                (arg
+                  (call
+                    (ctor Some)
+                    (arg value
+                      (name at))))
+                (arg
+                  (name front)))))))
+      (body
+        (block
+          (tail
+            (match
+              (name nodes)
+              (branch
+                (ctor Nil)
+                (block
+                  (tail
+                    (match
+                      (name ends)))))
+              (branch
+                (ctor Cons
+                  (fields
+                    (field_pat
+                      (name first))
+                    (field_pat
+                      (name others))))
+                (block
+                  (let
+                    (tuple
+                      (field_pat last
+                        (name final))
+                      (field_pat init
+                        (name shorter))
+                      (field_pat same
+                        (name split)))
+                    (call
+                      (name split_last)
+                      (arg
+                        (name first))
+                      (arg rest
+                        (name others))))
+                  (let
+                    (name moved)
+                    (call
+                      (name cast)
+                      (arg value
+                        (name chained))
+                      (arg Family
+                        (lambda
+                          (field_pat
+                            (name list))
+                          (body
+                            (block
+                              (tail
+                                (call
+                                  (name Chained)
+                                  (arg
+                                    (name list))
+                                  (arg
+                                    (ctor None))
+                                  (arg
+                                    (name after))
+                                  (arg
+                                    (name items))))))))
+                      (arg eq
+                        (name split))))
+                  (let
+                    (ctor Ended
+                      (fields
+                        (field_pat
+                          (name parts))
+                        (field_pat
+                          (name inner))
+                        (field_pat
+                          (name holds))
+                        (field_pat front
+                          (name kept))
+                        (field_pat item
+                          (name found))))
+                    (call
+                      (name chain_unsnoc)
+                      (arg
+                        (name moved))
+                      (arg init
+                        (name shorter))
+                      (arg last
+                        (name final))))
+                  (let
+                    (name end_same)
+                    (call
+                      (name cong)
+                      (arg
+                        (lambda
+                          (field_pat
+                            (name list))
+                          (body
+                            (block
+                              (tail
+                                (call
+                                  (name last_or)
+                                  (arg
+                                    (ctor None))
+                                  (arg
+                                    (name list))))))))
+                      (arg
+                        (name split))))
+                  (let
+                    (name here)
+                    (call
+                      (name trans)
+                      (arg
+                        (call
+                          (name sym)
+                          (arg
+                            (call
+                              (name last_snoc)
+                              (arg
+                                (ctor None))
+                              (arg
+                                (name shorter))
+                              (arg
+                                (name final))))))
+                      (arg
+                        (call
+                          (name trans)
+                          (arg
+                            (call
+                              (name sym)
+                              (arg
+                                (name end_same))))
+                          (arg
+                            (name ends))))))
+                  (let
+                    (name start_same)
+                    (call
+                      (name cong)
+                      (arg
+                        (lambda
+                          (field_pat
+                            (name list))
+                          (body
+                            (block
+                              (tail
+                                (call
+                                  (name first_or)
+                                  (arg
+                                    (name list))
+                                  (arg
+                                    (name after))))))))
+                      (arg
+                        (name split))))
+                  (let
+                    (name begins)
+                    (call
+                      (name trans)
+                      (arg
+                        (name start_same))
+                      (arg
+                        (call
+                          (name first_snoc)
+                          (arg
+                            (name shorter))
+                          (arg
+                            (name final))
+                          (arg
+                            (name after))))))
+                  (let
+                    (ctor Refl)
+                    (name here))
+                  (let
+                    (ctor Entry)
+                    (name final))
+                  (tail
+                    (tuple
+                      (arg init
+                        (name shorter))
+                      (arg front
+                        (name kept))
+                      (arg item
+                        (name found))
+                      (arg same
+                        (name parts))
+                      (arg starts
+                        (name begins))
+                      (arg more
+                        (name inner)))))))))))))
+(def (pub) DList
+  (type_def
+    (params
+      (binder items
+        (type
+          (call
+            (name List)
+            (arg
+              (name u64)))))
+      (binder id
+        (type
+          (name Region))
+        (default
+          (name heap))))
+    (ctor_decl DList
+      (fields
+        (binder head
+          (type
+            (call
+              (name Option)
+              (arg
+                (call
+                  (name Ref)
+                  (arg
+                    (name Node)))))))
+        (binder tail
+          (type
+            (call
+              (name Option)
+              (arg
+                (call
+                  (name Ref)
+                  (arg
+                    (name Node)))))))
+        (binder nodes
+          (type
+            (mark tracked
+              (call
+                (name List)
+                (arg
+                  (call
+                    (name Entry)
+                    (arg
+                      (name id))))))))
+        (binder first
+          (type
+            (call
+              (name Eq)
+              (arg
+                (name head))
+              (arg
+                (call
+                  (name first_or)
+                  (arg
+                    (name nodes))
+                  (arg
+                    (ctor None)))))))
+        (binder last
+          (type
+            (call
+              (name Eq)
+              (arg
+                (name tail))
+              (arg
+                (call
+                  (name last_or)
+                  (arg
+                    (ctor None))
+                  (arg
+                    (name nodes)))))))
+        (binder chained
+          (type
+            (call
+              (name Chained)
+              (arg
+                (name nodes))
+              (arg
+                (ctor None))
+              (arg
+                (ctor None))
+              (arg
+                (name items)))))))))
+(def (pub) empty
+  (function
+    (binder id
+      (type
+        (name Region)))
+    (result
+      (call
+        (name DList)
+        (arg
+          (ctor Nil))
+        (arg
+          (name id))))
+    (body
+      (block
+        (tail
+          (call
+            (ctor DList)
+            (arg head
+              (ctor None))
+            (arg tail
+              (ctor None))
+            (arg nodes
+              (ctor Nil))
+            (arg chained
+              (ctor Done))))))))
+(def (pub) free
+  (function
+    (binder id
+      (type
+        (name Region)))
+    (binder list
+      (type
+        (call
+          (name DList)
+          (arg
+            (ctor Nil))
+          (arg
+            (name id)))))
+    (body
+      (block
+        (let
+          (ctor DList
+            (fields
+              (field_pat nodes
+                (name entries))
+              (field_pat chained
+                (name linked))))
+          (name list))
+        (expr
+          (call
+            (name no_items)
+            (arg nodes
+              (name entries))
+            (arg chained
+              (name linked))))))))
+(def (pub) push_front
+  (function
+    (binder items
+      (type
+        (call
+          (name List)
+          (arg
+            (name u64)))))
+    (binder id
+      (type
+        (name Region)))
+    (binder A
+      (type
+        (const
+          (call
+            (name Allocator)
+            (arg
+              (name id)))))
+      (default
+        (name malloc)))
+    (binder state
+      (type
+        (path
+          (name A)
+          State)))
+    (binder list
+      (type
+        (call
+          (name DList)
+          (arg
+            (name items))
+          (arg
+            (name id)))))
+    (binder item
+      (type
+        (name u64)))
+    (result
+      (tuple_type
+        (given state)
+        (binder pushed
+          (type
+            (call
+              (name Result)
+              (arg
+                (call
+                  (name DList)
+                  (arg
+                    (call
+                      (ctor Cons)
+                      (arg
+                        (name item))
+                      (arg
+                        (name items))))
+                  (arg
+                    (name id))))
+              (arg
+                (tuple_type
+                  (binder list
+                    (type
+                      (call
+                        (name DList)
+                        (arg
+                          (name items))
+                        (arg
+                          (name id)))))
+                  (binder item
+                    (type
+                      (name u64))))))))))
+    (body
+      (block
+        (let
+          (ctor Some
+            (fields
+              (field_pat value
+                (tuple
+                  (field_pat at
+                    (name p))))))
+          (path
+            (call
+              (path
+                (name A)
+                alloc)
+              (arg T
+                (name Node)))
+            made)
+          (else
+            (branch
+              (ctor None)
+              (block
+                (tail
+                  (tuple
+                    (arg pushed
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (tuple
+                            (arg
+                              (name list))
+                            (arg
+                              (name item))))))))))))
+        (let
+          (ctor DList
+            (fields
+              (field_pat
+                (name head))
+              (field_pat
+                (name tail))
+              (field_pat nodes
+                (name entries))
+              (field_pat first
+                (name begins))
+              (field_pat last
+                (name ends))
+              (field_pat chained
+                (name linked))))
+          (name list))
+        (write
+          (deref
+            (name p))
+          (call
+            (ctor Node)
+            (arg
+              (name item))
+            (arg prev
+              (ctor None))
+            (arg next
+              (name head))))
+        (tail
+          (match
+            (name head)
+            (branch
+              (ctor None)
+              (block
+                (let
+                  (tuple
+                    (field_pat empty
+                      (name none)))
+                  (call
+                    (name no_first)
+                    (arg nodes
+                      (name entries))
+                    (arg chained
+                      (name linked))))
+                (let
+                  (ctor Refl)
+                  (name none))
+                (tail
+                  (tuple
+                    (arg pushed
+                      (call
+                        (ctor Ok)
+                        (arg value
+                          (call
+                            (ctor DList)
+                            (arg head
+                              (call
+                                (ctor Some)
+                                (arg value
+                                  (name p))))
+                            (arg tail
+                              (call
+                                (ctor Some)
+                                (arg value
+                                  (name p))))
+                            (arg nodes
+                              (call
+                                (ctor Cons)
+                                (arg
+                                  (call
+                                    (ctor Entry)
+                                    (arg at
+                                      (name p))))
+                                (arg
+                                  (ctor Nil))))
+                            (arg chained
+                              (call
+                                (ctor Link)
+                                (arg
+                                  (hole))
+                                (arg
+                                  (ctor Done))))))))))))
+            (branch
+              (ctor Some
+                (fields
+                  (field_pat value
+                    (name old))))
+              (block
+                (let
+                  (tuple
+                    (field_pat rest
+                      (name others))
+                    (field_pat same
+                      (name split))
+                    (field_pat ends
+                      (name keeps))
+                    (field_pat more
+                      (name beyond)))
+                  (call
+                    (name take_first)
+                    (arg at
+                      (name old))
+                    (arg nodes
+                      (name entries))
+                    (arg chained
+                      (name linked))))
+                (let
+                  (ctor Refl)
+                  (name split))
+                (write
+                  (path
+                    (name old)
+                    prev)
+                  (call
+                    (ctor Some)
+                    (arg value
+                      (name p))))
+                (tail
+                  (tuple
+                    (arg pushed
+                      (call
+                        (ctor Ok)
+                        (arg value
+                          (call
+                            (ctor DList)
+                            (arg head
+                              (call
+                                (ctor Some)
+                                (arg value
+                                  (name p))))
+                            (arg
+                              (name tail))
+                            (arg nodes
+                              (call
+                                (ctor Cons)
+                                (arg
+                                  (call
+                                    (ctor Entry)
+                                    (arg at
+                                      (name p))))
+                                (arg
+                                  (call
+                                    (ctor Cons)
+                                    (arg
+                                      (call
+                                        (ctor Entry)
+                                        (arg at
+                                          (name old))))
+                                    (arg
+                                      (name others))))))
+                            (arg chained
+                              (call
+                                (ctor Link)
+                                (arg
+                                  (hole))
+                                (arg
+                                  (call
+                                    (ctor Link)
+                                    (arg
+                                      (hole))
+                                    (arg
+                                      (name beyond))))))))))))))))))))
+(def (pub) pop_front
+  (function
+    (binder item
+      (type
+        (mark 0
+          (name u64))))
+    (binder rest
+      (type
+        (call
+          (name List)
+          (arg
+            (name u64)))))
+    (binder id
+      (type
+        (name Region)))
+    (binder A
+      (type
+        (const
+          (call
+            (name Allocator)
+            (arg
+              (name id)))))
+      (default
+        (name malloc)))
+    (binder state
+      (type
+        (path
+          (name A)
+          State)))
+    (binder list
+      (type
+        (call
+          (name DList)
+          (arg
+            (call
+              (ctor Cons)
+              (arg
+                (name item))
+              (arg
+                (name rest))))
+          (arg
+            (name id)))))
+    (result
+      (tuple_type
+        (given state)
+        (binder got
+          (type
+            (name u64)))
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (name got))
+              (arg
+                (name item)))))
+        (binder list
+          (type
+            (call
+              (name DList)
+              (arg
+                (name rest))
+              (arg
+                (name id)))))))
+    (body
+      (block
+        (let
+          (ctor DList
+            (fields
+              (field_pat
+                (name head))
+              (field_pat
+                (name tail))
+              (field_pat nodes
+                (name entries))
+              (field_pat first
+                (name begins))
+              (field_pat last
+                (name ends))
+              (field_pat chained
+                (name linked))))
+          (name list))
+        (let
+          (ctor Some
+            (fields
+              (field_pat value
+                (name p))))
+          (name head)
+          (else
+            (branch
+              (ctor None)
+              (block
+                (let
+                  (tuple
+                    (field_pat empty
+                      (name none)))
+                  (call
+                    (name no_first)
+                    (arg nodes
+                      (name entries))
+                    (arg chained
+                      (name linked))))
+                (tail
+                  (match
+                    (name none)))))))
+        (let
+          (tuple
+            (field_pat rest
+              (name others))
+            (field_pat same
+              (name split))
+            (field_pat ends
+              (name keeps))
+            (field_pat more
+              (name beyond)))
+          (call
+            (name take_first)
+            (arg at
+              (name p))
+            (arg nodes
+              (name entries))
+            (arg chained
+              (name linked))))
+        (let
+          (ctor Refl)
+          (name split))
+        (let
+          (name got)
+          (path
+            (name p)
+            item))
+        (let
+          (name next)
+          (path
+            (name p)
+            next))
+        (expr
+          (call
+            (path
+              (name A)
+              free)
+            (arg at
+              (name p))))
+        (tail
+          (match
+            (name next)
+            (branch
+              (ctor None)
+              (block
+                (let
+                  (tuple
+                    (field_pat empty
+                      (name none)))
+                  (call
+                    (name no_first)
+                    (arg nodes
+                      (name others))
+                    (arg chained
+                      (name beyond))))
+                (let
+                  (ctor Refl)
+                  (name none))
+                (tail
+                  (tuple
+                    (arg
+                      (name got))
+                    (arg list
+                      (call
+                        (ctor DList)
+                        (arg head
+                          (ctor None))
+                        (arg tail
+                          (ctor None))
+                        (arg nodes
+                          (ctor Nil))
+                        (arg chained
+                          (ctor Done))))))))
+            (branch
+              (ctor Some
+                (fields
+                  (field_pat value
+                    (name second))))
+              (block
+                (let
+                  (tuple
+                    (field_pat rest
+                      (name beyond_second))
+                    (field_pat same
+                      (name split_second))
+                    (field_pat ends
+                      (name keeps_second))
+                    (field_pat more
+                      (name further)))
+                  (call
+                    (name take_first)
+                    (arg at
+                      (name second))
+                    (arg nodes
+                      (name others))
+                    (arg chained
+                      (name beyond))))
+                (let
+                  (ctor Refl)
+                  (name split_second))
+                (write
+                  (path
+                    (name second)
+                    prev)
+                  (ctor None))
+                (tail
+                  (tuple
+                    (arg
+                      (name got))
+                    (arg list
+                      (call
+                        (ctor DList)
+                        (arg head
+                          (call
+                            (ctor Some)
+                            (arg value
+                              (name second))))
+                        (arg
+                          (name tail))
+                        (arg nodes
+                          (call
+                            (ctor Cons)
+                            (arg
+                              (call
+                                (ctor Entry)
+                                (arg at
+                                  (name second))))
+                            (arg
+                              (name beyond_second))))
+                        (arg chained
+                          (call
+                            (ctor Link)
+                            (arg
+                              (hole))
+                            (arg
+                              (name further))))))))))))))))
+(def (pub) push_back
+  (function
+    (binder items
+      (type
+        (call
+          (name List)
+          (arg
+            (name u64)))))
+    (binder id
+      (type
+        (name Region)))
+    (binder A
+      (type
+        (const
+          (call
+            (name Allocator)
+            (arg
+              (name id)))))
+      (default
+        (name malloc)))
+    (binder state
+      (type
+        (path
+          (name A)
+          State)))
+    (binder list
+      (type
+        (call
+          (name DList)
+          (arg
+            (name items))
+          (arg
+            (name id)))))
+    (binder item
+      (type
+        (name u64)))
+    (result
+      (tuple_type
+        (given state)
+        (binder pushed
+          (type
+            (call
+              (name Result)
+              (arg
+                (call
+                  (name DList)
+                  (arg
+                    (call
+                      (name snoc)
+                      (arg
+                        (name items))
+                      (arg
+                        (name item))))
+                  (arg
+                    (name id))))
+              (arg
+                (tuple_type
+                  (binder list
+                    (type
+                      (call
+                        (name DList)
+                        (arg
+                          (name items))
+                        (arg
+                          (name id)))))
+                  (binder item
+                    (type
+                      (name u64))))))))))
+    (body
+      (block
+        (let
+          (ctor Some
+            (fields
+              (field_pat value
+                (tuple
+                  (field_pat at
+                    (name p))))))
+          (path
+            (call
+              (path
+                (name A)
+                alloc)
+              (arg T
+                (name Node)))
+            made)
+          (else
+            (branch
+              (ctor None)
+              (block
+                (tail
+                  (tuple
+                    (arg pushed
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (tuple
+                            (arg
+                              (name list))
+                            (arg
+                              (name item))))))))))))
+        (let
+          (ctor DList
+            (fields
+              (field_pat
+                (name head))
+              (field_pat
+                (name tail))
+              (field_pat nodes
+                (name entries))
+              (field_pat first
+                (name begins))
+              (field_pat last
+                (name ends))
+              (field_pat chained
+                (name linked))))
+          (name list))
+        (write
+          (deref
+            (name p))
+          (call
+            (ctor Node)
+            (arg
+              (name item))
+            (arg prev
+              (name tail))
+            (arg next
+              (ctor None))))
+        (tail
+          (match
+            (name tail)
+            (branch
+              (ctor None)
+              (block
+                (let
+                  (tuple
+                    (field_pat empty
+                      (name none)))
+                  (call
+                    (name no_last)
+                    (arg nodes
+                      (name entries))
+                    (arg chained
+                      (name linked))))
+                (let
+                  (ctor Refl)
+                  (name none))
+                (tail
+                  (tuple
+                    (arg pushed
+                      (call
+                        (ctor Ok)
+                        (arg value
+                          (call
+                            (ctor DList)
+                            (arg head
+                              (call
+                                (ctor Some)
+                                (arg value
+                                  (name p))))
+                            (arg tail
+                              (call
+                                (ctor Some)
+                                (arg value
+                                  (name p))))
+                            (arg nodes
+                              (call
+                                (ctor Cons)
+                                (arg
+                                  (call
+                                    (ctor Entry)
+                                    (arg at
+                                      (name p))))
+                                (arg
+                                  (ctor Nil))))
+                            (arg chained
+                              (call
+                                (ctor Link)
+                                (arg
+                                  (hole))
+                                (arg
+                                  (ctor Done))))))))))))
+            (branch
+              (ctor Some
+                (fields
+                  (field_pat value
+                    (name old))))
+              (block
+                (let
+                  (tuple
+                    (field_pat init
+                      (name shorter))
+                    (field_pat front
+                      (name kept))
+                    (field_pat item
+                      (name old_item))
+                    (field_pat same
+                      (name split))
+                    (field_pat starts
+                      (name keeps))
+                    (field_pat more
+                      (name inner)))
+                  (call
+                    (name take_last)
+                    (arg at
+                      (name old))
+                    (arg nodes
+                      (name entries))
+                    (arg chained
+                      (name linked))))
+                (let
+                  (ctor Refl)
+                  (name split))
+                (write
+                  (path
+                    (name old)
+                    next)
+                  (call
+                    (ctor Some)
+                    (arg value
+                      (name p))))
+                (let
+                  (name old_entry)
+                  (type
+                    (mark tracked
+                      (call
+                        (name Entry)
+                        (arg
+                          (name id)))))
+                  (call
+                    (ctor Entry)
+                    (arg at
+                      (name old))))
+                (let
+                  (name new_entry)
+                  (type
+                    (mark tracked
+                      (call
+                        (name Entry)
+                        (arg
+                          (name id)))))
+                  (call
+                    (ctor Entry)
+                    (arg at
+                      (name p))))
+                (let
+                  (tuple
+                    (field_pat nodes
+                      (name middle))
+                    (field_pat same
+                      (name one)))
+                  (call
+                    (name add_last)
+                    (arg last
+                      (name old_entry))
+                    (arg init
+                      (name shorter))))
+                (let
+                  (tuple
+                    (field_pat nodes
+                      (name whole))
+                    (field_pat same
+                      (name two)))
+                  (call
+                    (name add_last)
+                    (arg last
+                      (name new_entry))
+                    (arg init
+                      (name middle))))
+                (let
+                  (name joined)
+                  (call
+                    (name trans)
+                    (arg
+                      (call
+                        (name cong)
+                        (arg
+                          (lambda
+                            (field_pat
+                              (name list))
+                            (body
+                              (block
+                                (tail
+                                  (call
+                                    (name snoc)
+                                    (arg
+                                      (name list))
+                                    (arg
+                                      (name new_entry))))))))
+                        (arg
+                          (call
+                            (name sym)
+                            (arg
+                              (name one))))))
+                    (arg
+                      (call
+                        (name sym)
+                        (arg
+                          (name two))))))
+                (let
+                  (name old_link)
+                  (call
+                    (name chain_snoc)
+                    (arg
+                      (name old_entry))
+                    (arg
+                      (name inner))
+                    (arg
+                      (hole))
+                    (arg after
+                      (call
+                        (ctor Some)
+                        (arg value
+                          (name p))))
+                    (arg item
+                      (name old_item))))
+                (let
+                  (name old_last)
+                  (call
+                    (name last_snoc)
+                    (arg
+                      (ctor None))
+                    (arg
+                      (name shorter))
+                    (arg
+                      (name old_entry))))
+                (let
+                  (name new_link)
+                  (call
+                    (name chain_snoc)
+                    (arg
+                      (name new_entry))
+                    (arg
+                      (name old_link))
+                    (arg
+                      (hole))
+                    (arg after
+                      (ctor None))
+                    (arg item
+                      (name item))))
+                (let
+                  (name relinked)
+                  (call
+                    (name cast)
+                    (arg value
+                      (name new_link))
+                    (arg Family
+                      (lambda
+                        (field_pat
+                          (name list))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name Chained)
+                                (arg
+                                  (name list))
+                                (arg
+                                  (ctor None))
+                                (arg
+                                  (ctor None))
+                                (arg
+                                  (call
+                                    (name snoc)
+                                    (arg
+                                      (name items))
+                                    (arg
+                                      (name item))))))))))
+                    (arg eq
+                      (name joined))))
+                (let
+                  (name old_first)
+                  (call
+                    (name first_snoc)
+                    (arg
+                      (name shorter))
+                    (arg
+                      (name old_entry))
+                    (arg
+                      (call
+                        (ctor Some)
+                        (arg value
+                          (name p))))))
+                (let
+                  (name new_first)
+                  (call
+                    (name first_snoc)
+                    (arg
+                      (call
+                        (name snoc)
+                        (arg
+                          (name shorter))
+                        (arg
+                          (name old_entry))))
+                    (arg
+                      (name new_entry))
+                    (arg
+                      (ctor None))))
+                (let
+                  (name start_same)
+                  (call
+                    (name cong)
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name list))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name first_or)
+                                (arg
+                                  (name list))
+                                (arg
+                                  (ctor None))))))))
+                    (arg
+                      (name joined))))
+                (let
+                  (name new_last)
+                  (call
+                    (name last_snoc)
+                    (arg
+                      (ctor None))
+                    (arg
+                      (call
+                        (name snoc)
+                        (arg
+                          (name shorter))
+                        (arg
+                          (name old_entry))))
+                    (arg
+                      (name new_entry))))
+                (let
+                  (name end_same)
+                  (call
+                    (name cong)
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name list))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name last_or)
+                                (arg
+                                  (ctor None))
+                                (arg
+                                  (name list))))))))
+                    (arg
+                      (name joined))))
+                (tail
+                  (tuple
+                    (arg pushed
+                      (call
+                        (ctor Ok)
+                        (arg value
+                          (call
+                            (ctor DList)
+                            (arg
+                              (name head))
+                            (arg tail
+                              (call
+                                (ctor Some)
+                                (arg value
+                                  (name p))))
+                            (arg nodes
+                              (name whole))
+                            (arg chained
+                              (name relinked))))))))))))))))
+(def (pub) pop_back
+  (function
+    (binder items
+      (type
+        (call
+          (name List)
+          (arg
+            (name u64)))))
+    (binder id
+      (type
+        (name Region)))
+    (binder A
+      (type
+        (const
+          (call
+            (name Allocator)
+            (arg
+              (name id)))))
+      (default
+        (name malloc)))
+    (binder state
+      (type
+        (path
+          (name A)
+          State)))
+    (binder some
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (call
+              (name length)
+              (arg
+                (name items)))))))
+    (binder list
+      (type
+        (call
+          (name DList)
+          (arg
+            (name items))
+          (arg
+            (name id)))))
+    (result
+      (tuple_type
+        (given state)
+        (binder got
+          (type
+            (name u64)))
+        (binder front
+          (type
+            (call
+              (name List)
+              (arg
+                (name u64)))))
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (name items))
+              (arg
+                (call
+                  (name snoc)
+                  (arg
+                    (name front))
+                  (arg
+                    (name got)))))))
+        (binder list
+          (type
+            (call
+              (name DList)
+              (arg
+                (name front))
+              (arg
+                (name id)))))))
+    (body
+      (block
+        (let
+          (ctor DList
+            (fields
+              (field_pat
+                (name head))
+              (field_pat
+                (name tail))
+              (field_pat nodes
+                (name entries))
+              (field_pat first
+                (name begins))
+              (field_pat last
+                (name ends))
+              (field_pat chained
+                (name linked))))
+          (name list))
+        (let
+          (ctor Some
+            (fields
+              (field_pat value
+                (name p))))
+          (name tail)
+          (else
+            (branch
+              (ctor None)
+              (block
+                (let
+                  (tuple
+                    (field_pat empty
+                      (name none)))
+                  (call
+                    (name no_last)
+                    (arg nodes
+                      (name entries))
+                    (arg chained
+                      (name linked))))
+                (let
+                  (ctor Refl)
+                  (name none))
+                (tail
+                  (match
+                    (name some)))))))
+        (let
+          (tuple
+            (field_pat init
+              (name shorter))
+            (field_pat front
+              (name kept))
+            (field_pat same
+              (name split))
+            (field_pat starts
+              (name keeps))
+            (field_pat more
+              (name inner)))
+          (call
+            (name take_last)
+            (arg at
+              (name p))
+            (arg nodes
+              (name entries))
+            (arg chained
+              (name linked))))
+        (let
+          (name got)
+          (path
+            (name p)
+            item))
+        (let
+          (name before)
+          (path
+            (name p)
+            prev))
+        (expr
+          (call
+            (path
+              (name A)
+              free)
+            (arg at
+              (name p))))
+        (tail
+          (match
+            (name before)
+            (branch
+              (ctor None)
+              (block
+                (let
+                  (tuple
+                    (field_pat empty
+                      (name none)))
+                  (call
+                    (name no_last)
+                    (arg nodes
+                      (name shorter))
+                    (arg chained
+                      (name inner))))
+                (let
+                  (ctor Refl)
+                  (name none))
+                (tail
+                  (tuple
+                    (arg
+                      (name got))
+                    (arg list
+                      (call
+                        (ctor DList)
+                        (arg head
+                          (ctor None))
+                        (arg tail
+                          (ctor None))
+                        (arg nodes
+                          (ctor Nil))
+                        (arg chained
+                          (ctor Done))))
+                    (arg front
+                      (ctor Nil))))))
+            (branch
+              (ctor Some
+                (fields
+                  (field_pat value
+                    (name second))))
+              (block
+                (let
+                  (tuple
+                    (field_pat init
+                      (name least))
+                    (field_pat front
+                      (name fewer))
+                    (field_pat item
+                      (name second_item))
+                    (field_pat same
+                      (name split_second))
+                    (field_pat starts
+                      (name keeps_second))
+                    (field_pat more
+                      (name innermost)))
+                  (call
+                    (name take_last)
+                    (arg at
+                      (name second))
+                    (arg nodes
+                      (name shorter))
+                    (arg chained
+                      (name inner))))
+                (let
+                  (ctor Refl)
+                  (name split_second))
+                (write
+                  (path
+                    (name second)
+                    next)
+                  (ctor None))
+                (let
+                  (name second_entry)
+                  (type
+                    (mark tracked
+                      (call
+                        (name Entry)
+                        (arg
+                          (name id)))))
+                  (call
+                    (ctor Entry)
+                    (arg at
+                      (name second))))
+                (let
+                  (tuple
+                    (field_pat nodes
+                      (name whole))
+                    (field_pat same
+                      (name joined)))
+                  (call
+                    (name add_last)
+                    (arg last
+                      (name second_entry))
+                    (arg init
+                      (name least))))
+                (let
+                  (name link)
+                  (call
+                    (name chain_snoc)
+                    (arg
+                      (name second_entry))
+                    (arg
+                      (name innermost))
+                    (arg
+                      (hole))
+                    (arg after
+                      (ctor None))
+                    (arg item
+                      (name second_item))))
+                (let
+                  (name relinked)
+                  (call
+                    (name cast)
+                    (arg value
+                      (name link))
+                    (arg Family
+                      (lambda
+                        (field_pat
+                          (name list))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name Chained)
+                                (arg
+                                  (name list))
+                                (arg
+                                  (ctor None))
+                                (arg
+                                  (ctor None))
+                                (arg
+                                  (name kept))))))))
+                    (arg eq
+                      (call
+                        (name sym)
+                        (arg
+                          (name joined))))))
+                (let
+                  (name new_first)
+                  (call
+                    (name first_snoc)
+                    (arg
+                      (name least))
+                    (arg
+                      (name second_entry))
+                    (arg
+                      (ctor None))))
+                (let
+                  (name start_same)
+                  (call
+                    (name cong)
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name list))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name first_or)
+                                (arg
+                                  (name list))
+                                (arg
+                                  (ctor None))))))))
+                    (arg
+                      (name joined))))
+                (let
+                  (name new_last)
+                  (call
+                    (name last_snoc)
+                    (arg
+                      (ctor None))
+                    (arg
+                      (name least))
+                    (arg
+                      (name second_entry))))
+                (let
+                  (name end_same)
+                  (call
+                    (name cong)
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name list))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name last_or)
+                                (arg
+                                  (ctor None))
+                                (arg
+                                  (name list))))))))
+                    (arg
+                      (name joined))))
+                (tail
+                  (tuple
+                    (arg
+                      (name got))
+                    (arg list
+                      (call
+                        (ctor DList)
+                        (arg
+                          (name head))
+                        (arg tail
+                          (call
+                            (ctor Some)
+                            (arg value
+                              (name second))))
+                        (arg nodes
+                          (name whole))
+                        (arg chained
+                          (name relinked))))
+                    (arg front
+                      (name kept))))))))))))

@@ -1,0 +1,9 @@
+extern File : 0 Type
+extern Open erased : function (file: Ref(File)) -> tracked Type
+roles Open(file positional)
+extern fopen : function (host: Host, path: Ref(Str), path_bytes: 0 Str, _: 0 Part, path_read: Access(Str, path, Init(Str, path_bytes), _), mode: Ref(Str), mode_bytes: 0 Str, _'1: 0 Part, mode_read: Access(Str, mode, Init(Str, mode_bytes), _'1)) -> (host'1: Host, path_read'1: Access(Str, path, Init(Str, path_bytes), _), mode_read'1: Access(Str, mode, Init(Str, mode_bytes), _'1), made: Option((file: Ref(File), open: Open(file))))
+roles fopen(host found, path named, path_bytes implicit, _ implicit, path_read found, mode named, mode_bytes implicit, _ implicit, mode_read found)
+extern fclose : function (host: Host, file: Ref(File), open: Open(file)) -> (host'1: Host, status: i32)
+roles fclose(host found, file named, open found)
+main : function (host: Host) -> (host'1: Host)
+roles main(host found)

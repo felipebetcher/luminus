@@ -1,0 +1,166 @@
+(let
+  (tuple
+    (field_pat
+      (name Host))
+    (field_pat
+      (name puts)))
+  (path
+    (name std)
+    effects))
+(def memory
+  (path
+    (name std)
+    memory))
+(def main
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)))
+    (body
+      (block
+        (let
+          (name cell)
+          (type
+            (name u64))
+          (number 42))
+        (let
+          (name at)
+          (address_of
+            (name cell)))
+        (let
+          (name number)
+          (call
+            (path
+              (name memory)
+              address)
+            (arg
+              (name at))))
+        (let
+          (name free)
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name rem)
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name number))))
+                  (arg
+                    (number 2))))
+              (arg
+                (number 0))))
+          (hole))
+        (let
+          (name tagged_number)
+          (binary +
+            (name number)
+            (number 1)))
+        (let
+          (tuple
+            (field_pat to
+              (name tagged)))
+          (call
+            (path
+              (name memory)
+              with_address)
+            (arg
+              (name at))
+            (arg a
+              (name tagged_number))))
+        (let
+          (name seen)
+          (call
+            (path
+              (name memory)
+              address)
+            (arg at
+              (name tagged))))
+        (let
+          (name tag)
+          (binary %
+            (name seen)
+            (number 2)))
+        (let
+          (name set)
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name tag))))
+              (arg
+                (number 1))))
+          (hole))
+        (expr
+          (call
+            (name puts)
+            (arg text
+              (str "the tag is set"))))
+        (let
+          (name plain_number)
+          (binary -
+            (name seen)
+            (name tag)))
+        (let
+          (tuple
+            (field_pat to
+              (name back)))
+          (call
+            (path
+              (name memory)
+              with_address)
+            (arg at
+              (name tagged))
+            (arg a
+              (name plain_number))))
+        (let
+          (name is_at)
+          (call
+            (path
+              (name memory)
+              with_address_back)
+            (arg
+              (name tagged_number))
+            (arg
+              (name plain_number))
+            (arg
+              (hole))
+            (arg
+              (hole))
+            (arg
+              (hole))
+            (arg at
+              (name at))))
+        (let
+          (name value)
+          (deref
+            (name back)))
+        (expr
+          (match
+            (binary ==
+              (name value)
+              (number 42))
+            (branch
+              (ctor Yes)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "the cell is read through the address"))))))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "the cell holds another value"))))))))))))

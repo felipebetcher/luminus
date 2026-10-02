@@ -55,12 +55,16 @@ pub extern half_u64: function (x: u64) -> (h: u64, eq: Eq(nat(h), half(nat(x))))
 /// The module a string literal takes its type from.
 const EFFECTS: &str = "pub extern Str: * Type;\n";
 
+/// The module of the address a string literal is (`lang.md` 2.11).
+const MEMORY: &str = "pub extern Ref: function (T: Type) -> * Type;\n";
+
 /// One file of the caller's own over that prelude and that machine.
 fn run(text: &str) -> Out {
     as_written(&[
         ("lib/prelude.lus", PRELUDE),
         ("lib/machine.lus", MACHINE),
         ("lib/effects.lus", EFFECTS),
+        ("lib/memory.lus", MEMORY),
         ("main.lus", text),
     ])
 }
@@ -561,24 +565,24 @@ pub use_it = function (a: u64, b: u64) -> u64 {
 // ---- string literals --------------------------------------------------------
 
 #[test]
-#[ignore = "waits for lends (lang.md 2.10)"]
-fn a_string_literal_has_the_type_str_of_the_module_effects() {
+fn a_string_literal_is_the_address_of_a_str_of_the_module_effects() {
     let out = run("\
 Str = std.effects.Str;
+Ref = std.memory.Ref;
 
-pub greeting: Ref Const Str = \"hello\";
+pub greeting: Ref(Str) = \"hello\";
 ");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(body(&out, "greeting"), "\"hello\"");
 }
 
 #[test]
-#[ignore = "waits for lends (lang.md 2.10)"]
 fn the_escapes_of_a_string_literal_are_resolved() {
     let out = run("\
 Str = std.effects.Str;
+Ref = std.memory.Ref;
 
-pub lines: Ref Const Str = \"a\\nb\\t\\\\\\\"\\x41\\0\";
+pub lines: Ref(Str) = \"a\\nb\\t\\\\\\\"\\x41\\0\";
 ");
     assert_eq!(out.codes(), Vec::<String>::new());
     assert_eq!(body(&out, "lines"), "\"a\\nb\\t\\\\\\\"A\\0\"");
@@ -588,6 +592,7 @@ pub lines: Ref Const Str = \"a\\nb\\t\\\\\\\"\\x41\\0\";
 fn a_string_literal_where_a_machine_integer_is_expected_is_a_type_mismatch() {
     let out = run("\
 Str = std.effects.Str;
+Ref = std.memory.Ref;
 
 pub bad: u64 = \"hello\";
 ");

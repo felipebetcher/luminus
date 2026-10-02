@@ -850,10 +850,6 @@ const CLASSES: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub extern Heap: 1 Type;\n\
      pub extern Region: 0 Type;\n";
 
-/// The memory module of a test: a pointer and the static region.
-const MEMORY: &str = "pub extern Ptr: function (T: 1 Type, id: Region) -> 1 Type;\n\
-     pub extern static: Region;\n";
-
 /// What one run over [`CLASSES`] left: the code and the message of each
 /// error, the roles of `main.lus`, and its dump.
 struct Classes {
@@ -979,7 +975,7 @@ fn a_zero_function_is_an_erased_callee_whatever_its_result() {
 
 #[test]
 fn a_key_is_left_out_by_a_runtime_callee() {
-    let out = classes("extern f: function (n: Const u64, x: u64) -> u64;\n");
+    let out = classes("extern f: function (n: const u64, x: u64) -> u64;\n");
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     assert_eq!(out.roles, "f(n implicit, x named)\n");
     assert!(out.dump.contains("n: const u64"), "{}", out.dump);
@@ -1062,22 +1058,12 @@ fn a_mark_that_does_not_fit_its_type_is_an_error() {
         "extern f: function (x: u64) -> 0 u64;\n",
         "extern f: 1 function (x: u64) -> u64;\n",
         "extern f: * function (x: u64) -> u64;\n",
-        "extern f: function (n: 0 Const u64) -> Nat;\n",
-        "extern f: function (n: 1 Mut u64) -> Nat;\n",
+        "extern f: function (n: 0 const u64) -> Nat;\n",
         "extern f: function (p: * (a: u64, b: u64)) -> Nat;\n",
         "extern f: function (p: 1 (a: u64, b: u64)) -> Nat;\n",
     ] {
         assert_eq!(code_of(text), Some("LUS2018".to_string()), "{text}");
     }
-}
-
-#[test]
-fn a_writer_of_a_constant_is_an_error() {
-    // Nothing computed is a cell that runtime code writes (`lang.md` 2.15).
-    assert_eq!(
-        code_of("extern f: function (n: Mut Const u64) -> Nat;\n"),
-        Some("LUS4015".to_string())
-    );
 }
 
 #[test]
@@ -1090,18 +1076,6 @@ fn a_mark_that_fits_its_type_is_the_binders() {
         "f(x positional, y positional, T implicit, z positional)\n"
     );
     assert!(out.dump.contains("x: 1 u64"), "{}", out.dump);
-}
-
-#[test]
-fn a_key_on_a_type_that_holds_a_pointer_is_an_error() {
-    for ty in [
-        "std.memory.Ptr(u64, heap)",
-        "Box(std.memory.Ptr(u64, heap))",
-    ] {
-        let source = format!("extern heap: Region;\nextern f: function (p: const {ty}) -> Nat;\n");
-        let out = classes_with(&[("lib/memory.lus", MEMORY)], &source);
-        assert_eq!(out.codes(), vec!["LUS2018"], "{ty}");
-    }
 }
 
 #[test]
@@ -1136,33 +1110,6 @@ fn a_class_argument_is_checked_at_the_call() {
     ] {
         let source = format!("{text}x: 0 Type = {call};\n");
         assert_eq!(code_of(&source).as_deref(), code, "{call}");
-    }
-}
-
-#[test]
-fn a_static_pointer_holds_a_copyable_type() {
-    for (ty, code) in [
-        ("std.memory.Ptr(u64, std.memory.static)", None),
-        ("std.memory.Ptr(Heap, std.memory.static)", Some("LUS2019")),
-        ("std.memory.Ptr(Heap, heap)", None),
-    ] {
-        // Bare `Type` holds every type, so only the pointer's rule is read.
-        let source = format!("extern heap: Region;\nx: Type = {ty};\n");
-        let out = classes_with(&[("lib/memory.lus", MEMORY)], &source);
-        assert_eq!(out.codes().first().map(String::as_str), code, "{ty}");
-    }
-}
-
-#[test]
-fn a_static_pointer_is_known_through_an_alias() {
-    for text in [
-        "Ptr = std.memory.Ptr;\nx: Type = Ptr(Heap, std.memory.static);\n",
-        "memory = std.memory;\nx: Type = memory.Ptr(Heap, memory.static);\n",
-        "memory = std.memory;\nPtr = memory.Ptr;\n\
-         extern f: function (p: 0 Ptr(Heap, memory.static)) -> Nat;\n",
-    ] {
-        let out = classes_with(&[("lib/memory.lus", MEMORY)], text);
-        assert_eq!(out.codes(), vec!["LUS2019"], "{text}");
     }
 }
 
@@ -1271,18 +1218,6 @@ fn a_function_type_in_a_field_reads_the_class_of_its_own_type() {
 }
 
 #[test]
-fn a_key_on_a_type_is_read_at_each_instance_of_a_former() {
-    let source = "extern heap: Region;\n\
-                  Two = type (A: 1 Type, B: 1 Type) { Two(a: Box(A), b: Box(B)) };\n\
-                  extern f: function (r: Const Two(u64, std.memory.Ptr(u64, heap))) -> Nat;\n";
-    let out = classes_with(&[("lib/memory.lus", MEMORY)], source);
-    assert_eq!(out.codes(), vec!["LUS2018"]);
-    let fine = "Two = type (A: 1 Type, B: 1 Type) { Two(a: Box(A), b: Box(B)) };\n\
-                extern f: function (r: Const Two(u64, u64)) -> Nat;\n";
-    assert_eq!(code_of(fine), None);
-}
-
-#[test]
 fn a_type_is_checked_by_class_wherever_a_sort_with_a_class_is_expected() {
     for (text, code) in [
         // A binding of a block.
@@ -1320,14 +1255,6 @@ fn a_type_is_checked_by_class_wherever_a_sort_with_a_class_is_expected() {
     ] {
         assert_eq!(code_of(text).as_deref(), code, "{text}");
     }
-}
-
-#[test]
-fn a_one_before_a_ref_counts_it_once() {
-    // `1 Ref T` is allowed as `1 u64` is; a lend itself is not read yet, so
-    // what comes back is no refusal of the mark.
-    let code = code_of("extern f: function (n: 1 Ref u64) -> Nat;\n");
-    assert_ne!(code.as_deref(), Some("LUS2018"));
 }
 
 #[test]

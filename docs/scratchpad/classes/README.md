@@ -247,7 +247,7 @@ Measured on the tree of this file, in the old language.
 - The kernel reads the new library: `lus_cli/tests/kernel_library.rs` asks
   it about every declaration the elaborator and the core accepted, 400 of
   some 700, and lists what it refuses. The gate is run with
-  `LUS_LIBRARY=docs/scratchpad/classes/lib`. It refuses 21: 18 give a bare
+  the library at the root. It refuses 21: 18 give a bare
   list as the content of an array. Decided from it: the content of an
   array is written `cells: 0 Array(T, n)`, and a list given for one owes
   its length, read through the list functions of the prelude and decided
@@ -1164,9 +1164,9 @@ beside it only on what the open slice needs.
   of `lus_core`. The backend lane works on `lus_backend` and `lus_cli`. The
   model lane proves the externs (step 16) and starts with step 1.
 - **The new library is tested before it replaces the old one.** It lives in
-  `docs/scratchpad/classes/lib/std` and `lib/examples` from step 1. The
+  `std` and `examples` from step 1. The
   compiler knows a library name by its module path, so a test gives
-  `--root std=docs/scratchpad/classes/lib/std` and the new names are set.
+  `--root std=std` and the new names are set.
   The rules of the old model are keyed on `Ptr` and `Place`, which the new
   library does not define, so they do not fire.
 - **What waits for the switch.** Four rules would refuse the old library,
@@ -1315,8 +1315,8 @@ there.
 
 ### Step 1. The library in the new language
 
-`lib/std/{prelude,machine,memory,effects,ord,vec,chain}.lus` and
-`lib/examples/{hello,binary_search}.lus`, written by hand from the old
+`std/{prelude,machine,memory,effects,ord,vec,chain}.lus` and
+`examples/{hello,binary_search}.lus`, written by hand from the old
 files and the signatures above. Then the files of the later steps, each
 before its step: `threads`, `atomic`, `invariant`, `ghost`, `prophecy`,
 `trade`, `bytes`, `device`, `dlist`, `mutex`, `arc`.
@@ -1335,7 +1335,7 @@ before its step: `threads`, `atomic`, `invariant`, `ghost`, `prophecy`,
   cannot be written as `lang.md` says, `lang.md` is what is looked at
   first, and the owner is told.
 - Done when: every file is written; the table of every `extern` that runs,
-  with its binders in the program in order, is in `lib/externs.md`. The
+  with its binders in the program in order, is in `externs.md`. The
   backend's rows are made from it.
 
 ### Step 2. The fourth class
@@ -1398,7 +1398,7 @@ Additive. Tested on core terms built by hand, with no elaborator.
 - `lus_backend`: the cell of a local is a slot (`lower/body/memory.rs`,
   `needs_cell` keyed on the new form); the address of a field is
   `FieldAddr`; `lower/leaves.rs` and `lower/facts.rs` key `nonnull` on
-  `Ref`; `lower/externs.rs` gains the rows of `lib/externs.md`, taken when
+  `Ref`; `lower/externs.rs` gains the rows of `externs.md`, taken when
   `Builtins.ref_type` is set; `rir/verify.rs` lets the address of a slot
   reach a `return`, a store and a `tailcall`.
 - Tests: new `lus_core/tests/tokens.rs`; `lus_core/tests/{translate,
@@ -1479,8 +1479,8 @@ a name by the rule above. The one fixture that writes `Ref (`,
   mended with a fact that fails (LUS3002, naming the field); a read of
   `.Uninit` (LUS4005).
 - Done when: each program above is a test that passes, and `lus check
-  --root std=docs/scratchpad/classes/lib/std --root
-  examples=docs/scratchpad/classes/lib/examples` reports nothing but
+  --root std=std --root
+  examples=examples` reports nothing but
   LUS7001, in under a second in release.
 
 ### Step 5. The kernel on the library
@@ -1498,7 +1498,7 @@ a name by the rule above. The one fixture that writes `Ref (`,
 
 One commit series, in this order.
 
-1. `lib/std` and `lib/examples` replace `std/` and `examples/`.
+1. `std` and `examples` replace `std/` and `examples/`.
 2. The fixtures: `tests/build` (32, all take `host: Host`), `tests/check`
    (16), `tests/elab` (4), `tests/holes` (8), `tests/syntax` (26),
    `tests/parity` (1). A fixture of a retired error is deleted; the programs
@@ -1711,7 +1711,7 @@ its lemmas start with step 1, and it gates each step that adds an `extern`.
 | Changes found by elaborating a `match` or a loop twice. | Not for tokens: every token in scope is threaded (steps 4.9 and 4.10). |
 | `Vec(T = u64)` against today's call rules. | A former with no positional argument written is a some-type; any other count is LUS2008, as today. |
 | A token former in a recursive type. | `Ref`, `Access`, `Alloc` and `Frozen` are positive in `T`, as `Ptr` was. |
-| The table of externs is positional. | Its rows are made from `lib/externs.md`, written in step 1. |
+| The table of externs is positional. | Its rows are made from `externs.md`, written in step 1. |
 | No test builds a program today. | Steps 3 and 4 test on built core and on `lib/`; step 6 turns the 32 build cases on. |
 | LLVM has no `ptrtoaddr` and no byte type here. | `address` is `ptrtoint` there (D44). Bytes move by `memcpy`, and an integer over the bytes of an address is a plain load (D52, D56). |
 | LLVM may move a store over a relaxed load, and Arm runs a load after a later store. | The branch of D82 is assembly that reads the value and clobbers memory. Tested at `-O2`. |

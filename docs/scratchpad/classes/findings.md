@@ -137,7 +137,7 @@ Found by the sixth pass, and not fixed:
 - **4.9 and section 6** name `AtomicUpdate`, which `trade.lus` does not
   have (the entry of "waiting" below).
 
-## `docs/scratchpad/classes/lib/`, taken by the next agent that writes it
+## `std/` and `examples/`, taken by the next agent that writes it
 
 - **`ghost.lus:252`, `step`** captures `from: S` with `S: 0 Type` and no
   `Objective(S)` in scope (LUS4028, reported in every file that imports
@@ -580,7 +580,7 @@ The library states these, and the model proves another statement or none:
 - **`placed` and `aligned_bytes`** of `memory.lus` and `bytes.lus`:
   `Aligned(T, at)` is over an address of any type. The model has neither.
 - **`model/README.md`** lists a `mutex.lus` and an `arc.lus` that the rules
-  of the language refuse. The files of `lib/std` are the statement now.
+  of the language refuse. The files of `std` are the statement now.
 
 ## `docs/lang.md`, waiting
 

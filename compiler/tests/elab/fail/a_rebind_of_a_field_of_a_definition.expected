@@ -1,8 +1,8 @@
 error[LUS1004]: unknown name: a path rebinds a field of a variable in scope, and `origin` is not one
-  --> compiler/tests/elab/fail/a_rebind_of_a_field_of_a_definition/main.lus:13:5
+  --> compiler/tests/elab/fail/a_rebind_of_a_field_of_a_definition/main.lus:13:9
    |
-13 |     origin.value = start;   //~ ERROR LUS1004
-   |     ^^^^^^
+13 |     mut origin.value = start;   //~ ERROR LUS1004
+   |         ^^^^^^
    = name: origin
    = where: the variables in scope
 1 error

@@ -1,0 +1,457 @@
+(def mutex
+  (path
+    (name std)
+    mutex))
+(def threads
+  (path
+    (name std)
+    threads))
+(def invariant
+  (path
+    (name std)
+    invariant))
+(let
+  (tuple
+    (field_pat
+      (name Name)))
+  (path
+    (name std)
+    ghost))
+(let
+  (tuple
+    (field_pat
+      (name Ref))
+    (field_pat
+      (name Access)))
+  (path
+    (name std)
+    memory))
+(let
+  (tuple
+    (field_pat
+      (name Host))
+    (field_pat
+      (name exit))
+    (field_pat
+      (name abort)))
+  (path
+    (name std)
+    effects))
+(let
+  (tuple
+    (field_pat
+      (name ThreadId))
+    (field_pat
+      (name RootMask))
+    (field_pat
+      (name Invariant))
+    (field_pat
+      (name Stake)))
+  (path
+    (name std)
+    invariant))
+(let
+  (tuple
+    (field_pat
+      (name Seen)))
+  (path
+    (name std)
+    atomic))
+(def Counter
+  (function
+    (binder at
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name u64)))))
+    (result
+      (mark tracked
+        (type)))
+    (body
+      (block
+        (tail
+          (tuple_type
+            (binder value
+              (type
+                (mark 0
+                  (name u64))))
+            (binder access
+              (type
+                (call
+                  (name Access)
+                  (arg
+                    (name at))
+                  (arg
+                    (name value)))))))))))
+(def Worker
+  (tuple_type
+    (binder flag
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name u64)))))
+    (binder counter
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name u64)))))
+    (binder id
+      (type
+        (name Name)))
+    (binder name
+      (type
+        (name Name)))
+    (binder shared
+      (type
+        (call
+          (name Invariant)
+          (arg
+            (name name))
+          (arg
+            (call
+              (path
+                (name mutex)
+                Inside)
+              (arg
+                (call
+                  (name Counter)
+                  (arg
+                    (name counter))))
+              (arg
+                (name flag))
+              (arg
+                (name id))))
+          (arg
+            (ctor Atomic))
+          (arg
+            (number 1)))))
+    (binder stake
+      (type
+        (call
+          (name Stake)
+          (arg
+            (name name))
+          (arg
+            (binary /
+              (number 1)
+              (number 2))))))
+    (binder seen
+      (type
+        (call
+          (name Seen)
+          (arg
+            (name flag))
+          (arg
+            (name id))
+          (arg
+            (binary /
+              (number 1)
+              (number 2))))))))
+(def Back
+  (function
+    (binder state
+      (type
+        (name Worker)))
+    (result
+      (type))
+    (body
+      (block
+        (tail
+          (tuple_type
+            (binder stake
+              (type
+                (call
+                  (name Stake)
+                  (arg
+                    (path
+                      (name state)
+                      name))
+                  (arg
+                    (binary /
+                      (number 1)
+                      (number 2))))))
+            (binder seen
+              (type
+                (call
+                  (name Seen)
+                  (arg
+                    (path
+                      (name state)
+                      flag))
+                  (arg
+                    (path
+                      (name state)
+                      id))
+                  (arg
+                    (binary /
+                      (number 1)
+                      (number 2))))))))))))
+(def add_one
+  (function
+    (binder state
+      (type
+        (name Worker)))
+    (binder thread
+      (type
+        (name ThreadId)))
+    (binder host
+      (type
+        (name Host)))
+    (binder root
+      (type
+        (call
+          (name RootMask)
+          (arg
+            (name thread)))))
+    (result
+      (tuple_type
+        (given host)
+        (given root)
+        (binder result
+          (type
+            (call
+              (name Back)
+              (arg
+                (name state)))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name flag))
+            (field_pat
+              (name counter))
+            (field_pat shared
+              (name fact)))
+          (name state))
+        (expr
+          (call
+            (path
+              (name invariant)
+              take_mask)
+            (arg bound
+              (number 2))))
+        (expr
+          (call
+            (path
+              (name mutex)
+              lock)
+            (arg
+              (name flag))
+            (arg shared
+              (name fact))))
+        (let
+          (name old)
+          (deref
+            (name counter)))
+        (let
+          (name next)
+          (type
+            (name u64))
+          (match
+            (call
+              (name add_checked)
+              (arg a
+                (name old))
+              (arg b
+                (number 1)))
+            (branch
+              (ctor Ok
+                (fields
+                  (field_pat value
+                    (tuple
+                      (field_pat sum
+                        (name more))))))
+              (block
+                (tail
+                  (name more))))
+            (branch
+              (ctor Error)
+              (block
+                (tail
+                  (name old))))))
+        (write
+          (deref
+            (name counter))
+          (name next))
+        (expr
+          (call
+            (path
+              (name mutex)
+              unlock)
+            (arg
+              (name flag))
+            (arg shared
+              (name fact))))
+        (expr
+          (call
+            (path
+              (name invariant)
+              give_mask)))))))
+(def main
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)))
+    (body
+      (block
+        (let
+          (name flag)
+          (type
+            (name u64))
+          (number 0))
+        (let
+          (name counter)
+          (type
+            (name u64))
+          (number 0))
+        (expr
+          (call
+            (path
+              (name invariant)
+              take_mask)
+            (arg bound
+              (number 2))))
+        (let
+          (tuple
+            (field_pat shared
+              (name fact)))
+          (call
+            (path
+              (name mutex)
+              make)
+            (arg flag
+              (address_of
+                (name flag)))
+            (arg P
+              (call
+                (name Counter)
+                (arg
+                  (address_of
+                    (name counter)))))
+            (arg level
+              (number 1))))
+        (let
+          (ctor Ok
+            (fields
+              (field_pat value
+                (name first))))
+          (call
+            (path
+              (name threads)
+              spawn)
+            (arg state
+              (tuple
+                (arg flag
+                  (address_of
+                    (name flag)))
+                (arg counter
+                  (address_of
+                    (name counter)))
+                (arg shared
+                  (name fact))))
+            (arg run
+              (name add_one)))
+          (else
+            (branch
+              (ctor Error)
+              (block
+                (tail
+                  (match
+                    (call
+                      (name abort)
+                      (arg status
+                        (number 1)))))))))
+        (let
+          (ctor Ok
+            (fields
+              (field_pat value
+                (name second))))
+          (call
+            (path
+              (name threads)
+              spawn)
+            (arg state
+              (tuple
+                (arg flag
+                  (address_of
+                    (name flag)))
+                (arg counter
+                  (address_of
+                    (name counter)))
+                (arg shared
+                  (name fact))))
+            (arg run
+              (name add_one)))
+          (else
+            (branch
+              (ctor Error)
+              (block
+                (tail
+                  (match
+                    (call
+                      (name abort)
+                      (arg status
+                        (number 1)))))))))
+        (expr
+          (call
+            (path
+              (name threads)
+              join)
+            (arg thread
+              (name first))))
+        (expr
+          (call
+            (path
+              (name threads)
+              join)
+            (arg thread
+              (name second))))
+        (expr
+          (call
+            (path
+              (name mutex)
+              cancel)
+            (arg flag
+              (address_of
+                (name flag)))
+            (arg shared
+              (name fact))))
+        (expr
+          (match
+            (binary ==
+              (name flag)
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (expr
+                  (call
+                    (path
+                      (name mutex)
+                      was_free)))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (match
+                    (call
+                      (name abort)
+                      (arg status
+                        (number 1)))))))))
+        (expr
+          (call
+            (path
+              (name invariant)
+              give_mask)))
+        (expr
+          (call
+            (name exit)
+            (arg status
+              (name counter))))))))

@@ -1,0 +1,12 @@
+exit 1
+error[LUS4028]: a lambda captures a fact that is not objective: nothing says that `S`, in the type of `from`, is objective: the lambda takes `from` as a binder, or a fact `Objective` of that type is in scope
+   --> std/ghost.lus:252:54
+    |
+252 |         framed = function (frame, valid) { fits_step(from, to, frame, by, valid, law = law) },
+    |                                                      ^^^^
+    = variable: from
+    = objective: not decided
+    = part: S
+note: the function that captures it
+   --> std/ghost.lus:252:18
+1 error

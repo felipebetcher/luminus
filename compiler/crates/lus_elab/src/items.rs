@@ -5,7 +5,7 @@
 //! modules in the order of the session, so the names a module takes from
 //! another are there before it is read. A definition whose value is a module,
 //! `vec = std.vec;`, binds that module and is no item; so does a name a
-//! pattern on a module takes, `(Ptr, read = rd) = std.memory;`. Every other
+//! pattern on a module takes, `(Ref, read = rd) = std.memory;`. Every other
 //! definition, `extern` and forward declaration is an item.
 
 use std::collections::{BTreeMap, BTreeSet};

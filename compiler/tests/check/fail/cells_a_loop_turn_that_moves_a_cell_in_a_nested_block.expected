@@ -1,9 +1,0 @@
-error[LUS4005]: a read of a cell that is not full
-  --> compiler/tests/check/fail/cells_a_loop_turn_that_moves_a_cell_in_a_nested_block/main.lus:16:17
-   |
-16 |             a = p.deref;   //~ ERROR LUS4005
-   |                 ^^^^^^^
-   = cell: p.deref
-note: a read needs the content full: a `1` content moves out and leaves the cell `.Uninit`
-  --> compiler/tests/check/fail/cells_a_loop_turn_that_moves_a_cell_in_a_nested_block/main.lus:16:17
-1 error

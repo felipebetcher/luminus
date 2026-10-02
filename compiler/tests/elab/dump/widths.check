@@ -1,0 +1,89 @@
+exit 1
+error[LUS9001]: this compiler cannot check this yet: the operators `*`, `%`, `<<`, `>>`, `&`, `^` and `|`
+  --> examples/widths.lus:35:7
+   |
+35 |     { a & b } | { a ^ b }
+   |       ^^^^^
+   = what: the operators `*`, `%`, `<<`, `>>`, `&`, `^` and `|`
+
+error[LUS9001]: this compiler cannot check this yet: the operators `*`, `%`, `<<`, `>>`, `&`, `^` and `|`
+  --> examples/widths.lus:39:5
+   |
+39 |     x << 8 | x >> 8
+   |     ^^^^^^
+   = what: the operators `*`, `%`, `<<`, `>>`, `&`, `^` and `|`
+
+error[LUS2016]: an operator cannot be used here: `/` takes only the literal `2`
+  --> examples/widths.lus:43:5
+   |
+43 |     x / 10 * 10 + x % 10
+   |     ^^^^^^
+   = reason: `/` takes only the literal `2`
+
+error[LUS1004]: unknown name: `sub_u64` is not a name in scope
+  --> examples/widths.lus:47:13
+   |
+47 |     low + { high - low } / 2
+   |             ^^^^^^^^^^
+   = name: sub_u64
+   = where: machine
+note: `-` is `sub_u64` of the module `machine`
+  --> examples/widths.lus:47:13
+
+error[LUS1004]: unknown name: `sub_u64` is not a name in scope
+  --> examples/widths.lus:51:5
+   |
+51 |     0 - x
+   |     ^^^^^
+   = name: sub_u64
+   = where: machine
+note: `-` is `sub_u64` of the module `machine`
+  --> examples/widths.lus:51:5
+
+error[LUS1004]: unknown name: `lt_u64` is not a name in scope
+  --> examples/widths.lus:55:11
+   |
+55 |     match a < b {
+   |           ^^^^^
+   = name: lt_u64
+   = where: machine
+note: `<` is `lt_u64` of the module `machine`
+  --> examples/widths.lus:55:11
+
+error[LUS1004]: unknown name: `half_u64` is not a name in scope
+  --> examples/widths.lus:62:5
+   |
+62 |     x / 2 + x % 2
+   |     ^^^^^
+   = name: half_u64
+   = where: machine
+note: `/ 2` is `half_u64` of the module `machine`
+  --> examples/widths.lus:62:5
+
+error[LUS1004]: unknown name: `add_u64` is not a name in scope
+  --> examples/widths.lus:69:5
+   |
+69 |     wide + wide
+   |     ^^^^^^^^^^^
+   = name: add_u64
+   = where: machine
+note: `+` is `add_u64` of the module `machine`
+  --> examples/widths.lus:69:5
+
+error[LUS2002]: cannot infer: cannot infer `fits`; write `fits = ...`
+  --> examples/widths.lus:75:20
+   |
+75 |     (to = index) = convert(x = count, sign = .Unsigned, width = .W64);
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = type: IntLe(range_low(Unsigned, W64), int(count))
+   = unknown: ?10
+   = binder: fits
+   = write: fits = ...
+
+error[LUS4005]: a read of a cell that is not full: `bytes[..]` is not known to be full
+  --> examples/widths.lus:88:19
+   |
+88 |     match mix(a = bytes[0], b = bytes[1]) == 207 {
+   |                   ^^^^^^^^
+   = path: bytes[..]
+10 errors

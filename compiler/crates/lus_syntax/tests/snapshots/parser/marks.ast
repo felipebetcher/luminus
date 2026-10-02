@@ -22,8 +22,10 @@
           (name Nat))))))
 (def e
   (mark 1
-    (Ref
-      (name T))))
+    (call
+      (name Ref)
+      (arg
+        (name T)))))
 (def f
   (mark *
     (self_type)))

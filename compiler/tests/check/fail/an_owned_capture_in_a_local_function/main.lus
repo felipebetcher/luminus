@@ -3,7 +3,7 @@
 // so its mention in the body is LUS4004, which says to pass it as state. The
 // marker is on the lambda, where the capture stands.
 
-Heap = std.memory.Heap;
+Heap = 1 type { Heap };
 
 bad = function (heap: Heap, x: u64) -> Heap {
     make: function (y: u64) -> Heap = function (y) { heap };   //~ ERROR LUS4004

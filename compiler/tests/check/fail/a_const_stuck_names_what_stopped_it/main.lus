@@ -5,14 +5,14 @@
 
 field = function (o: Option(u64)) -> u64 {
     match o {
-        .Some(value) { const half_u64(x = value).h }   //~ ERROR LUS2029
+        .Some(value) { const div_exact(a = value, b = 2).quotient }   //~ ERROR LUS2029
         .None { 0 }
     }
 };
 
 state = function (x: u64) -> u64 {
     loop (n: u64 = x) unbounded {
-        const half_u64(x = n).h   //~ ERROR LUS2029
+        const div_exact(a = n, b = 2).quotient   //~ ERROR LUS2029
     }
 };
 

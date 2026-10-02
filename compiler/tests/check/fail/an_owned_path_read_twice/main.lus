@@ -3,7 +3,7 @@
 // class `1` of the field. `b.tag` is a `u64`, so reading it never or twice is
 // fine. The marker is on the use that broke it, the second one.
 
-Heap = std.memory.Heap;
+Heap = 1 type { Heap };
 
 Box = type { Box(heap: Heap, tag: u64) };
 

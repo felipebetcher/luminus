@@ -1,30 +1,30 @@
-error[LUS0001]: syntax error: write `ref const e`
+error[LUS0001]: syntax error: write `tracked const e`
+ --> compiler/tests/syntax/fail/prefixes_out_of_order.lus:7:15
+  |
+7 |     a = const tracked Heap;   //~ ERROR LUS0001 write `tracked const e`
+  |               ^^^^^^^
+  = found: `tracked`
+
+error[LUS0001]: syntax error: found `const`, expected an expression
  --> compiler/tests/syntax/fail/prefixes_out_of_order.lus:8:15
   |
-8 |     a = const ref buf;   //~ ERROR LUS0001 write `ref const e`
-  |               ^^^
-  = found: `ref`
+8 |     b = const const f(buf);   //~ ERROR LUS0001
+  |               ^^^^^
+  = found: `const`
+  = expected: an expression
 
-error[LUS0001]: syntax error: found `ref`, expected `const` or an expression
- --> compiler/tests/syntax/fail/prefixes_out_of_order.lus:9:13
+error[LUS0001]: syntax error: found `tracked`, expected `const` or an expression
+ --> compiler/tests/syntax/fail/prefixes_out_of_order.lus:9:17
   |
-9 |     b = ref ref buf;     //~ ERROR LUS0001
-  |             ^^^
-  = found: `ref`
+9 |     c = tracked tracked Heap; //~ ERROR LUS0001
+  |                 ^^^^^^^
+  = found: `tracked`
   = expected: `const`, an expression
 
-error[LUS0001]: syntax error: found `ref`, expected `const` or an expression
-  --> compiler/tests/syntax/fail/prefixes_out_of_order.lus:10:13
+error[LUS0001]: syntax error: write `1 const e`
+  --> compiler/tests/syntax/fail/prefixes_out_of_order.lus:10:15
    |
-10 |     c = mut ref buf;     //~ ERROR LUS0001
-   |             ^^^
-   = found: `ref`
-   = expected: `const`, an expression
-
-error[LUS0001]: syntax error: write `1 ref e`
-  --> compiler/tests/syntax/fail/prefixes_out_of_order.lus:11:13
-   |
-11 |     d = ref 1 buf;       //~ ERROR LUS0001
-   |             ^
+10 |     d = const 1 Heap;         //~ ERROR LUS0001 write `1 const e`
+   |               ^
    = found: `1`
 4 errors

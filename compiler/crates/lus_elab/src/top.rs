@@ -17,7 +17,7 @@ use lus_core::error::CoreError;
 use lus_core::ids::{CtorId, GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::signature::{GlobalDecl, GlobalKind};
 use lus_core::term::{PiClass, SortClass, Term, Unfold, Written};
-use lus_core::value::{Env, Head, Value};
+use lus_core::value::{Env, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk, zonk_type_con};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic, sort};
@@ -822,27 +822,14 @@ fn define(
 /// is expected, an argument given to a binder of type `c Type` or any other
 /// place, now that its holes are decided: `* Type` takes a type of class `*`,
 /// `1 Type` one of class `1` or `*` or not known, `0 Type` one of class `0`
-/// (`lang.md` 1.3). A `Ptr(T, static)` takes a `T` of class `*`
-/// (`lang.md` 2.10). A mismatch is LUS2019.
+/// (`lang.md` 1.3). A mismatch is LUS2019.
 fn check_classes(ctx: &mut Ctx) -> Elab<()> {
-    let static_region = ctx.cx().signature().builtins().static_region;
     for mut check in ctx.take_class_checks() {
         // The argument may have been an unknown where it was noted; it is
         // read again with every solution written in, under the variables of
         // that scope.
         let depth = Lvl(u32::try_from(check.types.len()).unwrap_or(u32::MAX));
         let env = Env::empty().extend((0..depth.0).map(|level| Value::var(Lvl(level))));
-        if let Some(region) = check.when_static {
-            let region = zonk(ctx.cx_mut(), depth, region)?;
-            let region = ctx.eval_in(&env, region)?;
-            let is_static = matches!(
-                ctx.force(&region)?,
-                Value::Rigid(Head::Global(id), ref spine) if Some(id) == static_region && spine.is_empty()
-            );
-            if !is_static {
-                continue;
-            }
-        }
         let term = zonk(ctx.cx_mut(), depth, check.arg)?;
         let arg = ctx.eval_in(&env, term)?;
         if let Some(kept) = check.kept {
@@ -863,13 +850,8 @@ fn check_classes(ctx: &mut Ctx) -> Elab<()> {
         let text = ctx.show_under(&misfit.ty, &check.names, &misfit.under);
         let found = roles::class_text(misfit.class);
         let wanted = check.sort.as_str();
-        let message = if check.when_static.is_some() {
-            format!(
-                "a static cell is shared by every mention, so `{text}` has to be of class `*`, and it is of class `{found}`"
-            )
-        } else {
-            format!("`{text}` is of class `{found}`, and a type of `{wanted} Type` stands here")
-        };
+        let message =
+            format!("`{text}` is of class `{found}`, and a type of `{wanted} Type` stands here");
         return Err(ElabError::of(
             Diagnostic::new(codes::CLASS_ARGUMENT_DOES_NOT_FIT, check.loc, message)
                 .with_data("argument", Data::str(text))
@@ -1261,13 +1243,6 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.effects", "Host", Builtin::Global(id)) => builtins.host = Some(id),
         // The type of what gives no value.
         ("std.prelude", "Unit", Builtin::Type(id)) => builtins.unit = Some(id),
-        // A record in memory is its fields in memory, and these are the two
-        // names the checker knows that by (`lang.md` 2.10).
-        ("std.memory", "Ptr", Builtin::Global(id)) => builtins.ptr = Some(id),
-        // The region whose pointers are copyable (`lang.md` 2.10).
-        ("std.memory", "static", Builtin::Global(id)) => builtins.static_region = Some(id),
-        ("std.memory", "heap", Builtin::Global(id)) => builtins.heap = Some(id),
-        ("std.memory", "stack", Builtin::Global(id)) => builtins.stack = Some(id),
         ("std.memory", "array_len", Builtin::Global(id)) => builtins.array_len = Some(id),
         // The parts of a token, with their functions and their orders, and
         // the size of a type: what decided arithmetic reads of them
@@ -1336,13 +1311,12 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.memory", "apart_ranges", Builtin::Global(id)) => builtins.apart_ranges = Some(id),
         ("std.memory", "agree", Builtin::Global(id)) => builtins.agree = Some(id),
         ("std.memory", "below_frozen", Builtin::Global(id)) => builtins.below_frozen = Some(id),
-        // The type of an array, which the checker knows as it knows `Ptr`
+        // The type of an array, which the checker knows as it knows `Ref`
         // (`lang.md` 2.10).
         ("std.prelude", "Array", Builtin::Global(id)) => builtins.array = Some(id),
         // The content of a cell and of an array (`lang.md` 2.10).
         ("std.prelude", "Content", Builtin::Type(id)) => builtins.content = Some(id),
         ("std.prelude", "contents", Builtin::Global(id)) => builtins.contents = Some(id),
-        ("std.prelude", "Place", Builtin::Global(id)) => builtins.place = Some(id),
         // What `[a, b]` and `[e; n]` are in an erased position, and the
         // functions over the content of an array (`lang.md` 2.10).
         ("std.prelude", "List", Builtin::Type(id)) => builtins.list = Some(id),

@@ -1,10 +1,10 @@
-error[LUS6001]: a `0 function` written to run handles a value with a size: the result has a size: `u64` is in the backend's table
+error[LUS6001]: a `0 function` written to run handles a value with a size: the result has a size: `Integer` is in the backend's table
   --> compiler/tests/holes/fail/an_axiom_whose_result_has_a_size/main.lus:11:12
    |
 11 | pub extern fresh: 0 function (heap: Heap) -> u64;   //~ ERROR LUS6001
    |            ^^^^^
    = type: u64
-   = reason: `u64` is in the backend's table
+   = reason: `Integer` is in the backend's table
 note: the result that has a size
   --> compiler/tests/holes/fail/an_axiom_whose_result_has_a_size/main.lus:11:46
 note: a `0 function` produces no code, so no value that occupies memory crosses it: declare a `function` if something runs, or write `0` on the binder if only the checker reads it

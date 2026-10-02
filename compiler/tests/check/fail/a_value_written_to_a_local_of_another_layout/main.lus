@@ -1,0 +1,14 @@
+// `mut x = e;` on a local with no address is a rebinding: the type of the
+// local may change by a write, and its layout may not (lang.md 2.10). A
+// `u64` written with an array is the error "`U` does not fit the cell of
+// `T`". A value of the same layout passes.
+
+pub rewrite = function (x: u64, y: (low: u64, high: u64)) -> (low: u64, high: u64) {
+    mut x = y;   //~ ERROR LUS4016
+    x
+};
+
+pub same = function (x: u64, y: u64) -> u64 {
+    mut x = y;
+    x
+};

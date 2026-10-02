@@ -4,24 +4,31 @@
 // This file and machine.lus are in scope in every file: their `pub` names are
 // bare, below the file's own names.
 //
-// Every type has a class: `0` exists only for the checker, `1` is used exactly
-// once at runtime, `*` is copied freely. A declared type writes its class. A
-// `type` has the largest class of its fields, or the class written before the
-// word `type`. A function whose result is of class `0` or is a type is erased:
-// a lemma, a spec function or a type former. `nth` returns a bare `T`, so it is
-// written `0 function` to be erased whatever `T` is.
+// Every type has a class (lang.md 1.1): `*` is in the program and copied, `1`
+// is in the program and used once, `tracked` is used once and has no bytes,
+// `0` exists only for the checker. A declared type writes its class. A `type`
+// has the class its fields give, or the class written before the word `type`.
+// A function whose result is of class `0` or is a type, and that takes nothing
+// used once, is erased: a lemma, a spec function or a type former. `nth`
+// returns a bare `T`, so it is written `0 function` to be erased whatever `T`
+// is.
 //
 // A call of an erased function is positional. A parameter whose name occurs in
 // the type of a later parameter or in the result, bare or under a constructor
 // or a type, is implicit: the checker finds it, and the call names it when it
 // cannot. An occurrence under a defined function does not count: `index` in
 // `Lt(index, length(items))` stays positional. A call of a function that runs
-// names its runtime arguments and finds its erased ones.
+// names its binders in the program, and its tokens and its erased binders are
+// found (lang.md 2.3).
 //
 // Every lemma here has a body. The only assumptions of the library are its
 // `extern` declarations.
 
-pub Unit = * type { pub Unit };
+// Unit has one value, which holds nothing. It is of class `0`, and `0` before
+// `type` says so of a type with no field: where a type is chosen by a `match`,
+// the branch that holds no token and no fact is Unit, and a binder of that
+// type takes nothing and gives nothing (lang.md 4.8, 4.10).
+pub Unit = 0 type { pub Unit };
 pub Empty = type { };
 
 // Not(P) is the type of functions from a proof of P to the empty type.
@@ -69,8 +76,8 @@ pub cong = function (
 };
 
 // Transport: give `value` the type Family(to) using a proof that from = to.
-// Eq has one constructor and no fields, so matching an erased Eq is allowed in
-// runtime code. It compiles to `value`.
+// Eq has one constructor and no fields, so code that runs may match on an
+// erased Eq (lang.md 1.3, rule 5). It compiles to `value`.
 pub cast = function (
     T: Type,
     from: 0 T,
@@ -86,8 +93,10 @@ pub cast = function (
 
 // ---- Option and decisions --------------------------------------------------
 // Option and Result have the class of what they hold: Option(u64) is copied,
-// Option(Heap) is used once, Option(Lt(a, b)) is erased. Dec and Maybe are of
-// class `*` whatever they hold: their tag runs and their proofs are erased.
+// Option(Lt(a, b)) is erased, and an Option of a token is used once and is in
+// the program, since only its tag says which of the two it is (lang.md 2.4).
+// Dec and Maybe are of class `*` whatever they hold: their tag runs and their
+// proofs are erased.
 
 pub Option = type (T: Type) {
     pub None,
@@ -101,29 +110,49 @@ pub Result = type (T: Type, E: Type) {
     pub Error(reason: E),
 };
 
-// A runtime decision about an erased proposition. Both fields are erased, and
-// `*` before `type` says that the tag runs: at runtime Dec(P) is a boolean
-// whose meaning the checker remembers.
+// A decision that runs about an erased proposition. Both fields are erased,
+// and `*` before `type` says that the tag runs: in the program Dec(P) is a
+// boolean whose meaning the checker remembers.
 pub Dec = * type (P: 0 Type) {
     pub Yes(proof: P),
     pub No(refutation: Not(P)),
 };
 
-// A proof that a runtime test may give, or not. An Option of a proof is erased
-// with the proof, so a runtime `match` cannot take it apart. `*` before `type`
-// says that the tag runs, as it does for Dec. `.No` carries nothing: the test
-// failed, and that refutes nothing.
+// A proof that a test that runs may give, or not. An Option of a proof is
+// erased with the proof, so a `match` that runs cannot take it apart. `*`
+// before `type` says that the tag runs, as it does for Dec. `.No` carries
+// nothing: the test failed, and that refutes nothing.
 pub Maybe = * type (P: 0 Type) {
     pub Yes(proof: P),
     pub No,
 };
 
+// A yes or a no of the specification. It is of class `0`: a function to Bool
+// says something of an erased value, as Reads and Writes of atomic.lus say
+// what a memory order has in it, and a type chooses by a `match` on it. A test
+// that runs gives a Dec or a Maybe.
+pub Bool = 0 type { pub Yes, pub No };
+
 // ---- No size ---------------------------------------------------------------
-// NoSize(T) says that a T occupies nothing at runtime. A hole fills it by
-// looking at T (lang.md 3.3). A declaration whose content is generic states it
-// of that content.
+// NoSize(T) says that a T occupies nothing when the program runs. A hole fills
+// it by looking at T (lang.md 3.3). A type of class `tracked` or `0` has no
+// size, so a generic declaration says it of a type variable by its sort,
+// `P: tracked Type`, and takes no proof.
 
 pub extern NoSize: function (T: Type) -> 0 Type;
+
+// Splits(T) says that every token a T holds has a part, so that a T may be
+// held by two at once: an access to a cell of T is split by part only under it
+// (memory.lus). A hole fills it by looking at T, as it fills NoSize.
+pub extern Splits: function (T: Type) -> 0 Type;
+
+// Objective(P) says that a P does not depend on what a thread has seen: what
+// one thread holds of it, any other thread holds as it is (lang.md 3.8). It is
+// what the content of an invariant that any thread opens has to be, and what
+// moves between two threads with no memory order (invariant.lus, atomic.lus).
+// A hole fills it by looking at P, as it fills NoSize. `P: tracked Type`: only
+// what has no bytes is asked.
+pub extern Objective: function (P: tracked Type) -> 0 Type;
 
 // ---- Natural numbers -------------------------------------------------------
 // Nat is the number the checker reasons with. It is of class `0`: it only ever
@@ -131,8 +160,9 @@ pub extern NoSize: function (T: Type) -> 0 Type;
 // declared unary and the checker keeps closed values in binary, so `3` and
 // .Succ(.Succ(.Succ(.Zero))) are the same value.
 //
-// add, sub and half are the functions a hole `_` interprets (lang.md 3.1). The
-// lemmas about Le below are proved by hand. New code writes `_`.
+// add, sub and half are the functions a hole `_` interprets (lang.md 3.1), with
+// div and rem by a literal, and pow2 at a closed width is a closed number to
+// it. The lemmas about Le below are proved by hand. New code writes `_`.
 
 pub Nat = type {
     pub Zero,
@@ -160,7 +190,7 @@ pub sub = function (a: Nat, b: Nat) -> Nat {
     }
 };
 
-// n / 2, rounded down. Recursion is two steps at a time. The spec of half_u64.
+// n / 2, rounded down. Recursion is two steps at a time.
 pub half = function (n: Nat) -> Nat {
     match n {
         .Zero { .Zero }
@@ -169,6 +199,111 @@ pub half = function (n: Nat) -> Nat {
                 .Zero { .Zero }
                 .Succ(n2) { .Succ(self(n2)) }
             }
+        }
+    }
+};
+
+// 2 to the power w: one past the largest value of an unsigned integer of width
+// w. `w` occurs nowhere else, so it is positional: pow2(64). On a closed width
+// the checker computes it in binary, so pow2(64) is the literal
+// 18446744073709551616 (lang.md 2.11).
+pub pow2 = function (w: Nat) -> Nat {
+    match w {
+        .Zero { 1 }
+        .Succ(w1) { add(self(w1), self(w1)) }
+    }
+};
+
+// The product. It is the spec of `*`, and a product of two numbers that are
+// not closed is an atom to a hole (lang.md 3.1).
+pub mul = function (a: Nat, b: Nat) -> Nat {
+    match a {
+        .Zero { .Zero }
+        .Succ(a1) { add(b, self(a1, b)) }
+    }
+};
+
+// One step of a division by d + 1 for each unit of `a`. `u` counts down from
+// `d`, and each time it is at zero one more quotient is counted and it starts
+// again. div_count gives the quotients counted, and rem_count what `u` is at
+// the end: `d` less the remainder.
+div_count = function (a: Nat, d: Nat, q: Nat, u: Nat) -> Nat {
+    match a {
+        .Zero { q }
+        .Succ(a1) {
+            match u {
+                .Zero { self(a1, d, .Succ(q), d) }
+                .Succ(u1) { self(a1, d, q, u1) }
+            }
+        }
+    }
+};
+
+rem_count = function (a: Nat, d: Nat, u: Nat) -> Nat {
+    match a {
+        .Zero { u }
+        .Succ(a1) {
+            match u {
+                .Zero { self(a1, d, d) }
+                .Succ(u1) { self(a1, d, u1) }
+            }
+        }
+    }
+};
+
+// The quotient, rounded down, and the remainder. Both are total: div(a, 0) is
+// 0 and rem(a, 0) is `a`. What divides on the machine owes that the divisor is
+// not zero (machine.lus).
+pub div = function (a: Nat, b: Nat) -> Nat {
+    match b {
+        .Zero { .Zero }
+        .Succ(d) { div_count(a, d, .Zero, d) }
+    }
+};
+
+pub rem = function (a: Nat, b: Nat) -> Nat {
+    match b {
+        .Zero { a }
+        .Succ(d) { sub(d, rem_count(a, d, d)) }
+    }
+};
+
+// The three operations on bits, and one of them on two bits: `a` and `b` are 0
+// or 1.
+pub Bitwise = type { pub And, pub Or, pub Xor };
+
+bit = function (op: Bitwise, a: Nat, b: Nat) -> Nat {
+    match op {
+        .And {
+            match a {
+                .Zero { .Zero }
+                .Succ(_) { b }
+            }
+        }
+        .Or {
+            match a {
+                .Zero { b }
+                .Succ(_) { 1 }
+            }
+        }
+        .Xor {
+            match a {
+                .Zero { b }
+                .Succ(_) { sub(1, b) }
+            }
+        }
+    }
+};
+
+// The operation on the low `w` bits of two numbers, bit by bit. It is the spec
+// of `&`, `|` and `^`. It is an atom to a hole: what a program needs of it is
+// a lemma.
+pub bitwise = function (op: Bitwise, w: Nat, a: Nat, b: Nat) -> Nat {
+    match w {
+        .Zero { .Zero }
+        .Succ(w1) {
+            rest = self(op, w1, half(a), half(b));
+            add(bit(op, rem(a, 2), rem(b, 2)), add(rest, rest))
         }
     }
 };
@@ -286,6 +421,163 @@ pub eq_nat = 0 function (a: Nat, b: Nat) -> Dec(Eq(a, b)) {
     }
 };
 
+// ---- Integers --------------------------------------------------------------
+// Int is the integers of specification, as Nat is the natural numbers: the
+// value of a signed machine integer is an Int (machine.lus). It is of class
+// `0`. .Neg(pred) is the number below zero -(pred + 1), so every integer has
+// one spelling. A literal where an Int is expected is one of the two: `5` is
+// .NonNeg(5) and `-1` is .Neg(0). The checker keeps closed values in binary.
+//
+// The functions mirror those of Nat, and a hole interprets them as it does
+// those, with no "at least zero" and a difference that is not truncated
+// (lang.md 3.1).
+
+pub Int = type {
+    pub NonNeg(value: Nat),
+    pub Neg(pred: Nat),
+};
+
+// a - b, of two natural numbers.
+pub int_diff = function (a: Nat, b: Nat) -> Int {
+    match b {
+        .Zero { .NonNeg(a) }
+        .Succ(b1) {
+            match a {
+                .Zero { .Neg(b1) }
+                .Succ(a1) { self(a1, b1) }
+            }
+        }
+    }
+};
+
+pub int_neg = function (x: Int) -> Int {
+    match x {
+        .NonNeg(a) { int_diff(.Zero, a) }
+        .Neg(p) { .NonNeg(.Succ(p)) }
+    }
+};
+
+// How far from zero.
+pub magnitude = function (x: Int) -> Nat {
+    match x {
+        .NonNeg(a) { a }
+        .Neg(p) { .Succ(p) }
+    }
+};
+
+pub int_add = function (x: Int, y: Int) -> Int {
+    match x {
+        .NonNeg(a) {
+            match y {
+                .NonNeg(b) { .NonNeg(add(a, b)) }
+                .Neg(q) { int_diff(a, .Succ(q)) }
+            }
+        }
+        .Neg(p) {
+            match y {
+                .NonNeg(b) { int_diff(b, .Succ(p)) }
+                .Neg(q) { .Neg(.Succ(add(p, q))) }
+            }
+        }
+    }
+};
+
+pub int_sub = function (x: Int, y: Int) -> Int {
+    int_add(x, int_neg(y))
+};
+
+pub int_mul = function (x: Int, y: Int) -> Int {
+    match x {
+        .NonNeg(a) {
+            match y {
+                .NonNeg(b) { .NonNeg(mul(a, b)) }
+                .Neg(q) { int_diff(.Zero, mul(a, .Succ(q))) }
+            }
+        }
+        .Neg(p) {
+            match y {
+                .NonNeg(b) { int_diff(.Zero, mul(.Succ(p), b)) }
+                .Neg(q) { .NonNeg(mul(.Succ(p), .Succ(q))) }
+            }
+        }
+    }
+};
+
+// The quotient rounded towards zero, and the remainder that goes with it, which
+// has the sign of `x`: what the division of the machine gives.
+pub int_div = function (x: Int, y: Int) -> Int {
+    match x {
+        .NonNeg(a) {
+            match y {
+                .NonNeg(b) { .NonNeg(div(a, b)) }
+                .Neg(q) { int_diff(.Zero, div(a, .Succ(q))) }
+            }
+        }
+        .Neg(p) {
+            match y {
+                .NonNeg(b) { int_diff(.Zero, div(.Succ(p), b)) }
+                .Neg(q) { .NonNeg(div(.Succ(p), .Succ(q))) }
+            }
+        }
+    }
+};
+
+pub int_rem = function (x: Int, y: Int) -> Int {
+    match x {
+        .NonNeg(a) { .NonNeg(rem(a, magnitude(y))) }
+        .Neg(p) { int_diff(.Zero, rem(.Succ(p), magnitude(y))) }
+    }
+};
+
+// The quotient by a natural number rounded down, and the remainder that goes
+// with it, which is never below zero: -1 gives -1 and m - 1. They are the spec
+// of a shift right of a signed integer, and of its bits.
+pub int_floor = function (x: Int, m: Nat) -> Int {
+    match x {
+        .NonNeg(a) { .NonNeg(div(a, m)) }
+        .Neg(p) { .Neg(div(p, m)) }
+    }
+};
+
+pub int_mod = function (x: Int, m: Nat) -> Nat {
+    match x {
+        .NonNeg(a) { rem(a, m) }
+        .Neg(p) { sub(sub(m, 1), rem(p, m)) }
+    }
+};
+
+// The orders. A number below zero is below every other, and two of them are in
+// the order opposite to that of their `pred`.
+pub IntLe = function (x: Int, y: Int) -> 0 Type {
+    match x {
+        .NonNeg(a) {
+            match y {
+                .NonNeg(b) { Le(a, b) }
+                .Neg(q) { Empty }
+            }
+        }
+        .Neg(p) {
+            match y {
+                .NonNeg(b) { Unit }
+                .Neg(q) { Le(q, p) }
+            }
+        }
+    }
+};
+
+pub IntLt = function (x: Int, y: Int) -> 0 Type {
+    IntLe(int_add(x, 1), y)
+};
+
+// ---- Depth -----------------------------------------------------------------
+// depth(P) is the largest bound of a Mask that the type P reaches, and 0 when
+// it reaches none (lang.md 3.6). The checker computes it by looking at P, as it
+// decides NoSize and Splits, and on a type variable it is an atom of the
+// arithmetic. It is declared here, after Nat, which it gives. A Trade says with
+// it how deep the part it keeps may be (trade.lus).
+
+pub extern depth: function (P: Type) -> Nat;
+
 // ---- Termination -----------------------------------------------------------
 // Acc(less, x): every chain x > y1 > y2 > ... under `less` is finite. To hold an
 // Acc of x is to hold an Acc of every y below x. A function that takes
@@ -293,7 +585,7 @@ pub eq_nat = 0 function (a: Nat, b: Nat) -> Dec(Eq(a, b)) {
 // recurses structurally on `fuel`, which is the only recursion the core knows
 // (lang.md 2.8). When no parameter goes down structurally, the checker infers
 // the measure and adds such a fuel itself (lang.md 2.14). Acc has one
-// constructor and only erased fields, so runtime code may take it apart, and
+// constructor and only erased fields, so code that runs may take it apart, and
 // nothing of it reaches the binary.
 
 pub Acc = 0 type (T: Type, less: function (small: T, big: T) -> 0 Type, x: T) {
@@ -397,8 +689,9 @@ pub wf_lex = function (
 };
 
 // ---- Lists -----------------------------------------------------------------
-// Like Nat, List is specification only. Its constructors hold runtime types, so
-// `0` before `type` declares it erased.
+// Like Nat, List is specification only. Its constructors hold types that are in
+// the program, so `0` before `type` declares it erased. A binder that writes
+// `tracked` holds a list of tokens: `nodes: tracked List(Entry)` (lang.md 2.4).
 
 pub List = 0 type (T: Type) {
     pub Nil,
@@ -567,6 +860,27 @@ pub length_take = function (
     }
 };
 
+// The same with nothing owed: `count`, or the whole length where the list is
+// shorter. `sub` is truncated, so one equation says both, and the arithmetic
+// of the checker reads it. It is how the length of a `take` is read where a
+// list is given for the content of an array (lang.md 2.10). The two holes are
+// arithmetic: a number less itself, and one more on both sides.
+pub length_take_any = function (T: Type, items: List(T), count: Nat)
+    -> Eq(length(take(count, items)), sub(length(items), sub(length(items), count))) {
+    match count {
+        .Zero { _ }
+        .Succ(count1) {
+            match items {
+                .Nil { .Refl }
+                .Cons(_, tail) {
+                    shorter = self(tail, count1);
+                    _
+                }
+            }
+        }
+    }
+};
+
 // Truncated: past the end, drop gives .Nil and the length is zero.
 pub length_drop = function (T: Type, items: List(T), count: Nat)
     -> Eq(length(drop(count, items)), sub(length(items), count)) {
@@ -628,6 +942,24 @@ pub drop_append = function (T: Type, left: List(T), right: List(T))
     match left {
         .Nil { .Refl }
         .Cons(_, tail) { self(tail) }
+    }
+};
+
+// A list cut anywhere and put back is the list. Past the end the first piece
+// is the whole list and the second is empty. It is what the access to an array
+// holds once it was cut by range and mended (lang.md 4.6).
+pub append_take_drop = function (T: Type, count: Nat, items: List(T))
+    -> Eq(append(take(count, items), drop(count, items)), items) {
+    match count {
+        .Zero { .Refl }
+        .Succ(count1) {
+            match items {
+                .Nil { .Refl }
+                .Cons(head, tail) {
+                    cong(function (rest) { .Cons(head, rest) }, self(count1, items = tail))
+                }
+            }
+        }
     }
 };
 
@@ -705,28 +1037,41 @@ pub drop_past = function (T: Type, list: List(T), n: Nat, item: T, past: Le(leng
 };
 
 // ---- Contents and arrays ---------------------------------------------------
-// Every binder with a size is a cell, and the checker keeps its content: a value
-// of Content(T), .Uninit or .Init(value) (lang.md 2.10). The content of an array
-// Array(T, n) is a List(Content(T)) of length n. Programs write .Uninit, in facts
-// and in [.Uninit; n], and never .Init: a T where a Content(T) is expected is its
+// A cell is a place in memory that holds a T, and its content is a value of
+// Content(T): .Uninit or .Init(value) (lang.md 2.10). The access to the cell
+// says which, in its type. The content of an array Array(T, n) is a
+// List(Content(T)) of length n. Programs write .Uninit, in types and in
+// [.Uninit; n], and never .Init: a T where a Content(T) is expected is its
 // .Init, and a List(T) where a List(Content(T)) is expected is its `contents`.
+//
+// An erased value of Array(T, n) is such a list, and its length is known to be
+// `n`. A list given where one is expected owes that length. The checker reads
+// `length` through the functions of this file by the lemmas of this file:
+// length_append, length_replicate, length_take_any, length_drop, length_update
+// and length_contents. It decides the rest by arithmetic (lang.md 2.10).
 //
 // content_at and update read and write one content of a list. Both are total:
 // out of range content_at is .Uninit and update changes nothing. The checker
 // reduces them in types and proofs with the steps of lang.md 3.1, and the
 // lemmas after them are those steps, each with its conditions as hypotheses.
 
-// An abstract place: the identity of a cell, which the type of a lend names.
-pub extern Place: 0 Type;
-
 // n values of T at consecutive addresses, of the class of T. The checker and
-// the backend know it, as they know Ptr (lang.md 2.10). [e; n] and [a, b, c]
-// are its values.
+// the backend know it, as they know Ref (lang.md 2.10). [e; n] and [a, b, c]
+// are its values. In an erased position it is the list of the contents of its
+// cells.
 pub extern Array: function (T: 1 Type, n: Nat) -> 1 Type;
 
 pub Content = 0 type (T: Type) {
     pub Uninit,
     pub Init(value: T),
+};
+
+// A content that is full: what a read asks of the cell it reads (lang.md
+// 2.10). `content` is an index, so the one constructor fits only .Init. The
+// checker decides it, by the steps of the contents below, and `value` is then
+// what the read gives (lang.md 3.1).
+pub Full = 0 type (T: Type, content: Content(T)) {
+    pub Full(value: T): Self(.Init(value)),
 };
 
 // The content of an array full of `items`.
@@ -873,7 +1218,7 @@ pub content_at_contents = function (T: Type, items: List(T), i: Nat, in_bounds: 
     }
 };
 
-// The two pieces of a split: `take` and `drop` of the content.
+// The two pieces of an array cut by range: `take` and `drop` of the content.
 pub content_at_take = function (T: Type, c: List(Content(T)), n: Nat, i: Nat, in_range: Lt(i, n))
     -> Eq(content_at(take(n, c), i), content_at(c, i)) {
     match n {
@@ -983,4 +1328,227 @@ pub snoc_spare = function (
 ) {
     .Refl = room;
     update_snoc(items, item, replicate(rest, .Uninit))
+};
+
+// ---- Pieces of an array ----------------------------------------------------
+// The access to an array is cut by range and by cell, and mended from its
+// pieces (lang.md 4.6). The content of a piece is spelled one way, whatever
+// cuts made it:
+//   the first k cells            take(k, cells)
+//   the cells from k on          drop(k, cells)
+//   count cells from `from`      take(count, drop(from, cells))
+//   the cell at i                content_at(cells, i)
+// The lemmas below bring a piece of a piece to that spelling, and say what the
+// pieces hold once they are mended. The checker calls them where it cuts and
+// where it mends, so a program states none of them.
+
+// The front of a front is a front of the list.
+pub take_take = function (T: Type, items: List(T), m: Nat, n: Nat, fits: Le(m, n))
+    -> Eq(take(m, take(n, items)), take(m, items)) {
+    match m {
+        .Zero { .Refl }
+        .Succ(m1) {
+            match n {
+                .Zero { match fits { } }
+                .Succ(n1) {
+                    match items {
+                        .Nil { .Refl }
+                        .Cons(head, tail) {
+                            cong(
+                                function (rest) { .Cons(head, rest) },
+                                self(tail, le_pred_both(fits)),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// The back of a front is a range of the list.
+pub drop_take = function (T: Type, from: Nat, count: Nat, items: List(T))
+    -> Eq(drop(from, take(add(from, count), items)), take(count, drop(from, items))) {
+    match from {
+        .Zero { .Refl }
+        .Succ(from1) {
+            match items {
+                .Nil {
+                    match count {
+                        .Zero { .Refl }
+                        .Succ(_) { .Refl }
+                    }
+                }
+                .Cons(_, tail) { self(from1, count, tail) }
+            }
+        }
+    }
+};
+
+// The back of a back is a back of the list.
+pub drop_drop = function (T: Type, from: Nat, count: Nat, items: List(T))
+    -> Eq(drop(count, drop(from, items)), drop(add(from, count), items)) {
+    match from {
+        .Zero { .Refl }
+        .Succ(from1) {
+            match items {
+                .Nil {
+                    match count {
+                        .Zero { .Refl }
+                        .Succ(_) { .Refl }
+                    }
+                }
+                .Cons(_, tail) { self(from1, count, tail) }
+            }
+        }
+    }
+};
+
+// The same for one cell, with the successor written: dropping one more is
+// dropping the next.
+pub drop_one = function (T: Type, i: Nat, items: List(T))
+    -> Eq(drop(1, drop(i, items)), drop(.Succ(i), items)) {
+    match i {
+        .Zero { .Refl }
+        .Succ(i1) {
+            match items {
+                .Nil { .Refl }
+                .Cons(_, tail) { self(i1, tail) }
+            }
+        }
+    }
+};
+
+// The cells from `i` on are the cell at `i` and the cells after it.
+pub drop_at = function (T: Type, c: List(Content(T)), i: Nat, inside: Lt(i, length(c)))
+    -> Eq(drop(i, c), .Cons(content_at(c, i), drop(.Succ(i), c))) {
+    match c {
+        .Nil { match inside { } }
+        .Cons(_, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) { self(tail, i1, lt_pred(_, _, inside)) }
+            }
+        }
+    }
+};
+
+// A range of one cell holds that cell: what the access to one cell of an array
+// holds when it is taken as the access to a cell.
+pub take_one = function (T: Type, c: List(Content(T)), i: Nat, inside: Lt(i, length(c)))
+    -> Eq(take(1, drop(i, c)), .Cons(content_at(c, i), .Nil)) {
+    match c {
+        .Nil { match inside { } }
+        .Cons(_, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) { self(tail, i1, lt_pred(_, _, inside)) }
+            }
+        }
+    }
+};
+
+// The three pieces of a cut around a range, mended as they were cut, are the
+// list. With the range changed to `r` they are
+// append(take(from, items), append(r, drop(add(from, count), items))), which
+// is what two mends give and needs no lemma.
+pub mend_range = function (T: Type, from: Nat, count: Nat, items: List(T))
+    -> Eq(
+        append(
+            take(from, items),
+            append(take(count, drop(from, items)), drop(add(from, count), items)),
+        ),
+        items,
+    ) {
+    match from {
+        .Zero { append_take_drop(count) }
+        .Succ(from1) {
+            match items {
+                .Nil {
+                    match count {
+                        .Zero { .Refl }
+                        .Succ(_) { .Refl }
+                    }
+                }
+                .Cons(head, tail) {
+                    cong(function (rest) { .Cons(head, rest) }, self(from1, count, items = tail))
+                }
+            }
+        }
+    }
+};
+
+// The pieces of a cut around one cell, mended as they were cut, are the list.
+pub mend_cell = function (T: Type, c: List(Content(T)), i: Nat, inside: Lt(i, length(c)))
+    -> Eq(append(take(i, c), .Cons(content_at(c, i), drop(.Succ(i), c))), c) {
+    match c {
+        .Nil { match inside { } }
+        .Cons(head, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) {
+                    cong(
+                        function (rest) { .Cons(head, rest) },
+                        self(i1, lt_pred(_, _, inside), c = tail),
+                    )
+                }
+            }
+        }
+    }
+};
+
+// Mended with the cell changed to `value`, they are the list with that cell
+// written.
+pub mend_update = function (
+    T: Type,
+    c: List(Content(T)),
+    i: Nat,
+    value: Content(T),
+    inside: Lt(i, length(c)),
+) -> Eq(append(take(i, c), .Cons(value, drop(.Succ(i), c))), update(c, i, value)) {
+    match c {
+        .Nil { match inside { } }
+        .Cons(head, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) {
+                    cong(
+                        function (rest) { .Cons(head, rest) },
+                        self(tail, i1, value, lt_pred(_, _, inside)),
+                    )
+                }
+            }
+        }
+    }
+};
+
+// A cell written with what it holds leaves the list as it was: the content of
+// an array whose cell was taken and came back unchanged.
+pub update_same = function (T: Type, c: List(Content(T)), i: Nat)
+    -> Eq(update(c, i, content_at(c, i)), c) {
+    match c {
+        .Nil { .Refl }
+        .Cons(head, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(i1) { cong(function (rest) { .Cons(head, rest) }, self(i1, c = tail)) }
+            }
+        }
+    }
+};
+
+// An equation between two lists is one between the arrays they are, where
+// both have the length of the array (lang.md 2.10). A lemma of this file is
+// about lists, and the content of an array is an erased array: this is how
+// the access to an array is cast along such a lemma. The checker calls it
+// where it cuts and where it mends.
+pub array_eq = function (
+    T: Type,
+    n: Nat,
+    a: 0 Array(T, n),
+    b: 0 Array(T, n),
+    same: Eq(a, b, T = List(Content(T))),
+) -> Eq(a, b) {
+    .Refl = same;
+    .Refl
 };

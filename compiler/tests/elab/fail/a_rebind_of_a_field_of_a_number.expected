@@ -1,8 +1,8 @@
 error[LUS2011]: a value has no such field: this value has no field `pred`: its type is `Nat`
- --> compiler/tests/elab/fail/a_rebind_of_a_field_of_a_number/main.lus:7:7
+ --> compiler/tests/elab/fail/a_rebind_of_a_field_of_a_number/main.lus:7:11
   |
-7 |     n.pred = k;   //~ ERROR LUS2011
-  |       ^^^^
+7 |     mut n.pred = k;   //~ ERROR LUS2011
+  |           ^^^^
   = name: pred
   = type: Nat
 1 error

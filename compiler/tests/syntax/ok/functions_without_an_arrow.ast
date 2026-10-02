@@ -2,8 +2,10 @@
   (function
     (binder host
       (type
-        (Ref
-          (name Host))))
+        (call
+          (name Ref)
+          (arg
+            (name Host)))))
     (binder code
       (type
         (name u64)))
@@ -13,16 +15,14 @@
           (call
             (name puts)
             (arg
-              (ref
-                (name host)))
+              (name host))
             (arg text
               (str "done"))))
         (expr
           (call
             (name exit)
             (arg
-              (ref
-                (name host)))
+              (name host))
             (arg status
               (name code))))))))
 (def (pub) start
@@ -35,8 +35,10 @@
           (function
             (binder host
               (type
-                (Ref
-                  (name Host))))
+                (call
+                  (name Ref)
+                  (arg
+                    (name Host)))))
             (body
               (block
                 (expr
@@ -61,8 +63,10 @@
   (function
     (binder host
       (type
-        (Ref
-          (name Host))))))
+        (call
+          (name Ref)
+          (arg
+            (name Host)))))))
 (def (pub) Thunk
   (function))
 (def (pub) Make

@@ -66,9 +66,8 @@
         (number 4)))))
 (def (pub) Shared
   (mark 0
-    (Ref
-      (Const
-        (name Str)))))
+    (const
+      (name Str))))
 (def (pub) keep
   (function
     (binder T

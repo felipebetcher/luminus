@@ -35,8 +35,14 @@ Dec = function (P: 0 Type) { Dec(P); }
 Maybe erased : function (P: 0 Type) -> Type
 roles Maybe(P positional)
 Maybe = function (P: 0 Type) { Maybe(P); }
+Bool erased : Type
+Bool = Bool
 extern NoSize : function (T: Type) -> 0 Type
 roles NoSize(T positional)
+extern Splits : function (T: Type) -> 0 Type
+roles Splits(T positional)
+extern Objective : function (P: tracked Type) -> 0 Type
+roles Objective(P positional)
 roles Unit.Unit()
 roles Eq.Refl()
 roles Option.None()
@@ -47,3 +53,5 @@ roles Dec.Yes(proof implicit)
 roles Dec.No(refutation implicit)
 roles Maybe.Yes(proof implicit)
 roles Maybe.No()
+roles Bool.Yes()
+roles Bool.No()
