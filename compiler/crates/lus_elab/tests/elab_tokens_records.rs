@@ -8,11 +8,6 @@ use memory_lib::{Out, accepted, accepted_but, refused, refused_beside};
 
 const FILE: &str = "elab_tokens_records";
 
-/// What the kernel says of a function that stores to a cell of the block of
-/// a `Stack` (below) and mends the access: it refuses a term the checker
-/// made there.
-const STACK_KERNEL: &[&str] = &["Mismatch at ``"];
-
 /// A record of two words, and one whose constructor is its module's alone.
 const POINT: &str = "\
 pub Point = type { Point(x: u64, y: u64) };
@@ -322,9 +317,13 @@ fn a_field_whose_content_needs_an_equation_in_scope_is_cast_along_it() {
              \x20   stored = set_nth_append(held.items, [.Uninit; sub(nat(held.cap), nat(held.len))], nat(index), value, in_bounds);\n\
              }};\n"
         ),
-        STACK_KERNEL,
+        &[],
     );
     assert!(out.dump.contains("cast("), "{}", out.dump);
+    // The content of the block is an erased array: the equation the cast
+    // goes along is the one between the two arrays (`lang.md` 2.10).
+    assert!(out.dump.contains("array_eq("), "{}", out.dump);
+    assert!(!out.dump.contains("function (x: List("), "{}", out.dump);
 }
 
 /// The same with a hole in the equation (`lang.md` 3.1): the type of the
@@ -344,7 +343,7 @@ fn an_equation_in_scope_whose_proof_holds_a_hole_is_read_by_the_mend() {
              \x20   stored = set_nth_append(held.items, [.Uninit; sub(nat(held.cap), nat(held.len))], nat(index), value, _);\n\
              }};\n"
         ),
-        STACK_KERNEL,
+        &[],
     );
 }
 

@@ -45,28 +45,9 @@ const CONST: &str = "a constant is not a value form its term computes to";
 /// on that `Dec`: the kernel reads a use of `turn` that the class of its
 /// type does not allow (`lang.md` 1.3).
 ///
-/// `set` of `vec.lus` stores to a cell of the block and gives the access
-/// to the whole back, mended to the content its fields give. The access to
-/// the block is cast along an equation between two lists, and the family of
-/// the cast is over a `List(Content(T))`: a variable of that type given for
-/// the content of an `Array(T, nat(cap))`, whose length nothing decides.
-/// The family of such a cast is over the array (`lang.md` 2.10), so the term
-/// the checker made there is the one that is wrong.
-///
 /// `main` of `widths.lus` holds a local array of three `u8`, bound to a
 /// list of literals, among other bindings: the kernel refuses a term there
 /// that it accepts where the binding stands alone in a function.
-///
-/// `push` and `free` of `vec.lus` give the access to the block where its
-/// content is asked in another spelling, equal by the steps of the contents
-/// (`lang.md` 3.1). The access is cast along an equation between the two
-/// contents of the block, made by `cong` from the one between the two lists:
-/// the function of that `cong` takes `x: List(Content(T))` and gives `x` for
-/// the content of an `Array(T, nat(cap))`. Nothing decides the length of
-/// `x`, and that is the term the kernel refuses. The equation between the
-/// two arrays is the one `array_eq` of the prelude gives, each list owing
-/// its length there (`lang.md` 2.10), so the term the checker made is the
-/// one that is wrong, as in `set`.
 ///
 /// `drain` of `chain.lus` calls `pop` with `A = A`, the allocator it took as
 /// a key itself: the kernel does not read a key given a key as a value form
@@ -74,9 +55,6 @@ const CONST: &str = "a constant is not a value form its term computes to";
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/arc.lus", "no_turn", USES),
     ("std/chain.lus", "drain", CONST),
-    ("std/vec.lus", "set", MISMATCH),
-    ("std/vec.lus", "push", MISMATCH),
-    ("std/vec.lus", "free", MISMATCH),
     ("examples/widths.lus", "main", MISMATCH),
 ];
 

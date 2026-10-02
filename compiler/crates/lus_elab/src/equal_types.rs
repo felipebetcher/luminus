@@ -55,6 +55,23 @@ struct Step {
     to: Value,
     /// The family `function (x) { F(b1, .., x, .., an); }` of the step.
     family: TermId,
+    /// Set where the step is at the content of an access to an array, and
+    /// both contents are full (`lang.md` 2.10).
+    cells: Option<Cells>,
+}
+
+/// A step between two full contents of an array. The equation it owes is
+/// the one between the lists the two hold, and the cast goes along the
+/// equation between the two arrays.
+struct Cells {
+    /// `List(Content(T))`, the type of the two lists.
+    list: Value,
+    /// The list the value holds.
+    from: Value,
+    /// The list its place asks for.
+    to: Value,
+    /// The type of the value before the step.
+    found: Value,
 }
 
 /// What 3.4 did with one value.
@@ -241,10 +258,11 @@ pub fn try_cast(
             Some(stands_at) => stands_at,
             None => *at.insert(ctx.add_cast(mismatch)),
         };
-        let goal = Value::TypeCon(
-            eq,
-            Args::from(vec![step.ty.clone(), step.from.clone(), step.to.clone()]),
-        );
+        let sides = match &step.cells {
+            Some(cells) => vec![cells.list.clone(), cells.from.clone(), cells.to.clone()],
+            None => vec![step.ty.clone(), step.from.clone(), step.to.clone()],
+        };
+        let goal = Value::TypeCon(eq, Args::from(sides));
         // An equation that cannot be stated over the locals in scope has no
         // cast, and the mismatch stands (`lang.md` 3.4).
         let (proof, _) = match ctx.hole_asked_by(&goal, origin, Some(AskedBy::Cast(stands_at))) {
@@ -257,6 +275,15 @@ pub fn try_cast(
             }
             Err(error) => return Err(error),
         };
+        if let Some(cells) = &step.cells {
+            let along = crate::memory::Along::Cells(proof);
+            let place = (CONTENT, &step.to);
+            let (over, _) =
+                crate::moves::cast_token(ctx, origin, made, &cells.found, place, along)?
+                    .ok_or(ElabError::Core(CoreError::Malformed))?;
+            made = over;
+            continue;
+        }
         let ty_term = ctx.quote(&step.ty)?;
         let from_term = ctx.quote(&step.from)?;
         let to_term = ctx.quote(&step.to)?;
@@ -314,10 +341,7 @@ pub fn cast_along(
     if let Some(slot) = args.get_mut(place) {
         *slot = to.clone();
     }
-    let made_ty = match left.former {
-        Former::Inductive(id) => Value::TypeCon(id, Args::from(args)),
-        Former::Declared(id) => Value::Rigid(Head::Global(id), vec![Elim::App(Args::from(args))]),
-    };
+    let made_ty = formed(left.former, args);
     let ty_term = ctx.quote(&ty)?;
     let from_term = ctx.quote(&from)?;
     let to_term = ctx.quote(to)?;
@@ -329,6 +353,17 @@ pub fn cast_along(
     );
     Ok(Some((made, made_ty)))
 }
+
+/// A former applied to arguments.
+fn formed(former: Former, args: Vec<Value>) -> Value {
+    match former {
+        Former::Inductive(id) => Value::TypeCon(id, Args::from(args)),
+        Former::Declared(id) => Value::Rigid(Head::Global(id), vec![Elim::App(Args::from(args))]),
+    }
+}
+
+/// The place of the content among the arguments of `Access`.
+const CONTENT: usize = 2;
 
 /// A term of the type `family(from)` as a term of the type `family(to)`,
 /// along a proof that the two are equal (`lang.md` 3.4): a call of `cast`
@@ -414,6 +449,20 @@ fn steps(
         let Some(family) = family(ctx, cast, right.former, binders, &args, place, &ty)? else {
             return Ok(Err(Cast::Stops(the_family_is_no_type(ctx, binders, place))));
         };
+        let access = ctx.cx().signature().builtins().access;
+        let cells = match right.former {
+            Former::Declared(id) if Some(id) == access && place == CONTENT => {
+                crate::memory::cells_of_contents(ctx, &ty, &from, &to)?.map(|(list, from, to)| {
+                    Cells {
+                        list,
+                        from,
+                        to,
+                        found: formed(right.former, args.clone()),
+                    }
+                })
+            }
+            _ => None,
+        };
         if let Some(slot) = args.get_mut(place) {
             *slot = to.clone();
         }
@@ -422,6 +471,7 @@ fn steps(
             from,
             to,
             family,
+            cells,
         });
     }
     Ok(Ok(steps))

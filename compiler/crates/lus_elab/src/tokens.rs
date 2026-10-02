@@ -144,7 +144,7 @@ struct Fit {
     /// The arguments proved the same as the ones asked: the place of each,
     /// the argument asked and the proof. The token is cast along each
     /// (`lang.md` 4.6).
-    casts: Vec<(usize, Value, TermId)>,
+    casts: Vec<(usize, Value, crate::memory::Along)>,
     /// An address neither proved the same as the one asked nor apart.
     doubt: Option<crate::memory::Doubt>,
     /// What keeps the candidate that the address chose from answering.
@@ -1710,7 +1710,8 @@ fn same_argument(
     Ok(
         match crate::memory::same_address(ctx, &asked, held, &ty, request.origin)? {
             crate::memory::Same::Proved(proof) => {
-                fit.casts.push((place, asked, proof));
+                fit.casts
+                    .push((place, asked, crate::memory::Along::Argument(proof)));
                 Answer::Yes
             }
             crate::memory::Same::Apart => Answer::No,
@@ -1770,8 +1771,7 @@ fn take_cast(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit)
     }
     let mut ty = candidate.ty.clone();
     for (place, to, proof) in &fit.casts {
-        let cast =
-            crate::equal_types::cast_along(ctx, request.origin, term, &ty, (*place, to), *proof)?;
+        let cast = crate::moves::cast_token(ctx, request.origin, term, &ty, (*place, to), *proof)?;
         let Some((made, made_ty)) = cast else {
             return Err(ElabError::not_built_yet(
                 ctx.loc(request.origin),
