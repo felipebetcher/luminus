@@ -20,6 +20,11 @@
 //!                                                     a constant in read-only
 //!                                                     static data, one datum
 //!                                                     for each leaf of `lay`
+//!            | "data" DATAID ":" lay "=" "{" row* "}" the same over lines:
+//!                                                     `{` ends the first, each
+//!                                                     row is a line, and `}`
+//!                                                     is the last, alone
+//! row      ::= datum {"," datum} [ "," ]
 //! datum    ::= NUM                                    a 64 bit word
 //!            | int NUM                                an integer of that width
 //!            | "null"
@@ -263,8 +268,9 @@ struct Token {
 }
 
 /// How long a line may be. A file that goes past it is not one a person or a
-/// compiler wrote, and reading it would cost more than it is worth.
-const LINE_LIMIT: usize = 65_536;
+/// compiler wrote, and reading it would cost more than it is worth. The
+/// printer writes a constant over lines so that none goes past it.
+pub(crate) const LINE_LIMIT: usize = 65_536;
 
 /// The punctuation of the grammar. The two letter ones come first, so that
 /// `->` is not read as `-`.
@@ -609,6 +615,12 @@ impl Line {
             }
             self.punct(",")?;
         }
+    }
+
+    /// True when what is left of the line is `{` alone: the line opens an
+    /// item that goes on over the lines after it.
+    fn opens(&self) -> bool {
+        self.at + 1 == self.tokens.len() && matches!(self.peek(), Some(Tok::Punct("{")))
     }
 
     /// Says that the line holds nothing more.
@@ -962,6 +974,9 @@ enum State {
     Top,
     InFunction(Box<RawFunction>),
     SkipFunction,
+    /// Inside a constant written over lines. `None` when its first line was
+    /// wrong: its rows are skipped up to the line that closes it.
+    InData(Option<Box<RawData>>),
 }
 
 /// Reads the whole file into a raw program, one line at a time.
@@ -1000,13 +1015,16 @@ fn read(text: &str, errors: &mut Errors) -> RawProgram {
                 }
             }
             State::InFunction(function) => read_in_function(&mut line, function, &mut raw, errors),
+            State::InData(data) => read_in_data(&mut line, data, &mut raw, errors),
         };
     }
-    if let State::InFunction(function) = state {
-        errors.at(
+    match state {
+        State::InFunction(function) => errors.at(
             last,
             format!("the function `{}` is not closed", function.name.name),
-        );
+        ),
+        State::InData(_) => errors.at(last, "the constant is not closed"),
+        State::Top | State::SkipFunction => {}
     }
     raw
 }
@@ -1027,7 +1045,23 @@ fn read_top(line: &mut Line, raw: &mut RawProgram, errors: &mut Errors) -> State
         "layout" => push_item(&mut raw.layouts, read_layout(line)),
         "symbol" => push_item(&mut raw.symbols, read_symbol(line)),
         "string" => push_item(&mut raw.strings, read_string(line)),
-        "data" => push_item(&mut raw.data, read_data(line)),
+        "data" => {
+            // The last token is read before the line is: a first line that
+            // is wrong still opens the rows after it.
+            let opens = matches!(line.tokens.last(), Some(token) if token.tok == Tok::Punct("{"));
+            match read_data(line) {
+                Ok((data, false)) => {
+                    raw.data.push(data);
+                    Ok(())
+                }
+                Ok((data, true)) => return State::InData(Some(Box::new(data))),
+                Err(found) if opens => {
+                    errors.push(found);
+                    return State::InData(None);
+                }
+                Err(found) => Err(found),
+            }
+        }
         "main" => match read_main(line) {
             Ok(name) => {
                 raw.main = Some(name);
@@ -1125,15 +1159,62 @@ fn read_string(line: &mut Line) -> Result<RawString, TextError> {
     Ok(RawString { id, bytes })
 }
 
-/// `data d0: lay = { datum, datum }`
-fn read_data(line: &mut Line) -> Result<RawData, TextError> {
+/// `data d0: lay = { datum, datum }`, or `data d0: lay = {` and nothing
+/// more, the first line of a constant written over lines. True for the
+/// second.
+fn read_data(line: &mut Line) -> Result<(RawData, bool), TextError> {
     let id = line.tagged('d', "the name of a constant")?;
     line.punct(":")?;
     let lay = read_ty(line)?;
     line.punct("=")?;
+    if line.opens() {
+        let leaves = Vec::new();
+        return Ok((RawData { id, lay, leaves }, true));
+    }
     let leaves = line.list("{", "}", |line| read_datum(line, 0))?;
     line.nothing_more("a constant")?;
-    Ok(RawData { id, lay, leaves })
+    Ok((RawData { id, lay, leaves }, false))
+}
+
+/// Reads one line inside a constant written over lines: a row of its leaves,
+/// or the `}` that closes it.
+fn read_in_data(
+    line: &mut Line,
+    data: Option<Box<RawData>>,
+    raw: &mut RawProgram,
+    errors: &mut Errors,
+) -> State {
+    if line.eat_punct("}") {
+        if let Err(found) = line.nothing_more("a constant") {
+            errors.push(found);
+        }
+        if let Some(data) = data {
+            raw.data.push(*data);
+        }
+        return State::Top;
+    }
+    let Some(mut data) = data else {
+        return State::InData(None);
+    };
+    if let Err(found) = read_row(line, &mut data.leaves) {
+        errors.push(found);
+    }
+    State::InData(Some(data))
+}
+
+/// `datum, datum,`: the leaves of one row, where the last comma may be left
+/// out.
+fn read_row(line: &mut Line, leaves: &mut Vec<RawDatum>) -> Result<(), TextError> {
+    loop {
+        leaves.push(read_datum(line, 0)?);
+        if line.done() {
+            return Ok(());
+        }
+        line.punct(",")?;
+        if line.done() {
+            return Ok(());
+        }
+    }
 }
 
 /// The value of one leaf of a constant. A variant holds values in turn, as

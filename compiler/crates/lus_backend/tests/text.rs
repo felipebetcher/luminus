@@ -11,7 +11,7 @@ use lus_backend::rir::build::Builder;
 use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::print::print_program;
 use lus_backend::rir::verify::verify;
-use lus_backend::rir::{CArg, CType, CtorDef, End, FunctionFacts, Lay, Op, ParamFacts, Ty};
+use lus_backend::rir::{CArg, CType, CtorDef, Datum, End, FunctionFacts, Lay, Op, ParamFacts, Ty};
 
 /// Every instruction and every end of a block, in one program.
 const EVERY_OP: &str = r#"variant Dec { yes; no; }
@@ -528,7 +528,7 @@ fn a_program_the_builder_makes_reads_back_as_itself() {
 }
 
 /// Texts that are wrong in one way each, to be cut up like the good ones.
-const BROKEN: [&str; 17] = [
+const BROKEN: [&str; 21] = [
     "variant OptionPtr { some(ptr); none; }\n",
     "layout A = struct { [i64; 2 }\n",
     "function f() -> () {\nb0():\n    v0 = alloca i64\n    return\n}\n",
@@ -546,6 +546,10 @@ const BROKEN: [&str; 17] = [
     "function f(v0: i64) -> (i64) {\nb0(v0: i64):\n    return v0,\n}\n",
     "main = nobody\n",
     "\u{e9} = 1\n",
+    "data d0: [i64; 2] = {\n    5, 6\n",
+    "data d0: [i64; 2] = {\n    5 6\n}\n",
+    "data d0: [i64; 2] = {\n    5, 6\n} 7\n",
+    "data d0: [i64; 2] = {\n    5, , 6\n}\n",
 ];
 
 #[test]
@@ -751,4 +755,83 @@ fn the_builder_takes_the_memory_ops_and_they_print() {
     assert!(text.contains("store volatile v0, v1"), "{text}");
     assert!(text.contains("v3 = load v2 : i64"), "{text}");
     assert_eq!(parse_program(&text), Ok(program));
+}
+
+// ---- a constant over lines ----------------------------------------------------
+
+/// The longest line the reader takes, in bytes.
+const LONGEST_LINE: usize = 65_536;
+
+#[test]
+fn a_constant_over_lines_reads_as_the_same_on_one_line() {
+    let one = "data d0: [i64; 5] = { 1, 2, 3, 4, 5 }\ndata d1: i64 = { 7 }\n";
+    // The comma that ends a row may be left out, a row may be blank or end
+    // in a comment, and an item follows the `}`.
+    let rows =
+        "data d0: [i64; 5] = {\n    1, 2,\n\n    3 // three\n    4, 5\n}\ndata d1: i64 = { 7 }\n";
+    let (one, rows) = (parse_program(one), parse_program(rows));
+    assert!(one.is_ok(), "{one:?}");
+    assert_eq!(one, rows);
+}
+
+#[test]
+fn a_constant_that_fits_a_line_is_printed_on_one() {
+    let text = "data d0: [i64; 5] = { 1, 2, 3, 4, 5 }\n";
+    let program = parse_program(text).expect("the text reads");
+    assert_eq!(print_program(&program), text);
+}
+
+#[test]
+fn the_rows_of_a_constant_whose_first_line_is_wrong_are_skipped() {
+    // The rows give no error of their own, and the line after the `}` is
+    // read as an item again.
+    let text = "data d0: Missing Missing = {\n    1, 2,\n    3\n}\nmain = nobody nobody\n";
+    let errors = parse_program(text).err().unwrap_or_default();
+    let lines: Vec<u32> = errors.iter().map(|error| error.line).collect();
+    assert_eq!(lines, vec![1, 5], "{errors:?}");
+}
+
+#[test]
+fn a_constant_that_is_not_closed_is_refused() {
+    let found = only_error("data d0: [i64; 2] = {\n    5, 6\n");
+    assert!(found.contains("the constant is not closed"), "{found}");
+}
+
+#[test]
+fn a_constant_of_two_hundred_thousand_bytes_prints_lines_the_reader_takes() {
+    const COUNT: u64 = 200_000;
+    let mut builder = Builder::new();
+    let leaves: Vec<Datum> = (0..COUNT)
+        .map(|at| Datum::Int {
+            ty: Ty::I8,
+            bits: at % 251,
+        })
+        .collect();
+    builder
+        .data(Lay::array(Lay::Leaf(Ty::I8), COUNT), leaves)
+        .expect("a constant");
+    // A constant after it, which the reader has to find past the `}`.
+    builder
+        .data(Lay::Leaf(Ty::I64), vec![Datum::I64(7)])
+        .expect("a constant");
+    let program = builder.finish().expect("a program");
+    if let Err(found) = verify(&program) {
+        let lines: Vec<String> = found.iter().map(ToString::to_string).collect();
+        panic!("the program does not verify:\n{}", lines.join("\n"));
+    }
+
+    let printed = print_program(&program);
+    let longest = printed.lines().map(str::len).max().unwrap_or(0);
+    assert!(longest <= LONGEST_LINE, "a line of {longest} bytes");
+    assert!(printed.starts_with("data d0: [i8; 200000] = {\n    i8 0, i8 1, "));
+    assert!(printed.ends_with("\n}\ndata d1: i64 = { 7 }\n"));
+    let again = match parse_program(&printed) {
+        Ok(again) => again,
+        Err(errors) => {
+            let lines: Vec<String> = errors.iter().take(5).map(ToString::to_string).collect();
+            panic!("what was printed does not read:\n{}", lines.join("\n"));
+        }
+    };
+    assert_eq!(again, program);
+    assert_eq!(print_program(&again), printed);
 }
