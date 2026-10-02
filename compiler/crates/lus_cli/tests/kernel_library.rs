@@ -13,13 +13,14 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use lus_core::ids::{GlobalId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, TypeConId};
 use lus_core::signature::Signature;
 use lus_core::store::TermStore;
 use lus_core::term::SOME_VALUE;
 use lus_diag::span::Loc;
 use lus_elab::items::ItemRef;
 use lus_elab::{DiskFiles, Elaboration, Session, collect, load};
+use lus_kernel::Named;
 
 /// The variable that says where the library sits, from the root of the
 /// repository. With none set there is nothing to read.
@@ -41,6 +42,9 @@ const MISMATCH: &str = "the type of this term is not the type its place asks for
 /// equal to the length of the array (`lang.md` 2.10): the `take` of
 /// `resize_array`, in its own signature and in the field of `Allocator`
 /// that holds it, and the content of a half of an array in `halves.lus`.
+/// The `take` is read by `length_take_any` of the prelude, which the
+/// signature has no entry for: the kernel reads it where it is told the
+/// name ([`KNOWN_WHEN_TOLD`]).
 ///
 /// `size` of `vec.lus` reads a field through the address of a `Vec` with
 /// its `items` left out: the access to that cell is cut and mended
@@ -48,6 +52,16 @@ const MISMATCH: &str = "the type of this term is not the type its place asks for
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/memory.lus", "resize_array", MISMATCH),
     ("std/memory.lus", "Allocator", MISMATCH),
+    ("std/vec.lus", "size", MISMATCH),
+    ("examples/halves.lus", "Summed", MISMATCH),
+];
+
+/// The refusals of [`KNOWN`] that are left where the kernel is told the
+/// declarations the signature has no entry for ([`named`]). The two of
+/// `resize_array` go: its `take` is read by `length_take_any` of the prelude
+/// (`lang.md` 2.10). The list of `Summed` is no `take`: its length is a
+/// field of the record it is a field of.
+const KNOWN_WHEN_TOLD: &[(&str, &str, &str)] = &[
     ("std/vec.lus", "size", MISMATCH),
     ("examples/halves.lus", "Summed", MISMATCH),
 ];
@@ -122,10 +136,51 @@ fn mentioned_by(store: &TermStore, signature: &Signature, global: GlobalId) -> B
     globals
 }
 
+/// The declarations of the library that the kernel reads and the signature
+/// has no entry for, each found by its name in its file.
+fn named(session: &Session, run: &Elaboration) -> Named {
+    let ctx = run.ctx();
+    let signature = ctx.cx().signature();
+    let global = |file: &str, name: &str| {
+        let module = session
+            .modules()
+            .iter()
+            .find(|module| session.sources.path(module.file).ends_with(file))?
+            .id;
+        run.declared()
+            .iter()
+            .filter(|declared| declared.module == module)
+            .flat_map(|declared| (declared.globals.0..declared.globals.1).map(GlobalId::new))
+            .find(|id| {
+                signature
+                    .global(*id)
+                    .is_some_and(|decl| ctx.text_of(decl.name) == name)
+            })
+    };
+    let width = |name: &str| {
+        (0..signature.ctor_count()).map(CtorId::new).find(|id| {
+            signature.ctor(*id).is_some_and(|ctor| {
+                ctx.text_of(ctor.name) == name
+                    && signature
+                        .type_con(ctor.type_con)
+                        .is_some_and(|former| ctx.text_of(former.name) == "Width")
+            })
+        })
+    };
+    Named {
+        length_take_any: global("std/prelude.lus", "length_take_any"),
+        align: global("std/memory.lus", "align"),
+        integer: global("std/machine.lus", "Integer"),
+        widths: ["W8", "W16", "W32", "W64"].map(width),
+        byte: global("std/bytes.lus", "Byte"),
+        unaligned: global("std/bytes.lus", "Unaligned"),
+    }
+}
+
 /// Elaborates one file over the library, runs the passes over its core,
 /// and asks the kernel about every declaration of the file that had no
-/// error.
-fn read(library: &Path, file: &str) -> Read {
+/// error. With `told`, the kernel is told the declarations of [`named`].
+fn read(library: &Path, file: &str, told: bool) -> Read {
     let root = |name: &str| {
         (
             name.to_string(),
@@ -204,12 +259,18 @@ fn read(library: &Path, file: &str) -> Read {
     left.asked = asked.len();
     let ctx = run.ctx();
     let some_value = |name| ctx.text_of(name) == SOME_VALUE;
-    let answer = lus_kernel::check_named(
+    let told = if told {
+        named(&session, &run)
+    } else {
+        Named::default()
+    };
+    let answer = lus_kernel::check_knowing(
         cx.store(),
         cx.signature(),
         run.check_info(),
         &asked,
         &some_value,
+        told,
     );
     for refusal in answer.err().unwrap_or_default() {
         let declaration = cx
@@ -236,14 +297,14 @@ fn read(library: &Path, file: &str) -> Read {
 /// Runs [`read`] on a thread of its own, with a stack for deep terms, and
 /// gives `None` when it does not end within [`LIMIT`]. The thread is left
 /// behind then: it ends with the test.
-fn read_within(library: &Path, file: &str) -> Option<Read> {
+fn read_within(library: &Path, file: &str, told: bool) -> Option<Read> {
     let (send, receive) = mpsc::channel();
     let library = library.to_path_buf();
     let name = file.to_string();
     let spawned = std::thread::Builder::new()
         .stack_size(1 << 30)
         .spawn(move || {
-            let _ = send.send(read(&library, &name));
+            let _ = send.send(read(&library, &name, told));
         });
     if let Err(error) = spawned {
         panic!("cannot start a thread for {file}: {error}");
@@ -278,7 +339,7 @@ fn the_kernel_refuses_of_the_library_only_what_is_listed() {
     let mut endless: Vec<String> = Vec::new();
     let mut refused: Vec<Refused> = Vec::new();
     for file in &files {
-        match read_within(&library, file) {
+        match read_within(&library, file, false) {
             Some(read) => {
                 eprintln!(
                     "{file}: {} declared, {} accepted, {} asked, {} refused by the kernel",
@@ -312,4 +373,35 @@ fn the_kernel_refuses_of_the_library_only_what_is_listed() {
         endless, known,
         "the files that do not end are not the ones listed"
     );
+}
+
+#[test]
+fn a_kernel_told_the_names_the_signature_lacks_reads_the_take_of_the_library() {
+    let Ok(library) = std::env::var(LIBRARY) else {
+        return;
+    };
+    let library = lus_testkit::repo_root().join(library);
+    // The files of the known refusals, each once, in the order of the list.
+    let mut files: Vec<&str> = Vec::new();
+    for (file, _, _) in KNOWN {
+        if !files.contains(file) {
+            files.push(file);
+        }
+    }
+    let mut refused: Vec<Refused> = Vec::new();
+    for file in files {
+        match read_within(&library, file, true) {
+            Some(read) => refused.extend(read.refused),
+            None => panic!("{file} did not end in {} s", LIMIT.as_secs()),
+        }
+    }
+    let known: Vec<Refused> = KNOWN_WHEN_TOLD
+        .iter()
+        .map(|(file, declaration, why)| Refused {
+            file: (*file).to_string(),
+            declaration: (*declaration).to_string(),
+            why: (*why).to_string(),
+        })
+        .collect();
+    assert_eq!(refused, known);
 }
