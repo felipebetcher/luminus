@@ -21,6 +21,7 @@ const BYTES: &str = include_str!("../../../../std/bytes.lus");
 /// one of one word, and one with a tag and a proof in a constructor.
 const NAMES: &str = "\
 (Ref, Access) = std.memory;
+memory = std.memory;
 bytes = std.bytes;
 (Byte, Valid, Unaligned) = std.bytes;
 pub Pair = type { pub Pair(low: u8, high: u32), };
@@ -685,6 +686,120 @@ fn a_number_is_no_address() {
     );
 }
 
+// ---- the bound of an address --------------------------------------------------
+
+/// A `Ref(T)` says that a cell of `T` at its number ends below `2^64`
+/// (`lang.md` 2.10). Read from the pieces of the address of a `U`, it does
+/// where `T` is `U`, and where `T` is no larger than `U`, by computation.
+#[test]
+fn an_address_read_at_a_type_no_larger_keeps_its_bound() {
+    accepted("at: Ref(u64)", "Ref(u32)", &pieces(0, 1));
+    accepted("at: Ref(Pair)", "Ref(u64)", &pieces(0, 1));
+    accepted("at: Ref(u64)", "Ref(Pair)", &pieces(0, 1));
+    accepted("T: Type, at: Ref(T)", "Ref(T)", &pieces(0, 1));
+    accepted(
+        "at: Ref(Array(u8, 16))",
+        "Option(Ref(Shape))",
+        &pieces(0, 1),
+    );
+}
+
+/// At a larger type the bound is a goal of 3.1, and nothing says that the
+/// address is not the last one a `u8` has: a field of the cell read there
+/// would be at the number zero.
+#[test]
+fn an_address_read_at_a_larger_type_owes_its_bound() {
+    let said = [
+        "byte 0 is the first piece of `at`, the address of a `u8`",
+        "a cell of `u64` ends below `2^64`",
+        "counterexample",
+    ];
+    refused("at: Ref(u8)", "Ref(u64)", &pieces(0, 1), &said);
+    refused(
+        "item: Ref(u8)",
+        "Ref(u64)",
+        "bytes.to_bytes(item)",
+        &["a cell of `u64` ends below `2^64`"],
+    );
+    refused(
+        "at: Ref(u8)",
+        "Option(Ref(u64))",
+        &pieces(0, 1),
+        &["a cell of `u64` ends below `2^64`"],
+    );
+    refused(
+        "at: Ref(u8)",
+        "Link",
+        &pieces(0, 1),
+        &["a cell of `u64` ends below `2^64`"],
+    );
+    let list = format!("append([.Init(a); 8], {})", pieces(0, 1));
+    refused(
+        "a: Byte, at: Ref(u8)",
+        "(count: u64, next: Ref(u64))",
+        &list,
+        &[
+            "byte 8 is the first piece of `at`",
+            "in the field `next`",
+            "field: next",
+        ],
+    );
+    refused(
+        "T: Type, at: Ref(u8)",
+        "Ref(T)",
+        &pieces(0, 1),
+        &["a cell of `T` ends below `2^64`"],
+    );
+}
+
+/// A fact in scope that states the bound proves it, and the kernel proves
+/// it again under the same fact.
+#[test]
+fn the_bound_of_an_address_is_read_from_a_fact() {
+    accepted(
+        "at: Ref(u8), fits: Lt(add(nat(memory.address(at)), 8), pow2(64))",
+        "Ref(u64)",
+        &pieces(0, 1),
+    );
+    accepted(
+        "at: Ref(u8), fits: Lt(add(nat(memory.address(at)), 16), pow2(64))",
+        "(first: Ref(u64), second: Option(Ref(Array(u8, 12))))",
+        &format!("append({}, {})", pieces(0, 1), pieces(0, 1)),
+    );
+    accepted(
+        "T: Type, at: Ref(u8), fits: Lt(add(nat(memory.address(at)), memory.size(T)), pow2(64))",
+        "Ref(T)",
+        &pieces(0, 1),
+    );
+    refused(
+        "at: Ref(u8), fits: Lt(add(nat(memory.address(at)), 4), pow2(64))",
+        "Ref(u64)",
+        &pieces(0, 1),
+        &["a cell of `u64` ends below `2^64`"],
+    );
+}
+
+/// An address that a value holds in a field has no term that names it, so
+/// it is read at a type no larger than the one it points to and at no
+/// other.
+#[test]
+fn an_address_held_in_a_field_is_read_at_no_larger_type() {
+    refused(
+        "item: (count: u64, next: Ref(u8))",
+        "(length: u64, link: Ref(u64))",
+        "bytes.to_bytes(item)",
+        &[
+            "byte 8 is the first piece of the address of a `u8`, in the field `link`",
+            "no term names it",
+        ],
+    );
+    accepted(
+        "at: Ref(u8), count: u64, fits: Lt(add(nat(memory.address(at)), 8), pow2(64))",
+        "(length: u64, link: Ref(u64))",
+        "bytes.to_bytes((count, next = at), T = (count: u64, next: Ref(u8)))",
+    );
+}
+
 #[test]
 fn an_address_in_a_field_is_read_at_its_offset() {
     let list = format!("append([.Init(a); 8], {})", pieces(0, 1));
@@ -750,7 +865,7 @@ fn the_bytes_of_a_value_are_valid_at_its_type() {
 fn the_bytes_of_a_value_are_read_at_another_type() {
     accepted("item: u32", "(low: u16, high: u16)", "bytes.to_bytes(item)");
     accepted("item: Ref(u8)", "u64", "bytes.to_bytes(item)");
-    accepted("item: Ref(u8)", "Ref(u64)", "bytes.to_bytes(item)");
+    accepted("item: Ref(u64)", "Ref(u8)", "bytes.to_bytes(item)");
 }
 
 /// The bytes of a field that is an address are the eight pieces of that

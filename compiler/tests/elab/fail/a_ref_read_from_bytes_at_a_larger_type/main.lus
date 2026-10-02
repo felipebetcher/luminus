@@ -1,0 +1,31 @@
+// A `Ref(T)` says that a cell of `T` at its number ends below `2^64`
+// (lang.md 2.10). `with_address` gives a `Ref(Byte)` at `2^64 - 8`: one byte
+// there ends below `2^64`. Its eight bytes read at `Ref(Pair)` would be an
+// address whose second field is at the number zero, and `.Some` of that
+// address is the word of `.None`. So the bytes are a `Ref(Pair)` only where
+// a cell of `Pair` at that address ends below `2^64` (lang.md 3.5).
+
+(Host, puts) = std.effects;
+memory = std.memory;
+bytes = std.bytes;
+(Ref) = std.memory;
+
+Pair = type {
+    Pair(first: u64, second: u64),
+};
+
+main = function (host: Host) -> (host) {
+    byte: bytes.Byte = bytes.number(n = 0);
+    (to = high) = memory.with_address(at = byte.ref, a = 18446744073709551608);
+    slot: Ref(bytes.Byte) = high;
+    raw = bytes.bytes_of(at = slot.ref);
+    (number = seen) = memory.expose(at = raw);
+    other = bytes.value_at(raw, T = Ref(Pair));
+    pair = other.deref;   //~ ERROR LUS3005
+    second = pair.second.ref;
+    link: Option(Ref(u64)) = .Some(value = second);
+    match link {
+        .Some { puts(text = "an address"); }
+        .None { puts(text = "null"); }
+    };
+};

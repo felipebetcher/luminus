@@ -43,7 +43,7 @@
 use crate::class::{Class4, Locals, class_of};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, Unfolding, apply, eval_at, force_at, force_at_with};
+use crate::eval::{Cx, Unfolding, apply, eval_at, force_at, force_at_with, global_value};
 use crate::ids::{CtorId, GlobalId, Lvl, Name, Origin, TypeConId};
 use crate::integer::{Integer, integer_at};
 use crate::level::LevelGraph;
@@ -67,6 +67,29 @@ pub enum Valid {
     /// `Eq(length(bytes), size(T))` is owed before they are read (`lang.md`
     /// 3.5, "The length").
     Length(Length),
+    /// The bytes are a value of the type once each of these is proved: a
+    /// `Ref` read from the pieces of an address whose cell is not known to
+    /// end below `2^64` at the type it is read at (`lang.md` 3.5, "The
+    /// bound of an address").
+    Bounds(Vec<Bound>),
+}
+
+/// What a `Ref(T)` read from the pieces of the address `of: Ref(U)` owes:
+/// `Lt(add(nat(address(of)), size(T)), pow2(64))`.
+#[derive(Clone, Debug)]
+pub struct Bound {
+    /// The address whose pieces the bytes are.
+    pub of: Value,
+    /// `U`, the type it points to.
+    pub from: Value,
+    /// `T`, the type the `Ref` that is read points to.
+    pub to: Value,
+    /// `size(T)`, a `Nat`: a number where the layout of `T` is closed.
+    pub size: Value,
+    /// The field the `Ref` is in.
+    pub path: Vec<Name>,
+    /// Its first byte.
+    pub byte: u64,
 }
 
 /// How many the bytes are, where a part of them has a length that is no
@@ -135,6 +158,11 @@ pub enum Why {
     NotFull(Leaf, Value),
     /// A byte is not the piece a `Ref` asks. The number is the piece.
     NotPiece(Found, u64),
+    /// The bytes are the pieces of an address that a value holds in a field
+    /// and that no term names, and a cell of the type the `Ref` is read at
+    /// is not known to be at most as large as the cell it points to. The
+    /// type that is read, and the type the address points to.
+    NoBound(Value, Value),
     /// The bytes are fewer than the type has: how many, and the size.
     Short(u64, u64),
     /// The bytes are more than the type has: the size.
@@ -201,6 +229,7 @@ pub fn valid(
         levels,
         walk: Walk::new(locals, false),
         unread: None,
+        bounds: Vec::new(),
     };
     let layout = judge.walk.layout(judge.cx, ty.clone(), 0)?;
     // A type that is never one of bytes has no value among them, whatever
@@ -240,7 +269,10 @@ pub fn valid(
     if !long && let Some(owed) = owed(&layout, &given) {
         return Ok(owed);
     }
-    judge.fit(&layout, &given)
+    Ok(match judge.fit(&layout, &given)? {
+        Valid::Yes if !judge.bounds.is_empty() => Valid::Bounds(judge.bounds),
+        read => read,
+    })
 }
 
 /// The length that is owed, when a part of the bytes has one that is no
@@ -318,6 +350,20 @@ struct Asked {
     count: u64,
     /// The field it is in.
     path: Vec<Name>,
+    /// What the address points to, where the run is a `Ref` or the word of
+    /// a type of one word.
+    target: Option<Target>,
+}
+
+/// The type a `Ref` points to, as the bound of 3.5 reads it.
+#[derive(Clone, Debug)]
+struct Target {
+    ty: Value,
+    /// Its size, where its layout is closed.
+    size: Option<u64>,
+    /// Whether it stands under the caller's variables alone: under a field
+    /// the walk opened it is no type of the caller's scope.
+    outer: bool,
 }
 
 /// The layout of a type: its size, its alignment, and what it asks of each
@@ -334,6 +380,8 @@ struct Layout {
     /// are a value of that constructor.
     partial: Option<Fails>,
     holds: Holds,
+    /// What the one `Ref` it holds points to, where `holds` is `Address`.
+    target: Option<Target>,
 }
 
 /// What is known of a byte.
@@ -343,11 +391,11 @@ enum Kind {
     Uninit,
     /// A number, and which where it is closed.
     Number(Option<u8>),
-    /// This piece of this address.
-    Piece(Value, u64),
+    /// This piece of this address, and the type the address points to.
+    Piece(Value, Value, u64),
     /// This piece of the address that this value holds in the field at
-    /// this offset.
-    Held(Value, u64, u64),
+    /// this offset, and what that address points to.
+    Held(Value, u64, u64, Target),
     /// Full, and no more is known.
     Full,
     /// Nothing is known.
@@ -378,6 +426,8 @@ struct Judge<'a> {
     walk: Walk<'a>,
     /// The first part of the bytes that no rule reads.
     unread: Option<Fails>,
+    /// The bound each `Ref` read so far owes.
+    bounds: Vec<Bound>,
 }
 
 /// One walk over a type, which gives its layout. It is the one computation
@@ -492,6 +542,16 @@ impl Walk<'_> {
     }
 
     fn one(&self, need: Need, count: u64, align: u64) -> Result<Laid, CoreError> {
+        self.leaf(need, count, align, None)
+    }
+
+    fn leaf(
+        &self,
+        need: Need,
+        count: u64,
+        align: u64,
+        target: Option<Target>,
+    ) -> Result<Laid, CoreError> {
         Ok(Ok(Layout {
             size: count,
             align,
@@ -499,6 +559,7 @@ impl Walk<'_> {
                 need,
                 count,
                 path: self.path.clone(),
+                target: target.clone(),
             }],
             never: None,
             partial: None,
@@ -506,6 +567,24 @@ impl Walk<'_> {
                 Need::Address => Holds::Address,
                 _ => Holds::More,
             },
+            target,
+        }))
+    }
+
+    /// What a `Ref` points to: the type, and its size where its layout is
+    /// closed. A walk that asks sizes alone reads no type behind an
+    /// address: a record may hold the address of its own type.
+    fn target(&self, cx: &Cx, ty: &Value) -> Result<Option<Target>, CoreError> {
+        if self.sizes {
+            return Ok(None);
+        }
+        let lookup = |level: Lvl| self.type_of(level);
+        let seen = Locals::Lookup(self.level(), &lookup);
+        let size = size_align(cx, seen, ty)?.map(|(size, _)| size);
+        Ok(Some(Target {
+            ty: ty.clone(),
+            size,
+            outer: self.inner.is_empty(),
         }))
     }
 
@@ -542,7 +621,10 @@ impl Walk<'_> {
                 };
                 match args {
                     [] if builtins.byte == Some(*id) => self.one(Need::Full(Leaf::Byte), 1, 1),
-                    [_] if builtins.ref_type == Some(*id) => self.one(Need::Address, 8, 8),
+                    [to] if builtins.ref_type == Some(*id) => {
+                        let target = self.target(cx, to)?;
+                        self.leaf(Need::Address, 8, 8, target)
+                    }
                     [of] if builtins.unaligned == Some(*id) => {
                         Ok(self.layout(cx, of.clone(), next)?.map(|laid| Layout {
                             align: 1,
@@ -595,6 +677,7 @@ impl Walk<'_> {
                 need: only.need,
                 count: size,
                 path: only.path.clone(),
+                target: None,
             }],
             runs => {
                 let fits = usize::try_from(length)
@@ -618,6 +701,7 @@ impl Walk<'_> {
             never: of_one.never,
             partial: of_one.partial,
             holds: Holds::More,
+            target: None,
         }))
     }
 
@@ -717,6 +801,13 @@ impl Walk<'_> {
             need: Need::Free,
             count,
             path: path.to_vec(),
+            target: None,
+        };
+        // The address a type of one word holds points to what the `Ref` of
+        // that constructor does.
+        let target = match word {
+            Some(with) => records.get(with).and_then(|laid| laid.target.clone()),
+            None => None,
         };
         let mut alternatives = Vec::with_capacity(records.len());
         for laid in records {
@@ -753,10 +844,12 @@ impl Walk<'_> {
                 },
                 count: size,
                 path: self.path.clone(),
+                target,
             }],
             never: None,
             partial,
             holds: Holds::More,
+            target: None,
         }))
     }
 
@@ -793,6 +886,7 @@ impl Walk<'_> {
             never: None,
             partial: None,
             holds: Holds::Nothing,
+            target: None,
         };
         let pad = |made: &mut Layout, to: u64| {
             if to > made.size {
@@ -800,6 +894,7 @@ impl Walk<'_> {
                     need: Need::Free,
                     count: to.saturating_sub(made.size),
                     path: here.clone(),
+                    target: None,
                 });
                 made.size = to;
             }
@@ -845,7 +940,10 @@ impl Walk<'_> {
             }
             made.holds = match (made.holds, field.holds) {
                 (held, Holds::Nothing) => held,
-                (Holds::Nothing, held) => held,
+                (Holds::Nothing, held) => {
+                    made.target = field.target.clone();
+                    held
+                }
                 _ => Holds::More,
             };
             let end = round_up(made.size, field.align)
@@ -1104,7 +1202,7 @@ impl Judge<'_> {
                     _ => None,
                 })
             }
-            Some((id, [_, of, piece])) if builtins.byte_piece == Some(id) => {
+            Some((id, [points, of, piece])) if builtins.byte_piece == Some(id) => {
                 let piece = match force_at(self.cx, piece.clone(), 0)? {
                     Value::Nat(number) => u64::try_from(&number).ok(),
                     Value::Ctor(id, args) if builtins.zero == Some(id) && args.is_empty() => {
@@ -1113,7 +1211,7 @@ impl Judge<'_> {
                     _ => None,
                 };
                 match piece {
-                    Some(piece) => Kind::Piece(of.clone(), piece),
+                    Some(piece) => Kind::Piece(of.clone(), points.clone(), piece),
                     None => Kind::Full,
                 }
             }
@@ -1250,15 +1348,24 @@ impl Judge<'_> {
         // field that is erased or tracked has no bytes.
         // The pieces are those of the value where the value is the address,
         // and those of the address it holds where one stands in a field.
-        let whole = matches!(laid.runs.as_slice(), [only] if only.need == Need::Address);
+        // An `Unaligned` of an address is no `Ref`: no term of it is one.
+        let is_ref = matches!(
+            &forced,
+            Value::Rigid(Head::Global(id), _)
+                if self.cx.signature().builtins().ref_type == Some(*id)
+        );
+        let whole = is_ref && matches!(laid.runs.as_slice(), [only] if only.need == Need::Address);
         let mut offset = 0u64;
         for asked in &laid.runs {
             match asked.need {
                 Need::Address => {
+                    let Some(target) = &asked.target else {
+                        return Err(CoreError::Malformed);
+                    };
                     for piece in 0..asked.count {
                         let kind = match whole {
-                            true => Kind::Piece(value.clone(), piece),
-                            false => Kind::Held(value.clone(), offset, piece),
+                            true => Kind::Piece(value.clone(), target.ty.clone(), piece),
+                            false => Kind::Held(value.clone(), offset, piece, target.clone()),
                         };
                         into.push(run(kind, 1));
                     }
@@ -1439,11 +1546,14 @@ impl Judge<'_> {
                     },
                     count: asked.count,
                     path: asked.path.clone(),
+                    target: asked.target.clone(),
                 });
                 continue;
             }
             let mut left = asked.count;
+            let start = bytes.offset;
             let mut address: Option<(Value, Option<u64>)> = None;
+            let mut source: Option<Source> = None;
             while left > 0 {
                 let byte = bytes.offset;
                 let stops = |why: Why| Fails {
@@ -1498,8 +1608,14 @@ impl Judge<'_> {
                             Kind::Full | Kind::Unknown => Some(Found::NotKnown),
                             Kind::Piece(..) | Kind::Held(..) => {
                                 let (of, field, number) = match kind {
-                                    Kind::Held(of, field, number) => (of, Some(*field), *number),
-                                    Kind::Piece(of, number) => (of, None, *number),
+                                    Kind::Held(of, field, number, points) => {
+                                        source.get_or_insert(Source::Held(points.clone()));
+                                        (of, Some(*field), *number)
+                                    }
+                                    Kind::Piece(of, points, number) => {
+                                        source.get_or_insert(Source::Named(points.clone()));
+                                        (of, None, *number)
+                                    }
                                     _ => return Err(CoreError::Malformed),
                                 };
                                 let of = of.clone();
@@ -1526,6 +1642,12 @@ impl Judge<'_> {
                 bytes.take(taken);
                 left = left.saturating_sub(taken);
             }
+            if asked.need == Need::Address
+                && let Some((of, _)) = address
+                && let Some(fails) = self.bound(&asked, of, source, start)?
+            {
+                return Ok(Valid::Open(fails));
+            }
         }
         if bytes.peek().is_some() {
             return Ok(Valid::No(Fails {
@@ -1537,6 +1659,65 @@ impl Judge<'_> {
         match rest.is_empty() {
             true => Ok(Valid::Yes),
             false => Ok(Self::fit_rest(None, &[], rest, layout.size)),
+        }
+    }
+
+    /// The bound of a `Ref(T)` read from the pieces of the address `of`
+    /// (`lang.md` 3.5, "The bound of an address"): a cell of `T` at that
+    /// address ends below `2^64`. It holds where `T` is the type the
+    /// address points to, and where the two sizes are numbers and the size
+    /// of `T` is at most the other. Elsewhere it is a goal of 3.1, kept for
+    /// who asked, and where no term names the address it is not decided.
+    fn bound(
+        &mut self,
+        asked: &Asked,
+        of: Value,
+        source: Option<Source>,
+        byte: u64,
+    ) -> Result<Option<Fails>, CoreError> {
+        let (Some(target), Some(source)) = (&asked.target, source) else {
+            return Err(CoreError::Malformed);
+        };
+        let (from, from_size, named) = match source {
+            Source::Named(from) => {
+                let size = size_align(self.cx, self.walk.outer, &from)?.map(|(size, _)| size);
+                (from, size, true)
+            }
+            Source::Held(points) => (points.ty, points.size, false),
+        };
+        if let (Some(to), Some(from)) = (target.size, from_size)
+            && to <= from
+        {
+            return Ok(None);
+        }
+        if named && target.outer && self.same(&target.ty, &from)? {
+            return Ok(None);
+        }
+        let size = match (target.size, self.cx.signature().builtins().size) {
+            (Some(size), _) => Some(Value::Nat(size.into())),
+            (None, Some(size)) if target.outer => {
+                let size = global_value(self.cx, size)?;
+                Some(apply(self.cx, size, vec![target.ty.clone()].into())?)
+            }
+            _ => None,
+        };
+        match (size, named) {
+            (Some(size), true) => {
+                self.bounds.push(Bound {
+                    of,
+                    from,
+                    to: target.ty.clone(),
+                    size,
+                    path: asked.path.clone(),
+                    byte,
+                });
+                Ok(None)
+            }
+            _ => Ok(Some(Fails {
+                path: asked.path.clone(),
+                byte: Some(byte),
+                why: Why::NoBound(target.ty.clone(), from),
+            })),
         }
     }
 
@@ -1596,6 +1777,14 @@ impl Judge<'_> {
         }
         Valid::Yes
     }
+}
+
+/// Where the pieces of an address come from.
+enum Source {
+    /// A term names the address: what it points to.
+    Named(Value),
+    /// A value holds it in a field, and no term names it.
+    Held(Target),
 }
 
 /// Where a reading stands in the bytes.

@@ -629,8 +629,8 @@ machine still lets a word in a cell, which no type puts there. Step 7
 closes that.
 
 **What the library owes.** Three things found while the design was
-written. The library was changed for the first, and no extern was
-changed for the other two.
+written. The library was changed for each: an extern for the first and the
+second, and the rule of `Valid` for the third.
 
 - **`index`, `slice` and the address of a field take no access**, and
   each adds to a number. `with_address(at, a)` gave a `Ref` at any `a`
@@ -668,16 +668,24 @@ changed for the other two.
   part 1 of `as_uninit`, and of `as_bytes` where the content, or a cell
   of an array type inside it, is `.Uninit`. An empty cell below part 1
   is neither read nor written, so no program loses a use.
-- **`Valid` at `Ref(T)` does not ask the type of the address** whose
+- **`Valid` at `Ref(T)` did not ask the type of the address** whose
   pieces the bytes are (`lang.md` 3.5), and the bound of a `Ref(T)`
   names `size(T)`. `with_address` gives a `Ref(Byte)` at `2^64 - 8`:
   `fits` holds, since a byte there ends below `2^64`. It is written in a
   cell, the cell is taken as its bytes, and the bytes are `Valid` at
   `Ref(P)` with `P` a record of two `u64`. The `Ref(P)` read back has
   the number `2^64 - 8`, and the address of its second field is zero.
-  The model will ask, in the reading of `Valid` at `Ref(T)`, that a cell
-  of `T` at the number of the address ends below `2^64`, which the
-  library does not give.
+  The library now asks it (`lang.md` 3.5, "The bound of an address"):
+  the pieces of `of: Ref(U)` are `Valid` at `Ref(T)` where `T` is `U`,
+  where `size(T)` is at most `size(U)`, or where
+  `Lt(add(nat(address(of)), size(T)), pow2(64))` is decided, and the same
+  at a `Ref` in a field and at the address of a type of one word. Every
+  `Ref` made from bytes goes through `Valid`, by `from_bytes` or
+  `as_value`. `value_at`, `bytes_of`, `pack`, `unpack`, `from_exposed`
+  and a cast between equal types keep the type the address points to, or
+  its size. The model will ask the same in its reading of `Valid` at
+  `Ref(T)`: that a cell of `T` at the number of the address ends below
+  `2^64`. That reading is not written yet.
 
 **How far.** Steps 1 to 4 are done. `in_block`, the mark of a cell, says
 that its block ends below `2^64` (`in_block_number`), and `placed` gives

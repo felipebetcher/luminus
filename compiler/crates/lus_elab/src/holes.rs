@@ -70,7 +70,7 @@ use lus_core::signature::Builtins;
 use lus_core::store::{Evidence, LexCase, Refutation};
 use lus_core::strict::variables_named;
 use lus_core::term::{Binder, DecidedData, PiClass, SortClass, Term, Written};
-use lus_core::valid::{Fails, Found, Leaf, Length, Valid, Why, valid, valid_of};
+use lus_core::valid::{Bound, Fails, Found, Leaf, Length, Valid, Why, valid, valid_of};
 use lus_core::value::{Args, Elim, Env, Head, UnfoldHead, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_decide::cells::{self, ContentNames};
@@ -1567,13 +1567,42 @@ impl Decide<'_> {
             let locals = lus_core::class::Locals::Types(&scope.types);
             read = valid(cx, levels, locals, ty, bytes, true)?;
         }
+        // Then the bound of each `Ref` read from the pieces of an address,
+        // a goal of 3.1 too, under the same hypotheses.
+        if let Valid::Bounds(bounds) = &read {
+            for bound in bounds {
+                let goal = match bound_goal(cx, bound)? {
+                    Some(goal) => goal,
+                    None => return Err(CoreError::Malformed),
+                };
+                match self.prove(cx, levels, scope, &goal, 0)? {
+                    Ok((_, facts)) => {
+                        for term in terms_of(&facts) {
+                            if !held.contains(&term) {
+                                held.push(term);
+                            }
+                        }
+                    }
+                    Err(why) => {
+                        return Ok(Err(self.bound_error(
+                            cx,
+                            scope,
+                            (ty, bytes),
+                            bound,
+                            *why,
+                        )?));
+                    }
+                }
+            }
+            read = Valid::Yes;
+        }
         let (decided, fails) = match read {
             Valid::Yes => {
                 return Ok(Ok(decided_meta(cx, scope, closed, &held, Evidence::Valid)?));
             }
             Valid::No(fails) => (true, fails),
             Valid::Open(fails) => (false, fails),
-            Valid::Length(_) => return Err(CoreError::Malformed),
+            Valid::Length(_) | Valid::Bounds(_) => return Err(CoreError::Malformed),
         };
         Ok(Err(self.valid_error(
             cx,
@@ -1601,6 +1630,54 @@ impl Decide<'_> {
             why.message
         );
         let mut data = vec![("type", Data::str(shown)), ("bytes", Data::str(listed))];
+        data.extend(why.data);
+        Ok(Box::new(HoleError {
+            code: codes::VALID_FAILS,
+            message,
+            data,
+            notes: why.notes,
+        }))
+    }
+
+    /// LUS3005 for a `Ref` read from the pieces of an address whose cell, at
+    /// the type it is read at, 3.1 does not prove to end below `2^64`
+    /// (`lang.md` 3.5, "The bound of an address"): the type, the bytes, the
+    /// bound, and what LUS3001 shows of it.
+    fn bound_error(
+        &self,
+        cx: &mut Cx,
+        scope: &Scope,
+        (ty, bytes): (&Value, &Value),
+        bound: &Bound,
+        why: HoleError,
+    ) -> Result<Box<HoleError>, CoreError> {
+        let shown = self.show(cx, scope, ty)?;
+        let listed = self.show(cx, scope, bytes)?;
+        let of = self.show(cx, scope, &bound.of)?;
+        let from = self.show(cx, scope, &bound.from)?;
+        let to = self.show(cx, scope, &bound.to)?;
+        let size = self.show(cx, scope, &bound.size)?;
+        let field = self.path_text(&bound.path);
+        let stands = match bound.path.is_empty() {
+            true => String::new(),
+            false => format!(", in the field `{field}`"),
+        };
+        let owed = format!("Lt(add(nat(address({of})), {size}), pow2(64))");
+        let message = format!(
+            "these bytes are not known to be a value of `{shown}`: byte {} is the first \
+             piece of `{of}`, the address of a `{from}`{stands}, and a `Ref({to})` there \
+             owes that a cell of `{to}` ends below `2^64`: {}",
+            bound.byte, why.message
+        );
+        let mut data = vec![
+            ("type", Data::str(shown)),
+            ("bytes", Data::str(listed)),
+            ("byte", Data::str(bound.byte.to_string())),
+            ("bound", Data::str(owed)),
+        ];
+        if !bound.path.is_empty() {
+            data.push(("field", Data::str(field)));
+        }
         data.extend(why.data);
         Ok(Box::new(HoleError {
             code: codes::VALID_FAILS,
@@ -1663,6 +1740,16 @@ impl Decide<'_> {
                     },
                 };
                 format!("{byte} {is}{stands}: {pieces}")
+            }
+            Why::NoBound(to, from) => {
+                let to = self.show(cx, scope, to)?;
+                let from = self.show(cx, scope, from)?;
+                format!(
+                    "{byte} is the first piece of the address of a `{from}`{stands}, and \
+                     a `Ref({to})` there owes that a cell of `{to}` ends below `2^64`: \
+                     the address is held in a field of a value and no term names it, so \
+                     the bound is not stated"
+                )
             }
             Why::Short(have, size) => {
                 let (have, size) = (counted(*have), counted(*size));
@@ -3379,6 +3466,32 @@ fn length_goal(cx: &mut Cx, length: &Length) -> Result<Option<Value>, CoreError>
     let nat = Value::TypeCon(nat, Vec::new().into());
     let size = Value::Nat(BigUint::from(length.size));
     Ok(Some(Value::TypeCon(eq, vec![nat, sum, size].into())))
+}
+
+/// The goal that a `Ref(T)` read from the pieces of the address `of` owes
+/// (`lang.md` 3.5, "The bound of an address"): `Lt(add(nat(address(of)),
+/// size(T)), pow2(64))`.
+fn bound_goal(cx: &mut Cx, bound: &Bound) -> Result<Option<Value>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let (Some(lt), Some(add), Some(address)) = (builtins.lt, builtins.add, builtins.address) else {
+        return Ok(None);
+    };
+    let global = |cx: &mut Cx, id| {
+        let term = cx.store_mut().add(Term::Global(id), Origin::CHECKER);
+        eval_at(cx, &Env::empty(), term, 0)
+    };
+    let address = global(cx, address)?;
+    let number = applied(cx, &address, &[bound.from.clone(), bound.of.clone()])?;
+    let Some(number) =
+        lus_core::integer::nat_at(cx, lus_core::integer::IntegerType::U64, &number, 0)?
+    else {
+        return Ok(None);
+    };
+    let add = global(cx, add)?;
+    let end = applied(cx, &add, &[number, bound.size.clone()])?;
+    let lt = global(cx, lt)?;
+    let limit = Value::Nat(BigUint::from(1u8) << 64u32);
+    Ok(Some(applied(cx, &lt, &[end, limit])?))
 }
 
 /// The error of a goal of arithmetic whose failure nobody reads.

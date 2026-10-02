@@ -475,6 +475,9 @@ pub struct Builtins {
     pub splits: Option<GlobalId>,
     /// `size` of `memory.lus`, the size of a type in bytes.
     pub size: Option<GlobalId>,
+    /// `address` of `memory.lus`, the number of an address (`lang.md`
+    /// 2.10).
+    pub address: Option<GlobalId>,
     /// `align` of `memory.lus`, the alignment of a type in bytes
     /// (`lang.md` 2.10).
     pub align: Option<GlobalId>,

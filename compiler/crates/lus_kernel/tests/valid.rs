@@ -340,6 +340,28 @@ fn the_eight_pieces_of_one_address_in_order_are_an_address() {
     fx.yes(address, bytes);
 }
 
+/// A `Ref(T)` read from the pieces of the address of a `u64` keeps the
+/// bound of a `Ref` where a cell of `T` is no larger than a `u64`. At a
+/// larger type the bound is owed, and nothing here proves it.
+#[test]
+fn the_pieces_of_an_address_are_an_address_of_a_cell_no_larger() {
+    let mut fx = Fx::new();
+    let pieces = fx.pieces(fx.at);
+    let bytes = fx.list(&pieces);
+    let head = fx.m.b.global(fx.ref_type);
+    let small = fx.m.b.app(head, &[fx.byte_ty]);
+    fx.yes(small, bytes);
+    let two = fx.two_words();
+    let head = fx.m.b.global(fx.ref_type);
+    let large = fx.m.b.app(head, &[two]);
+    fx.no(large, bytes);
+    // The same of the address a type of one word holds.
+    let (link, _) = fx.variants("Link", &[&[], &[large]]);
+    fx.no(link, bytes);
+    let (link, _) = fx.variants("Near", &[&[], &[small]]);
+    fx.yes(link, bytes);
+}
+
 #[test]
 fn pieces_out_of_order_or_of_two_addresses_are_no_address() {
     let mut fx = Fx::new();

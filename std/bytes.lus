@@ -78,7 +78,8 @@ pub content_bytes = 0 function (T: Type, content: Content(T)) -> Array(Byte, siz
 // Valid(T, bytes) says that `bytes` is a value of T. A hole fills it by
 // looking at T, as it fills NoSize (lang.md 3.5): at an integer type every
 // byte is full; at a Ref(T) the bytes are the eight pieces of one address, in
-// order, and no list of numbers is; the bytes of padding are free.
+// order, where a cell of T at that address ends below 2^64, and no list of
+// numbers is; the bytes of padding are free.
 pub extern Valid: function (T: Type, bytes: List(Content(Byte))) -> 0 Type;
 
 // The value of T that those bytes are. `bytes` occurs in the type of `valid`,

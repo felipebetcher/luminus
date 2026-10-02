@@ -1354,6 +1354,7 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.memory", "PartLe", Builtin::Global(id)) => builtins.part_le = Some(id),
         ("std.memory", "PartLt", Builtin::Global(id)) => builtins.part_lt = Some(id),
         ("std.memory", "size", Builtin::Global(id)) => builtins.size = Some(id),
+        ("std.memory", "address", Builtin::Global(id)) => builtins.address = Some(id),
         ("std.memory", "align", Builtin::Global(id)) => builtins.align = Some(id),
         ("std.bytes", "Byte", Builtin::Global(id)) => builtins.byte = Some(id),
         ("std.bytes", "Unaligned", Builtin::Global(id)) => builtins.unaligned = Some(id),
