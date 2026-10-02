@@ -36,9 +36,9 @@ update_contents = function (T: Type, items: List(T), i: Nat, value: T)
 // after it finds.
 powers = function () -> const Array(u64, 8) {
     cells: Array(u64, 8) = [0; 8];
-    done: (items: 0 List(u64), access: Access(cells.ref, items)) = loop (
+    done: (items: 0 Array(u64, 8), access: Access(cells.ref, items)) = loop (
         i: u64 = 0,
-        items: 0 List(u64) = [0; 8],
+        items: 0 Array(u64, 8) = [0; 8],
         access: Access(cells.ref, items),
     ) {
         .Yes = i < 8 else {

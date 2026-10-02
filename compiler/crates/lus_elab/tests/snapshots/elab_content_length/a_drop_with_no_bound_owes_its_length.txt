@@ -1,0 +1,10 @@
+error[LUS3001]: an arithmetic hole fails: this list is given as the content of `Array(T, m)` and owes that its length is `m`: its length is `sub(n, k)`, and these numbers break the equation
+ --> main.lus:6:49
+  |
+6 |     (right: Access(at_offset(at, k, count = m), drop(k, cells)))
+  |                                                 ^^^^^^^^^^^^^^
+  = goal: Eq(sub(n, k), m)
+  = hypotheses: 
+  = counterexample: n = 0, k = 0, m = 1
+  = length: sub(n, k)
+  = owed: m

@@ -353,6 +353,7 @@ Rest = function (
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
     index: Nat,
+    in_bounds: Lt(index, length(held.items)),
 ) -> tracked Type {
     (
         len_cell: Access(vector.len.ref, held.len),
@@ -408,7 +409,7 @@ pub lend = function (
     trade.make(
         Give = Access(element, item),
         Get = Access(vector, held),
-        Kept = Rest(vector, held, nat(index)),
+        Kept = Rest(vector, held, nat(index), in_bounds),
         step = function () { },
     );
     // `same` is `cell_at`. `piece` is the cell that was left, and `back` the

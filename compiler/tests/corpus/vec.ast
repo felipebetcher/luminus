@@ -1357,6 +1357,19 @@
     (binder index
       (type
         (name Nat)))
+    (binder in_bounds
+      (type
+        (call
+          (name Lt)
+          (arg
+            (name index))
+          (arg
+            (call
+              (name length)
+              (arg
+                (path
+                  (name held)
+                  items)))))))
     (result
       (mark tracked
         (type)))
@@ -1804,7 +1817,9 @@
                   (call
                     (name nat)
                     (arg
-                      (name index))))))
+                      (name index))))
+                (arg
+                  (name in_bounds))))
             (arg step
               (lambda
                 (body
