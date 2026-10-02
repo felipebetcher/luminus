@@ -54,6 +54,7 @@ theories/invariants/weak.v
 theories/invariants/soundness.v
 theories/invariants/thread.v
 theories/machine.v
+theories/wide.v
 theories/types.v
 theories/access.v
 theories/instructions.v

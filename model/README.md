@@ -11,6 +11,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 |---|---|
 | `ground.v` | One small lemma against each thing the model stands on. If it builds, the toolchain is whole. |
 | `machine.v` | The machine: a cell, a run of cells, a load, a store, an allocation, a free, and the ghost state of a cell. |
+| `wide.v` | A load of an integer of several bytes, as a program over loads of one byte. |
 | `types.v` | The reading of a type, of a content, of `Access`, `Alloc` and `Heap`. |
 | `access.v` | The tracked moves and the tracked facts of an access. |
 | `instructions.v` | The reads and the writes, and the addresses inside an array. |
@@ -621,7 +622,12 @@ written. No extern was changed for them.
 
 **How far.** Step 1 is done. `in_block`, the mark of a cell, says that
 its block ends below `2^64` (`in_block_number`), and `placed` gives the
-bound of a cell that has a size. The other seven are not done.
+bound of a cell that has a size. Of step 3 the load of an integer is
+done: `load_int`, in `wide.v`, joins `k` bytes read highest first, and
+`load_int_spec` gives the number that the bytes are, lowest first
+(`le_num`), from any part of them, a piece read as that byte of the
+number of its address. The store, and the load and the store of an
+address, are not done, nor are the other six steps.
 
 What is there: the values and the operators, and no cell holds them yet.
 A literal `LitPiece l k` is byte `k` of the address `l`, and `is_byte`
