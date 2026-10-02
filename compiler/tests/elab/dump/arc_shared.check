@@ -1,10 +1,1 @@
-exit 1
-error[LUS7001]: the kernel refuses a definition the checker accepted: the type of this term is not the type its place asks for
-    --> std/arc.lus:1011:62
-     |
-1011 |     (left = same, right = fact_at) = atomic.at_unpair(kept = told);
-     |                                                              ^^^^
-     = definition: std.arc.alive
-note: this is a bug in the compiler: the file that shows it is worth reporting
-    --> std/arc.lus:977:1
-1 error
+exit 0
