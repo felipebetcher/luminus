@@ -1,0 +1,7 @@
+error[LUS3002]: an equality hole fails: this hole has to refute an equality, and congruence closure proves no difference
+  --> main.lus:32:26
+   |
+32 |     (old, new = after) = atomic.fetch_add(
+   |                          ^^^^^^^^^^^^^^^^^
+note: a `Not` of an equality between terms that are not `Nat` is proved by a lemma (`lang.md` 3.2)
+  --> main.lus:32:26
