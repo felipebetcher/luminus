@@ -17,7 +17,7 @@ From iris.proofmode Require Import proofmode monpred.
 From iris.program_logic Require Import adequacy.
 From luminus.invariants Require Export soundness.
 From luminus.invariants Require Export tokens.
-From gpfsl.logic Require Import lifting proofmode.
+From luminus.gpfsl.logic Require Import lifting proofmode.
 From luminus Require Export adequacy.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.

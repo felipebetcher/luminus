@@ -459,27 +459,9 @@ count_some = tracked function (
     (count = first, handle = unit, some = positive(said))
 };
 
-// A count that is over is given up. No move ends a ghost state, so it goes
-// into an invariant that lasts for ever, which nobody opens.
-count_end = tracked function (
-    id: Name,
-    out: Part,
-    thread: ThreadId,
-    bound: Nat,
-    above: Lt(1, bound),
-    count: Count(id, 0, out),
-    mask: Mask(thread, bound),
-) -> (mask) {
-    (name = grave) = invariant.create(
-        P = function (name) { Count(id, 0, out) },
-        Left = function (name) { Stake(name, 1) },
-        Kept = Count(id, 0, out),
-        kind = .Atomic,
-        level = 1,
-        kept = count,
-        fill = function () { },
-    );
-    invariant.make_permanent(name = grave);
+// A count that is over is given up: `forget` ends its ghost state.
+count_end = tracked function (id: Name, out: Part, count: Count(id, 0, out)) {
+    ghost.forget(own = count);
 };
 
 // ---- The block -------------------------------------------------------------
@@ -500,7 +482,7 @@ phase_of = function (value: u64, zero: Dec(Eq(value, 0))) -> Phase {
 };
 
 count_rule = function (value: u64) -> Phase {
-    phase_of(eq_u64(a = value, b = 0))
+    phase_of(eq(a = value, b = 0))
 };
 
 // A value above zero is .Open: what a write of the count owes of its state.
@@ -833,7 +815,7 @@ one_more = tracked function (
                 at = block.count.ref,
                 id = id,
                 w = written,
-                zero = eq_u64(a = more, b = 0),
+                zero = eq(a = more, b = 0),
                 turn = turned,
             );
             (held = fresh, got = (first = one, second = other))
@@ -886,7 +868,7 @@ pub clone = function (
                 )
             }
         };
-        .Ok(value = (sum = more)) = add_u64_checked(a = guess, b = 1) else {
+        .Ok(value = (sum = more)) = add_checked(a = guess, b = 1) else {
             .Error {
                 (
                     first = .Arc(
@@ -916,7 +898,7 @@ pub clone = function (
             desired = more,
             success = .Relaxed,
             failure = .Relaxed,
-            open = open_above(eq_u64(a = guess, b = 0), _),
+            open = open_above(eq(a = guess, b = 0), _),
             saw = start,
             did = quiet,
         );
@@ -1093,7 +1075,7 @@ one_less = tracked function (
                     match absurd(T = Empty) { }
                 }
                 .Live(count = counted, left = dropped) {
-                    match eq_u64(a = old, b = 1) {
+                    match eq(a = old, b = 1) {
                         .Yes(proof = is_last) {
                             .Refl = is_last;
                             // The part of this handle is the sum of the parts
@@ -1143,7 +1125,7 @@ one_less = tracked function (
         at = block.count.ref,
         id = id,
         w = next,
-        zero = eq_u64(a = after, b = 0),
+        zero = eq(a = after, b = 0),
         turn = turned,
     );
     (held = fresh, got = out_at)
@@ -1194,7 +1176,7 @@ not_last = tracked function (
 // The content that `cancel` gives the last handle. Its own write left the
 // count at zero, and zero is .Final: that write is the last, so the state is
 // zero, the count of handles is over, and nothing else is in the content. The
-// count that is over goes into an invariant of its own, under the Mask.
+// count that is over is given up.
 finish = tracked function (
     T: * Type,
     block: 0 Ref(Block(T)),
@@ -1206,17 +1188,13 @@ finish = tracked function (
     end: Write,
     r: Write,
     after: 0 u64,
-    thread: ThreadId,
-    bound: Nat,
-    above: Lt(1, bound),
     at_zero: Eq(nat(after), 0),
     wrote: Wrote(id, r, after),
     cell: Cell(block.count.ref, id, count_rule, final, end),
     guards: Guards(block, id, handles, name, value, final),
-    mask: Mask(thread, bound),
-) -> (cell, mask) {
+) -> (cell) {
     (fact = is_last) = atomic.wrote_last(at = block.count.ref, wrote = wrote);
-    (_, zeroed) = is_last(final_at(eq_u64(a = after, b = 0), at_zero));
+    (_, zeroed) = is_last(final_at(eq(a = after, b = 0), at_zero));
     .Refl = zeroed;
     match guards {
         .Live { match absurd(T = Empty) { } }
@@ -1269,7 +1247,7 @@ pub drop = function (
         by = 1,
         order = .Release,
         released = none,
-        open = open_above(eq_u64(a = count, b = 0), _),
+        open = open_above(eq(a = count, b = 0), _),
         saw = seen_shown,
         did = .Unit,
     );

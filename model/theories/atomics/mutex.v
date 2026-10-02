@@ -27,7 +27,7 @@ From iris.bi Require Import monpred.
 From iris.proofmode Require Import proofmode monpred.
 From luminus.threads Require Export spawn.
 From luminus.threads Require Import mutex.
-From gpfsl.logic Require Import lifting proofmode new_delete relacq.
+From luminus.gpfsl.logic Require Import lifting proofmode new_delete relacq.
 From luminus Require Import builtin.
 From luminus.invariants Require Import world.
 From iris.prelude Require Import options.
@@ -94,10 +94,12 @@ Section mutex.
               (interp mask Rd ∗ stake n dq)%I with "Hi Hs Hsh Hrel");
       [done..| |].
     { simpl. iIntros "(HR & _ & Hs & _) !>". by iFrame. }
-    iIntros (b) "H". destruct b; simpl.
-    - iDestruct "H" as "([HR Hs] & Hsh & Ht)". vlwp_if.
+    iIntros (z') "H". vlwp_op. destruct (decide (z' = 0%Z)) as [->|Hne]; simpl.
+    - iDestruct "H" as "([HR Hs] & Hsh & Ht)".
+      vlwp_if.
       iApply vlwp_value_into. iApply ("HΦ" with "HR Ht Hs Hsh").
-    - iDestruct "H" as "(Hs & Hsh & _)". vlwp_if.
+    - iDestruct "H" as "(Hs & Hsh & _)".
+      rewrite bool_decide_false; [|done]. vlwp_if.
       iApply ("IH" with "Hs Hsh HΦ").
   Qed.
 

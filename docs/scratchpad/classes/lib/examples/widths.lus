@@ -18,14 +18,16 @@
 //   double    i64   +         two values of an i32 fit an i64
 // `==` is used at every type in `main`.
 //
-// A value goes to another width by name: `widen` owes nothing, `narrow` owes
-// that the value fits, and `narrow_checked` decides it when the program runs.
-// `add_wrap` and `add_checked` are the two other sums. A call by name writes
-// the keys that are not those of u64.
+// A value goes to another type by name, to another sign too. `convert` owes
+// that the value fits the type it goes to, `convert_checked` decides it when
+// the program runs, and `convert_wrap` keeps the bits. Each finds the type it
+// comes from in its operand, and the call writes the type it goes to.
+// `add_wrap` and `add_checked` are the two other sums: a call by name finds
+// its sign and its width in its operands, as an operator does.
 //
 // Every input is read from an array in the frame, so no call is a closed
 // computation. The checker still knows what each cell holds, and that is how
-// `ordered`, `above` and what `narrow` owes are decided in `main`.
+// `ordered`, `above` and what `convert` owes are decided in `main`.
 
 (Host, puts) = std.effects;
 
@@ -60,9 +62,18 @@ half_up = function (x: i32) -> i32 {
     x / 2 + x % 2
 };
 
+// Every value of an i32 is one of an i64, so the conversion owes nothing that
+// the bounds of an i32 do not give.
 double = function (x: i32) -> i64 {
-    (wide) = widen(x, sign = .Signed, from = .W32);
+    (to = wide) = convert(x, sign = .Signed, width = .W64);
     wide + wide
+};
+
+// A length that C gave as an `int`, as an index: it fits where it is not
+// below zero, which `some` says.
+index_of = function (count: i32, some: IntLe(0, int(count))) -> u64 {
+    (to = index) = convert(x = count, sign = .Unsigned, width = .W64);
+    index
 };
 
 main = function (host: Host) -> (host) {
@@ -72,7 +83,7 @@ main = function (host: Host) -> (host) {
     longs: Array(u64, 3) = [10, 20, 300];
     tiny: Array(i8, 1) = [-5];
     pair: Array(i16, 2) = [-300, 7];
-    odd: Array(i32, 1) = [-7];
+    odd: Array(i32, 2) = [-7, 7];
 
     match mix(a = bytes[0], b = bytes[1]) == 207 {
         .Yes { }
@@ -110,28 +121,44 @@ main = function (host: Host) -> (host) {
     };
 
     // A u8 as a u64, and a u64 as a u16: 300 fits 16 bits, and does not fit 8.
-    (wide) = widen(x = bytes[0], from = .W8);
+    (to = wide) = convert(x = bytes[0], sign = .Unsigned, width = .W64);
     match wide == 202 {
         .Yes { }
-        .No { puts(text = "widen is wrong"); }
+        .No { puts(text = "convert to a wider type is wrong"); }
     };
-    (small) = narrow(x = longs[2], to = .W16);
+    (to = small) = convert(x = longs[2], sign = .Unsigned, width = .W16);
     match small == 300 {
         .Yes { }
-        .No { puts(text = "narrow is wrong"); }
+        .No { puts(text = "convert to a narrower type is wrong"); }
     };
-    match narrow_checked(x = longs[2], to = .W8) {
-        .Ok { puts(text = "narrow_checked is wrong"); }
-        .Error { }
+    match convert_checked(x = longs[2], sign = .Unsigned, width = .W8) {
+        .Some { puts(text = "convert_checked is wrong"); }
+        .None { }
+    };
+
+    // Between two signs. 7 is a value of both types. -7 is none of a u8, and
+    // its bits there are those of 249.
+    match index_of(count = odd[1]) == 7 {
+        .Yes { }
+        .No { puts(text = "convert to another sign is wrong"); }
+    };
+    match convert_checked(x = odd[0], sign = .Unsigned, width = .W8) {
+        .Some { puts(text = "convert_checked of a value below zero is wrong"); }
+        .None { }
+    };
+    (to = cut) = convert_wrap(x = odd[0], sign = .Unsigned, width = .W8);
+    match cut == 249 {
+        .Yes { }
+        .No { puts(text = "convert_wrap is wrong"); }
     };
 
     // 250 + 15 is 265, which is 9 modulo 256.
-    (sum) = add_wrap(a = bytes[2], b = bytes[1], width = .W8);
+    (sum) = add_wrap(a = bytes[2], b = bytes[1]);
     match sum == 9 {
         .Yes { }
         .No { puts(text = "add_wrap is wrong"); }
     };
-    match add_checked(a = bytes[2], b = bytes[1], width = .W8) {
+    match add_checked(a = bytes[2], b = bytes[1]) {
         .Ok { puts(text = "add_checked is wrong"); }
         .Error { }
     };

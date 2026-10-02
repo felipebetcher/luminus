@@ -25,7 +25,7 @@ invariant = std.invariant;
 
 // The rule of the flag.
 phase = function (value: u64) -> Phase {
-    match eq_u64(a = value, b = 0) {
+    match eq(a = value, b = 0) {
         .Yes { .Held }
         .No { .Final }
     }

@@ -15,12 +15,12 @@
 //                          of the backend's table
 //   a tracked function     a move of the checker, or a fact it states: it takes
 //                          tokens and gives tokens, and is no code
-//   an erased function     at_cell, at_offset, array_len, size, the laws of
-//                          addresses and the functions of Part: named in types
-//                          and in proofs only
+//   an erased function     at_cell, at_offset, array_len, size, align, the
+//                          laws of addresses and the functions of Part: named
+//                          in types and in proofs only
 //   a type                 Ref is one word; Access, Shell, Alloc and Heap are
-//                          tokens; Part, Region, Frozen, Exposed and Aligned
-//                          have no bytes and are not counted
+//                          tokens; Part, Region, Frozen and Exposed have no
+//                          bytes and are not counted
 //
 // What the backend does with each extern that runs (lang.md section 5):
 //   a load         read, move_out, read_at, move_out_at
@@ -140,17 +140,22 @@ pub extern set: function (
 // The content of an array Array(T, n) is n cells long. It is the one equation
 // of an array the checker takes on trust (lang.md 2.10). `a` is erased, so it
 // is the content of the array, a List(Content(T)).
+//
+// So a binder that stands for the content of an array is written as an erased
+// array, `cells: 0 Array(T, n)`, and never as a bare list: its length is then
+// known to be `n`. A list given where the content of an Array(T, n) is
+// expected owes that its length is `n`, which the checker decides.
 pub extern array_len: function (T: 1 Type, n: Nat, a: 0 Array(T, n)) -> Eq(length(a), n);
 
 // The same four at an index: `x[i]` where a value is expected, and
 // `mut x[i] = e;`. Each takes the access to the array, owes `inside`, and
 // leaves `update` in the content. One load or one store at the offset of `i`
-// cells.
+// cells. `cells` is the content of the array.
 pub extern read_at: function (
     T: * Type,
     n: Nat,
     at: Ref(Array(T, n)),
-    cells: List(Content(T)),
+    cells: 0 Array(T, n),
     part: Part,
     i: u64,
     inside: Lt(nat(i), n),
@@ -162,7 +167,7 @@ pub extern move_out_at: function (
     T: 1 Type,
     n: Nat,
     at: Ref(Array(T, n)),
-    cells: List(Content(T)),
+    cells: 0 Array(T, n),
     i: u64,
     inside: Lt(nat(i), n),
     full: Full(content_at(cells, nat(i))),
@@ -179,7 +184,7 @@ pub extern write_at: function (
     T: 1 Type,
     n: Nat,
     at: Ref(Array(T, n)),
-    cells: List(Content(T)),
+    cells: 0 Array(T, n),
     i: u64,
     inside: Lt(nat(i), n),
     empty: Eq(content_at(cells, nat(i)), .Uninit),
@@ -191,7 +196,7 @@ pub extern set_at: function (
     T: * Type,
     n: Nat,
     at: Ref(Array(T, n)),
-    cells: List(Content(T)),
+    cells: 0 Array(T, n),
     i: u64,
     inside: Lt(nat(i), n),
     access: Access(at, cells),
@@ -307,8 +312,8 @@ pub with_address_back = function (
     second: Not(Eq(nat(b), 0)),
     same: Eq(nat(b), nat(address(at))),
 ) -> Eq(with_address(at = with_address(at, a, not_null = first).to, a = b, not_null = second).to, at) {
-    .Refl = nat_inj(.W64, same, a = b, b = address(at));
-    trans(with_address_twice(at, a, b, first, second), with_address_same(at, second))
+    .Refl = nat_inj(same, a = b, b = address(at));
+    trans(with_address_twice(at, a, b, first, second), with_address_same(second, at = at))
 };
 
 // Exposed(at) is a fact: the number of `at` was given out with the right to
@@ -425,7 +430,7 @@ pub extern resize_array: function (
     n: Nat,
     state: Heap,
     at: Ref(Array(T, n)),
-    cells: List(Content(T)),
+    cells: 0 Array(T, n),
     count: u64,
     spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
     access: Access(at, cells),
@@ -484,7 +489,7 @@ pub extern move_array: function (
     n: Nat,
     count: u64,
     same: Eq(nat(count), n),
-    cells: List(Content(T)),
+    cells: 0 Array(T, n),
     source: Ref(Array(T, n)),
     target: Ref(Array(T, n)),
     from: Access(source, cells),
@@ -525,7 +530,7 @@ pub Allocator = * type (id: Region) {
             n: Nat,
             state: State,
             at: Ref(Array(T, n)),
-            cells: List(Content(T)),
+            cells: 0 Array(T, n),
             count: u64,
             spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
             access: Access(at, cells),
@@ -621,7 +626,7 @@ pub extern forget_at: tracked function (
     T: * Type,
     n: Nat,
     at: Ref(Array(T, n)),
-    cells: List(Content(T)),
+    cells: 0 Array(T, n),
     i: Nat,
     inside: Lt(i, n),
     access: Access(at, cells),
@@ -677,7 +682,7 @@ pub extern cut: tracked function (
     T: 1 Type,
     n: Nat,
     at: Ref(Array(T, n)),
-    cells: List(Content(T)),
+    cells: 0 Array(T, n),
     part: Part,
     k: Nat,
     within: Le(k, n),
@@ -691,11 +696,11 @@ pub extern mend: tracked function (
     T: 1 Type,
     n: Nat,
     at: Ref(Array(T, n)),
-    front: List(Content(T)),
-    back: List(Content(T)),
-    part: Part,
     k: Nat,
     within: Le(k, n),
+    front: 0 Array(T, k),
+    back: 0 Array(T, sub(n, k)),
+    part: Part,
     left: Access(at_offset(at, 0, count = k), front, part),
     right: Access(at_offset(at, k, count = sub(n, k)), back, part),
 ) -> (access: Access(at, append(front, back), part));
@@ -752,8 +757,11 @@ pub extern thaw: tracked function (
 // of no size is at any address, so an access to it holds at any part and with
 // any content, and none of the four follows from holding one.
 
-// The size of a T in bytes, by its layout (lang.md section 5).
+// The size of a T in bytes, and its alignment, by its layout (lang.md section
+// 5). Each is a closed number where T is closed, and an atom of the arithmetic
+// otherwise.
 pub extern size: function (T: Type) -> Nat;
+pub extern align: function (T: Type) -> Nat;
 
 // The part of an access is at most 1.
 pub extern bounded: tracked function (
@@ -792,8 +800,8 @@ pub extern apart_ranges: tracked function (
     m: Nat,
     j: Nat,
     k: Nat,
-    x: List(Content(T)),
-    y: List(Content(T)),
+    x: 0 Array(T, m),
+    y: 0 Array(T, k),
     p: Part,
     q: Part,
     above: PartLt(1, part_sum(p, q)),
@@ -830,10 +838,14 @@ pub extern below_frozen: tracked function (
     frozen: Frozen(at, y),
 ) -> (access, fact: PartLt(part, 1), same: Eq(x, y));
 
-// Aligned(T, at) is a fact: the address `at` is aligned for T. `at` is an
-// address of any type: the bytes of a cell are at the address of the cell
-// (bytes.lus).
-pub extern Aligned: function (T: Type, U: Type, at: Ref(U)) -> 0 Type;
+// Aligned(T, at) says that the address `at` is aligned for T: the alignment of
+// T divides its number. It is an equation of numbers, so the arithmetic of the
+// checker reads it, and a program proves from it that the low bits of an
+// address are zero (lang.md 2.10). `at` is an address of any type: the bytes of
+// a cell are at the address of the cell (bytes.lus).
+pub Aligned = function (T: Type, U: Type, at: Ref(U)) -> 0 Type {
+    Eq(rem(nat(address(at)), align(T)), 0)
+};
 
 // The address of an access is aligned for its type, is not null, and is inside
 // its allocation: the cell ends at or before the end of the numbers of

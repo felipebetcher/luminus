@@ -9,7 +9,7 @@
 From iris.algebra Require Import frac dfrac.
 From iris.proofmode Require Import proofmode.
 From iris.base_logic.lib Require Import gen_heap invariants later_credits.
-From gpfsl.logic Require Import lifting proofmode.
+From luminus.gpfsl.logic Require Import lifting proofmode.
 From iris.prelude Require Import options.
 
 (** Iris keeps its notation for the points-to of [gen_heap] local, so that each

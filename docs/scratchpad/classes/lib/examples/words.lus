@@ -19,20 +19,13 @@
 (Host, puts) = std.effects;
 bytes = std.bytes;
 
-// The bytes of a list of numbers are as many as the numbers.
-numbers_length = function (values: List(u8)) -> Eq(length(bytes.numbers(values)), length(values)) {
-    match values {
-        .Nil { .Refl }
-        .Cons(_, tail) { cong(function (n) { .Succ(n) }, self(tail)) }
-    }
-};
-
 main = function (host: Host) -> (host) {
     // 0x0102030405060708: each byte holds its own place, from 8 at the low end.
     word: u64 = 72623859790382856;
     raw = bytes.bytes_of(at = word.ref);
+    // What it leaves is eight numbers: `long` says so, and each read below
+    // rests on it.
     (values) = bytes.freeze_bytes(count = 8, at = raw);
-    as_many = numbers_length(values);
 
     first = bytes.value(b = raw[0]);
     match first == 8 {

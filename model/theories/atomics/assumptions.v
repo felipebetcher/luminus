@@ -2,7 +2,7 @@
     global context": no axiom, and nothing admitted. *)
 
 From luminus.atomics Require Import cell views shared masks mutex arc counter.
-From luminus.atomics Require Import window.
+From luminus.atomics Require Import window prophecy sequential.
 From luminus.threads Require Import spawn.
 From luminus.invariants Require Import world.
 
@@ -21,9 +21,11 @@ Print Assumptions turn_exclusive.
 Print Assumptions cell_load.
 Print Assumptions cell_store.
 Print Assumptions cell_cas.
+Print Assumptions cell_rmw.
 Print Assumptions read_atomic.
 Print Assumptions write_atomic.
 Print Assumptions cas_atomic.
+Print Assumptions rmw_atomic.
 
 (** Views, [At], [Pending], [Released], and the fences. *)
 Print Assumptions view_le_refl.
@@ -55,6 +57,7 @@ Print Assumptions shared_cancel.
 Print Assumptions shared_load.
 Print Assumptions shared_store.
 Print Assumptions shared_cas.
+Print Assumptions shared_rmw.
 Print Assumptions fetch_add_spec.
 Print Assumptions fetch_sub_spec.
 
@@ -108,6 +111,29 @@ Print Assumptions counter_client_safe.
 
 (** An invariant of each kind under one [Mask]. *)
 Print Assumptions window_client_safe.
+
+(** Prophecies: a new one, and an atomic instruction that resolves one. *)
+Print Assumptions prophecy_new.
+Print Assumptions prophecy_resolve.
+Print Assumptions prophecy_resolve_atomic.
+Print Assumptions prophecy_once.
+Print Assumptions resolve_atomic.
+Print Assumptions foresee_safe.
+
+(** A cell whose every access is at [.Sequential]: the rules of the
+    machine, the cell, and the mutual exclusion of Dekker. *)
+Print Assumptions AtomicSeen_read_sc.
+Print Assumptions AtomicSeen_concurrent_write_sc.
+Print Assumptions AtomicSeen_CON_CAS_int_sc.
+Print Assumptions AtomicSeen_CON_RMW_sc.
+Print Assumptions seqcell_make.
+Print Assumptions seqcell_unmake.
+Print Assumptions seqcell_load.
+Print Assumptions seqcell_store.
+Print Assumptions seqcell_cas.
+Print Assumptions seqcell_rmw.
+Print Assumptions dekker_side_spec.
+Print Assumptions dekker_safe.
 
 (** Threads: [join] frees its block, and a handle is joined once. *)
 Print Assumptions spawn_spec.

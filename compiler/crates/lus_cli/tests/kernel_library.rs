@@ -73,7 +73,6 @@ const NO_TERM: &str = "a call that is no term stands where no code is";
 /// the branches are not read against the sort (rule 2 of `lang.md` 1.3).
 const KNOWN: &[(&str, &str, &str)] = &[
     ("std/atomic.lus", "TurnOf", CLASS),
-    ("std/bytes.lus", "as_bytes", MISMATCH),
     ("std/bytes.lus", "as_value", MISMATCH),
     ("std/bytes.lus", "copy_bytes", MISMATCH),
     ("std/bytes.lus", "freeze_bytes", MISMATCH),

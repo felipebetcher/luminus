@@ -97,3 +97,54 @@ Print Assumptions one_cell_spec.
 Print Assumptions two_fields_spec.
 Print Assumptions one_cell_safe.
 Print Assumptions two_fields_safe.
+
+(** The number of an address: the machine, the fact of an allocation, and
+    the lemmas of [address], [with_address], [expose], [from_exposed], [==]
+    and [placed]. *)
+From luminus.gpfsl.lang Require lang.
+From luminus.gpfsl.base_logic Require base_lifting weakestpre.
+From luminus.gpfsl.logic Require lifting new_delete.
+From luminus Require machine numbers.
+Print Assumptions lang.place_pos.
+Print Assumptions lang.addr_shift.
+Print Assumptions lang.addr_inj_block.
+Print Assumptions lang.with_address_addr.
+Print Assumptions lang.with_address_same.
+Print Assumptions lang.with_address_twice.
+Print Assumptions lang.fresh_number_block_fresh.
+Print Assumptions lang.fresh_number_block_fits.
+Print Assumptions lang.alloc_fresh_base_step.
+Print Assumptions lang.alloc_prim_step.
+Print Assumptions base_lifting.pure_addr.
+Print Assumptions base_lifting.pure_with_addr.
+Print Assumptions base_lifting.pure_at_addr.
+Print Assumptions base_lifting.pure_eq_addr.
+Print Assumptions weakestpre.iwp_alloc_offset_post.
+Print Assumptions weakestpre.wp_alloc_offset_post.
+Print Assumptions lifting.wp_alloc_offset.
+Print Assumptions new_delete.wp_new_offset.
+Print Assumptions machine.in_block_offset.
+Print Assumptions numbers.address_spec.
+Print Assumptions numbers.with_address_spec.
+Print Assumptions numbers.with_address_address.
+Print Assumptions numbers.with_address_with_address.
+Print Assumptions numbers.expose_spec.
+Print Assumptions numbers.from_exposed_spec.
+Print Assumptions numbers.eq_ref_spec.
+Print Assumptions numbers.eq_ref_same_block.
+Print Assumptions numbers.placed.
+Print Assumptions numbers.renumber_spec.
+Print Assumptions numbers.renumber_safe.
+
+(** Two live cells have two numbers: the fact of the memory, that every
+    step keeps it, and the rule of the comparison. *)
+From luminus Require access.
+Print Assumptions lang.numbers_inv_empty.
+Print Assumptions lang.machine_step_live.
+Print Assumptions lang.base_step_numbers_inv.
+Print Assumptions base_lifting.wp_lift_atomic_mem_step_fupd_numbers.
+Print Assumptions lifting.wp_eq_addr_live.
+Print Assumptions access.access_live.
+Print Assumptions numbers.numbers_apart.
+Print Assumptions numbers.two_cells_spec.
+Print Assumptions numbers.two_cells_safe.
