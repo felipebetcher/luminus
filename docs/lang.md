@@ -3335,7 +3335,8 @@ has to reach this one (section 2.2).
   may use it: read through an access, allocate with the `Heap`, print with the
   `Host`. At every `self` it has the type it had at the entry: it is asked
   there, as a call asks a found binder. At an exit the value of the loop is
-  made first, and may take a captured token as a `tracked` field of it. A
+  made first, and may take a captured token as a `tracked` field of it, or
+  as several where the checker splits it by part for them (section 4.6). A
   captured token that the value does not take has there the type it had at
   the entry, and is asked the same way. Every exit takes the same captured
   tokens. A token that the body leaves with another type is the error "carry

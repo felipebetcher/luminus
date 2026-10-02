@@ -256,3 +256,27 @@ fn a_half_of_a_part_that_is_a_variable_is_split_off() {
         out.dump
     );
 }
+
+/// The value of a loop takes a captured token in two halves (`lang.md`
+/// 2.14): the checker splits the `Stake` for the two fields, both halves go
+/// into the value, and the exit leaves nothing of it.
+#[test]
+fn the_value_of_a_loop_takes_a_captured_stake_in_two_halves() {
+    let out = passes(
+        "the_value_of_a_loop_takes_a_captured_stake_in_two_halves",
+        "pub halves = function (name: Name, n: u64, stake: Stake(name, 1))\n\
+         \x20   -> (count: u64, one: Stake(name, 1/2), other: Stake(name, 1/2)) {\n\
+         \x20   loop (i: u64 = n) unbounded {\n\
+         \x20       match std.machine.eq_u64(a = i, b = 0) {\n\
+         \x20           .Yes { (count = i) }\n\
+         \x20           .No { self(i = 0) }\n\
+         \x20       }\n\
+         \x20   }\n\
+         };\n",
+    );
+    assert!(
+        out.dump.contains("split_stake(name, 1/2, 1/2,"),
+        "{}",
+        out.dump
+    );
+}

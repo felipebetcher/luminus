@@ -1472,6 +1472,17 @@ pub fn found(ctx: &mut Ctx, name: &str, ty: &Value, origin: Origin) -> Elab<Term
 
 /// Whether a token of this type is in scope and unused, with nothing taken.
 pub fn holds(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
+    holds_as(ctx, ty, false)
+}
+
+/// Whether a token of this type, or a part of it, is in scope and unused.
+/// A token that the checker split is held in its parts (`lang.md` 4.6): a
+/// candidate that answers but for its part is one of them.
+pub fn holds_a_part(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
+    holds_as(ctx, ty, true)
+}
+
+fn holds_as(ctx: &mut Ctx, ty: &Value, parts: bool) -> Elab<bool> {
     let asked = ctx.force(ty)?;
     let node = ctx.quote(&asked)?;
     let request = Request {
@@ -1499,6 +1510,14 @@ pub fn holds(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
             && fit.casts.is_empty()
             && fit.doubt.is_none()
             && fit.trouble.is_none()
+        {
+            return Ok(true);
+        }
+        if parts
+            && answer == Answer::Chosen
+            && fit.casts.is_empty()
+            && fit.doubt.is_none()
+            && matches!(fit.trouble, Some(crate::memory::Trouble::Part))
         {
             return Ok(true);
         }
