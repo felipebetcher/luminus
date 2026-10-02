@@ -1529,21 +1529,17 @@ struct KnownAt {
 /// constructor as it stands, or the steps reach none.
 fn content_at_index(ctx: &mut Ctx, made: &Applied, origin: Origin) -> Elab<Option<KnownAt>> {
     let builtins = *ctx.cx().signature().builtins();
-    let (Some(content_at), Some(nat)) = (builtins.content_at, builtins.nat_of_u64) else {
-        return Ok(None);
-    };
     let Some(names) = lus_decide::cells::ContentNames::from_builtins(&builtins) else {
         return Ok(None);
     };
-    let (Some((elem, _)), Some((cells, _)), Some((index, _))) = (
-        made.argument(ctx, "T"),
-        made.argument(ctx, "cells"),
-        made.argument(ctx, "i"),
-    ) else {
+    // The content is read off what the read asks to be full, so it is the
+    // one the equation of the read names, as the signature writes it.
+    let Some((_, goal)) = made.argument(ctx, "full") else {
         return Ok(None);
     };
-    let index = applied(ctx, nat, vec![index])?;
-    let held = applied(ctx, content_at, vec![elem.clone(), cells, index])?;
+    let Some((elem, held)) = lus_decide::full::full_goal(ctx.cx(), &goal)? else {
+        return Ok(None);
+    };
     if matches!(ctx.force(&held)?, Value::Ctor(..)) {
         return Ok(None);
     }

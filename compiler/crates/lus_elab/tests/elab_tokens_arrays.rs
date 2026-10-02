@@ -64,6 +64,86 @@ fn a_read_at_an_index_is_the_item_of_the_list_at_that_index() {
     assert!(out.dump.contains("content_at_contents("), "{}", out.dump);
 }
 
+/// The value read converts with the item where the proof of the bound is
+/// left out (`lang.md` 2.10): `nth(items, nat(i), _)` is the value, and the
+/// bound that the steps decided fills the hole.
+#[test]
+fn a_read_through_the_items_is_the_item_under_a_bound_left_out() {
+    let out = passes(
+        "a_read_through_the_items_is_the_item_under_a_bound_left_out",
+        "pub Holds = type (T: Type, items: List(T), key: T, index: u64) {\n\
+         \x20   pub Holds(in_bounds: Lt(nat(index), length(items)), same: Eq(nth(items, nat(index), in_bounds), key)),\n\
+         };\n\
+         pub get = function (T: * Type, items: List(T), values: Ref(Array(T, length(items))),\n\
+         \x20                   read: Access(values, items, part = _), i: u64, inside: Lt(nat(i), length(items)))\n\
+         \x20   -> (got: T, holds: 0 Holds(items, got, i), read) {\n\
+         \x20   v = values[i];\n\
+         \x20   (got = v, holds = .Holds(_, .Refl))\n\
+         };\n",
+        &[],
+    );
+    assert!(out.dump.contains("content_at_contents("), "{}", out.dump);
+}
+
+/// A read below the length of the items, of an array that holds them and
+/// then cells that are `.Uninit`, is the item at that index (`lang.md`
+/// 2.10): the step of `append` goes left, and the step of `contents` gives
+/// the item. `nth` does not depend on its bound, by `nth_same`.
+#[test]
+fn a_read_on_the_left_of_an_append_is_the_item_of_the_list() {
+    let out = passes(
+        "a_read_on_the_left_of_an_append_is_the_item_of_the_list",
+        "pub get = function (T: * Type, items: List(T), spare: Nat, values: Ref(Array(T, add(length(items), spare))),\n\
+         \x20                   read: Access(values, append(contents(items), [.Uninit; spare]), part = _),\n\
+         \x20                   i: u64, inside: Lt(nat(i), length(items)))\n\
+         \x20   -> (got: T, same: Eq(got, nth(items, nat(i), inside)), read) {\n\
+         \x20   v = values[i];\n\
+         \x20   (got = v, same = nth_same(items, nat(i), _, inside))\n\
+         };\n",
+        &[],
+    );
+    assert!(out.dump.contains("content_at_append_left("), "{}", out.dump);
+    assert!(out.dump.contains("content_at_contents("), "{}", out.dump);
+}
+
+/// A read at an index that nothing puts below the length of the items is
+/// refused (`lang.md` 2.10): no step says which side of the `append` the
+/// cell is on, so the cell is not known to be full.
+#[test]
+fn a_read_at_an_index_not_known_below_the_length_is_refused() {
+    let out = fails(
+        "a_read_at_an_index_not_known_below_the_length_is_refused",
+        "LUS4005",
+        "pub get = function (T: * Type, items: List(T), spare: Nat, values: Ref(Array(T, add(length(items), spare))),\n\
+         \x20                   read: Access(values, append(contents(items), [.Uninit; spare]), part = _),\n\
+         \x20                   i: u64, inside: Lt(nat(i), add(length(items), spare)))\n\
+         \x20   -> (got: T, read) {\n\
+         \x20   v = values[i];\n\
+         \x20   (got = v)\n\
+         };\n",
+    );
+    assert!(out.text.contains("`values[..]`"), "{}", out.text);
+}
+
+/// A read past the items, where the cells are `.Uninit`, is LUS4005
+/// (`lang.md` 2.10): the step of `append` goes right and the cell there
+/// holds nothing.
+#[test]
+fn a_read_on_the_right_of_an_append_is_an_empty_cell() {
+    let out = fails(
+        "a_read_on_the_right_of_an_append_is_an_empty_cell",
+        "LUS4005",
+        "pub get = function (T: * Type, items: List(T), spare: Nat, values: Ref(Array(T, add(length(items), spare))),\n\
+         \x20                   read: Access(values, append(contents(items), [.Uninit; spare]), part = _),\n\
+         \x20                   i: u64, past: Le(length(items), nat(i)), inside: Lt(nat(i), add(length(items), spare)))\n\
+         \x20   -> (got: T, read) {\n\
+         \x20   v = values[i];\n\
+         \x20   (got = v)\n\
+         };\n",
+    );
+    assert!(out.text.contains("`values[..]`"), "{}", out.text);
+}
+
 /// A local array is a local with an address (`lang.md` 2.10): its cell
 /// holds the list of its cells, each full, and a read by name at an index
 /// reads through the access of the local.
