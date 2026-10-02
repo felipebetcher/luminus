@@ -1117,3 +1117,14 @@ The library states these, and the model proves another statement or none:
   Ref(Array(Byte, 4))` is LUS7001. The pieces of an erased `at_cell` or
   `at_offset` at any number pass the first two cases of the bound of
   3.5; the text does not say why that adds nothing.
+- **`lang.md` against the code, found while `compiler.md` was written**:
+  LUS6009 (2.2 and its row of section 8: a declared `* Type` or `1 Type`
+  outside the backend's table) is raised nowhere, and the lowering has
+  LUS6002 for it; LUS9004 (`ref const` of what is no string) is raised
+  nowhere and the row is stale, `.ref` of a constant lowers; LUS9006 has
+  three causes in the text and only "more than eight builds nested in one
+  request" raises it (`Reach::Limit` of `lus_decide::cells` and a request
+  stuck on more than eight scrutinees turn into nothing); the limit of
+  128 hypotheses a hole reads is not in the text. Stale comments:
+  `lus_elab/src/passes.rs` ("writes no built-in form of memory yet"),
+  the headers of `lus_cli/tests/library.rs` and `parity.rs`.
