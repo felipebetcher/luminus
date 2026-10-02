@@ -31,7 +31,7 @@ use crate::abi::{
     struct_parameters, struct_result, words_stay_whole, words_type,
 };
 use crate::layout::{Layouts, Target};
-use crate::llvm::atomic::{branch_on_read, order_text};
+use crate::llvm::atomic::{barrier_after_store, branch_on_read, order_text};
 use crate::llvm::facts::{
     function_attributes, parameter_attributes, proof_facts_written, result_address,
 };
@@ -740,6 +740,7 @@ impl<'a> Func<'a> {
                     "  store atomic i64 {value}, ptr {to} {}, align 8",
                     order_text(*order)
                 );
+                barrier_after_store(out, self.layouts.target(), *order);
                 Ok(())
             }
             Op::AtomicExchange {
@@ -1271,6 +1272,8 @@ impl<'a> Func<'a> {
         if !success.acquires() || !failure.acquires() {
             branch_on_read(out, self.layouts.target(), &format!("%v{found}"));
         }
+        // The store is the half that exchanged, at the order of success.
+        barrier_after_store(out, self.layouts.target(), success);
         Ok(())
     }
 
@@ -1297,6 +1300,7 @@ impl<'a> Func<'a> {
         if !order.acquires() {
             branch_on_read(out, self.layouts.target(), &format!("%v{result}"));
         }
+        barrier_after_store(out, self.layouts.target(), order);
         Ok(())
     }
 

@@ -1,6 +1,7 @@
 //! The atomic instructions as LLVM writes them (`lang.md` 4.10 and 5): the
-//! name of an order, and the branch that keeps a load from passing a later
-//! store.
+//! name of an order, the branch that keeps a load from passing a later
+//! store, and the barrier that keeps a store from passing a `.Sequential`
+//! store before it.
 
 use std::fmt::Write as _;
 
@@ -33,4 +34,17 @@ pub fn branch_on_read(out: &mut String, target: Target, value: &str) {
         out,
         "  call void asm sideeffect \"cbnz ${{0:x}}, 1f\\0A1:\", \"r,~{{memory}}\"(i64 {value}) nounwind"
     );
+}
+
+/// Writes, after an instruction that stores at `.Sequential`, a full barrier,
+/// where the target needs one (`lang.md` 4.10): an access at `.Sequential`
+/// reads the last write, so such a store is done before any access that
+/// comes after it in its thread, and on Arm the store that releases may be
+/// done after a plain store that follows it. The barrier is a `seq_cst`
+/// fence, `dmb ish` on Arm, which the optimizer neither drops nor moves a
+/// store over. On x86 the store is an exchange, and nothing is written.
+pub fn barrier_after_store(out: &mut String, target: Target, order: Order) {
+    if order == Order::Sequential && target.stores_pass_sequential_stores() {
+        let _ = writeln!(out, "  fence {}", order_text(Order::Sequential));
+    }
 }

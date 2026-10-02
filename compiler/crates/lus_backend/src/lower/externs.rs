@@ -91,6 +91,15 @@
 //! one word and `compare_exchange` the word that was there and the tag of
 //! its `Dec`.
 //!
+//! **Devices** (`lang.md` 4.2 and 5). `read` and `write` of `device.lus` are
+//! a load and a store of each leaf of `T` at `at`, each volatile: the
+//! hardware changes the cell, so none is dropped, merged with another or
+//! moved over another. The part and the `Device` are not in the program.
+//!
+//! **Prophecies** (`lang.md` 4.9 and 5). `resolve` of `prophecy.lus` is a
+//! row that writes nothing. Its `value` is an argument in the program, so
+//! the body computed it before the call, and nothing reads it.
+//!
 //! **The number of an address** (`lang.md` 2.10 and 5). `address` is the
 //! number of an address, which exposes nothing. `with_address` is the
 //! address of the same allocation at another number: the address it is
@@ -243,6 +252,15 @@ pub enum Row {
     AtomicFetchSub,
     /// `fence(order, ..)` of `atomic.lus`: `Fence`.
     AtomicFence,
+    /// `read(T, at, part, device)` of `device.lus`: a volatile load of each
+    /// leaf of `T`.
+    DeviceRead,
+    /// `write(T, at, part, device, value)` of `device.lus`: a volatile store
+    /// of each leaf of `T`.
+    DeviceWrite,
+    /// `resolve(V, name, next, rest, value, prophecy)` of `prophecy.lus`:
+    /// nothing.
+    ProphecyResolve,
     /// `address(T, at)` of `memory.lus`: `Address`.
     Address,
     /// `with_address(T, at, a, _)` of `memory.lus`: `Offset` by the
@@ -468,7 +486,7 @@ enum IntegerShape {
 
 impl Row {
     /// Every row that is not of the integers, in order.
-    pub const FIXED: [Row; 49] = [
+    pub const FIXED: [Row; 52] = [
         Row::LtU64,
         Row::EqU64,
         Row::AddU64,
@@ -505,6 +523,9 @@ impl Row {
         Row::AtomicFetchAdd,
         Row::AtomicFetchSub,
         Row::AtomicFence,
+        Row::DeviceRead,
+        Row::DeviceWrite,
+        Row::ProphecyResolve,
         Row::Address,
         Row::WithAddress,
         Row::Expose,
@@ -566,6 +587,9 @@ impl Row {
             Row::AtomicFetchAdd => "atomic.fetch_add",
             Row::AtomicFetchSub => "atomic.fetch_sub",
             Row::AtomicFence => "atomic.fence",
+            Row::DeviceRead => "device.read",
+            Row::DeviceWrite => "device.write",
+            Row::ProphecyResolve => "prophecy.resolve",
             Row::Address => "memory.address",
             Row::WithAddress => "memory.with_address",
             Row::Expose => "memory.expose",
@@ -618,8 +642,9 @@ impl Row {
             Row::FreezeBytes => 6,
             Row::CopyBytes => 10,
             Row::EqRef => 3,
-            Row::ThreadSpawn | Row::WithAddress => 4,
-            Row::Expose | Row::FromExposed => 5,
+            Row::ThreadSpawn | Row::WithAddress | Row::DeviceRead => 4,
+            Row::Expose | Row::FromExposed | Row::DeviceWrite => 5,
+            Row::ProphecyResolve => 6,
             Row::AtomicFence => 8,
             Row::AtomicLoad => 14,
             Row::AtomicStore => 18,
@@ -631,8 +656,8 @@ impl Row {
 
     /// True for a row of the library the signature holds: the reads, the
     /// writes, the addresses of cells and their numbers, the bytes, the
-    /// atomic instructions and the threads are of the library where an
-    /// address is a `Ref`, and `split`, `join` and `whole`
+    /// atomic instructions, the registers, the prophecies and the threads
+    /// are of the library where an address is a `Ref`, and `split`, `join` and `whole`
     /// of the other.
     pub fn in_library(self, refs: bool) -> bool {
         match self {
@@ -652,6 +677,9 @@ impl Row {
             | Row::AtomicFetchAdd
             | Row::AtomicFetchSub
             | Row::AtomicFence
+            | Row::DeviceRead
+            | Row::DeviceWrite
+            | Row::ProphecyResolve
             | Row::Address
             | Row::WithAddress
             | Row::Expose
@@ -912,13 +940,16 @@ impl Externs {
     fn plan_row(&mut self, ask: &mut Ask<'_, '_>, row: Row) -> Result<Kind, LowerError> {
         let refs = self.refs;
         Ok(match row {
-            Row::Read | Row::MoveOut => ask.load(1, None)?,
-            Row::ReadAt => ask.load(2, Some(5))?,
-            Row::MoveOutAt => ask.load(2, Some(4))?,
-            Row::Write => ask.store(1, None, 3)?,
-            Row::Set => ask.store(1, None, 4)?,
-            Row::WriteAt => ask.store(2, Some(4), 8)?,
-            Row::SetAt => ask.store(2, Some(4), 7)?,
+            Row::Read | Row::MoveOut => ask.load(1, None, false)?,
+            Row::ReadAt => ask.load(2, Some(5), false)?,
+            Row::MoveOutAt => ask.load(2, Some(4), false)?,
+            Row::Write => ask.store(1, None, 3, false)?,
+            Row::Set => ask.store(1, None, 4, false)?,
+            Row::WriteAt => ask.store(2, Some(4), 8, false)?,
+            Row::SetAt => ask.store(2, Some(4), 7, false)?,
+            Row::DeviceRead => ask.load(1, None, true)?,
+            Row::DeviceWrite => ask.store(1, None, 4, true)?,
+            Row::ProphecyResolve => Kind::Nothing,
             Row::Index | Row::Slice => Kind::Cell {
                 at: 2,
                 index: 3,
@@ -1714,8 +1745,14 @@ impl Ask<'_, '_> {
     }
 
     /// A read of a cell of `T` at the address in argument `at`, or at cell
-    /// `index` of the array there.
-    fn load(&mut self, at: usize, index: Option<usize>) -> Result<Kind, LowerError> {
+    /// `index` of the array there. `volatile` says the cell is a register of
+    /// the hardware.
+    fn load(
+        &mut self,
+        at: usize,
+        index: Option<usize>,
+        volatile: bool,
+    ) -> Result<Kind, LowerError> {
         let of = self.cell_lay()?;
         let paths = self.cell_paths(of.as_ref())?;
         Ok(Kind::Load {
@@ -1723,12 +1760,20 @@ impl Ask<'_, '_> {
             index,
             of,
             paths,
+            volatile,
         })
     }
 
     /// A write of argument `value` into a cell of `T` at the address in
-    /// argument `at`, or at cell `index` of the array there.
-    fn store(&mut self, at: usize, index: Option<usize>, value: usize) -> Result<Kind, LowerError> {
+    /// argument `at`, or at cell `index` of the array there. `volatile` says
+    /// the cell is a register of the hardware.
+    fn store(
+        &mut self,
+        at: usize,
+        index: Option<usize>,
+        value: usize,
+        volatile: bool,
+    ) -> Result<Kind, LowerError> {
         let of = self.cell_lay()?;
         let paths = self.cell_paths(of.as_ref())?;
         Ok(Kind::Store {
@@ -1737,6 +1782,7 @@ impl Ask<'_, '_> {
             value,
             of,
             paths,
+            volatile,
         })
     }
 
@@ -2162,6 +2208,8 @@ enum Kind {
         /// What the cell holds, or `None` when it has no size.
         of: Option<Lay>,
         paths: LeafPaths,
+        /// Every load is kept as it is written: the cell is a register.
+        volatile: bool,
     },
     /// A store of each leaf of a value into a cell.
     Store {
@@ -2170,7 +2218,11 @@ enum Kind {
         value: usize,
         of: Option<Lay>,
         paths: LeafPaths,
+        /// Every store is kept as it is written: the cell is a register.
+        volatile: bool,
     },
+    /// No instruction: the arguments were computed, and none is used.
+    Nothing,
     /// The address of a cell of an array.
     Cell {
         at: usize,
@@ -2411,6 +2463,7 @@ impl Plan {
                 index,
                 of,
                 paths,
+                volatile,
             } => {
                 let cell = out.cell(*base, *index, of.as_ref())?;
                 let mut leaves = Vec::with_capacity(paths.len());
@@ -2419,7 +2472,7 @@ impl Plan {
                     leaves.push(out.value(Op::Load {
                         from,
                         ty: *ty,
-                        volatile: false,
+                        volatile: *volatile,
                         unaligned: is_unaligned(path),
                     })?);
                 }
@@ -2431,6 +2484,7 @@ impl Plan {
                 value: written,
                 of,
                 paths,
+                volatile,
             } => {
                 let cell = out.cell(*base, *index, of.as_ref())?;
                 let leaves = out.arg(*written)?.to_vec();
@@ -2444,12 +2498,13 @@ impl Plan {
                     out.op(Op::Store {
                         to,
                         value: leaf,
-                        volatile: false,
+                        volatile: *volatile,
                         unaligned: is_unaligned(path),
                     })?;
                 }
                 value(Vec::new())
             }
+            Kind::Nothing => value(Vec::new()),
             Kind::Cell {
                 at: base,
                 index,
