@@ -2984,17 +2984,28 @@ fn the_interpreter_refuses_a_memcpy_between_two_ranges_that_overlap() {
 }
 
 #[test]
-fn a_c_symbol_that_takes_a_u8_or_a_byte_is_refused_where_it_is_called() {
+fn a_c_symbol_takes_a_u8_as_a_number_of_eight_bits_and_a_byte_as_a_byte() {
     let mut rows = Rows::new();
-    for name in ["u8", "Byte"] {
-        let found = rows.try_plan("hand.putc", &[rows.runtime(name)]);
-        assert!(
-            matches!(&found, Err(LowerError::Internal { what, .. }) if what.contains("cross to C")),
-            "{name}: {found:?}"
-        );
-    }
-    // A word crosses.
-    assert!(rows.try_plan("hand.putc", &[rows.runtime("u64")]).is_ok());
+    let found = rows.try_plan("hand.putc", &[rows.runtime("u8")]);
+    assert!(found.is_ok(), "{found:?}");
+    let params = |rows: &Rows| {
+        let program = rows.table.builder().program();
+        let symbol = program
+            .symbols
+            .iter()
+            .find(|symbol| symbol.name == "putc")
+            .expect("the symbol is declared");
+        symbol.params.clone()
+    };
+    assert_eq!(params(&rows), vec![CType::Leaf(Ty::I8)]);
+    // A `Byte` is another C type, and C has one prototype for a name.
+    let found = rows.try_plan("hand.putc", &[rows.runtime("Byte")]);
+    assert!(
+        matches!(&found, Err(LowerError::SymbolHasTwoTypes { second, .. })
+            if second.0 == [CType::Leaf(Ty::Byte)]),
+        "{found:?}"
+    );
+    assert_eq!(params(&rows), vec![CType::Leaf(Ty::I8)]);
 }
 
 // ---- the integers of machine.lus, generic in their sign and width -----------------------------

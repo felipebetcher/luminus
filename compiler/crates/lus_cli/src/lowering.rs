@@ -311,6 +311,7 @@ fn c_type(ctype: CType) -> String {
         CType::Int => "int".to_string(),
         CType::ConstPtr => "const ptr".to_string(),
         CType::Struct(id) => format!("struct ?{}", id.index()),
+        CType::Signed(ty) => format!("signed {}", c_type(CType::Leaf(ty))),
         CType::Leaf(Ty::I64) => "i64".to_string(),
         CType::Leaf(Ty::I32) => "i32".to_string(),
         CType::Leaf(Ty::I16) => "i16".to_string(),

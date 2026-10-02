@@ -96,6 +96,11 @@ fn build_dir(name: &str, rest: &[&str]) -> PathBuf {
 /// The same of the program `clang` builds from the LLVM IR, at `-O0` and at
 /// `-O2`, with the facts of the proofs and without them.
 fn built(program: &Program, name: &str) -> String {
+    built_with(program, name, &[])
+}
+
+/// The same, with C files compiled and linked on the same command line.
+fn built_with(program: &Program, name: &str, extra_c: &[PathBuf]) -> String {
     let clang = match Clang::find() {
         Ok(found) => found,
         Err(error) => panic!("{error}"),
@@ -111,7 +116,7 @@ fn built(program: &Program, name: &str) -> String {
             let out = build_dir(name, &[marks, opt.name()]).join(name);
             let job = BuildJob {
                 ir: &ir,
-                extra_c: &[],
+                extra_c,
                 out: out.clone(),
                 target: target(),
                 opt,
@@ -2271,4 +2276,610 @@ fn a_row_whose_keys_are_not_those_of_its_operands_is_refused() {
         }]
     ));
     let _ = Row::Integer(IntegerRow::Lt);
+}
+
+// ---- every width across C ---------------------------------------------------------------
+
+/// The C functions `c_abi_program` calls. Each one answers with something
+/// that is wrong when an argument or a result crossed another way than the
+/// C compiler of the target takes it: a narrow integer that was not extended
+/// by its sign, a field at another offset, a struct in another register.
+const C_FUNCTIONS: &str = r#"#include <stdint.h>
+
+uint64_t c_wide_u8(uint8_t a) { return a; }
+int64_t c_wide_i8(int8_t a) { return a; }
+uint64_t c_wide_u16(uint16_t a) { return a; }
+int64_t c_wide_i16(int16_t a) { return a; }
+uint64_t c_wide_u32(uint32_t a) { return a; }
+int64_t c_wide_i32(int32_t a) { return a; }
+uint8_t c_low_u8(uint64_t a) { return (uint8_t)a; }
+int8_t c_low_i8(uint64_t a) { return (int8_t)a; }
+uint16_t c_low_u16(uint64_t a) { return (uint16_t)a; }
+int16_t c_low_i16(uint64_t a) { return (int16_t)a; }
+uint32_t c_low_u32(uint64_t a) { return (uint32_t)a; }
+int32_t c_low_i32(uint64_t a) { return (int32_t)a; }
+unsigned char c_uc(unsigned char a) { return (unsigned char)(a + 1); }
+
+struct m4 { uint8_t a; uint16_t b; };
+struct b3 { uint8_t a[3]; };
+struct h1 { uint32_t a; };
+struct m12 { uint8_t a; uint32_t b; uint16_t c; };
+struct w9 { uint64_t a; uint8_t b; };
+struct b9 { uint8_t a; uint64_t b; };
+struct hp { uint16_t a; void *b; };
+struct big { uint8_t a; uint16_t b; uint32_t c; uint64_t d; uint8_t e; };
+struct t20 { uint32_t a[5]; };
+struct yb { unsigned char a; int8_t b; int16_t c; };
+struct BH { uint64_t tag; union { uint8_t a; uint32_t b; } payload; };
+struct BS { uint64_t tag; union { struct { uint8_t a; uint32_t b; } x; uint16_t y; } payload; };
+
+struct m4 c_m4(struct m4 s) {
+    struct m4 r = { (uint8_t)(s.a + 1), (uint16_t)(s.b * 2) };
+    return r;
+}
+struct b3 c_b3(struct b3 s) {
+    struct b3 r = { { s.a[2], s.a[0], (uint8_t)(s.a[1] + 1) } };
+    return r;
+}
+struct m12 c_m12(struct m12 s) {
+    struct m12 r = { (uint8_t)(s.a ^ 0xff), s.b + s.c, (uint16_t)(s.c + s.a) };
+    return r;
+}
+struct w9 c_w9(struct w9 s) {
+    struct w9 r = { s.a + s.b, (uint8_t)(s.a >> 56) };
+    return r;
+}
+struct b9 c_b9(struct b9 s) {
+    struct b9 r = { (uint8_t)(s.b >> 8), s.b * s.a };
+    return r;
+}
+struct hp c_hp(struct hp s) {
+    struct hp r = { (uint16_t)(s.a + *(uint16_t *)s.b), s.b };
+    return r;
+}
+struct big c_big(struct big s) {
+    struct big r = { s.e, (uint16_t)(s.b + s.a), s.c * 2, s.d + s.c, (uint8_t)(s.a + 1) };
+    return r;
+}
+struct t20 c_t20(struct t20 s) {
+    struct t20 r = { { s.a[4], s.a[3], s.a[2], s.a[1], s.a[0] + 1 } };
+    return r;
+}
+struct yb c_yb(struct yb s) {
+    struct yb r = { (unsigned char)(s.a + 2), (int8_t)(-s.b), (int16_t)(s.c - s.a) };
+    return r;
+}
+struct BH c_bh(struct BH s) {
+    struct BH r;
+    if (s.tag == 0) {
+        r.tag = 1;
+        r.payload.b = (uint32_t)s.payload.a * 1000000u;
+    } else {
+        r.tag = 0;
+        r.payload.a = (uint8_t)(s.payload.b >> 24);
+    }
+    return r;
+}
+struct BS c_bs(struct BS s) {
+    struct BS r;
+    if (s.tag == 0) {
+        r.tag = 1;
+        r.payload.y = (uint16_t)(s.payload.x.b + s.payload.x.a);
+    } else {
+        r.tag = 0;
+        r.payload.x.a = (uint8_t)(s.payload.y >> 8);
+        r.payload.x.b = (uint32_t)s.payload.y * 65537u;
+    }
+    return r;
+}
+uint64_t c_many(uint8_t a, uint8_t b, uint8_t c, uint8_t d, uint8_t e, uint8_t f, uint8_t g,
+                uint8_t h, uint8_t i, int8_t j, uint16_t k, uint32_t l) {
+    uint64_t sum = a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g + 8 * h + 9 * i;
+    return sum + (uint64_t)(int64_t)j * 10 + (uint64_t)k * 11 + (uint64_t)l * 12;
+}
+uint64_t c_k6(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f,
+              struct m4 s, struct b3 t, struct h1 u, uint8_t v, int16_t w) {
+    uint64_t sum = a + b + c + d + e + f + s.a + s.b + t.a[0] + t.a[1] + t.a[2] + u.a + v;
+    return sum + (uint64_t)(int64_t)w;
+}
+"#;
+
+/// The types and the symbols of `C_FUNCTIONS` in the text form, with the
+/// functions a check that fails ends the program through.
+const C_DECLARATIONS: &str = r#"variant Dec { yes; no; }
+variant BH { a(i8); b(i32); }
+variant BS { x(i8, i32); y(i16); }
+layout m4 = struct { i8, i16 }
+layout b3 = struct { [i8; 3] }
+layout h1 = struct { i32 }
+layout m12 = struct { i8, i32, i16 }
+layout w9 = struct { i64, i8 }
+layout b9 = struct { i8, i64 }
+layout hp = struct { i16, ptr }
+layout big = struct { i8, i16, i32, i64, i8 }
+layout t20 = struct { [i32; 5] }
+layout yb = struct { byte, i8, i16 }
+symbol exit(int)
+symbol c_wide_u8(i8) -> i64
+symbol c_wide_i8(signed i8) -> signed i64
+symbol c_wide_u16(i16) -> i64
+symbol c_wide_i16(signed i16) -> signed i64
+symbol c_wide_u32(i32) -> i64
+symbol c_wide_i32(signed i32) -> signed i64
+symbol c_low_u8(i64) -> i8
+symbol c_low_i8(i64) -> signed i8
+symbol c_low_u16(i64) -> i16
+symbol c_low_i16(i64) -> signed i16
+symbol c_low_u32(i64) -> i32
+symbol c_low_i32(i64) -> signed i32
+symbol c_uc(byte) -> byte
+symbol c_m4(m4) -> m4
+symbol c_b3(b3) -> b3
+symbol c_m12(m12) -> m12
+symbol c_w9(w9) -> w9
+symbol c_b9(b9) -> b9
+symbol c_hp(hp) -> hp
+symbol c_big(big) -> big
+symbol c_t20(t20) -> t20
+symbol c_yb(yb) -> yb
+symbol c_bh(BH) -> BH
+symbol c_bs(BS) -> BS
+symbol c_many(i8, i8, i8, i8, i8, i8, i8, i8, i8, signed i8, i16, i32) -> i64
+symbol c_k6(i64, i64, i64, i64, i64, i64, m4, b3, h1, i8, signed i16) -> i64
+
+function fail(v0: i64) -> () {
+b0(v0: i64):
+    callsymbol exit(v0)
+    unreachable
+}
+
+function same8(v0: i8, v1: i8, v2: i64) -> () {
+b0(v0: i8, v1: i8, v2: i64):
+    v3 = compare eq i8 v0, v1 : Dec
+    switch v3 { yes => b1, no => b2 }
+b1():
+    return
+b2():
+    call fail(v2)
+    unreachable
+}
+
+function same16(v0: i16, v1: i16, v2: i64) -> () {
+b0(v0: i16, v1: i16, v2: i64):
+    v3 = compare eq i16 v0, v1 : Dec
+    switch v3 { yes => b1, no => b2 }
+b1():
+    return
+b2():
+    call fail(v2)
+    unreachable
+}
+
+function same32(v0: i32, v1: i32, v2: i64) -> () {
+b0(v0: i32, v1: i32, v2: i64):
+    v3 = compare eq i32 v0, v1 : Dec
+    switch v3 { yes => b1, no => b2 }
+b1():
+    return
+b2():
+    call fail(v2)
+    unreachable
+}
+
+function same64(v0: i64, v1: i64, v2: i64) -> () {
+b0(v0: i64, v1: i64, v2: i64):
+    v3 = compare eq i64 v0, v1 : Dec
+    switch v3 { yes => b1, no => b2 }
+b1():
+    return
+b2():
+    call fail(v2)
+    unreachable
+}
+
+function bh_a(v0: BH, v1: i64) -> (i8) {
+b0(v0: BH, v1: i64):
+    switch v0 { a => b1, b => b2 }
+b1(v2: i8):
+    return v2
+b2(v3: i32):
+    call fail(v1)
+    unreachable
+}
+
+function bh_b(v0: BH, v1: i64) -> (i32) {
+b0(v0: BH, v1: i64):
+    switch v0 { a => b1, b => b2 }
+b1(v2: i8):
+    call fail(v1)
+    unreachable
+b2(v3: i32):
+    return v3
+}
+
+function bs_x(v0: BS, v1: i64) -> (i8, i32) {
+b0(v0: BS, v1: i64):
+    switch v0 { x => b1, y => b2 }
+b1(v2: i8, v3: i32):
+    return v2, v3
+b2(v4: i16):
+    call fail(v1)
+    unreachable
+}
+
+function bs_y(v0: BS, v1: i64) -> (i16) {
+b0(v0: BS, v1: i64):
+    switch v0 { x => b1, y => b2 }
+b1(v2: i8, v3: i32):
+    call fail(v1)
+    unreachable
+b2(v4: i16):
+    return v4
+}
+"#;
+
+/// The lines of one function of the text form, with a number of its own for
+/// each value and for each check.
+struct Script {
+    lines: Vec<String>,
+    values: u32,
+    checks: u64,
+}
+
+impl Script {
+    fn new() -> Script {
+        Script {
+            lines: Vec::new(),
+            values: 0,
+            checks: 0,
+        }
+    }
+
+    /// A value no line has yet.
+    fn fresh(&mut self) -> String {
+        self.values += 1;
+        format!("v{}", self.values - 1)
+    }
+
+    /// One instruction that defines one value.
+    fn value(&mut self, op: &str) -> String {
+        let name = self.fresh();
+        self.lines.push(format!("    {name} = {op}"));
+        name
+    }
+
+    /// One instruction that defines `count` values.
+    fn values(&mut self, count: usize, op: &str) -> Vec<String> {
+        let names: Vec<String> = (0..count).map(|_| self.fresh()).collect();
+        self.lines.push(format!("    {} = {op}", names.join(", ")));
+        names
+    }
+
+    /// A constant of an integer type that no optimizer knows: it goes
+    /// through a slot, by a volatile store and a volatile load.
+    fn opaque(&mut self, ty: &str, bits: u64) -> String {
+        let slot = self.value(&format!("slot {ty}"));
+        let known = match ty {
+            "i64" => self.value(&format!("const {bits}")),
+            _ => self.value(&format!("const {ty} {bits}")),
+        };
+        self.lines
+            .push(format!("    store volatile {slot}, {known}"));
+        self.value(&format!("load volatile {slot} : {ty}"))
+    }
+
+    /// Ends the program with the number of this check when `value` is not
+    /// the integer `bits` of the type `ty`.
+    fn expect(&mut self, ty: &str, value: &str, bits: u64) {
+        self.checks += 1;
+        let want = match ty {
+            "i64" => self.value(&format!("const {bits}")),
+            _ => self.value(&format!("const {ty} {bits}")),
+        };
+        let code = self.value(&format!("const {}", self.checks));
+        let width = ty.trim_start_matches('i');
+        self.lines
+            .push(format!("    call same{width}({value}, {want}, {code})"));
+    }
+
+    /// The number the next check that fails ends the program with.
+    fn code(&mut self) -> String {
+        self.checks += 1;
+        self.value(&format!("const {}", self.checks))
+    }
+
+    /// The function `start` of these lines.
+    fn text(&self) -> String {
+        format!(
+            "function start() -> () {{\nb0():\n{}\n    return\n}}\n\nmain = start\n",
+            self.lines.join("\n")
+        )
+    }
+}
+
+/// A program that hands every width to C and takes it back, alone, in
+/// structs that mix the widths, in variants, and past the registers.
+fn c_abi_program() -> Program {
+    let mut s = Script::new();
+    // A sum of eight bits that wraps leaves 300 in its register unless the
+    // caller extends the low eight bits, which is what C counts on; and a
+    // sum of two signed ones leaves 200 there, which is -56.
+    let (a, b) = (s.opaque("i8", 200), s.opaque("i8", 100));
+    let sum = s.value(&format!("int add i8 {a}, {b}"));
+    let wide = s.value(&format!("callsymbol c_wide_u8({sum})"));
+    s.expect("i64", &wide, 44);
+    let (a, b) = (s.opaque("i8", 100), s.opaque("i8", 100));
+    let sum = s.value(&format!("int add i8 {a}, {b}"));
+    let wide = s.value(&format!("callsymbol c_wide_i8({sum})"));
+    s.expect("i64", &wide, (-56i64) as u64);
+    let (a, b) = (s.opaque("i16", 60000), s.opaque("i16", 10000));
+    let sum = s.value(&format!("int add i16 {a}, {b}"));
+    let wide = s.value(&format!("callsymbol c_wide_u16({sum})"));
+    s.expect("i64", &wide, 4464);
+    let (a, b) = (s.opaque("i16", 30000), s.opaque("i16", 30000));
+    let sum = s.value(&format!("int add i16 {a}, {b}"));
+    let wide = s.value(&format!("callsymbol c_wide_i16({sum})"));
+    s.expect("i64", &wide, (-5536i64) as u64);
+    let (a, b) = (s.opaque("i32", 4_000_000_000), s.opaque("i32", 500_000_000));
+    let sum = s.value(&format!("int add i32 {a}, {b}"));
+    let wide = s.value(&format!("callsymbol c_wide_u32({sum})"));
+    s.expect("i64", &wide, 205_032_704);
+    let (a, b) = (
+        s.opaque("i32", 2_000_000_000),
+        s.opaque("i32", 2_000_000_000),
+    );
+    let sum = s.value(&format!("int add i32 {a}, {b}"));
+    let wide = s.value(&format!("callsymbol c_wide_i32({sum})"));
+    s.expect("i64", &wide, (-294_967_296i64) as u64);
+    // A result of each width is its low bits, whatever sits above them.
+    let word = s.opaque("i64", 0xfedc_ba98_f654_b2a1);
+    for (symbol, ty, bits) in [
+        ("c_low_u8", "i8", 0xa1u64),
+        ("c_low_i8", "i8", 0xa1),
+        ("c_low_u16", "i16", 0xb2a1),
+        ("c_low_i16", "i16", 0xb2a1),
+        ("c_low_u32", "i32", 0xf654_b2a1),
+        ("c_low_i32", "i32", 0xf654_b2a1),
+    ] {
+        let low = s.value(&format!("callsymbol {symbol}({word})"));
+        s.expect(ty, &low, bits);
+        // A value C gave is extended here by the sign of its type.
+        let signed = if symbol.contains("_i") { " signed" } else { "" };
+        let wide = s.value(&format!("convert{signed} {ty} to i64 {low}"));
+        let bytes = u64::from(ty.trim_start_matches('i').parse::<u32>().expect("a width"));
+        let want = match signed {
+            "" => bits,
+            _ => (((bits << (64 - bytes)) as i64) >> (64 - bytes)) as u64,
+        };
+        s.expect("i64", &wide, want);
+    }
+    // A byte is an `unsigned char`.
+    let number = s.opaque("i8", 255);
+    let byte = s.value(&format!("byteof {number}"));
+    let next = s.value(&format!("callsymbol c_uc({byte})"));
+    let next = s.value(&format!("numberof {next}"));
+    s.expect("i8", &next, 0);
+    // Structs of up to eight bytes.
+    let (a, b) = (s.opaque("i8", 255), s.opaque("i16", 40000));
+    let got = s.values(2, &format!("callsymbol c_m4(m4{{{a}, {b}}})"));
+    s.expect("i8", &got[0], 0);
+    s.expect("i16", &got[1], 14464);
+    let bytes: Vec<String> = [1u64, 2, 255].iter().map(|n| s.opaque("i8", *n)).collect();
+    let got = s.values(3, &format!("callsymbol c_b3(b3{{{}}})", bytes.join(", ")));
+    s.expect("i8", &got[0], 255);
+    s.expect("i8", &got[1], 1);
+    s.expect("i8", &got[2], 3);
+    // Structs of up to sixteen.
+    let (a, b, c) = (
+        s.opaque("i8", 0x0f),
+        s.opaque("i32", 3_000_000_000),
+        s.opaque("i16", 65535),
+    );
+    let got = s.values(3, &format!("callsymbol c_m12(m12{{{a}, {b}, {c}}})"));
+    s.expect("i8", &got[0], 0xf0);
+    s.expect("i32", &got[1], 3_000_065_535);
+    s.expect("i16", &got[2], 14);
+    let (a, b) = (s.opaque("i64", 0xab00_0000_0000_0001), s.opaque("i8", 200));
+    let got = s.values(2, &format!("callsymbol c_w9(w9{{{a}, {b}}})"));
+    s.expect("i64", &got[0], 0xab00_0000_0000_00c9);
+    s.expect("i8", &got[1], 0xab);
+    let (a, b) = (s.opaque("i8", 3), s.opaque("i64", 0x1122_3344_5566_7788));
+    let got = s.values(2, &format!("callsymbol c_b9(b9{{{a}, {b}}})"));
+    s.expect("i8", &got[0], 0x77);
+    s.expect("i64", &got[1], 0x1122_3344_5566_7788u64.wrapping_mul(3));
+    // A narrow integer beside an address, which C reads through.
+    let cell = s.value("slot i16");
+    let held = s.value("const i16 1234");
+    s.lines.push(format!("    store {cell}, {held}"));
+    let a = s.opaque("i16", 1000);
+    let got = s.values(2, &format!("callsymbol c_hp(hp{{{a}, {cell}}})"));
+    s.expect("i16", &got[0], 2234);
+    let back = s.value(&format!("load {} : i16", got[1]));
+    s.expect("i16", &back, 1234);
+    // Structs through memory, with the alignment of their widest leaf.
+    let fields = [
+        s.opaque("i8", 250),
+        s.opaque("i16", 65530),
+        s.opaque("i32", 2_500_000_000),
+        s.opaque("i64", 0xffff_ffff_0000_0000),
+        s.opaque("i8", 9),
+    ];
+    let got = s.values(
+        5,
+        &format!("callsymbol c_big(big{{{}}})", fields.join(", ")),
+    );
+    s.expect("i8", &got[0], 9);
+    s.expect("i16", &got[1], 244);
+    s.expect("i32", &got[2], 705_032_704);
+    s.expect(
+        "i64",
+        &got[3],
+        0xffff_ffff_0000_0000u64.wrapping_add(2_500_000_000),
+    );
+    s.expect("i8", &got[4], 251);
+    let fields: Vec<String> = (1..=5u64)
+        .map(|n| s.opaque("i32", n * 1_000_000_000 % (1 << 32)))
+        .collect();
+    let got = s.values(
+        5,
+        &format!("callsymbol c_t20(t20{{{}}})", fields.join(", ")),
+    );
+    for (place, n) in [5u64, 4, 3, 2].into_iter().enumerate() {
+        s.expect("i32", &got[place], n * 1_000_000_000 % (1 << 32));
+    }
+    s.expect("i32", &got[4], 1_000_000_001);
+    // A byte, a signed byte and a signed sixteen bits in one struct.
+    let number = s.opaque("i8", 254);
+    let byte = s.value(&format!("byteof {number}"));
+    let (b, c) = (s.opaque("i8", 0x80), s.opaque("i16", 100));
+    let got = s.values(3, &format!("callsymbol c_yb(yb{{{byte}, {b}, {c}}})"));
+    let first = s.value(&format!("numberof {}", got[0]));
+    s.expect("i8", &first, 0);
+    s.expect("i8", &got[1], 0x80);
+    s.expect("i16", &got[2], (100i64 - 254) as u16 as u64);
+    // A variant whose constructors hold leaves of two widths at one offset.
+    let small = s.opaque("i8", 200);
+    let made = s.value(&format!("make BH.a({small})"));
+    let got = s.value(&format!("callsymbol c_bh({made})"));
+    let code = s.code();
+    let wide = s.value(&format!("call bh_b({got}, {code})"));
+    s.expect("i32", &wide, 200_000_000);
+    let got = s.value(&format!("callsymbol c_bh({got})"));
+    let code = s.code();
+    let low = s.value(&format!("call bh_a({got}, {code})"));
+    s.expect("i8", &low, 11);
+    let (a, b) = (s.opaque("i8", 7), s.opaque("i32", 70000));
+    let made = s.value(&format!("make BS.x({a}, {b})"));
+    let got = s.value(&format!("callsymbol c_bs({made})"));
+    let code = s.code();
+    let short = s.value(&format!("call bs_y({got}, {code})"));
+    s.expect("i16", &short, 4471);
+    let got = s.value(&format!("callsymbol c_bs({got})"));
+    let code = s.code();
+    let pair = s.values(2, &format!("call bs_x({got}, {code})"));
+    s.expect("i8", &pair[0], 17);
+    s.expect("i32", &pair[1], 4471 * 65537);
+    // More narrow integers than there are registers on either target.
+    let mut args: Vec<String> = (1..=9u64).map(|n| s.opaque("i8", 250 + n % 6)).collect();
+    args.push(s.opaque("i8", 0xfe));
+    args.push(s.opaque("i16", 65535));
+    args.push(s.opaque("i32", 4_294_967_295));
+    let got = s.value(&format!("callsymbol c_many({})", args.join(", ")));
+    let weights: u64 = (1..=9u64).map(|n| n * (250 + n % 6)).sum();
+    let want = weights
+        .wrapping_add((-2i64 * 10) as u64)
+        .wrapping_add(65535 * 11)
+        .wrapping_add(4_294_967_295 * 12);
+    s.expect("i64", &got, want);
+    // Small structs after six words, which find no register on x86-64.
+    let words: Vec<String> = (1..=6u64).map(|n| s.opaque("i64", n << 40)).collect();
+    let (a, b) = (s.opaque("i8", 200), s.opaque("i16", 50000));
+    let bytes: Vec<String> = [201u64, 202, 203]
+        .iter()
+        .map(|n| s.opaque("i8", *n))
+        .collect();
+    let half = s.opaque("i32", 4_000_000_000);
+    let (v, w) = (s.opaque("i8", 255), s.opaque("i16", 0x8000));
+    let got = s.value(&format!(
+        "callsymbol c_k6({}, m4{{{a}, {b}}}, b3{{{}}}, h1{{{half}}}, {v}, {w})",
+        words.join(", "),
+        bytes.join(", ")
+    ));
+    let want = (21u64 << 40) + 200 + 50000 + 201 + 202 + 203 + 4_000_000_000 + 255 - 32768;
+    s.expect("i64", &got, want);
+    read(&format!("{C_DECLARATIONS}\n{}", s.text()))
+}
+
+#[test]
+fn every_width_crosses_to_c_alone_and_in_a_struct_as_the_c_compiler_takes_it() {
+    let program = c_abi_program();
+    let dir = build_dir("c_abi", &["source"]);
+    let file = dir.join("functions.c");
+    if let Err(error) = std::fs::write(&file, C_FUNCTIONS) {
+        panic!("cannot write {}: {error}", file.display());
+    }
+    // A check that fails ends the program with its number.
+    assert_eq!(built_with(&program, "c_abi", &[file]), "exit 0\n");
+}
+
+#[test]
+fn the_ir_of_every_width_across_c_is_read_for_both_targets() {
+    let program = c_abi_program();
+    let clang = match Clang::find() {
+        Ok(found) => found,
+        Err(error) => panic!("{error}"),
+    };
+    for found in [Target::Arm64Apple, Target::X8664Linux] {
+        let ir = match emit(&program, found, EmitOptions { facts: true }) {
+            Ok(ir) => ir,
+            Err(error) => panic!("the program has no LLVM IR: {error:?}"),
+        };
+        // The other target cannot be linked here, but its IR can be
+        // compiled.
+        let dir = build_dir("c_abi", &["object", found.triple()]);
+        let job = BuildJob {
+            ir: &ir,
+            extra_c: &[],
+            out: dir.join("c_abi.o"),
+            target: found,
+            opt: OptLevel::O2,
+            object_only: true,
+        };
+        if let Err(error) = clang.build(&job) {
+            panic!("for {}: {error}", found.triple());
+        }
+    }
+    // What each target writes for a struct of three bytes after six words.
+    let line = |found: Target| {
+        let ir = emit(&program, found, EmitOptions { facts: true }).expect("the IR");
+        ir.lines()
+            .find(|line| line.starts_with("declare") && line.contains("@c_k6("))
+            .map(str::to_string)
+            .expect("the declaration of c_k6")
+    };
+    let words = "i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef, i64 noundef";
+    assert_eq!(
+        line(Target::X8664Linux),
+        format!(
+            "declare i64 @c_k6({words}, i32 noundef, i24 noundef, i32 noundef, \
+             i8 noundef zeroext, i16 noundef signext)"
+        )
+    );
+    assert_eq!(
+        line(Target::Arm64Apple),
+        format!(
+            "declare i64 @c_k6({words}, i64 noundef, i64 noundef, i64 noundef, \
+             i8 noundef zeroext, i16 noundef signext)"
+        )
+    );
+}
+
+#[test]
+fn an_extern_of_a_program_takes_an_integer_as_the_c_type_of_its_sign_and_width() {
+    for kind in kinds() {
+        let mut rows = Rows::new();
+        let ty = rows.integer(kind);
+        let plan = rows.plan("hand.take", &[rows.runtime(ty.clone())], &ty);
+        let builder = rows.table.builder_mut();
+        let func = row_function(builder, "call", &plan, &[kind.1], 0, 0, vec![kind.1]);
+        let program = finished(rows, None);
+        checked_text(&program);
+        let symbol = program
+            .symbols
+            .iter()
+            .find(|symbol| symbol.name == "take")
+            .expect("the symbol is declared");
+        // An unsigned integer is a leaf of its width, and a signed one
+        // carries its sign, which the C ABI extends a narrow one by.
+        let want = match kind.0 {
+            true => CType::Signed(kind.1),
+            false => CType::Leaf(kind.1),
+        };
+        assert_eq!(symbol.params, vec![want], "{}", kind_text(kind));
+        assert_eq!(symbol.result, Some(want), "{}", kind_text(kind));
+        assert!(matches!(
+            ops_of(&program, func).as_slice(),
+            [Op::CallSymbol { args, .. }] if matches!(args.as_slice(), [CArg::Leaf(_)])
+        ));
+    }
 }

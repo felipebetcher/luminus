@@ -75,8 +75,10 @@
 //!
 //! **C prototypes.** An extern that is no row is a C symbol whose prototype
 //! reads `const T *` for a `Ref T`, `T *` for a `Mut T` and a `Ptr(T, ..)`,
-//! and nothing for an erased binder or a lend of a token (`lang.md` 5). C
-//! has one prototype for a name, so two of one symbol are refused.
+//! and nothing for an erased binder or a lend of a token (`lang.md` 5). An
+//! integer crosses at its width, a signed one as the signed integer of C of
+//! that width, and a `Byte` as an `unsigned char`. C has one prototype for a
+//! name, so two of one symbol are refused.
 //!
 //! **Atomics** (`lang.md` 4.10 and 5). `load`, `store`, `compare_exchange`,
 //! `fetch_add`, `fetch_sub` and `fence` of `atomic.lus` are one instruction
@@ -1297,15 +1299,6 @@ impl Externs {
             params.push((index, ctype));
         }
         let result = ask.ctype(ask.call.result)?;
-        // The C ABI written here is the one of leaves of one word, so a
-        // `u8` and a `Byte` do not cross yet, alone or in a struct.
-        for ctype in ctypes.iter().chain(result.iter()) {
-            if ask.holds_a_byte(*ctype) {
-                return Err(ask.internal(
-                    "a C symbol takes or gives a `u8` or a `Byte`, which do not cross to C",
-                ));
-            }
-        }
         let symbol = self.declare(ask, &name, ctypes, result)?;
         Ok(Kind::Symbol { symbol, params })
     }
@@ -1912,28 +1905,6 @@ impl Ask<'_, '_> {
         ))
     }
 
-    /// True when a C type holds a leaf of one byte, alone, in the struct it
-    /// names or in a variant.
-    fn holds_a_byte(&self, ctype: CType) -> bool {
-        let program = self.leaves.builder().program();
-        let narrow = |ty: &Ty| matches!(ty, Ty::I8 | Ty::I16 | Ty::I32 | Ty::Byte);
-        let mut leaves = program.ctype_leaves(ctype).unwrap_or_default();
-        let mut seen = Vec::new();
-        while let Some(leaf) = leaves.pop() {
-            match leaf {
-                Ty::Variant(id) if !seen.contains(&id) => {
-                    seen.push(id);
-                    if let Some(def) = program.variant(id) {
-                        leaves.extend(def.ctors.iter().flat_map(|ctor| ctor.fields.clone()));
-                    }
-                }
-                other if narrow(&other) => return true,
-                _ => {}
-            }
-        }
-        false
-    }
-
     /// The C type of a value of a type, or `None` when it has no leaf.
     fn ctype(&mut self, ty: &Value) -> Result<Option<CType>, LowerError> {
         if self.leaves_of(ty)?.is_empty() {
@@ -1949,6 +1920,12 @@ impl Ask<'_, '_> {
                 LendKind::Ref => CType::ConstPtr,
                 LendKind::Mut => CType::Leaf(Ty::Ptr),
             }));
+        }
+        // A signed integer crosses with its sign: the C ABI extends one
+        // narrower than a register by it.
+        let integer = self.leaves.integer_of(self.cx, self.levels, self.names, ty);
+        if let Some((true, width)) = integer.map_err(|error| self.leaf_error(error, ty))? {
+            return Ok(Some(CType::Signed(width)));
         }
         Ok(Some(match self.lay_of(ty)? {
             Lay::Leaf(leaf) => CType::Leaf(leaf),
@@ -2551,14 +2528,16 @@ impl Plan {
                     let leaves = out.arg(*index)?;
                     crossing.push(match ctype {
                         CType::Struct(id) => CArg::Struct(*id, leaves.to_vec()),
-                        CType::Leaf(_) | CType::ConstPtr | CType::Int => match leaves {
-                            [one] => CArg::Leaf(*one),
-                            _ => {
-                                return Err(out.internal(
-                                    "an argument of a C symbol has other leaves than its C type",
-                                ));
+                        CType::Leaf(_) | CType::Signed(_) | CType::ConstPtr | CType::Int => {
+                            match leaves {
+                                [one] => CArg::Leaf(*one),
+                                _ => {
+                                    return Err(out.internal(
+                                        "an argument of a C symbol has other leaves than its C type",
+                                    ));
+                                }
                             }
-                        },
+                        }
                     });
                 }
                 value(out.op(Op::CallSymbol {

@@ -56,6 +56,39 @@ struct pa2 { void *a[2]; };
 struct pa1 { void *a[1]; };
 struct wa3 { uint64_t n; void *p[1]; uint64_t a[2]; };
 struct aa { uint64_t a[1][2]; };
+struct b1 { uint8_t a; };
+struct b2 { uint8_t a; uint8_t b; };
+struct b3 { uint8_t a[3]; };
+struct s1 { uint16_t a; };
+struct m4 { uint8_t a; uint16_t b; };
+struct h1 { uint32_t a; };
+struct m8 { uint32_t a; uint8_t b; };
+struct m5 { uint8_t a[5]; };
+struct m12 { uint8_t a; uint32_t b; uint16_t c; };
+struct t12 { uint32_t a; uint32_t b; uint32_t c; };
+struct w9 { uint64_t a; uint8_t b; };
+struct b9 { uint8_t a; uint64_t b; };
+struct a9 { uint8_t a[9]; };
+struct a16 { uint8_t a[16]; };
+struct wh { uint64_t a; uint32_t b; };
+struct hw { uint32_t a; uint64_t b; };
+struct ph { void *a; uint32_t b; };
+struct hp { uint16_t a; void *b; };
+struct big { uint8_t a; uint16_t b; uint32_t c; uint64_t d; uint8_t e; };
+struct t20 { uint32_t a[5]; };
+struct s20 { uint16_t a[10]; };
+struct c20 { uint8_t a[20]; };
+struct yb { unsigned char a; int8_t b; int16_t c; };
+struct OptB { uint64_t tag; union { uint8_t some; } payload; };
+struct OptH { uint64_t tag; union { uint32_t some; } payload; };
+struct BH { uint64_t tag; union { uint8_t a; uint32_t b; } payload; };
+struct HB { uint64_t tag; union { uint32_t a; uint8_t b; } payload; };
+struct BS { uint64_t tag; union { struct { uint8_t a; uint32_t b; } x; uint16_t y; } payload; };
+struct SP { uint64_t tag; union { uint16_t a; void *b; } payload; };
+struct PS { uint64_t tag; union { void *a; uint16_t b; } payload; };
+struct HH { uint64_t tag; union { struct { uint32_t a; uint32_t b; } x; uint64_t y; } payload; };
+struct BB { uint64_t tag; union { struct { uint8_t a; uint8_t b; } x; uint8_t y; } payload; };
+struct TH { uint64_t tag; union { struct { uint16_t a; uint16_t b; uint16_t c; } x; uint32_t y; } payload; };
 "#;
 
 /// The same types in the text form of the RIR. A variant crosses as the tag
@@ -85,6 +118,39 @@ layout pa2 = struct { [ptr; 2] }
 layout pa1 = struct { [ptr; 1] }
 layout wa3 = struct { i64, [ptr; 1], [i64; 2] }
 layout aa = struct { [[i64; 2]; 1] }
+variant OptB { some(i8); none; }
+variant OptH { some(i32); none; }
+variant BH { a(i8); b(i32); }
+variant HB { a(i32); b(i8); }
+variant BS { x(i8, i32); y(i16); }
+variant SP { a(i16); b(ptr); }
+variant PS { a(ptr); b(i16); }
+variant HH { x(i32, i32); y(i64); }
+variant BB { x(i8, i8); y(i8); }
+variant TH { x(i16, i16, i16); y(i32); }
+layout b1 = struct { i8 }
+layout b2 = struct { i8, i8 }
+layout b3 = struct { [i8; 3] }
+layout s1 = struct { i16 }
+layout m4 = struct { i8, i16 }
+layout h1 = struct { i32 }
+layout m8 = struct { i32, i8 }
+layout m5 = struct { [i8; 5] }
+layout m12 = struct { i8, i32, i16 }
+layout t12 = struct { i32, i32, i32 }
+layout w9 = struct { i64, i8 }
+layout b9 = struct { i8, i64 }
+layout a9 = struct { [i8; 9] }
+layout a16 = struct { [i8; 16] }
+layout wh = struct { i64, i32 }
+layout hw = struct { i32, i64 }
+layout ph = struct { ptr, i32 }
+layout hp = struct { i16, ptr }
+layout big = struct { i8, i16, i32, i64, i8 }
+layout t20 = struct { [i32; 5] }
+layout s20 = struct { [i16; 10] }
+layout c20 = struct { [i8; 20] }
+layout yb = struct { byte, i8, i16 }
 "#;
 
 /// One prototype the C compiler and this crate have to agree on.
@@ -551,6 +617,310 @@ const CASES: &[Case] = &[
         params: &["uint64_t", "struct aa"],
         symbol: "symbol f_aa(i64, aa) -> aa",
     },
+    // An integer of each width and sign on its own, and a byte: one of 8 or
+    // of 16 bits is extended by its sign.
+    Case {
+        name: "f_u8",
+        result: "uint8_t",
+        params: &["uint8_t"],
+        symbol: "symbol f_u8(i8) -> i8",
+    },
+    Case {
+        name: "f_i8",
+        result: "int8_t",
+        params: &["int8_t"],
+        symbol: "symbol f_i8(signed i8) -> signed i8",
+    },
+    Case {
+        name: "f_u16",
+        result: "uint16_t",
+        params: &["uint16_t"],
+        symbol: "symbol f_u16(i16) -> i16",
+    },
+    Case {
+        name: "f_i16",
+        result: "int16_t",
+        params: &["int16_t"],
+        symbol: "symbol f_i16(signed i16) -> signed i16",
+    },
+    Case {
+        name: "f_u32",
+        result: "uint32_t",
+        params: &["uint32_t"],
+        symbol: "symbol f_u32(i32) -> i32",
+    },
+    Case {
+        name: "f_i32",
+        result: "int32_t",
+        params: &["int32_t"],
+        symbol: "symbol f_i32(signed i32) -> signed i32",
+    },
+    Case {
+        name: "f_u64",
+        result: "uint64_t",
+        params: &["uint64_t"],
+        symbol: "symbol f_u64(i64) -> i64",
+    },
+    Case {
+        name: "f_i64",
+        result: "int64_t",
+        params: &["int64_t"],
+        symbol: "symbol f_i64(signed i64) -> signed i64",
+    },
+    Case {
+        name: "f_uc",
+        result: "unsigned char",
+        params: &["unsigned char"],
+        symbol: "symbol f_uc(byte) -> byte",
+    },
+    // A struct of each size up to two words, of leaves of every width, as an
+    // argument and as a result; four that go through memory, each with the
+    // alignment of its widest leaf; and variants whose constructors hold
+    // narrow leaves.
+    Case {
+        name: "g_b1",
+        result: "struct b1",
+        params: &["struct b1"],
+        symbol: "symbol g_b1(b1) -> b1",
+    },
+    Case {
+        name: "g_b2",
+        result: "struct b2",
+        params: &["struct b2"],
+        symbol: "symbol g_b2(b2) -> b2",
+    },
+    Case {
+        name: "g_b3",
+        result: "struct b3",
+        params: &["struct b3"],
+        symbol: "symbol g_b3(b3) -> b3",
+    },
+    Case {
+        name: "g_s1",
+        result: "struct s1",
+        params: &["struct s1"],
+        symbol: "symbol g_s1(s1) -> s1",
+    },
+    Case {
+        name: "g_m4",
+        result: "struct m4",
+        params: &["struct m4"],
+        symbol: "symbol g_m4(m4) -> m4",
+    },
+    Case {
+        name: "g_h1",
+        result: "struct h1",
+        params: &["struct h1"],
+        symbol: "symbol g_h1(h1) -> h1",
+    },
+    Case {
+        name: "g_m8",
+        result: "struct m8",
+        params: &["struct m8"],
+        symbol: "symbol g_m8(m8) -> m8",
+    },
+    Case {
+        name: "g_m5",
+        result: "struct m5",
+        params: &["struct m5"],
+        symbol: "symbol g_m5(m5) -> m5",
+    },
+    Case {
+        name: "g_m12",
+        result: "struct m12",
+        params: &["struct m12"],
+        symbol: "symbol g_m12(m12) -> m12",
+    },
+    Case {
+        name: "g_t12",
+        result: "struct t12",
+        params: &["struct t12"],
+        symbol: "symbol g_t12(t12) -> t12",
+    },
+    Case {
+        name: "g_w9",
+        result: "struct w9",
+        params: &["struct w9"],
+        symbol: "symbol g_w9(w9) -> w9",
+    },
+    Case {
+        name: "g_b9",
+        result: "struct b9",
+        params: &["struct b9"],
+        symbol: "symbol g_b9(b9) -> b9",
+    },
+    Case {
+        name: "g_a9",
+        result: "struct a9",
+        params: &["struct a9"],
+        symbol: "symbol g_a9(a9) -> a9",
+    },
+    Case {
+        name: "g_a16",
+        result: "struct a16",
+        params: &["struct a16"],
+        symbol: "symbol g_a16(a16) -> a16",
+    },
+    Case {
+        name: "g_wh",
+        result: "struct wh",
+        params: &["struct wh"],
+        symbol: "symbol g_wh(wh) -> wh",
+    },
+    Case {
+        name: "g_hw",
+        result: "struct hw",
+        params: &["struct hw"],
+        symbol: "symbol g_hw(hw) -> hw",
+    },
+    Case {
+        name: "g_ph",
+        result: "struct ph",
+        params: &["struct ph"],
+        symbol: "symbol g_ph(ph) -> ph",
+    },
+    Case {
+        name: "g_hp",
+        result: "struct hp",
+        params: &["struct hp"],
+        symbol: "symbol g_hp(hp) -> hp",
+    },
+    Case {
+        name: "g_big",
+        result: "struct big",
+        params: &["struct big"],
+        symbol: "symbol g_big(big) -> big",
+    },
+    Case {
+        name: "g_t20",
+        result: "struct t20",
+        params: &["struct t20"],
+        symbol: "symbol g_t20(t20) -> t20",
+    },
+    Case {
+        name: "g_s20",
+        result: "struct s20",
+        params: &["struct s20"],
+        symbol: "symbol g_s20(s20) -> s20",
+    },
+    Case {
+        name: "g_c20",
+        result: "struct c20",
+        params: &["struct c20"],
+        symbol: "symbol g_c20(c20) -> c20",
+    },
+    Case {
+        name: "g_yb",
+        result: "struct yb",
+        params: &["struct yb"],
+        symbol: "symbol g_yb(yb) -> yb",
+    },
+    Case {
+        name: "g_OptB",
+        result: "struct OptB",
+        params: &["struct OptB"],
+        symbol: "symbol g_OptB(OptB) -> OptB",
+    },
+    Case {
+        name: "g_OptH",
+        result: "struct OptH",
+        params: &["struct OptH"],
+        symbol: "symbol g_OptH(OptH) -> OptH",
+    },
+    Case {
+        name: "g_BH",
+        result: "struct BH",
+        params: &["struct BH"],
+        symbol: "symbol g_BH(BH) -> BH",
+    },
+    Case {
+        name: "g_HB",
+        result: "struct HB",
+        params: &["struct HB"],
+        symbol: "symbol g_HB(HB) -> HB",
+    },
+    Case {
+        name: "g_BS",
+        result: "struct BS",
+        params: &["struct BS"],
+        symbol: "symbol g_BS(BS) -> BS",
+    },
+    Case {
+        name: "g_SP",
+        result: "struct SP",
+        params: &["struct SP"],
+        symbol: "symbol g_SP(SP) -> SP",
+    },
+    Case {
+        name: "g_PS",
+        result: "struct PS",
+        params: &["struct PS"],
+        symbol: "symbol g_PS(PS) -> PS",
+    },
+    Case {
+        name: "g_HH",
+        result: "struct HH",
+        params: &["struct HH"],
+        symbol: "symbol g_HH(HH) -> HH",
+    },
+    Case {
+        name: "g_BB",
+        result: "struct BB",
+        params: &["struct BB"],
+        symbol: "symbol g_BB(BB) -> BB",
+    },
+    Case {
+        name: "g_TH",
+        result: "struct TH",
+        params: &["struct TH"],
+        symbol: "symbol g_TH(TH) -> TH",
+    },
+    // Small structs that find no register: each lands on the stack as an
+    // integer of its own size, and the narrow integers after them are
+    // extended as ever.
+    Case {
+        name: "k6",
+        result: "void",
+        params: &[
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "struct m4",
+            "struct b3",
+            "struct h1",
+            "uint8_t",
+            "int16_t",
+        ],
+        symbol: "symbol k6(i64, i64, i64, i64, i64, i64, m4, b3, h1, i8, signed i16)",
+    },
+    // Nine bytes with one register free go through memory.
+    Case {
+        name: "k5",
+        result: "void",
+        params: &[
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "uint64_t",
+            "struct w9",
+            "uint8_t",
+        ],
+        symbol: "symbol k5(i64, i64, i64, i64, i64, w9, i8)",
+    },
+    // More narrow integers than there are registers.
+    Case {
+        name: "k9",
+        result: "void",
+        params: &[
+            "uint8_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t", "uint8_t",
+            "uint8_t", "int8_t", "uint16_t", "uint32_t",
+        ],
+        symbol: "symbol k9(i8, i8, i8, i8, i8, i8, i8, i8, i8, signed i8, i16, i32)",
+    },
     // A niche is a pointer that may be null.
     Case {
         name: "f_niche",
@@ -751,18 +1121,22 @@ fn named_types(module: &str) -> BTreeMap<String, String> {
     found
 }
 
-/// How many bytes one LLVM type takes. Every leaf that crosses here is a word,
-/// so the members of a struct are summed and the whole is rounded up.
-fn size_of(text: &str, named: &BTreeMap<String, String>, depth: usize) -> u64 {
+/// The size and the alignment of one LLVM type, laid out as C lays a struct
+/// out: each member at the next offset its alignment divides, and the size
+/// rounded up to the largest alignment.
+fn size_align(text: &str, named: &BTreeMap<String, String>, depth: usize) -> (u64, u64) {
     if depth > 16 {
         panic!("the LLVM type `{text}` is nested deeper than this test goes");
     }
     let text = text.trim();
     if let Some(body) = text.strip_prefix('{').and_then(|it| it.strip_suffix('}')) {
-        return split_top(body)
-            .iter()
-            .map(|member| size_of(member, named, depth + 1))
-            .sum();
+        let (mut size, mut align) = (0u64, 1u64);
+        for member in split_top(body) {
+            let (inner, inner_align) = size_align(&member, named, depth + 1);
+            size = size.div_ceil(inner_align) * inner_align + inner;
+            align = align.max(inner_align);
+        }
+        return (size.div_ceil(align) * align, align);
     }
     if let Some(body) = text.strip_prefix('[').and_then(|it| it.strip_suffix(']')) {
         let Some((count, inner)) = body.split_once(" x ") else {
@@ -771,21 +1145,27 @@ fn size_of(text: &str, named: &BTreeMap<String, String>, depth: usize) -> u64 {
         let Ok(count) = count.trim().parse::<u64>() else {
             panic!("the array type `{text}` has no count");
         };
-        return count.saturating_mul(size_of(inner, named, depth + 1));
+        let (inner, align) = size_align(inner, named, depth + 1);
+        return (count.saturating_mul(inner), align);
     }
     if text.starts_with('%') {
         let Some(body) = named.get(text) else {
             panic!("the module has no type `{text}`");
         };
-        return size_of(&body.clone(), named, depth + 1);
+        return size_align(&body.clone(), named, depth + 1);
     }
     match text {
-        "ptr" | "i64" | "double" => 8,
-        "i32" | "float" => 4,
-        "i16" => 2,
-        "i8" | "i1" => 1,
+        "ptr" | "i64" | "double" => (8, 8),
+        "i32" | "float" => (4, 4),
+        "i16" => (2, 2),
+        "i8" | "i1" => (1, 1),
         other => panic!("this test has no size for the LLVM type `{other}`"),
     }
+}
+
+/// How many bytes one LLVM type takes.
+fn size_of(text: &str, named: &BTreeMap<String, String>, depth: usize) -> u64 {
+    size_align(text, named, depth).0
 }
 
 /// The attributes `clang` writes that say nothing about the ABI.
@@ -916,7 +1296,7 @@ fn every_prototype_is_written_once_and_is_called() {
     names.sort_unstable();
     names.dedup();
     assert_eq!(before, names.len(), "a prototype is listed twice");
-    assert!(names.len() >= 30, "only {} prototypes", names.len());
+    assert!(names.len() >= 90, "only {} prototypes", names.len());
 }
 
 // What the register counting does, read off the passes themselves.

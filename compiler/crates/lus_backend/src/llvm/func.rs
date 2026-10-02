@@ -39,9 +39,9 @@ use crate::llvm::intrinsic::{Checked, Intrinsic, Sign, Used, Width, checked_over
 use crate::llvm::memory::{At, Mem, Step, elem_addr, field_addr, splits};
 use crate::llvm::text::Names;
 use crate::llvm::ty::{
-    RESULT_ADDRESS, VariantKind, ctype_is_a_bit, ctype_text, no_code_across_c, result_types,
-    results_text, returns_through_memory, scalar_types, scalars_of, symbol_crossings, ty_text,
-    variant_def, variant_kind,
+    RESULT_ADDRESS, VariantKind, ctype_extension, ctype_is_a_bit, ctype_text, direct_parameter,
+    no_code_across_c, result_types, results_text, returns_through_memory, scalar_types, scalars_of,
+    symbol_crossings, ty_text, variant_def, variant_kind,
 };
 use crate::llvm::variant::{BYTE, defined, fields_of, integer_kind, make_operands, slots_of};
 use crate::llvm::{Dialect, EmitError, EmitOptions};
@@ -197,6 +197,9 @@ struct CallText {
     head: String,
     /// What it gives back: `void`, one type, or a literal struct.
     ret: String,
+    /// How the C ABI extends what it gives back, `zeroext` or `signext`, or
+    /// nothing.
+    extension: &'static str,
     /// Whether the result is `noundef`. What C gives back never is, because
     /// that would be a claim about foreign code.
     noundef: bool,
@@ -214,8 +217,12 @@ impl CallText {
         } else {
             ""
         };
+        let extension = match self.extension {
+            "" => String::new(),
+            extension => format!("{extension} "),
+        };
         format!(
-            "{} {attribute}{} {}({})",
+            "{} {attribute}{extension}{} {}({})",
             self.head, self.ret, self.target, self.args
         )
     }
@@ -1442,6 +1449,7 @@ impl<'a> Func<'a> {
         let call = CallText {
             head,
             ret: results_text(self.program, &results)?,
+            extension: "",
             noundef: true,
             target,
             args: self.argument_list(args)?,
@@ -1520,6 +1528,7 @@ impl<'a> Func<'a> {
         let call = CallText {
             head: "call fastcc".to_string(),
             ret: results_text(self.program, results)?,
+            extension: "",
             noundef: true,
             target: self.operand(code)?,
             args: self.argument_list(args)?,
@@ -1591,13 +1600,13 @@ impl<'a> Func<'a> {
                     ret = ctype_text(program, ctype)?.to_string();
                     back = Back::Direct(ctype);
                 }
-                (Some(Pass::Memory { size }), Some(_)) => {
+                (Some(Pass::Memory { size }), Some(crossing)) => {
                     let Some(place) = places.result.clone() else {
                         return Err(self.broken("this call has no place for its result"));
                     };
                     // The address the result is written to is the first
                     // argument of the call.
-                    let first = format!("{} {place}", sret_parameter(size));
+                    let first = format!("{} {place}", sret_parameter(size, crossing.align));
                     list = if list.is_empty() {
                         first
                     } else {
@@ -1623,9 +1632,14 @@ impl<'a> Func<'a> {
             }
         }
 
+        let extension = match back {
+            Back::Direct(ctype) => ctype_extension(ctype),
+            _ => "",
+        };
         let call = CallText {
             head: "call".to_string(),
             ret,
+            extension,
             noundef: false,
             target: format!("@{}", found.name),
             args: list,
@@ -1672,6 +1686,12 @@ impl<'a> Func<'a> {
                     let frozen = self.names.take();
                     let _ = writeln!(out, "  {frozen} = freeze {text} {given}");
                     let _ = writeln!(out, "  %v{result} = trunc {text} {frozen} to i1");
+                } else if *ctype == CType::Leaf(Ty::Byte) {
+                    // C gave a number, and a byte that is a number is that
+                    // number: no instruction of the machine.
+                    let frozen = self.names.take();
+                    let _ = writeln!(out, "  {frozen} = freeze {text} {given}");
+                    let _ = writeln!(out, "  %v{result} = bitcast {text} {frozen} to {BYTE}");
                 } else {
                     let _ = writeln!(out, "  %v{result} = freeze {text} {given}");
                 }
@@ -2008,6 +2028,7 @@ impl<'a> Func<'a> {
         let call = CallText {
             head: "musttail call tailcc".to_string(),
             ret: results_text(self.program, &callee.results)?,
+            extension: "",
             noundef: true,
             target: format!("@f.{}", callee.name),
             args: self.argument_list(args)?,
@@ -2156,7 +2177,21 @@ impl<'a> Func<'a> {
             let _ = writeln!(out, "  {temporary} = zext i1 {operand} to {ty}");
             return Ok(format!("{ty} noundef {temporary}"));
         }
-        Ok(format!("{ty} noundef {operand}"))
+        let parameter = direct_parameter(self.program, ctype)?;
+        if ctype == CType::Leaf(Ty::Byte) {
+            // C takes an `unsigned char`, a number, so the byte is turned
+            // into the number it is, as `numberof` turns it.
+            let number = self.names.take();
+            if self.dialect.byte_type {
+                let cast = self.names.take();
+                let _ = writeln!(out, "  {cast} = bytecast {BYTE} {operand} to {ty}");
+                let _ = writeln!(out, "  {number} = freeze {ty} {cast}");
+            } else {
+                let _ = writeln!(out, "  {number} = freeze {BYTE} {operand}");
+            }
+            return Ok(format!("{parameter} {number}"));
+        }
+        Ok(format!("{parameter} {operand}"))
     }
 
     /// Writes the leaves of one struct argument into its block of memory, each

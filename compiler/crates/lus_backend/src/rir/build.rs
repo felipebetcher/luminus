@@ -469,7 +469,7 @@ impl Builder {
     /// Says that a C type names only what the program has.
     fn check_ctype(&self, ctype: CType) -> Result<(), BuildError> {
         match ctype {
-            CType::Int | CType::ConstPtr => Ok(()),
+            CType::Int | CType::ConstPtr | CType::Signed(_) => Ok(()),
             CType::Leaf(ty) => self.check_ty(ty),
             CType::Struct(id) => self.check_layout(id),
         }

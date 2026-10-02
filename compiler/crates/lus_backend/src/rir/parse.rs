@@ -37,8 +37,9 @@
 //!            | "[" lay ";" NUM "]"                    an array, nested at most
 //!                                                     `MOST_ARRAY_DEPTH` deep
 //! cty      ::= ty | "int" | "const" "ptr" | NAME      a leaf, C's `int`, a
-//!                                                     `const` pointer, or a
-//!                                                     struct by value
+//!            | "signed" int                           `const` pointer, a
+//!                                                     struct by value, or a
+//!                                                     signed integer
 //!
 //! function ::= head block+ "}"
 //! head     ::= "function" NAME "(" [ param {"," param} ] ")"
@@ -142,8 +143,8 @@
 //! struct, `fieldaddr` and a struct argument of a `callsymbol`, take the name
 //! of one. A variant and a struct layout share one namespace, because a name
 //! in a `lay` is one or the other, and neither may be called `i8`, `i16`,
-//! `i32`, `i64`, `byte`, `ptr`, `code` or `int`, which name types wherever
-//! they stand.
+//! `i32`, `i64`, `byte`, `ptr`, `code`, `int`, `const` or `signed`, which
+//! name types wherever they stand.
 //!
 //! The reader checks what it needs to build the program: that a name is
 //! defined, that a value is defined once, that a block exists, that the number
@@ -650,6 +651,8 @@ enum RawTy {
     Int,
     /// C's `const T *`, which only a `symbol` line may name.
     ConstPtr,
+    /// A signed integer of C, which only a `symbol` line may name.
+    Signed(Ty),
     Named(String),
     /// An array: what it holds under every bracket, and the count of each
     /// bracket from the outside in.
@@ -1177,6 +1180,12 @@ fn read_main(line: &mut Line) -> Result<Named, TextError> {
 /// A C type as a symbol line writes it: a type, or `const ptr`.
 fn read_cty(line: &mut Line) -> Result<RawTyAt, TextError> {
     let pos = line.pos();
+    if line.eat_word("signed") {
+        return Ok(RawTyAt {
+            ty: RawTy::Signed(read_int_ty(line)?),
+            pos,
+        });
+    }
     if !line.eat_word("const") {
         return read_ty(line);
     }
@@ -1914,7 +1923,7 @@ fn declare(raw: &RawProgram, names: &mut Names, errors: &mut Errors) {
 fn not_a_type_word(name: &Named, errors: &mut Errors) {
     if matches!(
         name.name.as_str(),
-        "i64" | "i32" | "i16" | "i8" | "byte" | "ptr" | "code" | "int" | "const"
+        "i64" | "i32" | "i16" | "i8" | "byte" | "ptr" | "code" | "int" | "const" | "signed"
     ) {
         errors.at(
             name.pos,
@@ -1976,6 +1985,13 @@ fn resolve_ty(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Ty> {
             );
             None
         }
+        RawTy::Signed(_) => {
+            errors.at(
+                at.pos,
+                "a signed integer is a C type, and only a symbol may name it",
+            );
+            None
+        }
         RawTy::Named(name) => match names.variants.get(name) {
             Some(id) => Some(Ty::Variant(*id)),
             None => {
@@ -2010,6 +2026,13 @@ fn resolve_lay(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<Lay> 
             errors.at(
                 at.pos,
                 "`const ptr` is a C type, and only a symbol may name it",
+            );
+            None
+        }
+        RawTy::Signed(_) => {
+            errors.at(
+                at.pos,
+                "a signed integer is a C type, and only a symbol may name it",
             );
             None
         }
@@ -2056,6 +2079,7 @@ fn resolve_ctype(at: &RawTyAt, names: &Names, errors: &mut Errors) -> Option<CTy
         RawTy::Scalar(ty) => Some(CType::Leaf(*ty)),
         RawTy::Int => Some(CType::Int),
         RawTy::ConstPtr => Some(CType::ConstPtr),
+        RawTy::Signed(ty) => Some(CType::Signed(*ty)),
         RawTy::Named(name) => {
             if let Some(id) = names.layouts.get(name) {
                 return Some(CType::Struct(*id));

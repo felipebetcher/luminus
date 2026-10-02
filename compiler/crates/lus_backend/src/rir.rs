@@ -532,12 +532,17 @@ pub struct Symbol {
     pub result: Option<CType>,
 }
 
-/// A type that crosses the C boundary: one leaf, a `const` pointer, a struct
-/// by value, or C's `int`.
+/// A type that crosses the C boundary: one leaf, a signed integer, a `const`
+/// pointer, a struct by value, or C's `int`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum CType {
-    /// One scalar or variant.
+    /// One scalar or variant. An integer is an unsigned one, `uint8_t` to
+    /// `uint64_t`, and a `byte` is an `unsigned char`.
     Leaf(Ty),
+    /// A signed integer, `int8_t` to `int64_t`: a leaf of that width. The C
+    /// ABI extends an integer narrower than a register by its sign, so the
+    /// sign crosses with the type.
+    Signed(Ty),
     /// A pointer C reads through and never writes, `const T *`: the C
     /// prototype of a `Ref T` (`lang.md` 5). It crosses as a `ptr` leaf.
     ConstPtr,
@@ -1403,7 +1408,7 @@ impl Program {
     /// emitter sign extends it.
     pub fn ctype_leaves(&self, ctype: CType) -> Option<Vec<Ty>> {
         match ctype {
-            CType::Leaf(ty) => Some(vec![ty]),
+            CType::Leaf(ty) | CType::Signed(ty) => Some(vec![ty]),
             CType::ConstPtr => Some(vec![Ty::Ptr]),
             CType::Int => Some(vec![Ty::I64]),
             CType::Struct(id) => self.layout_leaves(id).ok(),

@@ -1233,34 +1233,53 @@ fn a_number_of_eight_bits_and_a_byte_are_two_types() {
 }
 
 #[test]
-fn neither_a_number_of_eight_bits_nor_a_byte_crosses_to_c() {
-    let crossing = |symbol: u32, place: CPlace| {
-        at(
-            None,
-            None,
-            None,
-            RirErrorKind::ByteCrossesToC {
-                symbol: SymbolId::new(symbol),
-                place,
-            },
-        )
-    };
+fn an_integer_of_any_width_and_a_byte_cross_to_c() {
     let text = "variant Small { number(i8); none; }
-layout Raw = struct { i64, [byte; 8] }
-symbol putc(i8)
+layout Raw = struct { i64, [byte; 8], i16, i32 }
+symbol putc(i8) -> signed i8
 symbol peek(ptr) -> byte
-symbol fill(Raw)
+symbol fill(Raw, signed i16, i32)
 symbol small() -> Small
 symbol fine(ptr, i64) -> int
 ";
+    assert_eq!(errors(text), Vec::new());
+    // A signed integer of C is an integer, and the value given for it is of
+    // its width.
+    let mut program = Program::new();
+    program.symbols.push(Symbol {
+        name: "f".to_string(),
+        params: vec![CType::Signed(Ty::Ptr)],
+        result: None,
+    });
+    let found = match verify(&program) {
+        Ok(()) => Vec::new(),
+        Err(found) => found,
+    };
+    assert_eq!(
+        found,
+        vec![at(None, None, None, RirErrorKind::NotAnInteger(Ty::Ptr))]
+    );
+    let text = "symbol take(signed i16)
+
+function f(v0: i16, v1: i32) -> () {
+b0(v0: i16, v1: i32):
+    callsymbol take(v0)
+    callsymbol take(v1)
+    return
+}
+";
     assert_eq!(
         errors(text),
-        vec![
-            crossing(0, CPlace::Param(0)),
-            crossing(1, CPlace::Result),
-            crossing(2, CPlace::Param(0)),
-            crossing(3, CPlace::Result),
-        ]
+        vec![at(
+            Some(0),
+            Some(0),
+            Some(1),
+            RirErrorKind::WrongType {
+                value: ValueId::new(1),
+                want: Want::Is(Ty::I16),
+                got: Ty::I32,
+            },
+        )]
     );
 }
 

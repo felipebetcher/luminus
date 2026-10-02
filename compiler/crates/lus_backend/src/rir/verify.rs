@@ -47,9 +47,9 @@
 //! | `callcode` | a `code` callee, one argument for each of its `params`, of its type |
 //! | `callsymbol` | one argument for each parameter of the symbol, of the kind its `CType` says |
 //!
-//! Every `CArg` against every `CType`: a `Leaf` against a `Leaf` is a value of
-//! that type, against a `ConstPtr` a value of `ptr`, against an `Int` a value
-//! of `i64`, which the emitter truncates,
+//! Every `CArg` against every `CType`: a `Leaf` against a `Leaf` or a
+//! `Signed` is a value of that type, against a `ConstPtr` a value of `ptr`,
+//! against an `Int` a value of `i64`, which the emitter truncates,
 //! and against a `Struct` it is wrong; a `Struct` against a `Struct` names the
 //! very layout of the parameter and holds exactly the leaves of that layout, in
 //! order, and against a `Leaf` or an `Int` it is wrong.
@@ -71,9 +71,8 @@
 //! symbol holds a code address, straight, in the struct it names, or in a
 //! field of a constructor of a variant it holds, however deep. A variant
 //! crosses as its tag and the leaves of its largest constructor, so a `Code` in
-//! any constructor reaches C just as a field of a struct does.
-//! Nor does a C type hold an `i8` or a `byte`: the C ABI this compiler
-//! writes is the one of leaves of one word.
+//! any constructor reaches C just as a field of a struct does. A signed
+//! integer of C is of an integer type.
 //! A function of the program is called with the plain convention
 //! of the emitter, C calls what it is given with its own, and LLVM makes a call
 //! under the wrong convention undefined, silently.
@@ -185,14 +184,6 @@ pub enum RirErrorKind {
     JumpToTheEntry,
     /// `code` names a function that has a cycle.
     CodeInACycle(FuncId),
-    /// A C type of a symbol holds an `i8` or a `byte`, straight or inside a
-    /// struct or a variant.
-    ByteCrossesToC {
-        /// The symbol that takes it or gives it back.
-        symbol: SymbolId,
-        /// Which of its C types holds it.
-        place: CPlace,
-    },
     /// A C type of a symbol holds a code address, straight or inside a struct.
     CodeCrossesToC {
         /// The symbol that takes it or gives it back.
@@ -752,6 +743,9 @@ fn check_ctype(
     let at = Place::program();
     match ctype {
         CType::Int | CType::ConstPtr => {}
+        CType::Signed(ty) => {
+            check_integer(ty, at, errors);
+        }
         CType::Leaf(ty) => check_ty(program, ty, at, errors),
         CType::Struct(id) => {
             if program.layout(id).is_none() {
@@ -763,11 +757,6 @@ fn check_ctype(
     }
     if holds(program, ctype, |ty| ty == Ty::Code) {
         report(errors, at, RirErrorKind::CodeCrossesToC { symbol, place });
-    }
-    if holds(program, ctype, |ty| {
-        matches!(ty, Ty::I8 | Ty::I16 | Ty::I32 | Ty::Byte)
-    }) {
-        report(errors, at, RirErrorKind::ByteCrossesToC { symbol, place });
     }
 }
 
@@ -787,7 +776,7 @@ enum Held {
 /// constructor reaches C.
 fn holds(program: &Program, ctype: CType, is: fn(Ty) -> bool) -> bool {
     let mut stack = match ctype {
-        CType::Int | CType::ConstPtr => return false,
+        CType::Int | CType::ConstPtr | CType::Signed(_) => return false,
         CType::Leaf(ty) => vec![Held::Leaf(ty)],
         CType::Struct(id) => vec![Held::Struct(id)],
     };
@@ -1714,7 +1703,7 @@ fn check_call_symbol(
     for (index, (arg, param)) in args.iter().zip(&symbol.params).enumerate() {
         let number = as_index(index);
         match (arg, param.crossing()) {
-            (CArg::Leaf(value), CType::Leaf(ty)) => {
+            (CArg::Leaf(value), CType::Leaf(ty) | CType::Signed(ty)) => {
                 body.read(*value, Some(Want::Is(ty)), site, errors);
             }
             (CArg::Leaf(value), CType::Int) => {
@@ -2181,11 +2170,6 @@ fn write_kind(
         RirErrorKind::JumpToTheEntry => {
             out.write_str("this goes to b0, and nothing goes to the entry block")
         }
-        RirErrorKind::ByteCrossesToC { symbol, place } => write!(
-            out,
-            "{place} of the symbol {} holds an i8 or a byte, and neither crosses to C",
-            symbol_text(names, *symbol)
-        ),
         RirErrorKind::CodeCrossesToC { symbol, place } => write!(
             out,
             "{place} of the symbol {} holds a code address, and a code address may not cross to C",
