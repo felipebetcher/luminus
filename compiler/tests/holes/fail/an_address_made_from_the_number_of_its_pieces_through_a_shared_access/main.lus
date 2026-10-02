@@ -1,0 +1,100 @@
+// Two holders of one cell that holds an address `r`, each with a part of the
+// access, read its bytes two ways. One takes them as a `u64`: the pieces of an
+// address are `Valid` there, and the `u64` is the number of the address
+// (lang.md 3.5). Its bytes are then numbers, while the other holder still has
+// the pieces, and `agree` would make `to_bytes(r)` and `to_bytes(x)` one. A
+// cell that `x` is written to would then be read back as `r`: an address made
+// from a number, with no `Exposed`.
+//
+// So below part 1 an access to bytes becomes a cell only where the bytes are
+// those of the value they make: `Kept` (lang.md 3.5). A piece read as an
+// integer is not.
+
+memory = std.memory;
+bytes = std.bytes;
+(Ref, Access, Part, Aligned) = std.memory;
+(Byte) = std.bytes;
+
+forge = function (
+    at: Ref(Ref(u64)),
+    r: 0 Ref(u64),
+    p: Part,
+    q: Part,
+    aligned: Aligned(Ref(u64), at),
+    left: Access(at, r, p),
+    right: Access(at, r, q),
+    slot: Ref(u64),
+    slot_aligned: Aligned(Ref(u64), slot),
+    empty: Access(slot, .Uninit),
+) -> (
+    x: u64,
+    made: Ref(u64),
+    same: Eq(Content.Init(made), Content.Init(r)),
+    left: Access(bytes.bytes_of(at), bytes.content_bytes(.Init(r), T = Ref(u64)), q),
+    right: Access(bytes.bytes_of(at), bytes.content_bytes(.Init(x), T = u64), p),
+    cell: Access(bytes.value_at(raw = bytes.bytes_of(at = slot), T = Ref(u64)), r),
+) {
+    raw = bytes.bytes_of(at);
+    (bytes = lb) = bytes.as_full_bytes(at, item = r, part = p, access = left);
+    (bytes = rb) = bytes.as_full_bytes(at, item = r, part = q, access = right);
+    (cell = lc) = bytes.as_value(   //~ ERROR LUS3005
+        raw,
+        T = u64,
+        part = p,
+        aligned = bytes.aligned_bytes(at, aligned),
+        access = lb,
+    );
+    (got = x, same = seen, access = lc2) = memory.read(at = bytes.value_at(raw, T = u64), full = .Full, access = lc);
+    (bytes = lb2) = bytes.as_full_bytes(at = bytes.value_at(raw, T = u64), part = p, access = lc2);
+    long_r = bytes.bytes_len(r);
+    long_x = bytes.bytes_len(x);
+    named = cast(
+        value = lb2,
+        Family = function (c: Content(u64)) -> tracked Type {
+            Access(bytes.bytes_of(at = bytes.value_at(raw, T = u64)), bytes.content_bytes(c, T = u64), p)
+        },
+        eq = sym(seen),
+    );
+    moved = cast(
+        value = named,
+        Family = function (a: Ref(Array(Byte, 8))) -> tracked Type { Access(a, bytes.to_bytes(x), p) },
+        eq = bytes.bytes_of_value_at(u64),
+    );
+    (left = rb2, right = lb3, fact = same) = memory.agree(
+        at = raw,
+        T = Array(Byte, 8),
+        x = bytes.to_bytes(r),
+        y = bytes.to_bytes(x),
+        left = rb,
+        right = moved,
+    );
+    (access = written) = memory.write(at = slot, value = x, access = empty);
+    (bytes = sb) = bytes.as_bytes(at = slot, access = written);
+    raw_slot = bytes.bytes_of(at = slot);
+    forged = cast(
+        value = sb,
+        Family = function (b) { Access(raw_slot, b) },
+        eq = sym(same),
+    );
+    (cell = sc) = bytes.as_value(
+        raw = raw_slot,
+        T = Ref(u64),
+        part = 1,
+        aligned = bytes.aligned_bytes(slot, slot_aligned),
+        access = forged,
+    );
+    back = bytes.from_to_bytes(_);
+    kept = cast(
+        value = sc,
+        Family = function (v: Ref(u64)) -> tracked Type {
+            Access(bytes.value_at(raw = raw_slot, T = Ref(u64)), .Init(v))
+        },
+        eq = back,
+    );
+    (got = made, same = told, access = kept2) = memory.read(
+        at = bytes.value_at(raw = raw_slot, T = Ref(u64)),
+        full = .Full,
+        access = kept,
+    );
+    (x, made, same = told, left = rb2, right = lb3, cell = kept2)
+};

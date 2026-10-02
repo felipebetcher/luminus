@@ -202,6 +202,13 @@ pub enum Why {
     /// The layout of this part of the type is not known. The names are
     /// those of the variables it stands under, past those of the type.
     Layout(Value, Vec<Name>),
+    /// Below part 1, a byte of an integer is not a number: a piece of an
+    /// address, or a byte not known to be either. The integer it makes has
+    /// bytes that are numbers, so they are not these.
+    NotNumber(Found),
+    /// Below part 1, a byte of padding is not `.Uninit`: the value it makes
+    /// has no byte there.
+    Padding(Found),
 }
 
 /// The `T` and the `bytes` of a type that is `Valid(T, bytes)`.
@@ -224,6 +231,40 @@ pub fn valid_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>,
     })
 }
 
+/// The `T`, the `bytes` and the `part` of a type that is `Kept(T, bytes,
+/// part)`.
+pub fn kept_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value, Value)>, CoreError> {
+    let Some(former) = cx.signature().builtins().kept else {
+        return Ok(None);
+    };
+    let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
+        return Ok(None);
+    };
+    if id != former {
+        return Ok(None);
+    }
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    Ok(match &args[..] {
+        [of, bytes, part] => Some((of.clone(), bytes.clone(), part.clone())),
+        _ => None,
+    })
+}
+
+/// The type `Kept(T, bytes, part)`.
+pub fn kept_goal(
+    cx: &mut Cx,
+    (ty, bytes, part): (&Value, &Value, &Value),
+) -> Result<Option<Value>, CoreError> {
+    let Some(former) = cx.signature().builtins().kept else {
+        return Ok(None);
+    };
+    let head = global_value(cx, former)?;
+    let args = vec![ty.clone(), bytes.clone(), part.clone()];
+    Ok(Some(apply(cx, head, args.into())?))
+}
+
 /// Whether `bytes` is a value of the type `ty`. Both stand under `locals`.
 /// `levels` takes the edges that comparing two sorts records.
 ///
@@ -244,6 +285,7 @@ pub fn valid(
         walk: Walk::new(locals, false),
         unread: None,
         bounds: Vec::new(),
+        exact: false,
     };
     let layout = judge.walk.layout(judge.cx, ty.clone(), 0)?;
     // A type that is never one of bytes has no value among them, whatever
@@ -287,6 +329,54 @@ pub fn valid(
         Valid::Yes if !judge.bounds.is_empty() => Valid::Bounds(judge.bounds),
         read => read,
     })
+}
+
+/// Whether an access at `part` to `bytes` may become a cell of the type
+/// `ty` (`lang.md` 3.5, `Kept`). At part 1 it may. Below it the bytes are
+/// those of the value they make: `to_bytes(value)` at the type of `value`,
+/// or bytes where a byte of an integer is a number and a byte of padding is
+/// `.Uninit`. Every other byte is read as `Valid` reads it, and the bound
+/// of an address is not asked here: `Valid` asks it. `part` stands under
+/// `locals` too.
+pub fn kept(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: Locals<'_>,
+    (ty, bytes, part): (&Value, &Value, &Value),
+    long: bool,
+) -> Result<Valid, CoreError> {
+    let mut judge = Judge {
+        cx,
+        levels,
+        walk: Walk::new(locals, false),
+        unread: None,
+        bounds: Vec::new(),
+        exact: true,
+    };
+    let whole = crate::check::tokens::whole();
+    if judge.same(part, &whole)? {
+        return Ok(Valid::Yes);
+    }
+    // The bytes of a value of the type are the bytes of that value.
+    if let Some((of, _)) = judge.value_bytes(bytes)?
+        && judge.same(&of, ty)?
+    {
+        return Ok(Valid::Yes);
+    }
+    let layout = match judge.walk.layout(judge.cx, ty.clone(), 0)? {
+        Ok(layout) => layout,
+        Err((true, fails)) => return Ok(Valid::No(fails)),
+        Err((false, fails)) => return Ok(Valid::Open(fails)),
+    };
+    let mut given = Vec::new();
+    judge.read(bytes.clone(), &mut given, 0)?;
+    if let Some(fails) = judge.unread.take() {
+        return Ok(Valid::Open(fails));
+    }
+    if !long && let Some(owed) = owed(&layout, &given) {
+        return Ok(owed);
+    }
+    judge.fit(&layout, &given)
 }
 
 /// The length that is owed, when a part of the bytes has one that is no
@@ -449,6 +539,9 @@ struct Judge<'a> {
     unread: Option<Fails>,
     /// The bound each `Ref` read so far owes.
     bounds: Vec<Bound>,
+    /// Whether `Kept` is read and not `Valid`: the bytes are those of the
+    /// value they make.
+    exact: bool,
 }
 
 /// One walk over a type, which gives its layout. It is the one computation
@@ -1120,6 +1213,9 @@ impl Judge<'_> {
         // The list as it was written, where what is read is what a
         // definition unfolds to.
         let mut written: Option<Value> = None;
+        // Whether the list is `numbers` of a list, which unfolds to the
+        // bytes it reads.
+        let mut numbers = false;
         loop {
             if steps >= MAX_DEPTH || into.len() > MAX_RUNS {
                 into.push(Given {
@@ -1164,6 +1260,10 @@ impl Judge<'_> {
                         let (of, value) = (of.clone(), value.clone());
                         return self.bytes_of_value(of, value, folded.clone(), into, steps);
                     }
+                    // Each byte of `numbers(values)` is a number.
+                    [_] if !contents && self.exact && builtins.numbers == Some(id) => {
+                        numbers = true;
+                    }
                     _ => {}
                 }
             }
@@ -1193,9 +1293,10 @@ impl Judge<'_> {
                 _ => {
                     // A list of bytes that is not written out: each is a
                     // `Byte`, so each is full.
-                    let kind = match contents {
-                        true => Kind::Unknown,
-                        false => Kind::Full,
+                    let kind = match (contents, numbers) {
+                        (true, _) => Kind::Unknown,
+                        (false, true) => Kind::Number(None),
+                        (false, false) => Kind::Full,
                     };
                     let from = written.unwrap_or(folded);
                     // The content of an array is as many cells as the array
@@ -1447,6 +1548,11 @@ impl Judge<'_> {
                         into.push(run(kind, 1));
                     }
                 }
+                // The bytes of an integer are numbers. `Valid` does not
+                // tell them apart from a full byte.
+                Need::Full(Leaf::Integer) if self.exact => {
+                    into.push(run(Kind::Number(None), asked.count));
+                }
                 // The word of a type of one word is an address or zero.
                 Need::Full(_) | Need::Word(_) => into.push(run(Kind::Full, asked.count)),
                 Need::Free => into.push(run(Kind::Uninit, asked.count)),
@@ -1681,6 +1787,7 @@ impl Judge<'_> {
         };
         // What is left to read, the next run last.
         let mut todo: Vec<Asked> = layout.runs.iter().rev().cloned().collect();
+        let exact = self.exact;
         while let Some(asked) = todo.pop() {
             let after = |todo: &[Asked]| todo.iter().rev().cloned().collect::<Vec<_>>();
             let short = |byte: u64, todo: &[Asked]| match rest.is_empty() {
@@ -1689,7 +1796,7 @@ impl Judge<'_> {
                     byte: Some(byte),
                     why: Why::Short(byte, layout.size),
                 }),
-                false => Self::fit_rest(Some(&asked), &after(todo), rest, byte),
+                false => Self::fit_rest(exact, Some(&asked), &after(todo), rest, byte),
             };
             let (tagged, choice) = match asked.need {
                 Need::Tag(choice) => (true, self.walk.choices.get(choice)),
@@ -1796,7 +1903,30 @@ impl Judge<'_> {
                     _ => 1,
                 };
                 match (asked.need, &run.kind) {
+                    // Below part 1 a byte of padding is `.Uninit`: the
+                    // value has none there.
+                    (Need::Free, Kind::Uninit) => {}
+                    (Need::Free, kind) if self.exact => {
+                        let found = match kind {
+                            Kind::Unknown => Found::NotKnown,
+                            Kind::Piece(..) | Kind::Held(..) => Found::Piece,
+                            _ => Found::Number,
+                        };
+                        let fails = stops(Why::Padding(found));
+                        return Ok(match found {
+                            Found::NotKnown => Valid::Open(fails),
+                            _ => Valid::No(fails),
+                        });
+                    }
                     (Need::Free, _) => {}
+                    // Below part 1 a byte of an integer is a number: the
+                    // integer it makes has no other bytes.
+                    (Need::Full(Leaf::Integer), Kind::Piece(..) | Kind::Held(..)) if self.exact => {
+                        return Ok(Valid::No(stops(Why::NotNumber(Found::Piece))));
+                    }
+                    (Need::Full(Leaf::Integer), Kind::Full) if self.exact => {
+                        return Ok(Valid::Open(stops(Why::NotNumber(Found::NotKnown))));
+                    }
                     (Need::Tag(_) | Need::Word(_) | Need::Open, _) => {
                         return Err(CoreError::Malformed);
                     }
@@ -1872,6 +2002,7 @@ impl Judge<'_> {
                 left = left.saturating_sub(taken);
             }
             if asked.need == Need::Address
+                && !self.exact
                 && let Some((of, _)) = address
                 && let Some(fails) = self.bound(&asked, of, source, start)?
             {
@@ -1887,7 +2018,7 @@ impl Judge<'_> {
         }
         match rest.is_empty() {
             true => Ok(Valid::Yes),
-            false => Ok(Self::fit_rest(None, &[], rest, layout.size)),
+            false => Ok(Self::fit_rest(self.exact, None, &[], rest, layout.size)),
         }
     }
 
@@ -1955,7 +2086,17 @@ impl Judge<'_> {
     /// stop in, and the runs `after` it. No byte here has a place, so they
     /// are a value where the type asks no more than a full byte and every
     /// byte is full (`lang.md` 3.5, "The length").
-    fn fit_rest(first: Option<&Asked>, after: &[Asked], rest: &[Given], offset: u64) -> Valid {
+    ///
+    /// Read for `Kept`, a byte with no place is no byte of padding, so the
+    /// type has none past the bytes with a place, and where it asks an
+    /// integer every such byte is a number.
+    fn fit_rest(
+        exact: bool,
+        first: Option<&Asked>,
+        after: &[Asked],
+        rest: &[Given],
+        offset: u64,
+    ) -> Valid {
         let asked = || first.into_iter().chain(after);
         let no_place = || rest.first().map(|run| Why::NoPlace(run.from.clone()));
         // An address, a tag and the word of a type of one word are read at
@@ -1980,6 +2121,17 @@ impl Judge<'_> {
             Need::Full(leaf) => Some((leaf, asked.path.clone())),
             _ => None,
         });
+        if exact
+            && let Some(padding) = asked().find(|asked| asked.need == Need::Free)
+            && let Some(run) = rest.first()
+        {
+            return Valid::Open(Fails {
+                path: padding.path.clone(),
+                byte: None,
+                why: Why::NoPlace(run.from.clone()),
+            });
+        }
+        let integer = exact && asked().any(|asked| asked.need == Need::Full(Leaf::Integer));
         let mut offset = Some(offset);
         for run in rest {
             let fails = |why: Why| Fails {
@@ -1991,6 +2143,12 @@ impl Judge<'_> {
                 why,
             };
             let why = match (&run.kind, &leaf) {
+                (Kind::Piece(..) | Kind::Held(..), _) if integer => {
+                    return Valid::No(fails(Why::NotNumber(Found::Piece)));
+                }
+                (Kind::Full, _) if integer => {
+                    return Valid::Open(fails(Why::NotNumber(Found::NotKnown)));
+                }
                 (Kind::Number(_) | Kind::Piece(..) | Kind::Held(..) | Kind::Full, _) => None,
                 (Kind::Unknown, Some((leaf, _))) => {
                     return Valid::Open(fails(Why::NotFull(*leaf, run.from.clone())));

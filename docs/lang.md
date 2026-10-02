@@ -2914,7 +2914,9 @@ byte of an address.
 - `value_at(raw)`, with `raw: Ref(Array(Byte, size(T)))`, is a `Ref(T)` at the
   same address. An access at `raw` whose content is `bytes` is an access to a
   cell of `T` at `value_at(raw)` when `Valid(T, bytes)` and `Aligned(T, raw)`
-  hold, and its content is then `from_bytes(valid)`. Bytes that are all
+  hold, and its content is then `from_bytes(valid)`. Below part 1 the access
+  owes `Kept(T, bytes, part)` too: the bytes are the bytes of the value they
+  make, since another holder keeps them (section 3.5). Bytes that are all
   `.Uninit` are an access to the cell with the content `.Uninit` again, and owe
   no `Valid`.
 - `value_at(bytes_of(at))` is `at`, and `bytes_of(value_at(raw))` is `raw`: the
@@ -4983,6 +4985,35 @@ bound. An equation that brings the content to the pieces of `at_cell(at, i)`
 at another `i` is an equation between the two addresses, and then the bound
 of one is the bound of the other.
 
+**`Kept`.** `Kept(T, bytes, part)` of `bytes.lus` is what `as_value` owes
+beside `Valid` (section 4.6): an access at `part` to `bytes` may become the
+access to a cell of `T`. At part 1 it holds of any bytes: the move changes the
+content, and no other holder sees the old one. Below part 1 another holder may
+keep `bytes`, and `agree` makes the two contents one. So the bytes are the
+bytes of the value they make: `to_bytes(from_bytes(valid))` is `bytes`. A hole
+of that type is decided by looking at the part, then at `T` and the bytes, as
+`Valid` is (LUS3005 when it fails):
+
+- where `part` is `1` by conversion, it holds. A part that is a variable is
+  not;
+- where `bytes` is `to_bytes(value)` with `value: T`, it holds: `from_bytes`
+  of them is `value`;
+- otherwise the bytes are read at the layout of `T`, as `Valid` reads them,
+  and two rules more hold at each byte. A byte of an integer type is a
+  `bytes.number`: a piece of an address is not, nor a full byte not known to
+  be a number. An integer read from a piece is the number of the address,
+  whose bytes are numbers. A byte that the type leaves free is `.Uninit`: the
+  padding of a record or a tuple, the padding after a tag, and what a
+  constructor leaves of the bytes of the largest one. The value has no byte
+  there. A `Byte` takes any full byte, and an address, a tag and the word of
+  a type of one word ask what `Valid` asks, which is their bytes again.
+
+The bytes of `numbers(values)` are numbers, and the bytes of an integer in
+`to_bytes(value)` are numbers. Past a stretch whose count is no number no
+byte has a place: the hole holds there only where the type leaves no byte
+free, and every byte where it asks an integer is a number. The bound of an
+address is not asked: `Valid` asks it.
+
 **`Plain`.** `Plain(T)` of `bytes.lus` says that every list of `size(T)`
 numbers is a value of `T`:
 
@@ -6144,8 +6175,12 @@ an empty cell of a `u8` is one content, spelled one way. `as_full_bytes` does
 not state this of its `T`: the checker asks it where it writes the move, and
 a call written by hand owes it to nobody yet. Where a request asks
 the cell, an access at `value_at(raw)`, and the access at `raw` is held,
-`as_value` gives the access to the cell. It owes `Valid(T, bytes)` (section
-3.5) and `Aligned(T, raw)`, and the content is then `from_bytes(valid)`.
+`as_value` gives the access to the cell. It owes `Valid(T, bytes)`,
+`Kept(T, bytes, part)` (section 3.5) and `Aligned(T, raw)`. `Kept` holds at
+part 1, and below it asks that the bytes are those of the value they make.
+The content is then `from_bytes(valid)`. A hole of `Kept`
+that fails is LUS3005, as one of `Valid` is, and a call written by hand owes it
+as the move does.
 Where the bytes are `to_bytes(value)` of a `value` of `T`, the content is
 `value`, by the law `from_to_bytes`: what `copy_bytes` leaves in a cell is the
 value that was copied. A request at a field of the cell takes the bytes as the
@@ -8063,7 +8098,7 @@ All of it is `extern` declarations plus definitions. The library is in
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
 | `trade.lus` | `Trade`, `make`, `use`, `AtomicUpdate` (section 4.9) |
 | `atomic.lus` | `Order`, `Reads`, `Writes`; `View`, `none`, `join`, `ViewLe`, `In`, `Acquires`, `Releases`, `At`, `Pending`, `Released`, with their moves; `fence`; `Phase`, `Write`, `view`, `Cell`, `Seen`, `Turn`, `Wrote`, `TurnOf`, `share`, `unshare`, `split_seen`, `join_seen`, `whole_seen`, `wrote_last`, `turn_last`; `Did`, `Carries`, `Acquired`, `Exchanged`; `load`, `store`, `compare_exchange`, `fetch_add`, `fetch_sub`; `SeqCell`, `seq_share`, `seq_unshare`, `swapped`, `seq_load`, `seq_store`, `seq_compare_exchange`, `seq_fetch_add`, `seq_fetch_sub` (section 4.10) |
-| `bytes.lus` | `Byte`, `number`, `piece`, `value`, `value_number`; `to_bytes`, `bytes_len`, `content_bytes`, `Valid`, `from_bytes`, `from_to_bytes`, `Plain`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`, `freeze_bytes`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
+| `bytes.lus` | `Byte`, `number`, `piece`, `value`, `value_number`; `to_bytes`, `bytes_len`, `content_bytes`, `Valid`, `Kept`, `from_bytes`, `from_to_bytes`, `Plain`; `bytes_of`, `value_at`, `value_at_bytes_of`, `bytes_of_value_at`, `bytes_of_address`, `aligned_bytes`; the four moves of the checker `as_bytes`, `as_full_bytes`, `as_value` and `as_uninit`; `copy_bytes`, `numbers`, `numbers_len`, `freeze_bytes`; `Unaligned`, `unaligned_size`, `unaligned_align`, `pack`, `unpack`, `unpack_pack`, `pack_unpack`, `unaligned_at` (sections 2.10, 3.5 and 4.6) |
 | `device.lus` | `Device`, `read`, `write`, `split_device`, `join_device` (section 4.2) |
 | `dlist.lus` | a doubly linked list of `u64`: `DList`, with `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the `Alloc` of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
 | `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free. `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`; `lock`, a compare and exchange at `.Acquire` in a loop, which gives the `P` and the guard; `unlock`, which takes the guard and the `P`, and is a store at `.Release`; `cancel`, which takes the whole `Stake` and the whole `Seen`, and gives the access to the flag back, with what it guarded; `was_free` and `was_taken`, which take that apart by whether the flag held 0 (section 4.10) |
@@ -8279,7 +8314,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found (section 4.6). |
 | LUS3003 | `NoSize` fails | The field that has a size, or the two constructors whose results unify or may unify. |
 | LUS3004 | retired | Was "cannot infer the measure". A recursion that no rule proves to end is LUS5005. |
-| LUS3005 | `Valid` fails | The type, and the byte that no rule reads: a byte that is `.Uninit` at an integer, a number at a `Ref`, a tag of no constructor (section 3.5). Where the length is what fails, what LUS3001 shows of `Eq(length(bytes), size(T))`. Where the bound of an address is, the address, the type it points to, and what LUS3001 shows of `Lt(add(nat(address(of)), size(T)), pow2(64))`. |
+| LUS3005 | `Valid` fails | The type, and the byte that no rule reads: a byte that is `.Uninit` at an integer, a number at a `Ref`, a tag of no constructor (section 3.5). Of `Kept` below part 1, the byte that is not the value's: a piece at an integer, a full byte at padding. Where the length is what fails, what LUS3001 shows of `Eq(length(bytes), size(T))`. Where the bound of an address is, the address, the type it points to, and what LUS3001 shows of `Lt(add(nat(address(of)), size(T)), pow2(64))`. |
 | LUS3006 | the depth of a type is not below a level | The type, the level, and the `Mask` that the type reaches, with the field it stands in, and what LUS3001 shows of the `Lt(bound, level)` that failed. Where a part of the type is not computed, a type variable or an application of a variable, that part: the fact `Lt(depth(P), level)` of it in scope decides it. A level of `0` is above no depth (section 3.6). |
 | LUS3007 | `Objective` fails | The type, the token or the fact in it that is not objective, and the field it stands in: "the content holds an `Access`: put it under `At`". Where a part of the type is not decided, a type variable or an application of a variable, that part, and the fact `Objective(P)` that would decide it (section 3.8). |
 | LUS4001 | usage of `name` does not match its type | The path (`vector.buf`), the class of its type, the count that was found, and the branch or exit where it differs, with its line. A token left at a `}` with nowhere to go: an `Alloc` is a leak, a `Thread` was not joined, a `Stake` was neither cancelled nor made permanent. `[e; n]` with `e` of class `1`: `e` is used `n` times. A token given where a value has to exist (rule 6 of 1.3). |

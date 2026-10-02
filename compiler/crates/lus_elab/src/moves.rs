@@ -4738,8 +4738,10 @@ fn as_bytes(
 /// The access to bytes as the access to a cell of `cell` over them, around
 /// what `body` makes: `as_uninit` of `bytes.lus` where the bytes are all
 /// `.Uninit`, and `as_value` where they are not, which owes that they are
-/// `Valid` at the type. Each owes that the address is aligned for it
-/// (`lang.md` 4.6). Where the bytes are those of the cell at `to`, the
+/// `Valid` at the type, and `Kept`: below part 1 another holder keeps the
+/// bytes, so they are the bytes of the value they make. The call leaves
+/// `Kept` to its hole, which reads the part of the access (`lang.md` 3.5).
+/// Each owes that the address is aligned for it (`lang.md` 4.6). Where the bytes are those of the cell at `to`, the
 /// access is brought to that address by the law `value_at_bytes_of`.
 fn as_value(
     ctx: &mut Ctx,

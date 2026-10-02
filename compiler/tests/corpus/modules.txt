@@ -330,30 +330,31 @@ module std.bytes
   item pub content_bytes def after 8
   item pub Valid extern after 9
   item pub from_bytes extern after 10
-  item pub from_to_bytes extern after 11
-  item pub bytes_of extern after 12
-  item pub value_at extern after 13
-  item pub value_at_bytes_of extern after 14
-  item pub bytes_of_value_at extern after 15
-  item pub bytes_of_address extern after 16
-  item pub aligned_bytes def after 17
-  item pub as_bytes extern after 18
-  item pub as_full_bytes extern after 19
-  item pub as_value extern after 20
-  item pub as_uninit extern after 21
-  item pub copy_bytes extern after 22
-  item pub numbers def after 23
-  item pub numbers_len def after 24
-  item pub freeze_bytes extern after 25
-  item pub Plain def after 26
-  item pub Unaligned extern after 27
-  item pub unaligned_size extern after 28
-  item pub unaligned_align extern after 29
-  item pub pack extern after 30
-  item pub unpack extern after 31
-  item pub unpack_pack extern after 32
-  item pub pack_unpack extern after 33
-  item pub unaligned_at def after 34
+  item pub Kept extern after 11
+  item pub from_to_bytes extern after 12
+  item pub bytes_of extern after 13
+  item pub value_at extern after 14
+  item pub value_at_bytes_of extern after 15
+  item pub bytes_of_value_at extern after 16
+  item pub bytes_of_address extern after 17
+  item pub aligned_bytes def after 18
+  item pub as_bytes extern after 19
+  item pub as_full_bytes extern after 20
+  item pub as_value extern after 21
+  item pub as_uninit extern after 22
+  item pub copy_bytes extern after 23
+  item pub numbers def after 24
+  item pub numbers_len def after 25
+  item pub freeze_bytes extern after 26
+  item pub Plain def after 27
+  item pub Unaligned extern after 28
+  item pub unaligned_size extern after 29
+  item pub unaligned_align extern after 30
+  item pub pack extern after 31
+  item pub unpack extern after 32
+  item pub unpack_pack extern after 33
+  item pub pack_unpack extern after 34
+  item pub unaligned_at def after 35
 module std.chain
   path std/chain.lus
   state ok

@@ -1,0 +1,23 @@
+// Sixteen numbers are `Valid` as a record of a `u8` and a `u64`: the seven
+// bytes of padding after the `u8` are free (lang.md 3.5). The record they make
+// has `.Uninit` there, so its bytes are not these. Below part 1 another holder
+// keeps the numbers, and `agree` would make a number and `.Uninit` one: the
+// access does not become the cell (`Kept`).
+
+bytes = std.bytes;
+(Ref, Access, Part, Aligned) = std.memory;
+(Byte) = std.bytes;
+
+Padded = type {
+    Padded(low: u8, high: u64),
+};
+
+shared = function (
+    raw: Ref(Array(Byte, 16)),
+    p: Part,
+    aligned: Aligned(Padded, raw),
+    access: Access(raw, [.Init(bytes.number(n = 0)); 16], p),
+) -> (item: 0 Padded, cell: Access(bytes.value_at(raw, T = Padded), item, p)) {
+    (cell) = bytes.as_value(raw, T = Padded, part = p, aligned = aligned, access = access);   //~ ERROR LUS3005
+    (cell)
+};

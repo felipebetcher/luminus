@@ -61,10 +61,10 @@ extern:
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
 | `device.lus` | 5 | 1 | | 4 | | 2 | 2 |
 | `effects.lus` | 6 | 2 | | 4 | 2 | | 2 |
-| `bytes.lus` | 28 | 6 | | 22 | 14 | 1 | 7 |
+| `bytes.lus` | 29 | 7 | | 22 | 14 | 1 | 7 |
 | `machine.lus` | 34 | 3 | | 31 | 31 | | |
 | `prelude.lus` | 5 | 5 | | | | | |
-| all | 245 | 68 | 3 | 174 | 148 | 14 | 12 |
+| all | 246 | 69 | 3 | 174 | 148 | 14 | 12 |
 
 Three laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -294,8 +294,8 @@ reading, so the two hold whatever `Host` is. `split_device` and
 part. No other extern of `device.lus` and `effects.lus` has a lemma.
 
 Names of `bytes.lus`: `Byte` (`byte_ty`), `piece` (`Piece`), `to_bytes`
-(`ty_bytes`), `Unaligned` (`unaligned`). `Valid` and `from_bytes` have no
-reading yet. A function that gives the bits it is given is no step: its
+(`ty_bytes`), `Unaligned` (`unaligned`). `Valid`, `Kept` and `from_bytes`
+have no reading yet. A function that gives the bits it is given is no step: its
 lemma says that the words of what it takes are the words of what it
 gives, and `bytes_of`, `value_at`, `pack` and `unpack` are the identity.
 
@@ -655,9 +655,9 @@ model builds after each. Step 5 moves the types to bytes while the
 machine still lets a word in a cell, which no type puts there. Step 7
 closes that.
 
-**What the library owes.** Four things found while the design was
+**What the library owes.** Five things found while the design was
 written. The library was changed for each: an extern for the first, the
-second and the fourth, and the rule of `Valid` for the third.
+second, the fourth and the fifth, and the rule of `Valid` for the third.
 
 - **`index`, `slice` and the address of a field take no access**, and
   each adds to a number. `with_address(at, a)` gave a `Ref` at any `a`
@@ -731,6 +731,31 @@ second and the fourth, and the rule of `Valid` for the third.
   lemma the model owes for `read` is over a list of numbers and the
   reading of `Valid`, and gives `from_bytes` of them. `write` is
   unchanged.
+- **`as_value` below part 1 gave a content that is not the bytes.** The
+  move gives the content `from_bytes(valid)`, whose bytes are
+  `to_bytes(from_bytes(valid))`, and those need not be the bytes it took.
+  With `p: Ref(Ref(U))` holding `r`, the access is split in two and each
+  half taken by `as_full_bytes`: both are at `bytes_of(p)` with
+  `to_bytes(r)`, the pieces of `r`. One half goes by `as_value` to a cell
+  of `u64`, which pieces are `Valid` at, and back by `as_full_bytes`: by
+  `bytes_of_value_at` it is at `bytes_of(p)` again, with `to_bytes(n)`,
+  numbers. `agree` gives `to_bytes(r) = to_bytes(n)`. `n` is written to a
+  new cell of `u64`, whose bytes are then `to_bytes(r)` by the equation,
+  `Valid` at `Ref(U)`, and `as_value` with `from_to_bytes` gives a `Ref(U)`
+  in the program equal to `r`. On the machine that cell holds eight
+  numbers: an address with no provenance, and no `Exposed`. Full bytes of
+  padding read as a record and given back as `.Uninit` give a false
+  equation the same way. The checker and the kernel accepted it
+  (`compiler/tests/holes/fail/an_address_made_from_the_number_of_its_pieces_through_a_shared_access`).
+  `as_value` now takes `kept: Kept(T, bytes, part)` of `bytes.lus`, a
+  judgment the checker and the kernel decide (`lang.md` 3.5): at part 1
+  it holds, and below it the bytes are those of the value they make, so a
+  byte of an integer is a number and a byte of padding is `.Uninit`. So
+  the lemma the model owes for `as_value` below part 1 is an entailment
+  where `ty_bytes T (from_bytes bs) = bs`, which is what the reading of
+  `Kept` says, and at part 1 an update of the whole cell. `copy_bytes`
+  and `freeze_bytes` owe nothing more: `copy_bytes` leaves in its target
+  the content of its source, and `freeze_bytes` takes the whole access.
 
 **How far.** Steps 1 to 4 are done. `in_block`, the mark of a cell, says
 that its block ends below `2^64` (`in_block_number`), and `placed` gives

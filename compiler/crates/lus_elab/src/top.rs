@@ -1464,6 +1464,8 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) {
         ("std.bytes", "from_to_bytes", Builtin::Global(id)) => builtins.from_to_bytes = Some(id),
         ("std.bytes", "aligned_bytes", Builtin::Global(id)) => builtins.aligned_bytes = Some(id),
         ("std.bytes", "Valid", Builtin::Global(id)) => builtins.valid = Some(id),
+        ("std.bytes", "Kept", Builtin::Global(id)) => builtins.kept = Some(id),
+        ("std.bytes", "numbers", Builtin::Global(id)) => builtins.numbers = Some(id),
         ("std.bytes", "to_bytes", Builtin::Global(id)) => builtins.to_bytes = Some(id),
         ("std.bytes", "number", Builtin::Global(id)) => builtins.byte_number = Some(id),
         ("std.bytes", "piece", Builtin::Global(id)) => builtins.byte_piece = Some(id),

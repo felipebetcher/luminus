@@ -72,7 +72,10 @@ use lus_core::strict::variables_named;
 use lus_core::term::{
     Binder, BranchData, DecidedData, MatchData, PiClass, SortClass, Term, Written,
 };
-use lus_core::valid::{Bound, Fails, Found, Leaf, Length, Placed, Valid, Why, valid, valid_of};
+use lus_core::valid::{
+    Bound, Fails, Found, Leaf, Length, Placed, Valid, Why, kept, kept_goal, kept_of, valid,
+    valid_of,
+};
 use lus_core::value::{Args, Elim, Env, Head, UnfoldHead, Value};
 use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_decide::cells::{self, ContentNames};
@@ -823,6 +826,9 @@ impl Decide<'_> {
             }
             Some(Shape::Valid(ty, bytes)) => {
                 self.valid_hole(cx, levels, &scope, (&ty, &bytes), closed)?
+            }
+            Some(Shape::Kept(ty, bytes, part)) => {
+                self.kept_hole(cx, levels, &scope, (&ty, &bytes, &part), closed)?
             }
             // The type is no goal form after all: nothing here decides it, and
             // the unknown is reported as the unknown it is (`lang.md` 2.2).
@@ -1817,7 +1823,70 @@ impl Decide<'_> {
             cx,
             scope,
             (ty, bytes),
-            decided,
+            (decided, false),
+            &fails,
+        )?))
+    }
+
+    /// A goal `Kept(T, bytes, part)` (`lang.md` 3.5): at part 1 it holds,
+    /// and below it the bytes are read as `Valid` reads them, with a number
+    /// asked of each byte of an integer and `.Uninit` of each byte of
+    /// padding. A fact in scope that is the goal is the proof.
+    fn kept_hole(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        (ty, bytes, part): (&Value, &Value, &Value),
+        closed: TermId,
+    ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
+        let at = ConvAt {
+            depth: scope.depth,
+            mode: ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        let goal = kept_goal(cx, (ty, bytes, part))?;
+        for fact in &scope.facts {
+            if let Some(goal) = &goal
+                && convert(cx, levels, at, &fact.ty, goal, &mut NoSolving)?.is_equal()
+            {
+                return Ok(Ok(decided_meta(
+                    cx,
+                    scope,
+                    closed,
+                    &[fact.term],
+                    Evidence::Kept,
+                )?));
+            }
+        }
+        let locals = lus_core::class::Locals::Types(&scope.types);
+        let mut held = Vec::new();
+        let mut read = kept(cx, levels, locals, (ty, bytes, part), false)?;
+        if let Valid::Length(length) = &read {
+            let goal = match length_goal(cx, length)? {
+                Some(goal) => goal,
+                None => return Err(CoreError::Malformed),
+            };
+            match self.prove(cx, levels, scope, &goal, 0)? {
+                Ok((_, facts)) => held = terms_of(&facts),
+                Err(why) => return Ok(Err(self.length_error(cx, scope, (ty, bytes), *why)?)),
+            }
+            let locals = lus_core::class::Locals::Types(&scope.types);
+            read = kept(cx, levels, locals, (ty, bytes, part), true)?;
+        }
+        let (decided, fails) = match read {
+            Valid::Yes | Valid::Bounds(_) => {
+                return Ok(Ok(decided_meta(cx, scope, closed, &held, Evidence::Kept)?));
+            }
+            Valid::No(fails) => (true, fails),
+            Valid::Open(fails) => (false, fails),
+            Valid::Length(_) => return Err(CoreError::Malformed),
+        };
+        Ok(Err(self.valid_error(
+            cx,
+            scope,
+            (ty, bytes),
+            (decided, true),
             &fails,
         )?))
     }
@@ -1903,7 +1972,7 @@ impl Decide<'_> {
         cx: &mut Cx,
         scope: &Scope,
         (ty, bytes): (&Value, &Value),
-        decided: bool,
+        (decided, kept): (bool, bool),
         fails: &Fails,
     ) -> Result<Box<HoleError>, CoreError> {
         let shown = self.show(cx, scope, ty)?;
@@ -2043,10 +2112,37 @@ impl Decide<'_> {
                 let of = part(self, cx, of, under)?;
                 format!("the layout of `{of}`{stands} is not known")
             }
+            Why::NotNumber(found) => {
+                let is = match found {
+                    Found::Piece | Found::OtherPiece => "is a piece of an address",
+                    _ => "is not known to be a number",
+                };
+                format!(
+                    "{byte} {is}{stands}, and an integer read from it has bytes that \
+                     are numbers"
+                )
+            }
+            Why::Padding(found) => {
+                let is = match found {
+                    Found::NotKnown => "is not known to be `.Uninit`",
+                    _ => "is full",
+                };
+                format!("{byte} {is}, and it is padding{stands}: the value has no byte there")
+            }
         };
-        let message = match decided {
-            true => format!("these bytes are no value of `{shown}`: {why}"),
-            false => format!("these bytes are not known to be a value of `{shown}`: {why}"),
+        let message = match (kept, decided) {
+            (true, true) => format!(
+                "below part 1 these bytes are not the bytes of the value of `{shown}` they \
+                 make, and another holder keeps them: {why}"
+            ),
+            (true, false) => format!(
+                "below part 1 these bytes are not known to be the bytes of the value of \
+                 `{shown}` they make, and another holder keeps them: {why}"
+            ),
+            (false, true) => format!("these bytes are no value of `{shown}`: {why}"),
+            (false, false) => {
+                format!("these bytes are not known to be a value of `{shown}`: {why}")
+            }
         };
         let mut data = vec![("type", Data::str(shown)), ("bytes", Data::str(listed))];
         if let Some(byte) = fails.byte {
@@ -5085,6 +5181,8 @@ pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
         Value::Rigid(Head::Global(id), _) if builtins.splits == Some(id) => Some(GoalKind::Parts),
         // And so is `Valid` (`lang.md` 3.5).
         Value::Rigid(Head::Global(id), _) if builtins.valid == Some(id) => Some(GoalKind::Bytes),
+        // And `Kept`, its premise below part 1.
+        Value::Rigid(Head::Global(id), _) if builtins.kept == Some(id) => Some(GoalKind::Bytes),
         // The orders of parts are declared, and stay stuck as well.
         Value::Rigid(Head::Global(id), _) if is_part_order(&builtins, id) => {
             Some(GoalKind::Arithmetic)
@@ -5163,6 +5261,8 @@ enum Shape {
     Depth { of: Value, level: Value },
     /// `Valid(T, bytes)`.
     Valid(Value, Value),
+    /// `Kept(T, bytes, part)`.
+    Kept(Value, Value, Value),
 }
 
 /// Which procedure decides a goal, with what it needs out of the type.
@@ -5258,6 +5358,9 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
         ref forced @ Value::Rigid(Head::Global(id), _) if builtins.valid == Some(id) => {
             Ok(valid_of(cx, forced, 0)?.map(|(ty, bytes)| Shape::Valid(ty, bytes)))
         }
+        ref forced @ Value::Rigid(Head::Global(id), _) if builtins.kept == Some(id) => {
+            Ok(kept_of(cx, forced, 0)?.map(|(ty, bytes, part)| Shape::Kept(ty, bytes, part)))
+        }
         _ => Ok(None),
     }
 }
@@ -5271,7 +5374,7 @@ fn kind_of(shape: &Shape) -> GoalKind {
         Shape::Objective(_) => GoalKind::Objective,
         Shape::Depth { .. } => GoalKind::Depth,
         Shape::Splits(_) => GoalKind::Parts,
-        Shape::Valid(..) => GoalKind::Bytes,
+        Shape::Valid(..) | Shape::Kept(..) => GoalKind::Bytes,
     }
 }
 
