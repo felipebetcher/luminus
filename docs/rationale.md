@@ -617,7 +617,15 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`int_floor` has plain facts and `int_div` has guarded ones.** Rounding down is one pair of inequalities whatever the sign of `x`. Rounding towards zero is that pair at or above zero and the mirrored pair below, so each is under a guard, as the two cases of a `sub` are. The quotient is taken by the distance of the literal from zero, so `k` and `-k` share it: the quotient changes sign and the remainder does not. `int_floor(x, 0)` and `int_mod(x, 0)` are atoms: `int_floor` of a number below zero by `0` is `-1`, which no quotient gives, and a rule for a case no program writes is not worth its text.
 
-**A call that is a closed number reads nothing.** `div(a, 0)` and `int_div(x, 0)` are `0`, so `a` and `x` give no unknown and no fact. Rejected: reading the argument and multiplying its term by zero, which makes unknowns that no term names.
+**A division by zero reads nothing, and a product by zero reads its other argument.** `div(a, 0)` and `int_div(x, 0)` are `0` by a case of their own, since no quotient can be made, so `a` and `x` give no unknown and no fact. Rejected: reading the argument and multiplying its term by zero, which makes unknowns that no term names for a case that is already apart. `mul` and `int_mul` by a literal are one rule for every literal, and a case on zero would be a second one: the unknowns that no term names are numbered there, and cost nothing.
+
+**A term is read by its head as written, and computed only when no rule fits.** The orders of `Int` and several of the functions read here have a body in the prelude. Rejected: computing first, which turns `IntLt(x, y)` into a `match` that is stuck on an unknown, and leaves nothing to read. A call on closed numbers is the one case read as what it computes to, because there the computation ends in a number.
+
+**Two terms are the same unknown when they convert.** Rejected: sameness of the written text. Two spellings of one value would be two unknowns, and a goal that holds would get a counterexample that gives the one value two numbers.
+
+**`int(x)` of an unsigned type is the unknown of `nat(x)` at any width.** It is at least zero whatever the width, so one unknown is exact, and only the bound needs a closed width. Rejected: an atom of two unknowns where the width is open, which forgets that it is at least zero.
+
+**The parameters of a hole of function type are read off the goal, and the `decided` term does not hold them.** The hypotheses a `decided` term holds are terms under the names in scope at the hole, and a parameter is under those and the parameters before it. Rejected: storing them with the others, which puts terms under two different scopes in one list, and says twice what the goal already says.
 
 **The bound of `nat(x)` and of `int(x)` is stated only at a closed width.** The bound is a literal to the procedure, and `pow2(bits(width))` at an open `width` is not one. An atom with no bound says less, which can lose a proof and cannot make one.
 
@@ -631,7 +639,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The index equation and the `Eq` of a branch are hypotheses.** 3.1 is what refutes an impossible branch.
 
-**`nat_inj` and `int_inj` are assumed, and `Not(Eq(a, b))` is read as numbers.** Each is true of the machine and cannot be proved, since `Integer`, `nat` and `int` are declared. Without them the `.No` branch of `==` tells the arithmetic nothing: `nat_inj` says it of an unsigned type and `int_inj` of a signed one. `int_nat` is assumed the same way: it is what `int` means on an unsigned type.
+**`nat_inj` and `int_inj` are assumed, and `Not(Eq(a, b))` is read as numbers.** Each is true of the machine and cannot be proved, since `Integer`, `nat` and `int` are declared. Without them the `.No` branch of `==` tells the arithmetic nothing: `nat_inj` says it of an unsigned type and `int_inj` of a signed one. Each reading is a hypothesis the checker makes, with its proof, so the problem is built from propositions alone and an `Eq` between two words merges no unknowns. `int_nat` is assumed the same way: it is what `int` means on an unsigned type.
 
 **A `decided` term is equal to any other with the same goal.** Otherwise two reads of one index differ by which certificate was found, and nothing tells two proofs of a fact about numbers apart. It is not `Prop`: a proof written by hand is still compared as a term. The goals are what is compared, and not the place each was decided at: a hole is decided under the names in scope where it stands, and two holes one line apart stand under different names, so comparing what each term is applied to would tell apart two proofs of one fact. Rejected: closing a `decided` term over only the names its goal mentions, which gives the same answer by a longer way and makes the term depend on which hypotheses the certificate happened to use.
 
