@@ -51,6 +51,10 @@ const USES: &str = "the uses of a binder do not fit the class of its type";
 /// the same way. `free` gives the access to the block of an empty `Vec` to
 /// `free_array`, cast along the equation of the two contents
 /// (`lang.md` 3.2): the kernel refuses the term the checker made there.
+/// `Rest` holds the two ranges of the block around one cell, each with a
+/// `take` or a `drop` of the content of the block: the kernel does not read
+/// the length of that list equal to the length of the range
+/// (`lang.md` 2.10).
 ///
 /// `Summed` of `halves.lus` holds the content of a half of an array, a list
 /// whose length the kernel does not read equal to the length of the array
@@ -67,6 +71,7 @@ const KNOWN: &[(&str, &str, &str)] = &[
     ("std/vec.lus", "push", MISMATCH),
     ("std/vec.lus", "clear", MISMATCH),
     ("std/vec.lus", "free", MISMATCH),
+    ("std/vec.lus", "Rest", MISMATCH),
     ("examples/halves.lus", "Summed", MISMATCH),
     ("examples/widths.lus", "main", MISMATCH),
 ];
