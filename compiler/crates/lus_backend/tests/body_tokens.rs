@@ -1298,11 +1298,12 @@ fn a_read_is_one_load_and_a_write_one_store_in_llvm() {
         assert_eq!(loads.len(), 1, "{text}");
         assert!(loads[0].contains("load i64, ptr %v0"), "{text}");
         assert!(!text.contains("store"), "{text}");
-        // A `Ref` is never null, and nothing else is said of it.
-        assert!(lines[0].contains("ptr noundef nonnull %v0"), "{text}");
-        for fact in ["noalias", "readonly", "dereferenceable"] {
-            assert!(!text.contains(fact), "{text}");
-        }
+        // The body reads the cell through the address alone, with the
+        // access it takes and gives back (`lang.md` 5).
+        assert!(
+            lines[0].contains("ptr noundef noalias readonly nonnull dereferenceable(8) %v0"),
+            "{text}"
+        );
 
         let lines = llvm_lines(&program, "put");
         let text = lines.join("\n");
@@ -1313,6 +1314,11 @@ fn a_read_is_one_load_and_a_write_one_store_in_llvm() {
         assert_eq!(stores.len(), 1, "{text}");
         assert!(stores[0].contains("store i64 %v1, ptr %v0"), "{text}");
         assert!(!text.contains(" load "), "{text}");
+        // It writes, so it is not `readonly`.
+        assert!(
+            lines[0].contains("ptr noundef noalias nonnull dereferenceable(8) %v0"),
+            "{text}"
+        );
     });
 }
 

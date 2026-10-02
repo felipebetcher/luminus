@@ -461,6 +461,31 @@ impl Leaves {
         Ok(found)
     }
 
+    /// The layout of the cell behind a `Ref(T)` under `depth` variables:
+    /// that of `T`, when it has a size that is known. Nothing for any other
+    /// type.
+    pub fn cell_lay(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        names: &dyn Fn(Name) -> String,
+        depth: Lvl,
+        ty: &Value,
+    ) -> Option<Lay> {
+        let forced = force(cx, ty.clone()).ok()?;
+        let builtins = *cx.signature().builtins();
+        let of = match &forced {
+            Value::Rigid(Head::Global(id), spine) if builtins.ref_type == Some(*id) => {
+                match spine.as_slice() {
+                    [Elim::App(args)] => args.first().cloned()?,
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        self.lay_of(cx, levels, names, depth, &of).ok()
+    }
+
     fn facts_at(
         &mut self,
         ask: &mut Ask<'_>,

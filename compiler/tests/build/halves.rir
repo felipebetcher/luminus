@@ -134,7 +134,7 @@ b0(v0: ptr):
     return v2
 }
 
-function examples_dhalves_dsum__of(v0: ptr nonnull, v1: i64) -> (i64) {
+function examples_dhalves_dsum__of(v0: ptr noalias readonly nonnull, v1: i64) -> (i64) {
 b0(v0: ptr, v1: i64):
     v2 = const 0
     v3 = const 0

@@ -80,6 +80,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::check::CheckInfo;
 use lus_core::check::action::binds_a_new_value;
+use lus_core::check::alias;
 use lus_core::check::closed;
 use lus_core::check::erased::is_zero_function;
 use lus_core::check::typing::type_of_at;
@@ -185,6 +186,7 @@ pub fn lower_program(
         ending: closed::Table::new(),
         closed_lambdas: BTreeMap::new(),
         sized: Vec::new(),
+        alias: alias::Table::new(),
         target,
     };
     let origin = first.map_or(Origin::CHECKER, |first| lowering.origin_of_global(first));
@@ -1000,6 +1002,9 @@ struct Lowering<'a> {
     /// The `dereferenceable` facts of every function, which wait for the
     /// target.
     sized: Vec<Sized>,
+    /// What the body of each function says of the addresses it takes
+    /// (`lang.md` 5).
+    alias: alias::Table,
     /// The machine the program is for: how many bytes a word and a value
     /// take there says which binders are given back through an address.
     target: Target,
@@ -1570,6 +1575,36 @@ impl<'a> Lowering<'a> {
                     .leaf_facts(self.cx, self.levels, self.names, depth, &ty)
                     .map_err(|error| self.leaf_error(error, origin, depth, &ty))?,
             );
+        }
+        // What the body says of each binder that is one address
+        // (`lang.md` 5). Nothing is said where the walk has no answer for
+        // every binder of the instance.
+        let told = self
+            .alias
+            .told(self.cx.store(), self.cx.signature(), instance.global);
+        if told.len() == kinds.len() {
+            for (place, told) in told.iter().enumerate() {
+                if !told.noalias || kinds.get(place) != Some(&vec![LeafFact::Address]) {
+                    continue;
+                }
+                let cell = if told.held {
+                    scope
+                        .locals()
+                        .ty(Lvl(count(place).saturating_add(1)))
+                        .cloned()
+                        .and_then(|ty| {
+                            leaves.cell_lay(self.cx, self.levels, self.names, depth, &ty)
+                        })
+                } else {
+                    None
+                };
+                if let Some(slot) = kinds.get_mut(place) {
+                    *slot = vec![LeafFact::Alone {
+                        readonly: told.readonly,
+                        cell,
+                    }];
+                }
+            }
         }
         let whole = self.leaves_raw(leaves, depth, &result, origin)?;
         let plain = params.clone();
