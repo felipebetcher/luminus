@@ -395,7 +395,7 @@
                     (tuple
                       (field_pat
                         (name back))
-                      (field_pat
+                      (field_pat same
                         (name same))))))
               (block
                 (let
