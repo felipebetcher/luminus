@@ -69,12 +69,7 @@ pub struct Entry {
 
 /// The class of a type that stands in the scope of the context.
 pub fn class_here(ctx: &Ctx, ty: &Value) -> Elab<Class4> {
-    let types: Vec<Value> = ctx
-        .locals()
-        .iter()
-        .filter(|local| local.kind.binds())
-        .map(|local| local.ty.clone())
-        .collect();
+    let types = ctx.types_in_scope();
     Ok(class_of(ctx.cx(), Locals::Types(&types), ty)?)
 }
 
@@ -82,12 +77,7 @@ pub fn class_here(ctx: &Ctx, ty: &Value) -> Elab<Class4> {
 /// used once: its class is `1` or `tracked` whatever its type variables
 /// stand for, or a field of it is of such a type (rule 2 of `lang.md` 1.3).
 pub fn known_once(ctx: &Ctx, ty: &Value) -> Elab<bool> {
-    let types: Vec<Value> = ctx
-        .locals()
-        .iter()
-        .filter(|local| local.kind.binds())
-        .map(|local| local.ty.clone())
-        .collect();
+    let types = ctx.types_in_scope();
     let known = lus_core::class::known_class_of(ctx.cx(), Locals::Types(&types), ty)?;
     Ok(known.used_once())
 }
@@ -96,12 +86,7 @@ pub fn known_once(ctx: &Ctx, ty: &Value) -> Elab<bool> {
 /// holds it `tracked`: a `0 type` whose fields may be used once
 /// (`lang.md` 1.2 and 2.4).
 pub fn held_once(ctx: &Ctx, ty: &Value) -> Elab<bool> {
-    let types: Vec<Value> = ctx
-        .locals()
-        .iter()
-        .filter(|local| local.kind.binds())
-        .map(|local| local.ty.clone())
-        .collect();
+    let types = ctx.types_in_scope();
     let held = class_held_tracked(ctx.cx(), Locals::Types(&types), ty)?;
     Ok(matches!(
         held,
