@@ -435,6 +435,8 @@ fn prove_goal(
             }
         }
         Evidence::Depth(cases) => prove_depth(kernel, scope, goal, cases),
+        // The reading of `lang.md` 3.5 is not made here yet.
+        Evidence::Valid => Err(kernel.refuse(scope.at, Why::NotBuilt)),
     }
 }
 

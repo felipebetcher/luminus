@@ -45,6 +45,11 @@ pub enum Evidence {
     /// alone when it reaches none. A part of `P` that nothing computes
     /// reaches `depth` of itself, an atom of 3.1.
     Depth(Vec<Evidence>),
+    /// A `Valid` goal, decided by reading the type and the bytes (`lang.md`
+    /// 3.5). It leaves nothing: the type and the bytes of the goal are the
+    /// evidence, and it is checked again by reading them. A hypothesis it
+    /// holds is a fact in scope that is the goal itself.
+    Valid,
 }
 
 /// Which case of `Lex` was proved, with what each case owes.
