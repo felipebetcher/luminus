@@ -186,6 +186,12 @@ Found by the sixth pass, and not fixed:
   with a `mut` parameter") are constructed by nothing. LUS4009 to LUS4013
   of `lus_diag` are raised by nothing; the LUS5004 text still says "the
   cell of a lend". `docs/compiler.md` section 4 still describes twins.
+- **3.1, the checker behind the kernel**: a function of the program
+  whose body is an interpreted call (`double(n)` with body `add(n, n)`)
+  is an atom to the checker, and the text and the kernel read the sum, so
+  a hole that numbers an unknown after such a call gets a certificate the
+  kernel refuses; `Not(Not(Le(a, 3)))` is refused by the checker and
+  accepted by the kernel.
 - **3.1 in the checker, what is left**: the limit `MAX_ATOMS` (24) on
   the atoms compared reads fewer made hypotheses when it is hit, with a
   note shown only if the hole then fails; so a goal that 3.1 says holds
@@ -473,17 +479,15 @@ Found by the sixth pass, and not fixed:
 
 ## `compiler/`, taken by the next agent of the kernel lane
 
-- **3.1 in the kernel, against the text**: `.Neg(p)` with an open `p`
-  is an atom, and the text says `-(p + 1)`; `int(x)` at an unsigned sign
-  and an open width is two unknowns; `int_floor` and `int_mod` by zero
-  are atoms before the kernel looks whether `x` is closed, and no rule
-  reads a call of closed arguments as its number first (`sub(5, 3)`,
-  `half(6)`); a term that computes to a stuck `add(..)` or `int_add(..)`
-  stays an atom; a goal `Not(P)` is kept whole and negated, where the
-  text reads `P` as a parameter. **Two `decided` terms are still
-  compared by their arguments** in the kernel's conversion: it refuses
-  wherever the checker now equates two holes of one goal under two
-  scopes (`get` of `vec.lus` once it checks).
+- **The kernel follows 3.1 as written, and compares two `decided` terms
+  by their goals.** Left: two reads through one access in one function,
+  `(first = values[i], second = values[j])`, are refused as a mismatch;
+  the cut and the mend of a record (`size`, `set`, `clear` of `vec.lus`);
+  `main` of `widths.lus` (`add_wrap(bytes[2], bytes[1])` then
+  `add_checked` of the same two is evidence refused, the whole a
+  mismatch); the kernel takes the first list of binders of a bare goal as
+  locals, since the text does not say how a hole with no name in scope
+  and a goal of function type is told from a hole under locals.
 - **Arithmetic**: the kernel reads 3.1 whole now: `Int`, the quotients
   and products by a literal, the bounds, the parameters of a hole of
   function type as hypotheses after the stored ones. `IntLe` and `IntLt`
@@ -692,6 +696,15 @@ The library states these, and the model proves another statement or none:
 
 ## `docs/lang.md`, waiting
 
+- **3.1, sentences the kernel found missing**: "only when no rule fits
+  the head is the term computed" does not say how far (the kernel stops
+  at the first head 3.1 names); a call of closed arguments that does not
+  compute to a number falls to the other rules, unsaid; "the kernel knows
+  no layout: to it every `size(T)` and `align(T)` is an atom" is false,
+  the kernel computes the layout of a closed type; the opening lists
+  "`Not` of one of these" as a goal, and "Numbering" reads `Not(P)` as a
+  function type with `P` a parameter: they differ on a `P` that is no
+  goal form.
 - **3.1, two more silences**: an atom that names a parameter of a goal
   of function type cannot stand in a made hypothesis `Eq(s, t)`, which is
   a term under the names in scope at the hole; the checker compares such
