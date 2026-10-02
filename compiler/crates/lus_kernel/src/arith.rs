@@ -24,7 +24,8 @@ use lus_core::store::{Evidence, LexCase};
 use lus_decide::omega::{Decision, decide};
 use num_bigint::{BigInt, BigUint};
 
-use crate::eval::{self, binder_type, binders, enter, eval, fresh, leave, open, whnf};
+use crate::eval::{self, binder_type, binders, closed_number, enter, eval, fresh, leave, open};
+use crate::eval::{whnf, whnf_to};
 use crate::typing::{self, Context, Local};
 use crate::value::{Elim, Env, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, depth, forms, integers, objective, size};
@@ -75,6 +76,9 @@ pub fn check_evidence_at(
     // locals of the goal (`lang.md` 3.3).
     let mut known = hypotheses.clone();
     known.extend(opened.erased);
+    // The parameters of a goal of function type are hypotheses like the
+    // rest of the scope (`lang.md` section 3), and they stand after it.
+    hypotheses.extend(opened.parameters);
     let scope = Scope {
         depth: opened.cx.depth(),
         cx: opened.cx.clone(),
@@ -156,6 +160,9 @@ struct Opened {
     locals: Context,
     /// The types of the locals of the goal that are erased.
     erased: Vec<Value>,
+    /// The types of the parameters of a goal of function type, in order:
+    /// the binders opened after the locals.
+    parameters: Vec<Value>,
     /// What the evidence proves.
     conclusion: Value,
 }
@@ -176,13 +183,18 @@ fn open_goal(
     let mut inner = site.erased();
     let mut locals: Option<Context> = None;
     let mut erased = Vec::new();
+    let mut parameters = Vec::new();
     let mut conclusion = goal.clone();
     let mut given = Some(args).filter(|args| !args.is_empty());
+    let builtins = kernel.signature.builtins();
+    let orders = [builtins.int_le, builtins.int_lt];
     loop {
         if given.is_none() && is_not(kernel, &conclusion) {
             break;
         }
-        let normal = whnf(kernel, &conclusion)?;
+        // An order of `Int` is a function with a body, and it is a goal
+        // where its call stands (`lang.md` 3.1): it is not unfolded.
+        let normal = whnf_to(kernel, &conclusion, &orders)?;
         let ValueKind::Pi(telescope, closure, _) = normal.kind() else {
             if given.is_some() {
                 return Err(kernel.refuse(at, Why::Arity));
@@ -207,6 +219,9 @@ fn open_goal(
             if size::is_erased(kernel, &inner, binder, &ty)? {
                 erased.push(ty.clone());
             }
+            if locals.is_some() {
+                parameters.push(ty.clone());
+            }
             let definition = defining.then(|| vars.get(number).cloned()).flatten();
             inner = inner.push(Local { ty, definition });
         }
@@ -222,6 +237,7 @@ fn open_goal(
         cx: inner,
         locals,
         erased,
+        parameters,
         conclusion,
     })
 }
@@ -881,13 +897,19 @@ impl Held {
     }
 }
 
-/// A proposition of the fragment, over values of type `Nat` or over values
-/// of type `Part`.
+/// A proposition of the fragment, over values of type `Nat`, over values of
+/// type `Int` or over values of type `Part`.
 enum Prop {
     /// `Le(a, b)`: `b - a >= 0`.
     Le(Value, Value),
     /// `Eq(Nat, a, b)`.
     Eq(Value, Value),
+    /// `IntLe(x, y)`: `y - x >= 0`.
+    IntLe(Value, Value),
+    /// `IntLt(x, y)`: `y - x - 1 >= 0`.
+    IntLt(Value, Value),
+    /// `Eq(Int, x, y)`.
+    IntEq(Value, Value),
     /// `PartLe(p, q)`: `q - p >= 0`.
     PartLe(Value, Value),
     /// `PartLt(p, q)`: `q - p > 0`.
@@ -913,6 +935,42 @@ enum Kind {
     /// `part_of(outer, inner)` of two parts that are not literals: the
     /// product, which the problem says nothing more of.
     Product(Value, Value),
+    /// The first unknown, `u`, of a value of type `Int` the fragment does
+    /// not interpret, compared by conversion. The unknown after it is its
+    /// `v`.
+    Int(Value),
+    /// The second unknown, `v`, of an integer of either sign: the one
+    /// before it is its `u`, and no other term names it.
+    Minus,
+    /// `int(x)` of an `x` of a signed type whose width is closed: the call,
+    /// compared by conversion. The unknown is `int(x)` plus `pow2` of the
+    /// bits below the top one.
+    Signed(Value),
+    /// A quotient of what is divided, compared by conversion, by a number
+    /// above zero. Of a `div` it is the one unknown `q`. Of the two others
+    /// it is the `u` of `q`, and the unknown after it is the `v`.
+    Quotient(Rounding, Value, BigInt),
+}
+
+/// How a quotient by a literal rounds, which is the kind it is of: a
+/// quotient of one kind is never the unknown of another (`lang.md` 3.1).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Rounding {
+    /// `div` and `rem`, of a `Nat`.
+    Nat,
+    /// `int_floor` and `int_mod`: down.
+    Down,
+    /// `int_div` and `int_rem`: towards zero.
+    Zero,
+}
+
+/// Which of the two calls that share one quotient a call is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Share {
+    /// `div`, `int_floor`, `int_div`.
+    Quotient,
+    /// `rem`, `int_mod`, `int_rem`.
+    Remainder,
 }
 
 /// The problem of a goal under the hypotheses of a hole, as the translation
@@ -928,6 +986,14 @@ enum Kind {
 /// even when the bound was learned later, on a merge. `Eq(a, b)` is
 /// `a - b >= 0` and then `b - a >= 0`.
 ///
+/// A term of type `Int` may be below zero and no unknown is. An atom of that
+/// type is two unknowns numbered together, `u` and then `v`, and its term is
+/// `u - v`. `int(x)` of a signed type of `w` bits is one unknown less
+/// `2^(w - 1)`, with the bound `2^w - 1 - u >= 0` stated in the last pass.
+/// A quotient by a literal is numbered after the unknowns of what is
+/// divided, and its facts, or its guarded facts, are stated when it is
+/// numbered.
+///
 /// A part that is not read and a product of two parts are unknowns of the
 /// rational sort, numbered as they are met like the others. Each has the
 /// strict fact that it is above zero, stated in the same last pass as the
@@ -940,7 +1006,8 @@ struct Translation {
     problem: Problem,
     kinds: Vec<Kind>,
     /// The unknowns that are atoms `nat(x)`, each with the highest value of
-    /// the type of `x`.
+    /// the type of `x`, and the unknowns of an `int(x)` of a signed type,
+    /// each with `pow2` of the bits of its width, less one.
     bounded: BTreeMap<u32, BigInt>,
     depth: Lvl,
     /// The locals of the goal, which the layout of a type reads the classes
@@ -985,13 +1052,13 @@ fn translate(kernel: &mut Kernel, scope: &Scope, goal: &Value) -> Result<Option<
                 work.problem.strict.insert(fact);
                 work.problem.facts.push(Lin::unknown(unknown));
             }
-            Kind::Atom(_) => {
+            Kind::Atom(_) | Kind::Signed(_) => {
                 if let Some(top) = work.bounded.get(&unknown) {
                     let bound = Lin::constant(top.clone()).minus(&Lin::unknown(unknown));
                     work.problem.facts.push(bound);
                 }
             }
-            Kind::Sub(..) | Kind::Half(_) => {}
+            Kind::Sub(..) | Kind::Half(_) | Kind::Int(_) | Kind::Minus | Kind::Quotient(..) => {}
         }
     }
     work.problem.unknowns = u32::try_from(work.kinds.len()).unwrap_or(u32::MAX);
@@ -999,7 +1066,9 @@ fn translate(kernel: &mut Kernel, scope: &Scope, goal: &Value) -> Result<Option<
 }
 
 /// Reads a type as a proposition of the fragment: `Le`, `Lt`, `Eq` at
-/// `Nat`, `PartLe`, `PartLt`, `Eq` at `Part`, and `Not` of one of those. An
+/// `Nat`, `IntLe`, `IntLt`, `Eq` at `Int`, `PartLe`, `PartLt`, `Eq` at
+/// `Part`, and `Not` of one of those. The orders of `Int` are functions
+/// with a body, so each is read where its call stands, before it unfolds. An
 /// `Eq` at another type, and its `Not`, state no fact: the atoms they identify reach the hole as hypotheses
 /// `Eq(Nat, nat(a), nat(b))` with their proofs (`lang.md` 3.1, 3.2).
 fn proposition(kernel: &mut Kernel, ty: &Value) -> Result<Option<Prop>, Refusal> {
@@ -1021,8 +1090,22 @@ fn read_proposition(kernel: &mut Kernel, ty: &Value) -> Result<Option<Prop>, Ref
             Some(prop) => Some(Prop::Not(Box::new(prop))),
         });
     }
-    let normal = whnf(kernel, ty)?;
+    let normal = whnf_to(kernel, ty, &[builtins.int_le, builtins.int_lt])?;
     let prop = match normal.kind() {
+        ValueKind::Global(id, spine)
+            if Some(*id) == builtins.int_le || Some(*id) == builtins.int_lt =>
+        {
+            match spine.as_slice() {
+                [Elim::App(args)] => match args.as_slice() {
+                    [x, y] if Some(*id) == builtins.int_le => {
+                        Some(Prop::IntLe(x.clone(), y.clone()))
+                    }
+                    [x, y] => Some(Prop::IntLt(x.clone(), y.clone())),
+                    _ => None,
+                },
+                _ => None,
+            }
+        }
         // `Lt(a, b)` computes to `Le(succ(a), b)`.
         ValueKind::TypeCon(id, args) if Some(*id) == builtins.le => match args.as_slice() {
             [a, b] => Some(Prop::Le(a.clone(), b.clone())),
@@ -1034,6 +1117,9 @@ fn read_proposition(kernel: &mut Kernel, ty: &Value) -> Result<Option<Prop>, Ref
                 match of.kind() {
                     ValueKind::TypeCon(nat, _) if Some(*nat) == builtins.nat => {
                         Some(Prop::Eq(a.clone(), b.clone()))
+                    }
+                    ValueKind::TypeCon(int, _) if Some(*int) == builtins.int => {
+                        Some(Prop::IntEq(a.clone(), b.clone()))
                     }
                     ValueKind::Global(part, spine)
                         if Some(*part) == builtins.part && spine.is_empty() =>
@@ -1085,6 +1171,10 @@ impl Translation {
     /// then `-t >= 0`, with `t` the whole term of `p - q`. The two sides are
     /// read as they are written, `p` and then `q`, whichever is taken from
     /// the other.
+    ///
+    /// Over `Int` the facts are those of `Nat`: `IntLe(x, y)` is
+    /// `y - x >= 0`, `IntLt(x, y)` is `y - x - 1 >= 0`, and their negations
+    /// are `x - y - 1 >= 0` and `x - y >= 0`.
     fn state(&mut self, kernel: &mut Kernel, prop: &Prop) -> Result<(), Refusal> {
         match prop {
             Prop::PartLe(p, q) => {
@@ -1110,7 +1200,32 @@ impl Translation {
                 self.problem.facts.push(a.minus(&b));
                 self.problem.facts.push(b.minus(&a));
             }
+            Prop::IntLe(x, y) => {
+                let (x, y) = (self.int(kernel, x)?, self.int(kernel, y)?);
+                self.problem.facts.push(y.minus(&x));
+            }
+            Prop::IntLt(x, y) => {
+                let (x, y) = (self.int(kernel, x)?, self.int(kernel, y)?);
+                self.problem.facts.push(y.minus(&x).shifted(-1));
+            }
+            Prop::IntEq(x, y) => {
+                let (x, y) = (self.int(kernel, x)?, self.int(kernel, y)?);
+                self.problem.facts.push(x.minus(&y));
+                self.problem.facts.push(y.minus(&x));
+            }
             Prop::Not(inner) => match inner.as_ref() {
+                Prop::IntLe(x, y) => {
+                    let (x, y) = (self.int(kernel, x)?, self.int(kernel, y)?);
+                    self.problem.facts.push(x.minus(&y).shifted(-1));
+                }
+                Prop::IntLt(x, y) => {
+                    let (x, y) = (self.int(kernel, x)?, self.int(kernel, y)?);
+                    self.problem.facts.push(x.minus(&y));
+                }
+                Prop::IntEq(x, y) => {
+                    let (x, y) = (self.int(kernel, x)?, self.int(kernel, y)?);
+                    self.problem.differ.push(x.minus(&y));
+                }
                 Prop::Le(a, b) => {
                     let (a, b) = (self.term(kernel, a)?, self.term(kernel, b)?);
                     self.problem.facts.push(a.minus(&b).shifted(-1));
@@ -1243,8 +1358,9 @@ impl Translation {
     }
 
     /// A value of type `Nat` as a linear term: literals, `zero`, `succ`,
-    /// `add`, `sub`, `half` and `nat` of a `u64` literal are read; anything
-    /// else is an atom (`lang.md` 3.1).
+    /// `add`, `sub`, `half`, `nat` of a literal, and `mul`, `div`, `rem`
+    /// and `int_mod` by a literal are read; anything else is an atom
+    /// (`lang.md` 3.1).
     fn term(&mut self, kernel: &mut Kernel, value: &Value) -> Result<Lin, Refusal> {
         enter(kernel, Origin::CHECKER)?;
         let found = self.read_term(kernel, value);
@@ -1275,6 +1391,16 @@ impl Translation {
                         }
                         [a, b] if id == builtins.sub => return self.sub(kernel, a, b),
                         [of] if id == builtins.half => return self.half(kernel, of),
+                        [a, b] if id == builtins.mul => return self.times(kernel, value, a, b),
+                        [a, k] if id == builtins.div => {
+                            return self.divided(kernel, value, a, k, Share::Quotient);
+                        }
+                        [a, k] if id == builtins.rem => {
+                            return self.divided(kernel, value, a, k, Share::Remainder);
+                        }
+                        [x, m] if id == builtins.int_mod => {
+                            return self.floored(kernel, value, x, m, Share::Remainder);
+                        }
                         [of] if id == builtins.size => return self.size(kernel, value, of),
                         [of] if id == builtins.align => {
                             return self.align(kernel, value, of);
@@ -1291,8 +1417,8 @@ impl Translation {
                         }
                         // The `op` of a `nat_op` is written at each use, so
                         // the call is the function it names (`lang.md`
-                        // 2.11): a sum and a difference are read, and any
-                        // other is the atom its function is.
+                        // 2.11), and is read as that function is. With an
+                        // `op` that is not closed it is an atom.
                         [op, a, b] if id == builtins.nat_op => {
                             match integers::arith_op(kernel, op)? {
                                 Some(integers::Arith::Add) => {
@@ -1301,7 +1427,16 @@ impl Translation {
                                     return Ok(a.plus(&b));
                                 }
                                 Some(integers::Arith::Sub) => return self.sub(kernel, a, b),
-                                _ => {}
+                                Some(integers::Arith::Mul) => {
+                                    return self.times(kernel, value, a, b);
+                                }
+                                Some(integers::Arith::Div) => {
+                                    return self.divided(kernel, value, a, b, Share::Quotient);
+                                }
+                                Some(integers::Arith::Rem) => {
+                                    return self.divided(kernel, value, a, b, Share::Remainder);
+                                }
+                                None => {}
                             }
                         }
                         _ => {}
@@ -1328,6 +1463,411 @@ impl Translation {
             }
             _ => self.atom(kernel, value),
         }
+    }
+
+    /// `mul(a, b)`, written as `value`: with a literal on one side, the
+    /// term of the other side times it, and an atom with none
+    /// (`lang.md` 3.1).
+    fn times(&mut self, kernel: &mut Kernel, value: &Value, a: &Value, b: &Value) -> Read {
+        if let Some(by) = closed_number(kernel, a)? {
+            return Ok(self.term(kernel, b)?.times(&BigInt::from(by)));
+        }
+        if let Some(by) = closed_number(kernel, b)? {
+            return Ok(self.term(kernel, a)?.times(&BigInt::from(by)));
+        }
+        self.atom(kernel, value)
+    }
+
+    /// `div(a, k)` or `rem(a, k)`, written as `value`. By a literal above
+    /// zero the two share one unknown `q` with `a - k*q >= 0` and
+    /// `k*q - a + k - 1 >= 0`: the quotient is `q` and the remainder
+    /// `a - k*q`. By zero the quotient is `0`, and `a` is not read, and the
+    /// remainder is the term of `a`. By what is no literal the call is an
+    /// atom (`lang.md` 3.1).
+    fn divided(
+        &mut self,
+        kernel: &mut Kernel,
+        value: &Value,
+        a: &Value,
+        k: &Value,
+        share: Share,
+    ) -> Read {
+        let Some(by) = closed_number(kernel, k)? else {
+            return self.atom(kernel, value);
+        };
+        if by == BigUint::ZERO {
+            return match share {
+                Share::Quotient => Ok(Lin::default()),
+                Share::Remainder => self.term(kernel, a),
+            };
+        }
+        // A call on two closed numbers computes to one: it is a literal.
+        if let Some(whole) = closed_number(kernel, a)? {
+            return Ok(Lin::constant(BigInt::from(match share {
+                Share::Quotient => whole / by,
+                Share::Remainder => whole % by,
+            })));
+        }
+        let by = BigInt::from(by);
+        let whole = self.term(kernel, a)?;
+        let (q, made) = self.quotient(kernel, Rounding::Nat, a, &by)?;
+        if made {
+            self.between(&whole, &q, &by);
+        }
+        Ok(match share {
+            Share::Quotient => q,
+            Share::Remainder => whole.minus(&q.times(&by)),
+        })
+    }
+
+    /// States that `q` is `whole` divided by `by` and rounded down:
+    /// `whole - by*q >= 0`, then `by*q - whole + by - 1 >= 0`.
+    fn between(&mut self, whole: &Lin, q: &Lin, by: &BigInt) {
+        let multiple = q.times(by);
+        self.problem.facts.push(whole.minus(&multiple));
+        let room = Lin::constant(by - 1u32);
+        self.problem.facts.push(multiple.minus(whole).plus(&room));
+    }
+
+    /// The quotient of `of` by `by`, which is above zero, of the kind
+    /// `rounding`: the one of an earlier division of that kind, of what
+    /// converts with `of`, by the same number, or a new one. True when it is
+    /// new, and then its facts are still to state. What is divided was read
+    /// before, so its unknowns have lower numbers. A quotient of a `Nat` is
+    /// one unknown, and one of an `Int` is the difference of two, numbered
+    /// together (`lang.md` 3.1).
+    fn quotient(
+        &mut self,
+        kernel: &mut Kernel,
+        rounding: Rounding,
+        of: &Value,
+        by: &BigInt,
+    ) -> Result<(Lin, bool), Refusal> {
+        let signed = rounding != Rounding::Nat;
+        let mut found = None;
+        for (number, kind) in self.kinds.iter().enumerate() {
+            if let Kind::Quotient(earlier, divided, divisor) = kind
+                && *earlier == rounding
+                && divisor == by
+                && crate::conv::conv(kernel, self.depth, divided, of)?
+            {
+                found = Some(unknown_number(number));
+                break;
+            }
+        }
+        let made = found.is_none();
+        let first = match found {
+            Some(first) => first,
+            None => {
+                let first = self.fresh(Kind::Quotient(rounding, of.clone(), by.clone()));
+                if signed {
+                    self.fresh(Kind::Minus);
+                }
+                first
+            }
+        };
+        let q = if signed {
+            either_sign(first)
+        } else {
+            Lin::unknown(first)
+        };
+        Ok((q, made))
+    }
+
+    /// `int_floor(x, m)` or `int_mod(x, m)`, written as `value`. By a
+    /// literal above zero the two share one quotient `q`, of either sign,
+    /// with the two facts of a `div`: the first is `q` and the second, a
+    /// `Nat`, is `x - m*q`. By zero, and by what is no literal, each is an
+    /// atom of its type (`lang.md` 3.1).
+    fn floored(
+        &mut self,
+        kernel: &mut Kernel,
+        value: &Value,
+        x: &Value,
+        m: &Value,
+        share: Share,
+    ) -> Read {
+        let by = match closed_number(kernel, m)? {
+            Some(by) if by != BigUint::ZERO => BigInt::from(by),
+            _ => {
+                return match share {
+                    Share::Quotient => self.int_atom(kernel, value),
+                    Share::Remainder => self.atom(kernel, value),
+                };
+            }
+        };
+        // A call on two closed numbers computes to one: it is a literal.
+        if let Some(whole) = closed_int(kernel, x)? {
+            let down = floor_div(&whole, &by);
+            return Ok(Lin::constant(match share {
+                Share::Quotient => down,
+                Share::Remainder => whole - down * by,
+            }));
+        }
+        let whole = self.int(kernel, x)?;
+        let (q, made) = self.quotient(kernel, Rounding::Down, x, &by)?;
+        if made {
+            self.between(&whole, &q, &by);
+        }
+        Ok(match share {
+            Share::Quotient => q,
+            Share::Remainder => whole.minus(&q.times(&by)),
+        })
+    }
+
+    /// `int_div(x, k)` or `int_rem(x, k)`, written as `value`. By a literal
+    /// that is not zero, `n` from zero, the two share one quotient `q` of
+    /// `x` by `n`, of either sign, with two guarded facts: when `x >= 0`,
+    /// `x - n*q >= 0` and `n*q - x + n - 1 >= 0`, and when `-x - 1 >= 0`,
+    /// `n*q - x >= 0` and `x - n*q + n - 1 >= 0`. The quotient is `q` by a
+    /// literal above zero and `-q` by one below, and the remainder is
+    /// `x - n*q`. By zero the quotient is `0`, and `x` is not read, and the
+    /// remainder is the term of `x`. By what is no literal the call is an
+    /// atom (`lang.md` 3.1).
+    fn towards_zero(
+        &mut self,
+        kernel: &mut Kernel,
+        value: &Value,
+        x: &Value,
+        k: &Value,
+        share: Share,
+    ) -> Read {
+        let Some(by) = closed_int(kernel, k)? else {
+            return self.int_atom(kernel, value);
+        };
+        if by == BigInt::ZERO {
+            return match share {
+                Share::Quotient => Ok(Lin::default()),
+                Share::Remainder => self.int(kernel, x),
+            };
+        }
+        // A call on two closed numbers computes to one: it is a literal.
+        // The division of whole numbers here rounds towards zero, and its
+        // remainder has the sign of what is divided.
+        if let Some(whole) = closed_int(kernel, x)? {
+            return Ok(Lin::constant(match share {
+                Share::Quotient => whole / by,
+                Share::Remainder => whole % by,
+            }));
+        }
+        let distance = BigInt::from(by.magnitude().clone());
+        let whole = self.int(kernel, x)?;
+        let (q, made) = self.quotient(kernel, Rounding::Zero, x, &distance)?;
+        let multiple = q.times(&distance);
+        if made {
+            let room = Lin::constant(&distance - 1u32);
+            self.problem.guarded.push(Guarded {
+                guard: whole.clone(),
+                then: vec![whole.minus(&multiple), multiple.minus(&whole).plus(&room)],
+            });
+            self.problem.guarded.push(Guarded {
+                guard: Lin::default().minus(&whole).shifted(-1),
+                then: vec![multiple.minus(&whole), whole.minus(&multiple).plus(&room)],
+            });
+        }
+        Ok(match share {
+            Share::Quotient if by < BigInt::ZERO => Lin::default().minus(&q),
+            Share::Quotient => q,
+            Share::Remainder => whole.minus(&multiple),
+        })
+    }
+
+    /// `int_mul(x, y)`, written as `value`: with a literal on one side, of
+    /// either sign, the term of the other side times it, and an atom with
+    /// none (`lang.md` 3.1).
+    fn int_times(&mut self, kernel: &mut Kernel, value: &Value, x: &Value, y: &Value) -> Read {
+        if let Some(by) = closed_int(kernel, x)? {
+            return Ok(self.int(kernel, y)?.times(&by));
+        }
+        if let Some(by) = closed_int(kernel, y)? {
+            return Ok(self.int(kernel, x)?.times(&by));
+        }
+        self.int_atom(kernel, value)
+    }
+
+    /// A value of type `Int` as a linear term, which may be below zero: the
+    /// literals, `.NonNeg(n)`, `int_diff`, `int_neg`, `int_add`, `int_sub`,
+    /// `int_mul`, `int_div`, `int_rem` and `int_floor` by a literal, an
+    /// `int_op` at a closed `op` and `int(x)` at a closed sign and width
+    /// are read; anything else is an atom (`lang.md` 3.1).
+    fn int(&mut self, kernel: &mut Kernel, value: &Value) -> Read {
+        enter(kernel, Origin::CHECKER)?;
+        let found = self.read_int(kernel, value);
+        leave(kernel);
+        found
+    }
+
+    fn read_int(&mut self, kernel: &mut Kernel, value: &Value) -> Read {
+        let builtins = *kernel.signature.builtins();
+        if let Some(read) = self.int_ctor(kernel, value)? {
+            return Ok(read);
+        }
+        if let ValueKind::Global(id, spine) = value.kind()
+            && let [Elim::App(args)] = spine.as_slice()
+        {
+            let id = Some(*id);
+            match args.as_slice() {
+                [a, b] if id == builtins.int_diff => {
+                    let a = self.term(kernel, a)?;
+                    let b = self.term(kernel, b)?;
+                    return Ok(a.minus(&b));
+                }
+                [x] if id == builtins.int_neg => {
+                    return Ok(Lin::default().minus(&self.int(kernel, x)?));
+                }
+                [x, y] if id == builtins.int_add => {
+                    let x = self.int(kernel, x)?;
+                    let y = self.int(kernel, y)?;
+                    return Ok(x.plus(&y));
+                }
+                [x, y] if id == builtins.int_sub => {
+                    let x = self.int(kernel, x)?;
+                    let y = self.int(kernel, y)?;
+                    return Ok(x.minus(&y));
+                }
+                [x, y] if id == builtins.int_mul => return self.int_times(kernel, value, x, y),
+                [x, k] if id == builtins.int_div => {
+                    return self.towards_zero(kernel, value, x, k, Share::Quotient);
+                }
+                [x, k] if id == builtins.int_rem => {
+                    return self.towards_zero(kernel, value, x, k, Share::Remainder);
+                }
+                [x, m] if id == builtins.int_floor => {
+                    return self.floored(kernel, value, x, m, Share::Quotient);
+                }
+                [sign, width, x] if id == builtins.int_of => {
+                    return self.machine_int(kernel, value, sign, width, x);
+                }
+                // The `op` of an `int_op` is written at each use, as the
+                // one of a `nat_op` is (`lang.md` 2.11).
+                [op, x, y] if id == builtins.int_op => match integers::arith_op(kernel, op)? {
+                    Some(integers::Arith::Add) => {
+                        let x = self.int(kernel, x)?;
+                        let y = self.int(kernel, y)?;
+                        return Ok(x.plus(&y));
+                    }
+                    Some(integers::Arith::Sub) => {
+                        let x = self.int(kernel, x)?;
+                        let y = self.int(kernel, y)?;
+                        return Ok(x.minus(&y));
+                    }
+                    Some(integers::Arith::Mul) => return self.int_times(kernel, value, x, y),
+                    Some(integers::Arith::Div) => {
+                        return self.towards_zero(kernel, value, x, y, Share::Quotient);
+                    }
+                    Some(integers::Arith::Rem) => {
+                        return self.towards_zero(kernel, value, x, y, Share::Remainder);
+                    }
+                    None => {}
+                },
+                _ => {}
+            }
+        }
+        // What computes to a literal, to `.NonNeg(n)` or to a call of `int`
+        // is read as that; anything else stays the atom it is written as.
+        let normal = whnf(kernel, value)?;
+        if let Some(read) = self.int_ctor(kernel, &normal)? {
+            return Ok(read);
+        }
+        if let ValueKind::Global(id, spine) = normal.kind()
+            && Some(*id) == builtins.int_of
+            && let [Elim::App(args)] = spine.as_slice()
+            && let [sign, width, x] = args.as_slice()
+        {
+            return self.machine_int(kernel, &normal, sign, width, x);
+        }
+        self.int_atom(kernel, value)
+    }
+
+    /// The term of a constructor of `Int`: `.NonNeg(n)` is the term of `n`,
+    /// and `.Neg(p)` at a closed `p` is the literal `-(p + 1)`. `None` for
+    /// anything else, a `.Neg` that is no literal included.
+    fn int_ctor(&mut self, kernel: &mut Kernel, value: &Value) -> Result<Option<Lin>, Refusal> {
+        let builtins = *kernel.signature.builtins();
+        let ValueKind::Ctor(id, args) = value.kind() else {
+            return Ok(None);
+        };
+        let [field] = args.as_slice() else {
+            return Ok(None);
+        };
+        if Some(*id) == builtins.non_neg {
+            return self.term(kernel, field).map(Some);
+        }
+        if Some(*id) == builtins.neg
+            && let Some(pred) = closed_number(kernel, field)?
+        {
+            return Ok(Some(Lin::constant(-BigInt::from(pred) - 1u32)));
+        }
+        Ok(None)
+    }
+
+    /// `int(x)` at `sign` and `width`, written as `value`. Of a literal it
+    /// is that literal. Of a signed type of `w` bits it is one unknown `u`
+    /// less `2^(w - 1)`, and `u` has the bound `2^w - 1 - u >= 0`. Of an
+    /// unsigned type it is the term of `nat(x)`, the same unknown with the
+    /// same bound. Where the sign or the width is not closed it is an atom
+    /// (`lang.md` 3.1).
+    fn machine_int(
+        &mut self,
+        kernel: &mut Kernel,
+        value: &Value,
+        sign: &Value,
+        width: &Value,
+        x: &Value,
+    ) -> Read {
+        if let Some((ty, bits)) = integers::literal(kernel, x)? {
+            return Ok(Lin::constant(integers::number(ty, bits)));
+        }
+        let (Some(sign), Some(bits)) = (
+            integers::sign_of(kernel, sign)?,
+            integers::width_of(kernel, width)?,
+        ) else {
+            return self.int_atom(kernel, value);
+        };
+        if sign == Sign::Unsigned {
+            let Some(nat) = kernel.signature.builtins().nat_of_u64 else {
+                return self.int_atom(kernel, value);
+            };
+            let args = vec![width.clone(), x.clone()];
+            let unsigned = Value::new(ValueKind::Global(nat, vec![Elim::App(args)]));
+            return self.term(kernel, &unsigned);
+        }
+        let mut found = None;
+        for (number, kind) in self.kinds.iter().enumerate() {
+            if let Kind::Signed(earlier) = kind
+                && crate::conv::conv(kernel, self.depth, earlier, value)?
+            {
+                found = Some(unknown_number(number));
+                break;
+            }
+        }
+        let highest = BigInt::from(integers::highest(bits));
+        let unknown = match found {
+            Some(unknown) => unknown,
+            None => self.fresh(Kind::Signed(value.clone())),
+        };
+        // `pow2` of the bits below the top one: half of one past the highest
+        // pattern of the width.
+        let half = (&highest + 1u32) / 2u32;
+        self.bounded.entry(unknown).or_insert(highest);
+        Ok(Lin::unknown(unknown).minus(&Lin::constant(half)))
+    }
+
+    /// The term of an atom of type `Int`: `u - v`, of the two unknowns of an
+    /// earlier atom it converts with, or of two new ones, numbered together.
+    /// The problem states no fact of the two, so the term is any integer
+    /// (`lang.md` 3.1).
+    fn int_atom(&mut self, kernel: &mut Kernel, value: &Value) -> Read {
+        for (number, kind) in self.kinds.iter().enumerate() {
+            if let Kind::Int(earlier) = kind
+                && crate::conv::conv(kernel, self.depth, earlier, value)?
+            {
+                return Ok(either_sign(unknown_number(number)));
+            }
+        }
+        let first = self.fresh(Kind::Int(value.clone()));
+        self.fresh(Kind::Minus);
+        Ok(either_sign(first))
     }
 
     /// `align(of)`, written as `value`: the alignment the layout of section 5
@@ -1503,6 +2043,38 @@ impl Translation {
 
 fn unknown_number(index: usize) -> u32 {
     u32::try_from(index).unwrap_or(u32::MAX)
+}
+
+/// What reading a value as a term gives.
+type Read = Result<Lin, Refusal>;
+
+/// The term of an integer of either sign whose first unknown is `first`:
+/// `u - v`, with `v` the unknown after `u` (`lang.md` 3.1).
+fn either_sign(first: u32) -> Lin {
+    Lin::unknown(first).minus(&Lin::unknown(first.saturating_add(1)))
+}
+
+/// The number `value` stands for when it computes to a literal of `Int`:
+/// `.NonNeg` of a closed number, or `.Neg` of one, which is the number
+/// before how far below zero it is (`lang.md` 2.11).
+fn closed_int(kernel: &mut Kernel, value: &Value) -> Result<Option<BigInt>, Refusal> {
+    let builtins = *kernel.signature.builtins();
+    let normal = whnf(kernel, value)?;
+    let ValueKind::Ctor(id, args) = normal.kind() else {
+        return Ok(None);
+    };
+    let [field] = args.as_slice() else {
+        return Ok(None);
+    };
+    let Some(number) = closed_number(kernel, field)? else {
+        return Ok(None);
+    };
+    let number = BigInt::from(number);
+    Ok(match Some(*id) {
+        id if id == builtins.non_neg => Some(number),
+        id if id == builtins.neg => Some(-number - 1u32),
+        _ => None,
+    })
 }
 
 /// The fraction of a `Part` literal, or `None` when its denominator is

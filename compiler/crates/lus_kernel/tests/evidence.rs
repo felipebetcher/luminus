@@ -616,6 +616,40 @@ fn a_hole_of_a_function_type_is_decided_under_its_parameters() {
 }
 
 #[test]
+fn a_parameter_of_a_hole_of_function_type_is_a_hypothesis() {
+    // `function (a: Nat) -> function (h: Le(a, 3)) -> Le(a, 4)`: the
+    // parameter `h` is a hypothesis like the rest of the scope, read after
+    // it. Fact 0 is `3 - a >= 0` and fact 1 the negated goal `a - 5 >= 0`.
+    let lemma_with = |certificate: Certificate| {
+        let mut ar = arith();
+        let nat = ar.fx.nat_ty();
+        let a = ar.fx.erased("a", nat);
+        let a_in_h = ar.fx.var(0);
+        let three = ar.fx.lit(3);
+        let below = ar.fx.le_of(a_in_h, three);
+        let h = ar.fx.erased("h", below);
+        let a_in_goal = ar.fx.var(1);
+        let four = ar.fx.lit(4);
+        let conclusion = ar.fx.le_of(a_in_goal, four);
+        let inner = ar.fx.b.pi(&[h], conclusion);
+        let goal = ar.fx.b.pi(&[a], inner);
+        let lemma = ar.lemma(goal, &[], Some(Evidence::Arithmetic(certificate)));
+        (ar, lemma)
+    };
+    let (ar, lemma) = lemma_with(add_then(
+        &[FactRef::Problem(0), FactRef::Problem(1)],
+        Certificate::End(EndAt::Negative(FactRef::Derived(0))),
+    ));
+    ar.accepted(lemma);
+    // The negated goal alone ends nothing.
+    let (ar, lemma) = lemma_with(add_then(
+        &[FactRef::Problem(1)],
+        Certificate::End(EndAt::Negative(FactRef::Derived(0))),
+    ));
+    ar.refused(lemma, Why::Evidence);
+}
+
+#[test]
 fn a_negated_goal_and_half_are_read() {
     // `function (n: Nat) -> Not(Lt(n, half(n)))`. `half(n)` is `h` with
     // `n - 2h >= 0` (fact 0) and `2h + 1 - n >= 0` (fact 1); the negated goal
