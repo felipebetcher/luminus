@@ -772,6 +772,11 @@ fn define(
     check_classes(ctx)?;
     crate::constant::check_keys(ctx)?;
     let term = zonked(ctx, term)?;
+    // What is handed on holds no unknown: one nothing solved is the error of
+    // the hole it stands for (`lang.md` 3.1).
+    if let Some(unknown) = has_unsolved_meta(ctx.cx(), term) {
+        return Err(ElabError::Unsolved(unknown));
+    }
     // A definition of class `0`, a `0 function` or a ghost constant among
     // them, has no runtime code, so nothing in it is a closed computation
     // (`lang.md` 2.15).

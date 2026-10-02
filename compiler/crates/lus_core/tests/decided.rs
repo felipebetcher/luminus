@@ -74,6 +74,23 @@ impl Goals {
         self.p.b.app(head, &[left, right])
     }
 
+    /// A decided hole that stood under `binders` names of type `Nat`: its
+    /// goal is the `Pi` over them of `Le(x, 5)`, where `x` is the name
+    /// `reads` binders out from the goal.
+    fn hole_under(&mut self, binders: u32, reads: u32) -> TermId {
+        let mut scope = Vec::new();
+        for _ in 0..binders {
+            let nat = self.p.nat_ty;
+            scope.push(self.p.b.binder(Mark::Erased, "x", nat));
+        }
+        let head = self.p.b.type_con(self.le);
+        let read = self.p.b.var(reads);
+        let five = self.p.b.nat_lit(5);
+        let result = self.p.b.app(head, &[read, five]);
+        let goal = self.p.b.pi(&scope, result);
+        self.p.b.decided(goal)
+    }
+
     /// A decided hole of that goal.
     fn hole(&mut self, left: u64, right: u64) -> TermId {
         let goal = self.le(left, right);
@@ -180,13 +197,13 @@ fn two_decided_holes_are_one_proof_whatever_their_ids() {
 }
 
 #[test]
-fn two_decided_holes_of_different_goals_are_still_one_proof() {
-    // Conversion runs on values whose types already agree (`lang.md` 3.1), so
-    // the goals are not compared.
+fn two_decided_holes_of_different_goals_are_different() {
+    // Conversion compares the goals of the two, and nothing else of them
+    // (`lang.md` 3.1).
     let mut g = Goals::new();
     let one = g.hole(1, 2);
     let other = g.hole(3, 4);
-    assert_eq!(compare(&mut g, one, other), "equal");
+    assert_eq!(compare(&mut g, one, other), "different");
 }
 
 #[test]
@@ -201,16 +218,36 @@ fn a_decided_hole_against_anything_else_is_different() {
     assert_eq!(compare(&mut g, hole, ctor), "different");
 }
 
-#[test]
-fn two_calls_of_decided_holes_compare_their_arguments() {
+/// Two holes of the goal `Le(x, 5)` compared, each applied to the scope it
+/// was decided under. The left one stood under two names and reads the first;
+/// the right one is the same hole when it is given two arguments, and otherwise
+/// a hole that stood under one name alone.
+fn compare_under(left: [u64; 2], right: &[u64]) -> &'static str {
     let mut g = Goals::new();
-    let hole = g.hole(1, 2);
-    let one = g.p.b.nat_lit(1);
-    let here = g.p.b.app(hole, &[one]);
-    let other = g.hole(1, 2);
-    let two = g.p.b.nat_lit(2);
-    let there = g.p.b.app(other, &[two]);
-    assert_eq!(compare(&mut g, here, there), "different");
+    let wide = g.hole_under(2, 1);
+    let other = match right.len() {
+        2 => wide,
+        _ => g.hole_under(1, 0),
+    };
+    let left: Vec<TermId> = left.iter().map(|n| g.p.b.nat_lit(*n)).collect();
+    let right: Vec<TermId> = right.iter().map(|n| g.p.b.nat_lit(*n)).collect();
+    let here = g.p.b.app(wide, &left);
+    let there = g.p.b.app(other, &right);
+    compare(&mut g, here, there)
+}
+
+#[test]
+fn two_calls_of_decided_holes_compare_their_goals_there() {
+    // A hole decided under binders is applied to them, and its goal is the
+    // result of its `Pi` at what it is applied to (`lang.md` 3.1).
+    // One goal, `Le(1, 5)`, decided under two scopes: the same proof.
+    assert_eq!(compare_under([1, 2], &[1]), "equal");
+    // One hole at two scopes that differ where the goal does not look.
+    assert_eq!(compare_under([1, 2], &[1, 3]), "equal");
+    // The goals differ once applied, `Le(1, 5)` and `Le(3, 5)`: two proofs,
+    // of one hole and of two.
+    assert_eq!(compare_under([1, 2], &[3, 2]), "different");
+    assert_eq!(compare_under([1, 2], &[3]), "different");
 }
 
 #[test]
