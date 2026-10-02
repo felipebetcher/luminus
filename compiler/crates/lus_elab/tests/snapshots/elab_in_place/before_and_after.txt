@@ -5,6 +5,6 @@ line 3: refuted
   counterexample: nat(i) = 1, nat(n) = 0
 line 7: proved
   _
-  goal: function (i: u64, n: u64, low: Lt(nat(i), nat(n)), _: 0 Eq(Dec(Lt(nat(i), nat(n))), lt_u64(i, n), Yes(Lt(nat(i), nat(n)), low))) -> Lt(nat(i), add(nat(n), 1))
+  goal: function (i: u64, n: u64, low: Less(Unsigned, W64, i, n), _: 0 Eq(Dec(Less(Unsigned, W64, i, n)), lt(Unsigned, W64, i, n), Yes(Less(Unsigned, W64, i, n), low))) -> Lt(nat(W64, i), add(nat(W64, n), 1))
   hypotheses: #1, #0
   certificate: Some(Arithmetic(Add { parts: [(Problem(0), 1), (Problem(1), 1)], then: End(Negative(Derived(0))) }))

@@ -115,13 +115,12 @@ pub run = function (at: function (i: u64) -> u64, count: u64) -> Option(u64) {
 ";
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
 fn a_search_step_with_the_order_of_u64_as_its_key_elaborates() {
     assert_eq!(own_errors(PROBE), Vec::<String>::new());
 }
 
 #[test]
-#[ignore = "waits for an operator to find its operation at the type of its operands (lang.md 2.12)"]
+#[ignore = "waits for an operator in the body of a lambda given to a key: the checker answers LUS2016, and the block of a lambda has statements to put it in front of (lang.md 2.12, 2.15)"]
 fn a_key_given_a_runtime_order_names_the_instance_in_scope() {
     let text = format!(
         "{PROBE}\npub given = function (at: function (i: u64) -> u64, \
