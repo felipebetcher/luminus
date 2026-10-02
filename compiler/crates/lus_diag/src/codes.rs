@@ -180,33 +180,14 @@ codes! {
     /// A cell that holds a value of class `1` where it ends, at `}` or at
     /// `free`, or where a write would drop that value.
     CELL_CANNOT_DIE = 4006, "a cell that cannot die";
-    /// A write to a field that the type of a later field mentions.
-    WRITE_BREAKS_A_LATER_FIELD = 4007, "a write that breaks a later field";
     /// Two addresses, or two indices of one array, that the checker proves
     /// neither the same nor apart.
     INDICES_NEITHER_EQUAL_NOR_APART = 4008, "two addresses neither the same nor apart";
-    /// A lend at a call that the parameter does not ask for, or two lends of
-    /// one cell in one call.
-    LEND_DOES_NOT_MATCH = 4009, "a lend at a call does not match the parameter";
-    /// A write to a `ref`, a move out of one, or a consume of one.
-    READER_WRITTEN_MOVED_OR_CONSUMED = 4010, "a reader is written, moved out of, or consumed";
-    /// A `mut` whose cell at its end does not hold the promised type, or holds
-    /// a content that is not known.
-    MUT_LEAVES_WHAT_IT_DID_NOT_PROMISE = 4011, "a `mut` leaves with a content it did not promise";
-    /// A cell written, moved, consumed or freed while a lend of it is alive.
-    CELL_USED_WHILE_LENT = 4012, "a cell is used while it is lent";
-    /// A `Ptr(T, stack)` or a lend of a local stored, returned, made a loop
-    /// state or passed to a tail call.
-    LEAVES_ITS_FRAME = 4013, "a stack address or a lend of a local leaves its frame";
     /// An `alloca` whose block is a loop body.
     ALLOCA_IN_A_LOOP = 4014, "`alloca` inside a loop body";
-    /// A `ref` or a `mut` on something that is not a cell of a kind it can lend.
-    LEND_OF_NO_CELL = 4015, "a lend of something that is not a cell of the right kind";
-    /// A `mut T -> U` whose `U` has another layout than `T`.
+    /// A write `mut x = e` on a local with no address whose `e` has another
+    /// layout than the local.
     MUT_TYPE_DOES_NOT_FIT = 4016, "the `U` of a `mut` does not fit the cell";
-    /// A result or a field of lend type whose operand is a type, where the
-    /// cell has to be named.
-    LEND_TYPE_NAMES_NO_CELL = 4017, "a lend type names no cell where it must";
     /// A request for a token that no candidate in scope answers.
     NO_ACCESS_HERE = 4018, "there is no access here";
     /// Part 1 of an access asked where less is held, at a write, at the end
@@ -275,22 +256,23 @@ codes! {
     /// The compiler found its own data wrong, or a hole of section 3.1
     /// passed the compiler's budget of work.
     INTERNAL_ERROR = 9003, "an error inside the compiler";
-    /// A `ref const e` whose content is not a string literal, which the
-    /// backend cannot emit as constant data yet.
-    REF_CONST_HAS_NO_EMITTER = 9004, "`ref const` of this content has no emitter yet";
     /// A `const` whose evaluation passed the step limit of the checker.
     CONST_EVALUATION_CUT_SHORT = 9005, "the evaluation of a `const` was cut short";
     /// A goal on the content of an array that split on more undecided
     /// equalities of indices than the checker takes, a request for a token
-    /// whose address is stuck on more scrutinees than it takes, or a
-    /// request nested in more builds than it makes.
+    /// whose address is stuck on more scrutinees than it takes, a request
+    /// nested in more builds than it makes, or a fact of two tokens left
+    /// unstated after as many moves as the checker writes for a statement.
     CONTENT_SPLIT_TOO_OFTEN = 9006, "a goal or a request taken apart or built more than eight times";
 }
 
 /// The numbers of the codes the language no longer has. Each keeps its row
 /// in the table of `lang.md` section 8, marked retired, and no constant may
 /// take its number again.
-pub const RETIRED: &[u16] = &[6, 1001, 1008, 2004, 2005, 2007, 3004, 6003, 6007];
+pub const RETIRED: &[u16] = &[
+    6, 1001, 1008, 2004, 2005, 2007, 3004, 4007, 4009, 4010, 4011, 4012, 4013, 4015, 4017, 6003,
+    6007, 9004,
+];
 
 /// The "Error" column of the row of a retired code.
 const RETIRED_TITLE: &str = "retired";
@@ -369,10 +351,7 @@ mod tests {
             "a definition calls itself at a larger type"
         );
         assert_eq!(title(MAIN_HAS_THE_WRONG_TYPE), "`main` has the wrong type");
-        assert_eq!(
-            title(CELL_USED_WHILE_LENT),
-            "a cell is used while it is lent"
-        );
+        assert_eq!(title(NO_ACCESS_HERE), "there is no access here");
     }
 
     #[test]

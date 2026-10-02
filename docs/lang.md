@@ -4119,6 +4119,13 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   4.6); and the hypotheses of each branch: its `Eq(e, .C(fields))` and the
   index equations that unification left open (section 2.6).
 
+  The compiler reads at most 128 hypotheses for one hole, in the order of
+  the scope, and the fields of a record at most three deep. Both are limits
+  of the compiler, not of the language. A hypothesis that is not read can
+  only leave a goal undecided, never decide one that does not hold. A hole
+  that fails where a limit was met says so in a note (section 8): its
+  counterexample may break a hypothesis that was not read.
+
   The steps of the contents (below) are hypotheses too. For each `content_at`
   and each `length` of a content that the goal or a hypothesis of the scope
   holds and that a step brings to another term, `Eq(read, normal)` between
@@ -4534,7 +4541,8 @@ When 3.1 decides neither `Eq(i, j)` nor its negation, the goal is checked
 twice, once under each, as 3.1 splits a `sub`. It holds when both sides hold,
 or give the constructor it needs. Otherwise the error shows the side that fails
 and its counterexample (LUS4008). A goal that needs more than eight such splits
-is refused as a limit of the compiler, not of the language (LUS9006).
+is refused as a limit of the compiler, not of the language (LUS9006): the error
+shows the goal and each pair of indices that was not decided.
 
 **`Full`.** `Full(content)` of the prelude says that a content is full:
 
@@ -8160,17 +8168,17 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4004 | a lambda or a local function captures a runtime variable | The variable, held at `*`, `1` or `tracked`, and where the lambda mentions it. What a lambda needs of the program goes in as explicit state (section 4.5). It is for a lambda that runs: a lambda where an erased value is expected only mentions the variables of the enclosing scope (section 2.5). |
 | LUS4005 | a read of a cell that is not full | The path, and where it was emptied: "`x` is uninit since line 12, where it was moved". When the content is stuck, what it is stuck on. |
 | LUS4006 | a cell that cannot die | The cell and what it holds, at `}`, at `free` or at a write: "`x` holds a `Vec`: it cannot be dropped", "cannot be freed". A write over a full content of class `1` would drop it the same way. |
-| LUS4007 | a write that breaks a later field | The field whose type mentions the one written: "`buf_ok` depends on `buf`: take `vector` apart". |
+| LUS4007 | retired | Was "a write that breaks a later field". A field may be written while the others stand: the whole is checked where it is asked (section 2.10). |
 | LUS4008 | two addresses neither the same nor apart | Where no candidate is proved at the address that is asked: that address, the address of a candidate that is not proved apart from it, and the counterexample of 3.1: "I do not know that `p` is `q`: `p = 16`, `q = 24`". For a content split on two indices, the side that fails, with its counterexample (section 3.1). |
-| LUS4009 | a lend at a call does not match the parameter | The argument and the parameter: a `ref` or a `mut` missing, wrong or extra. Or the two lends of one cell in one call, a `mut` or a move beside another lend. |
-| LUS4010 | a reader is written, moved out of, or consumed | The reader and what was done to it: "`p` is a reader: it cannot be written", "cannot be moved out of", "cannot be consumed". |
-| LUS4011 | a `mut` leaves with a content it did not promise | The parameter: "`p` leaves with a `T`: it promised a `U`", or "the content of `m`'s cell is not known here: state it in the result". |
-| LUS4012 | a cell is used while it is lent | The cell, what was done to it, the live value whose type cites it and its next use on that path: "`buf` is lent to `r`, still used at line N". At `free` or `}`: "`buf` is lent: `r`, left at line N, is still alive". |
-| LUS4013 | a stack address or a lend of a local leaves its frame | The `Ptr(T, stack)` or the lend, the local, and where it goes: a field, a result, a loop state, a tail call. A field that lends a field held inline, not behind a `Ptr`, of the same record (section 4.6). |
+| LUS4009 | retired | Was "a lend at a call does not match the parameter". There are no lends: a call takes an address, and the access to its cell is a token (section 2.10). |
+| LUS4010 | retired | Was "a reader is written, moved out of, or consumed". There are no readers: a part of an access reads (section 2.10). |
+| LUS4011 | retired | Was "a `mut` leaves with a content it did not promise". The content a cell is left with is in the access the function gives back (section 2.10). |
+| LUS4012 | retired | Was "a cell is used while it is lent". A cell is used through its access, and an access that went away is LUS4018. |
+| LUS4013 | retired | Was "a stack address or a lend of a local leaves its frame". The access to the cell of a local ends at its `}` (section 2.10): LUS4018 and LUS4019. |
 | LUS4014 | `alloca` inside a loop body | The `alloca` and the loop. |
-| LUS4015 | a lend of something that is not a cell of the right kind | The lend and what it stands on: a call, a literal or an operator ("a lend needs an owner"), a value of class `0`, a doubled prefix `ref ref e` or `mut mut e` ("bind it first: `r = ref x; ref r`"), `mut r.deref` of a reader ("`r` is a reader"), `Ref src` of a ghost reader ("`src` is erased and has no address: write `src.deref`"), and `Mut Const T` ("nothing computed is a cell that runtime code writes"). A variable that holds a lend is a cell: `ref r` lends it. |
-| LUS4016 | the `U` of a `mut` does not fit the cell | The two types, and where their layouts differ: "`U` does not fit the cell of `T`". A write `mut x = e` whose `e` has another layout is the same error. |
-| LUS4017 | a lend type names no cell where it must | The result or the field, and its type: a `Ref T` or a `Mut T` whose operand is a type, "name the cell: `-> Ref p.deref`" (section 4.6). |
+| LUS4015 | retired | Was "a lend of something that is not a cell of the right kind". `.ref` of what is no place is LUS2038. |
+| LUS4016 | the `U` of a `mut` does not fit the cell | A write `mut x = e` on a local with no address whose `e` has another layout than the local: the two types, "`U` does not fit the cell of `T`" (section 2.10). |
+| LUS4017 | retired | Was "a lend type names no cell where it must". There are no lend types (section 2.10). |
 | LUS4018 | there is no access here | The request, and where the token went: "there is no access to `b` here: `read_b` went to `spawn` at line 12, and comes back at the `join`". An access to the cell of a local that the result asks: "it went to the `}` of `x`" (section 2.10). A token of any other type that no candidate answers is the same error. So are a read through an address and a second `free`, after a `free` (section 4.6). |
 | LUS4019 | an access is not whole | The address, the part that is asked, and where each part went: "`data` needs part 1: 1/2 is here, 1/2 went to `keep_half` at line 8". The cell of a local whose access is not whole at its `}`. A content that is cut below 1 and holds a token with no part, and a split by part of an access whose type does not split: "the content holds a `Prophecy`" (sections 2.10, 3.7 and 4.6). Any other token that has a part and is asked whole: `unshare` asks the whole `Seen` (section 4.10). An empty cell taken as its bytes, or empty bytes taken as the cell, below part 1 (section 4.6). |
 | LUS4020 | several tokens answer a request | The request and the candidates that answer it. The call names the one it means: `access = mine`. |
@@ -8189,23 +8197,26 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6001 | a `0 function` written to run handles a value with a size | The parameter or result, and why its type has a size. |
 | LUS6002 | a runtime binder has no layout | The binder in the program, and the erased value its type is stuck on, or the length that runs: "`Array(u64, nat(count))` has no layout here: `count` runs; allocate it". |
 | LUS6003 | retired | Was "a recursive call needs a new lambda type at every turn". A lambda captures no runtime variable (section 2.5). |
-| LUS6004 | a definition calls itself at a larger type | The call, and the two instances, with their `Type` arguments and keys: the one being built and the larger one it asks for. |
+| LUS6004 | a definition calls itself at a larger type | The call, and the two instances, with their `Type` arguments and keys: the one being built and the larger one it asks for. A chain of instances of one cycle that grows past 256 is the same error: that depth is a limit of the compiler. |
 | LUS6005 | `main` has the wrong type | Its type, and the one it has to have: `function (host: Host) -> (host)`. |
 | LUS6006 | an `extern` symbol has two C types | The two declarations, or the two instances of one generic `extern`, and the C types each gives the symbol. An erased function, a tracked function and an instruction of the backend's table are no symbols. |
 | LUS6007 | retired | Was "a function value with captures is stored or returned". A function value is a code address (section 5). |
 | LUS6008 | an instance erases a binder the generic body reads or matches on | The definition, the argument and the binder: "give `T` the class `*` or `1`, or match on a type with a tag". |
-| LUS6009 | a declared type in the program that the backend does not know | The declaration: a declared `* Type` or `1 Type` has to be in the backend's table. A token is declared `tracked Type`, and an opaque C type `0 Type`, held behind a `Ref` (section 2.2). |
+| LUS6009 | a declared type in the program that the backend does not know | The declaration: a declared `* Type` or `1 Type` has to be in the backend's table. A token is declared `tracked Type`, and an opaque C type `0 Type`, held behind a `Ref` (section 2.2). Every run reports it, whether or not the program holds a value of the type. |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
 | LUS9001 | this compiler cannot check this yet | What is not built. The row goes away when the compiler is complete. |
-| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. |
-| LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data. It is a defect of the compiler. A hole of 3.1 that passes the compiler's budget of work is refused under this code too: it says nothing about the program. |
-| LUS9004 | `ref const` of this content has no emitter yet | The `ref const e`. Only a string literal is emitted. |
-| LUS9005 | the evaluation of a `const` was cut short | The `const`, and the limit: 10,000,000 steps. |
-| LUS9006 | a goal or a request taken apart or built more than eight times | The goal, and the indices whose equality was not decided; or the request, and the scrutinees its address is stuck on; or the request, and the builds nested in it, when they are more than eight (section 4.6). Eight is a limit of the compiler; a lemma, a test that decides the indices, or a `match` on a scrutinee removes a split, and a constructor written at the call removes a build. |
+| LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. The lowering stops at types nested 256 deep by value. |
+| LUS9003 | an error inside the compiler | The definition, and what the compiler found wrong in its own data. It is a defect of the compiler. A hole of 3.1 that passes the compiler's budget of work is refused under this code too, at 100,000,000 facts read over the integers or 10,000,000 over the rationals: it says nothing about the program. |
+| LUS9004 | retired | Was "`ref const` of this content has no emitter yet". `.ref` of a constant is the address of its value in read-only static data, whatever the value (section 2.15). |
+| LUS9005 | the evaluation of a `const` was cut short | The `const`, and the limit: 10,000,000 steps, 2,000 calls nested that are not in tail position, or 2^24 cells and elements in the checker's memory. |
+| LUS9006 | a goal or a request taken apart or built more than eight times | The goal of a read, and the pairs of indices whose equality was not decided, the last one being the ninth (section 3.1); or the request, and the scrutinees its address is stuck on; or the request, and the builds nested in it, when they are more than eight (section 4.6). Eight is a limit of the compiler; a lemma, a test that decides the indices, or a `match` on a scrutinee removes a split, and a constructor written at the call removes a build. A fact of two tokens that a goal reads and that the checker could not state in front of the statement, where it writes at most 64 moves, is under this code too. |
 
 A failed hole also says what asked for it: the program wrote `_`, an operator
 left it (with the operator), a loop owes the decrease of its measure, or the
-checker tried a cast of 3.4.
+checker tried a cast of 3.4. Where a limit of the compiler kept it from
+reading a hypothesis (section 3.1), a note says which: "the hypotheses after
+the 128th were not read", "the fields of `v.a.b.c` were not read: a path is
+read 3 fields deep".
 
 **What a run reports.** Every syntax error of every file. A file with a
 syntax error is not checked further, and neither is a module that reaches

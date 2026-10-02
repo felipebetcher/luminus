@@ -353,7 +353,7 @@ instances and layout are judgments the walk asks, not passes.
 | `lower/instance` | The table of instances. An instance is keyed by its `Type` arguments, its families and its keys, and is lowered once. A definition that calls itself at a larger type is LUS6004 |
 | `lower/types` | A type as a key, with every variable of the caller folded into one placeholder |
 | `lower/erase` | Whether a binder, a field, a state or a definition exists at runtime: by its class and its size. A token is erased |
-| `lower/leaves` | The leaves of a type and its layout as a C struct. A type with no layout is LUS6002 |
+| `lower/leaves` | The leaves of a type and its layout as a C struct. A type with no layout is LUS6002. `in_table` says whether a declared type has a layout, which `lus_cli` asks of every declaration (LUS6009) |
 | `lower/body` | The body of one instance: a `match` is a switch, a `loop` a block and a jump, a lambda a function of its own, a tail call inside a recursion cycle a jump |
 | `lower/externs` | The table of externs that are instructions |
 | `lower/facts` | The facts of a function |
@@ -548,9 +548,8 @@ program.
 | LUS9001 | Something the compiler does not build yet (section 6) |
 | LUS9002 | A term deeper than 10,000, or a definition whose checking evaluates more than 10,000,000 calls. In the lowering, types nested more than 256 deep by value |
 | LUS9003 | The compiler found its own data wrong. Also a hole of 3.1 whose search passed its budget of work |
-| LUS9004 | Has a row and a constant. Nothing raises it |
 | LUS9005 | A `const` that ran more than 10,000,000 steps, nested more than 2,000 calls, or made more than 2^24 cells |
-| LUS9006 | A request for a token nested in more than eight builds |
+| LUS9006 | A read that needs a ninth split on two indices, a request for a token nested in more than eight builds, or a fact of two tokens the checker could not state in front of a statement |
 
 ## 6. Limits of the compiler
 
@@ -560,19 +559,19 @@ a rule of the language.
 | Limit | Value | Where | What happens |
 |---|---|---|---|
 | Nesting in the parser | 256 | `lus_syntax::parser` | LUS0007 |
-| Size of a source file | 4 GiB | `lus_elab::files` | the file is not read |
+| Size of a source file | 4 GiB | `lus_elab::files` | the file is not read: "too large: a source file is at most 4294967295 bytes" |
 | Depth of evaluation, conversion and a certificate | 10,000 | `lus_core::error::MAX_DEPTH` | LUS9002 |
 | Calls evaluated while one definition is checked | 10,000,000 | `lus_elab::ctx` | LUS9002 |
 | Steps of one `const` | 10,000,000 | `lus_core::strict` | LUS9005 |
 | Nesting of calls not in tail position in one `const` | 2,000 | `lus_core::strict` | LUS9005 |
 | Cells and elements in the checker's memory | 2^24 | `lus_core::strict::memory` | LUS9005 |
-| Hypotheses one hole reads | 128 | `lus_elab::hypotheses` | the rest are not read, and the error of the hole says so in a note |
-| Depth of the fields of a record read for hypotheses | 3 | `lus_elab::hypotheses` | deeper fields are not read |
+| Hypotheses one hole reads | 128 | `lus_elab::hypotheses` | the rest are not read, and the error of the hole, LUS3001 or the one of its form, says so in a note |
+| Depth of the fields of a record read for hypotheses | 3 | `lus_elab::hypotheses` | deeper fields are not read, and the error of the hole says so in a note |
 | Work of the Omega search | 100,000,000 facts read | `lus_decide::omega` | LUS9003 |
 | Work of the search over rationals | 10,000,000 facts read | `lus_decide::fourier` | LUS9003 |
-| Splits on an undecided index in one content | 8 | `lus_decide::cells` | the goal is not decided; no code of its own is raised |
+| Splits on an undecided index in one content | 8 | `lus_decide::cells` | LUS9006 at a read |
 | Builds nested in one request for a token | 8 | `lus_elab::tokens` | LUS9006 |
-| Moves written for one statement | 64 | `lus_elab::moves` | the request is the error it would be with no move |
+| Moves written for one statement | 64 | `lus_elab::moves` | the request is the error it would be with no move; a fact of two tokens left unstated is LUS9006 |
 | Instances of one recursion cycle in a chain | 256 | `lus_backend::lower::instance` | LUS6004 |
 | Types nested by value | 256 | `lus_backend::lower::leaves` | LUS9002 |
 | Leaves of one struct, and elements of an array value outside a cell | 4,096 | `lus_backend::rir` | refused |
@@ -596,6 +595,10 @@ a rule of the language.
 - a binding of type `const T` whose value is neither written `const e` nor
   a value form;
 - a `type` that mentions a name bound outside it;
+- a request for a token whose address is a `match` on a value that is no
+  constructor (`lang.md` 4.6, "An address that is a `match`"): the search
+  under each case is not built, so no request meets the limit of eight
+  scrutinees of LUS9006. The fix is a `match` around the statement;
 - an expression, a statement or a pattern the parser could not read, where
   one is reached after its syntax error.
 
